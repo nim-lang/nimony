@@ -17,6 +17,8 @@ elif defined(posix):
 
 when defined(windows):
   import errorcodes / errorcodes_windows
+elif defined(standalone) or defined(wasm32):
+  import errorcodes / errorcodes_wasm
 else:
   import errorcodes / errorcodes_posix
 
@@ -38,6 +40,8 @@ func raiseOSError*(errorCode: OSErrorCode, additionalInfo = "") {.noinline, rais
   {.cast(noSideEffect).}:
     when defined(windows):
       var e = windowsToErrorCode(errorCode.int32)
+    elif defined(standalone) or defined(wasm32):
+      var e = wasmToErrorCode(errorCode.int32)
     else:
       var e = posixToErrorCode(errorCode.int32)
     if e == Success: e = Failure
