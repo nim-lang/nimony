@@ -17,6 +17,9 @@ var gExitFlush: proc () {.nimcall.} = nimNoopFlush
   ## Flushes the buffered standard streams on process exit. A no-op until
   ## `syncio` installs the real one via `setExitFlush`.
 
+var programResult*: int
+  ## The exit status returned by the generated `main` on normal termination.
+
 proc setExitFlush*(p: proc () {.nimcall.}) {.inline.} =
   ## Registers the std-stream flush callback (called by `syncio`).
   gExitFlush = p
