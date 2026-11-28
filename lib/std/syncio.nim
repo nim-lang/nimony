@@ -484,8 +484,8 @@ iterator lines*(f: File): string {.sideEffect.} =
     yield line
 
 proc quit*(value: int) {.noreturn.} =
-  ## Terminates the program with the given exit code, flushing the standard
-  ## streams first (via `system/exits`).
+  ## Terminates the program with the given exit code, running registered exit
+  ## handlers and flushing the standard streams first (via `system/exits`).
   cExit(value)
 
 const

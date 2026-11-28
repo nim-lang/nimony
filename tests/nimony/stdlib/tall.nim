@@ -55,6 +55,7 @@ import std/editdistance
 import std/encodings
 import std/endians
 import std/envvars
+import std/exitprocs
 import std/fenv
 import std/files
 import std/formatfloat
