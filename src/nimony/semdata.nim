@@ -32,6 +32,7 @@ type
       ## loop, the label for a `block` (only under `anonBlockBreaks`).
     returnType*: TypeCursor
     pragmas*: set[PragmaKind]
+    isMagic*: bool  ## has a `.magic` pragma: exempt from `typeallowed`
     raisesType*: TypeCursor  # Type from .raises pragma (e.g., ErrorCode, MyError)
     resId*: SymId
     conceptBounds*: seq[TypeCursor]

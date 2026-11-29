@@ -353,6 +353,41 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   else:
     result = false
 
+proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
+                          pos: TypePos; routine: SymKind; typeStart: int;
+                          info: NifLineInfo): bool =
+  ## Replaces the type at `typeStart` with an error when `t` may not be used at
+  ## `pos` (see `typeallowed`).
+  let err = checkTypeAllowed(t, pos, routine)
+  result = not cursorIsNil(err.bad)
+  if result:
+    let msg = err.msg
+    dest.shrink typeStart
+    c.buildErr dest, info, msg
+
+proc hasMagicPragma(n: Cursor): bool =
+  ## Peeks at a routine's not yet semchecked pragmas for `magic`: its
+  ## parameters are checked before its pragmas are.
+  result = false
+  if n.substructureKind == PragmasU:
+    var p = sub(n)
+    while p.hasMore and not result:
+      var k = p
+      if k.substructureKind == KvU or k.exprKind == CallX: inc k
+      result = pragmaKind(k) == MagicP
+      skip p
+
+proc checkLocalTypeAllowed(c: var SemContext; dest: var TokenBuf; typ: var TypeCursor;
+                           typeStart: int; info: NifLineInfo; kind: SymKind) =
+  let pos =
+    case kind
+    of ParamY: PosParam
+    of FldY, GfldY: PosField
+    else: PosLocal
+  if pos == PosParam and c.routine.isMagic: return
+  if reportTypeNotAllowed(c, dest, typ, pos, c.routine.kind, typeStart, info):
+    typ = typeToCursor(c, dest, typeStart)
+
 proc isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
   ## A `var x {.global.}` or `{.threadvar.}` inside a routine: one location for
   ## the whole program (or thread), which xelim moves to module scope
@@ -540,6 +575,8 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             else:
               c.buildErr dest, typeInfo, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
             typ = typeToCursor(c, dest, typeStart)
+        if kind notin {ResultY, PatternvarY} and typ.typeKind != ErrT:
+          checkLocalTypeAllowed c, dest, typ, typeStart, typeInfo, kind
         if n.isDotToken:
           # empty value
           takeTree dest, n
@@ -1558,8 +1595,19 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
         c.genericInnerProcs.incl(symId)
       let beforeParams = dest.len
+      block:
+        var pragmas = it.n
+        skip pragmas # params
+        skip pragmas # return type
+        c.routine.isMagic = hasMagicPragma(pragmas)
       semParams c, dest, it.n
-      let returnType = semReturnType(c, dest, it.n)
+      let returnTypeStart = dest.len
+      let returnTypeInfo = it.n.info
+      var returnType = semReturnType(c, dest, it.n)
+      if not c.routine.isMagic and returnType.typeKind != ErrT and
+          reportTypeNotAllowed(c, dest, returnType, PosReturn, kind,
+                               returnTypeStart, returnTypeInfo):
+        returnType = typeToCursor(c, dest, returnTypeStart)
       c.routine.returnType = returnType
       var crucial = CrucialPragma(sym: symId)
       let beforePragmas = dest.len
@@ -2174,6 +2222,11 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
               "illegal recursion in type '" & pool.symBasename(ownerSym) & "'"
         fitTypeToPragmas(c, dest, crucial, typeStart)
         checkViewPragma(c, dest, declStart, typeStart, delayed.s.name, ownerSym)
+        let body = readonlyCursorAt(dest, typeStart)
+        let bodyInfo = body.info
+        if body.typeKind != ErrT:
+          discard reportTypeNotAllowed(c, dest, body, PosTypeDecl, TypeY,
+                                       typeStart, bodyInfo)
     else:
       if n.typeKind in {RefT, PtrT}:
         var obj = n

@@ -595,13 +595,23 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   var m = createMatch(addr c)
   let usedTypevarsInitial = c.usedTypevars
   let beforeArgs = dest.len
+  var argErr = ""
+  var argErrInfo = info
   if ok:
     for (v, kind, elemType) in genericParams(headId):
       inc paramCount
       if n.hasMore:
         inc argCount
+        let argInfo = n.info
         var argBuf = createTokenBuf(16)
         semLocalTypeImpl c, argBuf, n, AllowValues
+        if kind == TypevarY and argErr.len == 0:
+          # `seq[var int]`: rejected here, before the instance is built
+          # around it and reports the error inside `seq`'s declaration
+          let err = checkTypeAllowed(beginRead(argBuf), PosGenericArg, c.routine.kind)
+          if not cursorIsNil(err.bad):
+            argErr = err.msg
+            argErrInfo = argInfo
         if not m.err:
           matchExplicitGenericArg m, v, kind, elemType, beginRead(argBuf)
           if not m.err: dest.addSubtree m.inferred.getOrQuit(v)
@@ -638,6 +648,10 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   if m.err:
     dest.shrink typeStart
     c.buildErr dest, m.errorInfo, genericArgErrorMsg(m)
+    return
+  if argErr.len > 0:
+    dest.shrink typeStart
+    c.buildErr dest, argErrInfo, argErr
     return
 
   if isConcrete or

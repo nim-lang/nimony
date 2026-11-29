@@ -51,6 +51,7 @@ type
     ParamAlreadyGiven
     ExplicitGenericArgNotAType
     NotAConstantArg
+    InvalidGenericArg
 
   MatchError* = object
     info: NifLineInfo
@@ -125,6 +126,8 @@ proc createMatch*(context: ptr SemContext; expected: TypeCursor = default(Cursor
         args: initTokenBuf(), typeArgs: initTokenBuf(),
         firstVarargPosition: -1, varargsEndPosition: -1)
 
+proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
+
 proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## Record a fresh binding for the formal typevar `fs`. Every call site is
   ## already inside the "not `inferred.contains(fs)`" branch, so the count is
@@ -132,6 +135,11 @@ proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## candidate's own — an enclosing generic's, or the argument's under
   ## `InferActualTypevar` — are bound but not counted, exactly as
   ## `matchTypevars` did not count them.
+  ## A typevar is never bound to `var T`, `lent T` and friends, explicitly
+  ## (`g[var int]`) or by inference from `proc (x: var int)` (doc/language.md,
+  ## "Generic inference restrictions").
+  if a.typeKind in {MutT, OutT, LentT, SinkT, UntypedT, TypedT}:
+    m.error InvalidGenericArg, a, a
   m.inferred[fs] = a
   if fs in m.tvars: dec m.unboundTvars
 
@@ -293,6 +301,8 @@ proc getErrorMsg*(m: Match): string =
   of NotAConstantArg:
     "argument for a `static` parameter must be a constant expression; " &
       "write `static(expr)` to evaluate it at compile time"
+  of InvalidGenericArg:
+    "invalid type '" & typeToString(m.error.got) & "' for a generic argument"
 
 proc errorInfo*(m: Match): NifLineInfo = m.error.info
 
