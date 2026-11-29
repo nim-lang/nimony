@@ -249,7 +249,7 @@ proc getErrorMsg*(m: Match): string =
   of InvalidMatch:
     "expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of InvalidRematch:
-    "Could not match again: " & pool.symString(m.error.typeVar) & " expected " &
+    "Could not match again: " & asNimCode(m.error.typeVar) & " expected " &
       typeToString(m.error.expected) & " but got " & typeToString(m.error.got)
   of ConstraintMismatch:
     typeToString(m.error.got) & " does not match constraint " &
@@ -281,13 +281,13 @@ proc getErrorMsg*(m: Match): string =
   of MismatchBug:
     "BUG: expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of MissingExplicitGenericParameter:
-    "missing explicit generic parameter for " & pool.symString(m.error.typeVar)
+    "missing explicit generic parameter for " & asNimCode(m.error.typeVar)
   of ExtraGenericParameter:
     "extra generic parameter"
   of RoutineIsNotGeneric:
     "routine is not generic"
   of CouldNotInferTypeVar:
-    "could not infer type for " & pool.symString(m.error.typeVar)
+    "could not infer type for " & asNimCode(m.error.typeVar)
   of TooManyArguments:
     "too many arguments"
   of TooFewArguments:
