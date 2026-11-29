@@ -1,0 +1,118 @@
+import std/[marshal, assertions, streams, syncio]
+
+{.feature: "lenientnils".}
+
+type
+  Color = enum
+    red, green
+  Foo = object
+    id: int
+    name: string
+    ok: bool
+  FooRef = ref Foo
+  Pair = tuple[x: int, y: string]
+  Triple = array[3, int]
+  Colors = set[Color]
+  Small = range[0..10]
+  ERange = range[red..green]
+  CRange = range['a'..'z']
+  Node = ref object
+    value: int
+    next: Node
+  Fn = proc(x: int): int
+
+proc incOne(x: int): int = x + 1
+
+proc main() {.raises.} =
+  assert $$42 == "42"
+  assert $$true == "true"
+  assert $$'A' == "\"A\""
+  assert $$'\200' == "200"
+  assert ("200".to[:char]) == '\200'
+  assert $$"hi" == "\"hi\""
+  assert $$red == "\"red\""
+  let fv = 1.5
+  assert ($$fv).to[:float] == fv
+  let uv = 7'u16
+  assert ($$uv).to[:uint16] == uv
+  let seqVal = @[1, 2, 3]
+  assert $$seqVal == "[1, 2, 3]"
+  let arrVal = [1, 2, 3]
+  assert $$arrVal == "[1, 2, 3]"
+  let setVal = Colors({red, green})
+  assert $$setVal == "[0, 1]"
+  let setLoaded = ($$setVal).to[:Colors]
+  assert setLoaded == setVal
+
+  let f = Foo(id: 1, name: "baz", ok: true)
+  assert $$f == """{"id": 1, "name": "baz", "ok": true}"""
+  let g = ($$f).to[:Foo]
+  assert g.id == 1
+  assert g.name == "baz"
+  assert g.ok
+
+  let rv: Small = 4
+  assert $$rv == "4"
+  assert ($$rv).to[:Small] == rv
+  let ev: ERange = green
+  assert $$ev == "\"green\""
+  assert ($$ev).to[:ERange] == ev
+  let cv: CRange = 'c'
+  assert $$cv == "\"c\""
+  assert ($$cv).to[:CRange] == cv
+
+  let p = (x: 2, y: "b")
+  assert $$p == """{"x": 2, "y": "b"}"""
+  let q = ($$p).to[:Pair]
+  assert q.x == 2
+  assert q.y == "b"
+
+  let unnamed = (1, "b")
+  assert $$unnamed == """{"Field0": 1, "Field1": "b"}"""
+  let unnamed2 = ($$unnamed).to[:typeof(unnamed)]
+  assert unnamed2[0] == 1
+  assert unnamed2[1] == "b"
+
+  let a = [1, 2, 3]
+  let b = ($$a).to[:Triple]
+  assert b == a
+
+  let r = FooRef(id: 3, name: "r", ok: false)
+  let text = $$r
+  let r2 = text.to[:FooRef]
+  assert r2.id == 3
+  assert r2.name == "r"
+  assert not r2.ok
+
+  var nilRef: FooRef = nil
+  assert $$nilRef == "null"
+  assert ("null".to[:FooRef]) == nil
+
+  let fn: Fn = incOne
+  let fn2 = ($$fn).to[:Fn]
+  assert fn2(1) == 2
+
+  let n1 = Node(value: 1)
+  let n2 = Node(value: 2)
+  n1.next = n2
+  n2.next = n1
+  let n3 = ($$n1).to[:Node]
+  assert n3.value == 1
+  assert n3.next.value == 2
+  assert n3.next.next.value == 1
+
+  var s = newStringStream("")
+  store(s, f)
+  s.setPosition(0)
+  var h = Foo()
+  load(s, h)
+  assert h.id == f.id
+  assert h.name == f.name
+  assert h.ok
+
+  echo "marshal: OK"
+
+try:
+  main()
+except:
+  quit "tmarshal: unexpected exception"
