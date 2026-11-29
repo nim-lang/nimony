@@ -10,6 +10,11 @@ type
     value: int
   HookedBox = object
     inner: Hooked
+  Res = object
+    freed: nil ptr int
+  ResBox = object
+    id: int
+    res: Res
   Plain = object of RootObj
     x: int
   PlainDerived = object of Plain
@@ -73,8 +78,30 @@ proc checkPlainParent() =
   `=wasMoved`(moved)
   assert dest.x == 43 and dest.s == "moved"
 
+proc `=destroy`(x: Res) =
+  let p = x.freed
+  if p != nil: inc p[]
+
+proc `=wasMoved`(x: var Res) = x.freed = nil
+
+proc checkSinkDestroysDest() =
+  # no `=sink` is provided: it is `=destroy(dest)` plus `copyMem`
+  var freed = 0
+  var a = Res(freed: addr freed)
+  var b = Res(freed: nil)
+  `=sink`(a, b)
+  `=wasMoved`(b)
+  assert freed == 1
+  var x = ResBox(id: 1, res: Res(freed: addr freed))
+  var y = ResBox(id: 2, res: Res(freed: nil))
+  `=sink`(x, y)
+  `=wasMoved`(y)
+  assert freed == 2
+  assert x.id == 2
+
 checkObjects()
 checkPlainParent()
 checkArrays()
 checkTuples()
 checkCustomHooks()
+checkSinkDestroysDest()
