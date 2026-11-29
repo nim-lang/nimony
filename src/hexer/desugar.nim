@@ -822,40 +822,43 @@ proc genSetConstrRuntime(c: var Context; dest: var TokenBuf; n: var Cursor) =
   while n.hasMore:
     let elemInfo = n.info
     if n.substructureKind == RangeU:
+      # A set element fits in an `int`, so `a..b` is walked as `int`s whatever the
+      # element type's signedness (-2'i8..2'i8 crosses zero); each one is then
+      # converted back and placed like a single element.
       let rangeStart = n
       n = sub(n)
       var argsBuf = createTokenBuf(16)
       let aStart = argsBuf.len
-      genSetElem(c, argsBuf, n)
+      addIntTypedOp argsBuf, ConvX, -1, n.info, tr(c, argsBuf, n)
       let bStart = argsBuf.len
-      genSetElem(c, argsBuf, n)
+      addIntTypedOp argsBuf, ConvX, -1, n.info, tr(c, argsBuf, n)
       n = rangeStart; skip n
       # a is used once, no need for temp:
       let a = cursorAt(argsBuf, aStart)
       let bOrig = cursorAt(argsBuf, bStart)
-      let useTemp = needsTemp(bOrig)
-      let b: Cursor
-      if useTemp:
-        let uintType = c.typeCache.builtins.uintType
-        b = liftTemp(c, pre, bOrig, uintType, elemInfo)
-      else:
-        b = bOrig
-      let uintType = c.typeCache.builtins.uintType
-      let i = liftTemp(c, pre, a, uintType, elemInfo)
+      let intType = c.typeCache.builtins.intType
+      let b = if needsTemp(bOrig): liftTemp(c, pre, bOrig, intType, elemInfo) else: bOrig
+      let i = liftTemp(c, pre, a, intType, elemInfo)
+      var elemBuf = createTokenBuf(8)
+      addUIntTypedOp elemBuf, CastX, -1, elemInfo:
+        copyIntoKind elemBuf, ConvX, elemInfo:
+          elemBuf.addSubtree elemTyp
+          elemBuf.addSubtree i
+      let elem = beginRead(elemBuf)
       let exitLab = openLoop(c, pre, elemInfo)
-      addUIntTypedOp pre, LeX, -1, elemInfo:
+      addIntTypedOp pre, LeX, -1, elemInfo:
         pre.addSubtree i
         pre.addSubtree b
       openLoopBody pre, elemInfo
       if big:
-        genSingleInclBig(pre, res, i, elemInfo)
+        genSingleInclBig(pre, res, elem, elemInfo)
       else:
-        genSingleInclSmall(pre, res, i, size, elemInfo)
+        genSingleInclSmall(pre, res, elem, size, elemInfo)
       copyIntoKind pre, AsgnS, elemInfo:
         pre.addSubtree i
-        addUIntTypedOp pre, AddX, -1, elemInfo:
+        addIntTypedOp pre, AddX, -1, elemInfo:
           pre.addSubtree i
-          pre.addUIntLit(1, elemInfo)
+          pre.addIntLit(1, elemInfo)
       closeLoop pre, exitLab, elemInfo
     else:
       var argsBuf = createTokenBuf(16)
