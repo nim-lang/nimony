@@ -100,7 +100,8 @@ type
                     ## routine symbol, does it add the implicit `toClosure`
     pos, opened: int
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
-    convertedArgs*: int ## converter calls the retry inserted; last tiebreaker
+    convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
+                        ## arguments filling a `varargs` slot; last tiebreaker
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -2870,6 +2871,10 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
           return
         m.firstVarargPosition = m.args.len
         m.bundledVarargs = true
+        if argTyp.typeKind != VarargsT:
+          # final tiebreaker: an overload that does not take this
+          # `openArray` argument through a `varargs` parameter wins
+          inc m.convertedArgs
         m.useArg arg, argTyp
         return
       # element type didn't match — undo and fall through to per-element

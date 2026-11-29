@@ -1282,7 +1282,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         inc ai
       if converted > 0:
         sigmatch(newMatch, m[mi].fn, newArgs, genericArgs)
-        newMatch.convertedArgs = converted
+        inc newMatch.convertedArgs, converted
         m.add newMatch
         matchAdded = true
     if matchAdded: # m.len != L
