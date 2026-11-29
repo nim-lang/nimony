@@ -3195,12 +3195,12 @@ proc isSumTypeConstr(c: var SemContext; n: Cursor): bool =
     result = head.isIdent and findOneofEfld(c, head.strId) != SymId(0)
 
 proc yieldsSumTypeConstr(c: var SemContext; n: Cursor): bool =
-  ## Every value `n` can produce is written as a sum type constructor: the
+  ## Every value `n` can produce is a sum type constructor or tuple/array/set literal: the
   ## constructor itself, or an `if` with an `else`, a `case`, or a block whose
   ## every branch ends in one. Such an expression needs the type its context
   ## expects, and it cannot be a statement, so giving it that type never turns
   ## a statement (`result = ...`) into a type error.
-  if isSumTypeConstr(c, n): return true
+  if n.exprKind in {TupX, BracketX, CurlyX} or isSumTypeConstr(c, n): return true
   result = false
   # `if`s rather than a `case`: `stmtKind` and `substructureKind` are enums
   # in which only a few values matter here, and nimony does not allow an
