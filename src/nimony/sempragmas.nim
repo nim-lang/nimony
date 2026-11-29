@@ -474,7 +474,9 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       # Later passes replace the inline body of `ref object` / `ptr object`
       # with a symbol that stands for the synthesized inner object type; accept
       # that form as valid — the first pass has already validated the shape.
-      if n2.kind != Symbol and n2.typeKind != ObjectT:
+      # A `distinct` view (`distinct openArray[T]`) is a view, too (#3251).
+      if n2.kind != Symbol and n2.typeKind != ObjectT and
+          not (pk == ViewP and n2.typeKind == DistinctT):
         buildErr c, dest, n.info, $pk & " pragma is only allowed on object types", n
         hasErr = true
     if not hasErr:
