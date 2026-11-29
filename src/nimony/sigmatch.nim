@@ -961,8 +961,8 @@ type
     inferable: HashSet[SymId]
     fixed: HashSet[SymId] ## the checked type's own typevars, see `Match.inferable`
 
-proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
-                             req: ConceptProbe): bool =
+proc conceptCandidateMatchesWithArgs(m: var Match; candSym: SymId; candDecl: Cursor;
+                                     req: ConceptProbe; args: seq[CallArg]): bool =
   ## Simulated overload resolution: does `candDecl` accept the call `req.args`
   ## and produce a result that fits `req.reqRet`? Exactly the check
   ## instantiation will run later, so widening, subtype and range conversions
@@ -973,7 +973,7 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
   var probe = createMatch(m.context)
   probe.inferable = req.inferable
   sigmatch(probe, FnCandidate(kind: candDecl.symKind, sym: candSym, typ: cand.params),
-           req.args, emptyNode(m.context[]))
+           args, emptyNode(m.context[]))
   if probe.err:
     return false
   var adopted: seq[SymId] = @[]
@@ -1008,6 +1008,83 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
     result = conceptReturnFits(m, req.reqRet, instRet)
   if not result:
     undoInferred(m, adopted)
+
+proc typematch*(m: var Match; formal: Cursor; arg: Item)
+
+proc conceptConverterArgs(m: var Match; target: Cursor; arg: CallArg): seq[CallArg] =
+  ## Find the argument types produced by converters that normal call matching
+  ## would consider for this formal. Concept probing needs only the resulting
+  ## type: it never emits the synthetic converter call.
+  let root = nominalRoot(target)
+  if root == SymId(0) and LenientConvertersFeature notin m.context[].features:
+    return
+  var converters = m.context[].converters.getOrDefault(root)
+  if root != SymId(0) and LenientConvertersFeature in m.context[].features:
+    for conv in m.context[].converters.getOrDefault(SymId(0)):
+      converters.add conv
+  for conv in converters:
+    let res = tryLoadSym(conv)
+    if res.status != LacksNothing or res.decl.symKind != ConverterY:
+      continue
+    let fn = asRoutine(res.decl)
+    var inputMatch = createMatch(m.context)
+    sigmatch(inputMatch, FnCandidate(kind: fn.kind, sym: conv, typ: fn.params),
+             [arg], emptyNode(m.context[]))
+    if inputMatch.err or inputMatch.convCosts != 0 or
+        inputMatch.intConvCosts != 0 or inputMatch.intLitCosts != 0:
+      continue
+    if inputMatch.inferred.len != 0 and containsGenericParams(inputMatch.returnType):
+      let hook = m.context.semInstantiateType
+      if hook != nil:
+        inputMatch.returnType = hook(m.context[], inputMatch.returnType, inputMatch.inferred)
+      else:
+        var retBuf = createTokenBuf(16)
+        substituteTypevars(retBuf, inputMatch.returnType, inputMatch.inferred)
+        inputMatch.returnType = typeToCursor(m.context[], retBuf, 0)
+    var f = target
+    var destMatch = createMatch(m.context)
+    typematch(destMatch, f, Item(n: emptyNode(m.context[]), typ: inputMatch.returnType))
+    if destMatch.err or destMatch.inheritanceCosts != 0 or
+        destMatch.convCosts != 0 or destMatch.intConvCosts != 0 or
+        destMatch.intLitCosts != 0:
+      continue
+    result.add CallArg(n: arg.n, typ: inputMatch.returnType, orig: arg.orig)
+
+proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cursor;
+                                      req: ConceptProbe; args: seq[CallArg];
+                                      firstConvertible: int): bool =
+  let direct = conceptCandidateMatchesWithArgs(m, candSym, candDecl, req, args)
+  if direct:
+    return true
+  if firstConvertible >= args.len:
+    return false
+  var params = asRoutine(candDecl).params
+  if params.substructureKind != ParamsU:
+    return false
+  params = sub(params)
+  var formals: seq[Cursor] = @[]
+  while params.hasMore:
+    let param = takeLocal(params, SkipFinalParRi)
+    formals.add param.typ
+  for i in firstConvertible..<args.len:
+    if i >= formals.len: break
+    var directArgMatch = createMatch(m.context)
+    typematch(directArgMatch, formals[i],
+              Item(n: args[i].n, typ: args[i].typ))
+    if not directArgMatch.err:
+      continue
+    let alternatives = conceptConverterArgs(m, formals[i], args[i])
+    for converted in alternatives:
+      var convertedArgs = args
+      convertedArgs[i] = converted
+      if conceptCandidateMatchesConverted(m, candSym, candDecl, req,
+                                          convertedArgs, i + 1):
+        return true
+  false
+
+proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
+                             req: ConceptProbe): bool =
+  conceptCandidateMatchesConverted(m, candSym, candDecl, req, req.args, 0)
 
 proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
                              checkBindings: Table[SymId, Cursor]): bool =
