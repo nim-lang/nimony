@@ -5165,6 +5165,8 @@ proc buildObjConstrImpl(c: var SemContext; dest: var TokenBuf; st: var ObjInitSt
       var parentImpl = parentType
       if parentImpl.typeKind in {RefT, PtrT}:
         inc parentImpl
+      if parentImpl.typeKind == ErrT:
+        break # reported with the type's declaration
       let parentInvokeArgs = skipInvoke(parentImpl)
       var parentDecl = default(TypeDecl)
       if parentImpl.isSymbol:

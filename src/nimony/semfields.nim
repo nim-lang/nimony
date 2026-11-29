@@ -406,6 +406,8 @@ proc semForFields(c: var SemContext; dest: var TokenBuf; it: var Item; call, ori
         break
       else:
         if objType.typeKind in {RefT, PtrT}: inc objType
+        if objType.typeKind == ErrT:
+          break # reported with the type's declaration
         discard skipInvoke(objType)
         var parentDecl = default(TypeDecl)
         if objType.isSymbol:
