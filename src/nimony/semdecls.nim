@@ -942,6 +942,7 @@ proc semParam(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     semLocal c, dest, n, StaticParamY
   else:
     buildErr c, dest, n.info, "expected 'param'"
+    skip n
 
 proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   if n.isDotToken:
@@ -952,6 +953,7 @@ proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         semParam c, dest, n
   else:
     buildErr c, dest, n.info, "expected '.' or 'params'"
+    skip n
 
 proc endsInReturn(n: Cursor): bool =
   ## Control never falls off the end of the statement `n`: it is a `return`
