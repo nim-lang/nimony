@@ -199,8 +199,12 @@ func copyImpl[T](dest: var seq[T]; src: seq[T]) {.nodestroy.} =
         oomHandler memSize
       return
     dest.data = p
+  let oldLen = dest.len
   dest.len = src.len
   var i = 0
+  while i < min(oldLen, dest.len):
+    {.cast(noSideEffect).}: `=copy`(dest.data[i], src.data[i])
+    inc i
   while i < dest.len:
     {.cast(noSideEffect).}: dest.data[i] = `=dup`(src.data[i])
     inc i
