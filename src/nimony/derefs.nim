@@ -1037,7 +1037,8 @@ proc trIncDec(c: var Context; n: var Cursor) =
     takeTree c.dest, n # the type
     if checkPointerMutation(c, n):
       skip n # the error stands in for the location
-    elif borrowsFromReadonly(c, n):
+    elif n.exprKind in {HconvX, ConvX, CastX} or borrowsFromReadonly(c, n):
+      # a conversion to another type is a value, as for a `var` argument
       cannotPassToVar c.dest, n.info, n
       skip n
     else:
@@ -2027,9 +2028,9 @@ const
     AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
     EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
     LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
-    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX}
+    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX, SufX}
     ## Expressions that produce a value, never a location: they cannot be
-    ## passed to a `var`/`out` parameter.
+    ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
 
 proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cursor)) =
   case n.kind
