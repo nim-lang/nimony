@@ -22,3 +22,9 @@ proc top[T: SomeFloat](x: T): T = high(T)
 proc bottom[T: SomeFloat](x: T): T = low(T)
 assert typeof(top(1.0'f32)) is float32
 echo top(1.0'f32), " ", bottom(1.0), " ", top(2.0) > 1e308
+
+# `NegInf` is `-Inf`, both as a constant and at run time
+const negInf = NegInf
+let negInfRt = NegInf
+assert typeof(NegInf) is float64
+echo negInf, " ", negInfRt, " ", negInf == low(float), " ", -negInfRt == Inf

@@ -139,6 +139,7 @@ proc magicToTag*(m: string; bits: int): (string, int) =
   of "HoleyEnum": res HoleyEnumT
   of "NaN": res NanX
   of "Inf": res InfX
+  of "NegInf": res NeginfX
   of "Is": res IsX
   of "BindSym": res BindSymX
   of "BindSymName": res BindSymNameX
