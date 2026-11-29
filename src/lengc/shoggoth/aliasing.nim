@@ -180,6 +180,12 @@ proc union*(a: var Aliasing; x, y: SymId) =
 proc mayAlias*(a: var Aliasing; x, y: SymId): bool {.inline.} =
   find(a, x) == find(a, y)
 
+iterator members*(a: Aliasing): SymId =
+  ## Every symbol an assignment joined with another; the rest are singletons.
+  for x, p in a.parent.pairs:
+    yield x
+    yield p
+
 # ---- access roots ---------------------------------------------------------
 
 proc accessRoots*(c: Cursor; roots: var seq[SymId]; m: ptr MainModule = nil) =
