@@ -370,8 +370,22 @@ proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     semTemplBodySons c, dest, n
     closeScope(c)
   of EnumT, HoleyEnumT, AnumT:
-    # no new scope
-    semTemplBodySons c, dest, n
+    # no new scope; a field never spells its type, `(auto)` holds the slot
+    # until sem writes the enum type there at the expansion
+    copyInto dest, n:
+      while n.hasMore:
+        if n.substructureKind == EfldU:
+          copyInto dest, n:
+            for i in 0..2: semTemplBody c, dest, n # name, exported, pragmas
+            if n.isDotToken:
+              dest.addParLe(AutoT, n.info)
+              dest.addParRi()
+              inc n
+            else:
+              semTemplBody c, dest, n
+            semTemplBody c, dest, n # value
+        else:
+          semTemplBody c, dest, n
   of ConceptT:
     # open scope for proc decls
     openScope(c)

@@ -832,14 +832,15 @@ proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: v
     if crucial.magic.len > 0:
       exportMarkerBecomesNifTag c, dest, beforeExportMarker, crucial
     # a symbol or ident here comes from re-checking an already checked enum
-    # (compile-time evaluation copies the declaration into its program):
-    if n.isDotToken or n.isSymbol or n.isIdent:
+    # (compile-time evaluation copies the declaration into its program),
+    # `(auto)` from an untyped template body:
+    if n.isDotToken or n.isSymbol or n.isIdent or n.typeKind == AutoT:
       if state.isBoolType:
         dest.addParLe(BoolT, n.info)
         dest.addParRi()
       else:
         dest.addSymUse(state.enumType, n.info)
-      inc n # 3
+      skip n # 3
     else:
       c.buildErr dest, n.info, "enum field's type must be empty"
       skip n
