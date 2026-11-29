@@ -37,6 +37,11 @@ type
     std: bool ## a stdlib module (`semos.inStdcache`, never the root): its
               ## frontend artifacts and shared `.x.nif` are in
               ## `config.stdcachePath`, see `stdCacheDir`
+    sharedParse: bool ## `semos.inStdcache`, the root included: builds started
+                      ## from any directory share the file's parse, so it
+                      ## keeps its absolute path (`semos.parserFlags`). The
+                      ## root of a stdlib plugin's sub-compile is one; its
+                      ## nimcache is in the stdlib cache (`buildPluginInto`).
 
 proc cacheDir(config: NifConfig; f: FilePair): string =
   if f.std: config.stdcachePath else: config.nifcachePath
@@ -314,8 +319,9 @@ proc toPair(c: var DepContext; f: string): FilePair =
     # `config.paths` and `config.stdcachePath` are fixed once a DepContext exists
     result = c.pairs.getOrDefault(f)
     if result.modname.len == 0:
+      let shared = inStdcache(c.config, f)
       result = FilePair(nimFile: f, modname: moduleSuffix(f, c.config),
-                        std: inStdcache(c.config, f))
+                        std: shared, sharedParse: shared)
       c.pairs[f] = result
 
 proc modulePair(c: var DepContext; f: string): FilePair =
@@ -796,16 +802,17 @@ proc execNifler(c: var DepContext; f: FilePair) =
   let output = c.config.parsedFile(f, preserveDocs)
   let depsFile = c.config.depsFile(f, preserveDocs)
   var srcTime = getLastModTime(f.nimFile)
-  if f.std:
+  if f.sharedParse:
     # the parser is an input as well, as the compiler is of the stdlib's sem
-    # nodes (`generateSemInstructions`)
+    # nodes (`generateSemInstructions`): a parse an older parser left relative
+    # to its build's directory is made again
     srcTime = max(srcTime, getLastModTime(c.nifler))
   if not c.forceRebuild and semos.fileExists(output) and
       semos.fileExists(f.nimFile) and getLastModTime(output) > srcTime and
       semos.fileExists(depsFile) and getLastModTime(depsFile) > srcTime:
     discard "nothing to do"
   else:
-    var flags = parserFlags(f.std)
+    var flags = parserFlags(f.sharedParse)
     if preserveDocs: flags.add "--docs"
     runParser c.nifler, flags, f.nimFile, output
 
@@ -971,13 +978,15 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   if config.stdcachePath.len > 0:
     b.addStrLit "--stdcache:" & config.stdcachePath
 
-proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; std = false) =
-  ## `std`: the stdlib's build file, whose `.p.nif` keep absolute paths
-  ## (`semos.parserFlags`), the same command `execNifler` runs.
+proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; shared = false;
+                     name = "nifler") =
+  ## `shared`: for files whose `.p.nif` keep absolute paths, the stdlib's and
+  ## a stdlib plugin's root (`semos.parserFlags`), the same command
+  ## `execNifler` runs.
   b.withTree "cmd":
-    b.addSymbolDef "nifler"
+    b.addSymbolDef name
     b.addStrLit nifler
-    for flag in parserFlags(std):
+    for flag in parserFlags(shared):
       b.addStrLit flag
     if preserveDocs:
       b.addStrLit "--docs"
@@ -2141,7 +2150,11 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
   b.addHeader()
   b.withTree "stmts":
     # Command definitions
-    defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, std = std)
+    defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, shared = std)
+    if not std:
+      # the root of a stdlib plugin's sub-compile, in the project's part
+      defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, shared = true,
+                      name = "niflershared")
 
     b.withTree "cmd":
       b.addSymbolDef "nimsem"
@@ -2238,7 +2251,7 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
           if nimFile.endsWith(".nif"):
             continue
           b.withTree "do":
-            b.addIdent "nifler"
+            b.addIdent(if not std and v.files[i].sharedParse: "niflershared" else: "nifler")
             b.withTree "input":
               b.addStrLit nimFile
             b.withTree "output":
@@ -2403,7 +2416,8 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
     cmd: cmd, isGeneratingFinal: isFinal)
   var p = result.modulePair(project)
   # The root is compiled as the main module, which a stdlib module never is
-  # in the cache all builds share.
+  # in the cache all builds share. Its parse is still shared when it is a
+  # toolchain file (`FilePair.sharedParse`).
   p.std = false
   let root = Node(files: @[p], id: 0, parent: -1, active: 0, isSystem: IsSystem in moduleFlags)
   result.rootNode = root

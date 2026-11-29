@@ -98,11 +98,14 @@ proc inStdcache*(config: NifConfig; f: string): bool =
   ## elsewhere.
   result = config.stdcachePath.len > 0 and isToolchainFile(f)
 
-proc parserFlags*(std: bool): seq[string] =
-  ## How nimony runs the parser: a file whose `.p.nif` goes to the stdlib cache
-  ## gets its absolute path (`inStdcache`), any other one its path relative
-  ## to the current directory, as the build's own nimcache always had.
-  result = if std: @["--deps"] else: @["--portablePaths", "--deps"]
+proc parserFlags*(shared: bool): seq[string] =
+  ## How nimony runs the parser: a file whose parse builds started from any
+  ## directory share (`inStdcache`) gets its absolute path, any other one its
+  ## path relative to the current directory, as the build's own nimcache
+  ## always had. That is a stdlib module, and the root of a stdlib plugin's
+  ## sub-compile, whose nimcache is in the stdlib cache too
+  ## (`buildPluginInto`).
+  result = if shared: @["--deps"] else: @["--portablePaths", "--deps"]
 
 proc pluginExePath*(config: NifConfig; src, name: string): string =
   ## Where the `{.plugin.}` built from `src` lives: a stdlib plugin in the
