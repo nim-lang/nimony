@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3623             )
+(.indexat 3637             )
 (stmts@,2,tests/nimony/nosystem/tvarargs.nim
  (type@2,1 :int.0.
   (i 64).
@@ -160,7 +160,7 @@
     (haddr@6 stdout.0.)someVar.0.@1,B))
   (cmd@,2 write.0.
    (haddr@6 stdout.0.)'\0A'@E))
- (comment@F,B untyped.0. typedesc.0.@I int.0.@1,5 int.0.@1,5 int.0.~2,5 int.0.@1,6 int.0.@1,6 int.0.~2,6 int.0.@2,8 int.0.@2,8 bool.0.~2,8 char.0.@C,F untyped.0.~B,K echo.0.~F,T echo.0.~F,V echo.0.~B,X echo.0.~F,Z))(.index@,2,tests/nimony/nosystem/tvarargs.nim
+ (comment@F,B untyped.0. typedesc.0.@I int.0.@1,5 int.0.@1,5 int.0.~2,5 int.0.@1,6 int.0.@1,6 int.0.~2,6 int.0.@2,8 int.0.@2,8 bool.0.~2,8 char.0.@C,F string.0.@C,G untyped.0.~B,K echo.0.~F,T echo.0.~F,V echo.0.~B,X echo.0.~F,Z))(.index@,2,tests/nimony/nosystem/tvarargs.nim
  (x int.0. 82)
  (x bool.0. 64)
  (x char.0. 66)

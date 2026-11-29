@@ -449,6 +449,23 @@ proc typeToCursor*(c: var SemContext; buf: TokenBuf; start: int): TypeCursor =
     result = cursorAt(newBuf, 0)
     c.typeMem[key] = newBuf
 
+proc recordSymUsesAux(c: var SemContext; n: var Cursor) =
+  if n.isTagLit:
+    n.into:
+      while n.hasMore: recordSymUsesAux(c, n)
+  else:
+    if n.isSymbol and n.info.isValid:
+      c.expanded.addSymUse n.symId, n.info
+    skip n
+
+proc recordSymUses*(c: var SemContext; n: Cursor) =
+  ## Records every symbol use within `n` in `c.expanded` so that idetools
+  ## still find source occurrences that sem drops from its output, e.g. the
+  ## type of an object constructor (re-emitted from the interned type, which
+  ## carries the line info of its first use) or `Enum` in `Enum.Field`.
+  var n = n
+  recordSymUsesAux(c, n)
+
 template emptyNode*(c: var SemContext): Cursor =
   # XXX find a better solution for this
   c.types.voidType

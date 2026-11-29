@@ -1375,6 +1375,7 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
         let field = findEnumField(asEnumDecl(tval), fieldName)
         if field != SymId(0):
           result = MatchedDotSym
+          recordSymUses c, lhs.n # `Foo` in `Foo.Bar` vanishes; idetools need it
           dest.shrink exprStart
           dest.addSymUse(field, info)
           let s = Sym(kind: EfldY, name: field, pos: ImportedPos) # placeholder pos
@@ -1802,6 +1803,7 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
       else:
         # remove symbol, inline type:
         dest.shrink lastValueStart(dest)
+        c.expanded.addSymUse s.name, info # for idetools
         var t = typ.body
         c.typesInProgress.add s.name
         semLocalTypeImpl c, dest, t, context
@@ -5621,6 +5623,11 @@ proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
     while it.n.hasMore: skip it.n
     it.n = oconstrStart; skip it.n
     return
+  # The constructor is emitted from the interned `it.typ`, whose symbols carry
+  # the line info of the type's first use; keep this use for idetools:
+  var typeTokens = readonlyCursorAt(dest, exprStart)
+  recordSymUses c, typeTokens
+  endRead typeTokens
   dest.shrink exprStart
   var decl = default(TypeDecl)
   var objType = it.typ
