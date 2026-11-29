@@ -1080,6 +1080,39 @@ base type and vice versa are allowed.
 A distinct type is an ordinal type if its base type is an ordinal type.
 
 
+## Type positions
+
+Not every type can be used everywhere. The position a type is written in
+decides which types it may be:
+
+| Type | Allowed as |
+|---|---|
+| `var T` | a parameter or a return type |
+| `out T`, `sink T` | a parameter |
+| `lent T` | a return type |
+| `varargs[T]` | a parameter |
+| `typedesc[T]` | a parameter or a return type |
+| `untyped`, `typed` | a parameter or return type of a template or macro |
+| `void` | a return type, a generic argument, or a parameter of a template or macro |
+| a type class (`SomeInteger`, `int or float`, a concept, bare `typedesc`) | a generic constraint, or a parameter or return type of a template or macro |
+
+None of `var`, `out`, `lent` and `sink` can be nested in another type, such as
+`seq[var int]` or `ptr var int`. The one exception is a returned tuple, which
+may hold `var` and `lent` fields, so that an iterator can hand out a location
+together with its index:
+
+  ```nim
+  iterator mpairs[T](a: var openArray[T]): (int, var T)
+  ```
+
+A generic argument is never one of these types either, neither written
+explicitly (`seq[var int]`, `g[var int](x)`) nor inferred (see "Generic
+inference restrictions"). A generic instance whose field would have the type
+`void` is an error, too: `when T isnot void` leaves such a field out.
+
+A routine with a `magic` pragma is implemented by the compiler and is exempt
+from these rules.
+
 
 ## Type relations
 
