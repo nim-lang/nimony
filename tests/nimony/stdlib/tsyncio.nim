@@ -90,3 +90,9 @@ type
 
 let my = default(MyObject)
 assert sizeof(my) == 32
+
+# `debugEcho` prints like `echo` and is allowed in a `func`
+func traced(x: int): int =
+  debugEcho "traced ", x
+  x + 1
+echo traced(41)
