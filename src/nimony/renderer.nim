@@ -1578,7 +1578,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
 
     of AddrX:
       n.into:
-        put(g, tkAddr, "addr")
+        putWithSpace(g, tkAddr, "addr")
         gsub(g, n)
 
     of DelayX:
