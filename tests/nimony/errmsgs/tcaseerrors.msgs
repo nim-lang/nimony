@@ -8,3 +8,5 @@ tests/nimony/errmsgs/tcaseerrors.nim(21, 25) Error: value already handled
 tests/nimony/errmsgs/tcaseerrors.nim(26, 3) Error: undeclared identifier: 'foo'
 tests/nimony/errmsgs/tcaseerrors.nim(30, 8) Error: `case` selector of generic type `T` is not supported; use a concrete type such as `x: int` or `x: string`
 tests/nimony/errmsgs/tcaseerrors.nim(35, 8) Error: `case` selector of generic type `T` is not supported; use a concrete type such as `x: int` or `x: string`
+tests/nimony/errmsgs/tcaseerrors.nim(43, 8) Trace: instantiation from here
+tests/nimony/errmsgs/tcaseerrors.nim(39, 38) Error: type mismatch: got: int64 but wanted: int32
