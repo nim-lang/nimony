@@ -906,7 +906,10 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
   let destBase = skipDistinct(destType, isDistinct)
   let srcBase = skipDistinct(srcType, isDistinct)
 
-  if destBase.typeKind == CstringT and isStringType(srcBase):
+  if arg.n.exprKind == ErrX:
+    # the operand's own error is the diagnostic, as in `semCast`
+    dest.addSubtree arg.n
+  elif destBase.typeKind == CstringT and isStringType(srcBase):
     if isStringLiteral(skipConstString(arg.n)):
       discard "ok"
       dest.addSubtree arg.n
