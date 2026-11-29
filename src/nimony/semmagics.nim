@@ -865,7 +865,6 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let expected = it.typ
   var arg = Item(typ: c.types.autoType)
   copyInto dest, it.n:
-    let info = it.n.info
     let beforeArg = dest.len
     arg.n = it.n
     semExpr c, dest, arg
@@ -880,9 +879,9 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     if isAddressable(a) or arg.typ.typeKind in {MutT, LentT, UarrayT}:
       discard
     else:
-      let asStr = asNimCode(a)
-      dest.shrink beforeArg
-      c.buildErr dest, info, "invalid expression for `addr` operation: " & asStr
+      # the error keeps the operand: checking this `addr` again (a subscript
+      # does) finds the error inside and does not wrap it a second time
+      c.buildErrAt dest, beforeArg, "invalid expression for `addr` operation: " & asNimCode(a)
 
   var base = skipModifier(arg.typ)
   if base.typeKind in RoutineTypes - {ProctypeT, ItertypeT}:
