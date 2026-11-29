@@ -1015,6 +1015,7 @@ proc conceptConverterArgs(m: var Match; target: Cursor; arg: CallArg): seq[CallA
   ## Find the argument types produced by converters that normal call matching
   ## would consider for this formal. Concept probing needs only the resulting
   ## type: it never emits the synthetic converter call.
+  result = @[]
   let root = nominalRoot(target)
   if root == SymId(0) and LenientConvertersFeature notin m.context[].features:
     return
@@ -1053,6 +1054,7 @@ proc conceptConverterArgs(m: var Match; target: Cursor; arg: CallArg): seq[CallA
 proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cursor;
                                       req: ConceptProbe; args: seq[CallArg];
                                       firstConvertible: int): bool =
+  result = false
   let direct = conceptCandidateMatchesWithArgs(m, candSym, candDecl, req, args)
   if direct:
     return true
@@ -1080,7 +1082,6 @@ proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cu
       if conceptCandidateMatchesConverted(m, candSym, candDecl, req,
                                           convertedArgs, i + 1):
         return true
-  false
 
 proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
                              req: ConceptProbe): bool =
@@ -1144,7 +1145,8 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
       continue
     if conceptCandidateMatches(m, cand, res.decl, req):
       return true
-  false
+  
+  return false
 
 proc matchConceptBody(m: var Match; conceptSym: SymId; body: Cursor; a: Cursor): bool =
   if a.isDotToken:
@@ -1178,7 +1180,8 @@ proc matchConceptBody(m: var Match; conceptSym: SymId; body: Cursor; a: Cursor):
   let satisfied = missing.len == 0
   if conceptVerdictIsFinal(m.context, hitsBefore):
     storeBodyCheck(m.context, conceptSym, a, ConceptBodyResult(satisfied: satisfied, missing: missing))
-  satisfied
+  
+  return satisfied
 
 proc isConceptInvocation*(f: Cursor): bool =
   result = false
