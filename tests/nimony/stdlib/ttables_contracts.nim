@@ -84,3 +84,15 @@ block:
   assert merged["c"] == 1
   merged.sort(SortOrder.Ascending)
   merged.clear()
+
+block:
+  # `pop` under strict contracts, both the swapping and the ordered one.
+  var a = initTable[int, int]()
+  var o = initOrderedTable[int, int]()
+  for i in 0 ..< 10:
+    a[i] = i
+    o[i] = i
+  var v = 0
+  assert a.pop(3, v) and v == 3
+  assert o.pop(3, v) and v == 3
+  assert not a.hasKey(3) and not o.hasKey(3)

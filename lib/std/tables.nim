@@ -267,34 +267,118 @@ iterator mvalues*[K, V](t: var Table[K, V]): var V =
   for i in 0 ..< t.data.len:
     yield t.data[i][1]
 
+func slotOf(s: seq[HashEntry]; h: Hash; position: int): int {.
+    ensures: result < s.len.} =
+  ## The index slot that holds `position`, found along `h`'s probe sequence,
+  ## or -1 when no slot does.
+  result = -1
+  if s.len == 0: return
+  var i = probeStart(h)
+  while isIndexed(s[i and high(s).uint]):
+    if s[i and high(s).uint].position == position:
+      return int(i and high(s).uint)
+    inc i
+
+func removeSlot(s: var seq[HashEntry]; slot: int) {.
+    requires: 0 <= slot and slot < s.len.} =
+  ## Backward-shift deletion: empties `slot` and moves later entries of the
+  ## probe run back into the gap, so no tombstone is needed. An entry may
+  ## move to the gap only if its home slot is not cyclically within
+  ## (gap, entry], or a lookup starting at its home would stop at the gap.
+  let mask = s.len - 1
+  var gap = slot
+  var j = slot
+  while true:
+    j = (j + 1) and mask
+    {.assume: 0 <= j and j < s.len.}
+    if not isIndexed(s[j]): break
+    let home = int(probeStart(s[j].fullhash) and uint(mask))
+    let reachable = if gap <= j: gap < home and home <= j
+                    else: gap < home or home <= j
+    if not reachable:
+      {.assume: 0 <= gap and gap < s.len.}
+      s[gap] = s[j]
+      gap = j
+  {.assume: 0 <= gap and gap < s.len.}
+  s[gap] = HashEntry()
+
+func delAt[K: Keyable, V](t: var Table[K, V]; idx: int; hc: Hash) {.
+    requires: 0 <= idx and idx < t.data.len.} =
+  ## Swap-remove: the last pair moves into `idx`; one or two index slots change.
+  let last = t.data.len - 1
+  if t.hashes.len > 0:
+    # hashed before the index is written: the move needs the slot of `last`
+    let lastHash = if idx < last: hash(t.data[last][0]) else: hc
+    let s = slotOf(t.hashes, hc, idx+1)
+    if s >= 0: removeSlot(t.hashes, s)
+    if idx < last:
+      let m = slotOf(t.hashes, lastHash, last+1)
+      if m >= 0: t.hashes[m].position = idx+1
+  # writing `hashes` leaves `data` alone
+  {.assume: last == t.data.len - 1.}
+  if idx < last:
+    swap t.data[idx], t.data[last]
+  t.data.shrink(last)
+
+func shiftDelAt[K: Keyable, V](t: var Table[K, V]; idx: int; hc: Hash) {.
+    requires: 0 <= idx and idx < t.data.len.} =
+  ## Order-preserving removal: later pairs shift down by one. O(n), but the
+  ## index is repaired in place rather than rebuilt, so no key is re-hashed.
+  let last = t.data.len - 1
+  if t.hashes.len > 0:
+    let s = slotOf(t.hashes, hc, idx+1)
+    if s >= 0: removeSlot(t.hashes, s)
+    for i in 0 ..< t.hashes.len:
+      if t.hashes[i].position > idx+1: dec t.hashes[i].position
+  # writing `hashes` leaves `data` alone
+  {.assume: last == t.data.len - 1.}
+  for j in idx ..< last:
+    swap t.data[j], t.data[j+1]
+  t.data.shrink(last)
+
 func del*[K: Keyable, V](t: var Table[K, V]; k: K) =
-  ## Remove `k` from `t`. No-op if absent. Preserves insertion order by
-  ## shifting later entries down; the hash index is rebuilt afterwards
-  ## because the shift renamed every entry's data position.
+  ## Removes `k` from `t`; does nothing when it is absent. Like `seq.del` this
+  ## is O(1) and does not preserve the order: the last pair takes the place of
+  ## the removed one. `OrderedTable.del` keeps the order.
   let hc = readHash(t, k)
   let idx = rawGet(t, k, hc)
   if idx < 0: return
-  var j = idx
-  while j < t.data.len - 1:
-    let next = t.data[j+1]
-    t.data[j] = next
-    inc j
-  t.data.shrink(t.data.len - 1)
-  rebuildHashPart(t)
+  delAt(t, idx, hc)
 
 func pop*[K: Keyable, V: HasDefault](t: var Table[K, V]; key: K; val: var V): bool =
-  ## Removes `key` and stores its value in `val`.
+  ## Removes `key` and stores its value in `val`. Like `del`, this moves the
+  ## last pair into the removed one's place.
   let hc = readHash(t, key)
   let index = rawGet(t, key, hc)
   if index < 0:
     result = false
   else:
     val = move(t.data[index][1])
-    del(t, key)
+    # moving a value out leaves the length alone
+    {.assume: index < t.data.len.}
+    delAt(t, index, hc)
     result = true
 
 func take*[K: Keyable, V: HasDefault](t: var Table[K, V]; key: K; val: var V): bool {.inline.} =
   pop(t, key, val)
+
+func shiftDel[K: Keyable, V](t: var Table[K, V]; k: K) =
+  let hc = readHash(t, k)
+  let idx = rawGet(t, k, hc)
+  if idx < 0: return
+  shiftDelAt(t, idx, hc)
+
+func shiftPop[K: Keyable, V: HasDefault](t: var Table[K, V]; key: K; val: var V): bool =
+  let hc = readHash(t, key)
+  let index = rawGet(t, key, hc)
+  if index < 0:
+    result = false
+  else:
+    val = move(t.data[index][1])
+    # moving a value out leaves the length alone
+    {.assume: index < t.data.len.}
+    shiftDelAt(t, index, hc)
+    result = true
 
 func initTable*[K, V](initialSize = defaultInitialSize): Table[K, V] =
   ## Creates an empty table, reserving room for `initialSize` entries.
@@ -432,16 +516,18 @@ func len*[K, V](t: OrderedTable[K, V]): int {.inline.} =
   t.inner.len
 
 func del*[K: Keyable, V](t: var OrderedTable[K, V]; key: K) =
-  ## Removes `key`; does nothing when it is absent.
-  t.inner.del(key)
+  ## Removes `key`; does nothing when it is absent. Keeps the order of the
+  ## remaining pairs, which makes it O(n); `Table.del` is O(1).
+  shiftDel(t.inner, key)
 
 func pop*[K: Keyable, V: HasDefault](t: var OrderedTable[K, V]; key: K;
                          val: var V): bool =
-  t.inner.pop(key, val)
+  ## Removes `key` and stores its value in `val`, keeping the order.
+  shiftPop(t.inner, key, val)
 
 func take*[K: Keyable, V: HasDefault](t: var OrderedTable[K, V]; key: K;
                           val: var V): bool {.inline.} =
-  t.inner.take(key, val)
+  pop(t, key, val)
 
 func clear*[K, V](t: var OrderedTable[K, V]) =
   t.inner.clear()
@@ -547,7 +633,7 @@ func ctEnlarge[K: Keyable and HasDefault](t: var CountTable[K]): bool =
       var j = initialProbe(genHash(n[i].key), mask)
       while 0 <= j and j < t.data.len and
           t.data[j].val != 0:
-        j = nextProbe(j, mask)
+        j = (j + 1) and mask
       let v = n[i].val
       {.assume: 0 <= j and j < t.data.len.}
       ctRawInsert(t.data, move(n[i].key), v, j)
