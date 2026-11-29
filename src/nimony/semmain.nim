@@ -363,8 +363,8 @@ proc instantiateMethodForType(c: var SemContext; dest: var TokenBuf; methodSym, 
     while typevars.hasMore:
       let name = takeLocal(typevars, SkipFinalParRi).name.symId
       if name notin inferred:
-        c.buildErr dest, res.decl.info, "cannot instantiate method " & pool.symString(methodSym) &
-          ", cannot infer generic parameter " & pool.symString(name)
+        c.buildErr dest, res.decl.info, "cannot instantiate method " & pool.symBasename(methodSym) &
+          ", cannot infer generic parameter " & pool.symBasename(name)
         return SymId(0)
       typeArgsBuf.addSubtree inferred.getOrQuit(name)
     let instance = requestRoutineInstance(c, methodSym, typeArgsBuf, inferred, res.decl.info)
