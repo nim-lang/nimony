@@ -752,7 +752,10 @@ proc trProcDecl(c: var Context; n: var Cursor) =
           trProcPragmas(c, n)
       elif i == ReturnTypePos:
         c.r.returnType = n
-        if n.typeKind in {MutT, OutT, LentT}:
+        # a `var`/`lent` view is the view itself, not a pointer to it (see
+        # `lengcgen.trType`), so its result is not taken by address
+        if n.typeKind == OutT or
+            (n.typeKind in {MutT, LentT} and not isViewType(n.childCursor)):
           c.r.returnExpects = WantVarTResult
         takeTree c.dest, n
       else:
@@ -982,7 +985,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   var needHderef = false
   if retType.typeKind in {MutT, LentT}:
     if e in {WantT, WantForwarding}:
-      needHderef = true
+      needHderef = not isViewType(retType.childCursor)
       finishCallArgs()
     elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
       finishCallArgs()
