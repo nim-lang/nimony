@@ -1058,7 +1058,11 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       elif xkind == ParX:
         let parStart = n
         n = sub(n)
-        semLocalTypeImpl c, dest, n, context
+        if n.hasMore:
+          semLocalTypeImpl c, dest, n, context
+        else:
+          # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
+          c.buildErr dest, info, "type expected, but got: ()"
         n = parStart; skip n
       elif xkind == TupX:
         semTupleType c, dest, n

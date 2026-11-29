@@ -82,8 +82,11 @@ proc walkProcType(t: Cursor; err: var TypeError) =
     skip ret
     var p = sub(params)
     while p.hasMore and cursorIsNil(err.bad):
-      let local = takeLocal(p, SkipFinalParRi)
-      walk local.typ, PosParam, ProcY, err
+      if p.substructureKind in {ParamU, StaticParamU}:
+        let local = takeLocal(p, SkipFinalParRi)
+        walk local.typ, PosParam, ProcY, err
+      else:
+        skip p # an `(err …)` already reported by semParams
     if not ret.isDotToken:
       walk ret, PosReturn, ProcY, err
 

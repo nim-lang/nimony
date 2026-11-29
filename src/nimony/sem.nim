@@ -6639,8 +6639,13 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
     of FailedX:
       semFailed c, dest, it
     of ParX:
-      it.n.into:
-        semExpr c, dest, it
+      if sub(it.n).hasMore:
+        it.n.into:
+          semExpr c, dest, it
+      else:
+        # Nifler emits `()` in a type section as an empty `par`; as an
+        # expression it is the empty tuple (a macro may take it as `untyped`)
+        semTup c, dest, it
     of CallX, CmdX, CallstrlitX, InfixX, PrefixX, HcallX:
       toplevelGuard c:
         semCall c, dest, it, flags
