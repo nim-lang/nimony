@@ -51,3 +51,19 @@ template defaultParam() {.untyped.} =
   withDefault()
 
 defaultParam()
+
+# Enum fields, which never spell their type:
+template defineEnum() {.untyped.} =
+  type E = enum
+    a = 3
+    b
+  echo ord(b), " ", a
+
+defineEnum()
+
+template namedEnum(nm: untyped) {.untyped.} =
+  type nm = enum
+    a4, b4
+  echo b4
+
+namedEnum(`Q R`)
