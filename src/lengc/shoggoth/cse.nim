@@ -1180,6 +1180,9 @@ proc preScanLoop(c: Context; start: Cursor; frame: var LoopFrame) =
     let lhs = child0(start)
     if lhs.kind == Symbol:
       frame.writes.incl symId(lhs)
+      if symId(lhs) in c.addrTaken:   # a pointer may read what it writes
+        frame.memStoreRoots.incl symId(lhs)
+        frame.memStorePaths.add pathOfLvalue(lhs)
     else:
       if c.aa.forged and goesThroughPointer(lhs):
         frame.memStoreRoots.incl SymId(0)
@@ -1867,6 +1870,8 @@ proc trAsgn(c: var Context; n: var Cursor) =
   case lhsStart.kind
   of Symbol:
     invalidateMentioning(c, symId(lhsStart))
+    # A pointer may name the symbol's storage: drop the loads through it.
+    if symId(lhsStart) in c.addrTaken: invalidateForStore(c, lhsStart)
   of TagLit:
     # A store through a pointer/field. The LHS is a write target: if it (also)
     # recurs it is address-CSE'd — `handleCandidate` rewrites it to `(deref t)`,
@@ -1984,10 +1989,10 @@ proc trLoop(c: var Context; n: var Cursor) =
                         writes: initHashSet[SymId](),
                         memStoreRoots: initHashSet[SymId](),
                         callPos: @[], labels: initHashSet[SymId]())
-  preScanLoop(c, n, frame)
   var addrs = initHashSet[SymId]()
   preScanWrites(n, frame.writes, addrs)
   for s in addrs: markAddrTaken(c, s)
+  preScanLoop(c, n, frame)
 
   c.loopStack.add frame
   c.proven.clearAll()
