@@ -431,10 +431,11 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
     addDecl(c, dest, local.name, local.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplPragmas c, dest, n # pragmas
-    if k == ConstY and n.isDotToken:
-      # const without explicit type: emit (auto) so the type slot is non-empty
-      # in the stored generic/template body; the actual type is inferred
-      # at instantiation time when semLocal processes the (auto) placeholder.
+    if n.isDotToken and (k == ConstY or k == ParamY and not local.val.isDotToken):
+      # a const, or a parameter with a default value, without explicit type:
+      # emit (auto) so the type slot is non-empty in the stored generic/template
+      # body; the actual type is inferred from the value at instantiation time
+      # when semLocal processes the (auto) placeholder.
       dest.addParLe(AutoT, n.info)
       dest.addParRi()
       inc n
