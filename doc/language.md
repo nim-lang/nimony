@@ -4652,7 +4652,7 @@ A type `A` satisfies a concept when every requirement, read as a call, resolves 
 
 Some consequences of this rule:
 
-- `int8` satisfies `Stringable` even though `$` is only declared for `int64`: the call `$(x)` widens the argument.
+- An argument may widen to meet a requirement: if only `proc f(x: int64)` is visible, `int8` still satisfies a concept that requires `f(x: Self)`.
 - A `var Self` parameter is only met by a candidate that takes a `var` parameter, and a plain `Self` parameter cannot be passed to a `var` parameter.
 - A `func` requirement is met by a `func`, by a `proc` marked `noSideEffect`, or by a `template`; a `proc` requirement is met by any of these plus a `proc`.
 - An `iterator` requirement is only met by an iterator.
