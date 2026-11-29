@@ -111,10 +111,23 @@ elif defined(embedded):
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int =
     semihostWrite(buf, int(n))
   proc sysRead(fd: OsFileHandle; buf: pointer; n: uint): int = -1
-  proc sysOpen(path: cstring; flags: cint): cint = -1
+  proc sysOpen(path: cstring; flags: cint; mode: cint = 0o666'i32): cint = -1
   proc sysClose(fd: OsFileHandle): cint = 0
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
+
+  # The shared layer below needs these on every target; the fd numbers are
+  # nominal here since `sysWrite` sends every fd to the one console.
+  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+    File(fd: fd, flags: flags)
+
+  let
+    stdin* = newFile(0, {ffReadable})
+      ## Standard input. Reads fail: semihosting input is not wired up.
+    stdout* = newFile(1, {ffWritable})
+      ## Standard output: the debug agent's console.
+    stderr* = newFile(2, {ffWritable, ffUnbuf})
+      ## Standard error: the same console, unbuffered.
 else:
   # --- raw syscall wrappers (arkham lowers these to `syscall` instructions) -
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int {.importc: "write".}
