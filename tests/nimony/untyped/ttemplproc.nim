@@ -44,3 +44,10 @@ template procLiteral(n: int) {.untyped.} =
   echo f(1)
 
 procLiteral(3)
+
+# A parameter typed by its default value:
+template defaultParam() {.untyped.} =
+  proc withDefault(w = 3) = echo w
+  withDefault()
+
+defaultParam()
