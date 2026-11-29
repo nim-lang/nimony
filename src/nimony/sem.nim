@@ -2065,7 +2065,9 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
      DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX, InternalTypeNameX, InternalFieldPairsX,
      FailedX, IsX, EnvpX, ToClosureX, PluginCallX:
     let a = evalConstIntExpr(c, dest, orig, expected)
-    if seen.containsOrIncl(a):
+    # a label that failed to evaluate (NaN) has its error in the tree already;
+    # it stays in `seen`, where it matches an enum field whose value failed too
+    if seen.containsOrIncl(a) and not a.isNaN:
       buildErr c, dest, info, "value already handled"
 
 include semdecls
