@@ -83,8 +83,8 @@ proc semConstStrExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   n = it.n
   let t = skipModifier(it.typ)
   if not isStringType(t):
-    dest.shrink start
-    buildErr c, dest, it.n.info, "expected `string` but got: " & typeToString(t)
+    # the error replaces the operand and keeps it, with any error inside it
+    c.buildErrAt dest, start, "expected `string` but got: " & typeToString(t)
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e)
   endRead e
@@ -92,9 +92,10 @@ proc semConstStrExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let value = cursorAt(valueBuf, 0)
   if not isConstStringValue(value):
     if value.isTagLit and value.cursorTagId == nifpools.ErrT:
+      dest.shrink start
       dest.add valueBuf
     else:
-      buildErr c, dest, it.n.info, "expected constant string value but got: " & asNimCode(value)
+      c.buildErrAt dest, start, "expected constant string value but got: " & asNimCode(value)
   else:
     dest.shrink start
     dest.add valueBuf
