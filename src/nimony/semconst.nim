@@ -137,6 +137,7 @@ proc semConstIntExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; phas
 
 proc semConstExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let start = dest.len
+  let orig = it.n
   var phase = SemcheckBodies
   swap c.phase, phase
   semExpr c, dest, it
@@ -145,6 +146,14 @@ proc semConstExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     # `const n = sizeof(T)`: the value depends on a type parameter, so like a
     # `when` condition it stays the checked expression and each instantiation,
     # which checks the body again with `T` bound, evaluates it.
+    return
+  if classifyType(c, it.typ) == VoidT:
+    # `const c = v()` with a `void` `v`: there is no value to evaluate
+    var value = createTokenBuf()
+    for i in start..<dest.len: value.add dest[i]
+    dest.shrink start
+    c.buildErr dest, orig.info, "expression '" & asNimCode(orig) & "' has no type (or is ambiguous)",
+      beginRead(value)
     return
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e, it.typ)
