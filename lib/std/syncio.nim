@@ -351,6 +351,10 @@ proc write*(f: File; x: float) =
   s.addFloat x
   write f, s
 
+proc write*(f: File; s: cstring) =
+  ## Writes nothing for `nil`.
+  writeBytes(f, cast[pointer](s), s.len)
+
 proc fclose(f: File): int32 =
   ## `close`, returning what the OS said.
   result = 0'i32
