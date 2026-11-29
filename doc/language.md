@@ -2533,6 +2533,25 @@ reference depending on the object's size). The existing view-result
 exemptions for `sink`, `ptr`, `ref` and `varargs` first parameters are kept.
 
 
+### View types
+
+A *view type* is a type marked with the `view` pragma, such as `openArray`, or
+an alias of one. An `object` or `distinct` type that holds a view by value
+(through its fields, base object, tuple and array elements or its distinct
+base, but not behind a `ptr`, `ref` or `seq`) must be marked `view` itself:
+
+  ```nim
+  type
+    Slice {.view.} = distinct openArray[int]  # ok
+    Bad = distinct openArray[int]             # Error: must be marked `.view`
+    Span {.view.} = object
+      data: openArray[byte]
+  ```
+
+An instance of a generic type is the exception: whether `Box[T]` holds a view
+depends on `T`, so `Box[openArray[int]]` is a view type without a pragma.
+
+
 ### Future directions
 
 Later versions of Nim can be more precise about the borrowing rule with

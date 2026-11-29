@@ -1987,6 +1987,9 @@ proc holdsByValue(t: Cursor; target: SymId; visited: var HashSet[SymId]): bool =
   ## and base objects, tuple and array elements or a distinct base? Every
   ## other type, `ref` and `ptr` among them, stores its target elsewhere.
   ## A declaration whose body is not semchecked yet has no symbols to follow.
+  ## `target == SymId(0)` asks for any `.view` type instead (#3251). In a
+  ## generic body a view is also an invocation of a `.view` generic, such as
+  ## `openArray[T]`; a field of type `T` is decided per instance.
   result = false
   if t.kind == Symbol:
     let s = t.symId
@@ -1995,7 +1998,15 @@ proc holdsByValue(t: Cursor; target: SymId; visited: var HashSet[SymId]): bool =
     let res = tryLoadSym(s)
     if res.status == LacksNothing and res.decl.symKind == TypeY:
       let decl = asTypeDecl(res.decl)
+      if target == SymId(0) and hasPragma(decl.pragmas, ViewP): return true
       result = not decl.isGeneric and holdsByValue(decl.body, target, visited)
+  elif t.typeKind == InvokeT:
+    if target == SymId(0):
+      let head = t.childCursor
+      if head.kind == Symbol:
+        let res = tryLoadSym(head.symId)
+        result = res.status == LacksNothing and res.decl.symKind == TypeY and
+          hasPragma(asTypeDecl(res.decl).pragmas, ViewP)
   elif t.typeKind in {DistinctT, ArrayT, UarrayT}:
     result = holdsByValue(t.childCursor, target, visited)
   elif t.typeKind == TupleT:
@@ -2038,6 +2049,44 @@ proc semFieldDefaults(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         semFieldDefaults c, dest, n
   else:
     takeTree dest, n
+
+proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart: int;
+                     sym, ownerSym: SymId) =
+  ## An `object` or `distinct` type that holds a view by value is a view itself
+  ## and must say so with `.view`: the calling convention (see
+  ## `firstParamPassedByRef`) and the borrow rules ask the declaration, so they
+  ## never have to search a type for a view (#3251). A generic instance is the
+  ## exception: whether `Option[T]` holds a view depends on `T`, so an instance
+  ## that does gets the pragma here. The inner object of a `ref object` lives
+  ## on the heap and is not checked.
+  let body = readonlyCursorAt(dest, typeStart)
+  if body.typeKind notin {ObjectT, DistinctT} or c.refObjOwners.hasKey(sym):
+    return
+  var pragmasPos = declStart + tokenWidth(readonlyCursorAt(dest, declStart))
+  for i in 0 ..< 3: # name, export marker, generic params
+    pragmasPos += subtreeWidth(readonlyCursorAt(dest, pragmasPos))
+  let pragmas = readonlyCursorAt(dest, pragmasPos)
+  if hasPragma(pragmas, ViewP): return
+  var visited = initHashSet[SymId]()
+  if not holdsByValue(body, SymId(0), visited): return
+  if c.inTypeInst > 0:
+    var withView = createTokenBuf(8)
+    if pragmas.isDotToken:
+      withView.addParLe(PragmasU, body.info)
+    else:
+      withView.addParLe(PragmasU, pragmas.info)
+      var p = sub(pragmas)
+      while p.hasMore:
+        withView.takeTree p
+    withView.addParLe(ViewP, body.info)
+    withView.addParRi()
+    withView.addParRi()
+    dest.replace cursorAt(withView, 0), pragmasPos
+  else:
+    let info = body.info
+    dest.shrink typeStart
+    c.buildErr dest, info, "type '" & pool.symBasename(ownerSym) &
+      "' holds a view and must be marked `.view`"
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
@@ -2124,6 +2173,7 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
             c.buildErr dest, delayed.info,
               "illegal recursion in type '" & pool.symBasename(ownerSym) & "'"
         fitTypeToPragmas(c, dest, crucial, typeStart)
+        checkViewPragma(c, dest, declStart, typeStart, delayed.s.name, ownerSym)
     else:
       if n.typeKind in {RefT, PtrT}:
         var obj = n
