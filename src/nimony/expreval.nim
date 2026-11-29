@@ -2061,6 +2061,16 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
   if err:
     return @[]
   result = newSeq[uint8](s)
+  # In a set of a signed integer type a negative element occupies the bit of
+  # its unsigned bit pattern, as with the run-time constructor's cast (-1'i8 is
+  # bit 255), and `bitSetToTokens` reads it back. Elsewhere it stays unevaluated.
+  let wraps = toTypeImpl(typ.childCursor).typeKind == IntT
+  template incl(x: int64) =
+    if x >= 0 or wraps:
+      let i = if x < 0: x + s * 8 else: x
+      result[i shr 3] = result[i shr 3] or (1'u8 shl (i and 7))
+    else:
+      err = true
   var n = n
   n.into:
     skip n # skip set type
@@ -2074,19 +2084,14 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
           xb = evalOrdinal(nil, n, bits)
           skip n
         if not xa.isNaN and not xb.isNaN:
-          var i = asUnsigned(xa, err)
-          let zb = asUnsigned(xb, err)
-          while i <= zb:
-            result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
-            inc i
+          for x in asSigned(xa, err) .. asSigned(xb, err): incl x
         else:
           err = true
       else:
         let xa = evalOrdinal(nil, n, bits)
         skip n
         if not xa.isNaN:
-          let i = asUnsigned(xa, err)
-          result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
+          incl asSigned(xa, err)
         else:
           err = true
   if err:
