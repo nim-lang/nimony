@@ -1224,16 +1224,24 @@ proc matchConceptInvocation(m: var Match; f: Cursor; a: Cursor): bool =
     result = true
   else:
     let (conceptSym, args) = conceptInvocationArgs(f)
-    let conceptBody = getTypeSection(conceptSym).body
-    var bindingBufs: seq[TokenBuf] = @[]
-    let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
-    let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
-    result = true
-    for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
-      if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
-        addMissingConstraint(m, routine)
-        result = false
-    discard bindingBufs
+    # Not cached, but on the stack like a body check (`matchConceptBody`): a
+    # candidate for a requirement may itself be constrained by this concept,
+    # `func \`[]\`[T; C: Container[T]]` for `Container`'s own `[]`, and would
+    # ask the question again (issue #3266). A re-entrant question is answered
+    # "not satisfied". The arguments are not part of the key: each round asks
+    # with a fresh instance of the candidate's `T`.
+    result = enterBodyCheck(m.context, conceptSym, a)
+    if result:
+      let conceptBody = getTypeSection(conceptSym).body
+      var bindingBufs: seq[TokenBuf] = @[]
+      let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
+      let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
+      for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
+        if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
+          addMissingConstraint(m, routine)
+          result = false
+      leaveBodyCheck(m.context, conceptSym, a)
+      discard bindingBufs
 
 proc isTypevar(s: SymId): bool =
   let res = tryLoadSym(s)
