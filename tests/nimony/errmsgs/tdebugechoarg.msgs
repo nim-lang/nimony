@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tdebugechoarg.nim(7, 19) Error: cannot call a routine with side effects from a `.noSideEffect` context

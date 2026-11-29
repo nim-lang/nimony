@@ -436,6 +436,17 @@ template echo*() {.varargs.} =
     write stdout, x
   write stdout, '\n'
 
+template debugEcho*() {.varargs.} =
+  ## Same as `echo`, but usable in a `func`: it pretends to be free of side
+  ## effects, so that it can be used to debug routines marked `.noSideEffect`.
+  ## Only the printing is exempt: each argument is evaluated outside the cast.
+  for x in unpack():
+    let arg = x
+    {.cast(noSideEffect).}:
+      write stdout, arg
+  {.cast(noSideEffect).}:
+    write stdout, '\n'
+
 proc writeLine*(f: File; s: string) =
   ## Writes a string followed by `'\n'` to a file, on every platform:
   ## Windows gets no `\r\n` translation either.
