@@ -1369,7 +1369,8 @@ proc forgetShared(c: var FirContext; spared: openArray[SymId] = []) =
   ## name, which is accounted for where the write is made.
   var vars = initHashSet[VarId]() # collected first: `projectOut` edits the facts
   for i in 0 ..< c.facts.len:
-    for v in [c.facts[i].a, c.facts[i].b]:
+    for v0 in [c.facts[i].a, c.facts[i].b]:
+      let v = baseVar(v0) # `projectOut` takes the twin `-x` along with `x`
       if int(v) > 0 or int(v) <= FirstDerivedVarId: vars.incl v
   for n in c.facts.nilFacts:
     let v = if n.a == NilVarId: n.b else: n.a
@@ -2144,10 +2145,12 @@ proc impliesNoWrap(c: var FirContext; fact: LeXplusC): bool =
     extended.add query(VarId(0), v, -r.lo)
     extended.add query(v, VarId(0), r.hi)
   var seen = initHashSet[VarId]()
-  for v in [fact.a, fact.b]:
+  for v0 in [fact.a, fact.b]:
+    let v = baseVar(v0) # the type bounds `-x` too, through the mirror
     if c.typeRange.hasKey(v): seen.incl v
   for i in 0 ..< c.facts.len:
-    for v in [c.facts[i].a, c.facts[i].b]:
+    for v0 in [c.facts[i].a, c.facts[i].b]:
+      let v = baseVar(v0)
       if c.typeRange.hasKey(v): seen.incl v
   for v in seen:
     let r = c.typeRange.getOrQuit(v)
@@ -2203,7 +2206,17 @@ proc noWrap(c: var FirContext; n: Cursor): bool =
       valueBounds(c, n, lo, hi, keepWrap = true) and tLo <= lo and hi <= tHi:
     return true
   result = false
-  if n.exprKind in {AddX, SubX}:
+  if n.exprKind == NegX:
+    # `-x` stays in `T` where `x` lies in `-high(T) .. -low(T)`: `x > low(int)`
+    # for a signed type, `x == 0` for an unsigned one
+    var d = t
+    skip d # the type operand
+    let v = plainLocationVarId(c, d)
+    result = v != InvalidVarId and v != VarId(0) and
+             integerTypeBounds(c.bits, arithType(t), tLo, tHi) and
+             impliesNoWrap(c, query(VarId(0), v, tHi)) and
+             impliesNoWrap(c, query(v, VarId(0), -tLo))
+  elif n.exprKind in {AddX, SubX}:
     let isSub = n.exprKind == SubX
     var d = t
     skip d # the type operand
@@ -2224,6 +2237,18 @@ proc noWrap(c: var FirContext; n: Cursor): bool =
                integerTypeBounds(c.bits, arithType(t), tLo, tHi) and
                impliesNoWrap(c, query(va, vb, tHi)) and
                impliesNoWrap(c, query(vb, va, -tLo))
+    if not result and not isSub and k.isNaN:
+      # `a + b` of two locations stays in `T` where `a + b <= high(T)` and
+      # `low(T) <= a + b`; with the twin `-b` (`inferle`) that is
+      # `a <= -b + high(T)` and `-a <= b - low(T)`. A sum of opposite signs
+      # always fits: `rank + axis` under `0 <= rank` and `axis < 0`.
+      let va = plainLocationVarId(c, a)
+      let vb = plainLocationVarId(c, d)
+      result = va != InvalidVarId and va != VarId(0) and
+               vb != InvalidVarId and vb != VarId(0) and
+               integerTypeBounds(c.bits, arithType(t), tLo, tHi) and
+               impliesNoWrap(c, query(va, neg(vb), tHi)) and
+               impliesNoWrap(c, query(neg(va), vb, -tLo))
     if not result:
       # `a ± e` with `e` known to lie in `eLo..eHi`, `o + runeLenAt(s, o)`:
       # both ends of the step have to fit
@@ -3628,6 +3653,98 @@ proc pureOperand(c: var FirContext; n: Cursor; rd: Reading;
     return true
   result = false
 
+proc linearOperand(c: var FirContext; n: Cursor; rd: Reading;
+                   terms: var seq[VarId]; cnst: var xint; depth = 0): bool =
+  ## One side of a comparison as a sum of signed locations and a constant:
+  ## `rank + axis`, `-rank`, `a - b + 1`. A term is a location `x` or its twin
+  ## `-x` (`inferle`); `pureOperand` reads the leaves. A wrapping `+`, `-` or
+  ## unary `-` is read only where its value is the mathematical one.
+  var v = VarId(0)
+  var k = zero()
+  if pureOperand(c, n, rd, v, k):
+    if v == NilVarId: return false
+    if v != VarId(0): terms.add v
+    cnst = cnst + k
+    return true
+  if depth >= MaxLocationDepth: return false
+  if substitutes(c, n, rd.args):
+    # an argument such as `rank + axis`, read in the caller's scope
+    return linearOperand(c, rd.args.getOrQuit(peelExpr(c, n).symId), plainReading(),
+                         terms, cnst, depth+1)
+  let m = peelExpr(c, n, facts = rd.own)
+  if m.exprKind notin {AddX, SubX, NegX}: return false
+  var r = m
+  r = sub(r)
+  let wraps = typeWraps(r)
+  skip r # the type operand
+  let start = terms.len
+  var k1 = zero()
+  if not linearOperand(c, r, rd, terms, k1, depth+1): return false
+  if m.exprKind == NegX:
+    for i in start ..< terms.len: terms[i] = neg(terms[i])
+    cnst = cnst - k1
+  else:
+    skip r
+    let second = terms.len
+    var k2 = zero()
+    if not linearOperand(c, r, rd, terms, k2, depth+1): return false
+    if m.exprKind == SubX:
+      for i in second ..< terms.len: terms[i] = neg(terms[i])
+      cnst = cnst + k1 - k2
+    else:
+      cnst = cnst + k1 + k2
+  if not wraps: return true
+  # Only the facts here can rule out a wrap, and never the ones about a
+  # `result` a call site has not computed yet
+  for i in start ..< terms.len:
+    for _, rv in rd.results:
+      if baseVar(terms[i]) == rv: return false
+  if rd.args.len == 0: return noWrap(c, m)
+  var buf = createTokenBuf(16)
+  addSubstituted(buf, m, rd.args)
+  result = noWrap(c, cursorAt(buf, 0))
+
+proc linearCompare(c: var FirContext; n: Cursor; rd: Reading): LeXplusC =
+  ## The comparison `n` as `a <= b + c` once its two sides, read as signed
+  ## sums (`linearOperand`), leave at most two locations after cancelling:
+  ## `axis >= -rank` is `-rank <= axis`, `rank + axis < rank` is `axis < 0`.
+  ## A location with a coefficient other than ±1 (`x + x`) is not modelled.
+  result = LeXplusC(a: InvalidVarId, b: VarId(0), c: zero())
+  let xk = n.exprKind
+  var r = n
+  r = sub(r)
+  skip r # the type operand
+  var terms: seq[VarId] = @[]
+  var ka = zero()
+  if not linearOperand(c, r, rd, terms, ka): return result
+  skip r
+  let left = terms.len
+  var kb = zero()
+  if not linearOperand(c, r, rd, terms, kb): return result
+  # `Σ left + ka <= Σ right + kb`  <->  `Σ left - Σ right <= kb - ka`
+  for i in left ..< terms.len: terms[i] = neg(terms[i])
+  var kept: seq[VarId] = @[]
+  var gone: seq[bool] = newSeq[bool](terms.len)
+  for i in 0 ..< terms.len:
+    if not gone[i]:
+      var cancelled = false
+      for j in i+1 ..< terms.len:
+        if not gone[j]:
+          if terms[j] == neg(terms[i]):
+            gone[j] = true
+            cancelled = true
+            break
+          elif terms[j] == terms[i]:
+            return result # `2x`
+      if not cancelled: kept.add terms[i]
+  var d = kb - ka
+  if xk == LtX: d = d - createXint(1'i32)
+  case kept.len
+  of 0: result = query(VarId(0), VarId(0), d)
+  of 1: result = query(kept[0], VarId(0), d)
+  of 2: result = query(kept[0], neg(kept[1]), d)
+  else: discard "three locations: no `a <= b + c`"
+
 proc pureCompare(c: var FirContext; n: Cursor; rd: Reading;
                  wasEquality: var bool): LeXplusC =
   ## Translate one comparison of the contract into `a <= b + c`. An invalid
@@ -3647,11 +3764,13 @@ proc pureCompare(c: var FirContext; n: Cursor; rd: Reading;
   skip r # the type operand
   var va = VarId(0)
   var ka = createXint(0'i32)
-  if not pureOperand(c, r, rd, va, ka): return result
-  skip r
   var vb = VarId(0)
   var kb = createXint(0'i32)
-  if not pureOperand(c, r, rd, vb, kb): return result
+  if not pureOperand(c, r, rd, va, ka):
+    return linearCompare(c, n, rd)
+  skip r
+  if not pureOperand(c, r, rd, vb, kb):
+    return linearCompare(c, n, rd)
   # `va + ka <= vb + kb`  <->  `va <= vb + (kb - ka)`
   result = LeXplusC(a: va, b: vb, c: kb - ka)
   if xk == LtX:
@@ -4049,11 +4168,12 @@ proc snapshotOlds(c: var FirContext; n: Cursor; rd: var Reading) =
       rd.olds[key] = slot
       if loc != InvalidVarId:
         let known = c.facts.len
+        template copied(v: VarId): VarId =
+          (if v == loc: slot elif v == neg(loc): neg(slot) else: v)
         for i in 0 ..< known:
           let f = c.facts[i]
-          if f.a == loc or f.b == loc:
-            c.facts.add LeXplusC(a: (if f.a == loc: slot else: f.a),
-                                 b: (if f.b == loc: slot else: f.b), c: f.c)
+          if baseVar(f.a) == loc or baseVar(f.b) == loc:
+            c.facts.add LeXplusC(a: copied(f.a), b: copied(f.b), c: f.c)
         # ... and that the slot *is* `e` for now, which a later join can keep
         # when the copies have taken different shapes on its two sides
         c.facts.add query(slot, loc)
@@ -4842,12 +4962,32 @@ proc sumWithBoundedTerm(c: var FirContext; value: Cursor; dest: VarId): bool =
     los[i] = lo
     his[i] = hi
     result = true
+  # The sum as a whole, where the facts bound it although neither operand is
+  # bounded alone: `x = rank + axis` under `-rank <= axis` is `0 <= x`. With
+  # the twin `-b` the sum is a difference, `a + b <= k` is `a <= -b + k`.
+  var sumLo = createNaN()
+  var sumHi = createNaN()
+  let va = plainLocationVarId(c, first)
+  let vb = plainLocationVarId(c, second)
+  if va.isLocation and vb.isLocation and va != dest and vb != dest:
+    let other = if v.exprKind == AddX: neg(vb) else: vb
+    var known = snapshotFacts(c.facts)
+    for loc, r in c.declaredRange:
+      known.add query(VarId(0), loc, -r.lo)
+      known.add query(loc, VarId(0), r.hi)
+    let up = boundsFrom(known, va, mirrored = true)          # a <= other + k
+    if up.hasKey(other): sumHi = up.getOrQuit(other)
+    let down = boundsFrom(known, neg(va), mirrored = true)   # -a <= -other + k
+    if down.hasKey(neg(other)): sumLo = -down.getOrQuit(neg(other))
+    if not (sumLo.isNaN and sumHi.isNaN): result = true
   if result:
     projectOut(c.facts, dest)
     for i in 0 ..< orientations:
       if ys[i] != InvalidVarId:
         if not los[i].isNaN: c.facts.add query(ys[i], dest, -los[i])  # y + lo <= x
         if not his[i].isNaN: c.facts.add query(dest, ys[i], his[i])   # x <= y + hi
+    if not sumLo.isNaN: c.facts.add query(VarId(0), dest, -sumLo)   # lo <= x
+    if not sumHi.isNaN: c.facts.add query(dest, VarId(0), sumHi)    # x <= hi
 
 proc locationIsComputed(c: var FirContext; n: Cursor): bool =
   ## Whether the address of the location `n` is read from memory rather than
@@ -5639,18 +5779,35 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     while n.hasMore:
       scanLoopWrites(c, n, w)
 
+proc movesAs(w: LoopWrites; v: VarId; kind: var IvKind): bool =
+  ## Does the loop write the location `v` is about, and which way does `v`
+  ## move then? The twin `-x` moves against `x`, and `0 <= x` bounds it not
+  ## at all.
+  let b = baseVar(v)
+  result = w.kinds.hasKey(b)
+  if result:
+    kind = w.kinds.getOrDefault(b)
+    if isNeg(v):
+      kind = case kind
+             of ivIncreasing: ivDecreasing
+             of ivDecreasing: ivIncreasing
+             else: ivUnknown
+
 proc isLoopInvariant(c: FirContext; w: LoopWrites; f: LeXplusC): bool =
   ## `a <= b + c` survives the loop when nothing the body does can break it:
   ## `a` may only move down and `b` may only move up.
-  if w.opaque and (int(f.a) <= FirstDerivedVarId or int(f.b) <= FirstDerivedVarId):
+  if w.opaque and (int(baseVar(f.a)) <= FirstDerivedVarId or
+                   int(baseVar(f.b)) <= FirstDerivedVarId):
     # An unattributable write may have hit any derived location.
     return false
-  let aMoves = w.kinds.hasKey(f.a)
-  let bMoves = w.kinds.hasKey(f.b)
+  var aKind = ivUnknown
+  var bKind = ivUnknown
+  let aMoves = movesAs(w, f.a, aKind)
+  let bMoves = movesAs(w, f.b, bKind)
   if not aMoves and not bMoves: return true
-  if aMoves and w.kinds.getOrDefault(f.a) != ivDecreasing: return false
+  if aMoves and aKind != ivDecreasing: return false
   if bMoves:
-    case w.kinds.getOrDefault(f.b)
+    case bKind
     of ivIncreasing: discard "a lower bound on a rising value still holds"
     of ivNonNegative:
       # Only `0 <= b` itself survives, not a bound above zero.
@@ -5705,7 +5862,7 @@ proc forgetWrites(c: var FirContext; w: LoopWrites) =
 proc factsMention(c: FirContext; v: VarId): bool =
   result = false
   for i in 0 ..< c.facts.len:
-    if c.facts[i].a == v or c.facts[i].b == v: return true
+    if baseVar(c.facts[i].a) == v or baseVar(c.facts[i].b) == v: return true
 
 proc revokeProofs(c: var FirContext; mark: int) =
   ## Takes back what was proven since `mark` of `proofLog`.

@@ -64,15 +64,74 @@ proc snapshotFacts*(f: Facts): Facts =
   ## states must coexist (the `merge` at a real confluence), never per frame.
   Facts(x: f.x, nils: f.nils)
 
+# --- Signed variables ---
+#
+# A fact `a <= b + c` relates two *differences*. Sums are out of its reach:
+# `0 <= rank + axis` is no `a <= b + c` of two locations. The classic remedy
+# (the octagon domain, UTVPI constraints) is to give every location `x` a twin
+# `¬x` that stands for `-x`: the sum is then the difference `¬rank <= axis`.
+# Every fact `a <= b + c` also states its *mirror* `¬b <= ¬a + c` (multiply
+# by -1), so the closure walks both; only one of the two is stored
+# (`canonical`), which keeps a fact and its mirror from being two facts to the
+# join and the deduplication. `¬0` is `0`, and `¬¬x` is `x`.
+#
+# The twin is `x` with `NegBit` flipped. A location's id is a `SymId` (well
+# below 2^30) or a derived id counting down from -2, so the flipped bit cannot
+# collide with another location's.
+
+const
+  NegBit = 1'i32 shl 30
+
+proc isNeg*(v: VarId): bool {.inline.} =
+  ## Is `v` the twin `¬x` of a location `x`?
+  let i = int32(v)
+  if v == VarId(0) or v == InvalidVarId or v == NilVarId: false
+  elif i >= 0'i32: (i and NegBit) != 0'i32
+  else: (i and NegBit) == 0'i32
+
+proc neg*(v: VarId): VarId {.inline.} =
+  ## `-v`: the twin of a location, or the location of a twin.
+  assert v != InvalidVarId and v != NilVarId
+  result = if v == VarId(0): v else: VarId(int32(v) xor NegBit)
+
+proc baseVar*(v: VarId): VarId {.inline.} =
+  ## The location `v` is about: `x` for both `x` and `¬x`.
+  result = if isNeg(v): neg(v) else: v
+
+proc mirror*(f: LeXplusC): LeXplusC {.inline.} =
+  ## `a <= b + c` read with every side negated: `¬b <= ¬a + c`.
+  LeXplusC(a: neg(f.b), b: neg(f.a), c: f.c)
+
+proc hasNeg*(f: LeXplusC): bool {.inline.} = isNeg(f.a) or isNeg(f.b)
+
+proc canonical*(f: LeXplusC): LeXplusC =
+  ## The one of `f` and its mirror that is stored: the one with fewer twins in
+  ## it, so `¬x <= ¬y + c` is kept as `y <= x + c` and a plain fact as itself.
+  ## A tie (`¬x <= y + c` against `¬y <= x + c`) goes to the smaller ids.
+  result = f
+  if f.a != NilVarId and f.b != NilVarId and f.a != InvalidVarId and
+      f.b != InvalidVarId and hasNeg(f):
+    let m = mirror(f)
+    let nf = ord(isNeg(f.a)) + ord(isNeg(f.b))
+    let nm = ord(isNeg(m.a)) + ord(isNeg(m.b))
+    if nm < nf or (nm == nf and (int32(m.a) < int32(f.a) or
+        (m.a == f.a and int32(m.b) < int32(f.b)))):
+      result = m
+
 proc isValid*(x: LeXplusC): bool {.inline.} =
   result = x.a != InvalidVarId and x.b != InvalidVarId and not isNaN(x.c)
 
 proc len*(f: Facts): int {.inline.} = f.x.len
 proc `[]`*(f: Facts; i: int): lent LeXplusC {.inline.} = f.x[i]
 
+proc `$`*(v: VarId): string =
+  result = if v == VarId(0): "0"
+           elif isNeg(v): "-v" & $int(neg(v))
+           else: "v" & $int(v)
+
 proc `$`*(f: LeXplusC): string =
-  let a = if f.a == VarId(0): "0" else: "v" & $f.a.int
-  let b = if f.b == VarId(0): "0" else: "v" & $f.b.int
+  let a = $f.a
+  let b = $f.b
   result = a & " <= " & b & " + " & $f.c
 
 proc shrink*(f: var Facts; newLen: int) {.inline.} =
@@ -163,7 +222,7 @@ proc nilFactAt(f: Facts; v: LeXplusC): int =
 
 proc add*(f: var Facts; elem: LeXplusC) =
   if elem.a != NilVarId and elem.b != NilVarId:
-    f.jAppend elem
+    f.jAppend canonical(elem)
   else:
     let n = nilFact(elem)
     if n.isValid and nilFactAt(f, n) < 0: f.jAppend(n, nils = true)
@@ -190,7 +249,7 @@ proc restore*(f: var Facts; r: RestorePoint) =
 
 proc addLeFact*(f: var Facts; a, b: VarId; c: xint = createXint(0'i64)) =
   # add to the knowledge base that `a <= b + c`.
-  f.jAppend LeXplusC(a: a, b: b, c: c)
+  f.jAppend canonical(LeXplusC(a: a, b: b, c: c))
 
 proc query*(a, b: VarId; c: xint = createXint(0'i64)): LeXplusC =
   result = LeXplusC(a: a, b: b, c: c)
@@ -227,46 +286,52 @@ proc negateFacts*(f: var Facts; start: int) =
 proc variableChangedByDiff*(f: var Facts; x: VarId; diff: xint) =
   ## After `x += diff` (a known constant) every bound on `x` shifts by it:
   ## `x <= b + c` becomes `x <= b + c + diff`, `a <= x + c` becomes
-  ## `a <= x + c - diff`. A shift that overflows `xint` (NaN) bounds
-  ## nothing any more and the fact is dropped — as `variableMovedWithin`
-  ## does for an unknown end — rather than stored invalid, where the next
-  ## `join`/`implies` would assert on it. Seen with `result = by - ay;
-  ## result = result - 1` after a guard: the subtraction leaves a vacuous
-  ## `0 <= result + high(xint)`, and `high + 1` is NaN (#2535).
+  ## `a <= x + c - diff`, and the twin `¬x` moves by `-diff`. A shift that
+  ## overflows `xint` (NaN) bounds nothing any more and the fact is dropped —
+  ## as `variableMovedWithin` does for an unknown end — rather than stored
+  ## invalid, where the next `join`/`implies` would assert on it. Seen with
+  ## `result = by - ay; result = result - 1` after a guard: the subtraction
+  ## leaves a vacuous `0 <= result + high(xint)`, and `high + 1` is NaN (#2535).
+  let nx = neg(x)
+  template shift(v: VarId): xint =
+    (if v == x: diff elif v == nx: -diff else: zero())
   var i = 0
   while i < f.x.len:
     let v = f.x[i]
-    if v.a == x and v.b == x:
+    if v.a == v.b or baseVar(v.a) != x and baseVar(v.b) != x:
       inc i  # x <= x + c <-> x+1 <= x+1 + c
-    elif v.a == x or v.b == x:
+    else:
       var w = v
-      w.c = if v.a == x: v.c + diff else: v.c - diff
+      # `a + sa <= b + sb + c` for the new values is `a <= b + c + sa - sb`
+      w.c = v.c + shift(v.a) - shift(v.b)
       if w.c.isNaN: f.jSwapRemove i
       else:
         f.jSet i, w
         inc i
-    else:
-      inc i
 
 proc variableMovedWithin*(f: var Facts; x: VarId; lo, hi: xint) =
   ## After `x += d` with `lo <= d <= hi` (either end may be unknown, NaN):
   ## an upper bound on `x` loosens by `hi`, a lower bound by `lo`, and a bound
-  ## whose end is unknown is gone. So is one whose shifted constant overflows
-  ## `xint` (NaN), as in `variableChangedByDiff` (#2672).
+  ## whose end is unknown is gone. The twin `¬x` moves by `-hi .. -lo`. So is
+  ## one whose shifted constant overflows `xint` (NaN), as in
+  ## `variableChangedByDiff` (#2672).
+  let nx = neg(x)
+  template most(v: VarId): xint =
+    (if v == x: hi elif v == nx: -lo else: zero())
+  template least(v: VarId): xint =
+    (if v == x: lo elif v == nx: -hi else: zero())
   var i = 0
   while i < f.x.len:
     let v = f.x[i]
-    if v.a == x and v.b == x:
+    if v.a == v.b or baseVar(v.a) != x and baseVar(v.b) != x:
       inc i
-    elif v.a == x or v.b == x:
+    else:
       var w = v
-      w.c = if v.a == x: v.c + hi else: v.c - lo
+      w.c = v.c + most(v.a) - least(v.b)
       if w.c.isNaN: f.jSwapRemove i
       else:
         f.jSet i, w
         inc i
-    else:
-      inc i
 
 proc spreadNils*(f: var Facts; about = InvalidVarId)
 
@@ -274,7 +339,7 @@ proc invalidateFactsAbout*(f: var Facts; x: VarId) =
   spreadNils(f, x)  # what was known about `x`'s value stays true of its equals
   var i = 0
   while i < f.x.len:
-    if f.x[i].a == x or f.x[i].b == x:
+    if baseVar(f.x[i].a) == x or baseVar(f.x[i].b) == x:
       f.jSwapRemove i        # order-independent; element swapped into i rechecked
     else:
       inc i
@@ -284,6 +349,7 @@ proc invalidateFactsAbout*(f: var Facts; x: VarId) =
     else: inc i
 
 proc simpleImplies(facts: Facts; v: LeXplusC): bool =
+  let v = canonical(v)
   for f in facts.x:
     if f.a == v.a and f.b == v.b:
       # if we know that  a <= b + 3 we can infer that a <= b + 4
@@ -296,33 +362,47 @@ proc simpleImplies(facts: Facts; v: LeXplusC): bool =
   Use Bellman-Ford for shortest path (handles negative weights).
 ]#
 
-proc boundsFrom*(facts: Facts; v: VarId; reverse = false): Table[VarId, xint] =
+proc anyNeg(facts: Facts): bool =
+  result = false
+  for f in facts.x:
+    if hasNeg(f): return true
+
+proc boundsFrom*(facts: Facts; v: VarId; reverse = false;
+                 mirrored = false): Table[VarId, xint] =
   ## For every `x` a chain of facts connects `v` to, the tightest `c` found
   ## with `v <= x + c` (with `reverse`: `x <= v + c`). Each entry is the weight
   ## of an actual chain, so it is implied even where the search stops before it
   ## converges — contradictory facts form a negative cycle.
+  ##
+  ## Every fact is walked as itself and as its mirror once a twin is in play:
+  ## in a fact, at `v` or wherever `mirrored` says the caller is going. Without
+  ## one the mirror edges only retrace the plain ones backwards.
   result = initTable[VarId, xint]()
   result[v] = createXint(0'i64)
-  let maxIter = max(facts.x.len, 1) * 2  # enough for longest path
+  let both = mirrored or isNeg(v) or anyNeg(facts)
+  let edges = if both: 2 else: 1
+  let maxIter = max(facts.x.len * edges, 1) * 2  # enough for longest path
   for _ in 0 ..< maxIter:
     var changed = false
-    for f in facts.x:
-      let src = if reverse: f.b else: f.a
-      let dst = if reverse: f.a else: f.b
-      if src in result:
-        let newDist = result.getOrDefault(src) + f.c
-        # A sum past `xint`'s range bounds nothing. Recording it anyway would
-        # be worse than useless: NaN compares false against everything, so a
-        # real, tighter chain found later could never replace it — and which
-        # chain is found first depends on the order of the facts.
-        if newDist.isNaN: continue
-        if dst notin result or newDist < result.getOrDefault(dst):
-          result[dst] = newDist
-          changed = true
+    for f0 in facts.x:
+      for e in 0 ..< edges:
+        let f = if e == 0: f0 else: mirror(f0)
+        let src = if reverse: f.b else: f.a
+        let dst = if reverse: f.a else: f.b
+        if src in result:
+          let newDist = result.getOrDefault(src) + f.c
+          # A sum past `xint`'s range bounds nothing. Recording it anyway would
+          # be worse than useless: NaN compares false against everything, so a
+          # real, tighter chain found later could never replace it — and which
+          # chain is found first depends on the order of the facts.
+          if newDist.isNaN: continue
+          if dst notin result or newDist < result.getOrDefault(dst):
+            result[dst] = newDist
+            changed = true
     if not changed: break
 
 proc complexImplies(facts: Facts; v: LeXplusC): bool =
-  let dist = boundsFrom(facts, v.a)
+  let dist = boundsFrom(facts, v.a, mirrored = hasNeg(v))
   result = v.b in dist and dist.getOrDefault(v.b) <= v.c
 
 proc intImplies(facts: Facts; v: LeXplusC): bool =
@@ -372,19 +452,23 @@ proc implies*(facts: Facts; v: LeXplusC): bool =
 
 proc chainsThrough*(f: Facts; x: VarId): seq[LeXplusC] =
   ## The one-step chains `a <= x + c1`, `x <= b + c2` give past `x`:
-  ## `a <= b + (c1 + c2)`, for `a` and `b` other than `x`.
+  ## `a <= b + (c1 + c2)`, for `a` and `b` other than `x`. A fact about the
+  ## twin `¬x` is read as its mirror, which is about `x`.
   result = @[]
   var ins: seq[LeXplusC] = @[]
   var outs: seq[LeXplusC] = @[]
-  for v in f.x:
-    if v.a == x and v.b != x: outs.add v
+  let nx = neg(x)
+  for v0 in f.x:
+    let v = if v0.a == nx or v0.b == nx: mirror(v0) else: v0
+    if v.a == nx or v.b == nx: discard "about `x` and `-x` at once"
+    elif v.a == x and v.b != x: outs.add v
     elif v.b == x and v.a != x: ins.add v
   if ins.len * outs.len <= 64:
     for i in ins:
       for o in outs:
         let sum = i.c + o.c
         if i.a != o.b and not sum.isNaN:   # a sum past `xint`'s range bounds nothing
-          result.add LeXplusC(a: i.a, b: o.b, c: sum)
+          result.add canonical(LeXplusC(a: i.a, b: o.b, c: sum))
 
 proc projectOut*(f: var Facts; x: VarId) =
   ## Forget `x` but keep what it connected: `a <= x + c1` and `x <= b + c2`
@@ -426,6 +510,7 @@ proc merge*(x: Facts; xstart: int; y: Facts; negate: bool): Facts =
         var ya = y[j]
         if negate:
           ya.negateFact()
+          ya = canonical(ya)
         if x[i].a == ya.a and x[i].b == ya.b:
           consider(best, x[i].a, x[i].b, max(x[i].c, ya.c))
 
@@ -448,11 +533,11 @@ proc tightest(f: Facts): Table[(VarId, VarId), xint] =
       result[key] = x.c
 
 proc derivedBound(f: Facts; chains: var Table[VarId, Table[VarId, xint]];
-                  a, b: VarId): xint =
+                  a, b: VarId; mirrored: bool): xint =
   ## The tightest `c` a chain of `f` gives for `a <= b + c`, NaN if none does.
   ## `chains` caches `boundsFrom` per start: a join asks about the same `a`
   ## (the constant 0 above all) many times.
-  if a notin chains: chains[a] = boundsFrom(f, a)
+  if a notin chains: chains[a] = boundsFrom(f, a, mirrored = mirrored)
   let dist = chains.getOrDefault(a)
   result = if b in dist: dist.getOrDefault(b) else: createNaN()
 
@@ -473,18 +558,20 @@ proc join*(x, y: Facts): Facts =
     if nilFactAt(cy, n) >= 0: result.nils.add n
   let bx = tightest(x)
   let by = tightest(y)
+  # a twin on either side may be what a chain of the other one reaches
+  let mirrored = anyNeg(x) or anyNeg(y)
   var chainsX = initTable[VarId, Table[VarId, xint]]()
   var chainsY = initTable[VarId, Table[VarId, xint]]()
   for key, c in bx:
     if key in by:
       result.x.add LeXplusC(a: key[0], b: key[1], c: max(c, by.getOrDefault(key)))
     else:
-      let d = derivedBound(y, chainsY, key[0], key[1])
+      let d = derivedBound(y, chainsY, key[0], key[1], mirrored)
       if not d.isNaN:
         result.x.add LeXplusC(a: key[0], b: key[1], c: max(c, d))
   for key, c in by:
     if key notin bx:
-      let d = derivedBound(x, chainsX, key[0], key[1])
+      let d = derivedBound(x, chainsX, key[0], key[1], mirrored)
       if not d.isNaN:
         result.x.add LeXplusC(a: key[0], b: key[1], c: max(c, d))
 
