@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tconvundeclared.nim(4, 17) Error: undeclared identifier: zzz
