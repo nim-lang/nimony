@@ -21,7 +21,8 @@
 ##   template or macro parameter.
 ## - `varargs` is a parameter type.
 ## - A type class (`SomeInteger`, `int or float`, a concept, bare `typedesc`)
-##   is a generic constraint; the parameter case is checked in `semdecls`.
+##   is a generic constraint or a template or macro parameter or return type;
+##   `semdecls` reports a routine's type class parameter with a better message.
 ##
 ## Views are not restricted here: holding one by value needs `.view` (see
 ## `semdecls.checkViewPragma`), and a view on the heap is an open question.
@@ -59,9 +60,9 @@ proc posName(pos: TypePos): string =
   of PosGenericArg: "a generic argument"
   of PosYieldElem: "an element type"
 
-proc isConceptSym(t: Cursor): bool =
-  result = false
-  if t.isSymbol:
+proc isTypeClass*(t: Cursor): bool =
+  result = t.typeKind in {TypekindT, OrT, AndT, NotT}
+  if not result and t.isSymbol:
     let res = tryLoadSym(t.symId)
     if res.status == LacksNothing and res.decl.symKind == TypeY:
       let decl = asTypeDecl(res.decl)
@@ -121,12 +122,6 @@ proc walk(t: Cursor; pos: TypePos; routine: SymKind; err: var TypeError) =
         discard
       else:
         walk elem, PosElem, routine, err
-  of TypekindT, OrT, AndT, NotT:
-    # A type class. As a parameter type `semdecls` already reports it with a
-    # better message; templates and macros take it as an argument constraint.
-    if pos notin {PosParam, PosTypeDecl} and
-        not (pos == PosReturn and routine in MetaRoutines):
-      fail t, pos, err
   of OwnedT, NiltT:
     walk t.childCursor, pos, routine, err
   of PtrT, RefT, ArrayT, UarrayT, SetT, DistinctT:
@@ -146,8 +141,8 @@ proc walk(t: Cursor; pos: TypePos; routine: SymKind; err: var TypeError) =
   of ProctypeT, ItertypeT:
     walkProcType t, err
   else:
-    if t.isSymbol and pos in {PosLocal, PosField, PosReturn, PosElem} and
-        isConceptSym(t):
+    if pos != PosTypeDecl and isTypeClass(t) and
+        not (pos in {PosParam, PosReturn} and routine in MetaRoutines):
       fail t, pos, err
 
 proc checkTypeAllowed*(t: Cursor; pos: TypePos; routine: SymKind): TypeError =

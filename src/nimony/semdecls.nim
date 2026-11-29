@@ -335,23 +335,9 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   ## A parameter type that would make its routine an implicit generic: a bare
   ## type class (`enum`, `typedesc`), or for a routine that is compiled (not a
   ## template or macro, where it is a mere constraint on the argument) a
-  ## union/intersection/negation class such as `int or float` or a named one
-  ## like `SomeInteger` (#3135).
-  if typ.typeKind == TypekindT:
-    result = true
-  elif routine in {TemplateY, MacroY}:
-    result = false
-  elif typ.typeKind in {OrT, AndT, NotT}:
-    result = true
-  elif typ.isSymbol:
-    result = false
-    let res = tryLoadSym(typ.symId)
-    if res.status == LacksNothing:
-      let decl = asTypeDecl(res.decl)
-      result = decl.kind == TypeY and decl.typevars.isDotToken and
-        decl.body.typeKind in {OrT, AndT, NotT}
-  else:
-    result = false
+  ## union/intersection/negation class such as `int or float`, a named one
+  ## like `SomeInteger` (#3135) or a concept.
+  typ.typeKind == TypekindT or (routine notin {TemplateY, MacroY} and isTypeClass(typ))
 
 proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
                           pos: TypePos; routine: SymKind; typeStart: int;

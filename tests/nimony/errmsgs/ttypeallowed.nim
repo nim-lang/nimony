@@ -39,3 +39,7 @@ template t2(): typedesc = int
 iterator it1(s: var seq[int]): (int, var int) =
   yield (0, s[0])
 var o: proc (x: var int): var int
+template t3(x: C): C = x
+var q: Box[C]
+proc p7(): (C, int) = discard
+proc p8(x: C) = discard
