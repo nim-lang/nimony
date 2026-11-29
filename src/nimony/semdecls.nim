@@ -2119,24 +2119,24 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
   if hasPragma(pragmas, ViewP): return
   var visited = initHashSet[SymId]()
   if not holdsByValue(body, SymId(0), visited): return
-  if c.inTypeInst > 0:
-    var withView = createTokenBuf(8)
-    if pragmas.isDotToken:
-      withView.addParLe(PragmasU, body.info)
-    else:
-      withView.addParLe(PragmasU, pragmas.info)
-      var p = sub(pragmas)
-      while p.hasMore:
-        withView.takeTree p
-    withView.addParLe(ViewP, body.info)
-    withView.addParRi()
-    withView.addParRi()
-    dest.replace cursorAt(withView, 0), pragmasPos
+  # the error goes into the pragmas too: the body stays, so uses of the
+  # type do not report follow-up errors
+  var newPragmas = createTokenBuf(8)
+  if pragmas.isDotToken:
+    newPragmas.addParLe(PragmasU, body.info)
   else:
-    let info = body.info
-    dest.shrink typeStart
-    c.buildErr dest, info, "type '" & pool.symBasename(ownerSym) &
+    newPragmas.addParLe(PragmasU, pragmas.info)
+    var p = sub(pragmas)
+    while p.hasMore:
+      newPragmas.takeTree p
+  if c.inTypeInst > 0:
+    newPragmas.addParLe(ViewP, body.info)
+    newPragmas.addParRi()
+  else:
+    c.buildErr newPragmas, body.info, "type '" & pool.symBasename(ownerSym) &
       "' holds a view and must be marked `.view`"
+  newPragmas.addParRi()
+  dest.replace cursorAt(newPragmas, 0), pragmasPos
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
