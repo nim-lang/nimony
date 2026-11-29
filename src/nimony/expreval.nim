@@ -722,16 +722,20 @@ proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; inf
     result.addSubtree elementTyp
 
   let bitCount = x.len * 8
-  var start = -1 # first element of the run being collected, -1 outside of a run
-  for val in 0 ..< bitCount:
-    if (x[val shr 3] and (1'u8 shl (val and 7))) != 0:
-      if start < 0: start = val
-    elif start >= 0:
+  # A signed element type keeps its negative half in the upper bits (see
+  # `evalBitSetImpl`), so its elements are walked from the most negative one.
+  let first = if toTypeImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
+  var start = first - 1 # first element of the run being collected, below `first` outside of a run
+  for val in first ..< first + bitCount:
+    let bit = if val < 0: val + bitCount else: val
+    if (x[bit shr 3] and (1'u8 shl (bit and 7))) != 0:
+      if start < first: start = val
+    elif start >= first:
       runToTokens result, start, val - 1, elementTyp
-      start = -1
-  if start >= 0:
+      start = first - 1
+  if start >= first:
     # the run reaches the last bit, so no zero bit ended it
-    runToTokens result, start, bitCount - 1, elementTyp
+    runToTokens result, start, first + bitCount - 1, elementTyp
 
   result.addParRi
 

@@ -124,3 +124,9 @@ block negativeelements:
   assert a == {x}
   assert card(r) == 5
   assert x in r
+
+block negativefold:
+  const a = {-1'i8} + {2'i8}
+  const t = -1'i8 in a
+  assert t
+  assert card(a) == 2
