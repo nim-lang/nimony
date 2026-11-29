@@ -474,6 +474,24 @@ proc matchTypeConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
     result = matchConceptBody(m, SymId(0), f, a)
     skip f
   of TypekindT:
+    # A deferred type plugin may not know its result kind while one of its
+    # arguments is still generic. Keep the generic candidate viable here;
+    # instantiating the containing type substitutes the arguments and reruns
+    # the plugin, after which this same constraint is checked against the
+    # concrete result.
+    var deferredGenericPlugin =
+      a.typeKind == PluginCallT and containsGenericParams(a)
+    if not deferredGenericPlugin and a.kind == TagLit and
+        a.exprKind == CallX and containsGenericParams(a):
+      var pluginHead = a
+      inc pluginHead
+      if pluginHead.isSymbol:
+        let pluginSym = tryLoadSym(pluginHead.symId)
+        if pluginSym.status == LacksNothing and
+            pluginSym.decl.symKind in RoutineKinds:
+          deferredGenericPlugin =
+            extractPragma(asRoutine(pluginSym.decl).pragmas, PluginP).hasMore
+
     var aTag = a
     if aTag.typeKind == InvokeT:
       inc aTag
@@ -493,7 +511,8 @@ proc matchTypeConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
       inc aTag
     f.into:
       assert f.isTagLit
-      result = resolvable and aTag.isTagLit and f.cursorTagId == aTag.cursorTagId
+      result = deferredGenericPlugin or
+        (resolvable and aTag.isTagLit and f.cursorTagId == aTag.cursorTagId)
       skip f # the empty `(tag)` child
   of OrdinalT:
     case a.typeKind
