@@ -1,1 +1,2 @@
 tests/nimony/errmsgs/taddrnotlvalue.nim(5, 8) Error: invalid expression for `addr` operation: f()
+tests/nimony/errmsgs/taddrnotlvalue.nim(7, 19) Error: invalid expression for `addr` operation: float64(x)
