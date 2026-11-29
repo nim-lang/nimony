@@ -277,7 +277,10 @@ proc getErrorMsg*(m: Match): string =
     "expression is not a mutable lvalue, cannot be passed to " &
       typeToString(m.error.expected) & " parameter"
   of UnhandledTypeBug:
-    "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
+    if m.error.expected.typeKind == ErrT:
+      "invalid parameter type" # reported where the parameter is declared
+    else:
+      "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
   of MismatchBug:
     "BUG: expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of MissingExplicitGenericParameter:
