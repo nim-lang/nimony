@@ -349,9 +349,10 @@ Import `std/hashes` when you write a `hash` for your own key type, or
 need `Hash`, `!&` and `!$` by name.
 
 `Table` uses a hybrid strategy: **linear scan for ≤ 4 entries**, and a
-hash table with open addressing for larger sizes. Small tables have no
-hashing overhead at all. The dense pair sequence keeps iteration in
-insertion order until a `del`, `pop` or `take`, which moves the last pair
+hash table with open addressing for larger sizes. Small tables skip
+hashing, unless they were larger once: `del` keeps the index. The dense
+pair sequence keeps iteration in insertion order until a `del`, `pop` or
+`take`, which moves the last pair
 into the gap (`OrderedTable` keeps the order); the optional index maps
 hashes to pair positions.
 `Table` equality compares contents regardless of insertion order;
