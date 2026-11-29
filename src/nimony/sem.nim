@@ -960,6 +960,12 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
         addMaybeBaseobjConv(c, dest, m, beforeExpr)
       else:
         c.typeMismatch dest, info, arg.typ, destType
+  # "`T(a)` is an L-value if `a` is an L-value and
+  # `typeEqualsOrDistinct(T, typeof(a))` holds": such a conversion is the
+  # location-preserving `(dconv ...)`, as in the `isDistinct` branch
+  if sameTrees(destBase, srcBase) and isAddressable(arg.n) and
+      dest[beforeExpr].exprKind == ConvX:
+    setTagAt(dest, beforeExpr, TagId(DconvX)) # keeps the sealed jump
 
 proc isCastableType(t: TypeCursor): bool =
   const IntegralTypes = {FloatT, CharT, IntT, UIntT, BoolT, PointerT, CstringT,
@@ -6232,7 +6238,7 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     var isDistinct = false
     let destBase = skipDistinct(destType, isDistinct)
     let srcBase = skipDistinct(x.typ, isDistinct)
-    if not isDistinct:
+    if not isDistinct and not sameTrees(destBase, srcBase):
       shrink dest, beforeExpr
       c.buildErr dest, info, "`dconv` operation only valid for type conversions involving `distinct` types"
     else:
