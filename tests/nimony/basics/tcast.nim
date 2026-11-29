@@ -105,3 +105,9 @@ assert cast[float](cast[DF](seven)) == cast[float](seven)
 assert cast[E3](denorm) == e2
 assert cast[R100](denorm) == 2
 assert cast[int64](DF(denorm)) == 2
+
+# The same holds for a `sink` parameter.
+proc sinkToFloat(x: sink int): float = cast[float](x)
+proc sinkToInt(x: sink float): int = cast[int](x)
+assert cast[uint64](sinkToFloat(2)) == 2'u64
+assert sinkToInt(denorm) == 2
