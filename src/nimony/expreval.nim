@@ -693,24 +693,17 @@ template evalBitnot(c0: var EvalContext; n: var Cursor) {.dirty.} =
     cannotEval orig
 
 proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
-  case typ.typeKind
-  of IT:
+  case toTypeImpl(typ).typeKind
+  of IntT, EnumT, HoleyEnumT, AnumT:
     result.addIntLit x
-  of UT:
+  of UIntT:
     result.addUIntLit uint x
-  of CT:
+  of CharT:
     result.addCharLit(char x, NoLineInfo)
+  of BoolT:
+    result.addParPair(if x != 0: TrueX else: FalseX)
   else:
-    var hasError = true
-    if typ.isSymbol:
-      let sym = tryLoadSym(typ.symId)
-      if sym.status == LacksNothing:
-        var local = asTypeDecl(sym.decl)
-        if local.kind == TypeY and local.body.typeKind in {EnumT, HoleyEnumT, AnumT}:
-          hasError = false
-          result.addIntLit x
-    if hasError:
-      assert false, "Got unexpected type: " & toString(typ)
+    assert false, "Got unexpected type: " & toString(typ)
 
 proc runToTokens(result: var TokenBuf; first, last: int; elementTyp: Cursor) =
   ## Emits the elements `first..last`: one by one for a short run, as a range otherwise.

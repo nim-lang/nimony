@@ -109,3 +109,9 @@ block:
 
   assert s1 == 4
   assert s2 == 5
+
+block boolsets:
+  const b = {true} + {false}
+  const c = b - {true}
+  assert card(b) == 2
+  assert c == {false}
