@@ -485,10 +485,13 @@ proc genKeepOverflow(c: var GeneratedCode; n: var Cursor) =
             if bits == 64 or (bits == -1 and c.bits == 64):
               gcc.add "ll"
               isLongLong = true
-            elif (bits == 8 or bits == 16) and prefix == "__builtin_":
+            elif (bits == 8 or bits == 16 or bits == 32 or bits == -1) and
+                prefix == "__builtin_":
               # `__builtin_[su]add_overflow` stores an `int` through its
               # pointer; the type-generic builtin stores the narrow type and
-              # reports an overflow of that type
+              # reports an overflow of that type. 32 bits too: `NI32` is
+              # `int32_t`, which is `long`, not `int`, on newlib's
+              # arm-none-eabi, and GCC 14 rejects the `long*` as an `int*`.
               gcc = prefix & opName
             inc n
           else:
