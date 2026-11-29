@@ -79,7 +79,12 @@ proc semConstBoolExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; all
 proc semConstStrExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let start = dest.len
   var it = Item(n: n, typ: c.types.autoType)
+  # a signature's pragma is checked before routine bodies; its argument is
+  # typed as fully as a `const` value: `{.importc: "a" & "bs".}`
+  var phase = SemcheckBodies
+  swap c.phase, phase
   semExpr c, dest, it
+  swap c.phase, phase
   n = it.n
   let t = skipModifier(it.typ)
   if not isStringType(t):
