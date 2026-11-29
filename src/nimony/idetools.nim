@@ -21,11 +21,16 @@ proc lineInfoMatch*(info, toTrack: NifLineInfo; tokenLen: int): bool =
     if t.col > i.col + tokenLen: return false
   return true
 
+var reported = initHashSet[(SymId, int, int32, int32)]()
+  ## Uses that sem drops from its output are also recorded in the module's
+  ## trailing `(comment …)` section; report each source position only once.
+
 proc foundSymbol(n: Cursor; mode: TrackMode) =
   # format that is compatible with nimsuggest's in the hope it helps:
   let info = n.info
   if info.file.isValid:
-    if (n.isSymbol and mode == TrackUsages) or (n.isSymbolDef and mode == TrackDef):
+    if ((n.isSymbol and mode == TrackUsages) or (n.isSymbolDef and mode == TrackDef)) and
+        not reported.containsOrIncl((n.symId, int(info.file), info.line, info.col)):
       var r = (if n.isSymbol: "use\t" else: "def\t")
       r.add "\t" # unknown symbol kind
       r.add pool.symString(n.symId)
