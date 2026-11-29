@@ -21,16 +21,13 @@ proc lineInfoMatch*(info, toTrack: NifLineInfo; tokenLen: int): bool =
     if t.col > i.col + tokenLen: return false
   return true
 
-var reported = initHashSet[(SymId, int, int32, int32)]()
+proc foundSymbol(n: Cursor; mode: TrackMode; reported: var HashSet[string]) =
   ## Uses that sem drops from its output are also recorded in the module's
-  ## trailing `(comment …)` section; report each source position only once.
-
-proc foundSymbol(n: Cursor; mode: TrackMode) =
+  ## trailing `(comment …)` section; `reported` ensures each is printed once.
   # format that is compatible with nimsuggest's in the hope it helps:
   let info = n.info
   if info.file.isValid:
-    if ((n.isSymbol and mode == TrackUsages) or (n.isSymbolDef and mode == TrackDef)) and
-        not reported.containsOrIncl((n.symId, int(info.file), info.line, info.col)):
+    if (n.isSymbol and mode == TrackUsages) or (n.isSymbolDef and mode == TrackDef):
       var r = (if n.isSymbol: "use\t" else: "def\t")
       r.add "\t" # unknown symbol kind
       r.add pool.symString(n.symId)
@@ -44,7 +41,8 @@ proc foundSymbol(n: Cursor; mode: TrackMode) =
       r.addInt info.line
       r.add "\t"
       r.addInt info.col
-      stdout.writeLine(r)
+      if not reported.containsOrIncl(r):
+        stdout.writeLine(r)
 type
   SearchKind = enum skOther, skField, skDot
 
@@ -258,13 +256,14 @@ proc findLocal(file: string; sym: SymId; toTrack: NifLineInfo; mode: TrackMode; 
         expectedContainingType = usage.containingType
         break
 
+  var reported = initHashSet[string]()
   for usage in c.usages:
     # Filter based on expectedContainingType if set
     if not expectedContainingType.cursorIsNil and
         (usage.containingType.cursorIsNil or usage.containingType.symId != expectedContainingType.symId):
       continue
 
-    foundSymbol(usage.n, c.trackMode)
+    foundSymbol(usage.n, c.trackMode, reported)
 
 proc usages*(files: openArray[string]; config: NifConfig) =
   # This is comparable to a linking step: we scan the module's semmed NIF to
@@ -304,10 +303,11 @@ proc usages*(files: openArray[string]; config: NifConfig) =
     prog.main.dir = nifFile.splitPath.head
     findLocal(nifFile, symId, requestedInfo, config.toTrack.mode, config.bits)
   else:
+    var reported = initHashSet[string]()
     for file in files:
       var fbuf = parseFromFile(file)
       var n = beginRead(fbuf)
       while n.hasMore:
         if (n.isSymbol or n.isSymbolDef) and n.symId == symId:
-          foundSymbol(n, config.toTrack.mode)
+          foundSymbol(n, config.toTrack.mode, reported)
         inc n
