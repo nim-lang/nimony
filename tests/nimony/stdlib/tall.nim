@@ -50,6 +50,7 @@ import std/crypto/x509
 import std/cstrutils
 import std/deques
 import std/dirs
+import std/distros
 import std/dns
 import std/editdistance
 import std/encodings
