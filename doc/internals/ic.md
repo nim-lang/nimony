@@ -117,7 +117,10 @@ another build made them.
 * The frontend's memo is per module: the `(optionkey …)` entry of
   `M.s.deps.nif`, a digest of everything sem reads (defines, `--mm`, cycles,
   bits, cpu, os, `--app`, the C compiler's name, the check flags,
-  `--inlineframes`). The driver passes the digest to nimsem, which records
+  `--inlineframes`). A module outside the stdlib cache also records the
+  current directory and the search paths, which name it and the modules its
+  `.s.nif` refers to (`modnames.moduleSuffix`), so a module recorded under
+  another directory or other search paths is semchecked again. The driver passes the digest to nimsem, which records
   it with the module's other outputs. When a module's entry differs from the
   build's digest, the driver gives the module's node an input written now,
   `M.s.nif.resem`, as it does when the module last ran in the other
@@ -128,7 +131,7 @@ another build made them.
   so a module without one, from a sem that failed or was killed before it
   recorded, is semchecked again by nifmake. Compile-time evaluation's
   program builds are passed the outer build's options, so they compute the
-  same digest.
+  same digest for the stdlib's modules, which is all they share with it.
 * `<nimcache>/<backend>/<main>/config.nif` is the backend's memo: the
   frontend's key plus `--opt`, the C compiler and linker, `--passC`/`--passL`
   and `.passc` pragmas, `--layout`, `--browser`. One file is enough here,
