@@ -725,7 +725,8 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
       # (see `planner.addSpillTemp`). The value core's own `etmp`/`eftmp`/`held` are
       # NOT in this list: those are declared where they are minted, which is a
       # statement position in every case.
-      for st in g.plan.spillTemps:
+      for i in 0 ..< g.plan.spillTemps.len:
+        let st = g.plan.spillTemps[i]
         g.declSpillSlot(st.name, st.typ, st.isFloat)
       if g.md.frameStyle == BlockFrame:
         g.emitStackParamLoads(info.decl)          # SP is final only here

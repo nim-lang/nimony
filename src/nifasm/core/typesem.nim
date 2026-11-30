@@ -47,17 +47,17 @@ include compat2   # getOrQuit on host Nim
 # Nominal typing makes these nine one cycle: a `(type …)` can name a foreign
 # symbol, resolving one parses a declaration, and that is more type parsing.
 # The forward block is what lets them be written in a readable order.
-proc parseType*(n: var Cursor; scope: Scope; ctx: var GenContext): Type
-proc parsePtrType(kind: TypeKind; n: var Cursor; scope: Scope; ctx: var GenContext): Type
-proc parseParams*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param]
-proc parseResult*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param]
-proc parseExtprocSig*(n: var Cursor; scope: Scope; ctx: var GenContext): Type
-proc parseUnionBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type
+proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
+proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param]
+proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
+proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type
 proc resolveForeignSym(ctx: var GenContext; modname, fullName: string;
-                        scope: Scope; n: Cursor): Symbol
-proc lookupWithAutoImport*(ctx: var GenContext; scope: Scope; name: SymId;
+                        scope: sink Scope; n: Cursor): Symbol
+proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: SymId;
                            n: Cursor): Symbol
-proc lookupWithAutoImport*(ctx: var GenContext; scope: Scope; name: string;
+proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: string;
                            n: Cursor): Symbol
 
 proc isRegTag(locTag: TagEnum): bool =
@@ -138,9 +138,9 @@ proc computeStackArgSize*(t: Type): int =
   ## AArch64; harmless for x86-64 where the SysV ABI also wants 16-alignment).
   assert t.kind == ProcT
   result = 0
-  for param in t.params:
-    if param.typ.isOnStack:
-      result += stackslots.alignedSize(param.typ)
+  for i in 0 ..< t.params.len:
+    if t.params[i].typ.isOnStack:
+      result += stackslots.alignedSize(t.params[i].typ)
   result = (result + 15) and not 15
 
 proc atTypeStart*(n: Cursor): bool =
@@ -149,7 +149,7 @@ proc atTypeStart*(n: Cursor): bool =
   ## Leng's optional pragmas/base slots tolerant.
   n.kind == Symbol or (n.kind == TagLit and rawTagIsNifasmType(n.tag))
 
-proc parseObjectBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
+proc parseObjectBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
   # Leng `ObjDecl ::= (object [Empty | Type-base] FieldDecl*)` — the `fields`
   # iterator tolerates the optional inheritance/base slot for us.
   var flds: seq[(string, Type, int)] = @[]
@@ -202,7 +202,8 @@ proc parseObjectBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
       var u = fc
       let ut = parseUnionBody(u, scope, ctx)
       offset = alignTo(offset, (if packed: 1 else: ut.align))
-      for (fn, ft, foff) in ut.fields:
+      for i in 0 ..< ut.fields.len:
+        let (fn, ft, foff) = ut.fields[i]
         flds.add (fn, ft, offset + foff)
       let ua = if packed: 1 else: ut.align
       if ua > maxAlign: maxAlign = ua
@@ -262,7 +263,7 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
     ctx.tlsInits.add (off: int64(sym.offset), val: getInt(lc.val),
                       size: asmSizeOf(sym.typ))
 
-proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: Scope; n: Cursor): Symbol =
+proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: sink Scope; n: Cursor): Symbol =
   ## Resolve ONE foreign declaration by following its qualified name through the
   ## shared `nifmodules` loader: `getDecl` jumps to the indexed byte offset and
   ## parses just that decl (cached, its buffer kept alive in the ForeignModule),
@@ -413,7 +414,7 @@ proc resolveForeignSym(ctx: var GenContext; modname, fullName: string; scope: Sc
   else:
     return nil
 
-proc lookupWithAutoImport*(ctx: var GenContext; scope: Scope; name: SymId; n: Cursor): Symbol =
+proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: SymId; n: Cursor): Symbol =
   ## Lookup a symbol, lazily opening + following names into foreign modules.
   ## Also marks the symbol as used for dependency tracking.
   ##
@@ -454,10 +455,10 @@ proc lookupWithAutoImport*(ctx: var GenContext; scope: Scope; name: SymId; n: Cu
     # first-seen (canonical) name; we only READ the table above to redirect duplicates.
     markSymbolUsed(ctx, resultName)
 
-proc lookupWithAutoImport*(ctx: var GenContext; scope: Scope; name: string; n: Cursor): Symbol =
+proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: string; n: Cursor): Symbol =
   lookupWithAutoImport(ctx, scope, ctx.symIdOf(name), n)
 
-proc parsePtrType(kind: TypeKind; n: var Cursor; scope: Scope; ctx: var GenContext): Type =
+proc parsePtrType(kind: TypeKind; n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
   ## Parse the pointee of a `(ptr X)` / `(aptr X)`. A pointer is 8 bytes whatever
   ## it points at, so a bare-symbol pointee carries its qualified NAME in
   ## `baseName` — this is its nominal identity (used for strict, name-based
@@ -495,7 +496,7 @@ proc resolvedBase*(t: Type; ctx: var GenContext; n: Cursor): Type =
     t.base = sym.typ
   result = t.base
 
-proc parseType*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
+proc parseType*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
   result = default(Type)
   if n.kind == Symbol:
     let nameCur = n
@@ -616,7 +617,7 @@ proc parseType*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
   else:
     error("Expected type", n)
 
-proc parseUnionBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
+proc parseUnionBody*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
   ## A union's members OVERLAP (max size, shared base). Leng object VARIANTS spell each
   ## branch as a nested `(object …)` whose fields are SEQUENTIAL — so a branch's fields
   ## keep their intra-branch offsets and only branches overlap. A bare `(fld …)` member
@@ -635,7 +636,7 @@ proc parseUnionBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
       elif atTag(c, ObjectTagId):              # a variant branch: sequential fields
         var b = c
         let bt = parseObjectBody(b, scope, ctx)  # 0-based branch field offsets + size
-        for f in bt.fields: flds.add f
+        for i in 0 ..< bt.fields.len: flds.add bt.fields[i]
         if bt.size > maxSize: maxSize = bt.size
         if bt.align > maxAlign: maxAlign = bt.align
         skip c
@@ -659,7 +660,7 @@ proc parseUnionBody*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
   let finalSize = alignTo(maxSize, maxAlign)
   result = Type(kind: UnionT, fields: flds, size: finalSize, align: maxAlign)
 
-proc parseParams*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param] =
+proc parseParams*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param] =
   result = default(seq[Param])
   # (params (param :name (reg) Type) ...)
   for pc in params(n):
@@ -718,7 +719,7 @@ proc parseParams*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param] 
     result.add Param(name: name, typ: typ, reg: reg, regs: regs, viaRegs: viaRegs)
   skip n # advance past the whole (params …) node
 
-proc parseResult*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param] =
+proc parseResult*(n: var Cursor; scope: sink Scope; ctx: var GenContext): seq[Param] =
   result = default(seq[Param])
   # (result (ret :name (reg) Type) ...)
   if n.kind == TagLit and tagToNifasmDecl(n.tag) == ResultD:
@@ -744,7 +745,7 @@ proc parseResult*(n: var Cursor; scope: Scope; ctx: var GenContext): seq[Param] 
       let typ = parseType(n, scope, ctx)
       result.add Param(name: name, typ: typ, reg: reg)
 
-proc parseExtprocSig*(n: var Cursor; scope: Scope; ctx: var GenContext): Type =
+proc parseExtprocSig*(n: var Cursor; scope: sink Scope; ctx: var GenContext): Type =
   ## The OPTIONAL `(params …)(result …)(clobber …)` tail of an `(extproc :name "ext" …)`,
   ## advancing `n` past it. `nil` when the decl carries none.
   ##

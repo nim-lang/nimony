@@ -2764,7 +2764,7 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
   var dvsStaging = NoReg
   # A spilled divisor is a 64-bit slot written by a full 64-bit store; nifasm's
   # r/m64 `div` reads it as it stands, needing no (pool-dry: absent) staging reg.
-  let dvsInSlot = dvsLoc.kind == NamedStack and dvsLoc.typ.size in {4, 8}
+  let dvsInSlot = dvsLoc.kind == NamedStack and dvsLoc.typ.size in [4, 8]
   if dvsLoc.kind != InReg and not dvsInSlot:            # other divisor → staging
     g.rb.sealAccum g.md.intRetReg                       # not rax (the dividend),
     dvsStaging = g.pickStagingSealed("an idiv divisor", dvsLoc.typ,
@@ -4567,7 +4567,7 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     let (ok, v) = g.tryConstFold(countArg)
     assert ok, "arkham x64n: a block-memory row's constant count did not fold"
     n = int(v)
-  let scalar = slot.kind in {AInt, AUInt, AFloat} and slot.size in {1, 2, 4, 8}
+  let scalar = slot.kind in {AInt, AUInt, AFloat} and slot.size in [1, 2, 4, 8]
   if op != CmpMemOp: dest = Location(kind: Undef)
   if n == 0 and op != CmpMemOp: return
   case op

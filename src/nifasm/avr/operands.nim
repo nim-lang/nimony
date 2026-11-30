@@ -332,7 +332,8 @@ proc parseOperandAvr*(n: var Cursor; ctx: var GenContext): OperandAvr =
         error("AVR: `(dot …)` needs a pointer to an object or a stack object", n)
       var fieldOffset = -1
       var fieldType: Type = nil
-      for (fname, ftype, foff) in objType.fields:
+      for i in 0 ..< objType.fields.len:
+        let (fname, ftype, foff) = objType.fields[i]
         if fname == fieldName:
           fieldType = ftype; fieldOffset = foff; break
       if fieldType == nil:

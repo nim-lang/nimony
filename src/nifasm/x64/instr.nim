@@ -164,7 +164,8 @@ proc genPrepareX64(n: var Cursor; ctx: var GenContext) =
 
   # Verify all bindings are done
   if typed:
-    for param in ctx.callContext.typ.params:
+    for i in 0 ..< ctx.callContext.typ.params.len:
+      let param = ctx.callContext.typ.params[i]
       if not param.typ.isOnStack and param.regs.len > 0 and
          param.name notin ctx.callContext.argsSet:
         error("Missing argument: " & ctx.nameOf(param.name), hdr)
@@ -172,7 +173,8 @@ proc genPrepareX64(n: var Cursor; ctx: var GenContext) =
     if not ctx.callContext.isTailcall:
       # A tail call binds no result: the callee's return value IS this proc's, and
       # it is already in the return register when the callee's own `ret` runs.
-      for res in ctx.callContext.typ.results:
+      for i in 0 ..< ctx.callContext.typ.results.len:
+        let res = ctx.callContext.typ.results[i]
         if res.name notin ctx.callContext.resultsSet:
           error("Missing result binding: " & ctx.nameOf(res.name), hdr)
 

@@ -62,8 +62,10 @@ proc layoutCode*(a: var GenContext; extra: var seq[int]) =
     # previously aligned nothing, which both costs fetch bandwidth on hot loop
     # heads and made wall-clock timings swing with incidental layout shifts).
     var alignLabels: seq[int] = @[]
-    for name, sym in a.rootScope.syms:
+    var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
+    for name, sym in syms:
       if sym.kind == skProc: alignLabels.add sym.offset
+    a.rootScope.syms = move syms
     for id in backwardBranchTargets(a.buf): alignLabels.add id
     remapSites(a, shortenX64Jumps(a.buf, alignLabels), extra)
     remapSites(a, alignCodeX64(a.buf, alignLabels, base = ElfHeadersSize), extra)
@@ -129,9 +131,11 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
     for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
     let hdrBytes = ElfHeadersSize
     var rows = default(seq[(int, string)])
-    for name, sym in a.rootScope.syms:
+    var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
+    for name, sym in syms:
       if sym.kind == skProc and labelPos.hasKey(sym.offset):
         rows.add (0x400000 + hdrBytes + labelPos[sym.offset], a.nameOf(name))
+    a.rootScope.syms = move syms
     rows.sort(proc (x, y: (int, string)): int = cmp(x[0], y[0]))
     for (va, name) in rows: stderr.writeLine "0x" & toHex(va, 6) & "  " & name
   if a.listing:

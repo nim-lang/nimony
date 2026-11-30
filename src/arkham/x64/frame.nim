@@ -277,7 +277,8 @@ proc emitSignature*(g: var CodeGen; decl: Cursor) =
     # `g.entryMd`: arkham's own convention for everything arkham generates — both
     # sides of every call to it are its own (see `generateX64`) — and WINDOWS'
     # for a `stdcall` definition, which the OS enters (see `isWin64AbiProc`).
-    discard g.emitParamsAndResult(c, byRef = false, g.entryMd)  # types inline (concrete proc)
+    let entryMd = g.entryMd                 # a copy: `g` itself is the `var` argument
+    discard g.emitParamsAndResult(c, byRef = false, entryMd)  # types inline (concrete proc)
     while c.hasMore: skip c                 # pragmas, body
   if declIsNoReturn(decl):
     # A diverging callee (`panic`, `raiseAssert`, the bound-check failure path) returns

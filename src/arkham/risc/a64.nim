@@ -66,7 +66,7 @@ proc emitAtomic*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
     # hoisting a memory access across it — arkham does not do to begin with.
     return
   else: discard
-  for r in g.md.bridgeRegs: g.releaseStaleName(r)
+  for i in 0 ..< g.md.bridgeRegs.len: g.releaseStaleName(g.md.bridgeRegs[i])
   let bits = g.atomicBits(argCurs[0])
   let p = g.instrOperandReg(argCurs[0])
   if res.kind == InReg and res.isTemp and not g.rb.isBoundTemp(res.r):

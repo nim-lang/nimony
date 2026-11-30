@@ -53,7 +53,7 @@
 ## either kind of library depending on the crt build. A direct call reaches both:
 ## an import library provides a `jmp [__imp_<name>]` thunk for every function.
 
-import std / [tables, syncio, algorithm]
+import std / [assertions, tables, syncio, algorithm]
 import "../core" / [context, sem, relocs, buffers]
 import pe, writecommon
 
@@ -194,7 +194,7 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
   template reloc(sec: int; at: int; s: int; t: uint16) =
     w.secs[sec].relocs.add CoffReloc(offset: uint32(at), sym: s, typ: t)
 
-  proc target(sym: Symbol; found: var bool): (int, uint64) =
+  proc target(sym: Symbol; found: var bool): (int, uint64) {.closure.} =
     ## The section and offset an absolute reference to `sym` resolves to: a proc or
     ## rodata label in `.text`, a global in `.data`.
     found = true

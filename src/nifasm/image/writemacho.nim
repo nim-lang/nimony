@@ -108,9 +108,11 @@ proc writeMachO*(a: var GenContext; outfile: string) =
   # symbol table). Only `writeMachO` knows where __text lands, so hand it the rows.
   var symMapRows: seq[(int, string)] = @[]
   if a.symMap:
-    for name, sym in a.rootScope.syms:
+    var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
+    for name, sym in syms:
       if sym.kind == skProc and labelPos.hasKey(sym.offset):
         symMapRows.add (labelPos.getOrQuit(sym.offset), a.nameOf(name))
+    a.rootScope.syms = move syms
     symMapRows.sort(proc (x, y: (int, string)): int = cmp(x[0], y[0]))
   if a.listing:
     # Only `writeMachO` knows where __text lands, so these rows stay __text-relative;

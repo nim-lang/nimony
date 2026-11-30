@@ -1119,7 +1119,8 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
       # saves through the same slot (see `planner.addSpillTemp`). The value core's own
       # `etmp`/`eftmp`/`held` are NOT in this list: those are declared where they are
       # minted, which is a statement position in every case.
-      for st in g.plan.spillTemps:
+      for i in 0 ..< g.plan.spillTemps.len:
+        let st = g.plan.spillTemps[i]
         g.declSpillSlot(st.name, st.typ, st.isFloat)
       g.ab.append side                                 # the body
       # A Linux entry the kernel jumped to ends in `exit_group` and has nowhere to

@@ -722,7 +722,7 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
   # allocator may have homed a call-free local in one; it is dead at this call (the
   # intrinsic IS a call position), but its binding is not, and `emReg` would spell
   # the scratch under its name.
-  for r in g.md.memIntrinScratch: g.releaseStaleName(r)
+  for i in 0 ..< g.md.memIntrinScratch.len: g.releaseStaleName(g.md.memIntrinScratch[i])
   if unroll:
     if nUnroll > 0:
       g.copyAggr(dst, src, int(nUnroll), i)
@@ -2645,7 +2645,7 @@ proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
       g.emBr(if whenTrue: BneA64 else: BeqA64, toLabel)
     of OvfNone:
       raiseAssert "arkham a64n: (ovf) with no preceding keepovf"
-    for r in g.ovfBridges: g.dropBridge r
+    for i in 0 ..< g.ovfBridges.len: g.dropBridge g.ovfBridges[i]
     g.ovfBridges = @[]
     g.ovfMode = OvfNone
     return
@@ -3162,7 +3162,7 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     let (ok, v) = g.tryConstFold(countArg)
     assert ok, "arkham risc: a block-memory row's constant count did not fold"
     n = int(v)
-  let scalar = slot.kind in {AInt, AUInt, AFloat} and slot.size in {1, 2, 4, 8} and
+  let scalar = slot.kind in {AInt, AUInt, AFloat} and slot.size in [1, 2, 4, 8] and
                slot.size <= wordSize()
   if op != CmpMemOp: dest = Location(kind: Undef)
   if n == 0 and op != CmpMemOp: return
@@ -4428,7 +4428,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     # The encoder stages x3/x4 through x14/x15/x16, which the allocator never hands
     # out — the same reason an atomic's LL/SC loop needs no clobber analysis — so
     # only their stale NAMES have to go, exactly as `emitAtomicInstr` does.
-    for r in g.md.bridgeRegs: g.releaseStaleName(r)
+    for i in 0 ..< g.md.bridgeRegs.len: g.releaseStaleName(g.md.bridgeRegs[i])
     g.ab.tree VgreqA64: (g.emReg res.r; g.emReg src)
   else:
     raiseAssert "arkham a64n: no lowering for intrinsic `" & IntrinsicNames[tgt.op] & "`"

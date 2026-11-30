@@ -1369,7 +1369,8 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
   # Second chance, callee-saved only (the value must survive a call): judged by
   # LIVE bindings instead of the `regHoldsHome` union — see `pickUnboundReg` for
   # why the union is what runs out under `-d:release`.
-  for cs in g.md.intCalleeSaved:
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let cs = g.md.intCalleeSaved[i]
     if cs notin g.pickedRegs and cs notin g.rawHomeRegs and not g.plan.isSealed(cs) and
        not g.rb.isAccum(cs) and not g.rb.isBound(cs):
       g.plan.usedCallee.incl cs                    # the (post-body) prologue saves it
@@ -1432,11 +1433,13 @@ proc pickUnboundReg*(g: var CodeGen): Reg =
   ## is still refused, so nothing owned can be clobbered. A MIRROR is not owned
   ## (`RegMapping` rule 1): its value is still in memory, and `releaseStaleName`
   ## below retires it as the register is handed over.
-  for r in g.md.intTempRegs:
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
     if r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
        not g.rb.isAccum(r) and (not g.rb.isBound(r) or g.rb.isMirror(r)):
       g.releaseStaleName(r); return r
-  for r in g.md.intCalleeSaved:
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let r = g.md.intCalleeSaved[i]
     if r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
        not g.rb.isAccum(r) and not g.rb.isBound(r):
       g.plan.usedCallee.incl r                     # the (post-body) prologue saves it
@@ -1458,7 +1461,8 @@ proc pickUnboundReg*(g: var CodeGen): Reg =
     #
     # Only a transient: a value that must survive a CALL asks `takeHeld`, which is
     # callee-saved-only and untouched by this.
-    for r in g.md.intArgRegs:
+    for i in 0 ..< g.md.intArgRegs.len:
+      let r = g.md.intArgRegs[i]
       if r notin g.stagedArgs and r notin g.pickedRegs and r notin g.rawHomeRegs and
          not g.plan.isSealed(r) and not g.rb.isAccum(r) and
          (not g.rb.isBound(r) or g.rb.isMirror(r)):

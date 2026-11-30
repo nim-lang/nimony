@@ -212,11 +212,13 @@ proc genPrepareM(n: var Cursor; ctx: var GenContext) =
     while n.hasMore:
       genInstM(n, ctx)
 
-  for param in ctx.callContext.typ.params:
+  for i in 0 ..< ctx.callContext.typ.params.len:
+    let param = ctx.callContext.typ.params[i]
     if not param.typ.isOnStack and param.regs.len > 0 and
        param.name notin ctx.callContext.argsSet:
       error("Missing argument: " & ctx.nameOf(param.name), hdr)
-  for res in ctx.callContext.typ.results:
+  for i in 0 ..< ctx.callContext.typ.results.len:
+    let res = ctx.callContext.typ.results[i]
     if res.name notin ctx.callContext.resultsSet:
       error("Missing result binding: " & ctx.nameOf(res.name), hdr)
   if not ctx.callContext.callEmitted:

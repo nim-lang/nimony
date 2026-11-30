@@ -199,7 +199,8 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       var fieldType: Type = nil
       # Offsets are precomputed in parseObjectBody/parseUnionBody (inherited
       # fields carry their base offsets), so a plain name lookup suffices.
-      for (fname, ftype, foff) in objType.fields:
+      for i in 0 ..< objType.fields.len:
+        let (fname, ftype, foff) = objType.fields[i]
         if fname == fieldName:
           fieldType = ftype
           fieldOffset = foff
@@ -512,7 +513,8 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
         # params; the optional word index `k` selects the k-th eightbyte (8 bytes)
         # of a multi-word stack aggregate so it can be marshalled/read word-by-word.
         var offset = ctx.callContext.stackArgBase   # Win64 extern: above the shadow space
-        for p in ctx.callContext.typ.params:
+        for i in 0 ..< ctx.callContext.typ.params.len:
+          let p = ctx.callContext.typ.params[i]
           if p.typ.isOnStack:
             if p.name == argName:
               break

@@ -617,7 +617,8 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
   # are sealed staging regs while r10 — used for an end's address value, then
   # given back — sits idle). A free pool register costs nothing and keeps the
   # R11 bridge available for a deeper pick that has no alternative.
-  for r in g.md.intTempRegs:
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
     if r != avoid and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       g.releaseStaleName(r)
       return r
@@ -637,7 +638,8 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
       # into rdi and the next `s[i]` dereferenced the byte.
       g.releaseStaleName(r)
       return r
-  for r in g.md.intCalleeSaved:
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let r = g.md.intCalleeSaved[i]
     if r != avoid and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       g.plan.usedCallee.incl r                  # the prologue must now save it
       g.releaseStaleName(r)
@@ -659,7 +661,8 @@ proc stagingCapacity*(g: var CodeGen): int =
   ## out reported `addr_chain_depth` as having nowhere to go at `ARKHAM_STRESS=2`
   ## when a take there would have succeeded.
   result = card(g.stagingHeld)
-  for r in g.md.intTempRegs:
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
     if r notin g.stagingHeld and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       inc result
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
@@ -667,7 +670,8 @@ proc stagingCapacity*(g: var CodeGen): int =
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
       inc result
-  for r in g.md.intCalleeSaved:
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let r = g.md.intCalleeSaved[i]
     if r notin g.stagingHeld and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       inc result
 
@@ -736,7 +740,8 @@ proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
     elif g.rb.isBoundTemp(r): result.add "boundTemp " & g.spelling(g.rb.boundName(r))
     elif g.regHoldsLiveLocal(r): result.add "live local " & g.spelling(g.rb.boundName(r))
     else: result.add "FREE (unreachable)"
-  for r in g.md.intCalleeSaved:               # the callee-saved backstop's view
+  for i in 0 ..< g.md.intCalleeSaved.len:  # the callee-saved backstop's view
+    let r = g.md.intCalleeSaved[i]
     result.add "\n    " & $r & ": "
     if r == avoid: result.add "avoid"
     elif r in g.pickedRegs: result.add "picked"
@@ -780,7 +785,8 @@ proc pickFStaging(g: var CodeGen; avoid: FReg = NoFReg): FReg =
   ## value position has a staging xmm). The arg registers follow for nested staging.
   if FloatStagingBridge != avoid and not g.rb.isSealedF(FloatStagingBridge):
     return FloatStagingBridge
-  for f in g.md.floatArgRegs:
+  for i in 0 ..< g.md.floatArgRegs.len:
+    let f = g.md.floatArgRegs[i]
     if f != avoid and not g.rb.isSealedF(f) and not g.regHoldsLiveFLoc(f):
       return f
   return NoFReg

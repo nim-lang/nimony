@@ -44,7 +44,7 @@ include compat2   # getOrQuit on host Nim
 
 proc genInst(n: var Cursor; ctx: var GenContext)
 
-proc collectLabels(n: var Cursor; ctx: var GenContext; scope: Scope) =
+proc collectLabels(n: var Cursor; ctx: var GenContext; scope: sink Scope) =
   ## Pre-scan a cursor subtree and create placeholder symbols for labels.
   if n.kind == TagLit:
     if n.tag == LabTagId:
@@ -64,7 +64,7 @@ proc collectLabels(n: var Cursor; ctx: var GenContext; scope: Scope) =
   else:
     inc n
 
-proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: Scope; acc: var int;
+proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc: var int;
                      locals: var Table[SymId, Type]) =
   ## Pre-scan a proc body for the largest outgoing stack-argument area any `(prepare …)`
   ## needs (AArch64 fixed-frame model). The result seeds the slot allocator so the area is
@@ -200,7 +200,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
                       elif isA64Proc: 0
                       elif ctx.target.win64Abi: 16 + WinShadowSpace
                       else: 16
-    for param in sym.typ.params:
+    for i in 0 ..< sym.typ.params.len:
+      let param = sym.typ.params[i]
       if param.typ.isOnStack:
         # param.typ is already StackOffT
         ctx.scope.define(Symbol(name: param.name, kind: skParam, typ: param.typ, offset: paramOffset))
@@ -274,10 +275,12 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
         skip n
 
   # Check that all declared cfvars were used exactly once
-  for cfvarName, cfvarSym in ctx.scope.syms:
+  var syms = move ctx.scope.syms   # iterated as a local: it is reached through a `ref`
+  for cfvarName, cfvarSym in syms:
     if cfvarSym.kind == skCfvar:
       if not cfvarSym.used:
         quit "[Error] Control flow variable '" & ctx.nameOf(cfvarName) & "' declared but never used in proc " & ctx.procName
+  ctx.scope.syms = move syms
 
   # Patch ssize. On x86 the placeholder is a raw imm32 in the instruction; on
   # AArch64 the immediate is a bit-field of a 32-bit instruction, so the patch

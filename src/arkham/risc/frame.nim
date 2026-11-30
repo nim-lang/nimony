@@ -80,16 +80,16 @@ proc framePushBlock(g: var CodeGen) =
   ## the block is rounded up.
   g.ab.tree SubA64: (g.ab.rawReg SP; g.ab.intLit g.framePushBytesBlock)
   g.frameSaveSlot(g.md.linkReg, 0, storing = true)
-  for i, r in g.frameRegs:
-    g.frameSaveSlot(r, 4 * (i + 1), storing = true)
-  for i, f in g.frameFRegs:
-    g.frameSaveFSlot(f, 4 * (1 + g.frameRegs.len + i), storing = true)
+  for i in 0 ..< g.frameRegs.len:
+    g.frameSaveSlot(g.frameRegs[i], 4 * (i + 1), storing = true)
+  for i in 0 ..< g.frameFRegs.len:
+    g.frameSaveFSlot(g.frameFRegs[i], 4 * (1 + g.frameRegs.len + i), storing = true)
 
 proc framePopBlock(g: var CodeGen) =
-  for i, f in g.frameFRegs:
-    g.frameSaveFSlot(f, 4 * (1 + g.frameRegs.len + i), storing = false)
-  for i, r in g.frameRegs:
-    g.frameSaveSlot(r, 4 * (i + 1), storing = false)
+  for i in 0 ..< g.frameFRegs.len:
+    g.frameSaveFSlot(g.frameFRegs[i], 4 * (1 + g.frameRegs.len + i), storing = false)
+  for i in 0 ..< g.frameRegs.len:
+    g.frameSaveSlot(g.frameRegs[i], 4 * (i + 1), storing = false)
   g.frameSaveSlot(g.md.linkReg, 0, storing = false)
   g.ab.tree AddA64: (g.ab.rawReg SP; g.ab.intLit g.framePushBytesBlock)
 

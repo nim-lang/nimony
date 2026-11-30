@@ -242,7 +242,8 @@ proc emitResetPath*(g: var CodeGen; stackTop: int64) =
   g.ab.tree MovA64: (g.ab.rawReg SP; g.ab.intLit stackTop)
   g.ab.tree MovA64: (g.ab.rawReg g.argReg(0); g.ab.intLit MstatusFsDirty)
   g.ab.tree CsrsRv: (g.ab.intLit CsrMstatus; g.ab.rawReg g.argReg(0))
-  if g.rvIrqCauses != {}: g.emitEnableInterrupts(g.rvIrqCauses)
+  let causes = g.rvIrqCauses  # a copy: `g` itself is the `var` argument
+  if causes != {}: g.emitEnableInterrupts(causes)
 
 proc emitInterruptTable*(g: var CodeGen) =
   ## `(interrupts (irq <cause> <handler>)*)` for RV32 — the same declaration

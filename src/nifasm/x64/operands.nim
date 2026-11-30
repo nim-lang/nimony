@@ -162,7 +162,8 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
       # name lookup yields the right displacement.
       var fieldOffset = 0
       var fieldType: Type = nil
-      for (fname, ftype, foff) in objType.fields:
+      for i in 0 ..< objType.fields.len:
+        let (fname, ftype, foff) = objType.fields[i]
         if fname == fieldName:
           fieldType = ftype
           fieldOffset = foff
@@ -198,7 +199,7 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
         var elemType = default(Type)
         var baseReg = default(x86.Register)
         var baseDisp: int32 = 0
-        var baseIndex: x86.Register
+        var baseIndex = default(x86.Register)
         var baseScale: int = 0
         var baseHasIndex = false
         var baseIdxScratch = false
@@ -697,7 +698,8 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
         # word is 8 bytes), so a by-value struct that spilled to the stack can be
         # marshalled/read one word at a time the same way a register-passed one is.
         var offset = ctx.callContext.stackArgBase   # Win64 extern: above the shadow space
-        for p in ctx.callContext.typ.params:
+        for i in 0 ..< ctx.callContext.typ.params.len:
+          let p = ctx.callContext.typ.params[i]
           if p.typ.isOnStack:
             if p.name == argName:
               break

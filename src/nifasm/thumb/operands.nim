@@ -125,7 +125,8 @@ proc parseOperandM*(n: var Cursor; ctx: var GenContext): OperandM =
         error("Unknown argument: " & ctx.nameOf(argName), n)
       if paramPtr.typ.isOnStack:
         var offset = ctx.callContext.stackArgBase
-        for p in ctx.callContext.typ.params:
+        for i in 0 ..< ctx.callContext.typ.params.len:
+          let p = ctx.callContext.typ.params[i]
           if p.typ.isOnStack:
             if p.name == argName: break
             offset += stackslots.alignedSize(p.typ)
@@ -257,7 +258,8 @@ proc parseOperandM*(n: var Cursor; ctx: var GenContext): OperandM =
               $baseOp.typ, n)
       var fieldOffset = 0
       var fieldType: Type = nil
-      for (fname, ftype, foff) in objType.fields:
+      for i in 0 ..< objType.fields.len:
+        let (fname, ftype, foff) = objType.fields[i]
         if fname == fieldName:
           fieldType = ftype
           fieldOffset = foff
