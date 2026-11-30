@@ -98,11 +98,14 @@ proc inStdcache*(config: NifConfig; f: string): bool =
   ## elsewhere.
   result = config.stdcachePath.len > 0 and isToolchainFile(f)
 
-proc parserFlags*(std: bool): seq[string] =
-  ## How nimony runs the parser: a file whose `.p.nif` goes to the stdlib cache
-  ## gets its absolute path (`inStdcache`), any other one its path relative
-  ## to the current directory, as the build's own nimcache always had.
-  result = if std: @["--deps"] else: @["--portablePaths", "--deps"]
+proc parserFlags*(shared: bool): seq[string] =
+  ## How nimony runs the parser: a file whose parse builds started from any
+  ## directory share (`inStdcache`) gets its absolute path, any other one its
+  ## path relative to the current directory, as the build's own nimcache
+  ## always had. That is a stdlib module, and the root of a stdlib plugin's
+  ## sub-compile, whose nimcache is in the stdlib cache too
+  ## (`buildPluginInto`).
+  result = if shared: @["--deps"] else: @["--portablePaths", "--deps"]
 
 proc pluginExePath*(config: NifConfig; src, name: string): string =
   ## Where the `{.plugin.}` built from `src` lives: a stdlib plugin in the
@@ -798,7 +801,7 @@ proc ensurePlugin(config: NifConfig; nf, exefile: string) =
   vfsRemoveTree scratch & "_d"
   vfsRemoveTree scratch & "_v"
 
-proc writeFileIfChanged(file, content: string) {.canRaise.} =
+proc writeFileIfChanged*(file, content: string) {.canRaise.} =
   if os.fileExists(file) and readFile(file) == content:
     # do not touch the timestamp
     discard "nothing to do here"
@@ -1130,7 +1133,11 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
   let progfile = evalCache / srcName.addFileExt(".p.nif")
   try:
     createDir(path(evalCache))
-    writeFileAndIndex(progfile, src)
+    # The program is the input of its build's nimsem node, and that node
+    # writes its `.s.idx.nif`; an index written here would be an output newer
+    # than this input, and the edited program would never be checked again.
+    # Unchanged, it keeps its mtime, so its build has nothing to redo.
+    writeFileIfChanged(progfile, toString(src, true))
 
     # Write the .p.deps.nif file so that `nimony s` can find the imports:
     # the module's own and `std/writenif`, which the program reports its

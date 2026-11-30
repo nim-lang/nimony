@@ -85,6 +85,7 @@ type
     tries: seq[TryFrame] # the `try` bodies being translated, innermost last
     armRaises: seq[seq[RaisedType]] # what a bare `raise` re-raises in each
                                     # `except` arm being translated
+    inRoutine: bool # false for the module's toplevel statements
 
   Context = object
     dest: TokenBuf
@@ -121,18 +122,12 @@ proc endsWithOpenHderef(dest: TokenBuf): bool =
     let t = dest[lastValueStart(dest)]
     result = t.kind == TagLit and t.tagId == TagId(HderefTagId)
 
-proc rootOf(n: Cursor; allowIndirection = false): SymId =
+proc rootOf(n: Cursor): SymId =
   var n = n
   while true:
     case n.exprKind
     of DotX, AtX, ArratX, TupatX, ParX:
       inc n
-    of PatX, DdotX:
-      # not protected from mutation
-      if allowIndirection:
-        inc n
-      else:
-        break
     of DconvX:
       inc n
       skip n # skip the type
@@ -165,7 +160,7 @@ proc callReturnsVarOrLent(n: Cursor): bool =
 proc isAddressable*(n: Cursor): bool =
   ## Addressable means that we can take the address of the expression.
   result = false
-  let s = rootOf(n, allowIndirection = true)
+  let s = rootOf(n)
   if s != NoSymId:
     let res = tryLoadSym(s)
     assert res.status == LacksNothing
@@ -173,6 +168,8 @@ proc isAddressable*(n: Cursor): bool =
     result = local.kind in {ParamY, StaticParamY, LetY, ResultY, VarY, CursorY, PatternvarY, ConstY, GletY, TletY, GvarY, TvarY}
     # Assignments to `ConstY` are prevented later.
   else:
+    # A path through a dereference (`p[]`, `n.x`, `p[i]`) names the location
+    # the pointer points to, an l-value whatever produced the pointer.
     # A path rooted at a call returning `var T` / `lent T` is addressable,
     # because field- and element-accesses through such a result preserve
     # the mutable-location property even after the type's MutT/LentT modifier
@@ -180,8 +177,11 @@ proc isAddressable*(n: Cursor): bool =
     var cur = n
     while true:
       case cur.exprKind
-      of DotX, AtX, ArratX, TupatX, ParX, PatX, DdotX:
+      of DotX, AtX, ArratX, TupatX, ParX:
         inc cur
+      of PatX, DdotX, DerefX, HderefX:
+        result = true
+        break
       of DconvX:
         inc cur
         skip cur # skip type
@@ -720,7 +720,7 @@ proc trProcDecl(c: var Context; n: var Cursor) =
   let decl = n
   c.typeCache.openScope(ProcScope)
   let props = if decl.stmtKind in {FuncS, IteratorS, ConverterS}: {IsNoSideEffect} else: {}
-  var r = CurrentRoutine(returnExpects: WantT, props: props)
+  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true)
   swap c.r, r
   let outerOwner = c.inferredOwner
   takeInto c.dest, n:
@@ -752,7 +752,10 @@ proc trProcDecl(c: var Context; n: var Cursor) =
           trProcPragmas(c, n)
       elif i == ReturnTypePos:
         c.r.returnType = n
-        if n.typeKind in {MutT, OutT, LentT}:
+        # a `var`/`lent` view is the view itself, not a pointer to it (see
+        # `lengcgen.trType`), so its result is not taken by address
+        if n.typeKind == OutT or
+            (n.typeKind in {MutT, LentT} and not isViewType(n.childCursor)):
           c.r.returnExpects = WantVarTResult
         takeTree c.dest, n
       else:
@@ -982,7 +985,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   var needHderef = false
   if retType.typeKind in {MutT, LentT}:
     if e in {WantT, WantForwarding}:
-      needHderef = true
+      needHderef = not isViewType(retType.childCursor)
       finishCallArgs()
     elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
       finishCallArgs()
@@ -1145,6 +1148,23 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   else:
     trSonsLocation c, n, WantT
 
+proc trRoutineGlobalInit(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
+                         typ: Cursor) =
+  ## A routine's `.global`/`.threadvar` is initialized once, before the
+  ## module's toplevel statements (`xelim.trLocal`): its initializer is module
+  ## level code, which no `try` of the routine encloses and no error can leave
+  ## through the routine.
+  var tries: seq[TryFrame] = @[]
+  var armRaises: seq[seq[RaisedType]] = @[]
+  var raisesType = default(Cursor)
+  swap c.r.tries, tries
+  swap c.r.armRaises, armRaises
+  swap c.r.raisesType, raisesType
+  trAsgnRhs c, le, ri, e, typ
+  swap c.r.tries, tries
+  swap c.r.armRaises, armRaises
+  swap c.r.raisesType, raisesType
+
 proc trLocal(c: var Context; n: var Cursor) =
   let kind = n.symKind
   takeInto c.dest, n:
@@ -1162,7 +1182,10 @@ proc trLocal(c: var Context; n: var Cursor) =
       c.dest.addParRi()
     else:
       let e = if typ.typeKind in {OutT, MutT, LentT}: WantVarT else: WantT
-      trAsgnRhs c, name, n, e, typ
+      if c.r.inRoutine and kind in {GvarY, GletY, TvarY, TletY}:
+        trRoutineGlobalInit c, name, n, e, typ
+      else:
+        trAsgnRhs c, name, n, e, typ
     when defined(debugSigmatch):
       if n.hasMore:
         let u = n.info
@@ -2015,7 +2038,9 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
     let localInfo = c.typeCache.getLocalInfo(n.symId)
     if localInfo.crossedProc > 0 and localInfo.kind in {VarY, LetY, ParamY, ResultY} and
         IsClosure notin c.r.props:
-      buildLocalErr c.dest, n.info, "cannot access local variable `" & asNimCode(n) & "` from another routine; mark the proc with `.closure`"
+      # The symbol stays in the `(err …)`: the lowering still asks for its
+      # type (`b.f(a)` in a `yield` needs the call's type for a temporary).
+      buildLocalErr c.dest, n.info, "cannot access local variable `" & asNimCode(n) & "` from another routine; mark the proc with `.closure`", n
       skip n
       return
 

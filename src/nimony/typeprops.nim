@@ -380,7 +380,36 @@ proc typeHasPragma*(n: Cursor; pragma: NimonyPragma; bodyKindRestriction = NoTyp
   return false
 
 proc isViewType*(n: Cursor): bool =
-  typeHasPragma(n, ViewP)
+  ## A `.view` type, an alias of one, or a tuple or array that holds one by
+  ## value. A nominal type that holds a view carries the pragma itself (see
+  ## `semdecls.checkViewPragma`), so only the structural types, which cannot,
+  ## are walked here (#3251).
+  case n.typeKind
+  of TupleT:
+    result = false
+    var f = sub(n)
+    while f.hasMore and not result:
+      result = isViewType(getTupleFieldType(f))
+      skip f
+  of ArrayT:
+    result = isViewType(n.childCursor)
+  else:
+    result = false
+    var counter = 20
+    var n = n
+    while counter > 0 and n.isSymbol:
+      dec counter
+      let res = tryLoadSym(n.symId)
+      if res.status != LacksNothing or res.decl.symKind != TypeY: break
+      let impl = asTypeDecl(res.decl)
+      if hasPragma(impl.pragmas, ViewP): return true
+      # an alias, possibly of a tuple or an array:
+      if impl.body.isSymbol:
+        n = impl.body
+      elif impl.body.typeKind in {TupleT, ArrayT} and not impl.isGeneric:
+        return isViewType(impl.body)
+      else:
+        break
 
 proc firstParamPassedByRef*(params: Cursor): bool =
   ## A routine whose result is a `var T`, a `lent T` or a view (`openArray`, a

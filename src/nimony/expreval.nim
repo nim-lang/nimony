@@ -433,7 +433,7 @@ proc evalCall(c: var EvalContext; n: Cursor): Cursor =
       result = forwardToExecute(c, n, routine, args)
 
 proc signedWidth(c: EvalContext; t: Cursor): int =
-  ## The bit width of the signed integer type `t`: `(i 8)`, or `(i -1)` for
+  ## The bit width of the integer type `t`: `(i 8)`, or `(i -1)` for
   ## `int`, which is as wide as the target's pointer.
   var w = t
   inc w
@@ -453,25 +453,26 @@ template evalOrdBinOp(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty.}
   var width = 64
   n.into:
     isSigned = n.typeKind == IntT
-    if isSigned: width = signedWidth(c, n)
+    width = signedWidth(c, n)
     skip n, SkipType # type
     a = getConstOrdinalValue propagateError eval(c, n)
     b = getConstOrdinalValue propagateError eval(c, n)
   if not isNaN(a) and not isNaN(b):
-    let rx = opr(a, b)
     var err = false
     if isSigned:
-      let ri = asSigned(rx, err)
+      let ri = asSigned(opr(a, b), err)
       if err or not fitsSigned(ri, width):
         error "expression overflow at compile time: " & asNimCode(orig), orig.info
       else:
         result = intValue(c, ri, orig.info)
     else:
-      let ru = asUnsigned(rx, err)
-      if err:
+      let ua = asUnsigned(a, err)
+      let ub = asUnsigned(b, err)
+      if err or (ub == 0'u64 and orig.exprKind in {DivX, ModX}):
         error "expression overflow at compile time: " & asNimCode(orig), orig.info
       else:
-        result = uintValue(c, ru, orig.info)
+        # unsigned arithmetic wraps around, as at run time
+        result = uintValue(c, asUnsigned(mask(createXint(opr(ua, ub)), width), err), orig.info)
   else:
     cannotEval orig
 
@@ -511,6 +512,12 @@ template evalSuccPred(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty.}
         error "expression overflow at compile time: " & asNimCode(orig), orig.info
       else:
         result = intValue(c, ri, orig.info)
+    elif base.typeKind == UIntT:
+      let ru = opr(asUnsigned(a, err), asUnsigned(b, err))
+      if err:
+        error "expression overflow at compile time: " & asNimCode(orig), orig.info
+      else:
+        result = uintValue(c, asUnsigned(mask(createXint(ru), signedWidth(c, base)), err), orig.info)
     else:
       let ru = asUnsigned(rx, err)
       if err:
@@ -634,7 +641,9 @@ template evalShiftOp(c0: var EvalContext; n: var Cursor; opr: untyped) {.dirty.}
     var operand = asSigned(b, err)
     if err or operand > high(int).int64:
       error "expression overflow at compile time: " & asNimCode(orig), orig.info
-    let rx = mask(opr(a, operand.int), bits, isSigned)
+    # `shl` drops the bits shifted out of the type, as at run time
+    let rx = mask(if orig.exprKind == ShlX: shlWrap(a, operand.int) else: opr(a, operand.int),
+                  bits, isSigned)
     if isSigned:
       let ri = asSigned(rx, err)
       if err:
@@ -703,29 +712,33 @@ proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
     if hasError:
       assert false, "Got unexpected type: " & toString(typ)
 
+proc runToTokens(result: var TokenBuf; first, last: int; elementTyp: Cursor) =
+  ## Emits the elements `first..last`: one by one for a short run, as a range otherwise.
+  if last - first < 4:
+    for k in first .. last:
+      result.intToToken k, elementTyp
+  else:
+    result.addParLe RangeU
+    result.intToToken first, elementTyp
+    result.intToToken last, elementTyp
+    result.addParRi
+
 proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; info: NifLineInfo) =
   result.addParLe SetconstrX, info
   result.copyInto(TagId(SetT), NoLineInfo):
     result.addSubtree elementTyp
 
-  var start = -1
-  for i in 0 ..< x.len:
-    for j in 0..7:
-      let val = i * 8 + j
-      if (x[i] and (1'u8 shl j)) == 0:
-        if start != -1:
-          if val - start < 5:
-            for k in start ..< val:
-              result.intToToken k, elementTyp
-          else:
-            result.addParLe RangeU
-            result.intToToken start, elementTyp
-            result.intToToken (val - 1), elementTyp
-            result.addParRi
-          start = -1
-      else:
-        if start == -1:
-          start = val
+  let bitCount = x.len * 8
+  var start = -1 # first element of the run being collected, -1 outside of a run
+  for val in 0 ..< bitCount:
+    if (x[val shr 3] and (1'u8 shl (val and 7))) != 0:
+      if start < 0: start = val
+    elif start >= 0:
+      runToTokens result, start, val - 1, elementTyp
+      start = -1
+  if start >= 0:
+    # the run reaches the last bit, so no zero bit ended it
+    runToTokens result, start, bitCount - 1, elementTyp
 
   result.addParRi
 
@@ -1010,6 +1023,13 @@ proc eval*(c: var EvalContext; n: var Cursor): Cursor =
   var operand = n
   result = evalImpl(c, operand)
   skip n
+  # `(inf)`, `(neginf)` and `(nan)` are how NIF spells a non-finite float
+  # literal, e.g. in a sub-compile's result; fold them as the float they are.
+  case result.exprKind
+  of InfX: result = floatValue(c, Inf, result.info)
+  of NeginfX: result = floatValue(c, -Inf, result.info)
+  of NanX: result = floatValue(c, NaN, result.info)
+  else: discard
 
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
   result = default(Cursor)
@@ -1493,6 +1513,27 @@ proc rangesContain*(ranges: Cursor; value: xint; bits: int): bool =
         let v = tryEvalOrdinal(bits, n)
         result = not v.isNaN and v == value
       skip n
+
+const MaxConstChain = 64 ## hops `skipConstString` follows before it gives up
+
+proc skipConstString*(n: Cursor): Cursor =
+  ## Follows `const` symbols, `const b = a` chains included, to the string
+  ## literal they stand for. Anything else is returned unchanged. A `const`
+  ## string is a compile-time string just like a literal, so it converts to
+  ## `cstring` the same way (#3216).
+  ##
+  ## Sem rejects a cyclic `const`, but the chain is bounded anyway: a longer
+  ## one ends on a symbol, which is not a literal, so nothing converts.
+  result = n
+  var fuel = MaxConstChain
+  while fuel > 0 and result.kind == Symbol:
+    dec fuel
+    let res = tryLoadSym(result.symId)
+    if res.status != LacksNothing: return
+    let local = asLocal(res.decl)
+    if local.kind != ConstY or not (local.val.isStringLit or local.val.kind == Symbol):
+      return
+    result = local.val
 
 proc getConstStringValue*(val: Cursor): StrId =
   if val.isStringLit:

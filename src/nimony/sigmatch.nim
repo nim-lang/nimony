@@ -51,6 +51,7 @@ type
     ParamAlreadyGiven
     ExplicitGenericArgNotAType
     NotAConstantArg
+    InvalidGenericArg
 
   MatchError* = object
     info: NifLineInfo
@@ -78,16 +79,20 @@ type
     concreteMatch: bool
     inferable: HashSet[SymId] ## concept probing only: typevars on the argument
                               ## side that the candidate's formals may bind —
-                              ## a container concept's own parameter, or an
-                              ## enclosing generic's, following the "first use
-                              ## infers `T`" rule. Never a requirement's own
-                              ## generic parameter: that one is universally
-                              ## quantified and must be accepted as is.
+                              ## a container concept's own parameter, or the
+                              ## typevar of the generic being called that it
+                              ## stands for, following the "first use infers
+                              ## `T`" rule. Never a requirement's own generic
+                              ## parameter: that one is universally quantified
+                              ## and must be accepted as is. Never a typevar of
+                              ## the checked type either (`T` of `Box[T]` inside
+                              ## a checked generic): that one is a fixed type.
     ignoreConstraints: bool ## tie-breaking only: let a typevar formal bind any
                             ## arg regardless of its constraint, so relative
                             ## specificity ("concrete beats typevar") is decided
                             ## structurally from the two signatures
     hasError: bool # mark that error message was set
+    rangeAsBase: bool ## a constraint leaf also tries a subrange's base type
     skippedMod: TypeKind
     argInfo: NifLineInfo
     procArg: Cursor ## the argument `procTypeMatch` is matching, if its type is
@@ -109,6 +114,7 @@ type
     error: MatchError
     firstVarargPosition*: int
     varargsEndPosition*: int
+    bundledVarargs*: bool
     genericConverter*, refineArgType*, insertedParam*: bool
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
@@ -120,6 +126,8 @@ proc createMatch*(context: ptr SemContext; expected: TypeCursor = default(Cursor
         args: initTokenBuf(), typeArgs: initTokenBuf(),
         firstVarargPosition: -1, varargsEndPosition: -1)
 
+proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
+
 proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## Record a fresh binding for the formal typevar `fs`. Every call site is
   ## already inside the "not `inferred.contains(fs)`" branch, so the count is
@@ -127,6 +135,11 @@ proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## candidate's own — an enclosing generic's, or the argument's under
   ## `InferActualTypevar` — are bound but not counted, exactly as
   ## `matchTypevars` did not count them.
+  ## A typevar is never bound to `var T`, `lent T` and friends, explicitly
+  ## (`g[var int]`) or by inference from `proc (x: var int)` (doc/language.md,
+  ## "Generic inference restrictions").
+  if a.typeKind in {MutT, OutT, LentT, SinkT, UntypedT, TypedT}:
+    m.error InvalidGenericArg, a, a
   m.inferred[fs] = a
   if fs in m.tvars: dec m.unboundTvars
 
@@ -288,6 +301,8 @@ proc getErrorMsg*(m: Match): string =
   of NotAConstantArg:
     "argument for a `static` parameter must be a constant expression; " &
       "write `static(expr)` to evaluate it at compile time"
+  of InvalidGenericArg:
+    "invalid type '" & typeToString(m.error.got) & "' for a generic argument"
 
 proc errorInfo*(m: Match): NifLineInfo = m.error.info
 
@@ -519,11 +534,18 @@ proc matchTypeConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
     result = tryLinearMatch(m, f, a2, ConstraintMatchFlags) or
       matchInheritedConstraint(m, fOrig, a)
 
-proc matchSingleConstraint(m: var Match; f: var Cursor; a: Cursor): bool {.inline.} =
+proc matchSingleConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
+  let f0 = f
   if f.isSymbol:
     result = matchSymbolConstraint(m, f, a)
   else:
     result = matchTypeConstraint(m, f, a)
+  if not result and m.rangeAsBase and a.typeKind == RangetypeT:
+    # `range[T]` satisfies what `T` satisfies
+    f = f0
+    var base = a
+    inc base
+    result = matchSingleConstraint(m, f, base)
 
 proc matchConstraintSplitAnd(m: var Match; f: var Cursor; a: Cursor): bool =
   if a.typeKind == AndT:
@@ -639,7 +661,17 @@ proc matchesConstraint*(m: var Match; f: var Cursor; a: Cursor): bool =
       # for a value parameter its element type stands in for its "type"
       var typevar = asTypevar(res.decl)
       return matchesConstraint(m, f, typevar.typ)
+  let f0 = f
   result = matchesConstraintAux(m, f, a)
+  if a.typeKind == RangetypeT and not m.rangeAsBase:
+    # a subrange satisfies a constraint when its base type does; when only
+    # the base type does, it is a subrange match (category 4)
+    f = f0
+    m.rangeAsBase = true
+    let viaBase = matchesConstraintAux(m, f, a)
+    m.rangeAsBase = false
+    if viaBase and not result: inc m.inheritanceCosts
+    result = viaBase
 
 proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
   ## The tiny fixed-opcode evaluator for compile-time *values* in type
@@ -921,12 +953,25 @@ proc conceptReturnFits(m: var Match; reqRet, candRet: Cursor): bool =
       bindTypevar m, k, v
   true
 
-proc adoptInferred(m: var Match; probe: Match; adopted: var seq[SymId]) =
+proc namesOnlyFixedTypevars(v: Cursor; fixed: HashSet[SymId]): bool =
+  ## Is every typevar `v` names one of the checked type's own (`fixed`)? Such
+  ## a type is as determined as a concrete one: inside the checked generic it
+  ## means one specific type.
+  var open = initHashSet[SymId]()
+  collectOpenTypevars(v, open)
+  result = open.len > 0
+  for tv in open:
+    if tv notin fixed: return false
+
+proc adoptInferred(m: var Match; probe: Match; fixed: HashSet[SymId]; adopted: var seq[SymId]) =
   ## Carry the bindings the probe made for inferable typevars over to the
   ## enclosing match, remembering them so a failed candidate can undo them.
+  ## A binding to a candidate's own typevar means nothing outside the probe
+  ## and is dropped; one to a typevar of the checked type is kept.
   for k, v in probe.inferred:
     if k in probe.inferable and not m.inferred.hasKey(k) and
-        not (v.isSymbol and v.symId == k) and isCacheableConcreteType(v):
+        not (v.isSymbol and v.symId == k) and
+        (isCacheableConcreteType(v) or namesOnlyFixedTypevars(v, fixed)):
       bindTypevar m, k, v
       adopted.add k
 
@@ -942,6 +987,7 @@ type
     args: seq[CallArg]
     reqRet: Cursor
     inferable: HashSet[SymId]
+    fixed: HashSet[SymId] ## the checked type's own typevars, see `Match.inferable`
 
 proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
                              req: ConceptProbe): bool =
@@ -959,7 +1005,7 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
   if probe.err:
     return false
   var adopted: seq[SymId] = @[]
-  adoptInferred(m, probe, adopted)
+  adoptInferred(m, probe, req.fixed, adopted)
   let candRet = cand.retType
   result = false
   if candDecl.symKind in {TemplateY, MacroY} and candRet.typeKind in {UntypedT, TypedT}:
@@ -1004,8 +1050,11 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
     # a container concept's parameter bound to a caller's typevar
     # (`Findable[T]`, see `matchConceptInvocation`) that an earlier
     # requirement has inferred by now
-    if v.isSymbol and v.symId != k and checkBindings.hasKey(v.symId):
-      bindings[k] = checkBindings.getOrDefault(v.symId)
+    if v.isSymbol and v.symId != k:
+      if m.inferred.hasKey(v.symId):
+        bindings[k] = m.inferred.getOrDefault(v.symId)
+      elif checkBindings.hasKey(v.symId):
+        bindings[k] = checkBindings.getOrDefault(v.symId)
   for selfSym in conceptSelfSyms(body, routine):
     bindings[selfSym] = a
   if not conceptRoutineUsesSelf(body, routine):
@@ -1023,15 +1072,20 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
   var retBuf = createTokenBuf(16)
   substituteTypevars(retBuf, asRoutine(routine).retType, bindings)
   var req = ConceptProbe(args: conceptCallArgs(m, routine, bindings, argBuf),
-                         reqRet: cursorAt(retBuf, 0), inferable: initHashSet[SymId]())
-  # What is still open in the arguments after substitution is either the
-  # requirement's own generic parameter (kept open) or a typevar the
-  # candidate may bind: the concept's container parameter, or the enclosing
-  # generic's.
+                         reqRet: cursorAt(retBuf, 0), inferable: initHashSet[SymId](),
+                         fixed: initHashSet[SymId]())
+  # What is still open in the arguments after substitution is the
+  # requirement's own generic parameter (kept open), a typevar of the checked
+  # type (fixed: inside a checked generic `Box[T]`'s `T` is one specific type)
+  # or a typevar the candidate may bind: the concept's container parameter,
+  # or the called generic's typevar it stands for.
   for arg in req.args:
     collectOpenTypevars(arg.typ, req.inferable)
   for own in conceptRequirementOwnTypevars(routine):
     req.inferable.excl own
+  collectOpenTypevars(a, req.fixed)
+  for tv in req.fixed:
+    req.inferable.excl tv
   let basename = conceptRoutineBasename(routine)
   for cand in collectConceptRoutineCandidates(m.context, conceptSym, basename, a):
     let res = tryLoadSym(cand)
@@ -1170,16 +1224,24 @@ proc matchConceptInvocation(m: var Match; f: Cursor; a: Cursor): bool =
     result = true
   else:
     let (conceptSym, args) = conceptInvocationArgs(f)
-    let conceptBody = getTypeSection(conceptSym).body
-    var bindingBufs: seq[TokenBuf] = @[]
-    let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
-    let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
-    result = true
-    for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
-      if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
-        addMissingConstraint(m, routine)
-        result = false
-    discard bindingBufs
+    # Not cached, but on the stack like a body check (`matchConceptBody`): a
+    # candidate for a requirement may itself be constrained by this concept,
+    # `func \`[]\`[T; C: Container[T]]` for `Container`'s own `[]`, and would
+    # ask the question again (issue #3266). A re-entrant question is answered
+    # "not satisfied". The arguments are not part of the key: each round asks
+    # with a fresh instance of the candidate's `T`.
+    result = enterBodyCheck(m.context, conceptSym, a)
+    if result:
+      let conceptBody = getTypeSection(conceptSym).body
+      var bindingBufs: seq[TokenBuf] = @[]
+      let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
+      let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
+      for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
+        if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
+          addMissingConstraint(m, routine)
+          result = false
+      leaveBodyCheck(m.context, conceptSym, a)
+      discard bindingBufs
 
 proc isTypevar(s: SymId): bool =
   let res = tryLoadSym(s)
@@ -2001,7 +2063,11 @@ proc skipExpr*(n: Cursor): Cursor =
 
 proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
   var a = skipModifier(arg.typ)
-  if a.typeKind == RangetypeT:
+  # A range value matches its base type, but a `var`/`out` formal also
+  # writes back, so it needs the exact type: the callee could store a
+  # value outside the range.
+  let fromRange = a.typeKind == RangetypeT
+  if fromRange:
     inc a # skip to base type
   let ex = skipExpr(arg.n)
   let isIntLit = f.typeKind != CharT and
@@ -2026,7 +2092,8 @@ proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
   let lenientFloat = sameKind and forig.typeKind == FloatT and cmp < 0 and
     m.context != nil and LenientFloatsFeature in m.context.features
   if cmp == 0 and sameKind:
-    discard "same types"
+    if fromRange and m.skippedMod in {MutT, OutT}:
+      m.error InvalidMatch, forig, skipModifier(arg.typ)
   elif cmp > 0 or lenientFloat or
       (isIntLit and checkIntLitRange(m.context, forig, ex)) or
       (isFloatLit and checkFloatLitRange(m.context, forig, ex)):
@@ -2248,12 +2315,14 @@ proc inferableArgTypevar(m: Match; f: Cursor; arg: CallArg): SymId =
   ## typevar or `f` is not yet the shape it can bind to: a modifier is peeled
   ## by `singleArgOnFormal` first, and a typevar formal binds the arg the usual
   ## way. An arg-side modifier is irrelevant to the binding and dropped.
+  ## Under `concreteMatch` a typevar formal is the type an earlier argument
+  ## bound it to, so it is a fixed type the arg can be bound to as well.
   result = NoSymId
   if m.inferable.len > 0:
     let a = skipModifier(arg.typ)
     if a.isSymbol and a.symId in m.inferable and
         f.typeKind notin {MutT, OutT, SinkT, LentT} and
-        not (f.isSymbol and isTypevar(f.symId)):
+        not (f.isSymbol and isTypevar(f.symId) and not m.concreteMatch):
       result = a.symId
 
 proc isFreshOwnable(n: Cursor): bool =
@@ -2331,10 +2400,10 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       expectParRi m, f, fStart
     of MutT, OutT, SinkT, LentT:
       var a = arg.typ
+      m.skippedMod = f.typeKind
       if a.typeKind in {MutT, OutT, SinkT, LentT}:
         inc a
       else:
-        m.skippedMod = f.typeKind
         if fk in {MutT, OutT} and m.context != nil and
             VarToverloadsFeature in m.context.features and
             not isMutableLvalue(arg.n):
@@ -2393,7 +2462,11 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       # here. This deliberately accepts legal narrowings such as
       # `range[2..5]` -> `range[0..10]` that an exact-tree match would reject.
       var a = skipModifier(arg.typ)
-      if a.typeKind == RangetypeT:
+      if m.skippedMod in {MutT, OutT}:
+        # a `var`/`out` formal writes back: the argument must have
+        # the same range, not only the same base type
+        linearMatch m, f, a
+      elif a.typeKind == RangetypeT:
         var fb = f
         var ab = a
         inc fb # -> formal base type
@@ -2432,7 +2505,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
         let fStart = f
         f = sub(f)
         expectPtrParRi m, f, fStart
-      elif isStringType(a) and skipExpr(arg.n).isStringLit:
+      elif isStringType(a) and skipConstString(skipExpr(arg.n)).isStringLit:
         m.args.addParLe HconvX, m.argInfo
         m.args.addSubtree f
         inc m.opened
@@ -2761,14 +2834,14 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   #   * `varargs[typed]`
   #   * `varargs[untyped]` — additionally `useArg` picks `arg.orig` here,
   #     preserving the raw pre-sem AST for template bodies.
-  #   * the arg is already an `openArray[T]` — a previously bundled
-  #     varargs call coming back through re-sem (template expansion).
-  #     We deliberately leave `firstVarargPosition` unset so
-  #     `compatBundleVarargsInMatch` recognises "already bundled" by the
-  #     absence of a varargs span to wrap.
+  #   * the arg is already an `openArray[T]` — it occupies the whole
+  #     varargs slot, including when forwarded from another routine
   # The `varargs[T, conv]` converter form is still handled by the
   # converter-retry path in `resolveOverloads` — it kicks in only when
-  # the direct element match below has set `m.err`.
+  # the direct element match below has set `m.err`
+  if m.bundledVarargs:
+    m.error(InvalidMatch, f, arg.typ)
+    return
   var elem = f
   elem = sub(elem) # bounded: nothing remains at a bare `(varargs)`
   if not elem.hasMore or elem.typeKind in {UntypedT, TypedT}:
@@ -2778,18 +2851,25 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   else:
     let argTyp = skipModifier(arg.typ)
     var aElem = default(Cursor)
-    if isSomeOpenArrayType(argTyp, aElem):
+    var wholeSlot = isSomeOpenArrayType(argTyp, aElem)
+    if argTyp.typeKind == VarargsT:
+      # a forwarded `varargs[T']` parameter is an `openArray[T']`
+      aElem = argTyp
+      inc aElem
+      wholeSlot = aElem.kind != ParRi
+    if wholeSlot:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
-      # when T' matches `elem`. Mark the slot start so
-      # `compatBundleVarargsInMatch` sees the pre-bundled subtree at
-      # `firstVarargPosition` and skips re-wrapping it.
+      # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
       linearMatch m, fElem, aElem
       if not m.err:
-        if m.firstVarargPosition < 0:
-          m.firstVarargPosition = m.args.len
+        if m.firstVarargPosition >= 0:
+          m.error(InvalidMatch, f, arg.typ)
+          return
+        m.firstVarargPosition = m.args.len
+        m.bundledVarargs = true
         m.useArg arg, argTyp
         return
       # element type didn't match — undo and fall through to per-element
@@ -3203,7 +3283,10 @@ proc buildTypeArgs*(m: var Match) =
   if not m.err and m.fn.kind in RoutineKinds:
     for v in typeVars(m.fn.sym):
       let inf = m.inferred.getOrDefault(v)
-      if inf == default(Cursor):
+      # Outside a generic definition a typevar bound to itself was bound by
+      # nothing but its own mention, e.g. an omitted `step: V = V(1)`.
+      if inf == default(Cursor) or (inf.isSymbol and inf.symId == v and
+          m.context.inGenericDefinition == 0 and m.fn.kind notin {TemplateY, MacroY}):
         m.error0Typevar CouldNotInferTypeVar, v
         break
       m.typeArgs.addSubtree inf

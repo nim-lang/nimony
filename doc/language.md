@@ -339,6 +339,19 @@ it can be modified:
   s[0] = 'u' # This is ok
   ```
 
+A string literal or a `const` string converts to `cstring` implicitly. The
+conversion happens at compile time, so the `cstring` points to read-only
+memory that lives as long as the program does:
+
+  ```nim
+  const Greeting = "hello"
+  proc puts(s: cstring) {.importc, header: "<stdio.h>".}
+  puts "literal"
+  puts Greeting
+  ```
+
+A `string` held in a `var` or `let` does not convert implicitly.
+
 `cstring` values may also be used in case statements like strings.
 
 
@@ -1067,6 +1080,39 @@ base type and vice versa are allowed.
 A distinct type is an ordinal type if its base type is an ordinal type.
 
 
+## Type positions
+
+Not every type can be used everywhere. The position a type is written in
+decides which types it may be:
+
+| Type | Allowed as |
+|---|---|
+| `var T` | a parameter or a return type |
+| `out T`, `sink T` | a parameter |
+| `lent T` | a return type |
+| `varargs[T]` | a parameter |
+| `typedesc[T]` | a parameter or a return type |
+| `untyped`, `typed` | a parameter or return type of a template or macro |
+| `void` | a return type, a generic argument, or a parameter of a template or macro |
+| a type class (`SomeInteger`, `int or float`, a concept, bare `typedesc`) | a generic constraint, or a parameter or return type of a template or macro |
+
+None of `var`, `out`, `lent` and `sink` can be nested in another type, such as
+`seq[var int]` or `ptr var int`. The one exception is a returned tuple, which
+may hold `var` and `lent` fields, so that an iterator can hand out a location
+together with its index:
+
+  ```nim
+  iterator mpairs[T](a: var openArray[T]): (int, var T)
+  ```
+
+A generic argument is never one of these types either, neither written
+explicitly (`seq[var int]`, `g[var int](x)`) nor inferred (see "Generic
+inference restrictions"). A generic instance whose field would have the type
+`void` is an error, too: `when T isnot void` leaves such a field out.
+
+A routine with a `magic` pragma is implemented by the compiler and is exempt
+from these rules.
+
 
 ## Type relations
 
@@ -1127,6 +1173,7 @@ algorithm returns true:
     of cstring, ptr:
       result = b == pointer
     of string:
+      # only for a string literal or a `const` string:
       result = b == cstring
     of proc:
       result = typeEquals(a, b) or compatibleParametersAndEffects(a, b)
@@ -1341,7 +1388,8 @@ Let `f` be the formal parameter's type and `a` the type of the argument.
    instance `a` is `int` and `f` is a generic (constrained) parameter
    type (like in `[T]` or `[T: int|char]`).
 4. Subrange or subtype match: `a` is a `range[T]` and `T`
-   matches `f` exactly. Or: `a` is a subtype of `f`.
+   matches `f` exactly. Or: `f` is a constrained generic parameter whose
+   constraint `range[T]` does not satisfy but `T` does. Or: `a` is a subtype of `f`.
 5. Integral conversion match: `a` is convertible to `f` and `f` and `a`
    is some integer or floating-point type.
 6. Conversion match: `a` is convertible to `f`, possibly via a user
@@ -2275,6 +2323,38 @@ Calling a proc can be done in many ways:
 A proc may call itself recursively.
 
 
+### Forward declarations
+
+A routine can be used before the point where it is declared, so mutually
+recursive routines need no extra declaration. Forward declarations, a
+routine declared without a body (`proc p(x: int): int`) and implemented later
+in the same module, are supported **only for backwards compatibility** with
+existing Nim code. New code should not use them.
+
+A forward declaration must eventually be implemented: a forward declaration
+that has no implementation in the same module is a compile-time error.
+This does not apply to routines that have no body by design, such as
+`importc`, `importcpp`, `importjs`, `magic`, `error`, `borrow` or `plugin`
+routines.
+
+A forward declaration and its implementation are matched by **tokens**, not
+by types: the generic parameters, the parameters (including their names and
+default values) and the return type must be written with the same tokens.
+Pragmas need not be repeated. It is not possible to obfuscate a forward
+declaration by spelling a type through an alias in one place and not in the
+other:
+
+  ```nim
+  type MyInt = int
+
+  proc p(x: MyInt): int
+  proc p(x: int): int = x + 1  # not the implementation of the forward
+                               # declaration above, but a new overload
+
+  # Error: forward declaration of 'p' has no implementation
+  ```
+
+
 ## Operators
 
 Operators are routines with a special operator symbol as identifier:
@@ -2484,6 +2564,25 @@ A first parameter of a view type is the exception: it stays the classical
 pass-by-object-size that is used for all value parameters (by value or by
 reference depending on the object's size). The existing view-result
 exemptions for `sink`, `ptr`, `ref` and `varargs` first parameters are kept.
+
+
+### View types
+
+A *view type* is a type marked with the `view` pragma, such as `openArray`, or
+an alias of one. An `object` or `distinct` type that holds a view by value
+(through its fields, base object, tuple and array elements or its distinct
+base, but not behind a `ptr`, `ref` or `seq`) must be marked `view` itself:
+
+  ```nim
+  type
+    Slice {.view.} = distinct openArray[int]  # ok
+    Bad = distinct openArray[int]             # Error: must be marked `.view`
+    Span {.view.} = object
+      data: openArray[byte]
+  ```
+
+An instance of a generic type is the exception: whether `Box[T]` holds a view
+depends on `T`, so `Box[openArray[int]]` is a view type without a pragma.
 
 
 ### Future directions
@@ -4560,6 +4659,7 @@ Some consequences of this rule:
 - If several candidates match the call, the requirement is satisfied; whether the call is ambiguous is decided at instantiation. (This leniency applies only while **checking** that a type satisfies a concept. A call inside an instantiated generic body uses ordinary overload resolution, including the `ConceptScope` preference described under [Module-of-origin](#module-of-origin).)
 - A candidate whose own constraint is the concept being checked, such as `proc <=[T: Orderable](x, y: T)` while checking `Orderable`, does not count: a type satisfies a concept only through a derivation that does not assume the conclusion.
 - Candidates are looked up by name where a call would find them: in the module that declares the concept, in the module that declares the checked type (operations are attached to their type by living in its module), and in every module visible where the check happens.
+- Inside a checked generic, the checked type may name the generic's own type parameters, as `Box[T]` does in `proc f[T](x: Box[T])`. Each of them stands for one fixed, unknown type: the check never infers it, and a container concept's parameter may be inferred to be it.
 
 A concept that inherits with `concept of` adds its parents' requirements to its own; all of them are checked the same way. "The module that declares the concept" is then the module declaring the concept the requirement is written in, not the one being checked: an inherited requirement resolves where its own concept lives, exactly as it would for a direct check of that parent.
 

@@ -257,7 +257,11 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
         m.returnType
       else:
         instantiateType(c, m.returnType, m.inferred)
-    if returnType.typeKind == VoidT:
+    if returnType.typeKind == UntypedT:
+      # An `untyped` expansion stands where the call was written, so it is
+      # checked against what the call site expects, as written code would be.
+      a.typ = it.typ
+    elif returnType.typeKind == VoidT:
       # The expansion of a template that returns nothing is a statement, as the
       # body of such a proc is (`processBodyStatements`).
       a.typ = c.types.voidType
@@ -1098,9 +1102,19 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
       it.kind = a.kind
       typeofCallIs c, dest, it, cs.beforeCall, a.typ
     else:
+      # the error replaces the call: one expression in, one tree out
+      dest.shrink cs.beforeCall
       buildErr c, dest, cs.callNodeInfo, "macro plugin execution failed"
   else:
-    buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symString(finalFn) & "' not compiled"
+    dest.shrink cs.beforeCall
+    if pool.symModule(finalFn) == c.thisModuleSuffix:
+      # A macro is compiled when its body is checked, after the module's
+      # types and signatures: those can only use an imported macro.
+      buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symBasename(finalFn) &
+        "' is used before it is compiled: in its own module only code after " &
+        "it can expand it, not types or signatures; move it to a separate module"
+    else:
+      buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symString(finalFn) & "' not compiled"
 
 proc calleeName(cs: CallState; sym: SymId): string =
   ## A qualified callee (`m.f`, `E.a`) leaves `fnName` unset (no attached-routine lookup); `sym` names it.

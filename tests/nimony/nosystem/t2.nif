@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 2292             )
+(.indexat 2306             )
 (stmts@,2,tests/nimony/nosystem/t2.nim
  (type@2,1 :int.0.
   (i 64).
@@ -97,7 +97,7 @@
     (i~F,~B 64).~F,~B)
    (asgn result.2 x.3)
    (ret result.2)))
- (comment@F,B untyped.0. typedesc.0.@I int.0.@1,6 int.0.@1,6 int.0.~2,6 int.0.~3,8 int.0.@6,8 int.0.@4,H int.0.~5,H))(.index@,2,tests/nimony/nosystem/t2.nim
+ (comment@F,B untyped.0. typedesc.0.@I int.0.@1,6 int.0.@1,6 int.0.~2,6 int.0.~3,8 string.0.@5,8 int.0.@6,8 int.0.@4,H int.0.~5,H))(.index@,2,tests/nimony/nosystem/t2.nim
  (x int.0. 76)
  (x float.0. 64)
  (x typedesc.0. 68)

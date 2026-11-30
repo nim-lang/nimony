@@ -595,13 +595,23 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   var m = createMatch(addr c)
   let usedTypevarsInitial = c.usedTypevars
   let beforeArgs = dest.len
+  var argErr = ""
+  var argErrInfo = info
   if ok:
     for (v, kind, elemType) in genericParams(headId):
       inc paramCount
       if n.hasMore:
         inc argCount
+        let argInfo = n.info
         var argBuf = createTokenBuf(16)
         semLocalTypeImpl c, argBuf, n, AllowValues
+        if kind == TypevarY and argErr.len == 0:
+          # `seq[var int]`: rejected here, before the instance is built
+          # around it and reports the error inside `seq`'s declaration
+          let err = checkTypeAllowed(beginRead(argBuf), PosGenericArg, c.routine.kind)
+          if not cursorIsNil(err.bad):
+            argErr = err.msg
+            argErrInfo = argInfo
         if not m.err:
           matchExplicitGenericArg m, v, kind, elemType, beginRead(argBuf)
           if not m.err: dest.addSubtree m.inferred.getOrQuit(v)
@@ -638,6 +648,10 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   if m.err:
     dest.shrink typeStart
     c.buildErr dest, m.errorInfo, genericArgErrorMsg(m)
+    return
+  if argErr.len > 0:
+    dest.shrink typeStart
+    c.buildErr dest, argErrInfo, argErr
     return
 
   if isConcrete or
@@ -691,7 +705,7 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
       dest.addSymUse(targetSym, info)
       sym.name = targetSym
     assert sym.name != SymId(0)
-    semTypeSym c, dest, sym, info, typeStart, InLocalDecl
+    semTypeSym c, dest, sym, info, typeStart, context
 
 proc isSymbolicLength(n: Cursor): bool =
   ## In an `array` index slot that still mentions generic parameters, tell a
@@ -1044,7 +1058,11 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       elif xkind == ParX:
         let parStart = n
         n = sub(n)
-        semLocalTypeImpl c, dest, n, context
+        if n.hasMore:
+          semLocalTypeImpl c, dest, n, context
+        else:
+          # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
+          c.buildErr dest, info, "type expected, but got: ()"
         n = parStart; skip n
       elif xkind == TupX:
         semTupleType c, dest, n
@@ -1141,7 +1159,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
           dest.addParPair NotnilU, info
         else:
           dest.addParPair UncheckedU, info
-    of MutT, OutT, LentT, SinkT, NotT, UarrayT,
+    of MutT, OutT, LentT, SinkT, UarrayT,
        StaticT, TypedescT:
       if tryTypeClass(c, dest, n):
         return
@@ -1189,7 +1207,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         # replace the `(set ...)` tree with the error node; an appended
         # sibling would give the enclosing decl an extra child:
         c.buildErrAt dest, setStart, errMsg
-    of OrT, AndT:
+    of OrT, AndT, NotT:
       dest.takeInto n:
         while n.hasMore:
           semLocalTypeImpl c, dest, n, context
@@ -1255,17 +1273,26 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       if tryTypeClass(c, dest, n):
         return
       let tk = typeKind(n)
-      dest.addParLe(n.cursorTagId, n.info)
+      let isTypeForm = tk in {ProctypeT, ItertypeT}
+      # A routine declaration in a type slot (`seq[typeof(cl)]` for
+      # `let cl = proc ...`) stands for its type: write that type, as
+      # `semExprSym` does for a routine symbol, so checking it again is a no-op.
+      if isTypeForm: dest.addParLe(n.cursorTagId, n.info)
+      elif tk == IteratorT and hasPragma(asRoutine(n).pragmas, ClosureP):
+        dest.addParLe(ItertypeT, n.info)
+      else: dest.addParLe(ProctypeT, n.info)
       let routineStart = n
       n = sub(n)
       # Type-form routine literals: `(proctype <NilTag> (params...) T ...)` and
       # `(itertype <NilTag> (params...) T ...)`. Both have the same canonical
       # head — a nilability tag in slot 0 — so the canonicalisation logic
-      # below treats them uniformly. `(proc ...)`/`(iterator ...)` decls (kept
-      # as 4-leading-dot legacy headers) take the `else` branch.
-      let isTypeForm = tk in {ProctypeT, ItertypeT}
+      # below treats them uniformly. `(proc ...)`/`(iterator ...)` decls take
+      # the `else` branch: their name, header slots and body are dropped.
       let nilTagPos = dest.len
       var sourceIsNewLayout = false
+      let defaultMark =
+        if LenientNilsFeature notin c.features: NotnilU
+        else: UncheckedU
       if isTypeForm:
         # Detect input layout: nifler's source-form has 4 leading `.` slots
         # (name/export/pattern/generics) before `(params...)`. Sem may also
@@ -1280,9 +1307,6 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         # Slot 0 carries the nilability tag. Default to notnil (or unchecked
         # in lenientnils mode); patched to `nil` below if the source carries
         # a trailing nil suffix.
-        let defaultMark =
-          if LenientNilsFeature notin c.features: NotnilU
-          else: UncheckedU
         if sourceIsNewLayout:
           if n.isDotToken:
             dest.addParPair defaultMark, info
@@ -1294,16 +1318,8 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
           for _ in 0..3:
             if n.isDotToken: inc n
       else:
-        # ProcT/IteratorT decls from semProcImpl carry a SymbolDef for the name
-        # slot, not a DotToken. Skip it and emit a placeholder DotToken.
-        if n.isSymbolDef:
-          dest.addDotToken()
-          inc n
-        else:
-          wantDot c, dest, n # name
-        wantDot c, dest, n # export marker
-        wantDot c, dest, n # pattern
-        wantDot c, dest, n # generics
+        dest.addParPair defaultMark, info
+        for _ in 0..3: skip n # name, export marker, pattern, generics
       let beforeParams = dest.len
       c.openScope()
       semParams c, dest, n
@@ -1333,15 +1349,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         if n.isDotToken: inc n
         if n.isDotToken: inc n
       elif not isTypeForm:
-        var n2 = n
-        skip n2 # exceptions dot
-        if n2.hasMore: skip n2 # body dot
-        hasNilSuffix = n2.exprKind == NilX
-        wantDot c, dest, n # exceptions
-        if not n.hasMore:
-          dest.addDotToken()
-        else:
-          skip n # body
+        while n.hasMore: skip n # exceptions, body
       # close it here so that pragmas like `requires` can refer to the params:
       c.closeScope()
       if hasNilSuffix:

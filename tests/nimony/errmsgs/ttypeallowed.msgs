@@ -1,0 +1,23 @@
+tests/nimony/errmsgs/ttypeallowed.nim(9, 8) Error: invalid type 'var int64' for a field
+tests/nimony/errmsgs/ttypeallowed.nim(10, 8) Error: invalid type 'void' for a field
+tests/nimony/errmsgs/ttypeallowed.nim(11, 10) Error: invalid type 'var int64' for an element type
+tests/nimony/errmsgs/ttypeallowed.nim(12, 16) Error: invalid type 'untyped' for a parameter
+tests/nimony/errmsgs/ttypeallowed.nim(14, 8) Error: invalid type 'var int64' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(15, 12) Error: invalid type 'var int64' for a generic argument
+tests/nimony/errmsgs/ttypeallowed.nim(16, 13) Error: invalid type 'lent int64' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(17, 13) Error: invalid type 'sink int64' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(18, 8) Error: invalid type 'untyped' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(19, 16) Error: invalid type 'typedesc[int64]' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(20, 8) Error: invalid type 'void' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(21, 8) Error: invalid type 'int64|int8|int16|int32|int64|uint64|uint8|uint16|uint32|uint64' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(22, 12) Error: invalid type 'int64|float64' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(23, 8) Error: invalid type 'C' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(24, 8) Error: invalid type 'var int64' for an element type
+tests/nimony/errmsgs/ttypeallowed.nim(25, 15) Error: invalid type 'varargs[int64]' for a variable
+tests/nimony/errmsgs/ttypeallowed.nim(26, 12) Error: invalid type 'var int64' for a generic argument
+tests/nimony/errmsgs/ttypeallowed.nim(29, 16) Error: invalid type 'var int64' for a generic argument
+tests/nimony/errmsgs/ttypeallowed.nim(30, 5) Error: invalid type 'var int64' for an element type
+tests/nimony/errmsgs/ttypeallowed.nim(31, 5) Error: invalid type 'out int64' for a return type
+tests/nimony/errmsgs/ttypeallowed.nim(32, 5) Error: invalid type 'untyped' for a return type
+tests/nimony/errmsgs/ttypeallowed.nim(33, 26) Error: invalid type 'var int64' for a generic argument
+tests/nimony/errmsgs/ttypeallowed.nim(27, 12) Error: invalid type 'void' for a field

@@ -540,7 +540,9 @@ proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
       # If we don't have a nominal symbol (e.g. the operand is a type class like
       # `ExprKind|StmtKind|TypeKind`), there is no single `$` to call — report
       # instead of dereferencing a non-symbol token.
-      let typ = x.typ.skipModifier
+      var typ = x.typ.skipModifier
+      if typ.typeKind == RangetypeT:
+        inc typ # a subrange is rendered by its base enum's `$`
       if typ.kind != Symbol:
         shrink dest, beforeExpr
         c.buildErr dest, info,
@@ -882,7 +884,11 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
       dest.shrink beforeArg
       c.buildErr dest, info, "invalid expression for `addr` operation: " & asStr
 
-  it.typ = ptrTypeOf(c, dest, skipModifier(arg.typ))
+  var base = skipModifier(arg.typ)
+  if base.typeKind in RoutineTypes - {ProctypeT, ItertypeT}:
+    var buf = createTokenBuf(16) # a proc literal's declaration: its proc type
+    base = semLocalType(c, buf, base)
+  it.typ = ptrTypeOf(c, dest, base)
   commonType c, dest, it, beforeExpr, expected
 
 proc semSizeof*(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -1170,9 +1176,9 @@ proc semIs*(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
     if it.n.exprKind == TupconstrX:
       it.n.peekInto:
-        rhs = semLocalType(c, dest, it.n)
+        rhs = semLocalType(c, dest, it.n, InGenericConstraint)
     else:
-      rhs = semLocalType(c, dest, it.n)
+      rhs = semLocalType(c, dest, it.n, InGenericConstraint) # a type class, as a constraint
   dest.shrink beforeExpr # delete LHS and RHS
   if containsGenericParams(lhs.typ) or containsGenericParams(rhs):
     # Keep the unpreprocessed operand expressions so template/generic

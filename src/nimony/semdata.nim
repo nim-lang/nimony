@@ -32,6 +32,7 @@ type
       ## loop, the label for a `block` (only under `anonBlockBreaks`).
     returnType*: TypeCursor
     pragmas*: set[PragmaKind]
+    isMagic*: bool  ## has a `.magic` pragma: exempt from `typeallowed`
     raisesType*: TypeCursor  # Type from .raises pragma (e.g., ErrorCode, MyError)
     resId*: SymId
     conceptBounds*: seq[TypeCursor]
@@ -82,7 +83,8 @@ type
 
   TypeDeclContext* = enum
     InLocalDecl, InTypeSection, InReturnTypeDecl, AllowValues,
-    InGenericConstraint, InInvokeHead
+    InGenericConstraint, InInvokeHead,
+    InTypeValue ## a type name used as an expression: a `typedesc` value
 
   CrucialPragma* = object
     ## Pragma summary collected while sem-checking a routine/type's pragmas.
@@ -103,6 +105,15 @@ type
     defineKey*: string  ## `{.intdefine: "custom.key".}`: the command-line key to
                         ## read the constant's value from. Empty means the
                         ## constant's own name, which is the common case.
+
+  ForwardDecl* = object
+    ## A routine declared without a body, waiting for its implementation.
+    sym*: SymId
+    info*: NifLineInfo
+    scope*: Scope ## where it is declared; only an implementation in the
+      ## same scope matches it
+    signature*: TokenBuf ## generic params, params and return type as written
+      ## in the source, before sem: forward decls are matched by tokens
 
   ImportedModule* = object
     path*: string
@@ -329,7 +340,8 @@ type
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
-    forwardDecls*: Table[StrId, seq[SymId]] # forward declaration candidates by name
+    forwardDecls*: seq[ForwardDecl] ## forward declaration candidates, in source order
+    forwardDeclsByName*: Table[StrId, seq[int]] ## indexes into `forwardDecls`
     compiledMacros*: Table[SymId, string] # mapping macro SymId to compiled plugin path
     matchedForwardDecls*: HashSet[SymId] ## Forward decls whose matching
       ## implementation has been seen. The proc-decl tokens are still in
@@ -436,6 +448,23 @@ proc typeToCursor*(c: var SemContext; buf: TokenBuf; start: int): TypeCursor =
     #if newBuf.len == 0: newBuf.add dotToken(NoLineInfo)
     result = cursorAt(newBuf, 0)
     c.typeMem[key] = newBuf
+
+proc recordSymUsesAux(c: var SemContext; n: var Cursor) =
+  if n.isTagLit:
+    n.into:
+      while n.hasMore: recordSymUsesAux(c, n)
+  else:
+    if n.isSymbol and n.info.isValid:
+      c.expanded.addSymUse n.symId, n.info
+    skip n
+
+proc recordSymUses*(c: var SemContext; n: Cursor) =
+  ## Records every symbol use within `n` in `c.expanded` so that idetools
+  ## still find source occurrences that sem drops from its output, e.g. the
+  ## type of an object constructor (re-emitted from the interned type, which
+  ## carries the line info of its first use) or `Enum` in `Enum.Field`.
+  var n = n
+  recordSymUsesAux(c, n)
 
 template emptyNode*(c: var SemContext): Cursor =
   # XXX find a better solution for this

@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 6307             )
+(.indexat 6321             )
 (stmts@,2,tests/nimony/nosystem/tgeneric_obj.nim
  (type@2,1 :int.0.
   (i 64).
@@ -230,7 +230,7 @@
    (ret@9 result.3)))
  (asgn@7,1B myarr2.0.
   (call@2 identity.0.Ippgo8y. myarr2.0.@9))
- (comment@F,G untyped.0. typedesc.0.@I int.0.@1,M int.0.@1,M int.0.~2,M int.0.~3,R int.0.@6,R array.0.@3,q array.0.@8,t array.0.@3,t set.0.~4,5 uint8.0.@,5 array.0.~4,6 int.0.@5,6 int.0.@5,G float.0.@4,H array.0.~3,j int.0.@9,j array.0.~7,m int.0.@2,m array.0.~7,n int.0.@5,n)
+ (comment@F,G untyped.0. typedesc.0.@I int.0.@1,M int.0.@1,M int.0.~2,M int.0.~3,R string.0.@5,R int.0.@6,R array.0.@3,q array.0.@8,t array.0.@3,t set.0.~4,5 uint8.0.@,5 array.0.~4,6 int.0.@5,6 int.0.@5,G float.0.@4,H array.0.~3,j int.0.@9,j array.0.~7,m int.0.@2,m array.0.~7,n int.0.@5,n)
  (proc@3,17 :foo.1.I1asdq91. . .~3,~1
   (at foo.1.
    (rangetype@D,~l
@@ -327,7 +327,7 @@
  (h identity.0. 167)
  (h@D,19 I.1. 44)
  (h@D,19 T.8. 29)
- (h foo.1.I1asdq91. 597)
+ (h foo.1.I1asdq91. 611)
  (h identity.0.Ippgo8y. 260)
  (h MyGeneric.0.I7tqnb11. 464)
  (h MyGeneric.0.Ieuzwfh. 137))

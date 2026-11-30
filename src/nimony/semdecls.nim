@@ -4,43 +4,36 @@ const LocalSigKinds = {LetY, VarY, GletY, GvarY, TletY, TvarY}
   ## let/var-family locals that get a signature-phase pass at toplevel
   ## (explicit-type only). See `localSigGuard` / nim-lang/nimony#1974.
 
-proc signaturesMatch(forwardDecl: Cursor; implDecl: Cursor): bool =
-  ## Check if two routine declarations have compatible signatures.
-  ## Compares NIF tokens directly, mapping symbols back to identifiers.
-  if not forwardDecl.isTagLit or not implDecl.isTagLit:
-    return false
-  let fwd = asRoutine(forwardDecl)
-  let impl = asRoutine(implDecl)
-  # Compare generic params (typevars)
-  if not sameTreesButIgnoreSymIds(fwd.typevars, impl.typevars):
-    return false
-  # Compare params
-  if not sameTreesButIgnoreSymIds(fwd.params, impl.params):
-    return false
-  # Compare return type
-  if not sameTreesButIgnoreSymIds(fwd.retType, impl.retType):
-    return false
-  return true
+proc writtenSignature(n: Cursor): TokenBuf =
+  ## The generic params, params and return type of a routine as written in
+  ## the source. `n` is the routine's input positioned at its generic params.
+  ## Forward declarations are matched with their implementations by these
+  ## tokens, not by the types they denote: `MyInt` and `int` differ even
+  ## when `MyInt = int`. See doc/language.md, "Forward declarations".
+  result = createTokenBuf(32)
+  var n = n
+  result.addParLe(StmtsS, n.info)
+  for i in 0..2:
+    result.takeTree n
+  result.addParRi()
 
-proc addForwardDecl*(c: var SemContext; symId: SymId) =
+proc addForwardDecl(c: var SemContext; symId: SymId; info: NifLineInfo; signature: sink TokenBuf) =
   ## Register a forward declaration candidate.
-  let lit = symToIdent(symId)
-  c.forwardDecls.mgetOrPut(lit, @[]).add symId
+  c.forwardDeclsByName.mgetOrPut(symToIdent(symId), @[]).add c.forwardDecls.len
+  # `currentScope` is the routine's parameter scope here
+  c.forwardDecls.add ForwardDecl(sym: symId, info: info, scope: c.currentScope.up,
+                                 signature: signature)
 
-proc findMatchingForwardDecl*(c: var SemContext; symId: SymId; implDecl: Cursor): SymId =
-  ## Find a forward declaration with matching signature.
-  ## Only checks the forwardDecls set, not the full scope.
+proc findMatchingForwardDecl(c: var SemContext; symId: SymId; signature: Cursor): SymId =
+  ## Find the forward declaration of `symId` in the same scope written with
+  ## the same tokens.
   result = NoSymId
-  let lit = symToIdent(symId)
-  let candidates = c.forwardDecls.getOrDefault(lit)
-  for fwdSym in candidates:
-    if fwdSym == symId:
-      continue  # skip self
-    let res = tryLoadSym(fwdSym)
-    if res.status == LacksNothing:
-      if signaturesMatch(res.decl, implDecl):
-        result = fwdSym
-        return
+  for i in c.forwardDeclsByName.getOrDefault(symToIdent(symId)):
+    let fwd = c.forwardDecls[i].sym
+    if fwd != symId and fwd notin c.matchedForwardDecls and
+        c.forwardDecls[i].scope == c.currentScope.up and
+        sameTreesButIgnoreSymIds(readonlyCursorAt(c.forwardDecls[i].signature, 0), signature):
+      return fwd
 
 proc nextSibling(n: Cursor): Cursor {.inline.} =
   result = n
@@ -360,12 +353,64 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   else:
     result = false
 
+proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
+                          pos: TypePos; routine: SymKind; typeStart: int;
+                          info: NifLineInfo): bool =
+  ## Replaces the type at `typeStart` with an error when `t` may not be used at
+  ## `pos` (see `typeallowed`).
+  let err = checkTypeAllowed(t, pos, routine)
+  result = not cursorIsNil(err.bad)
+  if result:
+    let msg = err.msg
+    dest.shrink typeStart
+    c.buildErr dest, info, msg
+
+proc hasMagicPragma(n: Cursor): bool =
+  ## Peeks at a routine's not yet semchecked pragmas for `magic`: its
+  ## parameters are checked before its pragmas are.
+  result = false
+  if n.substructureKind == PragmasU:
+    var p = sub(n)
+    while p.hasMore and not result:
+      var k = p
+      if k.substructureKind == KvU or k.exprKind == CallX: inc k
+      result = pragmaKind(k) == MagicP
+      skip p
+
+proc checkLocalTypeAllowed(c: var SemContext; dest: var TokenBuf; typ: var TypeCursor;
+                           typeStart: int; info: NifLineInfo; kind: SymKind) =
+  let pos =
+    case kind
+    of ParamY: PosParam
+    of FldY, GfldY: PosField
+    else: PosLocal
+  if pos == PosParam and c.routine.isMagic: return
+  if reportTypeNotAllowed(c, dest, typ, pos, c.routine.kind, typeStart, info):
+    typ = typeToCursor(c, dest, typeStart)
+
 proc isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
   ## A `var x {.global.}` or `{.threadvar.}` inside a routine: one location for
   ## the whole program (or thread), which xelim moves to module scope
-  ## (`xelim.trLocal`).
-  kind in {LetY, VarY} and {GlobalP, ThreadvarP} * crucial.flags != {} and
+  ## (`xelim.trLocal`). A template's expansion brings it back as the
+  ## `gvar`/`glet`/`tvar`/`tlet` its definition was tagged with.
+  kind in LocalSigKinds and {GlobalP, ThreadvarP} * crucial.flags != {} and
     c.currentScope.kind != ToplevelScope
+
+proc firstLocalUse(n: Cursor; defined: var HashSet[SymId]): Cursor =
+  ## The first use in `n` of a local that `n` does not declare itself, or nil.
+  result = default(Cursor)
+  case n.kind
+  of SymbolDef:
+    defined.incl n.symId
+  of Symbol:
+    if pool.symIsLocal(n.symId) and not defined.contains(n.symId):
+      result = n
+  of TagLit:
+    var child = sub(n)
+    while child.hasMore and cursorIsNil(result):
+      result = firstLocalUse(child, defined)
+      skip child
+  else: discard
 
 proc checkRoutineGlobalInit(c: var SemContext; dest: var TokenBuf; typePos: int) =
   ## The initializer runs once at module scope, where the routine's locals and
@@ -374,26 +419,12 @@ proc checkRoutineGlobalInit(c: var SemContext; dest: var TokenBuf; typePos: int)
   skip n # the type
   let valuePos = cursorToPosition(dest, n)
   var defined = initHashSet[SymId]()
+  let use = firstLocalUse(n, defined)
   var culprit = NoSymId
   var info = NoLineInfo
-  var nested = 0
-  var done = false
-  while not done:
-    case n.kind
-    of SymbolDef:
-      defined.incl n.symId
-    of Symbol:
-      if pool.symIsLocal(n.symId) and not defined.contains(n.symId):
-        culprit = n.symId
-        info = n.info
-        done = true
-    of ParLe:
-      inc nested
-    of ParRi:
-      dec nested
-    else: discard
-    if nested == 0 and n.kind != ParLe: done = true
-    inc n
+  if not cursorIsNil(use):
+    culprit = use.symId
+    info = use.info
   endRead n
   if culprit != NoSymId:
     # the error replaces the value so the declaration keeps its arity
@@ -544,6 +575,8 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             else:
               c.buildErr dest, typeInfo, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
             typ = typeToCursor(c, dest, typeStart)
+        if kind notin {ResultY, PatternvarY} and typ.typeKind != ErrT:
+          checkLocalTypeAllowed c, dest, typ, typeStart, typeInfo, kind
         if n.isDotToken:
           # empty value
           takeTree dest, n
@@ -909,6 +942,7 @@ proc semParam(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     semLocal c, dest, n, StaticParamY
   else:
     buildErr c, dest, n.info, "expected 'param'"
+    skip n
 
 proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   if n.isDotToken:
@@ -919,6 +953,7 @@ proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         semParam c, dest, n
   else:
     buildErr c, dest, n.info, "expected '.' or 'params'"
+    skip n
 
 proc endsInReturn(n: Cursor): bool =
   ## Control never falls off the end of the statement `n`: it is a `return`
@@ -1230,6 +1265,11 @@ proc attachMethod(c: var SemContext; dest: var TokenBuf; symId: SymId;
     # (Araq on llms#175). An override fills a slot that already exists.
     result = "a base method must be declared in the module that declares its class: " &
       typeToString(params)
+  elif dest[beforeGenericParams].substructureKind == TypevarsU and
+      not isGeneric(asTypeDecl(tryLoadSym(root).decl)):
+    # A vtable slot needs code, and a generic method only gets code per
+    # instance of its class's typevars: a concrete class has none.
+    result = "a generic method needs a generic class: " & typeToString(params)
   else:
     let methodIsInstance = dest[beforeGenericParams].kind == TagLit and dest[beforeGenericParams].tagId == TagId(InvokeT)
     var symToRegister = symId
@@ -1259,16 +1299,30 @@ proc hookThatShouldBeMethod(c: var SemContext; dest: var TokenBuf; hk: HookKind;
   else:
     result = false
 
-proc handleForwardDeclarations(c: var SemContext; dest: var TokenBuf; declStart: int;
-                               symId: SymId; crucial: CrucialPragma; hasBody: bool) =
+proc needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
+  ## Is a routine without a body a forward declaration, whose implementation
+  ## must follow in the same module? Not when it is provided elsewhere
+  ## (foreign code, a magic, an intrinsic, a plugin) or there is none by
+  ## design (`.error`, `.borrow`).
+  kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY} and
+    crucial.magic.len == 0 and
+    {ImportcP, ImportcppP, ImportjsP, ErrorP, BorrowP, PluginP,
+     IntrinsicP, InstructionP} * crucial.flags == {}
+
+proc handleForwardDeclarations(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
+                               symId: SymId; kind: SymKind; crucial: CrucialPragma; hasBody: bool) =
   ## Handle forward declaration registration and matching during signature checking.
   ## On a successful match, the forward decl's `SymId` is added to
   ## `c.matchedForwardDecls`; `writeOutput` later strips its `(proc ...)`
   ## subtree from `dest` so it does not leak into the module's export index.
+  ## A forward decl that is never matched is reported by
+  ## `checkForwardDeclsImplemented`.
   if hasBody:
     # This is an implementation - look for matching forward declaration
-    let implCursor = cursorAt(dest, declStart)
-    let fwdDecl = findMatchingForwardDecl(c, symId, implCursor)
+    var fwdDecl = NoSymId
+    if c.forwardDeclsByName.hasKey(symToIdent(symId)):
+      var signature = writtenSignature(inputSignature)
+      fwdDecl = findMatchingForwardDecl(c, symId, beginRead(signature))
     if fwdDecl != NoSymId:
       # Remove the forward declaration from prog.mem and scope
       if prog.mem.hasKey(fwdDecl):
@@ -1283,9 +1337,9 @@ proc handleForwardDeclarations(c: var SemContext; dest: var TokenBuf; declStart:
       # we cannot splice now without invalidating positions other callers
       # are still holding (e.g. the impl's own `declStart`).
       c.matchedForwardDecls.incl fwdDecl
-  elif {ImportcP, ImportcppP, ImportjsP} * crucial.flags == {}:
+  elif needsImplementation(kind, crucial):
     # This is a forward declaration - register it as a candidate
-    addForwardDecl(c, symId)
+    addForwardDecl(c, symId, info, writtenSignature(inputSignature))
 
 proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
                        symId: SymId; declStart, beforeExportMarker, beforeGenericParams, beforeParams: int;
@@ -1527,6 +1581,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     try:
       c.openScope() # open parameter scope
       let beforeGenericParams = dest.len
+      let inputSignature = it.n
       semGenericParams c, dest, it.n
       if c.visOwner.len == outerVisOwner:
         # Not a generic instantiation (`semGenericParams` pushes ORIGIN's module
@@ -1542,8 +1597,19 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
         c.genericInnerProcs.incl(symId)
       let beforeParams = dest.len
+      block:
+        var pragmas = it.n
+        skip pragmas # params
+        skip pragmas # return type
+        c.routine.isMagic = hasMagicPragma(pragmas)
       semParams c, dest, it.n
-      let returnType = semReturnType(c, dest, it.n)
+      let returnTypeStart = dest.len
+      let returnTypeInfo = it.n.info
+      var returnType = semReturnType(c, dest, it.n)
+      if not c.routine.isMagic and returnType.typeKind != ErrT and
+          reportTypeNotAllowed(c, dest, returnType, PosReturn, kind,
+                               returnTypeStart, returnTypeInfo):
+        returnType = typeToCursor(c, dest, returnTypeStart)
       c.routine.returnType = returnType
       var crucial = CrucialPragma(sym: symId)
       let beforePragmas = dest.len
@@ -1609,9 +1675,11 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         buildErr c, dest, it.n.info, "`effects` must be empty"
         skip it.n
 
-      # Forward declaration handling in signature checking phase:
-      if pass == checkSignatures:
-        handleForwardDeclarations(c, dest, declStart, symId, crucial, hasBody = not it.n.isDotToken)
+      # Forward declarations: a toplevel routine is declared in the signature
+      # phase, a nested one in the body phase. `OkNew` is its first sem.
+      if status == OkNew and pass in {checkSignatures, checkBody}:
+        handleForwardDeclarations(c, inputSignature, info, symId, kind, crucial,
+                                  hasBody = not it.n.isDotToken)
 
       publishSignature dest, symId, declStart
       if c.routine.inGeneric > 0:
@@ -1969,6 +2037,9 @@ proc holdsByValue(t: Cursor; target: SymId; visited: var HashSet[SymId]): bool =
   ## and base objects, tuple and array elements or a distinct base? Every
   ## other type, `ref` and `ptr` among them, stores its target elsewhere.
   ## A declaration whose body is not semchecked yet has no symbols to follow.
+  ## `target == SymId(0)` asks for any `.view` type instead (#3251). In a
+  ## generic body a view is also an invocation of a `.view` generic, such as
+  ## `openArray[T]`; a field of type `T` is decided per instance.
   result = false
   if t.kind == Symbol:
     let s = t.symId
@@ -1977,7 +2048,15 @@ proc holdsByValue(t: Cursor; target: SymId; visited: var HashSet[SymId]): bool =
     let res = tryLoadSym(s)
     if res.status == LacksNothing and res.decl.symKind == TypeY:
       let decl = asTypeDecl(res.decl)
+      if target == SymId(0) and hasPragma(decl.pragmas, ViewP): return true
       result = not decl.isGeneric and holdsByValue(decl.body, target, visited)
+  elif t.typeKind == InvokeT:
+    if target == SymId(0):
+      let head = t.childCursor
+      if head.kind == Symbol:
+        let res = tryLoadSym(head.symId)
+        result = res.status == LacksNothing and res.decl.symKind == TypeY and
+          hasPragma(asTypeDecl(res.decl).pragmas, ViewP)
   elif t.typeKind in {DistinctT, ArrayT, UarrayT}:
     result = holdsByValue(t.childCursor, target, visited)
   elif t.typeKind == TupleT:
@@ -2020,6 +2099,44 @@ proc semFieldDefaults(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         semFieldDefaults c, dest, n
   else:
     takeTree dest, n
+
+proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart: int;
+                     sym, ownerSym: SymId) =
+  ## An `object` or `distinct` type that holds a view by value is a view itself
+  ## and must say so with `.view`: the calling convention (see
+  ## `firstParamPassedByRef`) and the borrow rules ask the declaration, so they
+  ## never have to search a type for a view (#3251). A generic instance is the
+  ## exception: whether `Option[T]` holds a view depends on `T`, so an instance
+  ## that does gets the pragma here. The inner object of a `ref object` lives
+  ## on the heap and is not checked.
+  let body = readonlyCursorAt(dest, typeStart)
+  if body.typeKind notin {ObjectT, DistinctT} or c.refObjOwners.hasKey(sym):
+    return
+  var pragmasPos = declStart + tokenWidth(readonlyCursorAt(dest, declStart))
+  for i in 0 ..< 3: # name, export marker, generic params
+    pragmasPos += subtreeWidth(readonlyCursorAt(dest, pragmasPos))
+  let pragmas = readonlyCursorAt(dest, pragmasPos)
+  if hasPragma(pragmas, ViewP): return
+  var visited = initHashSet[SymId]()
+  if not holdsByValue(body, SymId(0), visited): return
+  if c.inTypeInst > 0:
+    var withView = createTokenBuf(8)
+    if pragmas.isDotToken:
+      withView.addParLe(PragmasU, body.info)
+    else:
+      withView.addParLe(PragmasU, pragmas.info)
+      var p = sub(pragmas)
+      while p.hasMore:
+        withView.takeTree p
+    withView.addParLe(ViewP, body.info)
+    withView.addParRi()
+    withView.addParRi()
+    dest.replace cursorAt(withView, 0), pragmasPos
+  else:
+    let info = body.info
+    dest.shrink typeStart
+    c.buildErr dest, info, "type '" & pool.symBasename(ownerSym) &
+      "' holds a view and must be marked `.view`"
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
@@ -2106,6 +2223,12 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
             c.buildErr dest, delayed.info,
               "illegal recursion in type '" & pool.symBasename(ownerSym) & "'"
         fitTypeToPragmas(c, dest, crucial, typeStart)
+        checkViewPragma(c, dest, declStart, typeStart, delayed.s.name, ownerSym)
+        let body = readonlyCursorAt(dest, typeStart)
+        let bodyInfo = body.info
+        if body.typeKind != ErrT:
+          discard reportTypeNotAllowed(c, dest, body, PosTypeDecl, TypeY,
+                                       typeStart, bodyInfo)
     else:
       if n.typeKind in {RefT, PtrT}:
         var obj = n
