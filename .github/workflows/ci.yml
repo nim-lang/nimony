@@ -268,6 +268,17 @@ jobs:
           cd nimony
           nim c -r src/hastur/hastur --release build all
 
+      - name: Run tiers (Linux amd64)
+        # `hastur tiers` compiles every module on the bootstrap list with
+        # nimony, arkham and nifasm (from the pinned `../nativenif`) included.
+        # Neither the tree walk nor `tests/boot` compiles those two with
+        # nimony, so without this step they stopped compiling unnoticed
+        # (nim-lang/nativenif#246). One host is enough: the check is nimsem's.
+        if: runner.os == 'Linux' && matrix.target.cpu == 'amd64'
+        run: |
+          cd nimony
+          nim c -r src/hastur/hastur tiers
+
       - name: Run native backend tests (Linux amd64)
         # The curated native regression set (full ARC suite + closures + cps)
         # through `nimony n`. Only Linux amd64 runs it as a step of its own:
