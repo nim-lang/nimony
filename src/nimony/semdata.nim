@@ -217,13 +217,9 @@ type
       ## call sites of the template expansions being semchecked, innermost
       ## last; `instantiationInfo` reads the top
     lookedUpLocals*: HashSet[SymId]
-      ## the locals a lookup resolved: the unused check of the contract pass
-      ## (`noteLocalUse`) counts them as used. The lowered IR is no witness:
-      ## sem folds `sizeof(x)` or `a.len` and drops a disabled `assert`.
-    localConsts*: HashSet[SymId]
-      ## the consts of routines. They have global names, and the
-      ## lowering moves them to module level: only this tells them apart from
-      ## a module's own consts.
+      ## the symbols of this module's scopes a lookup resolved: the unused
+      ## check of derefs (`noteLocal`) counts them as used. The tree is no
+      ## witness: sem folds `sizeof(x)` or `a.len` and drops a disabled `assert`.
     importedModules*: OrderedTable[SymId, ImportedModule]
     selfModuleSym*: SymId
     instantiatedFrom*: seq[NifLineInfo]

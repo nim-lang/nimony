@@ -644,9 +644,6 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
 
     else:
       c.addSym dest, delayed
-    if kind == ConstY and delayed.status == OkNew and
-        c.routine.kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY}:
-      c.localConsts.incl delayed.s.name
     dest.addParRi(n.endInfo)
 
   # `setTag` (not `parLeToken` overwrite): the decl's TagLit is sealed by

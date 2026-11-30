@@ -459,10 +459,6 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
         else:
           newSymId(c, s)
       sc.newVars[s] = newDef
-      # the instance's local is the generic's: a lookup of one is a use of
-      # both (`noteLocalUse`)
-      if c.lookedUpLocals.contains(s): c.lookedUpLocals.incl newDef
-      if c.localConsts.contains(s): c.localConsts.incl newDef
       dest.addSymDef(newDef, n.info)
   of TagLit:
     let fld = n.substructureKind in {FldU, GfldU}
