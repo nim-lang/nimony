@@ -1,1 +1,2 @@
 type T = ()
+type U = (())
