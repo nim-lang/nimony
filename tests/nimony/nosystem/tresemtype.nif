@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 1902             )
+(.indexat 1922             )
 (stmts@,3,tests/nimony/nosystem/tresemtype.nim
  (proc :foo.0.@5 . .
   (typevars@8
@@ -10,8 +10,9 @@
    (type@9 :Foo.0.~4 . . .
     (object@2 .
      (fld~9,1 :val.0 . . T.0.@5 .)))
-   (var@4,2 :obj.0 . . Foo.0.@6
-    (oconstr@9 Foo.0.~3
+   (var@8,2 :obj.0~4 .
+    (pragmas)Foo.0.@B
+    (oconstr@E Foo.0.~3
      (kv@4 val.0~3 x.0@2)))))
  (call@,5 foo.0.Imj9rno. 123@4)
  (call@,6 foo.0.Iwjalau. "abc"@4)
@@ -44,7 +45,7 @@
   (gvar@4,2 :obj.1. . . Foo.3.@6
    (oconstr@9 Foo.3.~3
     (kv@4 val.1~3 "abc"~A,3))))
- (comment@C,3 Foo.0. Foo.1.@,8 fooTempl.0.~4,A Foo.2.@,8 fooTempl.0.~4,B Foo.3.@,8)
+ (comment@L,3 Foo.0. Foo.1.~9,8 fooTempl.0.~D,A Foo.2.~9,8 fooTempl.0.~D,B Foo.3.~9,8)
  (proc@3,5 :foo.0.Imj9rno. . .~3,~5
   (at foo.0.
    (i 64))
@@ -57,8 +58,8 @@
     (object@2 .
      (fld~9,1 :val.0 . .
       (i 64).)))
-   (var@4,2 :obj.2 . . Foo.4.@6
-    (oconstr@9 Foo.4.~3
+   (var@8,2 :obj.2~4 . . Foo.4.@B
+    (oconstr@E Foo.4.~3
      (kv@4 val.0~3 x.4@2)))))
  (proc@3,6 :foo.0.Iwjalau. . .~3,~6
   (at foo.0. string.0.sysvq0asl)
@@ -69,20 +70,20 @@
     (pragmas)
     (object@2 .
      (fld~9,1 :val.0 . . string.0.sysvq0asl .)))
-   (var@4,2 :obj.3 . . Foo.5.@6
-    (oconstr@9 Foo.5.~3
+   (var@8,2 :obj.3~4 . . Foo.5.@B
+    (oconstr@E Foo.5.~3
      (kv@4 val.0~3 x.5@2))))))(.index@,3,tests/nimony/nosystem/tresemtype.nim
  (h foo.0. 84)
  (h@8 T.0. 35)
  (h@2,1 Foo.0. 92)
- (h fooTempl.0. 232)
+ (h fooTempl.0. 245)
  (h@H,8 T.1. 47)
  (h@2,9 Foo.1. 92)
  (h@2,9 Foo.2. 178)
  (h@2,9 obj.0. 92)
  (h@2,9 Foo.3. 98)
  (h@2,9 obj.1. 100)
- (h foo.0.Imj9rno. 172)
+ (h foo.0.Imj9rno. 175)
  (h@2,1 Foo.4. 144)
- (h foo.0.Iwjalau. 183)
+ (h foo.0.Iwjalau. 185)
  (h@2,1 Foo.5. 162))

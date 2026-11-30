@@ -1,1 +1,1 @@
-tests/nimony/errmsgs/twronginvoke.nim(9, 13) Error: undeclared identifier: BGObj
+tests/nimony/errmsgs/twronginvoke.nim(9, 22) Error: undeclared identifier: BGObj

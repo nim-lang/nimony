@@ -2591,10 +2591,17 @@ proc semTry(c: var SemContext; dest: var TokenBuf; it: var Item) =
           semExceptionType(c, dest, it)
           var decl = createTokenBuf(8)
           decl.addParLe(LetS, info)
-          decl.takeTree it.n # name
+          if it.n.exprKind == PragmaxX:
+            # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
+            it.n = sub(it.n)
+            decl.takeTree it.n # name
+            decl.addEmpty() # export marker
+            decl.takeTree it.n # pragmas
+          else:
+            decl.takeTree it.n # name
+            decl.addEmpty() # export marker
+            decl.addEmpty() # pragmas
           it.n = asStart; skip it.n
-          decl.addEmpty() # export marker
-          decl.addEmpty() # pragmas
           # the type as emitted, an error included, and not as interned: the
           # type cache would hand back the first such error and its position
           decl.addSubtree readonlyCursorAt(dest, start)

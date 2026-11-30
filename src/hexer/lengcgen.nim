@@ -1192,7 +1192,6 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
   var dst = createTokenBuf(50)
   swap dest, dst
   #let toPatch = c.dest.len
-  let decl = asTypeDecl(n)
   let vinfo = n.info
   dest.addParLe("type", vinfo)
   let typeStart = n
