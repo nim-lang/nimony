@@ -29,6 +29,9 @@ template buildTree*(dest: var TokenBuf; kind: StmtKind|ExprKind|TypeKind|SymKind
   body
   dest.addParRi()
 
+proc markLookedUp*(c: var SemContext; s: SymId) {.inline.} =
+  c.lookedUpLocals.incl s
+
 proc considerImportedSymbols(c: var SemContext; dest: var TokenBuf; name: StrId; info: NifLineInfo;
                              marker: var HashSet[SymId]; option = FindAll): int =
   result = 0
@@ -174,6 +177,7 @@ proc rawBuildSymChoice(c: var SemContext; dest: var TokenBuf; identifier: StrId;
             (option != FindOverloads or isValidFnHead(sym.kind)) and
             not marker.containsOrIncl(sym.name):
           dest.addSymUse sym, info
+          markLookedUp c, sym.name
           inc result
           if sym.kind.isNonOverloadable:
             inc nonOverloadable
@@ -215,6 +219,7 @@ proc addSymChoiceSyms*(c: var SemContext; dest: var TokenBuf; identifier: StrId;
       for sym in it.tab.getOrDefault(k):
         if not marker.containsOrIncl(sym.name):
           dest.addSymUse sym, info
+          markLookedUp c, sym.name
     it = it.up
   # mirror considerImportedSymbols:
   for realName in stylesOfImport(c.importTab, identifier, ignoreStyle):

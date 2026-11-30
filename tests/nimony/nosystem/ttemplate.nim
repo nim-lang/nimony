@@ -39,7 +39,7 @@ proc foo(x: int; y: string): int =
   x = "34"
 
 proc overloaded() =
-  let someInt = `+`(23, 90)
+  let someInt {.used.} = `+`(23, 90)
   discard foo(34+56, "xyz")
 
 type uint* {.magic: UInt.}

@@ -347,7 +347,7 @@
 | `(profiler X)` | NimonyPragma | `profiler` pragma; accepted for Nim source compatibility, semantically ignored |
 | `(stacktrace X)` | NimonyPragma | `stackTrace` pragma; accepted for Nim source compatibility, semantically ignored |
 | `(gcsafe)` | NimonyPragma | `gcsafe` pragma; accepted for Nim source compatibility, semantically ignored |
-| `(used)` | NimonyPragma | `used` pragma; accepted for Nim source compatibility, semantically ignored |
+| `(used)` | NimonyPragma | `used` pragma: exempts a let/var/const local from the unused check; sem also puts it on the locals a template expansion declares |
 | `(compile X)`; `(compile X X)`; `(compile (tup X X))` | NimonyPragma | `compile` pragma (Nim-compatible): compile a foreign C/C++/ObjC source and link its object; the source language is inferred from the file extension, e.g. `.m` → Objective-C. Every argument is a constant string expression; the tuple form is `(pattern, objectPattern)` |
 | `(bundle STR STR)`; `(bundle STR STR STR)` | NimonyPragma, NifIndexKind | `bundle` pragma: a custom linker command override `(builder, tool[, args])`; the `tool` is built on demand by `builder` and replaces the final link step, consuming the project's link manifest |
 | `(toClosure X)` | NimonyExpr | converts non closure proc to closure proc |

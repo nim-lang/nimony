@@ -9,11 +9,11 @@ foo()
 
 proc main =
   block endLess:
-    let s = 12
+    let s {.used.} = 12
     break endLess
 
   block endLess:
-    let s = 12
+    let s {.used.} = 12
     break endLess
 
 main()

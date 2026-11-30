@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 6321             )
+(.indexat 6349             )
 (stmts@,2,tests/nimony/nosystem/tgeneric_obj.nim
  (type@2,1 :int.0.
   (i 64).
@@ -140,13 +140,15 @@
  (proc@,m :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
-   (let@4 :someInt.0 . .
-    (i@A,~B 64)
-    (add@D
-     (i~3,~B 64)23@1 90@5))
-   (let@M :`x.0 . .
-    (i~3,~6 64)
-    (call~E,1 foo.0.
+   (let@C :someInt.0~8 .
+    (pragmas
+     (used@2))
+    (i@2,~B 64)
+    (add@E
+     (i~C,~B 64)23@1 90@5))
+   (let@V :`x.0 . .
+    (i~C,~6 64)
+    (call~N,1 foo.0.
      (add@6
       (i@,~C 64)34~2 56@1)"xyz"@B))))
  (type@G,r :HSlice.0.~E x
@@ -310,7 +312,7 @@
  (h foobar.0. 170)
  (h foo.0. 79)
  (h overloaded.0. 320)
- (x HSlice.0. 251)
+ (x HSlice.0. 279)
  (h@9,r T.4. 40)
  (h@9,r U.0. 29)
  (x Slice.0. 111)

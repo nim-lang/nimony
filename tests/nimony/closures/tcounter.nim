@@ -13,7 +13,7 @@ echo counter() # 2
 echo counter() # 3
 
 proc createNilClosure(): (nil proc(): int {.closure.}) =
-  var count = 0
+  var count {.used.} = 0
   result = nil
 
 let _ = createNilClosure()

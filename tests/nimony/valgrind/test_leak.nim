@@ -1,4 +1,4 @@
 proc foo =
-  let s = allocFixed(10)
+  let s {.used.} = allocFixed(10)
 
 foo()

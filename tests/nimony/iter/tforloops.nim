@@ -27,11 +27,11 @@ for i, j in foo(2):
 
 proc bar() =
   for i, j in foo(2):
-    let s = i
-    let m = j
+    let s {.used.} = i
+    let m {.used.} = j
 
   for (i, j) in foo(2):
-    let s = i
-    let m = j
+    let s {.used.} = i
+    let m {.used.} = j
 
 bar()

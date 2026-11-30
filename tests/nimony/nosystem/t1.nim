@@ -32,11 +32,11 @@ type
 proc `+`*(x, y: int): int {.magic: "AddI".}
 
 proc foo(x: int; y: string): int =
-  var x = "abc"
+  var x {.used.} = "abc"
   result = 4
 
 proc overloaded() =
-  let someInt = `+`(23, 90)
+  let someInt {.used.} = `+`(23, 90)
   discard foo(34+56, "xyz")
 
 proc overloaded(s: string) =
@@ -68,32 +68,32 @@ proc foo_block* =
   x = 3
 
   block lab:
-    var s = 12
+    var s {.used.} = 12
     break lab
 
   block other:
-    var s = 13
+    var s {.used.} = 13
     break other
 
   block lab:
-    var s = 14
+    var s {.used.} = 14
     break lab
 
   block late:
     block lab:
-      var s = 12
+      var s {.used.} = 12
       break lab
     block lab2:
       break late
 
 proc testPragmaInline*() {.inline.} =
-  let data = 1
+  let data {.used.} = 1
 
 proc `==`*(x, y: int): bool {.magic: "EqI".}
 
 proc whileStmt =
   while 1 == 2:
-    var s = 12
+    var s {.used.} = 12
     break
 
 proc ifExpr(): int =
@@ -102,7 +102,7 @@ proc ifExpr(): int =
       123
     else:
       456
-  let y =
+  let y {.used.} =
     if 1 == 2:
       "abc"
     elif 1 == 3:
@@ -137,7 +137,7 @@ proc `[]`*[I;T](a: T; i: I): T {.magic: "ArrGet".}
 
 proc foo2 =
   var x = [1, 2, 3]
-  let m = x[1]
+  let m {.used.} = x[1]
 
 type
   Color1 = enum
@@ -160,8 +160,8 @@ proc fooColor =
   var x = Red1
   case x
   of Red1:
-    let s = 1
+    let s {.used.} = 1
   of Blue1:
-    let s2 = 3
+    let s2 {.used.} = 3
   of Green1:
-    let s3 = 4
+    let s3 {.used.} = 4

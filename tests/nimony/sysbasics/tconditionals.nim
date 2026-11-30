@@ -24,7 +24,7 @@ block:
     var x = if true:
         1
       else:
-        var m = 12
+        var m {.used.} = 12
         return
 
     assert x == 1

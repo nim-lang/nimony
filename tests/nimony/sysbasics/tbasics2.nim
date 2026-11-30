@@ -83,7 +83,7 @@ block:
     proc abend(): int {.closure.} =
       return a
 
-    let res = abend
+    let res {.used.} = abend
 
   foo()
 

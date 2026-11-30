@@ -86,6 +86,8 @@ type
     armRaises: seq[seq[RaisedType]] # what a bare `raise` re-raises in each
                                     # `except` arm being translated
     inRoutine: bool # false for the module's toplevel statements
+    mustBeUsed: seq[(SymId, NifLineInfo)]
+      ## the let/var/const locals whose `LocalInfo.used` must not stay 0
 
   Context = object
     dest: TokenBuf
@@ -105,6 +107,11 @@ type
       ## the generic instance being translated, `NoSymId` outside of one
     inferredOwnerParam: Cursor
       ## its first parameter's type: the type a hook instance belongs to
+    inLoopVars: bool
+      ## translating the variables of a `for`: they may go unused, as in Nim
+    lookedUp: HashSet[SymId]
+      ## what sem's lookups resolved: a reference too, even when sem folded
+      ## it away (`sizeof(x)`, `a.len`) or dropped it (a disabled `assert`)
     handlerStack: seq[tuple[errSym, eSym: SymId]]
       # stack of (`err`, `_e`) syms for synthesized ref-exception handlers; used to
       # rewrite bare `raise` into `exc = err; raise _e` so the original error code
@@ -689,30 +696,68 @@ proc boundCalleeHasSideEffect(c: var Context; callee: Cursor): bool =
         skip pragmas # return type
         result = calleeEffect(tt.skipModifier, pragmas) == HasSideEffect
 
+proc noteLocal(c: var Context; local: Local) =
+  ## A let/var/const local of a routine that nothing references is an error,
+  ## reported when the routine is done (`reportUnusedLocals`). Exempt: a
+  ## `(used)` local -- marked so, or declared by a template expansion -- `_`,
+  ## a compiler temporary, a `for` variable and the locals of a generic
+  ## instance, which is checked as its generic.
+  let name = local.name.symId
+  c.typeCache.registerLocal(name, local.kind, local.typ, local.val)
+  if c.r.inRoutine and local.kind in {LetY, VarY, ConstY, CursorY} and
+      not c.inLoopVars and c.inferredOwner == NoSymId and
+      not hasPragma(local.pragmas, UsedP):
+    let basename = pool.symBasename(name)
+    if basename.len > 0 and basename != "_" and basename[0] != '`':
+      c.r.mustBeUsed.add (name, local.name.info)
+      if c.lookedUp.contains(name): c.typeCache.markUsed(name)
+
+proc reportUnusedLocals(c: var Context; bodyStart: int) =
+  ## Appends the errors for the unused locals to the routine body that starts
+  ## at `bodyStart`.
+  var reopened = false
+  for (name, info) in c.r.mustBeUsed:
+    if c.typeCache.getLocalInfo(name).used == 0:
+      if not reopened:
+        c.dest.reopenLastTree bodyStart
+        reopened = true
+      buildLocalErr c.dest, info, "'" & pool.symBasename(name) &
+        "' is declared but not used; mark it `{.used.}` if that is intended"
+  if reopened: c.dest.addParRi()
+
 proc trGenericBody(c: var Context; n: var Cursor) =
-  ## Copies the body of a generic `.noSideEffect` routine and reports what
-  ## violates `.noSideEffect` independently of the type parameters: calls of
-  ## bound side-effecting routines and uses of global variables. The instances
-  ## are checked in full again; this only makes sure the error does not
-  ## depend on the generic being instantiated.
+  ## Copies the body of a generic routine. It notes its locals and what they
+  ## reference: the instances are checked in full, but an unused local is
+  ## reported once, at the generic. For a `.noSideEffect` routine it reports
+  ## what violates `.noSideEffect` independently of the type parameters:
+  ## calls of bound side-effecting routines and uses of global variables, so
+  ## that the error does not depend on the generic being instantiated.
+  let noSideEffect = IsNoSideEffect in c.r.props
   case n.kind
   of Symbol:
-    if c.typeCache.fetchSymKind(n.symId) in {GvarY, TvarY}:
+    c.typeCache.markUsed(n.symId)
+    if noSideEffect and c.typeCache.fetchSymKind(n.symId) in {GvarY, TvarY}:
       buildLocalErr c.dest, n.info, "use of global/thread-local variable '" & asNimCode(n) & "' in .noSideEffect context"
       inc n
     else:
       takeTree c.dest, n
   of TagLit:
     if isDeclarative(n) or n.symKind in RoutineKinds or
-        (n.stmtKind == PragmaxS and castsNoSideEffect(n)):
+        (noSideEffect and n.stmtKind == PragmaxS and castsNoSideEffect(n)):
       takeTree c.dest, n
-    elif n.exprKind in CallKinds and boundCalleeHasSideEffect(c, n.childCursor):
+    elif noSideEffect and n.exprKind in CallKinds and
+        boundCalleeHasSideEffect(c, n.childCursor):
       buildLocalErr c.dest, n.info, "cannot call a routine with side effects from a `.noSideEffect` context"
       skip n
     else:
+      if n.symKind in {LetY, VarY, ConstY, CursorY} and n.childCursor.isSymbolDef:
+        noteLocal c, asLocal(n)
+      let outerLoopVars = c.inLoopVars
+      if n.substructureKind in {UnpackflatU, UnpacktupU}: c.inLoopVars = true
       takeInto c.dest, n:
         while n.hasMore:
           trGenericBody c, n
+      c.inLoopVars = outerLoopVars
   else:
     takeTree c.dest, n
 
@@ -761,14 +806,11 @@ proc trProcDecl(c: var Context; n: var Cursor) =
       else:
         takeTree c.dest, n
 
+    let bodyStart = c.dest.len
     if isGeneric:
-      if IsNoSideEffect in c.r.props:
-        trGenericBody c, n
-      else:
-        takeTree c.dest, n
+      trGenericBody c, n
     else:
       var body = n
-      let bodyStart = c.dest.len
       tr c, n, c.r.returnExpects
       if c.r.dangerousLocations.len > 0:
         # reopen the body `(stmts)` just emitted by `tr` to append the
@@ -776,6 +818,8 @@ proc trProcDecl(c: var Context; n: var Cursor) =
         c.dest.reopenLastTree bodyStart
         checkForDangerousLocations c, body
         c.dest.addParRi()
+    if c.r.mustBeUsed.len > 0:
+      reportUnusedLocals c, bodyStart
   c.inferredOwner = outerOwner
   swap c.r, r
   c.typeCache.closeScope()
@@ -1167,6 +1211,7 @@ proc trRoutineGlobalInit(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
 
 proc trLocal(c: var Context; n: var Cursor) =
   let kind = n.symKind
+  let local = asLocal(n)
   takeInto c.dest, n:
     let name = n
     if kind == ResultY:
@@ -1175,7 +1220,7 @@ proc trLocal(c: var Context; n: var Cursor) =
       takeTree c.dest, n
     let typ = n
     takeTree c.dest, n
-    c.typeCache.registerLocal(name.symId, kind, typ, n)
+    noteLocal c, local
     if kind == PatternvarY:
       c.dest.addParLe(HaddrX, n.info)
       tr c, n, WantT
@@ -1714,7 +1759,9 @@ proc trForHelper(c: var Context; n: var Cursor; dangerous: seq[SymId]) =
         for s in dangerous:
           c.r.dangerousLocations[s] = n.info
     tr c, n, WantT # iterator call
+    c.inLoopVars = true
     trSons c, n, WantT # decls
+    c.inLoopVars = false
     trSons c, n, WantT # loop body
 
 proc collectDangerousLoopVars(nn: var Cursor; dangerous: var seq[SymId]) =
@@ -2034,6 +2081,7 @@ const
 proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cursor)) =
   case n.kind
   of Symbol:
+    c.typeCache.markUsed(n.symId)
     # Closures are now implemented
     let localInfo = c.typeCache.getLocalInfo(n.symId)
     if localInfo.crossedProc > 0 and localInfo.kind in {VarY, LetY, ParamY, ResultY} and
@@ -2268,6 +2316,7 @@ proc addErrorPragmas(c: var Context) =
 
 proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
                    classes: sink Classes;
+                   lookedUp: sink HashSet[SymId];
                    thisModuleSuffix: string; bits: int; cycles = false): TokenBuf =
   ## `cycles`: the runtime collects cycles (`NifConfig.cycles`).
   ## `hooks`: the frontend hooks the lifter consults. A `{.cyclic.}` group
@@ -2279,6 +2328,7 @@ proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
     hooks: hooks,
     thisModule: pool.strings.getOrIncl(thisModuleSuffix),
     classes: ensureMove(classes),
+    lookedUp: ensureMove(lookedUp),
     lifter: nil) # set below
   c.errorCodeType = createTokenBuf(1)
   c.errorCodeType.addSymUse pool.symId(ErrorCodeName), NoLineInfo

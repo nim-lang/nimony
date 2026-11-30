@@ -494,7 +494,7 @@ proc genGlobalVarDeclLLVM(c: var LLVMCode; n: var Cursor; vk: VarKindLLVM;
         else: discard
         skip p
 
-    let flags = genVarPragmasLLVM(c, d.pragmas)
+    discard genVarPragmasLLVM(c, d.pragmas)
     if isNodecl and isImport and externName != StrId(0):
       let extName = c.m.pool.strings[externName]
       var t = d.typ

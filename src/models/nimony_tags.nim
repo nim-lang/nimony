@@ -385,7 +385,7 @@ type
     ProfilerP = (ord(ProfilerTagId), "profiler")  ## `profiler` pragma; accepted for Nim source compatibility, semantically ignored
     StacktraceP = (ord(StacktraceTagId), "stacktrace")  ## `stackTrace` pragma; accepted for Nim source compatibility, semantically ignored
     GcsafeP = (ord(GcsafeTagId), "gcsafe")  ## `gcsafe` pragma; accepted for Nim source compatibility, semantically ignored
-    UsedP = (ord(UsedTagId), "used")  ## `used` pragma; accepted for Nim source compatibility, semantically ignored
+    UsedP = (ord(UsedTagId), "used")  ## `used` pragma: exempts a let/var/const local from the unused check; sem also puts it on the locals a template expansion declares
     CompileP = (ord(CompileTagId), "compile")  ## `compile` pragma (Nim-compatible): compile a foreign C/C++/ObjC source and link its object; the source language is inferred from the file extension, e.g. `.m` → Objective-C. Every argument is a constant string expression; the tuple form is `(pattern, objectPattern)`
     BundleP = (ord(BundleTagId), "bundle")  ## `bundle` pragma: a custom linker command override `(builder, tool[, args])`; the `tool` is built on demand by `builder` and replaces the final link step, consuming the project's link manifest
     SyncP = (ord(SyncTagId), "sync")  ## `sync` routine pragma: the routine may operate on a shared global (or a field of one) passed to one of its `var`/`ptr` parameters; inside its body those parameters are themselves only usable as such arguments to other `.sync` routines

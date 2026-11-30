@@ -68,8 +68,8 @@ except:
 # a branch scope inside a `defer` body must not be mistaken for the enclosing
 # block: the block's first `defer` was wrapped around the `if c` branch only
 proc branchInDefer(c: bool) =
-  var v0 = 0
-  var v1 = 1
+  var v0 {.used.} = 0
+  var v1 {.used.} = 1
   discard 0
   block:
     defer:
@@ -85,7 +85,7 @@ branchInDefer(false)
 
 # a `defer` directly inside a `defer` body
 proc deferInDefer() =
-  var x = 0
+  var x {.used.} = 0
   discard 0
   defer:
     echo "outer"

@@ -170,7 +170,7 @@ proc emitMainProc(dest: var TokenBuf; implName: string; paramCount: int;
                   info: NifLineInfo) =
   ## Emit:
   ##   proc main =
-  ##     let input = loadInput()
+  ##     let input = loadInput()   # `discard loadInput()` without params
   ##     let arg0 = input[0]; let arg1 = input[1]; ...
   ##     let output = <implName>(arg0, arg1, ...)
   ##     saveOutput(output)
@@ -189,12 +189,19 @@ proc emitMainProc(dest: var TokenBuf; implName: string; paramCount: int;
     dest.addEmpty info                        # return type (void)
     dest.addEmpty2 info                       # pragmas, effects
     dest.copyInto(stmtsTag, info):
-      # let input = loadInput()
-      dest.copyInto(letTag, info):
-        dest.addIdent "input", info
-        dest.addEmpty3 info                   # exported, pragmas, type
-        dest.copyInto(callTag, info):
-          dest.addIdent "loadInput", info
+      if paramCount > 0:
+        # let input = loadInput()
+        dest.copyInto(letTag, info):
+          dest.addIdent "input", info
+          dest.addEmpty3 info                 # exported, pragmas, type
+          dest.copyInto(callTag, info):
+            dest.addIdent "loadInput", info
+      else:
+        # discard loadInput(): a macro without arguments reads no `input`,
+        # which would be an unused local
+        dest.copyInto(globalTags.registerTag("discard"), info):
+          dest.copyInto(callTag, info):
+            dest.addIdent "loadInput", info
 
       # let argN = input[N]
       for i in 0 ..< paramCount:

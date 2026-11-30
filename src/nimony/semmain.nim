@@ -159,7 +159,6 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
     if readonlyCursorAt(dest, i).kind == TagLit and
         childCursor(readonlyCursorAt(dest, i)).isSymbolDef and
         childCursor(readonlyCursorAt(dest, i)).symId in c.matchedForwardDecls:
-      let info = readonlyCursorAt(dest, i).info
       # Overwrite exactly the decl's subtree. `span` is jump-based under
       # `-d:virtualParRi` (the subtree's ParRis are elided, so a raw
       # nesting counter would run to the end of the buffer) and
@@ -538,8 +537,8 @@ proc derefsOf(c: var SemContext; afterSem: sink TokenBuf): TokenBuf =
       syncio.writeFile("nimcache/dump." & c.thisModuleSuffix & ".beforederefs.nif", toString(r, false))
       endRead(r)
   var finalBuf = beginRead afterSem
-  result = injectDerefs(finalBuf, c.typeHooks, c.classes, c.thisModuleSuffix, c.g.config.bits,
-                        cycles = c.g.config.cycles)
+  result = injectDerefs(finalBuf, c.typeHooks, c.classes, move c.lookedUpLocals,
+                        c.thisModuleSuffix, c.g.config.bits, cycles = c.g.config.cycles)
   when defined(dumpPhases):
     block:
       var r = beginRead(result)
@@ -683,7 +682,6 @@ proc resolveCyclicImports(c: var SemContext) =
   for (targetSuffix, moduleSym) in c.deferredCyclicImports:
     let module = addr c.importedModules.mgetOrPut(moduleSym, ImportedModule())
     for symId in prog.mem.symIds:
-      let symName = pool.symString(symId)
       let modSuffix = pool.symModule(symId)
       # An instantiated generic (`seq[char]`, the `Sender[Message]` of a cycle
       # member's own field) is published under the module that instantiated it

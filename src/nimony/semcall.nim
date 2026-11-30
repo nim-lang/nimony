@@ -76,7 +76,6 @@ proc addFn(c: var SemContext; dest: var TokenBuf; fn: FnCandidate; fnOrig: Curso
             result = MagicCall
           # ^ export marker position has a `(`? If so, it is a magic!
           let callHeadAt = lastValueStart(dest)
-          let info = readonlyCursorAt(dest, callHeadAt).info
           dest[callHeadAt] = n.load # overwrite the `(call` node with the magic itself
           n = sub(n) # bound the magic-body walk
           if n.isIntLit:

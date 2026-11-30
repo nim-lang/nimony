@@ -43,6 +43,7 @@ type
   LocalInfo* = object
     kind*: SymKind
     crossedProc*: int16
+    used*: int32 ## how often `markUsed` saw the local referenced
     typ*: Cursor
     val*: Cursor
   ScopeKind* = enum
@@ -142,6 +143,15 @@ proc getInitValueImpl(c: var TypeCache; s: SymId): Cursor =
         return result
       return default(Cursor)
   return default(Cursor)
+
+proc markUsed*(c: var TypeCache; s: SymId) =
+  ## Counts a reference of the local `s`; see `LocalInfo.used`.
+  var it {.cursor.} = c.current
+  while it != nil:
+    if it.locals.hasKey(s):
+      inc it.locals.mgetOrPut(s, default(LocalInfo)).used
+      return
+    it = it.parent
 
 proc getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
   ## `crossedProc` is the number of routine boundaries between the use and the

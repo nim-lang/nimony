@@ -5,7 +5,7 @@ proc main =
     x[] = 123
 
 func bar(x: int) =
-  var m = x
+  var m {.used.} = x
 
 func foo(x: var int) =
   let s = x

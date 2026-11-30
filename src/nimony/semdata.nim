@@ -216,6 +216,10 @@ type
     templCallInfos*: seq[NifLineInfo]
       ## call sites of the template expansions being semchecked, innermost
       ## last; `instantiationInfo` reads the top
+    lookedUpLocals*: HashSet[SymId]
+      ## the symbols of this module's scopes a lookup resolved: the unused
+      ## check of derefs (`noteLocal`) counts them as used. The tree is no
+      ## witness: sem folds `sizeof(x)` or `a.len` and drops a disabled `assert`.
     importedModules*: OrderedTable[SymId, ImportedModule]
     selfModuleSym*: SymId
     instantiatedFrom*: seq[NifLineInfo]
