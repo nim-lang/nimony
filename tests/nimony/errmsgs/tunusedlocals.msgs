@@ -1,5 +1,5 @@
+tests/nimony/errmsgs/tunusedlocals.nim(11, 9) Error: 'unusedConst' is declared but not used; mark it `{.used.}` if that is intended
 tests/nimony/errmsgs/tunusedlocals.nim(9, 7) Error: 'unusedLet' is declared but not used; mark it `{.used.}` if that is intended
 tests/nimony/errmsgs/tunusedlocals.nim(10, 7) Error: 'unusedVar' is declared but not used; mark it `{.used.}` if that is intended
-tests/nimony/errmsgs/tunusedlocals.nim(11, 9) Error: 'unusedConst' is declared but not used; mark it `{.used.}` if that is intended
 tests/nimony/errmsgs/tunusedlocals.nim(15, 15) Error: 'second' is declared but not used; mark it `{.used.}` if that is intended
 tests/nimony/errmsgs/tunusedlocals.nim(26, 7) Error: 'unusedInGeneric' is declared but not used; mark it `{.used.}` if that is intended

@@ -30,7 +30,7 @@ template buildTree*(dest: var TokenBuf; kind: StmtKind|ExprKind|TypeKind|SymKind
   dest.addParRi()
 
 proc markLookedUp*(c: var SemContext; s: SymId) {.inline.} =
-  if pool.symIsLocal(s): c.lookedUpLocals.incl s
+  if pool.symIsLocal(s) or c.localConsts.contains(s): c.lookedUpLocals.incl s
 
 proc considerImportedSymbols(c: var SemContext; dest: var TokenBuf; name: StrId; info: NifLineInfo;
                              marker: var HashSet[SymId]; option = FindAll): int =

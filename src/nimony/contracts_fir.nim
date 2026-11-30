@@ -167,6 +167,8 @@ type
     tr: FlowTracker                    # control flow: fall-through liveness +
                                        # per-exit state accumulation (journaled).
     procCanRaise: bool
+    lifted: bool                       # a hook the lifter generated: its
+                                       # locals are no one's to use
     inHook: bool                       # inside a `=destroy`/`=wasMoved`/… body:
                                        # hooks operate on raw, possibly
                                        # moved-from memory, so a `notnil` field
@@ -214,6 +216,13 @@ type
     features: set[Feature]
     moduleSuffix: string
     nestedProcs: int
+    lookedUpLocals: HashSet[SymId]     # the locals sem's lookups resolved
+    localConsts: HashSet[SymId]        # the consts of routines
+    unusedLocals: OrderedTable[(uint32, int32, int32), (SymId, NifLineInfo)]
+      # a routine's let/var/const that sem never looked up, keyed by where it
+      # is declared: a generic's instances declare it once each, and it is
+      # unused only when it is unused in all of them (`noteLocalUse`)
+    usedLocalSites: HashSet[(uint32, int32, int32)]
     forBinders: HashSet[SymId]         # `for` loop variables: see `declareForVars`
     derivedIds: Table[string, VarId]   # canonical location key -> derived VarId
                                        # (see "Derived locations" below)
@@ -6225,12 +6234,44 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
   restoreExits(c.p.tr, outerExits)
   n = tryStart; skip n # close 'try'
 
+proc noteLocalUse(c: var FirContext; kind: SymKind; name: SymId; info: NifLineInfo;
+                  marked: bool) =
+  ## A let/var/const local of a routine that is never referenced is an error.
+  ## Every reference the user wrote was a lookup in sem, which `lookedUpLocals`
+  ## records; the lowered IR is no witness of its own: sem folds `sizeof(x)`
+  ## and drops a disabled `assert`. A local that is `(used)` -- marked so, or
+  ## declared by a template expansion -- is exempt, as is `_`, a compiler
+  ## temporary, a `for` variable (`traverseFor` declares those) and a local
+  ## of a hook the lifter generated. A `const` of a routine is recognized by
+  ## `localConsts`: sem names it like a global and the lowering moves it to
+  ## module level.
+  if kind in {LetY, VarY, ConstY, CursorY} and not marked and
+      (if kind == ConstY: c.localConsts.contains(name)
+       else: not cursorIsNil(c.p.currentProcStart) and not c.p.lifted and
+             pool.symIsLocal(name)):
+    let basename = pool.symBasename(name)
+    if basename.len > 0 and basename != "_" and basename[0] != '`':
+      let key = (uint32(info.file), info.line, info.col)
+      if c.lookedUpLocals.contains(name):
+        c.unusedLocals.del key
+        c.usedLocalSites.incl key
+      elif not c.usedLocalSites.contains(key):
+        c.unusedLocals[key] = (name, info)
+
+proc reportUnusedLocals(c: var FirContext) =
+  for _, (name, info) in c.unusedLocals:
+    c.errors.buildTree ErrT, info:
+      c.errors.addDotToken()
+      c.errors.addStrLit("'" & pool.symBasename(name) &
+        "' is declared but not used; mark it `{.used.}` if that is intended", info)
+
 proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
   let kind = n.symKind
   let localStart = n
   let errMark = c.errors.len
   n = sub(n)
   let name = n.symId
+  let nameInfo = n.info
   skip n # name
   skip n # export marker
   let skipInitCheck = hasPragma(n, NoinitP)
@@ -6240,6 +6281,7 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
   # default-value question below is not its to answer.
   let isForeignStorage = hasPragma(n, ImportcP) or hasPragma(n, ImportcppP)
   let isInline = hasPragma(n, InlineP)
+  noteLocalUse c, kind, name, nameInfo, hasPragma(n, UsedP)
   skip n # pragmas
   c.typeCache.registerLocal(name, kind, n)
   let localType = n
@@ -6437,6 +6479,7 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
   for i in 0 ..< BodyPos:
     if i == ProcPragmasPos:
       c.p.procCanRaise = hasPragma(n, RaisesP)
+      c.p.lifted = hasPragma(n, LiftedP)
       isExternProc = hasPragma(n, ImportcP) or hasPragma(n, ImportcppP) or
                      hasPragma(n, ImportjsP)
       isAsm = hasPragma(n, AssemblerP)
@@ -6943,87 +6986,6 @@ proc applyVerdicts(buf: var TokenBuf; dischargedIndexes, provenCalls: HashSet[in
     endRead(n)
   swap buf, res
 
-# ── unused locals ───────────────────────────────────────────────────────────
-# A let/var/const local of a routine that nothing refers to is an error. Sem
-# marks the locals it exempts with `(used)`: the ones the user marked `.used`
-# and the ones a template expansion declares. Generic instances are skipped:
-# the generic's own body is checked, once, against what it is written as.
-# Besides the references in the module, the locals sem's lookups resolved
-# count as used: a folded `sizeof(x)` or a disabled `assert` leaves no trace.
-# A module with an error is not checked: an `(err)` that replaced an
-# expression took the expression's references with it.
-
-type
-  UnusedScan = object
-    decls: seq[(SymId, NifLineInfo)]
-    used: HashSet[SymId]
-    hasError: bool
-
-const
-  CheckedLocalStmts = {LetS, VarS, ConstS, CursorS}
-  RoutineStmts = {ProcS, FuncS, IteratorS, ConverterS, MethodS, TemplateS, MacroS}
-
-proc mustBeUsed(local: Local): bool =
-  result = local.name.isSymbolDef and not hasPragma(local.pragmas, UsedP)
-  if result:
-    let name = pool.symBasename(local.name.symId)
-    result = name.len > 0 and name != "_" and name[0] != '`'
-
-proc scanUnused(s: var UnusedScan; n: var Cursor; inRoutine: bool) =
-  case n.kind
-  of Symbol:
-    s.used.incl n.symId
-    inc n
-  of TagLit:
-    let sk = n.stmtKind
-    if n.exprKind == ErrX:
-      s.hasError = true
-      skip n
-    elif sk in RoutineStmts:
-      let r = asRoutine(n)
-      if r.kind in {TemplateY, MacroY} or
-          not (r.typevars.isDotToken or r.typevars.substructureKind == TypevarsU):
-        # a template's body says what to expand to; a generic instance is
-        # checked as its generic
-        skip n
-      else:
-        n.loopInto:
-          scanUnused s, n, true
-    elif sk == ForS:
-      # `(for iter (unpackflat vars) body)`: a loop variable may go unused,
-      # as in Nim
-      n.into:
-        scanUnused s, n, inRoutine # the iterator call
-        skip n # the loop variables
-        while n.hasMore:
-          scanUnused s, n, inRoutine
-    else:
-      if inRoutine and sk in CheckedLocalStmts:
-        let local = asLocal(n)
-        if mustBeUsed(local):
-          s.decls.add (local.name.symId, local.name.info)
-      n.loopInto:
-        scanUnused s, n, inRoutine
-  else:
-    inc n
-
-proc checkUnusedLocals*(module: var TokenBuf; lookedUp: HashSet[SymId]): TokenBuf =
-  ## Returns the errors for the unused locals of the checked `module`;
-  ## `lookedUp` are the locals sem's lookups resolved.
-  result = initTokenBuf()
-  var s = UnusedScan(decls: @[], used: initHashSet[SymId]())
-  var n = beginRead(module)
-  while n.hasMore:
-    scanUnused s, n, false
-  endRead(n)
-  if s.hasError: return
-  for (sym, info) in s.decls:
-    if not s.used.contains(sym) and not lookedUp.contains(sym):
-      result.buildTree ErrT, info:
-        result.addDotToken()
-        result.addStrLit("'" & pool.symBasename(sym) &
-          "' is declared but not used; mark it `{.used.}` if that is intended", info)
-
 proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): TokenBuf =
   ## Run the Final-IR lowering (`finalir.nim`, which itself runs xelim first).
   var n = beginRead(input)
@@ -7035,7 +6997,9 @@ proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): Toke
   result = ensureMove pass.dest
 
 proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int;
-                     hooks: ref Table[SymId, HooksPerType]; verbose = false): TokenBuf =
+                     hooks: ref Table[SymId, HooksPerType];
+                     lookedUpLocals, localConsts: sink HashSet[SymId];
+                     verbose = false): TokenBuf =
   ## Analyze contracts on an already lowered module. When `verbose` is true,
   ## every contract/init failure dumps the enclosing proc's IR to stderr.
   ## `hooks` are the module's own type-bound hooks, which tell whether a
@@ -7049,6 +7013,8 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
     p: ProcCon(tr: initFlowTracker(), flow: initFlowState(),
                ownOlds: initTable[string, VarId]()),
     forBinders: initHashSet[SymId](),
+    lookedUpLocals: lookedUpLocals,
+    localConsts: localConsts,
     declaredRange: initTable[VarId, RangeBounds](),
     typeRange: initTable[VarId, RangeBounds](),
     assumedSteps: initHashSet[VarId](),
@@ -7082,6 +7048,7 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
     endRead(fin)
 
   c.typeCache.closeScope()
+  reportUnusedLocals c
   # Only this module's routines are split here; imported ones were split by
   # their own module.
   if c.dischargedIndexes.len > 0 or c.provenCalls.len > 0 or ownSplits.len > 0:
@@ -7093,7 +7060,8 @@ proc analyzeContractsFinalIr*(input: var TokenBuf; moduleSuffix: string; feature
   ## `analyzeFinalIr` directly.
   var finalBuf = lowerToFinalIr(input, moduleSuffix, bits)
   result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits,
-                          (ref Table[SymId, HooksPerType])(), verbose)
+                          (ref Table[SymId, HooksPerType])(), initHashSet[SymId](),
+                          initHashSet[SymId](), verbose)
 
 when isMainModule:
   import std / [syncio, os]
