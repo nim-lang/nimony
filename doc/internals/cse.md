@@ -133,7 +133,12 @@ Let `W` be the path of a store's LHS and `R` the path of a cached read.
    leaves a cached `o.y` alive; today `invalidateMentioning` (`cse.nim:609`)
    kills it, because it tests "does the expression mention `o`" and nothing
    finer. Prefix exclusion is *more* precise than the current type-based code
-   here, not less.
+   here, not less. If `W`'s root has had its address taken, the store also
+   kills the `indirect` entries whose root may alias it, and LICM counts it
+   as a memory store. Classes that hold a parameter or a global are
+   external: the caller can hand them aliasing pointers, so any two external
+   classes may alias, and a direct store to a global kills the indirect
+   entries of every external class.
 2. **Indirect store.** Kill the whole `indirect` bucket and every `escaped`
    entry. Leave `direct` untouched: no pointer can name a local whose address
    was never taken.
