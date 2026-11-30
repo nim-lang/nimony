@@ -605,6 +605,8 @@ proc collectResolvedRoots(c: var Context; cur: Cursor; acc: var seq[SymId];
       var d = cursorAt(c.orig[], c.defExpr.getOrQuit(s))
       collectResolvedRoots(c, d, acc, depth + 1)
   of TagLit:
+    # A read through a pointer has no root a callee is kept from: `SymId(0)`.
+    if cur.exprKind in {DerefC, PatC} and SymId(0) notin acc: acc.add SymId(0)
     var n = cur
     n.loopInto:
       collectResolvedRoots(c, n, acc, depth)
@@ -747,6 +749,13 @@ proc unreachableByCallee(c: var Context; exprCur: Cursor): bool =
   ## The alias class is consulted because the partition is coarse (field- and
   ## level-insensitive: `x = *p` unifies `x` with `p` itself): if anything sharing
   ## the local's class has escaped, we must assume the local has too.
+  ##
+  ## That argument covers the local's own storage only. A read through a pointer
+  ## reads the pointee, and a callee handed the pointer's value can reach it.
+  var paths: seq[AccessPath] = @[]
+  collectReadPaths(exprCur, paths)
+  for p in paths:
+    if not p.known or p.isIndirect: return false
   var roots: seq[SymId] = @[]
   accessRoots(exprCur, roots, c.m)
   result = rootsUnreachableByCallee(c, roots)
