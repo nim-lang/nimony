@@ -240,6 +240,12 @@ depends on the directory a build was started from:
   node can run in a build started elsewhere than the one that parsed it.
   A diagnostic still prints such a path relative to the CWD when it is
   under it (`reporters.shortenDir`).
+- A stdlib plugin is compiled in a nimcache of its own inside the stdlib
+  cache (`semos.buildPluginInto`). Its source is the root of that build, so
+  it is no stdlib module there, but its parse is shared all the same and
+  stores an absolute path like theirs (`deps.FilePair.sharedParse`). The
+  parser is an input of that parse too: a rebuilt parser redoes a parse an
+  older one left relative to its build's directory.
 
 nimsem and hexer find a module in the
 stdlib cache first (`programs.suffixToNif`, `--stdcache`), then next to the

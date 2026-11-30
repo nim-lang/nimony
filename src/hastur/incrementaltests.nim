@@ -725,6 +725,13 @@ proc incrementalTests*() =
   #   has the same name in a build started inside `src/`: under another one,
   #   `std/macros` was re-semmed to import it, and a later build from
   #   elsewhere could not compile a macro.
+  # * A stdlib plugin is compiled in a nimcache of its own inside the stdlib
+  #   cache, with its source as the root (`semos.buildPluginInto`), which is
+  #   no stdlib module there. Its parse kept a path relative to the first
+  #   build's directory: once the plugin was stale (a module it imports
+  #   changed), a build from elsewhere semchecked that parse, and
+  #   `std/typetraits` imported `typetraits_render` from a directory that does
+  #   not exist. A parse an older parser left so is made again.
   let cwdRoot = absolutePath("nimcache" / "incremental-cwd")
   let cwdStd = cwdRoot / "stdcache"
   let cwdDirs = [cwdRoot / "a", cwdRoot / "b" / "sub" / "dir"]
@@ -769,6 +776,74 @@ proc incrementalTests*() =
         let added = semmed("-src").filterIt(it notin before)
         expect added.len == 0,
                "cwd-src-inside: the stdlib's modules got other names: " & added.join(" ")
+    let pluginMain = cwdRoot / "cwdplugin.nim"
+    writeFile pluginMain, "import std/[syncio, typetraits]\ntype D = distinct int\n" &
+      "if $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
+    # the plugin's executable and its sub-compile's nimcache, `<exe>_d`
+    let pluginExe = cwdStd & "-plugin" / "typetraits".addFileExt(ExeExt)
+    let pluginCache = pluginExe & "_d"
+    proc pluginParses(): seq[string] =
+      result = @[]
+      for f in walkFiles(pluginCache / "*.p.nif"): result.add f
+    proc parsedRoot(f: string): string =
+      ## The file the root of the `.p.nif` `f` names (`(stmts@col,line,file`),
+      ## its `\XX` escapes decoded.
+      let text = readFile(f)
+      let at = text.find("(stmts@")
+      result = ""
+      if at < 0: return
+      var i = at + "(stmts@".len
+      var commas = 0
+      while i < text.len and text[i] notin {' ', '\n', '(', ')'}:
+        if commas == 2:
+          if text[i] == '\\' and i + 2 < text.len:
+            result.add chr(parseHexInt(text[i + 1 .. i + 2]))
+            i += 3
+            continue
+          result.add text[i]
+        elif text[i] == ',':
+          inc commas
+        inc i
+    proc expectAbsolute(label: string) =
+      let parses = pluginParses()
+      expect parses.len > 0, label & ": no parse of the plugin in " & pluginCache
+      for f in parses:
+        let p = parsedRoot(f)
+        expect isAbsolute(p), label & ": the plugin's parse names its source " & p.escape
+    proc stalePlugin(label: string) =
+      ## The plugin older than its sources, as after a change to a module it
+      ## imports, and its sem older than its parse: every output of a sem
+      ## node, as nifmake compares the freshest.
+      let old = fromUnix(1_000_000_000)
+      var n = 0
+      for pattern in ["*.s.nif", "*.s.idx.nif", "*.s.deps.nif"]:
+        for f in walkFiles(pluginCache / pattern):
+          setLastModificationTime(f, old)
+          inc n
+      expect n > 0, label & ": no sem of the plugin in " & pluginCache
+      if fileExists(pluginExe): setLastModificationTime(pluginExe, old)
+    if runCwd("cwd-plugin-first", cwdDirs[0], "", "-plugin", pluginMain):
+      expectAbsolute("cwd-plugin-first")
+      stalePlugin("cwd-plugin-first")
+      if runCwd("cwd-plugin-second", cwdDirs[1], "", "-plugin", pluginMain):
+        # A parse an older parser left: relative to the first directory,
+        # newer than the plugin's source, older than the parser.
+        let parser = if fileExists("bin" / "nifler2".addFileExt(ExeExt)): "bin" / "nifler2".addFileExt(ExeExt)
+                     else: "bin" / "nifler".addFileExt(ExeExt)
+        let source = absolutePath("lib" / "std" / "deps" / "typetraits.nim")
+        let sourceTime = getLastModificationTime(source)
+        let parserTime = getLastModificationTime(parser)
+        expect sourceTime < parserTime, "cwd-plugin-older: the parser is not newer than " & source
+        let between = sourceTime + initDuration(milliseconds = (parserTime - sourceTime).inMilliseconds div 2)
+        for f in pluginParses():
+          let (output, ec) = execCmdEx(absolutePath(parser).quoteShell & " --portablePaths --deps parse " &
+                                       source.quoteShell & " " & f.quoteShell, workingDir = cwdDirs[0])
+          expect ec == 0, "cwd-plugin-older: the parser failed: " & output.strip
+          for written in [f, f.changeFileExt(".deps.nif")]:
+            setLastModificationTime(written, between)
+        stalePlugin("cwd-plugin-older")
+        if runCwd("cwd-plugin-older", cwdDirs[1], "", "-plugin", pluginMain):
+          expectAbsolute("cwd-plugin-older")
 
   let dt = epochTime() - t0
   if failures.len > 0:
