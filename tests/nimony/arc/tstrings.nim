@@ -13,7 +13,7 @@ proc foo =
   echo v
   echo n
 
-  var m1 = s
+  var m1 {.used.} = s
 
 foo()
 

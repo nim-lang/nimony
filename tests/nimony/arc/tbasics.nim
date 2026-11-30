@@ -169,10 +169,10 @@ type
 proc `=wasMoved`(x: var TestTestObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: TestTestObj) {.sideEffect.} =
   echo "Destructor for TestTestObj"
-  let test = Test2(foo: TestObj())
+  let test {.used.} = Test2(foo: TestObj())
 
 proc testCaseT() =
-  let tt1 = TestTestObj(bar: TestObj())
+  let tt1 {.used.} = TestTestObj(bar: TestObj())
 
 
 proc mainxx() =

@@ -21,18 +21,18 @@ proc h3(q0: float32; q1: int32): float32 =
 
 proc t11(p0: uint64; p1: float64; p2: uint32; p3: float32; p4: int32) =
   var a0: uint64 = 0'u64
-  var a1: uint64 = 0'u64
-  var a2: uint32 = 0'u32
-  var a3: uint8 = 0'u8
-  var a4: int32 = 0'i32
-  var a5: int64 = 0'i64
+  var a1 {.used.}: uint64 = 0'u64
+  var a2 {.used.}: uint32 = 0'u32
+  var a3 {.used.}: uint8 = 0'u8
+  var a4 {.used.}: int32 = 0'i32
+  var a5 {.used.}: int64 = 0'i64
   var a6: float64 = 0.0
-  var a7: float64 = 0.0
-  var a8: float32 = 0.0'f32
-  var a9: bool = false
+  var a7 {.used.}: float64 = 0.0
+  var a8 {.used.}: float32 = 0.0'f32
+  var a9 {.used.}: bool = false
   var v = V(x: a6, y: a6, n: p2)
   var w = V(x: p1, y: p1, n: p2)
-  var arr: array[8, uint64] = [p0 + 0'u64, p0 + 1'u64, p0 + 2'u64, p0 + 3'u64, p0 + 4'u64, p0 + 5'u64, p0 + 6'u64, p0 + 7'u64]
+  var arr {.used.}: array[8, uint64] = [p0 + 0'u64, p0 + 1'u64, p0 + 2'u64, p0 + 3'u64, p0 + 4'u64, p0 + 5'u64, p0 + 6'u64, p0 + 7'u64]
   a0 = (if (p4 <= cast[int32](v.n)): a0 else: p0)
   echo "t11 ", w.n
 

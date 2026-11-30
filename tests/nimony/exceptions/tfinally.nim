@@ -32,7 +32,7 @@ proc `=destroy`(x: var MyObj) {.sideEffect.} =
 
 proc main() =
   try:
-    var o = MyObj(value: 123)
+    var o {.used.} = MyObj(value: 123)
     echo "Object initialized"
   finally:
     echo "Inside finally block"

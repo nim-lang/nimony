@@ -6402,6 +6402,7 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
   of Symbol:
     let start = dest.len
     let s = fetchSym(c, it.n.symId)
+    markUsed c, s.name
     takeTree dest, it.n
     semExprSym c, dest, it, s, start, flags
   of TagLit:

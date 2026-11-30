@@ -40,6 +40,9 @@ type
       ## as in `C: Findable[T]`: their requirements are available on the
       ## typevars passed to them.
     parent*: SemRoutine
+    unusedCandidates*: seq[SymId]
+      ## the let/var/const locals this routine declares that must be used,
+      ## see `SemContext.unusedLocals`
 
 proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
@@ -216,6 +219,10 @@ type
     templCallInfos*: seq[NifLineInfo]
       ## call sites of the template expansions being semchecked, innermost
       ## last; `instantiationInfo` reads the top
+    unusedLocals*: Table[SymId, NifLineInfo]
+      ## let/var/const locals not referenced yet, with their declaration's
+      ## info; a lookup that hands out the symbol removes it. What is left when
+      ## the declaring routine's body is done is an error (`.used` exempts).
     importedModules*: OrderedTable[SymId, ImportedModule]
     selfModuleSym*: SymId
     instantiatedFrom*: seq[NifLineInfo]

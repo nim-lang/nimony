@@ -350,11 +350,11 @@ proc passiveWait() {.nimcall.} =
 proc workerLoop(arg: pointer) {.nimcall.} =
   threadIdx = cast[int](arg)
   isWorker = true
-  var idleTicks = 0
+  var idleTicks {.used.} = 0
   dequeTicks = 0
-  var sinceCollect = 0
+  var sinceCollect {.used.} = 0
   while not atomicLoad(stopFlag, moRelaxed):
-    let busy = workCycle(threadIdx)
+    let busy {.used.} = workCycle(threadIdx)
     # 3. Reclaim this worker's cross-thread-free backlog: a forced collect
     #    after a brief idle (~8ms of 1ms polls), plus a hard periodic fallback
     #    so a worker that never goes idle still collects. force=true is what

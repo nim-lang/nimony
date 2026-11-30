@@ -10,7 +10,7 @@ type
 
 proc main =
   # Polymorphic container with mixed dynamic types
-  var shapes: seq[Shape] = @[
+  var shapes {.used.}: seq[Shape] = @[
     Circle(r: 3.0).Shape,
     Rect(w: 4.0, h: 5.0).Shape,
   ]

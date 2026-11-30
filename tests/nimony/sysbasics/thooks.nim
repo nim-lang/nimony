@@ -21,8 +21,8 @@ proc `=destroy`(x: MyObjectBase) =
   discard
 
 proc `=wasMoved`[T, Y](x: var MyObject[T, Y]) =
-  let x = 12
-  let y = 4
+  let x {.used.} = 12
+  let y {.used.} = 4
 
 proc `=copy`[T, Y](x: var MyObject[T, Y], y: MyObject[T, Y]) =
   discard
@@ -31,12 +31,12 @@ proc `=sink`[T, Y](x: var MyObject[T, Y], y: MyObject[T, Y]) =
   discard
 
 proc `=destroy`[T, Y](x: MyObject[T, Y]) =
-  let x = 12
+  let x {.used.} = 12
 
 proc foo =
   var obj = default MyObject[int, float]
 
-  var obj2 = default MyObject[float, int]
+  var obj2 {.used.} = default MyObject[float, int]
 
   `=destroy`(obj)
 

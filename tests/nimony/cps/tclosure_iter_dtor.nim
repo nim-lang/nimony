@@ -43,7 +43,7 @@ iterator inExcept(): int {.closure, sideEffect.} =
   try:
     discard
   except:
-    var s: seq[int]
+    var s {.used.}: seq[int]
 
 proc mayFail(fail: bool) {.raises.} =
   if fail: raise Failure
@@ -53,7 +53,7 @@ iterator inTakenExcept(fail: bool): int {.closure, sideEffect.} =
   try:
     mayFail(fail)
   except:
-    var t = Tracked(name: "except")
+    var t {.used.} = Tracked(name: "except")
     echo "  in except"
   yield 2
 

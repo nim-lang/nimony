@@ -15,10 +15,10 @@ proc one(): int {.passive.} =
 proc two(a, b: int): int {.passive.} =
   result = 0
   {.keepOverflowFlag.}:
-    let x = a + b
+    let x {.used.} = a + b
     echo overflowFlag()
     result += six()
-    let y = a + b
+    let y {.used.} = a + b
     echo overflowFlag()
     result += six()
 

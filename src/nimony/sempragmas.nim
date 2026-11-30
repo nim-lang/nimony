@@ -526,7 +526,13 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     else:
       buildErr c, dest, n.info, "expected `cast` pragma expression"
     dest.addParRi()
-  of ProfilerP, StacktraceP, GcsafeP, UsedP:
+  of UsedP:
+    # exempts a let/var/const from the "declared but not used" error
+    crucial.flags.incl pk
+    toPragmaArgs()
+    if hasParRi:
+      while n.hasMore: skip n
+  of ProfilerP, StacktraceP, GcsafeP:
     # accepted for Nim source compatibility; semantically ignored by Nimony
     toPragmaArgs()
     if hasParRi:
@@ -560,7 +566,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     toPragmaArgs()
     if hasParRi and n.hasMore:
       var nn = n
-      let typeStart = dest.len
       # Sem-check the type properly
       let typeInfo = n.info
       crucial.raisesType = semLocalType(c, dest, n)

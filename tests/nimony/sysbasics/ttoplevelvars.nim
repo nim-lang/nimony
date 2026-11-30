@@ -10,9 +10,9 @@ let s = x
 let n = 3
 
 proc foo =
-  var m = a
-  let g = x
-  const s = a
+  var m {.used.} = a
+  let g {.used.} = x
+  const s {.used.} = a
 
 foo()
 

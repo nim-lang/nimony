@@ -147,7 +147,7 @@ func expm1*(x: float32): float32 =
       return -1.0'f32
     if hx > 0x42b17217'u32:
       # x > log(FLT_MAX)
-      x = x * cast[float32](0x7f000000'u32)
+      x = x * x1p127
       return x
 
   var k: int32

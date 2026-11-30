@@ -26,7 +26,7 @@ proc t6(p0: uint64; p1: float64; p2: uint32; p3: float32; p4: int32) =
   var a9: bool = false
   var v = V(x: 0.0, y: 0.0, n: 0'u32)
   var w = V(x: (-1e300 * a6), y: p1, n: p2)
-  var arr: array[8, uint64] = [p0 + 0'u64, p0 + 1'u64, p0 + 2'u64, p0 + 3'u64, p0 + 4'u64, p0 + 5'u64, p0 + 6'u64, p0 + 7'u64]
+  var arr {.used.}: array[8, uint64] = [p0 + 0'u64, p0 + 1'u64, p0 + 2'u64, p0 + 3'u64, p0 + 4'u64, p0 + 5'u64, p0 + 6'u64, p0 + 7'u64]
   a9 = (int64(a4) != int64(cast[int32](w.n)))
   v = V(x: a7, y: (w.x - min(a6, -2147483648.0)), n: (if (if a9: a9 else: false): w.n else: 0x00000000'u32))
   echo "t6 ", w.n

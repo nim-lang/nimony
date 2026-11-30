@@ -3,4 +3,4 @@ proc bar[T](x: T): T =
   foo(x)
 
 proc main() =
-  let x = bar(123)
+  let x {.used.} = bar(123)
