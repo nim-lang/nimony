@@ -165,12 +165,12 @@ proc mustBeUsed(c: var SemContext; name: StrId): bool =
     r = r.parent
 
 proc reportUnusedLocals(c: var SemContext; dest: var TokenBuf) =
-  for s in c.routine.unusedCandidates:
+  let candidates = move c.routine.unusedCandidates
+  for s in candidates:
     var info = default(NifLineInfo)
     if c.unusedLocals.take(s, info):
       c.buildErr dest, info, "'" & pool.symBasename(s) &
         "' is declared but not used; mark it `{.used.}` if that is intended"
-  c.routine.unusedCandidates.setLen 0
 
 proc semProcBody(c: var SemContext; dest: var TokenBuf; itB: var Item) =
   ## Consumes the rest of the body's `(stmts)` scope; the caller entered it
