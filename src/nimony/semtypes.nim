@@ -1055,14 +1055,15 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         let start = dest.len
         let s = semQuoted(c, dest, n, {PreferTypes})
         semTypeSym c, dest, s, info, start, context
+      elif xkind in {ParX, TupX} and not sub(n).hasMore:
+        # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
+        # (nifler emits `(par)` at the top level, `(tup)` when nested)
+        c.buildErr dest, info, "type expected, but got: ()"
+        skip n
       elif xkind == ParX:
         let parStart = n
         n = sub(n)
-        if n.hasMore:
-          semLocalTypeImpl c, dest, n, context
-        else:
-          # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
-          c.buildErr dest, info, "type expected, but got: ()"
+        semLocalTypeImpl c, dest, n, context
         n = parStart; skip n
       elif xkind == TupX:
         semTupleType c, dest, n
