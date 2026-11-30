@@ -1,6 +1,7 @@
 import std/assertions
 
 # Integer -> decimal (`system/formatint`, a port of Rust's `core::fmt::num`).
+# The `$` overloads are in `system/dollars` and use this buffer.
 
 proc viaBuffer(x: int64): string =
   var buf = default(NumBuffer)

@@ -1,4 +1,4 @@
-import std/[assertions, strutils, syncio]
+import std/[assertions, syncio]
 
 type
   Color = enum
@@ -29,6 +29,29 @@ let single = (42,)
 
 proc showOpen(x: openArray[int]): string =
   $x
+
+let cs: cstring = "abc"
+let nilCs: nil cstring = nil
+assert $'a' == "a"
+assert $cs == "abc"
+assert $nilCs == ""
+assert $true == "true"
+assert $false == "false"
+assert $"abc" == "abc"
+assert $green == "green"
+assert $1'i8 == "1"
+assert $1'i16 == "1"
+assert $1'i32 == "1"
+assert $1'i64 == "1"
+assert $1'u8 == "1"
+assert $1'u16 == "1"
+assert $1'u32 == "1"
+assert $1'u64 == "1"
+assert $1.5 == "1.5"
+assert $1.5'f32 == "1.5"
+assert $(-1'i8) == "-1"
+assert $high(uint64) == "18446744073709551615"
+assert $low(int64) == "-9223372036854775808"
 
 assert $nums == "@[1, 2, 3]"
 assert $emptyNums == "@[]"

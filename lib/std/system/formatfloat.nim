@@ -1,14 +1,15 @@
 ## Shortest round-trip float-to-string formatting, included into `system`.
 ##
-## This bundles ports of two algorithms (used by `addFloat` / `$` for floats):
+## This bundles ports of two algorithms (used by `addFloat`):
 ##   * Schubfach  (Raffaello Giulietti) for `float32`,
 ##   * Dragonbox  (Junekey Jeon)        for `float64`.
 ##
 ## Both are derived from Nim's `std/private/{schubfach,dragonbox}` (Boost 1.0
 ## licensed). Because `system` is a single module, every helper of the two
 ## algorithms is given an `sf`/`db` prefix to avoid clashes, and **nothing is
-## exported except `addFloat` and `$`** — the internal `toChars`/`float32ToChars`
+## exported except `addFloat`** — the internal `toChars`/`float32ToChars`
 ## and all multiplier tables stay private so they do not leak into user scope.
+## The `$` overloads for floats live in `system/dollars`.
 ##
 ## No exceptions are used: the original `assert`s become the no-op `fmtAssert`.
 
@@ -1585,13 +1586,3 @@ func addFloat*(result: var string; x: float32) =
   let n = float32ToChars(buffer, x, true)
   fmtAssert(0 <= n and n <= FloatBufferLen)
   for i in 0 ..< n: result.add buffer[i]
-
-func `$`*(x: float): string =
-  ## Outplace `addFloat` for `float`.
-  result = ""
-  result.addFloat(x)
-
-func `$`*(x: float32): string =
-  ## Outplace `addFloat` for `float32`.
-  result = ""
-  result.addFloat(x)
