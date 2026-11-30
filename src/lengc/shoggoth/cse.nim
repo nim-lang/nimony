@@ -268,6 +268,9 @@ type
     escaped: HashSet[SymId]         ## alias-class representatives of `addrTaken`,
                                     ## kept in step by `markAddrTaken` (the partition
                                     ## is fixed for the walk, so a rep never moves)
+    storageTaken: HashSet[SymId]    ## classes of the locals whose own storage an
+                                    ## `addr` names; `addrTaken` also counts an
+                                    ## address into a pointee (`markStorage`)
     guardDepth: int                 ## >0 while walking an operand of `(and …)`/`(or …)`
                                     ## that the first operand guards. Such a
                                     ## sub-expression does not run whenever its enclosing
@@ -647,16 +650,14 @@ proc expressionMentionsAny(cur: Cursor; targets: HashSet[SymId]): bool =
   else:
     return false
 
-proc preScanWrites(start: Cursor; writes, addrs: var HashSet[SymId]) =
+proc preScanWrites(start: Cursor; writes: var HashSet[SymId]; addrs: var seq[Cursor]) =
   if not start.hasMore: return
   if start.kind != TagLit: return
   if start.stmtKind == AsgnS:
     let lhs = child0(start)
     if lhs.kind == Symbol:
       writes.incl symId(lhs)
-  if start.exprKind in AddrKinds:
-    let s = rootOf(child0(start))
-    if s != SymId(0): addrs.incl s
+  if start.exprKind in AddrKinds: addrs.add child0(start)
   var n = start
   n.loopInto:
     preScanWrites(n, writes, addrs)
@@ -814,14 +815,14 @@ proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
 
 proc reachableByPointer(c: var Context; root: SymId): bool =
   ## Can any pointer in this body name `root`'s storage? Only if the address of
-  ## `root` (or of something its alias class was merged with) has been taken, or
+  ## `root` (or of something its alias class was merged with) has been taken
+  ## (`storageTaken`: through a pointer it names the pointee instead), or
   ## if it is not a local of this body at all — a global or a parameter is
   ## reachable from outside by construction. This is `unreachableByCallee`'s
   ## argument, applied to one root instead of to a whole expression.
   if root == SymId(0): return true
   if root notin c.bodyLocals and root notin c.paramSyms: return true
-  if root in c.addrTaken: return true
-  result = c.aa.find(root) in c.escaped
+  result = c.aa.find(root) in c.storageTaken
 
 proc classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
@@ -1462,6 +1463,12 @@ proc gotoLabel(c: var Context; L: LabelId) = (c.cache.gotoLabel L; c.proven.goto
 proc landLabel(c: var Context; L: LabelId) = (c.cache.landLabel L; c.proven.landLabel L)
 proc clearCache(c: var Context) = (c.cache.clearAll(); c.proven.clearAll())
 
+proc markStorage(c: var Context; lv: Cursor) =
+  ## `(addr lv)` names the storage of `lv`'s root unless `lv` goes through a pointer.
+  let p = pathOfLvalue(lv)
+  let s = if not p.known: rootOf(lv) elif p.isDirect: p.root else: SymId(0)
+  if s != SymId(0): c.storageTaken.incl c.aa.find(s)
+
 proc markAddrTaken(c: var Context; s: SymId; exempt = "") =
   if s in c.addrTaken: return
   c.addrTaken.incl s
@@ -1788,6 +1795,7 @@ proc trExpr(c: var Context; n: var Cursor) =
     case n.exprKind
     of AddrC, HaddrC:
       let inner = child0(n)
+      markStorage(c, inner)
       # `(addr L)` where `L` is an address-CSE'd memory lvalue: unify with loads/
       # writes of `L`. Cache `addr L` once; this whole node rewrites to the bare
       # temp (its value is the address). `markAddrTaken` still fires for the value-
@@ -2021,9 +2029,11 @@ proc trLoop(c: var Context; n: var Cursor) =
                         writes: initHashSet[SymId](),
                         memStoreRoots: initHashSet[SymId](),
                         callPos: @[], labels: initHashSet[SymId]())
-  var addrs = initHashSet[SymId]()
+  var addrs: seq[Cursor] = @[]
   preScanWrites(n, frame.writes, addrs)
-  for s in addrs: markAddrTaken(c, s)
+  for a in addrs:
+    markStorage(c, a)
+    if rootOf(a) != SymId(0): markAddrTaken(c, rootOf(a))
   preScanLoop(c, n, frame)
 
   c.loopStack.add frame
