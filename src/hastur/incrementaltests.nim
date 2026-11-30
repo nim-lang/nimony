@@ -845,6 +845,55 @@ proc incrementalTests*() =
         if runCwd("cwd-plugin-older", cwdDirs[1], "", "-plugin", pluginMain):
           expectAbsolute("cwd-plugin-older")
 
+  # Phase 19: builds that name a module differently do not reuse each other's
+  # `.s.nif`. A module outside every search path is named by the shortest of
+  # its paths from the current directory and from each search path
+  # (`modnames.moduleSuffix`), so `lib/a.nim` below is `../lib/a.nim` (from
+  # `bind`) for a build from the root, `long/deeply/nested/lib/a.nim` for one
+  # that adds the root as a search path, and `lib/a.nim` for one started in
+  # `long/deeply/nested`. `b.nim`, under `bind`, is `b.nim` in all of them,
+  # one module, whose `.s.nif` refers to `a` by the name it was semchecked
+  # with: reused by a build that names `a` otherwise, `R` met itself as
+  # another type ("expected: R.Obj but got: R.Obj"), or the program did not
+  # link. The current directory and the search paths are in the option key
+  # of every module outside the stdlib cache (`deps.optionKey`).
+  let namesRoot = absolutePath("nimcache" / "incremental-names")
+  let nested = namesRoot / "long" / "deeply" / "nested"
+  block:
+    inc phases
+    removeDir namesRoot
+    createDir nested / "lib"
+    createDir nested / "bind"
+    writeFile nested / "lib" / "a.nim", "type R* = ref object\n  n*: int\nproc mk*(): R = R(n: 1)\n"
+    writeFile nested / "bind" / "b.nim", "import ../lib/a\nproc use*(r: R): int = r.n\n"
+    for main in ["namesmain", "namesother"]:
+      writeFile namesRoot / main & ".nim",
+        "import std/syncio\nimport long/deeply/nested/lib/a\nimport b\n" &
+        "if use(mk()) == 1: echo \"names ok\"\n"
+    proc runNames(label, cache, dir, main: string; opts = ""): bool =
+      let (output, ec) = execCmdEx(absolutePath(nimony).quoteShell & " c -r --silentMake --path:" &
+        quoteShell(nested / "bind") & opts & " --nimcache:" & quoteShell(namesRoot / cache) & " " &
+        quoteShell(namesRoot / main & ".nim"), workingDir = dir)
+      result = ec == 0 and output.contains("names ok")
+      if not result:
+        failures.add label & ": " & (if ec != 0: "compile failed: " else: "expected 'names ok': ") &
+                     output.strip.splitLines[0]
+    let rootPath = " --path:" & namesRoot.quoteShell
+    # another search path, then another program
+    if runNames("names-paths", "paths", namesRoot, "namesmain") and
+        runNames("names-paths-more", "paths", namesRoot, "namesmain", rootPath):
+      discard runNames("names-paths-other", "paths", namesRoot, "namesother")
+    # another search path, then the same program (it did not link)
+    if runNames("names-link", "link", namesRoot, "namesmain") and
+        runNames("names-link-more", "link", namesRoot, "namesmain", rootPath):
+      discard runNames("names-link-again", "link", namesRoot, "namesmain")
+    # another directory, then another program. The build from `nested`
+    # semchecks `b` again on the parse the root's build made, relative to the
+    # root: `import ../lib/a` resolves there through `--path:…/bind`.
+    if runNames("names-dir", "dir", namesRoot, "namesmain") and
+        runNames("names-dir-nested", "dir", nested, "namesmain"):
+      discard runNames("names-dir-other", "dir", namesRoot, "namesother")
+
   let dt = epochTime() - t0
   if failures.len > 0:
     for f in failures: stderr.writeLine "incremental: " & f

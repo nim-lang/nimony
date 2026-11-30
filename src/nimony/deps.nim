@@ -290,6 +290,9 @@ type
     cmd: Command
     nifler, nimsem: string
     config: NifConfig
+    stdOptionKey: string ## the option key of the modules in the stdlib cache;
+                         ## that of every other one is `config.optionKey`
+                         ## (`optionKey`)
     nodes: seq[Node]
     rootNode: Node
     includeStack: seq[string]
@@ -2084,7 +2087,8 @@ proc generateSemInstructions(c: DepContext; v: Node; b: var Builder; isMain: boo
     # build in this nimcache that was (doc/internals/ic.md, rule 4). A module
     # with no `.s.deps.nif` recorded nothing; it is stale because that file
     # is one of its outputs, which nifmake sees.
-    let wrongOptions = v.semmedRecorded and v.semmedKey != c.config.optionKey
+    let key = if v.files[0].std: c.stdOptionKey else: c.config.optionKey
+    let wrongOptions = v.semmedRecorded and v.semmedKey != key
     if lostFileDep or wrongRole or wrongOptions:
       # A deleted file cannot be an input (nifmake wants a file or a rule for
       # each), and neither the role nor the options are a file at all, so the
@@ -2161,7 +2165,7 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
       b.addStrLit c.nimsem
       emitFrontendArgs(b, c.config, commandLineArgs, nimcache)
       if c.config.cycles: b.addStrLit "--cycles"
-      b.addStrLit "--optionkey:" & c.config.optionKey
+      b.addStrLit "--optionkey:" & (if std: c.stdOptionKey else: c.config.optionKey)
       b.addStrLit "m"
       b.addKeyw "args"
       # Module files are passed via (args) in each (do nimsem) block
@@ -2280,7 +2284,10 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
   ## (`nim<checksum>.p.nif`). With the root in the key the two invalidated each
   ## other on every run, so each re-semmed everything the other had just done.
   ## The options do belong here: the `.s.nif` artifacts are keyed by module
-  ## name and shared between all roots.
+  ## name and shared between all roots. The search paths reach nimsem's
+  ## command line too but are not here, because this key names the stdlib
+  ## cache's directory (`stdCacheDir`); they are in the key of every module
+  ## outside it (`optionKey`).
   b.withTree "frontend":
     # a later `-d:key` replaces an earlier one (`addDefine`), so the defines
     # are a set and their order is noise
@@ -2329,16 +2336,33 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
 proc backendMemoFile(c: DepContext): string =
   c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0]) / "config.nif"
 
-proc optionKey(config: NifConfig): string =
+proc optionKey(config: NifConfig; stdcache: bool): string =
   ## The digest of the frontend key, which nimsem records in every
   ## `.s.deps.nif` it writes (`(optionkey …)`). The options are kept per
   ## module, not per nimcache: a build reruns only its own modules, so a
   ## nimcache-wide record of the last build's options says nothing about the
   ## modules other builds made and this one did not import.
+  ##
+  ## Without `stdcache`, the key of a module outside the stdlib cache: also
+  ## the current directory and the search paths, which name such a module and
+  ## the modules it refers to (`modnames.moduleSuffix`). A `.s.nif` refers to
+  ## other modules by name, so one made where they had other names is stale:
+  ## reused, a type declared in a module named two ways met itself as another
+  ## type. The key is conservative: a module whose own and imported names did
+  ## not change is semchecked again too, as a `.s.nif` can refer to a renamed
+  ## module it does not import (through an importer's interface). A stdlib
+  ## module is named the same in every build, and the stdlib cache's
+  ## directory is named by the frontend key alone (`stdCacheDir`).
   var b = nifbuilder.open(200)
   b.addHeader()
   b.withTree "config":
     addFrontendKey b, config
+    if not stdcache:
+      b.withTree "cwd":
+        b.addStrLit onRaiseQuit(os.getCurrentDir())
+      for p in config.paths:
+        b.withTree "path":
+          b.addStrLit p
   result = computeChecksum(b.extract())
 
 proc backendMemo(c: DepContext; passC, passL: string): string =
@@ -2678,8 +2702,9 @@ proc buildGraph*(config: sink NifConfig; project: string;
   config.cycles = c.config.cycles
   # Before the build file: `generateSemInstructions` compares it with each
   # module's, and the `nimsem` command passes it on.
-  config.optionKey = optionKey(c.config)
+  config.optionKey = optionKey(c.config, stdcache = false)
   c.config.optionKey = config.optionKey
+  c.stdOptionKey = optionKey(c.config, stdcache = true)
   let buildFilename = generateFrontendBuildFile(c, commandLineArgs, cmd, std = false)
   #echo "run with: nifmake run ", buildFilename
   when defined(windows) and not defined(nimony):
