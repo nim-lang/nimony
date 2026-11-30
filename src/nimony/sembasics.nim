@@ -29,17 +29,8 @@ template buildTree*(dest: var TokenBuf; kind: StmtKind|ExprKind|TypeKind|SymKind
   body
   dest.addParRi()
 
-proc markUsed*(c: var SemContext; s: SymId) {.inline.} =
-  ## `s` was referenced: it no longer counts as an unused local.
-  if c.unusedLocals.len > 0:
-    c.unusedLocals.del s
-
-proc forgetUnusedCandidates*(c: var SemContext; oldLen: int) =
-  ## The declarations made since `c.routine.unusedCandidates` had `oldLen`
-  ## entries were rolled back: nothing can refer to them anymore.
-  for i in oldLen ..< c.routine.unusedCandidates.len:
-    c.unusedLocals.del c.routine.unusedCandidates[i]
-  c.routine.unusedCandidates.setLen oldLen
+proc markLookedUp*(c: var SemContext; s: SymId) {.inline.} =
+  if pool.symIsLocal(s): c.lookedUpLocals.incl s
 
 proc considerImportedSymbols(c: var SemContext; dest: var TokenBuf; name: StrId; info: NifLineInfo;
                              marker: var HashSet[SymId]; option = FindAll): int =
@@ -186,7 +177,7 @@ proc rawBuildSymChoice(c: var SemContext; dest: var TokenBuf; identifier: StrId;
             (option != FindOverloads or isValidFnHead(sym.kind)) and
             not marker.containsOrIncl(sym.name):
           dest.addSymUse sym, info
-          markUsed c, sym.name
+          markLookedUp c, sym.name
           inc result
           if sym.kind.isNonOverloadable:
             inc nonOverloadable
@@ -228,7 +219,7 @@ proc addSymChoiceSyms*(c: var SemContext; dest: var TokenBuf; identifier: StrId;
       for sym in it.tab.getOrDefault(k):
         if not marker.containsOrIncl(sym.name):
           dest.addSymUse sym, info
-          markUsed c, sym.name
+          markLookedUp c, sym.name
     it = it.up
   # mirror considerImportedSymbols:
   for realName in stylesOfImport(c.importTab, identifier, ignoreStyle):

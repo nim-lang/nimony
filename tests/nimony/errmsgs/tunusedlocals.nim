@@ -19,7 +19,7 @@ proc simple(a: int): int =
 
 proc outer(): int =
   let captured = 4
-  proc inner(): int = captured
+  proc inner(): int {.closure.} = captured
   result = inner()
 
 proc generic[T](x: T): T =
@@ -30,3 +30,14 @@ discard simple(3)
 discard outer()
 discard generic(1)
 discard generic("a")
+
+proc loops() =
+  for i in 0 ..< 3: discard  # a loop variable may go unused, as in Nim
+
+loops()
+
+proc folded(): int =
+  var w = 1
+  result = sizeof(w)  # sem folds it to a constant; it still counts as a use
+
+discard folded()

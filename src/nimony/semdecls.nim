@@ -149,29 +149,6 @@ proc handleProcReturnType(c: var SemContext; dest: var TokenBuf; it: var Item;
   else:
     commonType c, dest, it, beforeLastSon, returnType
 
-proc mustBeUsed(c: var SemContext; name: StrId): bool =
-  ## A local of a proc-like routine that the user wrote: not one a template
-  ## expansion produced (its uses may well be in a `when` branch that is not
-  ## taken), and not one inside a template or macro definition, whose body
-  ## only says what to expand to.
-  result = c.templCallInfos.len == 0 and c.routine.inInst == 0 and
-    c.routine.kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY}
-  if result:
-    let s = pool.strings[name]
-    result = s.len > 0 and s != "_" and s[0] != '`'
-  var r = c.routine.parent
-  while result and r != nil:
-    if r.kind in {TemplateY, MacroY}: result = false
-    r = r.parent
-
-proc reportUnusedLocals(c: var SemContext; dest: var TokenBuf) =
-  let candidates = move c.routine.unusedCandidates
-  for s in candidates:
-    var info = default(NifLineInfo)
-    if c.unusedLocals.take(s, info):
-      c.buildErr dest, info, "'" & pool.symBasename(s) &
-        "' is declared but not used; mark it `{.used.}` if that is intended"
-
 proc semProcBody(c: var SemContext; dest: var TokenBuf; itB: var Item) =
   ## Consumes the rest of the body's `(stmts)` scope; the caller entered it
   ## and closes it (see `withProcBody`).
@@ -185,7 +162,6 @@ proc semProcBody(c: var SemContext; dest: var TokenBuf; itB: var Item) =
     handleProcReturnType(c, dest, it, lastSonInfo, beforeLastSon)
   while it.n.hasMore:
     semStmt c, dest, it.n, false # the trailing `(ret result)`, if any
-  reportUnusedLocals c, dest
   itB.n = it.n
 
 
@@ -668,10 +644,6 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
 
     else:
       c.addSym dest, delayed
-    if delayed.status == OkNew and kind in {LetY, VarY, ConstY, CursorY} and
-        UsedP notin crucial.flags and mustBeUsed(c, delayed.lit):
-      c.unusedLocals[delayed.s.name] = delayed.info
-      c.routine.unusedCandidates.add delayed.s.name
     dest.addParRi(n.endInfo)
 
   # `setTag` (not `parLeToken` overwrite): the decl's TagLit is sealed by

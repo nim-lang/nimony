@@ -154,6 +154,10 @@ proc resolveHeaderPath*(raw: string; currentFile: string; config: NifConfig): st
   result = replaceSubs(raw, resolvedFile, config)
   result = onRaiseQuit toAbsolutePath(result, absoluteParentDir(resolvedFile))
 
+const
+  UsedCheckedKinds = {LetY, VarY, ConstY, CursorY}
+    ## the declarations that carry a `(used)` pragma past sem
+
 proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma; kind: SymKind) =
   var hasParRi = n.isTagLit # if false, has no arguments
   var start = default(Cursor)
@@ -527,8 +531,12 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       buildErr c, dest, n.info, "expected `cast` pragma expression"
     dest.addParRi()
   of UsedP:
-    # exempts a let/var/const from the "declared but not used" error
+    # exempts a let/var/const from the "declared but not used" error, which
+    # the contract pass reports (`checkUnusedLocals`)
     crucial.flags.incl pk
+    if kind in UsedCheckedKinds:
+      dest.addParLe(pk, n.info)
+      dest.addParRi()
     toPragmaArgs()
     if hasParRi:
       while n.hasMore: skip n
@@ -782,6 +790,16 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
         pragmaOpen = true
       crucial.flags.incl AssumeSyncP
       dest.addParLe AssumeSyncP, info
+      dest.addParRi()
+    # A local that a template expansion declares may only be read in a `when`
+    # branch that is not taken: it is exempt from the unused check.
+    if kind in UsedCheckedKinds and c.templCallInfos.len > 0 and
+        UsedP notin crucial.flags:
+      if not pragmaOpen:
+        dest.addParLe PragmasU, info
+        pragmaOpen = true
+      crucial.flags.incl UsedP
+      dest.addParLe UsedP, info
       dest.addParRi()
     if pragmaOpen:
       dest.addParRi()

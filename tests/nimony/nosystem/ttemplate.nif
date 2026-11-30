@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3634             )
+(.indexat 3660             )
 (stmts@,2,tests/nimony/nosystem/ttemplate.nim
  (type@2,1 :int.0.
   (i 64).
@@ -114,7 +114,9 @@
  (proc@,d :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
-   (let@C :someInt.0~8 . .
+   (let@C :someInt.0~8 .
+    (pragmas
+     (used@2))
     (i@2,~A 64)
     (add@E
      (i~C,~A 64)23@1 90@5))
@@ -179,7 +181,7 @@
  (h plus.0. 170)
  (h foo.0. 183)
  (h overloaded.0. 394)
- (x uint.0. 253)
+ (x uint.0. 279)
  (h conv.0. 66)
  (h@D,j T.3. 43)
  (h val.0. 127)

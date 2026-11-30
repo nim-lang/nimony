@@ -526,10 +526,6 @@ type
     source: TransformedCallSource
       ## type of expression the call was transformed from
     argsScopeClosed: bool
-    candidatesBefore: int
-      ## `c.routine.unusedCandidates.len` when the args scope was opened: the
-      ## locals a rolled-back args scope declared are declared anew (with
-      ## fresh symbols) by the template expansion, they cannot be referenced
 
 proc leaveCall(dest: var TokenBuf; it: var Item; cs: CallState) =
   ## Closes the call tree in `dest` and advances `it.n` past the call
@@ -543,7 +539,6 @@ proc closeArgsScope(c: var SemContext; cs: var CallState; merge = true) =
     commitShadowScope(c.currentScope)
   else:
     rollbackShadowScope(c.currentScope)
-    forgetUnusedCandidates c, cs.candidatesBefore
   cs.argsScopeClosed = true
 
 proc untypedCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: var CallState) =
@@ -1544,7 +1539,6 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
   it.n = sub(it.n)
   # open temp scope for args, has to be closed after matching:
   openShadowScope(c.currentScope)
-  cs.candidatesBefore = c.routine.unusedCandidates.len
   swap dest, cs.dest
   cs.fn = Item(n: it.n, typ: c.types.autoType)
   var argIndexes: seq[int] = @[]

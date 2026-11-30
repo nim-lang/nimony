@@ -495,6 +495,9 @@ proc lowerAndProve(c: var SemContext; dest: var TokenBuf) =
   if c.g.config.keepSemTree:
     # The structured tree, for the sem validator; the compiler never reads it.
     onRaiseQuit writeFile(dest, c.g.config.nifcachePath & "/" & c.thisModuleSuffix & ".sem.nif")
+  var unused = checkUnusedLocals(dest, c.lookedUpLocals)
+  if reporters.reportErrors(unused) > 0:
+    quit 1
   var fir = lowerToFinalIr(dest, c.thisModuleSuffix, c.g.config.bits)
   when true: #defined(enableContracts):
     let hooks = c.typeHooks

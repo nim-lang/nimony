@@ -6943,6 +6943,87 @@ proc applyVerdicts(buf: var TokenBuf; dischargedIndexes, provenCalls: HashSet[in
     endRead(n)
   swap buf, res
 
+# ── unused locals ───────────────────────────────────────────────────────────
+# A let/var/const local of a routine that nothing refers to is an error. Sem
+# marks the locals it exempts with `(used)`: the ones the user marked `.used`
+# and the ones a template expansion declares. Generic instances are skipped:
+# the generic's own body is checked, once, against what it is written as.
+# Besides the references in the module, the locals sem's lookups resolved
+# count as used: a folded `sizeof(x)` or a disabled `assert` leaves no trace.
+# A module with an error is not checked: an `(err)` that replaced an
+# expression took the expression's references with it.
+
+type
+  UnusedScan = object
+    decls: seq[(SymId, NifLineInfo)]
+    used: HashSet[SymId]
+    hasError: bool
+
+const
+  CheckedLocalStmts = {LetS, VarS, ConstS, CursorS}
+  RoutineStmts = {ProcS, FuncS, IteratorS, ConverterS, MethodS, TemplateS, MacroS}
+
+proc mustBeUsed(local: Local): bool =
+  result = local.name.isSymbolDef and not hasPragma(local.pragmas, UsedP)
+  if result:
+    let name = pool.symBasename(local.name.symId)
+    result = name.len > 0 and name != "_" and name[0] != '`'
+
+proc scanUnused(s: var UnusedScan; n: var Cursor; inRoutine: bool) =
+  case n.kind
+  of Symbol:
+    s.used.incl n.symId
+    inc n
+  of TagLit:
+    let sk = n.stmtKind
+    if n.exprKind == ErrX:
+      s.hasError = true
+      skip n
+    elif sk in RoutineStmts:
+      let r = asRoutine(n)
+      if r.kind in {TemplateY, MacroY} or
+          not (r.typevars.isDotToken or r.typevars.substructureKind == TypevarsU):
+        # a template's body says what to expand to; a generic instance is
+        # checked as its generic
+        skip n
+      else:
+        n.loopInto:
+          scanUnused s, n, true
+    elif sk == ForS:
+      # `(for iter (unpackflat vars) body)`: a loop variable may go unused,
+      # as in Nim
+      n.into:
+        scanUnused s, n, inRoutine # the iterator call
+        skip n # the loop variables
+        while n.hasMore:
+          scanUnused s, n, inRoutine
+    else:
+      if inRoutine and sk in CheckedLocalStmts:
+        let local = asLocal(n)
+        if mustBeUsed(local):
+          s.decls.add (local.name.symId, local.name.info)
+      n.loopInto:
+        scanUnused s, n, inRoutine
+  else:
+    inc n
+
+proc checkUnusedLocals*(module: var TokenBuf; lookedUp: HashSet[SymId]): TokenBuf =
+  ## Returns the errors for the unused locals of the checked `module`;
+  ## `lookedUp` are the locals sem's lookups resolved.
+  result = initTokenBuf()
+  var s = UnusedScan(decls: @[], used: initHashSet[SymId]())
+  var n = beginRead(module)
+  while n.hasMore:
+    scanUnused s, n, false
+  endRead(n)
+  if s.hasError: return
+  for (sym, info) in s.decls:
+    if not s.used.contains(sym) and not lookedUp.contains(sym):
+      result.buildTree ErrT, info:
+        result.addDotToken()
+        result.addStrLit("'" & pool.symBasename(sym) &
+          "' is declared but not used; mark it `{.used.}` if that is intended", info)
+
 proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): TokenBuf =
   ## Run the Final-IR lowering (`finalir.nim`, which itself runs xelim first).
   var n = beginRead(input)
