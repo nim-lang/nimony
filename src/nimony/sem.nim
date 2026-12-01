@@ -1886,6 +1886,45 @@ proc semExprMissingPhases(c: var SemContext; dest: var TokenBuf; it: var Item; f
   else:
     semExpr c, dest, it
 
+proc declaresNewType(n: Cursor): bool =
+  ## The `(type ...)` at `n` has not been through a declaring phase yet: its
+  ## name is still an identifier.
+  var name = n
+  inc name
+  result = name.kind != SymbolDef
+
+proc semTypeSectionPhases(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## A type section that sem meets only in the body phase (in a routine or a
+  ## `block`) goes through the three phases a module's sections go through,
+  ## so a type can name one declared later in the section. nifler emits one
+  ## `(type ...)` per declaration, so the section is the run of consecutive
+  ## ones.
+  let info = n.info
+  var phase = SemcheckTopLevelSyms
+  swap c.phase, phase
+  var buf = createTokenBuf()
+  buf.addParLe(StmtsS, info)
+  while n.stmtKind == TypeS:
+    semTypeSection c, buf, n
+  buf.addParRi()
+  # the later phases also see what the earlier ones added: the `T.Obj` of a
+  # `ref object`, the `$` of an enum
+  c.phase = SemcheckSignatures
+  var sigBuf = createTokenBuf()
+  sigBuf.addParLe(StmtsS, info)
+  var r = beginRead(buf)
+  r.into:
+    while r.hasMore:
+      semStmt c, sigBuf, r, false
+  endRead r
+  sigBuf.addParRi()
+  swap c.phase, phase
+  r = beginRead(sigBuf)
+  r.into:
+    while r.hasMore:
+      semStmt c, dest, r, false
+  endRead r
+
 proc addImpliedPragma(c: var SemContext; dest: var TokenBuf;
                       pragmasAt: int; pk: PragmaKind; info: NifLineInfo) =
   ## Splice `(pk)` into the pragmas slot `semPragmas` just emitted at
@@ -6582,7 +6621,14 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           semYield c, dest, it
       of TypeS:
         let info = it.n.info
-        semTypeSection c, dest, it.n
+        # Not in a generic or template definition: an instance or expansion
+        # renames a declaration's uses only after the declaration, so a
+        # forward use would keep the definition's own symbol.
+        if c.phase == SemcheckBodies and c.inGenericDefinition == 0 and
+            declaresNewType(it.n):
+          semTypeSectionPhases c, dest, it.n
+        else:
+          semTypeSection c, dest, it.n
         producesVoid c, dest, info, it.typ
       of BlockS:
         toplevelGuard c:

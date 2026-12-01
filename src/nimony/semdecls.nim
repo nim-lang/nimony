@@ -104,7 +104,15 @@ proc processBodyStatements(c: var SemContext; dest: var TokenBuf; it: var Item;
       semExpr c, dest, it, {AllowEmpty}
       break
     else:
+      let before = dest.len
+      let info = it.n.info
       semStmt c, dest, it.n, false
+      if not it.n.hasMore:
+        # a type section is checked as a whole (`semTypeSectionPhases`), so
+        # its first statement took the last son along: the tail is a statement
+        beforeLastSon = before
+        lastSonInfo = info
+        it.typ = c.types.voidType
 
 proc handleTemplateReturnType(c: var SemContext; dest: var TokenBuf; it: var Item;
                               lastSonInfo: NifLineInfo; beforeLastSon: int) =
