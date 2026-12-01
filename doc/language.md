@@ -2810,6 +2810,16 @@ raw view would skip that copy. `string` is such a container:
   poke(toOpenArray(b))    # Error: the same
   ```
 
+A variable bound to such a view keeps the property. The binding itself is
+allowed and so is every read, but a write through the variable, or through
+another variable it is copied to, is rejected:
+
+  ```nim
+  var view = b.toOpenArray()   # fine
+  echo view[0]                 # fine
+  view[0] = 'X'                # Error: cannot mutate view
+  ```
+
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
 

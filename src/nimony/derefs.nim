@@ -374,6 +374,20 @@ proc callReturnsLocation(c: var Context; call: Cursor): bool =
     else:
       result = isViewType(t)
 
+proc callIsReadonlyView(c: var Context; call: Cursor): bool =
+  ## Whether `call` is a call of a `.readonlyView` routine: its result is a
+  ## view that never allows a write, whatever its first argument is (#2924).
+  var callee = call
+  callee = sub(callee)
+  let fnType = skipProcTypeToParams(getType(c.typeCache, callee))
+  if fnType.isParamsTag:
+    var pragmas = fnType
+    skip pragmas # the params
+    skip pragmas # the return type
+    result = hasPragma(pragmas, ReadonlyViewP)
+  else:
+    result = false
+
 proc skipToRoot(c: var Context; n: Cursor): Cursor =
   ## The location a path is rooted in. A call that returns a temporary is the
   ## root itself: what is written through it is lost (#3161).
@@ -566,6 +580,10 @@ proc trYield(c: var Context; n: var Cursor) =
     else:
       tr c, n, WantForwarding # c.r.returnExpects
 
+proc isPlainView(t: Cursor): bool {.inline.} =
+  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
+  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
+
 proc mightBeDangerous(c: var Context; n: Cursor) =
   let root = rootOf(n)
   if root != NoSymId:
@@ -588,7 +606,10 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
       skip n
     elif n.stmtKind == AsgnS:
       n.into:
-        mightBeDangerous(c, n)
+        # assigning a whole view variable rebinds it, it does not write
+        # through it (#3295):
+        if not (n.isSymbol and isPlainView(getType(c.typeCache, n))):
+          mightBeDangerous(c, n)
         recurse()
     elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
       n.into:
@@ -1061,8 +1082,26 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   else:
     c.dest.add callBuf
 
+proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
+  ## A view variable bound to a read-only view, such as the result of a
+  ## `.readonlyView` call or another such variable, must not be written
+  ## through (#3295). The property sticks to the variable: every write through
+  ## it is rejected at the end of the routine, wherever it is.
+  if isPlainView(expected):
+    if le.kind == SymbolDef or le.isSymbol:
+      var root = ri
+      while root.exprKind in {HconvX, ConvX, DconvX}:
+        root = sub(root)
+        skip root # the type
+      if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
+          (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
+            (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
+        if not c.r.dangerousLocations.hasKey(le.symId):
+          c.r.dangerousLocations[le.symId] = ri.info
+
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =
+  readonlyViewBinding c, le, ri, expected
   if ri.exprKind in CallKinds:
     var dangerous = false
     trCall c, ri, e, dangerous
