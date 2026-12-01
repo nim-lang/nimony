@@ -1602,9 +1602,13 @@ proc hasCastUncheckedAccess(n: Cursor): bool =
 
 proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
+  if it.n.childCursor.stmtKind != PragmasS:
+    # `x {.used.}`: pragmas on an expression, not a `{.pragmas.}: body` block
+    buildErr c, dest, info, "invalid pragma on an expression: " & asNimCode(it.n.childCursor)
+    skip it.n
+    return
   var hasUncheckedAccess = false
   copyInto dest, it.n: # (pragmax
-    assert it.n.stmtKind == PragmasS
     hasUncheckedAccess = hasCastUncheckedAccess(it.n)
     copyInto dest, it.n: # (pragmas
       var loopHead = false
