@@ -80,6 +80,69 @@
 ##   echo word
 ## ```
 
+import std/parseutils
+
+# ── directive dispatch ───────────────────────────────────────────────────────
+# For each result directive the `scanf` plugin emits `scanfBind(x, D(), s, i)`
+# with `D` the directive's type, and leaves the type check to overload
+# resolution: one overload per accepted result type does the parsing, and a
+# generic catch-all marked `{.error.}` reports a result of the wrong type at
+# the result variable.
+
+type
+  ScanfInt* = object   ## `$i`
+  ScanfBin* = object   ## `$b`
+  ScanfOct* = object   ## `$o`
+  ScanfHex* = object   ## `$h`
+  ScanfFloat* = object ## `$f`
+  ScanfIdent* = object ## `$w`
+  ScanfChar* = object  ## `$c`
+  ScanfUntil* = object ## `$*` and `$+`
+
+func scanfBind*(x: var int; d: ScanfInt; s: string; start: int): int =
+  parseInt(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfInt; s: string; start: int): int {.
+  error: "type mismatch between pattern '$i' and the result variable, which must be an `int`".}
+
+func scanfBind*[T: SomeInteger](x: var T; d: ScanfBin; s: string; start: int): int =
+  parseBin(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfBin; s: string; start: int): int {.
+  error: "type mismatch between pattern '$b' and the result variable, which must be an integer".}
+
+func scanfBind*[T: SomeInteger](x: var T; d: ScanfOct; s: string; start: int): int =
+  parseOct(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfOct; s: string; start: int): int {.
+  error: "type mismatch between pattern '$o' and the result variable, which must be an integer".}
+
+func scanfBind*[T: SomeInteger](x: var T; d: ScanfHex; s: string; start: int): int =
+  parseHex(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfHex; s: string; start: int): int {.
+  error: "type mismatch between pattern '$h' and the result variable, which must be an integer".}
+
+func scanfBind*(x: var float64; d: ScanfFloat; s: string; start: int): int =
+  parseFloat(s, x, start)
+func scanfBind*(x: var float32; d: ScanfFloat; s: string; start: int): int =
+  parseFloat(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfFloat; s: string; start: int): int {.
+  error: "type mismatch between pattern '$f' and the result variable, which must be a `float`".}
+
+func scanfBind*(x: var string; d: ScanfIdent; s: string; start: int): int =
+  parseIdent(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfIdent; s: string; start: int): int {.
+  error: "type mismatch between pattern '$w' and the result variable, which must be a `string`".}
+
+func scanfBind*(x: var char; d: ScanfChar; s: string; start: int): int =
+  parseChar(s, x, start)
+func scanfBind*[T](x: var T; d: ScanfChar; s: string; start: int): int {.
+  error: "type mismatch between pattern '$c' and the result variable, which must be a `char`".}
+
+func scanfBind*(x: var string; d: ScanfUntil; s: string; start: int;
+                until: string): int =
+  parseUntil(s, x, until, start)
+func scanfBind*[T](x: var T; d: ScanfUntil; s: string; start: int;
+                   until: string): int {.
+  error: "type mismatch between pattern '$*' or '$+' and the result variable, which must be a `string`".}
+
 template scanf*(input: string; pattern: static[string];
                 results: varargs[typed]): bool {.
     plugin: "deps/strscans".}

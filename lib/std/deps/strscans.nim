@@ -6,7 +6,7 @@
 # this file only has to build calls to them.
 
 import plugins
-import std/parseutils
+import std/[parseutils, strscans]
 
 type
   Triple = object
@@ -71,6 +71,15 @@ proc bindHelper(dest: var NifBuilder; name: string) =
   of "parseUntil": dest.bindSym "parseUntil"
   of "skip": dest.bindSym "skip"
   of "skipWhitespace": dest.bindSym "skipWhitespace"
+  of "scanfBind": dest.bindSym "scanfBind"
+  of "ScanfInt": dest.bindSym "ScanfInt"
+  of "ScanfBin": dest.bindSym "ScanfBin"
+  of "ScanfOct": dest.bindSym "ScanfOct"
+  of "ScanfHex": dest.bindSym "ScanfHex"
+  of "ScanfFloat": dest.bindSym "ScanfFloat"
+  of "ScanfIdent": dest.bindSym "ScanfIdent"
+  of "ScanfChar": dest.bindSym "ScanfChar"
+  of "ScanfUntil": dest.bindSym "ScanfUntil"
   else: dest.addIdent(name)
 
 proc addCall(dest: var NifBuilder; name: string; args: openArray[NifCursor];
@@ -315,13 +324,33 @@ proc userCallCursor(expr: NifCursor; args: openArray[NifCursor];
   addUserCall(b, expr, args, info)
   snap(b)
 
+proc bindCursor(directive: string; resultVar, input, index: NifCursor;
+                extra: openArray[NifCursor]): NifCursor =
+  ## `scanfBind(resultVar, directive(), input, index, extra)`: overload
+  ## resolution checks the result variable's type against the directive (see
+  ## `std/strscans`), and reports a mismatch at the result variable.
+  let info = resultVar.info
+  var b = createTree()
+  b.withTree CallS, info:
+    bindHelper(b, "scanfBind")
+    b.addSubtree(resultVar)
+    b.withTree CallS, info:
+      bindHelper(b, directive)
+    b.addSubtree(input)
+    b.addSubtree(index)
+    for e in extra:
+      b.addSubtree(e)
+  snap(b)
+
 proc emitGuardedCall(dest: var NifBuilder; ok: SymId; name: string;
                      callArgs: openArray[NifCursor]; input: NifCursor;
                      index: NifCursor; resultVar: NifCursor; info: LineInfo) =
   let res = genSym()
   let resUse = symCursor(res, info)
   var initCode = createTree()
-  addLet(initCode, res, callCursor(name, callArgs, info), info)
+  let call = if resultVar.hasMore: bindCursor(name, resultVar, input, index, [])
+             else: callCursor(name, callArgs, info)
+  addLet(initCode, res, call, info)
   var cond = createTree()
   addInfix(cond, ">", resUse, intCursor(0, info), info)
   var action = createTree()
@@ -374,37 +403,37 @@ proc buildScanfBody(inputArg: NifCursor; pattern: string;
           emitGuardedCall(result, okSym, "skip", [inp, strCursor(step.text, info),
                                                  idx], inp, idx, NifCursor(), info)
         of skString:
-          emitGuardedCall(result, okSym, "parseIdent", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfIdent", [inp, results[resultIndex],
                                                        idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skChar:
-          emitGuardedCall(result, okSym, "parseChar", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfChar", [inp, results[resultIndex],
                                                       idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skInt:
-          emitGuardedCall(result, okSym, "parseInt", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfInt", [inp, results[resultIndex],
                                                      idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skBin:
-          emitGuardedCall(result, okSym, "parseBin", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfBin", [inp, results[resultIndex],
                                                     idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skOct:
-          emitGuardedCall(result, okSym, "parseOct", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfOct", [inp, results[resultIndex],
                                                     idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skHex:
-          emitGuardedCall(result, okSym, "parseHex", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfHex", [inp, results[resultIndex],
                                                     idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
         of skFloat:
-          emitGuardedCall(result, okSym, "parseFloat", [inp, results[resultIndex],
+          emitGuardedCall(result, okSym, "ScanfFloat", [inp, results[resultIndex],
                                                       idx], inp, idx,
                           results[resultIndex], info)
           inc(resultIndex)
@@ -421,9 +450,8 @@ proc buildScanfBody(inputArg: NifCursor; pattern: string;
           let resUse = symCursor(res, info)
           var initCode = createTree()
           addLet(initCode, res,
-                 callCursor("parseUntil",
-                   [inp, results[resultIndex], strCursor(step.text, info), idx],
-                   info), info)
+                 bindCursor("ScanfUntil", results[resultIndex], inp, idx,
+                            [strCursor(step.text, info)]), info)
           var cond = createTree()
           addInfix(cond, ">=", resUse, intCursor(step.minLen, info), info)
           var action = createTree()
