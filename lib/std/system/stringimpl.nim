@@ -654,7 +654,6 @@ func setLen*(s: var string; newLen: int) =
   if sl <= PayloadSize:
     let curLen = s.len
     if newLen <= PayloadSize:
-      let inl = inlinePtrV(s)
       if newLen > curLen:
         zeroMem(inlinePtrAt(s, curLen), newLen - curLen)
         setSSLen(s, newLen)

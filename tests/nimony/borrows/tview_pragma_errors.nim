@@ -15,3 +15,8 @@ type
     p: ptr openArray[int]
   Ok3[T] = object
     x: T
+
+# a use of the refused type reports nothing more
+proc p(d: D): int = 1
+var x = [1, 2]
+discard p(D(x.toOpenArray(0, 1)))

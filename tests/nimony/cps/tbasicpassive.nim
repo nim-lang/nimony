@@ -5,7 +5,7 @@ proc io1() {.passive.} =
 
 proc main1() {.passive.} =
   echo "hello"
-  let b = delay io1()
+  let b {.used.} = delay io1()
 
 main1()
 
@@ -23,7 +23,7 @@ proc d() {.passive.} =
   echo "d"
 
 proc io3() {.passive.} =
-  let c = delay()
+  let c {.used.} = delay()
   echo "afterYield"
   d()
 

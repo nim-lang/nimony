@@ -370,8 +370,22 @@ proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     semTemplBodySons c, dest, n
     closeScope(c)
   of EnumT, HoleyEnumT, AnumT:
-    # no new scope
-    semTemplBodySons c, dest, n
+    # no new scope; a field never spells its type, `(auto)` holds the slot
+    # until sem writes the enum type there at the expansion
+    copyInto dest, n:
+      while n.hasMore:
+        if n.substructureKind == EfldU:
+          copyInto dest, n:
+            for i in 0..2: semTemplBody c, dest, n # name, exported, pragmas
+            if n.isDotToken:
+              dest.addParLe(AutoT, n.info)
+              dest.addParRi()
+              inc n
+            else:
+              semTemplBody c, dest, n
+            semTemplBody c, dest, n # value
+        else:
+          semTemplBody c, dest, n
   of ConceptT:
     # open scope for proc decls
     openScope(c)
@@ -431,10 +445,11 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
     addDecl(c, dest, local.name, local.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplPragmas c, dest, n # pragmas
-    if k == ConstY and n.isDotToken:
-      # const without explicit type: emit (auto) so the type slot is non-empty
-      # in the stored generic/template body; the actual type is inferred
-      # at instantiation time when semLocal processes the (auto) placeholder.
+    if n.isDotToken and (k == ConstY or k == ParamY and not local.val.isDotToken):
+      # a const, or a parameter with a default value, without explicit type:
+      # emit (auto) so the type slot is non-empty in the stored generic/template
+      # body; the actual type is inferred from the value at instantiation time
+      # when semLocal processes the (auto) placeholder.
       dest.addParLe(AutoT, n.info)
       dest.addParRi()
       inc n

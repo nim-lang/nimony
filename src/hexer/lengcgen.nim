@@ -1192,15 +1192,12 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
   var dst = createTokenBuf(50)
   swap dest, dst
   #let toPatch = c.dest.len
-  let decl = asTypeDecl(n)
-  let isDistinct = decl.body.typeKind == DistinctT
   let vinfo = n.info
   dest.addParLe("type", vinfo)
   let typeStart = n
   n = sub(n)
   let (s, sinfo) = getSymDef(c, n)
 
-  let newSym = s
   dest.addSymDef(s, sinfo)
 
   var isGeneric = n.isTagLit
@@ -3056,28 +3053,29 @@ proc genMainProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
   dest.addSymUse(initSym, rootInfo)
   dest.addParRi() # call
   if c.nativeBackend and not c.crtEntry:
-    # Native image: terminate through system's `cExit(0)` — a declared
-    # cross-module call that flushes the std streams and then reaches
-    # `ExitProcess` (windows) / `_exit` (linux) via the ordinary import
-    # path. The backend synthesizes no process-exit of its own, so it needs
-    # no OS-specific import knowledge for the entry.
+    # Native image: terminate through system's `cExit(programResult)` — a
+    # declared cross-module call that runs exit handlers, flushes the std
+    # streams and then reaches `ExitProcess` (windows) / `_exit` (linux) via
+    # the ordinary import path. The backend synthesizes no process-exit of its
+    # own, so it needs no OS-specific import knowledge for the entry.
     dest.addParLe("call", rootInfo)
     dest.addSymUse(pool.symId(getCompilerProc(c, "cExit")), rootInfo)
-    dest.addIntLit(0, rootInfo)
+    dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
     dest.addParRi() # call
   else:
-    # (call nimFlushStdStreams) — flush buffered std streams on normal exit, so
-    # output is not lost when `main` returns without going through `quit`. A
-    # no-op unless `syncio` installed a flush (it always does). The
-    # return goes to crt, whose `exit` flushes C stdio too — the C `main`, and a
+    # (call nimFlushStdStreams) — run exit handlers and flush buffered std
+    # streams on normal exit, so output is not lost when `main` returns without
+    # going through `quit`. A no-op unless `syncio` installed a flush (it
+    # always does) or `std/exitprocs` installed an exit callback. The return
+    # goes to crt, whose `exit` flushes C stdio too — the C `main`, and a
     # native one linked with libc (`crtEntry`).
     dest.addParLe("call", rootInfo)
     dest.addSymUse(pool.symId(getCompilerProc(c, "nimFlushStdStreams")), rootInfo)
     dest.addParRi() # call
-  # (ret 0) — unreachable on the native path (`cExit` is noreturn), kept for a
-  # well-formed proc body; the C `main` returns normally.
+  # (ret programResult) — unreachable on the native path (`cExit` is
+  # noreturn), kept for a well-formed proc body; the C `main` returns normally.
   dest.addParLe("ret", rootInfo)
-  dest.addIntLit(0, rootInfo)
+  dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
   dest.addParRi() # ret
   dest.addParRi() # stmts
   dest.addParRi() # proc

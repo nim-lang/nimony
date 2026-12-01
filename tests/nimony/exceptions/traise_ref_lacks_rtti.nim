@@ -32,7 +32,7 @@ proc g() =
 
 proc h() =
   try: f()
-  except Gen[int] as x: discard
+  except Gen[int] as x {.used.}: discard
   except: discard
 
 # `canraise` lets a routine without `.raises` raise; the raise is refused.

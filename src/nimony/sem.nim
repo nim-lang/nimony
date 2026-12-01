@@ -906,7 +906,10 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
   let destBase = skipDistinct(destType, isDistinct)
   let srcBase = skipDistinct(srcType, isDistinct)
 
-  if destBase.typeKind == CstringT and isStringType(srcBase):
+  if arg.n.exprKind == ErrX:
+    # the operand's own error is the diagnostic, as in `semCast`
+    dest.addSubtree arg.n
+  elif destBase.typeKind == CstringT and isStringType(srcBase):
     if isStringLiteral(skipConstString(arg.n)):
       discard "ok"
       dest.addSubtree arg.n
@@ -957,6 +960,12 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
         addMaybeBaseobjConv(c, dest, m, beforeExpr)
       else:
         c.typeMismatch dest, info, arg.typ, destType
+  # "`T(a)` is an L-value if `a` is an L-value and
+  # `typeEqualsOrDistinct(T, typeof(a))` holds": such a conversion is the
+  # location-preserving `(dconv ...)`, as in the `isDistinct` branch
+  if sameTrees(destBase, srcBase) and isAddressable(arg.n) and
+      dest[beforeExpr].exprKind == ConvX:
+    setTagAt(dest, beforeExpr, TagId(DconvX)) # keeps the sealed jump
 
 proc isCastableType(t: TypeCursor): bool =
   const IntegralTypes = {FloatT, CharT, IntT, UIntT, BoolT, PointerT, CstringT,
@@ -2065,7 +2074,9 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
      DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX, InternalTypeNameX, InternalFieldPairsX,
      FailedX, IsX, EnvpX, ToClosureX, PluginCallX:
     let a = evalConstIntExpr(c, dest, orig, expected)
-    if seen.containsOrIncl(a):
+    # a label that failed to evaluate (NaN) has its error in the tree already;
+    # it stays in `seen`, where it matches an enum field whose value failed too
+    if seen.containsOrIncl(a) and not a.isNaN:
       buildErr c, dest, info, "value already handled"
 
 include semdecls
@@ -2591,10 +2602,17 @@ proc semTry(c: var SemContext; dest: var TokenBuf; it: var Item) =
           semExceptionType(c, dest, it)
           var decl = createTokenBuf(8)
           decl.addParLe(LetS, info)
-          decl.takeTree it.n # name
+          if it.n.exprKind == PragmaxX:
+            # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
+            it.n = sub(it.n)
+            decl.takeTree it.n # name
+            decl.addEmpty() # export marker
+            decl.takeTree it.n # pragmas
+          else:
+            decl.takeTree it.n # name
+            decl.addEmpty() # export marker
+            decl.addEmpty() # pragmas
           it.n = asStart; skip it.n
-          decl.addEmpty() # export marker
-          decl.addEmpty() # pragmas
           # the type as emitted, an error included, and not as interned: the
           # type cache would hand back the first such error and its position
           decl.addSubtree readonlyCursorAt(dest, start)
@@ -3190,12 +3208,12 @@ proc isSumTypeConstr(c: var SemContext; n: Cursor): bool =
     result = head.isIdent and findOneofEfld(c, head.strId) != SymId(0)
 
 proc yieldsSumTypeConstr(c: var SemContext; n: Cursor): bool =
-  ## Every value `n` can produce is written as a sum type constructor: the
+  ## Every value `n` can produce is a sum type constructor or tuple/array/set literal: the
   ## constructor itself, or an `if` with an `else`, a `case`, or a block whose
   ## every branch ends in one. Such an expression needs the type its context
   ## expects, and it cannot be a statement, so giving it that type never turns
   ## a statement (`result = ...`) into a type error.
-  if isSumTypeConstr(c, n): return true
+  if n.exprKind in {TupX, BracketX, CurlyX} or isSumTypeConstr(c, n): return true
   result = false
   # `if`s rather than a `case`: `stmtKind` and `substructureKind` are enums
   # in which only a few values matter here, and nimony does not allow an
@@ -5153,6 +5171,8 @@ proc buildObjConstrImpl(c: var SemContext; dest: var TokenBuf; st: var ObjInitSt
       var parentImpl = parentType
       if parentImpl.typeKind in {RefT, PtrT}:
         inc parentImpl
+      if parentImpl.typeKind == ErrT:
+        break # reported with the type's declaration
       let parentInvokeArgs = skipInvoke(parentImpl)
       var parentDecl = default(TypeDecl)
       if parentImpl.isSymbol:
@@ -6218,7 +6238,7 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     var isDistinct = false
     let destBase = skipDistinct(destType, isDistinct)
     let srcBase = skipDistinct(x.typ, isDistinct)
-    if not isDistinct:
+    if not isDistinct and not sameTrees(destBase, srcBase):
       shrink dest, beforeExpr
       c.buildErr dest, info, "`dconv` operation only valid for type conversions involving `distinct` types"
     else:
@@ -6402,6 +6422,7 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
   of Symbol:
     let start = dest.len
     let s = fetchSym(c, it.n.symId)
+    markLookedUp c, s.name
     takeTree dest, it.n
     semExprSym c, dest, it, s, start, flags
   of TagLit:

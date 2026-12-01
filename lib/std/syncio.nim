@@ -351,6 +351,10 @@ proc write*(f: File; x: float) =
   s.addFloat x
   write f, s
 
+proc write*(f: File; s: cstring) =
+  ## Writes nothing for `nil`.
+  writeBytes(f, cast[pointer](s), s.len)
+
 proc fclose(f: File): int32 =
   ## `close`, returning what the OS said.
   result = 0'i32
@@ -436,6 +440,17 @@ template echo*() {.varargs.} =
     write stdout, x
   write stdout, '\n'
 
+template debugEcho*() {.varargs.} =
+  ## Same as `echo`, but usable in a `func`: it pretends to be free of side
+  ## effects, so that it can be used to debug routines marked `.noSideEffect`.
+  ## Only the printing is exempt: each argument is evaluated outside the cast.
+  for x in unpack():
+    let arg = x
+    {.cast(noSideEffect).}:
+      write stdout, arg
+  {.cast(noSideEffect).}:
+    write stdout, '\n'
+
 proc writeLine*(f: File; s: string) =
   ## Writes a string followed by `'\n'` to a file, on every platform:
   ## Windows gets no `\r\n` translation either.
@@ -484,8 +499,8 @@ iterator lines*(f: File): string {.sideEffect.} =
     yield line
 
 proc quit*(value: int) {.noreturn.} =
-  ## Terminates the program with the given exit code, flushing the standard
-  ## streams first (via `system/exits`).
+  ## Terminates the program with the given exit code, running registered exit
+  ## handlers and flushing the standard streams first (via `system/exits`).
   cExit(value)
 
 const

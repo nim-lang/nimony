@@ -100,7 +100,8 @@ type
                     ## routine symbol, does it add the implicit `toClosure`
     pos, opened: int
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
-    convertedArgs*: int ## converter calls the retry inserted; last tiebreaker
+    convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
+                        ## arguments filling a `varargs` slot; last tiebreaker
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -249,7 +250,7 @@ proc getErrorMsg*(m: Match): string =
   of InvalidMatch:
     "expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of InvalidRematch:
-    "Could not match again: " & pool.symString(m.error.typeVar) & " expected " &
+    "Could not match again: " & asNimCode(m.error.typeVar) & " expected " &
       typeToString(m.error.expected) & " but got " & typeToString(m.error.got)
   of ConstraintMismatch:
     typeToString(m.error.got) & " does not match constraint " &
@@ -277,17 +278,20 @@ proc getErrorMsg*(m: Match): string =
     "expression is not a mutable lvalue, cannot be passed to " &
       typeToString(m.error.expected) & " parameter"
   of UnhandledTypeBug:
-    "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
+    if m.error.expected.typeKind == ErrT:
+      "invalid parameter type" # reported where the parameter is declared
+    else:
+      "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
   of MismatchBug:
     "BUG: expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of MissingExplicitGenericParameter:
-    "missing explicit generic parameter for " & pool.symString(m.error.typeVar)
+    "missing explicit generic parameter for " & asNimCode(m.error.typeVar)
   of ExtraGenericParameter:
     "extra generic parameter"
   of RoutineIsNotGeneric:
     "routine is not generic"
   of CouldNotInferTypeVar:
-    "could not infer type for " & pool.symString(m.error.typeVar)
+    "could not infer type for " & asNimCode(m.error.typeVar)
   of TooManyArguments:
     "too many arguments"
   of TooFewArguments:
@@ -2870,6 +2874,10 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
           return
         m.firstVarargPosition = m.args.len
         m.bundledVarargs = true
+        if argTyp.typeKind != VarargsT:
+          # final tiebreaker: an overload that does not take this
+          # `openArray` argument through a `varargs` parameter wins
+          inc m.convertedArgs
         m.useArg arg, argTyp
         return
       # element type didn't match — undo and fall through to per-element

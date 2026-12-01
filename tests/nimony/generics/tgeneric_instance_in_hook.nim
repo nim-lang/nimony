@@ -33,13 +33,13 @@ type
 proc `=destroy`[T](x: var Inner[T]) {.sideEffect.} = echo "inner destroyed"
 proc `=wasMoved`[T](x: var Inner[T]) = discard
 proc g[T](x: T) =
-  var i = Inner[T](v: x)
+  var i {.used.} = Inner[T](v: x)
 proc f[T](x: T) = g(x)
 
 proc `=destroy`[T](h: var Outer[T]) {.sideEffect.} = f(h.v)
 proc `=wasMoved`[T](h: var Outer[T]) = discard
 
 proc main =
-  var o = Outer[int](v: 3)
+  var o {.used.} = Outer[int](v: 3)
 main()
 useHolder()

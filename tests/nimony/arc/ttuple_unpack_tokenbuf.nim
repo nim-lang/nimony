@@ -6,7 +6,7 @@ proc foo(): (TokenBuf, PackedLineInfo) =
   result = (createTokenBuf(8), NoLineInfo)
 
 proc main() =
-  var (a, b) = foo()
+  var (a, _) = foo()
   echo a.len
 
 main()

@@ -55,3 +55,6 @@ person = ("Peter", 30)
 assert person[0] == "Peter"
 assert Person is (string, int)
 assert (string, int) is Person
+# `()` is the empty tuple value; its type is spelled `tuple[]`
+let emptyTup = ()
+assert typeof(emptyTup) is tuple[]

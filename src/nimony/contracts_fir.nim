@@ -4516,7 +4516,6 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
   var fnPragmas = fnType
   skip fnPragmas # params
   skip fnPragmas # return type
-  let effect = calleeEffect(tt, fnPragmas)
   let isSync = hasPragma(fnPragmas, SyncP)
   traverseExpr c, n, call # the `fn` itself
   let paramsStart = fnType

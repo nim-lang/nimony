@@ -71,7 +71,7 @@ proc handle(c: sink HttpConnection) {.passive.} =
                   c.requestHeader("Cookie") & "\n", "text/plain")
       elif p == "/slow":
         # never answer (parked, not sleeping): the client's deadline must end it
-        var (r, w) = c.takeStreams()
+        var (r, _) = c.takeStreams()
         r.renew(afterMs(20_000))
         discard r.readAll()
       else:

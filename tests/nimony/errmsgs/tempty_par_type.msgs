@@ -1,1 +1,2 @@
 tests/nimony/errmsgs/tempty_par_type.nim(1, 10) Error: type expected, but got: ()
+tests/nimony/errmsgs/tempty_par_type.nim(2, 11) Error: type expected, but got: ()

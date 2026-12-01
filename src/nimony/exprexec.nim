@@ -155,7 +155,6 @@ proc emitSymAsIdent(buf: var TokenBuf; sym: SymId; info: NifLineInfo;
         skip tv
     buf.addParRi()
     return
-  let symStr = pool.symString(sym)
   let owner = pool.symModule(sym)
   if owner.len > 0 and owner != thisMod:
     let res = tryLoadSym(sym)

@@ -1,9 +1,9 @@
 proc foo1(x: int, y: float = 1.2) =
-  let m = x
+  let m {.used.} = x
 
 proc foo2(x = 3, y = 7) =
-  let s = x
-  let j = y
+  let s {.used.} = x
+  let j {.used.} = y
 
 proc foo3(x: int, y: float, z: int = 23) =
   discard
@@ -18,8 +18,8 @@ proc foo6[T](x: T = 3, y: int = 7) =
   discard
 
 proc foo[T](x: T, y: T = T(7)) =
-  let s = x
-  let j = y
+  let s {.used.} = x
+  let j {.used.} = y
 
 foo(3)
 foo2()

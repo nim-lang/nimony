@@ -13,3 +13,5 @@ tests/nimony/errmsgs/twrongpragmas.nim(17, 30) Error: packed pragma is only allo
 tests/nimony/errmsgs/twrongpragmas.nim(18, 16) Error: view pragma is only allowed on object types
 tests/nimony/errmsgs/twrongpragmas.nim(21, 63) Trace: instantiation from here
 tests/nimony/errmsgs/twrongpragmas.nim(21, 56) Error: undeclared identifier: result
+tests/nimony/errmsgs/twrongpragmas.nim(23, 32) Error: undeclared identifier: undeclaredName
+tests/nimony/errmsgs/twrongpragmas.nim(24, 30) Error: expected `string` but got: int64

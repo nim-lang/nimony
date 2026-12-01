@@ -1433,9 +1433,10 @@ proc isIntLike(tk: TypeKind): bool {.inline.} =
 
 proc castKind(t: Cursor): TypeKind =
   ## The kind of `t`'s bit representation: a cast of an enum, `distinct` or
-  ## `range` value reinterprets the bits of its base type.
+  ## `range` value, and of a `sink` parameter, reinterprets the bits of its
+  ## base type.
   var t = toTypeImpl(t)
-  while t.typeKind in {DistinctT, RangetypeT}:
+  while t.typeKind in {DistinctT, RangetypeT, SinkT}:
     inc t
     t = toTypeImpl(t)
   result = if t.typeKind in {EnumT, HoleyEnumT, AnumT}: IntT else: t.typeKind

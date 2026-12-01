@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tundeclaredparent.nim(4, 17) Error: undeclared identifier: Nope

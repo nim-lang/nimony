@@ -130,7 +130,7 @@ proc main() =
     buildBTree(father)
 
   for i in 1..1_00:
-    var t = returnTree()
+    var t {.used.} = returnTree()
     var t2: PNode = nil
     unsureNew(t2)
   write(stdout, "now building bigger trees: ")
@@ -155,8 +155,8 @@ proc start =
   var father = TBNode()
   father.t.data = @["ha", "lets", "stress", "it"]
   father.t.data = @["ha", "lets", "stress", "it"]
-  var t = buildTree()
-  var tg = buildTree()
+  var t {.used.} = buildTree()
+  var tg {.used.} = buildTree()
   buildBTree(father)
 
   write(stdout, "starting main...\n")

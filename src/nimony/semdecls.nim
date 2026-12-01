@@ -335,23 +335,9 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   ## A parameter type that would make its routine an implicit generic: a bare
   ## type class (`enum`, `typedesc`), or for a routine that is compiled (not a
   ## template or macro, where it is a mere constraint on the argument) a
-  ## union/intersection/negation class such as `int or float` or a named one
-  ## like `SomeInteger` (#3135).
-  if typ.typeKind == TypekindT:
-    result = true
-  elif routine in {TemplateY, MacroY}:
-    result = false
-  elif typ.typeKind in {OrT, AndT, NotT}:
-    result = true
-  elif typ.isSymbol:
-    result = false
-    let res = tryLoadSym(typ.symId)
-    if res.status == LacksNothing:
-      let decl = asTypeDecl(res.decl)
-      result = decl.kind == TypeY and decl.typevars.isDotToken and
-        decl.body.typeKind in {OrT, AndT, NotT}
-  else:
-    result = false
+  ## union/intersection/negation class such as `int or float`, a named one
+  ## like `SomeInteger` (#3135) or a concept.
+  typ.typeKind == TypekindT or (routine notin {TemplateY, MacroY} and isTypeClass(typ))
 
 proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
                           pos: TypePos; routine: SymKind; typeStart: int;
@@ -846,14 +832,15 @@ proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: v
     if crucial.magic.len > 0:
       exportMarkerBecomesNifTag c, dest, beforeExportMarker, crucial
     # a symbol or ident here comes from re-checking an already checked enum
-    # (compile-time evaluation copies the declaration into its program):
-    if n.isDotToken or n.isSymbol or n.isIdent:
+    # (compile-time evaluation copies the declaration into its program),
+    # `(auto)` from an untyped template body:
+    if n.isDotToken or n.isSymbol or n.isIdent or n.typeKind == AutoT:
       if state.isBoolType:
         dest.addParLe(BoolT, n.info)
         dest.addParRi()
       else:
         dest.addSymUse(state.enumType, n.info)
-      inc n # 3
+      skip n # 3
     else:
       c.buildErr dest, n.info, "enum field's type must be empty"
       skip n
@@ -2119,24 +2106,24 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
   if hasPragma(pragmas, ViewP): return
   var visited = initHashSet[SymId]()
   if not holdsByValue(body, SymId(0), visited): return
-  if c.inTypeInst > 0:
-    var withView = createTokenBuf(8)
-    if pragmas.isDotToken:
-      withView.addParLe(PragmasU, body.info)
-    else:
-      withView.addParLe(PragmasU, pragmas.info)
-      var p = sub(pragmas)
-      while p.hasMore:
-        withView.takeTree p
-    withView.addParLe(ViewP, body.info)
-    withView.addParRi()
-    withView.addParRi()
-    dest.replace cursorAt(withView, 0), pragmasPos
+  # the error goes into the pragmas too: the body stays, so uses of the
+  # type do not report follow-up errors
+  var newPragmas = createTokenBuf(8)
+  if pragmas.isDotToken:
+    newPragmas.addParLe(PragmasU, body.info)
   else:
-    let info = body.info
-    dest.shrink typeStart
-    c.buildErr dest, info, "type '" & pool.symBasename(ownerSym) &
+    newPragmas.addParLe(PragmasU, pragmas.info)
+    var p = sub(pragmas)
+    while p.hasMore:
+      newPragmas.takeTree p
+  if c.inTypeInst > 0:
+    newPragmas.addParLe(ViewP, body.info)
+    newPragmas.addParRi()
+  else:
+    c.buildErr newPragmas, body.info, "type '" & pool.symBasename(ownerSym) &
       "' holds a view and must be marked `.view`"
+  newPragmas.addParRi()
+  dest.replace cursorAt(newPragmas, 0), pragmasPos
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n

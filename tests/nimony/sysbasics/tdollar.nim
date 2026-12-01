@@ -4,4 +4,4 @@ type
 
 
 proc fooColor =
-  let m = $Blue1
+  let m {.used.} = $Blue1

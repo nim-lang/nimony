@@ -14,6 +14,8 @@ const
   isMainModule* {.magic: "IsMainModule".}: bool = false
   Inf* {.magic: "Inf".}: float64 = 0.0
     ## Contains the IEEE floating point value of positive infinity.
+  NegInf* {.magic: "NegInf".}: float64 = 0.0
+    ## Contains the IEEE floating point value of negative infinity.
   NaN* {.magic: "NaN".}: float64 = 0.0
     ## Contains an IEEE floating point value of *Not A Number*.
     ##

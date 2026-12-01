@@ -693,24 +693,17 @@ template evalBitnot(c0: var EvalContext; n: var Cursor) {.dirty.} =
     cannotEval orig
 
 proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
-  case typ.typeKind
-  of IT:
+  case toTypeImpl(typ).typeKind
+  of IntT, EnumT, HoleyEnumT, AnumT:
     result.addIntLit x
-  of UT:
+  of UIntT:
     result.addUIntLit uint x
-  of CT:
+  of CharT:
     result.addCharLit(char x, NoLineInfo)
+  of BoolT:
+    result.addParPair(if x != 0: TrueX else: FalseX)
   else:
-    var hasError = true
-    if typ.isSymbol:
-      let sym = tryLoadSym(typ.symId)
-      if sym.status == LacksNothing:
-        var local = asTypeDecl(sym.decl)
-        if local.kind == TypeY and local.body.typeKind in {EnumT, HoleyEnumT, AnumT}:
-          hasError = false
-          result.addIntLit x
-    if hasError:
-      assert false, "Got unexpected type: " & toString(typ)
+    assert false, "Got unexpected type: " & toString(typ)
 
 proc runToTokens(result: var TokenBuf; first, last: int; elementTyp: Cursor) =
   ## Emits the elements `first..last`: one by one for a short run, as a range otherwise.
@@ -729,16 +722,20 @@ proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; inf
     result.addSubtree elementTyp
 
   let bitCount = x.len * 8
-  var start = -1 # first element of the run being collected, -1 outside of a run
-  for val in 0 ..< bitCount:
-    if (x[val shr 3] and (1'u8 shl (val and 7))) != 0:
-      if start < 0: start = val
-    elif start >= 0:
+  # A signed element type keeps its negative half in the upper bits (see
+  # `evalBitSetImpl`), so its elements are walked from the most negative one.
+  let first = if toTypeImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
+  var start = first - 1 # first element of the run being collected, below `first` outside of a run
+  for val in first ..< first + bitCount:
+    let bit = if val < 0: val + bitCount else: val
+    if (x[bit shr 3] and (1'u8 shl (bit and 7))) != 0:
+      if start < first: start = val
+    elif start >= first:
       runToTokens result, start, val - 1, elementTyp
-      start = -1
-  if start >= 0:
+      start = first - 1
+  if start >= first:
     # the run reaches the last bit, so no zero bit ended it
-    runToTokens result, start, bitCount - 1, elementTyp
+    runToTokens result, start, first + bitCount - 1, elementTyp
 
   result.addParRi
 
@@ -2068,6 +2065,16 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
   if err:
     return @[]
   result = newSeq[uint8](s)
+  # In a set of a signed integer type a negative element occupies the bit of
+  # its unsigned bit pattern, as with the run-time constructor's cast (-1'i8 is
+  # bit 255), and `bitSetToTokens` reads it back. Elsewhere it stays unevaluated.
+  let wraps = toTypeImpl(typ.childCursor).typeKind == IntT
+  template incl(x: int64) =
+    if x >= 0 or wraps:
+      let i = if x < 0: x + s * 8 else: x
+      result[i shr 3] = result[i shr 3] or (1'u8 shl (i and 7))
+    else:
+      err = true
   var n = n
   n.into:
     skip n # skip set type
@@ -2081,19 +2088,14 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
           xb = evalOrdinal(nil, n, bits)
           skip n
         if not xa.isNaN and not xb.isNaN:
-          var i = asUnsigned(xa, err)
-          let zb = asUnsigned(xb, err)
-          while i <= zb:
-            result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
-            inc i
+          for x in asSigned(xa, err) .. asSigned(xb, err): incl x
         else:
           err = true
       else:
         let xa = evalOrdinal(nil, n, bits)
         skip n
         if not xa.isNaN:
-          let i = asUnsigned(xa, err)
-          result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
+          incl asSigned(xa, err)
         else:
           err = true
   if err:
