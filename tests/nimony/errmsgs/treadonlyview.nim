@@ -19,5 +19,6 @@ proc bound() =
   poke(again)
   let lview = s.toOpenArray()
   lview[1] = 'Y'
+  view = s.toOpenArray() # rebinding is not a write
 
 bound()

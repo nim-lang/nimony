@@ -404,8 +404,7 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       skip n # skip intlit
       skip n # skip type
     of CallKinds:
-      # a `.readonlyView` result is a read-only root of its own:
-      if not callReturnsLocation(c, n) or callIsReadonlyView(c, n): break
+      if not callReturnsLocation(c, n): break
       n = sub(n)
       skip n # skip the `fn`
       if n.hasMore:
@@ -506,8 +505,7 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
       result = false
   elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
        n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} or
-       (n.exprKind in CallKinds and
-        (not callReturnsLocation(c, n) or callIsReadonlyView(c, n)))):
+       (n.exprKind in CallKinds and not callReturnsLocation(c, n))):
     result = true
   else:
     result = false
@@ -582,6 +580,10 @@ proc trYield(c: var Context; n: var Cursor) =
     else:
       tr c, n, WantForwarding # c.r.returnExpects
 
+proc isPlainView(t: Cursor): bool {.inline.} =
+  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
+  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
+
 proc mightBeDangerous(c: var Context; n: Cursor) =
   let root = rootOf(n)
   if root != NoSymId:
@@ -604,7 +606,10 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
       skip n
     elif n.stmtKind == AsgnS:
       n.into:
-        mightBeDangerous(c, n)
+        # assigning a whole view variable rebinds it, it does not write
+        # through it (#3295):
+        if not (n.isSymbol and isPlainView(getType(c.typeCache, n))):
+          mightBeDangerous(c, n)
         recurse()
     elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
       n.into:
@@ -1082,14 +1087,17 @@ proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
   ## `.readonlyView` call or another such variable, must not be written
   ## through (#3295). The property sticks to the variable: every write through
   ## it is rejected at the end of the routine, wherever it is.
-  if not cursorIsNil(expected) and expected.typeKind notin {MutT, OutT, LentT} and
-      isViewType(expected):
+  if isPlainView(expected):
     if le.kind == SymbolDef or le.isSymbol:
-      let root = skipToRoot(c, ri)
+      var root = ri
+      while root.exprKind in {HconvX, ConvX, DconvX}:
+        root = sub(root)
+        skip root # the type
       if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
           (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
             (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
-        c.r.dangerousLocations[le.symId] = ri.info
+        if not c.r.dangerousLocations.hasKey(le.symId):
+          c.r.dangerousLocations[le.symId] = ri.info
 
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =
