@@ -423,8 +423,17 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     let (col, line, file) = lineInfoArgs(n, parent, c)
     c.b.addFloatLit(n.floatVal, "f128", col, line, file)
   of nkIdent:
-    c.b.addIdent n.ident.s
-    relLineInfo(n, parent, c, true)
+    if n.ident.s == "static" and parent != nil and
+        parent.kind in {nkCommand, nkBracketExpr} and parent[0] == n:
+      # The `static` keyword heading `static T` / `static[T]` is the `static`
+      # tag, `(cmd (static) T)` / `(at (static) T)`, not an identifier. A
+      # backquoted `static` is an `nkAccQuoted` and does not get here.
+      c.b.addTree StaticL
+      relLineInfo(n, parent, c)
+      c.b.endTree()
+    else:
+      c.b.addIdent n.ident.s
+      relLineInfo(n, parent, c, true)
   of nkTypeDef:
     c.b.addTree TypeL
     relLineInfo(n, parent, c)

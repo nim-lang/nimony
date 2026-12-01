@@ -424,15 +424,14 @@ proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     of TagLit:
       var head = n
       inc head
-      if n.exprKind in {AtX, CmdX} and head.isIdent and
-          pool.strings[head.strId] == "static":
-        # `static T` / `static[T]` (nifler: `(cmd static T)` / `(at static T)`)
-        # becomes the `(static T)` type. Left an expression it is not a type
-        # in the stored body, and once expanded the `static` is not seen, so a
-        # template could not declare `func f[N: static int]()`.
+      if n.exprKind in {AtX, CmdX} and isStaticTag(head):
+        # `static T` / `static[T]` (nifler: `(cmd (static) T)` /
+        # `(at (static) T)`) becomes the `(static T)` type. Left an expression
+        # it is not a type in the stored body, so a template could not declare
+        # `func f[N: static int]()`.
         dest.addParLe(StaticT, n.info)
         n.into:
-          skip n # the `static` identifier
+          skip n # the `(static)` tag
           while n.hasMore:
             semTemplType c, dest, n
         dest.addParRi()

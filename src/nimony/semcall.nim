@@ -1631,6 +1631,18 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
       dest.addSubtree lhs.n
       argIndexes.add lhsIndex
       cs.args.add CallArg(typ: lhs.typ, orig: lhsOrig) # n will be set by argIndexes
+  elif isStaticTag(cs.fn.n):
+    # `static expr` (nifler: `(cmd (static) expr)`) calls the `static` magic:
+    # the head is resolved like the identifier it was written as.
+    var head = createTokenBuf(1)
+    head.addIdent("static", cs.fn.n.info)
+    var headItem = Item(n: beginRead(head), typ: c.types.autoType)
+    semExpr(c, dest, headItem, {KeepMagics, AllowUndeclared, AllowOverloads})
+    cs.fn.typ = headItem.typ
+    cs.fn.kind = headItem.kind
+    cs.fnName = getFnIdent(c, dest)
+    skip cs.fn.n
+    it.n = cs.fn.n
   else:
     semExpr(c, dest, cs.fn, {KeepMagics, AllowUndeclared, AllowOverloads})
     cs.fnName = getFnIdent(c, dest)

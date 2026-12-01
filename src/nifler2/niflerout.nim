@@ -155,6 +155,13 @@ proc emit(w: var Writer; n: Node; reference: NifLineInfo;
           w.pool.strings[strId(k)] == "x":
         w.b.addRaw " x"                # bridge.nim's export marker, verbatim:
                                        # a space even after a `)`
+      elif kind(k) == Ident and i == 0 and tg in {CmdL, AtL} and
+          w.pool.strings[strId(k)] == "static":
+        # bridge.nim: the `static` keyword heading `static T` / `static[T]`
+        # is the `(static)` tag. A backquoted `static` is a `quoted` node.
+        w.b.addTree $StaticL
+        w.lineInfo(k.info, childRef)
+        w.b.endTree()
       elif kind(k) == DotToken:
         let dots = runAt(runs, i)
         if dots > 0:

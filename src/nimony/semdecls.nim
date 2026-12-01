@@ -191,24 +191,24 @@ proc semLocalValue(c: var SemContext; dest: var TokenBuf; it: var Item; crucial:
   else:
     semExpr c, dest, it
 
-proc isStaticConstraint(n: Cursor): bool =
-  ## Detects the `static[T]` / `static T` / bare `static` constraint forms of a
-  ## parameter before semchecking: nifler keeps `static` as a plain identifier,
-  ## giving `(at static T)` for `static[T]` and `(cmd static T)` for the prefix
-  ## form `static T`. A `(static T)` type is accepted as well.
-  if n.typeKind == StaticT: return true
-  var n = n
-  if n.exprKind in {AtX, CmdX}: inc n
-  n.isIdent and pool.strings[n.strId] == "static"
-
 proc isStaticSugarHead(n: Cursor): bool =
   ## True when the `AtX`/`CmdX` cursor `n` is the `static[T]` / `static T`
-  ## sugar, i.e. its head is the literal `static` identifier — as opposed to an
+  ## sugar, i.e. its head is the `(static)` tag — as opposed to an
   ## already-desugared element type that is itself an invocation such as
   ## `Shape[N]` (`(at Shape N)`).
   var head = n
   inc head # past `at`
-  result = head.isIdent and pool.strings[head.strId] == "static"
+  result = isStaticTag(head)
+
+proc isStaticConstraint(n: Cursor): bool =
+  ## Detects the `static[T]` / `static T` / bare `static` constraint forms of a
+  ## parameter before semchecking: nifler gives `(at (static) T)` for
+  ## `static[T]` and `(cmd (static) T)` for the prefix form `static T`, and
+  ## keeps a bare `static` as an identifier. A `(static T)` type is accepted
+  ## as well.
+  if n.typeKind == StaticT: return true
+  if n.exprKind in {AtX, CmdX}: return isStaticSugarHead(n)
+  n.isIdent and pool.strings[n.strId] == "static"
 
 proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   ## Sem the element type of a value generic parameter (`N: static[int]`). The
@@ -222,12 +222,12 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
       else:
         discard semLocalType(c, dest, n)
   elif n.exprKind in {AtX, CmdX} and isStaticSugarHead(n):
-    # the `static[T]` sugar: nifler renders it as `(at static T)`. An `AtX` whose
-    # head is *not* the `static` identifier is an already-desugared element type
+    # the `static[T]` sugar: nifler renders it as `(at (static) T)`. An `AtX`
+    # whose head is *not* the `(static)` tag is an already-desugared element type
     # that is itself a generic instantiation (e.g. `Shape[N]` -> `(at Shape N)`),
     # handled by the `else` branch below.
     n.into:
-      skip n # the `static` identifier
+      skip n # the `(static)` tag
       if not n.hasMore:
         c.buildErr dest, info, "`static` requires an explicit element type, e.g. `static[int]`"
       else:
