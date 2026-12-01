@@ -1428,9 +1428,6 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         trStmt c, dest, n
 
-proc isIntLike(tk: TypeKind): bool {.inline.} =
-  tk in {IntT, UIntT, CharT, BoolT}
-
 proc castKind(t: Cursor): TypeKind =
   ## The kind of `t`'s bit representation: a cast of an enum, `distinct` or
   ## `range` value, and of a `sink` parameter, reinterprets the bits of its
@@ -1442,17 +1439,10 @@ proc castKind(t: Cursor): TypeKind =
   result = if t.typeKind in {EnumT, HoleyEnumT, AnumT}: IntT else: t.typeKind
 
 proc needsBitCast(destType: Cursor; srcType: Cursor): bool =
-  ## Returns true when the cast requires memcpy for bit reinterpretation.
-  ## Integer-to-integer and float-to-float casts can use a plain C cast.
-  ## Integer-to-float (and vice versa) needs memcpy.
-  let dtk = castKind(destType)
-  let stk = castKind(srcType)
-  if dtk == FloatT and stk == FloatT: return false
-  if isIntLike(dtk) and isIntLike(stk): return false
-  # One is float, the other is integer-like (or both are value types of
-  # different families): need memcpy for correct bit reinterpretation.
-  result = dtk in {IntT, UIntT, FloatT, CharT, BoolT} and
-           stk in {IntT, UIntT, FloatT, CharT, BoolT}
+  ## Returns true when the cast requires memcpy for bit reinterpretation:
+  ## exactly one side is a float. A C cast converts a float's value, not its
+  ## bits, and C refuses one between a float and a pointer.
+  result = (castKind(destType) == FloatT) != (castKind(srcType) == FloatT)
 
 proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   let info = n.info
@@ -1463,19 +1453,10 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   takeTree destTypeBuf, n # copy dest type, n now at srcExpr
   let destType = beginRead(destTypeBuf)
 
-  let dtk = castKind(destType)
-  # Quick check: if dest is not a value type, skip getType on source entirely
-  if dtk notin {IntT, UIntT, FloatT, CharT, BoolT}:
-    var srcTarget = initTarget(IsEmpty)
-    trExpr c, dest, n, srcTarget
-    n = castStart; skip n
-    tar.t.addParLe CastX, info
-    tar.t.addSubtree destType
-    tar.t.addTarget srcTarget
-    tar.t.addParRi()
-    return
-
-  let srcType = getType(c, n)
+  # A source typenav cannot type (a method slot `vtables` produced) is no
+  # float, so only a float destination needs its type.
+  let srcType = if castKind(destType) == FloatT: getType(c, n)
+                else: getType(c.typeCache, n)
   if c.bitCastsInBackend or not needsBitCast(destType, srcType):
     # Same-family cast (e.g. int-to-int) - use plain C cast
     var srcTarget = initTarget(IsEmpty)
@@ -1495,15 +1476,17 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   trExpr c, dest, n, srcTarget
   n = castStart; skip n
 
-  # Ensure source is a variable. A `const` or an enum field is a Symbol but not
-  # storage: it becomes a literal later, which would leave `addr <literal>` behind.
+  # Ensure source is a variable. A `const`, an enum field or a routine is a
+  # Symbol but not storage: the first two become literals later, which would
+  # leave `addr <literal>` behind, and a routine's address is its code's.
   var srcSym: SymId
   var srcCur = beginRead(srcTarget.t)
-  var srcIsConst = false
+  var srcIsValue = false
   if srcCur.kind == Symbol:
     let res = tryLoadSym(srcCur.symId)
-    srcIsConst = res.status == LacksNothing and res.decl.symKind in {ConstY, EfldY}
-  if srcCur.kind == Symbol and not srcIsConst:
+    srcIsValue = res.status == LacksNothing and
+      (res.decl.symKind in {ConstY, EfldY} or isRoutine(res.decl.symKind))
+  if srcCur.kind == Symbol and not srcIsValue:
     srcSym = srcCur.symId
   else:
     srcSym = pool.symId(tempSymName(c))
