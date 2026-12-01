@@ -1272,11 +1272,15 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     else: skipParRi it.n # degenerate bare-ident form; historical behavior
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
-      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP}:
-    # These evaluate their arguments as constant expressions, which needs the
-    # bodies phase: in the signatures phase a toplevel call like `a & "b"` is
-    # left unchecked, so it cannot be evaluated (and would come back as an
-    # expression statement). Re-emit the line for `SemcheckBodies`.
+      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, PluginP}:
+    # A toplevel pragma line is checked in both phases, so one with an effect
+    # on the module must take it in one of them, the bodies phase:
+    # `compile`, `link`, `passC` and `passL` evaluate their arguments as
+    # constant expressions, and in the signatures phase a toplevel call like
+    # `a & "b"` is left unchecked, so it cannot be evaluated (and would come
+    # back as an expression statement). A module `plugin` queues its run, and
+    # queuing it in both phases ran it twice, the second time on its own
+    # output. Re-emit the line for `SemcheckBodies`.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
       var line = start
