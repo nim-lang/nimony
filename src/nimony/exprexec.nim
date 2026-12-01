@@ -420,11 +420,20 @@ proc unravelTuple(c: var SynthesizeSerializerCtx;
   genParRiCall c
 
 
-proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId): TokenBuf =
+proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId;
+                   first: xint): TokenBuf =
+  ## `indexVar` counts from 0, the array's index type from `first`.
   result = createTokenBuf(4)
   copyIntoKind result, ArratX, c.info:
     copyTree result, arr
-    copyIntoSymUse result, indexVar, c.info
+    var err = false
+    let f = asSigned(first, err)
+    if err: c.errorMsg = "unsupported array index type for compile-time evaluation"
+    copyIntoKind result, AddX, c.info:
+      copyIntoKind result, IntT, c.info:
+        result.addIntLit(c.bits, c.info)
+      copyIntoSymUse result, indexVar, c.info
+      result.addIntLit(f, c.info)
 
 proc indexVarLowerThanArrayLen(c: var SynthesizeSerializerCtx; indexVar: SymId; arrayLen: xint) =
   copyIntoKind c.dest, LtX, c.info:
@@ -475,6 +484,8 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   var n = orig
   inc n
   let baseType = n
+  skip n
+  let first = firstOrd(c.semCtx[], n)
 
   let indexVar = newIndexVar(c)
   declareIndexVar c, indexVar
@@ -486,7 +497,7 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   copyIntoKind c.dest, WhileS, c.info:
     indexVarLowerThanArrayLen c, indexVar, arrayLen
     copyIntoKind c.dest, StmtsS, c.info:
-      let a = accessArrayAt(c, param, indexVar)
+      let a = accessArrayAt(c, param, indexVar, first)
       unravel c, baseType, a
 
       incIndexVar c, indexVar

@@ -30,3 +30,12 @@ proc mkChild(): Child = Child(bx: 1, cy: 2)
 const child = mkChild()
 const direct = Child(bx: 3, cy: 4)
 echo child.bx, child.cy, direct.bx, direct.cy
+
+# An array whose index type does not start at 0: a range, and an enum whose
+# first value is 1.
+type E1 = enum e1 = 1, e2 = 2
+proc mkLow(): array[3..5, int] = [10, 20, 30]
+proc mkEnum(): array[E1, int] = [7, 8]
+const low3 = mkLow()
+const byEnum = mkEnum()
+echo low3[3], low3[5], byEnum[e1], byEnum[e2]
