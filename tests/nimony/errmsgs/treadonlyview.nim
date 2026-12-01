@@ -22,3 +22,13 @@ proc bound() =
   view = s.toOpenArray() # rebinding is not a write
 
 bound()
+
+# A view built on top of a string's view is no more writable than it is.
+proc slices(s: var string): var openArray[char] =
+  result = toOpenArray(s, 0, 1)
+
+proc sliced() =
+  var s = "yet another long string that lives on the heap"
+  poke(toOpenArray(s, 0, 3))
+
+sliced()

@@ -5,7 +5,7 @@ import std / [http/httpmsg, http/httpparse, http/httpwire, assertions, syncio]
 let tags = newHttpTags()   # this test's own tag space
 let hApiKey = registerHeader(tags, "x-api-key")   # the header this test indexes on
 
-var wbuf = default(array[4096, char])
+var wbuf = newString(4096)
 
 proc render(m: var HttpMsg): string =
   ## Serialize and materialize — for the test only; the writer itself never
@@ -58,7 +58,7 @@ proc testReasonPhrases =
   assert reasonPhrase(499) == "Client Error"
   assert reasonPhrase(599) == "Server Error"
 
-var ibuf = default(array[32, char])
+var ibuf = newString(32)
 
 proc rendered(x: int): string =
   let n = writeInt(ibuf, 0, x)
@@ -67,7 +67,7 @@ proc rendered(x: int): string =
   for k in 0..<n: result.add ibuf[k]
 
 proc testInt =
-  var b = default(array[32, char])
+  var b = newString(32)
   assert rendered(0) == "0"
   assert rendered(7) == "7"
   assert rendered(10) == "10"
@@ -87,18 +87,19 @@ proc testTooSmall =
   m.addHeader(hContentLength, 5)
   m.finish()
   let need = headLen(m)
-  var small = default(array[128, char])
   for n in 0..<need:
-    assert writeHead(toOpenArray(small, 0, n - 1), 0, m) == WriteFull,
+    var small = newString(n)
+    assert writeHead(small, 0, m) == WriteFull,
            "fits in " & $n & " but needs " & $need
-  assert writeHead(toOpenArray(small, 0, need - 1), 0, m) == need
+  var exact = newString(need)
+  assert writeHead(exact, 0, m) == need
 
 proc testOffset =
   # Writing at a non-zero offset must not disturb what is already there.
   var m = initHttpMsg(tags)
   m.startResponse(204)
   m.finish()
-  var b = default(array[256, char])
+  var b = newString(256)
   b[0] = 'X'
   b[1] = 'Y'
   let n = writeHead(b, 2, m)

@@ -2820,6 +2820,11 @@ another variable it is copied to, is rejected:
   view[0] = 'X'                # Error: cannot mutate view
   ```
 
+A view built on top of such a view is no more writable than it is:
+`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
+returned as one. Code that fills a `string` in place takes a `var string` and
+writes through the string's own operations.
+
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
 
