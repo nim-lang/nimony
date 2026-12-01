@@ -14,6 +14,7 @@
 import std / [assertions, hashes, syncio, cmdline, os]
 import ".." / ".." / "lib" / nifcore except symId, `$`, addSymUse, addSymDef
 import ".." / ".." / "lib" / nifcoreparse except symId, `$`, addSymUse, addSymDef
+from ".." / ".." / "nifler2" / "nimgrammar" import parseSnippet
 from ".." / ".." / "lib" / bif import isBifFile, load, store, UnusedNameTag, DependencyTag
 import ".." / ".." / "lib" / [bitabs, symparser]
 import ".." / ".." / "models" / [tags, nimony_tags]
@@ -402,6 +403,18 @@ proc errorTree*(msg: string; at, orig: NifCursor): NifBuilder =
     buildErrorTree(at.info, msg, orig)
   else:
     buildErrorTree(at.info, msg)
+
+proc parseExprSnippet*(code: string; err: var string): NifCursor =
+  ## Parses a Nim expression embedded in a plugin argument into the plugin's
+  ## own pools. The returned cursor owns its buffer, so it stays valid after
+  ## this proc returns. `err` is set when the snippet is not exactly one
+  ## expression.
+  var tree = parseSnippet(code, true, pluginPool, pluginTags, err)
+  if err.len == 0:
+    var t = tree
+    result = beginRead(t)
+  else:
+    result = NifCursor()
 
 proc parseNifBuffer(text: string): nifcore.TokenBuf =
   # Internal helper used by `bindSymHelper` to parse a NIF source fragment
