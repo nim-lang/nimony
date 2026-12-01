@@ -1,19 +1,19 @@
 import std/[assertions, strscans, strutils, syncio]
 
-proc twoDigits(input: string; x: var int; start: int): int =
+func twoDigits(input: string; x: var int; start: int): int =
   if start + 1 < input.len and input[start] == '0' and input[start + 1] == '0':
     result = 2
     x = 13
   else:
     result = 0
 
-proc someSep(input: string; start: int;
+func someSep(input: string; start: int;
              seps: set[char] = {';', ',', '-', '.'}): int =
   result = 0
   while start + result < input.len and input[start + result] in seps:
     inc result
 
-proc demangle(s: string; res: var string; start: int): int =
+func demangle(s: string; res: var string; start: int): int =
   result = 0
   while result + start < s.len and s[result + start] in {'_', '@'}:
     inc result
@@ -25,10 +25,10 @@ proc demangle(s: string; res: var string; start: int): int =
   while result + start < s.len and s[result + start] > ' ':
     inc result
 
-proc isA(input: string; start: int): bool =
+func isA(input: string; start: int): bool =
   start < input.len and input[start] == 'a'
 
-proc takeDigits(input: string; start: int): int =
+func takeDigits(input: string; start: int): int =
   result = 0
   while start + result < input.len and input[start + result] in {'0'..'9'}:
     inc result

@@ -163,7 +163,7 @@ proc addIfOk(dest: var NifBuilder; ok: SymId; body: NifCursor;
   okUse.addSymUse(ok, info)
   addIf(dest, snap(okUse), body, NifCursor(), info)
 
-proc parseScanfPattern(pattern: string; steps: var seq[ScanStep];
+func parseScanfPattern(pattern: string; steps: var seq[ScanStep];
                        err: var string) =
   var p = 0
   while p < pattern.len:
