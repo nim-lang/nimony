@@ -976,25 +976,26 @@ proc trPragmaBlock(c: var Context; n: var Cursor) =
     var isCast = false
     var disableNoSideEffect = false
     takeInto c.dest, n: # pragmas
-      if n.pragmaKind == KeepOverflowFlagP:
-        c.dest.takeTree n # keepOverflowFlag
-      elif n.pragmaKind == CastP:
-        # Look at the inner pragma list of `(cast (pragmas X*))` to decide which
-        # routine props to suppress. Only `noSideEffect` clears `IsNoSideEffect`;
-        # other recognized cast pragmas (e.g. `uncheckedAssign`) are passed through
-        # without touching props.
-        isCast = true
-        var inner = n
-        inner = sub(inner) # past `cast`
-        if inner.substructureKind == PragmasU:
-          inner = sub(inner)
-          while inner.hasMore:
-            if inner.pragmaKind == NoSideEffectP:
-              disableNoSideEffect = true
-            skip inner
-        c.dest.takeTree n # cast pragma
-      else:
-        bug "unknown pragma block: " & toString(n, false)
+      while n.hasMore:
+        if n.pragmaKind == KeepOverflowFlagP:
+          c.dest.takeTree n # keepOverflowFlag
+        elif n.pragmaKind == CastP:
+          # Look at the inner pragma list of `(cast (pragmas X*))` to decide which
+          # routine props to suppress. Only `noSideEffect` clears `IsNoSideEffect`;
+          # other recognized cast pragmas (e.g. `uncheckedAssign`) are passed through
+          # without touching props.
+          isCast = true
+          var inner = n
+          inner = sub(inner) # past `cast`
+          if inner.substructureKind == PragmasU:
+            inner = sub(inner)
+            while inner.hasMore:
+              if inner.pragmaKind == NoSideEffectP:
+                disableNoSideEffect = true
+              skip inner
+          c.dest.takeTree n # cast pragma
+        else:
+          bug "unknown pragma block: " & toString(n, false)
     if isCast:
       let oldProps = c.r.props
       if disableNoSideEffect:
