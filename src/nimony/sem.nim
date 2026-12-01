@@ -2422,13 +2422,8 @@ proc semAsgn(c: var SemContext; dest: var TokenBuf; it: var Item) =
     it.n = asgnStart; skip it.n
     producesVoid c, dest, info, it.typ
 
-proc semEmit*(c: var SemContext; dest: var TokenBuf; it: var Item) =
-  ## Processes the emit operands at `it.n`. The caller owns the enclosing
-  ## scope — the `(emit ...)` statement or the pragma-line wrapper — and
-  ## closes it afterwards; the emitted `(emit ...)` tree's close carries
-  ## the scope close's info like the classic `takeParRi` did.
-  let info = it.n.info
-  dest.addParLe(EmitS, info)
+proc semEmitOperand(c: var SemContext; dest: var TokenBuf; it: var Item) =
+  ## One emit operand: an array literal contributes each element.
   if it.n.exprKind == BracketX:
     it.n.into:
       while it.n.hasMore:
@@ -2439,6 +2434,15 @@ proc semEmit*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     var a = Item(n: it.n, typ: c.types.autoType)
     semExpr c, dest, a
     it.n = a.n
+
+proc semEmit*(c: var SemContext; dest: var TokenBuf; it: var Item) =
+  ## Processes the single operand of `{.emit: X.}` at `it.n`. The caller
+  ## owns the pragma-line wrapper and closes it afterwards; the emitted
+  ## `(emit ...)` tree's close carries the scope close's info like the
+  ## classic `takeParRi` did.
+  let info = it.n.info
+  dest.addParLe(EmitS, info)
+  semEmitOperand c, dest, it
   dest.addParRi(it.n.endInfo)
   producesVoid c, dest, info, it.typ
 
@@ -6601,11 +6605,14 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
         skip it.n
         producesVoid c, dest, info, it.typ
       of EmitS:
+        # `(emit X*)`, as sem produced it: a generic body is checked again
+        # at instantiation
         pragmaGuard c:
-          let emitStart = it.n
-          it.n = sub(it.n)
-          semEmit c, dest, it
-          it.n = emitStart; skip it.n
+          let info = it.n.info
+          takeInto dest, it.n:
+            while it.n.hasMore:
+              semEmitOperand c, dest, it
+          producesVoid c, dest, info, it.typ
       of PragmasS:
         if c.phase == SemcheckTopLevelSyms:
           # Extract feature pragmas even in phase1 so that e.g. lenientnils
