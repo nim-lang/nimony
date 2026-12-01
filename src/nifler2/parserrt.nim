@@ -96,7 +96,6 @@ type
     inSemiStmtList*: int   ## `( stmt; stmt )` nesting, as in parser.nim
     sigs*: OptSigs         ## see `OptSigs`
     sections: seq[NiflerKind] ## the tag a declaration fans out into: var/let/param/...
-    lastSection: NiflerKind ## the section opened most recently, popped or not
     infos: seq[NifLineInfo] ## see `pushInfo`
     wrapFields: seq[bool]  ## whether a multi-name field is wrapped in `stmts`
     pool*: Pool            ## the literals pool the cells intern into
@@ -117,7 +116,7 @@ proc openParser*(src, filename: string; pool: Pool; tags: TagPool): Parser =
                   arena: initArena(), first: nil, last: nil,
                   file: pool.filenames.getOrIncl(filename),
                   currInd: 0, indStack: @[],
-                  inPragma: 0, sections: @[], lastSection: VarL, wrapFields: @[],
+                  inPragma: 0, sections: @[], wrapFields: @[],
                   pool: pool, tags: tags,
                   failed: false, errLine: 0, errCol: 0, errMsg: "")
   next result.lex, result.tok
@@ -630,14 +629,7 @@ proc setExportMarker*(p: var Parser; m: Mark) =
 
 proc pushSection*(p: var Parser; tag: NiflerKind) =
   p.sections.add tag
-  p.lastSection = tag
 
-proc pushLastSection*(p: var Parser) =
-  ## `using`: nifler's section is one variable that nothing restores, and
-  ## `nkUsingStmt` does not set it -- a `using` gets the tag of whatever
-  ## section was opened last in the module. Nothing downstream reads that tag,
-  ## but a byte-identical tree has to have it.
-  p.sections.add p.lastSection
 proc popSection*(p: var Parser) = p.sections.setLen p.sections.len - 1
 proc section(p: Parser): NiflerKind =
   if p.sections.len > 0: p.sections[^1] else: VarL
