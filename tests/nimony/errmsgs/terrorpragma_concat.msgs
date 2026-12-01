@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/terrorpragma_concat.nim(3, 5) Error: first part, second part
+tests/nimony/errmsgs/terrorpragma_concat.nim(5, 3) Error: ab
