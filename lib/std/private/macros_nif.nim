@@ -13,7 +13,7 @@ proc tagToNimNodeKind(tag: string): NimNodeKind =
   of "par": nnkPar
   of "bracket": nnkBracket
   of "curly": nnkCurly
-  of "tupconstr": nnkTupleConstr
+  of "tup", "tupconstr": nnkTupleConstr
   of "oconstr": nnkObjConstr
   of "tabconstr": nnkTableConstr
   of "at": nnkBracketExpr
@@ -130,7 +130,7 @@ proc nimNodeKindToTag(k: NimNodeKind): string =
   of nnkPar: "par"
   of nnkBracket: "bracket"
   of nnkCurly: "curly"
-  of nnkTupleConstr: "tupconstr"
+  of nnkTupleConstr: "tup"
   of nnkObjConstr: "oconstr"
   of nnkTableConstr: "tabconstr"
   of nnkBracketExpr: "at"
