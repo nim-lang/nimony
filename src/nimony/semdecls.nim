@@ -2301,7 +2301,11 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
       swap c.phase, phase
       innerObjDecl = sigDest
     var decl = beginRead(innerObjDecl)
-    semTypeSection c, dest, decl
+    # the object goes before the alias that names it: a copy of the section
+    # (a generic instance) renames a use only after the declaration
+    var objDest = createTokenBuf(64)
+    semTypeSection c, objDest, decl
+    dest.insert objDest, declStart
 
 proc addTupleAccess(buf: var TokenBuf; lvalue: SymId; i: int; info: NifLineInfo) =
   buf.addParLe(TupatX, info)
