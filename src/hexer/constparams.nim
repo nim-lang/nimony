@@ -221,21 +221,16 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 proc trPragmaBlock(c: var Context; dest: var TokenBuf; n: var Cursor) =
   n.into: # pragmax
-    let pragmasStart = n # pragmas
-    n = sub(n)
-    if n.pragmaKind == KeepOverflowFlagP:
-      skip n # keepOverflowFlag
-      n = pragmasStart; skip n # pragmas
-      let oldKeepOverflowFlag = c.keepOverflowFlag
-      c.keepOverflowFlag = true
-      tr(c, dest, n)
-      c.keepOverflowFlag = oldKeepOverflowFlag
-    elif n.pragmaKind == CastP:
-      skip n # cast pragma
-      n = pragmasStart; skip n # pragmas
-      tr(c, dest, n)
-    else:
-      bug "unknown pragma block: " & toString(n, false)
+    let oldKeepOverflowFlag = c.keepOverflowFlag
+    n.into: # pragmas
+      while n.hasMore:
+        if n.pragmaKind == KeepOverflowFlagP:
+          c.keepOverflowFlag = true
+        elif n.pragmaKind != CastP:
+          bug "unknown pragma block: " & toString(n, false)
+        skip n
+    tr(c, dest, n)
+    c.keepOverflowFlag = oldKeepOverflowFlag
 
 proc checkedArithOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let info = n.info
