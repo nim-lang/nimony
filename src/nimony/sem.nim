@@ -2604,29 +2604,36 @@ proc semTry(c: var SemContext; dest: var TokenBuf; it: var Item) =
           let asStart = it.n
           it.n = sub(it.n)
           inc it.n
-          let start = dest.len
-          semExceptionType(c, dest, it)
-          var decl = createTokenBuf(8)
-          decl.addParLe(LetS, info)
-          if it.n.exprKind == PragmaxX:
-            # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
-            it.n = sub(it.n)
-            decl.takeTree it.n # name
-            decl.addEmpty() # export marker
-            decl.takeTree it.n # pragmas
+          var second = it.n
+          skip second
+          if not second.hasMore:
+            # `except as e`: `as` has the name only
+            buildErr c, dest, asStart.info, "an `except ... as` arm needs a type"
+            it.n = asStart; skip it.n
           else:
-            decl.takeTree it.n # name
-            decl.addEmpty() # export marker
-            decl.addEmpty() # pragmas
-          it.n = asStart; skip it.n
-          # the type as emitted, an error included, and not as interned: the
-          # type cache would hand back the first such error and its position
-          decl.addSubtree readonlyCursorAt(dest, start)
-          dest.shrink start
-          decl.addEmpty() # value
-          decl.addParRi()
-          var dd = beginRead(decl)
-          semLocal c, dest, dd, LetY
+            let start = dest.len
+            semExceptionType(c, dest, it)
+            var decl = createTokenBuf(8)
+            decl.addParLe(LetS, info)
+            if it.n.exprKind == PragmaxX:
+              # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
+              it.n = sub(it.n)
+              decl.takeTree it.n # name
+              decl.addEmpty() # export marker
+              decl.takeTree it.n # pragmas
+            else:
+              decl.takeTree it.n # name
+              decl.addEmpty() # export marker
+              decl.addEmpty() # pragmas
+            it.n = asStart; skip it.n
+            # the type as emitted, an error included, and not as interned: the
+            # type cache would hand back the first such error and its position
+            decl.addSubtree readonlyCursorAt(dest, start)
+            dest.shrink start
+            decl.addEmpty() # value
+            decl.addParRi()
+            var dd = beginRead(decl)
+            semLocal c, dest, dd, LetY
         elif it.n.stmtKind == LetS:
           # resem the local declaration:
           semLocal(c, dest, it.n, LetY)
