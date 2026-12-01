@@ -29,17 +29,16 @@ var
 initLock(gFunsLock)
 
 proc callClosures() {.nimcall.} =
+  # The handlers run without the lock, so one may call `addExitProc`; a
+  # handler registered that late is dropped, not run.
+  var funs: seq[Fun]
   withLock gFunsLock:
-    let count = gFuns.len
-    for i in countdown(count-1, 0):
-      let fun = gFuns[i]
-      case fun.kind
-      of kClosure: fun.fun1()
-      of kNoconv: fun.fun2()
-    # Handlers registered while the list is running are dropped, matching
-    # Nim's `exitprocs` implementation.
-    while gFuns.len > 0:
-      discard gFuns.pop()
+    funs = move(gFuns)
+  for i in countdown(funs.len-1, 0):
+    let fun = funs[i]
+    case fun.kind
+    of kClosure: fun.fun1()
+    of kNoconv: fun.fun2()
 
 setExitProc(callClosures)
 
