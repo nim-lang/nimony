@@ -348,11 +348,16 @@ proc parseJson*(buffer: string; filename = "input";
 proc parseFile*(filename: string;
                 lineInfo = DiscardLineInfo; sharedPool: Pool = nil;
                 rawIntegers = false; rawFloats = false): JsonTree =
+  ## A file that cannot be opened gives a document that is one error
+  ## placeholder (see `errorMsg`).
+  result = createJsonTree(sharedPool)
   var fs = newFileStream(filename, fmRead)
   if fs == nil:
-    quit "json.parseFile: cannot read " & filename
-  result = createJsonTree(sharedPool)
-  parseInto(fs, filename, lineInfo, result, rawIntegers, rawFloats)
+    result.buf.openTag JKNull.tagId
+    result.buf.addStrLit filename & " Error: cannot open file"
+    result.buf.closeTag()
+  else:
+    parseInto(fs, filename, lineInfo, result, rawIntegers, rawFloats)
 
 # ── Node accessors (forward to the wrapped Cursor) ───────────────────────────
 # These let the rest of the module treat a `JsonNode` exactly the way the old
