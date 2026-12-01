@@ -541,6 +541,7 @@ type
     buf: string          ## caller bytes not yet pushed through the adapter
     adapter: nil Adapter
     finished: bool
+    rawWritten: bool     ## `scratch`/`grow` handed out a view of `buf`; see `syncBuf`
 
 proc `=destroy`*(r: Reader) {.sideEffect.} =
   let c = r.core
@@ -592,7 +593,7 @@ proc initReader(c: Core): Reader =
          step: MinRead)
 
 proc initWriter(c: Core): Writer =
-  Writer(core: c, buf: "", adapter: nil, finished: false)
+  Writer(core: c, buf: "", adapter: nil, finished: false, rawWritten: false)
 
 # ----------------------------------------------------------------- deadlines --
 
@@ -743,8 +744,25 @@ proc close*(r: var Reader) {.raises.} =
 
 # ------------------------------------------------------------------ writing --
 
+proc syncBuf(w: var Writer) {.inline.} =
+  ## A long string caches its first bytes inline, and a write through the raw
+  ## view `scratch`/`grow` hand out does not update that copy: it is synced
+  ## here, before the buffer is read or appended to again.
+  if w.rawWritten:
+    endStore(w.buf)
+    w.rawWritten = false
+
+proc storeView(s: var string; newLen, start: int): var openArray[char] {.inline.} =
+  ## `s` resized to `newLen` and made unique, and a writable view of
+  ## `s[start ..< newLen]`. A string is copy-on-write, so `toOpenArray(s, …)`
+  ## is no `var openArray` (#2924); this is, but whoever writes through it
+  ## must `endStore(s)` afterwards. Empty when the storage cannot be had.
+  result = toOpenArray(beginStore(s, newLen, start), 0,
+                       (if isOom(s): -1 else: newLen - start - 1))
+
 proc push(w: var Writer; final: bool) {.passive, raises.} =
   ## Moves the buffered bytes through the adapter and down.
+  syncBuf w
   let c = w.core
   if c == nil: raise BadOperation
   let a = w.adapter
@@ -765,6 +783,7 @@ proc push(w: var Writer; final: bool) {.passive, raises.} =
 proc write*(w: var Writer; data: openArray[char]) {.passive, raises.} =
   let c = w.core
   if c == nil or w.finished: raise BadOperation
+  syncBuf w
   if c.kind == ckPipe and w.adapter == nil and w.buf.len == 0:
     # A pipe's writer has no buffer: what is written is readable at once.
     coreSend(c, data)
@@ -787,7 +806,7 @@ proc flush*(w: var Writer) {.passive, raises.} =
   if w.core == nil or w.finished: raise BadOperation
   push(w, false)
 
-proc scratch*(w: var Writer; n: int): var string {.raises.} =
+proc scratch*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## The writer's own buffer, resized to `n` bytes for a caller that
   ## serializes a head or a frame in place before `flush`. Nothing is copied,
   ## and nothing is allocated once the buffer has grown to `n`.
@@ -797,8 +816,8 @@ proc scratch*(w: var Writer; n: int): var string {.raises.} =
   ## `BadOperation` when it is closed, finished or has pending bytes. The
   ## caller has to fill all `n` bytes.
   if w.core == nil or w.finished or w.buf.len > 0: raise BadOperation
-  w.buf.setLen n
-  result = w.buf
+  w.rawWritten = true
+  result = storeView(w.buf, n, 0)
 
 proc grow*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## `n` more bytes at the end of the writer's buffer, for a caller that
@@ -809,9 +828,8 @@ proc grow*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## frames is spelled one after the other into the same buffer and reaches the
   ## kernel with one `flush`.
   if w.core == nil or w.finished: raise BadOperation
-  let old = w.buf.len
-  w.buf.setLen old + n
-  result = toOpenArray(w.buf, old, old + n - 1)
+  w.rawWritten = true
+  result = storeView(w.buf, w.buf.len + n, w.buf.len)
 
 proc finishImpl(w: var Writer; clean: bool) {.passive, raises.} =
   w.finished = true
