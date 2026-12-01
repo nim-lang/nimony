@@ -1915,11 +1915,16 @@ proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; i
   ## `insert`/`replace` maintain the open-tag bookkeeping but cannot widen
   ## the sealed jump of an enclosing scope.
   const vanon = "vanon"
+  # The name is a symbol definition, as for every other param. It is always
+  # local: proc type params are local syms too, and the proc type path calls
+  # this after closing the param scope.
+  var paramName = vanon
+  c.makeLocalSym(paramName)
   # nifcore has no standalone open tokens: build the `(param …)` subtree as a
   # sealed buffer via the open-tag bookkeeping.
   var varargsParam = createTokenBuf(8)
   varargsParam.addParLe(ParamY, info)
-  varargsParam.addIdent(pool.strings.getOrIncl(vanon), info)
+  varargsParam.addSymDef(pool.symId(paramName), info)
   varargsParam.addDotToken(info) # export marker
   varargsParam.addDotToken(info) # pragmas
   varargsParam.addParPair(VarargsT, info)
