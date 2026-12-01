@@ -374,6 +374,20 @@ proc callReturnsLocation(c: var Context; call: Cursor): bool =
     else:
       result = isViewType(t)
 
+proc callIsReadonlyView(c: var Context; call: Cursor): bool =
+  ## Whether `call` is a call of a `.readonlyView` routine: its result is a
+  ## view that never allows a write, whatever its first argument is (#2924).
+  var callee = call
+  callee = sub(callee)
+  let fnType = skipProcTypeToParams(getType(c.typeCache, callee))
+  if fnType.isParamsTag:
+    var pragmas = fnType
+    skip pragmas # the params
+    skip pragmas # the return type
+    result = hasPragma(pragmas, ReadonlyViewP)
+  else:
+    result = false
+
 proc skipToRoot(c: var Context; n: Cursor): Cursor =
   ## The location a path is rooted in. A call that returns a temporary is the
   ## root itself: what is written through it is lost (#3161).
@@ -390,7 +404,8 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       skip n # skip intlit
       skip n # skip type
     of CallKinds:
-      if not callReturnsLocation(c, n): break
+      # a `.readonlyView` result is a read-only root of its own:
+      if not callReturnsLocation(c, n) or callIsReadonlyView(c, n): break
       n = sub(n)
       skip n # skip the `fn`
       if n.hasMore:
@@ -491,7 +506,8 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
       result = false
   elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
        n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} or
-       (n.exprKind in CallKinds and not callReturnsLocation(c, n))):
+       (n.exprKind in CallKinds and
+        (not callReturnsLocation(c, n) or callIsReadonlyView(c, n)))):
     result = true
   else:
     result = false
@@ -1061,8 +1077,23 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   else:
     c.dest.add callBuf
 
+proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
+  ## A view variable bound to a read-only view, such as the result of a
+  ## `.readonlyView` call or another such variable, must not be written
+  ## through (#3295). The property sticks to the variable: every write through
+  ## it is rejected at the end of the routine, wherever it is.
+  if not cursorIsNil(expected) and expected.typeKind notin {MutT, OutT, LentT} and
+      isViewType(expected):
+    if le.kind == SymbolDef or le.isSymbol:
+      let root = skipToRoot(c, ri)
+      if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
+          (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
+            (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
+        c.r.dangerousLocations[le.symId] = ri.info
+
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =
+  readonlyViewBinding c, le, ri, expected
   if ri.exprKind in CallKinds:
     var dangerous = false
     trCall c, ri, e, dangerous
