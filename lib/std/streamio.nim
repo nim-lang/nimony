@@ -752,14 +752,6 @@ proc syncBuf(w: var Writer) {.inline.} =
     endStore(w.buf)
     w.rawWritten = false
 
-proc storeView(s: var string; newLen, start: int): var openArray[char] {.inline.} =
-  ## `s` resized to `newLen` and made unique, and a writable view of
-  ## `s[start ..< newLen]`. A string is copy-on-write, so `toOpenArray(s, …)`
-  ## is no `var openArray` (#2924); this is, but whoever writes through it
-  ## must `endStore(s)` afterwards. Empty when the storage cannot be had.
-  result = toOpenArray(beginStore(s, newLen, start), 0,
-                       (if isOom(s): -1 else: newLen - start - 1))
-
 proc push(w: var Writer; final: bool) {.passive, raises.} =
   ## Moves the buffered bytes through the adapter and down.
   syncBuf w
@@ -817,7 +809,7 @@ proc scratch*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## caller has to fill all `n` bytes.
   if w.core == nil or w.finished or w.buf.len > 0: raise BadOperation
   w.rawWritten = true
-  result = storeView(w.buf, n, 0)
+  result = beginStoreView(w.buf, n, 0)
 
 proc grow*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## `n` more bytes at the end of the writer's buffer, for a caller that
@@ -829,7 +821,7 @@ proc grow*(w: var Writer; n: int): var openArray[char] {.raises.} =
   ## kernel with one `flush`.
   if w.core == nil or w.finished: raise BadOperation
   w.rawWritten = true
-  result = storeView(w.buf, w.buf.len + n, w.buf.len)
+  result = beginStoreView(w.buf, w.buf.len + n, w.buf.len)
 
 proc finishImpl(w: var Writer; clean: bool) {.passive, raises.} =
   w.finished = true

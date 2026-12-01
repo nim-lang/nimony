@@ -325,9 +325,6 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
-      if callIsReadonlyView(c, n):
-        # never a `var` view, wherever its argument comes from (#2924)
-        return false
       n = sub(n)
       let fn = n
       skip n # skip the `fn`
@@ -551,11 +548,15 @@ proc checkTupleConstrBorrowing(c: var Context; n: Cursor): LvalueStatus =
 
 proc varViewFromReadonly(c: var Context; n: Cursor): bool =
   ## A `var openArray` result is the view itself, so `validBorrowsFrom` does
-  ## not see it; it must still not be made from something read-only, such as
-  ## a `.readonlyView` call or a `let`.
+  ## not see it; it must still not be made from a `.readonlyView` call, or
+  ## from a variable bound to one (#2924).
   let rt = c.r.returnType
-  result = not cursorIsNil(rt) and rt.typeKind == MutT and
-    isViewType(rt.childCursor) and borrowsFromReadonly(c, n)
+  if not cursorIsNil(rt) and rt.typeKind == MutT and isViewType(rt.childCursor):
+    let root = skipToRoot(c, n)
+    result = (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
+      (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
+  else:
+    result = false
 
 proc isResultUsage(c: Context; n: Cursor): bool {.inline.} =
   result = false

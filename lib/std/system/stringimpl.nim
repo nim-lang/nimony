@@ -549,6 +549,15 @@ func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   if ssLen(s) > PayloadSize:
     copyMem(inlinePtrV(s), addr s.more.data[0], AlwaysAvail)
 
+func beginStoreView*(s: var string; newLen: int; start = 0): var openArray[char] {.inline.} =
+  ## `beginStore` as a writable view of `s[start ..< newLen]`. A string is
+  ## copy-on-write and caches its first chars inline, so `toOpenArray(s, …)`
+  ## is no `var openArray` (#2924); this is, and the writer must call
+  ## `endStore(s)` once the view has been written and before `s` is read.
+  ## Empty when the storage could not be allocated.
+  let p = beginStore(s, newLen, start)
+  result = openArray[char](a: p, len: (if p == nil: 0 else: newLen - start))
+
 # ---- add char / string ----
 
 func add*(s: var string; c: char) =

@@ -104,18 +104,18 @@ proc main() {.raises.} =
   echo "masked header: ", hexOf(frameHeader(wsoText, 5, true, Key4))
   var masked = newString(5)
   for i in 0 ..< 5: masked[i] = "hello"[i]
-  applyMask(toOpenArray(masked, 0, 4), Key4)
+  applyMask(beginStoreView(masked, 5), Key4); endStore(masked)
   echo "masked hello:  ", hexOf(masked)
   # Masking is its own inverse — that is the whole reason one proc serves
   # both ends.
-  applyMask(toOpenArray(masked, 0, 4), Key4)
+  applyMask(beginStoreView(masked, 5), Key4); endStore(masked)
   echo "unmasked:      ", masked
   # A payload that arrives in pieces restarts the key where the frame says,
   # not where the read does: the second piece is the second key position.
   var piece = newString(2)
   piece[0] = "hello"[1]
   piece[1] = "hello"[2]
-  applyMask(toOpenArray(piece, 0, 1), Key4, 1)
+  applyMask(beginStoreView(piece, 2), Key4, 1); endStore(piece)
   echo "the second and third byte, masked from offset 1: ", hexOf(piece)
 
   # --- the rules a peer breaks on purpose --------------------------

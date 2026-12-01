@@ -2824,7 +2824,9 @@ A view built on top of such a view is no more writable than it is:
 `toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
 returned as one. A container that hands out a writable view of its own buffer
 makes the buffer unique first and keeps whatever else it caches in sync itself,
-as `streamio.Writer`'s `scratch` and `grow` do with `beginStore`/`endStore`.
+as `streamio.Writer`'s `scratch` and `grow` do. For a `string`, `beginStoreView`
+is that view: it makes the buffer unique, and `endStore` syncs the inline prefix
+once the view has been written.
 
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.

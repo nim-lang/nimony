@@ -158,7 +158,7 @@ proc readExact(p: var WsPeer; n: int): string {.passive, raises.} =
   ## answer as "the frame was short".
   var buf = newString(n)
   if n > 0:
-    let got = p.sock.read(toOpenArray(buf, 0, n - 1))
+    let got = p.sock.read(beginStoreView(buf, n))
     if got < n: raise EndOfStreamError
     buf.endStore()
   result = buf

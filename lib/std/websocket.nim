@@ -388,9 +388,10 @@ proc frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
   ##
   ## `fillHeader` with a string to put it in: for a caller that needs the
   ## bytes on their own, not as part of a frame.
-  result = newString(frameHeaderLen(payloadLen, masked))
-  discard fillHeader(toOpenArray(result, 0, result.len - 1), opcode, payloadLen,
-                     masked, key, fin)
+  result = ""
+  discard fillHeader(beginStoreView(result, frameHeaderLen(payloadLen, masked)),
+                     opcode, payloadLen, masked, key, fin)
+  endStore(result)
 
 # ------------------------------------------------------------------ helpers --
 
@@ -778,8 +779,9 @@ proc connectWebSocket*(url: string;
     if headLen == ParseBad: raise ContentTooLong
     if headLen >= 0: break
     if ws.reader.r.fill() == 0: raise EndOfStreamError
-  var rawHead = newString(headLen)
-  discard ws.reader.take(toOpenArray(rawHead, 0, headLen - 1))
+  var rawHead = ""
+  discard ws.reader.take(beginStoreView(rawHead, headLen))
+  endStore(rawHead)
   if not rawHead.endsWith("\r\n\r\n"): raise ProtocolError
   let stop = rawHead.len - 4            # the head lines end before the last CRLF
   let eol = rawHead.find("\r\n")
@@ -893,15 +895,17 @@ proc sendFrame(wr: var WebSocketWriter; opcode: WsOpcode;
     # already there goes out in front of it) and the payload is handed to the
     # kernel straight from the caller's memory.
     wr.w.flush()
-    var head = newString(frameHeaderLen(payload.len, masked))
-    discard fillHeader(toOpenArray(head, 0, head.len - 1), opcode, payload.len,
-                       masked, key, fin)
+    var head = ""
+    discard fillHeader(beginStoreView(head, frameHeaderLen(payload.len, masked)),
+                       opcode, payload.len, masked, key, fin)
+    endStore(head)
     wr.w.write(head)
     if payload.len > 0:
       if masked:
-        var body = newString(payload.len)
-        for i in 0 ..< payload.len: body[i] = payload[i]
-        applyMask(toOpenArray(body, 0, body.len - 1), key)
+        var body = ""
+        body.add payload
+        applyMask(beginStoreView(body, body.len), key)
+        endStore(body)
         wr.w.write(body)
       else:
         wr.w.write(payload)
