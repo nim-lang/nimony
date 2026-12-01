@@ -4056,27 +4056,30 @@ proc semFor(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
 proc semReturn(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
-  takeInto dest, it.n:
-    if c.routine.kind == NoSym:
-      buildErr c, dest, info, "`return` only allowed within a routine"
-    if it.n.isDotToken:
-      # Templates have no `result` symbol — the `return` is text-substituted
-      # into the caller, so the meaning depends on the caller's signature.
-      # Preserve the dot and let template expansion resolve it. An iterator's
-      # return type is what it yields: it has no `result` to return either.
-      if c.routine.kind notin {TemplateY, IteratorY} and c.routine.returnType.typeKind != VoidT:
-        dest.addSymUse c.routine.resId, info
-        inc it.n # skips the dot
+  if c.routine.kind == NoSym:
+    # no routine: there is no `result` and no return type to check against
+    buildErr c, dest, info, "`return` only allowed within a routine"
+    skip it.n
+  else:
+    takeInto dest, it.n:
+      if it.n.isDotToken:
+        # Templates have no `result` symbol — the `return` is text-substituted
+        # into the caller, so the meaning depends on the caller's signature.
+        # Preserve the dot and let template expansion resolve it. An iterator's
+        # return type is what it yields: it has no `result` to return either.
+        if c.routine.kind notin {TemplateY, IteratorY} and c.routine.returnType.typeKind != VoidT:
+          dest.addSymUse c.routine.resId, info
+          inc it.n # skips the dot
+        else:
+          takeTree dest, it.n
       else:
-        takeTree dest, it.n
-    else:
-      var a = Item(n: it.n, typ: c.routine.returnType)
-      # `return` within a template refers to the caller, so
-      # we allow any type here:
-      if c.routine.kind == TemplateY:
-        a.typ = c.types.autoType
-      semExpr c, dest, a
-      it.n = a.n
+        var a = Item(n: it.n, typ: c.routine.returnType)
+        # `return` within a template refers to the caller, so
+        # we allow any type here:
+        if c.routine.kind == TemplateY:
+          a.typ = c.types.autoType
+        semExpr c, dest, a
+        it.n = a.n
   producesNoReturn c, dest, info, it.typ
 
 proc semRaise(c: var SemContext; dest: var TokenBuf; it: var Item) =
