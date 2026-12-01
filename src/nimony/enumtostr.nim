@@ -60,12 +60,15 @@ proc genEnumToStrProcCase(c: var SemContext; dest: var TokenBuf; enumDecl: var C
 
   dest.addParRi() # case
 
+proc enumToStrSym*(enumSymId: SymId): SymId =
+  ## The `$` sem synthesizes for the enum type `enumSymId` is named after it.
+  result = pool.symId("dollar`." & pool.symString(enumSymId))
+
 proc genEnumToStrProc*(c: var SemContext; dest: var TokenBuf; typeDecl: var Cursor) =
   let decl = asTypeDecl(typeDecl)
   let enumSymId = decl.name.symId
   let enumSymInfo = decl.name.info
-  let dollorName = "dollar`." & pool.symString(enumSymId)
-  let dollorSymId = pool.symId(dollorName)
+  let dollorSymId = enumToStrSym(enumSymId)
 
   dest.addParLe("func", enumSymInfo)
   dest.addSymDef(dollorSymId, enumSymInfo)

@@ -422,10 +422,28 @@ type
     newVars: Table[SymId, SymId]
     params: ptr Table[SymId, Cursor]
     instSuffix: string
+    derived: HashSet[SymId] ## the `$` of each copied enum type: not copied
 
 proc addFreshSyms(c: var SemContext, sc: var SubsContext) =
   for _, newVar in sc.newVars:
     c.freshSyms.incl newVar
+
+proc renameEnumToStr(sc: var SubsContext; typeDecl: Cursor) =
+  ## Semchecking the copy of an enum type synthesizes the copy's `$` (named
+  ## after the copy), so the `$` sem synthesized for the original is not copied
+  ## and its uses name the copy's.
+  let decl = asTypeDecl(typeDecl)
+  if decl.name.kind == SymbolDef and decl.body.typeKind in {EnumT, HoleyEnumT}:
+    let newType = sc.newVars.getOrDefault(decl.name.symId)
+    if newType != SymId(0):
+      let orig = enumToStrSym(decl.name.symId)
+      sc.newVars[orig] = enumToStrSym(newType)
+      sc.derived.incl orig
+
+proc isDerivedDecl(sc: SubsContext; decl: Cursor): bool =
+  var name = decl
+  inc name
+  result = name.kind == SymbolDef and name.symId in sc.derived
 
 proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Cursor;
           isField = false) =
@@ -461,13 +479,18 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
       sc.newVars[s] = newDef
       dest.addSymDef(newDef, n.info)
   of TagLit:
-    let fld = n.substructureKind in {FldU, GfldU}
-    dest.addParLe(n.cursorTagId, n.info)
-    n.into:
-      while n.hasMore:
-        subs(c, dest, sc, n, fld)
-        skip n
-      dest.addParRi(n.endInfo)
+    if n.stmtKind == FuncS and isDerivedDecl(sc, n):
+      discard "the copy of the enum type synthesizes it again"
+    else:
+      let fld = n.substructureKind in {FldU, GfldU}
+      dest.addParLe(n.cursorTagId, n.info)
+      n.into:
+        while n.hasMore:
+          subs(c, dest, sc, n, fld)
+          skip n
+        dest.addParRi(n.endInfo)
+      if body.stmtKind == TypeS:
+        renameEnumToStr(sc, body)
   else:
     # classic: a real ParRi cannot happen (subtree ends are consumed by the
     # bounded scope); nifcore has no ParRi kind.

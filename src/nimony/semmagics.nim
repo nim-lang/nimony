@@ -25,7 +25,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import nimony_model, builtintypes, decls, asthelpers, programs, sigmatch,
   nifconfig, typeprops, semdata, sembasics, semchecks, derefs,
-  renderer, langmodes, semimport
+  renderer, langmodes, semimport, enumtostr
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
 
@@ -548,10 +548,7 @@ proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
         c.buildErr dest, info,
           "'$' is not available for type <" & typeToString(x.typ) & ">"
         return
-      let typeSymId = typ.symId
-      let typeName = pool.symString(typeSymId)
-      let dollorName = "dollar`." & typeName
-      let dollorSymId = pool.symId(dollorName)
+      let dollorSymId = enumToStrSym(typ.symId)
       shrink dest, beforeExpr
       dest.addParLe(CallX, info)
       dest.addSymUse(dollorSymId, info)
