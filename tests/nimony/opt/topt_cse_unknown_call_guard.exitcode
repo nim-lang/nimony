@@ -1,0 +1,1 @@
+tests/nimony/opt/topt_cse_unknown_call_guard.nim(10, 27): 0 < p[] [AssertionDefect]

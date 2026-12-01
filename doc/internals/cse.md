@@ -108,6 +108,8 @@ Two facts follow from the IR alone, with no types:
   reached by any indirect write, by any callee, or by any pointer at all. Nothing
   can point at it. (`cse.nim:661` `unreachableByCallee` argues exactly this
   today, but derives it from an alias partition instead of from the path.)
+  An address taken through a pointer (`addr p[].f`) names the pointee, not
+  `p`'s storage.
 * Two direct paths overlap iff one is a prefix of the other. Their roots are
   symbols, and distinct symbols are distinct storage.
 
