@@ -435,7 +435,9 @@ proc semTemplTypeDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     if isGeneric:
       closeScope c
 
-proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind) =
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
+                   routine = NoSym) =
+  ## `routine` is the kind of the routine whose parameter `n` is.
   let local = asLocal(n)
   let declStart = dest.len
   let redeclaredBefore = c.redeclared.len
@@ -451,6 +453,12 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
       # body; the actual type is inferred from the value at instantiation time
       # when semLocal processes the (auto) placeholder.
       dest.addParLe(AutoT, n.info)
+      dest.addParRi()
+      inc n
+    elif n.isDotToken and k == ParamY and routine in {TemplateY, MacroY}:
+      # a template or macro parameter without a type and without a default
+      # value is `untyped`, as `semLocal` makes it
+      dest.addParLe(UntypedT, n.info)
       dest.addParRi()
       inc n
     else:
@@ -494,7 +502,7 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
       dest.addParLe(n.cursorTagId, n.info)
       n.into ParamsU:
         while n.hasMore:
-          semTemplLocal(c, dest, n, ParamY)
+          semTemplLocal(c, dest, n, ParamY, k)
       dest.addParRi()
     else:
       takeTree dest, n # dot
