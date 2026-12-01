@@ -37,3 +37,13 @@ proc mainFloat(a, b: float) =
     echo a + b - a * b
 
 mainFloat(3.0, 2.0)
+
+# Only signed operations set the flag: a wrapping unsigned `+` after a signed
+# `+` that does not overflow leaves it unset.
+proc mainUnsigned(a, b: uint32; c, d: int) =
+  {.keepOverflowFlag.}:
+    let s {.used.} = c + d
+    let u {.used.} = a + b
+    echo overflowFlag()
+
+mainUnsigned(high(uint32), 1'u32, 1, 1)

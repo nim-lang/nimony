@@ -291,11 +291,11 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
     of PragmaxX:
       trPragmaBlock c, dest, n
     of AddX, SubX, MulX, DivX, ModX:
-      # `overflowFlag()` reports the last integer `+`, `-` or `*`
-      # (`doc/language.md`, "Signed overflow"): `div`, `mod` and float
-      # arithmetic stay plain, as outside the block.
+      # `overflowFlag()` reports the last signed `+`, `-` or `*`
+      # (`doc/language.md`, "Signed overflow"): `div`, `mod`, unsigned and
+      # float arithmetic stay plain, as outside the block.
       if c.keepOverflowFlag and ek in {AddX, SubX, MulX} and
-          toTypeImpl(n.childCursor).typeKind != FloatT:
+          toTypeImpl(n.childCursor).typeKind == IntT:
         checkedArithOp c, dest, n
       else:
         copyInto dest, n:
