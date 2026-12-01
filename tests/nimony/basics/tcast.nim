@@ -134,3 +134,20 @@ assert cast[uint64](ccall) == 0xFFFF_FFFF'u64
 assert cast[uint64](csub) == 0xFFFF_FFFF'u64
 assert cnarrow == 7'i32
 
+# A cast between a float and a pointer copies the bits too: C refuses a cast
+# between them in either direction.
+proc floatToPtr(x: float): ptr int = cast[ptr int](x)
+proc ptrToFloat(p: ptr int): float = cast[float](p)
+assert cast[int](floatToPtr(denorm)) == 2
+assert cast[int](ptrToFloat(cast[ptr int](2))) == 2
+
+# So does a cast between a float and any other type, such as a set or a proc.
+type
+  Bits = set[range[0'u8..63'u8]]
+  IntProc = proc (x: int): int {.nimcall.}
+proc twice(x: int): int = 2*x
+proc floatToBits(x: float): Bits = cast[Bits](x)
+proc procToFloat(p: IntProc): float = cast[float](p)
+proc floatToProc(x: float): IntProc = cast[IntProc](x)
+assert cast[int](floatToBits(denorm)) == 2
+assert floatToProc(procToFloat(twice))(21) == 42
