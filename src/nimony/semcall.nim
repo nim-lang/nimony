@@ -896,7 +896,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
   ## looks for a converter from `arg` to `f`, returns `true` if found and
   ## sets `convMatch` to the match to the converter
   result = false
-  let root = nominalRoot(f)
+  let root = nominalRoot(f, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features: return
   var converters = c.converters.getOrDefault(root)
   if root != SymId(0) and LenientConvertersFeature in c.features:

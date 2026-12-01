@@ -1225,7 +1225,8 @@ proc attachConverter(c: var SemContext; dest: var TokenBuf; symId: SymId;
                      beforeExportMarker, beforeGenericParams: int): string =
   ## Returns the error, to be reported after the routine.
   result = ""
-  let root = nominalRoot(c.routine.returnType)
+  # like a method's class, through one `ref`/`ptr`
+  let root = nominalRoot(c.routine.returnType, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features:
     result = "cannot attach converter to type " & typeToString(c.routine.returnType)
   else:
