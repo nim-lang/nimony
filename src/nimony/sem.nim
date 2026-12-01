@@ -6441,7 +6441,14 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           skip it.n
         of ErrT:
           dest.takeTree it.n
-        of ObjectT, EnumT, HoleyEnumT, AnumT, DistinctT, ConceptT, ClosureTupleT:
+        of ObjectT, EnumT, HoleyEnumT, AnumT, DistinctT:
+          if sub(it.n).hasMore:
+            buildErr c, dest, it.n.info, "expression expected"
+            skip it.n
+          else:
+            # a bare `object`/`enum`/`distinct` is a type class (`T is object`)
+            semLocalTypeExpr c, dest, it
+        of ConceptT, ClosureTupleT:
           buildErr c, dest, it.n.info, "expression expected"
           skip it.n
         of IntT, FloatT, CharT, BoolT, UIntT, VoidT, NiltT, AutoT, SymkindT,
