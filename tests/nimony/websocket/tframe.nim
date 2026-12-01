@@ -26,7 +26,11 @@ const Key4 = ['a', 'b', 'c', 'd']
 const Zero4 = ['\0', '\0', '\0', '\0']
   ## What an unmasked frame passes: the key is not written.
 
-proc hexOf(s: string): string =
+proc textOf(s: openArray[char]): string =
+  result = ""
+  for c in s: result.add c
+
+proc hexOf(s: openArray[char]): string =
   ## The bytes of `s` as hex, for a report a human reads.
   const digits = "0123456789abcdef"
   result = ""
@@ -102,20 +106,18 @@ proc main() {.raises.} =
   # A masked header carries the key behind the length, and the frame it
   # builds is not the text on the wire.
   echo "masked header: ", hexOf(frameHeader(wsoText, 5, true, Key4))
-  var masked = newString(5)
-  for i in 0 ..< 5: masked[i] = "hello"[i]
-  applyMask(beginStoreView(masked, 5), Key4); endStore(masked)
+  # a `seq`: a string's buffer is copy-on-write, so it is no `var openArray`
+  var masked = @['h', 'e', 'l', 'l', 'o']
+  applyMask(masked, Key4)
   echo "masked hello:  ", hexOf(masked)
   # Masking is its own inverse — that is the whole reason one proc serves
   # both ends.
-  applyMask(beginStoreView(masked, 5), Key4); endStore(masked)
-  echo "unmasked:      ", masked
+  applyMask(masked, Key4)
+  echo "unmasked:      ", textOf(masked)
   # A payload that arrives in pieces restarts the key where the frame says,
   # not where the read does: the second piece is the second key position.
-  var piece = newString(2)
-  piece[0] = "hello"[1]
-  piece[1] = "hello"[2]
-  applyMask(beginStoreView(piece, 2), Key4, 1); endStore(piece)
+  var piece = @["hello"[1], "hello"[2]]
+  applyMask(piece, Key4, 1)
   echo "the second and third byte, masked from offset 1: ", hexOf(piece)
 
   # --- the rules a peer breaks on purpose --------------------------

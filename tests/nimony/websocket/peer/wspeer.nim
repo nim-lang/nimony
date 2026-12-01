@@ -156,12 +156,14 @@ proc readExact(p: var WsPeer; n: int): string {.passive, raises.} =
   ## Exactly `n` bytes, or an error: a peer that closed half-way through a
   ## frame has said something, and "the connection ended" is not the same
   ## answer as "the frame was short".
-  var buf = newString(n)
+  # read into a `seq`: a string's buffer is copy-on-write, so it is no
+  # `var openArray`
+  var buf = newSeq[char](n)
   if n > 0:
-    let got = p.sock.read(beginStoreView(buf, n))
+    let got = p.sock.read(buf)
     if got < n: raise EndOfStreamError
-    buf.endStore()
-  result = buf
+  result = ""
+  result.add buf
 
 proc readFrame*(p: var WsPeer): WsIncoming {.passive, raises.} =
   ## The next frame the server sent.
