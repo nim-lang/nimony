@@ -258,8 +258,9 @@ proc typeChildIndices(parentTag: string): seq[int] =
   # `(type D E TV P BODY)` — BODY (slot 4) is a type:
   of "type":
     @[4]
-  # `(proc/func D E Pattern TV Params T P Effects Body)` — T (slot 5) is a type:
-  of "proc", "func":
+  # `(proc D E Pattern TV Params T P Effects Body)` and the other routine
+  # kinds — T (slot 5) is a type:
+  of "proc", "func", "iterator", "converter", "method", "template", "macro":
     @[5]
   # `(object .T (fld ...)*)`:
   of "object":
