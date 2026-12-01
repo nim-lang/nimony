@@ -30,3 +30,10 @@ func castLast(a, b: int): bool =
     result = overflowFlag()
 
 echo castFirst(1, high(int)), " ", castLast(1, high(int)), " ", castFirst(1, 1), " ", calls
+
+# Float arithmetic in the block is ordinary arithmetic.
+proc mainFloat(a, b: float) =
+  {.keepOverflowFlag.}:
+    echo a + b - a * b
+
+mainFloat(3.0, 2.0)
