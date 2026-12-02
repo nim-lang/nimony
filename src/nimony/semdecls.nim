@@ -565,11 +565,12 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             withNewScope c:
               semConstExpr c, dest, it # 4
         elif kind == ParamY and it.n.isDotToken:
-          if c.usingStmtMap.hasKey(delayed.lit):
-            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
-            dest.takeTree it.n # empty value slot
-          elif c.routine.kind in {TemplateY, MacroY}:
+          if c.routine.kind in {TemplateY, MacroY}:
+            # `using` is not applied to templates and macros (doc/language.md)
             it.typ = c.types.untypedType
+            dest.takeTree it.n # empty value slot
+          elif c.usingStmtMap.hasKey(delayed.lit):
+            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
             dest.takeTree it.n # empty value slot
           else:
             # A parameter without a type and without a default value. Produce an

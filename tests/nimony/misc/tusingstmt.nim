@@ -37,3 +37,7 @@ proc test4(z) =
   discard
 
 test4 3
+
+# `using` is not applied to a template's parameter, which stays `untyped`
+template t5(z) = discard z
+t5("s")
