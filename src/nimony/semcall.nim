@@ -601,18 +601,6 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc isAnumEfld(sym: SymId): bool =
-  result = false
-  let res = tryLoadSym(sym)
-  if res.status == LacksNothing and res.decl.substructureKind == EfldU:
-    var n = res.decl
-    skipToLocalType n
-    if n.isSymbol:
-      let typeRes = tryLoadSym(n.symId)
-      if typeRes.status == LacksNothing:
-        let typeDecl = asTypeDecl(typeRes.decl)
-        result = typeDecl.body.typeKind == AnumT
-
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
                                it: var Item; cs: var CallState) =
   it.n = cs.scope; skip it.n
@@ -908,7 +896,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
   ## looks for a converter from `arg` to `f`, returns `true` if found and
   ## sets `convMatch` to the match to the converter
   result = false
-  let root = nominalRoot(f)
+  let root = nominalRoot(f, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features: return
   var converters = c.converters.getOrDefault(root)
   if root != SymId(0) and LenientConvertersFeature in c.features:

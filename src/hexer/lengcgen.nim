@@ -3074,8 +3074,15 @@ proc genMainProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
     dest.addParRi() # call
   # (ret programResult) — unreachable on the native path (`cExit` is
   # noreturn), kept for a well-formed proc body; the C `main` returns normally.
+  # `main` returns a C `int` and `programResult` is an `int`: Leng has no implicit
+  # narrowing, so say it.
   dest.addParLe("ret", rootInfo)
+  dest.addParLe("conv", rootInfo)
+  dest.addParLe("i", rootInfo)
+  dest.addIntLit(32, rootInfo)
+  dest.addParRi() # i
   dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
+  dest.addParRi() # conv
   dest.addParRi() # ret
   dest.addParRi() # stmts
   dest.addParRi() # proc

@@ -295,6 +295,12 @@ proc main() {.raises.} =
     var t2 = parseJson(ok)
     check hasError(t2), false
 
+  block unreadable_file:
+    # `parseFile` on a file it cannot open used to `quit`.
+    var t = parseFile("tjson_no_such_file.json")
+    check kind(t.root), JNull
+    check errorMsg(t), "tjson_no_such_file.json Error: cannot open file"
+
   echo "json self-tests passed"
 
 try: main()

@@ -72,6 +72,17 @@ type
       ## the backend folds, from its `--os`/`--cpu`/`--plat` facts; every
       ## branch is checked, like `if`. Picky: only `defined(a) or defined(b) ...`
       ## conditions over platform names, and only inside routine bodies.
+    ImplicitGenericsFeature
+      ## Nim-2-style implicit generics: a type class as a parameter type,
+      ## `proc f(x: SomeInteger)`, declares a generic parameter, as if written
+      ## `proc f[T: SomeInteger](x: T)`, also under `var`/`out`/`sink`. A named
+      ## type class (`SomeInteger`, `system.SomeInteger`, a concept) binds once:
+      ## the parameters naming it share one type. Any other (`int or float`,
+      ## `object`, one a template expands to) gets one per parameter. Not
+      ## covered: a type class inside another type (`seq[SomeInteger]`), as the
+      ## return type, a bare generic type (`seq`), `typedesc`, `distinct`,
+      ## `using`, or in a proc literal or proc type. Without the feature these
+      ## are errors (v2 implies it).
 
 proc normalizeFeatureName(s: string): string =
   result = newStringOfCap(s.len)
@@ -100,9 +111,10 @@ proc parseFeatures*(s: string): set[Feature] =
   of "staticoverloads": {StaticOverloadsFeature}
   of "ownedrefs": {OwnedRefsFeature}
   of "totalwhens": {TotalWhensFeature}
+  of "implicitgenerics": {ImplicitGenericsFeature}
   of "v2": {UntypedFeature, LenientConvertersFeature,
             AutoClosuresFeature, LenientNilsFeature, IgnoreStyleFeature,
             VarToverloadsFeature, LenientFloatsFeature, LenientAliasingFeature,
             RuntimeContractsFeature, AnonBlockBreaksFeature, AssumeSyncFeature,
-            StaticOverloadsFeature}
+            StaticOverloadsFeature, ImplicitGenericsFeature}
   else: {}

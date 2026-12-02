@@ -107,6 +107,16 @@ proc parserFlags*(shared: bool): seq[string] =
   ## (`buildPluginInto`).
   result = if shared: @["--deps"] else: @["--portablePaths", "--deps"]
 
+proc parsedPath*(dir, modname: string; shared: bool; ext = ".p.nif"): string =
+  ## Where the parse of the module `modname` is. Any but a shared parse names
+  ## its file relative to the current directory (`parserFlags`), so its name
+  ## carries that directory: a build started elsewhere makes a parse of its
+  ## own. A module's name ends at the first dot (`splitModulePath`), so both
+  ## make the same `.s.nif`.
+  result = dir / modname
+  if not shared: result.add "." & uhashBase36(onRaiseQuit(os.getCurrentDir()))
+  result.add ext
+
 proc pluginExePath*(config: NifConfig; src, name: string): string =
   ## Where the `{.plugin.}` built from `src` lives: a stdlib plugin in the
   ## stdlib cache, which every build with the same frontend key shares, any
@@ -564,8 +574,8 @@ proc ensureParsed(nimFile: string; config: NifConfig): string =
   let name = moduleSuffix(nimFile, config)
   let std = inStdcache(config, nimFile)
   let dir = if std: config.stdcachePath else: config.nifcachePath
-  let src = dir / name & ".p.nif"
-  let depsFile = dir / name & ".p.deps.nif"
+  let src = parsedPath(dir, name, std)
+  let depsFile = src.changeFileExt(".deps.nif")
   # `include`d files are part of the dependency graph, so the driver's own
   # dep scan (`deps.execNifler`) has already parsed this file into the very
   # same `.p.nif` — with the identical command line — before it ever spawned

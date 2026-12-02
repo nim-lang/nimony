@@ -207,6 +207,10 @@ proc nativeValgrindTests*() =
   for f in NativeTestFiles:
     if slashed(f.addFileExt(".nim")) in skip: continue
     nativeValgrindTestFile c, f.addFileExt(".nim")
+  when not defined(windows):
+    for f in NativeTestFilesPosix:
+      if slashed(f.addFileExt(".nim")) in skip: continue
+      nativeValgrindTestFile c, f.addFileExt(".nim")
   reportFailures c
   echo c.total - c.failures, " / ", c.total, " native valgrind tests successful in ",
        formatFloat(epochTime() - t0, ffDecimal, precision=2), "s."
@@ -242,6 +246,9 @@ proc nativetests*(overwrite: bool) =
     for f in files: nativeTestFile c, f, overwrite
   for f in NativeTestFiles:
     nativeTestFile c, f.addFileExt(".nim"), overwrite
+  when not defined(windows):
+    for f in NativeTestFilesPosix:
+      nativeTestFile c, f.addFileExt(".nim"), overwrite
   reportFailures c
   echo c.total - c.failures, " / ", c.total, " native tests successful in ", formatFloat(epochTime() - t0, ffDecimal, precision=2), "s."
   if c.failures > 0:

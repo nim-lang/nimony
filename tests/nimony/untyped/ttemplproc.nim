@@ -52,6 +52,13 @@ template defaultParam() {.untyped.} =
 
 defaultParam()
 
+# A template parameter without a type is `untyped`:
+template typelessParam() {.untyped.} =
+  template inner(x) = echo x
+  inner(3)
+
+typelessParam()
+
 # Enum fields, which never spell their type:
 template defineEnum() {.untyped.} =
   type E = enum

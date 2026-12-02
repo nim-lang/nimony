@@ -58,3 +58,32 @@ assert (string, int) is Person
 # `()` is the empty tuple value; its type is spelled `tuple[]`
 let emptyTup = ()
 assert typeof(emptyTup) is tuple[]
+
+# bare type-kind type classes on the right of `is` (#3290)
+type
+  Obj = object
+    a: int
+  Col = enum
+    red, green
+  Dist = distinct int
+
+proc kind[T](x: T): string =
+  when T is object:
+    "object"
+  elif T is enum:
+    "enum"
+  elif T is distinct:
+    "distinct"
+  elif T is tuple:
+    "tuple"
+  else:
+    "other"
+
+assert kind(1) == "other"
+assert kind(Obj(a: 1)) == "object"
+assert kind(red) == "enum"
+assert kind(Dist(3)) == "distinct"
+assert kind((a: 1)) == "tuple"
+assert Obj is object
+assert not (int is object)
+assert not ((a: 1, b: 2) is object)

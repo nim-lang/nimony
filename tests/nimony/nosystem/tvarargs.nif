@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3637             )
+(.indexat 3272             )
 (stmts@,2,tests/nimony/nosystem/tvarargs.nim
  (type@2,1 :int.0.
   (i 64).
@@ -30,27 +30,12 @@
     (tup 0 "typeOfProc"))
    (efld~C,2 :typeOfIter.0. x . TypeOfMode.0.
     (tup 1 "typeOfIter"))))
- (func@2,7 :dollar`.TypeOfMode.0. x . .
-  (params
-   (param :e.0 . . TypeOfMode.0. .))string.0.sysvq0asl . .
-  (stmts
-   (result@E :result.0 . . string.0.sysvq0asl .)
-   (case@E e.0
-    (of~C,1
-     (ranges typeOfProc.0.)
-     (scope
-      (ret "typeOfProc")))
-    (of~C,2
-     (ranges typeOfIter.0.)
-     (scope
-      (ret "typeOfIter"))))
-   (ret@2,2 result.0)))
  (func@,B :typeof.0.@5
   (typeof). .
   (params@B
    (param@1 :x.0 . .
     (untyped@3).)
-   (param@D :mode.0 . . TypeOfMode.0.~M,~4 typeOfIter.0.@7))
+   (param@D :mode.0 . . TypeOfMode.0.~K,~2 typeOfIter.0.@7))
   (typekind@X
    (typedesc))
   (pragmas@r
@@ -170,8 +155,7 @@
  (x TypeOfMode.0. 72)
  (x@G,7 typeOfProc.0. 53)
  (x@G,7 typeOfIter.0. 72)
- (x dollar`.TypeOfMode.0. 74)
- (x typeof.0. 365)
+ (x typeof.0. 74)
  (x string.0. 218)
  (x \2B.0. 50)
  (x \2D.0. 170)

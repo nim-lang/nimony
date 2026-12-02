@@ -1272,11 +1272,11 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     else: skipParRi it.n # degenerate bare-ident form; historical behavior
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
-      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, PluginP}:
+      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP}:
     # A toplevel pragma line is checked in both phases, so one with an effect
     # on the module must take it in one of them, the bodies phase:
-    # `compile`, `link`, `passC` and `passL` evaluate their arguments as
-    # constant expressions, and in the signatures phase a toplevel call like
+    # `compile`, `link`, `passC`, `passL` and `error` evaluate their arguments
+    # as constant expressions, and in the signatures phase a toplevel call like
     # `a & "b"` is left unchecked, so it cannot be evaluated (and would come
     # back as an expression statement). A module `plugin` queues its run, and
     # queuing it in both phases ran it twice, the second time on its own
@@ -1606,9 +1606,13 @@ proc hasCastUncheckedAccess(n: Cursor): bool =
 
 proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
+  if it.n.childCursor.stmtKind != PragmasS:
+    # `x {.used.}`: pragmas on an expression, not a `{.pragmas.}: body` block
+    buildErr c, dest, info, "invalid pragma on an expression: " & asNimCode(it.n.childCursor)
+    skip it.n
+    return
   var hasUncheckedAccess = false
   copyInto dest, it.n: # (pragmax
-    assert it.n.stmtKind == PragmasS
     hasUncheckedAccess = hasCastUncheckedAccess(it.n)
     copyInto dest, it.n: # (pragmas
       var loopHead = false

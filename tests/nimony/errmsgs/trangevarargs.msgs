@@ -34,3 +34,9 @@ outB(d)
 tests/nimony/errmsgs/trangevarargs.nim(51, 5) Error: Type mismatch at [position]
 bump(r)
 [1] expected: int64 but got: 0..7 (declared in tests/nimony/errmsgs/trangevarargs.nim(50, 1))
+tests/nimony/errmsgs/trangevarargs.nim(62, 6) Error: Type mismatch at [position]
+setRB(rd)
+[1] expected: RB.Obj but got: RD.Obj (declared in tests/nimony/errmsgs/trangevarargs.nim(58, 1))
+tests/nimony/errmsgs/trangevarargs.nim(63, 6) Error: Type mismatch at [position]
+setPB(pd)
+[1] expected: B but got: D (declared in tests/nimony/errmsgs/trangevarargs.nim(59, 1))

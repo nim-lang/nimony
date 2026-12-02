@@ -465,6 +465,14 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.section = ConstL
     for i in 0..<n.len:
       toNif(n[i], parent, c)
+  of nkUsingStmt:
+    c.section = FldL
+    c.b.addTree(UsingL)
+    relLineInfo(n, parent, c)
+    attachDocComment(n, c)
+    for i in 0..<n.len:
+      toNif(n[i], n, c)
+    c.b.endTree()
 
   of nkFormalParams:
     c.section = ParamL

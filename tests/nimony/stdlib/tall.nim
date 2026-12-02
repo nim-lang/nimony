@@ -94,6 +94,7 @@ import std/osproc
 import std/packedsets
 import std/parfor
 import std/parklocks
+import std/parsecfg
 import std/parsecsv
 import std/parsejson
 import std/parseopt
@@ -122,6 +123,7 @@ import std/stats
 import std/streamio
 import std/streams
 import std/stripes
+import std/strmisc
 import std/strtabs
 import std/strutils
 import std/symlinks
@@ -144,5 +146,7 @@ import std/websocket
 import std/widestrs
 import std/wordwrap
 import std/writenif
+import std/xmlparser
+import std/xmltree
 
 echo "ok"

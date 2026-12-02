@@ -39,6 +39,11 @@ type
       ## `(at Concept ...)` invocations constraining the signature's typevars,
       ## as in `C: Findable[T]`: their requirements are available on the
       ## typevars passed to them.
+    paramScope*: Scope
+      ## The scope of this routine's own parameters when they may declare
+      ## implicit generic parameters (`implicitGenerics`); nil otherwise.
+    implicitTypevars*: seq[(SymId, SymId)]
+      ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
 proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
@@ -344,6 +349,12 @@ type
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
+    inlinedAlias*: SymId
+      ## The first type alias a type's semcheck replaced by its body since this
+      ## was reset to `NoSymId`, outside of any template expansion it entered
+      ## (at `inlinedAliasDepth`): the type class a parameter type names, for
+      ## `implicitGenerics` to bind once.
+    inlinedAliasDepth*: int
     forwardDecls*: seq[ForwardDecl] ## forward declaration candidates, in source order
     forwardDeclsByName*: Table[StrId, seq[int]] ## indexes into `forwardDecls`
     compiledMacros*: Table[SymId, string] # mapping macro SymId to compiled plugin path

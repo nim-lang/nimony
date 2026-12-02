@@ -274,8 +274,10 @@ proc semConceptParents(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     takeTree dest, n
     return false
   var parents: seq[ConceptParent] = @[]
-  if n.exprKind == ParX:
-    n.into ParX:
+  # `(and A B)` is the list this proc emits for several parents; a generic
+  # concept's instance is checked again from that form
+  if n.exprKind == ParX or n.typeKind == AndT:
+    n.into:
       while n.hasMore:
         semOneConceptParent c, dest, n, ownerSym, parents, hadError
   else:

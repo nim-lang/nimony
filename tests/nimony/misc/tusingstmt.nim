@@ -28,3 +28,16 @@ let y = [0.1, 0.2, 0.3]
 mtest1(c, y)
 mtest2(c, y)
 mtest3(c, y, 0)
+
+# a `using` section after a `let` section
+using
+  z: int
+
+proc test4(z) =
+  discard
+
+test4 3
+
+# `using` is not applied to a template's parameter, which stays `untyped`
+template t5(z) = discard z
+t5("s")

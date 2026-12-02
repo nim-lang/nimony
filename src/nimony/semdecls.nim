@@ -339,6 +339,70 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   ## like `SomeInteger` (#3135) or a concept.
   typ.typeKind == TypekindT or (routine notin {TemplateY, MacroY} and isTypeClass(typ))
 
+proc implicitTypevar(c: var SemContext; cls: SymId; constraint: Cursor; info: NifLineInfo): SymId =
+  ## The typevar a type class parameter type declares for the routine; the
+  ## one already declared for the same named type class `cls`.
+  result = NoSymId
+  for i in 0 ..< c.routine.implicitTypevars.len:
+    let (prev, tv) = c.routine.implicitTypevars[i]
+    if cls != NoSymId and prev == cls: result = tv
+  if result == NoSymId:
+    var input = createTokenBuf(8)
+    input.addParLe TypevarU, info
+    input.addIdent pool.strings.getOrIncl("`T" & $c.routine.implicitTypevars.len), info
+    input.addDotToken info # export marker
+    input.addDotToken info # pragmas
+    input.addSubtree constraint
+    input.addDotToken info # default
+    input.addParRi info
+    var n = beginRead(input)
+    var decl = createTokenBuf(8)
+    semLocal c, decl, n, TypevarY # declares and publishes it
+    result = readonlyCursorAt(decl, 0).childCursor.symId
+    if c.routine.implicitTypevars.len == 0:
+      inc c.routine.inGeneric
+      inc c.inGenericDefinition
+    c.routine.implicitTypevars.add (cls, result)
+
+proc implicitGenericParam(c: var SemContext; dest: var TokenBuf; written, typ: Cursor;
+                          typeStart: int; info: NifLineInfo): Cursor =
+  ## `implicitGenerics`: a parameter type that is a type class, also under
+  ## `var`/`out`/`sink`, becomes a typevar constrained by it, as if written
+  ## with a `[T]` section. Parameters naming the same type class (`SomeInteger`,
+  ## `system.SomeInteger`, a concept) share the typevar.
+  result = typ
+  let wrapper = typ.typeKind
+  let isWrapped = wrapper in {MutT, OutT, SinkT}
+  let cls = if isWrapped: typ.childCursor else: typ
+  let isTypedesc = cls.typeKind == TypekindT and cls.childCursor.typeKind == TypedescT
+  if not isTypedesc and isTypeClass(cls):
+    let name = if isWrapped and written.typeKind == wrapper: written.childCursor else: written
+    let key =
+      if cls.isSymbol: cls.symId
+      elif name.isIdent or name.isSymbol or name.exprKind == DotX: c.inlinedAlias
+      else: NoSymId
+    let tv = implicitTypevar(c, key, cls, info)
+    dest.shrink typeStart
+    if isWrapped: dest.addParLe(wrapper, info)
+    dest.addSymUse tv, info
+    if isWrapped: dest.addParRi info
+    result = typeToCursor(c, dest, typeStart)
+
+proc addImplicitTypevars(c: var SemContext; dest: var TokenBuf; typevarsAt: int) =
+  ## The typevars the parameters declared join the routine's `(typevars …)`:
+  ## from here on, and in the next phase, it is an ordinary generic routine.
+  var tv = createTokenBuf(16)
+  let explicit = readonlyCursorAt(dest, typevarsAt)
+  if explicit.isDotToken:
+    tv.addParLe TypevarsU, explicit.info
+  else:
+    tv.addSubtree explicit
+    tv.reopenLastTree 0
+  for i in 0 ..< c.routine.implicitTypevars.len:
+    tv.addSubtree tryLoadSym(c.routine.implicitTypevars[i][1]).decl
+  tv.addParRi()
+  dest.replace cursorAt(tv, 0), typevarsAt
+
 proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
                           pos: TypePos; routine: SymKind; typeStart: int;
                           info: NifLineInfo): bool =
@@ -501,11 +565,12 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             withNewScope c:
               semConstExpr c, dest, it # 4
         elif kind == ParamY and it.n.isDotToken:
-          if c.usingStmtMap.hasKey(delayed.lit):
-            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
-            dest.takeTree it.n # empty value slot
-          elif c.routine.kind in {TemplateY, MacroY}:
+          if c.routine.kind in {TemplateY, MacroY}:
+            # `using` is not applied to templates and macros (doc/language.md)
             it.typ = c.types.untypedType
+            dest.takeTree it.n # empty value slot
+          elif c.usingStmtMap.hasKey(delayed.lit):
+            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
             dest.takeTree it.n # empty value slot
           else:
             # A parameter without a type and without a default value. Produce an
@@ -546,11 +611,15 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
         let typeStart = dest.len
         let typeInfo = n.info
         let writtenType = n
+        c.inlinedAlias = NoSymId
+        c.inlinedAliasDepth = c.templCallInfos.len
         var typ = semLocalType(c, dest, n) # 3
+        if kind == ParamY and c.currentScope == c.routine.paramScope:
+          typ = implicitGenericParam(c, dest, writtenType, typ, typeStart, typeInfo)
         if kind == ParamY and isTypeclassParamType(typ, c.routine.kind):
           # A bare type class as a parameter type. `typedesc` is a meta type like
           # `untyped`/`typed` and only a template or macro may take it; any other
-          # use would be an implicit generic, which Nimony does not have.
+          # use would be an implicit generic, which only `implicitGenerics` has.
           let isMetaType = typ.typeKind == TypekindT and
             typ.childCursor.typeKind == TypedescT
           if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
@@ -1154,12 +1223,13 @@ proc hookToKind(name: string): HookKind =
   else: NoHook
 
 proc attachConverter(c: var SemContext; dest: var TokenBuf; symId: SymId;
-                     declStart, beforeExportMarker, beforeGenericParams: int; info: NifLineInfo) =
-  let root = nominalRoot(c.routine.returnType)
+                     beforeExportMarker, beforeGenericParams: int): string =
+  ## Returns the error, to be reported after the routine.
+  result = ""
+  # like a method's class, through one `ref`/`ptr`
+  let root = nominalRoot(c.routine.returnType, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features:
-    var errBuf = createTokenBuf(16)
-    buildErr c, errBuf, info, "cannot attach converter to type " & typeToString(c.routine.returnType)
-    dest.insert errBuf, declStart
+    result = "cannot attach converter to type " & typeToString(c.routine.returnType)
   else:
     c.converters.mgetOrPut(root, @[]).add(symId)
     if dest[beforeExportMarker].kind != DotToken:
@@ -1330,12 +1400,12 @@ proc handleForwardDeclarations(c: var SemContext; inputSignature: Cursor; info: 
 
 proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
                        symId: SymId; declStart, beforeExportMarker, beforeGenericParams, beforeParams: int;
-                       hk: HookKind; info: NifLineInfo; isMagic: bool): string =
-  ## Attach converters, methods, or hooks that should become methods. A
-  ## method's error is returned, to be reported after the routine.
+                       hk: HookKind; isMagic: bool): string =
+  ## Attach converters, methods, or hooks that should become methods. The
+  ## error is returned, to be reported after the routine.
   result = ""
   if kind == ConverterY:
-    attachConverter c, dest, symId, declStart, beforeExportMarker, beforeGenericParams, info
+    result = attachConverter(c, dest, symId, beforeExportMarker, beforeGenericParams)
   elif kind == MethodY:
     result = attachMethod(c, dest, symId, beforeParams, beforeGenericParams)
   elif isMagic:
@@ -1581,15 +1651,24 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         # against that generic's module and lose access to its own fields.
         c.visOwner.add VisOwner(module: pool.symModule(symId),
                                 file: info.file.uint32)
-      if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
-        c.genericInnerProcs.incl(symId)
-      let beforeParams = dest.len
+      var beforeParams = dest.len
       block:
         var pragmas = it.n
         skip pragmas # params
         skip pragmas # return type
         c.routine.isMagic = hasMagicPragma(pragmas)
+      if ImplicitGenericsFeature in c.features and kind notin {TemplateY, MacroY} and
+          not isAnon and pass != checkConceptProc:
+        # not where a type class is a constraint (template, macro) or where no
+        # generic routine can be (a proc literal, a concept's requirement)
+        c.routine.paramScope = c.currentScope
       semParams c, dest, it.n
+      if c.routine.implicitTypevars.len > 0:
+        let before = dest.len
+        addImplicitTypevars c, dest, beforeGenericParams
+        beforeParams += dest.len - before
+      if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
+        c.genericInnerProcs.incl(symId)
       let returnTypeStart = dest.len
       let returnTypeInfo = it.n.info
       var returnType = semReturnType(c, dest, it.n)
@@ -1676,7 +1755,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       var attachErr = ""
       if status in {OkNew, OkExistingFresh}:
         attachErr = attachSpecialProc(c, dest, kind, symId, declStart, beforeExportMarker,
-                          beforeGenericParams, beforeParams, hk, info,
+                          beforeGenericParams, beforeParams, hk,
                           isMagic = crucial.magic.len > 0)
       let beforeBody = dest.len
       if not it.n.isDotToken:
@@ -2129,7 +2208,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let declStart = dest.len
   var delayed = default(DelayedSym)
-  var isEnumTypeDecl = false
   var isRefPtrObj = false
   var innerObjDecl = initTokenBuf()
   var redeclared = false
@@ -2178,7 +2256,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         case n.typeKind
         of EnumT, HoleyEnumT:
           semEnumType(c, dest, n, delayed.s.name, beforeExportMarker, crucial.size)
-          isEnumTypeDecl = true
         of RefT, PtrT:
           var obj = n
           inc obj
@@ -2261,18 +2338,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     return
 
   publish c, dest, delayed.s.name, declStart
-
-  if isEnumTypeDecl and c.routine.kind != TemplateY:
-    var enumTypeDecl = tryLoadSym(delayed.s.name)
-    assert enumTypeDecl.status == LacksNothing
-    var pending = createTokenBuf()
-    genEnumToStrProc(c, pending, enumTypeDecl.decl)
-
-    var dollorProcDecl = beginRead(pending)
-    var it = Item(n: dollorProcDecl, typ: c.types.autoType)
-    # semchecking is needed for publishing signature
-    # and transforming `ret ...` into `ret result` for `controlflow.nim`
-    semExpr(c, dest, it)
 
   if isRefPtrObj:
     if c.phase > SemcheckTopLevelSyms:

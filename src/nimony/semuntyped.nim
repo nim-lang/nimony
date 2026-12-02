@@ -435,7 +435,9 @@ proc semTemplTypeDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     if isGeneric:
       closeScope c
 
-proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind) =
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
+                   routine = NoSym) =
+  ## `routine` is the kind of the routine whose parameter `n` is.
   let local = asLocal(n)
   let declStart = dest.len
   let redeclaredBefore = c.redeclared.len
@@ -451,6 +453,12 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
       # body; the actual type is inferred from the value at instantiation time
       # when semLocal processes the (auto) placeholder.
       dest.addParLe(AutoT, n.info)
+      dest.addParRi()
+      inc n
+    elif n.isDotToken and k == ParamY and routine in {TemplateY, MacroY}:
+      # a template or macro parameter without a type and without a default
+      # value is `untyped`, as `semLocal` makes it
+      dest.addParLe(UntypedT, n.info)
       dest.addParRi()
       inc n
     else:
@@ -494,7 +502,7 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
       dest.addParLe(n.cursorTagId, n.info)
       n.into ParamsU:
         while n.hasMore:
-          semTemplLocal(c, dest, n, ParamY)
+          semTemplLocal(c, dest, n, ParamY, k)
       dest.addParRi()
     else:
       takeTree dest, n # dot
@@ -507,6 +515,36 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
     closeScope c
     if isGeneric:
       closeScope c
+
+proc namesSumTypeBranch(n: Cursor): bool =
+  ## `n` is a bound label head naming a sum type's branch, or a choice or `{A, B}` holding one.
+  result = n.isSymbol and isAnumEfld(n.symId)
+  if n.exprKind in {CchoiceX, OchoiceX, CurlyX}:
+    var it = n
+    it.into:
+      while it.hasMore:
+        result = result or namesSumTypeBranch(it)
+        skip it
+
+proc semTemplOfLabels(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
+  ## The identifiers of a sum type pattern `of Br(a, b)` declare its bindings.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.exprKind in CallKinds:
+        copyInto dest, n:
+          let headStart = dest.len
+          semTemplBody c, dest, n
+          var head = cursorAt(dest, headStart)
+          let isPattern = namesSumTypeBranch(head)
+          endRead head
+          while n.hasMore:
+            if isPattern and n.isIdent:
+              inject c, n.strId
+              takeTree dest, n
+            else:
+              semTemplBody c, dest, n
+      else:
+        semTemplBody c, dest, n
 
 proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   case n.kind
@@ -622,8 +660,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
             of OfU:
               dest.addParLe(n.cursorTagId, n.info)
               n.into OfU:
-                semTemplBody c, dest, n
                 openScope c
+                semTemplOfLabels c, dest, n
                 semTemplBody c, dest, n
                 closeScope c
               dest.addParRi()

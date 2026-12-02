@@ -19,7 +19,7 @@ import ".." / lib / [symparser, nifindexes, docpaths, intrinsics]
 import nimony_model, staticmatches, symtabs, builtintypes, decls, asthelpers,
   programs, sigconcepts, sigmatch, magics, reporters, nifconfig,
   intervals, xints, typeprops, conceptcache,
-  semdata, sembasics, semchecks, semconst, semmagics, semimport, templates, sempragmas, semos, expreval, semborrow, enumtostr, derefs, sizeof, renderer,
+  semdata, sembasics, semchecks, semconst, semmagics, semimport, templates, sempragmas, semos, expreval, semborrow, derefs, sizeof, renderer,
   semuntyped, vtables_frontend, module_plugins, deferstmts, pragmacanon, exprexec, langmodes,
   features, identstyle, macro_plugin, typeallowed
 
@@ -422,28 +422,10 @@ type
     newVars: Table[SymId, SymId]
     params: ptr Table[SymId, Cursor]
     instSuffix: string
-    derived: HashSet[SymId] ## the `$` of each copied enum type: not copied
 
 proc addFreshSyms(c: var SemContext, sc: var SubsContext) =
   for _, newVar in sc.newVars:
     c.freshSyms.incl newVar
-
-proc renameEnumToStr(sc: var SubsContext; typeDecl: Cursor) =
-  ## Semchecking the copy of an enum type synthesizes the copy's `$` (named
-  ## after the copy), so the `$` sem synthesized for the original is not copied
-  ## and its uses name the copy's.
-  let decl = asTypeDecl(typeDecl)
-  if decl.name.kind == SymbolDef and decl.body.typeKind in {EnumT, HoleyEnumT}:
-    let newType = sc.newVars.getOrDefault(decl.name.symId)
-    if newType != SymId(0):
-      let orig = enumToStrSym(decl.name.symId)
-      sc.newVars[orig] = enumToStrSym(newType)
-      sc.derived.incl orig
-
-proc isDerivedDecl(sc: SubsContext; decl: Cursor): bool =
-  var name = decl
-  inc name
-  result = name.kind == SymbolDef and name.symId in sc.derived
 
 proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Cursor;
           isField = false) =
@@ -479,18 +461,13 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
       sc.newVars[s] = newDef
       dest.addSymDef(newDef, n.info)
   of TagLit:
-    if n.stmtKind == FuncS and isDerivedDecl(sc, n):
-      discard "the copy of the enum type synthesizes it again"
-    else:
-      let fld = n.substructureKind in {FldU, GfldU}
-      dest.addParLe(n.cursorTagId, n.info)
-      n.into:
-        while n.hasMore:
-          subs(c, dest, sc, n, fld)
-          skip n
-        dest.addParRi(n.endInfo)
-      if body.stmtKind == TypeS:
-        renameEnumToStr(sc, body)
+    let fld = n.substructureKind in {FldU, GfldU}
+    dest.addParLe(n.cursorTagId, n.info)
+    n.into:
+      while n.hasMore:
+        subs(c, dest, sc, n, fld)
+        skip n
+      dest.addParRi(n.endInfo)
   else:
     # classic: a real ParRi cannot happen (subtree ends are consumed by the
     # bounded scope); nifcore has no ParRi kind.
@@ -1052,7 +1029,8 @@ proc semCast(c: var SemContext; dest: var TokenBuf; it: var Item) =
     commonType c, dest, it, beforeExpr, destType
   elif destBase.isCastableType and srcBase.isCastableType:
     commonType c, dest, it, beforeExpr, destType
-  elif containsGenericParams(srcType) or containsGenericParams(destType):
+  elif containsGenericParams(srcType) or containsGenericParams(destType) or
+      srcBase.typeKind in {UntypedT, TypedT}:
     commonType c, dest, it, beforeExpr, destType
   else:
     dest.shrink beforeExpr
@@ -1746,6 +1724,10 @@ proc maybeInlineMagic(c: var SemContext; dest: var TokenBuf; res: LoadResult): b
 proc exprToType(c: var SemContext; dest: var TokenBuf; exprType: Cursor; start: int; context: TypeDeclContext; info: NifLineInfo) =
   case exprType.typeKind
   of TypedescT:
+    let named = readonlyCursorAt(dest, start)
+    if named.isSymbol and c.inlinedAlias == NoSymId and
+        c.templCallInfos.len == c.inlinedAliasDepth:
+      c.inlinedAlias = named.symId
     dest.shrink start
     var base = exprType
     base = sub(base)
@@ -1845,6 +1827,8 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
         c.buildErr dest, typ.name.info, "illegal recursion in type '" & pool.symBasename(s.name) & "'"
       else:
         # remove symbol, inline type:
+        if c.inlinedAlias == NoSymId and c.templCallInfos.len == c.inlinedAliasDepth:
+          c.inlinedAlias = s.name
         dest.shrink lastValueStart(dest)
         c.expanded.addSymUse s.name, info # for idetools
         var t = typ.body
@@ -2280,6 +2264,13 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
       endRead last
       if maybeInlineMagic(c, dest, res):
         c.expanded.addSymUse s.name, info
+        if s.kind.isRoutine and not isParameterlessRoutine(s.name):
+          # the magic's tree lacks its operands: only a call can supply them
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          c.buildErr dest, info, "magic '" & pool.symBasename(s.name) & "' must be called"
+          it.typ = c.types.autoType
+          return
     if res.status == LacksNothing:
       var n = res.decl
       if s.kind.isLocal or s.kind == EfldY:
@@ -2673,29 +2664,36 @@ proc semTry(c: var SemContext; dest: var TokenBuf; it: var Item) =
           let asStart = it.n
           it.n = sub(it.n)
           inc it.n
-          let start = dest.len
-          semExceptionType(c, dest, it)
-          var decl = createTokenBuf(8)
-          decl.addParLe(LetS, info)
-          if it.n.exprKind == PragmaxX:
-            # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
-            it.n = sub(it.n)
-            decl.takeTree it.n # name
-            decl.addEmpty() # export marker
-            decl.takeTree it.n # pragmas
+          var second = it.n
+          skip second
+          if not second.hasMore:
+            # `except as e`: `as` has the name only
+            buildErr c, dest, asStart.info, "an `except ... as` arm needs a type"
+            it.n = asStart; skip it.n
           else:
-            decl.takeTree it.n # name
-            decl.addEmpty() # export marker
-            decl.addEmpty() # pragmas
-          it.n = asStart; skip it.n
-          # the type as emitted, an error included, and not as interned: the
-          # type cache would hand back the first such error and its position
-          decl.addSubtree readonlyCursorAt(dest, start)
-          dest.shrink start
-          decl.addEmpty() # value
-          decl.addParRi()
-          var dd = beginRead(decl)
-          semLocal c, dest, dd, LetY
+            let start = dest.len
+            semExceptionType(c, dest, it)
+            var decl = createTokenBuf(8)
+            decl.addParLe(LetS, info)
+            if it.n.exprKind == PragmaxX:
+              # `Type as e {.used.}`: the pragmas go to the decl's pragma slot
+              it.n = sub(it.n)
+              decl.takeTree it.n # name
+              decl.addEmpty() # export marker
+              decl.takeTree it.n # pragmas
+            else:
+              decl.takeTree it.n # name
+              decl.addEmpty() # export marker
+              decl.addEmpty() # pragmas
+            it.n = asStart; skip it.n
+            # the type as emitted, an error included, and not as interned: the
+            # type cache would hand back the first such error and its position
+            decl.addSubtree readonlyCursorAt(dest, start)
+            dest.shrink start
+            decl.addEmpty() # value
+            decl.addParRi()
+            var dd = beginRead(decl)
+            semLocal c, dest, dd, LetY
         elif it.n.stmtKind == LetS:
           # resem the local declaration:
           semLocal(c, dest, it.n, LetY)
@@ -3340,8 +3338,8 @@ proc semSumTypeCaseOfValue(c: var SemContext; dest: var TokenBuf; it: var Item;
       if it.n.exprKind in CallKinds:
         let callStart = it.n
         it.n = sub(it.n)
-        if it.n.isIdent:
-          let branchName = it.n.strId
+        let branchName = getIdent(it.n)
+        if branchName != StrId(0):
           let efldSym = findOneofEfld(c, branchName, anum)
           if efldSym == SymId(0):
             buildErr c, dest, info, "undeclared sum type branch: " & pool.strings[branchName]
@@ -3349,7 +3347,7 @@ proc semSumTypeCaseOfValue(c: var SemContext; dest: var TokenBuf; it: var Item;
             it.n = callStart; skip it.n
             continue
           dest.addSymUse(efldSym, info)
-          inc it.n
+          skip it.n
           let ordVal = getEfldOrdinal(efldSym)
           if not ordVal.isNaN:
             if seen.containsOrIncl(ordVal):
@@ -3373,8 +3371,8 @@ proc semSumTypeCaseOfValue(c: var SemContext; dest: var TokenBuf; it: var Item;
           var firstBranchFields: seq[SumTypeBranchField] = @[]
           it.n.into: # curly
             while it.n.hasMore:
-              if it.n.isIdent:
-                let branchName = it.n.strId
+              let branchName = getIdent(it.n)
+              if branchName != StrId(0):
                 let efldSym = findOneofEfld(c, branchName, anum)
                 if efldSym == SymId(0):
                   buildErr c, dest, it.n.info, "undeclared sum type branch: " & pool.strings[branchName]
@@ -3393,7 +3391,7 @@ proc semSumTypeCaseOfValue(c: var SemContext; dest: var TokenBuf; it: var Item;
                         (otherFields.len > 0 and otherFields[0].sym != firstBranchFields[0].sym):
                       buildErr c, dest, it.n.info,
                         "branches in set pattern must come from the same `of` declaration"
-              inc it.n
+              skip it.n
           if firstEfld != SymId(0):
             var fieldIdx = 0
             while it.n.hasMore:
@@ -4131,27 +4129,30 @@ proc semFor(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
 proc semReturn(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
-  takeInto dest, it.n:
-    if c.routine.kind == NoSym:
-      buildErr c, dest, info, "`return` only allowed within a routine"
-    if it.n.isDotToken:
-      # Templates have no `result` symbol — the `return` is text-substituted
-      # into the caller, so the meaning depends on the caller's signature.
-      # Preserve the dot and let template expansion resolve it. An iterator's
-      # return type is what it yields: it has no `result` to return either.
-      if c.routine.kind notin {TemplateY, IteratorY} and c.routine.returnType.typeKind != VoidT:
-        dest.addSymUse c.routine.resId, info
-        inc it.n # skips the dot
+  if c.routine.kind == NoSym:
+    # no routine: there is no `result` and no return type to check against
+    buildErr c, dest, info, "`return` only allowed within a routine"
+    skip it.n
+  else:
+    takeInto dest, it.n:
+      if it.n.isDotToken:
+        # Templates have no `result` symbol — the `return` is text-substituted
+        # into the caller, so the meaning depends on the caller's signature.
+        # Preserve the dot and let template expansion resolve it. An iterator's
+        # return type is what it yields: it has no `result` to return either.
+        if c.routine.kind notin {TemplateY, IteratorY} and c.routine.returnType.typeKind != VoidT:
+          dest.addSymUse c.routine.resId, info
+          inc it.n # skips the dot
+        else:
+          takeTree dest, it.n
       else:
-        takeTree dest, it.n
-    else:
-      var a = Item(n: it.n, typ: c.routine.returnType)
-      # `return` within a template refers to the caller, so
-      # we allow any type here:
-      if c.routine.kind == TemplateY:
-        a.typ = c.types.autoType
-      semExpr c, dest, a
-      it.n = a.n
+        var a = Item(n: it.n, typ: c.routine.returnType)
+        # `return` within a template refers to the caller, so
+        # we allow any type here:
+        if c.routine.kind == TemplateY:
+          a.typ = c.types.autoType
+        semExpr c, dest, a
+        it.n = a.n
   producesNoReturn c, dest, info, it.typ
 
 proc semRaise(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -4461,6 +4462,15 @@ proc semSuspend(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = c.types.voidType
   commonType c, dest, it, beforeExpr, expected
 
+proc keepUntypedConstr(c: var SemContext; dest: var TokenBuf; it: var Item;
+                       exprStart: int; kind: ExprKind) =
+  ## An element typed by a template parameter (`untyped`, `typed`) has its type
+  ## only at expansion: the constructor stays untyped and is checked there.
+  let expected = it.typ
+  dest.retagAt(exprStart, kind)
+  it.typ = c.types.untypedType
+  commonType c, dest, it, exprStart, expected
+
 type ArrayConstrContext = object
   firstKeyType: TypeCursor
   currentIndex: xint
@@ -4582,6 +4592,9 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
   it.n = elem.n
   dest.addParRi(it.n.endInfo)
   it.n = bracketStart; skip it.n
+  if elem.typ.typeKind in {UntypedT, TypedT} and ctx.firstKeyType.typeKind == AutoT:
+    keepUntypedConstr c, dest, it, exprStart, BracketX
+    return
   let typeStart = dest.len
   dest.buildTree ArrayT, info:
     dest.addSubtree elem.typ
@@ -4700,7 +4713,8 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
         # also do not expect it from subsequent elements
         removeModifier(elem.typ)
         freshElemType = false
-  if containsGenericParams(elem.typ):
+  let hasMeta = elem.typ.typeKind in {UntypedT, TypedT}
+  if hasMeta or containsGenericParams(elem.typ):
     discard
   elif not isOrdinalType(elem.typ, allowEnumWithHoles = true):
     c.buildErr dest, elemInfo, "set element type must be ordinal"
@@ -4713,6 +4727,9 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
   it.n = elem.n
   dest.addParRi(it.n.endInfo)
   it.n = curlyStart; skip it.n
+  if hasMeta:
+    keepUntypedConstr c, dest, it, exprStart, CurlyX
+    return
   let typeStart = dest.len
   dest.buildTree SetT, info:
     dest.addSubtree elem.typ
@@ -4837,6 +4854,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
     expected = sub(expected) # skip tag, now at fields
   let named = it.n.substructureKind == KvU
   var allTypes = not named
+  var hasMeta = false
   var typ = createTokenBuf(32)
   typ.addParLe(TupleT, it.n.info)
   while it.n.hasMore:
@@ -4881,6 +4899,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
       # do not save modifier in tuple type unless it was annotated as such
       removeModifier(elem.typ)
     allTypes = allTypes and elem.typ.typeKind == TypedescT
+    hasMeta = hasMeta or elem.typ.typeKind in {UntypedT, TypedT}
     typ.addSubtree elem.typ # type
     if named:
       # should be KvX
@@ -4890,6 +4909,9 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
   dest.addParRi(it.n.endInfo)
   it.n = tupStart; skip it.n
   typ.addParRi()
+  if hasMeta:
+    keepUntypedConstr c, dest, it, exprStart, TupX
+    return
   if allTypes:
     # An unnamed tuple of types denotes a tuple type, as in `(int, float)`
     var tupleType = createTokenBuf(typ.len)
@@ -5696,8 +5718,14 @@ proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
   it.n = sub(it.n)
   if it.n.isIdent:
     block sumTypeCheck:
-      let efldSym = findOneofEfld(c, it.n.strId)
+      var efldSym = findOneofEfld(c, it.n.strId)
       if efldSym != SymId(0):
+        # where a sum type is expected, `Ok(...)` names that type's `Ok` if it
+        # is in scope, not the first `Ok` in scope:
+        let st = findSumTypeInfo(expected)
+        if st.valid:
+          let own = findOneofEfld(c, it.n.strId, st.discrimType.symId)
+          if own != SymId(0): efldSym = own
         var inferredExpected = expected
         if expected.typeKind == AutoT:
           # Try to infer generic type parameters from field values:
@@ -6523,7 +6551,14 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           skip it.n
         of ErrT:
           dest.takeTree it.n
-        of ObjectT, EnumT, HoleyEnumT, AnumT, DistinctT, ConceptT, ClosureTupleT:
+        of ObjectT, EnumT, HoleyEnumT, AnumT, DistinctT:
+          if sub(it.n).hasMore:
+            buildErr c, dest, it.n.info, "expression expected"
+            skip it.n
+          else:
+            # a bare `object`/`enum`/`distinct` is a type class (`T is object`)
+            semLocalTypeExpr c, dest, it
+        of ConceptT, ClosureTupleT:
           buildErr c, dest, it.n.info, "expression expected"
           skip it.n
         of IntT, FloatT, CharT, BoolT, UIntT, VoidT, NiltT, AutoT, SymkindT,
