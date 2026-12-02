@@ -1081,6 +1081,8 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Both kinds of iter are pre-lowered (see `preLowerIter`); a capture-free
   ## one just gets the walk without the env prologue.
   let iterSym = n.childCursor.symId
+  if c.procStack.len == 0:
+    c.currentProc = c.procEnvs.getOrDefault(iterSym)   # pass 1's state for this root
   let captures = c.closureProcs.contains(iterSym)
   if captures:
     # Pass 1 found captures in this body: tell coro_transform to grow the
