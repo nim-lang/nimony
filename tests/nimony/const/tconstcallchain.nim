@@ -39,3 +39,10 @@ proc mkEnum(): array[E1, int] = [7, 8]
 const low3 = mkLow()
 const byEnum = mkEnum()
 echo low3[3], low3[5], byEnum[e1], byEnum[e2]
+
+# A called proc named like a module: the module symbol the name also finds is
+# not copied as a declaration.
+proc system(x: int): int = x
+proc viaSystem(): int = system(4)
+const sys = viaSystem()
+echo sys
