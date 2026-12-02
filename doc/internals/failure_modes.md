@@ -225,7 +225,8 @@ condition 1 asks for, and both are hardened so that a failed allocation leaves a
 usable object behind.
 
 **A string becomes the OOM cookie.** `strOom` installs `"\nD^OOM\0"` packed
-inline -- an ordinary 7-byte short string -- and `isOom` detects it. Every
+inline -- an ordinary 7-byte short string (`"\nD\0"`, 3 bytes, on a 32-bit
+target) -- and `isOom` detects it. Every
 allocation site in `stringimpl.nim` is guarded, and the site that grows an
 existing heap string releases the old block through `arcDec` before installing
 the cookie: dropping the pointer would leak a block at the one moment memory is

@@ -3,12 +3,14 @@
 # unlike `new`, a failed string or seq operation yields a value the program can
 # inspect and carry on with.
 #
-# For a string that value is the `"\nD^OOM\0"` cookie packed inline (length 7),
-# which `isOom` detects. `-d:nimMaxHeap=1 -d:nimHardenOutOfMem` (see
-# `nimony.args`) is what makes the failure reachable: a single request far above
-# the cap fails no matter how the allocator rounds sizes, which is what keeps
-# this test deterministic.
+# For a string that value is the `"\nD^OOM\0"` cookie packed inline (length 7;
+# `"\nD\0"`, length 3, on a 32-bit target), which `isOom` detects.
+# `-d:nimMaxHeap=1 -d:nimHardenOutOfMem` (see `nimony.args`) is what makes the
+# failure reachable: a single request far above the cap fails no matter how the
+# allocator rounds sizes, which is what keeps this test deterministic.
 import std / [syncio]
+
+const Cookie = if sizeof(int) == 8: "\nD^OOM\0" else: "\nD\0"
 
 proc main() =
   # Short strings live inline. No allocation, so never the cookie.
@@ -19,15 +21,15 @@ proc main() =
   # 2 MB against a 1 MB budget: must fail.
   let big = newString(2_000_000)
   echo "big oom=", isOom(big)
-  echo "big len=", big.len
-  echo "cookie: ", big[1], big[2], big[3], big[4], big[5]
+  echo "big len ok=", big.len == Cookie.len
+  echo "cookie ok=", big == Cookie
   echo "thread saw oom=", threadOutOfMem()
 
   # The cookie is an ordinary short string, so the program keeps working with
   # it -- including appending, which grows a fresh string out of it.
   var revived = big
   revived.add "!"
-  echo "revived len=", revived.len, " oom=", isOom(revived)
+  echo "revived len ok=", revived.len == Cookie.len + 1, " oom=", isOom(revived)
 
   # A growth that cannot be satisfied must leave the seq exactly as it was.
   # Before this was hardened a failed `realloc` nilled `data` and set `len = 0`,
