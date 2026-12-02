@@ -55,6 +55,9 @@ Options:
                            --emit-obj): the entry proc is CALLED as `main`, and an
                            `importc` binds to libc (Windows: an `importc` without
                            `dynlib` is left to the linker)
+  --strict                 reject ill-typed Leng: an operand whose integer type
+                           differs from what its node states (Leng has no implicit
+                           integer conversion; see core/lengcheck.nim)
   -a:arch, --arch:arch     legacy combined form: arm64 | x64 | linux_arm64 |
                            win_x64 (cannot be mixed with --os/--cpu)
   -h, --help               show this help
@@ -136,23 +139,23 @@ proc archOf(os, cpu: string): string =
          QuitFailure)
 
 proc run(input, output, arch: string; board: layout.Layout; crt: bool;
-         facts: seq[string]) =
+         facts: seq[string]; strict: bool) =
   # One shared tag pool across the main module and any foreign modules the
   # program model loads on demand, so tag ordinals (hence stmtKind/typeKind
   # decoding) line up across modules.
   let tags = createLengTagPool()
   var buf = parseFromFile(input, sharedTags = tags)
   let code = case arch
-             of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts)
-             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts)
-             of "freebsd_x64": generateX64(buf, input, tags, crtEntry = crt, freebsd = true, facts = facts)
-             of "arm64", "aarch64", "": generateA64(buf, input, tags, facts = facts)
-             of "linux_arm64", "linux_aarch64": generateA64(buf, input, tags, linux = true, crtEntry = crt, facts = facts)
+             of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict)
+             of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict)
+             of "freebsd_x64": generateX64(buf, input, tags, crtEntry = crt, freebsd = true, facts = facts, strict = strict)
+             of "arm64", "aarch64", "": generateA64(buf, input, tags, facts = facts, strict = strict)
+             of "linux_arm64", "linux_aarch64": generateA64(buf, input, tags, linux = true, crtEntry = crt, facts = facts, strict = strict)
              of "cortex_m", "cortexm", "thumbm":
-               generateCortexM(buf, input, tags, board, facts)
-             of "avr": generateAvr(buf, input, tags, facts)
+               generateCortexM(buf, input, tags, board, facts, strict)
+             of "avr": generateAvr(buf, input, tags, facts, strict)
              of "riscv32", "rv32":
-               generateRv32(buf, input, tags, board, facts)
+               generateRv32(buf, input, tags, board, facts, strict)
              else: quit("arkham: unknown --arch:" & arch, QuitFailure)
   onRaiseQuit writeFile(output, code)
 
@@ -161,6 +164,7 @@ proc main() =
   var facts: seq[string] = @[]
   var board = Layout()
   var crt = false
+  var strict = false
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -173,6 +177,7 @@ proc main() =
       of "cpu": cpu = val
       of "plat": facts.add val
       of "crt": crt = true
+      of "strict": strict = true
       of "layout":
         board = parseLayout(val)
         let bad = layout.validate(board)
@@ -198,7 +203,7 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
-  run(input, output, arch, board, crt, facts)
+  run(input, output, arch, board, crt, facts, strict)
   when defined(arkhamTempDbg): dumpTempStats()
 
 when isMainModule:

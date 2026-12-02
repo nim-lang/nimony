@@ -21,7 +21,7 @@
   (stmts
    (ret
     (add
-     (i 64)c.0 40))))
+     (i 64)(conv (i 64) c.0) 40))))
  (proc :main.0
   (params)
   (i 32)
@@ -31,4 +31,4 @@
    (var :x.0 .
     (i 64)
     (call f.0 2))
-   (call exit.0 x.0))))(.index)
+   (call exit.0 (conv (i 32) x.0)))))(.index)

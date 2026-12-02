@@ -26,5 +26,5 @@
    (asgn
     (dot gobj.0 v.0 0)42)
    (call exit.0
-    (dot
-     (deref gp.0)v.0 0)))))(.index)
+    (conv (i 32) (dot
+     (deref gp.0)v.0 0))))))(.index)

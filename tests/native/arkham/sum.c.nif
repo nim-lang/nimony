@@ -27,4 +27,4 @@
      (asgn i.0
       (sub
        (i 64)i.0 1))))
-   (call exit.0 s.0))))(.index)
+   (call exit.0 (conv (i 32) s.0)))))(.index)

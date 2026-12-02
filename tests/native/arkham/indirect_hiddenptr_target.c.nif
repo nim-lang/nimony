@@ -105,8 +105,8 @@
     (call probe.0
      (addr m.0)10))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)res.0
      (mul
       (i 64)
-      (dot ctx.0 counter.0 0)100))))))
+      (dot ctx.0 counter.0 0)100)))))))

@@ -34,4 +34,4 @@
    (var :r.0 .
     (i 64)
     (call fconv.0 21))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

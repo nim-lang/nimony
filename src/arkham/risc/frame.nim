@@ -595,6 +595,11 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
   if c.kind != TagLit: return                 # (params) is `.` → no parameters
   # THE plan (see abi.nim): register indices below read it — no local counting.
   let plan = planCall(g.md, paramSlots(g.prog, c), retByRef = false)
+  # A proc foreign code may call (a C convention, `isCConvProc`) receives a narrow
+  # integer whose upper bits AAPCS64 leaves unspecified (`mov w0, #-5` zeroes the
+  # top half of x0); arkham's own callers pass the extended form. `extendTo` is a
+  # no-op at the register width, so a 32-bit target pays nothing for a `cint`.
+  let foreignEntry = isCConvProc(g.prog, decl)
   var pIdx = 0
   c.into:                                     # into (params …)
     while c.hasMore:
@@ -712,6 +717,10 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
         case loc.kind
         of InReg:
           g.movReg(loc.r, g.md.gprAt(pl))
+          if foreignEntry:
+            let sl = slotOf(g.prog, typeCur)
+            if sl.kind in {AInt, AUInt, ABool} and sl.size * 8 < wordBits():
+              g.extendTo(loc.r, sl.size * 8, signed = sl.kind == AInt)
         else: raiseAssert "arkham v1: stack-resident parameter: " & g.spelling(nm)
 
 proc emitSignature*(g: var CodeGen; decl: Cursor; tail: openArray[AsmSlot] = []) =

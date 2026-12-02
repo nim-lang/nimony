@@ -26,4 +26,4 @@
      (lt 5 u.0)
      (stmts
       (asgn r.0 1))))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

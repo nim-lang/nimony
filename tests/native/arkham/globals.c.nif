@@ -26,5 +26,5 @@
   (stmts
    (call bump.0)
    (call exit.0
-    (add
-     (i 64)g.0 h.0)))))(.index)
+    (conv (i 32) (add
+     (i 64)g.0 h.0))))))(.index)

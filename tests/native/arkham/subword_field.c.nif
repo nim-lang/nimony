@@ -26,7 +26,7 @@
    (asgn
     (dot s.0 a.0)40)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
-     (dot s.0 a.0)
-     (dot s.0 c.0))))))(.index)
+     (conv (i 64) (dot s.0 a.0))
+     (conv (i 64) (dot s.0 c.0))))))))(.index)

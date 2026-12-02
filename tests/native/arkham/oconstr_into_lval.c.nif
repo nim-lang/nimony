@@ -29,9 +29,9 @@
      (kv px.0 40)
      (kv py.0 2)))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (dot
       (at arr.0 1)px.0)
      (dot
-      (at arr.0 1)py.0))))))(.index)
+      (at arr.0 1)py.0)))))))(.index)

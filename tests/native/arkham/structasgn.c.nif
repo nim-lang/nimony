@@ -38,7 +38,7 @@
     (dot b.0 z.0)999)
    (asgn b.0 a.0)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (dot b.0 x.0)
-     (dot b.0 y.0))))))(.index)
+     (dot b.0 y.0)))))))(.index)

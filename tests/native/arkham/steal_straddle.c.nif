@@ -53,11 +53,11 @@
       (add
        (i 64)h2.0 h3.0))))
    (call exit.0
-    (mod
+    (conv (i 32) (mod
      (i 64)
      (add
       (i 64)r.0
       (add
        (i 64)s2.0
        (add
-        (i 64)s2b.0 s3.0)))256)))))(.index)
+        (i 64)s2b.0 s3.0)))256))))))(.index)

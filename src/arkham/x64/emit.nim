@@ -1598,7 +1598,8 @@ proc directCallTarget*(g: var CodeGen; fsym: SymId): CallTarget =
         while d.hasMore: skip d
       g.callTarget[fsym] = CallTarget(
         indirect: true, asmName: fsym, retType: g.indirectRetType(si.decl),
-        foreignAbi: isForeignAbiProctype(g.prog, proctype))
+        foreignAbi: isForeignAbiProctype(g.prog, proctype),
+        foreignResult: isCConvProctype(g.prog, proctype))
     else:
       g.callTarget[fsym] = foreignCallTarget(g.prog, fsym)
   g.callTarget.getOrQuit(fsym)

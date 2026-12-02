@@ -118,4 +118,4 @@
      (sub
       (i 64)
       (at t.0 0)131586)))
-   (call exit.0 acc.0))))(.index)
+   (call exit.0 (conv (i 32) acc.0)))))(.index)

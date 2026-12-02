@@ -45,7 +45,7 @@
     (addr
      (at src.0 0))16)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (at dst.0 0)
-     (at dst.0 1))))))(.index)
+     (at dst.0 1)))))))(.index)

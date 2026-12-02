@@ -39,7 +39,7 @@
     (conv Inner.0
      (dot h.0 w.0 0)))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (dot back.0 x.0 0)
-     (dot back.0 y.0 0))))))(.index)
+     (dot back.0 y.0 0)))))))(.index)

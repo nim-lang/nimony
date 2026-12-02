@@ -72,9 +72,12 @@ type
                              ## does not import it. See `checkImportLib`.
     foreignAbi*: bool        ## the callee is FOREIGN code reached through a pointer, so
                              ## the call marshals by the platform convention rather than
-                             ## arkham's own. Only a `stdcall` proctype on Windows sets
+                             ## arkham's own. Only a C-convention proctype on Windows sets
                              ## it (see `isForeignAbiProctype`) — how `winlean`'s
                              ## `dynlib` imports are called.
+    foreignResult*: bool     ## the callee may be FOREIGN code (an indirect call through
+                             ## a C-convention proctype, `isCConvProctype`), so a narrow
+                             ## integer result has undefined upper bits and is re-extended.
 
   InstrTarget* = object
     ## How to lower an `(instr SYM …)`. Unlike `CallTarget` there is no asm symbol,
@@ -113,6 +116,8 @@ type
     sysNrA64*: int           ## AArch64 number (`-1` if none on that arch)
 
   Program* = object
+    strictLeng*: bool                       ## `arkham --strict`: reject implicit integer
+                                            ## conversions in the input (`lengcheck`)
     facts*: seq[string]                     ## platform facts (`--os`/`--cpu`/`--plat`):
                                             ## an `(ite (defined "a" ...) T E)` is only
                                             ## its taken arm (`nifcdecl.platformArm`)
@@ -661,35 +666,65 @@ proc tvarsInOrder*(p: Program): seq[(SymId, Cursor)] =
 proc resolveType*(p: var Program; c: Cursor): Cursor
 proc slotOf*(p: var Program; c: Cursor): AsmSlot
 
-proc hasStdcallPragma(c: Cursor): bool =
-  ## Does the `(pragmas …)` node at `c` name the `stdcall` calling convention?
+proc hasCConvPragma(c: Cursor): bool =
+  ## Does the `(pragmas …)` node at `c` name a C calling convention — any of them
+  ## but `nimcall`? A convention pragma is how Leng says who is on the OTHER side of
+  ## a call: `nimcall` (and a closure's, which lowers to it) is arkham's own, so both
+  ## ends are code arkham generated; `cdecl`, `stdcall`, `noconv`, … are C's, so one
+  ## end may be code arkham never saw. On x86-64 every one of them denotes the same
+  ## ABI — the platform's.
   result = false
   if c.substructureKind != PragmasU: return false
   var pc = c
   pc.into:
     while pc.hasMore:
-      if pc.kind == TagLit and pc.callConvKind == Stdcall: return true
+      if pc.kind == TagLit and pc.callConvKind notin {NoCallConv, Nimcall}: return true
       skip pc
 
-proc isForeignAbiProctype*(p: Program; c: Cursor): bool =
-  ## Does a call THROUGH this `(proctype . Params RetType Pragmas)` leave the image?
-  ##
-  ## Only on Windows, and only for a `stdcall` proctype — which is how nimony spells
-  ## "this is a Windows API entry point". It matters because arkham's own convention
-  ## is SysV whatever the OS (see `generateX64`), so a pointer to foreign code is the
-  ## one indirect call that must be marshalled the Win64 way. `std/windows/winlean`
-  ## reaches its `dynlib` imports exactly like this: each is a function-pointer global
-  ## that `GetProcAddress` fills in, so the call site has only the proctype to go on.
+proc isCConvProctype*(p: Program; c: Cursor): bool =
+  ## Does this `(proctype . Params RetType Pragmas)` point at code that may be
+  ## FOREIGN — a C convention (see `hasCConvPragma`)? On every OS such a callee
+  ## owes arkham only the low bits of a narrow integer result: neither SysV, Win64
+  ## nor AAPCS64 defines the rest of the register, while arkham keeps a sub-word
+  ## integer EXTENDED to the full register (`sameRegRepr`).
   result = false
-  if not p.windows: return false
   var t = c
   if t.kind != TagLit or t.typeKind != ProctypeT: return false
   t.into:
     skip t                                    # the name slot (a proctype carries none)
     skip t                                    # params
     skip t                                    # return type
-    if t.hasMore and hasStdcallPragma(t): return true
+    if t.hasMore and hasCConvPragma(t): return true
     while t.hasMore: skip t
+
+proc isCConvProc*(p: Program; decl: Cursor): bool =
+  ## The definition-side mirror of `isCConvProctype`: may FOREIGN code call INTO
+  ## this `(proc :name Params RetType Pragmas Body)`? Then its narrow integer
+  ## parameters arrive with undefined upper bits and must be re-extended.
+  result = false
+  var c = decl
+  c.into:
+    inc c                                     # the proc's name
+    skip c                                    # params
+    skip c                                    # return type
+    if c.hasMore and hasCConvPragma(c): return true
+    while c.hasMore: skip c
+
+proc isForeignAbiProctype*(p: Program; c: Cursor): bool =
+  ## Does a call THROUGH this `(proctype . Params RetType Pragmas)` leave the image?
+  ##
+  ## Only on Windows, and only for a C-convention proctype (`isCConvProctype`). It
+  ## matters because arkham's own convention is SysV whatever the OS (see
+  ## `generateX64`), so a pointer to foreign code is the one indirect call that must
+  ## be marshalled the Win64 way. `std/windows/winlean` reaches its `dynlib` imports
+  ## exactly like this: each is a function-pointer global that `GetProcAddress`
+  ## fills in, so the call site has only the proctype to go on.
+  ##
+  ## This used to ask for `stdcall` only. A `cdecl` proctype is the same thing on
+  ## x86-64 — the platform ABI — and is how a library loaded by hand is called:
+  ## `cast[proc (…) {.cdecl.}](GetProcAddress(…))` put its arguments in rdi/rsi
+  ## while the DLL read rcx/rdx (nim-lang/nimony#3304).
+  p.windows and isCConvProctype(p, c)
 
 proc isWin64AbiProc*(p: Program; decl: Cursor): bool =
   ## Does the OS call INTO this `(proc :name Params RetType Pragmas Body)`?
@@ -697,22 +732,16 @@ proc isWin64AbiProc*(p: Program; decl: Cursor): bool =
   ## The mirror of `isForeignAbiProctype`, and the half that was missing: that one
   ## answers "arkham calls OUT through this pointer, so marshal Win64", this one
   ## answers "something outside the image calls this proc, so RECEIVE Win64". A
-  ## `stdcall` proc DEFINITION is the only shape that can happen — `CreateThread`'s
-  ## start routine, a window procedure, any callback handed to the OS.
+  ## C-convention proc DEFINITION is that shape — `CreateThread`'s start routine, a
+  ## window procedure, a `qsort` comparator, any callback handed to foreign code.
+  ## It must agree with `isForeignAbiProctype`, or a callback stored in a `cdecl`
+  ## proctype would be sent one convention and receive the other.
   ##
   ## Without it such a proc was generated like every other: its parameters read out
   ## of arkham's own SysV arrival registers while Windows had put them in rcx/rdx/…
   ## Nothing diagnosed that, because a proc definition and a proctype are different
   ## nodes and only the latter was asked the question.
-  result = false
-  if not p.windows: return false
-  var c = decl
-  c.into:
-    inc c                                     # the proc's name
-    skip c                                    # params
-    skip c                                    # return type
-    if c.hasMore and hasStdcallPragma(c): return true
-    while c.hasMore: skip c
+  p.windows and isCConvProc(p, decl)
 
 const FullSigAggrByRefThreshold = 16
   ## The SysV/AAPCS64 by-value aggregate threshold (both targets use 16). Aggregates

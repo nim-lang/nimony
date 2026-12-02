@@ -32,4 +32,4 @@
      (i 64)
      (mul
       (i 64)q.0 10)r.0))
-   (call exit.0 x.0))))(.index)
+   (call exit.0 (conv (i 32) x.0)))))(.index)

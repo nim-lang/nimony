@@ -126,5 +126,5 @@
     (dot n0.0 next.0 0)
     (addr n1.0))
    (call exit.0
-    (call chain.0
-     (addr n0.0)1 2 3 4 5)))))(.index)
+    (conv (i 32) (call chain.0
+     (addr n0.0)1 2 3 4 5))))))(.index)

@@ -8,7 +8,7 @@
    (exportc "main"))
   (stmts
    (ret
-    (sub
+    (conv (i 32) (sub
      (i 64)200
      (sub
       (i 64)17
@@ -35,4 +35,4 @@
                 (sub
                  (i 64)19
                  (sub
-                  (i 64)11 5))))))))))))))))))(.index)
+                  (i 64)11 5)))))))))))))))))))(.index)

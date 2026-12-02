@@ -20,27 +20,27 @@
     (i 64)7)
    (var :r.0 .
     (i 64)
-    (lt a.0 b.0))
+    (conv (i 64) (lt a.0 b.0)))
    (asgn r.0
     (add
      (i 64)r.0
-     (eq a.0 3)))
+     (conv (i 64) (eq a.0 3))))
    (asgn r.0
     (add
      (i 64)r.0
-     (and
+     (conv (i 64) (and
       (lt a.0 b.0)
-      (neq b.0 3))))
+      (neq b.0 3)))))
    (asgn r.0
     (add
      (i 64)r.0
-     (or
+     (conv (i 64) (or
       (le b.0 a.0)
-      (eq a.0 3))))
+      (eq a.0 3)))))
    (asgn r.0
     (mul
      (i 64)r.0 10))
    (asgn r.0
     (add
      (i 64)r.0 2))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

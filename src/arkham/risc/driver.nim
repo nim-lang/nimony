@@ -26,6 +26,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     regbind, 
                     layout, stress]
 import machine_a64 as machine
+import "../core" / lengcheck
 from machine_cortexm import nil
 from machine_rv32 import nil
 import emit, value, frame, stmt, asmproc
@@ -97,6 +98,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
       skip pc; skip pc; skip pc
       if pc.stmtKind == StmtsS: g.recordSymTypes(pc)
       while pc.hasMore: skip pc
+  if g.prog.strictLeng:                         # `--strict`, see `lengcheck`
+    checkOperandTypes(g.typeCtx, info.decl)
   # The pre-pass allocates HOMES only (decl walk); every expression decision is
   # made inline by the fused emitters at the point of emission. The `(at base
   # idx scratch)` stride scratch is a pick-time reservation inside the fused
@@ -244,7 +247,8 @@ proc genTvar*(g: var CodeGen; name: SymId; decl: Cursor) =
     while c.hasMore: skip c
 
 proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
-                      board = layout.Layout(); facts: seq[string] = @[]): string =
+                      board = layout.Layout(); facts: seq[string] = @[];
+                      strict = false): string =
   ## Compile a parsed Leng module to Cortex-M (ARMv7E-M) asm-NIF, which nifasm's
   ## `cortex_m` target assembles into a bare-metal firmware image.
   ##
@@ -267,6 +271,7 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.oneThread = not board.given or board.slotCount <= 1
   g.ab.arch = "m"                  # no BodyLib entries apply to this target yet
   g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts)
+  g.prog.strictLeng = strict
   cortexm.rejectUnsupported(g)
   g.adoptProgram()
   g.ab.tree StmtsA64:
@@ -337,7 +342,8 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   result = g.ab.render("." & g.prog.thisModuleSuffix)
 
 proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
-                   board = layout.Layout(); facts: seq[string] = @[]): string =
+                   board = layout.Layout(); facts: seq[string] = @[];
+                   strict = false): string =
   ## Compile a parsed Leng module to RV32IMAFD asm-NIF, which nifasm's `riscv32`
   ## target assembles into a bare-metal firmware image.
   ##
@@ -361,6 +367,7 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                  else: rv32.DefaultStackTop
   g.ab.arch = "rv32"               # no BodyLib entries apply to this target yet
   g.prog = collect(buf, inputPath, tags, darwin = false, facts = facts)
+  g.prog.strictLeng = strict
   # No `rv32.rejectUnsupported` twin of `cortexm.rejectUnsupported`: RV32IMAFD
   # has both float precisions, hardware divide and self-ordering atomics, so what
   # it lacks is refused per intrinsic (`BitScanOps`, narrow atomics) instead.
@@ -403,7 +410,8 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   result = g.ab.render("." & g.prog.thisModuleSuffix)
 
 proc generateA64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
-                  linux = false; crtEntry = false; facts: seq[string] = @[]): string =
+                  linux = false; crtEntry = false; facts: seq[string] = @[];
+                  strict = false): string =
   ## Compile a parsed Leng module to AArch64 asm-NIF text — Darwin/Mach-O by
   ## default, or Linux/ELF when `linux` (svc-based syscalls, static, no dyld/TLV),
   ## which `nifasm`'s `linux_arm64` target assembles to a qemu-runnable ELF.
@@ -422,6 +430,7 @@ proc generateA64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.ab.arch = "a64"                # BodyLib entries this target may splice
   g.prog = collect(buf, inputPath, tags, darwin = not linux, crtEntry = crt,
                    facts = facts)
+  g.prog.strictLeng = strict
   g.adoptProgram()
   g.ab.tree StmtsA64:
     g.ab.tree ArchD: g.ab.ident (if linux: "linux_arm64" else: "arm64")

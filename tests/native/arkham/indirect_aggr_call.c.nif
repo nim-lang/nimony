@@ -52,4 +52,4 @@
    (var :res.0 .
     (i 64)
     (call apply.0 sumBox.0 inp.0))
-   (call exit.0 res.0))))(.index)
+   (call exit.0 (conv (i 32) res.0)))))(.index)

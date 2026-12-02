@@ -307,6 +307,16 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
   # THE plan (see abi.nim): register indices / name ordinals below read it.
   # rdi = hidden result ptr for a >16B return; floats consume xmm0–7, not GPRs.
   let plan = planCall(g.entryMd, paramSlots(g.prog, c), g.retIndirect)
+  # A proc foreign code may call (a C convention, `isCConvProc`) receives a narrow
+  # integer with UNDEFINED upper bits: `mov edi, -5` is how gcc passes `-5` to an
+  # `int` parameter, and it zeroes rdi's upper half. arkham's own callers pass the
+  # extended form (`sameRegRepr`), so only these entries re-extend.
+  let foreignEntry = isCConvProc(g.prog, decl)
+  template normalizeNarrow(r: Reg; t: Cursor) =
+    if foreignEntry:
+      let sl = slotOf(g.prog, t)
+      if sl.kind in {AInt, AUInt, ABool} and sl.size < 8:
+        g.extendTo(r, sl.size * 8, signed = sl.kind == AInt)
   var pIdx = 0
   c.into:
     while c.hasMore:
@@ -414,6 +424,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
           # kills the binding then. In a LEAF proc no call fires, so it never flushes and
           # the binding persists for the whole body — the existing leaf behavior.
           g.argResidentParams.add (argReg, g.rb.boundName(argReg))
+          normalizeNarrow(argReg, typeCur)
         elif loc.kind == InReg:
           # Relocated to a callee-saved or caller-save volatile home. The signature
           # binds argReg to `pN.0`, so the relocation move must *read* it by name (a
@@ -432,6 +443,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
           # The pops are the only thing that needed the register raw, and `framePop`
           # now kills whatever is bound to a frame register just before them.
           g.emRegLocalVar(nm, loc.r, typeCur)
+          normalizeNarrow(loc.r, typeCur)
         elif loc.kind == NamedStack and loc.typ.kind != AFloat:
           # an address-taken / spilled scalar param: declare its `(s)` slot and spill the
           # incoming argument register into it so `addr`/loads/stores work. Type the slot

@@ -90,7 +90,7 @@
      (addr v.0)3 0))
    (instr tf.0 0)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)old.0
      (add
-      (i 64)ored.0 newv.0))))))(.index)
+      (i 64)ored.0 newv.0)))))))(.index)

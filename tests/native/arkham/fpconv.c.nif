@@ -71,4 +71,4 @@
        (f 64)d.0 -0.0))
      (stmts
       (call exit.0 14))))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

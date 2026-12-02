@@ -22,6 +22,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     regbind]
 import machine as machine_x64
 import emit, value, frame, stmt, asmproc
+import "../core" / lengcheck
 import asmproc
 
 let nrvoDisabled = existsEnv("ARKHAM_NO_NRVO")
@@ -134,6 +135,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
       skip pc                                      # pragmas
       if pc.stmtKind == StmtsS: g.recordSymTypes(pc)
       while pc.hasMore: skip pc                    # drain (body + any trailing)
+  if g.prog.strictLeng:                         # `--strict`, see `lengcheck`
+    checkOperandTypes(g.typeCtx, info.decl)
   # The pre-pass allocates HOMES only (decl walk); every expression decision is
   # made inline by the fused emitters at the point of emission. The x64 stride
   # scratch comes from emit-time staging (takeLvalStride).
@@ -286,7 +289,7 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
 
 proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   windows = false; crtEntry = false; freebsd = false;
-                  facts: seq[string] = @[]): string =
+                  facts: seq[string] = @[]; strict = false): string =
   ## Compile a parsed Leng module to x86-64 asm-NIF text — Linux/ELF by default, or
   ## Windows/PE when `windows`, which nifasm's `win_x64` target assembles to a static
   ## `.exe` whose imports bind through the import table (each extern's own
@@ -312,6 +315,7 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.ab.arch = "x64"                           # BodyLib entries this target may splice
   g.prog = collect(buf, inputPath, tags, windows = windows, crtEntry = crtEntry,
                    freebsd = freebsd, facts = facts)
+  g.prog.strictLeng = strict
   g.adoptProgram()
   g.ab.tree StmtsX64:
     g.ab.tree ArchD:

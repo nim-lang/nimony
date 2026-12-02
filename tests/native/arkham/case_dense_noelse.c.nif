@@ -35,4 +35,4 @@
      (ranges 4)
      (stmts
       (asgn r.0 40))))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

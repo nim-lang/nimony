@@ -84,9 +84,9 @@
            (add
             (i 64)f1.0 f2.0)f3.0)f4.0)c5.0)c1.0)c2.0)c3.0)c4.0))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (cast
       (i 64)bit.0)
      (sub
-      (i 64)sum.0 31))))))(.index)
+      (i 64)sum.0 31)))))))(.index)

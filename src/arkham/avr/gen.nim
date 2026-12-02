@@ -40,6 +40,7 @@ when defined(nimony):
 import std / assertions
 import std / [tables, sets]
 import nifcore, nifcdecl
+import "../core" / lengcheck
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, regbind, diag, mirrors, analyser]
 import machine
@@ -1452,6 +1453,8 @@ proc genProcAvr*(g: var CodeGen; info: ProcInfo) =
       skip pc                             # pragmas
       if pc.stmtKind == StmtsS: g.recordSymTypes(pc)
       while pc.hasMore: skip pc
+  if g.prog.strictLeng:                         # `--strict`, see `lengcheck`
+    checkOperandTypes(g.typeCtx, info.decl)
   g.curProcName = g.spelling(info.asmName)
   g.isEntryProc = info.isEntry
   g.rb.resetProc()

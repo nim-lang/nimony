@@ -24,7 +24,7 @@
    (var :i.0 .
     (i 64)2)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (at a.0 0)
-     (at a.0 i.0))))))(.index)
+     (at a.0 i.0)))))))(.index)

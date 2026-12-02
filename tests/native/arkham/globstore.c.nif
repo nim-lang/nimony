@@ -17,4 +17,4 @@
    (exportc "main"))
   (stmts
    (asgn g.0 42)
-   (call exit.0 g.0))))(.index)
+   (call exit.0 (conv (i 32) g.0)))))(.index)

@@ -34,4 +34,4 @@
     (i 64)
     (call sum3.0
      (aconstr IntArr3.0 20 15 7)))
-   (call exit.0 s.0))))(.index)
+   (call exit.0 (conv (i 32) s.0)))))(.index)

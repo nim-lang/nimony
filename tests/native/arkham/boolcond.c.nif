@@ -47,5 +47,5 @@
      (stmts
       (asgn r.0 3))))
    (call exit.0
-    (add
-     (i 64)count.0 r.0)))))(.index)
+    (conv (i 32) (add
+     (i 64)count.0 r.0))))))(.index)

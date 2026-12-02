@@ -19,5 +19,5 @@
    (var :a.0 . MyInt.0 40)
    (var :b.0 . MyInt.0 2)
    (call exit.0
-    (add
-     (i 64)a.0 b.0)))))(.index)
+    (conv (i 32) (add
+     (i 64)a.0 b.0))))))(.index)

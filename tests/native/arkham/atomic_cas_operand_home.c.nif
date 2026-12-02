@@ -105,4 +105,4 @@
       (asgn sum.0
        (add
         (i 64)sum.0 7)))))
-   (call exit.0 sum.0))))(.index)
+   (call exit.0 (conv (i 32) sum.0)))))(.index)

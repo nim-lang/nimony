@@ -28,4 +28,4 @@
    (asgn
     (at a.0 3)40)
    (call exit.0
-    (at a.0 i.0)))))(.index)
+    (conv (i 32) (at a.0 i.0))))))(.index)

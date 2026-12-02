@@ -75,5 +75,5 @@
     (call manylive.0 1 2 3 4))
    (instr cpuRelax.0)
    (call exit.0
-    (add
-     (i 64)r.0 m.0)))))
+    (conv (i 32) (add
+     (i 64)r.0 m.0))))))

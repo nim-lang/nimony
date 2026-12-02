@@ -30,7 +30,7 @@
      (addr
       (at a.0 0))))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (pat p.0 0)
-     (pat p.0 2))))))(.index)
+     (pat p.0 2)))))))(.index)

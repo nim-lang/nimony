@@ -39,10 +39,10 @@
    (asgn
     (dot v.0 last.0 0)12)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
       (dot v.0 a.0 0)
       (dot v.0 b.0 0))
-     (dot v.0 last.0 0))))))(.index)
+     (dot v.0 last.0 0)))))))(.index)

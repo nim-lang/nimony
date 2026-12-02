@@ -3359,7 +3359,8 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
       fnptrLoc = regLoc(r, ScalarSlot, isTemp = true)
     fnptrReg = fnptrLoc.r
     if targetCur.kind == Symbol and g.rb.boundName(fnptrReg) == targetCur.symId:
-      tgt = CallTarget(asmName: targetCur.symId, retType: retType, sigType: proctype)
+      tgt = CallTarget(asmName: targetCur.symId, retType: retType, sigType: proctype,
+                       foreignResult: isCConvProctype(g.prog, proctype))
     else:
       let nm = g.rb.freshTmpName(g.prog.pool, "fntmp")
       g.ab.tree RebindA64:
@@ -3369,7 +3370,8 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         g.ab.rawReg fnptrReg
       g.rb.bindScratch(fnptrReg, nm, isPtr = false)
       fnTargetName = nm
-      tgt = CallTarget(asmName: nm, retType: retType, sigType: proctype)
+      tgt = CallTarget(asmName: nm, retType: retType, sigType: proctype,
+                       foreignResult: isCConvProctype(g.prog, proctype))
   else:
     if not g.callTarget.hasKey(fsym):
       let si = g.lookupSym(fsym)
@@ -3381,7 +3383,8 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
           proctype = resolveType(g.prog, d)
           while d.hasMore: skip d
         g.callTarget[fsym] = CallTarget(
-          indirect: true, asmName: fsym, retType: g.indirectRetType(si.decl))
+          indirect: true, asmName: fsym, retType: g.indirectRetType(si.decl),
+          foreignResult: isCConvProctype(g.prog, proctype))
       else:
         g.callTarget[fsym] = foreignCallTarget(g.prog, fsym)
     tgt = g.callTarget.getOrQuit(fsym)
@@ -3966,6 +3969,13 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         g.ab.tree MovA64:
           g.emReg g.md.intRetReg
           g.ab.tree ResX: g.ab.sym g.lengSym(synth("ret.0"))
+        # A sub-register integer lives EXTENDED in its register (`sameRegRepr`);
+        # foreign code owes only the low bits (AAPCS64 leaves the rest
+        # unspecified: `mov w0, #-5` returns 0x00000000FFFFFFFB). The x64 twin
+        # of this is in `x64/value.emitCall`.
+        if (tgt.extern or tgt.foreignResult) and resSlot.kind in {AInt, AUInt, ABool} and
+            resSlot.size * 8 < wordBits():
+          g.extendTo(g.md.intRetReg, resSlot.size * 8, signed = resSlot.kind == AInt)
   g.rb.unsealAccums(sealedArgs)
   for f in sealedFArgs: g.rb.unsealF f
   if fnTargetName != NoSymId:

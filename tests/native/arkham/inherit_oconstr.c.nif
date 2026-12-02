@@ -39,7 +39,7 @@
       (kv m.0 6))
      (kv d.0 15)))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -51,4 +51,4 @@
        (i 64)
        (dot b.0 h.0 0)
        (dot b.0 m.0 0))
-      (dot b.0 d.0 0)))))))(.index)
+      (dot b.0 d.0 0))))))))(.index)

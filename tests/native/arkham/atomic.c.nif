@@ -64,4 +64,4 @@
      (addr counter.0)0))
    (call exit.0
     (add
-     (i 32)old.0 cur.0)))))(.index)
+     (i 32)(conv (i 32) old.0) (conv (i 32) cur.0))))))(.index)

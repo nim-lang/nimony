@@ -36,7 +36,7 @@
    (var :p.0 . Point.0
     (call mk.0 40 2))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (dot p.0 px.0)
-     (dot p.0 py.0))))))(.index)
+     (dot p.0 py.0)))))))(.index)

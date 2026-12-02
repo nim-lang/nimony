@@ -67,4 +67,4 @@
      (oconstr Pair.0
       (kv a.0 10)
       (kv b.0 26))))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

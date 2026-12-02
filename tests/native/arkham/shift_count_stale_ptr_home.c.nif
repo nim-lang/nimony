@@ -63,11 +63,11 @@
      (add
       (i 64)1 1)))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
       (add
        (i 64)
        (add
-        (i 64)sv.0 pv.0)t3.0)n5.0)n2.0)))))(.index)
+        (i 64)sv.0 pv.0)t3.0)n5.0)n2.0))))))(.index)

@@ -33,5 +33,5 @@
      (bitnot
       (i 64)41)))
    (call exit.0
-    (bitand
-     (i 64)c.0 d.0)))))(.index)
+    (conv (i 32) (bitand
+     (i 64)c.0 d.0))))))(.index)

@@ -21,4 +21,4 @@
      (i 64))
     (addr g.0))
    (call exit.0
-    (deref p.0)))))(.index)
+    (conv (i 32) (deref p.0))))))(.index)

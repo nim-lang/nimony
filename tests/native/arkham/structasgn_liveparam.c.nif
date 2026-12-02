@@ -46,4 +46,4 @@
    (var :r.0 .
     (i 64)
     (call foo.0 40 0 0 5))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

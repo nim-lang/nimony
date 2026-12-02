@@ -28,4 +28,4 @@
      (i 64)
      (shr
       (i 64)b.0 1)1))
-   (call exit.0 c.0))))(.index)
+   (call exit.0 (conv (i 32) c.0)))))(.index)

@@ -26,5 +26,5 @@
     (i 64)2)
    (call write.0 1 "hi\0A" 3)
    (ret
-    (add
-     (i 64)x.0 y.0)))))(.index)
+    (conv (i 32) (add
+     (i 64)x.0 y.0))))))(.index)

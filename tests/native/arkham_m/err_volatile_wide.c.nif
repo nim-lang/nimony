@@ -42,4 +42,6 @@
    (var :r.0 .
     (u 64)
     (instr vload.0 p.0))
-   (call exit.0 r.0))))
+   (call exit.0
+    (conv
+     (i 32) r.0)))))

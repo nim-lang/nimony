@@ -65,11 +65,11 @@
      (stmts
       (asgn s.0 200))))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
       (add
        (i 64)mn.0 mx.0)
       r.0)
-     s.0)))))(.index)
+     s.0))))))(.index)

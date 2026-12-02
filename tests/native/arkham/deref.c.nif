@@ -34,4 +34,4 @@
    (asgn
     (deref p.0)42)
    (call exit.0
-    (dot obj.0 a.0)))))(.index)
+    (conv (i 32) (dot obj.0 a.0))))))(.index)

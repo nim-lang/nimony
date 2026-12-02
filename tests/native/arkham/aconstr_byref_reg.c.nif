@@ -56,4 +56,4 @@
    (var :s.0 .
     (i 64)
     (call fill2.0 va.0 vf.0))
-   (call exit.0 s.0))))(.index)
+   (call exit.0 (conv (i 32) s.0)))))(.index)

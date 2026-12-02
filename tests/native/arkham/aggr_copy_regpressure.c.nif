@@ -82,4 +82,4 @@
     (i 64)
     (call run.0
      (addr x.0)10 11 14))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

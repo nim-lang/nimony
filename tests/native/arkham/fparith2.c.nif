@@ -42,4 +42,4 @@
     (i 64)
     (conv
      (i 64)r.0))
-   (call exit.0 ri.0))))(.index)
+   (call exit.0 (conv (i 32) ri.0)))))(.index)

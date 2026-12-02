@@ -15,5 +15,5 @@
    (exportc "main"))
   (stmts
    (call exit.0
-    (add
-     (i 64)counter.0.mod_glib tag.0.mod_glib)))))(.index)
+    (conv (i 32) (add
+     (i 64)counter.0.mod_glib tag.0.mod_glib))))))(.index)

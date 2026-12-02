@@ -63,7 +63,7 @@
    (asgn g_bg.0
     (call mkBig.0))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -87,4 +87,4 @@
         (dot g_sm.0 b.0 0))
        (dot g_bg.0 a.0 0))
       (dot g_bg.0 b.0 0))
-     (dot g_bg.0 c.0 0))))))(.index)
+     (dot g_bg.0 c.0 0)))))))(.index)

@@ -48,4 +48,4 @@
        (i 32)k.0)1)
      (stmts
       (call exit.0 12))))
-   (call exit.0 c.0))))(.index)
+   (call exit.0 (conv (i 32) c.0)))))(.index)

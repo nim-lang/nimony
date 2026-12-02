@@ -34,4 +34,4 @@
   (stmts
    (asgn fp.0 bump.0)
    (call fp.0 42)
-   (call exit.0 acc.0))))(.index)
+   (call exit.0 (conv (i 32) acc.0)))))(.index)

@@ -63,9 +63,9 @@
       (asgn b.0 1))))
    (var :d.0 .
     (i 16)
-    (or
+    (conv (i 16) (or
      (eq s.0 5)
-     (lt 90 s.0)))
+     (lt 90 s.0))))
    (ret
     (add
      (i 16)s.0

@@ -43,4 +43,4 @@
      (asgn n.0
       (add
        (i 64) n.0 100))) .)
-   (call exit.0 n.0))))
+   (call exit.0 (conv (i 32) n.0)))))

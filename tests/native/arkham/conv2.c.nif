@@ -22,7 +22,7 @@
    (var :c.0 .
     (i 64)
     (neg
-     (i 64)b.0))
+     (i 64)(conv (i 64) b.0)))
    (var :d.0 .
     (i 8)
     (add
@@ -34,11 +34,11 @@
      (bitnot
       (i 8)b.0)))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)c.0
       (conv
        (i 64)d.0))
      (div
-      (i 64)a.0 2))))))
+      (i 64)a.0 2)))))))

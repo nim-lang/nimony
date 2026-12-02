@@ -24,4 +24,4 @@
     (addr tg.0))
    (asgn
     (deref p.0)37)
-   (call exit.0 tg.0))))(.index)
+   (call exit.0 (conv (i 32) tg.0)))))(.index)

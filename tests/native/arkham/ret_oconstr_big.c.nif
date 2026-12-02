@@ -34,10 +34,10 @@
    (var :q.0 . Big.0
     (call mkBig.0))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
       (dot q.0 a.0 0)
       (dot q.0 b.0 0))
-     (dot q.0 c.0 0))))))(.index)
+     (dot q.0 c.0 0)))))))(.index)

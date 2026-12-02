@@ -3839,8 +3839,10 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
       g.emitLoadLoc(fnptrLoc, stagedFnptr)
       fnptrReg = stagedFnptr
     let foreignAbi = isForeignAbiProctype(g.prog, proctype)
+    let foreignResult = isCConvProctype(g.prog, proctype)
     if targetCur.kind == Symbol and g.rb.boundName(fnptrReg) == targetCur.symId:
-      tgt = CallTarget(asmName: targetCur.symId, retType: retType, foreignAbi: foreignAbi)
+      tgt = CallTarget(asmName: targetCur.symId, retType: retType, foreignAbi: foreignAbi,
+                       foreignResult: foreignResult)
     else:
       let nm = g.rb.freshTmpName(g.prog.pool, "fntmp")
       g.ab.tree RebindX64:
@@ -3850,7 +3852,8 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
         g.ab.rawReg fnptrReg
       g.rb.bindScratch(fnptrReg, nm, isPtr = false)
       fnTargetName = nm
-      tgt = CallTarget(asmName: nm, retType: retType, foreignAbi: foreignAbi)
+      tgt = CallTarget(asmName: nm, retType: retType, foreignAbi: foreignAbi,
+                       foreignResult: foreignResult)
   else:
     tgt = g.directCallTarget(fsym)
     if tgt.memIntrin.len > 0:                      # C mem* intrinsic → inline loop
@@ -4462,8 +4465,11 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
         # code does not: neither Win64 nor SysV defines rax's upper bits for a
         # narrow result (`MulDiv(-6, 1, 2)` left 0x00000000FFFFFFFD, so
         # `== -3'i32` was false). Normalize once, here, as `frame` does for
-        # the incoming parameters of a proc C calls.
-        if (tgt.extern or tgt.foreignAbi) and resSlot.kind in {AInt, AUInt, ABool} and
+        # the incoming parameters of a proc C calls. An indirect call through a
+        # C-convention proctype is the same boundary: a `cdecl` pointer that
+        # `dlsym` filled in returned -9996 as 4294957300 (nimony#3304).
+        if (tgt.extern or tgt.foreignAbi or tgt.foreignResult) and
+            resSlot.kind in {AInt, AUInt, ABool} and
             resSlot.size < 8:
           g.extendTo(RAX, resSlot.size * 8, signed = resSlot.kind == AInt)
   g.rb.unsealAccums(sealedArgs)

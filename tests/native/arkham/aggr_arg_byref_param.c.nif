@@ -51,4 +51,4 @@
       (kv a.0 12)
       (kv b.0 14)
       (kv c.0 16))))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

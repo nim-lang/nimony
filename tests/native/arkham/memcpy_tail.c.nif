@@ -59,7 +59,7 @@
     (addr
      (at src.0 0))0)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -69,4 +69,4 @@
        (at dst.0 1)4294967296))
      (sub
       (i 64)
-      (at zed.0 0)7))))))(.index)
+      (at zed.0 0)7)))))))(.index)

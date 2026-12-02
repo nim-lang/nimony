@@ -33,4 +33,4 @@
    (var :r.0 .
     (i 64)
     (call fcmp.0 2.5 7.5))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

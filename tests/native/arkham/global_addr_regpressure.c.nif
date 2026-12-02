@@ -36,7 +36,7 @@
    (asgn
     (dot gp.0 b.0 0)1)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -49,4 +49,4 @@
      (add
       (i 64)
       (dot gp.0 a.0 0)
-      (dot gp.0 b.0 0)))))))(.index)
+      (dot gp.0 b.0 0))))))))(.index)

@@ -80,4 +80,4 @@
    (var :s.0 .
     (i 64)
     (call fill6.0 va.0 vb.0 vc.0 vd.0 ve.0 vf.0))
-   (call exit.0 s.0))))(.index)
+   (call exit.0 (conv (i 32) s.0)))))(.index)

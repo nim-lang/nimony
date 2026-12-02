@@ -145,7 +145,7 @@
     (i 64)
     (call tailStackArgs.0 1))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -154,4 +154,4 @@
       (mod
        (i 64)u.0 100))
      (sub
-      (i 64)w.0 22))))))(.index)
+      (i 64)w.0 22)))))))(.index)

@@ -27,7 +27,7 @@
      (i 8)0 88))
    (var :v.0 .
     (i 64)
-    (dot s.0 x.0))
+    (conv (i 64) (dot s.0 x.0)))
    (if
     (elif
      (lt v.0 0)

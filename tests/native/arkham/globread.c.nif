@@ -20,4 +20,4 @@
     (i 64)
     (add
      (i 64)g.0 5))
-   (call exit.0 x.0))))(.index)
+   (call exit.0 (conv (i 32) x.0)))))(.index)

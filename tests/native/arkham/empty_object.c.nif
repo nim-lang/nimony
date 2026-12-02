@@ -25,4 +25,4 @@
    (asgn
     (dot w.0 x.0 0)42)
    (call exit.0
-    (dot w.0 x.0 0)))))(.index)
+    (conv (i 32) (dot w.0 x.0 0))))))(.index)

@@ -32,4 +32,4 @@
     (add
      (i 64)x.0
      (call id.0 3)))
-   (call exit.0 x.0))))(.index)
+   (call exit.0 (conv (i 32) x.0)))))(.index)

@@ -33,4 +33,4 @@
    (var :r.0 .
     (i 64)
     (call addtwo.0 40))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)

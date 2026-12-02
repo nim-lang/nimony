@@ -28,5 +28,5 @@
    (call exit.0
     (add
      (i 32)
-     (dot s.0 a.0)
+     (conv (i 32) (dot s.0 a.0))
      (dot s.0 c.0))))))(.index)

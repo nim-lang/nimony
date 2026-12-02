@@ -41,7 +41,7 @@
    (asgn
     (at buf.0 0)42)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (at buf.0 0)
-     (at buf.0 1))))))(.index)
+     (at buf.0 1)))))))(.index)

@@ -50,6 +50,6 @@
      (baseobj Base.0 1
       (deref p.0))tag.0))
    (call exit.0
-    (add
-     (i 64)x1.0 x2.0)))))
+    (conv (i 32) (add
+     (i 64)x1.0 x2.0))))))
 (.index)

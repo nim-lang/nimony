@@ -58,4 +58,4 @@
      (addr v.0)
      (addr expg.0)1
      (false)0 0))
-   (call exit.0 expg.0))))(.index)
+   (call exit.0 (conv (i 32) expg.0)))))(.index)

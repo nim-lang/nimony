@@ -34,7 +34,7 @@
    (asgn
     (at arr.0 i.0)elem.0)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (add
       (i 64)
@@ -43,4 +43,4 @@
       (dot
        (at arr.0 1)b.0 0))
      (dot
-      (at arr.0 1)c.0 0))))))(.index)
+      (at arr.0 1)c.0 0)))))))(.index)

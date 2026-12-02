@@ -63,4 +63,4 @@
    (exportc "main"))
   (stmts
    (call exit.0
-    (call shared.0)))))
+    (conv (i 32) (call shared.0))))))

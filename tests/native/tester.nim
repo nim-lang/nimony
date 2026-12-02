@@ -285,6 +285,26 @@ proc arkhamRejectionTests(arkham: string) =
     inc passed
   echo passed, " / ", arkhamRejections.len + arkhamA64Rejections.len,
        " arkham rejection tests successful"
+  # `--strict` (core/lengcheck.nim): Leng has no implicit integer conversion. The
+  # sample passes an `i64` to an `(i 32)` parameter — accepted by default, as
+  # lengc's C accepts it, and refused under `--strict`. Then every fixture here
+  # must stay well-typed, so the switch keeps meaning something.
+  let sample = "tests" / "arkham" / "strict_implicit_conv.c.nif"
+  let sampleOut = quoteShell("tests" / "arkham" / "nimcache" / "strict_implicit_conv.asm.nif")
+  exec quoteShell(arkham) & " -a:x64 -o:" & sampleOut & " " & quoteShell(sample)
+  execExpectFailure(quoteShell(arkham) & " --strict -a:x64 -o:" & sampleOut & " " &
+                    quoteShell(sample), "ill-typed Leng: `arg` wants a `i32` operand, got a `i64`")
+  var swept = 0
+  for f in walkFiles("tests" / "arkham" / "*.c.nif"):
+    if f.extractFilename == "strict_implicit_conv.c.nif": continue
+    let (s, _) = execCmdEx(quoteShell(arkham) & " --strict -a:x64 -o:" &
+                           quoteShell("tests" / "arkham" / "nimcache" / "strict.asm.nif") &
+                           " " & quoteShell(f))
+    if s.contains("ill-typed Leng"):
+      quit "FAILURE --strict: " & f & " is ill-typed Leng\n" & s
+    inc swept
+  echo "1 / 1 arkham --strict rejection tests successful; ", swept,
+       " fixtures well-typed under --strict"
 
 proc arkhamDebugInfoTests() =
   ## nifasm emits `.symtab` + `.eh_frame`, so a debugger can name and unwind

@@ -41,4 +41,4 @@
    (exportc "main"))
   (stmts
    (ret
-    (call deep.0)))))(.index)
+    (conv (i 32) (call deep.0))))))(.index)

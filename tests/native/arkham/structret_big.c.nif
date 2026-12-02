@@ -36,7 +36,7 @@
    (var :v.0 . Vec3.0
     (call mk.0))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (dot v.0 x.0)
-     (dot v.0 y.0))))))(.index)
+     (dot v.0 y.0)))))))(.index)

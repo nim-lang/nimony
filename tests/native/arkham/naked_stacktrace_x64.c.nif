@@ -52,7 +52,7 @@
     (instr traceTable.0))
    (var :magic.0 .
     (u 64)
-    (pat tt.0 0))
+    (conv (u 64) (pat tt.0 0)))
    (var :tbl.0 .
     (u 64)
     (cast

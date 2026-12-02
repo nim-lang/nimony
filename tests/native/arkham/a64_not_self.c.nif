@@ -36,7 +36,7 @@
       (add
        (i 64)i.0 1))))
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (mul
-      (i 64)n.0 10)i.0)))))(.index)
+      (i 64)n.0 10)i.0))))))(.index)

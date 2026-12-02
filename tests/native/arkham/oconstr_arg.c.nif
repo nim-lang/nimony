@@ -71,5 +71,5 @@
       (kv c.0 3)
       (kv d.0 4))))
    (call exit.0
-    (add
-     (i 64)x.0 y.0)))))(.index)
+    (conv (i 32) (add
+     (i 64)x.0 y.0))))))(.index)

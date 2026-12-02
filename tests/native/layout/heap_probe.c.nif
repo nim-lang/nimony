@@ -37,5 +37,5 @@
      (stmts
       (call exit.0 12))))
    (call exit.0
-    (sub
-     (u 32)p.0 536870912)))))
+    (conv (i 32) (sub
+     (u 32)p.0 536870912))))))

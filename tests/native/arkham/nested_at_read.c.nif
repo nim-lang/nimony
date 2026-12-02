@@ -39,10 +39,10 @@
    (var :k.0 .
     (i 64)0)
    (call exit.0
-    (add
+    (conv (i 32) (add
      (i 64)
      (at
       (at m.0 i.0)j.0)
      (at
-      (at m.0 i.0)k.0))))))
+      (at m.0 i.0)k.0)))))))
 (.index)

@@ -34,5 +34,5 @@
        (addr
         (deref p.0))))))
    (call exit.0
-    (deref
-     (dot b.0 ptr.0 0))))))(.index)
+    (conv (i 32) (deref
+     (dot b.0 ptr.0 0)))))))(.index)

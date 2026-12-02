@@ -71,7 +71,7 @@
     (call setit.0
      (addr hl.0)i.0 30 12 100 200))
    (call exit.0
-    (sub
+    (conv (i 32) (sub
      (i 64)
      (add
       (i 64)
@@ -82,4 +82,4 @@
          (dot hl.0 chunks.0 0)0)p.0 0)
        (dot
         (at
-         (dot hl.0 chunks.0 0)0)size.0 0))r.0)342)))))(.index)
+         (dot hl.0 chunks.0 0)0)size.0 0))r.0)342))))))(.index)

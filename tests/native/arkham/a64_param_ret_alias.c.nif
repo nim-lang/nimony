@@ -67,4 +67,4 @@
     (i 64)
     (call sink.0
      (addr t.0)bx.0))
-   (call exit.0 r.0))))(.index)
+   (call exit.0 (conv (i 32) r.0)))))(.index)
