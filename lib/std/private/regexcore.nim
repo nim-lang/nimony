@@ -86,11 +86,11 @@ const
 # AST construction
 # ---------------------------------------------------------------------------
 
-proc newNode(kind: RegexKind): RegexNode =
+func newNode(kind: RegexKind): RegexNode =
   result = RegexNode(kind: kind, a: nil, b: nil, r: Rune(0), c: '\0', s: "",
                      cc: @[], rule: 0, at: 0, width: 0)
 
-proc epsExpr*(): RegexNode =
+func epsExpr*(): RegexNode =
   result = newNode(reEps)
 
 proc charExpr*(r: Rune): RegexNode =
@@ -162,7 +162,7 @@ proc mnExpr(r: RegexNode; m, n: int): RegexNode =
 # Code-point sets
 # ---------------------------------------------------------------------------
 
-proc incl(s: var RuneSet; lo, hi: int) =
+func incl(s: var RuneSet; lo, hi: int) =
   ## Adds `lo .. hi`, merging it with the ranges it overlaps or touches.
   var i = 0
   while i < s.len and s[i].b + 1 < lo: inc i
@@ -180,10 +180,10 @@ proc incl(s: var RuneSet; lo, hi: int) =
       s[i].b = max(s[i].b, s[i + 1].b)
       s.delete i + 1
 
-proc incl(s: var RuneSet; other: RuneSet) =
+func incl(s: var RuneSet; other: RuneSet) =
   for r in other: s.incl r.a, r.b
 
-proc complement(s: RuneSet): RuneSet =
+func complement(s: RuneSet): RuneSet =
   ## Every code point but `\0` that is not in `s`.
   result = @[]
   var next = 1
@@ -192,7 +192,7 @@ proc complement(s: RuneSet): RuneSet =
     next = r.b + 1
   if next <= maxRune: result.add RuneRange(a: next, b: maxRune)
 
-proc namedClass(ch: char): RuneSet =
+func namedClass(ch: char): RuneSet =
   ## `\d`, `\s` or `\w`.
   result = @[]
   case ch
@@ -221,12 +221,12 @@ type
     captures: int ## running count, so each `(` gets its own index
     err: string   ## first error; `""` while everything is fine
 
-proc error(c: var ReCtx; msg: string) =
+func error(c: var ReCtx; msg: string) =
   if c.err.len == 0: c.err = msg
 
-proc atEnd(c: ReCtx): bool {.inline.} = c.pos >= c.buf.len
+func atEnd(c: ReCtx): bool {.inline.} = c.pos >= c.buf.len
 
-proc step(c: var ReCtx; k = 1) {.inline.} =
+func step(c: var ReCtx; k = 1) {.inline.} =
   ## `inc c.pos, k` for a step over at most one UTF-8 sequence. `pos` is a
   ## `Natural`, so the step owes `pos + k <= high(int)`; the guard is how the
   ## prover sees it, since calls such as `error c` forget what `pos` was. The
@@ -235,12 +235,12 @@ proc step(c: var ReCtx; k = 1) {.inline.} =
   if c.pos <= c.buf.len and k >= 0 and k <= 4:
     c.pos = c.pos + k
 
-proc skipSpaces(c: var ReCtx) {.inline.} =
+func skipSpaces(c: var ReCtx) {.inline.} =
   if reExtended in c.flags:
     while c.pos < c.buf.len and (c.buf[c.pos] == ' ' or c.buf[c.pos] == '\t'):
       step c
 
-proc getNext(c: var ReCtx): char =
+func getNext(c: var ReCtx): char =
   ## The next significant character, or `'\0'` at the end of the pattern.
   skipSpaces c
   result = if c.pos < c.buf.len: c.buf[c.pos] else: '\0'
@@ -425,7 +425,7 @@ proc parseCClass(c: var ReCtx): RegexNode =
     return epsExpr()
   result = cclassExpr(if caret: complement(cc) else: cc)
 
-proc parseNum(c: var ReCtx): int =
+func parseNum(c: var ReCtx): int =
   result = 0
   if c.pos < c.buf.len and c.buf[c.pos] >= '0' and c.buf[c.pos] <= '9':
     while c.pos < c.buf.len and c.buf[c.pos] >= '0' and c.buf[c.pos] <= '9':
@@ -527,7 +527,7 @@ proc factor(c: var ReCtx): RegexNode =
       running = false
 
 proc term(c: var ReCtx): RegexNode =
-  proc isTermDelim(ch: char): bool {.inline.} =
+  func isTermDelim(ch: char): bool {.inline.} =
     ch == '\0' or ch == '|' or ch == ')'
 
   if not isTermDelim(getNext(c)):
@@ -554,7 +554,7 @@ proc parseRegExpr*(pattern: string; flags: set[RegexFlag];
     error c, "unexpected '" & c.buf[c.pos] & "' in regular expression"
   err = c.err
 
-proc containsInvCap(r: RegexNode; inAlt: bool): bool =
+func containsInvCap(r: RegexNode; inAlt: bool): bool =
   if r == nil:
     result = false
   else:
@@ -562,7 +562,7 @@ proc containsInvCap(r: RegexNode; inAlt: bool): bool =
              containsInvCap(r.b, inAlt or r.kind == reAlt) or
              (r.kind == reCapture and inAlt)
 
-proc containsInvalidCapture*(r: RegexNode): bool =
+func containsInvalidCapture*(r: RegexNode): bool =
   ## A DFA can only track a capture that every accepting path runs through, so
   ## `(abc)|(xyz)` is not expressible. Callers use this to say so up front
   ## instead of returning wrong capture bounds.
@@ -577,13 +577,13 @@ proc containsInvalidCapture*(r: RegexNode): bool =
 # share out of the alternation, `i(?:f|n(?:t)?)`, fixes that without changing
 # the language.
 
-proc sameSet(a, b: RuneSet): bool =
+func sameSet(a, b: RuneSet): bool =
   result = a.len == b.len
   if result:
     for i in 0 ..< a.len:
       if a[i].a != b[i].a or a[i].b != b[i].b: return false
 
-proc sameNode(a, b: RegexNode): bool =
+func sameNode(a, b: RegexNode): bool =
   if a == b: return true
   if a == nil or b == nil or a.kind != b.kind: return false
   case a.kind
@@ -652,7 +652,7 @@ proc factorBranches(branches: seq[seq[RegexNode]]): RegexNode =
   if result == nil: result = epsExpr()
   elif hasEps: result = optExpr(result)
 
-proc collectAlts(n: RegexNode; dest: var seq[RegexNode]) =
+func collectAlts(n: RegexNode; dest: var seq[RegexNode]) =
   if n.kind == reAlt:
     collectAlts(n.a, dest)
     collectAlts(n.b, dest)
@@ -722,7 +722,7 @@ type
     nullable: bool
     first, last: seq[int]
 
-proc newPosition(g: var Positions; n: RegexNode; cc: RuneSet;
+func newPosition(g: var Positions; n: RegexNode; cc: RuneSet;
                  nullable: bool): Glu =
   let p = g.atoms.len
   g.atoms.add n
@@ -730,7 +730,7 @@ proc newPosition(g: var Positions; n: RegexNode; cc: RuneSet;
   g.follow.add @[]
   result = Glu(nullable: nullable, first: @[p], last: @[p])
 
-proc catGlu(g: var Positions; a, b: Glu): Glu =
+func catGlu(g: var Positions; a, b: Glu): Glu =
   for p in a.last:
     for q in b.first: g.follow[p].add q
   result = Glu(nullable: a.nullable and b.nullable, first: a.first,
@@ -796,7 +796,7 @@ proc positions(g: var Positions; n: RegexNode): Glu =
     g.groupNullable[k] = result.nullable
     g.groupSeen[k] = true
 
-proc overlap(a, b: RuneSet; sample: var int): bool =
+func overlap(a, b: RuneSet; sample: var int): bool =
   ## Do `a` and `b` share a code point? `sample` is one of them.
   var i = 0
   var j = 0
@@ -810,7 +810,7 @@ proc overlap(a, b: RuneSet; sample: var int): bool =
     else: inc j
   result = false
 
-proc findConflict(g: Positions; list: seq[int]; x, y, sample: var int): bool =
+func findConflict(g: Positions; list: seq[int]; x, y, sample: var int): bool =
   for i in 0 ..< list.len:
     for j in i + 1 ..< list.len:
       if list[i] != list[j] and
@@ -820,7 +820,7 @@ proc findConflict(g: Positions; list: seq[int]; x, y, sample: var int): bool =
         return true
   result = false
 
-proc runeText(c: int): string =
+func runeText(c: int): string =
   ## `c` the way a pattern would spell it.
   if c > 32 and c < 127:
     result = newString(1)
@@ -829,7 +829,7 @@ proc runeText(c: int): string =
   elif c < 128: result = "\\0" & $c
   else: result = toUTF8(Rune(c))
 
-proc atomText(pattern: string; n: RegexNode): string =
+func atomText(pattern: string; n: RegexNode): string =
   if n.width > 0 and n.at + n.width <= pattern.len:
     result = substr(pattern, n.at, n.at + n.width - 1)
   elif n.kind == reChar:
@@ -931,20 +931,20 @@ func `==`(a, b: Alphabet): bool {.inline.} =
 
 func cmpInt(a, b: int): int = a - b
 
-proc grow(a: var Nfa; s: int) {.inline.} =
+func grow(a: var Nfa; s: int) {.inline.} =
   if a.trans.len <= s:
     a.trans.setLen s + 1
     a.eps.setLen s + 1
 
-proc eps(a: var Nfa; s, d: int) =
+func eps(a: var Nfa; s, d: int) =
   grow a, s
   a.eps[s].add Label(d)
 
-proc trans(a: var Nfa; s: int; c: Alphabet; d: int) =
+func trans(a: var Nfa; s: int; c: Alphabet; d: int) =
   grow a, s
   a.trans[s].add NfaEdge(cond: c, hi: c.val, dest: Label(d))
 
-proc transBytes(a: var Nfa; s: int; lo, hi: char; d: int) =
+func transBytes(a: var Nfa; s: int; lo, hi: char; d: int) =
   grow a, s
   a.trans[s].add NfaEdge(cond: Alphabet(kind: reChar, val: lo), hi: hi,
                          dest: Label(d))
@@ -956,7 +956,7 @@ type
     len: int
     lo, hi: array[4, char]
 
-proc utf8Sequences(dest: var seq[Utf8Seq]; lo, hi: int) =
+func utf8Sequences(dest: var seq[Utf8Seq]; lo, hi: int) =
   ## Splits `lo .. hi` until every piece is a product of byte ranges: no
   ## surrogates, one encoding width, and every byte after the first one that
   ## differs spans the full continuation range `\x80 .. \xBF`.
@@ -1088,7 +1088,7 @@ proc regExprToNfa(r: RegexNode): Nfa =
 # The DFA's alphabet
 # ---------------------------------------------------------------------------
 
-proc byteClasses(a: Nfa; classOf: var array[256, int]): seq[int] =
+func byteClasses(a: Nfa; classOf: var array[256, int]): seq[int] =
   ## Cuts the bytes into classes that no NFA edge tells apart: a range that an
   ## edge reads starts a class at its first byte and another one after its
   ## last. Returns the first byte of every class, followed by 256.
@@ -1104,7 +1104,7 @@ proc byteClasses(a: Nfa; classOf: var array[256, int]): seq[int] =
     classOf[b] = result.len - 1
   result.add 256
 
-proc markers(captures, backrefs: int): seq[Alphabet] =
+func markers(captures, backrefs: int): seq[Alphabet] =
   ## Every marker a pattern with these groups can have, in the order the
   ## bytecode tests them.
   result = @[]
@@ -1134,7 +1134,7 @@ func classBytes(l: Letters; k: int): set[char] {.inline.} =
 # Subset construction and minimization
 # ---------------------------------------------------------------------------
 
-proc closure(a: Nfa; s: var LabelSet; stack: var seq[Label]) =
+func closure(a: Nfa; s: var LabelSet; stack: var seq[Label]) =
   ## Grows `s` to its epsilon closure.
   stack.setLen 0
   for l in s: stack.add Label(l)
@@ -1629,7 +1629,7 @@ func genBytecode*(a: Dfa; res: var Regex) =
   res.firstBytes = firstBytes(a)
   res.firstByte = onlyByte(res.firstBytes)
 
-proc countUses(r: RegexNode; caps, backs: var int) =
+func countUses(r: RegexNode; caps, backs: var int) =
   ## Highest capture-group and back-reference index the pattern names.
   if r == nil: return
   if r.kind == reCapture: caps = max(caps, int(r.c))
@@ -1654,13 +1654,13 @@ const
   Unbounded = -1
   AllBytes* = {'\0' .. '\255'}
 
-proc utf8Len(r: int): int =
+func utf8Len(r: int): int =
   if r < 0x80: 1
   elif r < 0x800: 2
   elif r < 0x10000: 3
   else: 4
 
-proc lenRange(n: RegexNode; mn, mx: var int) =
+func lenRange(n: RegexNode; mn, mx: var int) =
   ## The fewest and the most bytes a match of `n` spans; `mx` is `Unbounded`
   ## when there is no limit.
   var amn = 0
@@ -1702,7 +1702,7 @@ proc lenRange(n: RegexNode; mn, mx: var int) =
     mn = 0
     mx = Unbounded
 
-proc addBytes(n: RegexNode; dest: var set[char]) =
+func addBytes(n: RegexNode; dest: var set[char]) =
   ## Every byte a match of `n` can contain.
   case n.kind
   of reChar:
@@ -1739,7 +1739,7 @@ proc factors(n: RegexNode; dest: var seq[RegexNode]) =
   else:
     dest.add n
 
-proc literalOf(n: RegexNode; dest: var string): bool =
+func literalOf(n: RegexNode; dest: var string): bool =
   ## Appends the bytes `n` matches when it matches exactly one byte string.
   ## `\128`..`\255` do not: they also match the single byte.
   case n.kind
