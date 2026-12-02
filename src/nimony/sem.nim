@@ -1789,8 +1789,10 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
       # was magic symbol, may be typeclass, otherwise nothing to do
       if context != InInvokeHead:
         let magic = cursorAt(dest, start).typeKind
-        # magic types that are just symbols and not in the syntax:
-        if magic in {ArrayT, SetT, RangetypeT, EnumT, HoleyEnumT, AnumT}:
+        # magic types that are just symbols and not in the syntax, and the
+        # bare meta type `typedesc` (the form `tryTypeClass` gives `(typedesc)`
+        # when sem runs again, so both phases see the same parameter type):
+        if magic in {ArrayT, SetT, RangetypeT, EnumT, HoleyEnumT, AnumT, TypedescT}:
           var typeclassBuf = createTokenBuf(4)
           typeclassBuf.addParLe(TypekindT, info)
           typeclassBuf.addParLe(magic, info)
