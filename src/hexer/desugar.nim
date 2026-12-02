@@ -9,7 +9,7 @@ else:
 import std / [assertions, tables, hashes, sets, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters]
+import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters, typekeys]
 import hexer_context, passes, closuretypes, lifter
 import ".." / finalir / finalir_model
 include ".." / nimony / nif_annotations
@@ -35,6 +35,7 @@ type
     lifter: ref LiftingCtx
       ## only asked whether a type has a `=destroy` (`delayWrapper`)
     delayWrappers: Table[SymId, SymId]
+    enumToStrProcs: Table[SymId, SymId] ## enum type -> its `$`, one per module
       ## callee -> its `delay` wrapper, one per callee and module
     zeroArrays: Table[SymId, Cursor]
       ## xelim temp -> its array type, for a temp holding a zero
@@ -1285,6 +1286,82 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         tr c, dest, n
 
+proc emitEnumToStr(c: var Context; enumType: SymId; info: NifLineInfo): SymId =
+  ## The `$` of `enumType`, into `c.pending`:
+  ## `proc $(e: E): string = case e of A: return "A" ...`.
+  ## Its name has the instantiation form `dollar.0.I<key>.<module>` with the
+  ## mangled type as the key, so DCE keeps one copy program-wide, however many
+  ## modules turn the same enum into a string.
+  var typ = createTokenBuf(1)
+  typ.addSymUse enumType, info
+  result = pool.symId("`dollar.0.I" & mangle(cursorAt(typ, 0), Frontend, c.bits) &
+    "." & c.thisModuleSuffix)
+  let res = tryLoadSym(enumType)
+  assert res.status == LacksNothing
+  let decl = asTypeDecl(res.decl)
+  let param = pool.symId("e.0")
+  let resultSym = pool.symId("result.0")
+  let start = c.pending.len
+  copyIntoKind c.pending, ProcS, info:
+    c.pending.addSymDef result, info
+    c.pending.addDotToken() # exported
+    c.pending.addDotToken() # pattern
+    c.pending.addDotToken() # typevars
+    copyIntoKind c.pending, ParamsU, info:
+      copyIntoKind c.pending, ParamU, info:
+        c.pending.addSymDef param, info
+        c.pending.addDotToken() # exported
+        c.pending.addDotToken() # pragmas
+        c.pending.addSymUse enumType, info
+        c.pending.addDotToken() # default value
+    c.pending.addSymUse pool.symId(StringName), info
+    c.pending.addDotToken() # pragmas
+    c.pending.addDotToken() # effects
+    copyIntoKind c.pending, StmtsS, info:
+      copyIntoKind c.pending, ResultS, info:
+        c.pending.addSymDef resultSym, info
+        c.pending.addDotToken() # exported
+        c.pending.addDotToken() # pragmas
+        c.pending.addSymUse pool.symId(StringName), info
+        c.pending.addDotToken() # value
+      copyIntoKind c.pending, CaseS, info:
+        c.pending.addSymUse param, info
+        var fld = decl.body
+        fld.into:
+          skip fld # base type
+          while fld.hasMore:
+            let field = asLocal(fld)
+            var name = field.val
+            inc name # the `tup`'s ordinal value
+            skip name
+            copyIntoKind c.pending, OfU, info:
+              copyIntoKind c.pending, RangesU, info:
+                c.pending.addSymUse field.name.symId, info
+              copyIntoKind c.pending, ScopeS, info:
+                copyIntoKind c.pending, RetS, info:
+                  c.pending.addSubtree name
+            skip fld
+      copyIntoKind c.pending, RetS, info:
+        c.pending.addSymUse resultSym, info
+  programs.publish result, c.pending, start
+
+proc trEnumToStr(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `(enumtostr x)` becomes a call of the `$` of `x`'s enum type.
+  let info = n.info
+  var typ = getType(c.typeCache, n.childCursor).skipModifier
+  if typ.typeKind == RangetypeT:
+    inc typ # a subrange is rendered by its base enum's `$`
+  assert typ.kind == Symbol
+  let enumType = typ.symId
+  var fn = c.enumToStrProcs.getOrDefault(enumType, NoSymId)
+  if fn == NoSymId:
+    fn = emitEnumToStr(c, enumType, info)
+    c.enumToStrProcs[enumType] = fn
+  copyIntoKind dest, CallX, info:
+    dest.addSymUse fn, info
+    n.into:
+      tr c, dest, n
+
 proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor) =
   # Simplify (expr (expr ...)) to (expr (...)) so that our
   # controlflow graph can handle them easily:
@@ -1662,6 +1739,8 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
       genSuccPred(c, dest, n)
     of AndX, OrX:
       trShortCircuit(c, dest, n)
+    of EnumtostrX:
+      trEnumToStr c, dest, n
     of DelayX:
       trDelay(c, dest, n)
     of ErrX, SufX, AtX, DerefX, DotX, PatX, ParX, AddrX, NilX,
@@ -1675,7 +1754,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
         AshrX, BaseobjX, DconvX, HconvX, ConvX,
         CompilesX, StaticX, DeclaredX, DefinedX, ProccallX,
         AstToStrX, BindSymX, BindSymNameX, InstanceofX, HighX, LowX, UnpackX,
-        FieldsX, FieldpairsX, EnumtostrX, IsmainmoduleX, InstantiationinfoX,
+        FieldsX, FieldpairsX, IsmainmoduleX, InstantiationinfoX,
         DefaultobjX, DefaulttupX, DefaultdistinctX,
         Delay0X, SuspendX, DoX, TupatX, EmoveX,
         DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX,
