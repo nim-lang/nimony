@@ -794,7 +794,9 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
         if res.status == LacksNothing and res.decl.symKind == EfldY:
           let typ = asLocal(res.decl).typ
           if typ.kind == Symbol: stack.add typ.symId
-        elif res.status == LacksNothing and res.decl.symKind != FldY:
+        # A module is imported by the sub-compile, never declared (an ident
+        # `system` also finds the module).
+        elif res.status == LacksNothing and res.decl.symKind notin {FldY, ModuleY}:
           var deps = newSeq[SymId]()
           collectSymDefs(res.decl, inlineDefs)
           var d = res.decl
