@@ -49,3 +49,16 @@ assert forwardVarargs(1, 2, 3) == 12
 assert forwardVarargs() == 0
 assert forwardGeneric("a", "b") == "b"
 assert forwardConverted(1, "ab", 3.5) == 6
+
+proc lenOf(items: openArray[int]): int = items.len
+proc forwardToOpenArray(items: varargs[int]): int = lenOf(items)
+
+# a `varargs` parameter passed on to a non-generic `openArray` (llms#486)
+assert forwardToOpenArray(1, 2) == 2
+
+proc pick(x: openArray[int]): string = "oa"
+proc pick(x: varargs[int]): string = "va"
+proc forwardPick(xs: varargs[int]): string = pick(xs)
+
+# the `varargs` overload still takes a forwarded `varargs` parameter
+assert forwardPick(1, 2) == "va"
