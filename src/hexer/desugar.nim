@@ -605,7 +605,8 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
             addTypedOp val, CastX, cType, info:
               val.addIntLit(1, info)
             addUIntTypedOp val, BitandX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(uint64(mask), info)
         val.addUIntLit(0, info)
     else:
@@ -705,12 +706,14 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
           copyIntoKind val, ArratX, info:
             val.addSubtree a
             addUIntTypedOp val, ShrX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(3, info)
           addUIntTypedOp val, ShlX, 8, info:
             val.addUIntLit(1, info)
             addUIntTypedOp val, BitandX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(7, info)
         val.addUIntLit(0, info)
     else:
@@ -973,7 +976,8 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addTypedOp dest, CastX, cType, info:
           dest.addIntLit(1, info)
         addUIntTypedOp dest, BitandX, -1, info:
-          dest.addSubtree b
+          addUIntTypedOp dest, CastX, -1, info:
+            dest.addSubtree b
           dest.addIntLit(mask, info)
       if kind == InclS:
         dest.addParRi() # bitor
@@ -998,7 +1002,8 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addUIntTypedOp dest, ShlX, 8, info:
           dest.addUIntLit(1, info)
           addUIntTypedOp dest, BitandX, -1, info:
-            dest.addSubtree b
+            addUIntTypedOp dest, CastX, -1, info:
+              dest.addSubtree b
             dest.addUIntLit(7, info)
         if kind == ExclS:
           dest.addParRi()
@@ -1357,6 +1362,28 @@ proc emitCheckedIndex(c: var Context; dest: var TokenBuf; chk: var TokenBuf;
     c.pre.add chk
   dest.addSymUse tmp, info
 
+proc isWordInt(t: Cursor; unsigned: bool): bool =
+  ## Is `t` exactly `(i -1)` (or `(u -1)` when `unsigned`)?
+  if t.kind != ParLe: return false
+  if unsigned:
+    if t.typeKind != UIntT: return false
+  elif t.typeKind != IntT: return false
+  var b = t
+  inc b
+  result = b.kind == IntLit and b.intVal == -1
+
+proc trAsWord(c: var Context; dest: var TokenBuf; n: var Cursor; unsigned: bool) =
+  ## Translate the index-like operand `n` as a machine-word integer: Leng has no
+  ## implicit integer promotion, so an enum / `int8` / `char` index handed to
+  ## `nimIcheckB(i, b: int)` or to a `(sub (i -1) …)` is a `conv`, not a C-style
+  ## widening the backend is left to guess (lengc's C hides it; arkham does not).
+  if n.kind in {IntLit, UIntLit} or isWordInt(getType(c.typeCache, n), unsigned):
+    tr(c, dest, n)
+  elif unsigned:
+    addUIntTypedOp dest, ConvX, -1, n.info, tr(c, dest, n)
+  else:
+    addIntTypedOp dest, ConvX, -1, n.info, tr(c, dest, n)
+
 proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Lower the array-index bound check here rather than in `nifcgen`. Sem
   ## attaches the (compile-time) bounds to `(arrat arr idx [hi [lo]])`; we
@@ -1374,14 +1401,14 @@ proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
     # `isUnsigned` is decided from the index's type, exactly as nifcgen did.
     let isUnsigned = getType(c.typeCache, n).typeKind in {UIntT, CharT}
     var idxBuf = createTokenBuf(8)
-    tr(c, idxBuf, n)
+    trAsWord(c, idxBuf, n, isUnsigned)
     if n.hasMore and n.isDotToken:
       # `(arrat arr idx . [lo])`: the prover proved the index, so no check.
       # `lo` stays: NIFC arrays are zero-based, so we index at `i - lo`.
       inc n
       if n.hasMore:
         var loBuf = createTokenBuf(8)
-        tr(c, loBuf, n)
+        trAsWord(c, loBuf, n, isUnsigned)
         if isUnsigned:
           addUIntTypedOp dest, SubX, -1, info:
             dest.add idxBuf
@@ -1396,10 +1423,10 @@ proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # `(arrat arr idx hi [lo])` — `hi` is the inclusive upper bound, `lo`
       # the optional lower bound. nimIcheckAB(i, a, b) wants (i, lo, hi).
       var hiBuf = createTokenBuf(8)
-      tr(c, hiBuf, n)
+      trAsWord(c, hiBuf, n, isUnsigned)
       if n.hasMore:
         var loBuf = createTokenBuf(8)
-        tr(c, loBuf, n)
+        trAsWord(c, loBuf, n, isUnsigned)
         if BoundCheck in c.activeChecks:
           let p = pool.symId(
             (if isUnsigned: "nimUcheckAB" else: "nimIcheckAB") & ".0." & SystemModuleSuffix)
