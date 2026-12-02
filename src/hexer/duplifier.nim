@@ -848,7 +848,9 @@ proc trExplicitCopy(c: var Context; n: var Cursor; op: AttachedOp) =
         n.into:
           tr c, n, DontCare
       else:
-        tr c, n, DontCare
+        # `dest: var T`: a hook-less copy is a bitwise copy into the location
+        copyIntoKind c.dest, HderefX, info:
+          tr c, n, DontCare
       tr c, n, DontCare
       c.dest.addParRi(n.endInfo)
 
