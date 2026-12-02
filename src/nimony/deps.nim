@@ -617,7 +617,7 @@ proc processSingleImport(c: var DepContext; it: var Cursor; current: Node) =
 
 proc pluginExe(c: DepContext; name: string): string =
   ## Where `semos.runPlugin` looks for the plugin: the same `pluginExePath`.
-  pluginExePath(c.config, c.pluginSources.getOrDefault(name), name)
+  pluginExePath(c.config, c.pluginSources.getOrDefault(name))
 
 proc isStdPlugin(c: DepContext; name: string): bool =
   inStdcache(c.config, c.pluginSources.getOrDefault(name))
@@ -650,7 +650,7 @@ proc processPlugin(c: var DepContext; it: var Cursor; current: Node) =
         let src = resolveFile(c.config.paths, current.files[current.active].nimFile, name)
         if semos.fileExists(src):
           if not isPluginBuild:
-            let exeName = splitFile(name).name
+            let exeName = moduleSuffix(src, c.config)
             current.plugins.incl exeName
             if not c.pluginSources.hasKey(exeName):
               c.pluginSources[exeName] = src

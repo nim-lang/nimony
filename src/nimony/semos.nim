@@ -117,13 +117,15 @@ proc parsedPath*(dir, modname: string; shared: bool; ext = ".p.nif"): string =
   if not shared: result.add "." & uhashBase36(onRaiseQuit(os.getCurrentDir()))
   result.add ext
 
-proc pluginExePath*(config: NifConfig; src, name: string): string =
+proc pluginExePath*(config: NifConfig; src: string): string =
   ## Where the `{.plugin.}` built from `src` lives: a stdlib plugin in the
   ## stdlib cache, which every build with the same frontend key shares, any
   ## other one in this build's nimcache. `deps.pluginExe` decides the same.
+  ## Named after the module, not the file name: two plugins `a/p.nim` and
+  ## `b/p.nim` are two executables.
   let dir = if inStdcache(config, src): config.stdcachePath
             else: config.nifcachePath
-  result = dir / name.addFileExt(ExeExt)
+  result = dir / moduleSuffix(src, config).addFileExt(ExeExt)
 
 proc setupPaths*(config: var NifConfig) =
   config.paths.add stdlibDir()
@@ -1030,21 +1032,20 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
     if additionalInput.len > 0: bifPluginInput(additionalInput, firstName)
     else: ""
 
-  let p = splitFile(pluginName)
+  let nf = resolveFile(c.g.config.paths, getFile(info), pluginName)
+  let pluginExe = pluginExePath(c.g.config, nf)
+  ensurePlugin(c.g.config, nf, pluginExe)
+  if nf notin c.pluginSources: c.pluginSources.add nf
   let checksumA =
     if pluginAdditionalInput.len > 0:
       "_" & computeChecksum(pluginAdditionalInput)
     else:
       ""
-  let basename = c.g.config.nifcachePath / p.name & "_" &
+  let basename = c.g.config.nifcachePath / splitFile(pluginExe).name & "_" &
     computeChecksum(pluginInput) & checksumA
   let inputFile = basename & ".in.nif"
   let outputFile = basename & ".out.nif"
   let inputFileB = basename & ".types.nif"
-  let nf = resolveFile(c.g.config.paths, getFile(info), pluginName)
-  let pluginExe = pluginExePath(c.g.config, nf, p.name)
-  ensurePlugin(c.g.config, nf, pluginExe)
-  if nf notin c.pluginSources: c.pluginSources.add nf
 
   try:
     writeFileIfChanged(inputFile, pluginInput)
