@@ -89,7 +89,7 @@ type
     UnpackX = (ord(UnpackTagId), "unpack")  ## magic varargs expansion — see *Tuple Unpacking* section below
     FieldsX = (ord(FieldsTagId), "fields")  ## fields iterator
     FieldpairsX = (ord(FieldpairsTagId), "fieldpairs")  ## fieldPairs iterator
-    EnumtostrX = (ord(EnumtostrTagId), "enumtostr")
+    EnumtostrX = (ord(EnumtostrTagId), "enumtostr")  ## `$` of an enum value `X`. Sem keeps it, `expreval` folds it, and hexer's `desugar` turns it into a call of the enum type's `$`, which it generates under the instantiation name `` `dollar.0.I<key>.<module> `` so DCE keeps one copy program-wide
     IsmainmoduleX = (ord(IsmainmoduleTagId), "ismainmodule")
     InstantiationinfoX = (ord(InstantiationinfoTagId), "instantiationinfo")  ## the call site as a `(filename, line, column)` tuple; inside a template body, the site of the template call
     DefaultobjX = (ord(DefaultobjTagId), "defaultobj")

@@ -316,6 +316,34 @@ proc forwardToExecute(c: var EvalContext; n: Cursor; routine: Routine;
   else:
     result = c.error("cannot evaluate expression at compile time: " & asNimCode(n) & "\n\n" & errorMsg, n.info)
 
+proc evalEnumToStr(c: var EvalContext; n: Cursor): Cursor =
+  ## `(enumtostr x)`: the string of the enum field `x` folds to. Anything else
+  ## (`$E(i)`) goes to the sub-compile, which lowers it like any other module.
+  var x = n.childCursor
+  let keep = c.keepEnumFields
+  c.keepEnumFields = true
+  let v = eval(c, x)
+  c.keepEnumFields = keep
+  var field = default(LoadResult)
+  if v.kind == Symbol:
+    field = tryLoadSym(v.symId)
+  if field.status == LacksNothing and field.decl.symKind == EfldY:
+    var name = asLocal(field.decl).val
+    inc name # the field's ordinal value
+    skip name
+    result = name
+  elif c.c == nil or c.c.executeExpr == nil or c.noExecute:
+    cannotEval(n)
+  else:
+    var resultBuf = createTokenBuf(12)
+    let retType = c.c[].types.stringType
+    let errorMsg = c.c.executeExpr(c.c[], n, retType, resultBuf, n.info)
+    if errorMsg.len == 0:
+      result = cursorAt(resultBuf, 0)
+    else:
+      result = c.error("cannot evaluate expression at compile time: " &
+        asNimCode(n) & "\n\n" & errorMsg, n.info)
+
 proc evalCall(c: var EvalContext; n: Cursor): Cursor =
   var callee = n
   inc callee
@@ -1384,6 +1412,9 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
       skip n
     of CallKinds:
       result = evalCall(c, n)
+      skip n
+    of EnumtostrX:
+      result = evalEnumToStr(c, n)
       skip n
     of PluginCallX:
       # A parked deferred plugin call `(pluginCall <template> <args>…)`. Once its

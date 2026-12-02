@@ -2207,7 +2207,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let declStart = dest.len
   var delayed = default(DelayedSym)
-  var isEnumTypeDecl = false
   var isRefPtrObj = false
   var innerObjDecl = initTokenBuf()
   var redeclared = false
@@ -2256,7 +2255,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         case n.typeKind
         of EnumT, HoleyEnumT:
           semEnumType(c, dest, n, delayed.s.name, beforeExportMarker, crucial.size)
-          isEnumTypeDecl = true
         of RefT, PtrT:
           var obj = n
           inc obj
@@ -2339,18 +2337,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     return
 
   publish c, dest, delayed.s.name, declStart
-
-  if isEnumTypeDecl and c.routine.kind != TemplateY:
-    var enumTypeDecl = tryLoadSym(delayed.s.name)
-    assert enumTypeDecl.status == LacksNothing
-    var pending = createTokenBuf()
-    genEnumToStrProc(c, pending, enumTypeDecl.decl)
-
-    var dollorProcDecl = beginRead(pending)
-    var it = Item(n: dollorProcDecl, typ: c.types.autoType)
-    # semchecking is needed for publishing signature
-    # and transforming `ret ...` into `ret result` for `controlflow.nim`
-    semExpr(c, dest, it)
 
   if isRefPtrObj:
     if c.phase > SemcheckTopLevelSyms:
