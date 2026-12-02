@@ -458,7 +458,7 @@ proc isConstSym(n: Cursor): bool =
     if res.status == LacksNothing:
       result = asLocal(res.decl).kind == ConstY
 
-proc isLiteralSet(n: Cursor): bool =
+func isLiteralSet(n: Cursor): bool =
   ## Is `n` the `(aconstr <type> <lit>...)` that `genSetConstr` emits for a set
   ## literal whose elements were all known at compile time?
   result = false
@@ -1084,7 +1084,7 @@ proc genIncDec(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 const FoldableFloatExprs = {AddX, SubX, MulX, DivX, NegX, EqX, LeX, LtX}
 
-proc floatOpBits(n: Cursor): int =
+func floatOpBits(n: Cursor): int =
   ## `AddX` & co. carry their type as the first child, so one look decides
   ## whether this is a float op and at which width. Returns 0 for anything
   ## that is not one, which is the "do not fold" answer.
