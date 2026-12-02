@@ -30,3 +30,14 @@ proc outer() =
   echo sum
 
 outer()
+
+proc outerArg() =
+  # a captured local in the iterator call's arguments, inside a closure
+  # (nimony-bugs-fuzzers#40)
+  var lo = 6
+  proc run() {.closure.} =
+    for x in countup(lo + 1, lo + 2):
+      echo x
+  run()
+
+outerArg()

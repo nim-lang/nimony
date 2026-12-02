@@ -1308,7 +1308,7 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.add targetBuf
         var w = argsStart
         for i in 0 ..< realArgCount:
-          dest.takeTree w
+          tre c, dest, w   # ordinary code: captures, raising loop variables
         var addrW = lastArgPos
         dest.takeTree addrW
         if upstreamEnvArg or valSymForEnv != SymId(0):
