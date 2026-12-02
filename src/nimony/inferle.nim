@@ -52,14 +52,14 @@ const
 # instead of copying the whole fact set. This is what keeps a deeply-nested
 # `if/elif` chain from costing O(depth * facts) memory.
 
-proc enableJournaling*(f: var Facts) {.inline.} =
+func enableJournaling*(f: var Facts) {.inline.} =
   f.journaling = true
 
-proc checkpoint*(f: Facts): int {.inline.} =
+func checkpoint*(f: Facts): int {.inline.} =
   ## A token for `rollbackTo`. Cheap (just the log length).
   f.journal.len
 
-proc snapshotFacts*(f: Facts): Facts =
+func snapshotFacts*(f: Facts): Facts =
   ## A plain (non-journaling) copy of the fact set — used only where two branch
   ## states must coexist (the `merge` at a real confluence), never per frame.
   Facts(x: f.x, nils: f.nils)
@@ -67,7 +67,7 @@ proc snapshotFacts*(f: Facts): Facts =
 proc isValid*(x: LeXplusC): bool {.inline.} =
   result = x.a != InvalidVarId and x.b != InvalidVarId and not isNaN(x.c)
 
-proc len*(f: Facts): int {.inline.} = f.x.len
+func len*(f: Facts): int {.inline.} = f.x.len
 proc `[]`*(f: Facts; i: int): lent LeXplusC {.inline.} = f.x[i]
 
 proc `$`*(f: LeXplusC): string =
@@ -75,26 +75,26 @@ proc `$`*(f: LeXplusC): string =
   let b = if f.b == VarId(0): "0" else: "v" & $f.b.int
   result = a & " <= " & b & " + " & $f.c
 
-proc shrink*(f: var Facts; newLen: int) {.inline.} =
+func shrink*(f: var Facts; newLen: int) {.inline.} =
   f.x.shrink newLen
 
-proc jAppend(f: var Facts; v: LeXplusC; nils = false) {.inline.} =
+func jAppend(f: var Facts; v: LeXplusC; nils = false) {.inline.} =
   if f.journaling: f.journal.add JEntry(op: jAdd, nils: nils)
   if nils: f.nils.add v
   else: f.x.add v
 
-proc jSet(f: var Facts; i: int; v: LeXplusC) {.inline.} =
+func jSet(f: var Facts; i: int; v: LeXplusC) {.inline.} =
   if f.journaling: f.journal.add JEntry(op: jMod, idx: i, val: f.x[i])
   f.x[i] = v
 
-proc swapRemove(s: var seq[LeXplusC]; i: int) =
+func swapRemove(s: var seq[LeXplusC]; i: int) =
   let last = s.len - 1
   if i != last:
     let lastVal = s[last]   # copy out before the in-place overwrite (borrow-clean)
     s[i] = lastVal
   s.setLen last
 
-proc unremove(s: var seq[LeXplusC]; i: int; v: LeXplusC) =
+func unremove(s: var seq[LeXplusC]; i: int; v: LeXplusC) =
   if i < s.len:
     let swapped = s[i] # copy out before growing `s` (borrow-clean)
     s.add swapped      # move the swapped-in element back to the end
@@ -102,7 +102,7 @@ proc unremove(s: var seq[LeXplusC]; i: int; v: LeXplusC) =
   else:
     s.add v            # idx had been the last slot; nothing was moved
 
-proc jSwapRemove(f: var Facts; i: int; nils = false) =
+func jSwapRemove(f: var Facts; i: int; nils = false) =
   ## Order-independent removal (facts are a set): move the last element into
   ## the hole. Reversible from the logged `(idx, removed)` alone.
   let removed = if nils: f.nils[i] else: f.x[i]
@@ -110,7 +110,7 @@ proc jSwapRemove(f: var Facts; i: int; nils = false) =
   if nils: swapRemove(f.nils, i)
   else: swapRemove(f.x, i)
 
-proc rollbackTo*(f: var Facts; cp: int) =
+func rollbackTo*(f: var Facts; cp: int) =
   ## Undo every mutation logged since `cp` (a `checkpoint`). O(writes-since).
   var i = f.journal.len - 1
   while i >= cp:
@@ -126,12 +126,12 @@ proc rollbackTo*(f: var Facts; cp: int) =
     dec i
   f.journal.setLen cp
 
-proc removeFactAt*(f: var Facts; i: int) {.inline.} =
+func removeFactAt*(f: var Facts; i: int) {.inline.} =
   ## Journaled, order-independent removal of slot `i` (the element swapped into
   ## `i` must be re-examined by the caller).
   f.jSwapRemove i
 
-proc clearJournaled*(f: var Facts) =
+func clearJournaled*(f: var Facts) =
   ## Drop all facts except the `v0 <= v0` anchor — "know nothing" — journaled,
   ## so it is undoable inside an enclosing branch.
   var i = 0
@@ -156,7 +156,7 @@ proc nilFact(v: LeXplusC): LeXplusC =
   elif v.b == NilVarId and v.a notin [NilVarId, VarId(0)] and v.c == createXint(0'i64):
     result = isNil(v.a)
 
-proc nilFactAt(f: Facts; v: LeXplusC): int =
+func nilFactAt(f: Facts; v: LeXplusC): int =
   result = f.nils.len - 1
   while result >= 0 and not (f.nils[result].a == v.a and f.nils[result].b == v.b):
     dec result
@@ -168,7 +168,7 @@ proc add*(f: var Facts; elem: LeXplusC) =
     let n = nilFact(elem)
     if n.isValid and nilFactAt(f, n) < 0: f.jAppend(n, nils = true)
 
-proc dropNilFact*(f: var Facts; v: LeXplusC) =
+func dropNilFact*(f: var Facts; v: LeXplusC) =
   let i = nilFactAt(f, v)
   if i >= 0: f.jSwapRemove(i, nils = true)
 
@@ -183,9 +183,9 @@ proc setNilsTo*(f: var Facts; target: Facts) =
     else: inc i
   for n in target.nils: f.add n
 
-proc save*(f: Facts): RestorePoint = RestorePoint(snapshot: f.x)
+func save*(f: Facts): RestorePoint = RestorePoint(snapshot: f.x)
 
-proc restore*(f: var Facts; r: RestorePoint) =
+func restore*(f: var Facts; r: RestorePoint) =
   f.x = r.snapshot
 
 proc addLeFact*(f: var Facts; a, b: VarId; c: xint = createXint(0'i64)) =
@@ -328,7 +328,7 @@ proc complexImplies(facts: Facts; v: LeXplusC): bool =
 proc intImplies(facts: Facts; v: LeXplusC): bool =
   simpleImplies(facts, v) or complexImplies(facts, v)
 
-proc nilLoc(n: LeXplusC): VarId = (if n.a == NilVarId: n.b else: n.a)
+func nilLoc(n: LeXplusC): VarId = (if n.a == NilVarId: n.b else: n.a)
 proc nilOn(n: LeXplusC; y: VarId): LeXplusC = (if n.a == NilVarId: isNotNil(y) else: isNil(y))
 
 proc equated(f: Facts; x: VarId): seq[VarId] =
