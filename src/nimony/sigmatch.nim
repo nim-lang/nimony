@@ -3525,6 +3525,11 @@ proc orderArgs*(m: var Match; paramsCursor: Cursor; args: openArray[CallArg]): s
         if arg.n.substructureKind == VvU:
           inc arg.n
           skip arg.n
+        # `orig` (what an `untyped` parameter receives) carries the name too;
+        # left in place, `t(a = 1)` substitutes `a = 1` for `a` in the body.
+        if not cursorIsNil(arg.orig) and arg.orig.substructureKind == VvU:
+          inc arg.orig
+          skip arg.orig
         result.add arg
         if cont.len != 0 and cont[ai]:
           inc ai

@@ -351,8 +351,21 @@ proc semTemplPragmas(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   # XXX should call `semTemplBody` but ignore valid pragma identifiers
   takeTree dest, n
 
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind)
+
 proc semTemplGenericParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
-  semTemplBodySons c, dest, n
+  # A typevar has a parameter's shape, `(typevar D E P .T .X)`, and is walked
+  # like one: its constraint is a type. Walked as body expressions instead,
+  # a `static T` constraint did not survive, so a template could not declare
+  # a routine such as `func f[N: static int]()`.
+  dest.addParLe(n.cursorTagId, n.info)
+  n.into TypevarsU:
+    while n.hasMore:
+      if n.substructureKind == TypevarU:
+        semTemplLocal(c, dest, n, TypevarY)
+      else:
+        semTemplBody c, dest, n
+  dest.addParRi()
 
 proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   case n.typeKind
@@ -409,9 +422,23 @@ proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
       # `Self` typevar was declared by an earlier pass.
       takeTree dest, n
     of TagLit:
-      # a type spelled as an expression, `module.T`: it is resolved when the
-      # template expands, like any other body expression
-      semTemplBody c, dest, n
+      var head = n
+      inc head
+      if n.exprKind in {AtX, CmdX} and isStaticTag(head):
+        # `static T` / `static[T]` (nifler: `(cmd (static) T)` /
+        # `(at (static) T)`) becomes the `(static T)` type. Left an expression
+        # it is not a type in the stored body, so a template could not declare
+        # `func f[N: static int]()`.
+        dest.addParLe(StaticT, n.info)
+        n.into:
+          skip n # the `(static)` tag
+          while n.hasMore:
+            semTemplType c, dest, n
+        dest.addParRi()
+      else:
+        # a type spelled as an expression, `module.T`: it is resolved when the
+        # template expands, like any other body expression
+        semTemplBody c, dest, n
     else:
       bug("unreachable")
 

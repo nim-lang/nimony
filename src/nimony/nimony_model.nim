@@ -308,6 +308,11 @@ proc isChildless*(n: Cursor): bool {.inline.} =
   ## body cursor carries the child count.
   n.isTagLit and not sub(n).hasMore
 
+proc isStaticTag*(n: Cursor): bool {.inline.} =
+  ## The childless `(static)` tag nifler emits for the `static` keyword at the
+  ## head of `static T` / `static[T]`: `(cmd (static) T)` / `(at (static) T)`.
+  n.typeKind == StaticT and isChildless(n)
+
 proc copyIntoSymUse*(dest: var TokenBuf; s: SymId; info: NifLineInfo) {.inline, nifEmits: "Y".} =
   dest.addSymUse(s, info)
 

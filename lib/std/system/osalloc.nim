@@ -34,6 +34,11 @@ when defined(nimAllocPagesViaMalloc):
   when not defined(gcArc) and not defined(gcOrc) and not defined(gcAtomicArc) and not defined(gcYrc):
     {.error: "-d:nimAllocPagesViaMalloc is only supported with --mm:arc or --mm:atomicArc or --mm:orc or --mm:yrc".}
 
+  # Declared here: nothing else in the native allocator's system needs libc's
+  # heap, so nothing else declares it.
+  proc c_malloc(size: csize_t): pointer {.importc: "malloc", header: "<stdlib.h>".}
+  proc c_free(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+
   proc osTryAllocPages(size: int): pointer {.inline.} =
     let base = c_malloc(csize_t size + PageSize - 1 + sizeof(uint32))
     if base == nil: raiseOutOfMem()
@@ -51,7 +56,7 @@ when defined(nimAllocPagesViaMalloc):
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
     # read offset at p - 4 bytes, then deallocate (p - offset) pointer
     let offset = cast[ptr uint32](p -! sizeof(uint32))[]
-    c_free(p -! offset)
+    c_free(p -! int(offset))
 
 elif defined(emscripten) and not defined(StandaloneHeapSize):
   const
