@@ -1712,6 +1712,10 @@ proc maybeInlineMagic(c: var SemContext; dest: var TokenBuf; res: LoadResult): b
 proc exprToType(c: var SemContext; dest: var TokenBuf; exprType: Cursor; start: int; context: TypeDeclContext; info: NifLineInfo) =
   case exprType.typeKind
   of TypedescT:
+    let named = readonlyCursorAt(dest, start)
+    if named.isSymbol and c.inlinedAlias == NoSymId and
+        c.templCallInfos.len == c.inlinedAliasDepth:
+      c.inlinedAlias = named.symId
     dest.shrink start
     var base = exprType
     base = sub(base)
@@ -1811,6 +1815,8 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
         c.buildErr dest, typ.name.info, "illegal recursion in type '" & pool.symBasename(s.name) & "'"
       else:
         # remove symbol, inline type:
+        if c.inlinedAlias == NoSymId and c.templCallInfos.len == c.inlinedAliasDepth:
+          c.inlinedAlias = s.name
         dest.shrink lastValueStart(dest)
         c.expanded.addSymUse s.name, info # for idetools
         var t = typ.body

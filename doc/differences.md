@@ -65,7 +65,7 @@ Nimony currently lacks these features:
   - `IOError`, `ValueError` etc. are `ErrorCode` values, not types, and carry no message. There is no `CatchableError`/`Defect` hierarchy; `ref` exceptions inherit from `Exception`.
   - `raises: []` is the default and ignored.
 - Tag tracking: `tags` annotations are ignored. Tag mismatches should produce warnings in Nim 3 with the option to turn these warnings into errors.
-- Implicit generics where routines can leave out the `[T]` section but instead are generic as they use a type class such as `SomeInt` are not supported in Nimony.
+- Implicit generics where routines can leave out the `[T]` section but instead are generic as they use a type class such as `SomeInt` are not supported in Nimony unless the module uses `{.feature: "implicitGenerics".}` (or `v2`). It covers a type class as a parameter type, also under `var`/`out`/`sink`; not one inside another type (`seq[SomeInt]`), as a return type, a bare generic type (`seq`), `typedesc`, `distinct SomeInt` or `using`.
 
 
 # Open questions (the ugly)
