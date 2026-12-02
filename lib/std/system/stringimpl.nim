@@ -16,11 +16,11 @@ const
 
 const LongStringDataOffset = 3 * sizeof(int)  ## byte offset of LongString.data from start
 
-# OOM cookie: "\nD^OOM\0" packed inline (slen=7). Detect with `isOom(s)`.
+# OOM cookie: a short string, "\nD^OOM\0" (slen=7; "\nD\0", slen=3, on 32-bit) in `bytes`, `more` nil. See `isOom`.
 when defined(bigEndian):
-  const OomBytes*: uint = 0x070A445E4F4F4D00'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x070A445E4F4F4D00'u else: 0x030A4400'u
 else:
-  const OomBytes*: uint = 0x004D4F4F5E440A07'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x004D4F4F5E440A07'u else: 0x00440A03'u
 
 template strOom(s: var string; failedLen: int) =
   {.cast(noSideEffect).}: oomHandler failedLen
