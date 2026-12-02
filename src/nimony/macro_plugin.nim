@@ -13,7 +13,7 @@ import std/[dirs, paths]
 include ".." / lib / compat2
 
 import ".." / lib / [nifpools, bitabs, nifindexes, symparser]
-import ".." / lib / nifreader
+import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
@@ -277,7 +277,15 @@ proc macroFileStem(macroSym: SymId): string =
   ## numbers, and every file named after one was shared between unrelated
   ## macros — their plugin builds clobbered each other's host caches. The
   ## mangling must be injective: `->` and `=>` must not share a stem (#3232).
-  result = "macro_" & mangleToC(pool.symString(macroSym))
+  ## A stem past `MaxStem` bytes keeps a prefix plus the SHA-1 of the name,
+  ## one byte longer than any stem kept whole, so file names stay under the
+  ## 255-byte limit with their extensions.
+  const MaxStem = 200
+  let name = pool.symString(macroSym)
+  result = "macro_" & mangleToC(name)
+  if result.len > MaxStem:
+    result.setLen MaxStem - 40
+    result.add "_" & computeChecksum(name)
 
 proc getMacroPluginPath*(nifcachePath: string; macroSym: SymId): string =
   result = nifcachePath / macroFileStem(macroSym)
