@@ -18,6 +18,16 @@ const
 func toLower(c: char): char {.inline.} =
   result = if c >= 'A' and c <= 'Z': chr(ord(c)-ord('A')+ord('a')) else: c
 
+func appendDigit[T: SomeInteger](output: var T; shift: int; digit: int) {.inline.} =
+  ## Shifts `output` left by `shift` bits and adds `digit`. Nimony does not
+  ## resolve arithmetic directly on a generic `T`, so the operation is done in
+  ## `uint`; a `T` wider than `uint` (a 64-bit integer on a 32-bit target)
+  ## uses `uint64` instead.
+  when sizeof(T) > sizeof(uint):
+    output = T(uint64(output) shl shift or uint64(digit))
+  else:
+    output = T(uint(output) shl shift or uint(digit))
+
 func parseHex*[T: SomeInteger](s: openArray[char], number: var T, maxLen = 0): int =
   ## Parses a hexadecimal number and stores its value in ``number``.
   ##
@@ -50,7 +60,7 @@ func parseHex*[T: SomeInteger](s: openArray[char], number: var T, maxLen = 0): i
     assert num64 == 86216859871725
   result = 0
   var i = 0
-  var output = uint64(0)
+  var output = T(0)
   var foundDigit = false
   let last = min(s.len, if maxLen == 0: s.len else: i + maxLen)
   if i + 1 < last and s[i] == '0' and (s[i+1] in {'x', 'X'}): inc(i, 2)
@@ -59,18 +69,18 @@ func parseHex*[T: SomeInteger](s: openArray[char], number: var T, maxLen = 0): i
     case s[i]
     of '_': discard
     of '0'..'9':
-      output = output shl 4 or uint64(ord(s[i]) - ord('0'))
+      appendDigit(output, 4, ord(s[i]) - ord('0'))
       foundDigit = true
     of 'a'..'f':
-      output = output shl 4 or uint64(ord(s[i]) - ord('a') + 10)
+      appendDigit(output, 4, ord(s[i]) - ord('a') + 10)
       foundDigit = true
     of 'A'..'F':
-      output = output shl 4 or uint64(ord(s[i]) - ord('A') + 10)
+      appendDigit(output, 4, ord(s[i]) - ord('A') + 10)
       foundDigit = true
     else: break
     inc(i)
   if foundDigit:
-    number = T(output)
+    number = output
     result = i
 
 func parseHex*[T: SomeInteger](s: string, number: var T, start = 0,
@@ -121,7 +131,7 @@ func parseBin*[T: SomeInteger](s: openArray[char], number: var T,
   ## too big to fit into `number`, only the value of the last fitting digits is
   ## stored in `number` without producing an error.
   var i = 0
-  var output = uint64(0)
+  var output = T(0)
   var foundDigit = false
   let last = min(s.len, if maxLen == 0: s.len else: i + maxLen)
   if i + 1 < last and s[i] == '0' and s[i+1] in {'b', 'B'}: inc(i, 2)
@@ -129,12 +139,12 @@ func parseBin*[T: SomeInteger](s: openArray[char], number: var T,
     case s[i]
     of '_': discard
     of '0'..'1':
-      output = output shl 1 or uint64(ord(s[i]) - ord('0'))
+      appendDigit(output, 1, ord(s[i]) - ord('0'))
       foundDigit = true
     else: break
     inc(i)
   if foundDigit:
-    number = T(output)
+    number = output
     result = i
   else:
     result = 0
@@ -160,7 +170,7 @@ func parseOct*[T: SomeInteger](s: openArray[char], number: var T,
   ## too big to fit into `number`, only the value of the last fitting digits is
   ## stored in `number` without producing an error.
   var i = 0
-  var output = uint64(0)
+  var output = T(0)
   var foundDigit = false
   let last = min(s.len, if maxLen == 0: s.len else: i + maxLen)
   if i + 1 < last and s[i] == '0' and s[i+1] in {'o', 'O'}: inc(i, 2)
@@ -168,12 +178,12 @@ func parseOct*[T: SomeInteger](s: openArray[char], number: var T,
     case s[i]
     of '_': discard
     of '0'..'7':
-      output = output shl 3 or uint64(ord(s[i]) - ord('0'))
+      appendDigit(output, 3, ord(s[i]) - ord('0'))
       foundDigit = true
     else: break
     inc(i)
   if foundDigit:
-    number = T(output)
+    number = output
     result = i
   else:
     result = 0
