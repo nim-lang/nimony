@@ -50,6 +50,8 @@ when not declared(`+%`): # `system/memory` has them with its own allocator
   template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
   template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
   template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
+when sizeof(int) < 8: # the collectors' 64-bit header words, as Nim 2's `+%` covers every width
+  template `+%`(x, y: int64): int64 = cast[int64](cast[uint64](x) + cast[uint64](y))
 
 func head(p: pointer): Cell {.inline.} = cast[Cell](p) # a `ref` points at its header
 
