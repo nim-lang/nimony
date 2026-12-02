@@ -45,7 +45,7 @@ template quarterRound(o: Words32; a, b, c, d: var uint32; ia, ib, ic, id: int) =
   o[ic] = c
   o[id] = d
 
-proc chachaCore*(o {.register: "rdi".}: Words32; s {.register: "rsi".}: Words32) {.assembler.} =
+func chachaCore*(o {.register: "rdi".}: Words32; s {.register: "rsi".}: Words32) {.assembler.} =
   ## `o = s + 20 rounds of s`: one 64-byte keystream block from the 16-word
   ## input state. The rounds run in place on `o`.
   var a {.register: "rax".}: uint32
