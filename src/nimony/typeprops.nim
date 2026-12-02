@@ -8,10 +8,10 @@ const
   DefaultSetElements* = createXint(1'u64 shl 8)
   MaxSetElements* = createXint(1'u64 shl 16)
 
-proc typebits*(config: NifConfig; n: NifToken): int =
+func typebits*(config: NifConfig; n: NifToken): int =
   if n.isIntLit: result = n.soperand.int  # nifcore stores small ints inline
   else: result = 0
-proc isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
+func isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
   result = kind in {EnumT, IntT, UIntT, CharT, BoolT, RangetypeT}
 
 proc isOrdinalType*(typ: TypeCursor; allowEnumWithHoles: bool = false): bool =
@@ -237,7 +237,7 @@ proc containsGenericParamsAux(n: var TypeCursor): bool =
     inc n
   return false
 
-proc typeValueExpr*(n: Cursor): Cursor =
+func typeValueExpr*(n: Cursor): Cursor =
   ## In a static type slot, a template expansion is emitted as `(expr … value)`.
   ## Peel to `value` when present; otherwise return `n` unchanged.
   result = n
@@ -249,7 +249,7 @@ proc typeValueExpr*(n: Cursor): Cursor =
   if e.hasMore:
     result = e
 
-proc isPureTypeValueExpr*(n: Cursor): bool =
+func isPureTypeValueExpr*(n: Cursor): bool =
   ## True when `n` is an `(expr …)` whose prefix statements are only empty
   ## `(stmts)` nodes — the shape produced by expanding a single-expression
   ## template in a type context.
@@ -442,7 +442,7 @@ proc firstParamPassedByRef*(params: Cursor): bool =
   else:
     result = false
 
-proc isVoidType*(t: Cursor): bool {.inline.} =
+func isVoidType*(t: Cursor): bool {.inline.} =
   t.isDotToken or t.typeKind == VoidT
 
 proc typeImpl*(s: SymId): Cursor =
@@ -588,13 +588,13 @@ proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
       break
   result = n
 
-proc isAtomTypeclass(n: TypeCursor): bool {.inline.} =
+func isAtomTypeclass(n: TypeCursor): bool {.inline.} =
   var n = n
   while n.typeKind == NotT: # reordering produces only 1 layer
     inc n
   result = n.typeKind notin {AndT, OrT}
 
-proc isMinterm(n: TypeCursor): bool =
+func isMinterm(n: TypeCursor): bool =
   if n.typeKind == AndT:
     result = true
     var n = n
@@ -606,7 +606,7 @@ proc isMinterm(n: TypeCursor): bool =
   else:
     result = isAtomTypeclass(n)
 
-proc isSumOfProducts*(n: TypeCursor): bool =
+func isSumOfProducts*(n: TypeCursor): bool =
   if n.typeKind == OrT:
     result = true
     var n = n
@@ -671,7 +671,7 @@ proc multiplySums(buf: var TokenBuf; a, b: var TypeCursor) =
     else:
       multiplyMinterms(buf, a, b)
 
-proc countProducts(a: TypeCursor): int =
+func countProducts(a: TypeCursor): int =
   result = 0
   if a.typeKind == OrT:
     var a = a
@@ -761,7 +761,7 @@ proc isConceptSym*(s: SymId): bool =
   let section = getTypeSection(s)
   result = section.kind == TypeY and section.body.typeKind == ConceptT
 
-proc conceptParentsSlot*(body: Cursor): Cursor =
+func conceptParentsSlot*(body: Cursor): Cursor =
   ## `(concept S0 S1 Parents ...)` — cursor at `Parents` (after two reserved slots).
   result = body
   assert result.typeKind == ConceptT
@@ -769,7 +769,7 @@ proc conceptParentsSlot*(body: Cursor): Cursor =
   skip result
   skip result
 
-proc isConceptParentInst(p: Cursor): bool {.inline.} =
+func isConceptParentInst(p: Cursor): bool {.inline.} =
   p.typeKind == AtT or p.exprKind == AtX
 
 proc conceptParentHeadSym*(p: Cursor): SymId =
@@ -786,12 +786,12 @@ proc conceptParentHeadSym*(p: Cursor): SymId =
   else:
     SymId(0)
 
-proc conceptParentsWellFormed*(parents: Cursor): bool =
+func conceptParentsWellFormed*(parents: Cursor): bool =
   ## False when parent sem produced an `(err ...)` node or other garbage.
   parents.kind == DotToken or parents.kind == Symbol or
     parents.typeKind == AndT or isConceptParentInst(parents) or parents.exprKind == ParX
 
-proc conceptHasParents*(parents: Cursor): bool =
+func conceptHasParents*(parents: Cursor): bool =
   conceptParentsWellFormed(parents) and not parents.isDotToken
 
 iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
@@ -814,11 +814,11 @@ iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
           yield h
         skip p
 
-proc conceptSelfSlot*(body: Cursor): Cursor =
+func conceptSelfSlot*(body: Cursor): Cursor =
   result = conceptParentsSlot(body)
   skip result
 
-proc conceptStmtsSlot*(body: Cursor): Cursor =
+func conceptStmtsSlot*(body: Cursor): Cursor =
   result = conceptSelfSlot(body)
   skip result
 
