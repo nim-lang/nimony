@@ -534,10 +534,10 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     case kind
     of TypevarY:
       discard semLocalType(c, dest, n, InGenericConstraint)
-      wantDot c, dest, n
+      wantDot c, dest, n, "a generic parameter cannot have a default value"
     of StaticTypevarY:
       semStaticTypevarType c, dest, n
-      wantDot c, dest, n
+      wantDot c, dest, n, "a generic parameter cannot have a default value"
     of StaticParamY:
       beforeType = dest.len
       semStaticTypevarType c, dest, n
