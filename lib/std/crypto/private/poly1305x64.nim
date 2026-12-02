@@ -31,7 +31,7 @@ proc addi(d: var int; s: int) {.instruction: "add".}
 proc deci(d: var int) {.instruction: "dec".}
 proc zf(): bool {.instruction: "zf".}
 
-proc polyBlocks*(st {.register: "rdi".}: Words; m {.register: "rsi".}: Words;
+func polyBlocks*(st {.register: "rdi".}: Words; m {.register: "rsi".}: Words;
                  n {.register: "rdx".}: int; hibit {.register: "rcx".}: uint64) {.assembler.} =
   ## Absorbs `n >= 1` sixteen-byte blocks at `m`: `h = (h + block) * r`. A
   ## block is a 129-bit number when `hibit` is 1 (every full block) and 128
@@ -99,7 +99,7 @@ proc polyBlocks*(st {.register: "rdi".}: Words; m {.register: "rsi".}: Words;
   st[1] = h1
   st[2] = h2
 
-proc polyFinish*(st {.register: "rdi".}: Words; tag {.register: "rsi".}: Words;
+func polyFinish*(st {.register: "rdi".}: Words; tag {.register: "rsi".}: Words;
                  s {.register: "rdx".}: Words) {.assembler.} =
   ## `tag = (h mod p + s) mod 2^128`. Whether `h >= p` is decided by the
   ## carry into bit 130 of `h + 5`, and acted on with `cmovnz`.
