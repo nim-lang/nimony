@@ -142,6 +142,7 @@ proc handleCR*(L: var BaseLexer, pos: int): Natural {.
   ## position to continue the scanning from. `pos` must be the position
   ## of the `'\c'`. The returned position is recorded as `L.lineStart`.
   assert(pos >= 0 and pos < L.buf.len and L.buf[pos] == '\c')
+  {.assume: pos >= 0.} # the assert's fact under -d:danger
   inc(L.lineNumber)
   result = fillBaseLexer(L, pos)
   if result < L.buf.len and L.buf[result] == '\L':
@@ -154,6 +155,7 @@ proc handleLF*(L: var BaseLexer, pos: int): Natural {.
   ## position to continue the scanning from. `pos` must be the position
   ## of the `'\L'`. The returned position is recorded as `L.lineStart`.
   assert(pos >= 0 and pos < L.buf.len and L.buf[pos] == '\L')
+  {.assume: pos >= 0.} # the assert's fact under -d:danger
   inc(L.lineNumber)
   result = fillBaseLexer(L, pos) #L.lastNL := result-1; // BUGFIX: was: result;
   L.lineStart = result
@@ -162,6 +164,7 @@ proc handleRefillChar*(L: var BaseLexer, pos: int): Natural =
   ## Call this if a terminator character other than a new line is scanned
   ## at `pos`; it returns the position to continue the scanning from.
   assert(pos >= 0 and pos < L.buf.len and L.buf[pos] in L.refillChars)
+  {.assume: pos >= 0.} # the assert's fact under -d:danger
   result = fillBaseLexer(L, pos) #L.lastNL := result-1; // BUGFIX: was: result;
 
 proc skipUtf8Bom(L: var BaseLexer) =
