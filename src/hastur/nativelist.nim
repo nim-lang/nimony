@@ -206,6 +206,10 @@ const
     "tests/nimony/stdlib/tall"
   ]
   NativeTestFiles* = [
+    # A C callee owes only the low 32 bits of an `int` (#3304): the result of a
+    # call through a `cdecl` proc pointer read -9996 as 4294957300, and a `cdecl`
+    # callback's narrow parameters arrived with their upper half zeroed.
+    "tests/nimony/foreignnarrow/tforeignnarrow",
     # Float codegen found by `bench/raytracer.nim`: the `Sqrt` row, a same-width
     # `uint32 -> int32` cast that skipped sign-extension, a float fold computing
     # into the register its rhs still read, and bit-casts kept as `cast`.
