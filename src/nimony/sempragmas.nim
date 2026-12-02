@@ -815,7 +815,7 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
 # symbol is an ordinary typed proc, so no later pass (sigmatch, getType, hexer,
 # arkham) needs a rule per opcode.
 
-proc intBitsOf(c: var SemContext; typ: Cursor): int =
+func intBitsOf(c: var SemContext; typ: Cursor): int =
   ## Bit width of `(i N)` / `(u N)` / `(c N)`, or -1 for anything else.
   ## `int`/`uint` already carry the config's width here, so no resolution step.
   result = -1
@@ -824,7 +824,7 @@ proc intBitsOf(c: var SemContext; typ: Cursor): int =
     inc bits
     if bits.kind == IntLit: result = typebits(bits.load)
 
-proc floatBitsOf(typ: Cursor): int =
+func floatBitsOf(typ: Cursor): int =
   ## Bit width of `(f N)`, or -1 for anything else.
   result = -1
   if typ.kind == TagLit and typ.typeKind == FloatT:
@@ -832,7 +832,7 @@ proc floatBitsOf(typ: Cursor): int =
     inc bits
     if bits.kind == IntLit: result = typebits(bits.load)
 
-proc matchAtomicCell(c: var SemContext; typ: Cursor;
+func matchAtomicCell(c: var SemContext; typ: Cursor;
                      w: var int; widths: set[uint8]): bool =
   ## The type an atomic operates on: `ptValW`, and the pointee of `ptPtrW`.
   ##
@@ -864,7 +864,7 @@ proc matchAtomicCell(c: var SemContext; typ: Cursor;
       if w == 0: w = bits          # bind W
       result = w == bits           # ... or match what it is already bound to
 
-proc matchPat(c: var SemContext; pat: PatKind; typ: Cursor;
+func matchPat(c: var SemContext; pat: PatKind; typ: Cursor;
               w: var int; widths: set[uint8]): bool =
   ## Unify one type pattern against one declared type. `w` carries the row's
   ## single width variable `W` across the whole signature: unbound (0) on the
