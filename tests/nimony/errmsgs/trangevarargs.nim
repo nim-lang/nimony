@@ -49,3 +49,15 @@ proc viaVar(d: var D) =
 # a template's `var` parameter follows the same rule
 template bump(x: var int) = x = x + 1
 bump(r)
+
+# through a `ref` or `ptr` there is no subtype: the callee could store a `B`
+# that the caller reads as a `D`
+type
+  RB = ref object of RootObj
+  RD = ref object of RB
+proc setRB(b: var RB) = b = RB()
+proc setPB(b: var ptr B) = b = nil
+var rd = RD()
+var pd: ptr D = nil
+setRB(rd)
+setPB(pd)
