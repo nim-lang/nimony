@@ -99,7 +99,7 @@ include ".." / ".." / "lib" / compat2         # getOrQuit (host Nim)
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -298,7 +298,7 @@ type
     base: string                       ## while one load is decomposed: the temp holding
                                        ## its source's address, "" ⇒ none (`bindBase`)
 
-proc freshScalarName(c: var Context): string =
+func freshScalarName(c: var Context): string =
   ## A field scalar is a local of the body being scalarized, so its name is a
   ## local's: `<ident>.<disamb>` and nothing else. Two bodies both minting
   ## `` `sroa.1 `` is no more a problem than both having a `result.0`.
@@ -313,7 +313,7 @@ proc isSurvivor(c: var Context; s: SymId): bool =
 
 # ---- candidate collection -------------------------------------------------
 
-proc newCandidate(declPos, typePos: int; init: InitKind; loadPos = -1): Candidate =
+func newCandidate(declPos, typePos: int; init: InitKind; loadPos = -1): Candidate =
   Candidate(declPos: declPos, typePos: typePos, init: init, loadPos: loadPos,
             valuePos: initTable[SymId, int](),
             names: initTable[SymId, string](),
@@ -660,7 +660,7 @@ proc typeFields(c: var Context; typePos: int): seq[SymId] =
         skip body
   if not ok: result.setLen 0
 
-proc sameFields(order: seq[SymId]; fields: seq[SymId]): bool =
+func sameFields(order: seq[SymId]; fields: seq[SymId]): bool =
   ## `order` names every field of `fields` exactly once (it names each at most
   ## once already, `readKvs`).
   result = order.len == fields.len
