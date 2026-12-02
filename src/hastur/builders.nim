@@ -130,6 +130,12 @@ proc buildNifler2*(showProgress = false) =
     removeDir Nifler2Cache
     createDir Nifler2Cache
     writeFile stampFile, stamp
+    # The `bin/nifler2` already there predates the toolchain just rebuilt
+    # (CI restores the previous commit's `bin/`), and nimony would parse with
+    # it. When the NIF the parsers write changes, the old one feeds the new
+    # sem a form it no longer accepts, so parse this build with the fresh
+    # nifler instead.
+    removeFile binDir() / "nifler2".addFileExt(ExeExt)
   exec nimony.quoteShell & " c -d:release --silentMake " & parallelBuildFlag() & "--nimcache:" &
        Nifler2Cache.quoteShell & " --out:" &
        (binDir() / "nifler2".addFileExt(ExeExt)).quoteShell &
