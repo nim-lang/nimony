@@ -25,7 +25,8 @@ when defined(windows):
 # Grow it as the backend gains features (the same record-what-works philosophy as
 # the rest of hastur). `NativeTestDirs` are directories that pass apart from the
 # files `NativeTestSkip` names (negative `.msgs` tests auto-skipped too);
-# `NativeTestFiles` are individual passers from otherwise-partial directories.
+# `NativeTestFiles` are individual passers from otherwise-partial directories
+# (`NativeTestFilesPosix`: those Windows cannot yet build natively).
 const
   NativeTestDirs* = [
     "tests/nimony/arc",        # full ARC suite — byte-identical to the C backend
@@ -205,11 +206,19 @@ const
     # is not the pin yet. Delete this line when it is.
     "tests/nimony/stdlib/tall"
   ]
-  NativeTestFiles* = [
+  NativeTestFilesPosix* = [
+    # Natively compiled everywhere but Windows, where `nimony n` cannot link a
+    # `{.compile.}`d C object yet: arkham's `--crt` is passed only for Linux
+    # `-d:useLibc` (`deps.nim`), so the C helper's `importc`s name no import
+    # library. The Windows tree walk compiles these with `nimony c` instead.
+    #
     # A C callee owes only the low 32 bits of an `int` (#3304): the result of a
     # call through a `cdecl` proc pointer read -9996 as 4294957300, and a `cdecl`
     # callback's narrow parameters arrived with their upper half zeroed.
-    "tests/nimony/foreignnarrow/tforeignnarrow",
+    "tests/nimony/foreignnarrow/tforeignnarrow"
+  ]
+
+  NativeTestFiles* = [
     # Float codegen found by `bench/raytracer.nim`: the `Sqrt` row, a same-width
     # `uint32 -> int32` cast that skipped sign-extension, a float fold computing
     # into the register its rhs still read, and bit-casts kept as `cast`.
@@ -421,6 +430,9 @@ proc nativeWhitelisted(file: string): bool =
     if stem == f: return false
   for f in NativeTestFiles:
     if stem == f: return true
+  when not defined(windows):
+    for f in NativeTestFilesPosix:
+      if stem == f: return true
   # A whitelisted directory covers its own `.nim` files only; the nested dirs
   # (`deps/`, `imp/`, …) hold import fixtures, which are never tests. Sliced by
   # hand rather than with `parentDir`, which re-spells the result with the host
