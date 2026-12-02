@@ -28,3 +28,24 @@ const c = $h1
 echo c
 let r: range[light..dark] = dark
 echo $r
+
+# A user's `$` wins over the built-in one wherever it is visible: overload
+# resolution picks it before anything becomes `(enumtostr x)`.
+type
+  Own = enum
+    o1, o2
+
+proc `$`(x: Own): string = "own"
+
+echo $warm
+echo $o2
+const k = $cold
+echo k
+proc inner =
+  type Inner = enum
+    p, q
+  proc `$`(x: Inner): string = "inner"
+  echo $q
+inner()
+# a checked generic binds `$` at its definition: the built-in one
+echo generic(o1)

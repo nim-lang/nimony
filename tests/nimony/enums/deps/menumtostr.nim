@@ -5,3 +5,9 @@ type
     light = "LIGHT", dark
 
 proc showShade*(s: Shade) = echo $s
+
+type
+  Tint* = enum
+    warm, cold
+
+proc `$`*(t: Tint): string = "custom-" & (if t == warm: "w" else: "c")
