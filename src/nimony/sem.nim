@@ -1607,8 +1607,7 @@ proc semIdentImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor; ident: S
     if AllowOverloads in flags: FindOverloads
     else: InnerMost
   let insertPos = dest.len
-  let info = n.endInfo # `semQuoted` calls this with `n` already past the
-                       # quoted subtree, possibly at a scope's end
+  let info = n.endInfo
   var count = buildSymChoice(c, dest, ident, info, mode, nearestIsUnique)
   if count == 0 and c.deferredLocals.hasKey(ident):
     # On-demand resolution (nim-lang/nimony#1974): a signature-phase `when`
@@ -1663,8 +1662,9 @@ proc semIdent(c: var SemContext; dest: var TokenBuf; n: var Cursor; flags: set[S
 
 proc semQuoted(c: var SemContext; dest: var TokenBuf; n: var Cursor; flags: set[SemFlag];
                nearestIsUnique: var bool): Sym =
+  var at = n # the name's position is the quoted node's
   let nameId = takeUnquoted(n)
-  result = semIdentImpl(c, dest, n, nameId, flags, nearestIsUnique)
+  result = semIdentImpl(c, dest, at, nameId, flags, nearestIsUnique)
 
 proc semQuoted(c: var SemContext; dest: var TokenBuf; n: var Cursor; flags: set[SemFlag]): Sym =
   var nearestIsUnique = false
