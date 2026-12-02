@@ -1824,6 +1824,9 @@ proc matchObjectInheritance*(m: var Match; f, a: Cursor; fsym, asym: SymId; ptrK
   inc m.opened
   if m.skippedMod == OutT:
     m.error UnavailableSubtypeRelation, f, a
+  elif m.skippedMod == MutT and ptrKind != NoType:
+    # a `var ptr B` / `var ref B` may be assigned a `B` the caller reads as `D`
+    m.error InvalidMatch, f, a
 
 proc matchObjectTypes(m: var Match; f: var Cursor, a: Cursor; ptrKind: TypeKind) =
   if f.isSymbol:
