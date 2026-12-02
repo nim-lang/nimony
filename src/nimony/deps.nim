@@ -53,9 +53,11 @@ proc parsedFile(config: NifConfig; f: FilePair; preserveDocs = false): string =
   ## `.p.nif` for normal builds, `.pc.nif` (parsed-with-comments) for `nimony doc`.
   ## Splitting the artifact keeps both cache populations valid simultaneously,
   ## so `nimony c` and `nimony doc` on the same project don't fight each other.
-  config.cacheDir(f) / f.modname & (if preserveDocs: ".pc.nif" else: ".p.nif")
+  ## A module given as a `.nif` file is parsed already, under its own name.
+  parsedPath(config.cacheDir(f), f.modname, f.sharedParse or f.nimFile.endsWith(".nif"),
+             if preserveDocs: ".pc.nif" else: ".p.nif")
 proc depsFile(config: NifConfig; f: FilePair; preserveDocs = false): string =
-  config.cacheDir(f) / f.modname & (if preserveDocs: ".pc.deps.nif" else: ".p.deps.nif")
+  config.parsedFile(f, preserveDocs).changeFileExt(".deps.nif")
 proc deps2File(config: NifConfig; f: FilePair): string = config.cacheDir(f) / f.modname & ".s.deps.nif"
 proc semmedFile(config: NifConfig; f: FilePair; bundle: string; preserveDocs = false): string =
   ## `.s.nif` for normal builds, `.sc.nif` (semmed-with-comments) for `nimony doc`.

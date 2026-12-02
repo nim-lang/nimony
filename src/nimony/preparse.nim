@@ -30,8 +30,9 @@ type
 
 proc toParse(config: NifConfig; nimFile: string; std: bool): Parse =
   let dir = if std: config.stdcachePath else: config.nifcachePath
-  Parse(nimFile: nimFile, std: std, shared: inStdcache(config, nimFile),
-        output: dir / moduleSuffix(nimFile, config) & ".p.nif")
+  let shared = inStdcache(config, nimFile)
+  Parse(nimFile: nimFile, std: std, shared: shared,
+        output: parsedPath(dir, moduleSuffix(nimFile, config), shared))
 
 proc depsOf(p: Parse): string = p.output.changeFileExt(".deps.nif")
 
