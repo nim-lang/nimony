@@ -791,8 +791,8 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
       crucial.flags.incl AssumeSyncP
       dest.addParLe AssumeSyncP, info
       dest.addParRi()
-    # A local that a template expansion declares may only be read in a `when`
-    # branch that is not taken: it is exempt from the unused check.
+    # A local that a template or macro expansion declares may only be read in
+    # a `when` branch that is not taken: it is exempt from the unused check.
     if kind in UsedCheckedKinds and c.templCallInfos.len > 0 and
         UsedP notin crucial.flags:
       if not pragmaOpen:

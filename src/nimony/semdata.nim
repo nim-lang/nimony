@@ -219,8 +219,8 @@ type
       ## sibling declaration with nothing pointing back at `T`.
     includeStack*: seq[string]
     templCallInfos*: seq[NifLineInfo]
-      ## call sites of the template expansions being semchecked, innermost
-      ## last; `instantiationInfo` reads the top
+      ## call sites of the template and macro expansions being semchecked,
+      ## innermost last; `instantiationInfo` reads the top
     lookedUpLocals*: HashSet[SymId]
       ## the symbols of this module's scopes a lookup resolved: the unused
       ## check of derefs (`noteLocal`) counts them as used. The tree is no

@@ -1081,7 +1081,9 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
       else:
         c.visOwner.add VisOwner(module: pool.symModule(finalFn),
                                 file: cs.callNodeInfo.file.uint32)
+      c.templCallInfos.add cs.callNodeInfo
       semExpr c, dest, a
+      discard c.templCallInfos.pop()
       discard c.visOwner.pop()
       dec c.routine.inInst
       it.kind = a.kind
