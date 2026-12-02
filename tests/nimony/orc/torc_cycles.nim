@@ -69,6 +69,14 @@ proc linkThroughConstr() =
   var p = Pair(name: "outer")
   p.other = Pair(name: "inner", other: p)
 
+proc kidsSelfLink() =
+  var t = Tree(kids: @[Tree()])
+  t.kids[0] = t   # a call storing `t` through its own `var` argument
+
+proc kidsSelfAdd() =
+  var t = Tree()
+  t.kids.add t
+
 proc tree() =
   var root = Tree()
   for i in 0..<10:
@@ -137,6 +145,13 @@ proc main() =
     linkThroughConstr()
   GC_fullCollect()
   echo "last-use self links freed: ", destroyed
+
+  destroyed = 0
+  for i in 0..<100:
+    kidsSelfLink()
+    kidsSelfAdd()
+  GC_fullCollect()
+  echo "last-use self links through a call freed: ", destroyed
 
   assert alive[0].describe == "derived 1"
   assert alive[0].other.describe == "base 2"
