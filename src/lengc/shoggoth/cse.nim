@@ -120,6 +120,8 @@ type
 
   FunctionSummary* = object
     writesGlobal*, readsGlobal*, callsUnknown*, raises*: bool
+    emit*: bool                      ## an `emit` naming a location: the body is
+                                     ## left as written (see hexer/funcsummary)
     noReturn*: bool                  ## `(attr "noreturn")` — control never comes
                                      ## back, so nothing after the call observes
                                      ## anything it wrote. Not part of `(smry …)`;
@@ -1022,6 +1024,7 @@ proc readSummary(n: var Cursor; outSummary: var FunctionSummary) =
         of "readGlobal": outSummary.readsGlobal = true; inc n
         of "callsUnknown": outSummary.callsUnknown = true; inc n
         of "raises": outSummary.raises = true; inc n
+        of "emit": outSummary.emit = true; inc n
         of "resultEscapes": outSummary.resultEscapes = true; inc n
         of "result":
           inc n

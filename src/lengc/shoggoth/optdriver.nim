@@ -295,7 +295,11 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
       dest.addSubtree d.params
       dest.addSubtree d.returnType
       dest.addSubtree d.pragmas
-      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas):
+      # A body whose `emit` names a location is left as written, like an
+      # assembler one: its C text may write, or take the address of, the
+      # location, which no pass models.
+      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas) and
+          not summaries[].getOrDefault(symId(d.name)).emit:
         if stage == stOptimize: inc st.bodies
         # Open a typenav scope for this proc and register its params, so the
         # alias pass's `getType` can resolve param/local types (mirrors how the C
@@ -365,10 +369,10 @@ proc recognizeMemLoops(src: var TokenBuf; suffix: string; st: var Stats;
   ## `recognizeMemLoopsInBody` over every proc of the module. The intrinsic
   ## declarations the rows need are added by `optimizeModule`, from `st.memOps`.
   var dest = createTokenBuf(src.len + src.len div 32, src.pool, src.tags)
-  var noSummaries = default(FunctionSummaryTable)  # the stage reads none
+  var summaries = collectFunctionSummaries(src)   # the stage reads `emit` only
   var n = src.beginRead()
   while n.hasMore:
-    rebuildTree(dest, n, suffix, st, addr noSummaries, m, nil, target, stLoopIdioms)
+    rebuildTree(dest, n, suffix, st, addr summaries, m, nil, target, stLoopIdioms)
   endRead n
   src = ensureMove(dest)
 

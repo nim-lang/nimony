@@ -173,10 +173,18 @@ proc tokenCount(n: Cursor): int =
   var c = n
   result = tokenCountAux(c)
 
+proc emitsLocation(smry: Cursor): bool =
+  ## `(smry emit …)`: the body's `emit` names a location (funcsummary writes
+  ## `emit` first). Spliced, its C text would name the caller's argument.
+  var s = smry
+  inc s
+  result = s.kind == Ident and pool.strings[s.strId] == "emit"
+
 proc computeInlineInfo*(procDecl: Cursor): InlineInfo =
   ## The whole inlining policy, derived from the proc decl itself, and it is
   ## a size question only:
-  ##   - no body / `.noinline` / importc / assembler / interrupt / varargs
+  ##   - no body / `.noinline` / importc / assembler / interrupt / varargs /
+  ##     an `emit` naming a location
   ##     → BANNED, no rule may lift it;
   ##   - body ≤ `InlineTinyBound` tokens, or `.inline` and ≤ `InlineHintBound`
   ##     → inlinable;
@@ -219,7 +227,8 @@ proc computeInlineInfo*(procDecl: Cursor): InlineInfo =
         if pr.isTagLit and pr.pragmaKind == InlineP:
           hinted = true
         if pr.isTagLit and pr.pragmaKind in {NoinlineP, ImportcP, ImportcppP, ImportjsP,
-                                             AssemblerP, NakedP, InterruptP}:
+                                             AssemblerP, NakedP, InterruptP} or
+            (pr.isTagLit and pr.pragmaKind == SmryP and emitsLocation(pr)):
           # importc: the decl's `(stmts .)` "body" is a placeholder — the real
           # code is external. Splicing it deletes the call (measured: memfiles
           # inlined posix `open`'s empty shell and never called open(2)).
