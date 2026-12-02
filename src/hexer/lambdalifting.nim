@@ -821,6 +821,7 @@ proc envTypeOfParent(c: var Context; routine: SymId): SymId =
 
 proc tre(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
+proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
 
 proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo)
     {.ensuresNif: addedExpr(dest).} =
@@ -1062,7 +1063,7 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       copyInto result, n:
         result.add init
         while n.hasMore:
-          tre(c, result, n)
+          treStmt(c, result, n)
     else:
       takeTree result, n
   discard c.procStack.pop()

@@ -108,6 +108,21 @@ proc loopOverIter(k: int): iterator(): int {.closure.} =
     for v in inner():
       yield v * 10
 
+## Statements directly in a capturing iter body that need a temp in front
+## of them: a call through a captured closure, and building the value of a
+## sibling capturing iter.
+proc topLevelTemps(p: int) =
+  var c: proc (y: int): int {.closure.} = proc (y: int): int {.closure.} = y * 2
+  iterator inner(): int {.closure.} =
+    yield p
+  iterator li(a: int): int {.closure, sideEffect.} =
+    yield c(a + p)
+    let g = inner
+    for x in g():
+      yield x
+  for y in li(3):
+    echo "t=", y
+
 proc main() =
   let it = countTo(4)
   for v in it():
@@ -141,5 +156,6 @@ proc main() =
   let lo = loopOverIter(2)
   for x in lo():
     echo "l=", x
+  topLevelTemps(1)
 
 main()
