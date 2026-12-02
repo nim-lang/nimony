@@ -615,6 +615,7 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
       # `getOrDefault` (not `[]`) because nimony rejects the raising `Table.[]`
       # in effect-checked code; presence is already guaranteed by `hasKey` above.
       let def = c.onDemandResolved.getOrDefault(lit, SymId(0))
+      c.onDemandResolved.del lit # only one declaration may take it
       let s = Sym(kind: kind, name: def, pos: dest.len)
       result = DelayedSym(status: OkExistingFresh, lit: lit, s: s, info: info)
       dest.addSymDef(def, info)
