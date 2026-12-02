@@ -175,7 +175,7 @@ func `-`*(t: Time; d: Duration): Time =
 # --- Current time via C library ---
 
 when defined(wasm32) and defined(standalone):
-  proc getTime*(): Time {.tags: [TimeEffect].} =
+  func getTime*(): Time {.tags: [TimeEffect].} =
     ## Freestanding wasm has no wall clock: epoch zero, honestly. A real
     ## host clock (Date.now via an env import) arrives with the ward-bridge
     ## host-imports mechanism; this is the same placement as monotimes'
@@ -196,7 +196,7 @@ elif defined(windows):
 
   const winEpochDiff: int64 = 116444736000000000'i64
 
-  proc getTime*(): Time {.tags: [TimeEffect].} =
+  func getTime*(): Time {.tags: [TimeEffect].} =
     ## Gets the current time as a `Time` with up to nanosecond resolution.
     var ft: FILETIME = default(FILETIME)
     getSystemTimeAsFileTime(ft)
@@ -327,7 +327,7 @@ func timezone*(dt: DateTime): nil Timezone {.inline.} =
 # trivial; `local()` asks the platform's `localtime`, deriving the offset
 # rather than reading `tm_gmtoff`, a GNU/BSD extension Windows lacks.
 
-proc newTimezone*(name: string;
+func newTimezone*(name: string;
                   zonedTimeFromTimeImpl: proc (time: Time): ZonedTime {.closure.};
                   zonedTimeFromAdjTimeImpl: proc (adjTime: Time): ZonedTime {.closure.}
                  ): Timezone =
@@ -335,7 +335,7 @@ proc newTimezone*(name: string;
   Timezone(name: name, zonedTimeFromTimeImpl: zonedTimeFromTimeImpl,
            zonedTimeFromAdjTimeImpl: zonedTimeFromAdjTimeImpl)
 
-proc name*(zone: Timezone): string = zone.name
+func name*(zone: Timezone): string = zone.name
 
 proc zonedTimeFromTime*(zone: Timezone; time: Time): ZonedTime =
   ## The zone's offset and DST state at the instant `time`.
@@ -346,17 +346,17 @@ proc zonedTimeFromAdjTime*(zone: Timezone; adjTime: Time): ZonedTime =
   ## as if they were UTC), with the offset that applied to it.
   zone.zonedTimeFromAdjTimeImpl(adjTime)
 
-proc `$`*(zone: Timezone): string = zone.name
+func `$`*(zone: Timezone): string = zone.name
 
-proc utcTzInfo(t: Time): ZonedTime =
+func utcTzInfo(t: Time): ZonedTime =
   ZonedTime(time: t, offsetEast: 0, isDst: false)
 
 when (defined(wasm32) and defined(standalone)) or defined(nimNoLibc):
-  proc localZonedTimeFromTime(t: Time): ZonedTime =
+  func localZonedTimeFromTime(t: Time): ZonedTime =
     ## Freestanding wasm and the libc-free native target have no tz database
     ## (no `tzset`/`localtime_r` to bind): local is UTC, as for `getTime`.
     utcTzInfo(t)
-  proc localZonedTimeFromAdjTime(adj: Time): ZonedTime = utcTzInfo(adj)
+  func localZonedTimeFromAdjTime(adj: Time): ZonedTime = utcTzInfo(adj)
 
 else:
   type
@@ -434,16 +434,16 @@ let utcInstance = newTimezone("Etc/UTC", utcTzInfo, utcTzInfo)
 let localInstance = newTimezone("LOCAL", localZonedTimeFromTime,
                                 localZonedTimeFromAdjTime)
 
-proc utc*(): Timezone =
+func utc*(): Timezone =
   ## The UTC zone, named `Etc/UTC`.
   utcInstance
 
-proc local*(): Timezone =
+func local*(): Timezone =
   ## The process's zone (`TZ`, else the system default), named `LOCAL`. A
   ## process that inherits UTC answers UTC.
   localInstance
 
-proc initDateTime(zt: ZonedTime; zone: Timezone): DateTime =
+func initDateTime(zt: ZonedTime; zone: Timezone): DateTime =
   result = civilDateTime(zt.time + initDuration(seconds = int64(zt.offsetEast)))
   result.offsetEast = zt.offsetEast
   result.isDst = zt.isDst
