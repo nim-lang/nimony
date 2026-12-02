@@ -149,7 +149,7 @@ proc addMissingConstraint*(m: var Match; routine: Cursor) =
   if key notin m.missingConstraints:
     m.missingConstraints[key] = routine
 
-proc errArgForConstraintCheck(a: Cursor): Cursor =
+func errArgForConstraintCheck(a: Cursor): Cursor =
   ## When matching concept requirements, use the type inside an `(err …)` node,
   ## not the error wrapper itself.
   result = a
@@ -200,13 +200,13 @@ proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
   #writeStackTrace()
   #echo "ERROR: ", typeToString(m.error.expected)
 
-proc error0(m: var Match; k: MatchErrorKind) =
+func error0(m: var Match; k: MatchErrorKind) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
   m.error = MatchError(info: m.argInfo, kind: k, pos: m.pos+1)
 
-proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
+func errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -214,7 +214,7 @@ proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typeva
                        typeVar: typevar,
                        expected: expected, got: got, pos: m.pos+1)
 
-proc error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
+func error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -240,7 +240,7 @@ proc constraintToString(c: Cursor): string =
         return typeToString(tv.typ)
   typeToString(c)
 
-proc rejectsProcValueToClosure*(m: Match): bool =
+func rejectsProcValueToClosure*(m: Match): bool =
   ## The match failed only because a proc value, not a routine, would need the
   ## implicit `toClosure`. `commonType` reports this instead of "type mismatch".
   m.err and m.error.kind == NotARoutineToClosure
@@ -308,7 +308,7 @@ proc getErrorMsg*(m: Match): string =
   of InvalidGenericArg:
     "invalid type '" & typeToString(m.error.got) & "' for a generic argument"
 
-proc errorInfo*(m: Match): NifLineInfo = m.error.info
+func errorInfo*(m: Match): NifLineInfo = m.error.info
 
 proc genericArgErrorMsg*(m: Match): string =
   result = getErrorMsg(m)
@@ -979,7 +979,7 @@ proc adoptInferred(m: var Match; probe: Match; fixed: HashSet[SymId]; adopted: v
       bindTypevar m, k, v
       adopted.add k
 
-proc undoInferred(m: var Match; adopted: openArray[SymId]) =
+func undoInferred(m: var Match; adopted: openArray[SymId]) =
   for k in adopted:
     m.inferred.del k
     if k in m.tvars: inc m.unboundTvars
@@ -1257,14 +1257,14 @@ proc isTypevar(s: SymId): bool =
     let typevar = asTypevar(res.decl)
     result = isTypevarLike(typevar.kind)
 
-proc cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
+func cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
     result = typebits(context.g.config, f.load) - typebits(context.g.config, a.load)
   else:
     result = -1
 
-proc cmpExactTypeBits(f, a: Cursor): int =
+func cmpExactTypeBits(f, a: Cursor): int =
   # compares type bits without normalizing
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
@@ -1608,7 +1608,7 @@ proc extractProcProps*(c: var Cursor): ProcProperties =
   else:
     bug "No pragmas found"
 
-proc skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
+func skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
   ## Skips from a routine type's first child (just inside the opening tag)
   ## to its params slot; mirrors `skipToParams` sans the scope entry.
   if kind in {ProctypeT, ItertypeT}:
@@ -1733,7 +1733,7 @@ proc procTypeMatch(m: var Match; f, a: var Cursor) =
   expectParRi m, f, fStart
   # `a` is deliberately left inside its tree (see the contract above)
 
-proc commonType(f, a: Cursor): Cursor =
+func commonType(f, a: Cursor): Cursor =
   # XXX Refine
   result = a
 
@@ -2019,7 +2019,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
         else:
           singleArgImpl(m, impl, arg)
 
-proc incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
+func incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
   ## Every widening costs the same, whatever its target width: preferring
   ## `int32` over `int64` for an `int16` argument is not decided here but by
   ## specificity in `mutualGenericMatch` (`int32` converts to `int64`, not the
@@ -2041,7 +2041,7 @@ proc checkIntLitRange(context: ptr SemContext; f: Cursor; intLit: Cursor): bool 
     let i = createXint(intLit.intVal)
     result = i >= firstOrd(context[], f) and i <= lastOrd(context[], f)
 
-proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
+func checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
   if f.typeKind in {IntT, UIntT}:
     result = false
   else:
@@ -2059,7 +2059,7 @@ proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): b
     else:
       result = true
 
-proc skipExpr*(n: Cursor): Cursor =
+func skipExpr*(n: Cursor): Cursor =
   result = n
   while result.exprKind in {ExprX, ParX}:
     result = sub(result) # bound the last-son scan below
@@ -2120,7 +2120,7 @@ proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
     skip f
   expectParRi m, f, fStart
 
-proc symbolicArrayLength(f: Cursor): Cursor =
+func symbolicArrayLength(f: Cursor): Cursor =
   ## `semArrayType` stores a still-symbolic array length as the canonical index
   ## range `0 .. len-1`, so that a generic `array[N, T]` has the same shape as
   ## every instance of it. Recover `len` from that shape -- overload resolution
@@ -2252,7 +2252,7 @@ proc isSomeOpenArrayType*(a: Cursor): bool {.inline.} =
   var dummy = default(Cursor)
   result = isSomeOpenArrayType(a, dummy)
 
-proc getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
+func getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
   result = getTupleFieldType(c)
   if result.typeKind == TypedescT:
     inc result
@@ -2701,7 +2701,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   else:
     m.error MismatchBug, f, arg.typ
 
-proc isEmptyLiteral*(n: Cursor): bool =
+func isEmptyLiteral*(n: Cursor): bool =
   result = n.exprKind in {AconstrX, SetconstrX}
   if result:
     var n = n
@@ -2979,10 +2979,10 @@ type
     GenericMatch
     EqualMatch
 
-proc usesConversion*(m: Match): bool {.inline.} =
+func usesConversion*(m: Match): bool {.inline.} =
   result = abs(m.inheritanceCosts) + m.intLitCosts + m.intConvCosts + m.convCosts > 0
 
-proc classifyMatch*(m: Match): TypeRelation {.inline.} =
+func classifyMatch*(m: Match): TypeRelation {.inline.} =
   if m.err:
     return NoMatch
   if m.convCosts != 0:
@@ -3107,7 +3107,7 @@ iterator typeVars(fn: SymId): SymId {.sideEffect.} =
   for p in genericParams(fn):
     yield p.symId
 
-proc collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
+func collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
   var f = f
   result = @[]
   while isParamLike(f.symKind):
@@ -3216,7 +3216,7 @@ proc inferTypevarsFromExpected(m: var Match) =
       if not m.inferred.hasKey(v):
         bindTypevar m, v, inf
 
-proc anArgIsStillUntyped(args: openArray[CallArg]): bool =
+func anArgIsStillUntyped(args: openArray[CallArg]): bool =
   ## `auto` on an argument is not a type, it is "not decided yet": an empty
   ## literal (`@[]`) whose element type only the enclosing context can supply.
   ## A typevar the arguments left unbound is then unbound because the argument
@@ -3278,7 +3278,7 @@ proc sigmatch*(m: var Match; fn: FnCandidate; args: openArray[CallArg];
           m.error0Typevar CouldNotInferTypeVar, v
           break
 
-proc allUninstantiable*(m: openArray[Match]): bool =
+func allUninstantiable*(m: openArray[Match]): bool =
   ## Every candidate was dropped for the same reason: a type parameter nothing
   ## can bind (see the end of `sigmatch`). The overload-set "Type mismatch"
   ## report would then bury the one fact that matters under a position marker
