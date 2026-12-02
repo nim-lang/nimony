@@ -1135,6 +1135,14 @@ func fromCString*(s: cstring): string =
     else:
       strOom result, LongStringDataOffset + l
 
+iterator items*(a: cstring): char {.inline.} =
+  ## Walks `a`'s chars up to its NUL terminator; a `nil` `a` has none.
+  if a != nil:
+    var i = 0
+    while a[i] != '\0':
+      yield a[i]
+      inc i
+
 template `$`*(x: string): string = x
 
 when defined(wasm32) and defined(standalone):
