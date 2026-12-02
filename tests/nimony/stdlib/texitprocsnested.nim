@@ -1,4 +1,5 @@
 # An exit handler may call `addExitProc`; the handler it adds is dropped.
+# A handler's `setProgramResult` does not change the exit status (llms#559).
 import std/[exitprocs, syncio]
 
 proc inner() =
@@ -10,6 +11,7 @@ proc outer() =
 
 proc first() =
   echo "first"
+  setProgramResult(6)
 
 addExitProc(first)
 addExitProc(outer)
