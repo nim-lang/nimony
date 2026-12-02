@@ -84,8 +84,7 @@ func joinPathImpl(result: var string, state: var int, tail: string) =
   addNormalizePath(tail, result, state, DirSep)
   normalizePathEnd(result, trailingSep=trailingSep)
 
-proc joinPath*(head, tail: string): string {.
-  noSideEffect.} =
+func joinPath*(head, tail: string): string =
   ## Joins two directory names to one.
   ##
   ## returns normalized path concatenation of `head` and `tail`, preserving
@@ -153,7 +152,7 @@ proc joinPath*(head, tail: string): string {.
 #   for i in 0..high(parts):
 #     joinPathImpl(result, state, parts[i])
 
-proc `/`*(head, tail: string): string {.noSideEffect, inline.} =
+func `/`*(head, tail: string): string {.inline.} =
   ## The same as `joinPath(head, tail) proc`_.
   ##
   ## See also:
@@ -176,8 +175,7 @@ proc `/`*(head, tail: string): string {.noSideEffect, inline.} =
 when doslikeFileSystem:
   import ntpath
 
-proc splitPath*(path: string): tuple[head, tail: string] {.
-  noSideEffect.} =
+func splitPath*(path: string): tuple[head, tail: string] =
   ## Splits a directory into `(head, tail)` tuple, so that
   ## ``head / tail == path`` (except for edge cases like "/usr").
   ##
@@ -220,7 +218,7 @@ proc splitPath*(path: string): tuple[head, tail: string] {.
     else:
       result = ("", path)
 
-proc isAbsolute*(path: string): bool {.noSideEffect, raises: [].} =
+func isAbsolute*(path: string): bool {.raises: [].} =
   ## Checks whether a given `path` is absolute.
   ##
   ## On Windows, network paths are considered absolute too.
@@ -260,14 +258,14 @@ else:
   template `!=?`(a, b: char): bool = toLowerAscii(a) != toLowerAscii(b)
 
 when doslikeFileSystem:
-  proc isAbsFromCurrentDrive(path: string): bool {.noSideEffect, raises: [].} =
+  func isAbsFromCurrentDrive(path: string): bool {.raises: [].} =
     ## An absolute path from the root of the current drive (e.g. "\foo")
     path.len > 0 and
     (path[0] == AltSep or
      (path[0] == DirSep and
       (path.len == 1 or path[1] notin {DirSep, AltSep, ':'})))
 
-  proc sameRoot(path1, path2: string): bool {.noSideEffect, raises: [].} =
+  func sameRoot(path1, path2: string): bool {.raises: [].} =
     ## Return true if path1 and path2 have a same root.
     ##
     ## Detail of Windows path formats:
@@ -392,8 +390,7 @@ func parentDirPos(path: string): int =
     if path[i] in {DirSep, AltSep}: return i
   result = -1
 
-proc parentDir*(path: string): string {.
-  noSideEffect.} =
+func parentDir*(path: string): string =
   ## Returns the parent directory of `path`.
   ##
   ## This is similar to ``splitPath(path).head`` when ``path`` doesn't end
@@ -437,8 +434,7 @@ proc parentDir*(path: string): string {.
     else:
       result = drive & result
 
-proc tailDir*(path: string): string {.
-  noSideEffect.} =
+func tailDir*(path: string): string =
   ## Returns the tail part of `path`.
   ##
   ## See also:
@@ -466,8 +462,7 @@ proc tailDir*(path: string): string {.
     inc i
   result = ""
 
-proc isRootDir*(path: string): bool {.
-  noSideEffect.} =
+func isRootDir*(path: string): bool =
   ## Checks whether a given `path` is a root directory.
   runnableExamples:
     assert isRootDir("")
@@ -536,7 +531,7 @@ iterator parentDirs*(path: string, fromRoot=false, inclusive=true): string =
 
     if inclusive: yield path
 
-proc `/../`*(head, tail: string): string {.noSideEffect.} =
+func `/../`*(head, tail: string): string =
   ## The same as ``parentDir(head) / tail``, unless there is no parent
   ## directory. Then ``head / tail`` is performed instead.
   ##
@@ -600,8 +595,7 @@ func searchExtPos*(path: string): int =
       result = i
       break
 
-proc splitFile*(path: string): tuple[dir, name, ext: string] {.
-  noSideEffect.} =
+func splitFile*(path: string): tuple[dir, name, ext: string] =
   ## Splits a filename into `(dir, name, extension)` tuple.
   ##
   ## `dir` does not end in DirSep_ unless it's `/`.
@@ -660,8 +654,7 @@ proc splitFile*(path: string): tuple[dir, name, ext: string] {.
       dotPos = i
   result = (dir, "", "")
 
-proc extractFilename*(path: string): string {.
-  noSideEffect.} =
+func extractFilename*(path: string): string =
   ## Extracts the filename of a given `path`.
   ##
   ## This is the same as ``name & ext`` from `splitFile(path) proc`_.
@@ -682,8 +675,7 @@ proc extractFilename*(path: string): string {.
   else:
     result = splitPath(path).tail
 
-proc lastPathPart*(path: string): string {.
-  noSideEffect.} =
+func lastPathPart*(path: string): string =
   ## Like `extractFilename proc`_, but ignores
   ## trailing dir separator; aka: `baseName`:idx: in some other languages.
   ##
@@ -701,8 +693,7 @@ proc lastPathPart*(path: string): string {.
   path.normalizePathEnd(trailingSep = false)
   result = extractFilename(path)
 
-proc changeFileExt*(filename, ext: string): string {.
-  noSideEffect.} =
+func changeFileExt*(filename, ext: string): string =
   ## Changes the file extension to `ext`.
   ##
   ## If the `filename` has no extension, `ext` will be added.
@@ -727,8 +718,7 @@ proc changeFileExt*(filename, ext: string): string {.
   if extPos < 0: result = filename & normExt(ext)
   else: result = substr(filename, 0, extPos-1) & normExt(ext)
 
-proc addFileExt*(filename, ext: string): string {.
-  noSideEffect.} =
+func addFileExt*(filename, ext: string): string =
   ## Adds the file extension `ext` to `filename`, unless
   ## `filename` already has an extension.
   ##
@@ -751,8 +741,7 @@ proc addFileExt*(filename, ext: string): string {.
   if extPos < 0: result = filename & normExt(ext)
   else: result = filename
 
-proc cmpPaths*(pathA, pathB: string): int {.
-  noSideEffect.} =
+func cmpPaths*(pathA, pathB: string): int =
   ## Compares two paths.
   ##
   ## On a case-sensitive filesystem this is done
@@ -779,8 +768,7 @@ proc cmpPaths*(pathA, pathB: string): int {.
     else:
       result = cmpIgnoreCase(a, b)
 
-proc unixToNativePath*(path: string, drive=""): string {.
-  noSideEffect.} =
+func unixToNativePath*(path: string, drive=""): string =
   ## Converts an UNIX-like path to a native one.
   ##
   ## On an UNIX system this does nothing. Else it converts

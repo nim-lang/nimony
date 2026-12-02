@@ -33,7 +33,7 @@ when defined(windows) and not weirdTarget:
   template getCommandLine*(): untyped = getCommandLineW()
 
 
-proc parseCmdLine*(c: string): seq[string] {.noSideEffect.} =
+func parseCmdLine*(c: string): seq[string] =
   ## Splits a `command line`:idx: into several components.
   ##
   ## **Note**: This proc is only occasionally useful, better use the
