@@ -948,7 +948,7 @@ proc normalizePath*(path: var string) {.tags: [].} =
 proc normalizePathAux(path: var string) {.inline, raises: [].} =
   ospaths2.normalizePath(path)
 
-proc normalizedPath*(path: string): string {.tags: [].} =
+func normalizedPath*(path: string): string {.tags: [].} =
   ## Returns a normalized path for the current OS.
   ##
   ## See also:
@@ -959,7 +959,7 @@ proc normalizedPath*(path: string): string {.tags: [].} =
       assert normalizedPath("a///b//..//c///d") == "a/c/d"
   result = pathnorm.normalizePath(path)
 
-proc normalizeExe*(file: var string) =
+func normalizeExe*(file: var string) =
   ## on posix, prepends `./` if `file` doesn't contain `/` and is not `"", ".", ".."`.
   runnableExamples:
     import std/sugar
