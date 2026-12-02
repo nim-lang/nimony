@@ -50,6 +50,15 @@ assert forwardVarargs() == 0
 assert forwardGeneric("a", "b") == "b"
 assert forwardConverted(1, "ab", 3.5) == 6
 
+proc total(items: varargs[int]): int =
+  result = 0
+  for item in items: result += item
+
+# an array or seq of the element type fills the whole slot (llms#464)
+assert total(@[1, 2, 3]) == 6
+assert total([1, 2, 3]) == 6
+assert total([]) == 0
+
 proc lenOf(items: openArray[int]): int = items.len
 proc forwardToOpenArray(items: varargs[int]): int = lenOf(items)
 
