@@ -355,7 +355,7 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
   else:
     result = false
 
-proc tupleHasBorrowedField(t: Cursor): bool =
+func tupleHasBorrowedField(t: Cursor): bool =
   ## `tuple[x: var int]`, or the `(lent K, var V)` an `mpairs` yields.
   result = false
   var f = t
@@ -586,7 +586,7 @@ proc trReturn(c: var Context; n: var Cursor) =
         else:
           skip n
 
-proc wantMutable(e: Expects): bool {.inline.} =
+func wantMutable(e: Expects): bool {.inline.} =
   e in {WantVarT, WantVarTResult, WantMutableT}
 
 proc trYield(c: var Context; n: var Cursor) =
@@ -1306,7 +1306,7 @@ proc trStmtListExpr(c: var Context; n: var Cursor; outerE: Expects;
       else:
         tr c, n, WantT
 
-proc fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
+func fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
   if k in {MutT, OutT, LentT}:
     (if outerE == WantForwarding: WantVarTResult else: WantVarT)
   else:
