@@ -1157,7 +1157,7 @@ proc keepsValue(c: var FirContext; conv: Cursor; facts: bool): bool =
   skip n # the target type
   var src = default(Cursor)
   if n.isSymbol:
-    src = lookupSymbol(c.typeCache, n.symId)
+    if facts: src = lookupSymbol(c.typeCache, n.symId)
   elif n.kind in {IntLit, UIntLit}:
     let v = if n.kind == IntLit: createXint(n.intVal) else: createXint(n.uintVal)
     return tLo <= v and v <= tHi
@@ -3540,7 +3540,7 @@ proc pureOperand(c: var FirContext; n: Cursor; rd: Reading;
   v = VarId(0)
   cnst = createXint(0'i32)
   if rd.results.len > 0:
-    let rs = extractSymId(peelExpr(c, n))
+    let rs = extractSymId(peelExpr(c, n, facts = rd.own))
     if rs != NoSymId and rd.results.hasKey(rs):
       v = rd.results.getOrQuit(rs)
       return true

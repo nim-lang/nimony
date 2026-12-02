@@ -9,8 +9,9 @@
 # proven from the caller's facts about its own `s`, `b` or `a`.
 #
 # The bugs need the numbering to line up: `filler` and the order of the
-# routines here make the callers' `s.1`, `s.3`, `b.0` and `a.1` the symbols
-# of `deps/msubstframe.nim`'s `nxt`, `lo`, `g` and `gp`. The proven
+# routines here make the callers' `s.1`, `s.3`, `s.4`, `b.0` and `a.1` the
+# symbols of `deps/msubstframe.nim`'s `nxt`, `lo`, `lo8`, `g` and `gp`; the
+# type of `lo8`'s `s` is not that of the caller's `s` either. The proven
 # neighbours are in `tests/nimony/contracts/tsubstframe.nim`.
 
 {.feature: "staticContracts".}
@@ -43,9 +44,15 @@ proc offsetPath(a, q: J; i: int) =
   if a.h.x > 5 and a.h.x < 100 and i < 3 and i > 0:
     gp(q, i)
 
+proc convParam(s: uint8; t: int) =
+  # `lo8(-1)` is `uint8(-1)`, 255: `lo8`'s `s` is an `int`, not the caller's `uint8`
+  if t < 10:
+    g8(t)
+
 filler(0, 0)
 temp(0, 255)
 nestedTemps(0, 255)
 argPath(J(h: I(x: 100)), J(h: I(x: 0)))
 accessorPath(I(x: 0), J(h: I(x: -1)))
 offsetPath(J(h: I(x: 50)), J(h: I(x: 0)), 2)
+convParam(0, -1)
