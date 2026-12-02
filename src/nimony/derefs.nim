@@ -736,9 +736,9 @@ proc boundCalleeHasSideEffect(c: var Context; callee: Cursor): bool =
 proc noteLocal(c: var Context; local: Local) =
   ## A let/var/const local of a routine that nothing references is an error,
   ## reported when the routine is done (`reportUnusedLocals`). Exempt: a
-  ## `(used)` local -- marked so, or declared by a template expansion -- `_`,
-  ## a compiler temporary, a `for` variable and the locals of a generic
-  ## instance, which is checked as its generic.
+  ## `(used)` local -- marked so, or declared by a template or macro
+  ## expansion -- `_`, a compiler temporary, a `for` variable and the locals
+  ## of a generic instance, which is checked as its generic.
   let name = local.name.symId
   c.typeCache.registerLocal(name, local.kind, local.typ, local.val)
   if c.r.inRoutine and local.kind in {LetY, VarY, ConstY, CursorY} and
