@@ -2396,6 +2396,20 @@ proc singleArgImpl(m: var Match; f: var Cursor; arg: CallArg) =
 proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   ## Matches `arg` by the shape of the formal `f`. Every recursion goes through
   ## `singleArgImpl`, never directly back here.
+  var fElem = default(Cursor)
+  if arg.typ.typeKind == VarargsT and isSomeOpenArrayType(f, fElem):
+    # a forwarded `varargs[U]` parameter is an `openArray[U]`, whether the
+    # formal is spelled `(invoke openArray T)` or is an instance symbol
+    var aElem = arg.typ
+    aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
+    if aElem.hasMore:
+      linearMatch m, fElem, aElem
+      # as in `varargsMatch`: an overload taking the slot as `varargs` wins
+      inc m.convertedArgs
+    else:
+      m.error InvalidMatch, f, arg.typ
+    skip f
+    return
   case f.kind
   of Symbol:
     matchSymbol m, f, arg
@@ -2460,23 +2474,6 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       if isObjectType(f) and isObjectType(a):
         # specialized to handle inheritance
         matchObjectTypes m, f, a, NoType
-      elif a.typeKind == VarargsT and isSomeOpenArrayType(f):
-        # `varargs[U]` argument satisfies an `openArray[T]` formal — Nim 2
-        # treats them as the same family at the body-iteration layer
-        # (same iterator, same `[]`, same `len`). Bind the openArray's
-        # type variable to the varargs element type.
-        var aElem = a
-        aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
-        if not aElem.hasMore:
-          # bare `(varargs)` has no element type — can't satisfy openArray[T]
-          m.error InvalidMatch, f, a
-          skip f
-        else:
-          var fHead = f
-          inc fHead   # past `(invoke`
-          inc fHead   # past openArray symbol → at element T
-          linearMatch m, fHead, aElem
-          skip f       # advance the outer cursor past the whole invoke
       else:
         # handled in linearMatch
         linearMatch m, f, a
