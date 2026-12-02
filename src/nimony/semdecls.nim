@@ -77,14 +77,14 @@ proc processBodyStatements(c: var SemContext; dest: var TokenBuf; it: var Item;
         inc decl
         if decl.kind == SymbolDef: c.routine.resId = decl.symId
       endRead decl
-    elif isLastSon(it.n) and tailIsStmt:
+    elif isTailStmt(it.n) and tailIsStmt:
       # Then the body is a statement list, its last son included: it gets
       # the discard rule like every other statement.
       beforeLastSon = dest.len
       lastSonInfo = it.n.info
       semStmt c, dest, it.n, false
       it.typ = c.types.voidType
-    elif isLastSon(it.n):
+    elif isTailStmt(it.n):
       beforeLastSon = dest.len
       lastSonInfo = it.n.info
       # The last expression is the routine's result, so like `return` it is
@@ -104,15 +104,7 @@ proc processBodyStatements(c: var SemContext; dest: var TokenBuf; it: var Item;
       semExpr c, dest, it, {AllowEmpty}
       break
     else:
-      let before = dest.len
-      let info = it.n.info
       semStmt c, dest, it.n, false
-      if not it.n.hasMore:
-        # a type section is checked as a whole (`semTypeSectionPhases`), so
-        # its first statement took the last son along: the tail is a statement
-        beforeLastSon = before
-        lastSonInfo = info
-        it.typ = c.types.voidType
 
 proc handleTemplateReturnType(c: var SemContext; dest: var TokenBuf; it: var Item;
                               lastSonInfo: NifLineInfo; beforeLastSon: int) =

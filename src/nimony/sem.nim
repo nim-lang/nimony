@@ -626,6 +626,17 @@ proc fetchSym*(c: var SemContext; s: SymId): Sym =
   else:
     result = Sym(kind: NoSym, name: s, pos: InvalidPos)
 
+proc isTailStmt(n: Cursor): bool =
+  ## `n` is the list's last son, or the first of the `(type ...)` statements
+  ## that end it: a local type section is checked as a whole
+  ## (`semTypeSectionPhases`), so its first statement takes the others along.
+  if n.stmtKind == TypeS:
+    var x = n
+    while x.hasMore and x.stmtKind == TypeS: skip x
+    result = not x.hasMore
+  else:
+    result = isLastSon(n)
+
 proc semStmtsExpr(c: var SemContext; dest: var TokenBuf; it: var Item; isNewScope: bool) =
   let before = dest.len
   let info = it.n.info
@@ -637,7 +648,7 @@ proc semStmtsExpr(c: var SemContext; dest: var TokenBuf; it: var Item; isNewScop
   it.n.into:
     while it.n.hasMore:
       empty = false
-      if isStmt or not isLastSon(it.n):
+      if isStmt or not isTailStmt(it.n):
         semStmt c, dest, it.n, false
       else:
         semExpr c, dest, it
@@ -1908,13 +1919,6 @@ proc semExprMissingPhases(c: var SemContext; dest: var TokenBuf; it: var Item; f
       it.n = lastN
   else:
     semExpr c, dest, it
-
-proc declaresNewType(n: Cursor): bool =
-  ## The `(type ...)` at `n` has not been through a declaring phase yet: its
-  ## name is still an identifier.
-  var name = n
-  inc name
-  result = name.kind != SymbolDef
 
 proc semTypeSectionPhases(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   ## A type section that sem meets only in the body phase (in a routine or a
@@ -6644,11 +6648,12 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           semYield c, dest, it
       of TypeS:
         let info = it.n.info
-        # Not in a generic or template definition: an instance or expansion
-        # renames a declaration's uses only after the declaration, so a
-        # forward use would keep the definition's own symbol.
+        # Only a section that was not declared yet (its name is still an
+        # identifier), and not in a generic or template definition: an
+        # instance or expansion renames a declaration's uses only after the
+        # declaration, so a forward use would keep the definition's own symbol.
         if c.phase == SemcheckBodies and c.inGenericDefinition == 0 and
-            declaresNewType(it.n):
+            it.n.childCursor.kind != SymbolDef:
           semTypeSectionPhases c, dest, it.n
         else:
           semTypeSection c, dest, it.n
