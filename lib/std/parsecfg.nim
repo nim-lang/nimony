@@ -193,9 +193,7 @@ func getEscapedChar(c: var CfgParser) =
     c.tok.kind = tkInvalid
 
 proc handleCRLF(c: var CfgParser; pos: int): int =
-  case charAt(c.buf, pos)
-  of '\c': result = lexbase.handleCR(c, pos)
-  of '\L': result = lexbase.handleLF(c, pos)
+  if charAt(c.buf, pos) in NewLines: result = handleRefill(c, pos)
   else: result = pos
 
 proc getString(c: var CfgParser; rawMode: bool) =

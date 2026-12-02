@@ -284,10 +284,10 @@ proc parseString(my: var JsonParser): TokKind =
         add(my.a, charAt(my.buf, pos))
         inc(pos)
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\c')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     else:
       add(my.a, charAt(my.buf, pos))
@@ -307,10 +307,10 @@ proc skip(my: var JsonParser) =
           of '\0':
             break
           of '\c':
-            pos = lexbase.handleCR(my, pos)
+            pos = handleRefill(my, pos)
             break
           of '\L':
-            pos = lexbase.handleLF(my, pos)
+            pos = handleRefill(my, pos)
             break
           else:
             inc(pos)
@@ -323,9 +323,9 @@ proc skip(my: var JsonParser) =
             my.err = errEOC_Expected
             break
           of '\c':
-            pos = lexbase.handleCR(my, pos)
+            pos = handleRefill(my, pos)
           of '\L':
-            pos = lexbase.handleLF(my, pos)
+            pos = handleRefill(my, pos)
           of '*':
             inc(pos)
             if charAt(my.buf, pos) == '/':
@@ -338,9 +338,9 @@ proc skip(my: var JsonParser) =
     of ' ', '\t':
       inc(pos)
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
     else:
       break
   my.bufpos = pos
