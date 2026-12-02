@@ -136,7 +136,7 @@ proc isLastRead(c: var Context; n: Cursor): bool =
 const
   ConstructingExprs = CallKinds + {OconstrX, NewobjX, AconstrX, TupconstrX, TupX, NewrefX}
 
-proc constructsValue*(n: Cursor; derefConstructs = true): bool =
+func constructsValue*(n: Cursor; derefConstructs = true): bool =
   var n = n
   while true:
     case n.exprKind
@@ -394,7 +394,7 @@ proc isFirstAsgn(c: Context; le, ri: Cursor): bool =
   result = le.kind == Symbol and le.symId in c.unassigned and
     not containsSym(ri, le.symId)
 
-proc isSimpleExpression(n: var Cursor): bool =
+func isSimpleExpression(n: var Cursor): bool =
   ## expressions that can be returned safely
   case n.kind
   of Symbol, UIntLit, StrLit, IntLit, FloatLit, CharLit, DotToken, Ident:
@@ -1218,7 +1218,7 @@ proc isCursorField(c: var Context; objType, fieldKey: Cursor): bool =
   let decl = lookupFieldDecl(c.typeCache, objType, fieldKey.symId)
   result = not cursorIsNil(decl.typ) and hasPragma(decl.pragmas, CursorP)
 
-proc hasStaticPayload(n: Cursor): bool =
+func hasStaticPayload(n: Cursor): bool =
   ## True when a field of the object constructor `n` points at static
   ## storage, i.e. carries the `(addr (aconstr (uarray T) …))` payload
   ## `exprexec` emits for an evaluated const. Only the direct fields are
@@ -1330,7 +1330,7 @@ proc genOutOfMemPanic(c: var Context; ow: OwningTemp; info: NifLineInfo) =
         c.dest.addSymUse(pool.symId("panicOutOfMem.0." & SystemModuleSuffix), info)
     c.dest.addDotToken() # no else
 
-proc asksForNil(typ: Cursor): bool =
+func asksForNil(typ: Cursor): bool =
   ## Whether the allocation's own type spells `nil T` or `unchecked T`: the first
   ## is the destination asking to be handed the `nil` (sem stamps it there, see
   ## `sem.nilableAllocResult`), the second is what `lenientnils` stamps. Both mean
