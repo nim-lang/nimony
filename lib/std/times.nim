@@ -175,7 +175,7 @@ func `-`*(t: Time; d: Duration): Time =
 # --- Current time via C library ---
 
 when defined(wasm32) and defined(standalone):
-  func getTime*(): Time {.tags: [TimeEffect].} =
+  proc getTime*(): Time {.tags: [TimeEffect].} =
     ## Freestanding wasm has no wall clock: epoch zero, honestly. A real
     ## host clock (Date.now via an env import) arrives with the ward-bridge
     ## host-imports mechanism; this is the same placement as monotimes'
@@ -196,7 +196,7 @@ elif defined(windows):
 
   const winEpochDiff: int64 = 116444736000000000'i64
 
-  func getTime*(): Time {.tags: [TimeEffect].} =
+  proc getTime*(): Time {.tags: [TimeEffect].} =
     ## Gets the current time as a `Time` with up to nanosecond resolution.
     var ft: FILETIME = default(FILETIME)
     getSystemTimeAsFileTime(ft)
@@ -352,11 +352,11 @@ func utcTzInfo(t: Time): ZonedTime =
   ZonedTime(time: t, offsetEast: 0, isDst: false)
 
 when (defined(wasm32) and defined(standalone)) or defined(nimNoLibc):
-  func localZonedTimeFromTime(t: Time): ZonedTime =
+  proc localZonedTimeFromTime(t: Time): ZonedTime =
     ## Freestanding wasm and the libc-free native target have no tz database
     ## (no `tzset`/`localtime_r` to bind): local is UTC, as for `getTime`.
     utcTzInfo(t)
-  func localZonedTimeFromAdjTime(adj: Time): ZonedTime = utcTzInfo(adj)
+  proc localZonedTimeFromAdjTime(adj: Time): ZonedTime = utcTzInfo(adj)
 
 else:
   type
