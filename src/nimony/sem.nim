@@ -2216,6 +2216,13 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
       endRead last
       if maybeInlineMagic(c, dest, res):
         c.expanded.addSymUse s.name, info
+        if s.kind.isRoutine and not isParameterlessRoutine(s.name):
+          # the magic's tree lacks its operands: only a call can supply them
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          c.buildErr dest, info, "magic '" & pool.symBasename(s.name) & "' must be called"
+          it.typ = c.types.autoType
+          return
     if res.status == LacksNothing:
       var n = res.decl
       if s.kind.isLocal or s.kind == EfldY:
