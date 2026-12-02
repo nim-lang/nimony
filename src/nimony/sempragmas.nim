@@ -707,12 +707,12 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     n = start; skip n
 
 proc isProcTypeProperty(n: Cursor): bool =
-  ## A pragma that is part of a proc type: its calling convention, `raises`,
-  ## `closure` or `passive` (what `sigmatch.extractProcProps` compares).
+  ## A pushed pragma that is part of a proc type: `raises`, `closure` or
+  ## `passive`. A pushed calling convention is for the routines of the
+  ## section, never for a proc type (as in Nim 2).
   var n = n
   if n.substructureKind == KvU or n.exprKind == CallX: inc n
-  result = callConvKind(n) != NoCallConv or
-    pragmaKind(n) in {CallConvP, RaisesP, ClosureP, PassiveP}
+  result = pragmaKind(n) in {RaisesP, ClosureP, PassiveP}
 
 proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma; kind: SymKind;
                  forProcType = false) =
