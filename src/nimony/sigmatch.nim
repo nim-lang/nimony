@@ -2887,13 +2887,15 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
-    if wholeSlot:
+    # `[]` or `@[]` the converter retry turned into an `openArray`
+    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
+    if wholeSlot or emptyArray:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      linearMatch m, fElem, aElem
+      if wholeSlot: linearMatch m, fElem, aElem
       if not m.err:
         if m.firstVarargPosition >= 0:
           m.error(InvalidMatch, f, arg.typ)

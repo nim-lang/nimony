@@ -1234,6 +1234,17 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           skip param
         var arg = cs.args[ai]
         var convMatch = createMatch(addr c)
+        # an array or seq of the element type fills a (non-generic) `varargs`
+        # slot as an `openArray`, as it would fill an `openArray[T]` parameter
+        var target = f
+        var wholeSlot = createTokenBuf(4)
+        let elem = if isVarargs: compatVarargsElem(f) else: default(Cursor)
+        if not cursorIsNil(elem) and not containsGenericParams(elem):
+          wholeSlot.addParLe(InvokeT, arg.n.info)
+          wholeSlot.addSymUse(pool.symId(OpenArrayHeadName), arg.n.info)
+          wholeSlot.addSubtree elem
+          wholeSlot.addParRi()
+          target = beginRead(wholeSlot)
         if isVarargs and varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
           inc converted
           # match already built call, just use it
@@ -1245,7 +1256,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
             # can just instantiate here
             baseType = instantiateType(c, baseType, convMatch.inferred)
           newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
-        elif tryConverterMatch(c, convMatch, f, arg):
+        elif tryConverterMatch(c, convMatch, target, arg):
           inc converted
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)
