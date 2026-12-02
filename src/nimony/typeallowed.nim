@@ -49,7 +49,7 @@ type
 const
   MetaRoutines = {TemplateY, MacroY}
 
-proc posName(pos: TypePos): string =
+func posName(pos: TypePos): string =
   case pos
   of PosLocal: "a variable"
   of PosField: "a field"
