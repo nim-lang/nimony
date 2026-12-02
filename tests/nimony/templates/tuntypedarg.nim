@@ -63,3 +63,9 @@ proc constructors =
 constructors()
 var topTup = tupOf(@[1, 2])
 echo topTup[1].len
+
+# a `cast` of a template parameter is checked when the template expands
+template castU(x: untyped): int = cast[int](x)
+template castT(x: typed): int = cast[int](x)
+var c32 = 1'u32
+echo castU(c32), castT(c32)

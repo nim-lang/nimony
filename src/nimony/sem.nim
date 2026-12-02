@@ -1018,7 +1018,8 @@ proc semCast(c: var SemContext; dest: var TokenBuf; it: var Item) =
     commonType c, dest, it, beforeExpr, destType
   elif destBase.isCastableType and srcBase.isCastableType:
     commonType c, dest, it, beforeExpr, destType
-  elif containsGenericParams(srcType) or containsGenericParams(destType):
+  elif containsGenericParams(srcType) or containsGenericParams(destType) or
+      srcBase.typeKind in {UntypedT, TypedT}:
     commonType c, dest, it, beforeExpr, destType
   else:
     dest.shrink beforeExpr
