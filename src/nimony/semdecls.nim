@@ -35,7 +35,7 @@ proc findMatchingForwardDecl(c: var SemContext; symId: SymId; signature: Cursor)
         sameTreesButIgnoreSymIds(readonlyCursorAt(c.forwardDecls[i].signature, 0), signature):
       return fwd
 
-proc nextSibling(n: Cursor): Cursor {.inline.} =
+func nextSibling(n: Cursor): Cursor {.inline.} =
   result = n
   skip result
 
@@ -244,7 +244,7 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
     # holds the plain element type
     discard semLocalType(c, dest, n)
 
-proc parseDefineInt(s: string; value: var int64): bool =
+func parseDefineInt(s: string; value: var int64): bool =
   ## `strutils.parseBiggestInt` already rejects everything that needs rejecting
   ## here -- trailing junk, an empty string, and a value too large for an
   ## `int64` (`parseutils` hands that back as a negative length, which
@@ -321,7 +321,7 @@ proc semDefineOverride(c: var SemContext; dest: var TokenBuf; it: var Item;
   it.n = resume
   return true
 
-proc isInferredRoutineType(n: Cursor): bool =
+func isInferredRoutineType(n: Cursor): bool =
   ## The type slot of a local that was checked before holds the routine
   ## declaration its value is, `let f = proc () = ...`: no one writes that,
   ## the type was inferred. Checking it again as a type would turn it into a
@@ -438,7 +438,7 @@ proc checkLocalTypeAllowed(c: var SemContext; dest: var TokenBuf; typ: var TypeC
   if reportTypeNotAllowed(c, dest, typ, pos, c.routine.kind, typeStart, info):
     typ = typeToCursor(c, dest, typeStart)
 
-proc isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
+func isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
   ## A `var x {.global.}` or `{.threadvar.}` inside a routine: one location for
   ## the whole program (or thread), which xelim moves to module scope
   ## (`xelim.trLocal`). A template's expansion brings it back as the
@@ -1011,7 +1011,7 @@ proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     buildErr c, dest, n.info, "expected '.' or 'params'"
     skip n
 
-proc endsInReturn(n: Cursor): bool =
+func endsInReturn(n: Cursor): bool =
   ## Control never falls off the end of the statement `n`: it is a `return`
   ## or a `raise`, or a statement list whose last statement is one. Not a
   ## `block`, which a `break` leaves at its end.
@@ -1152,7 +1152,7 @@ proc checkTypeHook(c: var SemContext; dest: var TokenBuf; params: seq[TypeCursor
     of DupH:
       buildErr c, dest, info, "signature for '=dup' must be proc[T: object](x: T): T"
 
-proc hookToAttachedOp(op: HookKind): AttachedOp =
+func hookToAttachedOp(op: HookKind): AttachedOp =
   case op
   of DestroyH: attachedDestroy
   of WasmovedH: attachedWasMoved
@@ -1212,7 +1212,7 @@ proc semHook(c: var SemContext; dest: var TokenBuf; name: string; beforeParams: 
   else:
     bug "unreachable"
 
-proc hookToKind(name: string): HookKind =
+func hookToKind(name: string): HookKind =
   case name
   of "=destroy": DestroyH
   of "=wasMoved": WasmovedH
@@ -1356,7 +1356,7 @@ proc hookThatShouldBeMethod(c: var SemContext; dest: var TokenBuf; hk: HookKind;
   else:
     result = false
 
-proc needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
+func needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
   ## Is a routine without a body a forward declaration, whose implementation
   ## must follow in the same module? Not when it is provided elsewhere
   ## (foreign code, a magic, an intrinsic, a plugin) or there is none by
@@ -1422,7 +1422,7 @@ proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
     setTagAt(dest, declStart, TagId(MethodS)) # keeps the sealed jump
     result = attachMethod(c, dest, symId, beforeParams, beforeGenericParams)
 
-proc untypedIsActive(c: SemContext; crucial: CrucialPragma): bool {.inline.} =
+func untypedIsActive(c: SemContext; crucial: CrucialPragma): bool {.inline.} =
   result = UntypedP in crucial.flags or UntypedFeature in c.features
 
 proc hasUntypedOrTypedParam(dest: var TokenBuf; beforeParams: int): bool =
