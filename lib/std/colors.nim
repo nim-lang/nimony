@@ -17,36 +17,36 @@ type Color* = distinct uint32 ## A color stored as RGBA, e.g. `0xff00ccff`.
 proc `==`*(a, b: Color): bool {.borrow.}
   ## Compares two colors.
 
-proc r*(a: Color): uint8 {.inline.} = (uint32(a) shr 24).uint8
+func r*(a: Color): uint8 {.inline.} = (uint32(a) shr 24).uint8
 
-proc g*(a: Color): uint8 {.inline.} = (uint32(a) shr 16).uint8
+func g*(a: Color): uint8 {.inline.} = (uint32(a) shr 16).uint8
 
-proc b*(a: Color): uint8 {.inline.} = (uint32(a) shr 8).uint8
+func b*(a: Color): uint8 {.inline.} = (uint32(a) shr 8).uint8
 
-proc a*(a: Color): uint8 {.inline.} = a.uint8
+func a*(a: Color): uint8 {.inline.} = a.uint8
 
-proc `r=`*(a: var Color, value: uint8) {.inline.} =
+func `r=`*(a: var Color, value: uint8) {.inline.} =
   a = Color((uint32(a) and 0x00ffffff'u32) or (value.uint32 shl 24))
 
-proc `g=`*(a: var Color, value: uint8) {.inline.} =
+func `g=`*(a: var Color, value: uint8) {.inline.} =
   a = Color((uint32(a) and 0xff00ffff'u32) or (value.uint32 shl 16))
 
-proc `b=`*(a: var Color, value: uint8) {.inline.} =
+func `b=`*(a: var Color, value: uint8) {.inline.} =
   a = Color((uint32(a) and 0xffff00ff'u32) or (value.uint32 shl 8))
 
-proc `a=`*(a: var Color, value: uint8) {.inline.} =
+func `a=`*(a: var Color, value: uint8) {.inline.} =
   a = Color((uint32(a) and 0xffffff00'u32) or value.uint32)
 
 template rawRgba(r, g, b, a: uint8): Color =
   Color(r.uint32 shl 24 or g.uint32 shl 16 or b.uint32 shl 8 or a.uint32)
 
-proc clampComponent(x: int): uint8 {.inline.} =
+func clampComponent(x: int): uint8 {.inline.} =
   ## Saturates a color component to `0..255`.
   if x < 0: 0'u8
   elif x > 255: 255'u8
   else: x.uint8
 
-proc `+`*(a, b: Color): Color =
+func `+`*(a, b: Color): Color =
   ## Adds two colors.
   ##
   ## This uses saturated arithmetic, so that each color
@@ -56,7 +56,7 @@ proc `+`*(a, b: Color): Color =
   rawRgba(clampComponent(a.r.int + b.r.int), clampComponent(a.g.int + b.g.int),
          clampComponent(a.b.int + b.b.int), clampComponent(a.a.int + b.a.int))
 
-proc `-`*(a, b: Color): Color =
+func `-`*(a, b: Color): Color =
   ## Subtracts two colors.
   ##
   ## This uses saturated arithmetic, so that each color
@@ -66,14 +66,14 @@ proc `-`*(a, b: Color): Color =
   rawRgba(clampComponent(a.r.int - b.r.int), clampComponent(a.g.int - b.g.int),
          clampComponent(a.b.int - b.b.int), clampComponent(a.a.int - b.a.int))
 
-proc extractRgba*(a: Color): tuple[r, g, b, a: uint8] =
+func extractRgba*(a: Color): tuple[r, g, b, a: uint8] =
   ## Extracts the red/green/blue/alpha components of the color `a`.
   runnableExamples:
     let a = extractRgba(Color(0x00_ff_cc_ff'u32))
     assert a.r == 0 and a.g == 255 and a.b == 204 and a.a == 255
   result = (r: a.r, g: a.g, b: a.b, a: a.a)
 
-proc extractRgb*(a: Color): tuple[r, g, b: uint8] =
+func extractRgb*(a: Color): tuple[r, g, b: uint8] =
   ## Extracts the red/green/blue components of the color `a`.
   runnableExamples:
     let a = extractRgb(Color(0x00_ff_cc_ff'u32))
@@ -85,12 +85,12 @@ proc mixColors(a, b: Color; fn: proc (x, y: int): int): Color =
   rawRgba(clampComponent(fn(a.r.int, b.r.int)), clampComponent(fn(a.g.int, b.g.int)),
          clampComponent(fn(a.b.int, b.b.int)), clampComponent(fn(a.a.int, b.a.int)))
 
-proc scaleComponent(x: uint8; f: float): uint8 =
+func scaleComponent(x: uint8; f: float): uint8 =
   # Rounds half away from zero (like Nim's `toInt`) and saturates to 0..255.
   let y = float(x) * f
   clampComponent(if y >= 0.0: int(y + 0.5) else: -int(0.5 - y))
 
-proc intensity*(a: Color; f: float): Color =
+func intensity*(a: Color; f: float): Color =
   ## Returns `a` with intensity `f`. `f` should be a float from 0.0 (completely
   ## dark) to 1.0 (full color intensity).
   runnableExamples:
@@ -408,13 +408,13 @@ const
     ("yellowgreen", colYellowGreen)
   ] ## sorted by name for the binary search in `lookupColor`
 
-proc `$`*(c: Color): string =
+func `$`*(c: Color): string =
   ## Converts a color into its textual representation.
   runnableExamples:
     assert $colFuchsia == "#FF00FFFF"
   result = "#" & toHex(int(c), 8)
 
-proc lookupColor(name: string): int =
+func lookupColor(name: string): int =
   ## Index of `name` (case insensitive) in `colorNames`, or -1.
   var lo = 0
   var hi = colorNames.len - 1
@@ -430,14 +430,14 @@ proc lookupColor(name: string): int =
     else:
       hi = mid - 1
 
-proc isHexColor(name: string): bool =
+func isHexColor(name: string): bool =
   ## `#` followed by 3, 4, 6, or 8 hexadecimal digits.
   result = name.len in [4, 5, 7, 9] and name[0] == '#'
   if result:
     for i in 1 ..< name.len:
       if name[i] notin HexDigits: return false
 
-proc parseColor*(name: string): Color {.raises.} =
+func parseColor*(name: string): Color {.raises.} =
   ## Parses `name` to a color value.
   ##
   ## If no valid color could be parsed `ValueError` is raised.
@@ -472,7 +472,7 @@ proc parseColor*(name: string): Color {.raises.} =
     if idx < 0: raise ValueError
     result = colorNames[idx][1]
 
-proc isColor*(name: string): bool =
+func isColor*(name: string): bool =
   ## Returns true if `name` is a known color name or a hexadecimal color
   ## prefixed with `#`. Case insensitive.
   runnableExamples:
@@ -483,19 +483,19 @@ proc isColor*(name: string): bool =
   elif name[0] == '#': result = isHexColor(name)
   else: result = lookupColor(name) >= 0
 
-proc rgba*(r, g, b, a: uint8): Color =
+func rgba*(r, g, b, a: uint8): Color =
   ## Constructs a color from RGBA values.
   runnableExamples:
     assert rgba(0, 255, 128, 00) == Color(0x00_ff_80_00)
   result = rawRgba(r, g, b, a)
 
-proc rgb*(r, g, b: uint8): Color =
+func rgb*(r, g, b: uint8): Color =
   ## Constructs a color from RGB values.
   runnableExamples:
     assert rgb(0, 255, 128) == Color(0x00_ff_80_ff)
   result = rawRgba(r, g, b, 255)
 
-proc opacity*(c: Color, f: float): Color {.raises.} =
+func opacity*(c: Color, f: float): Color {.raises.} =
   ## Returns `c` with opacity `f`. `f` must be a float from 0.0 (completely
   ## transparent) to 1.0 (completely opaque).
   ##

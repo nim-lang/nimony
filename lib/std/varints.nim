@@ -17,7 +17,7 @@
 const
   maxVarIntLen* = 9 ## the maximal number of bytes a varint can take
 
-proc readVu64*(z: openArray[byte]; pResult: var uint64): int =
+func readVu64*(z: openArray[byte]; pResult: var uint64): int =
   ## Reads a varint from the front of `z` into `pResult`. Returns the number
   ## of bytes it took, or 0 when `z` ends before the varint does.
   if z.len == 0: return 0
@@ -56,14 +56,14 @@ proc readVu64*(z: openArray[byte]; pResult: var uint64): int =
               (z[6].uint64 shl 16) + (z[7].uint64 shl 8) + z[8].uint64))
   return 9
 
-proc varintWrite32(z: var openArray[byte]; at: int; y: uint32) {.
+func varintWrite32(z: var openArray[byte]; at: int; y: uint32) {.
     requires: 0 <= at and at < z.len - 3.} =
   z[at] = cast[uint8](y shr 24)
   z[at + 1] = cast[uint8](y shr 16)
   z[at + 2] = cast[uint8](y shr 8)
   z[at + 3] = cast[uint8](y)
 
-proc writeVu64*(z: var openArray[byte], x: uint64): int {.requires: maxVarIntLen <= z.len.} =
+func writeVu64*(z: var openArray[byte], x: uint64): int {.requires: maxVarIntLen <= z.len.} =
   ## Write a varint into z. The buffer z must be at least 9 characters
   ## long to accommodate the largest possible varint. Returns the number of
   ## bytes used.
@@ -116,9 +116,9 @@ proc writeVu64*(z: var openArray[byte], x: uint64): int {.requires: maxVarIntLen
   varintWrite32(z, 5, y)
   return 9
 
-proc encodeZigzag*(x: int64): uint64 {.inline.} =
+func encodeZigzag*(x: int64): uint64 {.inline.} =
   let xu = uint64(x)
   (xu shl 1) xor (xu shr 63)
 
-proc decodeZigzag*(x: uint64): int64 {.inline.} =
+func decodeZigzag*(x: uint64): int64 {.inline.} =
   cast[int64]((x shr 1) xor (x shl 63))
