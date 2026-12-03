@@ -89,8 +89,8 @@ type
 # packed line info; here a StrLit carries its StrId in its own buffer's pool,
 # and line info is a plain NifLineInfo on the cursor.
 proc litId(c: Cursor): StrId {.inline.} = strId(c)
-proc info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
-proc firstSon(c: Cursor): Cursor {.inline.} =
+func info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
+func firstSon(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 proc toString(c: Cursor; spaces: bool): string =
@@ -141,7 +141,7 @@ proc initGeneratedCode*(m: sink MainModule, flags: set[GenFlag]; bits: int): Gen
       objConstrNeedsType: true, bits: bits)
   fillTokenTable(result.tokens)
 
-proc add*(c: var GeneratedCode; t: PredefinedToken) {.inline.} =
+func add*(c: var GeneratedCode; t: PredefinedToken) {.inline.} =
   c.code.add Token(t)
 
 proc add*(c: var GeneratedCode; s: string) {.inline.} =
@@ -151,8 +151,8 @@ type
   CppFile = object
     buf: string  # write to buffer, then to the file at the end
 
-proc write(f: var CppFile; s: string) = f.buf.add s
-proc write(f: var CppFile; c: char) = f.buf.add c
+func write(f: var CppFile; s: string) = f.buf.add s
+func write(f: var CppFile; c: char) = f.buf.add c
 
 proc writeTokenSeq(f: var CppFile; s: seq[Token]; c: GeneratedCode) =
   var indent = 0
@@ -244,7 +244,7 @@ proc genUIntLit(c: var GeneratedCode; i: uint64) =
 
 # Type graph
 
-proc callingConvToStr(cc: CallConv): string =
+func callingConvToStr(cc: CallConv): string =
   case cc
   of NoCallConv: ""
   of Cdecl: "N_CDECL"
@@ -384,7 +384,7 @@ proc parseProcPragmas(c: var GeneratedCode; n: var Cursor): PragmaInfo =
   else:
     error c.m, "expected proc pragmas but got: ", n
 
-proc isBareImportProc(prag: PragmaInfo): bool {.inline.} =
+func isBareImportProc(prag: PragmaInfo): bool {.inline.} =
   ## `importc` proc with neither `header` nor `nodecl`: declared by us, under
   ## its mangled name + `__asm__` label (collision-proof against header
   ## prototypes for the same libc identifier — see `mangleSym`).
@@ -864,7 +864,7 @@ proc traverseCode(c: var GeneratedCode; n: var Cursor) =
   else:
     error c.m, "expected `stmts` but got: ", n
 
-proc writeLineDir(f: var CppFile, c: var GeneratedCode) =
+func writeLineDir(f: var CppFile, c: var GeneratedCode) =
   for id in items(c.fileIds):
     let name = "FX_" & $(int id)
     let def = "#define " & name & " \"" & c.m.pool.filenames[id] & "\""

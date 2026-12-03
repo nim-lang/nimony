@@ -167,7 +167,7 @@ iterator declarations*(module: var BifModule):
     yield (symString(module.buf.pool, entry.sym), entry.vis,
       module.buf.cursorAt(entry.pos))
 
-proc isGlobalSymbol(s, dottedSuffix: string): bool =
+func isGlobalSymbol(s, dottedSuffix: string): bool =
   ## Mirror of `nifbuilder.addSymbolDefRetIsGlobal`: a symbol is "global" (gets
   ## an index entry) when its name — with a self-module `dottedSuffix` compressed
   ## to a single trailing dot — has >= 2 dots (`addSymbolImpl` counts dots from
@@ -207,7 +207,7 @@ proc buildIndex*(b: var TokenBuf; dottedSuffix = ""): seq[IndexEntry] =
       inc c
   c.endRead()
 
-proc magic(): array[MagicLen, char] =
+func magic(): array[MagicLen, char] =
   result = ['N', 'I', 'F', 'B', 'I', 'N', char(LittleEndianTag), char(Version)]
 
 # A `.bif` file is a machine-local cache; a read/write/seek error is unrecoverable
@@ -256,7 +256,7 @@ proc readU64(f: File): uint64 =
 # Everything else is a varint. `varintLen` recovers a varint's total byte length
 # from its first byte (mirrors `readVu64`'s `int(z[0]-246)` length check), so a
 # file reader can pull the first byte, then the remaining `n-1`, then decode.
-proc varintLen(b0: byte): int =
+func varintLen(b0: byte): int =
   if b0 <= 240: 1
   elif b0 <= 248: 2
   else: int(b0) - 246
@@ -284,7 +284,7 @@ proc readStr(f: File): string =
     readExact(f, cast[pointer](beginStore(result, n)), n)
     endStore(result)
 
-proc tokenPad(pos: int): int =
+func tokenPad(pos: int): int =
   ## Number of zero bytes to insert after the (variable-width varint) header so
   ## the token block begins `NifToken`-aligned. The mmap loader borrows that block
   ## in place and `adoptForeignTokens` asserts it is aligned; the fixed-header
@@ -300,7 +300,7 @@ proc tokenPad(pos: int): int =
 # bytes *before* a filename is known — the compiler checksums a plugin input
 # to derive its content-addressed cache filename.
 
-proc appendRaw(s: var string; p: pointer; n: int) =
+func appendRaw(s: var string; p: pointer; n: int) =
   if n > 0:
     let old = s.len
     copyMem(cast[pointer](beginStore(s, old + n, old)), p, n)
@@ -309,7 +309,7 @@ proc appendRaw(s: var string; p: pointer; n: int) =
     if old < 8:
       endStore(s)
 
-proc appendU64(s: var string; x: uint64) =
+func appendU64(s: var string; x: uint64) =
   var v = x
   appendRaw(s, addr v, 8)
 
@@ -525,7 +525,7 @@ type
     pos: int       # cursor within [0, size)
     size: int
 
-proc rU64(r: var BifReader): uint64 =
+func rU64(r: var BifReader): uint64 =
   assert r.pos + 8 <= r.size, "bif: truncated header"
   result = cast[ptr uint64](r.base + uint(r.pos))[]
   r.pos += 8
@@ -722,7 +722,7 @@ type
     k: int                     ## entries resolved so far
     srcBase: uint              ## address of source token 0
 
-proc noteTagPos(t: var Translator; c: Cursor; destPos: int) =
+func noteTagPos(t: var Translator; c: Cursor; destPos: int) =
   ## Called just before the `TagLit` at `c` is re-emitted at `destPos`. Index
   ## entries point at the enclosing tag of a declaration, `buildIndex` records
   ## them in forward order, and this walk visits every tag in that same order —

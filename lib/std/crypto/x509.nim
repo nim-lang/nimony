@@ -496,7 +496,7 @@ func matchesHost*(c: Certificate; host: string): bool =
 
 # ------------------------------------------------------------- trust store --
 
-proc addPem*(store: var TrustStore; pem: string): int =
+func addPem*(store: var TrustStore; pem: string): int =
   ## Adds every certificate in a PEM bundle; returns how many parsed. Ones
   ## that do not parse are skipped: a system bundle may well carry a root
   ## with an algorithm this module does not speak.
@@ -526,7 +526,7 @@ proc addPem*(store: var TrustStore; pem: string): int =
 
 const MaxChainDepth = 8
 
-proc validAt(c: Certificate; now: int64): bool {.inline.} =
+func validAt(c: Certificate; now: int64): bool {.inline.} =
   now >= c.notBefore and now <= c.notAfter
 
 proc verifyChain*(store: TrustStore; chain: openArray[Certificate]; host: string;

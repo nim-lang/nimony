@@ -106,7 +106,7 @@ type
       ## node emitted while the declaration is being built would land inside
       ## it (and crash its instantiation, which finds an extra child).
 
-proc createUntypedContext*(c: ptr SemContext; mode: UntypedMode; dirty = false): UntypedCtx =
+func createUntypedContext*(c: ptr SemContext; mode: UntypedMode; dirty = false): UntypedCtx =
   UntypedCtx(c: c, mode: mode, dirty: dirty)
 
 proc addParams*(c: var UntypedCtx; dest: var TokenBuf; paramsStart: int) =
@@ -128,15 +128,15 @@ proc closeScope(c: var UntypedCtx) =
   for prevInject in last:
     c.currentInjects.excl prevInject
 
-proc inject(c: var UntypedCtx, s: StrId) =
+func inject(c: var UntypedCtx, s: StrId) =
   if not c.currentInjects.containsOrIncl(s):
     if c.scopeIntroducedInjects.len != 0:
       c.scopeIntroducedInjects[^1].incl s
 
-proc isInjected(c: var UntypedCtx, s: StrId): bool {.inline.} =
+func isInjected(c: var UntypedCtx, s: StrId): bool {.inline.} =
   result = s in c.currentInjects
 
-proc isTemplParam(c: UntypedCtx, s: SymId): bool {.inline.} =
+func isTemplParam(c: UntypedCtx, s: SymId): bool {.inline.} =
   result = s in c.params
 
 proc getIdentReplaceParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor): bool =
@@ -192,7 +192,7 @@ proc symBinding(n: Cursor): TSymBinding =
       else: discard
       skip n
 
-proc siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
+func siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
   ## The symbol a sibling branch of an enclosing `when` already declared
   ## `lit` as, in the scope we are declaring in; `SymId(0)` if none.
   result = SymId(0)
@@ -204,7 +204,7 @@ proc siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
       if result != SymId(0): return
     dec i
 
-proc recordWhenDecl(c: var UntypedCtx; lit: StrId; s: SymId) =
+func recordWhenDecl(c: var UntypedCtx; lit: StrId; s: SymId) =
   for f in mitems(c.whenFrames):
     if f.scope == c.c[].currentScope:
       f.decls[lit] = s

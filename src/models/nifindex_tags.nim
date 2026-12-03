@@ -34,6 +34,6 @@ type
     LinkIdx = (ord(LinkTagId), "link")  ## `link` pragma (Nim-compatible): link a prebuilt object file or static library into the program; the argument is a constant string expression naming a path relative to the pragma's file (`.o` is appended when it has no extension). In the index, the absolute paths of every `link`ed file of the module
     OptionkeyIdx = (ord(OptionkeyTagId), "optionkey")  ## the options a module's sem output was made with: a digest of the frontend's option key (`deps.addFrontendKey`) and, for a module outside the stdlib cache, of the current directory and the search paths (`deps.optionKey`), passed to nimsem as `--optionkey:` and recorded in the module's `.s.deps.nif` (`semmain.writeNewDepsFile`). `deps.nim` reads it back and forces a re-sem of the module when the build's options give another digest (`doc/internals/ic.md`, rule 4)
 
-proc rawTagIsNifIndexKind*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNifIndexKind*(raw: TagEnum): bool {.inline.} =
   raw in {KvTagId, VvTagId, GvarTagId, TvarTagId, VarTagId, ConstTagId, GletTagId, TletTagId, LetTagId, CursorTagId, ProcTagId, FuncTagId, IteratorTagId, ConverterTagId, MethodTagId, MacroTagId, TemplateTagId, TypeTagId, InlineTagId, ExportTagId, FromexportTagId, ExportexceptTagId, BuildTagId, IndexTagId, BundleTagId, DependencyTagId, LinkTagId, OptionkeyTagId}
 

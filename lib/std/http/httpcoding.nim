@@ -40,29 +40,29 @@ type
     ceDeflate     ## `deflate`: zlib, or raw DEFLATE from servers that erred
     ceUnknown     ## anything else, including a chain of several codings
 
-proc lower(c: char): char {.inline.} =
+func lower(c: char): char {.inline.} =
   if c >= 'A' and c <= 'Z': char(ord(c) + 32) else: c
 
-proc eqIgnoreCase(a: openArray[char]; b: string): bool =
+func eqIgnoreCase(a: openArray[char]; b: string): bool =
   if a.len != b.len: return false
   for i in 0..<a.len:
     if lower(a[i]) != b[i]: return false
   result = true
 
-proc startsWithIgnoreCase(a: openArray[char]; b: string): bool =
+func startsWithIgnoreCase(a: openArray[char]; b: string): bool =
   if a.len < b.len: return false
   result = eqIgnoreCase(toOpenArray(a, 0, b.len - 1), b)
 
-proc endsWithIgnoreCase(a: openArray[char]; b: string): bool =
+func endsWithIgnoreCase(a: openArray[char]; b: string): bool =
   if a.len < b.len: return false
   result = eqIgnoreCase(toOpenArray(a, a.len - b.len, a.len - 1), b)
 
-proc trimmed(s: openArray[char]; a, b: var int) =
+func trimmed(s: openArray[char]; a, b: var int) =
   ## Shrink `a ..< b` past optional whitespace at both ends.
   while a < b and (s[a] == ' ' or s[a] == '\t'): inc a
   while b > a and (s[b - 1] == ' ' or s[b - 1] == '\t'): dec b
 
-proc parseQ(s: openArray[char]): int =
+func parseQ(s: openArray[char]): int =
   ## A qvalue (RFC 9110 §12.4.2) in thousandths: `1`, `0.8`, `0.125`. A
   ## malformed one counts as `1`, as browsers treat it — the header is a
   ## preference, and refusing a client over its syntax helps nobody.
@@ -78,7 +78,7 @@ proc parseQ(s: openArray[char]): int =
     scale = scale div 10
     inc i
 
-proc chooseCoding*(acceptEncoding: openArray[char]): ContentCoding =
+func chooseCoding*(acceptEncoding: openArray[char]): ContentCoding =
   ## The coding to answer with, given a request's `Accept-Encoding` value:
   ## `ceGzip` or `ceDeflate` when the client accepts one with a non-zero
   ## qvalue (gzip on a tie), else `ceIdentity`.
@@ -129,7 +129,7 @@ proc chooseCoding*(m: HttpMsg): ContentCoding =
   if not m.contains(hAcceptEncoding): ceIdentity
   else: chooseCoding(m.getStr(hAcceptEncoding))
 
-proc isCompressible*(contentType: openArray[char]): bool =
+func isCompressible*(contentType: openArray[char]): bool =
   ## Whether a body of this media type is worth compressing: text and the
   ## structured text formats, not images, archives or video, which are
   ## compressed already and only grow.
@@ -168,14 +168,14 @@ proc codingOf*(m: HttpMsg): ContentCoding =
   if eqIgnoreCase(toOpenArray(s, 0, s.len - 1), "x-gzip"): ceGzip
   else: ceUnknown
 
-proc codingTag*(c: ContentCoding): HttpTag =
+func codingTag*(c: ContentCoding): HttpTag =
   ## The `Content-Encoding` value for `c`.
   case c
   of ceGzip: vGzip
   of ceDeflate: vDeflate
   else: vIdentity
 
-proc encodeFormat*(c: ContentCoding): Format =
+func encodeFormat*(c: ContentCoding): Format =
   ## The container to write for `c`. `deflate` is zlib: RFC 9110 says so, and
   ## raw DEFLATE is what the servers that got it wrong sent, not what anyone
   ## should send now.

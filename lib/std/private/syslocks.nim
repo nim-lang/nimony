@@ -244,15 +244,15 @@ elif not defined(illumos):
   # `std/rlocks` declares its wrappers as `func`, so these must be `noSideEffect`
   # like the pthread branch's `importc` ops; the underlying syscalls/atomics are
   # cast accordingly (the same convention `posix.nim` uses for raw syscalls).
-  proc initSysLock*(L: var SysLock, attr: ptr SysLockAttr = nil) {.noSideEffect.} =
+  func initSysLock*(L: var SysLock, attr: ptr SysLockAttr = nil) =
     L.state = 0'u32
     L.owner = 0
     L.count = 0
     L.recursive = attr != nil and attr.recursive
 
-  proc deinitSys*(L: SysLock) {.noSideEffect.} = discard
+  func deinitSys*(L: SysLock) = discard
 
-  proc acquireSys*(L: var SysLock) {.noSideEffect.} =
+  func acquireSys*(L: var SysLock) =
     {.cast(noSideEffect).}:
       if L.recursive:
         let me = selfToken()
@@ -265,7 +265,7 @@ elif not defined(illumos):
       else:
         rawAcquire(L)
 
-  proc tryAcquireSys*(L: var SysLock): bool {.noSideEffect.} =
+  func tryAcquireSys*(L: var SysLock): bool =
     {.cast(noSideEffect).}:
       if L.recursive:
         let me = selfToken()
@@ -280,7 +280,7 @@ elif not defined(illumos):
       else:
         result = rawTryAcquire(L)
 
-  proc releaseSys*(L: var SysLock) {.noSideEffect.} =
+  func releaseSys*(L: var SysLock) =
     {.cast(noSideEffect).}:
       if L.recursive:
         dec L.count
@@ -291,8 +291,8 @@ elif not defined(illumos):
         rawRelease(L)
 
   # ---- rlocks attribute machinery (used by std/rlocks under `posix`) ----
-  proc initSysLockAttr*(a: var SysLockAttr) {.noSideEffect.} = a.recursive = false
-  proc setSysLockType*(a: var SysLockAttr, t: SysLockType) {.noSideEffect.} =
+  func initSysLockAttr*(a: var SysLockAttr) = a.recursive = false
+  func setSysLockType*(a: var SysLockAttr, t: SysLockType) =
     a.recursive = cint(t) == cint(SysLockType_Reentrant)
 
   # ---- condition variables (sequence-counter futex) ----

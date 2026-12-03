@@ -324,7 +324,7 @@ type
     a: seq[FnCandidate]
     marker: HashSet[SymId]
 
-proc addUnique(c: var FnCandidates; x: FnCandidate) =
+func addUnique(c: var FnCandidates; x: FnCandidate) =
   if not containsOrIncl(c.marker, x.sym):
     c.a.add x
 
@@ -639,14 +639,14 @@ proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc anyArgTypeIsError(cs: CallState): bool =
+func anyArgTypeIsError(cs: CallState): bool =
   ## True when an argument already carries an `(err)` type, i.e. semchecking it
   ## failed and reported a diagnostic of its own.
   for a in cs.args:
     if a.typ.typeKind == ErrT: return true
   result = false
 
-proc calleeErrored(n: Cursor): bool =
+func calleeErrored(n: Cursor): bool =
   ## True when the sem'd callee is an `(err ...)`, or contains one: a chained
   ## call like `nosuch(1)(2)` keeps the failed inner call as
   ## `(call (err ...) 1)`, and its diagnostic is the one worth reporting.
@@ -997,7 +997,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     # destroy is a no-op.
     convMatch = ensureMove(convMatches[idx])
 
-proc varargsHasConverter(t: Cursor): bool =
+func varargsHasConverter(t: Cursor): bool =
   var t = t
   assert t.typeKind == VarargsT
   inc t

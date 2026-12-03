@@ -261,7 +261,7 @@ proc readBindSymRule(arg: Cursor): string =
   else:
     result = ""
 
-proc addNifSymbol(dest: var string; s: string) =
+func addNifSymbol(dest: var string; s: string) =
   ## Append `s` to `dest` the way NIF spells a symbol.
   ##
   ## `bindSym` round-trips the resolved symbol through text (see below), and a

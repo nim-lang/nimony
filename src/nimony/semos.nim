@@ -98,7 +98,7 @@ proc inStdcache*(config: NifConfig; f: string): bool =
   ## elsewhere.
   result = config.stdcachePath.len > 0 and isToolchainFile(f)
 
-proc parserFlags*(shared: bool): seq[string] =
+func parserFlags*(shared: bool): seq[string] =
   ## How nimony runs the parser: a file whose parse builds started from any
   ## directory share (`inStdcache`) gets its absolute path, any other one its
   ## path relative to the current directory, as the build's own nimcache
@@ -185,12 +185,12 @@ proc toRelativePath*(f: string, dir: string): string =
   except:
     quit "FAILURE: cannot compute relative path " & f & " against " & dir
 
-proc joinPath*(head, tail: string): string = head / tail
+func joinPath*(head, tail: string): string = head / tail
 
 proc exec*(cmd: string) =
   if execShellCmd(cmd) != 0: quit("FAILURE: " & cmd)
 
-proc shellArgs*(args: string): string =
+func shellArgs*(args: string): string =
   ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
   ## options -- as shell words, each one quoted. The values are the user's
   ## (`-d:name=value`) and must reach the sub-compile verbatim, not be
@@ -230,7 +230,7 @@ func nativeHostArgs*(): string =
     when defined(android):
       result.add " --os:linux"
 
-proc renderCmd(exe: string; args: openArray[string]): string =
+func renderCmd(exe: string; args: openArray[string]): string =
   ## Diagnostics only. `execArgs` never hands this string to a shell.
   result = quoteShell(exe)
   for i in 0 ..< args.len:
@@ -312,7 +312,7 @@ type
     isSystem*: bool
     isCyclic*: bool ## `import m {.cyclic.}`
 
-proc moduleNameFromPath*(path: string): string =
+func moduleNameFromPath*(path: string): string =
   result = splitFile(path).name
 
 proc filenameVal*(n: var Cursor; res: var seq[ImportedFilename]; hasError: var bool; allowAs: bool) =
@@ -496,7 +496,7 @@ proc replaceSubs*(fmt, currentFile: string; config: NifConfig): string =
     ("${nifcache}", nifcache)])
   result = path.normalizedPath()
 
-proc globMatch(pat, s: string; pi = 0; si = 0): bool =
+func globMatch(pat, s: string; pi = 0; si = 0): bool =
   ## `*` matches any run of characters, `?` exactly one.
   var pi = pi
   var si = si
@@ -759,7 +759,7 @@ proc runValidatorOnPlugin(config: NifConfig; nf, checkCache: string) =
   if checkCode != 0: return
   exec quoteShell(v) & " --nimcache:" & quoteShell(checkCache) & " " & quoteShell(nf)
 
-proc pluginDepFile*(exefile: string): string =
+func pluginDepFile*(exefile: string): string =
   ## The source files the last build of the plugin `exefile` read: inputs of
   ## the next build's `pluginbuild` node (#2785), the depfile pattern.
   exefile & ".deps.nif"
@@ -877,7 +877,7 @@ type
     nextName: string    ## the gensym hint, or ""
     deps: seq[string]   ## the `(dependency …)` paths
 
-proc isSidecar(o: PluginOutput; n: Cursor): bool =
+func isSidecar(o: PluginOutput; n: Cursor): bool =
   n.kind == TagLit and
     tagName(o.buf.tags, n.cursorTagId) in [UnusedNameTag, DependencyTag]
 
@@ -1112,7 +1112,7 @@ proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: H
 const
   writeNifModuleSuffix* = "wriwhv7qv"
 
-proc evalCacheDir*(c: SemContext): string =
+func evalCacheDir*(c: SemContext): string =
   ## The nimcache of the builds that compile-time evaluation in this module
   ## runs, one per module, beside its other artifacts (as a macro plugin's
   ## `<stem>.host`). Such a build runs while the build of this module goes on

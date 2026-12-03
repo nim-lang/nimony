@@ -58,7 +58,7 @@ proc compatOpenArrayInstance(c: var SemContext; elemType: Cursor;
   var src = cursorAt(invokeBuf, 0)
   result = semLocalType(c, scratch, src)
 
-proc compatVarargsElem(paramType: Cursor): Cursor =
+func compatVarargsElem(paramType: Cursor): Cursor =
   ## If `paramType` is a typed `(varargs T …)`, return a cursor at T.
   ## Returns a nil cursor for the bare `(varargs)` pragma form so callers
   ## can leave that case alone.
@@ -72,7 +72,7 @@ proc compatVarargsElem(paramType: Cursor): Cursor =
     else:
       result = elem
 
-proc compatVarargsParamElem*(fn: FnCandidate): Cursor =
+func compatVarargsParamElem*(fn: FnCandidate): Cursor =
   ## Walk `fn`'s param list; if any param is a typed `(varargs T …)`,
   ## return a cursor at T. Nil cursor when the routine has no
   ## typed-varargs slot (bare `{.varargs.}` C importc procs included).
@@ -89,7 +89,7 @@ proc compatVarargsParamElem*(fn: FnCandidate): Cursor =
           return elem
       skip f
 
-proc compatVarargsHasHint(paramType: Cursor): bool =
+func compatVarargsHasHint(paramType: Cursor): bool =
   ## True if `(varargs T conv? "hint")` already carries the openArray
   ## mangle hint that `compatAnnotateVarargsParam` injects. Keeps the
   ## annotation idempotent across template re-sem / generic re-instantiation.

@@ -52,7 +52,7 @@ type
     ErrvC = (ord(ErrvTagId), "errv")  ## error flag for Leng
     InstrC = (ord(InstrTagId), "instr")  ## intrinsic/instruction application. Typed exactly like `(call SYM X*)` — `SYM`'s params and return type drive everything — but a distinct tag, so a consumer sees "not an ABI call" from the tag alone. `SYM` must carry `(instruction …)` or `(intrinsic …)`. Selection-final: no pass may substitute a different opcode
 
-proc rawTagIsLengExpr*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengExpr*(raw: TagEnum): bool {.inline.} =
   raw in {SufTagId, AtTagId, DerefTagId, DotTagId, PatTagId, ParTagId, AddrTagId, NilTagId, InfTagId, NeginfTagId, NanTagId, FalseTagId, TrueTagId, AndTagId, OrTagId, NotTagId, NegTagId, SizeofTagId, AlignofTagId, OffsetofTagId, OconstrTagId, AconstrTagId, OvfTagId, AddTagId, SubTagId, MulTagId, DivTagId, ModTagId, ShrTagId, ShlTagId, BitandTagId, BitorTagId, BitxorTagId, BitnotTagId, EqTagId, NeqTagId, LeTagId, LtTagId, CastTagId, ConvTagId, CallTagId, HaddrTagId, BaseobjTagId, DefinedTagId, ErrvTagId, InstrTagId}
 
 type
@@ -90,7 +90,7 @@ type
     InstrS = (ord(InstrTagId), "instr")  ## intrinsic/instruction application. Typed exactly like `(call SYM X*)` — `SYM`'s params and return type drive everything — but a distinct tag, so a consumer sees "not an ABI call" from the tag alone. `SYM` must carry `(instruction …)` or `(intrinsic …)`. Selection-final: no pass may substitute a different opcode
     AlwaysS = (ord(AlwaysTagId), "always")  ## the statements of one replicated `finally` section: the eraiser emits one `(always …)` per way out of a `try`, so each copy stays recognizable as "runs on every path" after the `try` itself is gone. Like `stmts`, it opens no scope. Currently pure meta information: `lengcgen` emits its statements unwrapped, so `lengc`/`arkham` never see it. It is meant for checking that every path destroys a value and, later, for precise stack unwinding that runs custom logic
 
-proc rawTagIsLengStmt*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengStmt*(raw: TagEnum): bool {.inline.} =
   raw in {CallTagId, GvarTagId, TvarTagId, VarTagId, ConstTagId, ProcTagId, TypeTagId, EmitTagId, AsgnTagId, KeepovfTagId, ScopeTagId, IfTagId, BreakTagId, ContinueTagId, WhileTagId, CaseTagId, LabTagId, JmpTagId, RetTagId, StmtsTagId, DiscardTagId, TryTagId, RaiseTagId, OnerrTagId, IteTagId, LoopTagId, JtrueTagId, MflagTagId, VflagTagId, InstrTagId, AlwaysTagId}
 
 type
@@ -113,7 +113,7 @@ type
     AptrT = (ord(AptrTagId), "aptr")  ## "pointer to array of" type constructor
     VarargsT = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: Nimony carries the element type and an optional transformer symbol (e.g. `` `$` ``); Leng keeps only the element type
 
-proc rawTagIsLengType*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengType*(raw: TagEnum): bool {.inline.} =
   raw in {ParamsTagId, UnionTagId, ObjectTagId, EnumTagId, ProctypeTagId, ITagId, UTagId, FTagId, CTagId, BoolTagId, VoidTagId, PtrTagId, ArrayTagId, FlexarrayTagId, AptrTagId, VarargsTagId}
 
 type
@@ -132,7 +132,7 @@ type
     OfU = (ord(OfTagId), "of")  ## `of` branch within a `case` statement, or of a Leng discriminated `union`
     PragmasU = (ord(PragmasTagId), "pragmas")  ## begin of pragma section
 
-proc rawTagIsLengOther*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengOther*(raw: TagEnum): bool {.inline.} =
   raw in {KvTagId, RangeTagId, RangesTagId, ParamTagId, TypevarTagId, StaticTypevarTagId, EfldTagId, FldTagId, ElifTagId, ElseTagId, OfTagId, PragmasTagId}
 
 type
@@ -168,7 +168,7 @@ type
     ConstrefP = (ord(ConstrefTagId), "constref")  ## **parameter** pragma marking a pointer that `lengcgen.maybeByConstRef` introduced for a source-level BY-VALUE parameter (`sizeof.passByConstRef`, which excludes `sink`/`var`/`out`). It records provenance, and the useful consequence is that nothing writes through this pointer — not because the body was analysed, but because that is the precondition under which passing by reference was legal at all. `funcsummary` therefore keeps such a parameter's `writes` effect clear even when the body sets `callsUnknown`, which otherwise forces every parameter to "may write". **Not** a claim that the pointee is immutable: another alias may write the same object (`f(x, addr x)`, or a global the callee mutates), so it must never license moving a load across an unrelated store
     ImportjsP = (ord(ImportjsTagId), "importjs")  ## the `{.importjs.}` **proc pragma**: a bodyless proc whose argument is the raw JavaScript splice template, in Nim 2's language (`#` consumes the next operand, `$1`/`$#` name the proc, `$$` a literal `$`, `@` spreads the operands left) so the existing `lib/js` binding declarations port verbatim. The template rides into the decl unchanged and is forwarded across Leng for the JS back end to splice at the call site; the C and native back ends have no lowering for it and reject the pragma.
 
-proc rawTagIsLengPragma*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengPragma*(raw: TagEnum): bool {.inline.} =
   raw in {InlineTagId, NoinlineTagId, AttrTagId, SmryTagId, WasTagId, SelectanyTagId, AlignTagId, BitsTagId, VectorTagId, NodeclTagId, RaisesTagId, ErrsTagId, StaticTagId, ImportcTagId, ImportcppTagId, DynlibTagId, ExportcTagId, HeaderTagId, PackedTagId, InstructionTagId, IntrinsicTagId, RegisterTagId, StackTagId, AssemblerTagId, AlwaysInlineTagId, NakedTagId, InterruptTagId, ConstrefTagId, ImportjsTagId}
 
 type
@@ -179,7 +179,7 @@ type
     RestrictQ = (ord(RestrictTagId), "restrict")  ## type qualifier for Leng
     CpprefQ = (ord(CpprefTagId), "cppref")  ## type qualifier for Leng that provides a C++ reference
 
-proc rawTagIsLengTypeQualifier*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengTypeQualifier*(raw: TagEnum): bool {.inline.} =
   raw >= AtomicTagId and raw <= CpprefTagId
 
 type
@@ -198,6 +198,6 @@ type
     MflagY = (ord(MflagTagId), "mflag")  ## declare a new **materialized** control flow flag `D` of type `bool` initialized to `false`
     VflagY = (ord(VflagTagId), "vflag")  ## declare a new **virtual** control flow flag `D` of type `bool` initialized to `false`
 
-proc rawTagIsLengSym*(raw: TagEnum): bool {.inline.} =
+func rawTagIsLengSym*(raw: TagEnum): bool {.inline.} =
   raw in {GvarTagId, TvarTagId, VarTagId, ParamTagId, ConstTagId, EfldTagId, FldTagId, ProcTagId, TypeTagId, LabTagId, MflagTagId, VflagTagId}
 

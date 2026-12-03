@@ -46,7 +46,7 @@ type
       ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
-proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
+func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const

@@ -31,7 +31,7 @@ proc entryKind(tag: TagId): NifIndexKind =
   else:
     result = NoIndexTag
 
-proc isImportant(s: string): bool =
+func isImportant(s: string): bool =
   var c = 0
   for ch in s:
     if ch == '.': inc c

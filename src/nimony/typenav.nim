@@ -68,10 +68,10 @@ proc registerLocal*(c: var TypeCache; s: SymId; kind: SymKind; typ: Cursor;
                     val: Cursor = default(Cursor)) =
   c.current.locals[s] = LocalInfo(kind: kind, typ: typ, val: val)
 
-proc openScope*(c: var TypeCache; kind = OtherScope) =
+func openScope*(c: var TypeCache; kind = OtherScope) =
   c.current = TypeScope(locals: initOrderedTable[SymId, LocalInfo](), parent: c.current, kind: kind)
 
-proc closeScope*(c: var TypeCache) =
+func closeScope*(c: var TypeCache) =
   c.current = c.current.parent
 
 const
@@ -153,7 +153,7 @@ proc markUsed*(c: var TypeCache; s: SymId) =
       return
     it = it.parent
 
-proc getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
+func getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
   ## `crossedProc` is the number of routine boundaries between the use and the
   ## declaration; nonzero means a capture. That includes a local of a module
   ## level statement such as a `block` (#2555); a global is never captured.

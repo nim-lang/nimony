@@ -423,7 +423,7 @@ type
     params: ptr Table[SymId, Cursor]
     instSuffix: string
 
-proc addFreshSyms(c: var SemContext, sc: var SubsContext) =
+func addFreshSyms(c: var SemContext, sc: var SubsContext) =
   for _, newVar in sc.newVars:
     c.freshSyms.incl newVar
 
@@ -881,7 +881,7 @@ proc addMaybeBaseobjConv(c: var SemContext; dest: var TokenBuf; m: var Match; be
   else:
     dest.add m.args
 
-proc isStringLiteral(n: Cursor): bool =
+func isStringLiteral(n: Cursor): bool =
   # supposing it's a string type
   result = n.isStringLit or n.exprKind == SufX
 
@@ -1052,14 +1052,14 @@ proc semReturnType(c: var SemContext; dest: var TokenBuf; n: var Cursor): TypeCu
 include semcompat
 include semcall
 
-proc objBody(td: TypeDecl): Cursor {.inline.} =
+func objBody(td: TypeDecl): Cursor {.inline.} =
   # see also `objtypeImpl`
   result = td.body
   # old ref object types:
   if result.typeKind in {RefT, PtrT}:
     inc result
 
-proc skipInvoke(t: var Cursor): Cursor {.inline.} =
+func skipInvoke(t: var Cursor): Cursor {.inline.} =
   ## if `t` is an invocation, skips to root sym and returns start of args,
   ## otherwise returns `default(Cursor)`. Both cursors are bounded to the
   ## invocation's children so `hasMore` stops at its (possibly elided) close.
@@ -2531,7 +2531,7 @@ proc semDiscard(c: var SemContext; dest: var TokenBuf; it: var Item) =
         buildErr c, dest, exInfo, "expression of type `" & typeToString(a.typ) & "` must not be discarded"
   producesVoid c, dest, info, it.typ
 
-proc isNilMarkedPtr(t: Cursor): bool =
+func isNilMarkedPtr(t: Cursor): bool =
   ## `nil ref T`, `nil ptr T`, `nil proc ...`: a type explicitly marked nilable.
   var t = skipModifier(t)
   result = false
@@ -5102,7 +5102,7 @@ template wrongBranchError(c: var SemContext; dest: var TokenBuf, info: NifLineIn
       "are in conflict with this value.") %
       [asNimSym(discriminator), asNimCode(discriminatorVal), asNimSym(field)])
 
-proc getValueInKv(n: Cursor): Cursor =
+func getValueInKv(n: Cursor): Cursor =
   result = n
   inc result
   skip result
@@ -5327,7 +5327,7 @@ type
     field, param: SymId
     depth: Cursor ## the kv's inheritance depth, or nil
 
-proc paramOfField(params: seq[ObjInitParam]; field: SymId): SymId =
+func paramOfField(params: seq[ObjInitParam]; field: SymId): SymId =
   result = SymId(0)
   for p in params:
     if p.field == field:
@@ -5664,7 +5664,7 @@ proc semSumTypeObjConstr(c: var SemContext; dest: var TokenBuf; it: var Item;
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc asksForNil(typ: TypeCursor): bool =
+func asksForNil(typ: TypeCursor): bool =
   ## Whether a destination type spells `nil T`, i.e. asks to be handed the `nil`
   ## an allocation answers with rather than the panic. Shaped like
   ## `contracts_fir.markedAs` and for its reason: the value-passing wrappers do
@@ -6107,7 +6107,7 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
     it.n = argRead
     result = true
 
-proc isSinglePar(n: Cursor): bool =
+func isSinglePar(n: Cursor): bool =
   var n = n
   n = sub(n)
   result = not n.hasMore
@@ -6379,7 +6379,7 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = destType
   commonType c, dest, it, beforeExpr, expected
 
-proc whichPass(c: SemContext): PassKind =
+func whichPass(c: SemContext): PassKind =
   result = if c.phase == SemcheckSignatures: checkSignatures else: checkBody
 
 template toplevelGuard(c: var SemContext; body: untyped) =

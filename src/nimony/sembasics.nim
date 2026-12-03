@@ -29,7 +29,7 @@ template buildTree*(dest: var TokenBuf; kind: StmtKind|ExprKind|TypeKind|SymKind
   body
   dest.addParRi()
 
-proc markLookedUp*(c: var SemContext; s: SymId) {.inline.} =
+func markLookedUp*(c: var SemContext; s: SymId) {.inline.} =
   c.lookedUpLocals.incl s
 
 proc considerImportedSymbols(c: var SemContext; dest: var TokenBuf; name: StrId; info: NifLineInfo;
@@ -79,7 +79,7 @@ proc buildSymChoiceForDot(c: var SemContext; dest: var TokenBuf; identifier: Str
     dest.shrink oldLen
     dest.addIdent(identifier, info)
 
-proc isNonOverloadable*(t: SymKind): bool {.inline.} =
+func isNonOverloadable*(t: SymKind): bool {.inline.} =
   t in {LetY, VarY, ParamY, StaticParamY, TypevarY, StaticTypevarY, ConstY, TypeY, ResultY, FldY, GfldY, CursorY, PatternvarY, BlockY, GletY, TletY, GvarY, TvarY}
 
 proc buildSymChoiceForSelfModule*(c: var SemContext; dest: var TokenBuf;
@@ -242,10 +242,10 @@ proc isDeclared*(c: var SemContext; name: StrId): bool =
     if k in c.importTab: return true
   result = false
 
-proc openScope*(c: var SemContext) =
+func openScope*(c: var SemContext) =
   c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), up: c.currentScope, kind: NormalScope)
 
-proc closeScope*(c: var SemContext) =
+func closeScope*(c: var SemContext) =
   c.currentScope = c.currentScope.up
 
 template withNewScope*(c: var SemContext; body: untyped) =
@@ -257,8 +257,8 @@ template withNewScope*(c: var SemContext; body: untyped) =
 
 # -------------------------- error handling -------------------------
 
-proc pushErrorContext*(c: var SemContext; info: NifLineInfo) = c.instantiatedFrom.add info
-proc popErrorContext(c: var SemContext) = discard c.instantiatedFrom.pop
+func pushErrorContext*(c: var SemContext; info: NifLineInfo) = c.instantiatedFrom.add info
+func popErrorContext(c: var SemContext) = discard c.instantiatedFrom.pop
 
 template withErrorContext*(c: var SemContext; info: NifLineInfo; body: untyped) =
   pushErrorContext(c, info)
@@ -468,7 +468,7 @@ proc newSymId*(c: var SemContext; s: SymId; forceGlobal = false): SymId =
     c.makeLocalSym(name)
   result = pool.symId(name)
 
-proc classifyType*(c: var SemContext; n: Cursor): TypeKind =
+func classifyType*(c: var SemContext; n: Cursor): TypeKind =
   result = typeKind(n)
 
 proc hasErrorSince*(dest: TokenBuf; start: int): bool =
@@ -597,8 +597,8 @@ proc declareOverloadableSym*(c: var SemContext; dest: var TokenBuf; it: var Item
       addOverloadable(c.currentScope, lit, s)
       dest.addSymDef(s.name, info)
 
-proc success*(s: SymStatus): bool {.inline.} = s in {OkNew, OkExisting, OkExistingFresh}
-proc success*(s: DelayedSym): bool {.inline.} = success s.status
+func success*(s: SymStatus): bool {.inline.} = s in {OkNew, OkExisting, OkExistingFresh}
+func success*(s: DelayedSym): bool {.inline.} = success s.status
 
 proc markSymInProgress*(c: var SemContext; s: SymId)  # forward decl
 

@@ -65,7 +65,7 @@ proc writeClassifier(f: File; e: EnumList; fields: seq[EnumField]) =
       for h in prev + 1..f.value - 1:
         holes.add h
     prev = f.value
-  f.write "\n\nproc rawTagIs" & $e & "*(raw: TagEnum): bool {.inline.} ="
+  f.write "\n\nfunc rawTagIs" & $e & "*(raw: TagEnum): bool {.inline.} ="
   if holes.len <= 3:
     f.write "\n  raw >= " & toNimName(first, "TagId") & " and raw <= " & toNimName(last, "TagId")
     for h in holes:

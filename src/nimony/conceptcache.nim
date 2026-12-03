@@ -54,22 +54,22 @@ type
   ConceptMetadata* = object
     parents*: seq[SymId]
 
-proc `==`*(a, b: ConceptTypeKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: ConceptTypeKey): bool {.inline.} =
   a.root == b.root and a.aux == b.aux
 
-proc hash*(k: ConceptTypeKey): Hash {.noSideEffect.} =
+func hash*(k: ConceptTypeKey): Hash =
   result = Hash(k.root.int) xor k.aux
 
-proc `==`*(a, b: BodyCacheKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: BodyCacheKey): bool {.inline.} =
   a.conceptSym == b.conceptSym and a.typeKey == b.typeKey
 
-proc hash*(k: BodyCacheKey): Hash {.noSideEffect.} =
+func hash*(k: BodyCacheKey): Hash =
   result = Hash(k.conceptSym.int) !& hash(k.typeKey)
 
-proc `==`*(a, b: CandidatesCacheKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: CandidatesCacheKey): bool {.inline.} =
   a.conceptSym == b.conceptSym and a.basename == b.basename and a.typeRoot == b.typeRoot
 
-proc hash*(k: CandidatesCacheKey): Hash {.noSideEffect.} =
+func hash*(k: CandidatesCacheKey): Hash =
   result = Hash(k.conceptSym.int) !& Hash(k.basename.int) !& Hash(k.typeRoot.int)
 
 type
