@@ -1985,12 +1985,20 @@ proc checkForErrorRoutine(s: var ErrorScan; fn: SymId; info: NifLineInfo): int =
     let fnName = readableHookname(fn)
     var m = "'" & fnName & "' is not available"
     if res.status == LacksNothing:
+      # `{.error: "message".}` says itself why the routine is not available
+      # (an overload that catches the calls the others reject: its first
+      # parameter is what the call got wrong)
+      let msg = extractPragma(asRoutine(res.decl).pragmas, ErrorP)
+      let custom = not cursorIsNil(msg) and msg.kind == StrLit
+      if custom:
+        m = pool.strings[msg.strId]
       var arg = asRoutine(res.decl).params
       if arg.substructureKind == ParamsU:
         arg = sub(arg)  # throwaway copy; bounds the peek under vpr
         if arg.hasMore:
           let param = asLocal(arg)
-          m.add " for type <" & typeToString(param.typ) & ">"
+          m.add((if custom: " (got <" else: " for type <") & typeToString(param.typ) &
+                (if custom: ">)" else: ">"))
     try:
       s.r.error infoToStr(info), m
     except:
