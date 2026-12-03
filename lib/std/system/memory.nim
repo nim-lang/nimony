@@ -101,6 +101,15 @@ func zeroMem*(dest: pointer; size: int) {.inline.} =
   ## Sets `size` bytes at `dest` to zero.
   c_memset(dest, 0, csize_t size)
 
+# Wraparound arithmetic for the allocator and the collectors (`system/nimrtshim`).
+# One overload per width, as in Nim 2: `int` is one of them on every target.
+template `+%`(x, y: int32): int32 = cast[int32](cast[uint32](x) + cast[uint32](y))
+template `-%`(x, y: int32): int32 = cast[int32](cast[uint32](x) - cast[uint32](y))
+template `*%`(x, y: int32): int32 = cast[int32](cast[uint32](x) * cast[uint32](y))
+template `+%`(x, y: int64): int64 = cast[int64](cast[uint64](x) + cast[uint64](y))
+template `-%`(x, y: int64): int64 = cast[int64](cast[uint64](x) - cast[uint64](y))
+template `*%`(x, y: int64): int64 = cast[int64](cast[uint64](x) * cast[uint64](y))
+
 # The `-d:nimMaxHeap=N` heap cap and its recoverable companion
 # `-d:nimHardenOutOfMem` live in the ported allocator (`system/alloc.nim`), where
 # the occupancy they check is already tracked. Keeping the accounting there
@@ -172,9 +181,6 @@ else:
     result = (address + (alignment - 1)) and not (alignment - 1)
 
   # unsigned-wraparound operators the allocator relies on
-  template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
-  template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
-  template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
   template `%%`(x, y: int): int = cast[int](cast[uint](x) mod cast[uint](y))
   template `<%`(x, y: int): bool = cast[uint](x) < cast[uint](y)
   template `<=%`(x, y: int): bool = cast[uint](x) <= cast[uint](y)
