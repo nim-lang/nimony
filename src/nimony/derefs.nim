@@ -485,14 +485,16 @@ proc varResultErr(c: var Context; n: Cursor) =
 
 proc hasLinearPragma(pragmas: Cursor): bool =
   ## Does the routine's pragma list carry `system.linear`, a custom pragma
-  ## that sem keeps as `(pragma linear.0.sys…)`?
+  ## that sem keeps as `(pragma linear.0.sys…)`? A `linear` of another
+  ## module is not it.
+  const LinearName = "linear.0." & SystemModuleSuffix
   result = false
   if pragmas.substructureKind == PragmasU:
     var p = pragmas.childCursor
     while p.hasMore and not result:
       if p.pragmaKind == PragmaP:
         let s = p.childCursor
-        result = s.isSymbol and pool.symBasename(s.symId) == "linear"
+        result = s.isSymbol and pool.syms[s.symId] == LinearName
       skip p
 
 proc calleeIsLinear(c: var Context; call: Cursor): bool =
