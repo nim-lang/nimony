@@ -757,8 +757,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
         inc c.noGenSym
         semTemplBody c, dest, n
         dec c.noGenSym
-        if n.hasMore:
-          # annoying inheritance depth:
+        while n.hasMore:
+          # a typed dot's inheritance depth and access token
           takeTree dest, n
     of QuotedX:
       let ident = getIdent(n)
