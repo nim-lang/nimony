@@ -7,4 +7,5 @@ import deps / mforward_decl_export
 assert isEmpty(0)
 assert not isEmpty(5)
 assert useInternally(0)
+assert succOf(1) == 2
 echo "OK"

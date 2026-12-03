@@ -1593,6 +1593,9 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     var symId = SymId(0)
     var status = OkNew
     var implementedFwd = false
+    var fwdExported = false
+    var implementsFwd = false
+    let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
       symId = newName
@@ -1610,13 +1613,21 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         let fwdDecl = tryLoadSym(fwd).decl
         # its tag: a hook that is a method was retagged `method`
         setTagAt(dest, declStart, fwdDecl.cursorTagId)
+        implementsFwd = true
+        fwdExported = not asRoutine(fwdDecl).exported.isDotToken
         dest.addSymDef(symId, it.n.info)
         skip it.n
       else:
         (symId, status) = declareOverloadableSym(c, dest, it, kind)
 
     let beforeExportMarker = dest.len
-    wantExportMarker c, dest, it.n
+    let publicImplOfPrivateFwd = implementsFwd and not fwdExported and not it.n.isDotToken
+    if fwdExported and it.n.isDotToken:
+      # exported by the forward declaration
+      dest.addIdent(pool.strings.getOrIncl("x"), it.n.info)
+      inc it.n
+    else:
+      wantExportMarker c, dest, it.n
     if it.n.isDotToken:
       takeTree dest, it.n
     else:
@@ -1811,6 +1822,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         c.buildErr dest, info, "'method' is only allowed at top level"
       if attachErr.len > 0:
         c.buildErr dest, info, attachErr
+      if publicImplOfPrivateFwd:
+        c.buildErr dest, nameInfo, "public implementation of a non-public forward declaration"
     finally:
       c.inGenericDefinition = outerGenericDefinition
       c.visOwner.setLen outerVisOwner

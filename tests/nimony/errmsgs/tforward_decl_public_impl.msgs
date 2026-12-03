@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tforward_decl_public_impl.nim(2, 6) Error: public implementation of a non-public forward declaration
