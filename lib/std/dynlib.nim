@@ -50,6 +50,14 @@ import std/strutils
 type
   LibHandle* = distinct pointer ## A handle to a dynamically loaded library.
 
+func `==`*(x, y: LibHandle): bool {.borrow.}
+
+func `==`*(x: LibHandle, y: nil pointer): bool {.inline.} =
+  cast[pointer](x) == y
+
+func `==`*(x: nil pointer, y: LibHandle): bool {.inline.} =
+  x == cast[pointer](y)
+
 proc raiseInvalidLibrary*(name: cstring) {.noinline, noreturn, raises.} =
   ## Raises `IOError` when a symbol is missing. Nim's `LibraryError` has no
   ## Nimony equivalent, so this uses the `ErrorCode` model.
@@ -148,7 +156,7 @@ proc loadLibPattern*(pattern: string, globalSymbols = false): LibHandle {.raises
   ## pragma does. Returns nil if the library could not be loaded.
   ##
   ## .. warning:: this proc uses the GC and so cannot be used to load the GC.
-  result = nil
+  result = cast[LibHandle](nil)
   var candidates = newSeq[string]()
   libCandidates(pattern, candidates)
   for c in candidates:
