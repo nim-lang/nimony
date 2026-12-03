@@ -1202,6 +1202,16 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           cannotEval nOrig
         else:
           result = val
+      elif targetType.typeKind == RangetypeT:
+        # a range value is spelled as a literal of the range's base type
+        var bound = targetType.childCursor
+        skip bound # base type
+        let x = getConstOrdinalValue(val)
+        let lo = getConstOrdinalValue(bound)
+        skip bound
+        if isNaN(x) or isNaN(lo): cannotEval nOrig
+        elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
+        else: result = val
       else:
         # other conversions not implemented
         cannotEval nOrig

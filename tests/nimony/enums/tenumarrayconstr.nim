@@ -42,3 +42,8 @@ echo FromBlock[1], FromBlock[2]
 
 template keyed(k: untyped): untyped = [k: "c", k+1: "d"]
 echo keyed(0)[1]
+# a conversion to a range type is a constant key
+type R = range[2..5]
+const RConst = R(3)
+let byRange = [R(2): "e", R(3): "f"]
+echo RConst, byRange[R(2)], byRange[R(3)]
