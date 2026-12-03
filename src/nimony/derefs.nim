@@ -1251,7 +1251,9 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
       skip n
       return
 
-  c.dest.addParLe(head.tagId, info) # (call): its own info, not the `fn`'s
+  # (call) at the `fn`'s position; a `fn` without one (a plugin's `bindSym`
+  # choice) leaves the call's own
+  c.dest.addParLe(head.tagId, if n.info.isValid: n.info else: info)
   tr c, n, WantT # `fn` part of the call
 
   var needHderef = false
