@@ -799,7 +799,10 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
     genLvalueLLVM(c, n, obj)
     fldSym = n.symId
     skip n
-    if n.kind == IntLit:
+    # A `dot` only carries an inheritance depth when it has one. After the
+    # field symbol the bounded scope can be empty, so do not read `kind`
+    # past it: the next tree's literal would be mistaken for a depth.
+    if n.hasMore and n.kind == IntLit:
       inhDepth = int(intVal(n))
       inc n
     while n.hasMore: skip n

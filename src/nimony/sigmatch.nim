@@ -1900,6 +1900,25 @@ proc procTypeOfRoutineSym(sym: SymId; buf: var TokenBuf): bool =
     buf.addParRi()
     result = true
 
+proc routineHasClosure(sym: SymId): bool =
+  ## Whether the routine declaration itself carries `{.closure.}`.
+  let res = tryLoadSym(sym)
+  result = res.status == LacksNothing and res.decl.symKind in RoutineKinds and
+           hasPragma(asRoutine(res.decl).pragmas, ClosureP)
+
+proc typeHasClosure(t: Cursor): bool =
+  var t = t
+  if t.isSymbol:
+    t = typeImpl(t.symId)
+  result = procHasPragma(t, ClosureP)
+
+proc needsClosureConversion*(formal: Cursor; sym: SymId): bool =
+  ## A symbol choice narrowed against a routine type is emitted as the bare
+  ## routine symbol, so the `toClosure` that `procTypeMatch` adds for a direct
+  ## argument has to be added by the caller: the formal is a closure and the
+  ## chosen routine is not.
+  result = typeHasClosure(formal) and not routineHasClosure(sym)
+
 proc tryMatchProcChoice*(context: ptr SemContext; choice, f: Cursor): SymId =
   ## Find the unique overload in the OchoiceX/CchoiceX `choice` whose proc type
   ## matches the formal proc type `f`, returning SymId(0) if zero or more than
@@ -2647,6 +2666,13 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           # `hconv` instead would hide an iterator symbol from the coroutine
           # lowering, which has to replace it by its wrapper proc.
           m.resolvedChoice = chosen
+          # `useArg` emits the chosen symbol bare, so the conversion
+          # `procTypeMatch` adds for a direct argument has to be added here.
+          # Without it the closure slot holds the coroutine init wrapper.
+          if needsClosureConversion(f, chosen):
+            m.args.addParLe ToClosureX, m.argInfo
+            inc m.opened
+            inc m.convCosts
           skip f
         else:
           m.error InvalidMatch, f, a
