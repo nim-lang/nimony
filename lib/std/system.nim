@@ -180,7 +180,7 @@ include "system/memory"
 template linear*() {.pragma.}
   ## Marks an indexed accessor (`[]=`, or a `var T`-returning `[]`) as *linear*:
   ## for distinct keys it yields distinct, non-aliasing, stable locations and
-  ## never invalidates a previously obtained location. `std/parfor`'s `||` uses
+  ## never invalidates a previously obtained location. `std/parfor`'s `||<` uses
   ## this to allow parallel `c[i] = …` writes. `seq`/array indexing is linear;
   ## `Table` indexing is not (it may rehash and relocate other slots).
 

@@ -240,7 +240,7 @@ func rawData*[T](s: seq[T]): ptr UncheckedArray[T] {.inline.} =
   ## Unchecked pointer to `s`'s element storage (valid for `0 ..< s.len`).
   result = s.data
 
-func `[]`*[T](s: seq[T]; i: int): var T {.requires: (i < s.len and i >= 0), inline.} =
+func `[]`*[T](s: seq[T]; i: int): var T {.requires: (i < s.len and i >= 0), inline, linear.} =
   {.cast(noSideEffect).}: result = s.data[i]
 
 func `[]=`*[T](s: var seq[T]; i: int; elem: sink T) {.requires: (i < s.len and i >= 0),
@@ -250,7 +250,7 @@ func `[]=`*[T](s: var seq[T]; i: int; elem: sink T) {.requires: (i < s.len and i
   # through the `data` pointer may reach as far as the prover can tell
   {.assume: s.len == old(s.len).}
 
-func `[]`*[T](s: seq[T]; i: uint): var T {.requires: (i < s.len.uint), inline.} =
+func `[]`*[T](s: seq[T]; i: uint): var T {.requires: (i < s.len.uint), inline, linear.} =
   {.cast(noSideEffect).}: result = s.data[int i]
 
 func `[]=`*[T](s: var seq[T]; i: uint; elem: sink T) {.requires: (i < s.len.uint),
