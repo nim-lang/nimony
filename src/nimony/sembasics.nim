@@ -688,7 +688,7 @@ proc publish*(c: var SemContext; dest: var TokenBuf; s: SymId; start: int) =
 
 # -------------------------------------------------------------------------------------------------
 
-proc wantDot*(c: var SemContext; dest: var TokenBuf; n: var Cursor; msg = "expected '.'") =
+proc wantDot*(c: var SemContext; dest: var TokenBuf; n: var Cursor; msg: string) =
   if n.isDotToken:
     dest.takeTree n
   else:

@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tconceptparams.nim(1, 18) Error: a concept has no parameters; use `Self` for the checked type
