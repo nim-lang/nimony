@@ -1209,7 +1209,7 @@ const LastIntrinsicOp* = RoundOp
   ## is also compiled by nimony (it bootstraps `nimsem`), which has no iteration
   ## over an enum *type* — hence the ordinal loop below too.
 
-proc intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
+func intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
   ## Resolve a pragma argument to its row. The class is part of the key: the
   ## portable `Bswap` and the x86 instruction `bswap` are different rows, and
   ## `{.instruction: "Bswap".}` must not silently mean the portable one.
@@ -1219,7 +1219,7 @@ proc intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
     if IntrinsicNames[op] == name and IntrinsicRows[op].cls == cls:
       return op
 
-proc isFlagRead*(r: IntrinsicRow): bool {.inline.} =
+func isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose value is a machine flag rather than a register: `bool` result,
   ## no operands, and a `uses` naming the bit. Such a value cannot be stored,
   ## passed or returned — the instruction that would materialise it (`setcc`) is
@@ -1228,7 +1228,7 @@ proc isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## place: an `if` condition. See `doc/intrinsics.md` §6.
   r.ret == ptBool and r.uses != {}
 
-proc inoutOperand*(r: IntrinsicRow): int =
+func inoutOperand*(r: IntrinsicRow): int =
   ## The index of the row's `inout` operand, or -1. Such a row has no result: it
   ## writes through that operand, which is spelled `var` in the declaration and
   ## arrives as `(haddr d)` at the call site.
@@ -1236,13 +1236,13 @@ proc inoutOperand*(r: IntrinsicRow): int =
   for i in 0 ..< r.arity:
     if r.roles[i] == roInout: return i
 
-proc isFlagValue*(r: IntrinsicRow): bool {.inline.} =
+func isFlagValue*(r: IntrinsicRow): bool {.inline.} =
   ## A row with a value that also defines flags, as a separate instruction from
   ## its non-flag-setting twin: Arm's `adds`/`subs`. The value alone is `+`; the
   ## row exists for the flags, which only an `{.assembler.}` body can read.
   r.ret notin {ptVoid, ptNone} and r.defs != {} and r.inoutOperand < 0
 
-proc isAssemblerOnly*(r: IntrinsicRow): bool =
+func isAssemblerOnly*(r: IntrinsicRow): bool =
   ## A row no compiled code may contain: it reads a flag (`adc`, `cmovz`), so
   ## nothing may run between the instruction that set the flag and this one, it
   ## exists only to set flags alongside a value (`adds3`), or it writes a result
@@ -1260,7 +1260,7 @@ proc isAssemblerOnly*(r: IntrinsicRow): bool =
   # one-tied-operand model can place
   result = written > 1
 
-proc isFlagWrite*(r: IntrinsicRow): bool {.inline.} =
+func isFlagWrite*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose only output is flags (`cmp`, `test`): it must be a statement,
   ## since there is no value to bind, and it must not be deleted for having none.
   ## The `inout` exclusion matters: `add` is also void and also sets every flag,
@@ -1273,7 +1273,7 @@ const IgnoredPats* = {ptMemOrder, ptWeak, ptLaneBits, ptImmLit}
   ## `evaluatedOperands`. (`ptLaneBits` is still read — as a literal, at the
   ## call site — it just never needs a register.)
 
-proc evaluatedOperands*(r: IntrinsicRow): int =
+func evaluatedOperands*(r: IntrinsicRow): int =
   ## How many leading operands a back end must actually evaluate. Everything past
   ## them is a compile-time knob v1 ignores — the memory orders, and
   ## `AtomicCompareExchange`'s `weak` — and evaluating one is not merely wasted
@@ -1287,7 +1287,7 @@ proc evaluatedOperands*(r: IntrinsicRow): int =
   result = r.arity
   while result > 0 and r.params[result-1] in IgnoredPats: dec result
 
-proc isVoidResult*(r: IntrinsicRow): bool {.inline.} =
+func isVoidResult*(r: IntrinsicRow): bool {.inline.} =
   ## A row that yields no value and writes no declared operand: `AtomicStore`,
   ## `AtomicClear`, the fences. Distinct from both neighbours — a flag row's output
   ## is the flags (`isFlagWrite`) and a two-address row's goes back through operand
@@ -1296,7 +1296,7 @@ proc isVoidResult*(r: IntrinsicRow): bool {.inline.} =
   ## The back ends need this to know not to home a result register for the node.
   r.ret == ptVoid and r.defs == {} and r.inoutOperand < 0
 
-proc isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
+func isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
   ## A row that reads a machine or link-time fact instead of computing on
   ## operands: no sources, a pointer result, and a lowering that is one
   ## instruction with nothing to place. The back ends need the distinction
@@ -1304,7 +1304,7 @@ proc isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
   ## materialised at all — these produce an ordinary register value.
   op in {StackPointerOp, TraceTableOp, TlsSizeOp}
 
-proc isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
+func isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
   ## A row with no operands and no output of any kind: `CpuRelax`. The back ends
   ## need it named because their operand machinery is written around
   ## `argCurs[0]` existing — `isMachineQuery` is the same shape with a register
@@ -1313,37 +1313,37 @@ proc isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
   ## nothing".
   r.arity == 0 and r.isVoidResult
 
-proc isAtomic*(op: IntrinsicOp): bool {.inline.} =
+func isAtomic*(op: IntrinsicOp): bool {.inline.} =
   ## An atomic row. The back ends lower these as a self-contained instruction
   ## sequence rather than a transliteration, so they branch on this once instead of
   ## listing the opcodes at every site.
   ord(op) >= ord(AtomicLoadOp) and ord(op) <= ord(AtomicSignalFenceOp)
 
-proc hasInoutOperand*(r: IntrinsicRow): bool =
+func hasInoutOperand*(r: IntrinsicRow): bool =
   ## A row the `d = ins(x)` spelling cannot express — it needs `ins(var d, x)`,
   ## which v1 rejects at the declaration rather than lowering half-way.
   result = false
   for i in 0 ..< r.arity:
     if r.roles[i] == roInout: return true
 
-proc isMemOp*(op: IntrinsicOp): bool {.inline.} =
+func isMemOp*(op: IntrinsicOp): bool {.inline.} =
   ## `zeroMemIns`/`copyMemIns`/`cmpMemIns`. Their operands are locations
   ## (`ptLoc`) and the byte count is optional (`ptOptSize`); the C back end
   ## spells them `__builtin_memset(&d, 0, n)` & co.
   ord(op) >= ord(ZeroMemOp) and ord(op) <= ord(CmpMemOp)
 
-proc memLocOperands*(op: IntrinsicOp): int {.inline.} =
+func memLocOperands*(op: IntrinsicOp): int {.inline.} =
   ## How many leading operands of a block-memory row are locations: the size, if
   ## any, follows them.
   if op == ZeroMemOp: 1 else: 2
 
-proc isFloatUnary*(op: IntrinsicOp): bool {.inline.} =
+func isFloatUnary*(op: IntrinsicOp): bool {.inline.} =
   ## A float-to-float row of one operand in the operand's own format: `Sqrt`
   ## and the rounding rows. The back ends lower them alike — the operand is
   ## produced into the result register and the instruction runs in place.
   ord(op) >= ord(SqrtOp) and ord(op) <= ord(RoundOp)
 
-proc isVolatile*(op: IntrinsicOp): bool {.inline.} =
+func isVolatile*(op: IntrinsicOp): bool {.inline.} =
   ## A volatile access. Two of them may not be reordered against each other, may
   ## not be merged, and may not be deleted — a rule about the pair, so it cannot
   ## live in either row's `effects` and is enforced where ordering is decided.
