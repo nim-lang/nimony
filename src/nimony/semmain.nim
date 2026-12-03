@@ -224,7 +224,7 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
       importedChecksums: importedChecksums(c)))
   writeNewDepsFile c, outfile
 
-proc dbgCheckSeals*(dest: TokenBuf; label: string) =
+func dbgCheckSeals*(dest: TokenBuf; label: string) =
   ## `-d:sealCheck` debugging aid: report inconsistent seals per phase.
   when defined(sealCheck):
     for r in checkSeals(dest):
