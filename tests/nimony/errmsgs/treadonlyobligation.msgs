@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/treadonlyobligation.nim(13, 3) Error: cannot mutate `a`: it is read-only here
+tests/nimony/errmsgs/treadonlyobligation.nim(14, 7) Error: cannot mutate `a`: it is read-only here
+tests/nimony/errmsgs/treadonlyobligation.nim(15, 8) Error: cannot mutate `a`: it is read-only here
+tests/nimony/errmsgs/treadonlyobligation.nim(16, 3) Error: cannot mutate `s`: it is borrowed by the test
+tests/nimony/errmsgs/treadonlyobligation.nim(18, 18) Error: cannot mutate `a`: it is read-only here

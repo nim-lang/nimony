@@ -71,6 +71,10 @@ type
     reachesRef: bool           # a `ref` raise arrives at this `try`
     toCatchAll: seq[RaisedType] # what only the catch-all takes
 
+  ReadonlyObligation = object
+    root: SymId
+    reason: StrId ## why the root is read-only, or `StrId(0)`
+
   CurrentRoutine = object
     returnExpects: Expects
     returnType: Cursor  # so `(ret (nil))` knows what the `nil` is
@@ -88,6 +92,9 @@ type
     inRoutine: bool # false for the module's toplevel statements
     mustBeUsed: seq[(SymId, NifLineInfo)]
       ## the let/var/const locals whose `LocalInfo.used` must not stay 0
+    readonly: seq[ReadonlyObligation]
+      ## the `{.readonlyObligation.}`s met so far, the enclosing routines'
+      ## included: nothing rooted in one may be mutated
 
   Context = object
     dest: TokenBuf
@@ -470,6 +477,43 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
+proc violatesObligation(c: var Context; n: Cursor): bool =
+  ## Is `n`, about to be mutated, rooted in a `{.readonlyObligation.}`
+  ## variable? Then the error is emitted in its place.
+  result = false
+  if c.r.readonly.len > 0:
+    let root = skipToRoot(c, n)
+    if root.isSymbol:
+      for ob in c.r.readonly:
+        if ob.root == root.symId:
+          # names the variable, not `n`: code generators that emit the
+          # obligation rewrite the expressions around it
+          var msg = "cannot mutate `" & pool.symBasename(ob.root) & "`: it "
+          msg.add(if ob.reason != StrId(0): pool.strings[ob.reason]
+                  else: "is read-only here")
+          # the root's position: a location built by a template (`a[i] = x`
+          # of an array) carries the template's
+          buildLocalErr c.dest, root.info, msg, n
+          return true
+
+proc trReadonlyObligation(c: var Context; n: var Cursor) =
+  ## `(pragmas (readonlyObligation X STR?))`: recorded, then dropped.
+  var p = n
+  inc p # (readonlyObligation
+  inc p
+  let root = skipToRoot(c, p)
+  if root.isSymbol:
+    skip p
+    let reason = if p.hasMore and p.kind == StrLit: p.strId else: StrId(0)
+    c.r.readonly.add ReadonlyObligation(root: root.symId, reason: reason)
+  skip n
+
+proc isReadonlyObligation(n: Cursor): bool =
+  result = false
+  if n.stmtKind == PragmasS:
+    let p = n.childCursor
+    result = p.hasMore and p.pragmaKind == ReadonlyObligationP
+
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
   let n = skipToRoot(c, n)
@@ -802,7 +846,10 @@ proc trProcDecl(c: var Context; n: var Cursor) =
   let decl = n
   c.typeCache.openScope(ProcScope)
   let props = if decl.stmtKind in {FuncS, IteratorS, ConverterS}: {IsNoSideEffect} else: {}
-  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true)
+  # an obligation covers the routines declared within its reach too: a
+  # closure that mutates the root does so when it is called there
+  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true,
+                         readonly: c.r.readonly)
   swap c.r, r
   let outerOwner = c.inferredOwner
   takeInto c.dest, n:
@@ -1135,7 +1182,7 @@ proc trIncDec(c: var Context; n: var Cursor) =
   ## `ref` reached from a `.noSideEffect` routine cannot be stepped.
   takeInto c.dest, n:
     takeTree c.dest, n # the type
-    if checkPointerMutation(c, n):
+    if checkPointerMutation(c, n) or violatesObligation(c, n):
       skip n # the error stands in for the location
     elif n.exprKind in {HconvX, ConvX, CastX} or borrowsFromReadonly(c, n):
       # a conversion to another type is a value, as for a `var` argument
@@ -1171,7 +1218,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
             # already emitted an error:
             errAlreadyEmitted = true
             skip n
-    elif checkPointerMutation(c, le):
+    elif checkPointerMutation(c, le) or violatesObligation(c, le):
       errAlreadyEmitted = true
       skip n
       tr c, n, WantT
@@ -1210,6 +1257,9 @@ proc trSonsLocation(c: var Context; n: var Cursor; e: Expects) =
 
 proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   # Idea: A variable like `x` does not own its value as it can be read multiple times.
+  if e.wantMutable and violatesObligation(c, n):
+    skip n
+    return
   let typ = getType(c.typeCache, n)
   let k = typ.typeKind
   if k in {MutT, OutT, LentT}:
@@ -2326,6 +2376,13 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         c.typeCache.closeScope()
       of TypeS:
         trType c, n
+      of PragmasS:
+        if isReadonlyObligation(n):
+          trReadonlyObligation c, n
+        elif isDeclarative(n):
+          takeTree c.dest, n
+        else:
+          trSons c, n, WantT
       else:
         if isDeclarative(n):
           takeTree c.dest, n

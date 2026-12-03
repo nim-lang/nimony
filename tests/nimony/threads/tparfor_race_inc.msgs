@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_race_inc.nim(8, 7) Error: `||` output `hist` must be indexed by `i` or `i ± const`; a different index means chunks overlap and race

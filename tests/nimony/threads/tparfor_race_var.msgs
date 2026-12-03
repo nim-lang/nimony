@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_race_var.nim(11, 10) Error: cannot mutate `total`: it is shared by the chunks of a `||` loop; only `output[i]` and the loop body's locals may be written

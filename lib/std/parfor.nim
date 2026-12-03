@@ -184,5 +184,7 @@ iterator `||`*(a, b: int; step: Positive = 1; chunkSize = 0;
   ##
   ## The body must write only `x[i]`-style outputs at the iteration index and
   ## must not read those outputs back; under that contract iterations are
-  ## data-race free by construction. The plugin in `deps/parfor.nim` performs
-  ## the rewrite.
+  ## data-race free by construction. A write is an assignment, `inc`/`dec`,
+  ## `x[i] op= y`, or a call that takes the location by `var`; every other
+  ## outer variable is read-only in the body (`{.readonlyObligation.}`). The
+  ## plugin in `deps/parfor.nim` performs the rewrite.
