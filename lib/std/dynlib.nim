@@ -48,7 +48,7 @@
 import std/strutils
 
 type
-  LibHandle* = pointer ## A handle to a dynamically loaded library.
+  LibHandle* = distinct pointer ## A handle to a dynamically loaded library.
 
 proc raiseInvalidLibrary*(name: cstring) {.noinline, noreturn, raises.} =
   ## Raises `IOError` when a symbol is missing. Nim's `LibraryError` has no
