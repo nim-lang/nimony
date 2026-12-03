@@ -165,7 +165,7 @@ proc accessDepth(n: Cursor; r: SymId): int =
     inc n
   if n.kind != Symbol or n.symId != r: result = -1
 
-proc accessorAt(n: Cursor; depth, level: int): Cursor =
+func accessorAt(n: Cursor; depth, level: int): Cursor =
   ## The accessor `level` steps out from the root in a chain of `depth`.
   result = n
   for _ in 0 ..< depth - 1 - level: inc result
