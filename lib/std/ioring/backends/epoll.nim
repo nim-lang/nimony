@@ -104,9 +104,12 @@ proc epollPoll(timeoutMs: int): bool {.nimcall.} =
     let fd = cint(cast[uint](ioEvents[i].data.`ptr`))
     let events = ioEvents[i].events
     var firedEvents: IoEvents = {}
-    if (events and EPOLLIN) != 0:
+    # A hang-up or an error arrives without EPOLLIN/EPOLLOUT (a pipe whose
+    # last writer closed reports EPOLLHUP alone). The transfer is what tells
+    # the waiter: a read returns 0 or the error, a write fails.
+    if (events and (EPOLLIN or EPOLLHUP or EPOLLERR)) != 0:
       firedEvents.incl evRead
-    if (events and EPOLLOUT) != 0:
+    if (events and (EPOLLOUT or EPOLLERR)) != 0:
       firedEvents.incl evWrite
     processFd(fd, firedEvents)
   expireDeadlines(lane)
