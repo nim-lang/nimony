@@ -47,3 +47,15 @@ type R = range[2..5]
 const RConst = R(3)
 let byRange = [R(2): "e", R(3): "f"]
 echo RConst, byRange[R(2)], byRange[R(3)]
+# a generic definition's key may name a generic parameter: each instance folds it
+proc keyedN[N: static int](): string =
+  let a = ["e", N: "f"]
+  result = a[N] & $low(a)
+echo keyedN[1]()
+# a `block` key yielding a field of a module enum and of a local enum
+type Abc = enum ea, eb, ec
+proc localEnumKey(): string =
+  type L = enum la, lb, lc
+  let b = [(block: lb): "c", lc: "d"]
+  result = b[lc]
+echo [(block: ea): "x", eb: "y"][eb], localEnumKey()

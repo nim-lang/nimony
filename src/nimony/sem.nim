@@ -4514,6 +4514,8 @@ proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, i
       if v.exprKind == ConvX: # a value of a range type: `(conv T x)`
         inc v; skip v
       let val = evalOrdinal(c, v) # an enum value comes back as its field symbol
+      if v.isTagLit and v.cursorTagId == nifpools.ErrT and c.inGenericDefinition == 0:
+        dest.add valBuf # a key must be a constant (a generic definition's may fold per instance)
       if not isNaN(val):
         if not arrCtx.hasFirstIdx:
           arrCtx.firstIdx = val

@@ -784,9 +784,13 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
         # would miscompile (e.g. an instantiated `@` with empty body
         # returns garbage and the loop iterates billions of times).
         continue
+      let res = tryLoadSym(sym)
+      if res.status == LacksNothing and res.decl.symKind in {GvarY, GletY, TvarY, TletY} and
+          s.inGenericDefinition == 0:
+        c.errorMsg = "cannot evaluate at compile time: " & pool.symBasename(sym) # run-time value only
+        continue
       let owner = pool.symModule(sym)
       if owner == c.thisModuleSuffix:
-        let res = tryLoadSym(sym)
         # A field / enum field resolves to a symbol of its own, but its decl
         # is a part of the type's, which travels with the type. An enum field
         # can be used without its type (`(block: eb)`): push the enum, which

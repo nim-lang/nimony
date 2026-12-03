@@ -1084,7 +1084,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           ": static[T]]` for a compile-time value", info
         return
       else: discard
-    error "cannot evaluate symbol at compile time: " & pool.symString(symId), info
+    error "cannot evaluate at compile time: " & pool.symBasename(symId), info
   of StrLit, CharLit, IntLit, UIntLit, FloatLit:
     result = n
     inc n

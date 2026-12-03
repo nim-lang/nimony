@@ -1,0 +1,12 @@
+tests/nimony/errmsgs/tarraykeyconst.nim(6, 10) Error: cannot evaluate at compile time: r
+tests/nimony/errmsgs/tarraykeyconst.nim(7, 10) Error: undeclared identifier: undefinedXyz
+tests/nimony/errmsgs/tarraykeyconst.nim(8, 21) Error: cannot evaluate expression at compile time: block: r
+
+cannot evaluate at compile time: r
+tests/nimony/errmsgs/tarraykeyconst.nim(9, 21) Error: cannot evaluate expression at compile time: block: k
+
+cannot evaluate at compile time: k
+tests/nimony/errmsgs/tarraykeyconst.nim(10, 21) Error: cannot evaluate expression at compile time: block: g
+
+cannot evaluate at compile time: g
+tests/nimony/errmsgs/tarraykeyconst.nim(12, 11) Error: value out of range: 2..5(7)
