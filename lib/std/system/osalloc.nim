@@ -264,12 +264,25 @@ elif defined(embedded) or defined(StandaloneHeapSize):
   # globals are sized too, so the three cannot silently add up to more than the
   # part has. `heapStart`/`heapSize` are link-time constants the image writer
   # patches in (`nifasm`'s `(heapstart)`/`(heapsize)`).
-  func heapStart(): pointer {.intrinsic: "HeapStart".}
-  func heapSize(): uint {.intrinsic: "HeapSize".}
+  when defined(amd64):
+    # Bare-metal x86-64 is a UEFI application (nifasm writes it as one): the
+    # firmware loads the whole image and zero-fills its `.bss`, and there is no
+    # board layout to be the second answer the comment above warns about — the
+    # image IS the reservation. So the heap is a `.bss` region of it, sized by
+    # `-d:efiHeapSize=N`, and it costs nothing on disk: nifasm writes only a
+    # section's initialized prefix.
+    const efiHeapSize {.intdefine.} = 16 * 1024 * 1024
+    var efiHeap {.noinit.}: array[efiHeapSize, byte]
+
+    proc heapStart(): pointer {.inline.} = addr efiHeap[0]
+    func heapSize(): uint {.inline.} = uint(efiHeapSize)
+  else:
+    func heapStart(): pointer {.intrinsic: "HeapStart".}
+    func heapSize(): uint {.intrinsic: "HeapSize".}
 
   var bumpPointer = 0
 
-  func heapLimit(): int {.inline.} =
+  proc heapLimit(): int {.inline.} =
     cast[int](heapStart()) + int(heapSize())
 
   proc bumpFrom(size: int): pointer {.inline.} =

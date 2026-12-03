@@ -111,10 +111,23 @@ elif defined(embedded):
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int =
     semihostWrite(buf, int(n))
   proc sysRead(fd: OsFileHandle; buf: pointer; n: uint): int = -1
-  proc sysOpen(path: cstring; flags: cint): cint = -1
+  proc sysOpen(path: cstring; flags: cint; mode: cint): cint = -1
   proc sysClose(fd: OsFileHandle): cint = 0
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
+
+  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+    File(fd: fd, flags: flags)
+
+  let
+    stdin* = newFile(0, {ffReadable})
+      ## Standard input. Nothing ever arrives on it (`sysRead` answers -1).
+    stdout* = newFile(1, {ffWritable, ffUnbuf})
+      ## Standard output: the debug console. Unbuffered: the console costs the
+      ## same per byte either way, and a bare-metal program's last words before
+      ## a fault are the ones a buffer would lose.
+    stderr* = newFile(2, {ffWritable, ffUnbuf})
+      ## Standard error: the same console, unbuffered.
 else:
   # --- raw syscall wrappers (arkham lowers these to `syscall` instructions) -
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int {.importc: "write".}
