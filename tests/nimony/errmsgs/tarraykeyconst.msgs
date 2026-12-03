@@ -10,3 +10,9 @@ tests/nimony/errmsgs/tarraykeyconst.nim(10, 21) Error: cannot evaluate expressio
 
 cannot evaluate at compile time: g
 tests/nimony/errmsgs/tarraykeyconst.nim(12, 11) Error: value out of range: 2..5(7)
+tests/nimony/errmsgs/tarraykeyconst.nim(15, 24) Error: cannot evaluate expression at compile time: block: v
+
+cannot evaluate at compile time: v
+tests/nimony/errmsgs/tarraykeyconst.nim(16, 24) Error: cannot evaluate expression at compile time: block: x
+
+cannot evaluate at compile time: x

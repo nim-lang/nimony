@@ -785,8 +785,8 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
         # returns garbage and the loop iterates billions of times).
         continue
       let res = tryLoadSym(sym)
-      if res.status == LacksNothing and res.decl.symKind in {GvarY, GletY, TvarY, TletY} and
-          s.inGenericDefinition == 0:
+      if res.status == LacksNothing and s.inGenericDefinition == 0 and res.decl.symKind in
+          {GvarY, GletY, TvarY, TletY, VarY, LetY, CursorY, ParamY, ResultY}:
         c.errorMsg = "cannot evaluate at compile time: " & pool.symBasename(sym) # run-time value only
         continue
       let owner = pool.symModule(sym)
