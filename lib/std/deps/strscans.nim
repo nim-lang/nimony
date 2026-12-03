@@ -5,7 +5,7 @@
 # pattern AST exactly as written. Runtime helpers live in `std/parseutils` so
 # this file only has to build calls to them.
 
-import plugins
+import plugins, nimparser
 import std/[parseutils, strscans]
 
 type
