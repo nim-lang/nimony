@@ -458,7 +458,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParLe(pk, n.info)
       dest.addParRi()
     toPragmaArgs()
-  of EnableTraceP, ReadonlyObligationP, LinearObligationP:
+  of EnableTraceP, LinearObligationP:
     if pk == EnableTraceP:
       buildErr c, dest, n.info, "`enableTrace` is a statement in the body of `nimTraceRef`"
     else:
@@ -1362,18 +1362,17 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     semBoolExpr c, dest, it.n
     dest.addParRi()
     closePragmaLine()
-  of ReadonlyObligationP, LinearObligationP:
-    # `{.readonlyObligation: x.}` or `{.readonlyObligation(x, "reason").}`:
-    # `derefs` holds the rest of the routine to not mutate `x`, or to mutate
-    # it only element-wise, for `linearObligation` (doc/tags.md).
+  of LinearObligationP:
+    # `{.linearObligation(x, i, "reason").}`: `derefs` holds the rest of the
+    # statement list to write `x` only element-wise, at `x[i ± c]` (doc/tags.md).
     let info = it.n.info
-    let pk = it.n.pragmaKind
     toPragmaArgs()
     dest.addParLe(PragmasS, info)
-    dest.addParLe(pk, info)
-    var x = Item(n: it.n, typ: c.types.autoType)
-    c.semExprCB(c, dest, x, {})
-    it.n = x.n
+    dest.addParLe(LinearObligationP, info)
+    for k in 0 ..< 2: # `x`, `i`
+      var x = Item(n: it.n, typ: c.types.autoType)
+      c.semExprCB(c, dest, x, {})
+      it.n = x.n
     if it.n.hasMore and it.n.isStringLit:
       dest.takeTree it.n # the reason, for the error message
     dest.addParRi()

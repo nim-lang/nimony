@@ -376,7 +376,6 @@ type
     BooldefineTagId
     StrdefineTagId
     EnableTraceTagId
-    ReadonlyObligationTagId
     LinearObligationTagId
     CanFormCyclesTagId
     AlwaysTagId
@@ -758,10 +757,9 @@ const
     ("booldefine", 371),
     ("strdefine", 372),
     ("enableTrace", 373),
-    ("readonlyObligation", 374),
-    ("linearObligation", 375),
-    ("canFormCycles", 376),
-    ("always", 377),
-    ("supportsCopyMem", 378),
-    ("optionkey", 379)
+    ("linearObligation", 374),
+    ("canFormCycles", 375),
+    ("always", 376),
+    ("supportsCopyMem", 377),
+    ("optionkey", 378)
   ]

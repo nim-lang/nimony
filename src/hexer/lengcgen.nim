@@ -984,7 +984,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
              IntdefineP, BooldefineP, StrdefineP:
             skip n
           of BuildP, BundleP, CompileP, LinkP, EmitP, PushP, PopP, PassLP, PassCP, CallConvP,
-             EnableTraceP, ReadonlyObligationP, LinearObligationP:
+             EnableTraceP, LinearObligationP:
             bug "unreachable"
           of GlobalP:
             bug "`.global` reached lengcgen; xelim moves such a variable to module scope and drops the pragma"

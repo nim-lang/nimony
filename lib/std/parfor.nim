@@ -2,9 +2,8 @@
 ## Structured data parallelism: `for i in a ||< b: x[i] = f(input[i])`.
 ##
 ## **Experimental.** The static race rules below are a best effort, not a
-## proof: the checker sees the typed loop body only, and what it cannot see
-## (`var` arguments, `.linear` accessors) is left to obligations that
-## `derefs` checks. A body that reaches shared state another way — through a
+## proof: `derefs` checks the loop body for each variable it shares (see
+## `||<`). A body that reaches shared state another way — through a
 ## routine declared before the loop, a `ref`, a `ptr`, a global — is not
 ## caught. The rules, and the syntax, may still change.
 ##
@@ -190,11 +189,11 @@ iterator `||<`*(a, b: int; step: Positive = 1; chunkSize = 0;
   ## poll. It is a hint only; every value is correct. Pass it by name:
   ## `for i in `||<`(0, n, workload = CpuBound): …`.
   ##
-  ## The body must write only `x[i]`-style outputs at the iteration index and
-  ## must not read those outputs back; the plugin rejects a body it can see
-  ## breaking that contract. A write is an assignment, `inc`/`dec`
-  ## or `x[i] op= y`, through built-in indexing or a `.linear` accessor, so a
-  ## `seq` or an array can be an output and a `string` cannot (its `[]=`
-  ## copies a shared buffer: `{.linearObligation.}`). Every other outer
-  ## variable is read-only in the body (`{.readonlyObligation.}`). The plugin
-  ## in `deps/parfor.nim` performs the rewrite.
+  ## Every outer variable `x` the body names is shared by the chunks. The body
+  ## may write it only element-wise, at `x[i]` or `x[i ± const]` with one
+  ## offset, through built-in indexing or a `.linear` accessor (so a `seq` or
+  ## an array can be written, a `string` cannot: its `[]=` copies a shared
+  ## buffer); and once `x` is written, the body may read no other element of
+  ## it. A variable it does not write it may read freely. The plugin in
+  ## `deps/parfor.nim` performs the rewrite and leaves the check to `derefs`
+  ## (`{.linearObligation.}`).

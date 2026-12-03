@@ -14,12 +14,11 @@
 ##     (call parBegin pforJ pforTotal)
 ##     (proc pforChunk … {.passive, closure.} (params pforLo pforHi)
 ##       (stmts
-##         (pragmas (call readonlyObligation R "reason"))*
-##         (pragmas (call linearObligation O "reason"))*
 ##         (var pforIt … pforLo)
 ##         (while (infix < pforIt pforHi)
 ##           (stmts
 ##             (let pforI … (infix + pforA (infix * pforIt pforStep)))
+##             (pragmas (call linearObligation X pforI "reason"))*
 ##             <BODY[i→pforI]> (asgn pforIt (infix + pforIt 1))))
 ##         (call parChunkDone (call addr pforJ))))
 ##     (var pforK … 0)
@@ -35,10 +34,8 @@
 ## runner maps each index back to `pforA + j*pforStep`. The body is spliced
 ## typed; the loop variable (a resolved `Symbol`) is substituted by the fresh
 ## ident `pforI`. Outer reads (`input`) and the disjoint output (`x[i]`) are
-## captured by the closure. `O` is every output: `derefs` rejects a write of
-## it that is not element-wise, through built-in indexing or a `.linear`
-## accessor. `R` is every other outer variable the body names: `derefs`
-## rejects any mutation of it.
+## captured by the closure. `X` is every outer variable the body names; see
+## "shared variables" below for what `derefs` then checks.
 
 import plugins
 
@@ -63,324 +60,51 @@ proc collectArgs(n: NifCursor): seq[NifCursor] =
       result.add c
       skip c
 
-# ── static race-rule checker ─────────────────────────────────────────────────
-# Runs over the *typed* body before lowering and rejects anything not provably
-# race-free under the chunked execution model. What it sees as writes: an
-# assignment, `inc`/`dec`, `x op= y`, and an element store `x[k] = v` (a call
-# of `[]=`). What it cannot see is left to `derefs`, as obligations: whether
-# that `[]=` is `.linear` (`{.linearObligation.}` on each output), and a call
-# that takes some other outer variable by `var` (`{.readonlyObligation.}` on
-# each such variable); the typed body says neither.
-#
-# The safety argument: chunk A
-# writes a disjoint index range from chunk B iff every output write targets
-# `output[i ± const]` with one fixed offset *and* a single outer iteration `i`
-# touches exactly one index (so adjacent chunks never overlap). That second
-# condition fails the moment the write sits inside a nested loop — then one `i`
-# fans out across a whole inner range and neighbouring chunks collide.
-
-const
-  IndexKinds = {ArratX, AtX, PatX, CurlyatX, TupatX}
-  PeelKinds  = {ArratX, AtX, PatX, CurlyatX, TupatX,
-                DotX, DdotX, DerefX, HderefX, AddrX, HaddrX}
-
-type
-  Ctx = object
-    loopSym: SymId
-    locals: seq[SymId]          ## symbols declared inside the body
-    outBases: seq[SymId]        ## discovered output collections
-    outOffs: seq[int]           ## the offset each output is written at
-    err: string                 ## first error ("" = still ok)
+# ── shared variables ─────────────────────────────────────────────────────────
+# The plugin does not decide what the body writes: in its typed input nothing
+# says which arguments a call takes by `var`, which calls return a location or
+# which accessors are `.linear`. It emits `{.linearObligation(x, pforI, …).}`
+# for every outer variable `x` the body names instead, and `derefs`, which
+# knows all of that, holds the body to the rule: `x` is written only
+# element-wise, at `x[i]` or `x[i ± const]` with one offset, through built-in
+# indexing or a `.linear` accessor; once written, no other element of it is
+# read. Chunks then write disjoint elements, and read only what they write or
+# what nobody writes.
 
 proc has(s: seq[SymId]; x: SymId): bool =
-  for e in s:
-    if e == x: return true
-  result = false
+  for y in s:
+    if y == x: return true
+  false
 
 proc displayName(s: SymId): string =
-  ## The readable prefix of a mangled symbol (`x.0.mymod` → `x`).
-  result = ""
-  for ch in symText(s):
-    if ch == '.': break
-    result.add ch
+  ## Source name of `s` for an error message, without the `.N.module` suffix.
+  result = symBasename(s)
 
-proc child(n: NifCursor; idx: int): NifCursor =
-  result = firstChild(n)
-  var k = idx
-  while true:
-    if k <= 0: break
-    skip result
-    dec k
-
-proc lvalueBase(n: NifCursor): SymId =
-  ## Innermost base symbol of an lvalue, peeling index/field/deref layers.
-  ## Recursive (descent terminates at a leaf) rather than a `while` with a
-  ## `firstChild` reassignment, which the termination checker doesn't recognise
-  ## as progress.
-  if n.kind == TagLit and n.exprKind in PeelKinds:
-    result = lvalueBase(firstChild(n))
-  elif n.kind == Symbol:
-    result = n.symId
-  else:
-    result = default(SymId)
-
-proc analyzeIndex(idx: NifCursor; loopSym: SymId): tuple[ok: bool, off: int] =
-  ## Accepts `i`, `i + c`, `c + i`, `i - c` (with `c` an integer literal).
-  if idx.kind == Symbol and idx.symId == loopSym:
-    return (true, 0)
-  if idx.kind == TagLit and (idx.exprKind == AddX or idx.exprKind == SubX):
-    var op1 = firstChild(idx)   # type child
-    skip op1                    # → first operand
-    var op2 = op1
-    skip op2                    # → second operand
-    let isAdd = idx.exprKind == AddX
-    if op1.kind == Symbol and op1.symId == loopSym and op2.kind == IntLit:
-      return (true, if isAdd: int(op2.intValue) else: -int(op2.intValue))
-    if isAdd and op2.kind == Symbol and op2.symId == loopSym and op1.kind == IntLit:
-      return (true, int(op1.intValue))
-  result = (false, 0)
-
-proc recordOutput(c: var Ctx; base: SymId; off: int) =
-  var i = 0
-  while true:
-    if i >= c.outBases.len: break
-    if c.outBases[i] == base:
-      if c.outOffs[i] != off:
-        c.err = "`||<` writes its output `" & displayName(base) &
-          "` at two different offsets; every write must share one `i ± const` form (else adjacent chunks overlap)"
-      return
-    inc i
-  c.outBases.add base
-  c.outOffs.add off
-
-proc collectLocals(c: var Ctx; n: var NifCursor) =
+proc collectLocals(locals: var seq[SymId]; n: var NifCursor) =
   if n.kind == SymbolDef:
-    c.locals.add n.symId
+    locals.add n.symId
     skip n
   elif n.kind == TagLit:
     n.into:
       while n.hasMore:
-        collectLocals(c, n)
+        collectLocals(locals, n)
   else:
     skip n
 
-proc isElementAccess(n: NifCursor): bool =
-  ## `(call [] x k)`: the element `x[k]` of a container, which `inc`
-  ## and `x[k] += y` write through.
-  result = false
-  if n.kind == TagLit and n.exprKind in {CallX, CmdX}:
-    let fn = firstChild(n)
-    result = fn.kind == Symbol and symBasename(fn.symId) == "[]"
-
-proc handleIndexedWrite(c: var Ctx; container, idx: NifCursor; depth: int) =
-  ## A write of the element `container[idx]`.
-  let base = lvalueBase(container)
-  if base != default(SymId) and has(c.locals, base):
-    discard "private per-iteration buffer — safe"
-  elif base == c.loopSym:
-    c.err = "`||<` body assigns through the loop variable"
-  elif base == default(SymId):
-    c.err = "`||<` body: unsupported assignment target"
-  else:
-    let a = analyzeIndex(idx, c.loopSym)
-    if not a.ok:
-      c.err = "`||<` output `" & displayName(base) &
-        "` must be indexed by `i` or `i ± const`; a different index means chunks overlap and race"
-    elif depth > 0:
-      c.err = "`||<` writes `" & displayName(base) &
-        "[i]` inside a nested loop — a single `i` then spans a range of indices and adjacent chunks race; hoist the write out of the inner loop"
-    else:
-      recordOutput(c, base, a.off)
-
-proc handleAsgn(c: var Ctx; lhs: NifCursor; depth: int) =
-  let base = lvalueBase(lhs)
-  if lhs.kind == TagLit and lhs.exprKind in IndexKinds:
-    handleIndexedWrite(c, child(lhs, 0), child(lhs, 1), depth)
-  elif isElementAccess(lhs):
-    handleIndexedWrite(c, child(lhs, 1), child(lhs, 2), depth)
-  elif lhs.kind == Symbol:
-    if has(c.locals, lhs.symId):
-      discard "local mutation — safe"
-    elif lhs.symId == c.loopSym:
-      c.err = "`||<` body assigns to the loop variable `i`"
-    else:
-      c.err = "`||<` body assigns to the outer variable `" & displayName(lhs.symId) &
-        "`; only `output[i]` and locals may be written (shared mutation races)"
-  else:
-    if base != default(SymId) and has(c.locals, base):
-      discard "field/deref of a local — safe"
-    else:
-      c.err = "`||<` body: assignment target must be `output[i]` or a local"
-
-proc isElementStore(n: NifCursor): bool =
-  ## `(call []= x k v)`: the store `x[k] = v` of a container; `derefs` checks
-  ## that the `[]=` is `.linear` (the output's `linearObligation`).
-  result = false
-  if n.kind == TagLit and n.exprKind in {CallX, CmdX}:
-    let fn = firstChild(n)
-    result = fn.kind == Symbol and symBasename(fn.symId) == "[]="
-
-proc isCompoundAsgn(n: NifCursor): bool =
-  ## `x op= y` for the arithmetic and `&` operators: a write of `x`.
-  result = false
-  if n.kind == TagLit and n.exprKind in {InfixX, CallX, CmdX}:
-    let fn = firstChild(n)
-    if fn.kind == Symbol:
-      let op = symBasename(fn.symId)
-      result = op == "+=" or op == "-=" or op == "*=" or op == "/=" or op == "&="
-
-proc checkWrites(c: var Ctx; n: var NifCursor; depth: int) =
-  if c.err.len > 0:
-    skip n; return
-  if n.kind != TagLit:
-    skip n; return
-  let sk = n.stmtKind
-  if sk == AsgnS:
-    handleAsgn(c, child(n, 0), depth)
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth)
-  elif sk == IncS or sk == DecS:
-    handleAsgn(c, child(n, 1), depth) # `(inc T x y?)`
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth)
-  elif isCompoundAsgn(n):
-    handleAsgn(c, child(n, 1), depth)
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth)
-  elif isElementStore(n):
-    handleIndexedWrite(c, child(n, 1), child(n, 2), depth)
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth)
-  elif sk == ForS or sk == WhileS:
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth + 1)
-  else:
-    n.into:
-      while n.hasMore:
-        checkWrites(c, n, depth)
-
-proc readErr(s: SymId): string =
-  "`||<` reads its output `" & displayName(s) &
-    "` inside the body; another chunk may be writing it concurrently " &
-    "(only `x[i] = …`, `x[i] op= …` and `inc x[i]` may name it)"
-
-proc checkReads(c: var Ctx; n: var NifCursor)
-
-proc checkWriteLhs(c: var Ctx; n: var NifCursor) =
-  ## Walk an asgn LHS: the output write-base symbol is allowed, but every index
-  ## / bound / field sub-expression is a read.
-  if isElementAccess(n):
-    n.into:
-      skip n # `[]`
-      if n.kind == Symbol and has(c.outBases, n.symId):
-        skip n
-      else:
-        checkWriteLhs(c, n)
-      while n.hasMore:
-        checkReads(c, n)
-  elif n.kind == TagLit and n.exprKind in IndexKinds:
-    n.into:
-      var first = true
-      while n.hasMore:
-        if first:
-          if n.kind == Symbol and has(c.outBases, n.symId):
-            skip n
-          else:
-            checkWriteLhs(c, n)
-          first = false
-        else:
-          checkReads(c, n)
-  else:
-    checkReads(c, n)
-
-proc checkReads(c: var Ctx; n: var NifCursor) =
-  if c.err.len > 0:
-    skip n; return
-  case n.kind
-  of Symbol:
-    if has(c.outBases, n.symId):
-      c.err = readErr(n.symId)
-    skip n
-  of SymbolDef:
-    skip n
-  of TagLit:
-    if n.stmtKind == AsgnS:
-      n.into:
-        var first = true
-        while n.hasMore:
-          if first:
-            checkWriteLhs(c, n)
-            first = false
-          else:
-            checkReads(c, n)
-    elif n.stmtKind == IncS or n.stmtKind == DecS:
-      n.into:
-        skip n # the type
-        checkWriteLhs(c, n)
-        while n.hasMore:
-          checkReads(c, n)
-    elif isCompoundAsgn(n):
-      n.into:
-        skip n # the operator
-        checkWriteLhs(c, n)
-        while n.hasMore:
-          checkReads(c, n)
-    elif isElementStore(n):
-      n.into:
-        skip n # `[]=`
-        if n.kind == Symbol and has(c.outBases, n.symId):
-          skip n # the output written
-        else:
-          checkWriteLhs(c, n)
-        while n.hasMore:
-          checkReads(c, n)
-    else:
-      n.into:
-        while n.hasMore:
-          checkReads(c, n)
-  else:
-    skip n
-
-proc raceCheck(loopSym: SymId; body: NifCursor): Ctx =
-  ## `err` stays "" when the body is data-race free, given that the
-  ## variables `readonlyRoots` lists are not mutated.
-  result = Ctx(loopSym: loopSym, err: "")
-  var b1 = body
-  collectLocals(result, b1)
-  var b2 = body
-  checkWrites(result, b2, 0)
-  if result.err.len == 0:
-    var b3 = body
-    checkReads(result, b3)
-
-proc collectRoots(c: Ctx; n: var NifCursor; roots: var seq[SymId]) =
-  ## The outer variables the body may name: every symbol except a callee,
-  ## a field name, a local, the loop variable and an output.
+proc collectShared(n: var NifCursor; loopSym: SymId; locals: seq[SymId];
+                   shared: var seq[SymId]) =
+  ## The outer symbols the body names, except the loop variable and the
+  ## body's own locals. `derefs` drops an obligation on what is not a variable
+  ## (a constant, a routine, a type).
   if n.kind == Symbol:
     let s = n.symId
-    if s != c.loopSym and not has(c.locals, s) and not has(c.outBases, s) and
-        not has(roots, s):
-      roots.add s
+    if s != loopSym and not has(locals, s) and not has(shared, s):
+      shared.add s
     skip n
   elif n.kind == TagLit:
-    let ek = n.exprKind
-    let isCall = ek in {CallX, CmdX, InfixX, PrefixX, HcallX, CallstrlitX}
-    let isField = ek in {DotX, DdotX} or n.otherKind == KvU
     n.into:
-      var first = true
       while n.hasMore:
-        if first and isCall and n.kind == Symbol:
-          skip n # the callee
-        elif not first and isField and n.kind == Symbol:
-          skip n # a field name
-        else:
-          collectRoots(c, n, roots)
-        first = false
+        collectShared(n, loopSym, locals, shared)
   else:
     skip n
 
@@ -449,13 +173,14 @@ proc transform(n: NifCursor): NifBuilder =
   if args.len < 5:
     return errorTree("`||<` parallel-for expects `a || b` (optionally with step / chunkSize / workload)", info)
 
-  # Static race-rule check: reject any body that isn't provably data-race free.
-  let race = raceCheck(loopSym, forLoopBody(n))
-  if race.err.len > 0:
-    return errorTree(race.err, info)
-  var roots: seq[SymId] = @[]
-  var rb = forLoopBody(n)
-  collectRoots(race, rb, roots)
+  var locals: seq[SymId] = @[]
+  var lb = forLoopBody(n)
+  collectLocals(locals, lb)
+  var shared: seq[SymId] = @[]
+  var sb = forLoopBody(n)
+  collectShared(sb, loopSym, locals, shared)
+  let reason = "is shared by the chunks of a `||<` loop over `" &
+    displayName(loopSym) & "`"
 
   # Wrap in a `block` so the helper locals (pforA, pforJ, pforChunk, …) get a
   # fresh scope -- several `||<` loops can then coexist in one routine.
@@ -522,26 +247,6 @@ proc transform(n: NifCursor): NifBuilder =
     result.closeTree()
     result.addDotToken()                # effects
     result.withTree StmtsS, info:
-      # Every chunk reads the outer variables: none may be mutated here.
-      for r in roots:
-        result.openTree("pragmas")
-        result.openTree("call")
-        result.addIdent("readonlyObligation")
-        result.addSymUse(r, info)
-        result.addStrLit("is shared by the chunks of a `||<` loop; only `output[i]` and the loop body's locals may be written")
-        result.closeTree()
-        result.closeTree()
-      # The chunks write disjoint elements of an output: that is race free
-      # only if `x[i]` is a location of its own, which a `.linear` accessor
-      # promises (a `string`'s `[]=` is not one: its buffer is copy-on-write).
-      for o in race.outBases:
-        result.openTree("pragmas")
-        result.openTree("call")
-        result.addIdent("linearObligation")
-        result.addSymUse(o, info)
-        result.addStrLit("is an output of a `||<` loop: only its elements may be written, through built-in indexing or a `.linear` accessor (a `string`'s `[]=` is not one)")
-        result.closeTree()
-        result.closeTree()
       # pforLo/pforHi are iteration indices; map each back to `pforA + j*pforStep`.
       # var pforIt = pforLo
       result.beginVar("var", "pforIt"); result.addIdent("pforLo"); result.closeTree()
@@ -558,6 +263,15 @@ proc transform(n: NifCursor): NifBuilder =
         result.closeTree()               # /inner infix
         result.closeTree()               # /outer infix
         result.closeTree()               # /let
+        for x in shared:
+          result.openTree("pragmas")
+          result.openTree("call")
+          result.addIdent("linearObligation")
+          result.addSymUse(x, info)
+          result.addIdent("pforI")
+          result.addStrLit(reason)
+          result.closeTree()
+          result.closeTree()
         var body = forLoopBody(n)
         emitBody(result, body, loopSym)
         result.emitIncr("pforIt")

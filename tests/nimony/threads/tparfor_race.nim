@@ -1,14 +1,11 @@
-## Negative test: the `||<` plugin's static race-rule checker must reject an
-## output write nested inside an inner loop — a single outer iteration `i`
-## would then span a whole index range and adjacent chunks would collide.
-import std / parfor
-
-const N = 100
-var x: array[N, int]
+## Negative test: once a `||<` body writes `x[i]`, reading another element
+## of `x` races with the chunk that writes it.
+import std / [parfor, syncio]
 
 proc main =
+  const N = 100
+  var x = newSeq[int](N + 1)
   for i in 0 ||< N:
-    for j in 0 ..< 3:
-      x[i] = j
+    x[i] = x[i + 1] + 1
 
 main()

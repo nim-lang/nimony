@@ -1,1 +1,1 @@
-tests/nimony/threads/tparfor_race.nim(10, 7) Error: `||<` writes `x[i]` inside a nested loop — a single `i` then spans a range of indices and adjacent chunks race; hoist the write out of the inner loop
+tests/nimony/threads/tparfor_race.nim(9, 12) Error: cannot read `x` other than at the element that is written: `x` is shared by the chunks of a `||<` loop over `i`

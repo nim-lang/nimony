@@ -71,13 +71,6 @@ type
     reachesRef: bool           # a `ref` raise arrives at this `try`
     toCatchAll: seq[RaisedType] # what only the catch-all takes
 
-  ReadonlyObligation = object
-    root: SymId
-    reason: StrId ## why the root is read-only, or `StrId(0)`
-    linear: bool
-      ## `{.linearObligation.}`: element-wise mutation through built-in
-      ## indexing or a `.linear` accessor is allowed
-
   CurrentRoutine = object
     returnExpects: Expects
     returnType: Cursor  # so `(ret (nil))` knows what the `nil` is
@@ -95,16 +88,10 @@ type
     inRoutine: bool # false for the module's toplevel statements
     mustBeUsed: seq[(SymId, NifLineInfo)]
       ## the let/var/const locals whose `LocalInfo.used` must not stay 0
-    readonly: seq[ReadonlyObligation]
-      ## the `{.readonlyObligation.}`s and `{.linearObligation.}`s met so far,
-      ## the enclosing routines' included
 
   Context = object
     dest: TokenBuf
     r: CurrentRoutine
-    obligationChecked: bool
-      ## the `var` argument being translated was checked against the
-      ## obligations already, with what only the call knows: its callee
     typeCache: TypeCache
     hooks: ref Table[SymId, HooksPerType]
       ## The frontend hook table: this module's own, or the shared one of its
@@ -483,104 +470,6 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
-proc hasLinearPragma(pragmas: Cursor): bool =
-  ## Does the routine's pragma list carry `system.linear`, a custom pragma
-  ## that sem keeps as `(pragma linear.0.sys…)`? A `linear` of another
-  ## module is not it.
-  const LinearName = "linear.0." & SystemModuleSuffix
-  result = false
-  if pragmas.substructureKind == PragmasU:
-    var p = pragmas.childCursor
-    while p.hasMore and not result:
-      if p.pragmaKind == PragmaP:
-        let s = p.childCursor
-        result = s.isSymbol and pool.syms[s.symId] == LinearName
-      skip p
-
-proc calleeIsLinear(c: var Context; call: Cursor): bool =
-  ## Is the routine `call` invokes a `.linear` accessor?
-  var t = skipProcTypeToParams(getType(c.typeCache, call.childCursor))
-  result = false
-  if t.isParamsTag:
-    skip t # the parameters
-    skip t # the return type
-    result = hasLinearPragma(t)
-
-proc mutatesElementWise(c: var Context; n: Cursor): bool =
-  ## Is the location `n` an element of its root, reached by built-in indexing
-  ## or a `.linear` accessor, and through no other call?
-  result = false
-  var n = n
-  while true:
-    case n.exprKind
-    of ArratX, AtX:
-      result = true
-      inc n
-    of DotX, TupatX, ParX:
-      inc n
-    of DconvX, HconvX, ConvX, CastX:
-      inc n
-      skip n
-    of BaseobjX:
-      inc n
-      skip n # skip intlit
-      skip n # skip type
-    of CallKinds:
-      if not calleeIsLinear(c, n): return false
-      result = true
-      n = sub(n)
-      skip n # the `fn`; the location is the first argument
-    else:
-      break
-
-proc violatesObligation(c: var Context; n: Cursor; linearArg = false): bool =
-  ## Is `n`, about to be mutated, rooted in a variable under an obligation
-  ## that forbids it? Then the error is emitted in its place. `linearArg`:
-  ## `n` is the container a `.linear` accessor takes by `var`.
-  result = false
-  if c.r.readonly.len > 0:
-    let root = skipToRoot(c, n)
-    if root.isSymbol:
-      var k = -1
-      for i in 0 ..< c.r.readonly.len:
-        if c.r.readonly[i].root == root.symId:
-          k = i
-          break
-      if k >= 0:
-        let ob = c.r.readonly[k]
-        if not (ob.linear and (linearArg or mutatesElementWise(c, n))):
-          # names the variable, not `n`: code generators that emit the
-          # obligation rewrite the expressions around it
-          var msg = "cannot mutate `" & pool.symBasename(ob.root) & "`: it "
-          msg.add(if ob.reason != StrId(0): pool.strings[ob.reason]
-                  elif ob.linear: "may only be written element-wise, through built-in indexing or a `.linear` accessor"
-                  else: "is read-only here")
-          # the root's position: a location built by a template (`a[i] = x`
-          # of an array) carries the template's
-          buildLocalErr c.dest, root.info, msg, n
-          result = true
-
-proc trObligation(c: var Context; n: var Cursor) =
-  ## `(pragmas (readonlyObligation X STR?))` or the same with
-  ## `linearObligation`: recorded, then dropped.
-  var p = n
-  inc p # (readonlyObligation
-  let linear = p.pragmaKind == LinearObligationP
-  inc p
-  let root = skipToRoot(c, p)
-  if root.isSymbol:
-    skip p
-    let reason = if p.hasMore and p.kind == StrLit: p.strId else: StrId(0)
-    c.r.readonly.add ReadonlyObligation(root: root.symId, reason: reason,
-                                        linear: linear)
-  skip n
-
-proc isObligation(n: Cursor): bool =
-  result = false
-  if n.stmtKind == PragmasS:
-    let p = n.childCursor
-    result = p.hasMore and p.pragmaKind in {ReadonlyObligationP, LinearObligationP}
-
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
   let n = skipToRoot(c, n)
@@ -909,14 +798,201 @@ proc trGenericBody(c: var Context; n: var Cursor) =
   else:
     takeTree c.dest, n
 
+# ── `{.linearObligation(x, i, "reason").}` ──────────────────────────────────
+# From the obligation to the end of its statement list, `x` may only be
+# written element-wise, at `x[i]` or `x[i ± const]` with one offset, through
+# built-in indexing or a `system.linear` accessor; and once it is written,
+# no other element of it may be read. A code generator (the `std/parfor`
+# plugin) emits it for what only this pass knows: which arguments a call
+# takes by `var`, which calls return a location, which accessors are linear.
+
+type
+  ElemUse = object
+    info: NifLineInfo
+    off: int    ## the element is `x[i + off]`
+    write: bool
+  ObligationCheck = object
+    root, index: SymId
+    uses: seq[ElemUse]          ## the elements of `root` at a fine index
+    reads: seq[NifLineInfo]     ## the other reads of `root`
+    errors: seq[(NifLineInfo, string)]
+
+proc hasLinearPragma(pragmas: Cursor): bool =
+  ## Does the routine's pragma list carry `system.linear`, a custom pragma
+  ## that sem keeps as `(pragma linear.0.sys…)`? A `linear` of another
+  ## module is not it.
+  const LinearName = "linear.0." & SystemModuleSuffix
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var p = pragmas.childCursor
+    while p.hasMore and not result:
+      if p.pragmaKind == PragmaP:
+        let s = p.childCursor
+        result = s.isSymbol and pool.syms[s.symId] == LinearName
+      skip p
+
+proc indexOffset(n: Cursor; index: SymId; off: var int): bool =
+  ## Is `n` `i`, `i + c`, `c + i` or `i - c`, with `c` an integer literal?
+  result = false
+  if n.isSymbol:
+    if n.symId == index:
+      off = 0
+      result = true
+  elif n.exprKind in {AddX, SubX}:
+    var a = n.childCursor
+    skip a # the type
+    var b = a
+    skip b
+    if a.isSymbol and a.symId == index and b.kind == IntLit:
+      off = int(b.intVal)
+      if n.exprKind == SubX: off = -off
+      result = true
+    elif n.exprKind == AddX and b.isSymbol and b.symId == index and a.kind == IntLit:
+      off = int(a.intVal)
+      result = true
+
+proc elementUse(o: var ObligationCheck; info: NifLineInfo; idx: Cursor; write: bool) =
+  var off = 0
+  if indexOffset(idx, o.index, off):
+    o.uses.add ElemUse(info: info, off: off, write: write)
+  elif write:
+    o.errors.add (info, "cannot mutate `" & pool.symBasename(o.root) &
+      "` at an index other than the loop index plus or minus a constant")
+  else:
+    o.reads.add info
+
+proc checkObligation(c: var Context; o: var ObligationCheck; n: var Cursor; write: bool) =
+  ## Walks `n`, a location that is mutated when `write` holds.
+  template rest() =
+    while n.hasMore: checkObligation(c, o, n, false)
+  case n.kind
+  of Symbol:
+    if n.symId == o.root:
+      if write:
+        o.errors.add (n.info, "cannot mutate `" & pool.symBasename(o.root) &
+          "` other than element-wise, through built-in indexing or a `.linear` accessor")
+      else:
+        o.reads.add n.info
+    inc n
+  of TagLit:
+    if isDeclarative(n):
+      skip n
+    elif n.symKind in RoutineKinds and isGeneric(asRoutine(n)):
+      skip n # not instantiated, not checked
+    elif n.exprKind in {ArratX, AtX}:
+      n.into:
+        if n.isSymbol and n.symId == o.root:
+          let info = n.info
+          inc n
+          elementUse(o, info, n, write)
+        else:
+          checkObligation(c, o, n, write)
+        rest()
+    elif n.exprKind in {DotX, TupatX, ParX}:
+      n.into:
+        checkObligation(c, o, n, write)
+        rest()
+    elif n.exprKind in {DconvX, HconvX, ConvX, CastX}:
+      n.into:
+        skip n # the type
+        checkObligation(c, o, n, write)
+        rest()
+    elif n.stmtKind == AsgnS:
+      n.into:
+        checkObligation(c, o, n, true)
+        rest()
+    elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
+      n.into:
+        skip n # the type
+        checkObligation(c, o, n, true)
+        rest()
+    elif n.exprKind in CallKinds:
+      var fnType = skipProcTypeToParams(getType(c.typeCache, n.childCursor))
+      if not fnType.isParamsTag:
+        n.into: rest()
+        return
+      var after = fnType
+      skip after # the parameters
+      let returnsLocation = after.typeKind in {MutT, LentT}
+      skip after # the return type
+      let linear = hasLinearPragma(after)
+      inc fnType
+      n.into:
+        checkObligation(c, o, n, false) # the `fn`
+        var first = true
+        while n.hasMore:
+          let previousFormalParam = fnType
+          let pk = if fnType.hasMore: takeLocal(fnType, SkipFinalParRi).typ.typeKind
+                   else: NoType
+          if pk == VarargsT:
+            fnType = previousFormalParam # do not advance the formal parameter
+          let w = pk in {MutT, OutT} or (first and write and returnsLocation)
+          if first and linear and n.isSymbol and n.symId == o.root:
+            # `x[k] = v` or `x[k]` of a `.linear` accessor: the element `x[k]`
+            let info = n.info
+            inc n
+            if n.hasMore:
+              elementUse(o, info, n, w)
+          else:
+            checkObligation(c, o, n, w)
+          first = false
+    else:
+      n.into: rest()
+  else:
+    inc n
+
+proc trObligation(c: var Context; n: var Cursor) =
+  ## `(pragmas (linearObligation X I STR?))`: checks the rest of the statement
+  ## list, then is dropped.
+  var p = n
+  inc p # (linearObligation
+  inc p
+  if p.isSymbol and c.typeCache.fetchSymKind(p.symId) in
+      {VarY, LetY, ParamY, ResultY, CursorY, GvarY, GletY, TvarY, TletY}:
+    var o = ObligationCheck(root: p.symId)
+    inc p
+    if p.isSymbol:
+      o.index = p.symId
+      inc p
+      let reason = if p.hasMore and p.kind == StrLit: pool.strings[p.strId]
+                   else: "is under a `linearObligation`"
+      var r = n
+      skip r
+      while r.hasMore:
+        checkObligation(c, o, r, false)
+      var written = false
+      var wOff = 0
+      for u in o.uses:
+        if u.write:
+          if not written:
+            written = true
+            wOff = u.off
+          elif u.off != wOff:
+            o.errors.add (u.info, "cannot mutate `" & pool.symBasename(o.root) &
+              "` at two different offsets of the loop index")
+      if written:
+        for u in o.uses:
+          if not u.write and u.off != wOff:
+            o.reads.add u.info
+        for info in o.reads:
+          o.errors.add (info, "cannot read `" & pool.symBasename(o.root) &
+            "` other than at the element that is written")
+      for e in o.errors:
+        buildLocalErr c.dest, e[0], e[1] & ": `" & pool.symBasename(o.root) &
+          "` " & reason
+  skip n
+
+proc isObligation(n: Cursor): bool =
+  result = false
+  if n.stmtKind == PragmasS:
+    let p = n.childCursor
+    result = p.hasMore and p.pragmaKind == LinearObligationP
+
 proc trProcDecl(c: var Context; n: var Cursor) =
   let decl = n
   c.typeCache.openScope(ProcScope)
   let props = if decl.stmtKind in {FuncS, IteratorS, ConverterS}: {IsNoSideEffect} else: {}
-  # an obligation covers the routines declared within its reach too: a
-  # closure that mutates the root does so when it is called there
-  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true,
-                         readonly: c.r.readonly)
+  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true)
   swap c.r, r
   let outerOwner = c.inferredOwner
   takeInto c.dest, n:
@@ -1047,17 +1123,11 @@ proc callCanRaise(c: var Context; raisesValue: Cursor; info: NifLineInfo) =
   let t = c.raisesTypeOf(raisesValue)
   checkRaise c, RaisedType(family: raisesFamily(t), typ: t), info, true
 
-proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo;
-                linear = false) =
-  ## `linear`: the callee is a `.linear` accessor, whose first parameter is
-  ## the container it writes an element of.
+proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo) =
   var fnType = skipProcTypeToParams(fnType)
   assert fnType.isParamsTag
-  let wasChecked = c.obligationChecked
-  var first = true
   fnType.into:
     while n.hasMore:
-      c.obligationChecked = false
       var e = WantT
       let previousFormalParam = fnType
       let param = takeLocal(fnType, SkipFinalParRi)
@@ -1074,15 +1144,11 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
       elif pk == VarargsT:
         # do not advance formal parameter:
         fnType = previousFormalParam
-      if pk in {MutT, OutT} and (checkPointerMutation(c, n) or
-          violatesObligation(c, n, linearArg = linear and first)):
+      if pk in {MutT, OutT} and checkPointerMutation(c, n):
         skip n
       else:
-        c.obligationChecked = pk in {MutT, OutT}
         tr c, n, e, param.typ
-      first = false
     while fnType.hasMore: skip fnType
-  c.obligationChecked = wasChecked
   # skip return type:
   skip fnType
   # now at the pragmas position:
@@ -1169,13 +1235,8 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   # Declared here (not up top) so its body can see `fnType`: Nimony resolves
   # template-body identifiers eagerly, so a template referencing a
   # later-declared local fails to self-host.
-  let linearCallee = block:
-    var p = fnType
-    skip p # the parameters
-    skip p # the return type
-    hasLinearPragma(p)
   template finishCallArgs() =
-    trCallArgs(c, n, fnType, info, linearCallee)
+    trCallArgs(c, n, fnType, info)
     c.dest.addParRi(n.endInfo)
     n = callStart; skip n
   var retType = fnType
@@ -1264,7 +1325,7 @@ proc trIncDec(c: var Context; n: var Cursor) =
   ## `ref` reached from a `.noSideEffect` routine cannot be stepped.
   takeInto c.dest, n:
     takeTree c.dest, n # the type
-    if checkPointerMutation(c, n) or violatesObligation(c, n):
+    if checkPointerMutation(c, n):
       skip n # the error stands in for the location
     elif n.exprKind in {HconvX, ConvX, CastX} or borrowsFromReadonly(c, n):
       # a conversion to another type is a value, as for a `var` argument
@@ -1300,7 +1361,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
             # already emitted an error:
             errAlreadyEmitted = true
             skip n
-    elif checkPointerMutation(c, le) or violatesObligation(c, le):
+    elif checkPointerMutation(c, le):
       errAlreadyEmitted = true
       skip n
       tr c, n, WantT
@@ -1339,10 +1400,6 @@ proc trSonsLocation(c: var Context; n: var Cursor; e: Expects) =
 
 proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   # Idea: A variable like `x` does not own its value as it can be read multiple times.
-  if e.wantMutable and not c.obligationChecked and violatesObligation(c, n):
-    skip n
-    return
-  c.obligationChecked = false
   let typ = getType(c.typeCache, n)
   let k = typ.typeKind
   if k in {MutT, OutT, LentT}:
