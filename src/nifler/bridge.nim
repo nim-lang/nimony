@@ -475,6 +475,10 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.b.endTree()
 
   of nkFormalParams:
+    # A proc type can sit inside another section (a field's type, a `var`'s
+    # type): restore that section's tag, or the declarations after this one
+    # are written as `(param ...)`.
+    let oldSection = c.section
     c.section = ParamL
     c.b.addTree(ParamsL)
     relLineInfo(n, parent, c)
@@ -483,6 +487,7 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.b.endTree()
     # put return type outside of `(params)`:
     toNif(n[0], n, c, allowEmpty = true)
+    c.section = oldSection
   of nkGenericParams:
     c.section = TypevarL
     c.b.addTree(TypevarsL)
