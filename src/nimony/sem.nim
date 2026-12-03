@@ -907,7 +907,14 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
   if arg.n.exprKind in {OchoiceX, CchoiceX}:
     let matchedSym = tryNarrowChoice(addr c, arg.n, destType)
     if matchedSym != SymId(0):
-      dest.addSymUse(matchedSym, info)
+      # The narrowed routine is emitted bare; a closure destination still
+      # needs the `toClosure` conversion a direct argument would get.
+      if needsClosureConversion(destType, matchedSym):
+        dest.addParLe ToClosureX, info
+        dest.addSymUse(matchedSym, info)
+        dest.addParRi()
+      else:
+        dest.addSymUse(matchedSym, info)
       return
     # If we couldn't resolve it, fall through to normal error handling
 
@@ -2189,7 +2196,14 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
       if matchedSym != SymId(0):
         let info = readonlyCursorAt(dest, start).info
         dest.shrink start
-        dest.addSymUse(matchedSym, info)
+        # The narrowed routine is emitted bare; a closure expectation still
+        # needs the `toClosure` conversion a direct argument would get.
+        if needsClosureConversion(expected, matchedSym):
+          dest.addParLe ToClosureX, info
+          dest.addSymUse(matchedSym, info)
+          dest.addParRi()
+        else:
+          dest.addSymUse(matchedSym, info)
         return
       if KeepChoices in flags:
         discard "the consumer resolves the choice against the formal parameters"
