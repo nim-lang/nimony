@@ -39,7 +39,7 @@ proc shlq(d: var uint64; c: int) {.instruction: "shl".}
 proc shrq(d: var uint64; c: int) {.instruction: "shr".}
 proc sarq(d: var uint64; c: int) {.instruction: "sar".}
 
-func feMul*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
+proc feMul*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
             b {.register: "rdx".}: FePtr) {.assembler.} =
   ## `r = a * b`. Operand-scanning schoolbook into eight limbs, then the top
   ## four folded down as `38 * hi`. `r` may alias `a` or `b`: nothing is stored
@@ -201,7 +201,7 @@ func feMul*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
   r[2] = t2
   r[3] = t3
 
-func feAdd*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
+proc feAdd*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
             b {.register: "rdx".}: FePtr) {.assembler.} =
   ## `r = a + b`; a carry out of 2^256 is worth 38.
   var t0 {.register: "r8".}: uint64
@@ -231,7 +231,7 @@ func feAdd*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
   r[2] = t2
   r[3] = t3
 
-func feSub*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
+proc feSub*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
             b {.register: "rdx".}: FePtr) {.assembler.} =
   ## `r = a - b`; a borrow out of 2^256 is worth -38.
   var t0 {.register: "r8".}: uint64
@@ -261,7 +261,7 @@ func feSub*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
   r[2] = t2
   r[3] = t3
 
-func feMulSmall*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
+proc feMulSmall*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
                  k {.register: "rdx".}: uint64) {.assembler.} =
   ## `r = a * k` for a public `k` below 2^32 (the curve's 121665).
   var kk {.register: "rcx".}: uint64
@@ -308,7 +308,7 @@ func feMulSmall*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
   r[2] = t2
   r[3] = t3
 
-func feCswap*(a {.register: "rdi".}: FePtr; b {.register: "rsi".}: FePtr;
+proc feCswap*(a {.register: "rdi".}: FePtr; b {.register: "rsi".}: FePtr;
               bit {.register: "rdx".}: uint64) {.assembler.} =
   ## Swaps `a` and `b` iff `bit == 1`: the same loads, xors and stores either
   ## way, the choice carried only by the mask.
@@ -355,7 +355,7 @@ func feCswap*(a {.register: "rdi".}: FePtr; b {.register: "rsi".}: FePtr;
   a[3] = x
   b[3] = y
 
-func feFreeze*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr) {.assembler.} =
+proc feFreeze*(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr) {.assembler.} =
   ## The canonical representative below p = 2^255 - 19.
   var t0 {.register: "r8".}: uint64
   var t1 {.register: "r9".}: uint64
