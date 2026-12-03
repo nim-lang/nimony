@@ -1,11 +1,18 @@
 # (c) 2026 Andreas Rumpf
-## Structured data parallelism: `for i in a || b: x[i] = f(input[i])`.
+## Structured data parallelism: `for i in a ||< b: x[i] = f(input[i])`.
 ##
-## The `||` iterator is a for-loop *plugin*: at sem time the plugin rewrites
+## **Experimental.** The static race rules below are a best effort, not a
+## proof: the checker sees the typed loop body only, and what it cannot see
+## (`var` arguments, `.linear` accessors) is left to obligations that
+## `derefs` checks. A body that reaches shared state another way — through a
+## routine declared before the loop, a `ref`, a `ptr`, a global — is not
+## caught. The rules, and the syntax, may still change.
+##
+## The `||<` iterator is a for-loop *plugin*: at sem time the plugin rewrites
 ## the loop into a set of chunk runners submitted to the shared
 ## `std/threadpool` worker pool plus a structured join at the loop's closing.
 ## The join *is* the loop end -- there is no `spawn`, no `Flowvar`, no handle,
-## and (by construction of the static race rules) no data race.
+## and, for a body within the static race rules, no data race.
 ##
 ## A chunk runner is a `.passive` coroutine, so an iteration that performs I/O
 ## *parks* its worker instead of pinning it -- the parallel `for` therefore
@@ -38,7 +45,7 @@ type
 
 # --- one-time pool bootstrap ----------------------------------------------
 #
-# `||` shares the process-wide `std/threadpool.initPool()`. initPool is
+# `||<` shares the process-wide `std/threadpool.initPool()`. initPool is
 # a lazy singleton so subsequent calls are a no-op.
 
 proc ensureParPool*() =
@@ -50,11 +57,10 @@ proc ensureParPool*() =
 # --- range chunking --------------------------------------------------------
 
 proc parIterCount*(a, b, step: int): int =
-  ## Number of iterations of the inclusive strided range `a, a+step, …, ≤ b`
-  ## (Nim's `||` yields `a, a+step, …`). Zero for an empty range or a
-  ## non-positive `step`.
-  if step <= 0 or b < a: return 0
-  result = (b - a) div step + 1
+  ## Number of iterations of the exclusive strided range `a, a+step, …, < b`.
+  ## Zero for an empty range or a non-positive `step`.
+  if step <= 0 or b <= a: return 0
+  result = (b - a - 1) div step + 1
 
 proc parGrain*(iters, chunkSize: int): int =
   ## Iterations per chunk. A positive `chunkSize` is honoured (the programmer
@@ -66,7 +72,7 @@ proc parGrain*(iters, chunkSize: int): int =
   ## chunk is never empty.
   let
     ParDefaultChunks = workerCount
-      ## Default number of chunks when the `||` loop does not pass an explicit
+      ## Default number of chunks when the `||<` loop does not pass an explicit
       ## `chunkSize`. One chunk per worker keeps scheduling overhead low while
       ## saturating the pool.
     ParMaxChunks = workerCount * StripeSize
@@ -116,7 +122,7 @@ proc parChunkDone*(j: ptr ParJoin) =
 proc parWait*(j: var ParJoin; workload = MixedBound) =
   ## Block until every chunk runner has finished. While waiting the thread acts
   ## as a temporary worker: it first *helps* drain pool tasks (`poolHelp`) so a
-  ## chunk body that opens its own `||` (recursive fork-join) keeps making
+  ## chunk body that opens its own `||<` (recursive fork-join) keeps making
   ## progress instead of deadlocking. When there is no CPU work to run it *polls
   ## I/O* (`poolPollIo`) so a join whose chunks are all parked on I/O still
   ## advances them — without that, nested joins where every worker is waiting
@@ -134,7 +140,7 @@ proc parWait*(j: var ParJoin; workload = MixedBound) =
 
 proc parSubmit*(c: Continuation; hint = 0) {.inline.} =
   ## Hand a chunk runner's continuation to the worker pool. Re-exported so the
-  ## `||` plugin only needs symbols visible through `import std/parfor`.
+  ## `||<` plugin only needs symbols visible through `import std/parfor`.
   ##
   ## **`hint` is deliberately ignored — do not "fix" this.** The plugin passes
   ## the chunk number, and spreading chunks across stripes by it sounds like the
@@ -142,17 +148,17 @@ proc parSubmit*(c: Continuation; hint = 0) {.inline.} =
   ## `threadpool.submit` runs: any hint but `-1` takes the shared stripe and one
   ## lock acquisition per chunk, while `-1` on a worker stages the chunk on that
   ## worker's private ring and hands a whole batch over on its next cycle. A
-  ## nested `||` submits its chunks from inside workers, so every level of a
+  ## nested `||<` submits its chunks from inside workers, so every level of a
   ## fork-join pays that lock, and the workers end up stuck on it rather than
   ## running the work.
   ##
   ## Measured (blackmius, nim-lang/nimony#2390, and reproduced here on a
-  ## `dfs(8, 8)` recursive `||`, 16.7M chunks): passing the hint 7.7s, `-1`
+  ## `dfs(8, 8)` recursive `||<`, 16.7M chunks): passing the hint 7.7s, `-1`
   ## 0.87s — a 9x difference, and his profile showed one worker having handled
   ## 113k of 114M tasks. Passing it only from non-workers (the main thread,
   ## which cannot stage) does not recover it either: 3.0s, because the main
   ## thread is a full participant through `parWait`'s `poolHelp` and its locked
-  ## submissions contend with every worker. On a flat top-level `||` — the case
+  ## submissions contend with every worker. On a flat top-level `||<` — the case
   ## the spread was supposed to help — the two are indistinguishable (45ms
   ## either way) at fine grain. At coarse grain they are not (#2825): with
   ## every chunk on stripe 0, `BulkSize` claims cap the engaged lanes, so
@@ -163,28 +169,30 @@ proc parSubmit*(c: Continuation; hint = 0) {.inline.} =
   ## future scheduler may want it; what it is not is a stripe index.
   submit(c, -1)
 
-iterator `||`*(a, b: int; step: Positive = 1; chunkSize = 0;
-               workload = MixedBound): int {.plugin: "deps/parfor".}
-  ## Parallel range `for` loop. `for i in a || b: x[i] = f(input[i])` runs the
-  ## body for every `i` in the *inclusive* range `a .. b` across the worker pool,
-  ## joining at the loop's closing — matching Nim's standard `||`, which yields
-  ## `a, a+step, …, ≤ b`. `step` is the iteration stride (default 1).
+iterator `||<`*(a, b: int; step: Positive = 1; chunkSize = 0;
+                workload = MixedBound): int {.plugin: "deps/parfor".}
+  ## **Experimental**, see the module's documentation.
+  ##
+  ## Parallel range `for` loop. `for i in a ||< b: x[i] = f(input[i])` runs the
+  ## body for every `i` in the *exclusive* range `a ..< b` across the worker
+  ## pool, joining at the loop's closing: it yields `a, a+step, …, < b`.
+  ## `step` is the iteration stride (default 1).
   ##
   ## `chunkSize` is the grain: how many iterations each parallel runner handles.
   ## Tune it to the body's cost-per-iteration (a property you know) rather than
   ## the worker count (which varies between machines); the number of runners
   ## falls out as `ceil(iters / chunkSize)`. `0` (the default) derives a grain
   ## giving about one chunk per worker. Pass it by name to skip `step`:
-  ## `for i in `||`(a, b, chunkSize = 64): …`.
+  ## `for i in `||<`(a, b, chunkSize = 64): …`.
   ##
   ## `workload` hints at the body's typical cost (`MixedBound` / `CpuBound` /
   ## `IoBound`) so the join can wait efficiently — e.g. `CpuBound` skips the I/O
   ## poll. It is a hint only; every value is correct. Pass it by name:
-  ## `for i in `||`(0, n, workload = CpuBound): …`.
+  ## `for i in `||<`(0, n, workload = CpuBound): …`.
   ##
   ## The body must write only `x[i]`-style outputs at the iteration index and
-  ## must not read those outputs back; under that contract iterations are
-  ## data-race free by construction. A write is an assignment, `inc`/`dec`
+  ## must not read those outputs back; the plugin rejects a body it can see
+  ## breaking that contract. A write is an assignment, `inc`/`dec`
   ## or `x[i] op= y`, through built-in indexing or a `.linear` accessor, so a
   ## `seq` or an array can be an output and a `string` cannot (its `[]=`
   ## copies a shared buffer: `{.linearObligation.}`). Every other outer

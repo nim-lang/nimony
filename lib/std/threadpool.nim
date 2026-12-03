@@ -209,7 +209,7 @@ proc submit*(c: Continuation; hint = -1) {.inline.} =
         # Foreign thread running its own code = a fan-out: rotate. A foreign
         # thread inside a trampoline (helping via poolHelp/passiveWait) keeps
         # the old single-stripe targeting: concentrating a helper's
-        # resubmissions is what makes nested `||` cheap (see parSubmit's
+        # resubmissions is what makes nested `||<` cheap (see parSubmit's
         # comment in parfor.nim -- the hinted-from-non-workers variant of
         # #2390 measured 3.4x worse exactly because helpers' submissions
         # were spread).

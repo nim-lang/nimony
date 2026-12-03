@@ -1,6 +1,6 @@
-## For-loop plugin backing `std/parfor`'s `||` iterator.
+## For-loop plugin backing `std/parfor`'s `||<` iterator.
 ##
-## Rewrites `for i in a || b: BODY` into a worker-pool fan-out plus a structured
+## Rewrites `for i in a ||< b: BODY` into a worker-pool fan-out plus a structured
 ## join. The emitted shape (nifler "nim-parsed" dialect, re-sem'd in place):
 ##
 ##   (stmts
@@ -146,7 +146,7 @@ proc recordOutput(c: var Ctx; base: SymId; off: int) =
     if i >= c.outBases.len: break
     if c.outBases[i] == base:
       if c.outOffs[i] != off:
-        c.err = "`||` writes its output `" & displayName(base) &
+        c.err = "`||<` writes its output `" & displayName(base) &
           "` at two different offsets; every write must share one `i ± const` form (else adjacent chunks overlap)"
       return
     inc i
@@ -178,16 +178,16 @@ proc handleIndexedWrite(c: var Ctx; container, idx: NifCursor; depth: int) =
   if base != default(SymId) and has(c.locals, base):
     discard "private per-iteration buffer — safe"
   elif base == c.loopSym:
-    c.err = "`||` body assigns through the loop variable"
+    c.err = "`||<` body assigns through the loop variable"
   elif base == default(SymId):
-    c.err = "`||` body: unsupported assignment target"
+    c.err = "`||<` body: unsupported assignment target"
   else:
     let a = analyzeIndex(idx, c.loopSym)
     if not a.ok:
-      c.err = "`||` output `" & displayName(base) &
+      c.err = "`||<` output `" & displayName(base) &
         "` must be indexed by `i` or `i ± const`; a different index means chunks overlap and race"
     elif depth > 0:
-      c.err = "`||` writes `" & displayName(base) &
+      c.err = "`||<` writes `" & displayName(base) &
         "[i]` inside a nested loop — a single `i` then spans a range of indices and adjacent chunks race; hoist the write out of the inner loop"
     else:
       recordOutput(c, base, a.off)
@@ -202,15 +202,15 @@ proc handleAsgn(c: var Ctx; lhs: NifCursor; depth: int) =
     if has(c.locals, lhs.symId):
       discard "local mutation — safe"
     elif lhs.symId == c.loopSym:
-      c.err = "`||` body assigns to the loop variable `i`"
+      c.err = "`||<` body assigns to the loop variable `i`"
     else:
-      c.err = "`||` body assigns to the outer variable `" & displayName(lhs.symId) &
+      c.err = "`||<` body assigns to the outer variable `" & displayName(lhs.symId) &
         "`; only `output[i]` and locals may be written (shared mutation races)"
   else:
     if base != default(SymId) and has(c.locals, base):
       discard "field/deref of a local — safe"
     else:
-      c.err = "`||` body: assignment target must be `output[i]` or a local"
+      c.err = "`||<` body: assignment target must be `output[i]` or a local"
 
 proc isElementStore(n: NifCursor): bool =
   ## `(call []= x k v)`: the store `x[k] = v` of a container; `derefs` checks
@@ -265,7 +265,7 @@ proc checkWrites(c: var Ctx; n: var NifCursor; depth: int) =
         checkWrites(c, n, depth)
 
 proc readErr(s: SymId): string =
-  "`||` reads its output `" & displayName(s) &
+  "`||<` reads its output `" & displayName(s) &
     "` inside the body; another chunk may be writing it concurrently " &
     "(only `x[i] = …`, `x[i] op= …` and `inc x[i]` may name it)"
 
@@ -439,15 +439,15 @@ proc transform(n: NifCursor): NifBuilder =
 
   let loopSym = loopVarSym(n)
   if loopSym == default(SymId):
-    return errorTree("`||` parallel-for: could not resolve the loop variable", info)
+    return errorTree("`||<` parallel-for: could not resolve the loop variable", info)
 
   # Overload resolution fills the `step`/`chunkSize`/`workload` defaults and
-  # normalises any named args into declaration order, so a resolved `||` always
+  # normalises any named args into declaration order, so a resolved `||<` always
   # arrives with all five positional args (a, b, step, chunkSize, workload) —
   # the plugin needs no default-handling logic of its own.
   let args = collectArgs(n)
   if args.len < 5:
-    return errorTree("`||` parallel-for expects `a || b` (optionally with step / chunkSize / workload)", info)
+    return errorTree("`||<` parallel-for expects `a || b` (optionally with step / chunkSize / workload)", info)
 
   # Static race-rule check: reject any body that isn't provably data-race free.
   let race = raceCheck(loopSym, forLoopBody(n))
@@ -458,7 +458,7 @@ proc transform(n: NifCursor): NifBuilder =
   collectRoots(race, rb, roots)
 
   # Wrap in a `block` so the helper locals (pforA, pforJ, pforChunk, …) get a
-  # fresh scope -- several `||` loops can then coexist in one routine.
+  # fresh scope -- several `||<` loops can then coexist in one routine.
   result.openTree("block")
   result.addDotToken()
   result.withTree StmtsS, info:
@@ -528,7 +528,7 @@ proc transform(n: NifCursor): NifBuilder =
         result.openTree("call")
         result.addIdent("readonlyObligation")
         result.addSymUse(r, info)
-        result.addStrLit("is shared by the chunks of a `||` loop; only `output[i]` and the loop body's locals may be written")
+        result.addStrLit("is shared by the chunks of a `||<` loop; only `output[i]` and the loop body's locals may be written")
         result.closeTree()
         result.closeTree()
       # The chunks write disjoint elements of an output: that is race free
@@ -539,7 +539,7 @@ proc transform(n: NifCursor): NifBuilder =
         result.openTree("call")
         result.addIdent("linearObligation")
         result.addSymUse(o, info)
-        result.addStrLit("is an output of a `||` loop: only its elements may be written, through built-in indexing or a `.linear` accessor (a `string`'s `[]=` is not one)")
+        result.addStrLit("is an output of a `||<` loop: only its elements may be written, through built-in indexing or a `.linear` accessor (a `string`'s `[]=` is not one)")
         result.closeTree()
         result.closeTree()
       # pforLo/pforHi are iteration indices; map each back to `pforA + j*pforStep`.

@@ -5,7 +5,7 @@ import std / [parfor, syncio]
 proc main =
   const N = 2_000_000
   var hist = newSeq[int](4)
-  for i in 0 || (N-1):
+  for i in 0 ||< N:
     hist[i and 3] = hist[i and 3] + 1
   echo hist[0]
 

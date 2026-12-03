@@ -539,9 +539,14 @@ proc violatesObligation(c: var Context; n: Cursor; linearArg = false): bool =
   if c.r.readonly.len > 0:
     let root = skipToRoot(c, n)
     if root.isSymbol:
-      for ob in c.r.readonly:
-        if ob.root == root.symId and
-            not (ob.linear and (linearArg or mutatesElementWise(c, n))):
+      var k = -1
+      for i in 0 ..< c.r.readonly.len:
+        if c.r.readonly[i].root == root.symId:
+          k = i
+          break
+      if k >= 0:
+        let ob = c.r.readonly[k]
+        if not (ob.linear and (linearArg or mutatesElementWise(c, n))):
           # names the variable, not `n`: code generators that emit the
           # obligation rewrite the expressions around it
           var msg = "cannot mutate `" & pool.symBasename(ob.root) & "`: it "
@@ -551,7 +556,7 @@ proc violatesObligation(c: var Context; n: Cursor; linearArg = false): bool =
           # the root's position: a location built by a template (`a[i] = x`
           # of an array) carries the template's
           buildLocalErr c.dest, root.info, msg, n
-          return true
+          result = true
 
 proc trObligation(c: var Context; n: var Cursor) =
   ## `(pragmas (readonlyObligation X STR?))` or the same with
