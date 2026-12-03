@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_string.nim(11, 5) Error: cannot mutate `s`: it is an output of a `||` loop: only its elements may be written, through built-in indexing or a `.linear` accessor (a `string`'s `[]=` is not one)

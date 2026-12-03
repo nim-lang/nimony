@@ -458,11 +458,11 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParLe(pk, n.info)
       dest.addParRi()
     toPragmaArgs()
-  of EnableTraceP, ReadonlyObligationP:
+  of EnableTraceP, ReadonlyObligationP, LinearObligationP:
     if pk == EnableTraceP:
       buildErr c, dest, n.info, "`enableTrace` is a statement in the body of `nimTraceRef`"
     else:
-      buildErr c, dest, n.info, "`readonlyObligation` is a statement"
+      buildErr c, dest, n.info, "`" & $pk & "` is a statement"
     toPragmaArgs()
     if hasParRi:
       while n.hasMore: skip n
@@ -1362,13 +1362,15 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     semBoolExpr c, dest, it.n
     dest.addParRi()
     closePragmaLine()
-  of ReadonlyObligationP:
+  of ReadonlyObligationP, LinearObligationP:
     # `{.readonlyObligation: x.}` or `{.readonlyObligation(x, "reason").}`:
-    # `derefs` holds the rest of the routine to not mutate `x` (doc/tags.md).
+    # `derefs` holds the rest of the routine to not mutate `x`, or to mutate
+    # it only element-wise, for `linearObligation` (doc/tags.md).
     let info = it.n.info
+    let pk = it.n.pragmaKind
     toPragmaArgs()
     dest.addParLe(PragmasS, info)
-    dest.addParLe(ReadonlyObligationP, info)
+    dest.addParLe(pk, info)
     var x = Item(n: it.n, typ: c.types.autoType)
     c.semExprCB(c, dest, x, {})
     it.n = x.n

@@ -11,11 +11,11 @@
 ##     (var pforIters … (call parIterCount pforA pforB pforStep))
 ##     (var pforGrain … (call parGrain pforIters pforChunkSize))
 ##     (var pforTotal … (call parChunkCount pforIters pforGrain))
-##     (when (elif (infix is (call typeof X) string) (stmts (call prepareMutation X))))*
 ##     (call parBegin pforJ pforTotal)
 ##     (proc pforChunk … {.passive, closure.} (params pforLo pforHi)
 ##       (stmts
 ##         (pragmas (call readonlyObligation R "reason"))*
+##         (pragmas (call linearObligation O "reason"))*
 ##         (var pforIt … pforLo)
 ##         (while (infix < pforIt pforHi)
 ##           (stmts
@@ -35,9 +35,10 @@
 ## runner maps each index back to `pforA + j*pforStep`. The body is spliced
 ## typed; the loop variable (a resolved `Symbol`) is substituted by the fresh
 ## ident `pforI`. Outer reads (`input`) and the disjoint output (`x[i]`) are
-## captured by the closure. `X` is a container a `[]=` store writes (a string
-## output is made unique before the chunks share it), `R` every other outer
-## variable the body names (`derefs` rejects a mutation of it).
+## captured by the closure. `O` is every output: `derefs` rejects a write of
+## it that is not element-wise, through built-in indexing or a `.linear`
+## accessor. `R` is every other outer variable the body names: `derefs`
+## rejects any mutation of it.
 
 import plugins
 
@@ -65,11 +66,13 @@ proc collectArgs(n: NifCursor): seq[NifCursor] =
 # ── static race-rule checker ─────────────────────────────────────────────────
 # Runs over the *typed* body before lowering and rejects anything not provably
 # race-free under the chunked execution model. What it sees as writes: an
-# assignment, `inc`/`dec`, `x op= y`, and an element store `x[k] = v` of a
-# `seq` or `string` (a call of `[]=`). A call that takes some other outer variable by
-# `var` is invisible here (the typed body does not say which arguments are
-# `var`): every outer variable that is not an output gets a
-# `{.readonlyObligation.}` instead, and `derefs` reports such a mutation. The safety argument: chunk A
+# assignment, `inc`/`dec`, `x op= y`, and an element store `x[k] = v` (a call
+# of `[]=`). What it cannot see is left to `derefs`, as obligations: whether
+# that `[]=` is `.linear` (`{.linearObligation.}` on each output), and a call
+# that takes some other outer variable by `var` (`{.readonlyObligation.}` on
+# each such variable); the typed body says neither.
+#
+# The safety argument: chunk A
 # writes a disjoint index range from chunk B iff every output write targets
 # `output[i ± const]` with one fixed offset *and* a single outer iteration `i`
 # touches exactly one index (so adjacent chunks never overlap). That second
@@ -87,7 +90,6 @@ type
     locals: seq[SymId]          ## symbols declared inside the body
     outBases: seq[SymId]        ## discovered output collections
     outOffs: seq[int]           ## the offset each output is written at
-    strOuts: seq[NifCursor]     ## `[]=` containers that may be strings
     err: string                 ## first error ("" = still ok)
 
 proc has(s: seq[SymId]; x: SymId): bool =
@@ -163,7 +165,7 @@ proc collectLocals(c: var Ctx; n: var NifCursor) =
     skip n
 
 proc isElementAccess(n: NifCursor): bool =
-  ## `(call [] x k)`: the element `x[k]` of a `seq` or `string`, which `inc`
+  ## `(call [] x k)`: the element `x[k]` of a container, which `inc`
   ## and `x[k] += y` write through.
   result = false
   if n.kind == TagLit and n.exprKind in {CallX, CmdX}:
@@ -211,7 +213,8 @@ proc handleAsgn(c: var Ctx; lhs: NifCursor; depth: int) =
       c.err = "`||` body: assignment target must be `output[i]` or a local"
 
 proc isElementStore(n: NifCursor): bool =
-  ## `(call []= x k v)`: the store `x[k] = v` of a `seq` or `string`.
+  ## `(call []= x k v)`: the store `x[k] = v` of a container; `derefs` checks
+  ## that the `[]=` is `.linear` (the output's `linearObligation`).
   result = false
   if n.kind == TagLit and n.exprKind in {CallX, CmdX}:
     let fn = firstChild(n)
@@ -225,18 +228,6 @@ proc isCompoundAsgn(n: NifCursor): bool =
     if fn.kind == Symbol:
       let op = symBasename(fn.symId)
       result = op == "+=" or op == "-=" or op == "*=" or op == "/=" or op == "&="
-
-proc mentions(n: NifCursor; c: Ctx): bool =
-  ## Does `n` use the loop variable or a local of the body?
-  var n = n
-  result = false
-  if n.kind == Symbol:
-    result = n.symId == c.loopSym or has(c.locals, n.symId)
-  elif n.kind == TagLit:
-    n.into:
-      while n.hasMore:
-        if mentions(n, c): result = true
-        skip n
 
 proc checkWrites(c: var Ctx; n: var NifCursor; depth: int) =
   if c.err.len > 0:
@@ -260,11 +251,7 @@ proc checkWrites(c: var Ctx; n: var NifCursor; depth: int) =
       while n.hasMore:
         checkWrites(c, n, depth)
   elif isElementStore(n):
-    let container = child(n, 1)
-    handleIndexedWrite(c, container, child(n, 2), depth)
-    if c.err.len == 0 and not has(c.locals, lvalueBase(container)) and
-        not mentions(container, c):
-      c.strOuts.add container
+    handleIndexedWrite(c, child(n, 1), child(n, 2), depth)
     n.into:
       while n.hasMore:
         checkWrites(c, n, depth)
@@ -280,7 +267,7 @@ proc checkWrites(c: var Ctx; n: var NifCursor; depth: int) =
 proc readErr(s: SymId): string =
   "`||` reads its output `" & displayName(s) &
     "` inside the body; another chunk may be writing it concurrently " &
-    "(reductions like `x[i] += …` aren't supported here)"
+    "(only `x[i] = …`, `x[i] op= …` and `inc x[i]` may name it)"
 
 proc checkReads(c: var Ctx; n: var NifCursor)
 
@@ -511,21 +498,6 @@ proc transform(n: NifCursor): NifBuilder =
     result.closeTree()
     result.closeTree()
 
-    # A string output that shares its buffer (`let keep = s`) would be made
-    # unique by every chunk's first store, concurrently: make it unique once.
-    #   when typeof(X) is string: prepareMutation(X)
-    for x in race.strOuts:
-      result.openTree("when")
-      result.openTree("elif")
-      result.openTree("infix"); result.addIdent("is")
-      result.beginCall("typeof"); result.addSubtree(x); result.closeTree()
-      result.addIdent("string")
-      result.closeTree()                 # /infix
-      result.withTree StmtsS, info:
-        result.beginCall("prepareMutation"); result.addSubtree(x); result.closeTree()
-      result.closeTree()                 # /elif
-      result.closeTree()                 # /when
-
     # parBegin(pforJ, pforTotal)
     result.beginCall("parBegin")
     result.addIdent("pforJ"); result.addIdent("pforTotal")
@@ -557,6 +529,17 @@ proc transform(n: NifCursor): NifBuilder =
         result.addIdent("readonlyObligation")
         result.addSymUse(r, info)
         result.addStrLit("is shared by the chunks of a `||` loop; only `output[i]` and the loop body's locals may be written")
+        result.closeTree()
+        result.closeTree()
+      # The chunks write disjoint elements of an output: that is race free
+      # only if `x[i]` is a location of its own, which a `.linear` accessor
+      # promises (a `string`'s `[]=` is not one: its buffer is copy-on-write).
+      for o in race.outBases:
+        result.openTree("pragmas")
+        result.openTree("call")
+        result.addIdent("linearObligation")
+        result.addSymUse(o, info)
+        result.addStrLit("is an output of a `||` loop: only its elements may be written, through built-in indexing or a `.linear` accessor (a `string`'s `[]=` is not one)")
         result.closeTree()
         result.closeTree()
       # pforLo/pforHi are iteration indices; map each back to `pforA + j*pforStep`.

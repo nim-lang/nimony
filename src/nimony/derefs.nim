@@ -74,6 +74,9 @@ type
   ReadonlyObligation = object
     root: SymId
     reason: StrId ## why the root is read-only, or `StrId(0)`
+    linear: bool
+      ## `{.linearObligation.}`: element-wise mutation through built-in
+      ## indexing or a `.linear` accessor is allowed
 
   CurrentRoutine = object
     returnExpects: Expects
@@ -93,12 +96,15 @@ type
     mustBeUsed: seq[(SymId, NifLineInfo)]
       ## the let/var/const locals whose `LocalInfo.used` must not stay 0
     readonly: seq[ReadonlyObligation]
-      ## the `{.readonlyObligation.}`s met so far, the enclosing routines'
-      ## included: nothing rooted in one may be mutated
+      ## the `{.readonlyObligation.}`s and `{.linearObligation.}`s met so far,
+      ## the enclosing routines' included
 
   Context = object
     dest: TokenBuf
     r: CurrentRoutine
+    obligationChecked: bool
+      ## the `var` argument being translated was checked against the
+      ## obligations already, with what only the call knows: its callee
     typeCache: TypeCache
     hooks: ref Table[SymId, HooksPerType]
       ## The frontend hook table: this module's own, or the shared one of its
@@ -477,42 +483,96 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
-proc violatesObligation(c: var Context; n: Cursor): bool =
-  ## Is `n`, about to be mutated, rooted in a `{.readonlyObligation.}`
-  ## variable? Then the error is emitted in its place.
+proc hasLinearPragma(pragmas: Cursor): bool =
+  ## Does the routine's pragma list carry `system.linear`, a custom pragma
+  ## that sem keeps as `(pragma linear.0.sys…)`?
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var p = pragmas.childCursor
+    while p.hasMore and not result:
+      if p.pragmaKind == PragmaP:
+        let s = p.childCursor
+        result = s.isSymbol and pool.symBasename(s.symId) == "linear"
+      skip p
+
+proc calleeIsLinear(c: var Context; call: Cursor): bool =
+  ## Is the routine `call` invokes a `.linear` accessor?
+  var t = skipProcTypeToParams(getType(c.typeCache, call.childCursor))
+  result = false
+  if t.isParamsTag:
+    skip t # the parameters
+    skip t # the return type
+    result = hasLinearPragma(t)
+
+proc mutatesElementWise(c: var Context; n: Cursor): bool =
+  ## Is the location `n` an element of its root, reached by built-in indexing
+  ## or a `.linear` accessor, and through no other call?
+  result = false
+  var n = n
+  while true:
+    case n.exprKind
+    of ArratX, AtX:
+      result = true
+      inc n
+    of DotX, TupatX, ParX:
+      inc n
+    of DconvX, HconvX, ConvX, CastX:
+      inc n
+      skip n
+    of BaseobjX:
+      inc n
+      skip n # skip intlit
+      skip n # skip type
+    of CallKinds:
+      if not calleeIsLinear(c, n): return false
+      result = true
+      n = sub(n)
+      skip n # the `fn`; the location is the first argument
+    else:
+      break
+
+proc violatesObligation(c: var Context; n: Cursor; linearArg = false): bool =
+  ## Is `n`, about to be mutated, rooted in a variable under an obligation
+  ## that forbids it? Then the error is emitted in its place. `linearArg`:
+  ## `n` is the container a `.linear` accessor takes by `var`.
   result = false
   if c.r.readonly.len > 0:
     let root = skipToRoot(c, n)
     if root.isSymbol:
       for ob in c.r.readonly:
-        if ob.root == root.symId:
+        if ob.root == root.symId and
+            not (ob.linear and (linearArg or mutatesElementWise(c, n))):
           # names the variable, not `n`: code generators that emit the
           # obligation rewrite the expressions around it
           var msg = "cannot mutate `" & pool.symBasename(ob.root) & "`: it "
           msg.add(if ob.reason != StrId(0): pool.strings[ob.reason]
+                  elif ob.linear: "may only be written element-wise, through built-in indexing or a `.linear` accessor"
                   else: "is read-only here")
           # the root's position: a location built by a template (`a[i] = x`
           # of an array) carries the template's
           buildLocalErr c.dest, root.info, msg, n
           return true
 
-proc trReadonlyObligation(c: var Context; n: var Cursor) =
-  ## `(pragmas (readonlyObligation X STR?))`: recorded, then dropped.
+proc trObligation(c: var Context; n: var Cursor) =
+  ## `(pragmas (readonlyObligation X STR?))` or the same with
+  ## `linearObligation`: recorded, then dropped.
   var p = n
   inc p # (readonlyObligation
+  let linear = p.pragmaKind == LinearObligationP
   inc p
   let root = skipToRoot(c, p)
   if root.isSymbol:
     skip p
     let reason = if p.hasMore and p.kind == StrLit: p.strId else: StrId(0)
-    c.r.readonly.add ReadonlyObligation(root: root.symId, reason: reason)
+    c.r.readonly.add ReadonlyObligation(root: root.symId, reason: reason,
+                                        linear: linear)
   skip n
 
-proc isReadonlyObligation(n: Cursor): bool =
+proc isObligation(n: Cursor): bool =
   result = false
   if n.stmtKind == PragmasS:
     let p = n.childCursor
-    result = p.hasMore and p.pragmaKind == ReadonlyObligationP
+    result = p.hasMore and p.pragmaKind in {ReadonlyObligationP, LinearObligationP}
 
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
@@ -980,11 +1040,17 @@ proc callCanRaise(c: var Context; raisesValue: Cursor; info: NifLineInfo) =
   let t = c.raisesTypeOf(raisesValue)
   checkRaise c, RaisedType(family: raisesFamily(t), typ: t), info, true
 
-proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo) =
+proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo;
+                linear = false) =
+  ## `linear`: the callee is a `.linear` accessor, whose first parameter is
+  ## the container it writes an element of.
   var fnType = skipProcTypeToParams(fnType)
   assert fnType.isParamsTag
+  let wasChecked = c.obligationChecked
+  var first = true
   fnType.into:
     while n.hasMore:
+      c.obligationChecked = false
       var e = WantT
       let previousFormalParam = fnType
       let param = takeLocal(fnType, SkipFinalParRi)
@@ -1001,11 +1067,15 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
       elif pk == VarargsT:
         # do not advance formal parameter:
         fnType = previousFormalParam
-      if pk in {MutT, OutT} and checkPointerMutation(c, n):
+      if pk in {MutT, OutT} and (checkPointerMutation(c, n) or
+          violatesObligation(c, n, linearArg = linear and first)):
         skip n
       else:
+        c.obligationChecked = pk in {MutT, OutT}
         tr c, n, e, param.typ
+      first = false
     while fnType.hasMore: skip fnType
+  c.obligationChecked = wasChecked
   # skip return type:
   skip fnType
   # now at the pragmas position:
@@ -1092,8 +1162,13 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   # Declared here (not up top) so its body can see `fnType`: Nimony resolves
   # template-body identifiers eagerly, so a template referencing a
   # later-declared local fails to self-host.
+  let linearCallee = block:
+    var p = fnType
+    skip p # the parameters
+    skip p # the return type
+    hasLinearPragma(p)
   template finishCallArgs() =
-    trCallArgs(c, n, fnType, info)
+    trCallArgs(c, n, fnType, info, linearCallee)
     c.dest.addParRi(n.endInfo)
     n = callStart; skip n
   var retType = fnType
@@ -1257,9 +1332,10 @@ proc trSonsLocation(c: var Context; n: var Cursor; e: Expects) =
 
 proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   # Idea: A variable like `x` does not own its value as it can be read multiple times.
-  if e.wantMutable and violatesObligation(c, n):
+  if e.wantMutable and not c.obligationChecked and violatesObligation(c, n):
     skip n
     return
+  c.obligationChecked = false
   let typ = getType(c.typeCache, n)
   let k = typ.typeKind
   if k in {MutT, OutT, LentT}:
@@ -2377,8 +2453,8 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
       of TypeS:
         trType c, n
       of PragmasS:
-        if isReadonlyObligation(n):
-          trReadonlyObligation c, n
+        if isObligation(n):
+          trObligation c, n
         elif isDeclarative(n):
           takeTree c.dest, n
         else:

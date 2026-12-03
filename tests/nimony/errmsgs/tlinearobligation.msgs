@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tlinearobligation.nim(21, 3) Error: cannot mutate `q`: it may only be written element-wise, through built-in indexing or a `.linear` accessor
+tests/nimony/errmsgs/tlinearobligation.nim(22, 3) Error: cannot mutate `q`: it may only be written element-wise, through built-in indexing or a `.linear` accessor
+tests/nimony/errmsgs/tlinearobligation.nim(23, 3) Error: cannot mutate `a`: it may only be written element-wise, through built-in indexing or a `.linear` accessor
+tests/nimony/errmsgs/tlinearobligation.nim(24, 3) Error: cannot mutate `s`: it is the test's output
