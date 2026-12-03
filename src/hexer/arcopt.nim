@@ -73,7 +73,7 @@ proc getAttachedOp(symId: SymId; attachedOp: var AttachedOp): bool =
     else: return false
   result = true
 
-proc peelComparableArg(n: Cursor): Cursor =
+func peelComparableArg(n: Cursor): Cursor =
   result = n
   while result.isTagLit:
     case result.exprKind
@@ -98,7 +98,7 @@ proc sameLocation(a, b: Cursor): bool {.inline.} =
   var b = peelComparableArg(b)
   result = sameTrees(a, b)
 
-proc nestedBlock(parent: var BasicBlock; kind = BbOther): BasicBlock =
+func nestedBlock(parent: var BasicBlock; kind = BbOther): BasicBlock =
   BasicBlock(
     wasMovedLocs: @[],
     kind: kind,
@@ -182,7 +182,7 @@ proc intersect(summary: var seq[WasMovedLoc]; branch: seq[WasMovedLoc]) =
   for m in matches:
     summary.add branch[m]
 
-proc isExhaustive(n: Cursor; exhaustiveKind: SubstructureKind): bool =
+func isExhaustive(n: Cursor; exhaustiveKind: SubstructureKind): bool =
   var it = n
   if not it.isTagLit:
     return false
