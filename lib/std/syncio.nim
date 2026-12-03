@@ -351,6 +351,12 @@ proc write*(f: File; x: float) =
   s.addFloat x
   write f, s
 
+proc write*(f: File; x: float32) =
+  ## Writes the shortest decimal that round-trips as a `float32`, like `$x`.
+  var s = ""
+  s.addFloat x
+  write f, s
+
 proc write*(f: File; s: cstring) =
   ## Writes nothing for `nil`.
   writeBytes(f, cast[pointer](s), s.len)

@@ -10,3 +10,7 @@ proc useInternally*(x: int): bool =
 
 proc isEmpty*(x: int): bool =
   result = x == 0
+
+# exported by its forward declaration only
+proc succOf*(x: int): int
+proc succOf(x: int): int = x + 1

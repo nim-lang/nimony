@@ -196,7 +196,7 @@ proc emitObjectComponent(buf: var TokenBuf; iter: FieldsIter; n: var Cursor;
   else:
     skip n
 
-proc isTrivialElem(n: Cursor): bool =
+func isTrivialElem(n: Cursor): bool =
   ## Elements that can be substituted for every use of the loop variable:
   ## evaluating them has no side effects and costs nothing.
   case n.kind
@@ -227,7 +227,7 @@ proc addElemBinding(buf: var TokenBuf; info: NifLineInfo; loopVar: StrId;
     buf.addSubtree elems[i]
     buf.addParRi()
 
-proc constrElems(obj: Cursor): seq[Cursor] =
+func constrElems(obj: Cursor): seq[Cursor] =
   ## The element values of a typed `(tupconstr T elem...)`, `@[]` otherwise.
   result = @[]
   if not cursorIsNil(obj) and obj.exprKind == TupconstrX:

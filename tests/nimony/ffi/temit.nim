@@ -16,3 +16,18 @@ assert cstrFunc().borrowCStringUnsafe() == "Hello\\World\n"
 {.emit: r"char* str = ""foo\\bar\nbaz"";".}
 var cstr {.importc: "str", nodecl.}: cstring
 assert cstr.borrowCStringUnsafe == "foo\\bar\nbaz"
+
+# An emit array in a generic body keeps every element at instantiation.
+proc addOne[T](x: T): T =
+  var r: T = x
+  {.emit: [r, " += 1;"].}
+  result = r
+
+proc addTwo[T](x: T): T =
+  var r: T = x
+  {.emit: ["/* first element is a string */ ", r, " += 2;"].}
+  result = r
+
+assert addOne(41) == 42
+assert addOne(1.5) == 2.5
+assert addTwo(40) == 42

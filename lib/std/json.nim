@@ -370,13 +370,13 @@ proc parseFile*(filename: string;
 # `fromJson` instantiates in modules that never imported `nifcore`, so the
 # qualifier would not resolve there. As procs they are sem-checked here, in
 # json.nim's scope, once.
-proc rawKind(n: JsonNode): NifKind {.inline.}   = nifcore.kind(n.c)
-proc cursorTagId(n: JsonNode): TagId {.inline.} = nifcore.cursorTagId(n.c)
+func rawKind(n: JsonNode): NifKind {.inline.}   = nifcore.kind(n.c)
+func cursorTagId(n: JsonNode): TagId {.inline.} = nifcore.cursorTagId(n.c)
 proc strVal(n: JsonNode): string {.inline.}     = strVal(n.c)
-proc intVal(n: JsonNode): int64 {.inline.}      = intVal(n.c)
-proc floatVal(n: JsonNode): float64 {.inline.}  = floatVal(n.c)
-proc inc(n: var JsonNode) {.inline.}            = inc n.c
-proc skip(n: var JsonNode) {.inline.}           = skip n.c
+func intVal(n: JsonNode): int64 {.inline.}      = intVal(n.c)
+func floatVal(n: JsonNode): float64 {.inline.}  = floatVal(n.c)
+func inc(n: var JsonNode) {.inline.}            = inc n.c
+func skip(n: var JsonNode) {.inline.}           = skip n.c
 template hasMore(n: JsonNode): bool             = hasMore(n.c)
 template into(n: var JsonNode; body: untyped)   = into(n.c, body)
 
@@ -384,14 +384,14 @@ template into(n: var JsonNode; body: untyped)   = into(n.c, body)
 
 proc root*(t: var JsonTree): JsonNode {.inline.} = JsonNode(c: t.buf.beginRead())
 
-proc isRawNumber(n: JsonNode): bool =
+func isRawNumber(n: JsonNode): bool =
   rawKind(n) == TagLit and jsonKind(n.cursorTagId) == JKRaw
 
 proc rawNumberStr(n: JsonNode): string =
   let body = sub(n.c)
   result = strVal(body)
 
-proc kind*(n: JsonNode): JsonNodeKind =
+func kind*(n: JsonNode): JsonNodeKind =
   ## Effective high-level kind of the node. Coexists with `nifcore.kind(Cursor)`
   ## as a plain overload because `n` is a `JsonNode`, not a `Cursor`.
   case rawKind(n)
@@ -408,7 +408,7 @@ proc kind*(n: JsonNode): JsonNodeKind =
     of JKRaw:            JString  # raw number is string-shaped for readers
   else: JNull
 
-proc info*(n: JsonNode): NifLineInfo {.inline.} =
+func info*(n: JsonNode): NifLineInfo {.inline.} =
   ## Source position recorded for the node, or `NoNifLineInfo` when the tree was
   ## parsed with `DiscardLineInfo` (or built programmatically).
   rawLineInfo(n.c)
@@ -422,16 +422,16 @@ proc getStr*(n: JsonNode; default = ""): string =
   elif isRawNumber(n): rawNumberStr(n)
   else: default
 
-proc getInt*(n: JsonNode; default: int64 = 0): int64 =
+func getInt*(n: JsonNode; default: int64 = 0): int64 =
   if rawKind(n) == IntLit: intVal(n) else: default
 
-proc getFloat*(n: JsonNode; default = 0.0): float =
+func getFloat*(n: JsonNode; default = 0.0): float =
   case rawKind(n)
   of FloatLit: floatVal(n)
   of IntLit:   float(intVal(n))
   else:        default
 
-proc getBool*(n: JsonNode; default = false): bool =
+func getBool*(n: JsonNode; default = false): bool =
   if rawKind(n) == TagLit:
     case jsonKind(n.cursorTagId)
     of JKTrue:  return true
@@ -507,7 +507,7 @@ proc hasError*(t: var JsonTree): bool {.inline.} =
   ## `fromJson(t, T)` raised (see `errorMsg`).
   errorMsg(t).len > 0
 
-proc len*(n: JsonNode): int =
+func len*(n: JsonNode): int =
   ## Number of elements (array) or members (object). 0 for scalars.
   result = 0
   case kind(n)
@@ -565,7 +565,7 @@ proc `{}`*(t: var JsonTree; key: string): JsonNode =
 
 # ── Pretty-print ─────────────────────────────────────────────────────────────
 
-proc emitEscaped(s: string; r: var string) =
+func emitEscaped(s: string; r: var string) =
   r.add '"'
   for c in s:
     case c
@@ -631,7 +631,7 @@ proc `$`*(t: var JsonTree): string =
 # Siblings of nifply's `toNif`. Every overload takes `opts` in the same
 # position so the composite walkers can recurse with `toJson(t, field, opts)`.
 
-proc typeKey(name: string): string =
+func typeKey(name: string): string =
   ## The `"type"` discriminator: the type's name without its generic
   ## arguments (`Gen[int]` → `Gen`).
   result = ""
@@ -703,10 +703,10 @@ template fail(opts: var JsonOptions; msg: string) =
 template expect(opts: var JsonOptions; c: JsonNode; what: string) =
   fail(opts, "expected " & what & ", found " & $kind(c))
 
-proc fromJson*(c: var JsonNode; t: typedesc[int]; opts: var JsonOptions): int {.raises.} =
+func fromJson*(c: var JsonNode; t: typedesc[int]; opts: var JsonOptions): int {.raises.} =
   if rawKind(c) != IntLit: expect(opts, c, "int")
   result = int(intVal(c)); c.inc
-proc fromJson*(c: var JsonNode; t: typedesc[float]; opts: var JsonOptions): float {.raises.} =
+func fromJson*(c: var JsonNode; t: typedesc[float]; opts: var JsonOptions): float {.raises.} =
   case rawKind(c)
   of FloatLit: result = floatVal(c)
   of IntLit:   result = float(intVal(c))
@@ -715,7 +715,7 @@ proc fromJson*(c: var JsonNode; t: typedesc[float]; opts: var JsonOptions): floa
 proc fromJson*(c: var JsonNode; t: typedesc[string]; opts: var JsonOptions): string {.raises.} =
   if rawKind(c) != StrLit: expect(opts, c, "string")
   result = strVal(c); c.inc
-proc fromJson*(c: var JsonNode; t: typedesc[bool]; opts: var JsonOptions): bool {.raises.} =
+func fromJson*(c: var JsonNode; t: typedesc[bool]; opts: var JsonOptions): bool {.raises.} =
   if kind(c) != JBool: expect(opts, c, "bool")
   result = jsonKind(c.cursorTagId) == JKTrue
   c.skip

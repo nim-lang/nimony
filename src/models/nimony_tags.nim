@@ -130,7 +130,7 @@ type
     CanFormCyclesX = (ord(CanFormCyclesTagId), "canFormCycles")  ## `canFormCycles(T)`: does the cycle collector trace through a value of type `T` (it owns a ref that can be part of a cycle)? Folded to `(true)`/`(false)` by `derefs`, with the lifter's own `needsTrace`; always false unless the runtime says `{.enableTrace.}`. Containers that own their buffer through a raw pointer use it to fence structural changes against a concurrent collector (`seq`, `--mm:yrc`)
     SupportsCopyMemX = (ord(SupportsCopyMemTagId), "supportsCopyMem")  ## `supportsCopyMem(T)`: can a value of type `T` be moved and copied as its bytes, i.e. has it no hooks at all (no `=destroy`, `=dup`, `=copy`, nothing owned through a `ref`, `string`, `seq` or closure)? Raw pointers do not count. Folded to `(true)`/`(false)` by `derefs`, with the lifter's own `isTrivial`. `std/channels` uses it to keep values that own heap memory off a `Writer` that may leave the process
 
-proc rawTagIsNimonyExpr*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonyExpr*(raw: TagEnum): bool {.inline.} =
   raw in {ErrTagId, SufTagId, AtTagId, DerefTagId, DotTagId, PatTagId, ParTagId, AddrTagId, NilTagId, InfTagId, NeginfTagId, NanTagId, FalseTagId, TrueTagId, AndTagId, OrTagId, XorTagId, NotTagId, NegTagId, SizeofTagId, AlignofTagId, OffsetofTagId, OconstrTagId, AconstrTagId, BracketTagId, CurlyTagId, CurlyatTagId, KvTagId, OvfTagId, AddTagId, SubTagId, MulTagId, DivTagId, ModTagId, ShrTagId, ShlTagId, BitandTagId, BitorTagId, BitxorTagId, BitnotTagId, EqTagId, NeqTagId, LeTagId, LtTagId, CastTagId, ConvTagId, CallTagId, CmdTagId, CchoiceTagId, OchoiceTagId, PragmaxTagId, StaticTagId, QuotedTagId, HderefTagId, DdotTagId, HaddrTagId, NewrefTagId, NewobjTagId, TupTagId, TupconstrTagId, SetconstrTagId, TabconstrTagId, AshrTagId, BaseobjTagId, HconvTagId, DconvTagId, CallstrlitTagId, InfixTagId, PrefixTagId, HcallTagId, CompilesTagId, DeclaredTagId, DefinedTagId, AstToStrTagId, BindSymTagId, BindSymNameTagId, InstanceofTagId, ProccallTagId, HighTagId, LowTagId, TypeofTagId, UnpackTagId, FieldsTagId, FieldpairsTagId, EnumtostrTagId, IsmainmoduleTagId, InstantiationinfoTagId, DefaultobjTagId, DefaulttupTagId, DefaultdistinctTagId, DelayTagId, Delay0TagId, SuspendTagId, ExprTagId, DoTagId, ArratTagId, TupatTagId, PlussetTagId, MinussetTagId, MulsetTagId, XorsetTagId, EqsetTagId, LesetTagId, LtsetTagId, InsetTagId, CardTagId, SuccTagId, PredTagId, EmoveTagId, DestroyTagId, DupTagId, CopyTagId, WasmovedTagId, SinkhTagId, TraceTagId, InternalTypeNameTagId, InternalFieldPairsTagId, FailedTagId, IsTagId, EnvpTagId, ToClosureTagId, PluginCallTagId, CanFormCyclesTagId, SupportsCopyMemTagId}
 
 type
@@ -206,7 +206,7 @@ type
     DeferS = (ord(DeferTagId), "defer")  ## `defer` statement
     AlwaysS = (ord(AlwaysTagId), "always")  ## the statements of one replicated `finally` section: the eraiser emits one `(always …)` per way out of a `try`, so each copy stays recognizable as "runs on every path" after the `try` itself is gone. Like `stmts`, it opens no scope. Currently pure meta information: `lengcgen` emits its statements unwrapped, so `lengc`/`arkham` never see it. It is meant for checking that every path destroys a value and, later, for precise stack unwinding that runs custom logic
 
-proc rawTagIsNimonyStmt*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonyStmt*(raw: TagEnum): bool {.inline.} =
   raw in {CallTagId, CmdTagId, GvarTagId, TvarTagId, VarTagId, ConstTagId, ResultTagId, GletTagId, TletTagId, LetTagId, CursorTagId, PatternvarTagId, ProcTagId, FuncTagId, IteratorTagId, ConverterTagId, MethodTagId, MacroTagId, TemplateTagId, TypeTagId, BlockTagId, EmitTagId, AsgnTagId, ScopeTagId, IfTagId, WhenTagId, BreakTagId, ContinueTagId, ForTagId, WhileTagId, CoroforTagId, CaseTagId, LabTagId, JmpTagId, RetTagId, YldTagId, StmtsTagId, PragmasTagId, PragmaxTagId, InclTagId, ExclTagId, IncTagId, DecTagId, IncludeTagId, ImportTagId, ImportasTagId, FromimportTagId, ImportexceptTagId, ExportTagId, ExportexceptTagId, CommentTagId, DiscardTagId, TryTagId, RaiseTagId, UnpackdeclTagId, AssumeTagId, AssertTagId, InvariantTagId, CallstrlitTagId, InfixTagId, PrefixTagId, HcallTagId, StaticstmtTagId, BindTagId, MixinTagId, UsingTagId, AsmTagId, DeferTagId, AlwaysTagId}
 
 type
@@ -265,7 +265,7 @@ type
     OrdinalT = (ord(OrdinalTagId), "ordinal")  ## `ordinal` type
     PluginCallT = (ord(PluginCallTagId), "pluginCall")  ## the parked form of a **deferred plugin call**: a `.plugin` template invocation that answered `(deferexpansion)` because its arguments still mention type variables. `Y` is the template symbol, the rest are its sem-checked arguments. Having its own tag is what keeps it apart from the three other meanings of `(at …)` — subscript, explicit generic instantiation, generic type invocation — none of which a pass has to probe for any more. Whether it stands for a TYPE or a VALUE is deliberately NOT in the node: the template's declared return type says, `typedesc` meaning a type and anything else (`untyped` included) meaning a value
 
-proc rawTagIsNimonyType*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonyType*(raw: TagEnum): bool {.inline.} =
   raw in {ErrTagId, AtTagId, AndTagId, OrTagId, NotTagId, ProcTagId, FuncTagId, IteratorTagId, ConverterTagId, MethodTagId, MacroTagId, TemplateTagId, ObjectTagId, EnumTagId, ProctypeTagId, ITagId, UTagId, FTagId, CTagId, BoolTagId, VoidTagId, PtrTagId, ArrayTagId, VarargsTagId, StaticTagId, TupleTagId, ClosureTupleTagId, OnumTagId, AnumTagId, RefTagId, MutTagId, OutTagId, LentTagId, SinkTagId, OwnedTagId, NiltTagId, ConceptTagId, DistinctTagId, ItertypeTagId, RangetypeTagId, UarrayTagId, SetTagId, AutoTagId, SymkindTagId, TypekindTagId, TypedescTagId, UntypedTagId, TypedTagId, CstringTagId, PointerTagId, OrdinalTagId, PluginCallTagId}
 
 type
@@ -305,7 +305,7 @@ type
     DeferexpansionU = (ord(DeferexpansionTagId), "deferexpansion")  ## emitted by a template *plugin* as its entire output to say "I cannot answer while the argument still contains type variables — ask me again after instantiation". The compiler then parks the sem-checked call in the tree as `(pluginCall <template> <args>…)` instead of replacing it with an expansion. `subsGenericProc` substitutes into it like any other tree, and the instantiation's re-sem turns it back into a call, which drives the plugin again with concrete arguments. Rejected (a hard error) when no argument contains a generic parameter, which is what makes the retry well-founded
     NeedtypesU = (ord(NeedtypesTagId), "needtypes")  ## emitted by a template *plugin* as its entire output to ask the compiler for the declarations of the named symbols. The compiler appends them to the plugin's second input (`loadTypeDefinitions()`) and runs the plugin again. This is how a plugin resolves a nominal type: it arrives in the main input as an opaque `Symbol`, and a plugin runs in its own process with no way to look it up. Only what is asked for is shipped, so a plugin that never asks pays nothing. Requesting a symbol that was already provided is a hard error, which is what bounds the loop
 
-proc rawTagIsNimonyOther*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonyOther*(raw: TagEnum): bool {.inline.} =
   raw in {NilTagId, NotnilTagId, UncheckedTagId, KvTagId, VvTagId, RangeTagId, RangesTagId, ParamTagId, TypevarTagId, StaticTypevarTagId, StaticParamTagId, EfldTagId, FldTagId, GfldTagId, WhenTagId, ElifTagId, ElseTagId, TypevarsTagId, CaseTagId, OfTagId, StmtsTagId, ParamsTagId, PragmasTagId, EitherTagId, JoinTagId, UnpackflatTagId, UnpacktupTagId, CallargsTagId, ForcallTagId, ExceptTagId, FinTagId, DeferexpansionTagId, NeedtypesTagId}
 
 type
@@ -406,7 +406,7 @@ type
     EnableTraceP = (ord(EnableTraceTagId), "enableTrace")  ## `{.enableTrace.}` statement in the body of a memory management runtime's `nimTraceRef`: the runtime collects cycles, so the compiler lifts `=trace` and hooks refs for it (see `lib/std/system/orc.nim`)
     LinearObligationP = (ord(LinearObligationTagId), "linearObligation")  ## `{.linearObligation(x, i).}` or `{.linearObligation(x, i, "reason").}` statement: from here to the end of its statement list, `x` may only be written element-wise, at `x[i]` or `x[i ± c]` for an integer literal `c`, with one offset, through built-in indexing or a `system.linear` accessor; once `x` is written, no other element of it may be read. `derefs` reports a violation, with the reason, and drops the statement. The `std/parfor` plugin emits it for the variables a parallel `for` body shares: `derefs` knows the `var` parameters and `var T` results it cannot see
 
-proc rawTagIsNimonyPragma*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonyPragma*(raw: TagEnum): bool {.inline.} =
   raw in {CastTagId, CursorTagId, EmitTagId, UnionTagId, InlineTagId, NoinlineTagId, ClosureTagId, VarargsTagId, SelectanyTagId, AlignTagId, BitsTagId, NodeclTagId, RaisesTagId, UntypedTagId, MagicTagId, ImportcTagId, ImportcppTagId, DynlibTagId, ExportcTagId, HeaderTagId, ThreadvarTagId, GlobalTagId, DiscardableTagId, NoreturnTagId, BorrowTagId, NoSideEffectTagId, NodestroyTagId, LiftedTagId, PluginTagId, BycopyTagId, ByrefTagId, NoinitTagId, RequiresTagId, EnsuresTagId, AssumeTagId, AssertTagId, InvariantTagId, BuildTagId, FeatureTagId, StringTagId, ViewTagId, EstablishesBorrowTagId, ReadonlyViewTagId, IncompleteStructTagId, InjectTagId, GensymTagId, DirtyTagId, ErrorTagId, ReportTagId, TagsTagId, DeprecatedTagId, SideEffectTagId, KeepOverflowFlagTagId, SemanticsTagId, InheritableTagId, BaseTagId, PureTagId, FinalTagId, AcyclicTagId, PragmaTagId, PackedTagId, PassiveTagId, PushTagId, CallConvTagId, PopTagId, PassLTagId, PassCTagId, MethodsTagId, SizeTagId, UncheckedAccessTagId, UncheckedAssignTagId, ProfilerTagId, StacktraceTagId, GcsafeTagId, UsedTagId, CompileTagId, BundleTagId, SyncTagId, AssumeSyncTagId, InstructionTagId, IntrinsicTagId, RegisterTagId, StackTagId, AssemblerTagId, AlwaysInlineTagId, NakedTagId, InterruptTagId, ImportjsTagId, LinkTagId, IntdefineTagId, BooldefineTagId, StrdefineTagId, EnableTraceTagId, LinearObligationTagId}
 
 type
@@ -442,7 +442,7 @@ type
     CchoiceY = (ord(CchoiceTagId), "cchoice")  ## closed choice
     LabY = (ord(LabTagId), "lab")  ## label, target of a `jmp` instruction. Also a **Nimony** statement: `xelim` lowers short-circuit `and`/`or` chains to the flat `(if c (jmp L))` / `(lab L)` form (the two-target condition compiler, see `doc/internals/multi_join_ir.md`), which needs a merge label that is not an enclosing region's end — something `(block)`/`(break)` cannot express without one wrapper per merge
 
-proc rawTagIsNimonySym*(raw: TagEnum): bool {.inline.} =
+func rawTagIsNimonySym*(raw: TagEnum): bool {.inline.} =
   raw in {GvarTagId, TvarTagId, VarTagId, ParamTagId, ConstTagId, ResultTagId, GletTagId, TletTagId, LetTagId, CursorTagId, PatternvarTagId, TypevarTagId, StaticTypevarTagId, StaticParamTagId, EfldTagId, FldTagId, GfldTagId, ProcTagId, FuncTagId, IteratorTagId, ConverterTagId, MethodTagId, MacroTagId, TemplateTagId, TypeTagId, BlockTagId, ModuleTagId, CchoiceTagId, LabTagId}
 
 type
@@ -455,7 +455,7 @@ type
     SinkhH = (ord(SinkhTagId), "sinkh")
     TraceH = (ord(TraceTagId), "trace")
 
-proc rawTagIsHookKind*(raw: TagEnum): bool {.inline.} =
+func rawTagIsHookKind*(raw: TagEnum): bool {.inline.} =
   raw >= DestroyTagId and raw <= TraceTagId
 
 type
@@ -466,6 +466,6 @@ type
     ForbindF = (ord(ForbindTagId), "forbind")  ## bindings for a `for` loop but the loop itself is mapped to gotos
     KillF = (ord(KillTagId), "kill")  ## some.var is about to disappear (scope exit)
 
-proc rawTagIsControlFlowKind*(raw: TagEnum): bool {.inline.} =
+func rawTagIsControlFlowKind*(raw: TagEnum): bool {.inline.} =
   raw in {IteTagId, GraphTagId, ForbindTagId, KillTagId}
 

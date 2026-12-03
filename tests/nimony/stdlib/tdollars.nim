@@ -92,3 +92,5 @@ echo $single
 echo $Custom(value: 1)
 echo showOpen([6, 7])
 echo $(@[@[1], @[2]])
+let qc: cstring = "q\t"
+echo $(@[qc])

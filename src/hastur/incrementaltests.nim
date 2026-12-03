@@ -4,6 +4,7 @@
 import std / [syncio, os, osproc, strutils, times, algorithm, sequtils]
 
 import context
+import ".." / gear2 / modnames
 
 # ---- Incremental-build regression test ------------------------------------
 # `nifmake --report` prints a machine-readable summary of which commands
@@ -780,7 +781,8 @@ proc incrementalTests*() =
     writeFile pluginMain, "import std/[syncio, typetraits]\ntype D = distinct int\n" &
       "if $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
     # the plugin's executable and its sub-compile's nimcache, `<exe>_d`
-    let pluginExe = cwdStd & "-plugin" / "typetraits".addFileExt(ExeExt)
+    let pluginExe = cwdStd & "-plugin" / moduleSuffix(absolutePath("lib/std/deps/typetraits.nim"),
+      [absolutePath("lib"), absolutePath("src/lib"), absolutePath("src")]).addFileExt(ExeExt)
     let pluginCache = pluginExe & "_d"
     proc pluginParses(): seq[string] =
       result = @[]

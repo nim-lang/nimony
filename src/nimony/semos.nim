@@ -98,7 +98,7 @@ proc inStdcache*(config: NifConfig; f: string): bool =
   ## elsewhere.
   result = config.stdcachePath.len > 0 and isToolchainFile(f)
 
-proc parserFlags*(shared: bool): seq[string] =
+func parserFlags*(shared: bool): seq[string] =
   ## How nimony runs the parser: a file whose parse builds started from any
   ## directory share (`inStdcache`) gets its absolute path, any other one its
   ## path relative to the current directory, as the build's own nimcache
@@ -117,13 +117,15 @@ proc parsedPath*(dir, modname: string; shared: bool; ext = ".p.nif"): string =
   if not shared: result.add "." & uhashBase36(onRaiseQuit(os.getCurrentDir()))
   result.add ext
 
-proc pluginExePath*(config: NifConfig; src, name: string): string =
+proc pluginExePath*(config: NifConfig; src: string): string =
   ## Where the `{.plugin.}` built from `src` lives: a stdlib plugin in the
   ## stdlib cache, which every build with the same frontend key shares, any
   ## other one in this build's nimcache. `deps.pluginExe` decides the same.
+  ## Named after the module, not the file name: two plugins `a/p.nim` and
+  ## `b/p.nim` are two executables.
   let dir = if inStdcache(config, src): config.stdcachePath
             else: config.nifcachePath
-  result = dir / name.addFileExt(ExeExt)
+  result = dir / moduleSuffix(src, config).addFileExt(ExeExt)
 
 proc setupPaths*(config: var NifConfig) =
   config.paths.add stdlibDir()
@@ -183,12 +185,12 @@ proc toRelativePath*(f: string, dir: string): string =
   except:
     quit "FAILURE: cannot compute relative path " & f & " against " & dir
 
-proc joinPath*(head, tail: string): string = head / tail
+func joinPath*(head, tail: string): string = head / tail
 
 proc exec*(cmd: string) =
   if execShellCmd(cmd) != 0: quit("FAILURE: " & cmd)
 
-proc shellArgs*(args: string): string =
+func shellArgs*(args: string): string =
   ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
   ## options -- as shell words, each one quoted. The values are the user's
   ## (`-d:name=value`) and must reach the sub-compile verbatim, not be
@@ -228,7 +230,7 @@ func nativeHostArgs*(): string =
     when defined(android):
       result.add " --os:linux"
 
-proc renderCmd(exe: string; args: openArray[string]): string =
+func renderCmd(exe: string; args: openArray[string]): string =
   ## Diagnostics only. `execArgs` never hands this string to a shell.
   result = quoteShell(exe)
   for i in 0 ..< args.len:
@@ -310,7 +312,7 @@ type
     isSystem*: bool
     isCyclic*: bool ## `import m {.cyclic.}`
 
-proc moduleNameFromPath*(path: string): string =
+func moduleNameFromPath*(path: string): string =
   result = splitFile(path).name
 
 proc filenameVal*(n: var Cursor; res: var seq[ImportedFilename]; hasError: var bool; allowAs: bool) =
@@ -494,7 +496,7 @@ proc replaceSubs*(fmt, currentFile: string; config: NifConfig): string =
     ("${nifcache}", nifcache)])
   result = path.normalizedPath()
 
-proc globMatch(pat, s: string; pi = 0; si = 0): bool =
+func globMatch(pat, s: string; pi = 0; si = 0): bool =
   ## `*` matches any run of characters, `?` exactly one.
   var pi = pi
   var si = si
@@ -757,7 +759,7 @@ proc runValidatorOnPlugin(config: NifConfig; nf, checkCache: string) =
   if checkCode != 0: return
   exec quoteShell(v) & " --nimcache:" & quoteShell(checkCache) & " " & quoteShell(nf)
 
-proc pluginDepFile*(exefile: string): string =
+func pluginDepFile*(exefile: string): string =
   ## The source files the last build of the plugin `exefile` read: inputs of
   ## the next build's `pluginbuild` node (#2785), the depfile pattern.
   exefile & ".deps.nif"
@@ -875,7 +877,7 @@ type
     nextName: string    ## the gensym hint, or ""
     deps: seq[string]   ## the `(dependency …)` paths
 
-proc isSidecar(o: PluginOutput; n: Cursor): bool =
+func isSidecar(o: PluginOutput; n: Cursor): bool =
   n.kind == TagLit and
     tagName(o.buf.tags, n.cursorTagId) in [UnusedNameTag, DependencyTag]
 
@@ -1030,21 +1032,20 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
     if additionalInput.len > 0: bifPluginInput(additionalInput, firstName)
     else: ""
 
-  let p = splitFile(pluginName)
+  let nf = resolveFile(c.g.config.paths, getFile(info), pluginName)
+  let pluginExe = pluginExePath(c.g.config, nf)
+  ensurePlugin(c.g.config, nf, pluginExe)
+  if nf notin c.pluginSources: c.pluginSources.add nf
   let checksumA =
     if pluginAdditionalInput.len > 0:
       "_" & computeChecksum(pluginAdditionalInput)
     else:
       ""
-  let basename = c.g.config.nifcachePath / p.name & "_" &
+  let basename = c.g.config.nifcachePath / splitFile(pluginExe).name & "_" &
     computeChecksum(pluginInput) & checksumA
   let inputFile = basename & ".in.nif"
   let outputFile = basename & ".out.nif"
   let inputFileB = basename & ".types.nif"
-  let nf = resolveFile(c.g.config.paths, getFile(info), pluginName)
-  let pluginExe = pluginExePath(c.g.config, nf, p.name)
-  ensurePlugin(c.g.config, nf, pluginExe)
-  if nf notin c.pluginSources: c.pluginSources.add nf
 
   try:
     writeFileIfChanged(inputFile, pluginInput)
@@ -1111,7 +1112,7 @@ proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: H
 const
   writeNifModuleSuffix* = "wriwhv7qv"
 
-proc evalCacheDir*(c: SemContext): string =
+func evalCacheDir*(c: SemContext): string =
   ## The nimcache of the builds that compile-time evaluation in this module
   ## runs, one per module, beside its other artifacts (as a macro plugin's
   ## `<stem>.host`). Such a build runs while the build of this module goes on

@@ -145,7 +145,7 @@ type
 
 proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: var EnumTypeState)
 
-proc sizeToBaseType(c: var SemContext; size: int): Cursor =
+func sizeToBaseType(c: var SemContext; size: int): Cursor =
   ## Maps a `{.size: X.}` value in bytes to the corresponding integer type.
   ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64.
   case size
@@ -906,7 +906,7 @@ proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; con
   else:
     dest.shrink before
 
-proc isPointerTypeClass(n: Cursor): bool {.inline.} =
+func isPointerTypeClass(n: Cursor): bool {.inline.} =
   result = n.typeKind == TypekindT and
     n.childCursor.typeKind in {RefT, PtrT, PointerT, CstringT, ProctypeT}
 

@@ -793,7 +793,7 @@ proc processMethods(c: var Context) =
         else:
           vt[].methods[idx] = fn
 
-proc registerClass(c: var Context; cls: SymId; inThisModule: bool) =
+func registerClass(c: var Context; cls: SymId; inThisModule: bool) =
   for i in 0 ..< c.classes.len:
     if c.classes[i][0] == cls:
       # inThisModule must be "sticky" so do not always overwrite this value:

@@ -788,8 +788,15 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
       if owner == c.thisModuleSuffix:
         let res = tryLoadSym(sym)
         # A field / enum field resolves to a symbol of its own, but its decl
-        # is a part of the type's, which travels with the type.
-        if res.status == LacksNothing and res.decl.symKind notin {FldY, EfldY}:
+        # is a part of the type's, which travels with the type. An enum field
+        # can be used without its type (`(block: eb)`): push the enum, which
+        # it names as its own type.
+        if res.status == LacksNothing and res.decl.symKind == EfldY:
+          let typ = asLocal(res.decl).typ
+          if typ.kind == Symbol: stack.add typ.symId
+        # A module is imported by the sub-compile, never declared (an ident
+        # `system` also finds the module).
+        elif res.status == LacksNothing and res.decl.symKind notin {FldY, ModuleY}:
           var deps = newSeq[SymId]()
           collectSymDefs(res.decl, inlineDefs)
           var d = res.decl

@@ -35,11 +35,14 @@ proc setExitProc*(p: proc () {.nimcall.}) {.inline.} =
 
 proc runExitProc() =
   ## Runs the registered exit callback at most once. Taking and clearing the
-  ## hook first keeps a handler that calls `quit` from re-entering it.
+  ## hook first keeps a handler that calls `quit` from re-entering it. A
+  ## handler's `setProgramResult` does not change the exit status, as in Nim 2.
   let p = gExitProc
   gExitProc = nil
   if p != nil:
+    let res = programResult
     p()
+    programResult = res
 
 proc nimFlushStdStreams*() {.exportc: "nimFlushStdStreams".} =
   ## Runs registered exit handlers, then flushes the buffered standard streams.

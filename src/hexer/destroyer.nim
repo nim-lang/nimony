@@ -139,13 +139,13 @@ proc labelIdOf(n: Cursor): LabelId =
   assert n.kind in {Symbol, SymbolDef}, "lab/jmp operand is not a symbol"
   LabelId(uint32(n.symId))
 
-proc createNestedScope(kind: ScopeKind; parent: var Scope; info: NifLineInfo;
+func createNestedScope(kind: ScopeKind; parent: var Scope; info: NifLineInfo;
                        label = NoLabel): Scope =
   Scope(label: label,
     kind: kind, destroyOps: @[], info: info, parent: addr(parent),
     isTopLevel: false)
 
-proc createEntryScope(info: NifLineInfo): Scope =
+func createEntryScope(info: NifLineInfo): Scope =
   Scope(label: NoLabel,
     kind: Other, destroyOps: @[], info: info, parent: nil,
     isTopLevel: true)

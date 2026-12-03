@@ -173,7 +173,7 @@ proc callCanRaise*(typeCache: var TypeCache; n: Cursor): bool =
   # now pragmas follow:
   result = hasPragma(fnType, RaisesP)
 
-proc loopVarArg(call: Cursor): Cursor =
+func loopVarArg(call: Cursor): Cursor =
   ## The `(haddr forLoopVar)` of a corofor's `(call iter args...
   ## (haddr forLoopVar) (haddr cell))`: the second to last argument, a
   ## structural invariant of the corofor producers (iterinliner and
@@ -371,7 +371,7 @@ proc emitFinsDownTo(c: var Context; dest: var TokenBuf; stopAt: int) =
     replicateFin c, dest, i
     dec i
 
-proc catchingFrame(c: Context): int =
+func catchingFrame(c: Context): int =
   ## Index of the `try` whose handler catches a raise thrown here, or -1 when
   ## nothing does and the raise leaves the routine.
   result = -1

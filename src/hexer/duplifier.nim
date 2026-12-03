@@ -136,7 +136,7 @@ proc isLastRead(c: var Context; n: Cursor): bool =
 const
   ConstructingExprs = CallKinds + {OconstrX, NewobjX, AconstrX, TupconstrX, TupX, NewrefX}
 
-proc constructsValue*(n: Cursor; derefConstructs = true): bool =
+func constructsValue*(n: Cursor; derefConstructs = true): bool =
   var n = n
   while true:
     case n.exprKind
@@ -394,7 +394,7 @@ proc isFirstAsgn(c: Context; le, ri: Cursor): bool =
   result = le.kind == Symbol and le.symId in c.unassigned and
     not containsSym(ri, le.symId)
 
-proc isSimpleExpression(n: var Cursor): bool =
+func isSimpleExpression(n: var Cursor): bool =
   ## expressions that can be returned safely
   case n.kind
   of Symbol, UIntLit, StrLit, IntLit, FloatLit, CharLit, DotToken, Ident:
@@ -848,7 +848,9 @@ proc trExplicitCopy(c: var Context; n: var Cursor; op: AttachedOp) =
         n.into:
           tr c, n, DontCare
       else:
-        tr c, n, DontCare
+        # `dest: var T`: a hook-less copy is a bitwise copy into the location
+        copyIntoKind c.dest, HderefX, info:
+          tr c, n, DontCare
       tr c, n, DontCare
       c.dest.addParRi(n.endInfo)
 
@@ -916,6 +918,11 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
       trExplicitWasMoved c, n
     of TraceX:
       trExplicitTrace c, n
+    of EmoveX:
+      # `ensureMove` implies no runtime operation, and in `.nodestroy` an
+      # assignment is a bitwise copy: drop the annotation.
+      n.into:
+        trOnlyEssentials c, n
     of NoExpr:
       case n.stmtKind
       of LocalDecls:
@@ -999,7 +1006,7 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
         DefaultobjX, DefaulttupX, DefaultdistinctX, DelayX,
         Delay0X, SuspendX, ExprX, DoX, ArratX, TupatX, PlussetX,
         MinussetX, MulsetX, XorsetX, EqsetX, LesetX, LtsetX,
-        InsetX, CardX, EmoveX, InternalTypeNameX,
+        InsetX, CardX, InternalTypeNameX,
         InternalFieldPairsX, FailedX, IsX, EnvpX, KvX, ToClosureX, PluginCallX:
       # all other expression kinds: copy the head and recurse into the children
       copyInto c.dest, n:
@@ -1218,7 +1225,7 @@ proc isCursorField(c: var Context; objType, fieldKey: Cursor): bool =
   let decl = lookupFieldDecl(c.typeCache, objType, fieldKey.symId)
   result = not cursorIsNil(decl.typ) and hasPragma(decl.pragmas, CursorP)
 
-proc hasStaticPayload(n: Cursor): bool =
+func hasStaticPayload(n: Cursor): bool =
   ## True when a field of the object constructor `n` points at static
   ## storage, i.e. carries the `(addr (aconstr (uarray T) …))` payload
   ## `exprexec` emits for an evaluated const. Only the direct fields are
@@ -1330,7 +1337,7 @@ proc genOutOfMemPanic(c: var Context; ow: OwningTemp; info: NifLineInfo) =
         c.dest.addSymUse(pool.symId("panicOutOfMem.0." & SystemModuleSuffix), info)
     c.dest.addDotToken() # no else
 
-proc asksForNil(typ: Cursor): bool =
+func asksForNil(typ: Cursor): bool =
   ## Whether the allocation's own type spells `nil T` or `unchecked T`: the first
   ## is the destination asking to be handed the `nil` (sem stamps it there, see
   ## `sem.nilableAllocResult`), the second is what `lenientnils` stamps. Both mean

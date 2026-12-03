@@ -14,9 +14,10 @@ echo x
 var a = 0.09'f32
 echo a + 0.01'f32 == 0.09'f64 + 0.01'f64          # false
 
-# a folded arithmetic result keeps its f32 static type:
+# a folded arithmetic result keeps its f32 static type (widening it shows
+# the f32 rounding; a float64 0.1 would print `0.1`):
 let d = 0.09'f32 + 0.01'f32
-echo d
+echo float64(d)
 
 # operands the evaluator cannot reduce leave the expression alone rather
 # than reaching for the SemContext that hexer does not have:

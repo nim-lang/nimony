@@ -643,9 +643,10 @@ proc emit(conn: var HttpConn; m: var HttpMsg; body: openArray[char];
   if not noLength and not m.contains(hContentLength):
     m.addHeader(hContentLength, body.len)
   m.finish()
-  conn.sendHead(m)
-  if body.len > 0 and not dropBody:
-    conn.sendBody(body)
+  if dropBody:
+    conn.sendResponse(m, "")
+  else:
+    conn.sendResponse(m, body)
 
 proc prepare*(c: var HttpConnection; m: var HttpMsg; status: int) =
   ## Start a response into `m`: the status line, `Date`, `Server` and

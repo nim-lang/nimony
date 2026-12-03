@@ -966,7 +966,7 @@ func scanSpecial(s: openArray[char]; isNan, negative: var bool): int =
 
 # ── Eisel–Lemire ──────────────────────────────────────────────────────────
 
-proc clz64(x: uint64): int32 {.intrinsic: "Clz", noSideEffect.}
+func clz64(x: uint64): int32 {.intrinsic: "Clz".}
 
 func leadingZeros(x: uint64): int =
   ## For x != 0 (the portable `Clz` intrinsic is undefined at 0).

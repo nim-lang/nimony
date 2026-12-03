@@ -110,7 +110,7 @@ proc callConvKind*(c: Cursor): CallConv {.inline.} =
 
 # Read helpers:
 
-proc elementType*(n: Cursor): Cursor {.inline.} =
+func elementType*(n: Cursor): Cursor {.inline.} =
   ## First child of a (single-element) type node, e.g. the `T` of `(ptr T)`.
   ## In `nifcore`, `inc` past a `TagLit` head lands on the first body token.
   result = n
@@ -365,6 +365,6 @@ proc twoWayParts*(c: Cursor; cond, thenArm, elseArm: var Cursor): bool =
     if cc.hasMore: return
   result = true
 
-proc hasArm*(arm: Cursor): bool {.inline.} =
+func hasArm*(arm: Cursor): bool {.inline.} =
   ## Is `arm` (from `twoWayParts`) a real branch, not a missing or `.` else?
   not cursorIsNil(arm) and arm.hasMore and arm.kind != DotToken

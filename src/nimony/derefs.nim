@@ -355,7 +355,7 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
   else:
     result = false
 
-proc tupleHasBorrowedField(t: Cursor): bool =
+func tupleHasBorrowedField(t: Cursor): bool =
   ## `tuple[x: var int]`, or the `(lent K, var V)` an `mpairs` yields.
   result = false
   var f = t
@@ -586,7 +586,7 @@ proc trReturn(c: var Context; n: var Cursor) =
         else:
           skip n
 
-proc wantMutable(e: Expects): bool {.inline.} =
+func wantMutable(e: Expects): bool {.inline.} =
   e in {WantVarT, WantVarTResult, WantMutableT}
 
 proc trYield(c: var Context; n: var Cursor) =
@@ -736,9 +736,9 @@ proc boundCalleeHasSideEffect(c: var Context; callee: Cursor): bool =
 proc noteLocal(c: var Context; local: Local) =
   ## A let/var/const local of a routine that nothing references is an error,
   ## reported when the routine is done (`reportUnusedLocals`). Exempt: a
-  ## `(used)` local -- marked so, or declared by a template expansion -- `_`,
-  ## a compiler temporary, a `for` variable and the locals of a generic
-  ## instance, which is checked as its generic.
+  ## `(used)` local -- marked so, or declared by a template or macro
+  ## expansion -- `_`, a compiler temporary, a `for` variable and the locals
+  ## of a generic instance, which is checked as its generic.
   let name = local.name.symId
   c.typeCache.registerLocal(name, local.kind, local.typ, local.val)
   if c.r.inRoutine and local.kind in {LetY, VarY, ConstY, CursorY} and
@@ -1498,7 +1498,7 @@ proc trStmtListExpr(c: var Context; n: var Cursor; outerE: Expects;
       else:
         tr c, n, WantT
 
-proc fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
+func fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
   if k in {MutT, OutT, LentT}:
     (if outerE == WantForwarding: WantVarTResult else: WantVarT)
   else:

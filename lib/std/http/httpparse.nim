@@ -51,12 +51,12 @@ const
     ## stray CR there is how a request gets smuggled past one parser and into
     ## another.
 
-proc skipSpaces*(buf: openArray[char]): int =
+func skipSpaces*(buf: openArray[char]): int =
   ## Past any spaces and tabs. Never fails; may return `0`.
   result = 0
   while result < buf.len and buf[result] in Spaces: inc result
 
-proc parseCrLf*(buf: openArray[char]): int =
+func parseCrLf*(buf: openArray[char]): int =
   ## Past a CRLF. A bare LF is accepted because too much of the world emits
   ## it; a bare CR is not, since it is the classic request-smuggling seam.
   if buf.len == 0: return ParseIncomplete
@@ -66,14 +66,14 @@ proc parseCrLf*(buf: openArray[char]): int =
   if buf[1] != '\n': return ParseBad
   result = 2
 
-proc parseToken*(buf: openArray[char]): int =
+func parseToken*(buf: openArray[char]): int =
   ## The length of the leading run of `tchar`, which is also the token: it is
   ## `buf`'s first `result` bytes.
   result = 0
   while result < buf.len and buf[result] in TokenChars: inc result
   if result == 0: return ParseBad
 
-proc parseUntil*(buf: openArray[char]; stop: char): int =
+func parseUntil*(buf: openArray[char]; stop: char): int =
   ## The length up to but not including `stop`.
   var j = 0
   while j < buf.len:
@@ -83,7 +83,7 @@ proc parseUntil*(buf: openArray[char]; stop: char): int =
     inc j
   result = ParseIncomplete
 
-proc parseUntilEol*(buf: openArray[char]): int =
+func parseUntilEol*(buf: openArray[char]): int =
   ## The length up to but not including the CR or LF that ends the line.
   var j = 0
   while j < buf.len:
@@ -95,7 +95,7 @@ proc parseUntilEol*(buf: openArray[char]): int =
 
 # ---------------------------------------------------------- request line ---
 
-proc parseMethod*(tags: HttpTags; buf: openArray[char]; meth: var TagId): int =
+func parseMethod*(tags: HttpTags; buf: openArray[char]; meth: var TagId): int =
   ## A method name followed by one space.
   let n = parseToken(buf)
   if n < 0: return n
@@ -105,7 +105,7 @@ proc parseMethod*(tags: HttpTags; buf: openArray[char]; meth: var TagId): int =
   if meth.uint32 == 0'u32: return ParseBad   # extension methods are not served
   result = n + 1
 
-proc parseVersion*(buf: openArray[char]; v: var TagId): int =
+func parseVersion*(buf: openArray[char]; v: var TagId): int =
   ## `HTTP/1.1`, `HTTP/1.0`, or `HTTP/2`.
   const Prefix = "HTTP/"
   if buf.len < Prefix.len + 1: return ParseIncomplete
@@ -148,14 +148,14 @@ proc parseRequestLine*(buf: openArray[char]; m: var HttpMsg): int =
 
 # --------------------------------------------------------------- headers ---
 
-proc valueIsTagged(h: TagId): bool {.inline.} =
+func valueIsTagged(h: TagId): bool {.inline.} =
   ## Whether this header's value is worth resolving to a tag. Only the ones a
   ## server tests on every request: turning `keep-alive` into a tag here is
   ## what makes the test downstream an integer compare.
   h == tag(hConnection) or h == tag(hTransferEncoding) or
   h == tag(hContentEncoding)
 
-proc parseContentLength(buf: openArray[char]; n: var int): bool =
+func parseContentLength(buf: openArray[char]; n: var int): bool =
   ## Digits to an integer. Parsed once, here, so nothing downstream ever
   ## re-reads them and a non-numeric length is refused at the door rather than
   ## being interpreted differently by the next hop.
@@ -216,7 +216,7 @@ proc parseHeaderLine*(buf: openArray[char]; m: var HttpMsg): int =
 
 # --------------------------------------------------------- response line ---
 
-proc parseStatus*(buf: openArray[char]; status: var int): int =
+func parseStatus*(buf: openArray[char]; status: var int): int =
   ## Exactly three digits, as RFC 9112 requires, and within 100..599. A code
   ## outside that range is not an extension we do not know about, it is a
   ## malformed response.
@@ -230,7 +230,7 @@ proc parseStatus*(buf: openArray[char]; status: var int): int =
   status = n
   result = 3
 
-proc parseReason*(buf: openArray[char]): int =
+func parseReason*(buf: openArray[char]): int =
   ## The reason phrase: spaces, tabs and printable bytes up to the line end.
   ## Looser than `parseUntilEol` in allowing HTAB, which RFC 9112 permits
   ## here, and it is a response we are reading rather than one we are serving.
@@ -284,14 +284,14 @@ const
     ## Chunk extensions are parsed only to be skipped; nothing reads them.
   MaxTrailerCount* = 16
 
-proc hexDigit(c: char): int {.inline.} =
+func hexDigit(c: char): int {.inline.} =
   case c
   of '0'..'9': ord(c) - ord('0')
   of 'a'..'f': ord(c) - ord('a') + 10
   of 'A'..'F': ord(c) - ord('A') + 10
   else: -1
 
-proc parseChunkSize*(buf: openArray[char]; size: var int): int =
+func parseChunkSize*(buf: openArray[char]; size: var int): int =
   ## `1*HEXDIG [ chunk-ext ] CRLF`. Consumes up to the chunk's first data byte
   ## and sets `size` — `0` for the last chunk.
   ##
@@ -326,7 +326,7 @@ proc parseChunkSize*(buf: openArray[char]; size: var int): int =
   let eol = parseCrLf(toOpenArray(buf, j, buf.len - 1))
   result = if eol < 0: eol else: j + eol
 
-proc parseTrailerEnd*(buf: openArray[char]): int =
+func parseTrailerEnd*(buf: openArray[char]): int =
   ## Skip the trailer section after the last chunk, and the blank line that
   ## ends it. Consumes everything up to and including that blank line.
   ##
@@ -426,7 +426,7 @@ type
     ## and there is nothing to fix up.
     pos*: int
 
-proc findHeadEnd*(sc: var HeadScanner; buf: openArray[char]): int =
+func findHeadEnd*(sc: var HeadScanner; buf: openArray[char]): int =
   ## The length of the head including the blank line that ends it, or
   ## `ParseIncomplete` if it has not arrived yet, or `ParseBad` once the head
   ## is over `MaxHeadLen`.

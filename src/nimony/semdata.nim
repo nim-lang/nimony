@@ -46,7 +46,7 @@ type
       ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
-proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
+func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const
@@ -114,6 +114,7 @@ type
   ForwardDecl* = object
     ## A routine declared without a body, waiting for its implementation.
     sym*: SymId
+    kind*: SymKind ## only an implementation of the same kind matches it
     info*: NifLineInfo
     scope*: Scope ## where it is declared; only an implementation in the
       ## same scope matches it
@@ -219,8 +220,8 @@ type
       ## sibling declaration with nothing pointing back at `T`.
     includeStack*: seq[string]
     templCallInfos*: seq[NifLineInfo]
-      ## call sites of the template expansions being semchecked, innermost
-      ## last; `instantiationInfo` reads the top
+      ## call sites of the template and macro expansions being semchecked,
+      ## innermost last; `instantiationInfo` reads the top
     lookedUpLocals*: HashSet[SymId]
       ## the symbols of this module's scopes a lookup resolved: the unused
       ## check of derefs (`noteLocal`) counts them as used. The tree is no

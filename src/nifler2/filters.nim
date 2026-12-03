@@ -28,7 +28,7 @@ type
     rd: int
     fromFile: bool
 
-proc readLine(r: var LineReader; line: var string): bool =
+func readLine(r: var LineReader; line: var string): bool =
   line.setLen 0
   if r.fromFile:
     if r.rd >= r.s.len: return false
@@ -167,7 +167,7 @@ proc boolArg(ctx: var FilterContext; n: Cursor; name: string; pos: int;
 
 const Whitespace = {' ', '\t', '\v', '\r', '\n', '\f'}
 
-proc strip(s: string; leading, trailing: bool): string =
+func strip(s: string; leading, trailing: bool): string =
   var a = 0
   var b = s.len - 1
   if leading:
@@ -221,13 +221,13 @@ const
   LineContinuationOprs = {'+', '-', '*', '/', '\\', '<', '>', '^',
                           '|', '%', '&', '$', '@', '~', ','}
 
-proc at(p: TmplParser; i: int): char {.inline.} =
+func at(p: TmplParser; i: int): char {.inline.} =
   ## Nim's `p.x[j]` one past the end reads the string's terminator.
   if i < p.x.len: p.x[i] else: '\0'
 
-proc spacesN(n: int): string {.inline.} = spaces(max(n, 0))
+func spacesN(n: int): string {.inline.} = spaces(max(n, 0))
 
-proc newLine(p: var TmplParser) =
+func newLine(p: var TmplParser) =
   p.outp.add repeat(')', p.emitPar)
   p.emitPar = 0
   if p.line > 1: p.outp.add "\n"
@@ -235,7 +235,7 @@ proc newLine(p: var TmplParser) =
     p.outp.add spacesN(2)
     p.pendingExprLine = false
 
-proc scanPar(p: var TmplParser; d: int) =
+func scanPar(p: var TmplParser; d: int) =
   var i = d
   while i < p.x.len:
     case p.x[i]
@@ -248,10 +248,10 @@ proc scanPar(p: var TmplParser; d: int) =
     else: discard
     inc i
 
-proc withInExpr(p: TmplParser): bool {.inline.} =
+func withInExpr(p: TmplParser): bool {.inline.} =
   p.par > 0 or p.bracket > 0 or p.curly > 0
 
-proc hexByte(c: char): string =
+func hexByte(c: char): string =
   const HexChars = "0123456789ABCDEF"
   result = ""
   result.add HexChars[ord(c) shr 4]
@@ -418,7 +418,7 @@ type
     filtReplace = "replace"
     filtStrip = "strip"
 
-proc getFilter(name: string): FilterKind =
+func getFilter(name: string): FilterKind =
   result = filtNone
   for i in low(FilterKind) .. high(FilterKind):
     if cmpIgnoreStyle(name, $i) == 0:
@@ -460,7 +460,7 @@ proc evalPipe(ctx: var FilterContext; n: Cursor; input: var LineReader) =
   else:
     applyFilter ctx, n, input
 
-proc containsShebang(s: string; i: int): bool =
+func containsShebang(s: string; i: int): bool =
   if i+1 < s.len and s[i] == '#' and s[i+1] == '!':
     var j = i + 2
     while j < s.len and s[j] in Whitespace: inc j

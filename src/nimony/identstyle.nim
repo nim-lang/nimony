@@ -31,7 +31,7 @@ var
   styleGroups: Table[StrId, seq[StrId]]
   styleHighWaterMark: int = 0  # number of `pool.strings` entries already grouped
 
-proc normalizeStyleIdent*(s: string): string =
+func normalizeStyleIdent*(s: string): string =
   ## Nim 2 identifier normalization: keep s[0] as-is, lowercase the rest and
   ## drop underscores. Empty string maps to empty.
   result = newStringOfCap(s.len)
@@ -43,7 +43,7 @@ proc normalizeStyleIdent*(s: string): string =
     elif ch >= 'A' and ch <= 'Z': result.add chr(ord(ch) + (ord('a') - ord('A')))
     else: result.add ch
 
-proc normalizeStyleFull*(s: string): string =
+func normalizeStyleFull*(s: string): string =
   ## Fully case-insensitive normalization (matches Nim's `cmpIgnoreStyle`):
   ## drops underscores and lowercases every character.
   result = newStringOfCap(s.len)

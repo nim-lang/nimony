@@ -256,6 +256,22 @@ proc sendBody*(c: var HttpConn; body: openArray[char];
     c.w.write body
     c.w.flush()
 
+proc sendResponse*(c: var HttpConn; m: HttpMsg; body: openArray[char];
+                   dl = never) {.passive, raises.} =
+  ## A complete response in one flush: the head is serialized into the
+  ## writer's buffer and the body is appended to it, so a small response is
+  ## one `send` instead of `sendHead` + `sendBody` (two syscalls). A body
+  ## large enough to cross the writer's flush threshold still goes out on its
+  ## own, as it should.
+  let need = headLen(m)
+  if need <= 0: raise ValueError
+  if writeHead(c.w.scratch(need), 0, m) != need:
+    raise BugError
+  c.budget(dl)
+  if body.len > 0:
+    c.w.write body
+  c.w.flush()
+
 proc sendChunk*(c: var HttpConn; data: openArray[char];
                 dl = never) {.passive, raises.} =
   ## One chunk. An empty `data` is *not* written: a zero-length chunk is the
@@ -286,8 +302,7 @@ proc respond*(c: var HttpConn; status: int; body: openArray[char];
   m.addHeader(hContentLength, body.len)
   m.addHeader(hConnection, vKeepAlive)
   m.finish()
-  sendHead(c, m, dl)
-  sendBody(c, body, dl)
+  sendResponse(c, m, body, dl)
 
 # ------------------------------------------------------------ keep-alive ---
 

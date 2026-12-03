@@ -245,7 +245,7 @@ type
     pendingPtrs: int  ## how many locals are still lkPtrPending
     sawStore: bool
 
-proc roleOf(m: Matcher; s: SymId): LocalKind =
+func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
 
 proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
@@ -303,7 +303,7 @@ proc invariantBase(n: Cursor; assigned: HashSet[SymId]): bool =
   else:
     result = false
 
-proc knownIndex(plan: LoopPlan; isym: SymId): int =
+func knownIndex(plan: LoopPlan; isym: SymId): int =
   ## `isym`'s slot in `plan.indexes`, or -1.
   result = -1
   for i in 0 ..< plan.indexes.len:
@@ -795,7 +795,7 @@ type
     loadName: string        ## the per-iteration `(f 128)` load local
     derefCount: int         ## total `(deref P)` occurrences over all trees
 
-proc sameIndexInfo(a, b: VecIndex): bool =
+func sameIndexInfo(a, b: VecIndex): bool =
   a.invSym == b.invSym and (a.invSym != SymId(0) or a.invLit == b.invLit)
 
 type
@@ -819,7 +819,7 @@ type
     accNames: seq[array[2, string]] ## per reduction: partial sum per slot
     unrolled: bool
 
-proc freshName(e: var Emitter; kind: string): string =
+func freshName(e: var Emitter; kind: string): string =
   ## A broadcast or accumulator slot is a local of the loop being vectorized,
   ## so its name is a local's: `<ident>.<disamb>`. (The module-level intrinsic
   ## decls are the ones that need a module suffix; `vecSuffix` names those.)
