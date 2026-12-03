@@ -10,7 +10,7 @@
 # included from llvmcodegen.nim
 # Generates LLVM IR types from Leng types.
 
-proc integralBitsLLVM(t: Cursor; c: LLVMCode): int {.inline.} =
+func integralBitsLLVM(t: Cursor; c: LLVMCode): int {.inline.} =
   let res = intVal(t)
   if res == -1: c.bits else: int(res)
 
@@ -597,7 +597,7 @@ proc genTypeDefBodyLLVM(c: var LLVMCode; body: var Cursor): LLType =
   else:
     result = nil
 
-proc typeDefByName(c: var LLVMCode; name: string): int =
+func typeDefByName(c: var LLVMCode; name: string): int =
   ## Index of `name` in c.module.typeDefs, or -1. Linear scan: type count is small.
   for i, nt in c.module.typeDefs:
     if nt.name == name: return i
