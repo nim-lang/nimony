@@ -73,9 +73,9 @@ func `$`*[T: tuple](x: T): string =
   var count = 0
   var named = false
   for name, value in fieldPairs(x):
-    # `fieldPairs` invents `Field1`, `Field2`, ... for unnamed tuple fields;
+    # `fieldPairs` invents `Field0`, `Field1`, ... for unnamed tuple fields;
     # suppress those so the output matches Nim's tuple syntax.
-    let synthetic = name == "Field" & $(count + 1)
+    let synthetic = name == "Field" & $count
     inc count
     if not synthetic:
       named = true

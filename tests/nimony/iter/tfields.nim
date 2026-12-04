@@ -42,3 +42,8 @@ for name, f1, f2 in fieldPairs(o, o2):
 var tup = (x: cstring"abc", y: 123, z: true)
 for name, f in fieldPairs(tup):
   print name, f
+
+# unnamed tuple: positional names start at `Field0`, as in Nim
+var anon = (cstring"def", 456)
+for name, f in fieldPairs(anon):
+  print name, f
