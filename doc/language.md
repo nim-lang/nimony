@@ -2810,6 +2810,21 @@ raw view would skip that copy. `string` is such a container:
   poke(toOpenArray(b))    # Error: the same
   ```
 
+A variable bound to such a view keeps the property. The binding itself is
+allowed and so is every read, but a write through the variable, or through
+another variable it is copied to, is rejected:
+
+  ```nim
+  var view = b.toOpenArray()   # fine
+  echo view[0]                 # fine
+  view[0] = 'X'                # Error: cannot mutate view
+  ```
+
+A view built on top of such a view is no more writable than it is:
+`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
+returned as one. Code that fills a `string` in place takes a `var string` and
+writes through the string's own operations.
+
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
 
@@ -3921,9 +3936,6 @@ without any further overloads and `put` might not take ownership of `k` if
 `k` already exists in the table. Sink parameters enable an affine type system,
 not a linear type system.
 
-`sink T` is written in prefix form only: `sink (int, int)` is a type, but
-`(int, int).sink` is not a valid type construction.
-
 The employed static analysis is limited and only concerned with local variables;
 however, object and tuple fields are treated as separate entities:
 
@@ -4652,7 +4664,7 @@ A type `A` satisfies a concept when every requirement, read as a call, resolves 
 
 Some consequences of this rule:
 
-- `int8` satisfies `Stringable` even though `$` is only declared for `int64`: the call `$(x)` widens the argument.
+- An argument may widen to meet a requirement: if only `proc f(x: int64)` is visible, `int8` still satisfies a concept that requires `f(x: Self)`.
 - A `var Self` parameter is only met by a candidate that takes a `var` parameter, and a plain `Self` parameter cannot be passed to a `var` parameter.
 - A `func` requirement is met by a `func`, by a `proc` marked `noSideEffect`, or by a `template`; a `proc` requirement is met by any of these plus a `proc`.
 - An `iterator` requirement is only met by an iterator.

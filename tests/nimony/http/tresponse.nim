@@ -7,7 +7,7 @@ let hApiKey = registerHeader(tags, "x-api-key")   # the header this test indexes
 
 let poolSizeAtInit = tags.pool.tags.len
 
-var wbuf = default(array[4096, char])
+var wbuf = newString(4096)
 
 proc parseAll(s: string; m: var HttpMsg): int =
   parseResponseHead(toOpenArray(s, 0, s.len - 1), m)

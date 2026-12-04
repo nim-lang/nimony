@@ -202,3 +202,266 @@ block: # correctly rounded decimal -> float64, no `strtod`
   assert cast[int64](ret) == 0x7FEFFFFFFFFFFFFF'i64
   assert parseBiggestFloat("1e309", ret) == 5
   assert ret.classify == fcInf
+
+block: # parseBin
+  var num: int = 0
+  assert parseBin("", num) == 0
+  assert num == 0
+  assert parseBin("0100_1110_0110_1001_1110_1101", num) == 29
+  assert num == 5138925
+  assert parseBin("3", num) == 0
+  assert num == 5138925
+  var num8: int8 = 0
+  assert parseBin("0b_0100_1110_0110_1001_1110_1101", num8) == 32
+  assert num8 == 0b1110_1101'i8
+  assert parseBin("0b_0100_1110_0110_1001_1110_1101", num8, 3, 9) == 9
+  assert num8 == 0b0100_1110'i8
+  var num8u: uint8 = 0
+  assert parseBin("0b_0100_1110_0110_1001_1110_1101", num8u) == 32
+  assert num8u == 237
+  var num64: int64 = 0
+  assert parseBin("0100111001101001111011010100111001101001", num64) == 40
+  assert num64 == 336784608873
+  assert parseBin("xx0b101", num, start = 2) == 5
+  assert num == 5
+
+block: # parseOct
+  var num: int = 0
+  assert parseOct("", num) == 0
+  assert num == 0
+  assert parseOct("0o23464755", num) == 10
+  assert num == 5138925
+  assert parseOct("8", num) == 0
+  assert num == 5138925
+  var num8: int8 = 0
+  assert parseOct("0o_1464_755", num8) == 11
+  assert num8 == -19
+  assert parseOct("0o_1464_755", num8, 3, 3) == 3
+  assert num8 == 102
+  var num8u: uint8 = 0
+  assert parseOct("1464755", num8u) == 7
+  assert num8u == 237
+  var num64: int64 = 0
+  assert parseOct("2346475523464755", num64) == 16
+  assert num64 == 86216859871725
+  assert parseOct("x77", num, start = 1) == 2
+  assert num == 0o77
+
+block: # parseIdent
+  var ident = "old"
+  assert parseIdent("", ident) == 0
+  assert ident == "old"
+  assert parseIdent("_foo1 bar", ident) == 5
+  assert ident == "_foo1"
+  assert parseIdent("1foo", ident) == 0
+  assert ident == "_foo1"
+  assert parseIdent("x abc", ident, start = 2) == 3
+  assert ident == "abc"
+  assert parseIdent("Hello World") == "Hello"
+  assert parseIdent("Hello World", 1) == "ello"
+  assert parseIdent("Hello World", 5) == ""
+  assert parseIdent("Hello World", 6) == "World"
+
+block: # parseChar
+  var c = 'x'
+  assert parseChar("", c) == 0
+  assert c == 'x'
+  assert parseChar("abc", c) == 1
+  assert c == 'a'
+  assert parseChar("abc", c, start = 2) == 1
+  assert c == 'c'
+  assert parseChar("abc", c, start = 3) == 0
+  assert c == 'c'
+
+block: # skipWhitespace and skip
+  assert skipWhitespace(" \t\v\r\n\fx") == 6
+  assert skipWhitespace("") == 0
+  assert skipWhitespace("x \t", start = 1) == 2
+  assert skip("abc", "ab") == 2
+  assert skip("abc", "abc") == 3
+  assert skip("abc", "abd") == 0
+  assert skip("abc", "") == 0
+  assert skip("abc", "bc", start = 1) == 2
+  assert skip("abc", "ab", start = 1) == 0
+
+block: # parseUntil
+  var token = "old"
+  assert parseUntil("Hello World", token, {'W', 'o', 'r'}) == 4
+  assert token == "Hell"
+  assert parseUntil("Hello World", token, {'W'}) == 6
+  assert token == "Hello "
+  assert parseUntil("Hello World", token, 'W') == 6
+  assert token == "Hello "
+  assert parseUntil("Hello World", token, 'o') == 4
+  assert token == "Hell"
+  assert parseUntil("Hello World", token, 'o', 2) == 2
+  assert token == "ll"
+  assert parseUntil("Hello World", token, "Wor") == 6
+  assert token == "Hello "
+  assert parseUntil("Hello World", token, "Wor", 2) == 4
+  assert token == "llo "
+  assert parseUntil("Hello World", token, "xyz") == 11
+  assert token == "Hello World"
+  assert parseUntil("Hello", token, "") == 5
+  assert token == "Hello"
+
+block: # parseInt
+  var num: int = 0
+  assert parseInt("123", num) == 3
+  assert num == 123
+  assert parseInt("-123", num) == 4
+  assert num == -123
+  assert parseInt("xx-42", num, start = 2) == 3
+  assert num == -42
+  assert parseInt("12x", num) == 2
+  assert num == 12
+  assert parseInt("x", num) == 0
+  assert num == 12
+
+block: # string float wrappers
+  var f: float = 0.0
+  assert parseFloat("xx1.5", f, start = 2) == 3
+  assert f == 1.5
+  assert parseFloat("2.25x", f) == 4
+  assert f == 2.25
+  var bf: float64 = 0.0
+  assert parseBiggestFloat("xx3.5", bf, start = 2) == 3
+  assert bf == 3.5
+  assert parseBiggestFloat("4.75x", bf) == 4
+  assert bf == 4.75
+
+block: # string wrappers and skipIgnoreCase
+  assert skipIgnoreCase("CAPlow", "cap") == 3
+  assert skipIgnoreCase("xxCAP", "cap", start = 2) == 3
+  assert skipIgnoreCase("CAPlow", "cow") == 0
+  var i64 = 0'i64
+  assert parseBiggestInt("xx-42", i64, start = 2) == 3
+  assert i64 == -42
+  var u64 = 0'u64
+  assert parseBiggestUInt("xx42", u64, start = 2) == 2
+  assert u64 == 42'u64
+
+block: # skipWhile and parseWhile
+  assert skipWhile("aaab", {'a'}) == 3
+  assert skipWhile("aaab", {'a'}, 2) == 1
+  assert skipWhile("aaab", {'b'}) == 0
+  var token = "old"
+  assert parseWhile("aaab", token, {'a'}) == 3
+  assert token == "aaa"
+  assert parseWhile("xaaab", token, {'a'}, start = 1) == 3
+  assert token == "aaa"
+  assert parseWhile("aaab", token, {'b'}) == 0
+  assert token == ""
+
+block: # captureBetween
+  assert captureBetween("Hello World", 'e') == "llo World"
+  assert captureBetween("Hello World", 'e', 'r') == "llo Wo"
+  assert captureBetween("xxHello", 'H', start = 2) == "ello"
+  assert captureBetween("xxHello", 'H', 'l', start = 2) == "e"
+  assert captureBetween("Hello", 'z') == ""
+  assert captureBetween("", 'x') == ""
+
+block: # parseSaturatedNatural
+  var value = -1
+  assert parseSaturatedNatural("848", value) == 3
+  assert value == 848
+  value = -1
+  assert parseSaturatedNatural("+1_000_000", value) == 10
+  assert value == 1_000_000
+  value = -1
+  assert parseSaturatedNatural("9223372036854775808", value) == 19
+  assert value == high(int)
+  value = -1
+  assert parseSaturatedNatural("18446744073709551616", value) == 20
+  assert value == high(int)
+  value = -1
+  assert parseSaturatedNatural("abc", value) == 0
+  assert value == -1
+  value = -1
+  assert parseSaturatedNatural("xx12", value, start = 2) == 2
+  assert value == 12
+
+block: # parseUInt
+  var value = uint(7)
+  assert parseUInt("3450", value) == 4
+  assert value == 3450'u
+  assert parseUInt("xx3450", value, start = 2) == 4
+  assert value == 3450'u
+  assert parseUInt("18446744073709551615", value) == 20
+  assert value == high(uint)
+  value = uint(7)
+  assert parseUInt("18446744073709551616", value) == -20
+  assert value == 7'u
+  assert parseUInt("-5", value) == -2
+  assert value == 7'u
+  assert parseUInt("abc", value) == 0
+  assert value == 7'u
+
+block: # parseSize
+  var size = 0'i64
+  assert parseSize("1  b", size) == 4
+  assert size == 1
+  assert parseSize("1k", size) == 2
+  assert size == 1000
+  assert parseSize("1 kib", size) == 5
+  assert size == 1024
+  assert parseSize("1.23GiB", size) == 7
+  assert size == 1320702444
+  assert parseSize("0.001k", size) == 6
+  assert size == 1
+  assert parseSize("0.0004k", size) == 7
+  assert size == 0
+  assert parseSize("0.0006k", size) == 7
+  assert size == 1
+  assert parseSize("1  ", size) == 1
+  assert size == 1
+  assert parseSize("1  B/s", size) == 4
+  assert size == 1
+  assert parseSize("1 kX", size) == 3
+  assert size == 1000
+  assert parseSize("1j", size) == 1
+  assert size == 1
+  assert parseSize("1 jib", size) == 2
+  assert size == 1
+  assert parseSize("1G/h", size, true) == 2
+  assert size == 1073741824
+  size = 42
+  assert parseSize("-1b", size) == 0
+  assert size == 42
+  assert parseSize("abc", size) == 0
+  assert size == 42
+  assert parseSize(" 12", size) == 0
+  assert size == 42
+  assert parseSize("9223372036854775807", size) == 19
+  assert size == int64.high
+
+block: # interpolatedFragments
+  var frags: seq[tuple[kind: InterpolatedKind, value: string]] = @[]
+  try:
+    for k, v in interpolatedFragments("  $this is ${an{  example}}  $$"):
+      frags.add((k, v))
+  except ErrorCode as e:
+    assert e == ValueError
+  assert frags.len == 6
+  assert frags[0].kind == ikStr and frags[0].value == "  "
+  assert frags[1].kind == ikVar and frags[1].value == "this"
+  assert frags[2].kind == ikStr and frags[2].value == " is "
+  assert frags[3].kind == ikExpr and frags[3].value == "an{  example}"
+  assert frags[4].kind == ikStr and frags[4].value == "  "
+  assert frags[5].kind == ikDollar and frags[5].value == "$"
+
+  var raised = false
+  try:
+    for k, v in interpolatedFragments("$"):
+      discard
+  except ErrorCode as e:
+    raised = e == ValueError
+  assert raised
+
+  raised = false
+  try:
+    for k, v in interpolatedFragments("${unclosed"):
+      discard
+  except ErrorCode as e:
+    raised = e == ValueError
+  assert raised

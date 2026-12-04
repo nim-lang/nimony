@@ -96,7 +96,6 @@ type
     inSemiStmtList*: int   ## `( stmt; stmt )` nesting, as in parser.nim
     sigs*: OptSigs         ## see `OptSigs`
     sections: seq[NiflerKind] ## the tag a declaration fans out into: var/let/param/...
-    lastSection: NiflerKind ## the section opened most recently, popped or not
     infos: seq[NifLineInfo] ## see `pushInfo`
     wrapFields: seq[bool]  ## whether a multi-name field is wrapped in `stmts`
     pool*: Pool            ## the literals pool the cells intern into
@@ -117,7 +116,7 @@ proc openParser*(src, filename: string; pool: Pool; tags: TagPool): Parser =
                   arena: initArena(), first: nil, last: nil,
                   file: pool.filenames.getOrIncl(filename),
                   currInd: 0, indStack: @[],
-                  inPragma: 0, sections: @[], lastSection: VarL, wrapFields: @[],
+                  inPragma: 0, sections: @[], wrapFields: @[],
                   pool: pool, tags: tags,
                   failed: false, errLine: 0, errCol: 0, errMsg: "")
   next result.lex, result.tok
@@ -134,7 +133,7 @@ proc finish*(p: var Parser): TokenBuf =
   result = nifcore.createTokenBuf(1024, p.pool, p.tags)
   flatten(result, p.first, p.pool)
 
-proc info*(p: Parser): NifLineInfo {.inline.} =
+func info*(p: Parser): NifLineInfo {.inline.} =
   NifLineInfo(file: p.file, line: p.tok.line, col: p.tok.col)
 
 # --------------------------------------------------------------- diagnostics
@@ -149,7 +148,7 @@ const
   NestableStmts = {tkIf, tkWhile, tkCase, tkTry, tkFor, tkBlock, tkAsm, tkProc,
                    tkFunc, tkIterator, tkMacro, tkType, tkConst, tkWhen, tkVar}
 
-proc prettyTok*(t: Token): string =
+func prettyTok*(t: Token): string =
   ## `prettyTok` in `compiler/lexer.nim`.
   case t.kind
   of KeywordLow..KeywordHigh: "keyword " & $t.kind
@@ -163,7 +162,7 @@ proc prettyTok*(t: Token): string =
     if t.s.len > 0: t.s else: $t.kind
   else: t.s
 
-proc errorAt*(p: var Parser; line, col: int; msg: string) =
+func errorAt*(p: var Parser; line, col: int; msg: string) =
   ## The first syntax error ends the parse. Recovery would mean bailing out of
   ## an arbitrarily deep recursion, and the generated code cannot: there are no
   ## exceptions in this runtime and no notation for a recovery production. So
@@ -193,24 +192,24 @@ proc reportFailure*(p: Parser) =
   echo p.lex.filename, "(", p.errLine, ", ", p.errCol + 1, ") Error: ", p.errMsg
   quit 1
 
-proc error*(p: var Parser; msg: string) =
+func error*(p: var Parser; msg: string) =
   ## `parMessage`: at the current token.
   errorAt p, p.tok.line, p.tok.col, msg
 
-proc lexError*(p: var Parser; msg: string) =
+func lexError*(p: var Parser; msg: string) =
   ## `lexMessage`: at the lexer's position, the end of the current token.
   errorAt p, p.lex.lineNumber, p.lex.pos - p.lex.lineStart, msg
 
-proc expectedTok(p: var Parser; spelling: string) =
+func expectedTok(p: var Parser; spelling: string) =
   lexError p, "expected: '" & spelling & "', but got: '" & prettyTok(p.tok) & "'"
 
-proc identExpected*(p: var Parser) =
+func identExpected*(p: var Parser) =
   error p, "identifier expected, but got '" & prettyTok(p.tok) & "'"
 
-proc exprExpected*(p: var Parser) =
+func exprExpected*(p: var Parser) =
   error p, "expression expected, but found '" & prettyTok(p.tok) & "'"
 
-proc ruleError*(p: var Parser; rule: string; misplaced: bool) =
+func ruleError*(p: var Parser; rule: string; misplaced: bool) =
   ## Nothing in `rule` starts with the current token. parser.nim has no such
   ## single place: the message is whichever check of the hand-written
   ## procedure the token trips first. For a token that could start the rule
@@ -258,20 +257,20 @@ proc ruleError*(p: var Parser; rule: string; misplaced: bool) =
     if misplaced: indentError p
     else: exprExpected p
 
-proc strictListEnd*(p: var Parser) =
+func strictListEnd*(p: var Parser) =
   ## See `strictListEnd` in the grammar.
   if indClass(p) == icEq and p.tok.kind != tkEof: identExpected p
 
-proc strictListStart*(p: var Parser) =
+func strictListStart*(p: var Parser) =
   ## An indented token that cannot start the list at all.
   if indClass(p) == icGt and p.tok.kind != tkEof: identExpected p
 
-proc enumListEnd*(p: var Parser) =
+func enumListEnd*(p: var Parser) =
   ## `parseEnum` loops on `validInd` and calls `parseSymbol` on whatever is
   ## there.
   if indClass(p) in {icNoInd, icGt} and p.tok.kind != tkEof: identExpected p
 
-proc paramStart*(p: var Parser) =
+func paramStart*(p: var Parser) =
   ## `parseParamList`'s messages for a token that starts no parameter.
   if p.tok.kind in {tkSymbol, tkAccent, tkParRi}: discard
   elif p.tok.kind == tkVar:
@@ -281,62 +280,62 @@ proc paramStart*(p: var Parser) =
   else:
     error p, "expected closing ')'"
 
-proc accentEnd*(p: var Parser) =
+func accentEnd*(p: var Parser) =
   if p.tok.kind != tkAccent: identExpected p
 
-proc listEnd*(p: var Parser; close: TokKind) =
+func listEnd*(p: var Parser; close: TokKind) =
   ## See `listEnd` in the grammar. A pragma ends in `.}` or `}`.
   if p.tok.kind != close and p.tok.kind != tkEof and
       not (close == tkCurlyDotRi and p.tok.kind == tkCurlyRi):
     exprExpected p
 
-proc missingEquals*(p: var Parser) =
+func missingEquals*(p: var Parser) =
   ## A routine without a body followed by an indented line.
   if indClass(p) == icGt and p.tok.kind notin {tkComment, tkEof}:
     error p, "invalid indentation, maybe you forgot a '=' at " & p.lex.filename &
              "(" & $p.prevEndLine & ", " & $(p.prevEndCol + 1) & ") ?"
 
-proc requireFields*(p: var Parser; m: Mark) =
+func requireFields*(p: var Parser; m: Mark) =
   if p.last == m.prev: identExpected p      # nothing written since the mark
 
-proc funcType*(p: var Parser) =
+func funcType*(p: var Parser) =
   if p.prevKind != tkFunc:
     error p, "func keyword is not allowed in type descriptions, use proc with {.noSideEffect.} pragma instead"
 
-proc stmtListEnd*(p: var Parser) =
+func stmtListEnd*(p: var Parser) =
   ## `parseStmt`'s block loop ends on these; any other token at the block's
   ## indentation is handed to `complexOrSimpleStmt`, which finds nothing.
   if indClass(p) == icEq and p.tok.kind notin {tkCurlyRi, tkParRi, tkCurlyDotRi,
       tkBracketRi, tkElse, tkElif, tkEof}:
     exprExpected p
 
-proc requireExcept*(p: var Parser; m: Mark) =
+func requireExcept*(p: var Parser; m: Mark) =
   if p.last == m.prev: error p, "expected 'except'"
 
-proc noIndHere*(p: var Parser) =
+func noIndHere*(p: var Parser) =
   if p.tok.indent >= 0: error p, errInvalidIndentation
 
-proc blockNameEnd*(p: var Parser) =
+func blockNameEnd*(p: var Parser) =
   if p.tok.kind != tkColon: identExpected p
 
-proc tupleEnd*(p: var Parser) =
+func tupleEnd*(p: var Parser) =
   if p.prevKind == tkComma and p.tok.kind notin {tkParRi, tkEof}: exprExpected p
 
-proc indentError*(p: var Parser) =
+func indentError*(p: var Parser) =
   error p, errInvalidIndentation
 
-proc getTok*(p: var Parser) =
+func getTok*(p: var Parser) =
   if p.tok.kind != tkEof:
     p.prevKind = p.tok.kind
     p.prevEndLine = p.lex.lineNumber
     p.prevEndCol = p.lex.pos - p.lex.lineStart
     next p.lex, p.tok
 
-proc expect*(p: var Parser; k: TokKind) =
+func expect*(p: var Parser; k: TokKind) =
   if p.tok.kind == k: getTok p
   else: expectedTok p, $k
 
-proc expect*(p: var Parser; k: TokKind; s: string) =
+func expect*(p: var Parser; k: TokKind; s: string) =
   ## The spelling matters for the operators the grammar names literally
   ## (`'->'` in `paramListArrow`).
   if p.tok.kind == k and p.tok.s == s: getTok p
@@ -355,28 +354,28 @@ proc expectLeaf*(p: var Parser; k: TokKind; s: string) =
   if p.tok.kind == k and p.tok.s == s: emitLeaf p
   else: expectedTok p, s
 
-proc indClass*(p: Parser): IndClass =
+func indClass*(p: Parser): IndClass =
   if p.tok.indent < 0 or p.inPragma > 0: icNoInd
   elif p.tok.indent < p.currInd: icLt
   elif p.tok.indent == p.currInd: icEq
   else: icGt
 
-proc checkInd*(p: var Parser; allowed: set[IndClass]) =
+func checkInd*(p: var Parser; allowed: set[IndClass]) =
   if indClass(p) notin allowed:
     error p, errInvalidIndentation
 
-proc afterOperator*(p: var Parser) =
+func afterOperator*(p: var Parser) =
   ## `simpleExprAux` after it consumed a binary operator: `flexComment` and
   ## `optPar`.
   if p.tok.kind == tkComment and indClass(p) in {icNoInd, icGt}: getTok p
   if indClass(p) == icLt: indentError p
 
-proc pushInd*(p: var Parser) =
+func pushInd*(p: var Parser) =
   checkInd p, {icGt}
   p.indStack.add p.currInd
   p.currInd = p.tok.indent
 
-proc pushIndAny*(p: var Parser) =
+func pushIndAny*(p: var Parser) =
   ## `withInd` without the `realInd` assertion: the indentation becomes the
   ## current token's whatever that is, including -1 for a token that is not
   ## first on its line. `semiStmtList` is the one place `parser.nim` does
@@ -385,7 +384,7 @@ proc pushIndAny*(p: var Parser) =
   p.indStack.add p.currInd
   p.currInd = p.tok.indent
 
-proc popInd*(p: var Parser) =
+func popInd*(p: var Parser) =
   if p.indStack.len > 0:
     p.currInd = p.indStack[p.indStack.len-1]
     p.indStack.setLen p.indStack.len - 1
@@ -397,25 +396,25 @@ proc popInd*(p: var Parser) =
 # lexer computes them too -- and are lifted to the parser here only because
 # the generated code spells them `name(p)`.
 
-proc noSpaceBefore*(p: Parser): bool {.inline.} =
+func noSpaceBefore*(p: Parser): bool {.inline.} =
   ## `f(x)` is a call, `f (x)` a command.
   tsLeading notin p.tok.spacing
 
-proc isUnary*(p: Parser): bool {.inline.} = isUnary(p.tok)
-proc isSigilLike*(p: Parser): bool {.inline.} = isSigilLike(p.tok)
+func isUnary*(p: Parser): bool {.inline.} = isUnary(p.tok)
+func isSigilLike*(p: Parser): bool {.inline.} = isSigilLike(p.tok)
 
-proc dotLikeOps*(p: Parser): bool {.inline.} =
+func dotLikeOps*(p: Parser): bool {.inline.} =
   ## `nimPreviewDotLikeOps`: `a.?b` would parse as a field access rather than
   ## as an infix operator. nifler does not define it, so a dot-like operator
   ## is an ordinary infix operator -- `a.?b.c` is `(infix .? a (dot b c))` --
   ## and the answer is `false`.
   false
 
-proc inTypeDesc*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func inTypeDesc*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `parser.nim`'s `if mode == pmTypeDesc` in `commandParam`.
   mode == pmTypeDesc
 
-proc parIsTuple*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func parIsTuple*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `parser.nim`'s `identOrLiteral` takes `'('` to the comma-separated
   ## `exprColonEqExprList` in a type, and to `parsePar` -- which also accepts a
   ## statement list, an assignment and a `do` block -- everywhere else. Both
@@ -423,14 +422,14 @@ proc parIsTuple*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## which one `'('` opens.
   mode in {pmTypeDesc, pmTypeDef}
 
-proc inOrOut*(p: Parser): bool {.inline.} =
+func inOrOut*(p: Parser): bool {.inline.} =
   ## `parseGenericParam`'s `of tkIn, tkOut:` -- the variance markers of
   ## `MyPtr[out T]`. The grammar spells the operand as `KEYW` so that the
   ## keyword is *emitted* as the prefix operator's name, which a terminal
   ## would not be; this narrows `KEYW` back to the two that are meant.
   p.tok.kind in {tkIn, tkOut}
 
-proc pragmaOnPrimary*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func pragmaOnPrimary*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `simpleExprAux`'s `if p.tok.tokType == tkCurlyDotLe and (p.tok.indent < 0
   ## or realInd(p)) and mode == pmNormal`. The indentation half is spelled in
   ## the grammar; this is the mode half. `pmTrySimple` counts because
@@ -438,7 +437,7 @@ proc pragmaOnPrimary*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## before it looks for the pragma.
   mode in {pmNormal, pmTrySimple}
 
-proc isTypedefOperand*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func isTypedefOperand*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `parseTypeDescKAux`'s `isTypedef`: after `ref`/`ptr`/`distinct` in a type
   ## *definition*, an `object` or `tuple` operand brings a whole declaration
   ## with it -- `type T = ref object` and its indented field list -- while
@@ -447,7 +446,7 @@ proc isTypedefOperand*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## dispatched the keyword is already consumed.
   mode == pmTypeDef and p.tok.kind in {tkObject, tkTuple}
 
-proc typeOperandFollows*(p: Parser): bool {.inline.} =
+func typeOperandFollows*(p: Parser): bool {.inline.} =
   ## `parseTypeDescKAux`'s `not isOperator(p.tok) and isExprStart(p)`: what
   ## makes `ptr` in `SomeInteger | ptr | pointer` a *bare* `ptr` rather than
   ## the prefix of `(prefix | pointer)`. The `isExprStart` half is the
@@ -458,7 +457,7 @@ proc typeOperandFollows*(p: Parser): bool {.inline.} =
                     tkIsnot, tkNot, tkOf, tkAs, tkFrom, tkDotDot, tkAnd,
                     tkOr, tkXor}
 
-proc commandStart*(p: Parser): bool {.inline.} =
+func commandStart*(p: Parser): bool {.inline.} =
   ## `parser.nim`'s guard on `primarySuffix`'s command branch. The token set is
   ## the one its `case` lists, which is narrower than FIRST(commandParam):
   ## `not`, `if`, `addr` and friends can start an expression but not a
@@ -473,14 +472,14 @@ proc commandStart*(p: Parser): bool {.inline.} =
                    tkTuple, tkObject, tkProc, tkParLe, tkBracketLe, tkCurlyLe} and
     (isUnary(p.tok) or p.tok.kind notin {tkOpr, tkDotDot})
 
-proc commandAllowed*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func commandAllowed*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `parser.nim`'s `commandExpr` returns its operand untouched when the mode
   ## is `pmTrySimple`, so in that mode a command is not a suffix at all. That
   ## is what leaves `echo a, b` for `exprStmt` to parse as one command with two
   ## parameters, instead of `(cmd echo a)` followed by a stray comma.
   mode != pmTrySimple
 
-proc suffixStart*(p: Parser): bool {.inline.} =
+func suffixStart*(p: Parser): bool {.inline.} =
   ## `parser.nim`'s `primarySuffix` loop guard, which the grammar cannot spell:
   ## a suffix continues on the same line, and a `.` may also open a
   ## continuation line that is indented at least as far as the line the primary
@@ -489,7 +488,7 @@ proc suffixStart*(p: Parser): bool {.inline.} =
   ## that already spans lines.
   p.tok.indent < 0 or (p.tok.kind == tkDot and p.tok.indent >= p.currInd)
 
-proc getPrecedence*(p: Parser): int {.inline.} =
+func getPrecedence*(p: Parser): int {.inline.} =
   ## `parseOperators` loops while `opPrec >= limit and p.tok.indent < 0 and
   ## not isUnary(p.tok)`. The unary test lives here rather than in the
   ## generator's `binary(...)`, because "a unary operator has no infix
@@ -497,7 +496,7 @@ proc getPrecedence*(p: Parser): int {.inline.} =
   ## climbing. Without it `echo $kind, "a"` parsed as `(infix $ echo kind)`
   ## and then stalled on the comma.
   if isUnary(p.tok): -10 else: getPrecedence(p.tok)
-proc isRightAssoc*(p: Parser): bool {.inline.} = isRightAssoc(p.tok)
+func isRightAssoc*(p: Parser): bool {.inline.} = isRightAssoc(p.tok)
 
 # --------------------------------------------------------------- the tree
 #
@@ -507,15 +506,15 @@ proc isRightAssoc*(p: Parser): bool {.inline.} = isRightAssoc(p.tok)
 # `p.first` when the rule began with nothing written. Every rewrite below is
 # some re-linking of that chain: nothing is moved, copied or re-read.
 
-proc mark*(p: Parser): Mark {.inline.} =
+func mark*(p: Parser): Mark {.inline.} =
   Mark(prev: p.last, info: p.info, sigs: p.sigs)
 
-proc discardUnused*(m: Mark) {.inline.} = discard
+func discardUnused*(m: Mark) {.inline.} = discard
   ## A mark the rule turned out not to need. The generator emits one per
   ## alternative because it cannot know, before it has seen the whole
   ## alternative, whether a tag will claim it.
 
-proc since(p: Parser; m: Mark): Node {.inline.} =
+func since(p: Parser; m: Mark): Node {.inline.} =
   ## The first node written since `m`, `nil` if none was.
   if m.prev == nil: p.first else: m.prev.next
 
@@ -538,7 +537,7 @@ proc cutTo(p: var Parser; m: Mark) =
 proc newNode(p: var Parser; payload: NifToken; info: NifLineInfo): Node {.inline.} =
   alloc(p.arena, payload, info)
 
-proc tagId*(k: NiflerKind): TagId {.inline.} =
+func tagId*(k: NiflerKind): TagId {.inline.} =
   ## The master tag pool is seeded in `TagEnum` order, so a tag's id is its
   ## ordinal and no string is ever hashed to find it.
   TagId(ord(k))
@@ -570,7 +569,7 @@ proc wrap*(p: var Parser; m: Mark; tag: NiflerKind) =
   ## Retroactively make everything from `m` a `(tag ...)` node.
   wrapAt p, m, tag, m.info
 
-proc openNode(p: Parser): Mark {.inline.} =
+func openNode(p: Parser): Mark {.inline.} =
   ## The other spelling of `wrapAt`, for a layout that *builds* a node rather
   ## than claiming one the rule wrote: everything appended between this and
   ## the matching `closeNode` becomes the node's children.
@@ -628,22 +627,15 @@ proc setExportMarker*(p: var Parser; m: Mark) =
   # does not write it -- bridge.nim emits the marker with `addRaw " x"`.
   emitIdent p, "x", m.info
 
-proc pushSection*(p: var Parser; tag: NiflerKind) =
+func pushSection*(p: var Parser; tag: NiflerKind) =
   p.sections.add tag
-  p.lastSection = tag
 
-proc pushLastSection*(p: var Parser) =
-  ## `using`: nifler's section is one variable that nothing restores, and
-  ## `nkUsingStmt` does not set it -- a `using` gets the tag of whatever
-  ## section was opened last in the module. Nothing downstream reads that tag,
-  ## but a byte-identical tree has to have it.
-  p.sections.add p.lastSection
-proc popSection*(p: var Parser) = p.sections.setLen p.sections.len - 1
-proc section(p: Parser): NiflerKind =
+func popSection*(p: var Parser) = p.sections.setLen p.sections.len - 1
+func section(p: Parser): NiflerKind =
   if p.sections.len > 0: p.sections[^1] else: VarL
 
-proc pushFieldWrap*(p: var Parser; wrap: bool) = p.wrapFields.add wrap
-proc popFieldWrap*(p: var Parser) = p.wrapFields.setLen p.wrapFields.len - 1
+func pushFieldWrap*(p: var Parser; wrap: bool) = p.wrapFields.add wrap
+func popFieldWrap*(p: var Parser) = p.wrapFields.setLen p.wrapFields.len - 1
 
 proc takeTail(p: var Parser; m: Mark): seq[Node] =
   ## The trees written since `m`, unhooked from the chain and listed so a
@@ -719,7 +711,7 @@ proc joinIdents*(p: var Parser; m: Mark) =
   for k in kids: text.add p.pool.strings[strId(k)]
   emitIdent p, text, m.info
 
-proc inSemiStmtList*(p: Parser): bool {.inline.} =
+func inSemiStmtList*(p: Parser): bool {.inline.} =
   ## `parseStmt`'s `if p.inSemiStmtList > 0: result = simpleStmt(p)`: inside
   ## a parenthesised statement list a one-line body is the bare statement,
   ## not a `stmts` -- `(if a: b else: c)` is `(elif a b)`. The counter is not
@@ -741,7 +733,7 @@ proc stmtListExprLayout*(p: var Parser; m: Mark) =
 
 proc addParams(p: var Parser; c: Node; info: NifLineInfo)
 
-proc rhsMode*(mode: PrimaryMode): PrimaryMode {.inline.} =
+func rhsMode*(mode: PrimaryMode): PrimaryMode {.inline.} =
   ## The mode of an operator's right operand. `simpleExprAux` turns
   ## `pmTrySimple` into `pmNormal` after the first primary, and
   ## `parseOperators` turns `pmTypeDef` into `pmTypeDesc` -- so
@@ -902,7 +894,7 @@ proc doLayout*(p: var Parser; m: Mark; atBody: bool) =
     p.append kids[4]
     closeNode p, d, DoL, info
 
-proc routineBodyAllowed*(p: Parser; mode: PrimaryMode): bool {.inline.} =
+func routineBodyAllowed*(p: Parser; mode: PrimaryMode): bool {.inline.} =
   ## `parseProcExpr(p, mode != pmTypeDesc, ...)`: in a type `proc (): int = x`
   ## has no body -- the `= x` is the declaration's default value.
   mode != pmTypeDesc
@@ -950,11 +942,11 @@ proc wrapSection*(p: var Parser; m: Mark) =
   ## `let`s of a tuple unpacking, which bridge.nim writes without a position.
   wrapAt p, m, p.section, NoLineInfo
 
-proc pushInfo*(p: var Parser) =
+func pushInfo*(p: var Parser) =
   ## The position of the current token, for a node built after its keyword
   ## is consumed -- `parseRoutine` creates the routine node at `proc`.
   p.infos.add p.info
-proc popInfo*(p: var Parser) = p.infos.setLen p.infos.len - 1
+func popInfo*(p: var Parser) = p.infos.setLen p.infos.len - 1
 
 proc moveLastToMark*(p: var Parser; m: Mark) =
   ## `for x in it` and `let (a, b) = v`: nifler writes the iterated or
@@ -1026,12 +1018,12 @@ proc routineLayout*(p: var Parser; m: Mark; keyword: NiflerKind) =
   emitEmpty p
   p.append kids[7]
   closeNode p, x, keyword, info
-proc hexVal(c: char): uint64 {.inline.} =
+func hexVal(c: char): uint64 {.inline.} =
   if c <= '9': uint64(ord(c) - ord('0'))
   elif c <= 'F': uint64(ord(c) - ord('A') + 10)
   else: uint64(ord(c) - ord('a') + 10)
 
-proc floatValue(tok: Token): float64 =
+func floatValue(tok: Token): float64 =
   ## Nim's lexer leaves a float literal as text, so the conversion happens
   ## here. A base-16/8/2 literal that carries a float suffix is not a number
   ## in that base at all -- `0x3F800000'f32` names the *bit pattern* -- which

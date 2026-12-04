@@ -114,20 +114,20 @@ const
   # LineCommentColumn = 30
 
 
-proc initContext(): Context =
+func initContext(): Context =
   result = (spacing: 0, flags: {})
 
-proc initSrcGen(renderFlags: RenderFlags): SrcGen =
+func initSrcGen(renderFlags: RenderFlags): SrcGen =
   result = SrcGen(tokens: @[], indent: 0,
                    lineLen: 0, pos: 0, idx: 0, buf: "",
                    flags: renderFlags, pendingNL: -1,
                    pendingWhitespace: -1, inside: {},
                    )
 
-proc isErrNode*(n: Cursor): bool =
+func isErrNode*(n: Cursor): bool =
   n.isTagLit and (n.typeKind == ErrT or n.exprKind == ErrX)
 
-proc errPayload*(n: Cursor): Cursor =
+func errPayload*(n: Cursor): Cursor =
   ## First child of `(err …)`: the wrapped expression, or `.` if none was recorded.
   assert isErrNode(n)
   result = sub(n)
@@ -148,14 +148,14 @@ proc errMsgFromCursor*(n: Cursor): string =
 
 proc typeToString*(n: Cursor; renderFlags: RenderFlags = {}): string
 
-proc addTok(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
+func addTok(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
             isDef = false) =
   g.tokens.add RenderTok(kind: kind, length: int32(s.len), sym: sym, isDef: isDef)
   g.buf.add(s)
   if kind != tkSpaces:
     inc g.col, s.len
 
-proc addPendingNL(g: var SrcGen) =
+func addPendingNL(g: var SrcGen) =
   if g.pendingNL >= 0:
     when defined(nimpretty):
       let newlines = repeat("\n", clamp(g.pendingNewlineCount, 1, 3))
@@ -170,7 +170,7 @@ proc addPendingNL(g: var SrcGen) =
     addTok(g, tkSpaces, spaces(g.pendingWhitespace))
     g.pendingWhitespace = -1
 
-proc putNL(g: var SrcGen, indent: int) =
+func putNL(g: var SrcGen, indent: int) =
   if g.pendingNL >= 0: addPendingNL(g)
   else:
     addTok(g, tkSpaces, "\n")
@@ -185,31 +185,31 @@ when false:
     result = g.pendingNL >= 0 or (g.tokens.len > 0 and
                                   g.tokens[^1].kind == tkSpaces)
 
-proc putNL(g: var SrcGen) =
+func putNL(g: var SrcGen) =
   putNL(g, g.indent)
 
-proc optNL(g: var SrcGen, indent: int) =
+func optNL(g: var SrcGen, indent: int) =
   g.pendingNL = indent
   g.lineLen = indent
   g.col = g.indent
   when defined(nimpretty): g.pendingNewlineCount = 0
 
-proc optNL(g: var SrcGen) =
+func optNL(g: var SrcGen) =
   optNL(g, g.indent)
 
-proc indentNL(g: var SrcGen) =
+func indentNL(g: var SrcGen) =
   inc(g.indent, IndentWidth)
   g.pendingNL = g.indent
   g.lineLen = g.indent
 
-proc dedent(g: var SrcGen) =
+func dedent(g: var SrcGen) =
   dec(g.indent, IndentWidth)
   assert(g.indent >= 0)
   if g.pendingNL > IndentWidth:
     dec(g.pendingNL, IndentWidth)
     dec(g.lineLen, IndentWidth)
 
-proc put(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
+func put(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
          isDef = false) =
   if kind != tkSpaces:
     addPendingNL(g)
@@ -318,7 +318,7 @@ when false:
     result = false
 
 
-proc putWithSpace(g: var SrcGen; kind: TokType, s: string) =
+func putWithSpace(g: var SrcGen; kind: TokType, s: string) =
   put(g, kind, s)
   put(g, tkSpaces, Space)
 
@@ -351,7 +351,7 @@ proc gstmtsOrExpr(g: var SrcGen, n: var Cursor, c: Context) =
   else:
     gsub(g, n)
 
-proc gcomma(g: var SrcGen) =
+func gcomma(g: var SrcGen) =
   putWithSpace(g, tkComma, ",")
 
 proc mayAddExportMarker(g: var SrcGen, n: var Cursor) =
@@ -748,7 +748,7 @@ proc gsufx(g: var SrcGen, n: var Cursor) =
 
     skip n
 
-proc takeNumberType(g: var SrcGen, n: var Cursor, typ: string) =
+func takeNumberType(g: var SrcGen, n: var Cursor, typ: string) =
   var name = typ
   n.into:
     let size = n.intVal
@@ -1578,7 +1578,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
 
     of AddrX:
       n.into:
-        put(g, tkAddr, "addr")
+        putWithSpace(g, tkAddr, "addr")
         gsub(g, n)
 
     of DelayX:

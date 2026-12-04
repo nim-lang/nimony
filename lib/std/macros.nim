@@ -277,30 +277,22 @@ proc bindSym*(name: string; rule: BindSymRule = brClosed): NimNode {.magic: Bind
   ## candidates; with `brOpen` it will. If multiple symbols match, returns
   ## a `nnkClosedSymChoice` / `nnkOpenSymChoice` accordingly.
 
-proc newTree*(kind: NimNodeKind; children: openArray[NimNode]): NimNode =
+proc newTree*(kind: NimNodeKind; children: varargs[NimNode]): NimNode =
   result = newNimNode(kind)
   for c in children:
     result.kids.add c
 
-proc newCall*(fn: NimNode; args: openArray[NimNode]): NimNode =
+proc newCall*(fn: NimNode; args: varargs[NimNode]): NimNode =
   result = newNimNode(nnkCall)
   result.add fn
   for a in args:
     result.add a
 
-proc newCall*(fn: NimNode): NimNode =
-  result = newNimNode(nnkCall)
-  result.add fn
-
-proc newCall*(fn: string; args: openArray[NimNode]): NimNode =
+proc newCall*(fn: string; args: varargs[NimNode]): NimNode =
   result = newNimNode(nnkCall)
   result.add newIdentNode(fn)
   for a in args:
     result.add a
-
-proc newCall*(fn: string): NimNode =
-  result = newNimNode(nnkCall)
-  result.add newIdentNode(fn)
 
 proc newDotExpr*(a, b: NimNode): NimNode =
   newTree(nnkDotExpr, [a, b])
@@ -308,13 +300,10 @@ proc newDotExpr*(a, b: NimNode): NimNode =
 proc newColonExpr*(a, b: NimNode): NimNode =
   newTree(nnkExprColonExpr, [a, b])
 
-proc newStmtList*(stmts: openArray[NimNode]): NimNode =
+proc newStmtList*(stmts: varargs[NimNode]): NimNode =
   result = newNimNode(nnkStmtList)
   for s in stmts:
     result.add s
-
-func newStmtList*(): NimNode =
-  result = newNimNode(nnkStmtList)
 
 proc newBlockStmt*(label: NimNode; body: NimNode): NimNode =
   newTree(nnkBlockStmt, [label, body])

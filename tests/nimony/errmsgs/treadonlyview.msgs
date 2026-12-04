@@ -1,2 +1,7 @@
 tests/nimony/errmsgs/treadonlyview.nim(8, 6) Error: cannot pass b to var/out T parameter
 tests/nimony/errmsgs/treadonlyview.nim(9, 17) Error: cannot pass toOpenArray(b) to var/out T parameter
+tests/nimony/errmsgs/treadonlyview.nim(21, 3) Error: cannot pass lview to var/out T parameter
+tests/nimony/errmsgs/treadonlyview.nim(17, 3) Error: cannot mutate view; binding created here: tests/nimony/errmsgs/treadonlyview.nim(15, 27)
+tests/nimony/errmsgs/treadonlyview.nim(19, 8) Error: cannot mutate again; binding created here: tests/nimony/errmsgs/treadonlyview.nim(18, 15)
+tests/nimony/errmsgs/treadonlyview.nim(28, 23) Error: cannot borrow from toOpenArray(s, 0, 1)
+tests/nimony/errmsgs/treadonlyview.nim(32, 19) Error: cannot pass toOpenArray(s, 0, 3) to var/out T parameter

@@ -37,3 +37,8 @@ echo (1, "a") == (1, "a")
 echo (1, "a") == (1, "b")
 echo eqGeneric(xs, ys)
 echo eqGeneric(@[D("x")], @[D("y")])
+# `@` of an array whose index does not start at 0
+type Abc = enum ea, eb, ec
+let fromFour: array[4..5, int] = [1, 2]
+let fromB = [eb: 3, ec: 4]
+echo @fromFour == @[1, 2], " ", @fromB == @[3, 4], " ", @[-2: 5, -1: 6] == @[5, 6]

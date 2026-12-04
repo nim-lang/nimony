@@ -74,7 +74,7 @@ proc testTrailers =
   assert parseTrailerEnd(toOpenArray(many, 0, many.len - 1)) == ParseBad,
          "trailer count is capped"
 
-var wb = default(array[64, char])
+var wb = newString(64)
 
 proc rendered(n: int): string =
   result = ""
@@ -94,12 +94,13 @@ proc testWriteChunks =
 
   # Every buffer shorter than needed must refuse cleanly.
   for n in 0..<5:
-    assert writeLastChunk(toOpenArray(wb, 0, n - 1), 0) == WriteFull
+    var small = newString(n)
+    assert writeLastChunk(small, 0) == WriteFull
 
 proc testRoundTripAChunkedBody =
   # Build a chunked body the way the writer does, then walk it the way the
   # reader does, and check the pieces come back.
-  var enc = default(array[256, char])
+  var enc = newString(256)
   var j = 0
   let pieces = ["Hello", ", ", "world!"]
   for p in pieces:

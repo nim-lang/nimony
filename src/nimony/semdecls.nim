@@ -17,25 +17,38 @@ proc writtenSignature(n: Cursor): TokenBuf =
     result.takeTree n
   result.addParRi()
 
-proc addForwardDecl(c: var SemContext; symId: SymId; info: NifLineInfo; signature: sink TokenBuf) =
+proc addForwardDecl(c: var SemContext; symId: SymId; kind: SymKind; info: NifLineInfo;
+                    signature: sink TokenBuf) =
   ## Register a forward declaration candidate.
   c.forwardDeclsByName.mgetOrPut(symToIdent(symId), @[]).add c.forwardDecls.len
   # `currentScope` is the routine's parameter scope here
-  c.forwardDecls.add ForwardDecl(sym: symId, info: info, scope: c.currentScope.up,
+  c.forwardDecls.add ForwardDecl(sym: symId, kind: kind, info: info, scope: c.currentScope.up,
                                  signature: signature)
 
-proc findMatchingForwardDecl(c: var SemContext; symId: SymId; signature: Cursor): SymId =
-  ## Find the forward declaration of `symId` in the same scope written with
-  ## the same tokens.
+proc implementedForwardDecl(c: var SemContext; n: Cursor; kind: SymKind): SymId =
+  ## The forward declaration that the routine `n` of `kind`, at its name and
+  ## not checked yet, implements: one of `kind` in the current scope whose generic params,
+  ## params and return type are written with the same tokens.
   result = NoSymId
-  for i in c.forwardDeclsByName.getOrDefault(symToIdent(symId)):
+  var n = n
+  if n.isSymbolDef: return
+  let lit = takeIdent(n)
+  if lit == StrId(0) or not c.forwardDeclsByName.hasKey(lit): return
+  skip n # export marker
+  skip n # pattern
+  let inputSignature = n
+  for _ in 1..5: skip n # generic params, params, return type, pragmas, effects
+  if n.isDotToken: return # no body
+  var signature = writtenSignature(inputSignature)
+  for i in c.forwardDeclsByName.getOrDefault(lit):
     let fwd = c.forwardDecls[i].sym
-    if fwd != symId and fwd notin c.matchedForwardDecls and
-        c.forwardDecls[i].scope == c.currentScope.up and
-        sameTreesButIgnoreSymIds(readonlyCursorAt(c.forwardDecls[i].signature, 0), signature):
+    if fwd notin c.matchedForwardDecls and c.forwardDecls[i].kind == kind and
+        c.forwardDecls[i].scope == c.currentScope and
+        sameTreesButIgnoreSymIds(readonlyCursorAt(c.forwardDecls[i].signature, 0),
+                                 beginRead(signature)):
       return fwd
 
-proc nextSibling(n: Cursor): Cursor {.inline.} =
+func nextSibling(n: Cursor): Cursor {.inline.} =
   result = n
   skip result
 
@@ -77,14 +90,14 @@ proc processBodyStatements(c: var SemContext; dest: var TokenBuf; it: var Item;
         inc decl
         if decl.kind == SymbolDef: c.routine.resId = decl.symId
       endRead decl
-    elif isLastSon(it.n) and tailIsStmt:
+    elif isTailStmt(it.n) and tailIsStmt:
       # Then the body is a statement list, its last son included: it gets
       # the discard rule like every other statement.
       beforeLastSon = dest.len
       lastSonInfo = it.n.info
       semStmt c, dest, it.n, false
       it.typ = c.types.voidType
-    elif isLastSon(it.n):
+    elif isTailStmt(it.n):
       beforeLastSon = dest.len
       lastSonInfo = it.n.info
       # The last expression is the routine's result, so like `return` it is
@@ -244,7 +257,7 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
     # holds the plain element type
     discard semLocalType(c, dest, n)
 
-proc parseDefineInt(s: string; value: var int64): bool =
+func parseDefineInt(s: string; value: var int64): bool =
   ## `strutils.parseBiggestInt` already rejects everything that needs rejecting
   ## here -- trailing junk, an empty string, and a value too large for an
   ## `int64` (`parseutils` hands that back as a negative length, which
@@ -321,7 +334,7 @@ proc semDefineOverride(c: var SemContext; dest: var TokenBuf; it: var Item;
   it.n = resume
   return true
 
-proc isInferredRoutineType(n: Cursor): bool =
+func isInferredRoutineType(n: Cursor): bool =
   ## The type slot of a local that was checked before holds the routine
   ## declaration its value is, `let f = proc () = ...`: no one writes that,
   ## the type was inferred. Checking it again as a type would turn it into a
@@ -335,23 +348,73 @@ proc isTypeclassParamType(typ: Cursor; routine: SymKind): bool =
   ## A parameter type that would make its routine an implicit generic: a bare
   ## type class (`enum`, `typedesc`), or for a routine that is compiled (not a
   ## template or macro, where it is a mere constraint on the argument) a
-  ## union/intersection/negation class such as `int or float` or a named one
-  ## like `SomeInteger` (#3135).
-  if typ.typeKind == TypekindT:
-    result = true
-  elif routine in {TemplateY, MacroY}:
-    result = false
-  elif typ.typeKind in {OrT, AndT, NotT}:
-    result = true
-  elif typ.isSymbol:
-    result = false
-    let res = tryLoadSym(typ.symId)
-    if res.status == LacksNothing:
-      let decl = asTypeDecl(res.decl)
-      result = decl.kind == TypeY and decl.typevars.isDotToken and
-        decl.body.typeKind in {OrT, AndT, NotT}
+  ## union/intersection/negation class such as `int or float`, a named one
+  ## like `SomeInteger` (#3135) or a concept.
+  typ.typeKind == TypekindT or (routine notin {TemplateY, MacroY} and isTypeClass(typ))
+
+proc implicitTypevar(c: var SemContext; cls: SymId; constraint: Cursor; info: NifLineInfo): SymId =
+  ## The typevar a type class parameter type declares for the routine; the
+  ## one already declared for the same named type class `cls`.
+  result = NoSymId
+  for i in 0 ..< c.routine.implicitTypevars.len:
+    let (prev, tv) = c.routine.implicitTypevars[i]
+    if cls != NoSymId and prev == cls: result = tv
+  if result == NoSymId:
+    var input = createTokenBuf(8)
+    input.addParLe TypevarU, info
+    input.addIdent pool.strings.getOrIncl("`T" & $c.routine.implicitTypevars.len), info
+    input.addDotToken info # export marker
+    input.addDotToken info # pragmas
+    input.addSubtree constraint
+    input.addDotToken info # default
+    input.addParRi info
+    var n = beginRead(input)
+    var decl = createTokenBuf(8)
+    semLocal c, decl, n, TypevarY # declares and publishes it
+    result = readonlyCursorAt(decl, 0).childCursor.symId
+    if c.routine.implicitTypevars.len == 0:
+      inc c.routine.inGeneric
+      inc c.inGenericDefinition
+    c.routine.implicitTypevars.add (cls, result)
+
+proc implicitGenericParam(c: var SemContext; dest: var TokenBuf; written, typ: Cursor;
+                          typeStart: int; info: NifLineInfo): Cursor =
+  ## `implicitGenerics`: a parameter type that is a type class, also under
+  ## `var`/`out`/`sink`, becomes a typevar constrained by it, as if written
+  ## with a `[T]` section. Parameters naming the same type class (`SomeInteger`,
+  ## `system.SomeInteger`, a concept) share the typevar.
+  result = typ
+  let wrapper = typ.typeKind
+  let isWrapped = wrapper in {MutT, OutT, SinkT}
+  let cls = if isWrapped: typ.childCursor else: typ
+  let isTypedesc = cls.typeKind == TypekindT and cls.childCursor.typeKind == TypedescT
+  if not isTypedesc and isTypeClass(cls):
+    let name = if isWrapped and written.typeKind == wrapper: written.childCursor else: written
+    let key =
+      if cls.isSymbol: cls.symId
+      elif name.isIdent or name.isSymbol or name.exprKind == DotX: c.inlinedAlias
+      else: NoSymId
+    let tv = implicitTypevar(c, key, cls, info)
+    dest.shrink typeStart
+    if isWrapped: dest.addParLe(wrapper, info)
+    dest.addSymUse tv, info
+    if isWrapped: dest.addParRi info
+    result = typeToCursor(c, dest, typeStart)
+
+proc addImplicitTypevars(c: var SemContext; dest: var TokenBuf; typevarsAt: int) =
+  ## The typevars the parameters declared join the routine's `(typevars …)`:
+  ## from here on, and in the next phase, it is an ordinary generic routine.
+  var tv = createTokenBuf(16)
+  let explicit = readonlyCursorAt(dest, typevarsAt)
+  if explicit.isDotToken:
+    tv.addParLe TypevarsU, explicit.info
   else:
-    result = false
+    tv.addSubtree explicit
+    tv.reopenLastTree 0
+  for i in 0 ..< c.routine.implicitTypevars.len:
+    tv.addSubtree tryLoadSym(c.routine.implicitTypevars[i][1]).decl
+  tv.addParRi()
+  dest.replace cursorAt(tv, 0), typevarsAt
 
 proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
                           pos: TypePos; routine: SymKind; typeStart: int;
@@ -388,7 +451,7 @@ proc checkLocalTypeAllowed(c: var SemContext; dest: var TokenBuf; typ: var TypeC
   if reportTypeNotAllowed(c, dest, typ, pos, c.routine.kind, typeStart, info):
     typ = typeToCursor(c, dest, typeStart)
 
-proc isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
+func isRoutineGlobal(c: var SemContext; kind: SymKind; crucial: CrucialPragma): bool =
   ## A `var x {.global.}` or `{.threadvar.}` inside a routine: one location for
   ## the whole program (or thread), which xelim moves to module scope
   ## (`xelim.trLocal`). A template's expansion brings it back as the
@@ -484,10 +547,10 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     case kind
     of TypevarY:
       discard semLocalType(c, dest, n, InGenericConstraint)
-      wantDot c, dest, n
+      wantDot c, dest, n, "a generic parameter cannot have a default value"
     of StaticTypevarY:
       semStaticTypevarType c, dest, n
-      wantDot c, dest, n
+      wantDot c, dest, n, "a generic parameter cannot have a default value"
     of StaticParamY:
       beforeType = dest.len
       semStaticTypevarType c, dest, n
@@ -515,11 +578,12 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             withNewScope c:
               semConstExpr c, dest, it # 4
         elif kind == ParamY and it.n.isDotToken:
-          if c.usingStmtMap.hasKey(delayed.lit):
-            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
-            dest.takeTree it.n # empty value slot
-          elif c.routine.kind in {TemplateY, MacroY}:
+          if c.routine.kind in {TemplateY, MacroY}:
+            # `using` is not applied to templates and macros (doc/language.md)
             it.typ = c.types.untypedType
+            dest.takeTree it.n # empty value slot
+          elif c.usingStmtMap.hasKey(delayed.lit):
+            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
             dest.takeTree it.n # empty value slot
           else:
             # A parameter without a type and without a default value. Produce an
@@ -560,11 +624,15 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
         let typeStart = dest.len
         let typeInfo = n.info
         let writtenType = n
+        c.inlinedAlias = NoSymId
+        c.inlinedAliasDepth = c.templCallInfos.len
         var typ = semLocalType(c, dest, n) # 3
+        if kind == ParamY and c.currentScope == c.routine.paramScope:
+          typ = implicitGenericParam(c, dest, writtenType, typ, typeStart, typeInfo)
         if kind == ParamY and isTypeclassParamType(typ, c.routine.kind):
           # A bare type class as a parameter type. `typedesc` is a meta type like
           # `untyped`/`typed` and only a template or macro may take it; any other
-          # use would be an implicit generic, which Nimony does not have.
+          # use would be an implicit generic, which only `implicitGenerics` has.
           let isMetaType = typ.typeKind == TypekindT and
             typ.childCursor.typeKind == TypedescT
           if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
@@ -846,14 +914,15 @@ proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: v
     if crucial.magic.len > 0:
       exportMarkerBecomesNifTag c, dest, beforeExportMarker, crucial
     # a symbol or ident here comes from re-checking an already checked enum
-    # (compile-time evaluation copies the declaration into its program):
-    if n.isDotToken or n.isSymbol or n.isIdent:
+    # (compile-time evaluation copies the declaration into its program),
+    # `(auto)` from an untyped template body:
+    if n.isDotToken or n.isSymbol or n.isIdent or n.typeKind == AutoT:
       if state.isBoolType:
         dest.addParLe(BoolT, n.info)
         dest.addParRi()
       else:
         dest.addSymUse(state.enumType, n.info)
-      inc n # 3
+      skip n # 3
     else:
       c.buildErr dest, n.info, "enum field's type must be empty"
       skip n
@@ -955,7 +1024,7 @@ proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     buildErr c, dest, n.info, "expected '.' or 'params'"
     skip n
 
-proc endsInReturn(n: Cursor): bool =
+func endsInReturn(n: Cursor): bool =
   ## Control never falls off the end of the statement `n`: it is a `return`
   ## or a `raise`, or a statement list whose last statement is one. Not a
   ## `block`, which a `break` leaves at its end.
@@ -1096,7 +1165,7 @@ proc checkTypeHook(c: var SemContext; dest: var TokenBuf; params: seq[TypeCursor
     of DupH:
       buildErr c, dest, info, "signature for '=dup' must be proc[T: object](x: T): T"
 
-proc hookToAttachedOp(op: HookKind): AttachedOp =
+func hookToAttachedOp(op: HookKind): AttachedOp =
   case op
   of DestroyH: attachedDestroy
   of WasmovedH: attachedWasMoved
@@ -1156,7 +1225,7 @@ proc semHook(c: var SemContext; dest: var TokenBuf; name: string; beforeParams: 
   else:
     bug "unreachable"
 
-proc hookToKind(name: string): HookKind =
+func hookToKind(name: string): HookKind =
   case name
   of "=destroy": DestroyH
   of "=wasMoved": WasmovedH
@@ -1167,12 +1236,13 @@ proc hookToKind(name: string): HookKind =
   else: NoHook
 
 proc attachConverter(c: var SemContext; dest: var TokenBuf; symId: SymId;
-                     declStart, beforeExportMarker, beforeGenericParams: int; info: NifLineInfo) =
-  let root = nominalRoot(c.routine.returnType)
+                     beforeExportMarker, beforeGenericParams: int): string =
+  ## Returns the error, to be reported after the routine.
+  result = ""
+  # like a method's class, through one `ref`/`ptr`
+  let root = nominalRoot(c.routine.returnType, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features:
-    var errBuf = createTokenBuf(16)
-    buildErr c, errBuf, info, "cannot attach converter to type " & typeToString(c.routine.returnType)
-    dest.insert errBuf, declStart
+    result = "cannot attach converter to type " & typeToString(c.routine.returnType)
   else:
     c.converters.mgetOrPut(root, @[]).add(symId)
     if dest[beforeExportMarker].kind != DotToken:
@@ -1299,7 +1369,7 @@ proc hookThatShouldBeMethod(c: var SemContext; dest: var TokenBuf; hk: HookKind;
   else:
     result = false
 
-proc needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
+func needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
   ## Is a routine without a body a forward declaration, whose implementation
   ## must follow in the same module? Not when it is provided elsewhere
   ## (foreign code, a magic, an intrinsic, a plugin) or there is none by
@@ -1309,46 +1379,23 @@ proc needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
     {ImportcP, ImportcppP, ImportjsP, ErrorP, BorrowP, PluginP,
      IntrinsicP, InstructionP} * crucial.flags == {}
 
-proc handleForwardDeclarations(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
-                               symId: SymId; kind: SymKind; crucial: CrucialPragma; hasBody: bool) =
-  ## Handle forward declaration registration and matching during signature checking.
-  ## On a successful match, the forward decl's `SymId` is added to
-  ## `c.matchedForwardDecls`; `writeOutput` later strips its `(proc ...)`
-  ## subtree from `dest` so it does not leak into the module's export index.
-  ## A forward decl that is never matched is reported by
-  ## `checkForwardDeclsImplemented`.
-  if hasBody:
-    # This is an implementation - look for matching forward declaration
-    var fwdDecl = NoSymId
-    if c.forwardDeclsByName.hasKey(symToIdent(symId)):
-      var signature = writtenSignature(inputSignature)
-      fwdDecl = findMatchingForwardDecl(c, symId, beginRead(signature))
-    if fwdDecl != NoSymId:
-      # Remove the forward declaration from prog.mem and scope
-      if prog.mem.hasKey(fwdDecl):
-        prog.mem.del(fwdDecl)
-      # Also remove from scope so overload resolution doesn't find it
-      let lit = symToIdent(fwdDecl)
-      var scope = c.currentScope
-      while scope != nil:
-        scope.removeOverloadable(lit, fwdDecl)
-        scope = scope.up
-      # Mark the forward decl for removal from `dest` at writeOutput time —
-      # we cannot splice now without invalidating positions other callers
-      # are still holding (e.g. the impl's own `declStart`).
-      c.matchedForwardDecls.incl fwdDecl
-  elif needsImplementation(kind, crucial):
-    # This is a forward declaration - register it as a candidate
-    addForwardDecl(c, symId, info, writtenSignature(inputSignature))
+proc registerForwardDecl(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
+                         symId: SymId; kind: SymKind; crucial: CrucialPragma) =
+  ## A routine without a body that needs one is a forward declaration. Its
+  ## implementation declares the same symbol (see `implementedForwardDecl`),
+  ## and `writeOutput` strips the forward decl's `(proc ...)`. One that is
+  ## never implemented is reported by `checkForwardDeclsImplemented`.
+  if needsImplementation(kind, crucial):
+    addForwardDecl(c, symId, kind, info, writtenSignature(inputSignature))
 
 proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
                        symId: SymId; declStart, beforeExportMarker, beforeGenericParams, beforeParams: int;
-                       hk: HookKind; info: NifLineInfo; isMagic: bool): string =
-  ## Attach converters, methods, or hooks that should become methods. A
-  ## method's error is returned, to be reported after the routine.
+                       hk: HookKind; isMagic: bool): string =
+  ## Attach converters, methods, or hooks that should become methods. The
+  ## error is returned, to be reported after the routine.
   result = ""
   if kind == ConverterY:
-    attachConverter c, dest, symId, declStart, beforeExportMarker, beforeGenericParams, info
+    result = attachConverter(c, dest, symId, beforeExportMarker, beforeGenericParams)
   elif kind == MethodY:
     result = attachMethod(c, dest, symId, beforeParams, beforeGenericParams)
   elif isMagic:
@@ -1365,7 +1412,7 @@ proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
     setTagAt(dest, declStart, TagId(MethodS)) # keeps the sealed jump
     result = attachMethod(c, dest, symId, beforeParams, beforeGenericParams)
 
-proc untypedIsActive(c: SemContext; crucial: CrucialPragma): bool {.inline.} =
+func untypedIsActive(c: SemContext; crucial: CrucialPragma): bool {.inline.} =
   result = UntypedP in crucial.flags or UntypedFeature in c.features
 
 proc hasUntypedOrTypedParam(dest: var TokenBuf; beforeParams: int): bool =
@@ -1545,6 +1592,10 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
 
     var symId = SymId(0)
     var status = OkNew
+    var implementedFwd = false
+    var fwdExported = false
+    var implementsFwd = false
+    let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
       symId = newName
@@ -1552,10 +1603,31 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       dest.addSymDef(symId, it.n.info)
       inc it.n
     else:
-      (symId, status) = declareOverloadableSym(c, dest, it, kind)
+      let fwd = implementedForwardDecl(c, it.n, kind)
+      if fwd != NoSymId:
+        # A forward declaration and its implementation are one symbol, which
+        # the forward declaration put in scope and registered.
+        symId = fwd
+        status = OkExisting
+        c.matchedForwardDecls.incl fwd
+        let fwdDecl = tryLoadSym(fwd).decl
+        # its tag: a hook that is a method was retagged `method`
+        setTagAt(dest, declStart, fwdDecl.cursorTagId)
+        implementsFwd = true
+        fwdExported = not asRoutine(fwdDecl).exported.isDotToken
+        dest.addSymDef(symId, it.n.info)
+        skip it.n
+      else:
+        (symId, status) = declareOverloadableSym(c, dest, it, kind)
 
     let beforeExportMarker = dest.len
-    wantExportMarker c, dest, it.n
+    let publicImplOfPrivateFwd = implementsFwd and not fwdExported and not it.n.isDotToken
+    if fwdExported and it.n.isDotToken:
+      # exported by the forward declaration
+      dest.addIdent(pool.strings.getOrIncl("x"), it.n.info)
+      inc it.n
+    else:
+      wantExportMarker c, dest, it.n
     if it.n.isDotToken:
       takeTree dest, it.n
     else:
@@ -1594,15 +1666,24 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         # against that generic's module and lose access to its own fields.
         c.visOwner.add VisOwner(module: pool.symModule(symId),
                                 file: info.file.uint32)
-      if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
-        c.genericInnerProcs.incl(symId)
-      let beforeParams = dest.len
+      var beforeParams = dest.len
       block:
         var pragmas = it.n
         skip pragmas # params
         skip pragmas # return type
         c.routine.isMagic = hasMagicPragma(pragmas)
+      if ImplicitGenericsFeature in c.features and kind notin {TemplateY, MacroY} and
+          not isAnon and pass != checkConceptProc:
+        # not where a type class is a constraint (template, macro) or where no
+        # generic routine can be (a proc literal, a concept's requirement)
+        c.routine.paramScope = c.currentScope
       semParams c, dest, it.n
+      if c.routine.implicitTypevars.len > 0:
+        let before = dest.len
+        addImplicitTypevars c, dest, beforeGenericParams
+        beforeParams += dest.len - before
+      if c.routine.inGeneric > 0 and c.routine.parent.kind != NoSym and c.routine.parent.inGeneric == 0:
+        c.genericInnerProcs.incl(symId)
       let returnTypeStart = dest.len
       let returnTypeInfo = it.n.info
       var returnType = semReturnType(c, dest, it.n)
@@ -1677,11 +1758,13 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
 
       # Forward declarations: a toplevel routine is declared in the signature
       # phase, a nested one in the body phase. `OkNew` is its first sem.
-      if status == OkNew and pass in {checkSignatures, checkBody}:
-        handleForwardDeclarations(c, inputSignature, info, symId, kind, crucial,
-                                  hasBody = not it.n.isDotToken)
+      if status == OkNew and pass in {checkSignatures, checkBody} and it.n.isDotToken:
+        registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
 
-      publishSignature dest, symId, declStart
+      # A forward declaration checked again (at toplevel, in the body phase)
+      # must not replace its implementation; `writeOutput` strips it.
+      implementedFwd = it.n.isDotToken and symId in c.matchedForwardDecls
+      if not implementedFwd: publishSignature dest, symId, declStart
       if c.routine.inGeneric > 0:
         collectConceptBounds c, symId
       let hookName = getHookName(symId)
@@ -1689,7 +1772,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       var attachErr = ""
       if status in {OkNew, OkExistingFresh}:
         attachErr = attachSpecialProc(c, dest, kind, symId, declStart, beforeExportMarker,
-                          beforeGenericParams, beforeParams, hk, info,
+                          beforeGenericParams, beforeParams, hk,
                           isMagic = crucial.magic.len > 0)
       let beforeBody = dest.len
       if not it.n.isDotToken:
@@ -1739,13 +1822,15 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         c.buildErr dest, info, "'method' is only allowed at top level"
       if attachErr.len > 0:
         c.buildErr dest, info, attachErr
+      if publicImplOfPrivateFwd:
+        c.buildErr dest, nameInfo, "public implementation of a non-public forward declaration"
     finally:
       c.inGenericDefinition = outerGenericDefinition
       c.visOwner.setLen outerVisOwner
       c.routine = c.routine.parent
   if newName == NoSymId:
     producesVoid c, dest, info, it.typ
-  publish c, dest, symId, declStart
+  if not implementedFwd: publish c, dest, symId, declStart
   onRoutineDeclSem c
 
   if kind == MacroY and pass == checkBody:
@@ -2119,30 +2204,29 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
   if hasPragma(pragmas, ViewP): return
   var visited = initHashSet[SymId]()
   if not holdsByValue(body, SymId(0), visited): return
-  if c.inTypeInst > 0:
-    var withView = createTokenBuf(8)
-    if pragmas.isDotToken:
-      withView.addParLe(PragmasU, body.info)
-    else:
-      withView.addParLe(PragmasU, pragmas.info)
-      var p = sub(pragmas)
-      while p.hasMore:
-        withView.takeTree p
-    withView.addParLe(ViewP, body.info)
-    withView.addParRi()
-    withView.addParRi()
-    dest.replace cursorAt(withView, 0), pragmasPos
+  # the error goes into the pragmas too: the body stays, so uses of the
+  # type do not report follow-up errors
+  var newPragmas = createTokenBuf(8)
+  if pragmas.isDotToken:
+    newPragmas.addParLe(PragmasU, body.info)
   else:
-    let info = body.info
-    dest.shrink typeStart
-    c.buildErr dest, info, "type '" & pool.symBasename(ownerSym) &
+    newPragmas.addParLe(PragmasU, pragmas.info)
+    var p = sub(pragmas)
+    while p.hasMore:
+      newPragmas.takeTree p
+  if c.inTypeInst > 0:
+    newPragmas.addParLe(ViewP, body.info)
+    newPragmas.addParRi()
+  else:
+    c.buildErr newPragmas, body.info, "type '" & pool.symBasename(ownerSym) &
       "' holds a view and must be marked `.view`"
+  newPragmas.addParRi()
+  dest.replace cursorAt(newPragmas, 0), pragmasPos
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let declStart = dest.len
   var delayed = default(DelayedSym)
-  var isEnumTypeDecl = false
   var isRefPtrObj = false
   var innerObjDecl = initTokenBuf()
   var redeclared = false
@@ -2191,7 +2275,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         case n.typeKind
         of EnumT, HoleyEnumT:
           semEnumType(c, dest, n, delayed.s.name, beforeExportMarker, crucial.size)
-          isEnumTypeDecl = true
         of RefT, PtrT:
           var obj = n
           inc obj
@@ -2275,18 +2358,6 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
 
   publish c, dest, delayed.s.name, declStart
 
-  if isEnumTypeDecl and c.routine.kind != TemplateY:
-    var enumTypeDecl = tryLoadSym(delayed.s.name)
-    assert enumTypeDecl.status == LacksNothing
-    var pending = createTokenBuf()
-    genEnumToStrProc(c, pending, enumTypeDecl.decl)
-
-    var dollorProcDecl = beginRead(pending)
-    var it = Item(n: dollorProcDecl, typ: c.types.autoType)
-    # semchecking is needed for publishing signature
-    # and transforming `ret ...` into `ret result` for `controlflow.nim`
-    semExpr(c, dest, it)
-
   if isRefPtrObj:
     if c.phase > SemcheckTopLevelSyms:
       var topLevelDest = createTokenBuf(64)
@@ -2306,7 +2377,11 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
       swap c.phase, phase
       innerObjDecl = sigDest
     var decl = beginRead(innerObjDecl)
-    semTypeSection c, dest, decl
+    # the object goes before the alias that names it: a copy of the section
+    # (a generic instance) renames a use only after the declaration
+    var objDest = createTokenBuf(64)
+    semTypeSection c, objDest, decl
+    dest.insert objDest, declStart
 
 proc addTupleAccess(buf: var TokenBuf; lvalue: SymId; i: int; info: NifLineInfo) =
   buf.addParLe(TupatX, info)

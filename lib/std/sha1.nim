@@ -18,7 +18,7 @@ type
     state: array[5, uint32]
     buf:   array[64, byte]
 
-proc newSha1State*(): Sha1State =
+func newSha1State*(): Sha1State =
   result = default(Sha1State)
   result.state[0] = 0x67452301'u32
   result.state[1] = 0xEFCDAB89'u32
@@ -139,7 +139,7 @@ proc finalize*(ctx: var Sha1State): Sha1Digest =
 
 const HexChars = "0123456789ABCDEF"
 
-proc `$`*(self: SecureHash): string =
+func `$`*(self: SecureHash): string =
   result = newStringOfCap(Sha1DigestSize * 2)
   var digest = Sha1Digest(self)
   for i in 0 ..< Sha1DigestSize:

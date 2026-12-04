@@ -7,3 +7,4 @@ tests/nimony/errmsgs/tvaluecycle.nim(11, 3) Error: illegal recursion in type 'Va
 tests/nimony/errmsgs/tvaluecycle.nim(17, 3) Error: illegal recursion in type 'Derived'
 tests/nimony/errmsgs/tvaluecycle.nim(20, 3) Error: illegal recursion in type 'Holder'
 tests/nimony/errmsgs/tvaluecycle.nim(25, 12) Error: illegal recursion in type 'Self'
+tests/nimony/errmsgs/tvaluecycle.nim(31, 5) Error: illegal recursion in type 'LB'

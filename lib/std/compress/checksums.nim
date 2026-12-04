@@ -67,17 +67,17 @@ const CrcTable: array[256, uint32] = [
   ## not computed: it is what every implementation agrees on, and spelling it
   ## out means there is no initialization order to get wrong.
 
-proc initCrc32*(): Crc32 {.inline.} = Crc32(0xFFFFFFFF'u32)
+func initCrc32*(): Crc32 {.inline.} = Crc32(0xFFFFFFFF'u32)
 
-proc update*(c: Crc32; data: openArray[char]): Crc32 =
+func update*(c: Crc32; data: openArray[char]): Crc32 =
   var x = uint32(c)
   for ch in data:
     x = CrcTable[int((x xor uint32(ord(ch))) and 0xFF'u32)] xor (x shr 8)
   result = Crc32(x)
 
-proc finish*(c: Crc32): uint32 {.inline.} = uint32(c) xor 0xFFFFFFFF'u32
+func finish*(c: Crc32): uint32 {.inline.} = uint32(c) xor 0xFFFFFFFF'u32
 
-proc crc32*(data: openArray[char]): uint32 =
+func crc32*(data: openArray[char]): uint32 =
   ## The CRC-32 of `data` in one call.
   finish(update(initCrc32(), data))
 
@@ -93,9 +93,9 @@ const
     ## so the two `mod`s are paid once per this many bytes rather than per
     ## byte.
 
-proc initAdler32*(): Adler32 {.inline.} = Adler32(1'u32)
+func initAdler32*(): Adler32 {.inline.} = Adler32(1'u32)
 
-proc update*(c: Adler32; data: openArray[char]): Adler32 =
+func update*(c: Adler32; data: openArray[char]): Adler32 =
   var a = uint32(c) and 0xFFFF'u32
   var b = uint32(c) shr 16
   var i = 0
@@ -109,8 +109,8 @@ proc update*(c: Adler32; data: openArray[char]): Adler32 =
     b = b mod AdlerBase
   result = Adler32((b shl 16) or a)
 
-proc finish*(c: Adler32): uint32 {.inline.} = uint32(c)
+func finish*(c: Adler32): uint32 {.inline.} = uint32(c)
 
-proc adler32*(data: openArray[char]): uint32 =
+func adler32*(data: openArray[char]): uint32 =
   ## The Adler-32 of `data` in one call.
   finish(update(initAdler32(), data))

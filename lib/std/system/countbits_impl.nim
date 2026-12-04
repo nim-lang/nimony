@@ -26,9 +26,9 @@ template countBitsImpl(n: uint64): int =
 
 when useGCC_builtins:
   # Returns the number of set 1-bits in value.
-  func builtin_popcount(x: cuint): cint {.importc: "__builtin_popcount", cdecl.}
+  func builtin_popcount(x: cuint): cint {.importc: "__builtin_popcount", nodecl.}
   func builtin_popcountll(x: culonglong): cint {.
-      importc: "__builtin_popcountll", cdecl.}
+      importc: "__builtin_popcountll", nodecl.}
 
 elif useVCC_builtins:
   # Counts the number of one bits (population count) in a 16-, 32-, or 64-byte unsigned integer.

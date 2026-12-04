@@ -100,7 +100,8 @@ type
                     ## routine symbol, does it add the implicit `toClosure`
     pos, opened: int
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
-    convertedArgs*: int ## converter calls the retry inserted; last tiebreaker
+    convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
+                        ## arguments filling a `varargs` slot; last tiebreaker
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -148,7 +149,7 @@ proc addMissingConstraint*(m: var Match; routine: Cursor) =
   if key notin m.missingConstraints:
     m.missingConstraints[key] = routine
 
-proc errArgForConstraintCheck(a: Cursor): Cursor =
+func errArgForConstraintCheck(a: Cursor): Cursor =
   ## When matching concept requirements, use the type inside an `(err …)` node,
   ## not the error wrapper itself.
   result = a
@@ -199,13 +200,13 @@ proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
   #writeStackTrace()
   #echo "ERROR: ", typeToString(m.error.expected)
 
-proc error0(m: var Match; k: MatchErrorKind) =
+func error0(m: var Match; k: MatchErrorKind) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
   m.error = MatchError(info: m.argInfo, kind: k, pos: m.pos+1)
 
-proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
+func errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -213,7 +214,7 @@ proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typeva
                        typeVar: typevar,
                        expected: expected, got: got, pos: m.pos+1)
 
-proc error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
+func error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -239,7 +240,7 @@ proc constraintToString(c: Cursor): string =
         return typeToString(tv.typ)
   typeToString(c)
 
-proc rejectsProcValueToClosure*(m: Match): bool =
+func rejectsProcValueToClosure*(m: Match): bool =
   ## The match failed only because a proc value, not a routine, would need the
   ## implicit `toClosure`. `commonType` reports this instead of "type mismatch".
   m.err and m.error.kind == NotARoutineToClosure
@@ -249,7 +250,7 @@ proc getErrorMsg*(m: Match): string =
   of InvalidMatch:
     "expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of InvalidRematch:
-    "Could not match again: " & pool.symString(m.error.typeVar) & " expected " &
+    "Could not match again: " & asNimCode(m.error.typeVar) & " expected " &
       typeToString(m.error.expected) & " but got " & typeToString(m.error.got)
   of ConstraintMismatch:
     typeToString(m.error.got) & " does not match constraint " &
@@ -277,17 +278,20 @@ proc getErrorMsg*(m: Match): string =
     "expression is not a mutable lvalue, cannot be passed to " &
       typeToString(m.error.expected) & " parameter"
   of UnhandledTypeBug:
-    "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
+    if m.error.expected.typeKind == ErrT:
+      "invalid parameter type" # reported where the parameter is declared
+    else:
+      "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
   of MismatchBug:
     "BUG: expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of MissingExplicitGenericParameter:
-    "missing explicit generic parameter for " & pool.symString(m.error.typeVar)
+    "missing explicit generic parameter for " & asNimCode(m.error.typeVar)
   of ExtraGenericParameter:
     "extra generic parameter"
   of RoutineIsNotGeneric:
     "routine is not generic"
   of CouldNotInferTypeVar:
-    "could not infer type for " & pool.symString(m.error.typeVar)
+    "could not infer type for " & asNimCode(m.error.typeVar)
   of TooManyArguments:
     "too many arguments"
   of TooFewArguments:
@@ -304,7 +308,7 @@ proc getErrorMsg*(m: Match): string =
   of InvalidGenericArg:
     "invalid type '" & typeToString(m.error.got) & "' for a generic argument"
 
-proc errorInfo*(m: Match): NifLineInfo = m.error.info
+func errorInfo*(m: Match): NifLineInfo = m.error.info
 
 proc genericArgErrorMsg*(m: Match): string =
   result = getErrorMsg(m)
@@ -975,7 +979,7 @@ proc adoptInferred(m: var Match; probe: Match; fixed: HashSet[SymId]; adopted: v
       bindTypevar m, k, v
       adopted.add k
 
-proc undoInferred(m: var Match; adopted: openArray[SymId]) =
+func undoInferred(m: var Match; adopted: openArray[SymId]) =
   for k in adopted:
     m.inferred.del k
     if k in m.tvars: inc m.unboundTvars
@@ -1253,14 +1257,14 @@ proc isTypevar(s: SymId): bool =
     let typevar = asTypevar(res.decl)
     result = isTypevarLike(typevar.kind)
 
-proc cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
+func cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
     result = typebits(context.g.config, f.load) - typebits(context.g.config, a.load)
   else:
     result = -1
 
-proc cmpExactTypeBits(f, a: Cursor): int =
+func cmpExactTypeBits(f, a: Cursor): int =
   # compares type bits without normalizing
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
@@ -1604,7 +1608,7 @@ proc extractProcProps*(c: var Cursor): ProcProperties =
   else:
     bug "No pragmas found"
 
-proc skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
+func skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
   ## Skips from a routine type's first child (just inside the opening tag)
   ## to its params slot; mirrors `skipToParams` sans the scope entry.
   if kind in {ProctypeT, ItertypeT}:
@@ -1729,7 +1733,7 @@ proc procTypeMatch(m: var Match; f, a: var Cursor) =
   expectParRi m, f, fStart
   # `a` is deliberately left inside its tree (see the contract above)
 
-proc commonType(f, a: Cursor): Cursor =
+func commonType(f, a: Cursor): Cursor =
   # XXX Refine
   result = a
 
@@ -1820,6 +1824,9 @@ proc matchObjectInheritance*(m: var Match; f, a: Cursor; fsym, asym: SymId; ptrK
   inc m.opened
   if m.skippedMod == OutT:
     m.error UnavailableSubtypeRelation, f, a
+  elif m.skippedMod == MutT and ptrKind != NoType:
+    # a `var ptr B` / `var ref B` may be assigned a `B` the caller reads as `D`
+    m.error InvalidMatch, f, a
 
 proc matchObjectTypes(m: var Match; f: var Cursor, a: Cursor; ptrKind: TypeKind) =
   if f.isSymbol:
@@ -1892,6 +1899,25 @@ proc procTypeOfRoutineSym(sym: SymId; buf: var TokenBuf): bool =
     buf.addSubtree r.pragmas
     buf.addParRi()
     result = true
+
+proc routineHasClosure(sym: SymId): bool =
+  ## Whether the routine declaration itself carries `{.closure.}`.
+  let res = tryLoadSym(sym)
+  result = res.status == LacksNothing and res.decl.symKind in RoutineKinds and
+           hasPragma(asRoutine(res.decl).pragmas, ClosureP)
+
+proc typeHasClosure(t: Cursor): bool =
+  var t = t
+  if t.isSymbol:
+    t = typeImpl(t.symId)
+  result = procHasPragma(t, ClosureP)
+
+proc needsClosureConversion*(formal: Cursor; sym: SymId): bool =
+  ## A symbol choice narrowed against a routine type is emitted as the bare
+  ## routine symbol, so the `toClosure` that `procTypeMatch` adds for a direct
+  ## argument has to be added by the caller: the formal is a closure and the
+  ## chosen routine is not.
+  result = typeHasClosure(formal) and not routineHasClosure(sym)
 
 proc tryMatchProcChoice*(context: ptr SemContext; choice, f: Cursor): SymId =
   ## Find the unique overload in the OchoiceX/CchoiceX `choice` whose proc type
@@ -2012,7 +2038,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
         else:
           singleArgImpl(m, impl, arg)
 
-proc incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
+func incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
   ## Every widening costs the same, whatever its target width: preferring
   ## `int32` over `int64` for an `int16` argument is not decided here but by
   ## specificity in `mutualGenericMatch` (`int32` converts to `int64`, not the
@@ -2034,7 +2060,7 @@ proc checkIntLitRange(context: ptr SemContext; f: Cursor; intLit: Cursor): bool 
     let i = createXint(intLit.intVal)
     result = i >= firstOrd(context[], f) and i <= lastOrd(context[], f)
 
-proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
+func checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
   if f.typeKind in {IntT, UIntT}:
     result = false
   else:
@@ -2052,7 +2078,7 @@ proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): b
     else:
       result = true
 
-proc skipExpr*(n: Cursor): Cursor =
+func skipExpr*(n: Cursor): Cursor =
   result = n
   while result.exprKind in {ExprX, ParX}:
     result = sub(result) # bound the last-son scan below
@@ -2113,7 +2139,7 @@ proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
     skip f
   expectParRi m, f, fStart
 
-proc symbolicArrayLength(f: Cursor): Cursor =
+func symbolicArrayLength(f: Cursor): Cursor =
   ## `semArrayType` stores a still-symbolic array length as the canonical index
   ## range `0 .. len-1`, so that a generic `array[N, T]` has the same shape as
   ## every instance of it. Recover `len` from that shape -- overload resolution
@@ -2245,7 +2271,7 @@ proc isSomeOpenArrayType*(a: Cursor): bool {.inline.} =
   var dummy = default(Cursor)
   result = isSomeOpenArrayType(a, dummy)
 
-proc getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
+func getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
   result = getTupleFieldType(c)
   if result.typeKind == TypedescT:
     inc result
@@ -2370,6 +2396,20 @@ proc singleArgImpl(m: var Match; f: var Cursor; arg: CallArg) =
 proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   ## Matches `arg` by the shape of the formal `f`. Every recursion goes through
   ## `singleArgImpl`, never directly back here.
+  var fElem = default(Cursor)
+  if arg.typ.typeKind == VarargsT and isSomeOpenArrayType(f, fElem):
+    # a forwarded `varargs[U]` parameter is an `openArray[U]`, whether the
+    # formal is spelled `(invoke openArray T)` or is an instance symbol
+    var aElem = arg.typ
+    aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
+    if aElem.hasMore:
+      linearMatch m, fElem, aElem
+      # as in `varargsMatch`: an overload taking the slot as `varargs` wins
+      inc m.convertedArgs
+    else:
+      m.error InvalidMatch, f, arg.typ
+    skip f
+    return
   case f.kind
   of Symbol:
     matchSymbol m, f, arg
@@ -2434,23 +2474,6 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       if isObjectType(f) and isObjectType(a):
         # specialized to handle inheritance
         matchObjectTypes m, f, a, NoType
-      elif a.typeKind == VarargsT and isSomeOpenArrayType(f):
-        # `varargs[U]` argument satisfies an `openArray[T]` formal — Nim 2
-        # treats them as the same family at the body-iteration layer
-        # (same iterator, same `[]`, same `len`). Bind the openArray's
-        # type variable to the varargs element type.
-        var aElem = a
-        aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
-        if not aElem.hasMore:
-          # bare `(varargs)` has no element type — can't satisfy openArray[T]
-          m.error InvalidMatch, f, a
-          skip f
-        else:
-          var fHead = f
-          inc fHead   # past `(invoke`
-          inc fHead   # past openArray symbol → at element T
-          linearMatch m, fHead, aElem
-          skip f       # advance the outer cursor past the whole invoke
       else:
         # handled in linearMatch
         linearMatch m, f, a
@@ -2640,6 +2663,13 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           # `hconv` instead would hide an iterator symbol from the coroutine
           # lowering, which has to replace it by its wrapper proc.
           m.resolvedChoice = chosen
+          # `useArg` emits the chosen symbol bare, so the conversion
+          # `procTypeMatch` adds for a direct argument has to be added here.
+          # Without it the closure slot holds the coroutine init wrapper.
+          if needsClosureConversion(f, chosen):
+            m.args.addParLe ToClosureX, m.argInfo
+            inc m.opened
+            inc m.convCosts
           skip f
         else:
           m.error InvalidMatch, f, a
@@ -2694,7 +2724,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   else:
     m.error MismatchBug, f, arg.typ
 
-proc isEmptyLiteral*(n: Cursor): bool =
+func isEmptyLiteral*(n: Cursor): bool =
   result = n.exprKind in {AconstrX, SetconstrX}
   if result:
     var n = n
@@ -2857,19 +2887,25 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
-    if wholeSlot:
+    # `[]` or `@[]` the converter retry turned into an `openArray`
+    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
+    if wholeSlot or emptyArray:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      linearMatch m, fElem, aElem
+      if wholeSlot: linearMatch m, fElem, aElem
       if not m.err:
         if m.firstVarargPosition >= 0:
           m.error(InvalidMatch, f, arg.typ)
           return
         m.firstVarargPosition = m.args.len
         m.bundledVarargs = true
+        if argTyp.typeKind != VarargsT:
+          # final tiebreaker: an overload that does not take this
+          # `openArray` argument through a `varargs` parameter wins
+          inc m.convertedArgs
         m.useArg arg, argTyp
         return
       # element type didn't match — undo and fall through to per-element
@@ -2968,10 +3004,10 @@ type
     GenericMatch
     EqualMatch
 
-proc usesConversion*(m: Match): bool {.inline.} =
+func usesConversion*(m: Match): bool {.inline.} =
   result = abs(m.inheritanceCosts) + m.intLitCosts + m.intConvCosts + m.convCosts > 0
 
-proc classifyMatch*(m: Match): TypeRelation {.inline.} =
+func classifyMatch*(m: Match): TypeRelation {.inline.} =
   if m.err:
     return NoMatch
   if m.convCosts != 0:
@@ -3096,7 +3132,7 @@ iterator typeVars(fn: SymId): SymId {.sideEffect.} =
   for p in genericParams(fn):
     yield p.symId
 
-proc collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
+func collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
   var f = f
   result = @[]
   while isParamLike(f.symKind):
@@ -3205,7 +3241,7 @@ proc inferTypevarsFromExpected(m: var Match) =
       if not m.inferred.hasKey(v):
         bindTypevar m, v, inf
 
-proc anArgIsStillUntyped(args: openArray[CallArg]): bool =
+func anArgIsStillUntyped(args: openArray[CallArg]): bool =
   ## `auto` on an argument is not a type, it is "not decided yet": an empty
   ## literal (`@[]`) whose element type only the enclosing context can supply.
   ## A typevar the arguments left unbound is then unbound because the argument
@@ -3267,7 +3303,7 @@ proc sigmatch*(m: var Match; fn: FnCandidate; args: openArray[CallArg];
           m.error0Typevar CouldNotInferTypeVar, v
           break
 
-proc allUninstantiable*(m: openArray[Match]): bool =
+func allUninstantiable*(m: openArray[Match]): bool =
   ## Every candidate was dropped for the same reason: a type parameter nothing
   ## can bind (see the end of `sigmatch`). The overload-set "Type mismatch"
   ## report would then bury the one fact that matters under a position marker

@@ -71,7 +71,7 @@ import ".." / ".." / "models" / tags          # *TagId ordinals for synthesis
 
 include ".." / ".." / "lib" / compat2         # getOrQuit (host Nim)
 
-proc cmpInts(a, b: int): int = cmp(a, b)
+func cmpInts(a, b: int): int = cmp(a, b)
 import trackers, patchsets
 import aliasing                               # intra-proc Steensgaard alias classes
 import accesspaths                            # root :: selector paths (doc/cse.md)
@@ -120,6 +120,8 @@ type
 
   FunctionSummary* = object
     writesGlobal*, readsGlobal*, callsUnknown*, raises*: bool
+    emit*: bool                      ## an `emit` naming a location: the body is
+                                     ## left as written (see hexer/funcsummary)
     noReturn*: bool                  ## `(attr "noreturn")` — control never comes
                                      ## back, so nothing after the call observes
                                      ## anything it wrote. Not part of `(smry …)`;
@@ -157,7 +159,7 @@ when defined(cseSummaryStats):
     ## result about the input (SROA has already scalarized the local objects
     ## whose sibling fields the path rule separates), not about the rule.
 
-proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## `constRef` survives `callsUnknown`: that blanket is there because an
   ## unseen callee might write through a pointer it was handed, but a by-value
   ## source parameter can only be passed onwards by value (again `(constref)`)
@@ -171,21 +173,21 @@ proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-proc paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## Whether the callee lets pointers into this param's graph out. Conservative
   ## on out-of-range actuals (varargs) and unknown callees.
   if s.callsUnknown: return true
   if idx < 0 or idx >= s.params.len: return true
   result = s.params[idx].escapes
 
-proc initSummaryResolver*(summaries: ptr FunctionSummaryTable;
+func initSummaryResolver*(summaries: ptr FunctionSummaryTable;
                           m: ptr MainModule): SummaryResolver =
   SummaryResolver(summaries: summaries, m: m,
                   cache: initTable[SymId, ForeignSummary]())
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   ## Cursor at the first child of the TagLit `c`.
   result = c
   inc result
@@ -268,6 +270,9 @@ type
     escaped: HashSet[SymId]         ## alias-class representatives of `addrTaken`,
                                     ## kept in step by `markAddrTaken` (the partition
                                     ## is fixed for the walk, so a rep never moves)
+    storageTaken: HashSet[SymId]    ## classes of the locals whose own storage an
+                                    ## `addr` names; `addrTaken` also counts an
+                                    ## address into a pointee (`markStorage`)
     guardDepth: int                 ## >0 while walking an operand of `(and …)`/`(or …)`
                                     ## that the first operand guards. Such a
                                     ## sub-expression does not run whenever its enclosing
@@ -295,6 +300,8 @@ type
                                     ## copy, and a `var`/`out` param is a pointer,
                                     ## so a read through it is an indirect path
                                     ## and never takes the direct branch anyway
+    externalReps: HashSet[SymId]    ## partition classes holding a parameter or a
+                                    ## global: see `isExternal`
     m: ptr MainModule           ## module type context; nil ⇒ no type-based skips
     localDefPos: Table[SymId, int]  ## local symbol → position of its `(var …)` decl,
                                     ## so a cached load is never hoisted above the
@@ -350,10 +357,10 @@ proc createContext(orig: ptr TokenBuf;
           checksRemoved: 0,
           loopStack: @[])
 
-proc currentStmtPos(c: Context): int {.inline.} =
+func currentStmtPos(c: Context): int {.inline.} =
   if c.stmtStack.len > 0: c.stmtStack[^1] else: -1
 
-proc freshTempName(c: var Context): string =
+func freshTempName(c: var Context): string =
   inc c.tempCounter
   result = "`cse." & $c.tempCounter
 
@@ -541,10 +548,10 @@ proc preScanDefs(c: var Context; start: Cursor) =
     preScanDefs(c, n)
     skip n
 
-proc resolvable(c: Context; s: SymId): bool {.inline.} =
+func resolvable(c: Context; s: SymId): bool {.inline.} =
   s notin c.tainted and c.defCount.getOrDefault(s) == 1 and c.defExpr.hasKey(s)
 
-proc isDiamond(c: Context; s: SymId): bool {.inline.} =
+func isDiamond(c: Context; s: SymId): bool {.inline.} =
   ## The two arms of the diamond are the symbol's only definitions.
   s notin c.tainted and c.shortCircuit.hasKey(s) and
     c.defCount.getOrDefault(s) == 2
@@ -603,6 +610,8 @@ proc collectResolvedRoots(c: var Context; cur: Cursor; acc: var seq[SymId];
       var d = cursorAt(c.orig[], c.defExpr.getOrQuit(s))
       collectResolvedRoots(c, d, acc, depth + 1)
   of TagLit:
+    # A read through a pointer has no root a callee is kept from: `SymId(0)`.
+    if cur.exprKind in {DerefC, PatC} and SymId(0) notin acc: acc.add SymId(0)
     var n = cur
     n.loopInto:
       collectResolvedRoots(c, n, acc, depth)
@@ -643,16 +652,14 @@ proc expressionMentionsAny(cur: Cursor; targets: HashSet[SymId]): bool =
   else:
     return false
 
-proc preScanWrites(start: Cursor; writes, addrs: var HashSet[SymId]) =
+proc preScanWrites(start: Cursor; writes: var HashSet[SymId]; addrs: var seq[Cursor]) =
   if not start.hasMore: return
   if start.kind != TagLit: return
   if start.stmtKind == AsgnS:
     let lhs = child0(start)
     if lhs.kind == Symbol:
       writes.incl symId(lhs)
-  if start.exprKind in AddrKinds:
-    let s = rootOf(child0(start))
-    if s != SymId(0): addrs.incl s
+  if start.exprKind in AddrKinds: addrs.add child0(start)
   var n = start
   n.loopInto:
     preScanWrites(n, writes, addrs)
@@ -686,13 +693,29 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
     c.cache[key] = default(CachedEntry)
   dropProvenMentioning(c, target)
 
+const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
+
+proc isExternal(c: var Context; s: SymId): bool =
+  ## Is `s` a parameter or a global, or in their class? The caller can hand
+  ## all of them pointers to the same memory, so external classes may alias
+  ## one another although no assignment in the body joined them.
+  result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
+    c.aa.find(s) in c.externalReps
+
+proc addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
+  reps.incl c.aa.find(s)
+  if isExternal(c, s): reps.incl ExternalClasses
+
+proc inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
+  result = c.aa.find(s) in reps or (ExternalClasses in reps and isExternal(c, s))
+
 proc expressionTouchesClass(c: var Context; cur: Cursor;
                             reps: HashSet[SymId]): bool =
   ## True if `cur` reads a symbol whose alias-class representative is in `reps`.
   if not cur.hasMore: return false
   case cur.kind
   of Symbol:
-    return c.aa.find(symId(cur)) in reps
+    return inClasses(c, symId(cur), reps)
   of TagLit:
     var n = cur
     var found = false
@@ -729,6 +752,13 @@ proc unreachableByCallee(c: var Context; exprCur: Cursor): bool =
   ## The alias class is consulted because the partition is coarse (field- and
   ## level-insensitive: `x = *p` unifies `x` with `p` itself): if anything sharing
   ## the local's class has escaped, we must assume the local has too.
+  ##
+  ## That argument covers the local's own storage only. A read through a pointer
+  ## reads the pointee, and a callee handed the pointer's value can reach it.
+  var paths: seq[AccessPath] = @[]
+  collectReadPaths(exprCur, paths)
+  for p in paths:
+    if not p.known or p.isIndirect: return false
   var roots: seq[SymId] = @[]
   accessRoots(exprCur, roots, c.m)
   result = rootsUnreachableByCallee(c, roots)
@@ -758,12 +788,14 @@ proc dropFactsInClasses(c: var Context; reps: HashSet[SymId]) =
   ## The guard facts carry resolved roots, not paths, so they keep the
   ## alias-class rule in both modes — identical to `master` either way.
   var dropFacts: seq[string] = @[]
+  var provenRoots = move c.provenRoots # moved out: `c` is passed alongside
   for key, idx in c.proven.pairs:
     if idx == 0: continue
-    for s in c.provenRoots[idx-1]:
-      if c.aa.find(s) in reps:
+    for s in provenRoots[idx-1]:
+      if inClasses(c, s, reps):
         dropFacts.add key
         break
+  c.provenRoots = move provenRoots
   for key in dropFacts: c.proven[key] = 0
 
 proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
@@ -785,20 +817,20 @@ proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
 
 proc reachableByPointer(c: var Context; root: SymId): bool =
   ## Can any pointer in this body name `root`'s storage? Only if the address of
-  ## `root` (or of something its alias class was merged with) has been taken, or
+  ## `root` (or of something its alias class was merged with) has been taken
+  ## (`storageTaken`: through a pointer it names the pointee instead), or
   ## if it is not a local of this body at all — a global or a parameter is
   ## reachable from outside by construction. This is `unreachableByCallee`'s
   ## argument, applied to one root instead of to a whole expression.
   if root == SymId(0): return true
   if root notin c.bodyLocals and root notin c.paramSyms: return true
-  if root in c.addrTaken: return true
-  result = c.aa.find(root) in c.escaped
+  result = c.aa.find(root) in c.storageTaken
 
 proc classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
   ## information feeds. Unknown roots alias everything.
   if a == SymId(0) or b == SymId(0): return true
-  result = c.aa.find(a) == c.aa.find(b)
+  result = c.aa.find(a) == c.aa.find(b) or (isExternal(c, a) and isExternal(c, b))
 
 proc mayOverlap(c: var Context; p, w: AccessPath): bool =
   ## Can a write to `w` change what a read of `p` reads?
@@ -859,7 +891,7 @@ proc callClobbersEntry(c: var Context; cur: Cursor; written: seq[AccessPath];
     if not p.known: return true
     # `reps` is `master`'s answer (the classes of the written actuals plus the
     # escaped ones); as in `mayOverlap`, a kill needs both analyses to agree.
-    if p.root != SymId(0) and c.aa.find(p.root) notin reps: continue
+    if p.root != SymId(0) and not inClasses(c, p.root, reps): continue
     if p.isIndirect: return true
     if reachableByPointer(c, p.root): return true
     for w in written:
@@ -934,7 +966,7 @@ proc invalidateForStore(c: var Context; lhs: Cursor) =
     clearCacheReachable c
     return
   var reps = initHashSet[SymId]()
-  reps.incl c.aa.find(s)
+  addClass(c, reps, s)
   when PathStoreInvalidation:
     # Same event, described as a path: the loads it can reach are the ones whose
     # own paths overlap it (prefix either way), plus — when the written storage
@@ -992,6 +1024,7 @@ proc readSummary(n: var Cursor; outSummary: var FunctionSummary) =
         of "readGlobal": outSummary.readsGlobal = true; inc n
         of "callsUnknown": outSummary.callsUnknown = true; inc n
         of "raises": outSummary.raises = true; inc n
+        of "emit": outSummary.emit = true; inc n
         of "resultEscapes": outSummary.resultEscapes = true; inc n
         of "result":
           inc n
@@ -1153,7 +1186,7 @@ proc invalidateForCall(c: var Context; call: Cursor) =
     if argSyms[i] == SymId(0): continue
     let cls = if i < summary.params.len: summary.params[i].cls else: uint32(i)
     if cls in writtenClasses:
-      reps.incl c.aa.find(argSyms[i])
+      addClass(c, reps, argSyms[i])
   when PathCallInvalidation:
     # The same summary, read as paths: which arguments the callee may write.
     # A parameter the callee placed in a written partition class counts too —
@@ -1180,6 +1213,10 @@ proc preScanLoop(c: Context; start: Cursor; frame: var LoopFrame) =
     let lhs = child0(start)
     if lhs.kind == Symbol:
       frame.writes.incl symId(lhs)
+      # a pointer may read what it writes: an addr-taken local or a global
+      if symId(lhs) in c.addrTaken or not c.orig[].pool.symIsLocal(symId(lhs)):
+        frame.memStoreRoots.incl symId(lhs)
+        frame.memStorePaths.add pathOfLvalue(lhs)
     else:
       if c.aa.forged and goesThroughPointer(lhs):
         frame.memStoreRoots.incl SymId(0)
@@ -1230,7 +1267,7 @@ proc callWouldClobber(c: var Context; call, expr: Cursor): bool =
     if argSyms[i] == SymId(0): continue
     let cls = if i < summary.params.len: summary.params[i].cls else: uint32(i)
     if cls in writtenClasses:
-      reps.incl c.aa.find(argSyms[i])
+      addClass(c, reps, argSyms[i])
   when PathCallInvalidation:
     # Hoisting must ask the question invalidation asks, or LICM would leave a
     # load in the loop that the cache would have kept across the same call.
@@ -1251,7 +1288,7 @@ proc storeInLoopClobbersByClass(c: var Context; expr: Cursor;
       if not unreachableByCallee(c, expr): return true
     else:
       var one = initHashSet[SymId]()
-      one.incl c.aa.find(s)
+      addClass(c, one, s)
       if expressionTouchesClass(c, expr, one): return true
   result = false
 
@@ -1428,6 +1465,12 @@ proc closeBranches(c: var Context) = (c.cache.closeBranches(); c.proven.closeBra
 proc gotoLabel(c: var Context; L: LabelId) = (c.cache.gotoLabel L; c.proven.gotoLabel L)
 proc landLabel(c: var Context; L: LabelId) = (c.cache.landLabel L; c.proven.landLabel L)
 proc clearCache(c: var Context) = (c.cache.clearAll(); c.proven.clearAll())
+
+proc markStorage(c: var Context; lv: Cursor) =
+  ## `(addr lv)` names the storage of `lv`'s root unless `lv` goes through a pointer.
+  let p = pathOfLvalue(lv)
+  let s = if not p.known: rootOf(lv) elif p.isDirect: p.root else: SymId(0)
+  if s != SymId(0): c.storageTaken.incl c.aa.find(s)
 
 proc markAddrTaken(c: var Context; s: SymId; exempt = "") =
   if s in c.addrTaken: return
@@ -1755,6 +1798,7 @@ proc trExpr(c: var Context; n: var Cursor) =
     case n.exprKind
     of AddrC, HaddrC:
       let inner = child0(n)
+      markStorage(c, inner)
       # `(addr L)` where `L` is an address-CSE'd memory lvalue: unify with loads/
       # writes of `L`. Cache `addr L` once; this whole node rewrites to the bare
       # temp (its value is the address). `markAddrTaken` still fires for the value-
@@ -1867,6 +1911,10 @@ proc trAsgn(c: var Context; n: var Cursor) =
   case lhsStart.kind
   of Symbol:
     invalidateMentioning(c, symId(lhsStart))
+    # A pointer may name the storage of an addr-taken local or of a global:
+    # drop the loads through it.
+    if symId(lhsStart) in c.addrTaken or not c.orig[].pool.symIsLocal(symId(lhsStart)):
+      invalidateForStore(c, lhsStart)
   of TagLit:
     # A store through a pointer/field. The LHS is a write target: if it (also)
     # recurs it is address-CSE'd — `handleCandidate` rewrites it to `(deref t)`,
@@ -1888,7 +1936,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
     invalidateForStore(c, lhsStart)
   else: discard
 
-proc markExits(c: var Context; target: SymId) =
+func markExits(c: var Context; target: SymId) =
   ## A way out of every enclosing loop that does not define `target` (every
   ## loop, for `SymId(0)`: a `ret`, a `raise`, a no-return call).
   for f in c.loopStack.mitems:
@@ -1984,10 +2032,12 @@ proc trLoop(c: var Context; n: var Cursor) =
                         writes: initHashSet[SymId](),
                         memStoreRoots: initHashSet[SymId](),
                         callPos: @[], labels: initHashSet[SymId]())
-  preScanLoop(c, n, frame)
-  var addrs = initHashSet[SymId]()
+  var addrs: seq[Cursor] = @[]
   preScanWrites(n, frame.writes, addrs)
-  for s in addrs: markAddrTaken(c, s)
+  for a in addrs:
+    markStorage(c, a)
+    if rootOf(a) != SymId(0): markAddrTaken(c, rootOf(a))
+  preScanLoop(c, n, frame)
 
   c.loopStack.add frame
   c.proven.clearAll()
@@ -2050,7 +2100,7 @@ proc guardCondition(c: var Context; n: Cursor; cond: var Cursor): bool =
   cond = got
   result = true
 
-proc isHoistAnchor(sk: LengStmt): bool {.inline.} =
+func isHoistAnchor(sk: LengStmt): bool {.inline.} =
   # An anchor is a statement that forms a nested lexical scope — a C `{…}` block:
   # a temp hoisted at the first occurrence's statement must not be reused by an
   # occurrence outside that block, so the block must appear on the anchor stack.
@@ -2191,6 +2241,10 @@ proc runCSE*(buf: var TokenBuf;
   ctx.tempCounter = temps
   ctx.aa = computeAliasing(buf, m)   # alias pre-pass: drives precise invalidation
   registerParams(ctx, params)
+  var external: seq[SymId] = @[]   # `find` compresses paths: collect first
+  for s in ctx.aa.members:
+    if s in ctx.paramSyms or not buf.pool.symIsLocal(s): external.add s
+  for s in external: ctx.externalReps.incl ctx.aa.find(s)
   block:
     var wn = beginRead(buf)
     collectWriteTargets(ctx, wn)  # identify write-target / addr-of'd lvalues
@@ -2218,8 +2272,12 @@ proc runCSE*(buf: var TokenBuf;
 # ---- self-tests ----------------------------------------------------------
 
 when isMainModule:
+  proc local(src: string): string =
+    # The tests' symbols are locals: drop the module suffix, which marks a global.
+    src.replace(".0.M", ".0")
+
   proc parse(src: string): TokenBuf =
-    parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
+    parseFromBuffer(local(src), "M", 100, sharedTags = createLengTagPool())
 
   proc canon(src: string): string =
     var b = parse(src)
@@ -2534,7 +2592,7 @@ when isMainModule:
     var summaries = collectFunctionSummaries(mb)
     # The module and body buffers share one pool in the real pipeline, so the
     # `SymId` keys line up; mirror that here via `sharedPool`.
-    var body = parseFromBuffer(bodyIn, "M", 100,
+    var body = parseFromBuffer(local(bodyIn), "M", 100,
                                sharedPool = mb.pool, sharedTags = createLengTagPool())
     runCSE(body, addr summaries)
     let got = toString(body)
@@ -2544,7 +2602,7 @@ when isMainModule:
   template assertUnchangedWithSummaries(modSrc, bodyIn: string) =
     var mb = parse(modSrc)
     var summaries = collectFunctionSummaries(mb)
-    var body = parseFromBuffer(bodyIn, "M", 100,
+    var body = parseFromBuffer(local(bodyIn), "M", 100,
                                sharedPool = mb.pool, sharedTags = createLengTagPool())
     let before = toString(body)
     runCSE(body, addr summaries)

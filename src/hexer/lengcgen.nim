@@ -75,7 +75,7 @@ type
   GenPragmas = object
     opened: bool
 
-proc openGenPragmas(): GenPragmas = GenPragmas(opened: false)
+func openGenPragmas(): GenPragmas = GenPragmas(opened: false)
 
 proc maybeOpen(dest: var TokenBuf; g: var GenPragmas; info: NifLineInfo) {.inline.} =
   if not g.opened:
@@ -123,7 +123,7 @@ proc trListMember(c: var EContext; dest: var TokenBuf; n: var Cursor;
   else: trStmt c, dest, n, mode
 
 proc trLocal(c: var EContext; dest: var TokenBuf; n: var Cursor; tag: SymKind; mode: TraverseMode; renameTo: SymId; constRef = false)
-proc getCompilerProc(c: var EContext; name: string; isInline=false): string
+func getCompilerProc(c: var EContext; name: string; isInline=false): string
 
 type
   TypeFlag = enum
@@ -180,7 +180,7 @@ proc trApplication(c: var EContext; dest: var TokenBuf; n: var Cursor) =
       trExpr c, dest, n
     dest.addParRi(n.endInfo)
 
-proc externKind(p: CollectedPragmas): string =
+func externKind(p: CollectedPragmas): string =
   if ImportcP in p.flags:
     result = "importc"
   elif ImportcppP in p.flags:
@@ -587,7 +587,7 @@ proc trObjFields(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[
         ForcallU, DeferexpansionU, NeedtypesU, NoSub:
       error "illformed AST inside object: ", n
 
-proc pointerTag(n: Cursor): string =
+func pointerTag(n: Cursor): string =
   ## Which Leng pointer a `ptr`/`var`/`lent` node becomes: `aptr` when it points at
   ## an `UncheckedArray[T]`, `ptr` otherwise.
   ##
@@ -984,7 +984,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
              IntdefineP, BooldefineP, StrdefineP:
             skip n
           of BuildP, BundleP, CompileP, LinkP, EmitP, PushP, PopP, PassLP, PassCP, CallConvP,
-             EnableTraceP:
+             EnableTraceP, LinearObligationP:
             bug "unreachable"
           of GlobalP:
             bug "`.global` reached lengcgen; xelim moves such a variable to module scope and drops the pragma"
@@ -1192,15 +1192,12 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
   var dst = createTokenBuf(50)
   swap dest, dst
   #let toPatch = c.dest.len
-  let decl = asTypeDecl(n)
-  let isDistinct = decl.body.typeKind == DistinctT
   let vinfo = n.info
   dest.addParLe("type", vinfo)
   let typeStart = n
   n = sub(n)
   let (s, sinfo) = getSymDef(c, n)
 
-  let newSym = s
   dest.addSymDef(s, sinfo)
 
   var isGeneric = n.isTagLit
@@ -1247,7 +1244,7 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
   else:
     dest.add dst
 
-proc strLitHash(s: string): uint64 =
+func strLitHash(s: string): uint64 =
   ## FNV-1a. Not `hashes.hash`: host Nim and Nimony hash strings differently,
   ## so a hexer built by either named the same literal differently — two caches
   ## could not be mixed, and `boot` through the C back end reached its fixed
@@ -1549,7 +1546,7 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
     trExpr(c, dest, n)
     takeParRi dest, n, convStart
 
-proc isSimpleLiteral(nb: var Cursor): bool =
+func isSimpleLiteral(nb: var Cursor): bool =
   case nb.kind
   of IntLit, UIntLit, FloatLit, CharLit, StrLit, DotToken:
     result = true
@@ -1590,7 +1587,7 @@ proc isSimpleLiteral(nb: var Cursor): bool =
         InternalFieldPairsX, FailedX, IsX, EnvpX, KvX, ToClosureX, PluginCallX, NoExpr:
       result = false
 
-proc getCompilerProc(c: var EContext; name: string; isInline=false): string =
+func getCompilerProc(c: var EContext; name: string; isInline=false): string =
   result = name & ".0." & SystemModuleSuffix
 
 proc trArrAt(c: var EContext; dest: var TokenBuf; n: var Cursor) =
@@ -2138,10 +2135,10 @@ const
   RotateMaxPreTokens = 48
     ## The same for the statements that compute it (`PRE` in `rotateLoop`).
 
-proc isTag(n: Cursor; t: TagEnum): bool {.inline.} =
+func isTag(n: Cursor; t: TagEnum): bool {.inline.} =
   n.hasMore and n.kind == TagLit and n.cursorTagId == TagId(t)
 
-proc peelSingle(n: Cursor): Cursor =
+func peelSingle(n: Cursor): Cursor =
   ## Through `(stmts X)`/`(scope X)` wrappers with exactly one child.
   result = n
   while result.isTag(StmtsTagId) or result.isTag(ScopeTagId):
@@ -2152,7 +2149,7 @@ proc peelSingle(n: Cursor): Cursor =
     if it.hasMore: return
     result = only
 
-proc rotatableCond(n: Cursor; budget: var int): bool =
+func rotatableCond(n: Cursor; budget: var int): bool =
   ## `(continue X)`'s condition: no call, no write, no flag read. A load is
   ## fine: the rotated loop evaluates `X` exactly as often as before.
   dec budget
@@ -2239,7 +2236,7 @@ proc jumpsInto(n: Cursor; labels: HashSet[SymId]): bool =
     result = jumpsInto(it, labels)
     skip it
 
-proc flattenStmts(n: Cursor; dest: var seq[Cursor]) =
+func flattenStmts(n: Cursor; dest: var seq[Cursor]) =
   ## `n`, or its children when it is a `(stmts …)`: a `stmts` wrapper is no
   ## scope, so what it declares is as visible as its siblings' declarations.
   if n.isTag(StmtsTagId):
@@ -2250,7 +2247,7 @@ proc flattenStmts(n: Cursor; dest: var seq[Cursor]) =
   else:
     dest.add n
 
-proc subtreeTokens(n: Cursor): int =
+func subtreeTokens(n: Cursor): int =
   result = 1
   if n.hasMore and n.kind == TagLit:
     var it = n.childCursor
@@ -2674,7 +2671,7 @@ proc makeOutput(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo): Tok
   # Close the stmts wrapper
   result.addParRi()
 
-proc libCandidates(s: string; dest: var seq[string]) =
+func libCandidates(s: string; dest: var seq[string]) =
   ## Expand a dynlib name pattern like "libX11.so(|.6)" into the concrete
   ## candidate names to try, mirroring Nim's `system/dynlib.libCandidates`.
   ## A single `(a|b|...)` group is expanded here; recursion handles any
@@ -2799,7 +2796,7 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
       initDest.addParRi()   # close asgn
   c.dynlibs = move dynlibs
 
-proc initProcName(moduleSuffix: string): string =
+func initProcName(moduleSuffix: string): string =
   "`ini.0." & moduleSuffix
 
 proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; importedSuffixes: seq[string]) =
@@ -3056,28 +3053,36 @@ proc genMainProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
   dest.addSymUse(initSym, rootInfo)
   dest.addParRi() # call
   if c.nativeBackend and not c.crtEntry:
-    # Native image: terminate through system's `cExit(0)` — a declared
-    # cross-module call that flushes the std streams and then reaches
-    # `ExitProcess` (windows) / `_exit` (linux) via the ordinary import
-    # path. The backend synthesizes no process-exit of its own, so it needs
-    # no OS-specific import knowledge for the entry.
+    # Native image: terminate through system's `cExit(programResult)` — a
+    # declared cross-module call that runs exit handlers, flushes the std
+    # streams and then reaches `ExitProcess` (windows) / `_exit` (linux) via
+    # the ordinary import path. The backend synthesizes no process-exit of its
+    # own, so it needs no OS-specific import knowledge for the entry.
     dest.addParLe("call", rootInfo)
     dest.addSymUse(pool.symId(getCompilerProc(c, "cExit")), rootInfo)
-    dest.addIntLit(0, rootInfo)
+    dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
     dest.addParRi() # call
   else:
-    # (call nimFlushStdStreams) — flush buffered std streams on normal exit, so
-    # output is not lost when `main` returns without going through `quit`. A
-    # no-op unless `syncio` installed a flush (it always does). The
-    # return goes to crt, whose `exit` flushes C stdio too — the C `main`, and a
+    # (call nimFlushStdStreams) — run exit handlers and flush buffered std
+    # streams on normal exit, so output is not lost when `main` returns without
+    # going through `quit`. A no-op unless `syncio` installed a flush (it
+    # always does) or `std/exitprocs` installed an exit callback. The return
+    # goes to crt, whose `exit` flushes C stdio too — the C `main`, and a
     # native one linked with libc (`crtEntry`).
     dest.addParLe("call", rootInfo)
     dest.addSymUse(pool.symId(getCompilerProc(c, "nimFlushStdStreams")), rootInfo)
     dest.addParRi() # call
-  # (ret 0) — unreachable on the native path (`cExit` is noreturn), kept for a
-  # well-formed proc body; the C `main` returns normally.
+  # (ret programResult) — unreachable on the native path (`cExit` is
+  # noreturn), kept for a well-formed proc body; the C `main` returns normally.
+  # `main` returns a C `int` and `programResult` is an `int`: Leng has no implicit
+  # narrowing, so say it.
   dest.addParLe("ret", rootInfo)
-  dest.addIntLit(0, rootInfo)
+  dest.addParLe("conv", rootInfo)
+  dest.addParLe("i", rootInfo)
+  dest.addIntLit(32, rootInfo)
+  dest.addParRi() # i
+  dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
+  dest.addParRi() # conv
   dest.addParRi() # ret
   dest.addParRi() # stmts
   dest.addParRi() # proc
@@ -3125,7 +3130,7 @@ proc genLibMain(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
   dest.addParRi() # stmts
   dest.addParRi() # proc
 
-proc isTopLevelDecl(n: Cursor): bool {.inline.} =
+func isTopLevelDecl(n: Cursor): bool {.inline.} =
   ## Returns true for declarations that should stay at the top level
   ## (outside the init proc). Everything else is executable code or
   ## local state that belongs inside the init proc.

@@ -44,3 +44,33 @@ template procLiteral(n: int) {.untyped.} =
   echo f(1)
 
 procLiteral(3)
+
+# A parameter typed by its default value:
+template defaultParam() {.untyped.} =
+  proc withDefault(w = 3) = echo w
+  withDefault()
+
+defaultParam()
+
+# A template parameter without a type is `untyped`:
+template typelessParam() {.untyped.} =
+  template inner(x) = echo x
+  inner(3)
+
+typelessParam()
+
+# Enum fields, which never spell their type:
+template defineEnum() {.untyped.} =
+  type E = enum
+    a = 3
+    b
+  echo ord(b), " ", a
+
+defineEnum()
+
+template namedEnum(nm: untyped) {.untyped.} =
+  type nm = enum
+    a4, b4
+  echo b4
+
+namedEnum(`Q R`)

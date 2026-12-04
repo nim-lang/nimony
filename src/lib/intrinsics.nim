@@ -289,6 +289,68 @@ type
     CeilOp       # f = Ceil(x: f)
     TruncOp      # f = Trunc(x: f)
     RoundOp      # f = Round(x: f) — halfway cases away from zero
+    # ── x86-64 system instructions: what a kernel needs and a program never
+    #    may (all but `cpuid`/`rdtsc`/`xgetbv`/`int3`/`ud2` fault outside ring 0).
+    #    Pinned rows named after the mnemonic, like every `{.instruction.}` row.
+    #
+    #    Three shapes. A nullary row (`cli`, `hlt`) is one instruction with no
+    #    operand at all and is legal anywhere. A row whose operands are FIXED
+    #    registers (`cpuid`'s four, `in8`'s DX and AL, `wrmsr`'s ECX and EDX:EAX)
+    #    is nullary too, for the reason `syscall` is: no signature can say where
+    #    those values live, so the row is written in an `{.assembler.}` body whose
+    #    `{.register.}` locals say it instead — `efFixedRegs` is what keeps it
+    #    there. A row with an ordinary register or pointer operand (`lgdt`,
+    #    `wrcr3`, `ltr`) works in compiled code as well, which is where a kernel
+    #    wants to write `lidt(addr idtr)`.
+    CliOp
+    StiOp
+    HltOp
+    Int3Op
+    Ud2Op
+    SwapgsOp
+    IretqOp      # efFixedRegs: pops RIP, CS, RFLAGS, RSP, SS
+    LretqOp      # efFixedRegs: pops RIP, then CS
+    PushfqOp     # efFixedRegs: moves RSP
+    PopfqOp      # efFixedRegs: moves RSP, defines every flag
+    PushOp       # push(x)           — efFixedRegs: moves RSP
+    PopOp        # pop(var x)        — efFixedRegs: moves RSP
+    CpuidOp      # efFixedRegs: EAX/ECX in, EAX/EBX/ECX/EDX out
+    RdtscOp      # efFixedRegs: EDX:EAX out
+    RdmsrOp      # efFixedRegs: ECX in, EDX:EAX out
+    WrmsrOp      # efFixedRegs: ECX, EDX:EAX in
+    XgetbvOp     # efFixedRegs: ECX in, EDX:EAX out
+    XsetbvOp     # efFixedRegs: ECX, EDX:EAX in
+    In8Op        # efFixedRegs: DX in, AL out
+    In16Op       # efFixedRegs: DX in, AX out
+    In32Op       # efFixedRegs: DX in, EAX out
+    Out8Op       # efFixedRegs: DX, AL in
+    Out16Op      # efFixedRegs: DX, AX in
+    Out32Op      # efFixedRegs: DX, EAX in
+    LgdtOp       # lgdt(p: ptr DescriptorPointer)
+    LidtOp       # lidt(p: ptr DescriptorPointer)
+    LtrOp        # ltr(sel: uint16)
+    InvlpgOp     # invlpg(p: pointer)
+    Rdcr0Op      # uint64 = rdcr0()
+    Rdcr2Op
+    Rdcr3Op
+    Rdcr4Op
+    Rdcr8Op
+    Wrcr0Op      # wrcr0(v: uint64)
+    Wrcr3Op
+    Wrcr4Op
+    Wrcr8Op
+    WrdsOp       # wrds(sel: uint16)
+    WresOp
+    WrssOp
+    WrfsOp
+    WrgsOp
+    # ── the firmware's arguments (`{.intrinsic: "EfiArgs".}`). A UEFI application
+    #    is called by the firmware with its ImageHandle and the SystemTable
+    #    pointer, Win64-style, and the entry stub nifasm writes stores both in a
+    #    16-byte cell before the program's `main` runs — `main`'s own parameters
+    #    are argc/argv/envp, which a firmware application does not have. The row
+    #    answers with the cell's ADDRESS: one `lea`, like `TraceTable`.
+    EfiArgsOp
 
   IntrinsicClass* = enum
     ## What kind of name the opcode is — fixed when the row is authored, and not
@@ -324,6 +386,11 @@ type
     efReads      ## reads memory through a pointer operand
     efWrites     ## writes memory through a pointer operand
     efBarrier    ## no memory reordering across it
+    efFixedRegs  ## reads or writes registers (or the stack pointer) that no operand
+                 ## names: `cpuid`'s EBX, `in8`'s DX and AL, `push`'s RSP. The
+                 ## allocator cannot be told, so the row is legal only in an
+                 ## `{.assembler.}` body, whose author placed every one of them
+                 ## (`isAssemblerOnly`).
 
   MachineFlag* = enum
     ## The condition-code bits both targets expose. x86-64 has all five; AArch64's
@@ -464,7 +531,16 @@ const
     "cseleq", "cselne", "csellt", "cselle", "cselgt", "cselge", "csello",
     "csells", "cselhi", "cselhs",
     "zeroMemIns", "copyMemIns", "cmpMemIns",
-    "Sqrt", "Floor", "Ceil", "Trunc", "Round"]
+    "Sqrt", "Floor", "Ceil", "Trunc", "Round",
+    "cli", "sti", "hlt", "int3", "ud2", "swapgs", "iretq", "lretq",
+    "pushfq", "popfq", "push", "pop",
+    "cpuid", "rdtsc", "rdmsr", "wrmsr", "xgetbv", "xsetbv",
+    "in8", "in16", "in32", "out8", "out16", "out32",
+    "lgdt", "lidt", "ltr", "invlpg",
+    "rdcr0", "rdcr2", "rdcr3", "rdcr4", "rdcr8",
+    "wrcr0", "wrcr3", "wrcr4", "wrcr8",
+    "wrds", "wres", "wrss", "wrfs", "wrgs",
+    "EfiArgs"]
 
   Imm8 = [ptImmLit, ptNone, ptNone, ptNone, ptNone, ptNone]
     ## one operand, and the instruction encodes it — see `ptImmLit`.
@@ -564,6 +640,19 @@ const
   # shoggoth's `intrinsicEffects`).
   VolRead = {efReads}
   VolWrite = {efWrites}
+
+  # ── system instruction shapes ────────────────────────────────────────────
+  # Every system row is a full barrier that reads and writes: interrupts going on
+  # or off, a new page table, a new IDT — each changes what every later memory
+  # access means, so nothing may be moved, merged or deleted across one. That is
+  # the widest honest answer, and the same one `syscall` gives. `defs` stays
+  # empty even for `popfq`, which restores every flag: a row with `defs` and no
+  # value is a flag instruction (`isFlagWrite`), and `popfq` is not something an
+  # `if` can test — the flag analysis treats an unknown row as clobbering all.
+  SysEff = {efReads, efWrites, efBarrier}
+  SysFixedEff = {efReads, efWrites, efBarrier, efFixedRegs}
+  PtrOp = [ptAnyPtr, ptNone, ptNone, ptNone, ptNone, ptNone]
+    ## one pointer: `lgdt`/`lidt`'s descriptor, `invlpg`'s page
 
   IntrinsicRows*: array[IntrinsicOp, IntrinsicRow] = [
     # The `NoIntrinsicOp` placeholder. Every field is spelled out: this file also
@@ -1201,15 +1290,161 @@ const
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPortable, targets: {tgA64}, arity: 1,   # Round
                  params: FUn, roles: AllIn, ret: ptFloatW,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {})
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    # ── x86-64 system instructions ──
+    # The plain nullary ones: one instruction, no operand, legal in compiled code.
+    # `iretq` and `lretq` belong with the fixed-register rows below — they pop the
+    # stack the allocator thinks it owns.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # cli
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # sti
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # hlt
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # int3
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # ud2
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # swapgs
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # iretq
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # lretq
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # pushfq
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # popfq
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    # `push`/`pop` move RSP under a frame whose slots are addressed from it, so
+    # they are for a `{.naked.}` `{.assembler.}` body, which has no slots: reloading
+    # CS after `lgdt` is `pop(ret); push(sel); push(ret); lretq()`.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # push
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # pop
+                 params: Un, roles: MemOut, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    # The fixed-register ones: the operands are where the opcode says, and the
+    # `{.assembler.}` body that uses one pins its locals there.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # cpuid
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdtsc
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdmsr
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # wrmsr
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # xgetbv
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # xsetbv
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in8
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in16
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in32
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out8
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out16
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out32
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    # Ordinary operands: a pointer to a descriptor, a selector, a page.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # lgdt
+                 params: PtrOp, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # lidt
+                 params: PtrOp, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # ltr
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # invlpg
+                 params: PtrOp, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    # Control registers: one row per register, because which one is part of the
+    # encoding and not an operand. A read is not `efPure` — CR2 changes on every
+    # page fault and CR3 on every address-space switch, so two reads are not one.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr0
+                 params: NoOps, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr2
+                 params: NoOps, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr3
+                 params: NoOps, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr4
+                 params: NoOps, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr8
+                 params: NoOps, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr0
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr3
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr4
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr8
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    # Segment selectors. In long mode DS/ES are ignored but SS is not: `iretq`
+    # reloads it from the descriptor it names, so after a new GDT it must be valid.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrds
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wres
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrss
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrfs
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrgs
+                 params: Un, roles: AllIn, ret: ptVoid,
+                 widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    # `efPure`, as for `TraceTable`: the address of a cell the image owns. What is
+    # IN the cell is written once, by the entry stub, before any Nimony code runs.
+    IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,       # EfiArgs
+                 params: NoOps, roles: AllIn, ret: ptRawPtr,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {})
   ]
 
-const LastIntrinsicOp* = RoundOp
+const LastIntrinsicOp* = EfiArgsOp
   ## The final row. Spelled out rather than `high(IntrinsicOp)` because this file
   ## is also compiled by nimony (it bootstraps `nimsem`), which has no iteration
   ## over an enum *type* — hence the ordinal loop below too.
 
-proc intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
+func intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
   ## Resolve a pragma argument to its row. The class is part of the key: the
   ## portable `Bswap` and the x86 instruction `bswap` are different rows, and
   ## `{.instruction: "Bswap".}` must not silently mean the portable one.
@@ -1219,7 +1454,7 @@ proc intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
     if IntrinsicNames[op] == name and IntrinsicRows[op].cls == cls:
       return op
 
-proc isFlagRead*(r: IntrinsicRow): bool {.inline.} =
+func isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose value is a machine flag rather than a register: `bool` result,
   ## no operands, and a `uses` naming the bit. Such a value cannot be stored,
   ## passed or returned — the instruction that would materialise it (`setcc`) is
@@ -1228,7 +1463,7 @@ proc isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## place: an `if` condition. See `doc/intrinsics.md` §6.
   r.ret == ptBool and r.uses != {}
 
-proc inoutOperand*(r: IntrinsicRow): int =
+func inoutOperand*(r: IntrinsicRow): int =
   ## The index of the row's `inout` operand, or -1. Such a row has no result: it
   ## writes through that operand, which is spelled `var` in the declaration and
   ## arrives as `(haddr d)` at the call site.
@@ -1236,20 +1471,24 @@ proc inoutOperand*(r: IntrinsicRow): int =
   for i in 0 ..< r.arity:
     if r.roles[i] == roInout: return i
 
-proc isFlagValue*(r: IntrinsicRow): bool {.inline.} =
+func isFlagValue*(r: IntrinsicRow): bool {.inline.} =
   ## A row with a value that also defines flags, as a separate instruction from
   ## its non-flag-setting twin: Arm's `adds`/`subs`. The value alone is `+`; the
   ## row exists for the flags, which only an `{.assembler.}` body can read.
   r.ret notin {ptVoid, ptNone} and r.defs != {} and r.inoutOperand < 0
 
-proc isAssemblerOnly*(r: IntrinsicRow): bool =
+func isAssemblerOnly*(r: IntrinsicRow): bool =
   ## A row no compiled code may contain: it reads a flag (`adc`, `cmovz`), so
   ## nothing may run between the instruction that set the flag and this one, it
   ## exists only to set flags alongside a value (`adds3`), or it writes a result
   ## no signature can place (`mul`'s high half, `umull`'s pair, `umlal`'s
-  ## accumulator pair). Only an `{.assembler.}` body, where no instruction is
-  ## ever inserted, can use it.
+  ## accumulator pair), or it reads or writes a register no operand names
+  ## (`efFixedRegs`). Only an `{.assembler.}` body, where no instruction is ever
+  ## inserted and every location is declared, can use it.
   if r.uses != {} or r.isFlagValue: return true
+  # A row that touches registers no operand names (`cpuid`, `in8`, `push`): the
+  # allocator would keep a live value in one of them.
+  if efFixedRegs in r.effects: return true
   var written = 0
   for i in 0 ..< r.arity:
     # A `ptLoc` destination (`zeroMemIns`, `copyMemIns`) is a location the op
@@ -1260,7 +1499,7 @@ proc isAssemblerOnly*(r: IntrinsicRow): bool =
   # one-tied-operand model can place
   result = written > 1
 
-proc isFlagWrite*(r: IntrinsicRow): bool {.inline.} =
+func isFlagWrite*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose only output is flags (`cmp`, `test`): it must be a statement,
   ## since there is no value to bind, and it must not be deleted for having none.
   ## The `inout` exclusion matters: `add` is also void and also sets every flag,
@@ -1273,7 +1512,7 @@ const IgnoredPats* = {ptMemOrder, ptWeak, ptLaneBits, ptImmLit}
   ## `evaluatedOperands`. (`ptLaneBits` is still read — as a literal, at the
   ## call site — it just never needs a register.)
 
-proc evaluatedOperands*(r: IntrinsicRow): int =
+func evaluatedOperands*(r: IntrinsicRow): int =
   ## How many leading operands a back end must actually evaluate. Everything past
   ## them is a compile-time knob v1 ignores — the memory orders, and
   ## `AtomicCompareExchange`'s `weak` — and evaluating one is not merely wasted
@@ -1287,7 +1526,7 @@ proc evaluatedOperands*(r: IntrinsicRow): int =
   result = r.arity
   while result > 0 and r.params[result-1] in IgnoredPats: dec result
 
-proc isVoidResult*(r: IntrinsicRow): bool {.inline.} =
+func isVoidResult*(r: IntrinsicRow): bool {.inline.} =
   ## A row that yields no value and writes no declared operand: `AtomicStore`,
   ## `AtomicClear`, the fences. Distinct from both neighbours — a flag row's output
   ## is the flags (`isFlagWrite`) and a two-address row's goes back through operand
@@ -1296,15 +1535,25 @@ proc isVoidResult*(r: IntrinsicRow): bool {.inline.} =
   ## The back ends need this to know not to home a result register for the node.
   r.ret == ptVoid and r.defs == {} and r.inoutOperand < 0
 
-proc isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
+func isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
   ## A row that reads a machine or link-time fact instead of computing on
-  ## operands: no sources, a pointer result, and a lowering that is one
+  ## operands: no sources, a register result, and a lowering that is one
   ## instruction with nothing to place. The back ends need the distinction
-  ## because every other zero-operand row is a flag read, whose result cannot be
-  ## materialised at all — these produce an ordinary register value.
-  op in {StackPointerOp, TraceTableOp, TlsSizeOp}
+  ## because every other zero-operand row with a result is a flag read, whose
+  ## result cannot be materialised at all — these produce an ordinary register
+  ## value. The control-register reads (`rdcr3`) are the same shape.
+  op in {StackPointerOp, TraceTableOp, TlsSizeOp, EfiArgsOp} or
+    (ord(op) >= ord(Rdcr0Op) and ord(op) <= ord(Rdcr8Op))
 
-proc isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
+proc isSysOperandRow*(op: IntrinsicOp): bool {.inline.} =
+  ## An x86-64 system row with ONE register or pointer operand and no result:
+  ## `lgdt`, `lidt`, `ltr`, `invlpg`, `wrcrN`, `wrds` … `wrgs`, and `push`. The
+  ## back ends lower them alike — the operand in a register, the opcode over it
+  ## (through `(mem …)` for the pointer ones).
+  op == PushOp or (ord(op) >= ord(LgdtOp) and ord(op) <= ord(InvlpgOp)) or
+    (ord(op) >= ord(Wrcr0Op) and ord(op) <= ord(WrgsOp))
+
+func isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
   ## A row with no operands and no output of any kind: `CpuRelax`. The back ends
   ## need it named because their operand machinery is written around
   ## `argCurs[0]` existing — `isMachineQuery` is the same shape with a register
@@ -1313,37 +1562,37 @@ proc isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =
   ## nothing".
   r.arity == 0 and r.isVoidResult
 
-proc isAtomic*(op: IntrinsicOp): bool {.inline.} =
+func isAtomic*(op: IntrinsicOp): bool {.inline.} =
   ## An atomic row. The back ends lower these as a self-contained instruction
   ## sequence rather than a transliteration, so they branch on this once instead of
   ## listing the opcodes at every site.
   ord(op) >= ord(AtomicLoadOp) and ord(op) <= ord(AtomicSignalFenceOp)
 
-proc hasInoutOperand*(r: IntrinsicRow): bool =
+func hasInoutOperand*(r: IntrinsicRow): bool =
   ## A row the `d = ins(x)` spelling cannot express — it needs `ins(var d, x)`,
   ## which v1 rejects at the declaration rather than lowering half-way.
   result = false
   for i in 0 ..< r.arity:
     if r.roles[i] == roInout: return true
 
-proc isMemOp*(op: IntrinsicOp): bool {.inline.} =
+func isMemOp*(op: IntrinsicOp): bool {.inline.} =
   ## `zeroMemIns`/`copyMemIns`/`cmpMemIns`. Their operands are locations
   ## (`ptLoc`) and the byte count is optional (`ptOptSize`); the C back end
   ## spells them `__builtin_memset(&d, 0, n)` & co.
   ord(op) >= ord(ZeroMemOp) and ord(op) <= ord(CmpMemOp)
 
-proc memLocOperands*(op: IntrinsicOp): int {.inline.} =
+func memLocOperands*(op: IntrinsicOp): int {.inline.} =
   ## How many leading operands of a block-memory row are locations: the size, if
   ## any, follows them.
   if op == ZeroMemOp: 1 else: 2
 
-proc isFloatUnary*(op: IntrinsicOp): bool {.inline.} =
+func isFloatUnary*(op: IntrinsicOp): bool {.inline.} =
   ## A float-to-float row of one operand in the operand's own format: `Sqrt`
   ## and the rounding rows. The back ends lower them alike — the operand is
   ## produced into the result register and the instruction runs in place.
   ord(op) >= ord(SqrtOp) and ord(op) <= ord(RoundOp)
 
-proc isVolatile*(op: IntrinsicOp): bool {.inline.} =
+func isVolatile*(op: IntrinsicOp): bool {.inline.} =
   ## A volatile access. Two of them may not be reordered against each other, may
   ## not be merged, and may not be deleted — a rule about the pair, so it cannot
   ## live in either row's `effects` and is enforced where ordering is decided.

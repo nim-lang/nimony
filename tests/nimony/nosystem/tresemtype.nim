@@ -3,7 +3,7 @@
 proc foo[T](x: T) =
   type Foo = object
     val: T
-  var obj = Foo(val: x)
+  var obj {.used.} = Foo(val: x)
 
 foo(123)
 foo("abc")

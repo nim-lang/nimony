@@ -18,7 +18,7 @@ tests/nimony/errmsgs/ttype_mismatch_closure_proc.nim(30, 18) Error: Type mismatc
 takeTup(t)
 [1] `.closure` mismatch (declared in tests/nimony/errmsgs/ttype_mismatch_closure_proc.nim(23, 1))
 tests/nimony/errmsgs/ttype_mismatch_closure_proc.nim(31, 18) Error: Type mismatch at [position]
-takePtr(addrpv)
+takePtr(addr pv)
 [1] `.closure` mismatch (declared in tests/nimony/errmsgs/ttype_mismatch_closure_proc.nim(24, 1))
 tests/nimony/errmsgs/ttype_mismatch_closure_proc.nim(42, 16) Error: Type mismatch at [position]
 takeArr(plainArr)

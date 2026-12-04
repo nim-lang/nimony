@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_race_var.nim(11, 10) Error: cannot mutate `total` other than element-wise, through built-in indexing or a `.linear` accessor: `total` is shared by the chunks of a `||<` loop over `i`

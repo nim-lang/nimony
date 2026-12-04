@@ -800,18 +800,18 @@ proc scratch*(w: var Writer; n: int): var string {.raises.} =
   w.buf.setLen n
   result = w.buf
 
-proc grow*(w: var Writer; n: int): var openArray[char] {.raises.} =
-  ## `n` more bytes at the end of the writer's buffer, for a caller that
-  ## serializes a head or a frame in place. Nothing is copied, and nothing is
-  ## allocated once the buffer has grown; the caller has to fill all `n` bytes.
+proc grow*(w: var Writer; n: int): var string {.raises.} =
+  ## The writer's buffer, `n` bytes longer, for a caller that serializes a
+  ## head or a frame in place into its last `n` bytes. Nothing is copied, and
+  ## nothing is allocated once the buffer has grown; the caller has to fill
+  ## all `n` bytes.
   ##
   ## `scratch` for a writer that already has bytes buffered: a run of small
   ## frames is spelled one after the other into the same buffer and reaches the
   ## kernel with one `flush`.
   if w.core == nil or w.finished: raise BadOperation
-  let old = w.buf.len
-  w.buf.setLen old + n
-  result = toOpenArray(w.buf, old, old + n - 1)
+  w.buf.setLen w.buf.len + n
+  result = w.buf
 
 proc finishImpl(w: var Writer; clean: bool) {.passive, raises.} =
   w.finished = true

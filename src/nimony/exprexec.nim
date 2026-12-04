@@ -155,7 +155,6 @@ proc emitSymAsIdent(buf: var TokenBuf; sym: SymId; info: NifLineInfo;
         skip tv
     buf.addParRi()
     return
-  let symStr = pool.symString(sym)
   let owner = pool.symModule(sym)
   if owner.len > 0 and owner != thisMod:
     let res = tryLoadSym(sym)
@@ -421,11 +420,20 @@ proc unravelTuple(c: var SynthesizeSerializerCtx;
   genParRiCall c
 
 
-proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId): TokenBuf =
+proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId;
+                   first: xint): TokenBuf =
+  ## `indexVar` counts from 0, the array's index type from `first`.
   result = createTokenBuf(4)
   copyIntoKind result, ArratX, c.info:
     copyTree result, arr
-    copyIntoSymUse result, indexVar, c.info
+    var err = false
+    let f = asSigned(first, err)
+    if err: c.errorMsg = "unsupported array index type for compile-time evaluation"
+    copyIntoKind result, AddX, c.info:
+      copyIntoKind result, IntT, c.info:
+        result.addIntLit(c.bits, c.info)
+      copyIntoSymUse result, indexVar, c.info
+      result.addIntLit(f, c.info)
 
 proc indexVarLowerThanArrayLen(c: var SynthesizeSerializerCtx; indexVar: SymId; arrayLen: xint) =
   copyIntoKind c.dest, LtX, c.info:
@@ -476,6 +484,8 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   var n = orig
   inc n
   let baseType = n
+  skip n
+  let first = firstOrd(c.semCtx[], n)
 
   let indexVar = newIndexVar(c)
   declareIndexVar c, indexVar
@@ -487,7 +497,7 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   copyIntoKind c.dest, WhileS, c.info:
     indexVarLowerThanArrayLen c, indexVar, arrayLen
     copyIntoKind c.dest, StmtsS, c.info:
-      let a = accessArrayAt(c, param, indexVar)
+      let a = accessArrayAt(c, param, indexVar, first)
       unravel c, baseType, a
 
       incIndexVar c, indexVar
@@ -774,12 +784,23 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
         # would miscompile (e.g. an instantiated `@` with empty body
         # returns garbage and the loop iterates billions of times).
         continue
+      let res = tryLoadSym(sym)
+      if res.status == LacksNothing and s.inGenericDefinition == 0 and res.decl.symKind in
+          {GvarY, GletY, TvarY, TletY, VarY, LetY, CursorY, ParamY, ResultY}:
+        c.errorMsg = "cannot evaluate at compile time: " & pool.symBasename(sym) # run-time value only
+        continue
       let owner = pool.symModule(sym)
       if owner == c.thisModuleSuffix:
-        let res = tryLoadSym(sym)
         # A field / enum field resolves to a symbol of its own, but its decl
-        # is a part of the type's, which travels with the type.
-        if res.status == LacksNothing and res.decl.symKind notin {FldY, EfldY}:
+        # is a part of the type's, which travels with the type. An enum field
+        # can be used without its type (`(block: eb)`): push the enum, which
+        # it names as its own type.
+        if res.status == LacksNothing and res.decl.symKind == EfldY:
+          let typ = asLocal(res.decl).typ
+          if typ.kind == Symbol: stack.add typ.symId
+        # A module is imported by the sub-compile, never declared (an ident
+        # `system` also finds the module).
+        elif res.status == LacksNothing and res.decl.symKind notin {FldY, ModuleY}:
           var deps = newSeq[SymId]()
           collectSymDefs(res.decl, inlineDefs)
           var d = res.decl

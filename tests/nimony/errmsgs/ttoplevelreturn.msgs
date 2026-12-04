@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/ttoplevelreturn.nim(2, 1) Error: `return` only allowed within a routine

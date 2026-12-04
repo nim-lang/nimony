@@ -238,7 +238,7 @@ proc envTypeForProc(c: var Context; procId: SymId): SymId =
   let s = pool.symVersionedBasename(procId)
   result = pool.symId(derivedName(s, "env") & "." & c.thisModuleSuffix)
 
-proc creatorOf(c: var Context; x: SymId): SymId =
+func creatorOf(c: var Context; x: SymId): SymId =
   ## The nearest routine at or above `x` that creates an environment.
   result = x
   while result != SymId(0) and not c.createsEnv.contains(result):
@@ -407,7 +407,7 @@ proc localToField(c: var Context; n: Cursor; local, typ: SymId; isCursor = false
     c.currentProc.localToEnv[(typ, local)] = EnvField(objType: typ, field: result, typ: localTyp, isCursor: isCursor)
     c.envFieldType[result] = localTyp
 
-proc noteNestedRef(c: var Context; used: SymId) =
+func noteNestedRef(c: var Context; used: SymId) =
   ## Remember that the innermost nested routine mentions `used`. Whether
   ## `used` turns out to need the environment is not known yet — it may not
   ## even be analysed yet — so the decision is deferred to `propagateEnvNeed`.
@@ -821,6 +821,7 @@ proc envTypeOfParent(c: var Context; routine: SymId): SymId =
 
 proc tre(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
+proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
 
 proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo)
     {.ensuresNif: addedExpr(dest).} =
@@ -887,8 +888,8 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
 # `.passive`-flavour ones are bug-guards.
 # ---------------------------------------------------------------------
 
-proc llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
-proc llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
+func llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
+func llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
 
 proc llTrPassiveCall(c: var coro_transform.Context; dest: var TokenBuf;
                      n: var Cursor; target: Cursor) =
@@ -900,7 +901,7 @@ proc llTrBug(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
 proc llTakeTree(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
   takeTree dest, n
 
-proc lambdaHooks(): coro_transform.Hooks =
+func lambdaHooks(): coro_transform.Hooks =
   coro_transform.Hooks(
     isPassiveProc: llIsPassiveProc,
     isPassiveCall: llIsPassiveCall,
@@ -1062,7 +1063,7 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       copyInto result, n:
         result.add init
         while n.hasMore:
-          tre(c, result, n)
+          treStmt(c, result, n)
     else:
       takeTree result, n
   discard c.procStack.pop()
@@ -1081,6 +1082,8 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Both kinds of iter are pre-lowered (see `preLowerIter`); a capture-free
   ## one just gets the walk without the env prologue.
   let iterSym = n.childCursor.symId
+  if c.procStack.len == 0:
+    c.currentProc = c.procEnvs.getOrDefault(iterSym)   # pass 1's state for this root
   let captures = c.closureProcs.contains(iterSym)
   if captures:
     # Pass 1 found captures in this body: tell coro_transform to grow the
@@ -1308,7 +1311,7 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.add targetBuf
         var w = argsStart
         for i in 0 ..< realArgCount:
-          dest.takeTree w
+          tre c, dest, w   # ordinary code: captures, raising loop variables
         var addrW = lastArgPos
         dest.takeTree addrW
         if upstreamEnvArg or valSymForEnv != SymId(0):

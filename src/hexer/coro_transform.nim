@@ -1691,18 +1691,11 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           # `(pragmax (pragmas ...) BODY)`: exactly one body, which `trGoto`
           # would flatten into several statements. A body that suspends must
           # be flattened all the same — its state labels belong at the top
-          # level — and only a `cast` block can give up its wrapper for that,
-          # since it means nothing at run time. Any other pragma block
-          # (`keepOverflowFlag`) still matters to `constparams`, so its
-          # flattened body is cut at each state label and every piece gets
-          # the wrapper back.
+          # level. Its pragmas still matter to `constparams` (any one of them
+          # can be `keepOverflowFlag`), so the flattened body is cut at each
+          # state label and every piece gets the wrapper back.
           let pragmas = n.childCursor
-          let suspends = containsSuspensionPoint(c, n)
-          if suspends and pragmas.childCursor.pragmaKind == CastP:
-            n.into:
-              skip n                                # pragmas
-              while n.hasMore: trGoto c, dest, n
-          elif suspends:
+          if containsSuspensionPoint(c, n):
             let info = n.info
             var body = createTokenBuf(64)
             n.into:

@@ -46,3 +46,15 @@ proc checkPassive(x: int): Res[float] {.passive.} =
 
 echo check(3).ok, " ", check(-3).ok
 echo checkPassive(3).ok, " ", checkPassive(-3).ok
+
+# a type class as the parameter and return type of a template
+template same(x: SomeInteger): SomeInteger = x
+echo same(4)
+
+# a template with a bare `typedesc` parameter as a top-level field and
+# parameter type: both are checked before the routine bodies are
+template Id(x: typedesc): untyped = x
+type HasId = object
+  s: Id(int)
+proc takeId(a: Id(int)): int = a + 1
+echo takeId(HasId(s: 4).s)

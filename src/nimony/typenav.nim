@@ -43,6 +43,7 @@ type
   LocalInfo* = object
     kind*: SymKind
     crossedProc*: int16
+    used*: int32 ## how often `markUsed` saw the local referenced
     typ*: Cursor
     val*: Cursor
   ScopeKind* = enum
@@ -67,10 +68,10 @@ proc registerLocal*(c: var TypeCache; s: SymId; kind: SymKind; typ: Cursor;
                     val: Cursor = default(Cursor)) =
   c.current.locals[s] = LocalInfo(kind: kind, typ: typ, val: val)
 
-proc openScope*(c: var TypeCache; kind = OtherScope) =
+func openScope*(c: var TypeCache; kind = OtherScope) =
   c.current = TypeScope(locals: initOrderedTable[SymId, LocalInfo](), parent: c.current, kind: kind)
 
-proc closeScope*(c: var TypeCache) =
+func closeScope*(c: var TypeCache) =
   c.current = c.current.parent
 
 const
@@ -143,7 +144,16 @@ proc getInitValueImpl(c: var TypeCache; s: SymId): Cursor =
       return default(Cursor)
   return default(Cursor)
 
-proc getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
+proc markUsed*(c: var TypeCache; s: SymId) =
+  ## Counts a reference of the local `s`; see `LocalInfo.used`.
+  var it {.cursor.} = c.current
+  while it != nil:
+    if it.locals.hasKey(s):
+      inc it.locals.mgetOrPut(s, default(LocalInfo)).used
+      return
+    it = it.parent
+
+func getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
   ## `crossedProc` is the number of routine boundaries between the use and the
   ## declaration; nonzero means a capture. That includes a local of a module
   ## level statement such as a `block` (#2555); a global is never captured.

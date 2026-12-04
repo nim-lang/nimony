@@ -59,7 +59,7 @@ else:
     try: removeFile(p)
     except: discard
 
-proc toInt(s: string; fallback: int): int =
+func toInt(s: string; fallback: int): int =
   ## `parseInt` raises, and in Nimony that is viral: leaving it uncaught would
   ## push `.raises` onto `main` and everything it touches. Caught at the leaf.
   try: result = parseInt(s)
@@ -93,11 +93,11 @@ const
 type Gen = object
   s: uint64
 
-proc nextInt(g: var Gen): int =
+func nextInt(g: var Gen): int =
   g.s = g.s * 6364136223846793005'u64 + 1442695040888963407'u64
   result = int((g.s shr 33'u64) and 0x7FFF_FFFF'u64)
 
-proc below(g: var Gen; n: int): int = g.nextInt() mod n
+func below(g: var Gen; n: int): int = g.nextInt() mod n
 
 # ── the tag vocabulary ──────────────────────────────────────────────────────
 # Real tag spellings from the compiler's own trees, so string lengths and the
@@ -381,7 +381,7 @@ template measure(name, unit: string; units: int; body: untyped) =
 # being measured is the NIF side anyway: interning keys, opening and sealing
 # trees, growing the token array.
 
-proc genJson(g: var Gen; depth: int; dest: var string) =
+func genJson(g: var Gen; depth: int; dest: var string) =
   # Three of the five branches are containers. With an average of 3.5 children
   # that is an expansion factor of ~2.1 per level, so the document actually
   # grows with `depth` instead of collapsing into a list of scalars.
@@ -414,7 +414,7 @@ proc genJson(g: var Gen; depth: int; dest: var string) =
               of 1: "true"
               else: "false")
 
-proc skipWs(s: string; i: var int) =
+func skipWs(s: string; i: var int) =
   while i < s.len and (s[i] == ' ' or s[i] == '\n' or s[i] == '\t' or
                        s[i] == '\r'): inc i
 
@@ -481,7 +481,7 @@ proc scanJson(s: string; i: var int; b: var TokenBuf; v: Vocab) =
 
 # ── output ──────────────────────────────────────────────────────────────────
 
-proc hundredths(v: int64): string =
+func hundredths(v: int64): string =
   ## `v` is a count of hundredths; render it as `d.dd`. Integer-only, because
   ## `std/formatfloat` bottoms out in `snprintf` and a libc-free `nimony n`
   ## image has no libc to link it from — and because a benchmark whose numbers
@@ -490,7 +490,7 @@ proc hundredths(v: int64): string =
   let frac = v mod 100
   result = $whole & "." & (if frac < 10: "0" else: "") & $frac
 
-proc fmtRate(units: int; ns: int64; unit: string): string =
+func fmtRate(units: int; ns: int64; unit: string): string =
   if ns <= 0 or units <= 0: return ""
   let u = int64(units)
   if unit == "bytes":

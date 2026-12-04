@@ -99,15 +99,15 @@ proc registerTag*(tag: string): TagId = registerTag(globalTags, tag)
 
 const ErrT* = TagId(ord(ErrTagId))  ## the `(err …)` tag id (classic nifstreams.ErrT)
 
-proc typebits*(n: NifToken): int {.inline.} =
+func typebits*(n: NifToken): int {.inline.} =
   ## Bit width stored in an int-literal type token (classic nifstreams had this).
   ## nifcore keeps small ints inline, so the value is the signed operand.
   if n.kind == IntLit: int(n.soperand) else: 0
 
 # ── Line info: nifcore's NifLineInfo, read and written directly ──────────
 
-proc info*(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
-proc endInfo*(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
+func info*(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
+func endInfo*(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
 
 proc emitInfo(dest: var TokenBuf; info: NifLineInfo) {.nifEmits: "None".} =
   if info.isValid:
@@ -130,19 +130,19 @@ proc addStrLit*(dest: var TokenBuf; s: string; info: NifLineInfo) {.nifEmits: "L
 # Inside a scope, `n.kind` (nifcore's) is safe and callers compare to `TagLit`,
 # `StrLit`, `DotToken`, … directly.
 
-proc isTagLit*(c: Cursor): bool {.inline.} =
+func isTagLit*(c: Cursor): bool {.inline.} =
   ## True when the cursor is inside its scope and sits on a tag (compound) node
   ## — the nifcore-safe replacement for the classic `n.kind == ParLe`.
   hasMore(c) and load(c).kind == TagLit
-proc isDotToken*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == DotToken
-proc isIdent*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == Ident
-proc isSymbol*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == Symbol
-proc isSymbolDef*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == SymbolDef
-proc isStringLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == StrLit
-proc isIntLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == IntLit
-proc isUIntLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == UIntLit
-proc isFloatLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == FloatLit
-proc isCharLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == CharLit
+func isDotToken*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == DotToken
+func isIdent*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == Ident
+func isSymbol*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == Symbol
+func isSymbolDef*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == SymbolDef
+func isStringLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == StrLit
+func isIntLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == IntLit
+func isUIntLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == UIntLit
+func isFloatLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == FloatLit
+func isCharLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == CharLit
   ## Build-agnostic token predicates (also defined in nifcursors_classic): the
   ## sem port uses these instead of `n.kind == ParLe/DotToken/…` so one source
   ## compiles under both the classic and the `-d:useNifcore` (nifcore) builds.
@@ -156,7 +156,7 @@ proc isCharLit*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == Cha
 # (the classic CF repurposed `UnknownToken`; nifcore has no such spare atom).
 const InlineInt* = ExtendedSuffix
 
-proc int28Token*(operand: int32; info: NifLineInfo): NifToken {.inline.} =
+func int28Token*(operand: int32; info: NifLineInfo): NifToken {.inline.} =
   ## CF goto/jump carrier: a DotToken with a 28-bit signed inline payload.
   ## It must not be an `ExtendedSuffix`: cursor `tokenWidth` greedily counts
   ## consecutive suffix tokens, so an ExtendedSuffix goto would be glued to
@@ -167,8 +167,8 @@ proc int28Token*(operand: int32; info: NifLineInfo): NifToken {.inline.} =
   ## `soperand` sign-extends the payload's top bit on read.
   NifToken(((cast[uint32](operand) and PayloadMask) shl KindBits) or
            uint32(DotToken))
-proc getInt28*(n: NifToken): int32 {.inline.} = n.soperand
-proc getInt28*(c: Cursor): int32 {.inline.} = load(c).soperand
+func getInt28*(n: NifToken): int32 {.inline.} = n.soperand
+func getInt28*(c: Cursor): int32 {.inline.} = load(c).soperand
 
 # No token-level `symId` / `strId`. A bare `NifToken` cannot be decoded to a
 # pool id: a name of at most `StrInlineMaxLen` bytes is stored inside the token,
@@ -177,21 +177,21 @@ proc getInt28*(c: Cursor): int32 {.inline.} = load(c).soperand
 # that case while sitting in the same overload set as the correct `Cursor`
 # versions, so `buf[i].strId` compiled and read plausibly. Use a Cursor
 # (`readonlyCursorAt(buf, i).strId`), which handles both encodings.
-proc charLit*(n: NifToken): char {.inline.} = char(nifcore.uoperand(n) and 0xFF)
+func charLit*(n: NifToken): char {.inline.} = char(nifcore.uoperand(n) and 0xFF)
   ## Safe on a raw token: `CharLit` has no inline/pool duality.
-proc tagId*(n: NifToken): TagId {.inline.} = TagId((uint32(n) shr TagShift) and TagMask)
+func tagId*(n: NifToken): TagId {.inline.} = TagId((uint32(n) shr TagShift) and TagMask)
 
-proc skipUntilEnd*(c: var Cursor) =
+func skipUntilEnd*(c: var Cursor) =
   ## Skip a bounded cursor's remaining children (stops at the virtual close).
   while hasMore(c): skip c
 
-proc isLastSon*(n: Cursor): bool =
+func isLastSon*(n: Cursor): bool =
   ## True if `n` is the last child in its bounded scope.
   var c = n
   skip c
   result = not hasMore(c)
 
-proc patchInt28Token*(n: var NifToken; operand: int32) {.inline.} =
+func patchInt28Token*(n: var NifToken; operand: int32) {.inline.} =
   n = int28Token(operand, NoLineInfo)
 
 
@@ -212,7 +212,7 @@ template buildTree*[T: enum](dest: var TokenBuf; tag: T; info: NifLineInfo; body
   body
   addParRi(dest)
 
-proc info*(n: NifToken): NifLineInfo {.inline.} = NoLineInfo
+func info*(n: NifToken): NifLineInfo {.inline.} = NoLineInfo
   ## Classic tokens carried their line info inline; a bare 4-byte nifcore token
   ## cannot. Reading it back yields `NoLineInfo` — matching the constructors
   ## above, which drop the passed info for the same reason. Callers that need
@@ -244,21 +244,21 @@ proc widenEnclosingSealed*(dest: var TokenBuf; pos, growth: int) =
     else:
       inc i
 
-proc cursorToPosition*(base: Cursor; c: Cursor): int {.inline.} =
+func cursorToPosition*(base: Cursor; c: Cursor): int {.inline.} =
   ## Token distance of `c` from `base` (classic took two cursors; nifcore's
   ## same-named proc takes a TokenBuf, hence this overload).
   (toUniqueId(c) - toUniqueId(base)) div sizeof(NifToken)
 
-proc isTagLit*(n: NifToken): bool {.inline.} = n.kind == TagLit
-proc isDotToken*(n: NifToken): bool {.inline.} = n.kind == DotToken
-proc isIdent*(n: NifToken): bool {.inline.} = n.kind == Ident
-proc isSymbol*(n: NifToken): bool {.inline.} = n.kind == Symbol
-proc isSymbolDef*(n: NifToken): bool {.inline.} = n.kind == SymbolDef
-proc isStringLit*(n: NifToken): bool {.inline.} = n.kind == StrLit
-proc isIntLit*(n: NifToken): bool {.inline.} = n.kind == IntLit
-proc isUIntLit*(n: NifToken): bool {.inline.} = n.kind == UIntLit
-proc isFloatLit*(n: NifToken): bool {.inline.} = n.kind == FloatLit
-proc isCharLit*(n: NifToken): bool {.inline.} = n.kind == CharLit
+func isTagLit*(n: NifToken): bool {.inline.} = n.kind == TagLit
+func isDotToken*(n: NifToken): bool {.inline.} = n.kind == DotToken
+func isIdent*(n: NifToken): bool {.inline.} = n.kind == Ident
+func isSymbol*(n: NifToken): bool {.inline.} = n.kind == Symbol
+func isSymbolDef*(n: NifToken): bool {.inline.} = n.kind == SymbolDef
+func isStringLit*(n: NifToken): bool {.inline.} = n.kind == StrLit
+func isIntLit*(n: NifToken): bool {.inline.} = n.kind == IntLit
+func isUIntLit*(n: NifToken): bool {.inline.} = n.kind == UIntLit
+func isFloatLit*(n: NifToken): bool {.inline.} = n.kind == FloatLit
+func isCharLit*(n: NifToken): bool {.inline.} = n.kind == CharLit
 
 # ── Structural navigation ────────────────────────────────────────────────
 
@@ -271,8 +271,8 @@ proc addParLe*(dest: var TokenBuf; tag: TagId; info = NoLineInfo) {.nifOpens.} =
 proc addParRi*(dest: var TokenBuf) {.nifCloses.} = closeTag(dest)
 proc addParRi*(dest: var TokenBuf; info: NifLineInfo) {.nifCloses.} = closeTag(dest)
 
-proc isUnknownToken*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == UnknownToken
-proc isUnknownToken*(n: NifToken): bool {.inline.} = n.kind == UnknownToken
+func isUnknownToken*(c: Cursor): bool {.inline.} = hasMore(c) and load(c).kind == UnknownToken
+func isUnknownToken*(n: NifToken): bool {.inline.} = n.kind == UnknownToken
 
 proc addUnstructured*(dest: var TokenBuf; c: Cursor) {.nifEmits: "Any".} =
   ## Copy the remaining forest under `c` verbatim, preserving each subtree's
@@ -428,12 +428,12 @@ template skip*(c: var Cursor; expected: TagClass) {.nifAdvance.} = skip(c)
   ## Categorical skip intent — documentation only in the nifcore port.
 template inc*(c: var Cursor; expected: TagClass) {.nifAdvance.} = inc c
 
-proc consumeParRi*(c: var Cursor) {.inline.} =
+func consumeParRi*(c: var Cursor) {.inline.} =
   ## nifcore never materialises a close token — the scope end is implicit at
   ## `rem == 0`. There is nothing to advance past; this exists so classic
   ## `skipParRi` sites compile and stay no-ops.
   assert not hasMore(c), "consumeParRi: cursor not at a (virtual) ParRi"
 
-proc uoperand*(c: Cursor): uint32 {.inline.} = nifcore.uoperand(c.load)
-proc soperand*(c: Cursor): int32 {.inline.} = nifcore.soperand(c.load)
+func uoperand*(c: Cursor): uint32 {.inline.} = nifcore.uoperand(c.load)
+func soperand*(c: Cursor): int32 {.inline.} = nifcore.soperand(c.load)
 

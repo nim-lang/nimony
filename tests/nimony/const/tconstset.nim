@@ -109,3 +109,24 @@ block:
 
   assert s1 == 4
   assert s2 == 5
+
+block boolsets:
+  const b = {true} + {false}
+  const c = b - {true}
+  assert card(b) == 2
+  assert c == {false}
+
+block negativeelements:
+  const a = {-1'i8}
+  const r = {-2'i8 .. 2'i8}
+  var x = -1'i8
+  assert x in a
+  assert a == {x}
+  assert card(r) == 5
+  assert x in r
+
+block negativefold:
+  const a = {-1'i8} + {2'i8}
+  const t = -1'i8 in a
+  assert t
+  assert card(a) == 2

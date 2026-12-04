@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 2306             )
+(.indexat 1969             )
 (stmts@,2,tests/nimony/nosystem/t2.nim
  (type@2,1 :int.0.
   (i 64).
@@ -26,27 +26,12 @@
     (tup 0 "typeOfProc"))
    (efld~C,2 :typeOfIter.0. x . TypeOfMode.0.
     (tup 1 "typeOfIter"))))
- (func@2,7 :dollar`.TypeOfMode.0. x . .
-  (params
-   (param :e.0 . . TypeOfMode.0. .))string.0.sysvq0asl . .
-  (stmts
-   (result@E :result.0 . . string.0.sysvq0asl .)
-   (case@E e.0
-    (of~C,1
-     (ranges typeOfProc.0.)
-     (scope
-      (ret "typeOfProc")))
-    (of~C,2
-     (ranges typeOfIter.0.)
-     (scope
-      (ret "typeOfIter"))))
-   (ret@2,2 result.0)))
  (proc@,B :typeof.0.@5
   (typeof). .
   (params@B
    (param@1 :x.0 . .
     (untyped@3).)
-   (param@D :mode.0 . . TypeOfMode.0.~M,~4 typeOfIter.0.@7))
+   (param@D :mode.0 . . TypeOfMode.0.~K,~2 typeOfIter.0.@7))
   (typekind@X
    (typedesc))
   (pragmas@r
@@ -69,22 +54,24 @@
    (param@9 :y.1 . . string.0.sysvq0asl .))
   (i@L 64).@L .
   (stmts@2,1
-   (result@4 :result.1 . .
+   (result@4 :result.0 . .
     (i@A,~3 64).@A,~3)
    (var@4 :x.4 . . string.0.sysvq0asl "abc"@4)
-   (asgn@7,1 result.1 4@2)
+   (asgn@7,1 result.0 4@2)
    (asgn@2,2 x.4 "34"@2)
-   (ret@4,2 result.1)))
+   (ret@4,2 result.0)))
  (proc@,O :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
-   (let@4 :someInt.0 . .
-    (i@A,~8 64)
-    (add@D
-     (i~3,~8 64)23@1 90@5))
-   (let@M :`x.0 . .
-    (i~3,~6 64)
-    (call~E,1 foo.0.
+   (let@C :someInt.0~8 .
+    (pragmas
+     (used@2))
+    (i@2,~8 64)
+    (add@E
+     (i~C,~8 64)23@1 90@5))
+   (let@V :`x.0 . .
+    (i~C,~6 64)
+    (call~N,1 foo.0.
      (add@6
       (i@,~9 64)34~2 56@1)"xyz"@B))))
  (proc@,S :exprReturn.0.@5 . . .
@@ -93,10 +80,10 @@
     (i@3 64).))
   (i@A 64).@A .
   (stmts@V
-   (result :result.2 . .
+   (result :result.1 . .
     (i~F,~B 64).~F,~B)
-   (asgn result.2 x.3)
-   (ret result.2)))
+   (asgn result.1 x.3)
+   (ret result.1)))
  (comment@F,B untyped.0. typedesc.0.@I int.0.@1,6 int.0.@1,6 int.0.~2,6 int.0.~3,8 string.0.@5,8 int.0.@6,8 int.0.@4,H int.0.~5,H))(.index@,2,tests/nimony/nosystem/t2.nim
  (x int.0. 76)
  (x float.0. 64)
@@ -106,10 +93,9 @@
  (x TypeOfMode.0. 72)
  (x@G,7 typeOfProc.0. 53)
  (x@G,7 typeOfIter.0. 72)
- (x dollar`.TypeOfMode.0. 74)
- (x typeof.0. 365)
+ (x typeof.0. 74)
  (x string.0. 218)
  (x \2B.0. 50)
  (h foo.0. 170)
  (h overloaded.0. 320)
- (h exprReturn.0. 251))
+ (h exprReturn.0. 279))

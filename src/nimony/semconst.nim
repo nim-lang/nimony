@@ -79,12 +79,17 @@ proc semConstBoolExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; all
 proc semConstStrExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let start = dest.len
   var it = Item(n: n, typ: c.types.autoType)
+  # a signature's pragma is checked before routine bodies; its argument is
+  # typed as fully as a `const` value: `{.importc: "a" & "bs".}`
+  var phase = SemcheckBodies
+  swap c.phase, phase
   semExpr c, dest, it
+  swap c.phase, phase
   n = it.n
   let t = skipModifier(it.typ)
   if not isStringType(t):
-    dest.shrink start
-    buildErr c, dest, it.n.info, "expected `string` but got: " & typeToString(t)
+    # the error replaces the operand and keeps it, with any error inside it
+    c.buildErrAt dest, start, "expected `string` but got: " & typeToString(t)
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e)
   endRead e
@@ -92,9 +97,10 @@ proc semConstStrExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let value = cursorAt(valueBuf, 0)
   if not isConstStringValue(value):
     if value.isTagLit and value.cursorTagId == nifpools.ErrT:
+      dest.shrink start
       dest.add valueBuf
     else:
-      buildErr c, dest, it.n.info, "expected constant string value but got: " & asNimCode(value)
+      c.buildErrAt dest, start, "expected constant string value but got: " & asNimCode(value)
   else:
     dest.shrink start
     dest.add valueBuf
@@ -137,6 +143,7 @@ proc semConstIntExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; phas
 
 proc semConstExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let start = dest.len
+  let orig = it.n
   var phase = SemcheckBodies
   swap c.phase, phase
   semExpr c, dest, it
@@ -145,6 +152,14 @@ proc semConstExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     # `const n = sizeof(T)`: the value depends on a type parameter, so like a
     # `when` condition it stays the checked expression and each instantiation,
     # which checks the body again with `T` bound, evaluates it.
+    return
+  if classifyType(c, it.typ) == VoidT:
+    # `const c = v()` with a `void` `v`: there is no value to evaluate
+    var value = createTokenBuf()
+    for i in start..<dest.len: value.add dest[i]
+    dest.shrink start
+    c.buildErr dest, orig.info, "expression '" & asNimCode(orig) & "' has no type (or is ambiguous)",
+      beginRead(value)
     return
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e, it.typ)
@@ -175,7 +190,7 @@ proc evalConstExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; expect
   result = evalExpr(c, e)
   endRead e
 
-proc isLiteralAlready(n: Cursor): bool =
+func isLiteralAlready(n: Cursor): bool =
   ## True when the semchecked expression is already spelled as the literal that
   ## a constant slot (a case label, most importantly) requires.
   if n.kind in {CharLit, IntLit, UIntLit, FloatLit, StrLit, Symbol}:

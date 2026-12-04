@@ -171,15 +171,6 @@ else:
   func align(address, alignment: int): int {.inline.} =
     result = (address + (alignment - 1)) and not (alignment - 1)
 
-  # unsigned-wraparound operators the allocator relies on
-  template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
-  template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
-  template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
-  template `%%`(x, y: int): int = cast[int](cast[uint](x) mod cast[uint](y))
-  template `<%`(x, y: int): bool = cast[uint](x) < cast[uint](y)
-  template `<=%`(x, y: int): bool = cast[uint](x) <= cast[uint](y)
-  template `>%`(x, y: int): bool = cast[uint](x) > cast[uint](y)
-
   # The atomics the deferred-free path needs under `hasThreadSupport`
   # (`atomicLoadN`/`atomicStoreN`/`atomicExchangeN`/`atomicCompareExchangeN`
   # + `ATOMIC_*` orders) come from `system/atomintrin`, included earlier. The

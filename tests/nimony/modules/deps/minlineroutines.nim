@@ -4,6 +4,6 @@ iterator bar(): int =
 
 proc foo*(x: int) {.inline.} =
   for i in bar():
-    let m = i
+    let m {.used.} = i
 
 # foo(2)

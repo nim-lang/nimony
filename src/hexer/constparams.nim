@@ -150,7 +150,7 @@ proc trProcDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   c.sizeofCache = move(c2.sizeofCache)
   c.needsXelim = c2.needsXelim
 
-proc yieldsAddress(n: Cursor): bool =
+func yieldsAddress(n: Cursor): bool =
   ## Does this expression already evaluate to an address? Not the same question
   ## as "is its head an `addr`": `coro_transform`'s lifetime extension hands us
   ## `(expr (stmts (var tmp ...)) (haddr tmp))`, whose value is an address even
@@ -221,21 +221,16 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 proc trPragmaBlock(c: var Context; dest: var TokenBuf; n: var Cursor) =
   n.into: # pragmax
-    let pragmasStart = n # pragmas
-    n = sub(n)
-    if n.pragmaKind == KeepOverflowFlagP:
-      skip n # keepOverflowFlag
-      n = pragmasStart; skip n # pragmas
-      let oldKeepOverflowFlag = c.keepOverflowFlag
-      c.keepOverflowFlag = true
-      tr(c, dest, n)
-      c.keepOverflowFlag = oldKeepOverflowFlag
-    elif n.pragmaKind == CastP:
-      skip n # cast pragma
-      n = pragmasStart; skip n # pragmas
-      tr(c, dest, n)
-    else:
-      bug "unknown pragma block: " & toString(n, false)
+    let oldKeepOverflowFlag = c.keepOverflowFlag
+    n.into: # pragmas
+      while n.hasMore:
+        if n.pragmaKind == KeepOverflowFlagP:
+          c.keepOverflowFlag = true
+        elif n.pragmaKind != CastP:
+          bug "unknown pragma block: " & toString(n, false)
+        skip n
+    tr(c, dest, n)
+    c.keepOverflowFlag = oldKeepOverflowFlag
 
 proc checkedArithOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let info = n.info
@@ -296,9 +291,11 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
     of PragmaxX:
       trPragmaBlock c, dest, n
     of AddX, SubX, MulX, DivX, ModX:
-      # `overflowFlag()` reports the last `+`, `-` or `*` (`doc/language.md`,
-      # "Signed overflow"): `div` and `mod` stay plain, as outside the block.
-      if c.keepOverflowFlag and ek in {AddX, SubX, MulX}:
+      # `overflowFlag()` reports the last signed `+`, `-` or `*`
+      # (`doc/language.md`, "Signed overflow"): `div`, `mod`, unsigned and
+      # float arithmetic stay plain, as outside the block.
+      if c.keepOverflowFlag and ek in {AddX, SubX, MulX} and
+          toTypeImpl(n.childCursor).typeKind == IntT:
         checkedArithOp c, dest, n
       else:
         copyInto dest, n:

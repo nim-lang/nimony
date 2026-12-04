@@ -76,7 +76,6 @@ proc addFn(c: var SemContext; dest: var TokenBuf; fn: FnCandidate; fnOrig: Curso
             result = MagicCall
           # ^ export marker position has a `(`? If so, it is a magic!
           let callHeadAt = lastValueStart(dest)
-          let info = readonlyCursorAt(dest, callHeadAt).info
           dest[callHeadAt] = n.load # overwrite the `(call` node with the magic itself
           n = sub(n) # bound the magic-body walk
           if n.isIntLit:
@@ -325,7 +324,7 @@ type
     a: seq[FnCandidate]
     marker: HashSet[SymId]
 
-proc addUnique(c: var FnCandidates; x: FnCandidate) =
+func addUnique(c: var FnCandidates; x: FnCandidate) =
   if not containsOrIncl(c.marker, x.sym):
     c.a.add x
 
@@ -604,18 +603,6 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc isAnumEfld(sym: SymId): bool =
-  result = false
-  let res = tryLoadSym(sym)
-  if res.status == LacksNothing and res.decl.substructureKind == EfldU:
-    var n = res.decl
-    skipToLocalType n
-    if n.isSymbol:
-      let typeRes = tryLoadSym(n.symId)
-      if typeRes.status == LacksNothing:
-        let typeDecl = asTypeDecl(typeRes.decl)
-        result = typeDecl.body.typeKind == AnumT
-
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
                                it: var Item; cs: var CallState) =
   it.n = cs.scope; skip it.n
@@ -640,14 +627,14 @@ proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc anyArgTypeIsError(cs: CallState): bool =
+func anyArgTypeIsError(cs: CallState): bool =
   ## True when an argument already carries an `(err)` type, i.e. semchecking it
   ## failed and reported a diagnostic of its own.
   for a in cs.args:
     if a.typ.typeKind == ErrT: return true
   result = false
 
-proc calleeErrored(n: Cursor): bool =
+func calleeErrored(n: Cursor): bool =
   ## True when the sem'd callee is an `(err ...)`, or contains one: a chained
   ## call like `nosuch(1)(2)` keeps the failed inner call as
   ## `(call (err ...) 1)`, and its diagnostic is the one worth reporting.
@@ -897,7 +884,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
   ## looks for a converter from `arg` to `f`, returns `true` if found and
   ## sets `convMatch` to the match to the converter
   result = false
-  let root = nominalRoot(f)
+  let root = nominalRoot(f, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features: return
   var converters = c.converters.getOrDefault(root)
   if root != SymId(0) and LenientConvertersFeature in c.features:
@@ -998,7 +985,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     # destroy is a no-op.
     convMatch = ensureMove(convMatches[idx])
 
-proc varargsHasConverter(t: Cursor): bool =
+func varargsHasConverter(t: Cursor): bool =
   var t = t
   assert t.typeKind == VarargsT
   inc t
@@ -1082,7 +1069,9 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
       else:
         c.visOwner.add VisOwner(module: pool.symModule(finalFn),
                                 file: cs.callNodeInfo.file.uint32)
+      c.templCallInfos.add cs.callNodeInfo
       semExpr c, dest, a
+      discard c.templCallInfos.pop()
       discard c.visOwner.pop()
       dec c.routine.inInst
       it.kind = a.kind
@@ -1233,6 +1222,17 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           skip param
         var arg = cs.args[ai]
         var convMatch = createMatch(addr c)
+        # an array or seq of the element type fills a (non-generic) `varargs`
+        # slot as an `openArray`, as it would fill an `openArray[T]` parameter
+        var target = f
+        var wholeSlot = createTokenBuf(4)
+        let elem = if isVarargs: compatVarargsElem(f) else: default(Cursor)
+        if not cursorIsNil(elem) and not containsGenericParams(elem):
+          wholeSlot.addParLe(InvokeT, arg.n.info)
+          wholeSlot.addSymUse(pool.symId(OpenArrayHeadName), arg.n.info)
+          wholeSlot.addSubtree elem
+          wholeSlot.addParRi()
+          target = beginRead(wholeSlot)
         if isVarargs and varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
           inc converted
           # match already built call, just use it
@@ -1244,7 +1244,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
             # can just instantiate here
             baseType = instantiateType(c, baseType, convMatch.inferred)
           newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
-        elif tryConverterMatch(c, convMatch, f, arg):
+        elif tryConverterMatch(c, convMatch, target, arg):
           inc converted
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)
@@ -1270,7 +1270,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         inc ai
       if converted > 0:
         sigmatch(newMatch, m[mi].fn, newArgs, genericArgs)
-        newMatch.convertedArgs = converted
+        inc newMatch.convertedArgs, converted
         m.add newMatch
         matchAdded = true
     if matchAdded: # m.len != L

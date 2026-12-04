@@ -199,8 +199,12 @@ func copyImpl[T](dest: var seq[T]; src: seq[T]) {.nodestroy.} =
         oomHandler memSize
       return
     dest.data = p
+  let oldLen = dest.len
   dest.len = src.len
   var i = 0
+  while i < min(oldLen, dest.len):
+    {.cast(noSideEffect).}: `=copy`(dest.data[i], src.data[i])
+    inc i
   while i < dest.len:
     {.cast(noSideEffect).}: dest.data[i] = `=dup`(src.data[i])
     inc i
@@ -236,7 +240,7 @@ func rawData*[T](s: seq[T]): ptr UncheckedArray[T] {.inline.} =
   ## Unchecked pointer to `s`'s element storage (valid for `0 ..< s.len`).
   result = s.data
 
-func `[]`*[T](s: seq[T]; i: int): var T {.requires: (i < s.len and i >= 0), inline.} =
+func `[]`*[T](s: seq[T]; i: int): var T {.requires: (i < s.len and i >= 0), inline, linear.} =
   {.cast(noSideEffect).}: result = s.data[i]
 
 func `[]=`*[T](s: var seq[T]; i: int; elem: sink T) {.requires: (i < s.len and i >= 0),
@@ -246,7 +250,7 @@ func `[]=`*[T](s: var seq[T]; i: int; elem: sink T) {.requires: (i < s.len and i
   # through the `data` pointer may reach as far as the prover can tell
   {.assume: s.len == old(s.len).}
 
-func `[]`*[T](s: seq[T]; i: uint): var T {.requires: (i < s.len.uint), inline.} =
+func `[]`*[T](s: seq[T]; i: uint): var T {.requires: (i < s.len.uint), inline, linear.} =
   {.cast(noSideEffect).}: result = s.data[int i]
 
 func `[]=`*[T](s: var seq[T]; i: uint; elem: sink T) {.requires: (i < s.len.uint),
@@ -260,14 +264,14 @@ func `@`*[I, T](a: sink array[I, T]): seq[T] {.nodestroy, semantics: "arrayToSeq
   result = newSeqUninit[T](a.len)
   if result.data != nil:
     # The bound is the array's length, not the seq's: `a.len` is a compile-time
-    # constant and bounds `a[i]`, where `result.len` says nothing about the
+    # constant and bounds the index into `a`, where `result.len` says nothing about the
     # array's index range. The two are equal on this path — `data != nil` means
     # the allocation of `a.len` elements succeeded — so this is the same loop,
     # stated so that the index is provable.
     var i = 0
     while i < a.len:
       {.cast(noSideEffect).}:
-        (result.data[i]) = a[i]
+        (result.data[i]) = a[i + low(a).int]
       inc i
   else:
     # out of memory: what was not moved must still be destroyed

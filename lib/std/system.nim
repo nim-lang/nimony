@@ -14,6 +14,8 @@ const
   isMainModule* {.magic: "IsMainModule".}: bool = false
   Inf* {.magic: "Inf".}: float64 = 0.0
     ## Contains the IEEE floating point value of positive infinity.
+  NegInf* {.magic: "NegInf".}: float64 = 0.0
+    ## Contains the IEEE floating point value of negative infinity.
   NaN* {.magic: "NaN".}: float64 = 0.0
     ## Contains an IEEE floating point value of *Not A Number*.
     ##
@@ -168,8 +170,12 @@ include "system/ctypes"
 
 when defined(embedded):
   # The console of a bare-metal image, and its `exit`. Included before `exits`,
-  # which uses it, and only on the target that has no OS to ask instead.
-  include "system/semihosting"
+  # which uses it, and only on the target that has no OS to ask instead. x86 has
+  # no semihosting; QEMU's debug devices give it the same two primitives.
+  when defined(amd64):
+    include "system/x86debug"
+  else:
+    include "system/semihosting"
 
 include "system/exits"
 include "system/atomintrin"
@@ -178,7 +184,7 @@ include "system/memory"
 template linear*() {.pragma.}
   ## Marks an indexed accessor (`[]=`, or a `var T`-returning `[]`) as *linear*:
   ## for distinct keys it yields distinct, non-aliasing, stable locations and
-  ## never invalidates a previously obtained location. `std/parfor`'s `||` uses
+  ## never invalidates a previously obtained location. `std/parfor`'s `||<` uses
   ## this to allow parallel `c[i] = …` writes. `seq`/array indexing is linear;
   ## `Table` indexing is not (it may rehash and relocate other slots).
 

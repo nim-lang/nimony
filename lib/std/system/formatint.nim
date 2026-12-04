@@ -4,7 +4,7 @@
 ## produced from the least significant end, right-aligned in a fixed buffer:
 ## four at a time from a table of the two-digit pairs `00`..`99`, then two,
 ## then the last one. `NumBuffer` and `formatInto` are the allocation-free
-## interface; `$` and `addInt` are built on them.
+## interface; `addInt` here and `$` in `system/dollars` are built on them.
 
 const
   MaxDecN = 20
@@ -84,14 +84,3 @@ func addInt*(s: var string; x: uint64) =
   ## Appends `x` in decimal to `s`.
   var buf {.noinit.}: NumBuffer
   s.add(buf.formatInto(x))
-
-func `$`*(x: uint64): string =
-  result = ""
-  result.addInt(x)
-
-func `$`*(x: int64): string =
-  result = ""
-  result.addInt(x)
-
-func `$`*(x: int32): string =
-  $(int64(x))

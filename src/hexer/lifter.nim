@@ -543,6 +543,13 @@ proc isTrivial*(c: var LiftingCtx; typ: TypeCursor): bool =
     # `=trace` visits the refs the cycle collector follows and nothing else: a
     # `string` has a `=destroy` but nothing to trace.
     return not needsTrace(c, typ)
+  if c.op == attachedSink:
+    # a `=sink` not provided is `=destroy` plus `copyMem` (spec, "`=sink`
+    # hook"), so it is trivial exactly when `=destroy` is
+    c.op = attachedDestroy
+    result = isTrivial(c, typ)
+    c.op = attachedSink
+    return result
   if typ.kind == Symbol:
     let res = tryLoadSym(typ.symId)
     if res.status == LacksNothing:
@@ -774,7 +781,7 @@ proc lift(c: var LiftingCtx; typ: TypeCursor): SymId =
 when not defined(nimony):
   proc unravel(c: var LiftingCtx; typ: TypeCursor; paramA, paramB: TokenBuf)
 
-proc needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
+func needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
   result = (c.op in {attachedTrace, attachedWasMoved} or (c.op in {attachedCopy, attachedSink} and paramPos == 0)) and
     obj[0].kind == Symbol # still access to the parameter directly
 
@@ -1298,8 +1305,11 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
       if parent.kind == DotToken: break
       o = toTypeImpl(if parent.typeKind in {RefT, PtrT}: parent.childCursor else: parent)
       if o.typeKind in {RefT, PtrT}: inc o
-    if hasCase:
-      # The branch can change, so the fields cannot be lifted one by one.
+    if hasCase or (c.op == attachedSink and orig.kind == Symbol and
+        isWrittenHook(lookupHookSym(c, attachedDestroy, orig.symId))):
+      # The branch can change, so the fields cannot be lifted one by one; nor
+      # can they when a written `=destroy` frees what the fields only refer to
+      # (`seq`, `string`): the `=sink` not provided is its `copyMem`.
       # `=copy` is `=dup` into the moved-from destination (`=wasMoved(dest);
       # =copy(dest, src)`), `=sink` is `copyMem`; the old value is destroyed
       # last, as the source may be (part of) it.
@@ -1534,8 +1544,8 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
             discard "empty hooks are valid for RTTI'ed types"
           elif c.calledErrorHookSet:
             discard "the `.error` hook of an `owned` type"
-          elif c.op == attachedDestroy and t.isSymbol and hasUserCopyHook(c, t.symId):
-            discard "the destructor of a type with only copy hooks"
+          elif c.op in {attachedDestroy, attachedSink} and t.isSymbol and hasUserCopyHook(c, t.symId):
+            discard "the destructor (and so the `=sink`) of a type with only copy hooks"
           else:
             assert false, "empty hook created for " & toString(typ, false)
       maybeAddReturn c, paramA

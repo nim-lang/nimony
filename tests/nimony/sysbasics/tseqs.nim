@@ -1,7 +1,7 @@
 import std/assertions
 
 proc main() =
-  let x = newSeq[int](3)
+  let x {.used.} = newSeq[int](3)
   var s = default(seq[int])
   s.add(123)
   s.add(456)

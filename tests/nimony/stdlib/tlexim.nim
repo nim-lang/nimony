@@ -104,7 +104,7 @@ proc lexNimish(input: string): string =
   result = ""
   var pos = 0
   while pos < input.len:
-    let start = pos
+    let start {.used.} = pos
     lex input, pos:
     of "if", "else", "elif", "while", "for", "proc", "func", "var", "let",
        "const", "type", "return", "discard", "and", "or", "not", "in", "is":

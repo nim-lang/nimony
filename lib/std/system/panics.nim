@@ -24,11 +24,15 @@ when defined(windows):
     var written: uint32 = 0
     discard cWriteErrFile(cGetStdHandle(STD_ERROR_HANDLE), p, n.uint32,
                           addr written, nil)
-  proc writeErr*(x: int64) = writeErr($x)
-  proc writeErr*(x: uint64) = writeErr($x)
 else:
-  # POSIX: error text goes straight to fd 2 via the `write` syscall.
-  proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
+  when defined(embedded):
+    # Bare metal: there is one console, the debug agent's (`semihostWrite`, from
+    # `system/semihosting` or `system/x86debug`), and error text goes to it.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int =
+      semihostWrite(buf, int(n))
+  else:
+    # POSIX: error text goes straight to fd 2 via the `write` syscall.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
 
   proc writeErr*(s: string) =
     discard cWriteErr(2'i32, readRawData(s), s.len.uint)
@@ -37,8 +41,16 @@ else:
     let p = cast[ptr UncheckedArray[char]](s)
     while p[n] != '\0': inc n
     discard cWriteErr(2'i32, p, n.uint)
-  proc writeErr*(x: int64) = writeErr($x)
-  proc writeErr*(x: uint64) = writeErr($x)
+
+proc writeErr*(x: int64) =
+  var s = ""
+  s.addInt x
+  writeErr s
+
+proc writeErr*(x: uint64) =
+  var s = ""
+  s.addInt x
+  writeErr s
 
 proc die(value: int32) {.noreturn.} = cExit(value.int)
 

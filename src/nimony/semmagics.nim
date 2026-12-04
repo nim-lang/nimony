@@ -261,7 +261,7 @@ proc readBindSymRule(arg: Cursor): string =
   else:
     result = ""
 
-proc addNifSymbol(dest: var string; s: string) =
+func addNifSymbol(dest: var string; s: string) =
   ## Append `s` to `dest` the way NIF spells a symbol.
   ##
   ## `bindSym` round-trips the resolved symbol through text (see below), and a
@@ -525,21 +525,18 @@ proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) 
     it.typ = x.typ
 
 proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
+  ## `$` of an enum value stays `(enumtostr X)`: hexer's `desugar` turns it
+  ## into a call of the one `$` per enum type it generates, and `expreval`
+  ## folds it.
   let beforeExpr = dest.len
   let info = it.n.info
   copyInto dest, it.n:
     var x = Item(n: it.n, typ: c.types.autoType)
-
-    var exprTokenBuf = createTokenBuf()
-    semExpr c, exprTokenBuf, x
+    semExpr c, dest, x
     it.n = x.n
-    if containsGenericParams(x.typ):
-      discard
-    else:
-      # Only nominal enum types have a per-type `dollar`.TypeName compiler proc.
-      # If we don't have a nominal symbol (e.g. the operand is a type class like
-      # `ExprKind|StmtKind|TypeKind`), there is no single `$` to call — report
-      # instead of dereferencing a non-symbol token.
+    if not containsGenericParams(x.typ):
+      # Only a nominal enum type has a `$`. A type class like
+      # `ExprKind|StmtKind|TypeKind` has no single one.
       var typ = x.typ.skipModifier
       if typ.typeKind == RangetypeT:
         inc typ # a subrange is rendered by its base enum's `$`
@@ -548,14 +545,6 @@ proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
         c.buildErr dest, info,
           "'$' is not available for type <" & typeToString(x.typ) & ">"
         return
-      let typeSymId = typ.symId
-      let typeName = pool.symString(typeSymId)
-      let dollorName = "dollar`." & typeName
-      let dollorSymId = pool.symId(dollorName)
-      shrink dest, beforeExpr
-      dest.addParLe(CallX, info)
-      dest.addSymUse(dollorSymId, info)
-    dest.add exprTokenBuf
   let expected = it.typ
   it.typ = c.types.stringType
   commonType c, dest, it, beforeExpr, expected
@@ -865,7 +854,6 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let expected = it.typ
   var arg = Item(typ: c.types.autoType)
   copyInto dest, it.n:
-    let info = it.n.info
     let beforeArg = dest.len
     arg.n = it.n
     semExpr c, dest, arg
@@ -880,9 +868,9 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     if isAddressable(a) or arg.typ.typeKind in {MutT, LentT, UarrayT}:
       discard
     else:
-      let asStr = asNimCode(a)
-      dest.shrink beforeArg
-      c.buildErr dest, info, "invalid expression for `addr` operation: " & asStr
+      # the error keeps the operand: checking this `addr` again (a subscript
+      # does) finds the error inside and does not wrap it a second time
+      c.buildErrAt dest, beforeArg, "invalid expression for `addr` operation: " & asNimCode(a)
 
   var base = skipModifier(arg.typ)
   if base.typeKind in RoutineTypes - {ProctypeT, ItertypeT}:

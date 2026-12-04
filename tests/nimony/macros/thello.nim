@@ -7,3 +7,9 @@ macro hello(): untyped =
   result = newCall("echo", [newStrLitNode("hello from macro!")])
 
 hello()
+
+# `newTree` and `newCall` take their children as `varargs` (llms#583)
+macro pair(a: untyped): untyped =
+  result = newCall("echo", a, newTree(nnkPar, newIntLitNode(2)))
+
+pair(1)

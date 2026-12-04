@@ -332,17 +332,17 @@ proc frameHeaderLen(payloadLen: int; masked: bool): int {.inline.} =
   (if payloadLen < 126: 2 elif payloadLen <= 65535: 4 else: 10) +
     (if masked: 4 else: 0)
 
-proc fillHeader(dest: var openArray[char]; opcode: WsOpcode; payloadLen: int;
+proc fillHeader(dest: var string; at: int; opcode: WsOpcode; payloadLen: int;
                 masked: bool; key: array[4, char]; fin: bool): int =
   ## The header of a frame whose payload is `payloadLen` bytes, spelled into
-  ## `dest`; returns how many bytes it took. The length goes in the fewest
+  ## `dest` from `at` on; returns where it ends. The length goes in the fewest
   ## bytes that hold it, as RFC 6455 §5.2 asks — a peer that does not is a
   ## peer the receiver has to refuse, so both sides write it the same way.
   ##
   ## In place and not as a fresh string: a server that fans one message out to
   ## many connections spells one header per delivery, and an allocation there
   ## is a cost the message does not deserve.
-  var i = 0
+  var i = at
   dest[i] = chr(((if fin: 0x80 else: 0) or ord(opcode)) and 0xFF)
   inc i
   let maskBit = if masked: 0x80 else: 0
@@ -369,18 +369,22 @@ proc fillHeader(dest: var openArray[char]; opcode: WsOpcode; payloadLen: int;
       inc i
   result = i
 
-proc fillFrame(dest: var openArray[char]; opcode: WsOpcode;
+proc fillFrame(dest: var string; opcode: WsOpcode;
                payload: openArray[char]; masked: bool; key: array[4, char];
-               fin: bool): int =
-  ## The whole frame in `dest`, and how many bytes it took. One `copyMem` for
-  ## the payload and one pass of masking for a client's frame; nothing is
-  ## allocated.
-  result = fillHeader(dest, opcode, payload.len, masked, key, fin)
+               fin: bool) {.raises.} =
+  ## The whole frame in the last bytes of `dest`, which the caller made room
+  ## for. One `copyMem` for the payload and one pass of masking for a client's
+  ## frame; nothing is allocated.
+  let at = dest.len - frameHeaderLen(payload.len, masked) - payload.len
+  let start = fillHeader(dest, at, opcode, payload.len, masked, key, fin)
   if payload.len > 0:
-    copyMem(addr dest[result], unsafeAddr payload[0], payload.len)
-    if masked:
-      applyMask(toOpenArray(dest, result, result + payload.len - 1), key)
-    result += payload.len
+    # Straight into the buffer as `readPayload` does: unique first, and the
+    # string's inline prefix synced after the raw write.
+    let dp = beginStore(dest, dest.len, start)
+    if dp == nil: raise OutOfMemError
+    copyMem(addr dp[0], unsafeAddr payload[0], payload.len)
+    if masked: maskBytes(dp, payload.len, key, 0)
+    dest.endStore()
 
 proc frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
                   key: array[4, char]; fin = true): string =
@@ -389,8 +393,7 @@ proc frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
   ## `fillHeader` with a string to put it in: for a caller that needs the
   ## bytes on their own, not as part of a frame.
   result = newString(frameHeaderLen(payloadLen, masked))
-  discard fillHeader(toOpenArray(result, 0, result.len - 1), opcode, payloadLen,
-                     masked, key, fin)
+  discard fillHeader(result, 0, opcode, payloadLen, masked, key, fin)
 
 # ------------------------------------------------------------------ helpers --
 
@@ -778,8 +781,9 @@ proc connectWebSocket*(url: string;
     if headLen == ParseBad: raise ContentTooLong
     if headLen >= 0: break
     if ws.reader.r.fill() == 0: raise EndOfStreamError
-  var rawHead = newString(headLen)
-  discard ws.reader.take(toOpenArray(rawHead, 0, headLen - 1))
+  var rawHead = ""
+  rawHead.add toOpenArray(ws.reader.r.peek, 0, headLen - 1)
+  ws.reader.r.consume headLen
   if not rawHead.endsWith("\r\n\r\n"): raise ProtocolError
   let stop = rawHead.len - 4            # the head lines end before the last CRLF
   let eol = rawHead.find("\r\n")
@@ -887,21 +891,20 @@ proc sendFrame(wr: var WebSocketWriter; opcode: WsOpcode;
   if n <= MaxBufferedFrame:
     # The frame is small enough to be worth copying into the buffer, where the
     # next frame joins it.
-    discard fillFrame(wr.w.grow(n), opcode, payload, masked, key, fin)
+    fillFrame(wr.w.grow(n), opcode, payload, masked, key, fin)
   else:
     # Too big to be worth a copy: the header goes in the buffer (anything
     # already there goes out in front of it) and the payload is handed to the
     # kernel straight from the caller's memory.
     wr.w.flush()
     var head = newString(frameHeaderLen(payload.len, masked))
-    discard fillHeader(toOpenArray(head, 0, head.len - 1), opcode, payload.len,
-                       masked, key, fin)
+    discard fillHeader(head, 0, opcode, payload.len, masked, key, fin)
     wr.w.write(head)
     if payload.len > 0:
       if masked:
-        var body = newString(payload.len)
+        var body = newSeq[char](payload.len)
         for i in 0 ..< payload.len: body[i] = payload[i]
-        applyMask(toOpenArray(body, 0, body.len - 1), key)
+        applyMask(body, key)
         wr.w.write(body)
       else:
         wr.w.write(payload)

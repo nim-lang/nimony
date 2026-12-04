@@ -105,3 +105,49 @@ assert cast[float](cast[DF](seven)) == cast[float](seven)
 assert cast[E3](denorm) == e2
 assert cast[R100](denorm) == 2
 assert cast[int64](DF(denorm)) == 2
+
+# The same holds for a `sink` parameter.
+proc sinkToFloat(x: sink int): float = cast[float](x)
+proc sinkToInt(x: sink float): int = cast[int](x)
+assert cast[uint64](sinkToFloat(2)) == 2'u64
+assert sinkToInt(denorm) == 2
+
+# A compile-time cast of an integer to a larger float zeroes the remaining
+# memory too, and a `distinct` operand has the width of its base type.
+const cf32 = cast[float](-1'i32)
+const cf16 = cast[float32](-1'i16)
+const cdf = cast[float](DI32(-1))
+const cdu = cast[uint64](DI32(-1))
+assert cast[uint64](cf32) == 0xFFFF_FFFF'u64
+assert cast[uint32](cf16) == 0xFFFF'u32
+assert cast[uint64](cdf) == 0xFFFF_FFFF'u64
+assert cdu == 0xFFFF_FFFF'u64
+
+# The width comes from the operand's type, whatever its form; a narrower
+# integer target keeps the float's low bytes.
+proc minusOne(): int32 = -1
+const arr32 = [-1'i32]
+const ccall = cast[float](minusOne())
+const csub = cast[float](arr32[0])
+const cnarrow = cast[int32](cast[float](0x1_0000_0007'i64))
+assert cast[uint64](ccall) == 0xFFFF_FFFF'u64
+assert cast[uint64](csub) == 0xFFFF_FFFF'u64
+assert cnarrow == 7'i32
+
+# A cast between a float and a pointer copies the bits too: C refuses a cast
+# between them in either direction.
+proc floatToPtr(x: float): ptr int = cast[ptr int](x)
+proc ptrToFloat(p: ptr int): float = cast[float](p)
+assert cast[int](floatToPtr(denorm)) == 2
+assert cast[int](ptrToFloat(cast[ptr int](2))) == 2
+
+# So does a cast between a float and any other type, such as a set or a proc.
+type
+  Bits = set[range[0'u8..63'u8]]
+  IntProc = proc (x: int): int {.nimcall.}
+proc twice(x: int): int = 2*x
+proc floatToBits(x: float): Bits = cast[Bits](x)
+proc procToFloat(p: IntProc): float = cast[float](p)
+proc floatToProc(x: float): IntProc = cast[IntProc](x)
+assert cast[int](floatToBits(denorm)) == 2
+assert floatToProc(procToFloat(twice))(21) == 42

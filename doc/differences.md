@@ -24,7 +24,7 @@
 - A routine name without `()` is the routine itself, not a call: `flush` does not call `flush`, `flush()` does.
 - An unlabeled `break` only leaves a loop, never a `block`; a block is left via `break <blockname>`. Use `{.feature: "anonBlockBreaks".}` to get Nim 2's behavior back on a per module basis.
 - Signed integer overflow wraps around instead of raising `OverflowDefect`: `high(int) + 1 == low(int)`. Use `{.keepOverflowFlag.}` and `overflowFlag()` to detect an overflow.
-- `range` types are checked at compile time by the contracts engine, never at run time. A value bound to `range[lo..hi]` must be provably within `lo..hi`: `var x: range[0..10] = 20` is rejected, `if a in 0..10: (var x: range[0..10] = a)` is accepted.
+- `range` types are checked at compile time by the contracts engine, never at run time. A value bound to `range[lo..hi]` must be provably within `lo..hi`: `var x: range[0..10] = 20` is rejected, `if a >= 0 and a <= 10: (var x: range[0..10] = a)` is accepted.
 - A call may not pass the same location to a `var` parameter and to another parameter: `f(x, x)` is rejected when one of them is `var`. Use `{.feature: "lenientAliasing".}` to get Nim 2's behavior back on a per module basis.
 - `strformat` is replaced by `&` on tuples, which concatenates the tuple's fields into a string: instead of `fmt"abc {x}\n"` write `&("abc ", x, "\n")`. Each field is appended via `addFormatted(result, field)`: strings and chars are added unquoted, numbers are written directly into the result, and any other type falls back to `$`. Overload `addFormatted` for a type whose `$` is a debug view to control how it appears inside `&`. Benefit: no string-literal mini language, the arguments are ordinary expressions that are type checked like any other.
 - The side-effect system works differently:
@@ -65,7 +65,7 @@ Nimony currently lacks these features:
   - `IOError`, `ValueError` etc. are `ErrorCode` values, not types, and carry no message. There is no `CatchableError`/`Defect` hierarchy; `ref` exceptions inherit from `Exception`.
   - `raises: []` is the default and ignored.
 - Tag tracking: `tags` annotations are ignored. Tag mismatches should produce warnings in Nim 3 with the option to turn these warnings into errors.
-- Implicit generics where routines can leave out the `[T]` section but instead are generic as they use a type class such as `SomeInt` are not supported in Nimony.
+- Implicit generics where routines can leave out the `[T]` section but instead are generic as they use a type class such as `SomeInt` are not supported in Nimony unless the module uses `{.feature: "implicitGenerics".}` (or `v2`). It covers a type class as a parameter type, also under `var`/`out`/`sink`; not one inside another type (`seq[SomeInt]`), as a return type, a bare generic type (`seq`), `typedesc`, `distinct SomeInt` or `using`.
 
 
 # Open questions (the ugly)

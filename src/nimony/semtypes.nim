@@ -145,7 +145,7 @@ type
 
 proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: var EnumTypeState)
 
-proc sizeToBaseType(c: var SemContext; size: int): Cursor =
+func sizeToBaseType(c: var SemContext; size: int): Cursor =
   ## Maps a `{.size: X.}` value in bytes to the corresponding integer type.
   ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64.
   case size
@@ -159,10 +159,7 @@ proc semEnumType(c: var SemContext; dest: var TokenBuf; n: var Cursor; enumType:
   let start = dest.len
   dest.takeInto n:
     let baseTypeStart = dest.len
-    if n.isDotToken:
-      wantDot c, dest, n
-    else:
-      takeTree dest, n
+    takeTree dest, n
     let magicToken = dest[beforeExportMarker]
     var state = EnumTypeState(enumType: enumType, thisValue: createXint(0'i64), hasHole: false,
       isBoolType: magicToken.isTagLit and globalTags.tags[magicToken.tagId] == $BoolT,
@@ -274,8 +271,10 @@ proc semConceptParents(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     takeTree dest, n
     return false
   var parents: seq[ConceptParent] = @[]
-  if n.exprKind == ParX:
-    n.into ParX:
+  # `(and A B)` is the list this proc emits for several parents; a generic
+  # concept's instance is checked again from that form
+  if n.exprKind == ParX or n.typeKind == AndT:
+    n.into:
       while n.hasMore:
         semOneConceptParent c, dest, n, ownerSym, parents, hadError
   else:
@@ -295,8 +294,8 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   let conceptStart = dest.len
   dest.takeInto n:
     # Nifler layout: `(concept S0 S1 Parents Body)` with two reserved slots.
-    wantDot c, dest, n
-    wantDot c, dest, n
+    wantDot c, dest, n, "a concept has no parameters; use `Self` for the checked type"
+    wantDot c, dest, n, "a concept cannot have pragmas"
     var parentsFailed = false
     let hasParents = semConceptParents(c, dest, n, ownerSym, parentsFailed)
     if n.symKind == TypevarY:
@@ -904,7 +903,7 @@ proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; con
   else:
     dest.shrink before
 
-proc isPointerTypeClass(n: Cursor): bool {.inline.} =
+func isPointerTypeClass(n: Cursor): bool {.inline.} =
   result = n.typeKind == TypekindT and
     n.childCursor.typeKind in {RefT, PtrT, PointerT, CstringT, ProctypeT}
 
@@ -1055,14 +1054,15 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         let start = dest.len
         let s = semQuoted(c, dest, n, {PreferTypes})
         semTypeSym c, dest, s, info, start, context
+      elif xkind in {ParX, TupX} and not sub(n).hasMore:
+        # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
+        # (nifler emits `(par)` at the top level, `(tup)` when nested)
+        c.buildErr dest, info, "type expected, but got: ()"
+        skip n
       elif xkind == ParX:
         let parStart = n
         n = sub(n)
-        if n.hasMore:
-          semLocalTypeImpl c, dest, n, context
-        else:
-          # `()` is an empty tuple *value*; the empty tuple type is `tuple[]`
-          c.buildErr dest, info, "type expected, but got: ()"
+        semLocalTypeImpl c, dest, n, context
         n = parStart; skip n
       elif xkind == TupX:
         semTupleType c, dest, n

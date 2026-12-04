@@ -19,3 +19,6 @@ type
 
 # a proc type in a parameter list: no `result` is in scope there
 proc takesFn(g: proc (x: int): int {.nimcall, ensures: result >= 0.}): int = g(1)
+
+proc importedFrom() {.importc: undeclaredName.}
+proc exportedAs() {.exportc: 12.} = discard

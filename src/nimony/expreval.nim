@@ -14,7 +14,7 @@ import std / [assertions, syncio]
 from std / os import `/`, absolutePath, parentDir, isAbsolute, getCurrentDir
 
 include ".." / lib / nifprelude
-import nimony_model, decls, programs, xints, semdata, renderer, builtintypes, typeprops, langmodes
+import nimony_model, decls, programs, xints, semdata, renderer, builtintypes, typeprops, langmodes, typenav
 import ".." / lib / symparser
 
 type
@@ -42,22 +42,22 @@ type
                              # callers outside sem (hexer), which pass their
                              # own `Pass.bits` instead.
 
-proc isConstBoolValue*(n: Cursor): bool =
+func isConstBoolValue*(n: Cursor): bool =
   n.exprKind in {TrueX, FalseX}
 
-proc isConstIntValue*(n: Cursor): bool =
+func isConstIntValue*(n: Cursor): bool =
   n.isIntLit
 
-proc isConstUIntValue*(n: Cursor): bool =
+func isConstUIntValue*(n: Cursor): bool =
   n.kind == UIntLit
 
-proc isConstStringValue*(n: Cursor): bool =
+func isConstStringValue*(n: Cursor): bool =
   n.isStringLit
 
-proc isConstCharValue*(n: Cursor): bool =
+func isConstCharValue*(n: Cursor): bool =
   n.kind == CharLit
 
-proc initEvalContext*(c: ptr SemContext; noExecute = false; bits = 0): EvalContext =
+func initEvalContext*(c: ptr SemContext; noExecute = false; bits = 0): EvalContext =
   ## `bits` is the target `int` width. It defaults to the `SemContext`'s
   ## config; callers that have no `SemContext` must supply it themselves.
   result = EvalContext(c: c, noExecute: noExecute,
@@ -89,7 +89,7 @@ proc getFalseValue(c: var EvalContext): Cursor =
     c.falseValue = cursorAt(buf, 0)
   result = c.falseValue
 
-proc getConstOrdinalValue*(val: Cursor): xint =
+func getConstOrdinalValue*(val: Cursor): xint =
   case val.kind
   of CharLit:
     result = createXint val.uoperand
@@ -243,7 +243,7 @@ proc seqValue(c: var EvalContext; seqType, elems: Cursor; info: NifLineInfo): Cu
   buf.addParRi() # oconstr
   result = cursorAt(buf, 0)
 
-proc isPlainArrayValue(n: Cursor): bool =
+func isPlainArrayValue(n: Cursor): bool =
   ## True for an evaluated `(aconstr (array T …) e1 … eN)` without indexed
   ## `(kv i e)` entries, the only array shape `seqValue` turns into a seq.
   result = n.exprKind == AconstrX
@@ -315,6 +315,34 @@ proc forwardToExecute(c: var EvalContext; n: Cursor; routine: Routine;
     result = cursorAt(resultBuf, 0)
   else:
     result = c.error("cannot evaluate expression at compile time: " & asNimCode(n) & "\n\n" & errorMsg, n.info)
+
+proc evalEnumToStr(c: var EvalContext; n: Cursor): Cursor =
+  ## `(enumtostr x)`: the string of the enum field `x` folds to. Anything else
+  ## (`$E(i)`) goes to the sub-compile, which lowers it like any other module.
+  var x = n.childCursor
+  let keep = c.keepEnumFields
+  c.keepEnumFields = true
+  let v = eval(c, x)
+  c.keepEnumFields = keep
+  var field = default(LoadResult)
+  if v.kind == Symbol:
+    field = tryLoadSym(v.symId)
+  if field.status == LacksNothing and field.decl.symKind == EfldY:
+    var name = asLocal(field.decl).val
+    inc name # the field's ordinal value
+    skip name
+    result = name
+  elif c.c == nil or c.c.executeExpr == nil or c.noExecute:
+    cannotEval(n)
+  else:
+    var resultBuf = createTokenBuf(12)
+    let retType = c.c[].types.stringType
+    let errorMsg = c.c.executeExpr(c.c[], n, retType, resultBuf, n.info)
+    if errorMsg.len == 0:
+      result = cursorAt(resultBuf, 0)
+    else:
+      result = c.error("cannot evaluate expression at compile time: " &
+        asNimCode(n) & "\n\n" & errorMsg, n.info)
 
 proc evalCall(c: var EvalContext; n: Cursor): Cursor =
   var callee = n
@@ -432,14 +460,14 @@ proc evalCall(c: var EvalContext; n: Cursor): Cursor =
     else:
       result = forwardToExecute(c, n, routine, args)
 
-proc signedWidth(c: EvalContext; t: Cursor): int =
+func signedWidth(c: EvalContext; t: Cursor): int =
   ## The bit width of the integer type `t`: `(i 8)`, or `(i -1)` for
   ## `int`, which is as wide as the target's pointer.
   var w = t
   inc w
   result = if w.kind == IntLit and w.intVal > 0: int(w.intVal) else: c.bits
 
-proc fitsSigned(v: int64; width: int): bool =
+func fitsSigned(v: int64; width: int): bool =
   ## A constant outside its type would be a different value at run time,
   ## where signed arithmetic wraps: `127'i8 + 1'i8` is an overflow.
   result = width >= 64 or
@@ -693,24 +721,17 @@ template evalBitnot(c0: var EvalContext; n: var Cursor) {.dirty.} =
     cannotEval orig
 
 proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
-  case typ.typeKind
-  of IT:
+  case toTypeImpl(typ).typeKind
+  of IntT, EnumT, HoleyEnumT, AnumT:
     result.addIntLit x
-  of UT:
+  of UIntT:
     result.addUIntLit uint x
-  of CT:
+  of CharT:
     result.addCharLit(char x, NoLineInfo)
+  of BoolT:
+    result.addParPair(if x != 0: TrueX else: FalseX)
   else:
-    var hasError = true
-    if typ.isSymbol:
-      let sym = tryLoadSym(typ.symId)
-      if sym.status == LacksNothing:
-        var local = asTypeDecl(sym.decl)
-        if local.kind == TypeY and local.body.typeKind in {EnumT, HoleyEnumT, AnumT}:
-          hasError = false
-          result.addIntLit x
-    if hasError:
-      assert false, "Got unexpected type: " & toString(typ)
+    assert false, "Got unexpected type: " & toString(typ)
 
 proc runToTokens(result: var TokenBuf; first, last: int; elementTyp: Cursor) =
   ## Emits the elements `first..last`: one by one for a short run, as a range otherwise.
@@ -729,16 +750,20 @@ proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; inf
     result.addSubtree elementTyp
 
   let bitCount = x.len * 8
-  var start = -1 # first element of the run being collected, -1 outside of a run
-  for val in 0 ..< bitCount:
-    if (x[val shr 3] and (1'u8 shl (val and 7))) != 0:
-      if start < 0: start = val
-    elif start >= 0:
+  # A signed element type keeps its negative half in the upper bits (see
+  # `evalBitSetImpl`), so its elements are walked from the most negative one.
+  let first = if toTypeImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
+  var start = first - 1 # first element of the run being collected, below `first` outside of a run
+  for val in first ..< first + bitCount:
+    let bit = if val < 0: val + bitCount else: val
+    if (x[bit shr 3] and (1'u8 shl (bit and 7))) != 0:
+      if start < first: start = val
+    elif start >= first:
       runToTokens result, start, val - 1, elementTyp
-      start = -1
-  if start >= 0:
+      start = first - 1
+  if start >= first:
     # the run reaches the last bit, so no zero bit ended it
-    runToTokens result, start, bitCount - 1, elementTyp
+    runToTokens result, start, first + bitCount - 1, elementTyp
 
   result.addParRi
 
@@ -789,7 +814,7 @@ proc evalInSet(c: var EvalContext; n: var Cursor): Cursor =
 
   result = boolValue(c, isInSet)
 
-proc countSetBits(x: uint8): uint8 {.inline.} =
+func countSetBits(x: uint8): uint8 {.inline.} =
   # Previously realised via a 256-entry lookup table built in a `const block:`
   # but that forced `expreval.eval` to shell out to `executeExpr` at sem time
   # (the only const on this path, ~6s per clean rebuild). A straightforward
@@ -803,7 +828,7 @@ proc countSetBits(x: uint8): uint8 {.inline.} =
     ((x and 0b01000000'u8) shr 6) +
     ((x and 0b10000000'u8) shr 7)
 
-proc bitSetCard(x: seq[uint8]): BiggestInt =
+func bitSetCard(x: seq[uint8]): BiggestInt =
   result = 0
   for it in x:
     result.inc int(countSetBits(it))
@@ -872,49 +897,31 @@ proc evalSetOp(c: var EvalContext; n: var Cursor; op: ExprKind): Cursor =
   buf.bitSetToTokens(setRes, elementTyp, info)
   result = cursorAt(buf, 0)
 
-proc typeBits(typ: Cursor): int =
-  ## The `N` of `(f N)` / `(i N)` / `(u N)`; 64 for the platform-width `-1`.
+proc typeBits(typ: Cursor; bits: int): int =
+  ## The `N` of `(f N)` / `(i N)` / `(u N)`, also under `distinct`; `bits` for
+  ## the platform-width `-1`.
   result = -1
+  var typ = typ
+  while typ.typeKind == DistinctT: typ = toTypeImpl(typ.childCursor)
   if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT}:
     var b = typ
     inc b
     if b.kind == IntLit:
       result = int(b.intVal)
-      if result <= 0: result = 64
+      if result <= 0: result = bits
 
-proc floatWidthOf(n: Cursor): int =
-  ## The bit width of the float expression `n` before evaluation, or -1. The
-  ## evaluated value is a plain `FloatLit` and has lost it: `0.25'f32` and
-  ## `0.25` evaluate alike, but their bit patterns do not. Integers too.
-  case n.kind
-  of FloatLit: result = 64
-  of Symbol:
+proc operandBits(c: var EvalContext; n: Cursor): int =
+  ## The bit width of the cast operand `n` before evaluation, from its type, or
+  ## -1. The evaluated value has lost it: `0.25'f32` and `0.25` evaluate alike,
+  ## but their bit patterns do not. Integers too.
+  if n.kind == Symbol:
     result = -1
     let res = tryLoadSym(n.symId)
     if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY}:
-      result = typeBits(toTypeImpl(asLocal(res.decl).typ))
-  of TagLit:
-    result = -1
-    case n.exprKind
-    of SufX:
-      var x = n
-      inc x                                     # the literal
-      skip x
-      if x.kind == StrLit:
-        let sfx = pool.strings[x.strId]
-        result = (if sfx in ["i8", "u8"]: 8 elif sfx in ["i16", "u16"]: 16
-          elif sfx in ["f32", "i32", "u32"]: 32 elif sfx in ["f64", "f", "i64", "u64"]: 64 else: -1)
-    of ConvX, CastX, HconvX, AddX, SubX, MulX, DivX, NegX, ModX, ShlX, ShrX,
-       AshrX, BitandX, BitorX, BitxorX, BitnotX:
-      var x = n
-      inc x                                     # typed node: its type comes first
-      result = typeBits(toTypeImpl(x))
-    of ParX:
-      var x = n
-      inc x
-      result = floatWidthOf(x)
-    else: discard
-  else: result = -1
+      result = typeBits(toTypeImpl(asLocal(res.decl).typ), c.bits)
+  else:
+    var types = createTypeCache(c.bits)
+    result = typeBits(toTypeImpl(getType(types, n)), c.bits)
 
 proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   ## `opnd` is the operand before evaluation: a cast is a bit reinterpretation,
@@ -922,12 +929,15 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   let targetType = toTypeImpl(typ)
   let dtk = targetType.typeKind
   if dtk == FloatT:
-    let tb = typeBits(targetType)
+    let tb = typeBits(targetType, c.bits)
     if val.kind == FloatLit:
-      if floatWidthOf(opnd) == tb: result = val
+      if operandBits(c, opnd) == tb: result = val
       else: cannotEval nOrig
     elif val.isIntLit or val.kind == UIntLit:
-      let bits = if val.isIntLit: cast[uint64](val.intVal) else: val.uintVal
+      var bits = if val.isIntLit: cast[uint64](val.intVal) else: val.uintVal
+      # The source's bit pattern; a wider target's remaining bits are zeroed.
+      let sb = operandBits(c, opnd)
+      if sb > 0 and sb < 64: bits = bits and ((1'u64 shl sb) - 1'u64)
       if tb == 32:
         result = floatValue(c, float64(cast[float32](uint32(bits and 0xffffffff'u64))), nOrig.info)
       elif tb == 64:
@@ -938,45 +948,48 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
       cannotEval nOrig
   elif dtk in {IntT, UIntT}:
     if val.kind == FloatLit:
-      let sb = floatWidthOf(opnd)
-      let tb = typeBits(targetType)
-      if sb == 32 and tb == 32:
-        let u = cast[uint32](float32(val.floatVal))
-        if dtk == IntT: result = intValue(c, int64(cast[int32](u)), nOrig.info)
-        else: result = uintValue(c, uint64(u), nOrig.info)
-      elif sb == 64 and tb == 64:
-        if dtk == IntT:
-          result = intValue(c, cast[int64](val.floatVal), nOrig.info)
-        else:
-          result = uintValue(c, cast[uint64](val.floatVal), nOrig.info)
+      # The float's bit pattern: a narrower target keeps its low bytes, as
+      # `copyMem` of the target's size does at run time on a little-endian
+      # target; a wider target's remaining bits are zeroed.
+      let sb = operandBits(c, opnd)
+      let tb = typeBits(targetType, c.bits)
+      var bits = if sb == 32: uint64(cast[uint32](float32(val.floatVal)))
+                 else: cast[uint64](val.floatVal)
+      if sb notin [32, 64] or tb <= 0:
+        cannotEval nOrig
       else:
-        cannotEval nOrig
-    else:
-      let x = getConstOrdinalValue(val)
-      let sb = floatWidthOf(opnd)
-      let tb = typeBits(targetType)
-      if isNaN(x):
-        cannotEval nOrig
-      elif sb > 0 and sb <= tb:
-        # The source's bit pattern; a wider target's remaining bits are zeroed.
-        var err = false
-        var bits = if x.isNegative: cast[uint64](asSigned(x, err)) else: asUnsigned(x, err)
-        if sb < 64: bits = bits and ((1'u64 shl sb) - 1'u64)
-        if err: cannotEval nOrig
-        elif dtk == UIntT: result = uintValue(c, bits, nOrig.info)
+        if tb < 64: bits = bits and ((1'u64 shl tb) - 1'u64)
+        if dtk == UIntT: result = uintValue(c, bits, nOrig.info)
         else:
           if tb < 64 and (bits shr (tb - 1)) != 0'u64: bits = bits or not ((1'u64 shl tb) - 1'u64)
           result = intValue(c, cast[int64](bits), nOrig.info)
+    else:
+      let x = getConstOrdinalValue(val)
+      if isNaN(x):
+        cannotEval nOrig
       else:
-        var err = false
-        if dtk == IntT:
-          let i = asSigned(x, err)
+        let sb = operandBits(c, opnd)
+        let tb = typeBits(targetType, c.bits)
+        if sb > 0 and sb <= tb:
+          # The source's bit pattern; a wider target's remaining bits are zeroed.
+          var err = false
+          var bits = if x.isNegative: cast[uint64](asSigned(x, err)) else: asUnsigned(x, err)
+          if sb < 64: bits = bits and ((1'u64 shl sb) - 1'u64)
           if err: cannotEval nOrig
-          else: result = intValue(c, i, nOrig.info)
+          elif dtk == UIntT: result = uintValue(c, bits, nOrig.info)
+          else:
+            if tb < 64 and (bits shr (tb - 1)) != 0'u64: bits = bits or not ((1'u64 shl tb) - 1'u64)
+            result = intValue(c, cast[int64](bits), nOrig.info)
         else:
-          let u = asUnsigned(x, err)
-          if err: cannotEval nOrig
-          else: result = uintValue(c, u, nOrig.info)
+          var err = false
+          if dtk == IntT:
+            let i = asSigned(x, err)
+            if err: cannotEval nOrig
+            else: result = intValue(c, i, nOrig.info)
+          else:
+            let u = asUnsigned(x, err)
+            if err: cannotEval nOrig
+            else: result = uintValue(c, u, nOrig.info)
   elif dtk == CharT:
     let x = getConstOrdinalValue(val)
     if isNaN(x):
@@ -1071,7 +1084,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           ": static[T]]` for a compile-time value", info
         return
       else: discard
-    error "cannot evaluate symbol at compile time: " & pool.symString(symId), info
+    error "cannot evaluate at compile time: " & pool.symBasename(symId), info
   of StrLit, CharLit, IntLit, UIntLit, FloatLit:
     result = n
     inc n
@@ -1189,6 +1202,16 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           cannotEval nOrig
         else:
           result = val
+      elif targetType.typeKind == RangetypeT:
+        # a range value is spelled as a literal of the range's base type
+        var bound = targetType.childCursor
+        skip bound # base type
+        let x = getConstOrdinalValue(val)
+        let lo = getConstOrdinalValue(bound)
+        skip bound
+        if isNaN(x) or isNaN(lo): cannotEval nOrig
+        elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
+        else: result = val
       else:
         # other conversions not implemented
         cannotEval nOrig
@@ -1290,12 +1313,25 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         result = boolValue(c, val)
     of AconstrX, SetconstrX, TupconstrX,
         BracketX, CurlyX, TupX:
+      # Each element is evaluated with its own type as the expected type,
+      # not with the type of the whole value.
+      let savedExpected = c.expectedType
+      c.expectedType = default(Cursor)
+      var fieldTypes = default(Cursor)
       var buf = createTokenBuf(16)
       copyInto buf, n:
         if exprKind in {AconstrX, SetconstrX, TupconstrX}:
+          let t = toTypeImpl(n)
+          if t.typeKind in {ArrayT, SetT}:
+            c.expectedType = t.childCursor
+          elif t.typeKind == TupleT:
+            fieldTypes = t.childCursor
           # add type
           takeTree buf, n
         while n.hasMore:
+          if not cursorIsNil(fieldTypes) and fieldTypes.kind != ParRi:
+            c.expectedType = getTupleFieldType(fieldTypes)
+            skip fieldTypes
           if (exprKind == SetconstrX and n.substructureKind == RangeU) or
              (exprKind == AconstrX and n.substructureKind == KvU):
             copyInto buf, n:
@@ -1316,6 +1352,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           else:
             let elem = propagateError eval(c, n)
             buf.addSubtree elem
+      c.expectedType = savedExpected
       result = cursorAt(buf, 0)
     of OconstrX:
       # an already-evaluated object literal: re-emit verbatim, evaluating
@@ -1385,6 +1422,9 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
       skip n
     of CallKinds:
       result = evalCall(c, n)
+      skip n
+    of EnumtostrX:
+      result = evalEnumToStr(c, n)
       skip n
     of PluginCallX:
       # A parked deferred plugin call `(pluginCall <template> <args>…)`. Once its
@@ -1956,7 +1996,7 @@ proc enumBounds*(n: Cursor): Bounds =
       if isNaN(result.lo) or x < result.lo: result.lo = x
       if isNaN(result.hi) or x > result.hi: result.hi = x
 
-proc div8Roundup(a: int64): int64 =
+func div8Roundup(a: int64): int64 =
   if (a and 7) == 0:
     result = a shr 3
   else:
@@ -2068,6 +2108,16 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
   if err:
     return @[]
   result = newSeq[uint8](s)
+  # In a set of a signed integer type a negative element occupies the bit of
+  # its unsigned bit pattern, as with the run-time constructor's cast (-1'i8 is
+  # bit 255), and `bitSetToTokens` reads it back. Elsewhere it stays unevaluated.
+  let wraps = toTypeImpl(typ.childCursor).typeKind == IntT
+  template incl(x: int64) =
+    if x >= 0 or wraps:
+      let i = if x < 0: x + s * 8 else: x
+      result[i shr 3] = result[i shr 3] or (1'u8 shl (i and 7))
+    else:
+      err = true
   var n = n
   n.into:
     skip n # skip set type
@@ -2081,19 +2131,14 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
           xb = evalOrdinal(nil, n, bits)
           skip n
         if not xa.isNaN and not xb.isNaN:
-          var i = asUnsigned(xa, err)
-          let zb = asUnsigned(xb, err)
-          while i <= zb:
-            result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
-            inc i
+          for x in asSigned(xa, err) .. asSigned(xb, err): incl x
         else:
           err = true
       else:
         let xa = evalOrdinal(nil, n, bits)
         skip n
         if not xa.isNaN:
-          let i = asUnsigned(xa, err)
-          result[i shr 3] = result[i shr 3] or (1'u8 shl (i.uint8 and 7'u8))
+          incl asSigned(xa, err)
         else:
           err = true
   if err:

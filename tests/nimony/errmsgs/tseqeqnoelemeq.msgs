@@ -20,10 +20,10 @@ a == b
 [1] expected: float64 but got: openArray[D] (declared in lib/std/system/comparisons.nim(100, 1))
 [1] openArray[D] does not match constraint T (declared in lib/std/system/comparisons.nim(206, 1))
 [1] openArray[D] does not match constraint T (declared in lib/std/system/comparisons.nim(212, 1))
-[1] expected: string but got: openArray[D] (declared in lib/std/system/stringimpl.nim(933, 1))
+[1] expected: string but got: openArray[D] (declared in lib/std/system/stringimpl.nim(932, 1))
 [1] D does not match constraint Equatable (declared in lib/std/system/openarrays.nim(85, 1))
-[1] openArray[D] does not match constraint T (declared in lib/std/system.nim(470, 1))
-[1] expected: seq[T] but got: openArray[D] (declared in lib/std/system.nim(476, 1))
+[1] openArray[D] does not match constraint T (declared in lib/std/system.nim(476, 1))
+[1] expected: seq[T] but got: openArray[D] (declared in lib/std/system.nim(482, 1))
 tests/nimony/errmsgs/tseqeqnoelemeq.nim(9, 11) Error: Type mismatch at [position]
 b == c
 [1] seq[D] does not match constraint Enum (declared in lib/std/system/comparisons.nim(5, 1))
@@ -46,10 +46,10 @@ b == c
 [1] expected: float64 but got: seq[D] (declared in lib/std/system/comparisons.nim(100, 1))
 [1] seq[D] does not match constraint T (declared in lib/std/system/comparisons.nim(206, 1))
 [1] seq[D] does not match constraint T (declared in lib/std/system/comparisons.nim(212, 1))
-[1] expected: string but got: seq[D] (declared in lib/std/system/stringimpl.nim(933, 1))
+[1] expected: string but got: seq[D] (declared in lib/std/system/stringimpl.nim(932, 1))
 [1] expected: openArray[T] but got: seq[D] (declared in lib/std/system/openarrays.nim(85, 1))
-[1] seq[D] does not match constraint T (declared in lib/std/system.nim(470, 1))
-[1] D does not match constraint Equatable (declared in lib/std/system.nim(476, 1))
+[1] seq[D] does not match constraint T (declared in lib/std/system.nim(476, 1))
+[1] D does not match constraint Equatable (declared in lib/std/system.nim(482, 1))
 tests/nimony/errmsgs/tseqeqnoelemeq.nim(12, 43) Error: Type mismatch at [position]
 a == b
 [1] seq[T] does not match constraint Enum (declared in lib/std/system/comparisons.nim(5, 1))
@@ -72,7 +72,7 @@ a == b
 [1] expected: float64 but got: seq[T] (declared in lib/std/system/comparisons.nim(100, 1))
 [1] seq[T] does not match constraint T (declared in lib/std/system/comparisons.nim(206, 1))
 [1] seq[T] does not match constraint T (declared in lib/std/system/comparisons.nim(212, 1))
-[1] expected: string but got: seq[T] (declared in lib/std/system/stringimpl.nim(933, 1))
+[1] expected: string but got: seq[T] (declared in lib/std/system/stringimpl.nim(932, 1))
 [1] expected: openArray[T] but got: seq[T] (declared in lib/std/system/openarrays.nim(85, 1))
-[1] seq[T] does not match constraint T (declared in lib/std/system.nim(470, 1))
-[1] T does not match constraint Equatable (declared in lib/std/system.nim(476, 1))
+[1] seq[T] does not match constraint T (declared in lib/std/system.nim(476, 1))
+[1] T does not match constraint Equatable (declared in lib/std/system.nim(482, 1))

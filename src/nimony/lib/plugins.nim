@@ -112,19 +112,19 @@ proc dependsOn*(path: string) =
 proc appendInfo(buf: var NifBuilder; info: LineInfo) {.inline, nifEmits: "None".} =
   buf.appendLineInfo(info)
 
-proc isEmpty*(tree: NifBuilder): bool {.inline.} =
+func isEmpty*(tree: NifBuilder): bool {.inline.} =
   ## Returns whether `tree` contains no NIF values.
   tree.len == 0
 
-proc info*(n: NifCursor): LineInfo {.inline.} =
+func info*(n: NifCursor): LineInfo {.inline.} =
   ## Returns the current value's source location, or `NoLineInfo` at exhaustion.
   n.rawLineInfo
 
-proc filePath*(info: LineInfo): string {.inline.} =
+func filePath*(info: LineInfo): string {.inline.} =
   ## Returns the source path stored in `info`, or `""` when unavailable.
   if info.file.isValid: pluginPool.filenames[info.file] else: ""
 
-proc lineCol*(info: LineInfo): SourcePos {.inline.} =
+func lineCol*(info: LineInfo): SourcePos {.inline.} =
   ## Decodes the one-based line and column stored in `info`.
   SourcePos(line: int(info.line), col: int(info.col))
 
@@ -132,11 +132,11 @@ proc symText*(n: NifCursor): string {.inline.} =
   ## Returns the current `Symbol` or `SymbolDef` name.
   n.symName
 
-proc symText*(s: SymId): string {.inline.} =
+func symText*(s: SymId): string {.inline.} =
   ## Resolves a plugin-pool symbol handle to its name.
   pluginPool.symString(s)
 
-proc symBasename*(s: SymId): string {.inline.} =
+func symBasename*(s: SymId): string {.inline.} =
   ## Source identifier of `s` without module suffix (Nim spellings for error messages).
   pluginPool.symBasename(s)
 
@@ -148,19 +148,19 @@ proc stringValue*(n: NifCursor): string {.inline.} =
   ## Returns the current `StrLit` contents.
   n.strVal
 
-proc intValue*(n: NifCursor): BiggestInt {.inline.} =
+func intValue*(n: NifCursor): BiggestInt {.inline.} =
   ## Returns the current signed integer literal.
   BiggestInt(n.intVal)
 
-proc uintValue*(n: NifCursor): BiggestUInt {.inline.} =
+func uintValue*(n: NifCursor): BiggestUInt {.inline.} =
   ## Returns the current unsigned integer literal.
   BiggestUInt(n.uintVal)
 
-proc floatValue*(n: NifCursor): BiggestFloat {.inline.} =
+func floatValue*(n: NifCursor): BiggestFloat {.inline.} =
   ## Returns the current floating-point literal.
   BiggestFloat(n.floatVal)
 
-proc tagId*(n: NifCursor): TagId {.inline.} =
+func tagId*(n: NifCursor): TagId {.inline.} =
   ## Returns the current `TagLit`'s raw tag handle.
   n.cursorTagId
 
@@ -168,11 +168,11 @@ proc tagText*(n: NifCursor): string {.inline.} =
   ## Returns the current `TagLit`'s textual tag name.
   n.tags.tags[n.cursorTagId]
 
-proc tagText*(tag: TagId): string {.inline.} =
+func tagText*(tag: TagId): string {.inline.} =
   ## Resolves a plugin-pool tag handle to its textual name.
   pluginTags.tags[tag]
 
-proc tag*(n: NifCursor): TagId {.inline.} =
+func tag*(n: NifCursor): TagId {.inline.} =
   ## Returns the error tag for atoms and exhausted cursors.
   if n.hasMore and n.kind == TagLit:
     n.cursorTagId
@@ -260,10 +260,10 @@ proc takeTree*(t: var NifBuilder; n: var NifCursor) {.nifBalanced.} =
   t.addSubtree(n)
   n.skip()
 
-proc enterPluginScope(n: var NifCursor): nifcore.CursorScope =
+func enterPluginScope(n: var NifCursor): nifcore.CursorScope =
   nifcore.enterScope(n)
 
-proc leavePluginScope(n: var NifCursor; scope: nifcore.CursorScope) =
+func leavePluginScope(n: var NifCursor; scope: nifcore.CursorScope) =
   nifcore.leaveScope(n, scope)
 
 template copyInto*(t: var NifBuilder; n: var NifCursor; body: untyped) =
@@ -465,7 +465,7 @@ proc addEmptyNode4*(t: var NifBuilder; info: LineInfo = NoLineInfo) =
   t.addEmptyNode2(info)
   t.addEmptyNode2(info)
 
-proc firstChild*(n: NifCursor): NifCursor {.inline.} =
+func firstChild*(n: NifCursor): NifCursor {.inline.} =
   ## Returns a cursor positioned at the first child of `n`. `n` must be at
   ## a `TagLit`. The returned cursor's bounded `rem` is set to the sub-scope's
   ## body count so it can be used both for read-only `~` / `takeTree`
@@ -489,7 +489,7 @@ iterator children*(n: NifCursor): NifCursor {.sideEffect.} =
 # `decls.nim`, which does the same inside the compiler. A view holds copies of
 # cursors; the node it was made from does not move.
 
-proc slot(n: NifCursor; i: int): NifCursor =
+func slot(n: NifCursor; i: int): NifCursor =
   ## Cursor at child `i` of the compound node `n`.
   assert n.kind == TagLit, "a typed view needs a compound node"
   result = firstChild(n)
@@ -610,12 +610,12 @@ proc asWhileStmt*(c: NifCursor): WhileStmt =
   assert c.stmtKind == WhileS, "asWhileStmt needs a while statement"
   WhileStmt(cond: slot(c, 0), body: slot(c, 1))
 
-proc asLocal*(c: NifCursor): Local =
+func asLocal*(c: NifCursor): Local =
   ## The named parts of a `let`, `var`, `const`, `param` or `fld` node.
   Local(name: slot(c, 0), exported: slot(c, 1), pragmas: slot(c, 2),
         typ: slot(c, 3), val: slot(c, 4))
 
-proc asRoutine*(c: NifCursor): Routine =
+func asRoutine*(c: NifCursor): Routine =
   ## The named parts of a `proc`, `func`, `iterator`, `template`, ... node.
   Routine(name: slot(c, 0), exported: slot(c, 1), pattern: slot(c, 2),
           typevars: slot(c, 3), params: slot(c, 4), retType: slot(c, 5),
@@ -625,7 +625,7 @@ proc isGeneric*(r: Routine): bool =
   ## True if the routine has generic parameters.
   r.typevars.otherKind == TypevarsU
 
-proc asTypeDecl*(c: NifCursor): TypeDecl =
+func asTypeDecl*(c: NifCursor): TypeDecl =
   ## The named parts of a `type` node.
   TypeDecl(name: slot(c, 0), exported: slot(c, 1), typevars: slot(c, 2),
            pragmas: slot(c, 3), body: slot(c, 4))
@@ -730,17 +730,17 @@ type
     dest*: NifBuilder   ## Output builder — public for direct emit-only access.
     src: NifCursor      ## Input cursor — use getCursor/setCursor for raw access.
 
-proc isAtom*(t: Replacer): bool {.inline.} =
+func isAtom*(t: Replacer): bool {.inline.} =
   ## True when the cursor is at a leaf token (not TagLit). Atoms cannot be
   ## entered with `keepTag`.
   t.src.kind != TagLit
 
 # Delegated cursor accessors:
-proc kind*(t: Replacer): NifKind {.inline.} =
+func kind*(t: Replacer): NifKind {.inline.} =
   ## Returns the source cursor's raw NIF kind.
   t.src.kind
 
-proc info*(t: Replacer): LineInfo {.inline.} =
+func info*(t: Replacer): LineInfo {.inline.} =
   ## Returns the source cursor's location.
   t.src.info
 
@@ -780,23 +780,23 @@ proc stringValue*(t: Replacer): string {.inline.} =
   ## Returns the source cursor's string literal.
   t.src.stringValue
 
-proc charLit*(t: Replacer): char {.inline.} =
+func charLit*(t: Replacer): char {.inline.} =
   ## Returns the source cursor's character literal.
   t.src.charLit
 
-proc intValue*(t: Replacer): BiggestInt {.inline.} =
+func intValue*(t: Replacer): BiggestInt {.inline.} =
   ## Returns the source cursor's signed integer literal.
   t.src.intValue
 
-proc uintValue*(t: Replacer): BiggestUInt {.inline.} =
+func uintValue*(t: Replacer): BiggestUInt {.inline.} =
   ## Returns the source cursor's unsigned integer literal.
   t.src.uintValue
 
-proc floatValue*(t: Replacer): BiggestFloat {.inline.} =
+func floatValue*(t: Replacer): BiggestFloat {.inline.} =
   ## Returns the source cursor's floating-point literal.
   t.src.floatValue
 
-proc tagId*(t: Replacer): TagId {.inline.} =
+func tagId*(t: Replacer): TagId {.inline.} =
   ## Returns the source cursor's raw tag handle.
   t.src.tagId
 
@@ -804,7 +804,7 @@ proc tagText*(t: Replacer): string {.inline.} =
   ## Returns the source cursor's textual tag.
   t.src.tagText
 
-proc tag*(t: Replacer): TagId {.inline.} =
+func tag*(t: Replacer): TagId {.inline.} =
   ## Returns the source cursor's tag or the error tag for an atom.
   t.src.tag
 
@@ -1007,12 +1007,12 @@ template replaceHead*(t: var Replacer;
 
 # ── Cursor access for analysis ────────────────────────────────────────────
 
-proc getCursor*(t: Replacer): NifCursor {.inline.} =
+func getCursor*(t: Replacer): NifCursor {.inline.} =
   ## Returns a copy of the current cursor position for independent analysis
   ## or for later use as a `replace` argument.
   t.src
 
-proc setCursor*(t: var Replacer; c: NifCursor) {.inline.} =
+func setCursor*(t: var Replacer; c: NifCursor) {.inline.} =
   ## Restores the cursor to a previously saved position.
   t.src = c
 

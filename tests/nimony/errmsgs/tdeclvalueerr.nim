@@ -7,11 +7,11 @@ import std/syncio
 let b = block: (zz2; zz3)
 
 proc p =
-  var c = block: zz4
+  var c {.used.} = block: zz4
   let e = echo "x"
 
 proc g[T](x: T) =
-  var f = block: zz6
+  var f {.used.} = block: zz6
 
 let i = echo "y"
 p()

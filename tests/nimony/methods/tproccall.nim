@@ -55,3 +55,61 @@ proc dispatchInline =
   echo total
 
 dispatchInline()
+
+# `procCall` in a generic body: the instantiation checks the body again from
+# its stored form.
+proc staticBase[T](c: Child; tag: T) =
+  procCall m(Parent(c))
+  m(c)
+
+proc staticPlain[T](p: Parent): int =
+  procCall m(p)
+  result = 0
+
+staticBase(Child(), 1)
+staticBase(Child(), "s")
+echo staticPlain[int](Child())
+
+# `procCall getFn()` calls `getFn`, not the proc it returns; the result is
+# converted to the expected type.
+proc hello() = echo "hello"
+proc getFn(): proc () {.nimcall.} =
+  echo "getFn"
+  result = hello
+proc mkChild(p: Parent): Child = Child()
+
+proc staticResult[T](p: Parent) =
+  discard procCall getFn()
+  let q: Parent = procCall mkChild(p)
+  procCall m(q)
+
+staticResult[int](Child())
+
+# A checked `procCall` is checked again as a typed template argument and in
+# compile-time positions of a generic body.
+func one(): int = 1
+proc ret(x: int): int = x + 1
+template same(x: typed): untyped = x
+template twice(x: int): int = x * 2
+
+proc compileTime[T](x: T) =
+  const k = procCall one()
+  var arr: array[procCall one(), int]
+  echo k, " ", static(procCall one()), " ", arr.len
+
+proc templateArgs(x: int) =
+  echo procCall ret(x)
+  echo twice(procCall ret(x))
+  let a = same(procCall ret(x))
+  echo a
+  let r = same(procCall getFn())
+  r()
+
+compileTime(1)
+templateArgs(3)
+
+# A template body with `procCall`, outside any generic.
+template staticInTemplate(p: Parent) =
+  procCall m(p)
+
+staticInTemplate(Child())

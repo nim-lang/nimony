@@ -41,7 +41,6 @@ const BootstrapModules = [
   # Tier 12 tips still present after later tiers added.
   "src/nimony/semborrow.nim",
   "src/nimony/semuntyped.nim",
-  "src/nimony/enumtostr.nim",
   "src/nimony/derefs.nim",
 
   # Tier 13 tips still present after later tiers added.

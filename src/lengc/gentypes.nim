@@ -16,7 +16,7 @@ type
     processed: IntSet
     s: seq[(Cursor, PredefinedToken)]
 
-proc add(dest: var TypeList; elem: Cursor; decl: PredefinedToken) =
+func add(dest: var TypeList; elem: Cursor; decl: PredefinedToken) =
   if not containsOrIncl(dest.processed, elem.toUniqueId()):
     dest.s.add (elem, decl)
 
@@ -208,7 +208,7 @@ proc traverseTypes(m: var MainModule; o: var TypeOrder) =
         o.forwardedDecls.add n, TypedefKeyword
     inc i
 
-proc integralBits(t: Cursor): string {.inline.} =
+func integralBits(t: Cursor): string {.inline.} =
   let res = intVal(t)
   if res == -1:
     result = ""

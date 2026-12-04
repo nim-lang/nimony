@@ -16,8 +16,8 @@ type Obj = object
 discard default(Obj)
 
 proc foo(x: int; y: string): int =
-  var data = Obj()
-  var x = "abc"
+  var data {.used.} = Obj()
+  var x {.used.} = "abc"
   result = 4
 
 type
