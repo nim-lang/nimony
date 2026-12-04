@@ -247,6 +247,30 @@ const Win64EntrySavedXmm* = [F6, F7, F8, F9, F10, F11, F12, F13, F14, F15]
   ## `push` for them.
 
 const Win64EntrySaved* = [RDI, RSI]
+
+const AllXmm* = [F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15]
+  ## What an `{.interrupt.}` handler saves of the SIMD file: under SysV every xmm
+  ## register is scratch, and a handler may destroy none of them.
+
+proc interruptErrorCode*(name: string): int =
+  ## The x86-64 interrupt `name`s an `{.interrupt.}` handler may declare, and
+  ## whether the CPU pushes an error code for it: 1 if it does, 0 if not, -1 if
+  ## `name` is not one.
+  ##
+  ## On x86 the name does not place the handler anywhere — the IDT is a table the
+  ## KERNEL builds at run time, and it puts the handler's address in whichever
+  ## gate it likes. What the name does decide is the frame the handler finds:
+  ## eight vectors arrive with an error code on top of the interrupt frame, and a
+  ## handler for one of them must step over it before `iretq`. A name that cannot
+  ## be wrong about that is the whole point of asking for one.
+  ##
+  ## The exceptions take their architectural mnemonic (#DE → "DE"); everything
+  ## else — device interrupts, IPIs, the vectors `int n` raises — is "irq".
+  case name
+  of "DF", "TS", "NP", "SS", "GP", "PF", "AC", "CP", "VC", "SX": result = 1
+  of "DE", "DB", "NMI", "BP", "OF", "BR", "UD", "NM", "MF", "MC", "XM", "VE",
+     "HV", "irq": result = 0
+  else: result = -1
   ## The registers a `stdcall` proc definition must give back that arkham's own
   ## convention treats as volatile. Win64's callee-saved set is SysV's plus rdi and
   ## rsi; the body was generated under SysV, where both are fair game — as homes for

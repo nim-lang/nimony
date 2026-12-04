@@ -227,6 +227,9 @@ proc mayReturnHere*(g: var CodeGen): bool =
   ##
   ## The entry proc has no epilogue to replay — it ends in an exit syscall.
   if g.isEntryProc: return false
+  # An interrupt handler leaves through `iretq`/`mret`, which `(popframe) (ret)`
+  # is not.
+  if g.isInterrupt: return false
   TailCall in g.md.caps
 
 proc emitsNoCode*(n: Cursor): bool =

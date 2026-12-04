@@ -93,7 +93,7 @@ proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc
       # its signature says — reserved even for a call with no stack argument at all,
       # and even for one whose target does not resolve here. Must match
       # `genPrepareX64`'s `stackArgBase`, which is what it checks against.
-      let base = if ctx.target.win64Abi: WinShadowSpace else: 0
+      let base = if ctx.target.reservesShadowSpace: WinShadowSpace else: 0
       acc = max(acc, base)
       var t = n; inc t                           # the call target symbol
       if t.kind == Symbol:
@@ -198,7 +198,7 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     # reserved, so the callee's view of them shifts by the same amount.
     var paramOffset = if ctx.target.cpu == Cpu.Avr: 0  # stack params refused by name
                       elif isA64Proc: 0
-                      elif ctx.target.win64Abi: 16 + WinShadowSpace
+                      elif ctx.target.reservesShadowSpace: 16 + WinShadowSpace
                       else: 16
     for i in 0 ..< sym.typ.params.len:
       let param = sym.typ.params[i]

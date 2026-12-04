@@ -141,6 +141,7 @@ const
   # Subsystem
   IMAGE_SUBSYSTEM_WINDOWS_CUI* = 3'u16  # Console application
   IMAGE_SUBSYSTEM_WINDOWS_GUI* = 2'u16  # GUI application
+  IMAGE_SUBSYSTEM_EFI_APPLICATION* = 10'u16  # UEFI application (unloaded when it returns)
 
   # DLL characteristics
   IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA* = 0x0020'u16
@@ -379,7 +380,8 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
               patch: PePatchProc = nil;
               unwind: seq[ProcUnwind] = @[];
               tlsTemplate: seq[byte] = @[];
-              tlsIndexDataOff: int = -1) {.canRaise.} =
+              tlsIndexDataOff: int = -1;
+              subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI) {.canRaise.} =
   ## Write a PE executable file.
   ##
   ## `dataImage` is the writable data section's initial contents (`bssSize` bytes; a
@@ -722,7 +724,8 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
     textRawSize,
     DEFAULT_IMAGE_BASE,
     sizeOfImage,
-    headersSize
+    headersSize,
+    subsystem
   )
 
   # Set import directory in data directory
@@ -779,7 +782,14 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
   if hasData:
     dataFileOffset = if hasExtProcs: idataFileOffset + idataRawSize
                      else: textFileOffset + textRawSize
-    dataRawSize = alignTo(dataSize, FILE_ALIGNMENT)
+    # Only the INITIALIZED prefix goes into the file: a section whose
+    # `SizeOfRawData` is below its `VirtualSize` is zero-filled by the loader
+    # (Windows and UEFI alike), and the zero tail is where `.bss` lives — a
+    # bare-metal image's heap among it, which would otherwise be megabytes of
+    # zeros on disk. `patch` has run, so every address it baked is in the prefix.
+    var initLen = dataImage.len
+    while initLen > 0 and dataImage[initLen-1] == 0: dec initLen
+    dataRawSize = alignTo(uint32(initLen), FILE_ALIGNMENT)
     dataSection = initSectionHeader(
       ".data",
       dataSize,
@@ -951,9 +961,10 @@ proc writePE*(code: var Buffer; dataImage: var seq[byte]; bssSize: int;
 
   # .data section
   if hasData:
-    if dataImage.len > 0:
-      f.writeData(unsafeAddr dataImage[0], dataImage.len)
-    let dataPadding = int(dataRawSize) - dataImage.len
+    let dataWritten = min(dataImage.len, int(dataRawSize))
+    if dataWritten > 0:
+      f.writeData(unsafeAddr dataImage[0], dataWritten)
+    let dataPadding = int(dataRawSize) - dataWritten
     if dataPadding > 0:
       var zeros = newSeq[byte](dataPadding)
       f.writeData(unsafeAddr zeros[0], dataPadding)

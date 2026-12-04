@@ -73,8 +73,31 @@ proc setEntryAbi(g: var CodeGen; decl: Cursor; isNaked: bool) =
   # come in there, and it reads them by name) and loses only the automatic saves.
   g.win64Entry = win64 and not isNaked
 
+proc setInterrupt(g: var CodeGen; info: ProcInfo) =
+  ## Is this proc an `{.interrupt.}` handler, and for which kind of vector? Per
+  ## proc, like `setEntryAbi`, and for the same reason: a stale `isInterrupt`
+  ## would end the next proc in `iretq`.
+  g.isInterrupt = info.irqName.len > 0
+  g.irqErrorCode = false
+  if not g.isInterrupt: return
+  let ec = interruptErrorCode(info.irqName)
+  if ec < 0:
+    lengError info.decl, "`" & info.irqName & "` is not an x86-64 interrupt. " &
+              "Expected an exception mnemonic (DE, DB, NMI, BP, OF, BR, UD, NM, DF, " &
+              "TS, NP, SS, GP, PF, MF, AC, MC, XM, VE, CP, HV, VC, SX) or \"irq\"",
+              lengInfo(info.decl)
+  g.irqErrorCode = ec == 1
+  if info.isAsm and not info.isNaked:
+    # An `.assembler` body has no frame of ours to put the saves in — it owns
+    # every register it names, and the handler must therefore own all of them:
+    # the frame, the error code, the `iretq`.
+    lengError info.decl, "an x86-64 `{.interrupt.}` handler written in " &
+              "`{.assembler.}` must be `{.naked.}`: its body saves what it uses " &
+              "and ends in `iretq` itself", lengInfo(info.decl)
+
 proc genProc(g: var CodeGen; info: ProcInfo) =
   g.setEntryAbi(info.decl, info.isNaked)
+  g.setInterrupt(info)
   if info.isAsm:
     g.genAsmProc(info)
     return
@@ -289,7 +312,7 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
 
 proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   windows = false; crtEntry = false; freebsd = false;
-                  facts: seq[string] = @[]; strict = false): string =
+                  facts: seq[string] = @[]; strict = false; efi = false): string =
   ## Compile a parsed Leng module to x86-64 asm-NIF text — Linux/ELF by default, or
   ## Windows/PE when `windows`, which nifasm's `win_x64` target assembles to a static
   ## `.exe` whose imports bind through the import table (each extern's own
@@ -314,12 +337,13 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.ab.immAnyDest = true                      # `mov r/m, imm32` exists here
   g.ab.arch = "x64"                           # BodyLib entries this target may splice
   g.prog = collect(buf, inputPath, tags, windows = windows, crtEntry = crtEntry,
-                   freebsd = freebsd, facts = facts)
+                   freebsd = freebsd, facts = facts, efi = efi)
   g.prog.strictLeng = strict
   g.adoptProgram()
   g.ab.tree StmtsX64:
     g.ab.tree ArchD:
-      g.ab.ident (if windows: "win_x64" elif freebsd: "freebsd_x64" else: "x64")
+      g.ab.ident (if windows: "win_x64" elif freebsd: "freebsd_x64"
+                  elif efi: "efi_x64" else: "x64")
     for i in 0 ..< g.prog.mainTypeList.len:
       let (name, decl) = g.prog.mainTypeList[i]
       g.genType(name, decl)
@@ -342,9 +366,11 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
         for i in 0 ..< g.prog.externOrder.len:
           let ex = g.prog.externOrder[i]
           if ex.dll == dll: g.emitWinExtproc(ex)
-    else:
+    elif not efi:
       # Linux: an `importc` that is not a syscall names a symbol of a foreign
       # object or of libc. After the types, like the Windows externs above.
+      # (A UEFI image declares none: a call to one is refused where it is
+      # generated, see `checkImportLib`.)
       for i in 0 ..< g.prog.externOrder.len:
         let ex = g.prog.externOrder[i]
         g.emitSysvExtproc(ex)

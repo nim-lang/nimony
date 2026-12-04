@@ -317,6 +317,10 @@ type
     # entry prologue that points FS at it (`arch_prctl`). Nim thread-locals have no
     # initializers, so the block is just zeroed `.bss`.
     tlsBlockSym*: Symbol          # the synthetic `arkham.tls.0` gvar (FS base block)
+    efiArgsSym*: Symbol           # `arkham.efiargs.0`: the 16-byte `.bss` cell a UEFI
+                                  # application's entry stub stores the firmware's
+                                  # ImageHandle and SystemTable in; arkham lowers the
+                                  # `EfiArgs` intrinsic to a `lea` of it
     # The runtime stack-trace table (`doc/tracetable.md`): the same per-proc facts
     # `.eh_frame` carries, in a form the RUNNING PROGRAM can read — arkham lowers the
     # `traceTable` intrinsic to `lea D, arkham.traceinfo.0`, and `lib/std/stacktraces`
@@ -489,6 +493,9 @@ proc targetOfArchName*(name: string; t: var Target): bool =
   of "x64": t = Target(cpu: Amd64, os: Linux, format: Elf)
   of "freebsd_x64": t = Target(cpu: Amd64, os: FreeBSD, format: Elf)
   of "win_x64": t = Target(cpu: Amd64, os: Windows, format: Pe)
+  # Bare-metal x86-64 is a UEFI application: x86 firmware boots nothing else
+  # without a loader of our own, and it enters the image already in long mode.
+  of "efi_x64": t = Target(cpu: Amd64, os: BareMetal, format: Pe)
   of "linux_arm64": t = Target(cpu: Arm64, os: Linux, format: Elf)
   of "arm64": t = Target(cpu: Arm64, os: MacOSX, format: MachO)
   of "win_arm64": t = Target(cpu: Arm64, os: Windows, format: Pe)
@@ -512,6 +519,22 @@ proc linkRegisterCalls*(t: Target): bool {.inline.} =
 proc win64Abi*(t: Target): bool {.inline.} =
   ## The Microsoft x64 calling convention: 32-byte shadow space, GS-based TEB.
   t.cpu == Amd64 and t.os == Windows
+
+proc efiApp*(t: Target): bool {.inline.} =
+  ## A UEFI application: bare-metal x86-64, written as a PE. Its code is SysV
+  ## inside like every arkham image, but the FIRMWARE is Win64 on both sides —
+  ## it calls the entry that way and every boot or runtime service is called
+  ## that way — and there is no TEB, so `win64Abi` is not the question to ask.
+  t.cpu == Amd64 and t.os == BareMetal and t.format == Pe
+
+proc reservesShadowSpace*(t: Target): bool {.inline.} =
+  ## Does every call reserve Win64's 32-byte shadow space below its stack
+  ## arguments? Windows, and a UEFI application, where any call may reach
+  ## firmware through a pointer: reserving it uniformly is what lets a SysV
+  ## proc and a Win64 function pointer share one outgoing-area shape, and the
+  ## incoming stack arguments are then addressed above it on both sides
+  ## (`pass2Proc` here, `emitStackParamLoadsX64` in arkham).
+  t.win64Abi or t.efiApp
 
 proc tlsRelocated*(ctx: GenContext; sym: Symbol): bool =
   ## Whether an x86-64 thread-local operand's offset is left to the SYSTEM linker

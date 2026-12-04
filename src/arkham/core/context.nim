@@ -367,6 +367,10 @@ type
                                              ## exactly these in `mie` — see
                                              ## `rv32.emitEnableInterrupts` for why
                                              ## declaring the handler IS the enable.
+    irqErrorCode*: bool                      ## x64: the `{.interrupt.}` handler being
+                                             ## emitted is for a vector that pushes an
+                                             ## error code (`interruptErrorCode`), which
+                                             ## its prologue discards
     isInterrupt*: bool                       ## the proc being emitted is an
                                              ## `{.interrupt.}` handler. On RV32 that
                                              ## changes both ends of the frame: nothing

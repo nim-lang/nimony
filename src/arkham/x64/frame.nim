@@ -496,6 +496,17 @@ proc computeFrameX64*(g: var CodeGen; isEntry, hasCall: bool) =
     for r in Win64EntrySaved:
       if r notin g.frameRegs: g.frameRegs.add r
     g.plan.hasStackVars = true               # the xmm6–15 save slots (`saveWin64EntryXmm`)
+  if g.isInterrupt:
+    # An interrupt arrives between two instructions of arbitrary code, and the
+    # CPU stacks only rip, cs, rflags, rsp and ss for it. So what a SysV callee
+    # may destroy freely — `convClobbersGpr`, all of xmm — is exactly what this
+    # proc may not, and it is saved whole rather than "as the allocator used it":
+    # the emitter between them touches registers no plan names (the `rep movs`
+    # operands, the staging bridges), and every callee the body calls is a SysV
+    # proc that destroys the rest.
+    for r in g.md.convClobbersGpr:
+      if r notin g.frameRegs: g.frameRegs.add r
+    g.plan.hasStackVars = true               # the xmm0–15 save slots
   # Both ABIs require rsp ≡ 0 (mod 16) at a `call`. A normal callee is entered with
   # rsp ≡ 8 (the caller's pushed return address). The Linux ENTRY is the exception —
   # the kernel jumps to it with rsp ≡ 0 and no return address; the Windows entry is
@@ -548,13 +559,20 @@ proc emitFrameAdd(g: var CodeGen) =
 
 proc xmmSaveSlot(f: FReg): string {.inline.} = synth("xmmsave") & $ord(f) & ".0"
 
+proc savedXmm(g: CodeGen): seq[FReg] =
+  ## The SIMD registers this proc's frame saves whole: Win64's callee-saved ones
+  ## for a `stdcall` proc, all of them for an interrupt handler, else none.
+  if g.isInterrupt: @AllXmm
+  elif g.win64Entry: @Win64EntrySavedXmm
+  else: @[]
+
 proc saveWin64EntryXmm*(g: var CodeGen) =
   ## A `stdcall` proc's prologue half of Win64's callee-saved SIMD registers (see
-  ## `Win64EntrySavedXmm`): each into a 16-byte `(s)` slot of its own, whole. After
-  ## the frame `sub`, so the slots exist; raw operands, because this text is written
-  ## after the body and in program order nothing is bound yet.
-  if not g.win64Entry: return
-  for f in Win64EntrySavedXmm:
+  ## `Win64EntrySavedXmm`), or an interrupt handler's of all sixteen: each into a
+  ## 16-byte `(s)` slot of its own, whole. After the frame `sub`, so the slots
+  ## exist; raw operands, because this text is written after the body and in
+  ## program order nothing is bound yet.
+  for f in g.savedXmm:
     g.ab.open NifasmDecl.VarD
     g.ab.symDef xmmSaveSlot(f)
     g.ab.keyword SO
@@ -567,11 +585,11 @@ proc saveWin64EntryXmm*(g: var CodeGen) =
 proc framePop*(g: var CodeGen) =
   # Release the frame (slot region + alignment pad) first, then the callee-saved
   # registers — reverse of the prologue.
-  if g.win64Entry:
-    # Win64's callee-saved SIMD registers come back first, while the slots still
-    # exist. Whatever float name the body left on one is dead here — the same
-    # argument as the kills below — and a raw operand of a bound register is refused.
-    for f in Win64EntrySavedXmm:
+  block:
+    # The saved SIMD registers come back first, while the slots still exist.
+    # Whatever float name the body left on one is dead here — the same argument
+    # as the kills below — and a raw operand of a bound register is refused.
+    for f in g.savedXmm:
       let dead = g.rb.takeFBinding(f)
       if dead != NoSymId:
         g.ab.tree KillX64: g.ab.sym dead
@@ -628,7 +646,7 @@ proc emitStackParamLoadsX64*(g: var CodeGen; decl: Cursor) =
   # On Windows every caller reserves the Win64 shadow space at the bottom of its
   # outgoing area (nifasm does this uniformly — see its `WinShadowSpace`), so the
   # incoming stack arguments start that far above the base.
-  let argAreaBase = (if g.prog.windows: WinShadowSpace else: 0).int64
+  let argAreaBase = (if g.prog.windows or g.prog.efi: WinShadowSpace else: 0).int64
   for i, pl in planCall(g.entryMd, slots, g.retIndirect).args:
     if not pl.onStack: continue
     let nm = nms[i]

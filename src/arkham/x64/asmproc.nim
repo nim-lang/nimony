@@ -99,6 +99,11 @@ proc asmScanLocs*(g: var CodeGen; c: Cursor; used: var set[Reg]; anyStack: var b
       while cc.hasMore: skip cc
     return
   if c.stmtKind in {ProcS, TypeS}: return
+  if c.stmtKind == InstrS and g.instrOpAt(c) == CpuidOp:
+    # `cpuid` writes EBX, and rbx is callee-saved: the caller's value has to be
+    # saved by the prologue exactly as if a local had been pinned there, whether
+    # or not the body ever reads the result out of it.
+    used.incl RBX
   var cc = c
   cc.into:
     while cc.hasMore: (g.asmScanLocs(cc, used, anyStack); skip cc)
@@ -428,6 +433,46 @@ proc asmFlagInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
   let tag = if op == CmpOp: CmpX64 else: TestX64
   g.ab.tree tag: (g.asmOperand(argCurs[0]); g.asmOperand(argCurs[1]))
 
+proc asmStackMove(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
+  ## `push`/`pop` move RSP, and a `{.stack.}` local is addressed from it: a slot
+  ## read between the two would hit the wrong word. So they are refused in a proc
+  ## that has slots — which leaves them to the `{.naked.}` bodies they exist for
+  ## (reloading CS, an interrupt stub's register save).
+  if g.plan.hasStackVars:
+    lengError c, "`" & IntrinsicNames[op] & "` moves rsp, which the `{.stack.}` " &
+              "locals of this proc are addressed from", g.asmInfo
+
+proc asmPop(g: var CodeGen; c: Cursor) =
+  ## `pop(x)`: the operand arrives as `(haddr x)` — a `var` parameter — and names
+  ## a register local; `pop` to memory is not something `.assembler` spells.
+  g.asmStackMove(c, PopOp)
+  var arg = c
+  arg.into:
+    skip arg                                     # the callee symbol
+    var d = asmAtom(arg)
+    if d.kind == TagLit and d.exprKind == HaddrC: inc d
+    if d.kind != Symbol or g.isAsmStackSym(d):
+      lengError c, "`pop` needs a `{.register: \"…\".}` local to pop into", g.asmInfo
+    g.ab.tree PopX64: g.emReg g.asmRegOf(d)
+    skip arg
+    while arg.hasMore: skip arg
+
+proc asmSysOperand(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
+  ## `lgdt(p)`, `wrcr3(v)`, `ltr(sel)`, `push(x)` …: one operand, which must
+  ## already be in a declared register — `.assembler` does not invent one to
+  ## load a literal or a slot into.
+  if op == PushOp: g.asmStackMove(c, op)
+  var arg = c
+  arg.into:
+    skip arg                                     # the callee symbol
+    let a = asmAtom(arg)
+    if a.kind != Symbol or g.isAsmStackSym(a):
+      lengError c, "the operand of `" & IntrinsicNames[op] & "` must be a " &
+                "`{.register: \"…\".}` local or parameter", g.asmInfo
+    g.emitSysOperandX64(op, g.asmRegOf(a))
+    skip arg
+    while arg.hasMore: skip arg
+
 proc asmAsgn*(g: var CodeGen; c: Cursor) =
   ## `(asgn dest src)` — the only shape that produces a value. `dest` is an atom
   ## with a declared home; `src` is an atom, a literal, or ONE `(instr …)`.
@@ -667,6 +712,11 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         lengError c, "`" & IntrinsicNames[op] & "` has no x86-64 lowering; an " &
                   "`.assembler` proc has no fallback path", g.asmInfo
       g.emitNullaryIntrinsicX64(op)
+      g.asmApplyFlags(op, c)
+    elif op == PopOp:
+      g.asmPop(c)
+    elif op != NoIntrinsicOp and op.isSysOperandRow:
+      g.asmSysOperand(c, op)
       g.asmApplyFlags(op, c)
     else:
       lengError c, "an instruction used as a statement must have a destination",

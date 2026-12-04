@@ -1625,6 +1625,43 @@ proc emitPause*(dest: var Bytes) =
   dest.add(0xF3)  # PAUSE prefix
   dest.add(0x90)  # NOP opcode
 
+# System instructions. Each has ONE encoding and no operand nifasm chooses —
+# the implicit ones (`cpuid`'s four registers, `in`/`out`'s DX and AL) are
+# fixed by the opcode — so most are byte strings.
+
+proc emitFixed*(dest: var Bytes; code: openArray[byte]) =
+  ## An instruction with no operand fields at all: the bytes ARE the encoding.
+  for b in code: dest.add b
+
+proc emitCrMove*(dest: var Bytes; toCr: bool; cr: int; reg: Register) =
+  ## `mov r64, crN` (`0F 20 /r`) or `mov crN, r64` (`0F 22 /r`). ModRM.reg is the
+  ## control register and ModRM.rm the GPR, in both directions. No REX.W: in long
+  ## mode the operand size of a control-register move is 64 whatever it says.
+  ## CR8 is `reg = 0` with REX.R — the one control register past the first eight.
+  var rex = RexPrefix()
+  if cr >= 8: rex.r = true
+  if needsRex(reg): rex.b = true
+  if rex.r or rex.b: dest.add(encodeRex(rex))
+  dest.add(0x0F)
+  dest.add(if toCr: 0x22'u8 else: 0x20'u8)
+  dest.add(encodeModRM(amDirect, cr and 7, int(reg)))
+
+proc emitLtr*(dest: var Bytes; reg: Register) =
+  ## `ltr r/m16` = `0F 00 /3`. The selector is the register's low 16 bits; no
+  ## operand-size prefix is needed, the instruction only ever reads 16.
+  if needsRex(reg): dest.add(encodeRex(RexPrefix(b: true)))
+  dest.add(0x0F)
+  dest.add(0x00)
+  dest.add(encodeModRM(amDirect, 3, int(reg)))
+
+proc emitMovToSreg*(dest: var Bytes; sreg: int; reg: Register) =
+  ## `mov Sreg, r/m16` = `8E /r`, ModRM.reg = the segment register (ES 0, CS 1,
+  ## SS 2, DS 3, FS 4, GS 5). Written without the 0x66 prefix: the SDM recommends
+  ## the 32-bit form, which reads the same 16 bits and is a byte shorter.
+  if needsRex(reg): dest.add(encodeRex(RexPrefix(b: true)))
+  dest.add(0x8E)
+  dest.add(encodeModRM(amDirect, sreg, int(reg)))
+
 # Memory ordering operations
 proc emit0FGroupMem*(dest: var Bytes; opc: byte; digit: int; mem: MemoryOperand) =
   ## `0F opc /digit` on a memory operand: prefetch (0F 18), clflush (0F AE /7).

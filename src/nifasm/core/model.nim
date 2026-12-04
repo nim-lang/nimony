@@ -40,6 +40,7 @@ type
     WithregX64 = (ord(WithregTagId), "withreg")  ## block-scoped rebind; auto-killed at block end
     ScopeX64 = (ord(ScopeTagId), "scope")  ## statement block with a reclaimable stack-slot arena: `(s)` locals declared inside are freed at scope end so sibling scopes reuse the frame bytes
     AdcX64 = (ord(AdcTagId), "adc")  ## add with carry: D = D + S + CF. x86-64: the 64-bit `adc`, the step after the first `add` of a multi-word sum. AVR: add with carry — the HIGH half of a 16-bit add, whose low half is `(add)`. The two are separate tags because they are separate instructions; the carry between them is the reason neither is useful alone
+    CliX64 = (ord(CliTagId), "cli")  ## disable interrupts (x86-64: clear IF; AVR: clear the I bit)
     MovzxX64 = (ord(MovzxTagId), "movzx")  ## D = the low `N` bits of S, ZERO-extended into the full 64-bit D (`N` is 8, 16 or 32)
     MovsxX64 = (ord(MovsxTagId), "movsx")  ## D = the low `N` bits of S, SIGN-extended into the full 64-bit D (`N` is 8, 16 or 32)
     MovapdX64 = (ord(MovapdTagId), "movapd")  ## move aligned packed double
@@ -199,9 +200,49 @@ type
     RepstosbX64 = (ord(RepstosbTagId), "repstosb")  ## repeat store byte string: fills `rcx` bytes at `[rdi]` with `al`, advancing `rdi`; `rcx` ends 0 (DF=0 per SysV)
     RepstosqX64 = (ord(RepstosqTagId), "repstosq")  ## repeat store qword string: fills `rcx` qwords at `[rdi]` with `rax`, advancing `rdi`; `rcx` ends 0
     SbbX64 = (ord(SbbTagId), "sbb")  ## x86-64: subtract with borrow, D = D - S - CF — the step after the first `sub` of a multi-word difference. (AVR's spelling of the same idea is `(sbc)`; x86 calls it `sbb`, and the source name is the mnemonic.)
+    StiX64 = (ord(StiTagId), "sti")  ## x86-64: enable interrupts (set IF). Takes effect after the NEXT instruction, which is why `sti; hlt` cannot lose a wakeup
+    HltX64 = (ord(HltTagId), "hlt")  ## x86-64: halt the core until the next interrupt. Ring 0 only
+    Int3X64 = (ord(Int3TagId), "int3")  ## x86-64: the one-byte breakpoint trap, vector 3 (`CC`)
+    Ud2X64 = (ord(Ud2TagId), "ud2")  ## x86-64: the architecturally undefined instruction, vector 6 — a trap that can never be mistaken for a real one
+    CldX64 = (ord(CldTagId), "cld")  ## x86-64: clear the direction flag. Both C ABIs require DF=0 at a call, and an interrupt may arrive with it set, so an interrupt handler clears it before its body runs
+    SwapgsX64 = (ord(SwapgsTagId), "swapgs")  ## x86-64: exchange the GS base with `IA32_KERNEL_GS_BASE` — how a kernel entry reaches its per-CPU block
+    IretqX64 = (ord(IretqTagId), "iretq")  ## x86-64: return from an interrupt: pop RIP, CS, RFLAGS, RSP and SS. An interrupt handler ends with this and NOT with `(ret)`
+    LretqX64 = (ord(LretqTagId), "lretq")  ## x86-64: far return: pop RIP, then CS. The long-mode way to reload CS after `lgdt` — push the selector, push the return address, `lretq`
+    PushfqX64 = (ord(PushfqTagId), "pushfq")  ## x86-64: push RFLAGS
+    PopfqX64 = (ord(PopfqTagId), "popfq")  ## x86-64: pop RFLAGS — restores IF along with the arithmetic flags, which is what makes an irq-save section nest
+    CpuidX64 = (ord(CpuidTagId), "cpuid")  ## x86-64: CPU identification. Reads EAX (leaf) and ECX (subleaf), writes EAX, EBX, ECX, EDX. The operands are fixed registers, so it is written in an `.assembler` body that names them
+    RdtscX64 = (ord(RdtscTagId), "rdtsc")  ## x86-64: read the time-stamp counter into EDX:EAX
+    RdmsrX64 = (ord(RdmsrTagId), "rdmsr")  ## x86-64: read the model-specific register ECX into EDX:EAX. Ring 0 only
+    WrmsrX64 = (ord(WrmsrTagId), "wrmsr")  ## x86-64: write EDX:EAX to the model-specific register ECX. Ring 0 only
+    XgetbvX64 = (ord(XgetbvTagId), "xgetbv")  ## x86-64: read the extended control register ECX into EDX:EAX (XCR0: which register state the OS saves)
+    XsetbvX64 = (ord(XsetbvTagId), "xsetbv")  ## x86-64: write EDX:EAX to the extended control register ECX. Ring 0 only; how a kernel enables AVX state
+    In8X64 = (ord(In8TagId), "in8")  ## x86-64: `in al, dx` — read one byte from the I/O port in DX. Spelled by width, not `inb`, because `(inb D A)` is AVR's and takes operands
+    In16X64 = (ord(In16TagId), "in16")  ## x86-64: `in ax, dx`
+    In32X64 = (ord(In32TagId), "in32")  ## x86-64: `in eax, dx`
+    Out8X64 = (ord(Out8TagId), "out8")  ## x86-64: `out dx, al` — write one byte to the I/O port in DX
+    Out16X64 = (ord(Out16TagId), "out16")  ## x86-64: `out dx, ax`
+    Out32X64 = (ord(Out32TagId), "out32")  ## x86-64: `out dx, eax`
+    LgdtX64 = (ord(LgdtTagId), "lgdt")  ## x86-64: load the GDT register from the 10-byte descriptor (16-bit limit, 64-bit base) at memory operand O
+    LidtX64 = (ord(LidtTagId), "lidt")  ## x86-64: load the IDT register from the 10-byte descriptor at memory operand O
+    LtrX64 = (ord(LtrTagId), "ltr")  ## x86-64: load the task register with the TSS selector in register S
+    InvlpgX64 = (ord(InvlpgTagId), "invlpg")  ## x86-64: invalidate the TLB entry for the page that memory operand O addresses
+    Rdcr0X64 = (ord(Rdcr0TagId), "rdcr0")  ## x86-64: `mov D, cr0`. One tag per control register: which one is part of the encoding, not an operand
+    Rdcr2X64 = (ord(Rdcr2TagId), "rdcr2")  ## x86-64: `mov D, cr2` — the faulting address of the last page fault
+    Rdcr3X64 = (ord(Rdcr3TagId), "rdcr3")  ## x86-64: `mov D, cr3` — the root of the current page table
+    Rdcr4X64 = (ord(Rdcr4TagId), "rdcr4")  ## x86-64: `mov D, cr4`
+    Rdcr8X64 = (ord(Rdcr8TagId), "rdcr8")  ## x86-64: `mov D, cr8` — the task-priority register
+    Wrcr0X64 = (ord(Wrcr0TagId), "wrcr0")  ## x86-64: `mov cr0, S`
+    Wrcr3X64 = (ord(Wrcr3TagId), "wrcr3")  ## x86-64: `mov cr3, S` — switch page tables (and flush the non-global TLB entries)
+    Wrcr4X64 = (ord(Wrcr4TagId), "wrcr4")  ## x86-64: `mov cr4, S`
+    Wrcr8X64 = (ord(Wrcr8TagId), "wrcr8")  ## x86-64: `mov cr8, S`
+    WrdsX64 = (ord(WrdsTagId), "wrds")  ## x86-64: `mov ds, S` — load a data-segment selector
+    WresX64 = (ord(WresTagId), "wres")  ## x86-64: `mov es, S`
+    WrssX64 = (ord(WrssTagId), "wrss")  ## x86-64: `mov ss, S`. After a new GDT this one matters even in long mode: `iretq` reloads SS from the descriptor it names
+    WrfsX64 = (ord(WrfsTagId), "wrfs")  ## x86-64: `mov fs, S`. Loading a selector may reset the FS base, so it comes BEFORE a base is set, never after
+    WrgsX64 = (ord(WrgsTagId), "wrgs")  ## x86-64: `mov gs, S`. Same caveat as `(wrfs)`
 
 proc rawTagIsX64Inst*(raw: TagEnum): bool {.inline.} =
-  raw in {PrepareTagId, MovTagId, LeaTagId, AddTagId, SubTagId, MulTagId, GloadTagId, GstoreTagId, AndTagId, OrTagId, XorTagId, IncTagId, DecTagId, NegTagId, NotTagId, CmpTagId, JmpTagId, CallTagId, ExtcallTagId, TailcallTagId, PopframeTagId, RetTagId, PushTagId, PopTagId, NopTagId, LabTagId, IteTagId, LoopTagId, StmtsTagId, JtrueTagId, KillTagId, RebindTagId, WithregTagId, ScopeTagId, AdcTagId, MovzxTagId, MovsxTagId, MovapdTagId, MovsdTagId, MovdquTagId, ImulTagId, DivTagId, IdivTagId, AddsdTagId, SubsdTagId, MulsdTagId, DivsdTagId, MovssTagId, AddssTagId, SubssTagId, MulssTagId, DivssTagId, Cvtsi2sdTagId, Cvtsi2ssTagId, Cvttsd2siTagId, Cvttss2siTagId, Cvtsd2ssTagId, Cvtss2sdTagId, SqrtsdTagId, SqrtssTagId, RoundsdTagId, RoundssTagId, ComisdTagId, ComissTagId, MovfqTagId, MovfdTagId, ShlTagId, ShrTagId, SalTagId, SarTagId, RolTagId, RorTagId, RclTagId, RcrTagId, BsfTagId, BsrTagId, BtTagId, BtsTagId, BtrTagId, BtcTagId, TestTagId, SeteTagId, SetzTagId, SetneTagId, SetnzTagId, SetaTagId, SetnbeTagId, SetaeTagId, SetnbTagId, SetncTagId, SetbTagId, SetnaeTagId, SetcTagId, SetbeTagId, SetnaTagId, SetgTagId, SetnleTagId, SetgeTagId, SetnlTagId, SetlTagId, SetngeTagId, SetleTagId, SetngTagId, SetoTagId, SetsTagId, SetpTagId, CmoveTagId, CmovzTagId, CmovneTagId, CmovnzTagId, CmovaTagId, CmovnbeTagId, CmovaeTagId, CmovnbTagId, CmovncTagId, CmovbTagId, CmovnaeTagId, CmovcTagId, CmovbeTagId, CmovnaTagId, CmovgTagId, CmovnleTagId, CmovgeTagId, CmovnlTagId, CmovlTagId, CmovngeTagId, CmovleTagId, CmovngTagId, CmovoTagId, CmovnoTagId, CmovsTagId, CmovnsTagId, CmovpTagId, CmovnpTagId, CmovpeTagId, CmovpoTagId, JeTagId, JzTagId, JneTagId, JnzTagId, JgTagId, JngTagId, JgeTagId, JngeTagId, JaTagId, JnaTagId, JaeTagId, JnaeTagId, JlTagId, JleTagId, JbTagId, JbeTagId, JoTagId, JnoTagId, JpTagId, IatTagId, SyscallTagId, LockTagId, XchgTagId, CmpxchgTagId, XaddTagId, Cmpxchg8bTagId, MfenceTagId, SfenceTagId, LfenceTagId, PauseTagId, ClflushTagId, ClflushoptTagId, Prefetcht0TagId, Prefetcht1TagId, Prefetcht2TagId, PrefetchntaTagId, RepmovsbTagId, RepmovswTagId, RepmovsdTagId, RepmovsqTagId, BswapTagId, PopcntTagId, CasejmpTagId, JsTagId, JnsTagId, PunpcklqdqTagId, MovupdTagId, MovupsTagId, AddpdTagId, SubpdTagId, MulpdTagId, AddpsTagId, SubpsTagId, MulpsTagId, ShufpsTagId, RepstosbTagId, RepstosqTagId, SbbTagId}
+  raw in {PrepareTagId, MovTagId, LeaTagId, AddTagId, SubTagId, MulTagId, GloadTagId, GstoreTagId, AndTagId, OrTagId, XorTagId, IncTagId, DecTagId, NegTagId, NotTagId, CmpTagId, JmpTagId, CallTagId, ExtcallTagId, TailcallTagId, PopframeTagId, RetTagId, PushTagId, PopTagId, NopTagId, LabTagId, IteTagId, LoopTagId, StmtsTagId, JtrueTagId, KillTagId, RebindTagId, WithregTagId, ScopeTagId, AdcTagId, CliTagId, MovzxTagId, MovsxTagId, MovapdTagId, MovsdTagId, MovdquTagId, ImulTagId, DivTagId, IdivTagId, AddsdTagId, SubsdTagId, MulsdTagId, DivsdTagId, MovssTagId, AddssTagId, SubssTagId, MulssTagId, DivssTagId, Cvtsi2sdTagId, Cvtsi2ssTagId, Cvttsd2siTagId, Cvttss2siTagId, Cvtsd2ssTagId, Cvtss2sdTagId, SqrtsdTagId, SqrtssTagId, RoundsdTagId, RoundssTagId, ComisdTagId, ComissTagId, MovfqTagId, MovfdTagId, ShlTagId, ShrTagId, SalTagId, SarTagId, RolTagId, RorTagId, RclTagId, RcrTagId, BsfTagId, BsrTagId, BtTagId, BtsTagId, BtrTagId, BtcTagId, TestTagId, SeteTagId, SetzTagId, SetneTagId, SetnzTagId, SetaTagId, SetnbeTagId, SetaeTagId, SetnbTagId, SetncTagId, SetbTagId, SetnaeTagId, SetcTagId, SetbeTagId, SetnaTagId, SetgTagId, SetnleTagId, SetgeTagId, SetnlTagId, SetlTagId, SetngeTagId, SetleTagId, SetngTagId, SetoTagId, SetsTagId, SetpTagId, CmoveTagId, CmovzTagId, CmovneTagId, CmovnzTagId, CmovaTagId, CmovnbeTagId, CmovaeTagId, CmovnbTagId, CmovncTagId, CmovbTagId, CmovnaeTagId, CmovcTagId, CmovbeTagId, CmovnaTagId, CmovgTagId, CmovnleTagId, CmovgeTagId, CmovnlTagId, CmovlTagId, CmovngeTagId, CmovleTagId, CmovngTagId, CmovoTagId, CmovnoTagId, CmovsTagId, CmovnsTagId, CmovpTagId, CmovnpTagId, CmovpeTagId, CmovpoTagId, JeTagId, JzTagId, JneTagId, JnzTagId, JgTagId, JngTagId, JgeTagId, JngeTagId, JaTagId, JnaTagId, JaeTagId, JnaeTagId, JlTagId, JleTagId, JbTagId, JbeTagId, JoTagId, JnoTagId, JpTagId, IatTagId, SyscallTagId, LockTagId, XchgTagId, CmpxchgTagId, XaddTagId, Cmpxchg8bTagId, MfenceTagId, SfenceTagId, LfenceTagId, PauseTagId, ClflushTagId, ClflushoptTagId, Prefetcht0TagId, Prefetcht1TagId, Prefetcht2TagId, PrefetchntaTagId, RepmovsbTagId, RepmovswTagId, RepmovsdTagId, RepmovsqTagId, BswapTagId, PopcntTagId, CasejmpTagId, JsTagId, JnsTagId, PunpcklqdqTagId, MovupdTagId, MovupsTagId, AddpdTagId, SubpdTagId, MulpdTagId, AddpsTagId, SubpsTagId, MulpsTagId, ShufpsTagId, RepstosbTagId, RepstosqTagId, SbbTagId, StiTagId, HltTagId, Int3TagId, Ud2TagId, CldTagId, SwapgsTagId, IretqTagId, LretqTagId, PushfqTagId, PopfqTagId, CpuidTagId, RdtscTagId, RdmsrTagId, WrmsrTagId, XgetbvTagId, XsetbvTagId, In8TagId, In16TagId, In32TagId, Out8TagId, Out16TagId, Out32TagId, LgdtTagId, LidtTagId, LtrTagId, InvlpgTagId, Rdcr0TagId, Rdcr2TagId, Rdcr3TagId, Rdcr4TagId, Rdcr8TagId, Wrcr0TagId, Wrcr3TagId, Wrcr4TagId, Wrcr8TagId, WrdsTagId, WresTagId, WrssTagId, WrfsTagId, WrgsTagId}
 
 type
   A64Inst* = enum
@@ -1058,6 +1099,7 @@ type
     ScopeAvr = (ord(ScopeTagId), "scope")  ## statement block with a reclaimable stack-slot arena: `(s)` locals declared inside are freed at scope end so sibling scopes reuse the frame bytes
     BkptAvr = (ord(BkptTagId), "bkpt")  ## breakpoint / semihosting call; `(bkpt 171)` is `bkpt #0xAB`, the ARM semihosting entry on M-profile (operation in r0, parameter block in r1, result back in r0)
     AdcAvr = (ord(AdcTagId), "adc")  ## add with carry: D = D + S + CF. x86-64: the 64-bit `adc`, the step after the first `add` of a multi-word sum. AVR: add with carry — the HIGH half of a 16-bit add, whose low half is `(add)`. The two are separate tags because they are separate instructions; the carry between them is the reason neither is useful alone
+    CliAvr = (ord(CliTagId), "cli")  ## disable interrupts (x86-64: clear IF; AVR: clear the I bit)
     LdiAvr = (ord(LdiTagId), "ldi")  ## AVR: load an 8-bit immediate. The only way to materialize a constant, and it reaches r16..r31 only — a constant destined for a low register goes through a high one and `(mov)`/`(movw)`
     MovwAvr = (ord(MovwTagId), "movw")  ## AVR: copy a whole 16-bit PAIR in one instruction. Both operands are pair tags and both must be even. This is what makes a pair cheap enough to be the unit the allocator hands out
     SbcAvr = (ord(SbcTagId), "sbc")  ## AVR: subtract with borrow — the high half of a 16-bit subtract
@@ -1090,14 +1132,13 @@ type
     IjmpAvr = (ord(IjmpTagId), "ijmp")  ## AVR: jump to the address in Z
     RetiAvr = (ord(RetiTagId), "reti")  ## AVR: return from an interrupt handler, re-enabling interrupts
     SeiAvr = (ord(SeiTagId), "sei")  ## AVR: enable interrupts
-    CliAvr = (ord(CliTagId), "cli")  ## AVR: disable interrupts
     SleepAvr = (ord(SleepTagId), "sleep")  ## AVR: enter the sleep mode the control register selects — the idle trap a bare-metal image ends on
     WdrAvr = (ord(WdrTagId), "wdr")  ## AVR: reset the watchdog timer
     LpmAvr = (ord(LpmTagId), "lpm")  ## AVR: read the flash byte at Z. Program memory is a SEPARATE address space here, so this is not `(ldb)` with a different operand — it is the only instruction that can reach a constant left in flash
     LpmpiAvr = (ord(LpmpiTagId), "lpmpi")  ## AVR: read the flash byte at Z and post-increment Z
 
 proc rawTagIsAvrInst*(raw: TagEnum): bool {.inline.} =
-  raw in {PrepareTagId, MovTagId, LeaTagId, AddTagId, SubTagId, AndTagId, OrTagId, XorTagId, IncTagId, DecTagId, NegTagId, NotTagId, CmpTagId, JmpTagId, CallTagId, ExtcallTagId, RetTagId, PushTagId, PopTagId, NopTagId, AdrTagId, BTagId, BlTagId, BeqTagId, BneTagId, BltTagId, BleTagId, BgtTagId, BgeTagId, BloTagId, BlsTagId, BhiTagId, BhsTagId, LabTagId, IteTagId, LoopTagId, StmtsTagId, JtrueTagId, KillTagId, RebindTagId, WithregTagId, ScopeTagId, BkptTagId, AdcTagId, LdiTagId, MovwTagId, SbcTagId, SubiTagId, SbciTagId, AndiTagId, OriTagId, CpiTagId, CpcTagId, CpseTagId, AdiwTagId, SbiwTagId, Lsl1TagId, Rol1TagId, Lsr1TagId, Ror1TagId, Asr1TagId, SwapTagId, MulbTagId, MulsbTagId, LdbTagId, StbTagId, LdpiTagId, StpiTagId, InbTagId, OutbTagId, SbrcTagId, SbrsTagId, IcallTagId, IjmpTagId, RetiTagId, SeiTagId, CliTagId, SleepTagId, WdrTagId, LpmTagId, LpmpiTagId}
+  raw in {PrepareTagId, MovTagId, LeaTagId, AddTagId, SubTagId, AndTagId, OrTagId, XorTagId, IncTagId, DecTagId, NegTagId, NotTagId, CmpTagId, JmpTagId, CallTagId, ExtcallTagId, RetTagId, PushTagId, PopTagId, NopTagId, AdrTagId, BTagId, BlTagId, BeqTagId, BneTagId, BltTagId, BleTagId, BgtTagId, BgeTagId, BloTagId, BlsTagId, BhiTagId, BhsTagId, LabTagId, IteTagId, LoopTagId, StmtsTagId, JtrueTagId, KillTagId, RebindTagId, WithregTagId, ScopeTagId, BkptTagId, AdcTagId, CliTagId, LdiTagId, MovwTagId, SbcTagId, SubiTagId, SbciTagId, AndiTagId, OriTagId, CpiTagId, CpcTagId, CpseTagId, AdiwTagId, SbiwTagId, Lsl1TagId, Rol1TagId, Lsr1TagId, Ror1TagId, Asr1TagId, SwapTagId, MulbTagId, MulsbTagId, LdbTagId, StbTagId, LdpiTagId, StpiTagId, InbTagId, OutbTagId, SbrcTagId, SbrsTagId, IcallTagId, IjmpTagId, RetiTagId, SeiTagId, SleepTagId, WdrTagId, LpmTagId, LpmpiTagId}
 
 type
   AvrReg* = enum

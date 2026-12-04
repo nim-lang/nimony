@@ -56,6 +56,9 @@ const
     ## The reserved label nifasm defines for the table. arkham lowers the
     ## `traceTable` intrinsic to a `lea` against it; nothing else may define it.
   TlsSizeSymbol* = "arkham.tlssize.0"
+  EfiArgsSymbol* = "arkham.efiargs.0"
+    ## The `.bss` cell a UEFI application's entry stub stores the firmware's two
+    ## arguments in (`driver.setupEfiEntry`): ImageHandle at +0, SystemTable at +8.
     ## The reserved label for an 8-byte cell holding the size of ONE thread's
     ## thread-local block. Same shape as `TraceInfoSymbol` and for the same
     ## reason: arkham lowers the `TlsSize` intrinsic to a `lea` against it,

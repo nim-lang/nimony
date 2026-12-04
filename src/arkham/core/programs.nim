@@ -161,6 +161,14 @@ type
                                             ## Windows: nifasm's `main` stub adapts the crt's
                                             ## Win64 call, and an `importc` without `dynlib`
                                             ## is legal, bound by the linker
+    efi*: bool                             ## UEFI application (bare-metal x86-64): SysV
+                                            ## inside, like every arkham image, with Win64
+                                            ## at the firmware boundary in both directions
+                                            ## (`isForeignAbiProctype`, `isWin64AbiProc`).
+                                            ## Thread-locals are Linux's FS block (nifasm's
+                                            ## stub sets the base with `wrmsr`), the entry
+                                            ## returns its status, and there is nothing to
+                                            ## import: no libc, no syscalls, no DLLs.
     windows*: bool                         ## PE/Win64 target: every `importc` binds through
                                             ## the import table (no Linux syscalls), and the
                                             ## image is single-threaded, so a Nim thread-local
@@ -724,7 +732,7 @@ proc isForeignAbiProctype*(p: Program; c: Cursor): bool =
   ## x86-64 — the platform ABI — and is how a library loaded by hand is called:
   ## `cast[proc (…) {.cdecl.}](GetProcAddress(…))` put its arguments in rdi/rsi
   ## while the DLL read rcx/rdx (nim-lang/nimony#3304).
-  p.windows and isCConvProctype(p, c)
+  (p.windows or p.efi) and isCConvProctype(p, c)
 
 proc isWin64AbiProc*(p: Program; decl: Cursor): bool =
   ## Does the OS call INTO this `(proc :name Params RetType Pragmas Body)`?
@@ -741,7 +749,7 @@ proc isWin64AbiProc*(p: Program; decl: Cursor): bool =
   ## of arkham's own SysV arrival registers while Windows had put them in rcx/rdx/…
   ## Nothing diagnosed that, because a proc definition and a proctype are different
   ## nodes and only the latter was asked the question.
-  p.windows and isCConvProc(p, decl)
+  (p.windows or p.efi) and isCConvProc(p, decl)
 
 const FullSigAggrByRefThreshold = 16
   ## The SysV/AAPCS64 by-value aggregate threshold (both targets use 16). Aggregates
@@ -776,13 +784,13 @@ proc rawSyscalls*(p: Program): bool {.inline.} =
   ## Whether a libc name the syscall table knows is lowered to a raw kernel trap:
   ## only on a Linux target that links no libc. Darwin and Windows have no stable
   ## syscall ABI, and a program linked with libc (`crtEntry`) calls libc's wrapper.
-  not p.darwin and not p.windows and not p.crtEntry
+  not p.darwin and not p.windows and not p.crtEntry and not p.efi
 
 proc entryReturns*(p: Program): bool {.inline.} =
   ## Whether the entry proc is CALLED and returns its exit status (Windows' thread
   ## thunk, crt's `_start`), rather than being jumped to by the kernel and ending in
   ## an `exit_group` trap (a freestanding Linux image).
-  p.windows or p.crtEntry
+  p.windows or p.crtEntry or p.efi
 
 proc extprocAsmName*(cname, module: string): string =
   ## The asm symbol for the extern declaration of the C function `cname`:
@@ -851,12 +859,19 @@ proc missingImportLib(p: Program; importcN, dllN: string): string =
   ## import library, so an extern must NAME its dll (a `dynlib: "kernel32"` on the
   ## Nim decl → `(dynlib …)` in Leng). Linked with the crt it need not: the system
   ## linker binds it (libc through the crt's import libraries, or a foreign object).
-  if p.windows and dllN.len == 0 and not p.crtEntry: importcN else: ""
+  if p.efi: "efi:" & importcN    # nothing at all binds an extern in a UEFI image
+  elif p.windows and dllN.len == 0 and not p.crtEntry: importcN
+  else: ""
 
 proc checkImportLib*(tgt: CallTarget) =
   ## Called where a call to an extern is GENERATED, not where it is declared: the
   ## stdlib declares the API of every OS it supports, and after the target
   ## conditions are folded most of those declarations are never called.
+  if tgt.missingImportLib.len > 4 and tgt.missingImportLib.substr(0, 3) == "efi:":
+    quit "arkham: `" & tgt.missingImportLib.substr(4) & "` is an `importc` " &
+      "procedure, and a UEFI application has nothing to bind it to — no libc, no " &
+      "syscalls, no import table. Implement it in Nimony, or reach the firmware " &
+      "through the SystemTable (`EfiArgs`)"
   if tgt.missingImportLib.len > 0:
     quit "arkham: the Windows extern `" & tgt.missingImportLib &
       "` names no import library; annotate the declaration with " &
@@ -864,7 +879,7 @@ proc checkImportLib*(tgt: CallTarget) =
 
 proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
               darwin = false; windows = false; crtEntry = false;
-              freebsd = false; facts: seq[string] = @[]): Program =
+              freebsd = false; facts: seq[string] = @[]; efi = false): Program =
   ## `darwin` selects the Mach-O target, which links dynamically against
   ## libSystem (dyld + PLT). Unlike the static-ELF Linux target, an `importc`'d
   ## libc name there resolves through the dynamic linker, so it must go through
@@ -888,7 +903,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    scheme: splitModulePath(inputPath), tags: tags, facts: facts,
                    pool: buf.pool, thisModule: buf.pool.strings.getOrIncl(
                      splitModulePath(inputPath).name),
-                   darwin: darwin, windows: windows, crtEntry: crtEntry,
+                   darwin: darwin, windows: windows, crtEntry: crtEntry, efi: efi,
                    freebsd: freebsd)
   block:
     # A standalone `(proctype)` parsed against the shared tag pool; its cursor

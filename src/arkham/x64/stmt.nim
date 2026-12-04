@@ -1099,7 +1099,16 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)
     g.ab.tree StmtsX64:
+      if g.irqErrorCode:
+        # The CPU pushed an error code above the interrupt frame. Stepping over
+        # it first makes the frame a callee's (rsp ≡ 8 mod 16, as after a
+        # `call`), and leaves `iretq` the five words it pops.
+        g.binImm(AddX64, RSP, 8)
       g.framePush()
+      if g.isInterrupt:
+        # Both ABIs require DF clear at a call and on entry to a proc; the
+        # interrupted code may have had it set.
+        g.ab.keyword CldX64
       # Capture the incoming stack-args base (rsp after the pushes) BEFORE the frame
       # `sub`s move rsp — stack params are then loaded relative to it, after the `(s)`
       # region exists and `emitParamMoves` has freed the arg registers. RAW register
@@ -1128,4 +1137,4 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
       # returns its status like any proc.
       if not info.isEntry or g.prog.entryReturns:
         g.framePop()
-        g.ab.keyword RetX64
+        g.ab.keyword (if g.isInterrupt: IretqX64 else: RetX64)

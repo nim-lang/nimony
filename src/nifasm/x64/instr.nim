@@ -99,7 +99,7 @@ proc genPrepareX64(n: var Cursor; ctx: var GenContext) =
     argsSet: initHashSet[SymId](),
     resultsSet: initHashSet[SymId](),
     callEmitted: false,
-    stackArgBase: (if ctx.target.win64Abi: WinShadowSpace else: 0)
+    stackArgBase: (if ctx.target.reservesShadowSpace: WinShadowSpace else: 0)
   )
 
   if sym == nil:
@@ -1739,6 +1739,14 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   # Stack
   of PushX64:
     inc n
+    if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
+      # A raw r11 is refused everywhere else (`parseOperand`): there it would be
+      # a value left untracked in the staging bridge. A push SAVES the register
+      # whole, whatever it holds — an interrupt handler's prologue, which owes
+      # the interrupted code all of it — so it is the one place it means that.
+      x86.emitPush(ctx.buf.data, x86.R11)
+      inc n
+      return
     let op = parseOperand(n, ctx)
     if op.kind == okImm:
       x86.emitPush(ctx.buf.data, imm32(op.immVal, start))
@@ -1753,6 +1761,10 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
 
   of PopX64:
     inc n
+    if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
+      x86.emitPop(ctx.buf.data, x86.R11)      # the restore of the save above
+      inc n
+      return
     let dest = parseDest(n, ctx)
     if dest.kind == okMem:
       error("POP memory not supported yet", n)
@@ -2576,6 +2588,99 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of PauseX64:
     inc n
     x86.emitPause(ctx.buf.data)
+
+  # ── system instructions (ring 0). The nullary ones read and write fixed
+  # registers the opcode names (`cpuid`, `in`/`out`, `rdmsr`, …) or none at all;
+  # nifasm does not track them, the `.assembler` body that pins those registers
+  # does (see `IntrinsicRow.effects`'s `efFixedRegs` in nimony's intrinsic table).
+  of CliX64: (inc n; x86.emitFixed(ctx.buf.data, [0xFA'u8]))
+  of StiX64: (inc n; x86.emitFixed(ctx.buf.data, [0xFB'u8]))
+  of HltX64: (inc n; x86.emitFixed(ctx.buf.data, [0xF4'u8]))
+  of Int3X64: (inc n; x86.emitFixed(ctx.buf.data, [0xCC'u8]))
+  of Ud2X64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x0B]))
+  of CldX64: (inc n; x86.emitFixed(ctx.buf.data, [0xFC'u8]))
+  of SwapgsX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xF8]))
+  of IretqX64: (inc n; x86.emitFixed(ctx.buf.data, [0x48'u8, 0xCF]))   # REX.W iret
+  of LretqX64: (inc n; x86.emitFixed(ctx.buf.data, [0x48'u8, 0xCB]))   # REX.W retf
+  of PushfqX64: (inc n; x86.emitFixed(ctx.buf.data, [0x9C'u8]))
+  of PopfqX64: (inc n; x86.emitFixed(ctx.buf.data, [0x9D'u8]))
+  of CpuidX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0xA2]))
+  of RdtscX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x31]))
+  of RdmsrX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x32]))
+  of WrmsrX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x30]))
+  of XgetbvX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xD0]))
+  of XsetbvX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xD1]))
+  of In8X64: (inc n; x86.emitFixed(ctx.buf.data, [0xEC'u8]))           # in al, dx
+  of In16X64: (inc n; x86.emitFixed(ctx.buf.data, [0x66'u8, 0xED]))    # in ax, dx
+  of In32X64: (inc n; x86.emitFixed(ctx.buf.data, [0xED'u8]))          # in eax, dx
+  of Out8X64: (inc n; x86.emitFixed(ctx.buf.data, [0xEE'u8]))          # out dx, al
+  of Out16X64: (inc n; x86.emitFixed(ctx.buf.data, [0x66'u8, 0xEF]))   # out dx, ax
+  of Out32X64: (inc n; x86.emitFixed(ctx.buf.data, [0xEF'u8]))         # out dx, eax
+
+  of LgdtX64, LidtX64, InvlpgX64:
+    # `0F 01 /2` lgdt, `/3` lidt, `/7` invlpg — memory operands only: mod=11 under
+    # these digits encodes other instructions entirely (`swapgs` is `0F 01 /7`
+    # with mod=11), so a register operand would not be a wrong lgdt, it would be
+    # a different instruction.
+    let it = instTag
+    inc n
+    let opPos = n
+    let op = parseDest(n, ctx)
+    if op.kind != okMem:
+      error($it & " operand must be a memory operand", opPos)
+    let digit = case it
+                of LgdtX64: 2
+                of LidtX64: 3
+                else: 7
+    x86.emit0FGroupMem(ctx.buf.data, 0x01, digit, op.mem)
+
+  of LtrX64:
+    inc n
+    let opPos = n
+    let op = parseOperand(n, ctx)
+    if op.kind != okReg: error("ltr operand must be a register", opPos)
+    x86.emitLtr(ctx.buf.data, op.reg)
+
+  of Rdcr0X64, Rdcr2X64, Rdcr3X64, Rdcr4X64, Rdcr8X64:
+    let it = instTag
+    inc n
+    let opPos = n
+    let dest = parseDest(n, ctx)
+    if dest.kind != okReg: error($it & " destination must be a register", opPos)
+    let cr = case it
+             of Rdcr0X64: 0
+             of Rdcr2X64: 2
+             of Rdcr3X64: 3
+             of Rdcr4X64: 4
+             else: 8
+    x86.emitCrMove(ctx.buf.data, toCr = false, cr, dest.reg)
+
+  of Wrcr0X64, Wrcr3X64, Wrcr4X64, Wrcr8X64:
+    let it = instTag
+    inc n
+    let opPos = n
+    let op = parseOperand(n, ctx)
+    if op.kind != okReg: error($it & " operand must be a register", opPos)
+    let cr = case it
+             of Wrcr0X64: 0
+             of Wrcr3X64: 3
+             of Wrcr4X64: 4
+             else: 8
+    x86.emitCrMove(ctx.buf.data, toCr = true, cr, op.reg)
+
+  of WrdsX64, WresX64, WrssX64, WrfsX64, WrgsX64:
+    let it = instTag
+    inc n
+    let opPos = n
+    let op = parseOperand(n, ctx)
+    if op.kind != okReg: error($it & " operand must be a register", opPos)
+    let sreg = case it
+               of WresX64: 0
+               of WrssX64: 2
+               of WrdsX64: 3
+               of WrfsX64: 4
+               else: 5
+    x86.emitMovToSreg(ctx.buf.data, sreg, op.reg)
 
   of ClflushX64, ClflushoptX64:
     # `[66] 0F AE /7 m8`: CLFLUSH has no register form (mod=11 is another opcode).

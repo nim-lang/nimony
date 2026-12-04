@@ -1527,6 +1527,31 @@ proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
     # are the surrounding `.assembler` body's, which is the whole point (see the
     # row's comment in `lib/intrinsics`).
     g.ab.keyword SyscallX64
+  # The system rows: name-for-name, the row's name is the nifasm tag. What the
+  # fixed-register ones read and write is the `.assembler` body's to arrange
+  # (`efFixedRegs` keeps them out of compiled code); the rest touch no register.
+  of CliOp: g.ab.keyword CliX64
+  of StiOp: g.ab.keyword StiX64
+  of HltOp: g.ab.keyword HltX64
+  of Int3Op: g.ab.keyword Int3X64
+  of Ud2Op: g.ab.keyword Ud2X64
+  of SwapgsOp: g.ab.keyword SwapgsX64
+  of IretqOp: g.ab.keyword IretqX64
+  of LretqOp: g.ab.keyword LretqX64
+  of PushfqOp: g.ab.keyword PushfqX64
+  of PopfqOp: g.ab.keyword PopfqX64
+  of CpuidOp: g.ab.keyword CpuidX64
+  of RdtscOp: g.ab.keyword RdtscX64
+  of RdmsrOp: g.ab.keyword RdmsrX64
+  of WrmsrOp: g.ab.keyword WrmsrX64
+  of XgetbvOp: g.ab.keyword XgetbvX64
+  of XsetbvOp: g.ab.keyword XsetbvX64
+  of In8Op: g.ab.keyword In8X64
+  of In16Op: g.ab.keyword In16X64
+  of In32Op: g.ab.keyword In32X64
+  of Out8Op: g.ab.keyword Out8X64
+  of Out16Op: g.ab.keyword Out16X64
+  of Out32Op: g.ab.keyword Out32X64
   else:
     raiseAssert "arkham x64n: no lowering for the nullary intrinsic `" &
                 IntrinsicNames[op] & "`"

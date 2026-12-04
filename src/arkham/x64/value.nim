@@ -3903,7 +3903,8 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
   # would make `RetS` skip the epilogue jump.)
   var doTail = tail and not indirect and not tgt.extern and not tgt.syscall and
                not tgt.indirect and not resultByRef and not foreignCall and
-               not g.win64Entry   # `(popframe)` would skip the xmm6–15 restore
+               not g.win64Entry and  # `(popframe)` would skip the xmm6–15 restore
+               not g.isInterrupt     # … and `jmp` would skip the `iretq`
   # An aggregate LARGER than `aggrByRefThreshold` is passed indirectly on both x64
   # ABIs (SysV 16, Win64 8): the caller allocates the copy in its OWN frame and hands
   # the callee a pointer to it. `(popframe)` gives that frame back before the `jmp`,
@@ -5011,6 +5012,11 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   if tgt.op.isMemOp:
     g.emitMemInstr(c, tgt.op, dest)
     return
+  if efFixedRegs in row.effects:
+    lengError c, "`" & IntrinsicNames[tgt.op] & "` reads or writes registers no " &
+              "operand names, so it is only legal inside an `{.assembler.}` " &
+              "proc, whose `{.register.}` locals say where they are",
+              lengInfo(c)
   if row.isFlagRead or row.isFlagWrite or row.isAssemblerOnly:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` is a flag instruction; flags " &
               "are only legal inside an `{.assembler.}` proc, where no " &
@@ -5144,6 +5150,17 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       if d.kind == InReg and d.isTemp and not (res.kind == InReg and d.r == res.r):
         g.giveBack d.r
     dest = res
+    return
+  if tgt.op.isSysOperandRow:
+    # `lgdt(addr gdtr)`, `wrcr3(root)`, `ltr(sel)`: the operand is in a register
+    # (`instrOperandInPlace` or a fresh pick, as for any row), and the lowering is
+    # the one instruction over it. No result, so nothing to bind.
+    if ops.len != 1 or ops[0].kind != InReg:
+      raiseAssert "arkham x64n: `" & IntrinsicNames[tgt.op] &
+                  "` operand is not in a register"
+    g.emitSysOperandX64(tgt.op, ops[0].r)
+    if ops[0].isTemp: g.giveBack ops[0].r
+    dest = Location(kind: Undef)
     return
   if res.kind != InReg:
     raiseAssert "arkham x64n: intrinsic result is not in a register"

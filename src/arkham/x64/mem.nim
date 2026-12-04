@@ -749,8 +749,53 @@ proc emitIntrinsicOps*(g: var CodeGen; op: IntrinsicOp; argBits: int;
     g.ab.tree LeaX64:
       g.emReg dst
       g.ab.tree LabX64: g.ab.sym TlsSizeSymbol
+  of EfiArgsOp:
+    # The firmware's two arguments, in the cell nifasm's UEFI entry stub filled
+    # (`driver.setupEfiEntry`). Its address, like `TraceTable`'s: nifasm owns
+    # the bytes, so it owns the symbol.
+    g.ab.tree LeaX64:
+      g.emReg dst
+      g.ab.sym EfiArgsSymbol
+  of Rdcr0Op, Rdcr2Op, Rdcr3Op, Rdcr4Op, Rdcr8Op:
+    let tag = case op
+              of Rdcr0Op: Rdcr0X64
+              of Rdcr2Op: Rdcr2X64
+              of Rdcr3Op: Rdcr3X64
+              of Rdcr4Op: Rdcr4X64
+              else: Rdcr8X64
+    g.ab.tree tag: g.emReg dst
   else:
     raiseAssert "arkham x64n: no lowering for intrinsic `" & IntrinsicNames[op] & "`"
+
+proc emitSysOperandX64*(g: var CodeGen; op: IntrinsicOp; r: Reg) =
+  ## A one-operand system row (`isSysOperandRow`) over the register its operand
+  ## is in — shared by the allocated path and the `.assembler` one, which differ
+  ## only in who chose `r`. `lgdt`/`lidt`/`invlpg` take the operand as an
+  ## ADDRESS, so it becomes `(mem r)`: the instruction reads the descriptor (or
+  ## names the page) there, and a register form does not exist.
+  let tag = case op
+            of LgdtOp: LgdtX64
+            of LidtOp: LidtX64
+            of InvlpgOp: InvlpgX64
+            of LtrOp: LtrX64
+            of PushOp: PushX64
+            of Wrcr0Op: Wrcr0X64
+            of Wrcr3Op: Wrcr3X64
+            of Wrcr4Op: Wrcr4X64
+            of Wrcr8Op: Wrcr8X64
+            of WrdsOp: WrdsX64
+            of WresOp: WresX64
+            of WrssOp: WrssX64
+            of WrfsOp: WrfsX64
+            of WrgsOp: WrgsX64
+            else:
+              raiseAssert "arkham x64n: `" & IntrinsicNames[op] &
+                          "` is not a one-operand system row"
+  if op in {LgdtOp, LidtOp, InvlpgOp}:
+    g.ab.tree tag:
+      g.ab.tree MemX: g.emReg r
+  else:
+    g.ab.tree tag: g.emReg r
 
 proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
                      argCurs: seq[Cursor]) =

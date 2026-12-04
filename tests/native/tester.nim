@@ -1279,6 +1279,11 @@ exec "nim c -r src/nifasm/nifasm tests/alu_subwidth.nif"
 exec "nim c -r src/nifasm/nifasm tests/alu_memreg.nif"
 exec "nim c -r src/nifasm/nifasm tests/lock_subwidth.nif"
 exec "nim c -r src/nifasm/nifasm tests/x64_clflush_mem.nif"
+# x86-64 system instructions (cli … wrgs): every tag once, with the REX corner
+# cases (r9 base, cr8 via REX.R, r12 with cr3, r9d into ss). Ring 0 only, so the
+# program exits through `syscall` BEFORE reaching them: running it pins that the
+# image is well-formed, the encodings were checked against objdump when added.
+exec "nim c -r src/nifasm/nifasm tests/x64_sysinstr.nif"
 exec "nim c -r src/nifasm/nifasm tests/lenient_port.nif"
 exec "nim c -r src/nifasm/nifasm tests/lenient_xmm.nif"
 exec "nim c -r src/nifasm/nifasm tests/lea_scaled.nif"
@@ -1328,6 +1333,7 @@ when defined(linux) and defined(amd64):
   execRun "tests/mem_reg_index"
   # js/jns: sign-flag conditional jumps; exits 0 only when both are taken.
   execRun "tests/jcc_sign"
+  execRun "tests/x64_sysinstr"
   # A flag `ite` whose arms hold several statements (#206): the whole then-arm
   # runs on the taken path and nothing of it leaks into the else-arm.
   execRun "tests/ite_multi_stmt"

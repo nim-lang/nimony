@@ -126,9 +126,17 @@ proc writeExe*(a: var GenContext; outfile: string) =
   # `driver.setupTlsWin`). Empty on every other target, and on a Windows image
   # with no thread-locals at all.
   let tlsIndexOff = if a.winTlsIndexSym != nil: a.winTlsIndexSym.size else: -1
+  # A UEFI application has nothing to import — the firmware hands it a table of
+  # function pointers instead — and the firmware reads the subsystem to know it
+  # is one (rather than a boot-service or runtime driver).
+  if a.target.efiApp and dynlink.extProcs.len > 0:
+    quit "nifasm: a UEFI application has no import table, but `" &
+         dynlink.extProcs[0].extName & "` is an external procedure"
+  let subsystem = if a.target.efiApp: pe.IMAGE_SUBSYSTEM_EFI_APPLICATION
+                  else: pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
   try:
     writePE(a.buf, dataImage, a.bssOffset, entryOff, machine, outfile, dynlink,
             absSites, patchAddrs, (if a.debugInfo: a.unwind else: @[]),
-            a.winTlsTemplate, tlsIndexOff)
+            a.winTlsTemplate, tlsIndexOff, subsystem)
   except:
     quit "nifasm: cannot write " & outfile

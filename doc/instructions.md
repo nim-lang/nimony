@@ -714,9 +714,49 @@ a second table anywhere in this file is parsed as vocabulary.)
 | `(ijmp)`               | AvrInst | AVR: jump to the address in Z |
 | `(reti)`               | AvrInst | AVR: return from an interrupt handler, re-enabling interrupts |
 | `(sei)`                | AvrInst | AVR: enable interrupts |
-| `(cli)`                | AvrInst | AVR: disable interrupts |
+| `(cli)`                | X64Inst, AvrInst | disable interrupts (x86-64: clear IF; AVR: clear the I bit) |
 | `(sleep)`              | AvrInst | AVR: enter the sleep mode the control register selects — the idle trap a bare-metal image ends on |
 | `(wdr)`                | AvrInst | AVR: reset the watchdog timer |
 | `(lpm D)`              | AvrInst | AVR: read the flash byte at Z. Program memory is a SEPARATE address space here, so this is not `(ldb)` with a different operand — it is the only instruction that can reach a constant left in flash |
 | `(lpmpi D)`            | AvrInst | AVR: read the flash byte at Z and post-increment Z |
 | `(sbb D S)`            | X64Inst | x86-64: subtract with borrow, D = D - S - CF — the step after the first `sub` of a multi-word difference. (AVR's spelling of the same idea is `(sbc)`; x86 calls it `sbb`, and the source name is the mnemonic.) |
+| `(sti)`                | X64Inst | x86-64: enable interrupts (set IF). Takes effect after the NEXT instruction, which is why `sti; hlt` cannot lose a wakeup |
+| `(hlt)`                | X64Inst | x86-64: halt the core until the next interrupt. Ring 0 only |
+| `(int3)`               | X64Inst | x86-64: the one-byte breakpoint trap, vector 3 (`CC`) |
+| `(ud2)`                | X64Inst | x86-64: the architecturally undefined instruction, vector 6 — a trap that can never be mistaken for a real one |
+| `(cld)`                | X64Inst | x86-64: clear the direction flag. Both C ABIs require DF=0 at a call, and an interrupt may arrive with it set, so an interrupt handler clears it before its body runs |
+| `(swapgs)`             | X64Inst | x86-64: exchange the GS base with `IA32_KERNEL_GS_BASE` — how a kernel entry reaches its per-CPU block |
+| `(iretq)`              | X64Inst | x86-64: return from an interrupt: pop RIP, CS, RFLAGS, RSP and SS. An interrupt handler ends with this and NOT with `(ret)` |
+| `(lretq)`              | X64Inst | x86-64: far return: pop RIP, then CS. The long-mode way to reload CS after `lgdt` — push the selector, push the return address, `lretq` |
+| `(pushfq)`             | X64Inst | x86-64: push RFLAGS |
+| `(popfq)`              | X64Inst | x86-64: pop RFLAGS — restores IF along with the arithmetic flags, which is what makes an irq-save section nest |
+| `(cpuid)`              | X64Inst | x86-64: CPU identification. Reads EAX (leaf) and ECX (subleaf), writes EAX, EBX, ECX, EDX. The operands are fixed registers, so it is written in an `.assembler` body that names them |
+| `(rdtsc)`              | X64Inst | x86-64: read the time-stamp counter into EDX:EAX |
+| `(rdmsr)`              | X64Inst | x86-64: read the model-specific register ECX into EDX:EAX. Ring 0 only |
+| `(wrmsr)`              | X64Inst | x86-64: write EDX:EAX to the model-specific register ECX. Ring 0 only |
+| `(xgetbv)`             | X64Inst | x86-64: read the extended control register ECX into EDX:EAX (XCR0: which register state the OS saves) |
+| `(xsetbv)`             | X64Inst | x86-64: write EDX:EAX to the extended control register ECX. Ring 0 only; how a kernel enables AVX state |
+| `(in8)`                | X64Inst | x86-64: `in al, dx` — read one byte from the I/O port in DX. Spelled by width, not `inb`, because `(inb D A)` is AVR's and takes operands |
+| `(in16)`               | X64Inst | x86-64: `in ax, dx` |
+| `(in32)`               | X64Inst | x86-64: `in eax, dx` |
+| `(out8)`               | X64Inst | x86-64: `out dx, al` — write one byte to the I/O port in DX |
+| `(out16)`              | X64Inst | x86-64: `out dx, ax` |
+| `(out32)`              | X64Inst | x86-64: `out dx, eax` |
+| `(lgdt O)`             | X64Inst | x86-64: load the GDT register from the 10-byte descriptor (16-bit limit, 64-bit base) at memory operand O |
+| `(lidt O)`             | X64Inst | x86-64: load the IDT register from the 10-byte descriptor at memory operand O |
+| `(ltr S)`              | X64Inst | x86-64: load the task register with the TSS selector in register S |
+| `(invlpg O)`           | X64Inst | x86-64: invalidate the TLB entry for the page that memory operand O addresses |
+| `(rdcr0 D)`            | X64Inst | x86-64: `mov D, cr0`. One tag per control register: which one is part of the encoding, not an operand |
+| `(rdcr2 D)`            | X64Inst | x86-64: `mov D, cr2` — the faulting address of the last page fault |
+| `(rdcr3 D)`            | X64Inst | x86-64: `mov D, cr3` — the root of the current page table |
+| `(rdcr4 D)`            | X64Inst | x86-64: `mov D, cr4` |
+| `(rdcr8 D)`            | X64Inst | x86-64: `mov D, cr8` — the task-priority register |
+| `(wrcr0 S)`            | X64Inst | x86-64: `mov cr0, S` |
+| `(wrcr3 S)`            | X64Inst | x86-64: `mov cr3, S` — switch page tables (and flush the non-global TLB entries) |
+| `(wrcr4 S)`            | X64Inst | x86-64: `mov cr4, S` |
+| `(wrcr8 S)`            | X64Inst | x86-64: `mov cr8, S` |
+| `(wrds S)`             | X64Inst | x86-64: `mov ds, S` — load a data-segment selector |
+| `(wres S)`             | X64Inst | x86-64: `mov es, S` |
+| `(wrss S)`             | X64Inst | x86-64: `mov ss, S`. After a new GDT this one matters even in long mode: `iretq` reloads SS from the descriptor it names |
+| `(wrfs S)`             | X64Inst | x86-64: `mov fs, S`. Loading a selector may reset the FS base, so it comes BEFORE a base is set, never after |
+| `(wrgs S)`             | X64Inst | x86-64: `mov gs, S`. Same caveat as `(wrfs)` |

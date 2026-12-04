@@ -404,6 +404,75 @@ proc setupTls(ctx: var GenContext) =
                                                        scale: 8, displacement: 8'i32, hasIndex: true))  # rdx = &envp[0]
   x86.emitJmp(ctx.buf, LabelId(ctx.entrySym.offset))        # → real entry
 
+proc setupEfiEntry(ctx: var GenContext) =
+  ## The entry of a UEFI application. The firmware CALLS it, Win64-style:
+  ## ImageHandle in rcx, the SystemTable pointer in rdx, and rdi, rsi and
+  ## xmm6–15 owed back on return — while arkham's entry proc is SysV like every
+  ## other proc in the image. So this is `setupWinCrtMain`'s adapter with two
+  ## additions and no crt:
+  ##
+  ## * the two arguments go into `arkham.efiargs.0` (the `EfiArgs` intrinsic
+  ##   reads them there) rather than into `main`'s parameters, which mean argc,
+  ##   argv and envp — a firmware application has none of those, so they are 0;
+  ## * the thread-local block is the Linux one, reached through FS — and with no
+  ##   kernel to ask, the stub sets the FS base itself with `wrmsr`. It runs in
+  ##   ring 0, which is the whole difference from `arch_prctl`.
+  ##
+  ## `main` returns its status in eax, and that is the `EFI_STATUS` the firmware
+  ## receives: 0 is `EFI_SUCCESS`.
+  const
+    XmmArea = 10 * 16
+    Alloc = XmmArea + 8          # entry rsp ≡ 8 (mod 16), two pushes keep it so,
+                                 # `+ 8` makes the save area and the call aligned
+    Ia32FsBase = 0xC000_0100     # the MSR holding FS's base in long mode
+  if not ctx.target.efiApp or ctx.entrySym == nil: return
+  ctx.bssOffset = (ctx.bssOffset + 15) and not 15
+  ctx.efiArgsSym.size = ctx.bssOffset
+  ctx.bssOffset += 16
+  let hasTls = ctx.tlsOffset > 0 and ctx.tlsBlockSym != nil
+  if hasTls:
+    # Reserved and initialized exactly as `setupTls` does it for Linux.
+    ctx.bssOffset = (ctx.bssOffset + 15) and not 15
+    ctx.tlsBlockSym.size = ctx.bssOffset
+    ctx.bssOffset += (ctx.tlsOffset + 15) and not 15
+    for it in ctx.tlsInits:
+      ctx.bssInits.add (off: int64(ctx.tlsBlockSym.size) + it.off, val: it.val,
+                        size: it.size)
+  ctx.winEntryOffset = ctx.buf.data.len
+  x86.emitPush(ctx.buf.data, x86.RSI)
+  x86.emitPush(ctx.buf.data, x86.RDI)
+  x86.emitSubImm(ctx.buf.data, x86.RSP, int32(Alloc))
+  for i in 0 ..< 10:
+    x86.emitMovdquStore(ctx.buf.data,
+                        x86.MemoryOperand(base: x86.RSP, displacement: int32(16 * i)),
+                        x86.XmmRegister(6 + i))
+  let argsPos = x86.emitLeaRipPlaceholder(ctx.buf, x86.RAX)   # rax = &arkham.efiargs.0
+  ctx.gvarSites.add (argsPos, ctx.efiArgsSym)
+  x86.emitMov(ctx.buf.data, x86.MemoryOperand(base: x86.RAX), x86.RCX)  # ImageHandle
+  x86.emitMov(ctx.buf.data, x86.MemoryOperand(base: x86.RAX, displacement: 8'i32),
+              x86.RDX)                                                  # SystemTable
+  if hasTls:
+    let tlsPos = x86.emitLeaRipPlaceholder(ctx.buf, x86.RSI)  # rsi = &arkham.tls.0
+    ctx.gvarSites.add (tlsPos, ctx.tlsBlockSym)
+    # The self-pointer at offset 0, as on Linux (see `setupTls`).
+    x86.emitMov(ctx.buf.data, x86.MemoryOperand(base: x86.RSI), x86.RSI)
+    x86.emitMovImmToReg(ctx.buf.data, x86.RCX, Ia32FsBase)
+    x86.emitMov(ctx.buf.data, x86.RAX, x86.RSI)               # eax = low half
+    x86.emitMov(ctx.buf.data, x86.RDX, x86.RSI)
+    x86.emitShr(ctx.buf.data, x86.RDX, 32)                    # edx = high half
+    x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x30])              # wrmsr
+  x86.emitMovImmToReg(ctx.buf.data, x86.RDI, 0)               # argc = 0
+  x86.emitMovImmToReg(ctx.buf.data, x86.RSI, 0)               # argv = nil
+  x86.emitMovImmToReg(ctx.buf.data, x86.RDX, 0)               # envp = nil
+  x86.emitCall(ctx.buf, LabelId(ctx.entrySym.offset))         # eax = main.0(0, nil, nil)
+  for i in 0 ..< 10:
+    x86.emitMovdquLoad(ctx.buf.data, x86.XmmRegister(6 + i),
+                       x86.MemoryOperand(base: x86.RSP, displacement: int32(16 * i)))
+  x86.emitAddImm(ctx.buf.data, x86.RSP, int32(Alloc))
+  x86.emitPop(ctx.buf.data, x86.RDI)
+  x86.emitPop(ctx.buf.data, x86.RSI)
+  x86.emitRet(ctx.buf.data)
+
 proc setupTlsWin(ctx: var GenContext) =
   ## Windows thread-locals. Where `setupTls` reserves one `.bss` block and points
   ## FS at it per thread, this hands the whole job to the loader: `.tls` carries a
@@ -556,6 +625,14 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   scope.define(ctx.tlsBlockSym)
   ctx.generatedSymbols.incl ctx.symIdOf("arkham.tls.0")
 
+  # A UEFI application's two firmware arguments, which the entry stub stores and
+  # the `EfiArgs` intrinsic reads (`setupEfiEntry`). Inert on every other target:
+  # nothing references it, and only the UEFI stub gives it a `.bss` slot.
+  ctx.efiArgsSym = Symbol(name: ctx.symIdOf(EfiArgsSymbol), kind: skGvar,
+                          typ: Type(kind: UIntT, bits: 64), offset: -1)
+  scope.define(ctx.efiArgsSym)
+  ctx.generatedSymbols.incl ctx.symIdOf(EfiArgsSymbol)
+
   # Same treatment for the stack-trace table's label: nifasm owns the data, so it
   # owns the symbol. Defining it up front is what lets `lea D, (lab arkham.traceinfo.0)`
   # resolve like any other label instead of sending `lookupWithAutoImport` off to
@@ -664,6 +741,7 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
     # `_tls_index`; `mainCRTStartup`), and the object supplies a `main` for it.
     setupTlsWin(ctx)
     setupWinEntry(ctx)
+    setupEfiEntry(ctx)
   else:
     setupWinCrtMain(ctx)
 
@@ -701,7 +779,7 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
     of ImageFormat.MachO:
       writeMachO(ctx, outfile)
     of ImageFormat.Pe:
-      writeExe(ctx, outfile.changeFileExt("exe"))
+      writeExe(ctx, outfile.changeFileExt(if ctx.target.efiApp: "efi" else: "exe"))
     of ImageFormat.Firmware:
       writeFirmware(ctx, outfile, memMap)
   # Close all foreign-module readers
