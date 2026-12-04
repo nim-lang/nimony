@@ -423,9 +423,6 @@ proc next*(c: var HttpConnection): bool {.passive.} =
     if not drainBody(c):
       c.close()
       return false
-    if c.served >= c.maxRequests:
-      c.close()
-      return false
 
   c.phase = phIdle
   c.codedStream = false
@@ -471,7 +468,9 @@ proc next*(c: var HttpConnection): bool {.passive.} =
   c.chunked = c.req.isChunked
   c.bodyLeft = if c.chunked: -1 else: (let n = c.req.contentLength; if n < 0: 0 else: n)
   if c.chunked: c.conn.beginBody()
-  c.keepAlive = c.req.isKeepAlive
+  # The last request `maxRequests` allows is answered as closing, so the peer
+  # hears it on that response rather than finding the connection gone.
+  c.keepAlive = c.req.isKeepAlive and c.served < c.maxRequests
   c.coding = if c.compression: chooseCoding(c.req) else: ceIdentity
   c.phase = phHead
   result = true
