@@ -97,8 +97,10 @@ proc nimIcheckB(i, b: int): int {.inline, exportc: "nimIcheckB".} =
     raiseIndexError3(i, 0, b)
 
 proc nimUcheckAB(i, a, b: uint): uint {.inline, exportc: "nimUcheckAB".} =
-  result = i-a
-  if result > b:
+  if i >= a and i <= b:
+    result = i-a
+  else:
+    result = 0
     raiseIndexError3(i, a, b)
 
 proc nimUcheckB(i, b: uint): uint {.inline, exportc: "nimUcheckB".} =
