@@ -111,7 +111,7 @@ func bitsOf(t: Ty; e: string): string =
 
 # ---- literals ---------------------------------------------------------------
 
-proc pick[T](g: var Gen; xs: openArray[T]): T = xs[g.r.rand(xs.len - 1)]
+func pick[T](g: var Gen; xs: openArray[T]): T = xs[g.r.rand(xs.len - 1)]
 func chance(g: var Gen; p: float): bool = g.r.rand(1.0) < p
 
 func lit(g: var Gen; t: Ty): string =
@@ -159,7 +159,7 @@ func lit(g: var Gen; t: Ty): string =
 
 func expr(g: var Gen; t: Ty; d: int): string
 
-proc leaf(g: var Gen; t: Ty): string =
+func leaf(g: var Gen; t: Ty): string =
   var cands: seq[string] = @[]
   for (n, vt) in g.vars:
     if vt == t: cands.add n
