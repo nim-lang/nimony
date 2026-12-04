@@ -790,9 +790,20 @@ proc emitRewritten(c: var Context; dest: var TokenBuf; n: Cursor) =
     dest.openTag tag
     if li.isValid: dest.appendLineInfo li
     var m = n
-    m.loopInto:
-      emitRewritten(c, dest, m)
-      skip m
+    if n.exprKind == DotC:
+      # Only the object is an expression. The field is a field symbol, not a use of a
+      # local: a local spelled like the field (`let v6 = ... e.address.v6`) shares its
+      # SymId, and rewriting it would put the rebuilt object in the field slot.
+      m.into:
+        emitRewritten(c, dest, m)                    # the object
+        skip m
+        while m.hasMore:                             # field, inheritance depth
+          dest.addSubtree m
+          skip m
+    else:
+      m.loopInto:
+        emitRewritten(c, dest, m)
+        skip m
     dest.closeTag()
   else:
     dest.addSubtree n
