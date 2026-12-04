@@ -25,8 +25,14 @@ when defined(windows):
     discard cWriteErrFile(cGetStdHandle(STD_ERROR_HANDLE), p, n.uint32,
                           addr written, nil)
 else:
-  # POSIX: error text goes straight to fd 2 via the `write` syscall.
-  proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
+  when defined(embedded):
+    # Bare metal: there is one console, the debug agent's (`semihostWrite`, from
+    # `system/semihosting` or `system/x86debug`), and error text goes to it.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int =
+      semihostWrite(buf, int(n))
+  else:
+    # POSIX: error text goes straight to fd 2 via the `write` syscall.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
 
   proc writeErr*(s: string) =
     discard cWriteErr(2'i32, readRawData(s), s.len.uint)

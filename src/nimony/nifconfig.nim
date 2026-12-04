@@ -189,8 +189,15 @@ func executableName*(config: NifConfig; name: string; native: bool): string =
   ## already has another extension; the other backends keep the path they are
   ## given. `native` names the backend actually used, which can differ from
   ## `config.backend` in a CTFE sub-build.
+  ##
+  ## Bare-metal x86-64 is a PE too — a UEFI application, the only thing x86
+  ## firmware boots without a loader of our own — and nifasm names it `.efi`,
+  ## which is also what the firmware's removable-media path expects
+  ## (`\EFI\BOOT\BOOTX64.EFI`).
   if native and config.targetOS == osWindows:
     name.changeFileExt("exe")
+  elif native and config.targetOS == osEmbedded and config.targetCPU == cpuAmd64:
+    name.changeFileExt("efi")
   else:
     name.addFileExt(ExeExt)
 
