@@ -187,14 +187,14 @@ iterator pairs*(n: NimNode): (int, NimNode) =
   for i in 0 ..< n.kids.len:
     yield (i, n.kids[i])
 
-proc strVal*(n: NimNode): string {.inline.} =
+func strVal*(n: NimNode): string {.inline.} =
   assert n.kind in {nnkIdent, nnkSym, nnkStrLit, nnkRStrLit, nnkTripleStrLit, nnkCommentStmt}
   n.strValField
 
 proc `strVal=`*(n: NimNode; s: string) {.inline.} =
   n.strValField = s
 
-proc intVal*(n: NimNode): BiggestInt {.inline.} =
+func intVal*(n: NimNode): BiggestInt {.inline.} =
   assert n.kind in {nnkIntLit, nnkInt8Lit, nnkInt16Lit, nnkInt32Lit, nnkInt64Lit,
                     nnkUIntLit, nnkUInt8Lit, nnkUInt16Lit, nnkUInt32Lit, nnkUInt64Lit,
                     nnkCharLit}
@@ -203,7 +203,7 @@ proc intVal*(n: NimNode): BiggestInt {.inline.} =
 proc `intVal=`*(n: NimNode; i: BiggestInt) {.inline.} =
   n.intValField = i
 
-proc floatVal*(n: NimNode): BiggestFloat {.inline.} =
+func floatVal*(n: NimNode): BiggestFloat {.inline.} =
   assert n.kind in {nnkFloatLit, nnkFloat32Lit, nnkFloat64Lit}
   n.floatValField
 
@@ -431,13 +431,13 @@ proc parseExpr*(code: string): NimNode =
 # Additional utilities
 # ============================================================================
 
-proc expectKind*(n: NimNode; k: NimNodeKind) =
+func expectKind*(n: NimNode; k: NimNodeKind) =
   assert n.kind == k, "Expected " & $k & " but got " & $n.kind
 
-proc expectLen*(n: NimNode; len: int) =
+func expectLen*(n: NimNode; len: int) =
   assert n.len == len, "Expected len " & $len & " but got " & $n.len
 
-proc expectMinLen*(n: NimNode; len: int) =
+func expectMinLen*(n: NimNode; len: int) =
   assert n.len >= len, "Expected min len " & $len & " but got " & $n.len
 
 func `==`*(a, b: NimNode): bool =

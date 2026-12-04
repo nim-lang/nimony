@@ -11,7 +11,6 @@ when defined(nimony):
   # `finish` and the next `reserve`; the nil analysis cannot follow that through
   # `beginStore`. Same reason `bif` sets it.
   {.feature: "lenientnils".}
-
 import std / [assertions, syncio, formatfloat, math]
 from std / strutils import endsWith
 import vfs
@@ -55,6 +54,8 @@ proc `=copy`(dest: var Builder; src: Builder) {.error.}
 # then sync the SSO inline prefix cache. Host Nim has neither, so shim them
 # privately (a `*`-exported shim would collide with `bif`'s copy in modules that
 # import both).
+# Deliberately procs: these are the bulk-write API. They resize the string and
+# hand out a raw payload pointer, so their effect is not visible to the model.
 when defined(nimony):
   proc grabBuf(s: var string; newLen: int): ptr UncheckedArray[char] {.inline.} =
     beginStore(s, newLen, 0)

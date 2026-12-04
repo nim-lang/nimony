@@ -1262,9 +1262,9 @@ proc substitutes(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor]): boo
   let p = peelExpr(c, n)
   result = p.isSymbol and subst.hasKey(p.symId)
 
-proc derivedIdOf(c: var FirContext; key: string; root: SymId): VarId =
+func derivedIdOf(c: var FirContext; key: string; root: SymId): VarId =
   if c.derivedIds.hasKey(key):
-    result = c.derivedIds.getOrQuit(key)
+    result = c.derivedIds.getOrDefault(key)
   else:
     c.derivedRoots.add root
     c.derivedKeys.add key
@@ -5373,14 +5373,14 @@ func joinIv(a, b: IvKind): IvKind =
     ivNonNegative
   else: ivUnknown
 
-proc noteWrite(w: var LoopWrites; v: VarId; kind: IvKind) =
+func noteWrite(w: var LoopWrites; v: VarId; kind: IvKind) =
   if v == InvalidVarId or v == VarId(0): return
   if w.kinds.hasKey(v):
-    w.kinds[v] = joinIv(w.kinds.getOrQuit(v), kind)
+    w.kinds[v] = joinIv(w.kinds.getOrDefault(v), kind)
   else:
     w.kinds[v] = kind
 
-proc noteDerivedOf(c: var FirContext; w: var LoopWrites; root: SymId; keep: VarId) =
+func noteDerivedOf(c: var FirContext; w: var LoopWrites; root: SymId; keep: VarId) =
   ## Writing a location disturbs everything derived from the same root: after
   ## `s = other`, `s.len` is anyone's guess — unless the write is a call whose
   ## `.ensures` says otherwise (`w.preserved`).
@@ -5680,7 +5680,7 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     while n.hasMore:
       scanLoopWrites(c, n, w)
 
-proc isLoopInvariant(c: FirContext; w: LoopWrites; f: LeXplusC): bool =
+func isLoopInvariant(c: FirContext; w: LoopWrites; f: LeXplusC): bool =
   ## `a <= b + c` survives the loop when nothing the body does can break it:
   ## `a` may only move down and `b` may only move up.
   if w.opaque and (int(f.a) <= FirstDerivedVarId or int(f.b) <= FirstDerivedVarId):
@@ -5743,7 +5743,7 @@ proc forgetWrites(c: var FirContext; w: LoopWrites) =
     forgetShared(c, spared)
   restrictFactsToLoopInvariants(c, w)
 
-proc factsMention(c: FirContext; v: VarId): bool =
+func factsMention(c: FirContext; v: VarId): bool =
   result = false
   for i in 0 ..< c.facts.len:
     if c.facts[i].a == v or c.facts[i].b == v: return true
@@ -6062,7 +6062,7 @@ proc traverseRaise(c: var FirContext; n: var Cursor; call: var CallContext) =
       traverseExpr c, n, call
   leaveToRaise(c)
 
-proc addCaseFacts(c: var FirContext; selSym: SymId; ranges: Cursor) =
+func addCaseFacts(c: var FirContext; selSym: SymId; ranges: Cursor) =
   ## Inside an `of` branch the selector is known to lie in `ranges`. When the
   ## branch lists exactly one value/range and the selector is a plain variable,
   ## add the corresponding bound facts (`sel == v`, or `lo <= sel <= hi`).

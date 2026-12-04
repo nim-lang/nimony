@@ -305,6 +305,8 @@ func freshScalarName(c: var Context): string =
   inc c.counter
   result = "`sroa." & $c.counter
 
+# Deliberately a proc: it returns a mutable table slot and host
+# `tables.getOrQuit` is effectful under `--experimental:strictFuncs`.
 proc cand(c: var Context; s: SymId): var Candidate {.inline.} =
   c.candidates.getOrQuit(s)
 
@@ -868,7 +870,7 @@ proc buildFieldAsgn(c: var Context; oSym, f: SymId; at: Cursor; value: Cursor;
   else: emitRewritten(c, buf, value)
   result = finishSynth(c, ensureMove(buf))
 
-proc replaceWhole(c: var Context; pos: int; stmts: seq[Cursor]) =
+func replaceWhole(c: var Context; pos: int; stmts: seq[Cursor]) =
   ## The statement at `pos` becomes `stmts`, in order.
   for i in 0 ..< stmts.len:
     if i == 0: c.patchset.addSubst(pos, stmts[i])
@@ -1043,7 +1045,7 @@ proc scalarize(buf: var TokenBuf; m: ptr MainModule; temps: var int;
       if not c.cand(it[1]).disqualified: kept.add it
     survPairs = kept
   if survPairs.len == 0: return
-  survPairs.sort(proc(a, b: (int, SymId)): int = cmp(a[0], b[0]))
+  survPairs.sort(func(a, b: (int, SymId)): int = cmp(a[0], b[0]))
 
   # Assign scalar names in source order (deterministic output / codegen).
   for it in survPairs:

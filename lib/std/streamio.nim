@@ -84,7 +84,7 @@ const
     ## still gets its 16 KB reads.
   FlushAt = 64 * 1024         ## a writer pushes its buffer down past this
 
-proc addBytes(dest: var string; src: openArray[char]) {.inline.} =
+func addBytes(dest: var string; src: openArray[char]) {.inline.} =
   ## `dest.add` for a slice: one capacity check and one `copyMem`.
   if src.len > 0:
     let old = dest.len
@@ -93,7 +93,7 @@ proc addBytes(dest: var string; src: openArray[char]) {.inline.} =
       copyMem(p, addr src[0], src.len)
       endStore(dest)
 
-proc copyBytes(dest: var openArray[char]; src: openArray[char]) {.inline.} =
+func copyBytes(dest: var openArray[char]; src: openArray[char]) {.inline.} =
   ## The first `src.len` bytes of `dest` := `src`.
   copyMem(addr dest[0], addr src[0], src.len)
 
@@ -188,25 +188,27 @@ type
     ## A record ring's capacity is a multiple of `recSize` and every transfer is
     ## a whole record, so a record never wraps around the end.
 
+# Deliberately a proc: destructor hooks release owned storage and are not
+# meant to be callable from a pure context.
 proc `=destroy`(g: RingObj) =
   if g.data != nil: dealloc(g.data)
   `=destroy`(g.recvWaiters)
   `=destroy`(g.sendWaiters)
 
-proc `=wasMoved`(g: var RingObj) {.nodestroy, inline.} =
+func `=wasMoved`(g: var RingObj) {.nodestroy, inline.} =
   g.data = nil
   `=wasMoved`(g.recvWaiters)
   `=wasMoved`(g.sendWaiters)
 
 proc `=copy`(dest: var RingObj; src: RingObj) {.error.}
 
-proc newRing(capacity, recSize: int): Ring =
+func newRing(capacity, recSize: int): Ring =
   Ring(lock: TicketLock(), data: cast[ptr UncheckedArray[char]](alloc(capacity)),
        cap: capacity, head: 0, len: 0, recSize: recSize,
        readerGone: false, writerGone: false,
        recvWaiters: @[], sendWaiters: @[], drop: nil)
 
-proc takeWaiters(ws: var seq[Continuation]; n: int; dest: var seq[Continuation]) =
+func takeWaiters(ws: var seq[Continuation]; n: int; dest: var seq[Continuation]) =
   ## The `n` longest waiting, oldest first.
   let k = min(n, ws.len)
   if k > 0:
@@ -386,14 +388,14 @@ proc `=destroy`(c: CoreObj) {.sideEffect.} =
   `=destroy`(c.data)
   `=destroy`(c.ring)
 
-proc `=wasMoved`(c: var CoreObj) {.nodestroy, inline.} =
+func `=wasMoved`(c: var CoreObj) {.nodestroy, inline.} =
   ## `-1`, not the zeroing's `0`: a moved-from `ckFd` core must not close stdin.
   c.fd = -1
   c.tls = nil
   `=wasMoved`(c.data)
   c.ring = nil
 
-proc newCore(kind: CoreKind; fd: cint): Core =
+func newCore(kind: CoreKind; fd: cint): Core =
   Core(kind: kind, fd: fd, isSocket: false, tls: nil, data: "", dataPos: 0,
        peerDone: false, shutDown: false, dl: never, ring: nil)
 
@@ -406,7 +408,7 @@ proc endWriting(c: Core) =
   if g != nil and not c.shutDown: ringWriterGone(g)
   c.shutDown = true
 
-proc toErr(n: int): ErrorCode {.inline.} =
+func toErr(n: int): ErrorCode {.inline.} =
   if n == 0: EndOfStreamError
   elif n == IoTimedOut: TimeoutError
   else: IOError
@@ -552,7 +554,7 @@ proc `=destroy`*(r: Reader) {.sideEffect.} =
   `=destroy`(r.raw)
   `=destroy`(r.adapter)
 
-proc `=wasMoved`*(r: var Reader) {.nodestroy, inline.} =
+func `=wasMoved`*(r: var Reader) {.nodestroy, inline.} =
   r.core = nil
   `=wasMoved`(r.buf)
   `=wasMoved`(r.raw)
@@ -578,7 +580,7 @@ proc `=destroy`*(w: Writer) {.sideEffect.} =
   `=destroy`(w.buf)
   `=destroy`(w.adapter)
 
-proc `=wasMoved`*(w: var Writer) {.nodestroy, inline.} =
+func `=wasMoved`*(w: var Writer) {.nodestroy, inline.} =
   w.core = nil
   `=wasMoved`(w.buf)
   w.adapter = nil
@@ -587,16 +589,16 @@ proc `=dup`*(x: Writer): Writer {.error.}
 
 proc `=copy`*(dest: var Writer; src: Writer) {.error.}
 
-proc initReader(c: Core): Reader =
+func initReader(c: Core): Reader =
   Reader(core: c, buf: "", pos: 0, raw: "", adapter: nil, eof: false,
          step: MinRead)
 
-proc initWriter(c: Core): Writer =
+func initWriter(c: Core): Writer =
   Writer(core: c, buf: "", adapter: nil, finished: false)
 
 # ----------------------------------------------------------------- deadlines --
 
-proc deadline*(r: Reader): Deadline {.raises.} =
+func deadline*(r: Reader): Deadline {.raises.} =
   ## The standing deadline for I/O on the underlying descriptor. Bytes already
   ## buffered and in-memory streams do not wait on it. Raises `BadOperation`
   ## for a closed or default-constructed reader.
@@ -604,7 +606,7 @@ proc deadline*(r: Reader): Deadline {.raises.} =
   if c == nil: raise BadOperation
   result = c.dl
 
-proc deadline*(w: Writer): Deadline {.raises.} =
+func deadline*(w: Writer): Deadline {.raises.} =
   ## The writer's standing I/O deadline, shared with its paired reader.
   ## Raises `BadOperation` for a closed or default-constructed writer.
   let c = w.core
@@ -628,16 +630,16 @@ proc renew*(w: var Writer; deadline: Deadline) {.raises.} =
 
 # ------------------------------------------------------------------ reading --
 
-proc buffered*(r: Reader): int {.inline.} =
+func buffered*(r: Reader): int {.inline.} =
   ## Decoded bytes not yet consumed.
   r.buf.len - r.pos
 
-proc peek*(r: Reader): openArray[char] =
+func peek*(r: Reader): openArray[char] =
   ## A view of the decoded bytes not yet consumed. No I/O or copying.
   ## Reader mutations invalidate the view.
   toOpenArray(r.buf, r.pos, r.buf.len - 1)
 
-proc consume*(r: var Reader; n: int) {.inline,
+func consume*(r: var Reader; n: int) {.inline,
     requires: n >= 0 and n <= r.buffered.} =
   ## Drop the first `n` bytes of `peek`, without I/O.
   r.pos += n
@@ -787,7 +789,7 @@ proc flush*(w: var Writer) {.passive, raises.} =
   if w.core == nil or w.finished: raise BadOperation
   push(w, false)
 
-proc scratch*(w: var Writer; n: int): var string {.raises.} =
+func scratch*(w: var Writer; n: int): var string {.raises.} =
   ## The writer's own buffer, resized to `n` bytes for a caller that
   ## serializes a head or a frame in place before `flush`. Nothing is copied,
   ## and nothing is allocated once the buffer has grown to `n`.
@@ -800,7 +802,7 @@ proc scratch*(w: var Writer; n: int): var string {.raises.} =
   w.buf.setLen n
   result = w.buf
 
-proc grow*(w: var Writer; n: int): var string {.raises.} =
+func grow*(w: var Writer; n: int): var string {.raises.} =
   ## The writer's buffer, `n` bytes longer, for a caller that serializes a
   ## head or a frame in place into its last `n` bytes. Nothing is copied, and
   ## nothing is allocated once the buffer has grown; the caller has to fill
@@ -891,7 +893,7 @@ type
     dec: Decoder
     done: bool
 
-proc gzipAdapter*(fmt = fmtGzip; level = 6): GzipAdapter =
+func gzipAdapter*(fmt = fmtGzip; level = 6): GzipAdapter =
   ## `fmtDetect` (gzip or zlib, recognised by header) is for reading only.
   GzipAdapter(fmt: fmt, reading: false, enc: initEncoder(fmt, level),
               dec: initDecoder(fmt), done: false)
@@ -951,7 +953,7 @@ proc openWriter*(sizeHint = 1024): Writer =
   c.data = newStringOfCap(sizeHint)
   result = initWriter(c)
 
-proc splitAddress(address: string; host: var string; port: var uint16) {.raises.} =
+func splitAddress(address: string; host: var string; port: var uint16) {.raises.} =
   let colon = address.rfind(':')
   if colon <= 0 or colon == address.len - 1: raise BadOperation
   host = address.substr(0, colon - 1)
@@ -963,7 +965,7 @@ proc splitAddress(address: string; host: var string; port: var uint16) {.raises.
     if p > 65535: raise BadOperation
   port = uint16(p)
 
-proc isIpLiteral(host: string): bool =
+func isIpLiteral(host: string): bool =
   result = host.len > 0
   for ch in host:
     if ch notin {'0'..'9', '.'}: return false
@@ -1094,7 +1096,7 @@ proc recordPipe*(capacity, recSize: int;
   c.ring = g
   result = (initReader(c), initWriter(c))
 
-proc hasRecordRing*(w: Writer; recSize: int): bool =
+func hasRecordRing*(w: Writer; recSize: int): bool =
   ## `w` is a `recordPipe` writer for `recSize` with nothing buffered and no
   ## adapter, so `writeRecord` may bypass it.
   result = false
@@ -1104,7 +1106,7 @@ proc hasRecordRing*(w: Writer; recSize: int): bool =
     result = g != nil and g.recSize == recSize and w.adapter == nil and
       w.buf.len == 0
 
-proc hasRecordRing*(r: Reader; recSize: int): bool =
+func hasRecordRing*(r: Reader; recSize: int): bool =
   ## Like the writer's: `readRecord` may bypass `r`.
   result = false
   let c = r.core
@@ -1113,7 +1115,7 @@ proc hasRecordRing*(r: Reader; recSize: int): bool =
     result = g != nil and g.recSize == recSize and r.adapter == nil and
       r.buffered == 0 and r.raw.len == 0
 
-proc recordRing(c: nil Core): Ring {.raises.} =
+func recordRing(c: nil Core): Ring {.raises.} =
   if c == nil: raise BadOperation
   let g = c.ring
   if g == nil: raise BadOperation
@@ -1142,15 +1144,15 @@ proc tryReadRecord*(r: Reader; p: pointer): bool {.raises.} =
   let g = recordRing(r.core)
   result = ringTryRead(g, p, g.recSize) == g.recSize
 
-proc isOpen*(r: Reader): bool =
+func isOpen*(r: Reader): bool =
   ## Neither closed nor default-constructed.
   result = r.core != nil
 
-proc isOpen*(w: Writer): bool =
+func isOpen*(w: Writer): bool =
   ## Neither closed, finished nor default-constructed.
   result = w.core != nil and not w.finished
 
-proc isPipe*(w: Writer): bool =
+func isPipe*(w: Writer): bool =
   ## `w` writes into a `pipe` or a `recordPipe`.
   let c = w.core
   result = c != nil and c.kind == ckPipe

@@ -193,7 +193,7 @@ type
     rawLimit: int     ## most encoded bytes allowed
     raw: int
 
-proc initContentDecoder*(coding: ContentCoding; limit: int): ContentDecoder =
+func initContentDecoder*(coding: ContentCoding; limit: int): ContentDecoder =
   ## `UnimplementedOperation` is the caller's to raise for `ceUnknown`
   ## before getting here: it is a 415 on a server and a failure on a client,
   ## and only the caller knows which it is.
@@ -220,7 +220,7 @@ proc add*(cd: var ContentDecoder; piece: openArray[char];
     if st == infOutputFull: raise ContentTooLong
     if st == infError: raise SyntaxError
 
-proc finish*(cd: ContentDecoder) {.raises.} =
+func finish*(cd: ContentDecoder) {.raises.} =
   ## The body has ended. `SyntaxError` when the coding had not: a compressed
   ## body cut short decodes to a prefix that looks like a whole, and the
   ## trailer check is the only thing that tells them apart.

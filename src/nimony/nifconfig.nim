@@ -262,7 +262,7 @@ proc initNifConfig*(baseDir: sink string): NifConfig =
                          # the normal compile path overrides from `--boundchecks` etc.
   )
 
-proc setTargetCPU*(config: var NifConfig; symbol: string): bool =
+func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## The CPU also decides how wide `int` is. It is not a separate question — a
   ## target whose `int` is not its word is a target nobody asked for — so naming
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
@@ -272,7 +272,7 @@ proc setTargetCPU*(config: var NifConfig; symbol: string): bool =
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
-proc setTargetOS*(config: var NifConfig; symbol: string): bool =
+func setTargetOS*(config: var NifConfig; symbol: string): bool =
   # `findOS`, not `nameToOS`: the first enum value is the bare-metal target now
   # (`osEmbedded`), so a typo must still be rejected rather than quietly
   # selecting it.

@@ -84,14 +84,14 @@ type
       ## `using`, or in a proc literal or proc type. Without the feature these
       ## are errors (v2 implies it).
 
-proc normalizeFeatureName(s: string): string =
+func normalizeFeatureName(s: string): string =
   result = newStringOfCap(s.len)
   for ch in s:
     if ch == '_': discard
     elif ch >= 'A' and ch <= 'Z': result.add chr(ord(ch) + (ord('a') - ord('A')))
     else: result.add ch
 
-proc parseFeatures*(s: string): set[Feature] =
+func parseFeatures*(s: string): set[Feature] =
   case normalizeFeatureName(s)
   # No "resemchoice": re-resolving an `ochoice` against the expansion site is
   # what makes an open symbol open, so it is unconditional now, not a mode.

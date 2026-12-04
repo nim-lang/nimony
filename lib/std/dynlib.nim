@@ -58,7 +58,7 @@ func `==`*(x: LibHandle, y: nil pointer): bool {.inline.} =
 func `==`*(x: nil pointer, y: LibHandle): bool {.inline.} =
   x == cast[pointer](y)
 
-proc raiseInvalidLibrary*(name: cstring) {.noinline, noreturn, raises.} =
+func raiseInvalidLibrary*(name: cstring) {.noinline, noreturn, raises.} =
   ## Raises `IOError` when a symbol is missing. Nim's `LibraryError` has no
   ## Nimony equivalent, so this uses the `ErrorCode` model.
   raise IOError

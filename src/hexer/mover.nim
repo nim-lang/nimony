@@ -273,7 +273,7 @@ const
     ## inheritance depth — never a read. `containsRoot` skips them for the same
     ## reason; the sibling scan in `afterNode` must too.
 
-proc classify(n: Cursor): NodeClass =
+func classify(n: Cursor): NodeClass =
   case n.stmtKind
   of BlockLikeKinds, AlwaysS: result = ncStmtList
   of RoutineKinds: result = ncRoutine

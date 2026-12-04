@@ -29,7 +29,7 @@ const
   VersionFile = slurp("../../doc/version.md")
     ## The file verbatim: version, whitespace, date.
 
-proc firstField(s: string): string =
+func firstField(s: string): string =
   ## Everything up to the first whitespace, i.e. the version number alone.
   ## Hand-rolled rather than `strutils.split`/`strip` so this module keeps its
   ## single `std/syncio` import — it is the one module the whole toolchain

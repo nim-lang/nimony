@@ -46,15 +46,15 @@ template tagEnum*(c: Cursor): TagEnum =
 
 # ── tag-class decoders ──────────────────────────────────────────────────────
 
-proc stmtKind*(c: Cursor): LengStmt {.inline.} =
+func stmtKind*(c: Cursor): LengStmt {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengStmt(e): cast[LengStmt](e) else: NoStmt
 
-proc exprKind*(c: Cursor): LengExpr {.inline.} =
+func exprKind*(c: Cursor): LengExpr {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengExpr(e): cast[LengExpr](e) else: NoExpr
 
-proc isPlatformTest*(c: Cursor): bool {.inline.} =
+func isPlatformTest*(c: Cursor): bool {.inline.} =
   ## `(defined "linux" "bsd")`: Leng's platform test (see leng-spec.md,
   ## "Platform facts"). An `ite` whose condition is one is collapsed by the
   ## code generator to the arm `platformTestHolds` picks.
@@ -83,28 +83,28 @@ proc platformArm*(ite: Cursor; facts: openArray[string]; arm: var Cursor): bool 
   arm = x
   result = true
 
-proc pragmaKind*(c: Cursor): LengPragma {.inline.} =
+func pragmaKind*(c: Cursor): LengPragma {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengPragma(e): cast[LengPragma](e) else: NoPragma
 
-proc substructureKind*(c: Cursor): LengOther {.inline.} =
+func substructureKind*(c: Cursor): LengOther {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengOther(e): cast[LengOther](e) else: NoSub
 
-proc typeKind*(c: Cursor): LengType {.inline.} =
+func typeKind*(c: Cursor): LengType {.inline.} =
   if c.kind == DotToken: return VoidT       # an empty type slot reads as void
   let e = tagEnumOf(c)
   if rawTagIsLengType(e): cast[LengType](e) else: NoType
 
-proc symKind*(c: Cursor): LengSym {.inline.} =
+func symKind*(c: Cursor): LengSym {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengSym(e): cast[LengSym](e) else: NoSym
 
-proc typeQual*(c: Cursor): LengTypeQualifier {.inline.} =
+func typeQual*(c: Cursor): LengTypeQualifier {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsLengTypeQualifier(e): cast[LengTypeQualifier](e) else: NoQualifier
 
-proc callConvKind*(c: Cursor): CallConv {.inline.} =
+func callConvKind*(c: Cursor): CallConv {.inline.} =
   let e = tagEnumOf(c)
   if rawTagIsCallConv(e): cast[CallConv](e) else: NoCallConv
 
@@ -136,7 +136,7 @@ type
   TypeDecl* = object
     name*, pragmas*, body*: Cursor
 
-proc asTypeDeclImpl(n: var Cursor): TypeDecl =
+func asTypeDeclImpl(n: var Cursor): TypeDecl =
   ## Reads child positions; advances `n` past the (type) scope close.
   assert n.stmtKind == TypeS
   n.into:
@@ -147,18 +147,18 @@ proc asTypeDeclImpl(n: var Cursor): TypeDecl =
     result.body = n
     skip n  # consume body so the into-epilogue closes the scope cleanly
 
-proc asTypeDecl*(n: Cursor): TypeDecl =
+func asTypeDecl*(n: Cursor): TypeDecl =
   var n = n
   asTypeDeclImpl(n)  # local cursor is dropped on return
 
-proc takeTypeDecl*(n: var Cursor): TypeDecl =
+func takeTypeDecl*(n: var Cursor): TypeDecl =
   asTypeDeclImpl(n)  # advances `n` past the close
 
 type
   FieldDecl* = object
     name*, pragmas*, typ*: Cursor
 
-proc takeFieldDecl*(n: var Cursor): FieldDecl =
+func takeFieldDecl*(n: var Cursor): FieldDecl =
   assert n.substructureKind == FldU
   n.into:
     result = FieldDecl(name: n)
@@ -174,13 +174,13 @@ type
     body*: Cursor    ## the branch's anonymous `(object ...)`, or `.` if it
                      ## declares no fields (`of x: nil`)
 
-proc isUnionBranch*(n: Cursor): bool {.inline.} =
+func isUnionBranch*(n: Cursor): bool {.inline.} =
   ## True if `n` is a discriminated-union branch, i.e. a case object lowered by
   ## hexer rather than the untagged `{.union.}` form. The two shapes never mix,
   ## so testing the child tag is enough - see `doc/leng-spec.md`, UnionBranch.
   n.substructureKind in {OfU, ElseU}
 
-proc takeUnionBranch*(n: var Cursor): UnionBranch =
+func takeUnionBranch*(n: var Cursor): UnionBranch =
   ## Read a `(of RANGES BODY)` / `(else BODY)` branch and advance past it.
   ## Callers that only need the fields use `result.body`; debug info also reads
   ## `result.ranges` to name the branch after its discriminant values.
@@ -199,7 +199,7 @@ proc takeUnionBranch*(n: var Cursor): UnionBranch =
     result.body = n
     skip n
 
-proc asUnionBranch*(n: Cursor): UnionBranch =
+func asUnionBranch*(n: Cursor): UnionBranch =
   var n = n
   takeUnionBranch(n)  # local cursor is dropped on return
 
@@ -207,7 +207,7 @@ type
   ParamDecl* = object
     name*, pragmas*, typ*: Cursor
 
-proc takeParamDecl*(n: var Cursor): ParamDecl =
+func takeParamDecl*(n: var Cursor): ParamDecl =
   assert n.substructureKind == ParamU
   n.into:
     result = ParamDecl(name: n)
@@ -221,7 +221,7 @@ type
   ProcType* = object
     params*, returnType*, pragmas*: Cursor
 
-proc takeProcType*(n: var Cursor): ProcType =
+func takeProcType*(n: var Cursor): ProcType =
   if n.typeKind == ParamsT:
     # Already inside a (proc/proctype) scope; the caller entered. Read the
     # remaining sibling cursors without entering a new scope.
@@ -253,7 +253,7 @@ type
   ProcDecl* = object
     name*, params*, returnType*, pragmas*, body*: Cursor
 
-proc takeProcDecl*(n: var Cursor): ProcDecl =
+func takeProcDecl*(n: var Cursor): ProcDecl =
   assert n.stmtKind == ProcS
   n.into:
     result = ProcDecl(name: n)
@@ -271,7 +271,7 @@ type
   VarDecl* = object
     name*, pragmas*, typ*, value*: Cursor
 
-proc takeVarDecl*(n: var Cursor): VarDecl =
+func takeVarDecl*(n: var Cursor): VarDecl =
   assert n.stmtKind in {GvarS, TvarS, VarS, ConstS}
   n.into:
     result = VarDecl(name: n)
@@ -330,7 +330,7 @@ template loopInto*(c: var Cursor; expected: LengTagKind; body: untyped) {.tagDis
 
 # ── control-flow shapes ─────────────────────────────────────────────────────
 
-proc twoWayParts*(c: Cursor; cond, thenArm, elseArm: var Cursor): bool =
+func twoWayParts*(c: Cursor; cond, thenArm, elseArm: var Cursor): bool =
   ## The parts of a two-way conditional: Leng's `(ite C T E|.)`, or the legacy
   ## `(if (elif C T) [(else E)])` with a single one-statement `elif`. `elseArm` is
   ## a `DotToken` cursor or nil when there is no else-branch. False for any other

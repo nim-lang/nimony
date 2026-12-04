@@ -65,7 +65,7 @@ const
     ## The order a dynamic header lists code-length code lengths in: the ones
     ## most likely to be zero last, so they can be left off.
 
-proc reverseBits(code, len: int): int {.inline.} =
+func reverseBits(code, len: int): int {.inline.} =
   ## Huffman codes are defined most-significant bit first but packed into a
   ## stream that is read least-significant bit first.
   result = 0
@@ -74,10 +74,10 @@ proc reverseBits(code, len: int): int {.inline.} =
     result = (result shl 1) or (c and 1)
     c = c shr 1
 
-proc log2floor(x: int): int {.inline.} =
+func log2floor(x: int): int {.inline.} =
   31 - leadingZeroBits(uint32(x))
 
-proc lengthSymbol(mlen: int): int =
+func lengthSymbol(mlen: int): int =
   ## The length code for a match of `mlen`, from the shape of `LenBase`: four
   ## codes per extra bit, so the code is the bit length plus the two bits
   ## under the top one.
@@ -88,7 +88,7 @@ proc lengthSymbol(mlen: int): int =
     let hb = log2floor(x)
     result = 257 + 4 * (hb - 1) + ((x shr (hb - 2)) and 3)
 
-proc distSymbol(dist: int): int =
+func distSymbol(dist: int): int =
   ## The distance code, by the same argument with two codes per extra bit.
   let x = dist - 1
   if x < 4: result = x
@@ -187,33 +187,33 @@ proc build(h: var Huff; lens: openArray[int]): bool =
     code = code shl 1
   result = true
 
-proc fill(br: var BitReader) {.inline.} =
+func fill(br: var BitReader) {.inline.} =
   while br.bitcnt <= 56 and br.ip < br.inp.len:
     br.bitbuf = br.bitbuf or (uint64(ord(br.inp[br.ip])) shl br.bitcnt)
     inc br.ip
     br.bitcnt += 8
 
-proc needBits(br: var BitReader; n: int): bool {.inline.} =
+func needBits(br: var BitReader; n: int): bool {.inline.} =
   if br.bitcnt < n: fill(br)
   result = br.bitcnt >= n
 
-proc getBits(br: var BitReader; n: int): int {.inline.} =
+func getBits(br: var BitReader; n: int): int {.inline.} =
   ## `n` bits that `needBits` has vouched for.
   result = int(br.bitbuf and ((1'u64 shl n) - 1'u64))
   br.bitbuf = br.bitbuf shr n
   br.bitcnt -= n
 
-proc checkpoint(br: BitReader): Checkpoint {.inline.} =
+func checkpoint(br: BitReader): Checkpoint {.inline.} =
   Checkpoint(ip: br.ip, bitbuf: br.bitbuf, bitcnt: br.bitcnt)
 
-proc restore(br: var BitReader; cp: Checkpoint) {.inline.} =
+func restore(br: var BitReader; cp: Checkpoint) {.inline.} =
   ## Valid because bits only ever enter `bitbuf` from `inp[ip]` onwards: a
   ## saved `ip` and the bits that were ahead of it are the whole position.
   br.ip = cp.ip
   br.bitbuf = cp.bitbuf
   br.bitcnt = cp.bitcnt
 
-proc decodeSlow(br: var BitReader; h: Huff): int =
+func decodeSlow(br: var BitReader; h: Huff): int =
   ## One code, a bit at a time against the counts (`puff.c`'s method). Only
   ## reached for codes longer than `FastBits`, or near the end of the input.
   var code = 0
@@ -232,7 +232,7 @@ proc decodeSlow(br: var BitReader; h: Huff): int =
     code = code shl 1
   result = SymBad
 
-proc decodeSym(br: var BitReader; h: Huff): int {.inline.} =
+func decodeSym(br: var BitReader; h: Huff): int {.inline.} =
   fill(br)
   let e = int(h.fast[int(br.bitbuf and uint64(FastMask))])
   if e != 0:
@@ -248,7 +248,7 @@ proc decodeSym(br: var BitReader; h: Huff): int {.inline.} =
   else:
     result = decodeSlow(br, h)
 
-proc initInflater*(): Inflater =
+func initInflater*(): Inflater =
   Inflater(br: BitReader(inp: "", ip: 0, bitbuf: 0'u64, bitcnt: 0),
            stage: stBlockHead, final: false, storedLeft: 0,
            copyLeft: 0, copyDist: 0, win: newString(WSize), total: 0,
@@ -322,7 +322,7 @@ proc readDynamic(s: var Inflater): int =
   if not build(s.dist, toOpenArray(lens, hlit, hlit + hdist - 1)): return -1
   result = 1
 
-proc emit(s: var Inflater; dest: var string; c: char) {.inline.} =
+func emit(s: var Inflater; dest: var string; c: char) {.inline.} =
   s.win[s.total and WMask] = c
   inc s.total
   dest.add c
@@ -439,13 +439,13 @@ proc inflate*(s: var Inflater; dest: var string;
         s.copyLeft = mlen
         s.copyDist = dist
 
-proc isDone*(s: Inflater): bool {.inline.} = s.stage == stDone
+func isDone*(s: Inflater): bool {.inline.} = s.stage == stDone
 
-proc produced*(s: Inflater): int {.inline.} =
+func produced*(s: Inflater): int {.inline.} =
   ## Bytes decoded over the whole stream so far.
   s.total
 
-proc takeRest*(s: var Inflater): string =
+func takeRest*(s: var Inflater): string =
   ## Once `inflate` has answered `infDone`: the input that came after the
   ## stream — a container's trailer, or whatever follows that. The bits left
   ## in the last byte are padding and are dropped.
@@ -499,7 +499,7 @@ type
     bitcnt: int
     done: bool
 
-proc initDeflater*(level = 6): Deflater =
+func initDeflater*(level = 6): Deflater =
   ## `level` trades speed for size as zlib's does: `0` stores, `1` is
   ## fastest, `9` tries hardest. `6` is what everybody's default means.
   let lv = if level < 0: 6 elif level > 9: 9 else: level
@@ -519,7 +519,7 @@ proc initDeflater*(level = 6): Deflater =
 
 # -------------------------------------------------------------- bits out --
 
-proc putBits(s: var Deflater; dest: var string; v: int; n: int) {.inline.} =
+func putBits(s: var Deflater; dest: var string; v: int; n: int) {.inline.} =
   s.bitbuf = s.bitbuf or (uint64(v) shl s.bitcnt)
   s.bitcnt += n
   while s.bitcnt >= 8:
@@ -527,7 +527,7 @@ proc putBits(s: var Deflater; dest: var string; v: int; n: int) {.inline.} =
     s.bitbuf = s.bitbuf shr 8
     s.bitcnt -= 8
 
-proc alignByte(s: var Deflater; dest: var string) {.inline.} =
+func alignByte(s: var Deflater; dest: var string) {.inline.} =
   if s.bitcnt > 0:
     dest.add char(int(s.bitbuf and 0xFF'u64))
     s.bitbuf = 0'u64
@@ -535,19 +535,19 @@ proc alignByte(s: var Deflater; dest: var string) {.inline.} =
 
 # ------------------------------------------------------------- matching ---
 
-proc hashAt(buf: string; p: int): int {.inline.} =
+func hashAt(buf: string; p: int): int {.inline.} =
   let x = uint32(ord(buf[p])) or (uint32(ord(buf[p + 1])) shl 8) or
           (uint32(ord(buf[p + 2])) shl 16)
   result = int((x * 2654435761'u32) shr (32 - HashBits))
 
-proc insert(s: var Deflater; p: int) {.inline.} =
+func insert(s: var Deflater; p: int) {.inline.} =
   if p + MinMatch <= s.buf.len:
     let h = hashAt(s.buf, p)
     let a = s.base + p
     s.prev[a and WMask] = s.head[h]
     s.head[h] = uint32(uint(a + 1) and 0xFFFF_FFFF'u)
 
-proc findMatch(s: Deflater; p: int; bestLen, bestDist: var int) =
+func findMatch(s: Deflater; p: int; bestLen, bestDist: var int) =
   ## The longest earlier occurrence of what starts at `p`, walking at most
   ## `maxChain` candidates. `bestLen` stays below `MinMatch` when there is
   ## none worth having.
@@ -577,16 +577,16 @@ proc findMatch(s: Deflater; p: int; bestLen, bestDist: var int) =
     cand = s.prev[(s.base + q) and WMask]
     dec chain
 
-proc addLiteral(s: var Deflater; c: char) {.inline.} =
+func addLiteral(s: var Deflater; c: char) {.inline.} =
   s.toks.add uint32(ord(c))
   inc s.litFreq[ord(c)]
 
-proc addMatch(s: var Deflater; mlen, dist: int) {.inline.} =
+func addMatch(s: var Deflater; mlen, dist: int) {.inline.} =
   s.toks.add (uint32(mlen) shl 16) or uint32(dist)
   inc s.litFreq[lengthSymbol(mlen)]
   inc s.distFreq[distSymbol(dist)]
 
-proc tokenize(s: var Deflater; stop: int): int =
+func tokenize(s: var Deflater; stop: int): int =
   ## Turn `buf[pos ..< stop]` into tokens. A match may run past `stop` into
   ## the input after it, so the answer is where tokenizing actually ended.
   var p = s.pos
@@ -736,7 +736,7 @@ proc fixedCodes(): BlockCodes =
   makeCodes(result.litLen, result.litCode)
   makeCodes(result.distLen, result.distCode)
 
-proc dataBits(s: Deflater; c: BlockCodes): int =
+func dataBits(s: Deflater; c: BlockCodes): int =
   ## The size of the block's symbols under `c`, extra bits included.
   result = 0
   for i in 0..285: result += s.litFreq[i] * c.litLen[i]
@@ -814,7 +814,7 @@ proc writeHeader(s: var Deflater; dest: var string; h: DynHeader) =
     elif sym == 17: putBits(s, dest, x shr 8, 3)
     elif sym == 18: putBits(s, dest, x shr 8, 7)
 
-proc writeTokens(s: var Deflater; dest: var string; c: BlockCodes) =
+func writeTokens(s: var Deflater; dest: var string; c: BlockCodes) =
   for i in 0..<s.toks.len:
     let t = s.toks[i]
     if t < 256'u32:
@@ -833,7 +833,7 @@ proc writeTokens(s: var Deflater; dest: var string; c: BlockCodes) =
       if de > 0: putBits(s, dest, dist - DistBase[ds], de)
   putBits(s, dest, c.litCode[256], c.litLen[256])
 
-proc writeStored(s: var Deflater; dest: var string; a, b: int; final: bool) =
+func writeStored(s: var Deflater; dest: var string; a, b: int; final: bool) =
   ## `buf[a ..< b]` as stored blocks of at most 65535 bytes each.
   var p = a
   while true:
@@ -877,7 +877,7 @@ proc emitBlock(s: var Deflater; dest: var string; a, b: int; final: bool) =
   for i in 0..<s.litFreq.len: s.litFreq[i] = 0
   for i in 0..<s.distFreq.len: s.distFreq[i] = 0
 
-proc slide(s: var Deflater) =
+func slide(s: var Deflater) =
   ## Drop what no match can reach any more. Only once a whole window's worth
   ## has piled up, so the copy is paid once per `WSize` bytes, not per call.
   let drop = s.pos - WSize
@@ -943,7 +943,7 @@ proc finish*(s: var Deflater; dest: var string) =
   ## End the stream. Nothing may be compressed after this.
   if not s.done: process(s, dest, fmFinal)
 
-proc isFinished*(s: Deflater): bool {.inline.} = s.done
+func isFinished*(s: Deflater): bool {.inline.} = s.done
 
 # ------------------------------------------------------------- one shot ---
 

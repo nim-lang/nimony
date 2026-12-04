@@ -113,7 +113,7 @@ func inSignatureCheck*(t: ToplevelEntries; s: SymId): bool =
     false
 
 when defined(nimony):
-  proc `[]`*(t: ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
+  func `[]`*(t: ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
     t.entries[t.bySymId.getOrDefault(s)]
 else:
   proc `[]`*(t: ToplevelEntries; s: SymId): lent ToplevelEntry {.inline.} =
@@ -122,7 +122,7 @@ else:
   proc `[]`*(t: var ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
     t.entries[t.bySymId[s]]
 
-proc `[]=`*(t: var ToplevelEntries; s: SymId; entry: sink ToplevelEntry) =
+func `[]=`*(t: var ToplevelEntries; s: SymId; entry: sink ToplevelEntry) =
   ## Add or update an entry with a SymId key.
   if t.bySymId.hasKey(s):
     t.entries[t.bySymId.getOrDefault(s)] = entry

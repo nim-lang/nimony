@@ -34,7 +34,7 @@ proc toParse(config: NifConfig; nimFile: string; std: bool): Parse =
   Parse(nimFile: nimFile, std: std, shared: shared,
         output: parsedPath(dir, moduleSuffix(nimFile, config), shared))
 
-proc depsOf(p: Parse): string = p.output.changeFileExt(".deps.nif")
+func depsOf(p: Parse): string = p.output.changeFileExt(".deps.nif")
 
 proc isFresh(p: Parse; parser: string): bool =
   ## `deps.execNifler`'s rule for skipping the parser.

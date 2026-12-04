@@ -104,7 +104,7 @@ proc mentions(n: Cursor; s: SymId): bool =
   else:
     result = isSym(n, s)
 
-proc binaryOperands(n: Cursor; a, b: var Cursor): bool =
+func binaryOperands(n: Cursor; a, b: var Cursor): bool =
   ## `(op A B)`, exactly two operands and no type child.
   var c = n.childCursor
   result = false
@@ -145,7 +145,7 @@ proc parseTest(d: var DetectedLoop) =
       d.stop = b
   else: discard
 
-proc lastStmt(n: Cursor): Cursor =
+func lastStmt(n: Cursor): Cursor =
   ## The statement `n` ends with, seen through `(stmts …)`/`(scope …)`; nil
   ## when that ends in an empty one.
   result = n

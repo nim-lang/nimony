@@ -1748,7 +1748,7 @@ proc emitDispatcher(c: var Context; arms: seq[ExceptArm]; frame: TryFrame;
   ## In a `try` expression sem tags an arm that yields the value `(expr …)`;
   ## such an arm, and the dispatcher around it, stay `(expr …)` so that xelim
   ## assigns their value to the `try`'s temporary.
-  proc bodyTag(arm: ExceptArm): TagId =
+  func bodyTag(arm: ExceptArm): TagId =
     TagId(if arm.bodyStart.exprKind == ExprX: ExprTagId else: StmtsTagId)
   inc c.tmpCounter
   let errSym = pool.symId("`err." & $c.tmpCounter)

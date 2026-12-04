@@ -95,13 +95,13 @@ when defined(posix):
   # Header macros reimplemented from the file-type bits, identical across
   # the supported ABIs.
   template fileType(m: Mode): uint32 = uint32(m) and 0o170000'u32 # S_IFMT
-  proc S_ISBLK*(m: Mode): bool = fileType(m) == 0o060000'u32
-  proc S_ISCHR*(m: Mode): bool = fileType(m) == 0o020000'u32
-  proc S_ISDIR*(m: Mode): bool = fileType(m) == 0o040000'u32
-  proc S_ISFIFO*(m: Mode): bool = fileType(m) == 0o010000'u32
-  proc S_ISREG*(m: Mode): bool = fileType(m) == 0o100000'u32
-  proc S_ISLNK*(m: Mode): bool = fileType(m) == 0o120000'u32
-  proc S_ISSOCK*(m: Mode): bool = fileType(m) == 0o140000'u32
+  func S_ISBLK*(m: Mode): bool = fileType(m) == 0o060000'u32
+  func S_ISCHR*(m: Mode): bool = fileType(m) == 0o020000'u32
+  func S_ISDIR*(m: Mode): bool = fileType(m) == 0o040000'u32
+  func S_ISFIFO*(m: Mode): bool = fileType(m) == 0o010000'u32
+  func S_ISREG*(m: Mode): bool = fileType(m) == 0o100000'u32
+  func S_ISLNK*(m: Mode): bool = fileType(m) == 0o120000'u32
+  func S_ISSOCK*(m: Mode): bool = fileType(m) == 0o140000'u32
 
   # C size_t must not be declared as int when another binding includes
   # sys/mman.h in the same C unit.
@@ -202,19 +202,19 @@ when defined(posix):
 
   when not defined(illumos):
     # sys/wait.h status macros, reimplemented natively.
-    proc WEXITSTATUS*(s: cint): cint = (s and 0xff00) shr 8
-    proc WTERMSIG*(s: cint): cint = s and 0x7f
-    proc WSTOPSIG*(s: cint): cint = WEXITSTATUS(s)
-    proc WIFEXITED*(s: cint): bool = WTERMSIG(s) == 0
-    proc WIFSTOPPED*(s: cint): bool = (s and 0xff) == 0x7f
+    func WEXITSTATUS*(s: cint): cint = (s and 0xff00) shr 8
+    func WTERMSIG*(s: cint): cint = s and 0x7f
+    func WSTOPSIG*(s: cint): cint = WEXITSTATUS(s)
+    func WIFEXITED*(s: cint): bool = WTERMSIG(s) == 0
+    func WIFSTOPPED*(s: cint): bool = (s and 0xff) == 0x7f
     when defined(freebsd):
       # FreeBSD reports a continued child as SIGCONT, not a terminating signal.
       proc WIFCONTINUED*(s: cint): bool = s == SIGCONT
       proc WIFSIGNALED*(s: cint): bool =
         WTERMSIG(s) != 0x7f and WTERMSIG(s) != 0 and s != SIGCONT
     else:
-      proc WIFSIGNALED*(s: cint): bool = (cast[int8]((s and 0x7f) + 1) shr 1) > 0
-      proc WIFCONTINUED*(s: cint): bool = s == WCONTINUED
+      func WIFSIGNALED*(s: cint): bool = (cast[int8]((s and 0x7f) + 1) shr 1) > 0
+      func WIFCONTINUED*(s: cint): bool = s == WCONTINUED
 
   # Use plain C char for execve's char** (cstring uses unsigned char*).
   type CChar* {.importc: "char", nodecl.} = int8

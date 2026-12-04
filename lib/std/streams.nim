@@ -385,7 +385,7 @@ type
                   ## This is updated when calling `writeLine` etc.
     pos: int
 
-proc ssAtEnd(s: Stream): bool {.nimcall, raises, tags: [].} =
+func ssAtEnd(s: Stream): bool {.nimcall, raises, tags: [].} =
   var ss = StringStream(s)
   result = ss.pos >= ss.data.len
 
@@ -398,7 +398,7 @@ proc ssSetPosition(s: Stream; pos: int) {.nimcall, raises, tags: [].} =
   else:
     ss.pos = pos
 
-proc ssGetPosition(s: Stream): int {.nimcall, raises, tags: [].} =
+func ssGetPosition(s: Stream): int {.nimcall, raises, tags: [].} =
   var ss = StringStream(s)
   result = ss.pos
 
@@ -462,7 +462,7 @@ proc ssClose(s: Stream) {.nimcall, raises,
   var ss = StringStream(s)
   ss.data = ""
 
-proc newStringStream*(s: sink string = ""): StringStream =
+func newStringStream*(s: sink string = ""): StringStream =
   ## Creates a new stream from the string `s`.
   result = StringStream(data: s, pos: 0,
     closeImpl: ssClose,
@@ -540,7 +540,7 @@ proc fsReadLine(s: Stream; line: var string): bool {.nimcall, raises,
                                                      tags: [ReadIOEffect].} =
   result = readLine(FileStream(s).f, line)
 
-proc newFileStream*(f: File): FileStream =
+func newFileStream*(f: File): FileStream =
   ## Creates a new stream from the file `f`.
   result = FileStream(
     f: f,

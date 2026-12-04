@@ -813,6 +813,9 @@ else:
   template defaultPool(): Pool = nil
   template defaultTags(): TagPool = nil
 
+# Deliberately procs: under `-d:nimonyPlugin` these consult the plugin's
+# fallback pools, which are module-level state. Keep them explicit until the
+# plugin-state design replaces the fallback globals.
 proc pool*(c: Cursor): Pool {.inline.} =
   ## Literals pool the cursor's underlying buffer was built against, or the
   ## plugin build's default (`nil` everywhere else) when it carries none.
@@ -860,7 +863,7 @@ else:
   proc `=destroy`*(c: var Cursor) {.inline.} =
     if c.owner != nil: decRcAndFree(c.owner)
 
-proc `=wasMoved`*(c: var Cursor) {.inline.} =
+func `=wasMoved`*(c: var Cursor) {.inline.} =
   c.owner = nil
   c.p = nil
   c.rem = 0
@@ -1085,6 +1088,8 @@ func strEquals*(c: Cursor; pool: Pool; s: openArray[char]): bool {.inline.} =
 # that outlives the program. Passed as an argument the same field is borrowed and
 # costs nothing, so the branch is written here where the value is consumed
 # immediately. Same reasoning as `escapeTagOf`; measured together on nifbench.
+# Deliberately procs: under `-d:nimonyPlugin` they fall back to the module-level
+# pool globals, which the effect model cannot see.
 proc strVal*(c: Cursor): string {.inline.} =
   when defined(nimonyPlugin):
     if c.owner != nil and c.owner.pool != nil: strVal(c, c.owner.pool)
@@ -1428,7 +1433,7 @@ type
     tags*: TagPool                # tags (typically per-adapter)
 
 proc `=copy`(dest: var TokenBuf; src: TokenBuf) {.error.}
-proc `=wasMoved`(dest: var TokenBuf) {.nodestroy, inline.} =
+func `=wasMoved`(dest: var TokenBuf) {.nodestroy, inline.} =
   # `nodestroy`: this hook establishes the moved-from state and may run on
   # uninitialized storage (Nimony does not zero-init `result`), so the field
   # writes below must be raw stores — never destroy the prior (garbage) value.
@@ -1480,6 +1485,8 @@ template requirePools*(b: var TokenBuf) =
   assert b.pool != nil, "TokenBuf has no literals pool"
   assert b.tags != nil, "TokenBuf has no tag pool"
 
+# Deliberately a proc: the host allocator is a side effect even though
+# Nimony's allocation effect is allowed in a `func`.
 proc createTokenBuf*(cap = 16; sharedPool: Pool = nil;
                      sharedTags: TagPool = nil): TokenBuf =
   ## Mint a new buffer. Pass `sharedPool` to thread a single literals
@@ -2052,6 +2059,8 @@ func peekPastEnd*(n: Cursor): Cursor =
   result = n
   result.rem = high(int)
 
+# Deliberately a proc: under `-d:nimonyPlugin` it compares against the
+# module-level fallback pools when the cursor carries none.
 proc sharesPools*(c: Cursor; p: Pool; t: TagPool): bool {.inline.} =
   ## `p == c.pool and t == c.tags`, without materializing either of the cursor's
   ## pools. `pool`/`tags` return a `ref` by value, which is an owned temporary —

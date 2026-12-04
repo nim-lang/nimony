@@ -719,7 +719,7 @@ type
     value: uint64                    ## the constant, masked to `size` bytes
     leaves: Leaves
 
-proc hasLayoutPragma(pragmas: Cursor): bool =
+func hasLayoutPragma(pragmas: Cursor): bool =
   ## Pragmas that move fields away from C's natural layout, or that hand the
   ## layout to a C header we cannot see.
   result = false

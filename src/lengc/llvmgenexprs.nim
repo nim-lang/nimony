@@ -11,7 +11,7 @@
 # Generates LLVM IR for expressions. Each expression returns an LLValue
 # and may emit LLInstr instructions to the current block.
 
-proc zeroVal(typ: LLType): LLValue {.inline.} =
+func zeroVal(typ: LLType): LLValue {.inline.} =
   if typ != nil and typ.kind == llPtr: llNull(typ) else: llIntTextC("0", typ)
 
 func isFloatType(t: LLType): bool {.inline.} =
@@ -316,7 +316,7 @@ proc genAtomicCall(c: var LLVMCode; externName: string; args: seq[LLValue];
                      callRetType: retType, callArgs: args)
       result = res
 
-proc sizeToI64(c: var LLVMCode; v: LLValue): LLValue =
+func sizeToI64(c: var LLVMCode; v: LLValue): LLValue =
   ## The `llvm.mem*` intrinsics take an `i64` length; a Leng size expression
   ## is whatever integer the target's `int` is. Sizes are never negative, so a
   ## narrower one zero-extends.
@@ -403,7 +403,7 @@ const
     "__builtin_expect"
   ]
 
-proc genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
+func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
     retType: LLType; result: var LLValue) =
   let isI32 = retType.kind == llInt and retType.intBits == 32
   template callIntrinsic(iname: string; rtype: LLType): LLValue =
@@ -822,7 +822,7 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
       gepType = genTypeLLVMReadOnly(c, curType)
   result = genFieldPtrLLVM(c, curBody, fldSym, gepType, gepTarget).withType(c.prim.ptrT)
 
-proc isAddressableExpr(n: Cursor): bool {.inline.} =
+func isAddressableExpr(n: Cursor): bool {.inline.} =
   ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
   ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
   case n.exprKind

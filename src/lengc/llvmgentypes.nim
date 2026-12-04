@@ -358,7 +358,7 @@ proc genUnionBodyLLVM(c: var LLVMCode; n: var Cursor): LLType =
       fields.add LLStructField(typ: newLLArrayType(paddingBytes, c.prim.i8))
   result = newLLStructType(fields)
 
-proc flushBitfieldAccum(fields: var seq[LLType]; bitfieldAccum: var int64) =
+func flushBitfieldAccum(fields: var seq[LLType]; bitfieldAccum: var int64) =
   if bitfieldAccum > 0:
     var storeBits = 8
     while storeBits < bitfieldAccum: storeBits *= 2

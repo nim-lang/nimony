@@ -342,7 +342,7 @@ type
       ## owned `ref`.
     live: bool
 
-proc `=wasMoved`*(m: var HttpMsg) {.nodestroy, inline.} =
+func `=wasMoved`*(m: var HttpMsg) {.nodestroy, inline.} =
   ## `.nodestroy`: the buffer has been handed to the destination, so clearing
   ## this one must not run its destructor. Without this hook `live` would
   ## survive the move and a moved-from message would claim to own a buffer it

@@ -351,6 +351,8 @@ else:
 
 proc getCurrentEncoding*(uiApp = false): string =
   ## Retrieves the current encoding. On Unix, "UTF-8" is always returned.
+  ## Deliberately a `proc`: the Windows branch queries the OS code page through
+  ## side-effecting Win32 calls; only the POSIX branch is a constant.
   ## The `uiApp` parameter is Windows specific. If true, the UI's code-page
   ## is returned, if false, the Console's code-page is returned.
   when defined(windows):

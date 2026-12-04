@@ -501,7 +501,7 @@ proc trStmtCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 
-proc transparentExpr(n: Cursor): bool
+func transparentExpr(n: Cursor): bool
 
 func condNodeSafe(n: Cursor): bool =
   var n = n
@@ -683,7 +683,7 @@ proc addLab(dest: var TokenBuf; lab: SymId; info: NifLineInfo) =
   copyIntoKind dest, LabS, info:
     dest.addSymDef lab, info
 
-proc transparentExpr(n: Cursor): bool =
+func transparentExpr(n: Cursor): bool =
   ## `(expr val)` with exactly one son — what `!=`, `>=`, `notin`, … expand to.
   ## A multi-son `(expr (stmts …) val)` carries statements and is a leaf.
   if n.kind != TagLit or n.exprKind != ExprX: return false

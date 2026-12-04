@@ -3,7 +3,7 @@
 # All forward-declared procs in that file are defined here.
 
 # Mapping from NIF tags to NimNodeKind
-proc tagToNimNodeKind(tag: string): NimNodeKind =
+func tagToNimNodeKind(tag: string): NimNodeKind =
   case tag
   of "call": nnkCall
   of "cmd": nnkCommand
@@ -106,7 +106,7 @@ proc tagToNimNodeKind(tag: string): NimNodeKind =
   of "err": nnkError
   else: nnkNone
 
-proc nimNodeKindToTag(k: NimNodeKind): string =
+func nimNodeKindToTag(k: NimNodeKind): string =
   case k
   of nnkNone, nnkEmpty: "."  # dot token
   of nnkIdent: ""  # handled as ident token

@@ -52,7 +52,7 @@ type
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
 
-proc hasScaledIndex*(cpu: string): bool =
+func hasScaledIndex*(cpu: string): bool =
   ## x86 and ARM address `[base + index*size]` in one operand (Thumb-2 as
   ## `[rn, rm, lsl #n]`); RISC-V, MIPS, AVR and the rest add first.
   cpu in ["i386", "amd64", "arm32", "arm64"]
@@ -89,7 +89,7 @@ type
     vectorized*: int
     memOps*: set[IntrinsicOp]                 ## the mem rows memidioms emitted
 
-proc extractModuleSuffix(filename: string): string =
+func extractModuleSuffix(filename: string): string =
   ## Pure copy of `nifreader.extractModuleSuffix` (basename up to the first
   ## `.`), reimplemented here so this module need not pull the nifcursors world
   ## in just for one string helper.
@@ -135,7 +135,7 @@ const
     ## scalarization run splits one aggregate layer, leaving a field that is
     ## itself an object as a new local for the next run. Both run every round.
 
-proc mutated(f: var Fixpoint) {.inline.} =
+func mutated(f: var Fixpoint) {.inline.} =
   ## The body changed: every stage has something new to look at.
   f.changed = true
   f.clean = {}
@@ -246,7 +246,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   if passOn("coldguards"):
     discard runColdGuards(buf, summaries, m, params, isVoid)
 
-proc isAssemblerProc(pragmas: Cursor): bool =
+func isAssemblerProc(pragmas: Cursor): bool =
   ## An `{.assembler.}` body is a one-to-one transcription of machine code
   ## whose locals are pinned to registers, so the passes' view of it is wrong:
   ## copy propagation, for one, cannot see that a write to `rdx` clobbers

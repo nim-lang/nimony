@@ -8,7 +8,7 @@
 
 import std/[os, strutils, syncio, parseopt]
 
-proc parseCmdArg(c: string; i: int; a: var string): int =
+func parseCmdArg(c: string; i: int; a: var string): int =
   # eat all delimiting whitespace
   var i = i
   while i < c.len and c[i] in {' ', '\t', '\l', '\r'}: inc(i)
@@ -27,7 +27,7 @@ proc parseCmdArg(c: string; i: int; a: var string): int =
       inc(i)
   result = i
 
-proc parseCmdLinePosix(c: string; result: var seq[string]) =
+func parseCmdLinePosix(c: string; result: var seq[string]) =
   ## Components are separated by whitespace unless the whitespace
   ## occurs within ``"`` or ``'`` quotes.
   var i = 0
@@ -36,7 +36,7 @@ proc parseCmdLinePosix(c: string; result: var seq[string]) =
     i = parseCmdArg(c, i, a)
     result.add(move a)
 
-proc extractArgsKey*(command: string): string =
+func extractArgsKey*(command: string): string =
   ## Extract the key from a command line option.
   ##
   ## Examples:
@@ -112,7 +112,7 @@ proc determineBaseDir*(mainFileAt = 1): string =
     else: discard
   return ""
 
-proc extractCCKey*(val: string): string =
+func extractCCKey*(val: string): string =
   result = extractArgsKey val
   var dash = result.len-1
   while dash >= 0 and result[dash] != '-': dec dash

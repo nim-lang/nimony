@@ -137,7 +137,7 @@ type
                             ## rather than failing to compile.
     vectorized*: bool
 
-proc createContext(orig: ptr TokenBuf; vecSuffix: string;
+func createContext(orig: ptr TokenBuf; vecSuffix: string;
                    allowSub: bool): Context =
   Context(orig: orig, patchset: initPatchset(orig), synth: @[],
           tempCounter: 0, vecSuffix: vecSuffix,
@@ -194,7 +194,7 @@ proc collectAssigned(n: Cursor; assigned: var HashSet[SymId]) =
 
 # ── matching ────────────────────────────────────────────────────────────────
 
-proc skipOptType(c: var Cursor) =
+func skipOptType(c: var Cursor) =
   ## Comparisons/arithmetic may or may not carry a leading type child.
   if c.kind == TagLit and c.typeKind != NoType: skip c
 
@@ -581,7 +581,7 @@ proc accSafeLocal(c: var Context; s: SymId; bits: int): bool =
   scanAccUses(cursorAt(c.orig[], 0), s, bits, declOk, addrTaken)
   result = declOk and not addrTaken
 
-proc isI64(t: Cursor): bool =
+func isI64(t: Cursor): bool =
   t.kind == TagLit and t.typeKind == IT and t.childCursor.kind == IntLit and
     intVal(t.childCursor) == 64
 
@@ -901,7 +901,7 @@ proc vecBin(e: var Emitter; op, aName, bName: string): string =
   e.b.closeTag()
   e.b.closeTag()                              # var
 
-proc isMulTree(n: Cursor): bool =
+func isMulTree(n: Cursor): bool =
   n.kind == TagLit and n.exprKind == MulC
 
 proc countSymUses(n: Cursor; s: SymId; count: var int) =

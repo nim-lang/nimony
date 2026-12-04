@@ -197,4 +197,6 @@ when stackTracesAvailable:
 else:
   proc getStackTrace*(skip = 0): string =
     ## No stack trace on this target — see `stackTracesAvailable`.
+    ## Deliberately a `proc`: on targets with stack traces the body walks the
+    ## live call stack and is not a pure function.
     result = ""

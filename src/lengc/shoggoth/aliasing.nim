@@ -51,7 +51,7 @@ type
     parent: Table[SymId, SymId]   ## union-find; a symbol absent here is its own root
     forged*: bool                 ## a pointer-forging `cast` appears in the body
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -158,7 +158,7 @@ proc isForgingCast(m: ptr MainModule; c: Cursor): bool =
   skip inner
   result = pointerBearing(m, t) and not sourceMayBePointer(m, inner)
 
-proc find*(a: var Aliasing; x: SymId): SymId =
+func find*(a: var Aliasing; x: SymId): SymId =
   var r = x
   while true:
     let p = a.parent.getOrDefault(r, r)
@@ -172,12 +172,12 @@ proc find*(a: var Aliasing; x: SymId): SymId =
     i = p
   result = r
 
-proc union*(a: var Aliasing; x, y: SymId) =
+func union*(a: var Aliasing; x, y: SymId) =
   let rx = find(a, x)
   let ry = find(a, y)
   if rx != ry: a.parent[rx] = ry
 
-proc mayAlias*(a: var Aliasing; x, y: SymId): bool {.inline.} =
+func mayAlias*(a: var Aliasing; x, y: SymId): bool {.inline.} =
   find(a, x) == find(a, y)
 
 iterator members*(a: Aliasing): SymId =

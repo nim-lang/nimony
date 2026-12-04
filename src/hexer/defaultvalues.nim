@@ -51,7 +51,7 @@ import ".." / nimony / [nimony_model, decls, programs, typeprops, expreval,
 
 proc addDefaultValue*(dest: var TokenBuf; typ: Cursor; info: NifLineInfo; ptrSize: int)
 
-proc bitsOf(impl: Cursor; ptrSize: int): int =
+func bitsOf(impl: Cursor; ptrSize: int): int =
   ## Width of an `(i|u|f BITS)` type. `-1` is `int`/`uint`/`float`'s
   ## "whatever the target's pointer is", spelled that way by sem because
   ## the target is not known there; here it is.

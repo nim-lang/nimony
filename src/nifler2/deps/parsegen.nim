@@ -1136,7 +1136,7 @@ type
   CodeKind = enum
     cIdent, cInt, cStr, cCall, cInfix, cCurly, cDot, cOconstr, cKv,
     cStmts, cLet, cVar, cAsgn, cIf, cElif, cElse, cWhile, cDiscard,
-    cInput, cProc, cParams, cParam, cMut, cEmpty
+    cInput, cProc, cFunc, cParams, cParam, cMut, cEmpty
   Code = ref object
     ## What the emitter builds before it becomes NIF: small, and structured
     ## the way `nifler` writes Nim, so the output is re-sem'd like source.
@@ -1257,9 +1257,9 @@ proc emitCode(b: var NifBuilder; c: Code; cursors: seq[NifCursor]) =
   of cDiscard:
     tree "discard":
       b.addEmptyNode
-  of cProc:
+  of cProc, cFunc:
     # (proc name x pattern typevars params ret pragmas effects body)
-    tree "proc":
+    tree (if c.kind == cFunc: "func" else: "proc"):
       b.addIdent c.s
       b.addIdent "x"
       b.addEmptyNode2
@@ -2004,7 +2004,7 @@ proc emitParser(e: var Emitter; inp: Input): Code =
       var parts: seq[Code] = @[]
       for a in g.rules.getOrDefault(r):
         parts.add withGuards(condFor(firstOf(g, a.body)), guardsOf(leadingItems(a.body)))
-      canProcs.add code(cProc, canName, [canParams, id("bool"),
+      canProcs.add code(cFunc, canName, [canParams, id("bool"),
         code(cStmts, "", [asgn(id("result"), orAll(parts))])])
 
     e.curRule = r

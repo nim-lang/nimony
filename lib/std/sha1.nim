@@ -30,7 +30,7 @@ template ror27(val: uint32): uint32 = (val shr 27) or (val shl  5)
 template ror2 (val: uint32): uint32 = (val shr  2) or (val shl 30)
 template ror31(val: uint32): uint32 = (val shr 31) or (val shl  1)
 
-proc loadBE32(p: ptr byte): uint32 {.inline.} =
+func loadBE32(p: ptr byte): uint32 {.inline.} =
   let q = cast[ptr UncheckedArray[byte]](p)
   (uint32(q[0]) shl 24) or (uint32(q[1]) shl 16) or
     (uint32(q[2]) shl 8) or uint32(q[3])
@@ -53,7 +53,7 @@ proc storeBE64(p: ptr byte; v: uint64) {.inline.} =
   q[6] = byte(v shr  8)
   q[7] = byte(v)
 
-proc transform(ctx: var Sha1State) =
+func transform(ctx: var Sha1State) =
   var w: array[80, uint32] = default(array[80, uint32])
   var a = ctx.state[0]
   var b = ctx.state[1]
@@ -98,7 +98,7 @@ proc transform(ctx: var Sha1State) =
   ctx.state[3] += d
   ctx.state[4] += e
 
-proc update*(ctx: var Sha1State; data: openArray[char]) =
+func update*(ctx: var Sha1State; data: openArray[char]) =
   var i = ctx.count and 63   # bytes already in the block; `count` is never negative
   var j = 0                  # bytes of `data` consumed
   if i > 0:

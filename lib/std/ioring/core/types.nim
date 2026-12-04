@@ -43,11 +43,11 @@ const
     ## not think about it" is whether the programmer had to type the word.
     ## Nothing that can park has a default.
 
-proc `==`*(a, b: Deadline): bool {.inline, borrow.}
-proc `<`*(a, b: Deadline): bool {.inline, borrow.}
-proc `<=`*(a, b: Deadline): bool {.inline, borrow.}
+func `==`*(a, b: Deadline): bool {.inline, borrow.}
+func `<`*(a, b: Deadline): bool {.inline, borrow.}
+func `<=`*(a, b: Deadline): bool {.inline, borrow.}
 
-proc earlier*(a, b: Deadline): Deadline {.inline.} =
+func earlier*(a, b: Deadline): Deadline {.inline.} =
   ## The only combinator, and that is the point: a sub-operation can tighten
   ## its caller's budget, never widen it.
   if a < b: a else: b
@@ -115,7 +115,7 @@ proc after*(ns: int64): Deadline {.inline.} =
 
 proc afterMs*(ms: int): Deadline {.inline.} = after(int64(ms) * 1_000_000'i64)
 
-proc millisUntil*(d, base: Deadline): int =
+func millisUntil*(d, base: Deadline): int =
   ## Whole milliseconds from `base` to `d`, rounded up so a wait never returns
   ## just before the deadline it was sized for. `0` if already past, and
   ## `high(int)` for `never`.
@@ -125,7 +125,7 @@ proc millisUntil*(d, base: Deadline): int =
   let ms = (ns + 999_999'i64) div 1_000_000'i64
   result = if ms > int64(high(int32)): int(high(int32)) else: int(ms)
 
-proc nanosUntil*(d, base: Deadline): int64 =
+func nanosUntil*(d, base: Deadline): int64 =
   ## The same question in the unit io_uring's wait actually takes. `0` if the
   ## deadline is already past, `-1` for `never`. No rounding up: a `timespec`
   ## can name the instant, so unlike `millisUntil` this does not have to give
@@ -340,7 +340,7 @@ type
         ## for a socket, is almost always. Since the op is oneshot, that caller's
         ## re-arm turns into a hot spin.
 
-proc toEventMask*(events: IoEvents): int {.inline.} =
+func toEventMask*(events: IoEvents): int {.inline.} =
   ## Encode `events` for the plain `int` channels a completion travels through
   ## (`IoCompletion.result` and the `resPtr` out-parameter), neither of which
   ## can carry a set.
@@ -348,13 +348,13 @@ proc toEventMask*(events: IoEvents): int {.inline.} =
   if evRead in events: result = result or (1 shl ord(evRead))
   if evWrite in events: result = result or (1 shl ord(evWrite))
 
-proc toIoEvents*(mask: int): IoEvents {.inline.} =
+func toIoEvents*(mask: int): IoEvents {.inline.} =
   ## Inverse of `toEventMask`.
   result = {}
   if (mask and (1 shl ord(evRead))) != 0: result.incl evRead
   if (mask and (1 shl ord(evWrite))) != 0: result.incl evWrite
 
-proc readyEvents*(c: IoCompletion): IoEvents {.inline.} =
+func readyEvents*(c: IoCompletion): IoEvents {.inline.} =
   ## The direction(s) that fired, for an `opPollAdd` completion. Empty for
   ## every other op, whose `result` is a byte count or an error instead.
   if c.op == opPollAdd: toIoEvents(c.result) else: {}

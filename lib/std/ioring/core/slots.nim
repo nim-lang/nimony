@@ -42,14 +42,14 @@ type
       ## for the ops that have no descriptor at all (`opTimeout`, `opNop`,
       ## whose `fd` is -1) and still need a list to sit on.
 
-proc init*(a: var SlotArena) =
+func init*(a: var SlotArena) =
   a.fdHeads = @[]
 
-proc toPointer*(s: Slot): pointer {.inline.} =
+func toPointer*(s: Slot): pointer {.inline.} =
   ## The address a backend hands the kernel for `s`.
   result = cast[pointer](s)
 
-proc toSlot*(p: nil pointer): Slot {.inline.} =
+func toSlot*(p: nil pointer): Slot {.inline.} =
   ## The slot whose `toPointer` is `p`. The slot must still be in flight.
   result = cast[Slot](p)
 
@@ -92,7 +92,7 @@ proc freeSlot*(a: var SlotArena; s: Slot) =
     a.fdHeads[int(s.op.fd) + 1] = nil
   s.nextInFd = nil
 
-proc hasPendingForFd*(a: var SlotArena; fd: cint): bool =
+func hasPendingForFd*(a: var SlotArena; fd: cint): bool =
   ## `var`, like `slotsForFd`, purely to avoid copying the arena — see there.
   let i = int(fd) + 1
   result = i < a.fdHeads.len and a.fdHeads[i] != nil

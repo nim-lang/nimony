@@ -60,7 +60,7 @@ proc `=destroy`*(f: File) {.sideEffect.} =
     closeFd(f.fd)   # also cancels this lane's in-flight ops on it
   `=destroy`(f.rbuf)
 
-proc `=wasMoved`*(f: var File) {.nodestroy, inline.} =
+func `=wasMoved`*(f: var File) {.nodestroy, inline.} =
   ## The descriptor and the buffer went with the destination, so this one must
   ## neither close nor free them.
   f.fd = ClosedFile
@@ -127,13 +127,13 @@ proc writeImpl(fd: cint; buf: pointer; len: int; dl: Deadline): int {.passive.} 
   discard submitWrite(fd, buf, len, dl, c, addr result)
   suspend()
 
-proc budget*(f: var File; dl: Deadline): Deadline {.inline.} =
+func budget*(f: var File; dl: Deadline): Deadline {.inline.} =
   ## The deadline an operation actually runs under: the file's, or a tighter
   ## one the caller supplied. `earlier` means a caller can never widen the
   ## budget by passing a later instant.
   earlier(f.deadline, dl)
 
-proc toErr*(n: int): ErrorCode {.inline.} =
+func toErr*(n: int): ErrorCode {.inline.} =
   ## What a negative ring result — or a kernel32 failure — means.
   if n == 0: EndOfStreamError
   elif n == IoTimedOut: TimeoutError
@@ -165,11 +165,11 @@ proc close*(f: var File) =
 
 # --------------------------------------------------------- the read side ---
 
-proc buffered*(f: File): int {.inline.} =
+func buffered*(f: File): int {.inline.} =
   ## Bytes read but not yet consumed.
   f.rlen - f.rpos
 
-proc compact(f: var File) =
+func compact(f: var File) =
   ## Move the unconsumed tail to the front.
   if f.rpos == 0: return
   let n = f.rlen - f.rpos

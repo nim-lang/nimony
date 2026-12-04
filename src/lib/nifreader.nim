@@ -79,7 +79,7 @@ type
     inLineNode: bool
     depth: int32
 
-proc `$`*(t: ExpandedToken): string =
+func `$`*(t: ExpandedToken): string =
   case t.tk
   of UnknownToken: result = "<unknown token>"
   of EofToken: result = "<eof>"

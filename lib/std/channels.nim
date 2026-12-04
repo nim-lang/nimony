@@ -54,12 +54,12 @@ type
     ## The receiving end of a channel. Copies share the end.
     e: nil RecvEnd
 
-proc sendEnd(w: sink Writer; recSize: int): SendEnd {.raises.} =
+func sendEnd(w: sink Writer; recSize: int): SendEnd {.raises.} =
   if not isOpen(w): raise BadOperation
   let direct = hasRecordRing(w, recSize)
   result = SendEnd(lock: ParkLock(), w: w, direct: direct)
 
-proc recvEnd(r: sink Reader; recSize: int): RecvEnd {.raises.} =
+func recvEnd(r: sink Reader; recSize: int): RecvEnd {.raises.} =
   if not isOpen(r): raise BadOperation
   let direct = hasRecordRing(r, recSize)
   result = RecvEnd(lock: ParkLock(), r: r, direct: direct)

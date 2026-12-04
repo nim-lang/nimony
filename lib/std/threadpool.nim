@@ -35,12 +35,12 @@ type
     ## added here for priority, cancellation tokens, diagnostics, etc.
     con*: Continuation
 
-proc toTask*(c: Continuation): Task {.inline.} =
+func toTask*(c: Continuation): Task {.inline.} =
   Task(con: c)
 
 # --- Task queue ---
 
-proc poolPollIo*(timeoutMs: int): bool {.nimcall.} =
+func poolPollIo*(timeoutMs: int): bool {.nimcall.} =
   ## Polls one I/O backend once; returns true if it delivered anything.
   ## `std/ioring` registers one of these.
   result = false

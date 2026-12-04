@@ -64,13 +64,13 @@ func snapshotFacts*(f: Facts): Facts =
   ## states must coexist (the `merge` at a real confluence), never per frame.
   Facts(x: f.x, nils: f.nils)
 
-proc isValid*(x: LeXplusC): bool {.inline.} =
+func isValid*(x: LeXplusC): bool {.inline.} =
   result = x.a != InvalidVarId and x.b != InvalidVarId and not isNaN(x.c)
 
 func len*(f: Facts): int {.inline.} = f.x.len
-proc `[]`*(f: Facts; i: int): lent LeXplusC {.inline.} = f.x[i]
+func `[]`*(f: Facts; i: int): lent LeXplusC {.inline.} = f.x[i]
 
-proc `$`*(f: LeXplusC): string =
+func `$`*(f: LeXplusC): string =
   let a = if f.a == VarId(0): "0" else: "v" & $f.a.int
   let b = if f.b == VarId(0): "0" else: "v" & $f.b.int
   result = a & " <= " & b & " + " & $f.c
@@ -141,13 +141,13 @@ func clearJournaled*(f: var Facts) =
     else:
       f.jSwapRemove(i)          # element swapped into `i` still needs checking
 
-proc isNotNil*(a: VarId): LeXplusC =
+func isNotNil*(a: VarId): LeXplusC =
   LeXplusC(a: NilVarId, b: a, c: createXint(-1'i64)) # nil < a
 
-proc isNil*(a: VarId): LeXplusC =
+func isNil*(a: VarId): LeXplusC =
   LeXplusC(a: a, b: NilVarId, c: createXint(0'i64)) # a <= nil
 
-proc nilFact(v: LeXplusC): LeXplusC =
+func nilFact(v: LeXplusC): LeXplusC =
   ## `v`, a comparison with `nil`, as `isNotNil`/`isNil`, or invalid when it
   ## says neither.
   result = LeXplusC(a: InvalidVarId, b: InvalidVarId, c: createXint(0'i64))
@@ -161,7 +161,7 @@ func nilFactAt(f: Facts; v: LeXplusC): int =
   while result >= 0 and not (f.nils[result].a == v.a and f.nils[result].b == v.b):
     dec result
 
-proc add*(f: var Facts; elem: LeXplusC) =
+func add*(f: var Facts; elem: LeXplusC) =
   if elem.a != NilVarId and elem.b != NilVarId:
     f.jAppend elem
   else:
@@ -188,27 +188,27 @@ func save*(f: Facts): RestorePoint = RestorePoint(snapshot: f.x)
 func restore*(f: var Facts; r: RestorePoint) =
   f.x = r.snapshot
 
-proc addLeFact*(f: var Facts; a, b: VarId; c: xint = createXint(0'i64)) =
+func addLeFact*(f: var Facts; a, b: VarId; c: xint = createXint(0'i64)) =
   # add to the knowledge base that `a <= b + c`.
   f.jAppend LeXplusC(a: a, b: b, c: c)
 
-proc query*(a, b: VarId; c: xint = createXint(0'i64)): LeXplusC =
+func query*(a, b: VarId; c: xint = createXint(0'i64)): LeXplusC =
   result = LeXplusC(a: a, b: b, c: c)
 
-proc createFacts*(): Facts =
+func createFacts*(): Facts =
   result = Facts()
   # VarId(0) is always mapped to zero so we know that `v0 <= v0 + 0`:
   result.x.add LeXplusC(a: VarId(0), b: VarId(0), c: createXint(0'i64))
 
-proc geXplusC*(f: LeXplusC): LeXplusC =
+func geXplusC*(f: LeXplusC): LeXplusC =
   # a >= b + c  --> b + c <= a  --> b <= a - c
   result = LeXplusC(a: f.b, b: f.a, c: -f.c)
 
-proc ltXplusC*(f: LeXplusC): LeXplusC =
+func ltXplusC*(f: LeXplusC): LeXplusC =
   # a < b + c  --> a <= b + c - 1
   result = LeXplusC(a: f.a, b: f.b, c: f.c - createXint(1'i64))
 
-proc negateFact*(f: var LeXplusC) =
+func negateFact*(f: var LeXplusC) =
   # not (a <= b + c)
   # -->
   # a > b + c
@@ -218,13 +218,13 @@ proc negateFact*(f: var LeXplusC) =
   f.c = -f.c - createXint(1'i64)
   swap f.a, f.b
 
-proc negateFacts*(f: var Facts; start: int) =
+func negateFacts*(f: var Facts; start: int) =
   for i in start ..< f.x.len:
     var v = f.x[i]
     negateFact(v)
     f.jSet i, v
 
-proc variableChangedByDiff*(f: var Facts; x: VarId; diff: xint) =
+func variableChangedByDiff*(f: var Facts; x: VarId; diff: xint) =
   ## After `x += diff` (a known constant) every bound on `x` shifts by it:
   ## `x <= b + c` becomes `x <= b + c + diff`, `a <= x + c` becomes
   ## `a <= x + c - diff`. A shift that overflows `xint` (NaN) bounds
@@ -248,7 +248,7 @@ proc variableChangedByDiff*(f: var Facts; x: VarId; diff: xint) =
     else:
       inc i
 
-proc variableMovedWithin*(f: var Facts; x: VarId; lo, hi: xint) =
+func variableMovedWithin*(f: var Facts; x: VarId; lo, hi: xint) =
   ## After `x += d` with `lo <= d <= hi` (either end may be unknown, NaN):
   ## an upper bound on `x` loosens by `hi`, a lower bound by `lo`, and a bound
   ## whose end is unknown is gone. So is one whose shifted constant overflows
@@ -329,7 +329,7 @@ proc intImplies(facts: Facts; v: LeXplusC): bool =
   simpleImplies(facts, v) or complexImplies(facts, v)
 
 func nilLoc(n: LeXplusC): VarId = (if n.a == NilVarId: n.b else: n.a)
-proc nilOn(n: LeXplusC; y: VarId): LeXplusC = (if n.a == NilVarId: isNotNil(y) else: isNil(y))
+func nilOn(n: LeXplusC; y: VarId): LeXplusC = (if n.a == NilVarId: isNotNil(y) else: isNil(y))
 
 proc equated(f: Facts; x: VarId): seq[VarId] =
   ## The locations the integer facts prove equal to `x`.
@@ -395,7 +395,7 @@ proc projectOut*(f: var Facts; x: VarId) =
   for ch in chained:
     if not simpleImplies(f, ch): f.jAppend ch
 
-proc consider(best: var Table[(VarId, VarId), xint]; a, b: VarId; c: xint) =
+func consider(best: var Table[(VarId, VarId), xint]; a, b: VarId; c: xint) =
   let key = (a, b)
   # Keep the *weakest* bound seen for a given (a,b): a larger `c` in `a <= b + c`
   # is the weaker constraint, and a join can only assert what holds on every

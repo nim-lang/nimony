@@ -138,7 +138,7 @@ proc extractExtern(c: var MainModule; n: var Cursor; pragmasAt: int;
       skip n
   bareImport = sawImportC and not sawHeaderish
 
-proc registerTypeBody(c: var MainModule; declPos: Cursor) =
+func registerTypeBody(c: var MainModule; declPos: Cursor) =
   ## Map a `(type …)` decl's body position to the decl, so `tracebackTypeC` can
   ## recover the decl from a body cursor without walking the buffer backwards.
   c.typeBodyToDecl[asTypeDecl(declPos).body.toUniqueId()] = declPos
