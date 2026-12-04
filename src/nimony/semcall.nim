@@ -591,8 +591,8 @@ proc semConvFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: Ca
   commonType c, dest, it, beforeExpr, expected
 
 proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item)
-proc semQualifiedSumTypeConstr(c: var SemContext; dest: var TokenBuf;
-                                it: var Item): bool
+proc semQualifiedSumTypeCall(c: var SemContext; dest: var TokenBuf;
+                              it: var Item): bool
 
 proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: CallState) =
   it.n = cs.scope; skip it.n
@@ -620,35 +620,21 @@ proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
                                it: var Item; cs: var CallState) =
   it.n = cs.scope; skip it.n
   let info = cs.callNodeInfo
-  let expected = it.typ
   assert cs.fn.n.isSymbol
   let efldSym = cs.fn.n.symId
   var objBuf = createTokenBuf(32)
   objBuf.addParLe(OconstrX, info)
-  if expected.typeKind == AutoT:
-    # Use ident so semObjConstr can do generic type inference:
-    let efldName = symToIdent(efldSym)
-    objBuf.addIdent(efldName, info)
-  else:
-    objBuf.addSubtree expected
-    let kindName = pool.strings.getOrIncl("`kind")
-    objBuf.addParLe(KvU, info)
-    objBuf.addIdent(kindName, info)
-    objBuf.addSymUse(efldSym, info)
-    objBuf.addParRi()
+  objBuf.addIdent(symToIdent(efldSym), info)
   for arg in cs.args:
     let orig = arg.orig
     if orig.substructureKind == VvU:
-      var scan = orig
-      inc scan
+      var scan = sub(orig)
       objBuf.addParLe(KvU, orig.info)
-      objBuf.addSubtree scan
-      skip scan
-      objBuf.addSubtree scan
+      objBuf.takeTree scan
+      objBuf.takeTree scan
       objBuf.addParRi()
     else:
-      buildErr c, dest, orig.info, "sum type constructor requires named arguments"
-      return
+      objBuf.addSubtree orig # reported by `semObjConstr`
   objBuf.addParRi()
   var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
   semObjConstr c, dest, objConstr
@@ -1529,7 +1515,7 @@ proc hasGenericRoutine(n: Cursor): bool =
 
 proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
               lhsOrig: Cursor = default(Cursor)) =
-  if source == RegularCall and semQualifiedSumTypeConstr(c, dest, it): return
+  if source == RegularCall and semQualifiedSumTypeCall(c, dest, it): return
   var cs = CallState(
     beforeCall: dest.len,
     callNode: it.n.load(),
