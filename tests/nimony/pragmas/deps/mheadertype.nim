@@ -4,8 +4,8 @@
 type
   Port* {.importc: "sig_atomic_t", header: "<signal.h>".} = distinct int32
 
-proc toPort*(x: int): Port {.inline.} =
+func toPort*(x: int): Port {.inline.} =
   let p = cast[Port](int32(x))
   result = p
 
-proc portVal*(p: Port): int = int(cast[int32](p))
+func portVal*(p: Port): int = int(cast[int32](p))

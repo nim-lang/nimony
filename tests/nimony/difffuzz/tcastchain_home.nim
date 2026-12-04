@@ -7,16 +7,16 @@ type V = object
   x, y: float64
   n: uint32
 
-proc h0(q0: uint64; q1: uint32): uint64 =
+func h0(q0: uint64; q1: uint32): uint64 =
   q0
 
-proc h1(q0: float64; q1: V; q2: uint32): V =
+func h1(q0: float64; q1: V; q2: uint32): V =
   V(x: q1.x, y: (-(q1.x)), n: (not q1.n))
 
-proc h2(q0: int32; q1: uint32): int32 =
+func h2(q0: int32; q1: uint32): int32 =
   (-2'i32)
 
-proc h3(q0: uint64; q1: uint32): uint64 =
+func h3(q0: uint64; q1: uint32): uint64 =
   (((0x0000000000000001'u64 shl (q0 and 63'u64)) mod ((if false: q0 else: 0x0000000000000003'u64) or 1'u64)) - h0((q0 or 0xFFFFFFFFFFFFFFFF'u64), q1))
 
 proc t6(p0: uint64; p1: float64; p2: uint32; p3: float32; p4: int32) =

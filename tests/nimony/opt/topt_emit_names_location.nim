@@ -5,18 +5,18 @@
 
 import std/syncio
 
-proc copyProp(): int =
+func copyProp(): int =
   var r = 0
   {.emit: [r, " = 3;"].}
   result = r
 
-proc cachedLoad(): int =
+func cachedLoad(): int =
   var x: array[3, int] = [1, 2, 3]
   let u = x[1]
   {.emit: [x[1], " = 50;"].}
   result = u + x[1]
 
-proc loopHoist(n: int): int =
+func loopHoist(n: int): int =
   var x: array[3, int] = [1, 2, 3]
   var s = 0
   for i in 0 ..< n:

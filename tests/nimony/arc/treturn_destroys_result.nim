@@ -9,20 +9,20 @@ type
 var destroyed = 0
 proc `=destroy`(o: Obj) =
   if o.id != 0: inc destroyed
-proc `=wasMoved`(o: var Obj) = o.id = 0
+func `=wasMoved`(o: var Obj) = o.id = 0
 
-proc mk(i: int): Obj = Obj(id: i)
+func mk(i: int): Obj = Obj(id: i)
 
-proc retValue(): Obj =
+func retValue(): Obj =
   result = mk(1)
   return mk(2)
 
-proc retLocal(): Obj =
+func retLocal(): Obj =
   result = mk(1)
   let x = mk(2)
   return x
 
-proc retUnassigned(c: bool): Obj =
+func retUnassigned(c: bool): Obj =
   if c:
     return mk(2) # `result` holds nothing yet
   result = mk(1)

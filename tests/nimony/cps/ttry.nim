@@ -5,7 +5,7 @@ import std / syncio
 # Validates that the NJ guard mechanism works inside passive procs at all.
 # -----------------------------------------------------------------------
 
-proc raiser(x: int) {.raises.} =
+func raiser(x: int) {.raises.} =
   if x < 0:
     raise SyntaxError
 

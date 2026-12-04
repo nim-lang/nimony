@@ -7,11 +7,11 @@
 #   splitDecimal: inf - inf for x = ±inf (modf gives (±inf, ±0)).
 import std/[syncio, math]
 
-proc near(got, want: float64; ulps = 2.0): bool =
+func near(got, want: float64; ulps = 2.0): bool =
   if want == 0.0: got == 0.0
   else: abs(got - want) <= ulps * abs(want) * 2.220446049250313e-16
 
-proc bits(x: float64): uint64 = cast[uint64](x)
+func bits(x: float64): uint64 = cast[uint64](x)
 
 var bad = 0
 template check(cond: bool; what: string) =

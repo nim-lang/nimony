@@ -8,30 +8,30 @@
 
 import std / syncio
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
-proc get(x: int): int {.passive.} =
+func get(x: int): int {.passive.} =
   step()
   result = x * 10
 
-proc viaResult(x: int): int {.passive, raises.} =
+func viaResult(x: int): int {.passive, raises.} =
   if x < 0: raise SyntaxError
   result = get(x)
 
-proc tail(x: int): int {.passive, raises.} =
+func tail(x: int): int {.passive, raises.} =
   if x < 0: raise SyntaxError
   get(x)
 
-proc viaReturn(x: int): int {.passive, raises.} =
+func viaReturn(x: int): int {.passive, raises.} =
   if x < 0: raise SyntaxError
   return get(x)
 
-proc reassign(x: int): int {.passive, raises.} =
+func reassign(x: int): int {.passive, raises.} =
   var y = viaResult(x)  # `y` holds the success tuple
   y = get(y)            # a passive, non-raising call into it
   result = y
 
-proc raiseAfter(x: int): int {.passive, raises.} =
+func raiseAfter(x: int): int {.passive, raises.} =
   result = get(x)
   if result > 30: raise SyntaxError
 

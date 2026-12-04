@@ -21,10 +21,10 @@ type
   Pair = object
     a, b: int
 
-proc note(s: var seq[string]; v: string) = s.add v
-proc tally(s: seq[string]): int = s.len
+func note(s: var seq[string]; v: string) = s.add v
+func tally(s: seq[string]): int = s.len
 
-proc wantish(name, src, builder, cachePath: string; p: Pair;
+func wantish(name, src, builder, cachePath: string; p: Pair;
              exe, build, cmd, names: var seq[string]): int =
   note(exe, cachePath & "/" & name)
   note(build, src)
@@ -33,7 +33,7 @@ proc wantish(name, src, builder, cachePath: string; p: Pair;
   result = tally(exe) + tally(build) + tally(cmd) + tally(names) +
            name.len + src.len + builder.len + cachePath.len + p.a + p.b
 
-proc scalars(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12: int): int =
+func scalars(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12: int): int =
   result = a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12
 
 var exe: seq[string] = @[]

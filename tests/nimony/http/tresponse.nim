@@ -125,7 +125,7 @@ proc testReasonIsDropped =
   assert parseAll(once, m2) == once.len
   assert render(m2) == once
 
-proc testFindHeadEndOnResponses =
+func testFindHeadEndOnResponses =
   let res = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nBODY"
   let headLen = res.len - 4
   var sc = default(HeadScanner)

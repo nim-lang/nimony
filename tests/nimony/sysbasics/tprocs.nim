@@ -1,4 +1,4 @@
-proc foo(x: int): void =
+func foo(x: int): void =
   var y = x
   y = y + 1
 

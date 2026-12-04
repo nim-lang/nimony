@@ -5,19 +5,19 @@ type
   MyObject[T, Y] = object
     x, y: int
 
-proc `=trace`(x: var MyObjectBase, p: pointer) =
+func `=trace`(x: var MyObjectBase, p: pointer) =
   discard
 
-proc `=wasMoved`(x: var MyObjectBase) =
+func `=wasMoved`(x: var MyObjectBase) =
   discard
 
-proc `=copy`(x: var MyObjectBase, y: MyObjectBase) =
+func `=copy`(x: var MyObjectBase, y: MyObjectBase) =
   discard
 
-proc `=sink`(x: var MyObjectBase, y: MyObjectBase) =
+func `=sink`(x: var MyObjectBase, y: MyObjectBase) =
   discard
 
-proc `=destroy`(x: MyObjectBase) =
+func `=destroy`(x: MyObjectBase) =
   discard
 
 proc `=wasMoved`[T, Y](x: var MyObject[T, Y]) =

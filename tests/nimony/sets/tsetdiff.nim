@@ -11,5 +11,5 @@ assert card({'a'..'z', '0'..'9', '_'} - Ctrl) == 37
 assert 's' in ({'a'..'z', '0'..'9', '_'} - Ctrl)
 assert 'X' notin ({'a'..'z', '0'..'9', '_'} - Ctrl)
 
-proc runtimeDiff(a, b: set[char]): set[char] = a - b
+func runtimeDiff(a, b: set[char]): set[char] = a - b
 assert card(runtimeDiff({'a'..'z'}, {'X'})) == 26

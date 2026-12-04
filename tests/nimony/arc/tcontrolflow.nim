@@ -4,16 +4,16 @@ type
   Foo = object
     id: int
 
-proc `=wasMoved`(x: var Foo) =
+func `=wasMoved`(x: var Foo) =
   x.id = 0
 
-proc `=dup`(x: Foo): Foo =
+func `=dup`(x: Foo): Foo =
   Foo(id: x.id+1)
 
-proc `=sink`(dest: var Foo; source: Foo) =
+func `=sink`(dest: var Foo; source: Foo) =
   dest.id = source.id
 
-proc `=copy`(dest: var Foo; source: Foo) =
+func `=copy`(dest: var Foo; source: Foo) =
   dest.id = source.id + 1
 
 proc `=destroy`(x: var Foo) {.sideEffect.} =
@@ -21,7 +21,7 @@ proc `=destroy`(x: var Foo) {.sideEffect.} =
     echo "destroyed"
     x.id = 0
 
-proc construct(): Foo =
+func construct(): Foo =
   Foo(id: 3)
 
 proc elifIsEasy(cond: bool) =
@@ -88,15 +88,15 @@ template toSeq(): untyped =
     var result = @[1]
     result
 
-proc clItems(s: seq[int]) =
+func clItems(s: seq[int]) =
   assert s.len == 1
 
-proc escapeCheck =
+func escapeCheck =
   clItems(toSeq())
 
 escapeCheck()
 
-proc seqsEqual(a, b: string): bool =
+func seqsEqual(a, b: string): bool =
   if false:
     false
   else:

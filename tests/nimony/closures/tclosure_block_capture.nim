@@ -6,7 +6,7 @@ import std/syncio
 proc main =
   block:
     var a = 5
-    proc inner(x: int): int {.closure.} =
+    func inner(x: int): int {.closure.} =
       result = a + x
     echo inner(3)
     a = 10
@@ -17,7 +17,7 @@ main()
 # the same at module level, where the block is no proc's body (#2555)
 block:
   var nums = @[1, 2, 3]
-  let p = proc () {.closure.} =
+  let p = func () {.closure.} =
     nums.add 4
   p()
   echo nums.len
@@ -25,11 +25,11 @@ block:
     yield nums[3]
   for x in counted(): echo x
 
-proc dummy(): int = 0
+func dummy(): int = 0
 var escaped: proc (): int {.closure.} = dummy
 block:
   var x = 10
-  escaped = proc (): int {.closure.} =
+  escaped = func (): int {.closure.} =
     inc x
     result = x
 echo escaped()

@@ -5,4 +5,4 @@ func `==`*(a, b: Id): bool {.borrow.}
 
 let base = 40 # needs this module's initialization to run
 
-proc hello*(): int = base + 2
+func hello*(): int = base + 2

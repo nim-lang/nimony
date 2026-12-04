@@ -12,14 +12,14 @@ proc abs(x: cint): cint {.cdecl.}
 proc unusedTakesCallback(cb: Callback): cint {.cdecl.}
 {.pop.}
 
-proc onExit() {.cdecl.} = discard
+func onExit() {.cdecl.} = discard
 echo atexit(onExit)
 echo abs(-3)
 
 # planetis-m/nimony-bugs-llms#369: a pushed calling convention does not reach
 # a proc type, here a generic one instantiated inside the section (as in Nim 2).
 type Cb[T] = proc (x: T): T
-proc twice(x: int32): int32 = x * 2'i32
+func twice(x: int32): int32 = x * 2'i32
 {.push cdecl.}
 proc use() {.nimcall.} =
   let c: Cb[int32] = twice
@@ -31,6 +31,6 @@ use()
 {.push exportc.}
 type Plain = proc (x: int32): int32
 {.pop.}
-proc thrice(x: int32): int32 = x * 3'i32
+func thrice(x: int32): int32 = x * 3'i32
 let p: Plain = thrice
 echo p(3'i32)

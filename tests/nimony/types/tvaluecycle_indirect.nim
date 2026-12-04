@@ -40,7 +40,7 @@ type
     a: G[int]
     b: G[G[int]]
 
-proc idR(x: R): R = x
+func idR(x: R): R = x
 
 var h = H(g: @[G[H](next: nil)])
 var r = R(next: nil, f: idR)

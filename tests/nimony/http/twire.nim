@@ -50,7 +50,7 @@ proc testMultiValue =
     "HTTP/1.1 200 OK\r\naccept: text/html, application/xhtml+xml, */*\r\n\r\n",
     render(m)
 
-proc testReasonPhrases =
+func testReasonPhrases =
   assert reasonPhrase(200) == "OK"
   assert reasonPhrase(404) == "Not Found"
   assert reasonPhrase(503) == "Service Unavailable"

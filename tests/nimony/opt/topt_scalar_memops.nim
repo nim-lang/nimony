@@ -16,51 +16,51 @@ type
 proc keep(p: ptr int) {.noinline.} =
   inc p[]
 
-proc sgn(x: int32): int = (if x < 0: -1 elif x > 0: 1 else: 0)
+func sgn(x: int32): int = (if x < 0: -1 elif x > 0: 1 else: 0)
 
 # ---- scalars --------------------------------------------------------------
 
-proc zeroInt(a: int): int {.noinline.} =
+func zeroInt(a: int): int {.noinline.} =
   var x = a
   zeroMemIns(x)
   result = x + a
 
-proc zeroFloat(a: float): float {.noinline.} =
+func zeroFloat(a: float): float {.noinline.} =
   var x = a
   zeroMemIns(x)
   result = x + a
 
-proc zeroSmall(a: uint16): uint16 {.noinline.} =
+func zeroSmall(a: uint16): uint16 {.noinline.} =
   var x = a
   zeroMemIns(x, 2)                                  # explicit, == width
   result = x + 1
 
-proc copyInt(a: int): int {.noinline.} =
+func copyInt(a: int): int {.noinline.} =
   var b = 7
   copyMemIns(b, a)
   result = b * 2
 
-proc copyFloat(a: float): float {.noinline.} =
+func copyFloat(a: float): float {.noinline.} =
   var b = 1.0
   copyMemIns(b, a, sizeof(float))
   result = b * 2.0
 
-proc cmp64(a, b: int): int {.noinline.} =
+func cmp64(a, b: int): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
-proc cmp32(a, b: uint32): int {.noinline.} =
+func cmp32(a, b: uint32): int {.noinline.} =
   result = sgn(cmpMemIns(a, b, 4))
 
-proc cmp16(a, b: int16): int {.noinline.} =
+func cmp16(a, b: int16): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
-proc cmp8(a, b: uint8): int {.noinline.} =
+func cmp8(a, b: uint8): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
-proc cmpFloat(a, b: float): int {.noinline.} =
+func cmpFloat(a, b: float): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
-proc inLoop(n: int): int {.noinline.} =
+func inLoop(n: int): int {.noinline.} =
   result = 0
   var acc = 0
   for i in 0 ..< n:
@@ -82,13 +82,13 @@ proc alsoAddrTaken(a: int): int {.noinline.} =
 
 # ---- partial counts, aggregates, spans --------------------------------------
 
-proc partial(a: int64): int64 {.noinline.} =
+func partial(a: int64): int64 {.noinline.} =
   # 4 of 8 bytes (`int64`: the web targets' `int` is 32 bits).
   var x = a
   zeroMemIns(x, 4)
   result = x
 
-proc aggregates(): string {.noinline.} =
+func aggregates(): string {.noinline.} =
   var p = Pair(a: 3, b: 4)
   var q = Pair(a: 5, b: 6)
   let before = sgn(cmpMemIns(p, q))
@@ -104,7 +104,7 @@ proc aggregates(): string {.noinline.} =
   result = $before & " " & $same & " " & $p.a & "," & $p.b & " " &
            $q.a & "," & $q.b & " " & $bigCmp & " " & $big.x[2] & "," & $big.f
 
-proc span(): string {.noinline.} =
+func span(): string {.noinline.} =
   var a = [1, 2, 3, 4, 5, 6]
   var b = [9, 9, 9, 9, 9, 9]
   copyMemIns(b[1], a[2], 3 * sizeof(int))           # b[1..3] = a[2..4]

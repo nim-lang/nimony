@@ -1,6 +1,6 @@
 import std/syncio
 
-proc f1(a, i: int): bool = i != 5
+func f1(a, i: int): bool = i != 5
 proc main() =
   for i in 1..10:
     echo i

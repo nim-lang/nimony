@@ -6,10 +6,10 @@ type
     adapter*: nil Adapter
     n*: int
 
-proc `=destroy`*(w: Writer) =
+func `=destroy`*(w: Writer) =
   `=destroy`(w.adapter)
 
-proc newWriter*(): Writer = Writer(n: 1)
+func newWriter*(): Writer = Writer(n: 1)
 
-proc `=wasMoved`*(w: var Writer) {.nodestroy.} =
+func `=wasMoved`*(w: var Writer) {.nodestroy.} =
   w.n = 0

@@ -5,7 +5,7 @@ type
   A = object
     x: int
 
-proc foo(): (A, A, A, string) =
+func foo(): (A, A, A, string) =
   result = (A(x: 3), A(x: 4), A(x: 5), "abc")
 
 let (a, b, c, _) = foo()

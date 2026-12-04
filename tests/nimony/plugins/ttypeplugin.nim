@@ -10,7 +10,7 @@ p.i = 2
 p.s = "b"
 p.i = 3
 
-proc checkGenericHooks() =
+func checkGenericHooks() =
   var listeners = mkListeners()
   listeners.add Listener(i: 8, s: "second")
   let values = mk()

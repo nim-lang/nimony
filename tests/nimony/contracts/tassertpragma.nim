@@ -7,23 +7,23 @@
 
 import std/assertions
 
-proc guarded(s: seq[int]; i: int): int =
+func guarded(s: seq[int]; i: int): int =
   result = -1
   if i >= 0 and i < s.len:
     {.assert: i + 1 <= s.len.}
     result = s[i]
 
-proc chained(x: int) =
+func chained(x: int) =
   if x > 10:
     {.assert: x > 5.}
     {.assert: x >= 6 and 0 < x.}
 
-proc assumedLength(s: seq[int]): int =
+func assumedLength(s: seq[int]): int =
   # The caller's word that `s` is non-empty; nothing checks it.
   {.assume: s.len > 0.}
   result = s[0]
 
-proc assumptionFeedsAnAssertion(i: int) =
+func assumptionFeedsAnAssertion(i: int) =
   {.assume: i >= 0 and i < 4.}
   {.assert: i <= 3.}
 

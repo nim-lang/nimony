@@ -7,7 +7,7 @@
 
 import std/syncio
 
-proc parts(s: string): seq[string] =
+func parts(s: string): seq[string] =
   result = @[s & "1", s & "2"]
 
 proc main =

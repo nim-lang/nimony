@@ -171,7 +171,7 @@ proc literalSearch() =
 
   # a search finds the literal first and only then runs the automaton; the
   # result must be the one the per-position search gives
-  proc perPosition(s: string; r: Regex): (int, int) =
+  func perPosition(s: string; r: Regex): (int, int) =
     var i = 0
     while i <= s.len:
       let L = matchLen(s, r, i)

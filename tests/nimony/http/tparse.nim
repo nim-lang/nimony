@@ -74,7 +74,7 @@ proc testLfOnly =
   assert m.versionOf == tag(tV10)
   assert not m.isKeepAlive, "HTTP/1.0 without Connection is not keep-alive"
 
-proc testVersions =
+func testVersions =
   var v = TagId(0)
   assert parseVersion(toOpenArray("HTTP/1.1", 0, 7), v) == 8 and v == tag(tV11)
   assert parseVersion(toOpenArray("HTTP/1.0", 0, 7), v) == 8 and v == tag(tV10)
@@ -130,7 +130,7 @@ proc testIncomplete =
   var m = initHttpMsg(tags)
   assert parseRequestHead(toOpenArray(req, 0, req.len - 1), m) == req.len
 
-proc testFindHeadEnd =
+func testFindHeadEnd =
   let req = "GET /a HTTP/1.1\r\nHost: h\r\n\r\nBODYBODY"
   let headLen = req.len - "BODYBODY".len
 

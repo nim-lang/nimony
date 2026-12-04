@@ -9,7 +9,7 @@ type
     one: int
     two: int
 
-proc aa() =
+func aa() =
   let filters = @[GlobFilter(incl: true, glob: "**")]
   assert filters.len == 1
 
@@ -31,7 +31,7 @@ aa()
 assert handlerLocs[0] == "sammich"
 
 block:
-  proc aa2() =
+  func aa2() =
     var
       a = @[0]
       b = @[a]

@@ -34,7 +34,7 @@ proc chain() {.passive.} =
 
 chain()
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
 proc borrowAcrossSuspension() {.passive.} =
   # No passive call carries the view here: the temporary is created in one

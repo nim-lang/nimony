@@ -13,7 +13,7 @@ template fail(c: var Conn; why: int; e: ErrorCode) =
 
 template fail(c: var Conn; why: int) = fail(c, why, ProtocolError)
 
-proc handshake(c: var Conn; step: int) {.raises.} =
+func handshake(c: var Conn; step: int) {.raises.} =
   if step == 2: c.fail(7)
   if step == 3: c.fail(8, TimeoutError)
 

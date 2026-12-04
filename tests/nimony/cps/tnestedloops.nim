@@ -1,6 +1,6 @@
 import std/syncio
 
-proc a(x: var int): int {.passive.} =
+func a(x: var int): int {.passive.} =
   inc x
   return x
 

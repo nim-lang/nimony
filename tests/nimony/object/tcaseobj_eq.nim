@@ -16,7 +16,7 @@ type
     of kB: n: int
     kids: seq[Tree]
 
-proc same(a, b: Tree): bool =
+func same(a, b: Tree): bool =
   a == b
 
 assert E(kind: kA) == E(kind: kA)

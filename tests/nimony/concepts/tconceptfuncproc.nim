@@ -28,7 +28,7 @@ type
 func `==`*(a, b: TestType): bool =
   int(a) == int(b)
 
-proc `==`*(x, y: ProcNoSideEffectEq): bool {.noSideEffect.} =
+func `==`*(x, y: ProcNoSideEffectEq): bool {.noSideEffect.} =
   false
 
 proc `==`*(x, y: SideEffectEq): bool {.sideEffect.} =

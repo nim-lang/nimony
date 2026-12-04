@@ -21,7 +21,7 @@ show Alias
 show Imported
 let x: cstring = Greeting
 show x
-proc wrap(s: cstring): cstring = s
+func wrap(s: cstring): cstring = s
 show wrap(Imported)
 
 proc generic[T](x: T) =

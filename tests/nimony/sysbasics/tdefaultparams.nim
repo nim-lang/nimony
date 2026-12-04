@@ -1,14 +1,14 @@
-proc foo1(x: int, y: float = 1.2) =
+func foo1(x: int, y: float = 1.2) =
   let m {.used.} = x
 
-proc foo2(x = 3, y = 7) =
+func foo2(x = 3, y = 7) =
   let s {.used.} = x
   let j {.used.} = y
 
-proc foo3(x: int, y: float, z: int = 23) =
+func foo3(x: int, y: float, z: int = 23) =
   discard
 
-proc foo4(x: int, y: float, z: int = 23, a: float = 1.2) =
+func foo4(x: int, y: float, z: int = 23, a: float = 1.2) =
   discard
 
 proc foo5[T](x: T, y: int = 7) =

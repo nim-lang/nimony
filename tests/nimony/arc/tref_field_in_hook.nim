@@ -15,7 +15,7 @@ type
   List = object
     head: nil Node      # an empty list, and what `=wasMoved` leaves behind
 
-proc `=wasMoved`(x: var Elem) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var Elem) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(e: Elem) {.sideEffect.} = inc freed
 
 proc `=destroy`(x: List) {.nodestroy, sideEffect.} =
@@ -26,7 +26,7 @@ proc `=destroy`(x: List) {.nodestroy, sideEffect.} =
     `=wasMoved`(it)
     it = move nxt
 
-proc `=wasMoved`(x: var List) {.nodestroy.} =
+func `=wasMoved`(x: var List) {.nodestroy.} =
   x.head = nil
 
 proc push(l: var List; id: int) =

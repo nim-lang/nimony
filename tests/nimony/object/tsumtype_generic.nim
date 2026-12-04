@@ -108,19 +108,19 @@ type
 # The return type is the expected type of a routine body's last expression,
 # as it already is for `result = ...` and `return ...`.
 proc ok[T, E](x: T): Res[T, E] = Ok(v: x)
-proc okInt(x: int): Res[int, string] = Ok(v: x)
-proc failed(msg: string): Res[int, string] = Err(e: msg)
+func okInt(x: int): Res[int, string] = Ok(v: x)
+func failed(msg: string): Res[int, string] = Err(e: msg)
 
 # Also when every branch of the last expression is a constructor.
-proc pick(b: bool): Res[int, string] =
+func pick(b: bool): Res[int, string] =
   if b: Ok(v: 5) else: Err(e: "off")
 
-proc grade(n: int): Res[int, string] =
+func grade(n: int): Res[int, string] =
   case n
   of 0: Err(e: "zero")
   else: Ok(v: n)
 
-proc show(r: Res[int, string]): string =
+func show(r: Res[int, string]): string =
   case r
   of Ok(v): result = "ok " & $v
   of Err(e): result = "err " & e
@@ -155,7 +155,7 @@ assert errLen(err[int, string]("bad")) == 3
 
 # A pattern names a branch of the selector's own type, not the branch of
 # that name of another sum type in scope, `Res` here:
-proc flipMsg(f: Flip): string =
+func flipMsg(f: Flip): string =
   case f
   of Ok(n): result = $n
   of {Err}(msg): result = msg
@@ -166,7 +166,7 @@ assert flipMsg(flipErr("flip")) == "flip"
 # of that name in scope (`Res`'s):
 let flipped: Flip = Err(msg: "flop")
 assert flipMsg(flipped) == "flop"
-proc flipOk(n: int): Flip = Ok(n: n)
+func flipOk(n: int): Flip = Ok(n: n)
 assert flipMsg(flipOk(3)) == "3"
 type LocalFlip = object # declared after `Res`
   case

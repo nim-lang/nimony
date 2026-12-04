@@ -7,12 +7,12 @@ import std/syncio
 type Tracked = object
   name: string
 
-proc `=wasMoved`(x: var Tracked) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(t: Tracked) {.noSideEffect.} =
+func `=wasMoved`(x: var Tracked) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=destroy`(t: Tracked) {.noSideEffect.} =
   if t.name.len > 0:
     {.cast(noSideEffect).}: echo "  destroy ", t.name
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
 iterator walk(tag: string; n: int): int {.passive.} =
   var stack = Tracked(name: tag & ".stack")
@@ -40,7 +40,7 @@ proc regularBreak() =
     if x == 1: break
   echo "regularBreak done"
 
-proc regularReturn(): int =
+func regularReturn(): int =
   for x in walk("rr", 5):
     if x == 2: return x
   result = -1

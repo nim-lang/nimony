@@ -5,7 +5,7 @@ type Foo = object
 
 converter toFoo(x: int): Foo = Foo(val: x)
 
-proc bar(x: Foo) = discard
+func bar(x: Foo) = discard
 
 bar(123)
 let foo: Foo = 123
@@ -15,7 +15,7 @@ type R = ref object
 
 converter toR(x: int): R = R(v: x)
 
-proc show(r: R): int = r.v
+func show(r: R): int = r.v
 
 assert show(7) == 7
 let r: R = 8
@@ -28,7 +28,7 @@ type
 
 converter toRO(x: int): RO = RO(w: x)
 
-proc showRO(r: RO): int = r.w
+func showRO(r: RO): int = r.w
 
 assert showRO(5) == 5
 
@@ -37,6 +37,6 @@ type P = ptr object
 
 converter toP(x: int): P = cast[P](x)
 
-proc address(p: P): int = cast[int](p)
+func address(p: P): int = cast[int](p)
 
 assert address(64) == 64

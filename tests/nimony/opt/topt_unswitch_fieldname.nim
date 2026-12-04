@@ -6,7 +6,7 @@ import std/syncio
 type O = object
   b: int
 
-proc f(o: O; flag: bool; n: int): int =
+func f(o: O; flag: bool; n: int): int =
   result = 0
   var i = 0
   while i < n:
@@ -26,7 +26,7 @@ echo f(O(b: 3), false, 4)
 type P = object
   a, b: int
 
-proc g(o: P; n: int): int =
+func g(o: P; n: int): int =
   result = 0
   var i = 0
   while true:

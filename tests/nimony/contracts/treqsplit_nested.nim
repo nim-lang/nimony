@@ -3,9 +3,9 @@
 
 import std/syncio
 
-proc outer(x: int): int =
-  proc dec1(y: int): int {.requires: y > 0.} = y - 1
-  proc q(z: int): int =
+func outer(x: int): int =
+  func dec1(y: int): int {.requires: y > 0.} = y - 1
+  func q(z: int): int =
     if z > 0: result = dec1(z) else: result = 0
   result = q(x) + dec1(2)
 

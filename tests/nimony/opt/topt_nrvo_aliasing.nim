@@ -16,7 +16,7 @@ type Big = object
 
 proc show(x: Big) = echo x.a, " ", x.b, " ", x.c, " ", x.d
 
-proc swapped(x: Big): Big {.noinline.} =
+func swapped(x: Big): Big {.noinline.} =
   # writes `result` before it is done reading `x`
   result = default(Big)
   result.a = x.d
@@ -33,24 +33,24 @@ proc fromGlobal(): Big {.noinline.} =
   result.c = gBig.b
   result.d = gBig.a
 
-proc throughPtr(p: ptr Big): Big {.noinline.} =
+func throughPtr(p: ptr Big): Big {.noinline.} =
   result = default(Big)
   result.a = p.d
   result.b = p.c
   result.c = p.b
   result.d = p.a
 
-proc early(x: int): Big {.noinline.} =
+func early(x: int): Big {.noinline.} =
   result = Big(a: x, b: x, c: x, d: x)
   if x > 3: return Big(a: 9, b: 8, c: 7, d: 6)
   result.b = x * 2
 
-proc nested(x: Big): Big {.noinline.} =
+func nested(x: Big): Big {.noinline.} =
   # `result = g(...)` inside a proc that itself builds in place
   result = swapped(x)
   result.a = result.a + 100
 
-proc nestedSelf(x: Big): Big {.noinline.} =
+func nestedSelf(x: Big): Big {.noinline.} =
   result = Big(a: 1, b: 2, c: 3, d: 4)
   result = swapped(result)       # mentions the destination
 
@@ -60,12 +60,12 @@ proc addrOfResult(x: int): Big {.noinline.} =
   p.b = 5
   result.c = p.a + p.b
 
-proc swappedInl(x: Big): Big =
+func swappedInl(x: Big): Big =
   result = default(Big)
   result.a = x.d
   result.d = x.a
 
-proc throughPtrInl(p: ptr Big): Big =
+func throughPtrInl(p: ptr Big): Big =
   result = default(Big)
   result.a = p.d
   result.d = p.a

@@ -8,7 +8,7 @@ type
     title*: string
     onConfigured*: proc() {.closure.}
 
-proc newWindow*(title: string): Window = Window(title: title)
+func newWindow*(title: string): Window = Window(title: title)
 
 proc report*(what, name: string) =
   ## borrow, not move: the closure must not empty its capture by reading it

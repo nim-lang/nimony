@@ -1,6 +1,6 @@
 import std/assertions
 
-proc test =
+func test =
   const myPair = (a: 10, b: 20)
   assert myPair[0] == 10
   assert myPair.b == 20
@@ -15,7 +15,7 @@ const lowInt64 = low(int64)
 assert -(lowInt64 + 1) == high(int64)
 
 # a subscript of a constant array or tuple folds (#137 of nimony-bugs-llms)
-proc mkArr(): array[2, int] = [1, 2]
+func mkArr(): array[2, int] = [1, 2]
 const
   arr = [[1, 2], [3, 4]]
   called = mkArr()

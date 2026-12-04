@@ -5,7 +5,7 @@ import std/assertions
 type
   VarId* = distinct int
 
-proc `+`*(x, y: VarId): VarId {.borrow.}
+func `+`*(x, y: VarId): VarId {.borrow.}
 
 func foobar(x: var int, y: var int): var int =
   x = y

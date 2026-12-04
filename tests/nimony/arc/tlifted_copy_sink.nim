@@ -20,13 +20,13 @@ type
   PlainDerived = object of Plain
     s: string
 
-proc `=copy`(dest: var Hooked; src: Hooked) =
+func `=copy`(dest: var Hooked; src: Hooked) =
   dest.value = src.value + 1
 
-proc `=sink`(dest: var Hooked; src: Hooked) =
+func `=sink`(dest: var Hooked; src: Hooked) =
   dest.value = src.value + 2
 
-proc checkObjects() =
+func checkObjects() =
   let src = TextBox(id: 42, text: "a string long enough to require heap storage")
   var dest = TextBox(id: 1, text: "old")
   `=copy`(dest, src)
@@ -40,7 +40,7 @@ proc checkObjects() =
   assert copied.inner.id == 42
   assert copied.inner.text == nested.inner.text
 
-proc checkArrays() =
+func checkArrays() =
   let src = ["a string long enough to require heap storage", "second"]
   var dest = ["old", "contents"]
   `=copy`(dest, src)
@@ -48,7 +48,7 @@ proc checkArrays() =
   assert dest[1] == src[1]
   assert src[0].len > 0
 
-proc checkTuples() =
+func checkTuples() =
   let src = (42, "a string long enough to require heap storage")
   var dest = (1, "old")
   `=copy`(dest, src)
@@ -56,7 +56,7 @@ proc checkTuples() =
   assert dest[1] == src[1]
   assert src[1].len > 0
 
-proc checkCustomHooks() =
+func checkCustomHooks() =
   let src = HookedBox(inner: Hooked(value: 10))
   var dest = HookedBox(inner: Hooked(value: 0))
   `=copy`(dest, src)
@@ -68,7 +68,7 @@ proc checkCustomHooks() =
   `=wasMoved`(moved)
   assert dest.inner.value == 22
 
-proc checkPlainParent() =
+func checkPlainParent() =
   let src = PlainDerived(x: 42, s: "a string long enough to require heap storage")
   var dest = PlainDerived(x: 1, s: "old")
   `=copy`(dest, src)
@@ -82,9 +82,9 @@ proc `=destroy`(x: Res) =
   let p = x.freed
   if p != nil: inc p[]
 
-proc `=wasMoved`(x: var Res) = x.freed = nil
+func `=wasMoved`(x: var Res) = x.freed = nil
 
-proc checkSinkDestroysDest() =
+func checkSinkDestroysDest() =
   # no `=sink` is provided: it is `=destroy(dest)` plus `copyMem`
   var freed = 0
   var a = Res(freed: addr freed)

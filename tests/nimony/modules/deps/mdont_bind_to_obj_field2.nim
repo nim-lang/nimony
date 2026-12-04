@@ -9,4 +9,4 @@ type
 
 const fooField* = 12345
 
-proc barField*(): int = 54321
+func barField*(): int = 54321

@@ -21,7 +21,7 @@ proc main() =
   except:
     assert false
   assert rgb(255, 255, 255) == rgba(255, 255, 255, 255)
-  proc myMix(x, y: int): int = 2 * x - 3 * y
+  func myMix(x, y: int): int = 2 * x - 3 * y
   assert mix(Color(0x0a2814ff), Color(0x050a03ff), myMix) == Color(0x05_32_1f_00)
 
   assert isColor("silver") and isColor("SILVER") and isColor("aliceblue")

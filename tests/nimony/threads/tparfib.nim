@@ -13,7 +13,7 @@ proc pfib(n: int): int =
     r[i] = pfib(n - 1 - i)       # r[0] = pfib(n-1), r[1] = pfib(n-2)
   result = r[0] + r[1]
 
-proc sfib(n: int): int =
+func sfib(n: int): int =
   ## Sequential reference, for cross-checking.
   var a = 0
   var b = 1

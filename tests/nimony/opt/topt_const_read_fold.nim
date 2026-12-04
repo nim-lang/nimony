@@ -25,21 +25,21 @@ const
     Thing(kind: 1, flag: false, tag: 'b', color: Blue, center: Vec(x: 3.0, y: 4.5), name: "b")]
   Origin = Vec(x: 0.25, y: 0.5)
 
-proc literal(x: float): float {.noinline.} =
+func literal(x: float): float {.noinline.} =
   result = x
   if Things[1].kind == 1 and not Things[1].flag and Things[1].color == Blue:
     result = result + Things[1].center.y + Origin.x + float(Weights[2])
   if Things[0].tag != 'a':
     result = -1.0
 
-proc variable(i: int): int {.noinline.} =
+func variable(i: int): int {.noinline.} =
   result = Weights[i] + Things[i].kind
 
-proc wholes(): string {.noinline.} =
+func wholes(): string {.noinline.} =
   let c = Things[1].center
   result = Things[0].name & Things[1].name & $c.x
 
-proc location(): int {.noinline.} =
+func location(): int {.noinline.} =
   let p = addr Weights[1]
   result = p[]
 

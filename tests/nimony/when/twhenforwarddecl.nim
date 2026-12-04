@@ -22,4 +22,4 @@ else:
     echo "def"
     foo3()
 
-proc foo3() = discard
+func foo3() = discard

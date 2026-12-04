@@ -22,7 +22,7 @@ proc awaitFlag(flag: var int) =
   assert atomicLoad(flag, moAcquire) == 1, "a passive chain never finished"
   atomicStore(flag, 0, moRelease)
 
-proc bigText(): string =
+func bigText(): string =
   result = ""
   for i in 0 ..< 400: result.add "line " & $i & " of a compressible body\n"
 

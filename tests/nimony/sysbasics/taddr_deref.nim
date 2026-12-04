@@ -4,10 +4,10 @@ type
   Obj = object
     x: int
   Node = ref Obj
-proc viaDeref(n: Node): ptr int = addr n[].x
-proc viaPtr(p: ptr Obj): ptr int = addr p[].x
-proc whole(p: ptr Obj): ptr Obj = addr p[]
-proc id(p: ptr Obj): ptr Obj = p
+func viaDeref(n: Node): ptr int = addr n[].x
+func viaPtr(p: ptr Obj): ptr int = addr p[].x
+func whole(p: ptr Obj): ptr Obj = addr p[]
+func id(p: ptr Obj): ptr Obj = p
 let n = Node(x: 1)
 viaDeref(n)[] = 5
 var o = Obj(x: 1)

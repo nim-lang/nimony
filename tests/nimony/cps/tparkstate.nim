@@ -1,7 +1,7 @@
 ## Runtime tests for parked vs finished continuation states.
 import std / [syncio, assertions]
 
-proc checkStates() =
+func checkStates() =
   let done = Continuation(fn: nil, env: nil)
   assert finished(done)
   assert not parked(done)
@@ -11,10 +11,10 @@ proc checkStates() =
   assert parked(park)
   assert not finished(park)
 
-proc dummyStep(coro: ptr CoroutineBase): Continuation {.nimcall.} =
+func dummyStep(coro: ptr CoroutineBase): Continuation {.nimcall.} =
   Continuation(fn: nil, env: nil)
 
-proc checkRunning() =
+func checkRunning() =
   var base: CoroutineBase
   let running = Continuation(fn: dummyStep, env: cast[ptr CoroutineBase](addr base))
   assert not finished(running)

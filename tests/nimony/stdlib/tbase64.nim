@@ -1,6 +1,6 @@
 import std/[assertions, base64]
 
-proc main =
+func main =
   # RFC 4648 test vectors
   assert encode("") == ""
   assert encode("f") == "Zg=="

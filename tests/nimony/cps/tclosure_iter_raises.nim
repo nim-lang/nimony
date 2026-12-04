@@ -83,7 +83,7 @@ proc loopBreak() {.raises.} =
     echo "brk ", x
   echo "after break"
 
-proc loopViaCall(x: int): int {.raises.} =
+func loopViaCall(x: int): int {.raises.} =
   result = 0
   for v in viaCall(x):
     result += v

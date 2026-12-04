@@ -11,9 +11,9 @@ type
     m: array[2, array[3, int]]
     k: int
 
-proc grid2(): array[2, array[3, int]] = [[1, 2, 3], [4, 5, 6]]
+func grid2(): array[2, array[3, int]] = [[1, 2, 3], [4, 5, 6]]
 
-proc grid3(): array[2, array[2, array[2, int]]] =
+func grid3(): array[2, array[2, array[2, int]]] =
   result = default(array[2, array[2, array[2, int]]])
   var v = 0
   for i in 0..1:
@@ -22,21 +22,21 @@ proc grid3(): array[2, array[2, array[2, int]]] =
         result[i][j][k] = v
         inc v
 
-proc table(): array[Color, array[Color, int]] =
+func table(): array[Color, array[Color, int]] =
   result = default(array[Color, array[Color, int]])
   for a in Color:
     for b in Color: result[a][b] = ord(a) * 10 + ord(b)
 
-proc mkGrid(): Grid = Grid(m: [[1, 2, 3], [4, 5, 6]], k: 9)
-proc twoArrays(): (array[2, int], array[3, int]) = ([1, 2], [3, 4, 5])
-proc mixed(): (seq[int], array[2, int], set[char], array[2, array[2, int]]) =
+func mkGrid(): Grid = Grid(m: [[1, 2, 3], [4, 5, 6]], k: 9)
+func twoArrays(): (array[2, int], array[3, int]) = ([1, 2], [3, 4, 5])
+func mixed(): (seq[int], array[2, int], set[char], array[2, array[2, int]]) =
   (@[1, 2, 3], [4, 5], {'k', 'm'}, [[6, 7], [8, 9]])
-proc mixedRows(): array[2, (seq[int], set[char], array[2, int])] =
+func mixedRows(): array[2, (seq[int], set[char], array[2, int])] =
   [(@[1], {'a'}, [2, 3]), (@[4, 5], {'b', 'c'}, [6, 7])]
-proc seqRows(): array[2, seq[int]] = [@[1, 2, 3], @[4]]
-proc setRows(): array[2, set[char]] = [{'a', 'b'}, {'z'}]
-proc strRows(): array[2, array[2, string]] = [["a", "b"], ["c", "d"]]
-proc swapRows(x: array[2, array[3, int]]): array[2, array[3, int]] = [x[1], x[0]]
+func seqRows(): array[2, seq[int]] = [@[1, 2, 3], @[4]]
+func setRows(): array[2, set[char]] = [{'a', 'b'}, {'z'}]
+func strRows(): array[2, array[2, string]] = [["a", "b"], ["c", "d"]]
+func swapRows(x: array[2, array[3, int]]): array[2, array[3, int]] = [x[1], x[0]]
 
 const
   g2 = grid2()

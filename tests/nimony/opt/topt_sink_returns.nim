@@ -24,22 +24,22 @@
 
 import std / syncio
 
-proc callee(a, b: int): int {.noinline.} = a * b + 1
+func callee(a, b: int): int {.noinline.} = a * b + 1
 
-proc tailCond(a, b: int): int {.noinline.} =
+func tailCond(a, b: int): int {.noinline.} =
   if a > b: callee(a, b) else: a
 
 proc count(n, acc: int): int {.noinline.} =
   if n == 0: acc else: count(n - 1, acc + 1)
 
-proc noSink(a: int): int {.noinline.} =
+func noSink(a: int): int {.noinline.} =
   ## no `else`: the fallthrough path reaches the final return
   var r = 42
   if a > 100:
     r = callee(a, 2)
   r
 
-proc nested(a: int): int {.noinline.} =
+func nested(a: int): int {.noinline.} =
   ## an arm whose own tail is another `if` — not modelled yet, must stay correct
   if a > 0:
     if a > 10: 5 else: 6

@@ -17,7 +17,7 @@ type
   Node = ref NodeObj
 
 var gDestroyed = 0
-proc `=wasMoved`(x: var NodeObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var NodeObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: NodeObj) {.sideEffect.} =
   inc gDestroyed
 
@@ -30,7 +30,7 @@ proc setup(node: Node) =
 proc run() =
   # `releaseView` is a not-nil closure field, so it gets a value here; `setup`
   # replaces it with the one this test is about.
-  let n = Node(viewW: 10, releaseView: proc() {.closure.} = discard)
+  let n = Node(viewW: 10, releaseView: func() {.closure.} = discard)
   setup(n)
   n.releaseView()
   echo "node viewW=", n.viewW            # mutation visible on the aliased object

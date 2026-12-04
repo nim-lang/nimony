@@ -54,7 +54,7 @@ proc keyedN[N: static int](): string =
 echo keyedN[1]()
 # a `block` key yielding a field of a module enum and of a local enum
 type Abc = enum ea, eb, ec
-proc localEnumKey(): string =
+func localEnumKey(): string =
   type L = enum la, lb, lc
   let b = [(block: lb): "c", lc: "d"]
   result = b[lc]

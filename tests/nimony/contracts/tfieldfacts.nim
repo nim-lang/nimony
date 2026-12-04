@@ -18,35 +18,35 @@ type
 
 const things = [10, 20, 30]
 
-proc probe(thing: int; d: float64): Hit {.requires: thing >= 0 and thing < 3,
+func probe(thing: int; d: float64): Hit {.requires: thing >= 0 and thing < 3,
     ensures: result.thing >= -1 and result.thing < 3.} =
   if d < 0.0:
     return Hit(thing: -1, dist: 0.0)
   return Hit(thing: thing, dist: d + float64(things[thing]))
 
-proc viaLocal(d: float64): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
+func viaLocal(d: float64): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
   let h = probe(2, d)
   return h
 
-proc viaJoin(d: float64): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
+func viaJoin(d: float64): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
   var best = Hit(thing: -1, dist: 0.0)
   let h = probe(1, d)
   if d < 5.0:
     best = h
   result = best
 
-proc copySurvives(x: int): Hit {.ensures: result.thing >= 0 and result.thing < 3.} =
+func copySurvives(x: int): Hit {.ensures: result.thing >= 0 and result.thing < 3.} =
   var a = Hit(thing: 1, dist: 0.0)
   var b = a
   a.thing = x
   result = b
 
-proc nested(x: int): Outer {.requires: x >= 0 and x < 3,
+func nested(x: int): Outer {.requires: x >= 0 and x < 3,
     ensures: result.inner.thing >= 0 and result.inner.thing < 3.} =
   let h = Hit(thing: x, dist: 0.0)
   return Outer(inner: h, n: 1)
 
-proc use(h: Hit): int {.requires: h.thing >= 0 and h.thing < 3.} =
+func use(h: Hit): int {.requires: h.thing >= 0 and h.thing < 3.} =
   things[h.thing]
 
 let h = viaLocal(1.0)

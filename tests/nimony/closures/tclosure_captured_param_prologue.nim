@@ -4,8 +4,8 @@ import std/syncio
 
 proc outer() =
   var total = 0
-  proc mid(x: int) {.closure.} =
-    proc inner() {.closure.} =
+  func mid(x: int) {.closure.} =
+    func inner() {.closure.} =
       total = total + x
     inner()
   mid(7)

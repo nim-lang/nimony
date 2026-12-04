@@ -2,29 +2,29 @@ import std/[syncio, sequtils]
 
 # Render collections by hand here to exercise sequtils without depending on the
 # generic `$` formatting in system.
-proc show(xs: seq[int]): string =
+func show(xs: seq[int]): string =
   result = "@["
   for i in 0 ..< xs.len:
     if i > 0: result.add ", "
     result.add $xs[i]
   result.add "]"
 
-proc show(xs: seq[string]): string =
+func show(xs: seq[string]): string =
   result = "@["
   for i in 0 ..< xs.len:
     if i > 0: result.add ", "
     result.add xs[i]
   result.add "]"
 
-proc show(xs: seq[char]): string =
+func show(xs: seq[char]): string =
   result = "@["
   for i in 0 ..< xs.len:
     if i > 0: result.add ", "
     result.add xs[i]
   result.add "]"
 
-proc double(x: int): int = x * 2
-proc isEven(x: int): bool = x mod 2 == 0
+func double(x: int): int = x * 2
+func isEven(x: int): bool = x mod 2 == 0
 
 let xs = @[3, 1, 4, 1, 5, 9, 2, 6]
 

@@ -65,7 +65,7 @@ type Neg = enum
 var i8 = -2'i8
 var i32 = -1'i32
 var en = nm
-proc notI8(x: int8): uint16 = cast[uint16](not x)
+func notI8(x: int8): uint16 = cast[uint16](not x)
 assert notI8(1) == 254'u16
 assert cast[int16](i8) == 254'i16
 assert cast[uint64](i32) == 0xFFFF_FFFF'u64
@@ -107,8 +107,8 @@ assert cast[R100](denorm) == 2
 assert cast[int64](DF(denorm)) == 2
 
 # The same holds for a `sink` parameter.
-proc sinkToFloat(x: sink int): float = cast[float](x)
-proc sinkToInt(x: sink float): int = cast[int](x)
+func sinkToFloat(x: sink int): float = cast[float](x)
+func sinkToInt(x: sink float): int = cast[int](x)
 assert cast[uint64](sinkToFloat(2)) == 2'u64
 assert sinkToInt(denorm) == 2
 
@@ -125,7 +125,7 @@ assert cdu == 0xFFFF_FFFF'u64
 
 # The width comes from the operand's type, whatever its form; a narrower
 # integer target keeps the float's low bytes.
-proc minusOne(): int32 = -1
+func minusOne(): int32 = -1
 const arr32 = [-1'i32]
 const ccall = cast[float](minusOne())
 const csub = cast[float](arr32[0])
@@ -136,8 +136,8 @@ assert cnarrow == 7'i32
 
 # A cast between a float and a pointer copies the bits too: C refuses a cast
 # between them in either direction.
-proc floatToPtr(x: float): ptr int = cast[ptr int](x)
-proc ptrToFloat(p: ptr int): float = cast[float](p)
+func floatToPtr(x: float): ptr int = cast[ptr int](x)
+func ptrToFloat(p: ptr int): float = cast[float](p)
 assert cast[int](floatToPtr(denorm)) == 2
 assert cast[int](ptrToFloat(cast[ptr int](2))) == 2
 
@@ -145,9 +145,9 @@ assert cast[int](ptrToFloat(cast[ptr int](2))) == 2
 type
   Bits = set[range[0'u8..63'u8]]
   IntProc = proc (x: int): int {.nimcall.}
-proc twice(x: int): int = 2*x
-proc floatToBits(x: float): Bits = cast[Bits](x)
-proc procToFloat(p: IntProc): float = cast[float](p)
-proc floatToProc(x: float): IntProc = cast[IntProc](x)
+func twice(x: int): int = 2*x
+func floatToBits(x: float): Bits = cast[Bits](x)
+func procToFloat(p: IntProc): float = cast[float](p)
+func floatToProc(x: float): IntProc = cast[IntProc](x)
 assert cast[int](floatToBits(denorm)) == 2
 assert floatToProc(procToFloat(twice))(21) == 42

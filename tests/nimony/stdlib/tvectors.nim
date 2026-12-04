@@ -1,9 +1,9 @@
 import std/vectors
 import std/[assertions, math, syncio]
 
-proc close(a, b: float): bool = abs(a - b) < 1e-5
+func close(a, b: float): bool = abs(a - b) < 1e-5
 
-proc main =
+func main =
   block: # dimensions, accessors, indexing, equality, and stringification
     var a = vec2(3.0, 4.0)
     assert a.len == 2

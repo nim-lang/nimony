@@ -6,7 +6,7 @@
 import std / [syncio, assertions, compress/checksums, compress/deflate,
               compress/gzip]
 
-proc corpus(): string =
+func corpus(): string =
   ## Text with long and short repeats, and a stretch of noise that has none.
   result = ""
   for i in 0..<3000:

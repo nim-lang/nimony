@@ -17,7 +17,7 @@ import std/tables
 #      oconstr (e.g. HashEntry instances) gets its type slot normalised
 #      to a Symbol — sem rejects oconstrs with inline `(object …)` slots.
 
-proc makeIt(): Table[string, int] =
+func makeIt(): Table[string, int] =
   result = initTable[string, int]()
   result["a"] = 1
   result["b"] = 2
@@ -39,7 +39,7 @@ const empty: Table[string, int] = initTable[string, int]()
 assert empty.len == 0
 assert not empty.contains("anything")
 
-proc makeBig(): Table[string, int] =
+func makeBig(): Table[string, int] =
   result = initTable[string, int]()
   for i in 0 ..< 6:
     result[$i] = i

@@ -7,7 +7,7 @@
 
 import std/[assertions, tables, stripes, intsets, base64]
 
-proc tablesRoundTrip(): int {.raises.} =
+func tablesRoundTrip(): int {.raises.} =
   var t = initTable[string, int]()
   for i in 0 ..< 20:
     t[$i] = i
@@ -25,7 +25,7 @@ proc stripesRoundTrip(): int =
   var buf = default(array[3, int])
   result = s.tryBulkDequeue(3, buf) + buf[0] + buf[2]
 
-proc intsetsRoundTrip(): int =
+func intsetsRoundTrip(): int =
   var s = initIntSet()
   for i in 0 ..< 300:
     s.incl i * 7

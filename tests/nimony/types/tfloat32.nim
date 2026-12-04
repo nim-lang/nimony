@@ -16,11 +16,11 @@ import std/[syncio, assertions]
 ## of the `double` 1.0 is zero — as it is for every value with an empty mantissa
 ## tail, i.e. exactly the round numbers a test is most likely to use.
 
-proc bits(x: float32): uint32 = cast[uint32](x)
+func bits(x: float32): uint32 = cast[uint32](x)
 
-proc viaCall(dst: var float32; v: float32) = dst = v
+func viaCall(dst: var float32; v: float32) = dst = v
 
-proc roundTrip(v: float32): float32 {.noinline.} = v
+func roundTrip(v: float32): float32 {.noinline.} = v
 
 type FBox = object
   f: float32

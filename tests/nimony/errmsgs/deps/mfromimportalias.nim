@@ -1,1 +1,1 @@
-proc hello*() = discard
+func hello*() = discard

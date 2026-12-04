@@ -79,7 +79,7 @@
   (stmts@W
    (add@2
     (i~I,~2 64)x.2~2 y.1@2)))
- (proc@,Y :foo.0.@5 . . .
+ (func@,Y :foo.0.@5 . . .
   (params@8
    (param@1 :x.3 . .
     (i@3 64).)
@@ -96,7 +96,7 @@
       (i~I,~2 64)2~A,4 89~7,4)))
    (asgn@2,2 x.5 "34"@2)
    (ret@4,2 result.0)))
- (proc@,d :overloaded.0.@5 . . .
+ (func@,d :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
    (let@C :someInt.0~8 .

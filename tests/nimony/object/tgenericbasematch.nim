@@ -19,7 +19,7 @@ proc same[T: Base](v: T): T = v
 proc osame[T: OBase](v: T): T = v
 
 # (a) a generic match ranks above a subtype match
-proc pa(v: Base): string = "Base"
+func pa(v: Base): string = "Base"
 proc pa[T: Base](v: T): string = "T: Base"
 
 # (b) the constrained generic is more specific than the plain one
@@ -28,7 +28,7 @@ proc pb[T: Base](v: T): string = "T: Base"
 
 # (c) `not Base` rejects a subtype of `Base`
 proc pc[T: not Base](v: T): string = "T: not Base"
-proc pc(v: Base): string = "Base"
+func pc(v: Base): string = "Base"
 
 # a constraint naming another typevar binds it from the inherited base
 proc gsame[U; T: GBox[U]](v: T): T = v

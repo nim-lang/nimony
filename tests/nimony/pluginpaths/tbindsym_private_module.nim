@@ -1,6 +1,6 @@
 import bindsympkg
 
-proc main() =
+func main() =
   generatedAccept(makeBox())
 
 main()

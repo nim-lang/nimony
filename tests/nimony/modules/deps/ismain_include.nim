@@ -1,3 +1,3 @@
 
-proc isMainInclude*(): bool =
+func isMainInclude*(): bool =
   result = isMainModule

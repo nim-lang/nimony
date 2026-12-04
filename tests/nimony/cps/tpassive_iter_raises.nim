@@ -5,9 +5,9 @@
 
 import std / syncio
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
-proc mayFail(x: int) {.passive, raises.} =
+func mayFail(x: int) {.passive, raises.} =
   step()
   if x < 0:
     raise SyntaxError

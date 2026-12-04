@@ -38,7 +38,7 @@ proc hexOf(s: openArray[char]): string =
     result.add digits[ord(c) shr 4]
     result.add digits[ord(c) and 0xF]
 
-proc hexBytes(s: string): string =
+func hexBytes(s: string): string =
   ## The bytes `s` spells in hex; a space between them is allowed.
   result = ""
   var hi = -1
@@ -55,7 +55,7 @@ proc hexBytes(s: string): string =
       hi = -1
   assert hi < 0, "an odd number of hex digits"
 
-proc verdict(n: int): string =
+func verdict(n: int): string =
   ## What a `parseFrameHeader` return value says, in words.
   case n
   of ParseIncomplete: "incomplete"
@@ -74,7 +74,7 @@ proc parseOk(bytes: string): WsFrame =
   assert n == bytes.len, "the bytes are one whole header"
   result = f
 
-proc opName(op: WsOpcode): string =
+func opName(op: WsOpcode): string =
   case op
   of wsoContinuation: "continuation"
   of wsoText: "text"

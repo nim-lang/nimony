@@ -4,8 +4,8 @@
 import std/syncio
 type Tracked = object
   name: string
-proc `=wasMoved`(x: var Tracked) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(t: Tracked) {.noSideEffect.} =
+func `=wasMoved`(x: var Tracked) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=destroy`(t: Tracked) {.noSideEffect.} =
   if t.name.len > 0:
     {.cast(noSideEffect).}: echo "  destroy ", t.name
 
@@ -45,7 +45,7 @@ iterator inExcept(): int {.closure, sideEffect.} =
   except:
     var s {.used.}: seq[int]
 
-proc mayFail(fail: bool) {.raises.} =
+func mayFail(fail: bool) {.raises.} =
   if fail: raise Failure
 
 iterator inTakenExcept(fail: bool): int {.closure, sideEffect.} =

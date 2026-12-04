@@ -5,7 +5,7 @@ type
   Myref = ref object
     x: int
 
-proc p(): Myref not nil {.raises.} = Myref(x: 5)
+func p(): Myref not nil {.raises.} = Myref(x: 5)
 
 proc hah2 {.raises.} =
   var r: Myref not nil
@@ -19,7 +19,7 @@ proc other =
   else:
     echo "is nil"
 
-proc touch(value: var int) = inc value
+func touch(value: var int) = inc value
 
 proc receive(input: nil ptr int) =
   # a call mutating the target keeps the pointer non-nil (#2809)
@@ -41,7 +41,7 @@ type
     x: int
     next: nil Link
 
-proc afterWalk(head: nil Link): int =
+func afterWalk(head: nil Link): int =
   var it = head
   var prev = it
   result = 0
@@ -49,7 +49,7 @@ proc afterWalk(head: nil Link): int =
     it = it.next
     result = prev.x
 
-proc checkedOnEitherSide(a: nil Link; b: bool): int =
+func checkedOnEitherSide(a: nil Link; b: bool): int =
   var x = a
   var y = x
   if b:
@@ -58,7 +58,7 @@ proc checkedOnEitherSide(a: nil Link; b: bool): int =
     if x == nil: return 0
   result = x.x + y.x
 
-proc throughLoop(head: nil Link; n: int): int =
+func throughLoop(head: nil Link; n: int): int =
   var first = head
   var it = first
   if it == nil: return 0

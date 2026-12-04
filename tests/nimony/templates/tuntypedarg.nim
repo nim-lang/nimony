@@ -34,7 +34,7 @@ bar("123")
 
 # `x.each` is `each(x)`: the `untyped` parameter gets `x` unchecked
 iterator split(s: string): string = yield "iter"
-proc split(s: string): seq[string] = @["proc"]
+func split(s: string): seq[string] = @["proc"]
 template each(x: untyped) =
   for y in x: echo y
 each("a b".split)

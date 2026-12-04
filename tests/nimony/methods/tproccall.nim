@@ -26,13 +26,13 @@ method run(x: Parent; f: Fn) {.base.} = f(1)
 method run(x: Child; f: Fn) = f(2)
 
 method mk(x: Parent; k: int): Getter {.base.} =
-  result = proc (): int {.closure.} = k
+  result = func (): int {.closure.} = k
 method mk(x: Child; k: int): Getter =
-  result = proc (): int {.closure.} = k + 1
+  result = func (): int {.closure.} = k + 1
 
 proc dispatchClosures =
   var total = 0
-  let f: Fn = proc (x: int) {.closure.} = total += x
+  let f: Fn = func (x: int) {.closure.} = total += x
   let p: Parent = Child()
   p.run(f)
   echo total
@@ -50,7 +50,7 @@ method runInline(x: Other; f: proc (y: int) {.closure.}) = f(300)
 
 proc dispatchInline =
   var total = 0
-  let f = proc (x: int) {.closure.} = total += x
+  let f = func (x: int) {.closure.} = total += x
   for p in [Parent(), Parent(Child()), Parent(Other())]: p.runInline(f)
   echo total
 
@@ -76,7 +76,7 @@ proc hello() = echo "hello"
 proc getFn(): proc () {.nimcall.} =
   echo "getFn"
   result = hello
-proc mkChild(p: Parent): Child = Child()
+func mkChild(p: Parent): Child = Child()
 
 proc staticResult[T](p: Parent) =
   discard procCall getFn()
@@ -88,7 +88,7 @@ staticResult[int](Child())
 # A checked `procCall` is checked again as a typed template argument and in
 # compile-time positions of a generic body.
 func one(): int = 1
-proc ret(x: int): int = x + 1
+func ret(x: int): int = x + 1
 template same(x: typed): untyped = x
 template twice(x: int): int = x * 2
 

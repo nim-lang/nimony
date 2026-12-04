@@ -13,12 +13,12 @@
 
 import std / syncio
 
-proc step(x: int): int {.passive.} = x + 1
-proc step(x: string): int {.passive.} = x.len
+func step(x: int): int {.passive.} = x + 1
+func step(x: string): int {.passive.} = x.len
 
 proc take(a: proc (x: int): int {.passive, closure.}): int = a(3)
 
-proc chain(a: proc (x: int): int {.passive, closure.}):
+func chain(a: proc (x: int): int {.passive, closure.}):
            proc (x: int): int {.passive, closure.} =
   result = proc (x: int): int {.passive, closure.} =
     result = a(x)
@@ -45,7 +45,7 @@ iterator countup(a, b: int): int {.passive.} =
     yield i
     inc i
 iterator countup(a: string): int {.passive.} = discard
-proc consume(g: iterator(a, b: int): int {.passive.}): int =
+func consume(g: iterator(a, b: int): int {.passive.}): int =
   result = 0
   for v in g(1, 3):
     result = result + v

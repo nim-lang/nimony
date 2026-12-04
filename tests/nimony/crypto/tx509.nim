@@ -11,7 +11,7 @@ const
   Google = slurp("certs/www.google.com.pem")
   Amazon = slurp("certs/www.amazon.com.pem")
 
-proc chainOf(pem: string): seq[Certificate] =
+func chainOf(pem: string): seq[Certificate] =
   var s = TrustStore(roots: @[])
   discard s.addPem(pem)
   result = s.roots

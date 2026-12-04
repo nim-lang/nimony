@@ -15,7 +15,7 @@ import std/syncio
 # payload, the short one the inline SSO buffer, i.e. both copies of the
 # unswitched loop.
 
-proc countMatches(s, t: string): int =
+func countMatches(s, t: string): int =
   result = 0
   for i in 0 ..< s.len:
     if s[i] == t[i]: inc result

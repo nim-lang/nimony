@@ -3,9 +3,9 @@
 # pragmas; without the split the resume state was empty and the program hung.
 import std/syncio
 
-proc six(): int {.passive.} = 6
+func six(): int {.passive.} = 6
 
-proc one(): int {.passive.} =
+func one(): int {.passive.} =
   result = 0
   {.keepOverflowFlag.}:
     discard six()

@@ -35,7 +35,7 @@ const Cases = [
   ("tan", 0x3FEFC7C0659C65E8'u64, 0x3FF88BD1DF7B0701'u64),
 ]
 
-proc ulpDist(a, b: float64): int64 =
+func ulpDist(a, b: float64): int64 =
   var ia = cast[int64](a)
   var ib = cast[int64](b)
   if ia < 0: ia = low(int64) - ia

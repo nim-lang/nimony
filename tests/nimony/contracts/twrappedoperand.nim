@@ -7,28 +7,28 @@
 
 import std/syncio
 
-proc product(x: uint64; a: array[256, int]): int =
+func product(x: uint64; a: array[256, int]): int =
   result = a[int((x * 3'u64) shr 56)]
 
-proc sum(x: uint64; a: array[256, int]): int =
+func sum(x: uint64; a: array[256, int]): int =
   result = a[int((x + 3'u64) shr 56)]
 
-proc nested(x, y: uint64; a: array[256, int]): int =
+func nested(x, y: uint64; a: array[256, int]): int =
   result = a[int((x * y + 7'u64) shr 56)]
 
-proc shifted(x: uint64; a: array[16, int]): int =
+func shifted(x: uint64; a: array[16, int]): int =
   result = a[int((x shl 3) shr 60)]
 
-proc complement(x: uint64; a: array[256, int]): int =
+func complement(x: uint64; a: array[256, int]): int =
   result = a[int((not x) shr 56)]
 
-proc quotient(x: uint64; a: array[256, int]): int =
+func quotient(x: uint64; a: array[256, int]): int =
   result = a[int((x * 3'u64) div 72057594037927936'u64)]
 
-proc remainder(x: uint64; a: array[10, int]): int =
+func remainder(x: uint64; a: array[10, int]): int =
   result = a[int((x * 3'u64) mod 10'u64)]
 
-proc narrow(x: uint32; a: array[256, int]): int =
+func narrow(x: uint32; a: array[256, int]): int =
   result = a[int((x * x + 1'u32) shr 24)]
 
 proc generic[T](x: uint64; a: array[256, T]): T =
@@ -37,10 +37,10 @@ proc generic[T](x: uint64; a: array[256, T]): T =
 template viaTemplate(x: uint64; a: array[256, int]): int =
   a[int((x * 5'u64) shr 56)]
 
-proc useTemplate(x: uint64; a: array[256, int]): int =
+func useTemplate(x: uint64; a: array[256, int]): int =
   result = viaTemplate(x, a)
 
-proc negatedThenConverted(e: int32; a: array[10, int]): int =
+func negatedThenConverted(e: int32; a: array[10, int]): int =
   # `-e` is some `int32`, and `k` a `uint32` whatever that was: `k < 10` is
   # `0..9`
   result = 0
@@ -48,7 +48,7 @@ proc negatedThenConverted(e: int32; a: array[10, int]): int =
   if k < 10:
     result = a[int(k)]
 
-proc sumThenConverted(x, y: int32): char =
+func sumThenConverted(x, y: int32): char =
   # `uint32(t)` is not `t` (`-1` becomes `high(uint32)`), so `k` keeps no
   # fact of `t`'s, and `k < 10` is `0..9`
   result = '-'
@@ -57,7 +57,7 @@ proc sumThenConverted(x, y: int32): char =
   if k < 10:
     result = chr(ord('0') + int(k))
 
-proc widened(x: int32; y: uint8; a: array[10, int]): int =
+func widened(x: int32; y: uint8; a: array[10, int]): int =
   # a conversion to a type holding every value of the operand's keeps it: the
   # facts about `x` and `y` are facts about `k` and `m`
   result = 0
@@ -68,7 +68,7 @@ proc widened(x: int32; y: uint8; a: array[10, int]): int =
 
 type Small = enum s0, s1, s2, s3, s4, s5
 
-proc smallEnum(e: Small; a: array[10, int]): int =
+func smallEnum(e: Small; a: array[10, int]): int =
   # every ordinal of `Small` is a `uint8`, so `k` is `e`
   result = 0
   let k = uint8(e)

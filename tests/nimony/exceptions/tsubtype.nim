@@ -8,7 +8,7 @@ type
     extra: int
 
 # Should compile: DerivedError is a subtype of BaseError
-proc canRaiseDerived(): int {.raises: BaseError.} =
+func canRaiseDerived(): int {.raises: BaseError.} =
   var e = DerivedError(value: 1, extra: 2)
   raise e
   result = 0

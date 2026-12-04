@@ -5,8 +5,8 @@ import std / [http/httpmsg, http/httpparse, http/httpwire, assertions, syncio]
 let tags = newHttpTags()   # this test's own tag space
 let hApiKey = registerHeader(tags, "x-api-key")   # the header this test indexes on
 
-proc testParseChunkSize =
-  proc sz(s: string; expect: int; consumed: int) =
+func testParseChunkSize =
+  func sz(s: string; expect: int; consumed: int) =
     var got = -1
     let n = parseChunkSize(toOpenArray(s, 0, s.len - 1), got)
     assert n == consumed, s & ": index " & $n & " wanted " & $consumed
@@ -22,8 +22,8 @@ proc testParseChunkSize =
   sz("5;a;b=c\r\n", 5, 9)
   sz("5\n", 5, 2)                    # bare LF tolerated, as elsewhere
 
-proc testRejectChunkSize =
-  proc bad(s: string): bool =
+func testRejectChunkSize =
+  func bad(s: string): bool =
     var got = -1
     result = parseChunkSize(toOpenArray(s, 0, s.len - 1), got) == ParseBad
 
@@ -42,8 +42,8 @@ proc testRejectChunkSize =
   many.add "5\r\n"
   assert bad(many), "absurdly long size line"
 
-proc testIncompleteChunkSize =
-  proc inc0(s: string): bool =
+func testIncompleteChunkSize =
+  func inc0(s: string): bool =
     var got = -1
     result = parseChunkSize(toOpenArray(s, 0, s.len - 1), got) == ParseIncomplete
   assert inc0("5")
@@ -60,8 +60,8 @@ proc testIncompleteChunkSize =
     let r = parseChunkSize(toOpenArray(line, 0, n - 1), got)
     assert r == ParseIncomplete, "prefix of length " & $n & " gave " & $r
 
-proc testTrailers =
-  proc te(s: string; expect: int) =
+func testTrailers =
+  func te(s: string; expect: int) =
     let n = parseTrailerEnd(toOpenArray(s, 0, s.len - 1))
     assert n == expect, s & ": " & $n & " wanted " & $expect
   te("\r\n", 2)                                    # no trailers

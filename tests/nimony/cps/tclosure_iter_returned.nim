@@ -18,7 +18,7 @@
 
 import std / syncio
 
-proc makeIter(): iterator(): int {.closure.} =
+func makeIter(): iterator(): int {.closure.} =
     return iterator(): int {.closure.} =
         var i = 0
         while i <= 4:

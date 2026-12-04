@@ -10,7 +10,7 @@ template traverse*(n: var NifCursor, body: untyped) =
   body
   n = n2
 
-proc skip*(n: var NifCursor, count: int) =
+func skip*(n: var NifCursor, count: int) =
   for _ in 0..<count:
     skip n
 

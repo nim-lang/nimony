@@ -4,7 +4,7 @@
 import std/syncio
 import deps/mheadertype
 
-proc roundTrip(x: int): int =
+func roundTrip(x: int): int =
   let p: Port = toPort(x)
   result = portVal(p)
 

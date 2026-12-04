@@ -5,7 +5,7 @@ import deps/mstaticterms
 # argument must be a tier-1 constant expression; inside the routine `x` is an
 # ordinary value of the plain element type `T`.
 
-proc twice(x: static[int]): int = x * 2
+func twice(x: static[int]): int = x * 2
 
 const c = 4
 echo twice(3)              # literal
@@ -15,17 +15,17 @@ echo twice(-2)
 echo twice(2 * c - 1)
 
 # a `staticParam` reference is itself a constant, so it may be forwarded
-proc twicePlusOne(y: static[int]): int = twice(y) + 1
+func twicePlusOne(y: static[int]): int = twice(y) + 1
 echo twicePlusOne(10)
 
 # enum, string and a constant default value
 type Color = enum red, green
-proc tag(c: static[Color]; s: static[string] = "d"): string = $ord(c) & s
+func tag(c: static[Color]; s: static[string] = "d"): string = $ord(c) & s
 echo tag(green)
 echo tag(red, "x")
 
 # general CTFE is never implicit: it is requested with `static(expr)`
-proc sq(x: int): int = x * x
+func sq(x: int): int = x * x
 echo twice(static(sq(3)))
 echo twice(static sq(2))
 
@@ -48,7 +48,7 @@ template show(x: static[int]) {.plugin: "deps/mstaticarg".}
 show(3)
 
 # a closure captures a `static` parameter like any other parameter
-proc captured(x: static[int]): int =
-  proc next(): int {.closure.} = x + 1
+func captured(x: static[int]): int =
+  func next(): int {.closure.} = x + 1
   next()
 echo captured(9)

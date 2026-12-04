@@ -20,7 +20,7 @@ let c_fpNormal    {.importc: "FP_NORMAL".}: int
 assert c_fpclassify(1.0) == c_fpNormal
 
 {.push discardable.}
-proc foo(x: int): int = x
+func foo(x: int): int = x
 {.pop.}
 
 foo(1)

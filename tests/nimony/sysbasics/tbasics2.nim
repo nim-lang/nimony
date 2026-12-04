@@ -27,11 +27,11 @@ func f( a: string, b: string ): bool =
 sort( arr, f )
 
 # works only in nim
-let f2 = proc( a: string, b: string ): bool = a < b
+let f2 = func( a: string, b: string ): bool = a < b
 sort( arr, f2 )
 
 # works only in nim
-sort( arr, proc( a: string, b: string ): bool = a < b )
+sort( arr, func( a: string, b: string ): bool = a < b )
 
 var s = ""
 for item in arr:
@@ -40,15 +40,15 @@ for item in arr:
 assert s == "fedcba"
 
 
-proc hello(): proc (name: string): string =
-  result = proc (name: string): string =
+func hello(): proc (name: string): string =
+  result = func (name: string): string =
     "Hello "
 
 var mm = hello()
 discard mm("World")
 
 
-proc hello2(): int =
+func hello2(): int =
   result = 123
 
 iterator hello2(): int =
@@ -63,7 +63,7 @@ assert s2 == 123
 
 
 block:
-  proc hello3(): int =
+  func hello3(): int =
     result = 123
 
   iterator hello3(): int =
@@ -77,10 +77,10 @@ block:
   assert s == 123
 
 block:
-  proc foo =
+  func foo =
     let a = 999
 
-    proc abend(): int {.closure.} =
+    func abend(): int {.closure.} =
       return a
 
     let res {.used.} = abend
@@ -102,7 +102,7 @@ type
     else:
       d: X
 
-proc `=wasMoved`(x: var X) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var X) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: var X) {.sideEffect.} =
   echo "x destroyed"
 
@@ -110,17 +110,17 @@ var o = O(kind: d, d: X(v: 12345))
 assert o.d.v == 12345
 
 block:
-  proc foo(): int =
+  func foo(): int =
     result = 12
     ## 1234
 
 
   assert foo() == 12
 
-proc herz(s1: char) =
+func herz(s1: char) =
   assert char('\255') == s1
 
-proc hand =
+func hand =
   let s1 = char('\255')
   let s2 = '\255'
   assert s1 == s2
@@ -131,7 +131,7 @@ proc hand =
 hand()
 
 block:
-  proc foo(): int =
+  func foo(): int =
     result = 1
     return
 
@@ -140,7 +140,7 @@ block:
 
 
 block:
-  proc foo(x: seq[int] = @[1, 2, 3]): int =
+  func foo(x: seq[int] = @[1, 2, 3]): int =
     let s = x[1]
     result = s
 
@@ -148,7 +148,7 @@ block:
 
 block:
 
-  proc foo(x: openArray[int]): int =
+  func foo(x: openArray[int]): int =
     let s = x[1]
     result = s.int
 
@@ -156,13 +156,13 @@ block:
   template herz(sep: openArray[int]): int =
     foo(sep)
 
-  proc bar =
+  func bar =
     assert herz([1, 2, 3]) == 2
 
   bar()
 
 block:
-  proc foo(x: openArray[int] = [1, 2, 3]): int =
+  func foo(x: openArray[int] = [1, 2, 3]): int =
     let s = x[1]
     result = s.int
 
@@ -216,8 +216,8 @@ block:
 type
   ProcType = proc (x: int) {.nimcall.}
 
-var call: ProcType = proc (x: int) = discard x  # `ProcType` is not-nil: no `ProcType(nil)`
-call = proc (x: int) = discard x
+var call: ProcType = func (x: int) = discard x  # `ProcType` is not-nil: no `ProcType(nil)`
+call = func (x: int) = discard x
 call(1)
 
 block:
@@ -231,7 +231,7 @@ block:
   proc foo(fuck: ObjRef)  =
     fuck.id(21)
 
-  proc fooCallback(x: int) =
+  func fooCallback(x: int) =
     discard x
 
   var obj = ObjRef(id: fooCallback)

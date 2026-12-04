@@ -88,7 +88,7 @@ proc serverChain() {.passive.} =
 
 # ------------------------------------------------------------ the client --
 
-proc scrub(s: string): string =
+func scrub(s: string): string =
   ## `Date` names the second the test ran in, so it cannot be in the
   ## expected output. Everything else about the line is checked — that it is
   ## present, and where — by replacing only what varies.

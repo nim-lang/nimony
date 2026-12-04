@@ -16,32 +16,32 @@ type
     of Leaf:
       n: int
 
-proc plain(): int =
+func plain(): int =
   # The default. Nothing to narrow: the construction panics rather than hand back
   # a `nil`, so the result is not-nil and the dereference is free.
   let p = Node(val: 1)
   result = p.val
 
-proc optedIn(): int =
+func optedIn(): int =
   let p: nil Node = Node(val: 2)
   if p == nil: return -1
   result = p.val
 
-proc viaAssert(): int =
+func viaAssert(): int =
   let p: nil Node = Node(val: 3)
   assert p != nil
   result = p.val
 
-proc mk(v: int): nil Node = Node(val: v)
+func mk(v: int): nil Node = Node(val: v)
 
-proc fromConstructor(): int =
+func fromConstructor(): int =
   # A constructor hands the `nil` on by declaring a nilable result: one narrowing
   # per call site, and no error channel, no ABI change and no `try`.
   let q = mk(4)
   if q == nil: return -1
   result = q.val
 
-proc viaNew(): int =
+func viaNew(): int =
   # `system.new` is generic, so its `out T` takes its nilability from the
   # instantiation site -- which is the one case no module-level opt-out can reach.
   var s: nil Node

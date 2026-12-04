@@ -5,5 +5,5 @@ type
     label*: string
     onActivate*: proc(x, y: float32) {.closure, gcsafe.}
 
-proc mkSector*(tag: string): Sector =
-  result = Sector(label: tag, onActivate: proc(x, y: float32) {.closure, gcsafe.} = discard)
+func mkSector*(tag: string): Sector =
+  result = Sector(label: tag, onActivate: func(x, y: float32) {.closure, gcsafe.} = discard)

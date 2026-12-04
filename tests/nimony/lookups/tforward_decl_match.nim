@@ -5,21 +5,21 @@ import std / [assertions, syncio]
 # be repeated.
 
 proc g[T](x: T): T
-proc h(x: int; y = 3): int {.inline.}
+func h(x: int; y = 3): int {.inline.}
 
 proc useBoth(): int = g(4) + h(1)
 
 proc g[T](x: T): T = x
-proc h(x: int; y = 3): int = x + y
+func h(x: int; y = 3): int = x + y
 
-proc outer(): int =
-  proc inner(x: int): int
-  proc inner(x: int): int = x * 2
+func outer(): int =
+  func inner(x: int): int
+  func inner(x: int): int = x * 2
   result = inner(5)
 
-proc other(): int =
+func other(): int =
   # same name and signature as `outer`'s forward decl, different scope
-  proc inner(x: int): int = x * 3
+  func inner(x: int): int = x * 3
   result = inner(5)
 
 proc parity(n: int): string =

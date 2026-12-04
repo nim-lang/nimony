@@ -1,7 +1,7 @@
 ## Regression for https://github.com/nim-lang/nimony/issues/1977
 ## Anonymous `block:` containing `try/except` must not generate duplicate C labels.
 
-proc test() {.raises.} =
+func test() {.raises.} =
   block:
     try:
       discard

@@ -3,7 +3,7 @@ import deps / gpupragma
 
 {.plugin: "deps/gpucheck".}
 
-proc helper(x: int): int {.gpu.} = x + 1
-proc kernel(x: int): int {.gpu.} = helper(x) * 2
+func helper(x: int): int {.gpu.} = x + 1
+func kernel(x: int): int {.gpu.} = helper(x) * 2
 
 echo kernel(20)

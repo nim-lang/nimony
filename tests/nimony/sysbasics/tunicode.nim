@@ -1,7 +1,7 @@
 import std/unicode
 import std/assertions
 
-proc asRune(s: string): Rune =
+func asRune(s: string): Rune =
   ## Compile-time conversion proc for converting string literals to a Rune
   ## value. Returns the first Rune of the specified string.
   ##
@@ -16,7 +16,7 @@ let
   compared = (someString == $someRunes)
 assert compared == true
 
-proc testReplacements(word: string): string =
+func testReplacements(word: string): string =
   case word
   of "two":
     return "2"

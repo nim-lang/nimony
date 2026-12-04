@@ -5,7 +5,7 @@ type
   X = object
     s: seq[string]
 
-proc use(x: int) = discard
+func use(x: int) = discard
 
 template copyInto(x: var X; body: untyped) =
   let oldLen = x.s.len
@@ -56,5 +56,5 @@ echo same(4)
 template Id(x: typedesc): untyped = x
 type HasId = object
   s: Id(int)
-proc takeId(a: Id(int)): int = a + 1
+func takeId(a: Id(int)): int = a + 1
 echo takeId(HasId(s: 4).s)

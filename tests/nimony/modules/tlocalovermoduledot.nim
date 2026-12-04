@@ -2,7 +2,7 @@
 import std/os
 import std/assertions
 
-proc check =
+func check =
   type OsWrapper = object
     v: int
   let os = OsWrapper(v: 99)

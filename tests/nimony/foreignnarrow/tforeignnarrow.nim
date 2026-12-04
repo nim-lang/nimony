@@ -12,7 +12,7 @@ proc narrowNeg(a: cint): cint {.importc: "narrowNeg", cdecl.}
 proc narrowNegPtr(): NegFn {.importc: "narrowNegPtr", cdecl.}
 proc callNarrowCb(f: proc (x: cint; y: int8): int64 {.cdecl.}): int64 {.importc: "callNarrowCb", cdecl.}
 
-proc cb(x: cint; y: int8): int64 {.cdecl.} = x.int64 * 100 + y.int64
+func cb(x: cint; y: int8): int64 {.cdecl.} = x.int64 * 100 + y.int64
 
 let f = narrowNegPtr()
 echo narrowNeg(0).int, " ", narrowNeg(0).int < 0

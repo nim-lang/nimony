@@ -20,28 +20,28 @@
 from std/syncio import quit
 import std/assertions
 
-proc viaInc(s: seq[int]): int =
+func viaInc(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len:
     result = result + s[i]
     inc i
 
-proc viaExplicitStep(s: seq[int]): int =
+func viaExplicitStep(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len:
     result = result + s[i]
     i = i + 1
 
-proc viaStepOfTwo(s: seq[int]): int =
+func viaStepOfTwo(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len:
     result = result + s[i]
     inc(i, 2)
 
-proc downwards(s: string): int =
+func downwards(s: string): int =
   # `dec` is the mirror image: an upper bound survives where a lower one does
   # not, and the guard supplies the other half.
   result = 0
@@ -50,14 +50,14 @@ proc downwards(s: string): int =
     result = result + ord(s[i])
     dec i
 
-proc guardIsAConjunction(s: seq[int]): int =
+func guardIsAConjunction(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len and s[i] != 0:
     result = result + s[i]
     inc i
 
-proc nested(s: seq[int]): int =
+func nested(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len:
@@ -67,7 +67,7 @@ proc nested(s: seq[int]): int =
       inc j
     inc i
 
-proc withABreak(s: seq[int]): int =
+func withABreak(s: seq[int]): int =
   result = 0
   var i = 0
   while i < s.len:
@@ -75,7 +75,7 @@ proc withABreak(s: seq[int]): int =
     result = result + s[i]
     inc i
 
-proc anAssertEstablishesIt(s: seq[int]; i: int): int =
+func anAssertEstablishesIt(s: seq[int]; i: int): int =
   # The `and` is materialized into one boolean and the `assert` tests its
   # *negation*, so the knowledge sits on the false side of the `not`.
   assert i >= 0 and i < s.len
@@ -86,7 +86,7 @@ proc aDisjunctiveGuardClause(s: seq[int]; i: int): int =
   if i < 0 or i >= s.len: quit "out of range"
   result = s[i]
 
-proc separateGuardClauses(s: seq[int]; i: int): int =
+func separateGuardClauses(s: seq[int]; i: int): int =
   result = 0
   if i < 0: return
   if i >= s.len: return

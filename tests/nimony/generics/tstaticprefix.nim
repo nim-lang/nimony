@@ -4,7 +4,7 @@ import std/syncio
 # declaration syntax as `static[T]`, for constant parameters and for value
 # generic parameters alike.
 
-proc pick(backward: static bool): int =
+func pick(backward: static bool): int =
   result = if backward: 1 else: 0
 echo pick(true)
 echo pick(false)

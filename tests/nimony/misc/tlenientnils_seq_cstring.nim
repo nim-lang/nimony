@@ -6,7 +6,7 @@ import std/[syncio, assertions]
 # fails to compile (gcc: "incompatible types when assigning to type
 # 'seq_0_X' from type 'seq_0_Y'"). One Nim type must map to one C type.
 
-proc consume(xs: seq[cstring]): int =
+func consume(xs: seq[cstring]): int =
   result = xs.len
 
 var names: seq[cstring] = @[]

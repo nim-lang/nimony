@@ -25,11 +25,11 @@ else:
     call
 
 # A typical `.raises` shape: present-key Table indexing.
-proc lookup(t: Table[string, int]; k: string): int {.canRaise.} =
+func lookup(t: Table[string, int]; k: string): int {.canRaise.} =
   result = t[k]
 
 # A void-result `.raises` shape, the other common case in sem.nim.
-proc requireKey(t: Table[string, int]; k: string) {.canRaise.} =
+func requireKey(t: Table[string, int]; k: string) {.canRaise.} =
   discard t[k]
 
 proc main =

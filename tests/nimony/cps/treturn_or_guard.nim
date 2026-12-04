@@ -7,11 +7,11 @@ import std/syncio
 # ite a bogus fourth child (a stray dot) — the coroutine transform's bounded
 # walker then failed with "into: body did not consume all children (left 1)".
 
-proc leaf(x: int): int {.passive.} =
+func leaf(x: int): int {.passive.} =
   suspend()
   result = x
 
-proc handler(p: string; c: bool): int {.passive.} =
+func handler(p: string; c: bool): int {.passive.} =
   if p == "/a" or p == "/b":
     return 1
   if c:

@@ -24,20 +24,20 @@
 
 import std / syncio
 
-proc countTo(a: int): iterator(): int {.closure.} =
+func countTo(a: int): iterator(): int {.closure.} =
   return iterator(): int {.closure.} =
     var i = 0
     while i <= a:
       yield i
       inc i
 
-proc greeter(name: string): iterator(): string {.closure.} =
+func greeter(name: string): iterator(): string {.closure.} =
   return iterator(): string {.closure.} =
     yield "hello " & name
     yield "bye " & name
 
 ## Two iters over ONE captured local: `b` observes what `a` left behind.
-proc counterPair(): (iterator(): int {.closure.}, iterator(): int {.closure.}) =
+func counterPair(): (iterator(): int {.closure.}, iterator(): int {.closure.}) =
   var n = 0
   let a: iterator(): int {.closure.} = iterator(): int {.closure.} =
     while n < 3:
@@ -78,7 +78,7 @@ proc directLoop(limit: int) =
 ## the env reaches the iter value through the proc's own `ep.0` param
 ## rather than through an env LOCAL.
 proc twoLevels(a: int) =
-  proc mid(): iterator(): int {.closure.} =
+  func mid(): iterator(): int {.closure.} =
     return iterator(): int {.closure.} =
       yield a
       yield a * 2
@@ -89,18 +89,18 @@ proc twoLevels(a: int) =
 ## Inside a capturing iter body: a nested closure PROC over the same
 ## capture, an iterator with parameters of its own, and a `for` loop over
 ## a sibling capturing iter.
-proc nestedClosure(k: int): iterator(): int {.closure.} =
+func nestedClosure(k: int): iterator(): int {.closure.} =
   return iterator(): int {.closure.} =
-    proc scale(v: int): int {.closure, noSideEffect.} = v * k
+    func scale(v: int): int {.closure, noSideEffect.} = v * k
     yield scale(1)
     yield scale(2)
 
-proc withParam(base: int): iterator(a: int): int {.closure.} =
+func withParam(base: int): iterator(a: int): int {.closure.} =
   return iterator(a: int): int {.closure.} =
     yield base + a
     yield base - a
 
-proc loopOverIter(k: int): iterator(): int {.closure.} =
+func loopOverIter(k: int): iterator(): int {.closure.} =
   iterator inner(): int {.closure.} =
     yield k
     yield k + 1
@@ -140,7 +140,7 @@ proc main() =
   for x in b():
     echo "b=", x
 
-  let doubled = map[int, int](@[1, 2, 3], proc (v: int): int {.closure, noSideEffect.} = v * 2)
+  let doubled = map[int, int](@[1, 2, 3], func (v: int): int {.closure, noSideEffect.} = v * 2)
   for v in doubled():
     echo "d=", v
 

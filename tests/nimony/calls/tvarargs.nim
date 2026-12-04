@@ -19,7 +19,7 @@ assert sumWith(7, 1, 1, 1, 1, 1) == 12
 type
   Obj = object
 
-proc v(o: Obj; keys: varargs[string, `$`]; value: float) =
+func v(o: Obj; keys: varargs[string, `$`]; value: float) =
   discard
 
 var o = Obj()

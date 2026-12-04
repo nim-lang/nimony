@@ -5,10 +5,10 @@ type
 
 proc `=copy`(dest: var QWidget, source: QWidget) {.error.}
 
-proc `=sink`(dest: var QWidget, source: QWidget) =
+func `=sink`(dest: var QWidget, source: QWidget) =
   `=sink`(QObject(dest), QObject(source))
 
-proc show(v: QWidget) =
+func show(v: QWidget) =
   discard
 
 proc main() =

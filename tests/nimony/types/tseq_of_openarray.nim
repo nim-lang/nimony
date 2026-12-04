@@ -17,7 +17,7 @@ echo a[1][0]
 
 # a `var openArray` result may hand back its by-value view parameter: the copy
 # of the view points at the caller's data
-proc byView(x: openArray[int]): var openArray[int] = x
+func byView(x: openArray[int]): var openArray[int] = x
 var si = @[1, 2, 3]
 echo byView(si)[2]
 byView(si)[0] = 9

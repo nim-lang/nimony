@@ -6,12 +6,12 @@
 
 import std/syncio
 
-proc clamp3(x: int): int {.ensures: result >= 0 and result < 3.} =
+func clamp3(x: int): int {.ensures: result >= 0 and result < 3.} =
   if x < 0: result = 0
   elif x >= 3: result = 2
   else: result = x
 
-proc pickRange(x: int; neg: bool): int {.requires: x >= 0 and x < 10,
+func pickRange(x: int; neg: bool): int {.requires: x >= 0 and x < 10,
     ensures: result >= -1 and result < 10.} =
   var r = -1
   if not neg:

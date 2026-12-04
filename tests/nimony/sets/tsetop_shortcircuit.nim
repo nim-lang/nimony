@@ -5,17 +5,17 @@
 ## index past the end has to read as `false`, not as a panic.
 import std/syncio
 
-proc lower(s: string; i: int): bool =
+func lower(s: string; i: int): bool =
   result = i < s.len and s[i] in {'a'..'z'}
 
-proc upperOrEmpty(s: string; i: int): bool =
+func upperOrEmpty(s: string; i: int): bool =
   result = i >= s.len or s[i] in {'A'..'Z'}
 
-proc subsetAt(s: string; i: int): bool =
+func subsetAt(s: string; i: int): bool =
   var letters: set[char] = {'a'..'z'}
   result = i < s.len and {s[i]} < letters
 
-proc arrLower(a: array[3, char]; i: int): bool =
+func arrLower(a: array[3, char]; i: int): bool =
   # an array index is no call, so `xelim` hands a condition's `and` on as it is
   result = false
   if i < 3 and a[i] in {'a'..'z'}:

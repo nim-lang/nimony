@@ -5,8 +5,8 @@ type
     x: int
   D = object of Base
     y: int
-proc `=wasMoved`(x: var Base) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=wasMoved`(x: var D) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var Base) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var D) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: Base) {.sideEffect.}
 proc `=destroy`(x: D) {.sideEffect.}
 proc `=destroy`(x: Base) {.sideEffect.} = echo "destroy base ", x.x

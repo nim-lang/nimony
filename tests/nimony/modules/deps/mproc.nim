@@ -1,3 +1,3 @@
 # issue #706
 
-proc foo*(): int = 123
+func foo*(): int = 123

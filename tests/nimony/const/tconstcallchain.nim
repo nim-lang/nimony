@@ -3,19 +3,19 @@
 import std/syncio
 type V = object
   x, y: float64
-proc mk(x, y: float64): V = V(x: x, y: y)
-proc add(a, b: V): V = mk(a.x + b.x, a.y + b.y)
-proc twice(a: V): V = add(a, a)
+func mk(x, y: float64): V = V(x: x, y: y)
+func add(a, b: V): V = mk(a.x + b.x, a.y + b.y)
+func twice(a: V): V = add(a, a)
 type E = enum ea, eb
-proc pick(): set[E] = {eb}
+func pick(): set[E] = {eb}
 const c = twice(mk(1.5, 2.0))
 const s = pick()
 echo c.x, " ", c.y, " ", eb in s
 
 # A method call on a string literal in the called proc: the literal must reach
 # the sub-compile unchanged (#219 of nimony-bugs-llms).
-proc twiceStr(s: string): string = s & s
-proc lit(): string = "ab".twiceStr
+func twiceStr(s: string): string = s & s
+func lit(): string = "ab".twiceStr
 const l = lit()
 echo l
 
@@ -26,7 +26,7 @@ type
     bx: int
   Child = object of Base
     cy: int
-proc mkChild(): Child = Child(bx: 1, cy: 2)
+func mkChild(): Child = Child(bx: 1, cy: 2)
 const child = mkChild()
 const direct = Child(bx: 3, cy: 4)
 echo child.bx, child.cy, direct.bx, direct.cy
@@ -34,15 +34,15 @@ echo child.bx, child.cy, direct.bx, direct.cy
 # An array whose index type does not start at 0: a range, and an enum whose
 # first value is 1.
 type E1 = enum e1 = 1, e2 = 2
-proc mkLow(): array[3..5, int] = [10, 20, 30]
-proc mkEnum(): array[E1, int] = [7, 8]
+func mkLow(): array[3..5, int] = [10, 20, 30]
+func mkEnum(): array[E1, int] = [7, 8]
 const low3 = mkLow()
 const byEnum = mkEnum()
 echo low3[3], low3[5], byEnum[e1], byEnum[e2]
 
 # A called proc named like a module: the module symbol the name also finds is
 # not copied as a declaration.
-proc system(x: int): int = x
-proc viaSystem(): int = system(4)
+func system(x: int): int = x
+func viaSystem(): int = system(4)
 const sys = viaSystem()
 echo sys

@@ -9,7 +9,7 @@ type
   R = ref object
     b: int
 
-proc g(fail: bool): int {.raises.} =
+func g(fail: bool): int {.raises.} =
   if fail: raise Failure
   result = 5
 

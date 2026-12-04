@@ -8,4 +8,4 @@ type
     private: T
     public*: T
 
-proc importedProc*(): ImportedObject = ImportedObject(private: 4, public: "abc")
+func importedProc*(): ImportedObject = ImportedObject(private: 4, public: "abc")

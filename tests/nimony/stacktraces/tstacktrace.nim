@@ -16,7 +16,7 @@
 
 import std/[syncio, stacktraces]
 
-proc indexOf(s, sub: string): int =
+func indexOf(s, sub: string): int =
   result = -1
   if sub.len == 0 or sub.len > s.len: return
   for i in 0 .. s.len - sub.len:

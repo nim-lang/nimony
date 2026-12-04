@@ -14,7 +14,7 @@ type
 proc `=destroy`(x: Counted) =
   inc destroyed
 
-proc `=wasMoved`(x: var Counted) =
+func `=wasMoved`(x: var Counted) =
   x.id = 0
 
 proc `=copy`(dest: var Counted; src: Counted) =
@@ -29,7 +29,7 @@ type
     of kB: n: int
     tail: Counted
 
-proc leaveScope() =
+func leaveScope() =
   let h = Holder(kind: kB, n: 1, tail: Counted(id: 1))
   assert h.n == 1
 
@@ -37,7 +37,7 @@ destroyed = 0
 leaveScope()
 assert destroyed == 1
 
-proc copyOver() =
+func copyOver() =
   let a = Holder(kind: kB, n: 1, tail: Counted(id: 1))
   var b = Holder(kind: kA, tail: Counted(id: 2))
   b = a
@@ -51,7 +51,7 @@ copyOver()
 assert destroyed == 3
 assert copied == 1
 
-proc moveOver() =
+func moveOver() =
   let a = Holder(kind: kB, n: 1, tail: Counted(id: 1))
   var b = Holder(kind: kA, tail: Counted(id: 2))
   b = a

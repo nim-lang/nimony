@@ -5,7 +5,7 @@
 
 import std / [syncio, assertions, rex]
 
-proc tokenize(input: string): seq[string] =
+func tokenize(input: string): seq[string] =
   ## The lexim README's example, as a lexer that returns what it saw.
   result = @[]
   var pos = 0
@@ -64,7 +64,7 @@ proc noMatch =
   assert pos == 1
   echo "no match ok"
 
-proc classify(token: string): string =
+func classify(token: string): string =
   result = ""
   rematch token:
   of "if", "else", "while": result = "keyword"
@@ -98,7 +98,7 @@ proc agreesWithRuntime =
     assert byLex == byRuntime, w & ": " & byLex & " vs " & byRuntime
   echo "agreement ok"
 
-proc lexNimish(input: string): string =
+func lexNimish(input: string): string =
   ## A lexer of realistic size: 18 keywords plus numbers, identifiers,
   ## comments, operators and whitespace, all in ONE automaton.
   result = ""
@@ -130,7 +130,7 @@ proc realisticLexer =
   assert lexNimish("3.5 3 . 5") == "FN.N"
   echo "realistic lexer ok"
 
-proc nimKeyword(input: string): string =
+func nimKeyword(input: string): string =
   ## Every Nim keyword next to the identifier pattern they are all prefixes of.
   ## The automaton this minimizes to has 233 states, and the NFA it is built
   ## from several times as many -- far past the 255 states `lex` used to be
@@ -156,7 +156,7 @@ proc nimKeyword(input: string): string =
       result.add "!"
       break
 
-proc numberLiteral(input: string): string =
+func numberLiteral(input: string): string =
   ## Nim's number literals with their type suffixes. That minimizes to only 43
   ## states, but the automata it is minimized from used to be past the 255
   ## states `lex` was capped at.
@@ -188,8 +188,8 @@ proc hygiene =
   ## The generated machine calls `inc` and `len`. They are bound in the
   ## plugin's own scope, so shadowing them at the call site must not reach into
   ## the expansion.
-  proc len(s: string): int = 99
-  proc inc(x: var int) = x = x + 100
+  func len(s: string): int = 99
+  func inc(x: var int) = x = x + 100
 
   var pos = 0
   let input = "abc"

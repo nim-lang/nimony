@@ -28,11 +28,11 @@ type
   Cur = object
     owner: ptr Owner
 
-proc same(c: Cur; q: Inner): bool =
+func same(c: Cur; q: Inner): bool =
   if c.owner != nil and c.owner.p != nil: q == c.owner.p
   else: false
 
-proc mk(o: ptr Owner; live: bool): Cur =
+func mk(o: ptr Owner; live: bool): Cur =
   if live: Cur(owner: o) else: Cur(owner: cast[ptr Owner](0))
 
 proc main =

@@ -25,7 +25,7 @@ let r: Thing = Rect(w: 3.0, h: 4.0, tag: 0, lbl: "r")
 assert r.tag == 0
 assert r.lbl == "r"
 
-proc describe(t: Thing): string =
+func describe(t: Thing): string =
   case t
   of Circle(radius):
     result = "circle"
