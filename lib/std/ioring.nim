@@ -562,7 +562,7 @@ proc submitPollRemove*(fd: cint): int {.discardable.} =
     discard backendRelays.poll(0)
     result = cancelPendingOps(fd)
 
-proc htons(x: uint16): uint16 {.inline.} =
+func htons(x: uint16): uint16 {.inline.} =
   ## Header macro/libc shim; a byte swap on the little-endian targets.
   when defined(bigEndian):
     result = x
@@ -625,7 +625,7 @@ when defined(posix):
       setNonBlocking(result)
       when defined(osx): noSigPipe(result)
 
-  proc loopbackAddr*(sa: var Sockaddr_storage; saLen: var SockLen;
+  func loopbackAddr*(sa: var Sockaddr_storage; saLen: var SockLen;
                      port: uint16) =
     ## Fill `sa` with `127.0.0.1:port`, ready for `submitConnect`.
     const Loopback =

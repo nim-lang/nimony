@@ -4,7 +4,7 @@ when not defined(nimony):
   import errorcodes
 
 when defined(linux):
-  proc posixToErrorCode*(err: int32): ErrorCode =
+  func posixToErrorCode*(err: int32): ErrorCode =
     if err == 0'i32:
       Success
     elif err == 75'i32:
@@ -86,7 +86,7 @@ when defined(linux):
     else:
       Failure
   
-  proc errorCodeToPosix*(err: ErrorCode): int32 =
+  func errorCodeToPosix*(err: ErrorCode): int32 =
     case err
     of Success: 0'i32
     of OverflowError: 75'i32

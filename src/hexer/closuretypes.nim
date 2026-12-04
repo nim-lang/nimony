@@ -71,7 +71,7 @@ proc addClosureEnvParam*(dest: var TokenBuf; info: NifLineInfo; envTyp: SymId) =
 # Predicates
 # ---------------------------------------------------------------------
 
-proc isLiftedClosureTuple*(n: Cursor): bool {.inline.} =
+func isLiftedClosureTuple*(n: Cursor): bool {.inline.} =
   ## `(closureTuple <proctype …> (ref RootObj))` is the shape both closure
   ## procs and closure-iter values get lifted to. If we encounter one
   ## while walking, it's already lifted — recursing into it would

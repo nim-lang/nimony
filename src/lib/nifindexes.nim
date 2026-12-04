@@ -25,7 +25,7 @@ include compat2
 
 from nifcoreparse import parse
 
-proc entryKind(tag: TagId): NifIndexKind =
+func entryKind(tag: TagId): NifIndexKind =
   if rawTagIsNifIndexKind(cast[TagEnum](tag)):
     result = cast[NifIndexKind](tag)
   else:

@@ -135,7 +135,7 @@ type
   TimerHeap* = object
     a*: seq[TimerEntry]
 
-proc len*(h: TimerHeap): int {.inline.} = h.a.len
+func len*(h: TimerHeap): int {.inline.} = h.a.len
 
 proc put(h: var TimerHeap; i: int; e: TimerEntry) {.inline.} =
   h.a[i] = e

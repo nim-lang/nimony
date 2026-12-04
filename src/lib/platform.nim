@@ -273,7 +273,7 @@ const
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64),
     (name: "loongarch64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64)]
 
-proc findOS*(name: string; res: var TSystemOS): bool =
+func findOS*(name: string; res: var TSystemOS): bool =
   ## `true` and sets `res` when `name` is an OS this compiler knows.
   ##
   ## Separate from `nameToOS` because the first enum value is now a target
@@ -299,7 +299,7 @@ proc nameToOS*(name: string): TSystemOS =
     quit "internal error: unknown host OS: " & name
   result = res
 
-proc findCPU*(name: string; res: var TSystemCPU): bool =
+func findCPU*(name: string; res: var TSystemCPU): bool =
   ## `true` and sets `res` when `name` is a CPU this compiler knows. `arm` is
   ## accepted for `arm32`: the canonical name changed, the spelling people have
   ## already written did not.

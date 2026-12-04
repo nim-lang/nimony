@@ -874,7 +874,7 @@ when not defined(nimscript) and supportedSystem:
         else:
           raiseOSError(OSErrorCode(-r))
 
-proc absolutePath*(path: string, root = when supportedSystem: getCurrentDir() else: ""): string {.raises.} =
+func absolutePath*(path: string, root = when supportedSystem: getCurrentDir() else: ""): string {.raises.} =
   ## Returns the absolute path of `path`, rooted at `root` (which must be absolute;
   ## default: current directory).
   ## If `path` is absolute, return it, ignoring `root`.
@@ -896,7 +896,7 @@ proc absolutePathInternal(path: string): string {.raises.} =
   result = absolutePath(path)
 
 
-proc normalizePath*(path: var string) {.tags: [].} =
+func normalizePath*(path: var string) {.tags: [].} =
   ## Normalize a path.
   ##
   ## Consecutive directory separators are collapsed, including an initial double slash.
@@ -945,7 +945,7 @@ proc normalizePath*(path: var string) {.tags: [].} =
     else:
       path = "."
 
-proc normalizePathAux(path: var string) {.inline, raises: [].} =
+func normalizePathAux(path: var string) {.inline, raises: [].} =
   ospaths2.normalizePath(path)
 
 func normalizedPath*(path: string): string {.tags: [].} =

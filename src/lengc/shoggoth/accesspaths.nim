@@ -60,7 +60,7 @@ type
     len*: int
     steps*: array[MaxPathSteps, PathStep]
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -80,17 +80,17 @@ proc indexesVariably*(n: Cursor): bool =
   else:
     result = false
 
-proc unknownPath*(): AccessPath {.inline.} =
+func unknownPath*(): AccessPath {.inline.} =
   AccessPath(root: SymId(0), known: false, truncated: false, len: 0)
 
-proc add(p: var AccessPath; s: PathStep) {.inline.} =
+func add(p: var AccessPath; s: PathStep) {.inline.} =
   if p.len < MaxPathSteps:
     p.steps[p.len] = s
     inc p.len
   else:
     p.truncated = true
 
-proc isIndirect*(p: AccessPath): bool {.inline.} =
+func isIndirect*(p: AccessPath): bool {.inline.} =
   ## Does the path pass through a pointer? An unknown path counts as indirect:
   ## the caller must treat it as reaching anywhere.
   if not p.known: return true
@@ -98,12 +98,12 @@ proc isIndirect*(p: AccessPath): bool {.inline.} =
     if p.steps[i].kind == DerefStep: return true
   result = false
 
-proc isDirect*(p: AccessPath): bool {.inline.} =
+func isDirect*(p: AccessPath): bool {.inline.} =
   ## Rooted in a named symbol and reached without following a pointer, so the
   ## storage it names is exactly the root's.
   p.known and p.root != SymId(0) and not isIndirect(p)
 
-proc samePrefix*(a, b: AccessPath): bool =
+func samePrefix*(a, b: AccessPath): bool =
   ## Do the two paths select overlapping storage, assuming a common root? True
   ## iff one selector list is a prefix of the other. `a.b` vs `a.b.c` overlap;
   ## `a.b` vs `a.c` do not. `ElemStep` matches `ElemStep` — indices are collapsed,
@@ -115,7 +115,7 @@ proc samePrefix*(a, b: AccessPath): bool =
       return false
   result = true
 
-proc directOverlap*(a, b: AccessPath): bool {.inline.} =
+func directOverlap*(a, b: AccessPath): bool {.inline.} =
   ## For two direct paths: distinct roots are distinct storage, so the whole
   ## question is the root plus the prefix test.
   a.root == b.root and samePrefix(a, b)

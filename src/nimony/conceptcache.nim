@@ -87,15 +87,17 @@ type
                          ## a verdict computed while this moved must not be
                          ## memoized (see `conceptVerdictIsFinal`)
 
-proc initConceptCache*(c: var SemContext) =
+func initConceptCache*(c: var SemContext) =
   if c.conceptCache == nil:
     c.conceptCache = ConceptCacheImpl(capacity: DefaultConceptCacheCapacity)
 
+# Deliberately a proc: writes through a raw `ptr SemContext`; host strictFuncs
+# cannot prove that the pointee mutation is confined to the caller's storage.
 proc initConceptCache*(c: ptr SemContext) =
   if c != nil and c.conceptCache == nil:
     c.conceptCache = ConceptCacheImpl(capacity: DefaultConceptCacheCapacity)
 
-proc asConceptCacheImpl(cache: RootRef): ConceptCacheImpl {.inline.} =
+func asConceptCacheImpl(cache: RootRef): ConceptCacheImpl {.inline.} =
   cast[ConceptCacheImpl](cache)
 
 proc ensureConceptCache(c: ptr SemContext): ConceptCacheImpl =
@@ -222,7 +224,7 @@ proc getConceptMetadata*(c: ptr SemContext; conceptSym: SymId; body: Cursor): Co
 proc isConceptTypeArg(a: Cursor): bool {.inline.} =
   a.isSymbol and isConceptSym(a.symId)
 
-proc cacheCapacity(cache: ConceptCacheImpl): int =
+func cacheCapacity(cache: ConceptCacheImpl): int =
   if cache.capacity > 0: cache.capacity else: DefaultConceptCacheCapacity
 
 proc bodyCheckCacheable(c: ptr SemContext; conceptSym: SymId; a: Cursor): bool {.inline.} =
@@ -274,11 +276,11 @@ proc leaveBodyCheck*(c: ptr SemContext; conceptSym: SymId; a: Cursor) =
   let cache = ensureConceptCache(c)
   cache.inProgress.excl bodyCacheKey(conceptSym, a)
 
-proc conceptAssumptionHits*(c: ptr SemContext): int =
+func conceptAssumptionHits*(c: ptr SemContext): int =
   if c == nil or c.conceptCache == nil: 0
   else: asConceptCacheImpl(c.conceptCache).assumptionHits
 
-proc conceptVerdictIsFinal*(c: ptr SemContext; hitsBefore: int): bool =
+func conceptVerdictIsFinal*(c: ptr SemContext; hitsBefore: int): bool =
   ## Whether a verdict computed since `hitsBefore` may be memoized. A verdict
   ## that consulted an in-progress assumption is only trusted for the
   ## outermost check, whose own assumption is the one that was consulted; an

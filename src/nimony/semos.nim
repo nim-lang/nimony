@@ -173,7 +173,7 @@ proc toAbsolutePath*(f: string): string =
   except:
     quit "FAILURE: cannot resolve absolute path for " & f
 
-proc toAbsolutePath*(f: string, dir: string): string =
+func toAbsolutePath*(f: string, dir: string): string =
   if f.isAbsolute: return f
   result = normalizedPath(dir / f)
 

@@ -1439,7 +1439,7 @@ proc emitCheckedIndex(c: var Context; dest: var TokenBuf; chk: var TokenBuf;
     c.pre.add chk
   dest.addSymUse tmp, info
 
-proc isWordInt(t: Cursor; unsigned: bool): bool =
+func isWordInt(t: Cursor; unsigned: bool): bool =
   ## Is `t` exactly `(i -1)` (or `(u -1)` when `unsigned`)?
   if t.kind != ParLe: return false
   if unsigned:

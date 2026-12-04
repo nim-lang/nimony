@@ -86,10 +86,10 @@ when defined(windows):
     else:
       result = (int64(uint32(hi)) shl 32) or int64(uint32(lo))
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): Handle {.inline.} =
+  func getFileHandle*(f: File): Handle {.inline.} =
     ## The underlying Win32 handle (libc-free build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `_fileno`/`FILE*` to go through.
     f.fd
@@ -116,7 +116,7 @@ elif defined(embedded):
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
   let
@@ -172,10 +172,10 @@ else:
   else:
     template interrupted(k: int): bool = false
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): cint {.inline.} =
+  func getFileHandle*(f: File): cint {.inline.} =
     ## The underlying OS file descriptor (libc-free posix build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `fileno`/FILE* to go through.
     cint(f.fd)
@@ -222,7 +222,7 @@ proc `=destroy`(fo: var FileObj) {.sideEffect.} =
   `=destroy`(fo.wbuf)
   `=destroy`(fo.rbuf)
 
-proc `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
+func `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
   ## The handle went with the destination: this one must not close it.
   fo.fd = ClosedHandle
   `=wasMoved`(fo.wbuf)
@@ -311,7 +311,7 @@ proc flushStdStreams() {.nimcall.} =
 
 setExitFlush flushStdStreams
 
-proc open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
+func open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
   ## Wraps an already-open OS file handle in a buffered `File` — the native
   ## replacement for libc `fdopen`. Used by `osproc` to turn a pipe end into a
   ## stream. Returns false for an invalid handle. Like `fdopen`, the `File`
@@ -397,11 +397,11 @@ proc readBuffer*(f: File; buffer: pointer; size: int): int =
   ## Reads raw bytes from a file.
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
 
-proc failed*(f: File): bool {.inline.} =
+func failed*(f: File): bool {.inline.} =
   ## Checks if a file operation has failed.
   ffError in f.flags
 
-proc nativeFileFlags(mode: FileMode): set[FileFlag] =
+func nativeFileFlags(mode: FileMode): set[FileFlag] =
   case mode
   of fmRead: {ffReadable}
   of fmWrite, fmAppend: {ffWritable}

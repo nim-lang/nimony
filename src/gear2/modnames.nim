@@ -9,7 +9,7 @@ from std / os import splitFile, relativePath, isAbsolute, getCurrentDir, `/`
 
 include ".." / lib / compat2
 
-proc extractModulename(x: string): string = splitFile(x).name
+func extractModulename(x: string): string = splitFile(x).name
 
 const
   PrefixLen = 3 # we need to keep it short because it ends up everywhere in the produced C++ code
@@ -17,7 +17,7 @@ const
 const
   Base36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 
-proc uhashBase36*(s: string): string =
+func uhashBase36*(s: string): string =
   var id = uhash(s)
   result = newStringOfCap(8)
   # Convert decimal number to base 36, reversed since it does not matter:

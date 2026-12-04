@@ -274,7 +274,7 @@ type
     cookie*: pointer
     cleanup: proc (b: var VfsBlob) {.nimcall.}
 
-proc initBlob*(data: pointer; size: int;
+func initBlob*(data: pointer; size: int;
                cookie: pointer = nil;
                cleanup: proc (b: var VfsBlob) {.nimcall.} = nil): VfsBlob =
   ## Constructor for non-MemFile backends.
@@ -298,7 +298,7 @@ proc closeBlob*(b: var VfsBlob) =
 proc closeMemFileBlob(b: var VfsBlob) {.nimcall.} =
   try: memfiles.close(b.mf) except: discard
 
-proc fromMemFile*(mf: sink MemFile): VfsBlob =
+func fromMemFile*(mf: sink MemFile): VfsBlob =
   ## Wrap an already-opened MemFile in a blob whose cleanup closes it.
   result = VfsBlob(data: mf.mem, size: mf.size, mf: mf,
                    cookie: nil, cleanup: closeMemFileBlob)

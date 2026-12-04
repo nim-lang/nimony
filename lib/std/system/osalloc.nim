@@ -152,6 +152,8 @@ elif defined(posix) and not defined(StandaloneHeapSize):
     if result == cast[pointer](-1): result = nil
 
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
+    # Deliberately a `proc`: with `reallyOsDealloc` enabled this unmaps pages;
+    # the current no-op configuration must not hide that contract.
     when reallyOsDealloc: discard munmap(p, cast[csize_t](size))
 
 elif defined(windows) and not defined(StandaloneHeapSize):

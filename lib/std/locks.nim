@@ -32,6 +32,9 @@ func `$`*(lock: Lock): string =
   # workaround bug #14873
   result = "()"
 
+# Lock operations are deliberately procs: they synchronize access to shared
+# storage and may block, so their contract is not that of a pure function even
+# though the Nimony effect model can see only the `var Lock` parameter.
 proc initLock*(lock: var Lock) {.sync, inline.} =
   ## Initializes the given lock.
   when not defined(js):

@@ -68,14 +68,14 @@ proc initHttpConn*(fd: cint; deadline: Deadline; tags: HttpTags): HttpConn =
   HttpConn(r: move r, w: move w, tags: tags, scan: default(HeadScanner),
            chunk: csHeader, chunkLeft: 0, fdVal: fd, deadline: deadline)
 
-proc fd*(c: HttpConn): cint {.inline.} = c.fdVal
+func fd*(c: HttpConn): cint {.inline.} = c.fdVal
 
-proc buffered*(c: HttpConn): int {.inline.} =
+func buffered*(c: HttpConn): int {.inline.} =
   ## Bytes read but not yet consumed — a pipelined request, or the start of a
   ## body that arrived with its head.
   c.r.buffered
 
-proc takeStreams*(c: var HttpConn): (Reader, Writer) =
+func takeStreams*(c: var HttpConn): (Reader, Writer) =
   ## The streams, given up. An upgrade — to WebSocket, say — is exactly this:
   ## from here on the bytes on the descriptor are not HTTP, and the HTTP layer
   ## must not touch them. The bytes already read travel with the `Reader`.
@@ -145,7 +145,7 @@ proc bodyLength*(m: HttpMsg): int {.inline.} =
   ## Declared body length, or `-1` when there is none or it is chunked.
   if isChunked(m): -1 else: m.contentLength
 
-proc beginBody*(c: var HttpConn) {.inline.} =
+func beginBody*(c: var HttpConn) {.inline.} =
   ## Arm the chunk reader for a new body. Call after reading a head whose
   ## `isChunked` is true, before the first `readChunked`.
   c.chunk = csHeader
@@ -306,7 +306,7 @@ proc respond*(c: var HttpConn; status: int; body: openArray[char];
 
 # ------------------------------------------------------------ keep-alive ---
 
-proc renew*(c: var HttpConn; deadline: Deadline) {.inline.} =
+func renew*(c: var HttpConn; deadline: Deadline) {.inline.} =
   ## Start the next request's budget. A keep-alive connection serves many
   ## requests and each gets its own, or the first one would spend the whole
   ## connection's allowance on behalf of all of them.

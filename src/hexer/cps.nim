@@ -426,7 +426,7 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # (lambdalifting.nim) consumers point their `trCoroutine` hook at it.
 # ---------------------------------------------------------------------
 
-proc passiveHooks(): Hooks =
+func passiveHooks(): Hooks =
   Hooks(
     isPassiveProc: passiveProcHook,
     isPassiveCall: passiveCallHook,

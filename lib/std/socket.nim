@@ -63,19 +63,19 @@ type
     ## `sin_len` byte, which shifts the *family* but nothing after it.
     raw*: Sockaddr_storage
 
-proc bytesOf(p: PeerAddr): ptr UncheckedArray[uint8] {.inline.} =
+func bytesOf(p: PeerAddr): ptr UncheckedArray[uint8] {.inline.} =
   cast[ptr UncheckedArray[uint8]](addr p.raw)
 
-proc family*(p: PeerAddr): int =
+func family*(p: PeerAddr): int =
   ## `AF_INET`, `AF_INET6`, or `0` for an address nothing filled in.
   ## Read through `SockAddr`, whose declaration already knows whether this
   ## platform puts a length byte in front of the family.
   int(cast[ptr SockAddr](addr p.raw).sa_family)
 
-proc isV4*(p: PeerAddr): bool {.inline.} = p.family == AfInet
-proc isV6*(p: PeerAddr): bool {.inline.} = p.family == AfInet6
+func isV4*(p: PeerAddr): bool {.inline.} = p.family == AfInet
+func isV6*(p: PeerAddr): bool {.inline.} = p.family == AfInet6
 
-proc peerLen*(p: PeerAddr): SockLen {.inline.} =
+func peerLen*(p: PeerAddr): SockLen {.inline.} =
   ## The length of the sockaddr `p.raw` actually holds — the size of its
   ## family, not the capacity of its storage. The kernel reports the same
   ## values for accept/recvfrom, and a `sendTo`/`connect` copies the address
@@ -87,7 +87,7 @@ proc peerLen*(p: PeerAddr): SockLen {.inline.} =
   of AfInet6: result = SockLen(when defined(illumos): 32 else: 28)
   else: result = SockLen(0)
 
-proc port*(p: PeerAddr): int =
+func port*(p: PeerAddr): int =
   ## The peer's port, or `0` if there is no address. Network byte order read
   ## as two bytes, so no host-endianness assumption is needed.
   if p.family == 0: return 0
@@ -249,7 +249,7 @@ type
 proc `=destroy`*(l: Listener) {.sideEffect.} =
   if l.fd >= 0: closeFd(l.fd)
 
-proc `=wasMoved`*(l: var Listener) {.nodestroy, inline.} =
+func `=wasMoved`*(l: var Listener) {.nodestroy, inline.} =
   l.fd = -1
 
 proc `=copy`*(dest: var Listener; src: Listener) {.error.}
@@ -390,7 +390,7 @@ proc `=destroy`*(s: Socket) {.sideEffect.} =
   `=destroy`(s.rbuf)
   `=destroy`(s.wbuf)
 
-proc `=wasMoved`*(s: var Socket) {.nodestroy, inline.} =
+func `=wasMoved`*(s: var Socket) {.nodestroy, inline.} =
   ## The fd went with the destination, so this one must not close it. `-1`
   ## rather than the default zeroing: `0` is a perfectly good descriptor —
   ## stdin — and a moved-from socket that closes it is the kind of bug that
@@ -405,7 +405,7 @@ proc `=copy`*(dest: var Socket; src: Socket) {.error.}
   ## Move-only: two sockets over one fd means two owners of one descriptor,
   ## and whichever is destroyed first closes it under the other.
 
-proc initSocket*(fd: cint; deadline: Deadline): Socket =
+func initSocket*(fd: cint; deadline: Deadline): Socket =
   ## `fd` must already be non-blocking. The deadline has no default: a socket
   ## with no budget is one a quiet peer can hold forever.
   ##
@@ -419,13 +419,13 @@ proc initSocket*(fd: cint; deadline: Deadline): Socket =
          rbuf: @[], rlen: 0, rpos: 0,
          wbuf: @[])
 
-proc budget*(s: Socket; dl: Deadline): Deadline {.inline.} =
+func budget*(s: Socket; dl: Deadline): Deadline {.inline.} =
   ## The deadline an operation actually runs under: the socket's, or a tighter
   ## one the caller supplied. `earlier` means a caller can never widen the
   ## budget by passing a later instant.
   earlier(s.deadline, dl)
 
-proc renew*(s: var Socket; deadline: Deadline) {.inline.} =
+func renew*(s: var Socket; deadline: Deadline) {.inline.} =
   ## Start a fresh budget. A kept-alive connection serves many exchanges and
   ## each gets its own, or the first would spend the whole socket's allowance
   ## on behalf of all of them.
@@ -442,22 +442,22 @@ proc close*(s: var Socket) =
 
 # --------------------------------------------------------- the read side ---
 
-proc buffered*(s: Socket): int {.inline.} =
+func buffered*(s: Socket): int {.inline.} =
   ## Bytes read but not yet consumed.
   s.rlen - s.rpos
 
-proc peek*(s: Socket): openArray[char] =
+func peek*(s: Socket): openArray[char] =
   ## The bytes read but not yet consumed, as a view into the buffer. This is
   ## what a parser is handed: it neither slices nor owns anything, and what it
   ## does not consume stays put for the next read to extend.
   toOpenArray(s.rbuf, s.rpos, s.rlen - 1)
 
-proc consume*(s: var Socket; n: int) {.inline.} =
+func consume*(s: var Socket; n: int) {.inline.} =
   ## Drop the first `n` bytes of `peek` — what the parser just used.
   assert n >= 0 and n <= s.buffered, "consume past what is buffered"
   s.rpos += n
 
-proc compact(s: var Socket) =
+func compact(s: var Socket) =
   ## Move the unconsumed tail to the front. Nothing has to be fixed up
   ## afterwards: every position a caller holds is an offset into `peek`, and
   ## the bytes and that offset move together.
@@ -496,7 +496,7 @@ proc fill*(s: var Socket; dl = never): int {.passive, raises.} =
   s.rlen += n
   result = n
 
-proc take*(s: var Socket; dest: var openArray[char]; limit: int): int =
+func take*(s: var Socket; dest: var openArray[char]; limit: int): int =
   ## Copy up to `limit` bytes of what is already buffered into `dest`, and
   ## consume them. No IO, so no deadline: this is the half of a read that a
   ## protocol doing its own framing wants after `fill` has put bytes in.
@@ -549,7 +549,7 @@ proc readLine*(s: var Socket; dl = never): string {.passive, raises.} =
 
 # -------------------------------------------------------- the write side ---
 
-proc toErr*(n: int): ErrorCode {.inline.} =
+func toErr*(n: int): ErrorCode {.inline.} =
   ## What a negative ring result means. Exported because a protocol above may
   ## have to decide for itself whether a `0` — the peer closing — is an end or
   ## a truncation, and wants the same mapping for the rest.
@@ -590,7 +590,7 @@ proc writeLine*(s: var Socket; line: string;
   const nl = "\n"
   write(s, toOpenArray(nl, 0, 0), dl)
 
-proc scratch*(s: var Socket; n: int): var openArray[char] =
+func scratch*(s: var Socket; n: int): var openArray[char] =
   ## A writable staging area of at least `n` bytes, kept between calls so
   ## serializing a message does not allocate per message. Valid until the next
   ## `scratch`; `flush` is what sends it.
@@ -640,7 +640,7 @@ type
 proc `=destroy`*(s: UdpSocket) {.sideEffect.} =
   if s.fd >= 0: closeFd(s.fd)
 
-proc `=wasMoved`*(s: var UdpSocket) {.nodestroy, inline.} =
+func `=wasMoved`*(s: var UdpSocket) {.nodestroy, inline.} =
   ## `-1` rather than the default zeroing: `0` is a perfectly good descriptor —
   ## stdin — and a moved-from socket that closes it is a bug that surfaces
   ## somewhere else entirely.
@@ -652,7 +652,7 @@ proc `=copy`*(dest: var UdpSocket; src: UdpSocket) {.error.}
   ## Move-only: two sockets over one descriptor means two owners, and whichever
   ## is destroyed first closes it under the other.
 
-proc budget*(s: UdpSocket; dl: Deadline): Deadline {.inline.} =
+func budget*(s: UdpSocket; dl: Deadline): Deadline {.inline.} =
   earlier(s.deadline, dl)
 
 proc createSocket*(domain: Domain; typ: SockType; proto: Protocol;

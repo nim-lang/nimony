@@ -264,7 +264,7 @@ func clearBit*(a: xint, pos: int): xint =
   )
 
 
-proc `==`*(a, b: xint): bool =
+func `==`*(a, b: xint): bool =
   if a.nan:
     return b.nan
   elif b.nan:
@@ -294,7 +294,7 @@ func `<`*(a, b: xint): bool =
     # For positive numbers, smaller absolute value means smaller number
     a.val < b.val
 
-proc `<=`*(a, b: xint): bool =
+func `<=`*(a, b: xint): bool =
   a < b or a == b
 
 func abs*(a: xint): xint =

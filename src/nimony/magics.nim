@@ -18,7 +18,7 @@ template res(t: ExprKind | StmtKind | TypeKind; bits = 0): (string, int) = ($t, 
 const
   TypedMagic* = -3
 
-proc magicToTag*(m: string; bits: int): (string, int) =
+func magicToTag*(m: string; bits: int): (string, int) =
   case m
   of "Defined": res DefinedX
   of "Declared": res DeclaredX

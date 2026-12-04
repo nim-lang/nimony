@@ -104,7 +104,7 @@ func backendDirName(config: NifConfig; f: FilePair): string =
   ## inside the backend's own directory like every other backend artifact.
   config.backendTag / f.modname
 
-proc stdBackendDir(config: NifConfig): string =
+func stdBackendDir(config: NifConfig): string =
   ## The stdlib's `.x.nif` for this backend. Besides the frontend key (which
   ## names `stdcachePath`) they depend on the options `sharedBackendMemo`
   ## lists for a nimcache of its own; here those name the directory, as every
@@ -113,10 +113,10 @@ proc stdBackendDir(config: NifConfig): string =
   if config.jsBrowser: key.add "\0browser"
   config.stdcachePath / config.backendTag & "-" & uhashBase36(key)
 
-proc hexedOutDir(config: NifConfig; f: FilePair): string =
+func hexedOutDir(config: NifConfig; f: FilePair): string =
   if f.std: config.stdBackendDir else: config.nifcachePath / config.backendTag
 
-proc hexedFile(config: NifConfig; f: FilePair): string =
+func hexedFile(config: NifConfig; f: FilePair): string =
   ## hexer's output for an imported module: shared by every main module built
   ## with this backend, but not between backends.
   config.hexedOutDir(f) / f.modname & ".x.nif"
@@ -1255,7 +1255,7 @@ func moduleLiveFile(backendDir: string; n: Node): string =
   ## that module's `dceEmit` reads it from.
   backendDir / n.files[0].modname & ".live.nif"
 
-proc moduleHexedFile(c: DepContext; backendDir: string; i: int; n: Node): string =
+func moduleHexedFile(c: DepContext; backendDir: string; i: int; n: Node): string =
   ## The `.x.nif` hexer wrote for this module. The root module's is
   ## main-specific (hexer runs it with `--isMain`), every other one is shared
   ## by all main modules built with this backend.
@@ -1766,7 +1766,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       if wholeProgram:
         b.withTree "do":
           b.addIdent wholeProgTool
-          proc wholeProgInput(c: DepContext; f: FilePair; backend: string;
+          func wholeProgInput(c: DepContext; f: FilePair; backend: string;
                               useOptimizer: bool): string =
             # under the optimizer the whole module set switches to `.oc.nif`
             # together — the generator derives sibling filenames from the main

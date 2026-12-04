@@ -34,19 +34,19 @@ type
     orig: ptr TokenBuf
     patches: Table[int, seq[Patch]]
 
-proc initPatchset*(orig: ptr TokenBuf): Patchset =
+func initPatchset*(orig: ptr TokenBuf): Patchset =
   ## Create a patchset bound to `orig`. Positions are token indices into `orig[]`.
   Patchset(orig: orig, patches: initTable[int, seq[Patch]]())
 
-proc isEmpty*(p: Patchset): bool {.inline.} = p.patches.len == 0
+func isEmpty*(p: Patchset): bool {.inline.} = p.patches.len == 0
 
-proc addInsert*(p: var Patchset; pos: int; src: Cursor) =
+func addInsert*(p: var Patchset; pos: int; src: Cursor) =
   p.patches.mgetOrPut(pos, @[]).add Patch(kind: pkInsert, src: src)
 
-proc addSubst*(p: var Patchset; pos: int; src: Cursor) =
+func addSubst*(p: var Patchset; pos: int; src: Cursor) =
   p.patches.mgetOrPut(pos, @[]).add Patch(kind: pkSubst, src: src)
 
-proc addDelete*(p: var Patchset; pos: int) =
+func addDelete*(p: var Patchset; pos: int) =
   ## Remove the statement at `pos` (see the module doc for the one exception).
   p.patches.mgetOrPut(pos, @[]).add Patch(kind: pkDelete)
 

@@ -46,7 +46,7 @@ type
                        ## re-infer (what the self-tests, which parse a body in
                        ## isolation, still do)
 
-proc createContext(orig: ptr TokenBuf;
+func createContext(orig: ptr TokenBuf;
                    m: ptr MainModule; scaledIndex: bool): Context =
   Context(orig: orig, scaledIndex: scaledIndex,
           patchset: initPatchset(orig),
@@ -84,7 +84,7 @@ proc isIvIncPattern(c: Cursor; outIvSym: var SymId): bool =
   outIvSym = lhsSym
   return true
 
-proc loopBodyCursor(loopCursor: Cursor): Cursor =
+func loopBodyCursor(loopCursor: Cursor): Cursor =
   ## Cursor at the loop body. Handles `(while cond body)` and `(loop body)`.
   result = loopCursor
   case loopCursor.stmtKind

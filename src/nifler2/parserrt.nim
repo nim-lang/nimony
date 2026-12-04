@@ -651,7 +651,7 @@ proc takeTail(p: var Parser; m: Mark): seq[Node] =
     result.add n
     n = n.next
 
-proc nameNodeInfo(name, exp, pragmas: Node): NifLineInfo =
+func nameNodeInfo(name, exp, pragmas: Node): NifLineInfo =
   ## The position of parser.nim's name node, which is what a declaration is
   ## positioned at: `nkPragmaExpr` (created at the `{.`) if there is a pragma,
   ## else `nkPostfix` (created at the export operator), else the name.

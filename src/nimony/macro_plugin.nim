@@ -26,7 +26,7 @@ type
 
 func hash(s: SymId): Hash {.borrow.}
 
-proc cleanSymbolName(s: string): string =
+func cleanSymbolName(s: string): string =
   ## Extract the base name from a fully-qualified symbol (strip `.0.suffix`).
   let dotPos = s.find('.')
   if dotPos >= 0:
@@ -226,7 +226,7 @@ proc emitMainProc(dest: var TokenBuf; implName: string; paramCount: int;
         dest.addIdent "saveOutput", info
         dest.addIdent "output", info
 
-proc countParams(macroDecl: Cursor): int =
+func countParams(macroDecl: Cursor): int =
   result = 0
   let r = asRoutine(macroDecl, SkipInclBody)
   if r.params.isDotToken or r.params.substructureKind != ParamsU:

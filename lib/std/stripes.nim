@@ -5,7 +5,7 @@ import std/private/syslocks
 
 # --- power-of-2 helpers ---
 
-proc nextPow2(x: int): int =
+func nextPow2(x: int): int =
   if x <= 0: return 1
   result = x - 1
   result = result or (result shr 1)

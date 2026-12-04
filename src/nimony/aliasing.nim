@@ -146,7 +146,7 @@ proc writtenRootOf*(tc: var TypeCache; loc: Cursor;
     else:
       return
 
-proc isRvalueBase(loc: Cursor): bool =
+func isRvalueBase(loc: Cursor): bool =
   ## Is the location `loc` rooted in no variable at all, but in a temporary
   ## value (a constructor, a literal)? A write to it is seen by nobody.
   var n = loc

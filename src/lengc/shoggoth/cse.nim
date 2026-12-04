@@ -444,7 +444,7 @@ proc isPureExpr(cur: Cursor; m: ptr MainModule): bool =
     return ok
   else: return true
 
-proc soleStmt(body: Cursor; res: var Cursor): bool =
+func soleStmt(body: Cursor; res: var Cursor): bool =
   ## Descend through nested single-statement `(stmts …)`/`(scope …)` wrappers to
   ## the one statement they hold; hexer's scope lowering nests these several deep.
   var cur = body
@@ -695,18 +695,18 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
 
 const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
 
-proc isExternal(c: var Context; s: SymId): bool =
+func isExternal(c: var Context; s: SymId): bool =
   ## Is `s` a parameter or a global, or in their class? The caller can hand
   ## all of them pointers to the same memory, so external classes may alias
   ## one another although no assignment in the body joined them.
   result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
     c.aa.find(s) in c.externalReps
 
-proc addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
+func addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
   reps.incl c.aa.find(s)
   if isExternal(c, s): reps.incl ExternalClasses
 
-proc inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
+func inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
   result = c.aa.find(s) in reps or (ExternalClasses in reps and isExternal(c, s))
 
 proc expressionTouchesClass(c: var Context; cur: Cursor;
@@ -815,7 +815,7 @@ proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
 
 # ---- path-based invalidation (doc/cse.md) ---------------------------------
 
-proc reachableByPointer(c: var Context; root: SymId): bool =
+func reachableByPointer(c: var Context; root: SymId): bool =
   ## Can any pointer in this body name `root`'s storage? Only if the address of
   ## `root` (or of something its alias class was merged with) has been taken
   ## (`storageTaken`: through a pointer it names the pointee instead), or
@@ -826,13 +826,13 @@ proc reachableByPointer(c: var Context; root: SymId): bool =
   if root notin c.bodyLocals and root notin c.paramSyms: return true
   result = c.aa.find(root) in c.storageTaken
 
-proc classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
+func classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
   ## information feeds. Unknown roots alias everything.
   if a == SymId(0) or b == SymId(0): return true
   result = c.aa.find(a) == c.aa.find(b) or (isExternal(c, a) and isExternal(c, b))
 
-proc mayOverlap(c: var Context; p, w: AccessPath): bool =
+func mayOverlap(c: var Context; p, w: AccessPath): bool =
   ## Can a write to `w` change what a read of `p` reads?
   ##
   ## Two independent over-approximations, and an entry only dies when both say
@@ -934,7 +934,7 @@ proc clobberPath(c: var Context; w: AccessPath; exempt = "") =
   for key in toClear:
     c.cache[key] = default(CachedEntry)
 
-proc goesThroughPointer(lhs: Cursor): bool =
+func goesThroughPointer(lhs: Cursor): bool =
   ## True if the lvalue is reached through a deref/index — not a stack field.
   var n = lhs
   while n.kind == TagLit:

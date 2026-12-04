@@ -471,7 +471,7 @@ const
   ToplevelRootKinds = {BlockS, IfS, WhenS, CaseS, TryS, ScopeS, CoroforS}
     ## module level statements with locals of their own
 
-proc isToplevelRoot(n: Cursor): bool =
+func isToplevelRoot(n: Cursor): bool =
   ## A module level `while` arrives as the Final IR's `(loop)`. The loop as a
   ## whole is the root: an environment around its body would leave the
   ## trailing `(continue)` nested inside it.

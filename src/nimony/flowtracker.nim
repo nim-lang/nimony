@@ -251,7 +251,7 @@ type
     facts: Facts
     borrows: seq[BorrowInfo]
 
-proc initFlowState*(): FlowState =
+func initFlowState*(): FlowState =
   result = FlowState(inits: initInits(), facts: createFacts())
   result.inits.enableJournaling()
   result.facts.enableJournaling()

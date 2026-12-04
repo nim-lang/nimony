@@ -14,7 +14,7 @@ import std/[strutils, math]
 
 type Color* = distinct uint32 ## A color stored as RGBA, e.g. `0xff00ccff`.
 
-proc `==`*(a, b: Color): bool {.borrow.}
+func `==`*(a, b: Color): bool {.borrow.}
   ## Compares two colors.
 
 func r*(a: Color): uint8 {.inline.} = (uint32(a) shr 24).uint8

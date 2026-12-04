@@ -55,7 +55,7 @@ proc ensureParPool*() =
 
 # --- range chunking --------------------------------------------------------
 
-proc parIterCount*(a, b, step: int): int =
+func parIterCount*(a, b, step: int): int =
   ## Number of iterations of the exclusive strided range `a, a+step, …, < b`.
   ## Zero for an empty range or a non-positive `step`.
   if step <= 0 or b <= a: return 0
@@ -89,19 +89,19 @@ proc parGrain*(iters, chunkSize: int): int =
   else:
     result = (iters + ParDefaultChunks - 1) div ParDefaultChunks   # ceil
 
-proc parChunkCount*(iters, grain: int): int =
+func parChunkCount*(iters, grain: int): int =
   ## Number of `grain`-sized chunks needed to cover `iters` iterations,
   ## `ceil(iters / grain)`.
   if iters <= 0 or grain <= 0: return 0
   result = (iters + grain - 1) div grain   # ceil
 
-proc parChunkLo*(grain, k: int): int =
+func parChunkLo*(grain, k: int): int =
   ## First iteration index (inclusive) of chunk `k`: `k * grain`. Chunks are
   ## fixed-size half-open `[lo, hi)` ranges over the *iteration-index* space; the
   ## chunk runner maps each index `j` back to the value `a + j*step`.
   k * grain
 
-proc parChunkHi*(iters, grain, k: int): int =
+func parChunkHi*(iters, grain, k: int): int =
   ## One past the last iteration index of chunk `k`: `min((k+1)*grain, iters)`
   ## (the final chunk is short when `grain` does not divide `iters`).
   let hi = (k + 1) * grain

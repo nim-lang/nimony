@@ -149,7 +149,7 @@ when defined(posix):
     const TCGETS = 0x40487413'u      # TIOCGETA: _IOR('t', 19, struct termios), 72 bytes
   else: # the BSDs
     const TCGETS = 0x402C7413'u      # TIOCGETA: _IOR('t', 19, struct termios), 44 bytes
-  proc c_fileno(f: File): cint = getFileHandle(f)
+  func c_fileno(f: File): cint = getFileHandle(f)
   proc c_isatty(fildes: cint): cint =
     var termbuf {.noinit.}: array[128, byte]   # holds any `struct termios` (at most 72B)
     if nativeIoctl(fildes, TCGETS, addr termbuf) == 0'i32: 1'i32 else: 0'i32

@@ -100,7 +100,7 @@ type
     strLitCounter*: int               # global counter for string literal names
     debug*: DebugInfo
 
-proc initPrimTypes*(): PrimTypes =
+func initPrimTypes*(): PrimTypes =
   result = default(PrimTypes)
   result.voidT = newLLVoidType()
   result.i1 = newLLIntType(1)
@@ -112,12 +112,12 @@ proc initPrimTypes*(): PrimTypes =
   result.f32 = newLLFloatType(32)
   result.f64 = newLLFloatType(64)
 
-proc initLLVMCode*(m: sink MainModule; flags: set[LLVMGenFlag];
+func initLLVMCode*(m: sink MainModule; flags: set[LLVMGenFlag];
     bits: int): LLVMCode =
   result = LLVMCode(m: m, flags: flags, bits: bits, inToplevel: true,
                     prim: initPrimTypes())
 
-proc llIntBits*(c: LLVMCode; n: int): LLType =
+func llIntBits*(c: LLVMCode; n: int): LLType =
   case n
   of 1: c.prim.i1
   of 8: c.prim.i8
@@ -260,7 +260,7 @@ func emitRaw*(c: var LLVMCode; text: string) =
   instr.dbgLoc = c.currentProc.dbgLoc
   currentBlock(c).instrs.add instr
 
-proc emitAlloca*(c: var LLVMCode; name: string; typ: LLType; align: int64 = 0) =
+func emitAlloca*(c: var LLVMCode; name: string; typ: LLType; align: int64 = 0) =
   var instr = LLInstr(kind: llAlloca, result: llReg(name, c.prim.ptrT),
                       allocaType: typ, allocaAlign: int align)
   currentFunc(c).entryAllocas.add instr
@@ -274,7 +274,7 @@ proc emitGEP*(c: var LLVMCode; baseType: LLType; base: LLValue;
   c.emit LLInstr(kind: llGep, result: result, gepBaseType: baseType,
                  gepBase: base, gepIndices: idxs, gepInbounds: inbounds)
 
-proc emitLoad*(c: var LLVMCode; ptrVal: LLValue; typ: LLType): LLValue =
+func emitLoad*(c: var LLVMCode; ptrVal: LLValue; typ: LLType): LLValue =
   let t = c.nextTemp()
   result = llReg(t, typ)
   c.emit LLInstr(kind: llLoad, result: result, loadPtr: ptrVal)
@@ -297,7 +297,7 @@ func withType*(v: LLValue; typ: LLType): LLValue {.inline.} =
   result = v
   result.typ = typ
 
-proc disp*(v: LLValue): string {.inline.} =
+func disp*(v: LLValue): string {.inline.} =
   ## Display text of a value (for building callee names / signatures).
   result = ""
   serializeUnqualified(v, result)
@@ -333,7 +333,7 @@ proc extractWasPragma(n: Cursor): string =
         return
       skip p
 
-proc extractAlignValue(pragmas: Cursor): int64 =
+func extractAlignValue(pragmas: Cursor): int64 =
   result = 0
   if pragmas.substructureKind == PragmasU:
     var p = pragmas
@@ -345,7 +345,7 @@ proc extractAlignValue(pragmas: Cursor): int64 =
         return
       skip p
 
-proc extractBitfieldBits(pragmas: Cursor): int64 =
+func extractBitfieldBits(pragmas: Cursor): int64 =
   result = 0
   if pragmas.substructureKind == PragmasU:
     var p = pragmas
@@ -357,7 +357,7 @@ proc extractBitfieldBits(pragmas: Cursor): int64 =
         return
       skip p
 
-proc baseTypeOfObject*(m: var MainModule; objBody: Cursor): Cursor =
+func baseTypeOfObject*(m: var MainModule; objBody: Cursor): Cursor =
   ## For an object type with inheritance, return the cursor to the base type symbol.
   result = default(Cursor)
   if objBody.typeKind == ObjectT:

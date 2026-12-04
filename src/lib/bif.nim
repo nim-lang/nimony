@@ -313,12 +313,12 @@ func appendU64(s: var string; x: uint64) =
   var v = x
   appendRaw(s, addr v, 8)
 
-proc appendVarint(s: var string; x: uint64) =
+func appendVarint(s: var string; x: uint64) =
   var buf = default(array[maxVarIntLen, byte])
   let n = writeVu64(buf, x)
   appendRaw(s, addr buf[0], n)
 
-proc appendStr(s: var string; v: string) =
+func appendStr(s: var string; v: string) =
   appendVarint(s, uint64 v.len)
   if v.len > 0:
     appendRaw(s, cast[pointer](readRawData(v)), v.len)
@@ -530,7 +530,7 @@ func rU64(r: var BifReader): uint64 =
   result = cast[ptr uint64](r.base + uint(r.pos))[]
   r.pos += 8
 
-proc rVarint(r: var BifReader): uint64 =
+func rVarint(r: var BifReader): uint64 =
   assert r.pos + 1 <= r.size, "bif: truncated varint"
   let b0 = cast[ptr byte](r.base + uint(r.pos))[]
   let n = varintLen(b0)
@@ -544,7 +544,7 @@ proc rVarint(r: var BifReader): uint64 =
   result = 0'u64
   discard readVu64(buf, result)
 
-proc rCount(r: var BifReader; elemSize = 1): int =
+func rCount(r: var BifReader; elemSize = 1): int =
   ## A count or length from the file, checked against the bytes that are left:
   ## every element takes at least `elemSize` of them, so a larger count is a
   ## corrupt file — and checked by division, not by `pos + n * elemSize`,
@@ -553,7 +553,7 @@ proc rCount(r: var BifReader; elemSize = 1): int =
   assert v <= uint64((r.size - r.pos) div elemSize), "bif: count exceeds file"
   result = int(v)
 
-proc rStr(r: var BifReader): string =
+func rStr(r: var BifReader): string =
   let n = rCount(r)
   # `newString(n)` zeros the payload that we immediately overwrite; GCC DSE's
   # that store, arkham emits both. `newStringOfCap` reserves without zeroing.

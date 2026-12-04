@@ -31,7 +31,7 @@ func `$`*(x: Path): string {.inline.} =
   ## String form of `x` (native path representation).
   x.data
 
-proc hash*(x: Path): Hash =
+func hash*(x: Path): Hash =
   ## Stable hash honoring filesystem case sensitivity (`hashIgnoreCase` on case-insensitive FS).
   var s = x.data
   ospaths2.normalizePath(s)
@@ -274,7 +274,7 @@ func normalizeExe*(file: var Path) =
   ## On other platforms it does nothing.
   ospaths2.normalizeExe(file.data)
 
-proc normalizePath*(path: var Path) =
+func normalizePath*(path: var Path) =
   ## Normalize a path.
   ##
   ## Consecutive directory separators are collapsed, including directory separators
@@ -286,7 +286,7 @@ func normalizePathEnd*(path: var Path, trailingSep = false) =
   ## the value of the `trailingSep` parameter.
   ospaths2.normalizePathEnd(path.data, trailingSep)
 
-proc absolutePath*(path: Path, root = getCurrentDir()): Path {.raises.} =
+func absolutePath*(path: Path, root = getCurrentDir()): Path {.raises.} =
   ## Returns the absolute path of `path`, rooted at `root` (which must be absolute;
   ## default: current directory).
   ## If `path` is absolute, return it, ignoring `root`.

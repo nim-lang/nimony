@@ -15,7 +15,7 @@
 
 import llvmirmodel
 
-proc floatBinOpName(binOp: string): string =
+func floatBinOpName(binOp: string): string =
   case binOp
   of "add": "fadd"
   of "sub": "fsub"
@@ -104,7 +104,7 @@ proc serializeNamedTypeDef*(nt: LLNamedType; result: var string) =
     else: result.add bodyStr
   result.add "\n"
 
-proc serializeUnqualified*(v: LLValue; result: var string) =
+func serializeUnqualified*(v: LLValue; result: var string) =
   ## Append the bare value text without its type prefix.
   case v.kind
   of llvReg: result.add "%" & v.regName
@@ -127,7 +127,7 @@ proc operand*(v: LLValue; result: var string) =
   result.add " "
   serializeUnqualified(v, result)
 
-proc resultPrefix(i: LLInstr; result: var string) =
+func resultPrefix(i: LLInstr; result: var string) =
   if i.result.kind != llvNone:
     result.add "%" & i.result.regName & " = "
 

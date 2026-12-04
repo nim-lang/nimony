@@ -86,7 +86,7 @@ proc deliver(a: HttpBodyAdapter; piece: openArray[char]; dest: var string;
   if st == infDone and a.dec.isDone: a.decDone = true
   if final and not a.decDone: raise SyntaxError       # the coding was cut short
 
-proc parseHexSize(line: string): int64 {.raises.} =
+func parseHexSize(line: string): int64 {.raises.} =
   ## A chunk-size line: hex digits, optionally followed by `;extensions`.
   result = 0
   var digits = 0
@@ -180,7 +180,7 @@ type
     address, host, path: string
     secure: bool
 
-proc checkWireText(s: string) {.raises.} =
+func checkWireText(s: string) {.raises.} =
   ## A URL part that is written into the request line or the `Host` header
   ## verbatim: a space would end the request target, a CR/LF the line, and
   ## both would let the URL write a request of its own. Such bytes have to
@@ -188,7 +188,7 @@ proc checkWireText(s: string) {.raises.} =
   for c in s:
     if c <= ' ' or c == '\x7F': raise BadOperation
 
-proc targetOf(url: string): Target {.raises.} =
+func targetOf(url: string): Target {.raises.} =
   let u = parseUri(url)
   checkWireText(u.hostname)
   checkWireText(u.port)
@@ -399,7 +399,7 @@ func isRedirect(code: int): bool {.inline.} =
   ## or 308.
   code == 301 or code == 302 or code == 303 or code == 307 or code == 308
 
-proc checkMethod(meth: string) {.raises.} =
+func checkMethod(meth: string) {.raises.} =
   if meth.len == 0: raise BadOperation
   for c in meth:
     if not isTokenChar(c): raise BadOperation

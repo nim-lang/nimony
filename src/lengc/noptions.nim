@@ -41,7 +41,7 @@ type
 
   ActionTable* = OrderedTable[Action, seq[string]]
 
-proc initActionTable*(): ActionTable {.inline.} =
+func initActionTable*(): ActionTable {.inline.} =
   result = initOrderedTable[Action, seq[string]]()
 
 template getoptimizeLevelFlag*(config: ConfigRef): string =

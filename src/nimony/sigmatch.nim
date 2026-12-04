@@ -127,9 +127,9 @@ proc createMatch*(context: ptr SemContext; expected: TypeCursor = default(Cursor
         args: initTokenBuf(), typeArgs: initTokenBuf(),
         firstVarargPosition: -1, varargsEndPosition: -1)
 
-proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
+func error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
 
-proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
+func bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## Record a fresh binding for the formal typevar `fs`. Every call site is
   ## already inside the "not `inferred.contains(fs)`" branch, so the count is
   ## never decremented twice for the same typevar. Typevars that are not the
@@ -191,7 +191,7 @@ proc scopeBump(m: Match): int =
   if pool.symModuleIs(m.fn.sym, m.context.thisModuleSuffix): return 0
   return 1
 
-proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
+func error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -395,7 +395,7 @@ proc tryLinearMatch(m: var Match; f, a: var Cursor; flags: set[LinearMatchFlag] 
 proc matchesConstraint*(m: var Match; f: var Cursor; a: Cursor): bool
 
 proc inheritedBase(fbase, asym: SymId; depth: var int): Cursor
-proc matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor)
+func matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor)
 
 proc matchInheritedConstraint(m: var Match; f, a: Cursor): bool =
   ## `T: Base` also takes a type that inherits from `Base`, and `T: ref Base`
@@ -1277,7 +1277,7 @@ proc sameSymbol(a, b: SymId): bool =
   # consider this case by checking if the instantiation keys are equal:
   result = pool.symSameEntity(a, b)
 
-proc expectParRi(m: var Match; f: var Cursor; start: Cursor) =
+func expectParRi(m: var Match; f: var Cursor; start: Cursor) =
   ## Closes a type-tree scope opened via `sub`: the tree must be
   ## fully consumed, else the match errors (`m.err` doubles as the
   ## mismatch signal). On the error path `f` stays mid-tree — callers
@@ -1298,7 +1298,7 @@ proc expectPtrParRi(m: var Match; f: var Cursor; start: Cursor) =
   else:
     m.error FormalTypeNotAtEndBug, f, f
 
-proc matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor) =
+func matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor) =
   ## Match nil annotations on pointer-like types. `(unchecked)` is compatible
   ## with any other annotation (or none). `(notnil)` and `(nil)` must match exactly.
   let fHas = isNilAnnotation(f)

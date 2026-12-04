@@ -9,7 +9,7 @@
 
 ## Name mangling. See leng-spec.md for details.
 
-proc addOctal(result: var string; c: char) {.inline.} =
+func addOctal(result: var string; c: char) {.inline.} =
   ## The 3-digit octal escape `\NNN` used inside C string literals. Spelled out
   ## here because Nimony's `strutils` has no `toOctal` -- and this variant does
   ## not allocate.
@@ -18,7 +18,7 @@ proc addOctal(result: var string; c: char) {.inline.} =
   result.add char(ord('0') + ((n shr 3) and 7))
   result.add char(ord('0') + (n and 7))
 
-proc escape(result: var string; c: char) {.inline.} =
+func escape(result: var string; c: char) {.inline.} =
   const HexChars = "0123456789ABCDEF"
   var n = int(c)
   result.add 'X'
@@ -26,7 +26,7 @@ proc escape(result: var string; c: char) {.inline.} =
   result.add HexChars[n and 0xF]
   result.add 'Q'
 
-proc mangleToC*(s: string): string =
+func mangleToC*(s: string): string =
   var i = 0
   result = newStringOfCap(s.len)
   while i < s.len:
@@ -83,7 +83,7 @@ proc mangleToC*(s: string): string =
       result.escape s[i]
     inc i
 
-proc toCChar*(c: char; result: var string) {.inline.} =
+func toCChar*(c: char; result: var string) {.inline.} =
   case c
   of '\0'..'\x1F', '\x7F'..'\xFF':
     result.add '\\'
@@ -94,7 +94,7 @@ proc toCChar*(c: char; result: var string) {.inline.} =
   else:
     result.add c
 
-proc makeCString*(s: string): string =
+func makeCString*(s: string): string =
   result = newStringOfCap(s.len + 10)
   result.add('"')
   for c in s: toCChar(c, result)

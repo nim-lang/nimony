@@ -66,7 +66,7 @@ type
     elseA*: int
     best*: (char, int)
 
-proc forked*(s: seq[SearchNode]; i: int): ForkedResult =
+func forked*(s: seq[SearchNode]; i: int): ForkedResult =
   let thenA = i+1
   let elseA = thenA + (if s[thenA].kind == LinearSearch: 1 else: s[thenA].span)
   result = ForkedResult(thenA: thenA, elseA: elseA, best: s[i].best)

@@ -15,13 +15,13 @@ template tagEnum(c: Cursor): TagEnum = cast[TagEnum](cursorTagId(c))
 
 template tagEnum(c: NifToken): TagEnum = cast[TagEnum](tagId(c))
 
-proc finalIrKind*(c: NifToken): FinalIrKind {.inline.} =
+func finalIrKind*(c: NifToken): FinalIrKind {.inline.} =
   if c.isTagLit and rawTagIsFinalIrKind(tagEnum(c)):
     result = cast[FinalIrKind](tagEnum(c))
   else:
     result = NoVTag
 
-proc finalIrKind*(c: Cursor): FinalIrKind {.inline.} =
+func finalIrKind*(c: Cursor): FinalIrKind {.inline.} =
   result = finalIrKind(c.load())
 
 proc addParLe*(dest: var TokenBuf; kind: FinalIrKind; info = NoLineInfo) =

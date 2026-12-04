@@ -603,7 +603,7 @@ proc fetchSym*(c: var SemContext; s: SymId): Sym =
   else:
     result = Sym(kind: NoSym, name: s, pos: InvalidPos)
 
-proc isTailStmt(n: Cursor): bool =
+func isTailStmt(n: Cursor): bool =
   ## `n` is the list's last son, or the first of the `(type ...)` statements
   ## that end it: a local type section is checked as a whole
   ## (`semTypeSectionPhases`), so its first statement takes the others along.

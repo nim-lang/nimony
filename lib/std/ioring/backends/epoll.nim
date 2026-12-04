@@ -27,7 +27,7 @@ const
 var
   epollFds: seq[cint]
 
-proc fdNotPollable(res: int): bool {.inline.} =
+func fdNotPollable(res: int): bool {.inline.} =
   ## True when the `epoll_ctl` that returned `res` failed because the fd is no
   ## longer a live pollable descriptor we own: EPERM (a non-pollable type — a
   ## regular file, e.g. a socket fd closed by its transfer and its number reused

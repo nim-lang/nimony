@@ -110,7 +110,7 @@ proc dbgLocationId(c: var LLVMCode; info: NifLineInfo): int =
 
   # The call site: the location this expansion was written at, in the enclosing
   # proc. Everything the chain builds hangs off it.
-  proc scopeInProc(c: var LLVMCode; fileId: int): int =
+  func scopeInProc(c: var LLVMCode; fileId: int): int =
     if fileId == c.currentProc.subprogramFileId:
       c.currentProc.subprogramId
     else:

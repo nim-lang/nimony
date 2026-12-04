@@ -10,7 +10,7 @@ import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
 
-proc parseTrack(s: string; mode: TrackMode): TrackPosition =
+func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
   var i = 0
   var line = 0'i32

@@ -47,7 +47,7 @@ const
                          fpOthersRead, fpOthersWrite}
     ## `0o666`: readable and writable by everyone, before the umask.
 
-proc permissionBits*(p: set[FilePermission]): int32 =
+func permissionBits*(p: set[FilePermission]): int32 =
   ## `p` as the POSIX mode bits `open(2)` takes.
   const Bits: array[FilePermission, int32] = [
     0o100'i32, 0o200, 0o400, 0o010, 0o020, 0o040, 0o001, 0o002, 0o004]
@@ -102,7 +102,7 @@ else:
       O_TRUNC  = 0o1000'i32
       O_APPEND = 0o2000'i32
 
-  proc posixOpenFlags*(mode: FileMode): int32 =
+  func posixOpenFlags*(mode: FileMode): int32 =
     ## The `open(2)` flags for `mode`.
     case mode
     of fmRead: O_RDONLY

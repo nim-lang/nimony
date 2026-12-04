@@ -357,7 +357,7 @@ proc setFilePermissions*(filename: string; permissions: set[FilePermission]) {.r
   else:
     {.error: "no filesystem on a freestanding target".}
 
-proc exitStatusLikeShell*(status: cint): cint =
+func exitStatusLikeShell*(status: cint): cint =
   ## Converts exit code from `c_system` into a shell exit code.
   when defined(posix):
     if WIFSIGNALED(status):

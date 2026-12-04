@@ -33,7 +33,7 @@ import typenav, nifmodules                 # nifcore MainModule + getType (local
 type
   Token = distinct uint32
 
-proc `==`(a, b: Token): bool {.borrow.}
+func `==`(a, b: Token): bool {.borrow.}
 
 type
   PredefinedToken = enum
@@ -154,7 +154,7 @@ type
 func write(f: var CppFile; s: string) = f.buf.add s
 func write(f: var CppFile; c: char) = f.buf.add c
 
-proc writeTokenSeq(f: var CppFile; s: seq[Token]; c: GeneratedCode) =
+func writeTokenSeq(f: var CppFile; s: seq[Token]; c: GeneratedCode) =
   var indent = 0
   for i in 0..<s.len:
     let x = s[i]
@@ -570,7 +570,7 @@ proc genVarInitValue(c: var GeneratedCode; n: var Cursor) =
     genx c, n
     c.add Semicolon
 
-proc hasPragma(n: Cursor; p: LengPragma): bool =
+func hasPragma(n: Cursor; p: LengPragma): bool =
   result = false
   if n.substructureKind == PragmasU:
     var n = n

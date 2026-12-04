@@ -16,7 +16,9 @@ type
     processed: IntSet
     s: seq[(Cursor, PredefinedToken)]
 
-func add(dest: var TypeList; elem: Cursor; decl: PredefinedToken) =
+# Deliberately a proc: host `--experimental:strictFuncs` treats mutating a
+# `var` parameter as a side effect, while Nimony's effect model accepts it.
+proc add(dest: var TypeList; elem: Cursor; decl: PredefinedToken) =
   if not containsOrIncl(dest.processed, elem.toUniqueId()):
     dest.s.add (elem, decl)
 
@@ -29,7 +31,7 @@ type
 proc traverseObjectBody(m: var MainModule; o: var TypeOrder; t: Cursor)
 proc traverseProctypeBody(m: var MainModule; o: var TypeOrder; t: Cursor)
 
-proc usesHeader(pragmas: Cursor): bool =
+func usesHeader(pragmas: Cursor): bool =
   if pragmas.kind == TagLit:
     var p = pragmas
     p.into:

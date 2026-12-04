@@ -296,6 +296,8 @@ elif not defined(illumos):
     a.recursive = cint(t) == cint(SysLockType_Reentrant)
 
   # ---- condition variables (sequence-counter futex) ----
+  # Deliberate procs: these are synchronization primitives, not pure helpers,
+  # even when the current implementation only touches the `var` parameter.
   proc initSysCond*(cond: var SysCond, cond_attr: ptr SysCondAttr = nil) =
     cond.gen = 0'u32
   proc deinitSysCond*(cond: SysCond) = discard
