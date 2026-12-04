@@ -2290,6 +2290,7 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
   var aLo = zero()
   var aHi = zero()
   let valueType = getType(c.typeCache, value)
+  if valueType.typeKind == ErrT: return # an erroneous value: its `(err)` is reported after proving
   # Not for arithmetic: `succ`/`pred` on a range type compute in that type,
   # and their result is typed as the range without having been checked
   # against it (nim-lang/nimony#2855). Only a location, a conversion or a call
@@ -3406,6 +3407,8 @@ proc wantNotNil(c: var FirContext; n: Cursor) =
         asNimCode(n))
     elif markedAs(t, NotnilU):
       discard "fine, per type we know it is not nil"
+    elif t.typeKind == ErrT:
+      discard "an erroneous value: its `(err)` is reported after proving"
     elif isNonNilExpr(c, n):
       discard "fine, expression is trivially not nil"
     elif t.typeKind in RoutineTypes and not markedAs(t, NilU):
