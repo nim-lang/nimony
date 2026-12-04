@@ -1,4 +1,4 @@
-# Constants whose initializer is a `block`, `if` or `case` expression keep
+# Constants whose initializer is a `block`, `if`, `case` or `try` expression keep
 # their values.
 
 import std/syncio
@@ -18,7 +18,9 @@ proc p =
   const g = block: (let x = 2; x * 21)
   echo g
 
-echo a, " ", b, " ", e, " ", f, " ", h
+const t = (try: 1 except ErrorCode: 2)
+
+echo a, " ", b, " ", e, " ", f, " ", h, " ", t
 p()
 
 # Such an expression as an element of an array, tuple or set constructor is
