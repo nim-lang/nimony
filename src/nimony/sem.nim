@@ -1531,7 +1531,7 @@ proc semBreak(c: var SemContext; dest: var TokenBuf; it: var Item) =
           dest.addSymUse targets[][^1], it.n.info
           inc it.n
         elif c.routine.inLoop > 0:
-          wantDot c, dest, it.n
+          takeTree dest, it.n
         else:
           buildErr c, dest, info,
             "`break` without a label only leaves a loop; to leave a `block`, name it and use `break <name>`"
@@ -1552,7 +1552,7 @@ proc semContinue(c: var SemContext; dest: var TokenBuf; it: var Item) =
       buildErr c, dest, info, "`continue` only possible within a loop"
       skip it.n
     else:
-      wantDot c, dest, it.n
+      wantDot c, dest, it.n, "`continue` cannot have a label"
   producesNoReturn c, dest, info, it.typ
 
 proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): bool =
@@ -3766,7 +3766,7 @@ proc semForLoopVar(c: var SemContext; dest: var TokenBuf; it: var Item; loopvarT
     takeInto dest, it.n:
       delayed = handleSymDef(c, dest, it.n, LetY)
       c.addSym dest, delayed
-      wantDot c, dest, it.n # export marker must be empty
+      wantDot c, dest, it.n, "a `for` loop variable cannot be exported"
       # The loop variable may carry pragmas (e.g. `{.inject.}` from a template, as
       # `mapIt`/`toSeq` use); copy the slot through rather than requiring it empty.
       takeTree dest, it.n # pragmas
@@ -3776,7 +3776,7 @@ proc semForLoopVar(c: var SemContext; dest: var TokenBuf; it: var Item; loopvarT
       else:
         copyTree dest, loopvarType
       skip it.n # skip over the type which might have been set already as we tend to re-sem stuff
-      wantDot c, dest, it.n # value
+      wantDot c, dest, it.n, "a `for` loop variable cannot have a value"
     publish c, dest, delayed.s.name, declStart
   else:
     buildErr c, dest, it.n.info, "illformed AST: `let` inside `unpackflat` expected"

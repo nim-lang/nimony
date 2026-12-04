@@ -159,10 +159,7 @@ proc semEnumType(c: var SemContext; dest: var TokenBuf; n: var Cursor; enumType:
   let start = dest.len
   dest.takeInto n:
     let baseTypeStart = dest.len
-    if n.isDotToken:
-      wantDot c, dest, n
-    else:
-      takeTree dest, n
+    takeTree dest, n
     let magicToken = dest[beforeExportMarker]
     var state = EnumTypeState(enumType: enumType, thisValue: createXint(0'i64), hasHole: false,
       isBoolType: magicToken.isTagLit and globalTags.tags[magicToken.tagId] == $BoolT,
@@ -297,8 +294,8 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   let conceptStart = dest.len
   dest.takeInto n:
     # Nifler layout: `(concept S0 S1 Parents Body)` with two reserved slots.
-    wantDot c, dest, n
-    wantDot c, dest, n
+    wantDot c, dest, n, "a concept has no parameters; use `Self` for the checked type"
+    wantDot c, dest, n, "a concept cannot have pragmas"
     var parentsFailed = false
     let hasParents = semConceptParents(c, dest, n, ownerSym, parentsFailed)
     if n.symKind == TypevarY:
