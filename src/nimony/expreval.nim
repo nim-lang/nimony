@@ -1417,6 +1417,26 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
             dec k
           if k == 0 and val.hasMore: result = val
       if cursorIsNil(result): cannotEval orig
+    of DotX:
+      # `x.f` of a constant object: the value of its constructor's `(kv f v)`.
+      # A field held in a nested parent constructor does not fold.
+      let orig = n
+      var val = default(Cursor)
+      var field = default(Cursor)
+      n.peekInto:
+        val = propagateError eval(c, n)
+        field = n
+      if val.exprKind == OconstrX and field.isSymbol:
+        val.peekInto:
+          skip val # type
+          while val.hasMore and cursorIsNil(result):
+            if val.substructureKind == KvU:
+              var kv = val.childCursor
+              if kv.isSymbol and kv.symId == field.symId:
+                skip kv
+                result = kv
+            skip val
+      if cursorIsNil(result): cannotEval orig
     of AddrX:
       # Pass-through: `addr X` folds to itself, preserving the inner
       # symbol/path verbatim. Recursing into `eval` would replace a `ConstY`
