@@ -669,12 +669,16 @@ proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
     r = locInner(c, r, false)
 
 proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
-                         action = "mutated"; lentTemps: openArray[SymId] = []) =
+                         action = "mutated"; lentTemps: openArray[SymId] = [];
+                         held = true) =
+  ## `held`: also the borrows `flow.borrows` holds; a read that may move `mut`
+  ## (`held = false`) conflicts only with the `lentTemps`.
   var conflict = false
-  for b in c.p.flow.borrows:
-    if overlaps(c, mut, true, b.loc, true):
-      conflict = true
-      break
+  if held:
+    for b in c.p.flow.borrows:
+      if overlaps(c, mut, true, b.loc, true):
+        conflict = true
+        break
   if not readsInlineTemp(c, mut):
     for t in lentTemps:
       let init = c.p.inlineVars.getOrQuit(t)
@@ -4503,6 +4507,35 @@ proc passedByPointer(c: var FirContext; param: Local; forced: bool): bool =
             passByConstRef(t, param.pragmas, c.bits div 8) or
             not ownsNoHeap(c, t, 0))
 
+proc checkMovedOut(c: var FirContext; value: Cursor; action: string;
+                   temps: seq[SymId]; held: bool) =
+  ## Storing `value` or passing it to a `sink` parameter may move the locations
+  ## it is built from: `comb(takeLent(x), (if c: q else: x))` while a hoisted
+  ## call still borrows `x` (`temps`), or under a borrow `flow.borrows` holds
+  ## (`held`). A constructor's elements are checked only against `temps`: the
+  ## duplifier sees later reads of a held borrow and copies an element (#3051),
+  ## but not reads through a hoisted temp.
+  if temps.len == 0 and not held:
+    discard "nothing is borrowed by a hoisted call"
+  elif value.exprKind in {OconstrX, NewobjX, NewrefX, AconstrX, TupconstrX}:
+    var e = value.childCursor
+    skip e # the type
+    while e.hasMore:
+      if e.substructureKind == KvU:
+        var v = e.childCursor
+        skip v # the field
+        checkMovedOut c, v, action, temps, false
+      else:
+        checkMovedOut c, e, action, temps, false
+      skip e
+  elif value.exprKind in {DotX, TupatX, ArratX} and value.childCursor.exprKind in
+      {OconstrX, NewobjX, NewrefX, AconstrX, TupconstrX}: # `W(r: x).r`
+    checkMovedOut c, value.childCursor, action, temps, false
+  elif borrowMode(c, value).isTracked:
+    let typ = getType(c.typeCache, value)
+    if not isTrivial(c.lifter[], typ): # a bitwise copy moves nothing
+      checkBorrowConflict(c, value, value.info, action, temps, held)
+
 proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
   let callCursor = n
   let tt = getType(c.typeCache, n)
@@ -4609,10 +4642,10 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
         mutatedRoots.add viaResult
       else:
         mutatesUnknown = true
-    elif pk == SinkT and borrowMode(c, n).isTracked:
+    elif pk == SinkT:
       # The callee may free what it is given, like an assignment to `n` would,
       # under a borrow or a `lent` temp not read yet or passed on before.
-      checkBorrowConflict(c, n, n.info, "passed to a 'sink' parameter", heldTemps & c.p.lentTemps)
+      checkMovedOut c, n, "passed to a 'sink' parameter", heldTemps & c.p.lentTemps, true
     checkNilMatch c, n, param.typ
     # Binding an argument to a `range[lo..hi]` parameter is the same narrowing
     # as an assignment to one; the callee is proven from the declared type, so
@@ -5152,6 +5185,8 @@ proc traverseAsgn(c: var FirContext; n: var Cursor; call: var CallContext) =
   skip value
   let valueStart = value
   traverseExpr c, value, call
+  let temps = c.p.lentTemps
+  checkMovedOut c, valueStart, "moved", temps, false
   storeValue c, n, valueStart, normalizedArith(c, valueStart), valueStart, call
   n = asgnStart; skip n
 
@@ -5275,7 +5310,9 @@ proc traverseIte(c: var FirContext; n: var Cursor) =
   # false path knows; only it can tell the two apart (`a != b` is the case where
   # all the knowledge sits on the false path).
   var condFactsList: seq[LeXplusC] = @[]
+  let cond = n
   discard analyseCondition(c, n, condFactsList, call)
+  if c.p.lentTemps.len > 0: readTemps c, cond
 
   # then-branch (under assume(c)):
   let liveBeforeThen = c.p.tr.live
@@ -6273,9 +6310,9 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     c.p.resultSym = name
   if isInline:
     c.p.inlineVars[name] = n
-    # `comb(takeLent(x), keep(x))`: the hoisted `lent` call borrows `x` until
-    # its temp is read, after `keep` took `x`.
-    if localType.typeKind == LentT and borrowMode(c, n).isTracked:
+    # `comb(takeLent(x), keep(x))`: the hoisted `lent` or `var` call borrows
+    # `x` until its temp is read, after `keep` took `x`.
+    if localType.typeKind in {LentT, MutT} and borrowMode(c, n).isTracked:
       c.p.lentTemps.add name
   # Detect borrow: (haddr X) as init expression starts a borrow.
   # Validate that the path is borrowable (no deref in the middle, no calls).
@@ -6315,6 +6352,9 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
   if not n.isDotToken:
     checkRangeAssign c, localType, n
   traverseExpr c, n, call
+  if not initStart.isDotToken:
+    let temps = c.p.lentTemps
+    checkMovedOut c, initStart, "moved", temps, false
   # `let last = x - 1` is a *fact*, and the Final IR states the bound of every
   # `for i in 0 ..< s.len` in exactly that shape: an `(inline)` temp equal to
   # `s.len`, and only as long as the facts say so — a loop body that shrinks `s`
