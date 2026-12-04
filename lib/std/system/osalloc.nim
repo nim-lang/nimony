@@ -295,8 +295,35 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     else:
       result = nil
 
-  proc osAllocPages(size: int): pointer {.inline.} =
+  when defined(amd64):
+    # A kernel outgrows the `.bss` arena once it manages memory itself: it then
+    # installs a page source, and chunks the arena cannot serve come from it.
+    # The arena stays what early boot allocates from.
+    type
+      PageSourceAlloc* = proc (size: int): nil pointer {.nimcall, raises: [], gcsafe.}
+        ## `size` bytes, page-aligned and a multiple of `PageSize`; nil when out
+        ## of memory.
+      PageSourceFree* = proc (p: pointer; size: int) {.nimcall, raises: [], gcsafe.}
+        ## Takes back exactly what one `PageSourceAlloc` call returned.
+
+    var
+      pageSourceAlloc: PageSourceAlloc = nil
+      pageSourceFree: PageSourceFree = nil
+
+    proc setPageSource*(alloc: PageSourceAlloc; free: PageSourceFree) =
+      ## Bare-metal x86-64 only. Call once, before anything could have come
+      ## from a previous source.
+      pageSourceAlloc = alloc
+      pageSourceFree = free
+
+  proc pagesFrom(size: int): pointer {.inline.} =
     result = bumpFrom(size)
+    when defined(amd64):
+      if result == nil and pageSourceAlloc != nil:
+        result = pageSourceAlloc(size)
+
+  proc osAllocPages(size: int): pointer {.inline.} =
+    result = pagesFrom(size)
     if result == nil: raiseOutOfMem()
 
   proc osTryAllocPages(size: int): pointer {.inline.} =
@@ -304,9 +331,15 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     # and the branch did not say it: with no `else`, `result` was whatever the
     # slot held. Nim zero-initialises it and hid the bug; nimony's
     # initialisation analysis refuses to prove it and found it.
-    result = bumpFrom(size)
+    result = pagesFrom(size)
 
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
+    when defined(amd64):
+      let a = cast[int](p)
+      if pageSourceFree != nil and
+          (a < cast[int](heapStart()) or a >= heapLimit()):
+        pageSourceFree(p, size)
+        return
     # A bump allocator can only give back the last thing it handed out; anything
     # else stays lost until reset. That is the trade a firmware image makes for a
     # page allocator with no bookkeeping of its own, and `alloc.nim` recycles
