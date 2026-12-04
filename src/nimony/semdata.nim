@@ -46,7 +46,7 @@ type
       ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
-proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
+func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const
@@ -114,6 +114,7 @@ type
   ForwardDecl* = object
     ## A routine declared without a body, waiting for its implementation.
     sym*: SymId
+    kind*: SymKind ## only an implementation of the same kind matches it
     info*: NifLineInfo
     scope*: Scope ## where it is declared; only an implementation in the
       ## same scope matches it

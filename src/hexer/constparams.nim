@@ -150,7 +150,7 @@ proc trProcDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   c.sizeofCache = move(c2.sizeofCache)
   c.needsXelim = c2.needsXelim
 
-proc yieldsAddress(n: Cursor): bool =
+func yieldsAddress(n: Cursor): bool =
   ## Does this expression already evaluate to an address? Not the same question
   ## as "is its head an `addr`": `coro_transform`'s lifetime extension hands us
   ## `(expr (stmts (var tmp ...)) (haddr tmp))`, whose value is an address even

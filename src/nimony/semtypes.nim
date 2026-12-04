@@ -145,7 +145,7 @@ type
 
 proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: var EnumTypeState)
 
-proc sizeToBaseType(c: var SemContext; size: int): Cursor =
+func sizeToBaseType(c: var SemContext; size: int): Cursor =
   ## Maps a `{.size: X.}` value in bytes to the corresponding integer type.
   ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64.
   case size
@@ -159,10 +159,7 @@ proc semEnumType(c: var SemContext; dest: var TokenBuf; n: var Cursor; enumType:
   let start = dest.len
   dest.takeInto n:
     let baseTypeStart = dest.len
-    if n.isDotToken:
-      wantDot c, dest, n
-    else:
-      takeTree dest, n
+    takeTree dest, n
     let magicToken = dest[beforeExportMarker]
     var state = EnumTypeState(enumType: enumType, thisValue: createXint(0'i64), hasHole: false,
       isBoolType: magicToken.isTagLit and globalTags.tags[magicToken.tagId] == $BoolT,
@@ -297,8 +294,8 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   let conceptStart = dest.len
   dest.takeInto n:
     # Nifler layout: `(concept S0 S1 Parents Body)` with two reserved slots.
-    wantDot c, dest, n
-    wantDot c, dest, n
+    wantDot c, dest, n, "a concept has no parameters; use `Self` for the checked type"
+    wantDot c, dest, n, "a concept cannot have pragmas"
     var parentsFailed = false
     let hasParents = semConceptParents(c, dest, n, ownerSym, parentsFailed)
     if n.symKind == TypevarY:
@@ -906,7 +903,7 @@ proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; con
   else:
     dest.shrink before
 
-proc isPointerTypeClass(n: Cursor): bool {.inline.} =
+func isPointerTypeClass(n: Cursor): bool {.inline.} =
   result = n.typeKind == TypekindT and
     n.childCursor.typeKind in {RefT, PtrT, PointerT, CstringT, ProctypeT}
 

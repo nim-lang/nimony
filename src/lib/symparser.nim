@@ -6,7 +6,7 @@
 
 ## Parses NIF symbols into their components.
 
-proc extractBasename*(s: string; isGlobal: var bool): string =
+func extractBasename*(s: string; isGlobal: var bool): string =
   # From "abc.12.Mod132a3bc" extract "abc".
   # From "abc.12" extract "abc".
   # From "a.b.c.23" extract "a.b.c".
@@ -19,7 +19,7 @@ proc extractBasename*(s: string; isGlobal: var bool): string =
     dec i
   return ""
 
-proc extractBasename*(s: var string) =
+func extractBasename*(s: var string) =
   var i = s.len - 2
   while i > 0:
     if s[i] == '.':
@@ -28,10 +28,10 @@ proc extractBasename*(s: var string) =
         return
     dec i
 
-proc genericTypeName*(key, modname: string): string =
+func genericTypeName*(key, modname: string): string =
   result = "`t.0.I" & key & "." & modname
 
-proc extractModule*(s: string): string =
+func extractModule*(s: string): string =
   # From "abc.12.Mod132a3bc" extract "Mod132a3bc".
   # From "abc.12" extract "".
   var i = s.len - 2
@@ -49,7 +49,7 @@ type
     name*: string
     module*: string
 
-proc splitSymName*(s: string): SplittedSymName =
+func splitSymName*(s: string): SplittedSymName =
   var i = s.len - 2
   while i > 0:
     if s[i] == '.':
@@ -60,13 +60,13 @@ proc splitSymName*(s: string): SplittedSymName =
     dec i
   return SplittedSymName(name: s, module: "")
 
-proc `$`*(s: SplittedSymName): string =
+func `$`*(s: SplittedSymName): string =
   if s.module.len > 0:
     result = s.name & "." & s.module
   else:
     result = s.name
 
-proc extractVersionedBasename*(s: string): string =
+func extractVersionedBasename*(s: string): string =
   # From "abc.12.Mod132a3bc" extract "abc.12".
   var i = s.len - 2
   while i > 0:
@@ -78,7 +78,7 @@ proc extractVersionedBasename*(s: string): string =
     dec i
   return ""
 
-proc derivedName*(stem, tag: string): string =
+func derivedName*(stem, tag: string): string =
   ## The `identifier.<number>` half of a symbol the compiler mints ALONGSIDE
   ## another one — a closure's environment type, a class's vtable, a coroutine's
   ## frame. `stem` is the originating symbol minus its module suffix, and the
@@ -126,7 +126,7 @@ proc derivedName*(stem, tag: string): string =
   else:
     result = stem & "`" & tag & ".0"
 
-proc isInstantiation*(s: string): bool =
+func isInstantiation*(s: string): bool =
   # abc.12.Iabcdefghi.mod2
   var i = s.len - 2
   var dots = 3
@@ -140,13 +140,13 @@ proc isInstantiation*(s: string): bool =
     dec i
   result = false
 
-proc isLocalName*(s: string): bool =
+func isLocalName*(s: string): bool =
   var dots = 0
   for c in s:
     if c == '.': inc dots
   result = dots <= 1
 
-proc splitLocalSymName*(s: string; basename: var string;
+func splitLocalSymName*(s: string; basename: var string;
                         disamb: var int): bool =
   ## Splits a local symbol such as `tmp.14` into `tmp` and `14`.
   basename = ""
@@ -169,7 +169,7 @@ proc splitLocalSymName*(s: string; basename: var string;
   disamb = value
   result = true
 
-proc removeModule*(s: string): string =
+func removeModule*(s: string): string =
   # From "abc.12.Mod132a3bc" extract "abc.12".
   # From "abc.12" extract "abc.12".
   var i = s.len - 2
@@ -188,7 +188,7 @@ type
     name*: string
     ext*: string
 
-proc splitModulePath*(s: string): SplittedModulePath =
+func splitModulePath*(s: string): SplittedModulePath =
   # We diverge from `splitFile` here in that we consider the `.2.nif` part the extension, not just the `.nif` part.
   var i = s.len - 2
   while i >= 0 and s[i] notin {'/', '\\'}:
@@ -198,7 +198,7 @@ proc splitModulePath*(s: string): SplittedModulePath =
     inc d
   result = SplittedModulePath(dir: substr(s, 0, i-1), name: substr(s, i+1, d-1), ext: substr(s, d))
 
-proc changeModuleExt*(s, ext: string): string =
+func changeModuleExt*(s, ext: string): string =
   let mp = splitModulePath(s)
   result = mp.dir
   if result.len > 0: result.add "/"
@@ -208,13 +208,13 @@ proc changeModuleExt*(s, ext: string): string =
   else:
     result.add ext
 
-proc `$`*(s: SplittedModulePath): string =
+func `$`*(s: SplittedModulePath): string =
   result = s.dir
   if result.len > 0: result.add "/"
   result.add s.name
   result.add s.ext
 
-proc cmpNames*(a, b: string): int =
+func cmpNames*(a, b: string): int =
   ## `sort` needs an explicit comparator under Nimony, whose stdlib has no `cmp`.
   if a < b: -1 elif a > b: 1 else: 0
 

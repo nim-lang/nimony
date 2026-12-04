@@ -51,7 +51,7 @@ type
 
 const NoSym = SymId(0)
 
-proc isTag(n: Cursor): bool {.inline.} = n.hasMore and n.kind == TagLit
+func isTag(n: Cursor): bool {.inline.} = n.hasMore and n.kind == TagLit
 
 proc lvalueRoot*(n: Cursor): SymId =
   ## The variable whose storage the lvalue `n` is part of: `x` for `x`,
@@ -160,16 +160,16 @@ proc analyseLocals*(procDecl: Cursor): LocalFacts =
   else:
     walk(result, procDecl)
 
-proc isOwned*(f: LocalFacts; s: SymId): bool {.inline.} =
+func isOwned*(f: LocalFacts; s: SymId): bool {.inline.} =
   ## A parameter or local that only a read or write naming it can observe.
   s in f.locals and s notin f.exposed
 
-proc addLocal*(f: var LocalFacts; s: SymId) {.inline.} =
+func addLocal*(f: var LocalFacts; s: SymId) {.inline.} =
   ## For a pass that introduces a local the facts were not computed with (an
   ## inliner splicing a callee's locals in under fresh names).
   f.locals.incl s
 
-proc expose*(f: var LocalFacts; s: SymId) {.inline.} = f.exposed.incl s
+func expose*(f: var LocalFacts; s: SymId) {.inline.} = f.exposed.incl s
 
 iterator localSyms*(f: LocalFacts): SymId =
   for s in f.locals: yield s
@@ -177,7 +177,7 @@ iterator localSyms*(f: LocalFacts): SymId =
 iterator exposedSyms*(f: LocalFacts): SymId =
   for s in f.exposed: yield s
 
-proc declares*(f: LocalFacts; s: SymId): bool {.inline.} =
+func declares*(f: LocalFacts; s: SymId): bool {.inline.} =
   ## Is `s` a parameter or local the facts were computed with? A back end's
   ## own temporaries are not, and nothing but the back end can name those.
   s in f.locals

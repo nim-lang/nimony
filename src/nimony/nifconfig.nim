@@ -68,7 +68,7 @@ const
     ## Where the strategy modules that ship with the stdlib live, relative to
     ## `system.nim`. A `--mm` given as a path does not go through here.
 
-proc isStrategyName*(val: string): bool =
+func isStrategyName*(val: string): bool =
   ## Tells the two kinds of `--mm:` value apart. A bare name (`--mm:atomicArc`)
   ## selects a strategy that ships with the stdlib, a file under `MmDir`.
   ## Anything else is the path of a runtime of the user's own (`--mm:rt/mygc`,
@@ -77,7 +77,7 @@ proc isStrategyName*(val: string): bool =
   for ch in val:
     if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_'}: return false
 
-proc toMM*(val: string): string =
+func toMM*(val: string): string =
   ## What `NifConfig.mm` stores for a `--mm:` value. A strategy name is
   ## `normalize`d, because it becomes a filename under `MmDir` and filenames
   ## stay all-lowercase while the option is spelled in camelCase
@@ -183,7 +183,7 @@ type
                          # in every template expansion and only a debug build
                          # reads it.
 
-proc executableName*(config: NifConfig; name: string; native: bool): string =
+func executableName*(config: NifConfig; name: string; native: bool): string =
   ## The file the backend writes for an executable. nifasm's PE writer always
   ## uses `.exe` (`writeExe` calls `changeFileExt("exe")`), even when `--out`
   ## already has another extension; the other backends keep the path they are
@@ -194,7 +194,7 @@ proc executableName*(config: NifConfig; name: string; native: bool): string =
   else:
     name.addFileExt(ExeExt)
 
-proc targetDriverFlags*(config: NifConfig): seq[string] =
+func targetDriverFlags*(config: NifConfig): seq[string] =
   # On SunOS-drived platforms on x86, compilers default to 32-bit output on
   # 64-bit systems. This function adds the necessary compiler flags for this
   # (and potentially other) platforms in the future.
@@ -202,13 +202,13 @@ proc targetDriverFlags*(config: NifConfig): seq[string] =
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
     result.add "-m64"
 
-proc defineKey*(d: string): string =
+func defineKey*(d: string): string =
   ## The name half of a `-d:` entry: `maxMem` for both `maxMem` and `maxMem=10`.
   var i = 0
   while i < d.len and d[i] != '=': inc i
   result = d.substr(0, i-1)
 
-proc addDefine*(config: var NifConfig; symbol: string) =
+func addDefine*(config: var NifConfig; symbol: string) =
   ## `-d:key` or `-d:key=value`. `--define:key:value` is accepted too: the
   ## option parser has already eaten the first `:` as the option's own
   ## separator, so what arrives here is `key:value`. A later definition of a key
@@ -225,7 +225,7 @@ proc addDefine*(config: var NifConfig; symbol: string) =
       return
   config.defines.add symbol
 
-proc defineValue*(config: NifConfig; key: string; value: var string): bool =
+func defineValue*(config: NifConfig; key: string; value: var string): bool =
   ## True when `-d:key` was given, with `value` set to the text after the `=`
   ## (the empty string for a bare `-d:key`). This is what `{.intdefine.}` and
   ## its siblings read.
@@ -324,7 +324,7 @@ proc parseNifConfig*(configFile: string; result: var NifConfig) =
   nifreader.close(r)
   var c = beginRead(buf)
   parseConfig(c, result)
-proc expandMM*(config: NifConfig; path: string): string =
+func expandMM*(config: NifConfig; path: string): string =
   ## Expands the `$MM` placeholder in an `include` path to the module implementing
   ## the selected memory management strategy: `"$MM"` -> `"system/atomicarc"` for
   ## a strategy that ships with the stdlib, and to `--mm`'s value as written when
@@ -341,13 +341,13 @@ proc expandMM*(config: NifConfig; path: string): string =
     if isStrategyName(config.mm): result.add MmDir
     result.add config.mm
 
-proc mmName*(config: NifConfig): string =
+func mmName*(config: NifConfig): string =
   ## The strategy's name, the way `defined(gcName)` spells it. For a runtime
   ## given as a path that is the module's basename, so `--mm:../rt/myGc.nim`
   ## still makes `defined(gcMyGc)` true.
   result = normalize(splitFile(config.mm).name)
 
-proc isDefined*(config: NifConfig; symbol: string): bool =
+func isDefined*(config: NifConfig; symbol: string): bool =
   var ignored = ""
   if config.defineValue(symbol, ignored):
     # `-d:key=value` defines `key`, so compare the name half, not the whole entry
@@ -417,7 +417,7 @@ const
     ## the OS/CPU names themselves. Endianness and `cpuN` are not platform
     ## facts: a portable bundle has one pointer width and one byte order.
 
-proc isPlatformName*(symbol: string): bool =
+func isPlatformName*(symbol: string): bool =
   ## True for a name whose `defined()` is a fact about the target OS or CPU.
   ## Under `.feature: "totalWhens"` a `when` over such names is not resolved
   ## by sem but becomes a Leng `(defined "a" ...)`.
@@ -429,7 +429,7 @@ proc isPlatformName*(symbol: string): bool =
     if s == cpu.name.normalize: return true
   result = false
 
-proc platformFacts*(config: NifConfig): seq[string] =
+func platformFacts*(config: NifConfig): seq[string] =
   ## Every platform name `defined()` holds for on the configured target, in
   ## normalized spelling. The driver passes them to the backend as `--plat:x`
   ## so `(defined "a")` in Leng means what `defined()` means in the frontend.

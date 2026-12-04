@@ -46,10 +46,10 @@ proc bug*(msg: string) {.noreturn.} =
     writeStackTrace()
   reportImpl(msg, "[Bug] ")
 
-proc isRoutine*(t: SymKind): bool {.inline.} =
+func isRoutine*(t: SymKind): bool {.inline.} =
   t in {ProcY, FuncY, IteratorY, MacroY, TemplateY, ConverterY, MethodY}
 
-proc isValidFnHead*(t: SymKind): bool {.inline.} =
+func isValidFnHead*(t: SymKind): bool {.inline.} =
   ## A caller `fn` expression can resolve to any symbol except a module:
   ## routines, but also a `TypeY`/`TypevarY` (a type conversion like `int(x)`
   ## or `T(1)`) or a proc-typed value. Only modules are never callable, so
@@ -57,25 +57,25 @@ proc isValidFnHead*(t: SymKind): bool {.inline.} =
   ## (nim-lang/nimony#2130).
   t != ModuleY
 
-proc isLocal*(t: SymKind): bool {.inline.} =
+func isLocal*(t: SymKind): bool {.inline.} =
   t in {LetY, VarY, ResultY, ConstY, ParamY, StaticParamY, TypevarY, StaticTypevarY, CursorY, PatternvarY, FldY, GfldY, EfldY, GletY, TletY, GvarY, TvarY}
 
-proc isTypevarLike*(t: SymKind): bool {.inline.} =
+func isTypevarLike*(t: SymKind): bool {.inline.} =
   ## generic parameters: ordinary type variables and value ("static") parameters
   t in {TypevarY, StaticTypevarY}
 
-proc isParamLike*(t: SymKind): bool {.inline.} =
+func isParamLike*(t: SymKind): bool {.inline.} =
   ## term parameters: ordinary parameters and constant ("static") parameters
   t in {ParamY, StaticParamY}
 
-proc isParamLike*(t: SubstructureKind): bool {.inline.} =
+func isParamLike*(t: SubstructureKind): bool {.inline.} =
   t in {ParamU, StaticParamU}
 
-proc isNominal*(t: TypeKind): bool {.inline.} =
+func isNominal*(t: TypeKind): bool {.inline.} =
   ## type kinds that should stay as symbols, see sigmatch.matchSymbol
   t in {ObjectT, EnumT, OnumT, AnumT, DistinctT, ConceptT}
 
-proc skipToParams*(c: var Cursor) =
+func skipToParams*(c: var Cursor) =
   ## In-place: advance `c` past the prefix slots of a proctype or
   ## proc-decl-shaped cursor so it points at the params slot.
   ## Proctype/itertype layout: `(<tag> <NilTag> (params...) RetType <Pragmas>)`.
@@ -90,7 +90,7 @@ proc skipToParams*(c: var Cursor) =
     skip c # pattern
     skip c # generics
 
-proc skipRoutineDeclPrefix*(n: var Cursor; parentKind: TypeKind) =
+func skipRoutineDeclPrefix*(n: var Cursor; parentKind: TypeKind) =
   ## `n` sits just past a type's opening `ParLe`. Advance past the leading
   ## bookkeeping that is not part of the type's identity, so two same-tag
   ## types can be compared structurally from a common point. Only routine
@@ -104,7 +104,7 @@ proc skipRoutineDeclPrefix*(n: var Cursor; parentKind: TypeKind) =
     skip n # pattern
     skip n # generics
 
-proc skipProcTypeToParams*(t: Cursor): Cursor =
+func skipProcTypeToParams*(t: Cursor): Cursor =
   ## Pure version: returns a cursor advanced past the prefix slots. A callee
   ## typed `sink`/`lent`/`var` proc (a parameter's declared type) is the proc.
   result = skipModifier(t)
@@ -130,7 +130,7 @@ type
     typ*: Cursor
     val*: Cursor
 
-proc takeLocal*(c: var Cursor; mode: SkipMode): Local {.nifReads.} =
+func takeLocal*(c: var Cursor; mode: SkipMode): Local {.nifReads.} =
   let kind = symKind c
   result = Local(kind: kind)
   if isLocal(kind):
@@ -160,11 +160,11 @@ proc takeLocal*(c: var Cursor; mode: SkipMode): Local {.nifReads.} =
         result.val = c
         skip c
 
-proc asLocal*(c: Cursor; mode = SkipInclBody): Local {.nifReads.} =
+func asLocal*(c: Cursor; mode = SkipInclBody): Local {.nifReads.} =
   var c = c
   result = takeLocal(c, mode)
 
-proc asTypevar*(c: Cursor): Local {.inline.} =
+func asTypevar*(c: Cursor): Local {.inline.} =
   result = asLocal(c)
 
 type
@@ -180,10 +180,10 @@ type
     effects*: Cursor
     body*: Cursor
 
-proc isGeneric*(r: Routine): bool {.inline.} =
+func isGeneric*(r: Routine): bool {.inline.} =
   r.typevars.substructureKind == TypevarsU
 
-proc takeRoutine*(c: var Cursor; mode: SkipMode): Routine {.nifReads.} =
+func takeRoutine*(c: var Cursor; mode: SkipMode): Routine {.nifReads.} =
   let kind = symKind c
   result = Routine(kind: kind)
   if isRoutine(kind):
@@ -236,7 +236,7 @@ const
   ProcPragmasPos* = 6
   BodyPos* = 8
 
-proc asRoutine*(c: Cursor; mode = SkipExclBody): Routine {.nifReads.} =
+func asRoutine*(c: Cursor; mode = SkipExclBody): Routine {.nifReads.} =
   var c = c
   result = takeRoutine(c, mode)
 
@@ -249,10 +249,10 @@ type
     pragmas*: Cursor
     body*: Cursor
 
-proc isGeneric*(r: TypeDecl): bool {.inline.} =
+func isGeneric*(r: TypeDecl): bool {.inline.} =
   r.typevars.substructureKind == TypevarsU
 
-proc takeTypeDecl*(c: var Cursor; mode: SkipMode): TypeDecl =
+func takeTypeDecl*(c: var Cursor; mode: SkipMode): TypeDecl =
   let kind = symKind c
   result = TypeDecl(kind: kind)
   if kind == TypeY:
@@ -281,7 +281,7 @@ proc takeTypeDecl*(c: var Cursor; mode: SkipMode): TypeDecl =
         skip c
         result.body = c
 
-proc asTypeDecl*(c: Cursor): TypeDecl =
+func asTypeDecl*(c: Cursor): TypeDecl =
   var c = c
   result = takeTypeDecl(c, SkipInclBody)
 
@@ -294,7 +294,7 @@ type
       ## via `body.into:` — for ObjectT remember to `skip body` past the
       ## inheritance slot first; for UnionT `body.into:` is enough.
 
-proc asObjectDecl*(c: Cursor): ObjectDecl =
+func asObjectDecl*(c: Cursor): ObjectDecl =
   let kind = typeKind c
   result = ObjectDecl(kind: kind, body: c)
   if kind == ObjectT:
@@ -306,7 +306,7 @@ type ObjFieldIter* = object
   nested: int
   scopes: seq[Cursor]
 
-proc initObjFieldIter*(): ObjFieldIter =
+func initObjFieldIter*(): ObjFieldIter =
   result = ObjFieldIter(nested: 1)
 
 proc nextField*(iter: var ObjFieldIter, n: var Cursor, keepCase = false): bool =
@@ -351,7 +351,7 @@ type
       ## `body.into:` — skip the baseType (and, for AnumT, the owner-type
       ## sym) before iterating.
 
-proc asEnumDecl*(c: Cursor): EnumDecl =
+func asEnumDecl*(c: Cursor): EnumDecl =
   let kind = typeKind c
   result = EnumDecl(kind: kind, body: c)
   if kind in {EnumT, OnumT, AnumT}:
@@ -365,7 +365,7 @@ type
     name*: Cursor
     typ*: Cursor
 
-proc asTupleField*(c: Cursor): TupleField =
+func asTupleField*(c: Cursor): TupleField =
   var c = c
   let kind = substructureKind c
   result = TupleField(kind: kind)
@@ -379,7 +379,7 @@ proc asTupleField*(c: Cursor): TupleField =
     # unnamed
     result.typ = c
 
-proc getTupleFieldType*(c: Cursor): Cursor =
+func getTupleFieldType*(c: Cursor): Cursor =
   case c.substructureKind
   of KvU:
     result = c
@@ -393,7 +393,7 @@ type
     kind*: StmtKind
     iter*, vars*, body*: Cursor
 
-proc asForStmt*(c: Cursor): ForStmt =
+func asForStmt*(c: Cursor): ForStmt =
   var c = c
   let kind = stmtKind c
   result = ForStmt(kind: kind)

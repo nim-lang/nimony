@@ -99,7 +99,7 @@ type
     folds: seq[FoldSite]
     sinks: seq[SinkSite]
 
-proc posOf(s: TailScan; n: Cursor): int {.inline.} =
+func posOf(s: TailScan; n: Cursor): int {.inline.} =
   cursorToPosition(s.buf[], n)
 
 # ---- grammar ---------------------------------------------------------------
@@ -115,7 +115,7 @@ proc declaredSym(n: Cursor; sym: var SymId): bool =
       sym = c.symId
       result = true
 
-proc varInit(n: Cursor; init: var Cursor): bool =
+func varInit(n: Cursor; init: var Cursor): bool =
   ## The initializer of a node `declaredSym` has already accepted. A decl too
   ## short to have one is not one.
   result = false

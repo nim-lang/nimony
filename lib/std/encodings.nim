@@ -58,7 +58,7 @@ else:
       dest {.exportc.}, src {.exportc.}: CodePage
 
 
-proc raiseEncodingError(msg: string) {.raises.} =
+func raiseEncodingError(msg: string) {.raises.} =
   ## Raises an `EncodingError` with the given `msg`.
   # raise newException(EncodingError, msg)
   raise ValueError

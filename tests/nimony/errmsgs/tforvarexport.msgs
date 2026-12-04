@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tforvarexport.nim(1, 5) Error: a `for` loop variable cannot be exported

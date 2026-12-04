@@ -14,14 +14,14 @@ type
     neg: bool # value is negative
     val: uint64
 
-proc zero*(): xint = xint(val: 0)
+func zero*(): xint = xint(val: 0)
 
-proc createNaN*(): xint = xint(nan: true)
+func createNaN*(): xint = xint(nan: true)
 
-proc isNaN*(x: xint): bool {.inline.} = x.nan
-proc isNegative*(x: xint): bool {.inline.} = x.neg
+func isNaN*(x: xint): bool {.inline.} = x.nan
+func isNegative*(x: xint): bool {.inline.} = x.neg
 
-proc asSigned*(x: xint; err: var bool): int64 =
+func asSigned*(x: xint; err: var bool): int64 =
   result = 0
   if x.nan:
     err = true
@@ -38,7 +38,7 @@ proc asSigned*(x: xint; err: var bool): int64 =
       else:
         result = int64(x.val)
 
-proc asUnsigned*(x: xint; err: var bool): uint64 =
+func asUnsigned*(x: xint; err: var bool): uint64 =
   result = 0'u64
   if x.nan:
     err = true
@@ -48,17 +48,17 @@ proc asUnsigned*(x: xint; err: var bool): uint64 =
     else:
       result = x.val
 
-proc `-`*(a: xint): xint =
+func `-`*(a: xint): xint =
   # Zero has no sign. This is sign-magnitude, so negating it would otherwise
   # mint a `-0` that `==` and `<` both read as *less* than `0` — and `-lo` with
   # `lo == 0` is exactly what `seedRangeFacts` builds for every `Natural`.
   if a.val == 0'u64: xint(nan: a.nan, neg: false, val: 0'u64)
   else: xint(nan: a.nan, neg: not a.neg, val: a.val)
 
-proc negate*(a: var xint) {.inline.} =
+func negate*(a: var xint) {.inline.} =
   if a.val != 0'u64: a.neg = not a.neg
 
-proc `+`*(a, b: xint): xint =
+func `+`*(a, b: xint): xint =
   if a.nan or b.nan:
     return xint(nan: true)
 
@@ -90,11 +90,11 @@ proc `+`*(a, b: xint): xint =
     else:
       result = xint(neg: false, val: a.val - b.val)
 
-proc `-`*(a, b: xint): xint =
+func `-`*(a, b: xint): xint =
   # Subtraction is addition of the negation
   result = a + (-b)
 
-proc `*`*(a, b: xint): xint =
+func `*`*(a, b: xint): xint =
   if a.nan or b.nan:
     return xint(nan: true)
 
@@ -108,7 +108,7 @@ proc `*`*(a, b: xint): xint =
   if a.val != 0 and result.val div a.val != b.val:
     result.nan = true
 
-proc `div`*(a, b: xint): xint =
+func `div`*(a, b: xint): xint =
   if a.nan or b.nan or b.val == 0:
     return xint(nan: true)
 
@@ -118,12 +118,12 @@ proc `div`*(a, b: xint): xint =
     val: a.val div b.val
   )
 
-proc `$`*(a: xint): string =
+func `$`*(a: xint): string =
   if a.nan: "nan"
   elif a.neg: "-" & $a.val
   else: $a.val
 
-proc createXint*(x: int64): xint =
+func createXint*(x: int64): xint =
   if x == low(int64):
     xint(neg: true, val: uint64(high(int64)) + 1'u64)
   elif x < 0:
@@ -137,7 +137,7 @@ template createXint*(x: uint64): xint =
   ## a full sub-compile via `executeExpr`.
   xint(neg: false, val: uint64(x))
 
-proc `shl`*(a: xint, b: int): xint =
+func `shl`*(a: xint, b: int): xint =
   if a.nan or b < 0:
     return xint(nan: true)
 
@@ -151,7 +151,7 @@ proc `shl`*(a: xint, b: int): xint =
   if b >= 64 or (a.val shl b) shr b != a.val:
     result.nan = true
 
-proc `shr`*(a: xint, b: int): xint =
+func `shr`*(a: xint, b: int): xint =
   ## Arithmetic shift: `a` divided by `2^b`, rounded toward negative infinity,
   ## as a signed `shr` computes at run time: `(-1) shr 1` is `-1`.
   if a.nan or b < 0:
@@ -164,36 +164,36 @@ proc `shr`*(a: xint, b: int): xint =
   else:
     result = xint(nan: false, neg: false, val: a.val shr b)
 
-proc toTwos(a: xint): uint64 {.inline.} =
+func toTwos(a: xint): uint64 {.inline.} =
   ## 64 bit two's complement bit pattern of `a`.
   if a.neg: (not a.val) + 1'u64 else: a.val
 
-proc fromTwos(bits: uint64; signed: bool): xint {.inline.} =
+func fromTwos(bits: uint64; signed: bool): xint {.inline.} =
   if signed and (bits shr 63) != 0'u64:
     xint(neg: true, val: (not bits) + 1'u64)
   else:
     xint(neg: false, val: bits)
 
-proc shlWrap*(a: xint, b: int): xint =
+func shlWrap*(a: xint, b: int): xint =
   ## `a shl b` on the 64 bit two's complement pattern: the bits shifted out
   ## are dropped, not an overflow. `mask` applies the type's width and sign.
   if a.nan or b < 0 or b >= 64: xint(nan: true)
   else: xint(nan: false, neg: false, val: toTwos(a) shl b)
 
 # the bitwise ops work on the two's complement pattern, not on sign+magnitude
-proc `and`*(a, b: xint): xint =
+func `and`*(a, b: xint): xint =
   if a.nan or b.nan: xint(nan: true)
   else: fromTwos(toTwos(a) and toTwos(b), a.neg or b.neg)
 
-proc `or`*(a, b: xint): xint =
+func `or`*(a, b: xint): xint =
   if a.nan or b.nan: xint(nan: true)
   else: fromTwos(toTwos(a) or toTwos(b), a.neg or b.neg)
 
-proc `xor`*(a, b: xint): xint =
+func `xor`*(a, b: xint): xint =
   if a.nan or b.nan: xint(nan: true)
   else: fromTwos(toTwos(a) xor toTwos(b), a.neg or b.neg)
 
-proc `not`*(a: xint): xint =
+func `not`*(a: xint): xint =
   # the result's signedness depends on the operand's type, which `xint` does
   # not track, so the raw pattern is returned; `mask` applies the sign.
   xint(
@@ -202,7 +202,7 @@ proc `not`*(a: xint): xint =
     val: not toTwos(a)
   )
 
-proc `mod`*(a, b: xint): xint =
+func `mod`*(a, b: xint): xint =
   # Modulo operation
   if a.nan or b.nan or b.val == 0:
     return xint(nan: true)
@@ -215,7 +215,7 @@ proc `mod`*(a, b: xint): xint =
   )
 
 # Mask operations
-proc mask*(a: xint, bits: int, signed: bool = false): xint =
+func mask*(a: xint, bits: int, signed: bool = false): xint =
   # Create a mask with specified number of bits
   if a.nan or bits < 0 or bits > 64:
     return xint(nan: true)
@@ -230,7 +230,7 @@ proc mask*(a: xint, bits: int, signed: bool = false): xint =
     result = xint(nan: false, neg: false, val: v)
 
 # Additional helper for bit manipulation
-proc getBit*(a: xint, pos: int): xint =
+func getBit*(a: xint, pos: int): xint =
   # Get bit at specific position (0-indexed from least significant bit)
   if a.nan or pos < 0 or pos >= 64:
     return xint(nan: true)
@@ -241,7 +241,7 @@ proc getBit*(a: xint, pos: int): xint =
     val: uint64((a.val shr pos) and 1)
   )
 
-proc setBit*(a: xint, pos: int): xint =
+func setBit*(a: xint, pos: int): xint =
   # Set bit at specific position
   if a.nan or pos < 0 or pos >= 64:
     return xint(nan: true)
@@ -252,7 +252,7 @@ proc setBit*(a: xint, pos: int): xint =
     val: a.val or (1'u64 shl pos)
   )
 
-proc clearBit*(a: xint, pos: int): xint =
+func clearBit*(a: xint, pos: int): xint =
   # Clear bit at specific position
   if a.nan or pos < 0 or pos >= 64:
     return xint(nan: true)
@@ -274,7 +274,7 @@ proc `==`*(a, b: xint): bool =
   if a.val == 0'u64 and b.val == 0'u64: return true
   a.neg == b.neg and a.val == b.val
 
-proc `<`*(a, b: xint): bool =
+func `<`*(a, b: xint): bool =
   if a.nan or b.nan:
     return false
 
@@ -297,31 +297,31 @@ proc `<`*(a, b: xint): bool =
 proc `<=`*(a, b: xint): bool =
   a < b or a == b
 
-proc abs*(a: xint): xint =
+func abs*(a: xint): xint =
   xint(
     nan: a.nan,
     neg: false,
     val: a.val
   )
 
-proc min*(a, b: xint): xint =
+func min*(a, b: xint): xint =
   if a.nan or b.nan:
     return xint(nan: true)
 
   if a < b: a else: b
 
-proc max*(a, b: xint): xint =
+func max*(a, b: xint): xint =
   if a.nan or b.nan:
     return xint(nan: true)
 
   if a > b: a else: b
 
-proc succ*(a: xint): xint = a + createXint 1'u64
-proc pred*(a: xint): xint = a - createXint 1'u64
+func succ*(a: xint): xint = a + createXint 1'u64
+func pred*(a: xint): xint = a - createXint 1'u64
 
-proc inc*(x: var xint) = x = x + createXint 1'u64
+func inc*(x: var xint) = x = x + createXint 1'u64
 
-proc toFloat64*(x: xint): float64 =
+func toFloat64*(x: xint): float64 =
   if x.nan:
     NaN
   elif x.neg:

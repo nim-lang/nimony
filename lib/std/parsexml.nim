@@ -425,7 +425,7 @@ const
   NameStartChar = {'A'..'Z', 'a'..'z', '_', ':', '\128'..'\255'}
   NameChar = {'A'..'Z', 'a'..'z', '0'..'9', '.', '-', '_', ':', '\128'..'\255'}
 
-proc parseName(buf: openArray[char]; pos: int; dest: var string): int =
+func parseName(buf: openArray[char]; pos: int; dest: var string): int =
   ## Appends the name starting at `pos` to `dest` and returns the position
   ## after it. If no name starts there, `dest` is unchanged and `pos` is
   ## returned, leaving the error report to the caller.
@@ -436,7 +436,7 @@ proc parseName(buf: openArray[char]; pos: int; dest: var string): int =
       inc(result)
       if charAt(buf, result) notin NameChar: break
 
-proc parseEntity(buf: openArray[char]; pos: int; dest: var string;
+func parseEntity(buf: openArray[char]; pos: int; dest: var string;
                  kind: var XmlEventKind; err: var XmlErrorKind;
                  state: var ParserState): int =
   ## Appends the decoded entity starting at `pos` to `dest` and returns the

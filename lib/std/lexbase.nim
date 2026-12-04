@@ -177,7 +177,7 @@ proc handleRefill*(L: var BaseLexer, pos: int): int {.inline.} =
     of '\L': result = handleLF(L, pos)
     else: result = handleRefillChar(L, pos)
 
-proc skipUtf8Bom(L: var BaseLexer) =
+func skipUtf8Bom(L: var BaseLexer) =
   if L.buf.len >= 3 and L.buf[0] == '\xEF' and L.buf[1] == '\xBB' and L.buf[2] == '\xBF':
     inc(L.bufpos, 3)
     inc(L.lineStart, 3)

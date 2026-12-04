@@ -42,22 +42,22 @@ type
                              # callers outside sem (hexer), which pass their
                              # own `Pass.bits` instead.
 
-proc isConstBoolValue*(n: Cursor): bool =
+func isConstBoolValue*(n: Cursor): bool =
   n.exprKind in {TrueX, FalseX}
 
-proc isConstIntValue*(n: Cursor): bool =
+func isConstIntValue*(n: Cursor): bool =
   n.isIntLit
 
-proc isConstUIntValue*(n: Cursor): bool =
+func isConstUIntValue*(n: Cursor): bool =
   n.kind == UIntLit
 
-proc isConstStringValue*(n: Cursor): bool =
+func isConstStringValue*(n: Cursor): bool =
   n.isStringLit
 
-proc isConstCharValue*(n: Cursor): bool =
+func isConstCharValue*(n: Cursor): bool =
   n.kind == CharLit
 
-proc initEvalContext*(c: ptr SemContext; noExecute = false; bits = 0): EvalContext =
+func initEvalContext*(c: ptr SemContext; noExecute = false; bits = 0): EvalContext =
   ## `bits` is the target `int` width. It defaults to the `SemContext`'s
   ## config; callers that have no `SemContext` must supply it themselves.
   result = EvalContext(c: c, noExecute: noExecute,
@@ -89,7 +89,7 @@ proc getFalseValue(c: var EvalContext): Cursor =
     c.falseValue = cursorAt(buf, 0)
   result = c.falseValue
 
-proc getConstOrdinalValue*(val: Cursor): xint =
+func getConstOrdinalValue*(val: Cursor): xint =
   case val.kind
   of CharLit:
     result = createXint val.uoperand
@@ -243,7 +243,7 @@ proc seqValue(c: var EvalContext; seqType, elems: Cursor; info: NifLineInfo): Cu
   buf.addParRi() # oconstr
   result = cursorAt(buf, 0)
 
-proc isPlainArrayValue(n: Cursor): bool =
+func isPlainArrayValue(n: Cursor): bool =
   ## True for an evaluated `(aconstr (array T …) e1 … eN)` without indexed
   ## `(kv i e)` entries, the only array shape `seqValue` turns into a seq.
   result = n.exprKind == AconstrX
@@ -460,14 +460,14 @@ proc evalCall(c: var EvalContext; n: Cursor): Cursor =
     else:
       result = forwardToExecute(c, n, routine, args)
 
-proc signedWidth(c: EvalContext; t: Cursor): int =
+func signedWidth(c: EvalContext; t: Cursor): int =
   ## The bit width of the integer type `t`: `(i 8)`, or `(i -1)` for
   ## `int`, which is as wide as the target's pointer.
   var w = t
   inc w
   result = if w.kind == IntLit and w.intVal > 0: int(w.intVal) else: c.bits
 
-proc fitsSigned(v: int64; width: int): bool =
+func fitsSigned(v: int64; width: int): bool =
   ## A constant outside its type would be a different value at run time,
   ## where signed arithmetic wraps: `127'i8 + 1'i8` is an overflow.
   result = width >= 64 or
@@ -814,7 +814,7 @@ proc evalInSet(c: var EvalContext; n: var Cursor): Cursor =
 
   result = boolValue(c, isInSet)
 
-proc countSetBits(x: uint8): uint8 {.inline.} =
+func countSetBits(x: uint8): uint8 {.inline.} =
   # Previously realised via a 256-entry lookup table built in a `const block:`
   # but that forced `expreval.eval` to shell out to `executeExpr` at sem time
   # (the only const on this path, ~6s per clean rebuild). A straightforward
@@ -828,7 +828,7 @@ proc countSetBits(x: uint8): uint8 {.inline.} =
     ((x and 0b01000000'u8) shr 6) +
     ((x and 0b10000000'u8) shr 7)
 
-proc bitSetCard(x: seq[uint8]): BiggestInt =
+func bitSetCard(x: seq[uint8]): BiggestInt =
   result = 0
   for it in x:
     result.inc int(countSetBits(it))
@@ -1084,7 +1084,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           ": static[T]]` for a compile-time value", info
         return
       else: discard
-    error "cannot evaluate symbol at compile time: " & pool.symString(symId), info
+    error "cannot evaluate at compile time: " & pool.symBasename(symId), info
   of StrLit, CharLit, IntLit, UIntLit, FloatLit:
     result = n
     inc n
@@ -1202,6 +1202,16 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           cannotEval nOrig
         else:
           result = val
+      elif targetType.typeKind == RangetypeT:
+        # a range value is spelled as a literal of the range's base type
+        var bound = targetType.childCursor
+        skip bound # base type
+        let x = getConstOrdinalValue(val)
+        let lo = getConstOrdinalValue(bound)
+        skip bound
+        if isNaN(x) or isNaN(lo): cannotEval nOrig
+        elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
+        else: result = val
       else:
         # other conversions not implemented
         cannotEval nOrig
@@ -1986,7 +1996,7 @@ proc enumBounds*(n: Cursor): Bounds =
       if isNaN(result.lo) or x < result.lo: result.lo = x
       if isNaN(result.hi) or x > result.hi: result.hi = x
 
-proc div8Roundup(a: int64): int64 =
+func div8Roundup(a: int64): int64 =
   if (a and 7) == 0:
     result = a shr 3
   else:

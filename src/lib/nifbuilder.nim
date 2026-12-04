@@ -106,7 +106,7 @@ proc open*(sizeHint: int; compact = false): Builder =
   result.raw = grabBuf(result.buffer, cap)
   result.cap = cap
 
-proc attachedToFile*(b: Builder): bool {.inline.} = b.mode == UsesFile
+func attachedToFile*(b: Builder): bool {.inline.} = b.mode == UsesFile
 
 proc extract*(b: sink Builder): string =
   ## Extracts the buffer from the builder.
@@ -147,12 +147,12 @@ template put(b: var Builder; s: char) =
 
 proc putPending(b: var Builder; s: string) {.inline.} = put(b, s)
 
-proc drainPending(b: var Builder) =
+func drainPending(b: var Builder) =
   ## No-op kept for source compatibility; both modes now buffer in
   ## memory until `close`.
   discard
 
-proc undoWhitespace(b: var Builder) =
+func undoWhitespace(b: var Builder) =
   var i = b.offs - 1
   while i >= 0 and b.raw[i] in {' ', '\n'}:
     dec i
@@ -327,7 +327,7 @@ proc addFloatLit*(b: var Builder; f: float; col: int32 = 0; line: int32 = 0; fil
     if hasInfo: b.attachLineInfo(col, line, file)
 
 
-proc b62Char(d: int): char {.inline.} =
+func b62Char(d: int): char {.inline.} =
   if d < 10: char(ord('0') + d)
   elif d < 36: char(ord('A') + d - 10)
   else: char(ord('a') + d - 36)
@@ -487,7 +487,7 @@ proc patchIndexAt*(b: var Builder; patchPos: int; indexAt: int) =
   for i in 0..<s.len:
     b.raw[patchPos + i] = s[i]
 
-proc offset*(b: Builder): int {.inline.} =
+func offset*(b: Builder): int {.inline.} =
   ## Returns the current offset for index generation. The produced value might point to
   ## whitespace that must first be skipped before the desired element is reached but
   ## the nifreader will skip the whitespace automatically, so no harm is done.

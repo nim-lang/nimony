@@ -147,32 +147,33 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
   let depsFile = changeModuleExt(outfile, ".s.deps.nif")
   onRaiseQuit writeFile(deps, depsFile)
 
+proc copyWithoutMatchedForwardDecls(c: SemContext; dest: var TokenBuf; n: var Cursor) =
+  if n.isTagLit and n.symKind in RoutineKinds and childCursor(n).isSymbolDef and
+      childCursor(n).symId in c.matchedForwardDecls and
+      asRoutine(n, SkipInclBody).body.isDotToken:
+    skip n
+  elif n.isTagLit:
+    dest.addParLe(n.cursorTagId, n.info)
+    n.into:
+      while n.hasMore:
+        copyWithoutMatchedForwardDecls(c, dest, n)
+      dest.addParRi(n.endInfo)
+  else:
+    dest.takeTree n
+
 proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
-  ## Overwrite `(proc :sym ...)` subtrees with DotTokens for every symbol
-  ## in `c.matchedForwardDecls`. We can't splice during sem (positions
-  ## held by other unmatched forward decls would shift), so we do a
-  ## single in-place pass before serialisation. The DotTokens are valid
-  ## NIF stand-ins and `derefs.nim` strips them later in the pipeline.
+  ## Remove the bodyless declaration of every symbol in
+  ## `c.matchedForwardDecls` before the module is lowered: its implementation
+  ## declares the same symbol, and a later pass must see one declaration.
   if c.matchedForwardDecls.len == 0: return
-  var i = 0
-  while i < dest.len:
-    if readonlyCursorAt(dest, i).kind == TagLit and
-        childCursor(readonlyCursorAt(dest, i)).isSymbolDef and
-        childCursor(readonlyCursorAt(dest, i)).symId in c.matchedForwardDecls:
-      # Overwrite exactly the decl's subtree. `span` is jump-based under
-      # `-d:virtualParRi` (the subtree's ParRis are elided, so a raw
-      # nesting counter would run to the end of the buffer) and
-      # ParRi-walk based in classic mode.
-      let declSpan = subtreeWidth(readonlyCursorAt(dest, i))
-      for k in i ..< i + declSpan:
-        dest[k] = dotToken()
-      i += declSpan
-    else:
-      inc i
+  var res = createTokenBuf(dest.len)
+  var n = beginRead(dest)
+  copyWithoutMatchedForwardDecls(c, res, n)
+  endRead(n)
+  dest = ensureMove res
 
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
-  pruneMatchedForwardDecls(c, dest)
   # Insert `(import (kv suffix "path") …)` at the beginning of the (stmts ...)
   # so the hexer sees it before any executable code. The path is paired with
   # the suffix so downstream tools (dagon doc-gen) have the source location
@@ -224,7 +225,7 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
       importedChecksums: importedChecksums(c)))
   writeNewDepsFile c, outfile
 
-proc dbgCheckSeals*(dest: TokenBuf; label: string) =
+func dbgCheckSeals*(dest: TokenBuf; label: string) =
   ## `-d:sealCheck` debugging aid: report inconsistent seals per phase.
   when defined(sealCheck):
     for r in checkSeals(dest):
@@ -665,6 +666,7 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
       # Another plugin round follows, so the module is not lowered yet.
       dest = move afterSem
     else:
+      pruneMatchedForwardDecls(c, afterSem)
       dest = derefsOf(c, move afterSem)
       lowerAndProve(c, dest)
   else:
@@ -749,6 +751,7 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
     if c.hasPendingPlugins:
       dest = move afterSem
     else:
+      pruneMatchedForwardDecls(c, afterSem)
       dest = derefsOf(c, move afterSem)
       lowerAndProve(c, dest)
   else:

@@ -90,7 +90,7 @@ proc loadForeign(c: var MainModule; s: SymId): Cursor =
     raiseAssert "Symbol not found in NIF module: " & key
   result = getDecl(m, key, c.tags, c.pool)   # share the main module's pool (SymId-keyed)
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -143,7 +143,7 @@ proc registerTypeBody(c: var MainModule; declPos: Cursor) =
   ## recover the decl from a body cursor without walking the buffer backwards.
   c.typeBodyToDecl[asTypeDecl(declPos).body.toUniqueId()] = declPos
 
-proc tracebackTypeC*(c: var MainModule; n: Cursor): Cursor =
+func tracebackTypeC*(c: var MainModule; n: Cursor): Cursor =
   ## The nifcore replacement for the nifcursors backward walk: given a type
   ## *body* cursor, return its enclosing `(type …)` declaration. Returns
   ## `default(Cursor)` for an unregistered body (e.g. an anonymous inline type).
@@ -205,10 +205,10 @@ proc getExtern*(c: var MainModule; s: SymId): StrId =
 proc registerLocal*(c: var MainModule; s: SymId; typ: Cursor) =
   c.current.locals[s] = typ
 
-proc openScope*(c: var MainModule) =
+func openScope*(c: var MainModule) =
   c.current = TypeScope(locals: initTable[SymId, Cursor](), parent: c.current)
 
-proc closeScope*(c: var MainModule) =
+func closeScope*(c: var MainModule) =
   c.current = c.current.parent
 
 # ---- module loading -------------------------------------------------------

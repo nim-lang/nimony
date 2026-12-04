@@ -81,7 +81,7 @@ proc isPureSubtree*(c: Cursor): bool =
   else:
     false
 
-proc subtreeEqual*(a, b: Cursor): bool =
+func subtreeEqual*(a, b: Cursor): bool =
   ## Structural equality of two subtrees in the same pool/tag space.
   if a.kind != b.kind: return false
   if a.kind == TagLit:
@@ -193,7 +193,7 @@ type
     metaWild, metaAnyInt, metaAnySym, metaAnyLit, metaPure, metaSame: TagId
     tagVar, tagParam: TagId      # NIFC local-var / parameter decl tags
 
-proc ruleTok(e: Engine; c: Cursor): RuleTok =
+func ruleTok(e: Engine; c: Cursor): RuleTok =
   ## Map a cursor's tag to the DSL enum. An 11-entry scan instead of the old
   ## contiguous-id cast: with a shared tag pool (the production pipeline hands
   ## the module's Leng pool in, see `newEngine`) a DSL name that already exists
@@ -283,7 +283,7 @@ proc patKindOf(e: Engine; c: Cursor): PatKind =
   else:
     fail "bad pattern node: " & $c.kind
 
-proc patReg(c: Cursor): int =
+func patReg(c: Cursor): int =
   ## The register stored as the `IntLit` child of a meta node.
   var cc = c
   cc.into:
@@ -296,7 +296,7 @@ proc patCapReg(e: Engine; c: Cursor): int =
   of pkWild, pkAnyInt, pkAnySym, pkAnyLit, pkPure: patReg(c)
   else: -1
 
-proc childCursors(node: Cursor): seq[Cursor] =
+func childCursors(node: Cursor): seq[Cursor] =
   ## Cursors to each child of a (compiled) tag node, in order.
   result = @[]
   var c = node
@@ -309,7 +309,7 @@ proc childCursors(node: Cursor): seq[Cursor] =
 
 type Item = tuple[entry, idx: int]
 
-proc cmpItem(x, y: Item): int =
+func cmpItem(x, y: Item): int =
   ## The canonical order on an item set. `buildScopeDFA` keys its state table on
   ## the *sorted* item seq, so this is what makes two orderings of the same set
   ## one state. Written out because Nimony's `algorithm.sort` has no
@@ -318,7 +318,7 @@ proc cmpItem(x, y: Item): int =
   result = x.entry - y.entry
   if result == 0: result = x.idx - y.idx
 
-proc cmpRuleId(x, y: int): int = x - y
+func cmpRuleId(x, y: int): int = x - y
   ## Likewise for the accept list, whose elements are rule ids.
 
 proc patMatchesDisc(e: Engine; p: Cursor; d: Disc):

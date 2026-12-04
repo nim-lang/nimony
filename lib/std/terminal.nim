@@ -79,29 +79,29 @@ var
   trueColorEnabled {.threadvar.}: bool
   trueColorSetsFg {.threadvar.}: bool  # which side a `Color` arg of `styledWrite` sets
 
-proc ansiStyleCode*(style: int): string =
+func ansiStyleCode*(style: int): string =
   result = stylePrefix & $style & "m"
 
-proc ansiStyleCode*(style: Style): string =
+func ansiStyleCode*(style: Style): string =
   ansiStyleCode(ord(style))
 
-proc ansiForegroundColorCode*(fg: ForegroundColor; bright = false): string =
+func ansiForegroundColorCode*(fg: ForegroundColor; bright = false): string =
   var code = ord(fg)
   if bright: code = code + 60
   ansiStyleCode(code)
 
-proc ansiBackgroundColorCode*(bg: BackgroundColor; bright = false): string =
+func ansiBackgroundColorCode*(bg: BackgroundColor; bright = false): string =
   var code = ord(bg)
   if bright: code = code + 60
   ansiStyleCode(code)
 
-proc ansiForegroundColorCode*(color: Color): string =
+func ansiForegroundColorCode*(color: Color): string =
   ## The escape sequence that sets the foreground to the true color `color`:
   ## `\e[38;2;R;G;Bm`.
   let rgb = extractRgb(color)
   result = fgPrefix & $rgb.r & ";" & $rgb.g & ";" & $rgb.b & "m"
 
-proc ansiBackgroundColorCode*(color: Color): string =
+func ansiBackgroundColorCode*(color: Color): string =
   ## The escape sequence that sets the background to the true color `color`:
   ## `\e[48;2;R;G;Bm`.
   let rgb = extractRgb(color)

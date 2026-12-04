@@ -30,7 +30,7 @@ type
                    # becomes `(jmp)`/`(lab)` (`trCondJump`). Final IR never
                    # introduces a single cfvar.
 
-proc isComplex(n: Cursor; goal: Goal): bool =
+func isComplex(n: Cursor; goal: Goal): bool =
   var n = n
   case n.kind
   of TagLit:
@@ -111,7 +111,7 @@ proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
 
-proc tempSymName(c: var Context): string {.inline.} =
+func tempSymName(c: var Context): string {.inline.} =
   # Separate prefixes: the `LowerCasts` run in hexer sees the temps nimsem's
   # run already published with the module and must not reuse their names.
   result = (if c.goal == LowerCasts: "`xc." else: "`x.") & $c.counter
@@ -503,7 +503,7 @@ proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 
 proc transparentExpr(n: Cursor): bool
 
-proc condNodeSafe(n: Cursor): bool =
+func condNodeSafe(n: Cursor): bool =
   var n = n
   case n.kind
   of TagLit:
@@ -620,7 +620,7 @@ proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   else:
     trExpr c, dest, n, tar
 
-proc mayBindToTemp(n: Cursor): bool =
+func mayBindToTemp(n: Cursor): bool =
   ## True when a later pass could want to bind part of `n` to a temporary.
   ##
   ## `condNodeSafe` already rejects calls, casts and statement-expressions. On

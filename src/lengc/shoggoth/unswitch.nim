@@ -73,11 +73,11 @@ type
       ## exactly one straight-line definition, mapped to the position of the
       ## defining expression. See `scanLoopDefs`.
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
-proc isLocalSym(c: Context; s: SymId): bool {.inline.} =
+func isLocalSym(c: Context; s: SymId): bool {.inline.} =
   c.orig[].pool.symIsLocal(s)
 
 # ── structural equality ──────────────────────────────────────────────────────
@@ -400,7 +400,7 @@ proc condCost(n: Cursor): int =
 
 # ── candidate discovery ──────────────────────────────────────────────────────
 
-proc subtreeSpan(orig: ptr TokenBuf; n: Cursor): int =
+func subtreeSpan(orig: ptr TokenBuf; n: Cursor): int =
   let a = cursorToPosition(orig[], n)
   var e = n
   skip e

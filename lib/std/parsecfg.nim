@@ -504,7 +504,7 @@ proc writeConfig*(dict: Config; stream: Stream) {.raises.} =
   ## Comment statements are ignored.
   stream.write(renderConfig(dict))
 
-proc `$`*(dict: Config): string =
+func `$`*(dict: Config): string =
   ## Writes the contents of the table to a string.
   ##
   ## Comment statements are ignored.

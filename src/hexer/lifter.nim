@@ -781,7 +781,7 @@ proc lift(c: var LiftingCtx; typ: TypeCursor): SymId =
 when not defined(nimony):
   proc unravel(c: var LiftingCtx; typ: TypeCursor; paramA, paramB: TokenBuf)
 
-proc needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
+func needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
   result = (c.op in {attachedTrace, attachedWasMoved} or (c.op in {attachedCopy, attachedSink} and paramPos == 0)) and
     obj[0].kind == Symbol # still access to the parameter directly
 

@@ -32,8 +32,8 @@ import llvmirmodel, llvmserializer
 
 # nifcore compatibility shims (see shoggoth/codegen.nim for rationale).
 proc litId(c: Cursor): StrId {.inline.} = strId(c)
-proc info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
-proc firstSon(c: Cursor): Cursor {.inline.} =
+func info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
+func firstSon(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 proc toString(c: Cursor; spaces: bool): string =
@@ -179,7 +179,7 @@ proc absoluteDirOrQuit(dir: string): string =
 
 proc dbgLocation(c: var LLVMCode; info: NifLineInfo): string
 
-proc pushExpansionFrames(c: var LLVMCode; info: NifLineInfo): int =
+func pushExpansionFrames(c: var LLVMCode; info: NifLineInfo): int =
   ## Enter the template expansions named by `info`'s filename, if it is a
   ## forged one, and return how many levels were pushed so the caller can pop
   ## exactly that many. Zero for ordinary code, which is the common case.
@@ -198,7 +198,7 @@ proc pushExpansionFrames(c: var LLVMCode; info: NifLineInfo): int =
     c.currentProc.frameStack.add origin
     inc result
 
-proc popExpansionFrames(c: var LLVMCode; n: int) {.inline.} =
+func popExpansionFrames(c: var LLVMCode; n: int) {.inline.} =
   for i in 0 ..< n: discard c.currentProc.frameStack.pop()
 
 template withExpansionFrames(c: var LLVMCode; info: NifLineInfo; body: untyped) =
@@ -209,7 +209,7 @@ template withExpansionFrames(c: var LLVMCode; info: NifLineInfo; body: untyped) 
   body
   popExpansionFrames(c, pushed)
 
-proc funcByIndex(c: var LLVMCode; idx: int): var LLFunc {.inline.} =
+func funcByIndex(c: var LLVMCode; idx: int): var LLFunc {.inline.} =
   if idx == InitFuncIdx:
     result = c.module.initFunc
   else:
@@ -221,23 +221,23 @@ template currentFunc(c: var LLVMCode): var LLFunc =
 template currentBlock(c: var LLVMCode): var LLBlock =
   currentFunc(c).blocks[c.currentBlockIdx]
 
-proc nextTemp*(c: var LLVMCode): string {.inline.} =
+func nextTemp*(c: var LLVMCode): string {.inline.} =
   result = "t" & $c.nextTempCounter
   inc c.nextTempCounter
 
-proc nextLabel*(c: var LLVMCode): string {.inline.} =
+func nextLabel*(c: var LLVMCode): string {.inline.} =
   result = "L" & $c.nextLabelCounter
   inc c.nextLabelCounter
 
-proc newBlock*(c: var LLVMCode; label: string): int {.inline.} =
+func newBlock*(c: var LLVMCode; label: string): int {.inline.} =
   ## Append a new block to the current function, return its index.
   currentFunc(c).blocks.add LLBlock(label: label)
   result = currentFunc(c).blocks.high
 
-proc switchToBlock*(c: var LLVMCode; idx: int) {.inline.} =
+func switchToBlock*(c: var LLVMCode; idx: int) {.inline.} =
   c.currentBlockIdx = idx
 
-proc startBlock*(c: var LLVMCode; label: string): int {.inline.} =
+func startBlock*(c: var LLVMCode; label: string): int {.inline.} =
   ## Create a new block, switch to it, reset terminator state. Returns index.
   result = c.newBlock(label)
   c.currentBlockIdx = result
@@ -249,13 +249,13 @@ proc setLoc*(c: var LLVMCode; info: NifLineInfo) =
 const
   Terminators = {llBr, llCondBr, llSwitch, llRet, llUnreachable}
 
-proc emit*(c: var LLVMCode; instr: sink LLInstr) =
+func emit*(c: var LLVMCode; instr: sink LLInstr) =
   instr.dbgLoc = c.currentProc.dbgLoc
   currentBlock(c).instrs.add instr
   if instr.kind in Terminators:
     c.currentProc.needsTerminator = true
 
-proc emitRaw*(c: var LLVMCode; text: string) =
+func emitRaw*(c: var LLVMCode; text: string) =
   var instr = LLInstr(kind: llRaw, rawText: text)
   instr.dbgLoc = c.currentProc.dbgLoc
   currentBlock(c).instrs.add instr
@@ -279,10 +279,10 @@ proc emitLoad*(c: var LLVMCode; ptrVal: LLValue; typ: LLType): LLValue =
   result = llReg(t, typ)
   c.emit LLInstr(kind: llLoad, result: result, loadPtr: ptrVal)
 
-proc emitStore*(c: var LLVMCode; value, ptrVal: LLValue) =
+func emitStore*(c: var LLVMCode; value, ptrVal: LLValue) =
   c.emit LLInstr(kind: llStore, storeValue: value, storePtr: ptrVal)
 
-proc llIntTextC*(text: string; typ: LLType): LLValue {.inline.} =
+func llIntTextC*(text: string; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvInt, intText: text, typ: typ)
 
 # ---- Type / value helpers ----
@@ -293,7 +293,7 @@ proc typeEq*(a, b: LLType): bool {.inline.} =
   if a == nil or b == nil: return false
   serialize(a) == serialize(b)
 
-proc withType*(v: LLValue; typ: LLType): LLValue {.inline.} =
+func withType*(v: LLValue; typ: LLType): LLValue {.inline.} =
   result = v
   result.typ = typ
 
@@ -311,7 +311,7 @@ proc mangleSym(c: var LLVMCode; s: SymId): string =
   else:
     result = mangleToC(c.m.pool.symString(s))
 
-proc nifSymBaseName*(c: var LLVMCode; symId: SymId): string =
+func nifSymBaseName*(c: var LLVMCode; symId: SymId): string =
   ## Extract the original Nim identifier from a NIF symbol like
   ## ``myVar.0.module`` → ``myVar``.
   result = c.m.pool.symBasename(symId)
@@ -386,7 +386,7 @@ proc genCallWithType(c: var LLVMCode; n: var Cursor; retType: LLType;
     result: var LLValue)
 proc genCallExprLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue)
 
-proc llFloatHexText(f: float): string =
+func llFloatHexText(f: float): string =
   # LLVM float literal as hex: `0x` + IEEE-754 bits — exact, avoids the decimal-point rule.
   # Spelled out rather than via `strutils.toHex`, which Nimony does not have.
   const HexChars = "0123456789ABCDEF"

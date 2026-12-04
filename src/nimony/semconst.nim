@@ -190,7 +190,7 @@ proc evalConstExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; expect
   result = evalExpr(c, e)
   endRead e
 
-proc isLiteralAlready(n: Cursor): bool =
+func isLiteralAlready(n: Cursor): bool =
   ## True when the semchecked expression is already spelled as the literal that
   ## a constant slot (a case label, most importantly) requires.
   if n.kind in {CharLit, IntLit, UIntLit, FloatLit, StrLit, Symbol}:
