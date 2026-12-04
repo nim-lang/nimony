@@ -10,7 +10,7 @@
 # nine cases as the io_uring and epoll ones and has to answer them the same.
 
 import std / [httpserver, socket, streamio, ioring, threadpool, atomics,
-              assertions, syncio]
+              assertions, syncio, strutils]
 
 let tags = newHttpTags()
 
@@ -73,6 +73,8 @@ proc serverChain() {.passive.} =
   # Server-wide because a connection takes it from its server at accept: on
   # Windows closing a writer sends no FIN, so case11 ends only by this budget.
   s.requestMs = 3000
+  # Low enough for case12 to reach; no other case sends more on one connection.
+  s.maxRequests = 5
   gPort = int(boundPort(s.fd))
   atomicStore(listening, 1, moRelease)
   var left = gServer
@@ -217,11 +219,20 @@ proc case11() {.passive.} =
   log.add "[11] short body -> '" & scrub(r) & "'\n"
   atomicStore(clientDone, 1, moRelease)
 
+proc case12() {.passive.} =
+  # The response that uses up `maxRequests` must say the connection closes.
+  var req = ""
+  for i in 0..4: req.add "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+  let r = exchange(req)
+  log.add "[12] " & $r.count("HTTP/") & " responses, the last closes: " &
+    $(r.find("connection: close") > r.rfind("HTTP/")) & "\n"
+  atomicStore(clientDone, 1, moRelease)
+
 # ---------------------------------------------------------------- driver --
 
 proc main =
   initIoRing()
-  gServer = 16        # 10 single-connection cases + 6 targets in case7
+  gServer = 17        # 11 single-connection cases + 6 targets in case7
   submit(delay(serverChain()), 0)
   let start = monoNow()
   while atomicLoad(listening, moAcquire) == 0:
@@ -244,6 +255,7 @@ proc main =
   submit(delay(case9()), 1); awaitFlag(clientDone)
   submit(delay(case10()), 1); awaitFlag(clientDone)
   submit(delay(case11()), 1); awaitFlag(clientDone)
+  submit(delay(case12()), 1); awaitFlag(clientDone)
   awaitFlag(serverDone)
   stdout.write log
 
