@@ -2,7 +2,7 @@
 
 import std / [strutils, sets]
 
-proc toNimName(s: string; suffix: string): string =
+func toNimName(s: string; suffix: string): string =
   s[0].toUpperAscii & s.substr(1) & suffix
 
 type
@@ -14,7 +14,7 @@ type
     NifIndexKind,
     FinalIrKind
 
-proc toSuffix(e: EnumList): (string, string) =
+func toSuffix(e: EnumList): (string, string) =
   case e
   of NiflerKind: ("L", "None")
   of CallConv: ("", "NoCallConv")

@@ -16,7 +16,7 @@ type
     left, right: nil PNode   # a leaf's children are nil: that is the tree
     i, j: int
 
-proc newNode(l, r: sink PNode): PNode =
+func newNode(l, r: sink PNode): PNode =
   result = PNode(left: l, right: r)
 
 const
@@ -33,9 +33,9 @@ const
   kMinTreeDepth = 4
   kMaxTreeDepth = when smoke: 8 else: 16
 
-proc treeSize(i: int): int = (1 shl (i + 1)) - 1
+func treeSize(i: int): int = (1 shl (i + 1)) - 1
 
-proc numIters(i: int): int = 2 * treeSize(kStretchTreeDepth) div treeSize(i)
+func numIters(i: int): int = 2 * treeSize(kStretchTreeDepth) div treeSize(i)
 
 proc populate(iDepth: int; thisNode: nil PNode) =
   ## Build the tree top down, assigning to older objects.
@@ -51,7 +51,7 @@ proc populate(iDepth: int; thisNode: nil PNode) =
   populate(iDepth-1, thisNode.left)
   populate(iDepth-1, thisNode.right)
 
-proc makeTree(iDepth: int): PNode =
+func makeTree(iDepth: int): PNode =
   ## Build the tree bottom up.
   if iDepth <= 0:
     new(result)
