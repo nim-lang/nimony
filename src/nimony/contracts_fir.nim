@@ -1459,9 +1459,11 @@ proc collectSplitRoutines(n: var Cursor; splits: var HashSet[SymId]) =
     skip n
 
 proc routineSplits(c: var FirContext; s: SymId): bool =
+  ## This module's split routines are exactly `collectSplitRoutines`' (a
+  ## nested routine is not split); only an imported one is looked up.
   if s in c.splitRoutines:
     result = true
-  elif s in c.notSplit:
+  elif s in c.notSplit or pool.symModule(s) == c.moduleSuffix:
     result = false
   else:
     let res = tryLoadSym(s)
