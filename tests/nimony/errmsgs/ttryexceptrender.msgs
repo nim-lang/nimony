@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/ttryexceptrender.nim(3, 3) Error: cannot pass try: 1
+except ErrorCode: 2 to var/out T parameter
+tests/nimony/errmsgs/ttryexceptrender.nim(4, 3) Error: cannot pass try: 1
+except ErrorCode as e: 2 to var/out T parameter

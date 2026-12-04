@@ -1245,10 +1245,20 @@ proc gtry(g: var SrcGen, n: var Cursor) =
     while n.substructureKind == ExceptU:
       optNL(g)
       n.into:
-        if not n.isDotToken:
+        if n.stmtKind == LetS:
+          # `except T as e` is `(except (let e . . T .) body)`
+          putWithSpace(g, tkExcept, "except")
+          let local = asLocal(n)
+          var typ = local.typ
+          gsub(g, typ, c)
+          put(g, tkSpaces, Space)
+          putWithSpace(g, tkAs, "as")
+          var name = local.name
+          gsub(g, name, c)
+          skip n
+        elif not n.isDotToken:
           putWithSpace(g, tkExcept, "except")
           gsub(g, n, c)
-          raiseAssert "todo"
         else:
           put(g, tkExcept, "except")
           inc n
