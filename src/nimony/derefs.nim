@@ -403,6 +403,9 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       inc n
       skip n # skip intlit
       skip n # skip type
+    of ExprX:
+      n = sub(n)
+      while not isLastSon(n): skip n
     of CallKinds:
       # a `.readonlyView` result is a read-only root of its own: no view built
       # on top of it, `toOpenArray(s, a, b)` of a `string`, is writable (#2924)
