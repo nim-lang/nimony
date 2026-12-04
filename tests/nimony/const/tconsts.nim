@@ -27,3 +27,7 @@ assert sub == (3, 2, "six", 'b')
 # a float converted to an integer type truncates toward zero
 const truncated = (int(1.5), int64(-1.5), int8(-128.9), uint8(255.9), uint64(1e19))
 assert truncated == (1, -1'i64, -128'i8, 255'u8, 10000000000000000000'u64)
+
+# a conversion to `bool` is `true` for every value other than 0
+const bools = (bool(256'i32), bool(-1), bool(0'u8), bool(1))
+assert bools == (true, true, false, true)
