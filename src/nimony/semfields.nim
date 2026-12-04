@@ -387,7 +387,7 @@ proc semForFields(c: var SemContext; dest: var TokenBuf; it: var Item; call, ori
           if not cursorIsNil(fld.name):
             getIdent(fld.name)
           else:
-            pool.strings.getOrIncl("Field" & $(i+1))
+            pool.strings.getOrIncl("Field" & $i)
         buildTupleFieldIter(iterBuf, iter, i, name, body)
         skip tup
         inc i
