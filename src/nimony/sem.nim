@@ -4505,7 +4505,10 @@ proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, i
       var key = Item(n: elem.n, typ: indexType)
       var keyBuf = createTokenBuf(16)
       semExpr c, keyBuf, key
-      if arrCtx.firstKeyType.typeKind == AutoT:
+      if key.typ.typeKind notin {AutoT, UntypedT, TypedT} and c.inGenericDefinition == 0 and
+          not isOrdinalType(skipModifier(key.typ), allowEnumWithHoles = true):
+        c.buildErr(dest, cursorAt(keyBuf, 0).info, "expected ordinal value for array index, got: " & typeToString(key.typ))
+      elif arrCtx.firstKeyType.typeKind == AutoT:
         arrCtx.firstKeyType = key.typ
       # with the expected type the evaluator can run a `block` key
       var keyExpr = cursorAt(keyBuf, 0)
@@ -4514,6 +4517,8 @@ proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, i
       if v.exprKind == ConvX: # a value of a range type: `(conv T x)`
         inc v; skip v
       let val = evalOrdinal(c, v) # an enum value comes back as its field symbol
+      if v.isTagLit and v.cursorTagId == nifpools.ErrT and c.inGenericDefinition == 0:
+        dest.add valBuf # a key must be a constant (a generic definition's may fold per instance)
       if not isNaN(val):
         if not arrCtx.hasFirstIdx:
           arrCtx.firstIdx = val

@@ -1084,7 +1084,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           ": static[T]]` for a compile-time value", info
         return
       else: discard
-    error "cannot evaluate symbol at compile time: " & pool.symString(symId), info
+    error "cannot evaluate at compile time: " & pool.symBasename(symId), info
   of StrLit, CharLit, IntLit, UIntLit, FloatLit:
     result = n
     inc n
@@ -1202,6 +1202,16 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
           cannotEval nOrig
         else:
           result = val
+      elif targetType.typeKind == RangetypeT:
+        # a range value is spelled as a literal of the range's base type
+        var bound = targetType.childCursor
+        skip bound # base type
+        let x = getConstOrdinalValue(val)
+        let lo = getConstOrdinalValue(bound)
+        skip bound
+        if isNaN(x) or isNaN(lo): cannotEval nOrig
+        elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
+        else: result = val
       else:
         # other conversions not implemented
         cannotEval nOrig

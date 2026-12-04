@@ -264,14 +264,14 @@ func `@`*[I, T](a: sink array[I, T]): seq[T] {.nodestroy, semantics: "arrayToSeq
   result = newSeqUninit[T](a.len)
   if result.data != nil:
     # The bound is the array's length, not the seq's: `a.len` is a compile-time
-    # constant and bounds `a[i]`, where `result.len` says nothing about the
+    # constant and bounds the index into `a`, where `result.len` says nothing about the
     # array's index range. The two are equal on this path — `data != nil` means
     # the allocation of `a.len` elements succeeded — so this is the same loop,
     # stated so that the index is provable.
     var i = 0
     while i < a.len:
       {.cast(noSideEffect).}:
-        (result.data[i]) = a[i]
+        (result.data[i]) = a[i + low(a).int]
       inc i
   else:
     # out of memory: what was not moved must still be destroyed
