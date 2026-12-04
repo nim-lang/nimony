@@ -9,6 +9,10 @@
 ## declarations exist.
 ## ABI declarations are checked by tests/nimony/stdlib/tposixabi.nim.
 
+when defined(haiku):
+  # On Haiku wait4 lives in libbsd
+  {.passl: "-lbsd".}
+
 # Workaround https://github.com/nim-lang/nimony/issues/985
 when defined(posix):
   # Foundation types must precede platform Stat layouts: nimony does not

@@ -15,6 +15,10 @@ when defined(windows):
 else:
   import std/posix
 
+when defined(haiku):
+  # On Haiku wait4 lives in libbsd
+  {.passl: "-lbsd".}
+
 # Inspired by https://gittup.org/tup/build_system_rules_and_algorithms.pdf
 #[
 build_partial_DAG(DAG, change_list)
