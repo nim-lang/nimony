@@ -4011,7 +4011,11 @@ proc tryForLoopPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
   var pluginOutput = createTokenBuf(30)
   runPlugin(c, pluginOutput, pp.info, pool.strings[pp.strId], b)
   var expandedItem = Item(n: cursorAt(pluginOutput, 0), typ: c.types.autoType)
+  # as for a template or macro expansion: the locals the plugin declares are
+  # exempt from the unused check (`semPragmas`)
+  c.templCallInfos.add info
   semExpr c, dest, expandedItem
+  discard c.templCallInfos.pop()
   producesNoReturn c, dest, info, it.typ
 
 proc semFor(c: var SemContext; dest: var TokenBuf; it: var Item) =
