@@ -101,6 +101,20 @@ last signed `+`, `-` or `*` overflowed:
 A constant expression that overflows its type, such as
 `const X = 127'i8 + 1'i8`, is a compile-time error.
 
+An integer `div` or `mod`, signed or unsigned (so `/%` and `%%` too), requires
+a divisor that is not zero. The contract prover judges this obligation like an
+array index: a divisor it proves non-zero (a non-zero constant, a `sizeof`, or
+a location the facts on the path bound away from zero, such as `b` inside
+`if b > 0:`) needs no check; a divisor that is zero at compile time, such as
+`1 div 0` or a `const` zero, is a compile-time error, like a literal index
+outside its array; any other divisor is checked at run time, and division by
+zero then writes `division by zero` to stderr and terminates the program, like
+a failed index check. Under
+`{.feature: "staticContracts".}` a divisor the prover cannot show non-zero is
+a compile-time error, and `{.feature: "runtimeContracts".}` leaves every
+divisor to the run-time check. `-d:danger` removes the run-time check, and
+division by zero is then undefined.
+
 The length of a `string`, `seq` or `openArray` is always below `high(int)`: no
 container fits that many elements beside its header. `len` states this in
 its postcondition, so `i + 1` cannot wrap where `i < s.len`.

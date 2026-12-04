@@ -31,8 +31,8 @@ type
     AddC = (ord(AddTagId), "add")
     SubC = (ord(SubTagId), "sub")
     MulC = (ord(MulTagId), "mul")
-    DivC = (ord(DivTagId), "div")
-    ModC = (ord(ModTagId), "mod")
+    DivC = (ord(DivTagId), "div")  ## a trailing `.` says the divisor is proven non-zero, so no division-by-zero check is owed. The contract prover writes it into the published (post-sem) module, so every reader of a published body sees it (`expreval`, `renderer`, the hexer passes up to `desugar`, which drops it); no Leng tree carries it
+    ModC = (ord(ModTagId), "mod")  ## like `div`
     ShrC = (ord(ShrTagId), "shr")
     ShlC = (ord(ShlTagId), "shl")
     BitandC = (ord(BitandTagId), "bitand")

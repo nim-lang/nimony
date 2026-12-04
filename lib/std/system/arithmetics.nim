@@ -206,19 +206,19 @@ func `*%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) * cast[u
   ## The result is truncated to fit into the result.
   ## This implements modulo arithmetic. No overflow errors are possible.
 
-func `/%`*(x, y: int8): int8 {.inline.} = cast[int8](cast[uint8](x) div cast[uint8](y))
-func `/%`*(x, y: int16): int16 {.inline.} = cast[int16](cast[uint16](x) div cast[uint16](y))
-func `/%`*(x, y: int32): int32 {.inline.} = cast[int32](cast[uint32](x) div cast[uint32](y))
-func `/%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) div cast[uint64](y))
+template `/%`*(x, y: int8): int8 = cast[int8](cast[uint8](x) div cast[uint8](y))
+template `/%`*(x, y: int16): int16 = cast[int16](cast[uint16](x) div cast[uint16](y))
+template `/%`*(x, y: int32): int32 = cast[int32](cast[uint32](x) div cast[uint32](y))
+template `/%`*(x, y: int64): int64 = cast[int64](cast[uint64](x) div cast[uint64](y))
   ## Treats `x` and `y` as unsigned and divides them.
   ##
   ## The result is truncated to fit into the result.
   ## This implements modulo arithmetic. No overflow errors are possible.
 
-func `%%`*(x, y: int8): int8 {.inline.} = cast[int8](cast[uint8](x) mod cast[uint8](y))
-func `%%`*(x, y: int16): int16 {.inline.} = cast[int16](cast[uint16](x) mod cast[uint16](y))
-func `%%`*(x, y: int32): int32 {.inline.} = cast[int32](cast[uint32](x) mod cast[uint32](y))
-func `%%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) mod cast[uint64](y))
+template `%%`*(x, y: int8): int8 = cast[int8](cast[uint8](x) mod cast[uint8](y))
+template `%%`*(x, y: int16): int16 = cast[int16](cast[uint16](x) mod cast[uint16](y))
+template `%%`*(x, y: int32): int32 = cast[int32](cast[uint32](x) mod cast[uint32](y))
+template `%%`*(x, y: int64): int64 = cast[int64](cast[uint64](x) mod cast[uint64](y))
   ## Treats `x` and `y` as unsigned and compute the modulo of `x` and `y`.
   ##
   ## The result is truncated to fit into the result.

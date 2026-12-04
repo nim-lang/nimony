@@ -106,6 +106,13 @@ proc nimUcheckB(i, b: uint): uint {.inline, exportc: "nimUcheckB".} =
   if result > b:
     raiseIndexError3(i, 0, b)
 
+proc nimCheckDiv(d: int64): int64 {.inline, exportc: "nimCheckDiv".} =
+  ## The divisor of every integer width, unsigned ones included: the
+  ## conversions around the call keep it bit for bit.
+  result = d
+  if result == 0'i64:
+    panic "division by zero\n"
+
 proc nimInvalidObjConv(name: string) {.inline, exportc: "nimInvalidObjConv".} =
   writeErr "invalid object conversion: "
   writeErr name

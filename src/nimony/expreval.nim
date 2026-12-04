@@ -485,6 +485,7 @@ template evalOrdBinOp(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty.}
     skip n, SkipType # type
     a = getConstOrdinalValue propagateError eval(c, n)
     b = getConstOrdinalValue propagateError eval(c, n)
+    if n.hasMore: skip n # the `.` of a proven divisor (doc/tags.md)
   if not isNaN(a) and not isNaN(b):
     var err = false
     if isSigned:

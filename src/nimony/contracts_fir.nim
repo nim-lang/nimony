@@ -4236,6 +4236,36 @@ proc analyseArrAt(c: var FirContext; pc: var Cursor; call: var CallContext) =
         c.proofLog.add (ProvenIndex, nodePos)
     while pc.hasMore: skip pc
 
+proc analyseDivMod(c: var FirContext; pc: var Cursor; call: var CallContext) =
+  ## `(div T a d)` / `(mod T a d)` of an integer `T` owes `d != 0`, judged like
+  ## an index (`analyseArrAt`): proven, the node gets a trailing `.`
+  ## (`copyWithVerdicts`) and `hexer/desugar.trDivMod` emits no check;
+  ## disproven is an error; undecided keeps the run-time check.
+  let nodePos = cursorToPosition(c.root, pc)
+  pc.into:
+    let isInt = pc.typeKind in {IntT, UIntT}
+    skip pc # the type
+    traverseExpr c, pc, call
+    let d = pc
+    traverseExpr c, pc, call
+    var v = VarId(0)
+    var k = zero()
+    var lo = zero()
+    var hi = zero()
+    let pure = pureOperand(c, d, plainReading(), v, k) and v != NilVarId
+    if not isInt or not c.p.tr.live or RuntimeContractsFeature in c.features:
+      discard "nothing to judge"
+    elif valueBounds(c, d, lo, hi) and (zero() < lo or hi < zero()) or
+        # whatever the backend's layout, a type with any size is not empty
+        d.exprKind == SizeofX and zero() < getSize(d.childCursor, c.bits div 8):
+      if not c.dischargedIndexes.containsOrIncl(nodePos) and c.assumedSteps.len > 0:
+        c.proofLog.add (ProvenIndex, nodePos)
+    elif pure and v == VarId(0) and k == zero():
+      buildErr c, d.info, "division by zero: '" & asNimCode(d) & "' is 0"
+    elif StaticContractsFeature in c.features:
+      buildErr c, d.info, "cannot prove that the divisor '" & asNimCode(d) & "' is not 0"
+    while pc.hasMore: skip pc
+
 # --- Shared globals ---
 #
 # A mutable global (a `gvar`; a `threadvar` is per-thread and a global `let` is
@@ -4353,6 +4383,8 @@ proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
         traverseExpr c, pc, call
     of ArratX:
       analyseArrAt c, pc, call
+    of DivX, ModX:
+      analyseDivMod c, pc, call
     of OconstrX, NewobjX:
       analyseOconstr c, pc
     of AconstrX:
@@ -6847,6 +6879,11 @@ proc copyWithVerdicts(dest: var TokenBuf; n: var Cursor; v: Verdicts;
   of TagLit:
     if n.exprKind == ArratX and cursorToPosition(v.base, n) in v.dischargedIndexes:
       copyArrat dest, n, v, ren
+    elif n.exprKind in {DivX, ModX} and cursorToPosition(v.base, n) in v.dischargedIndexes:
+      copyInto dest, n:
+        while n.hasMore:
+          copyWithVerdicts dest, n, v, ren
+        dest.addDotToken() # the divisor is proven non-zero
     elif n.exprKind in {DotX, DdotX}:
       # a field shares its name with a parameter, not its identity:
       copyInto dest, n:

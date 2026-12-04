@@ -16,7 +16,7 @@ out-of-memory.
 Implementation points:
 
 - `lib/std/system/panics.nim` — `panic`, `raiseIndexError3`, `nimIcheckAB`,
-  `nimInvalidObjConv`: the fatal class.
+  `nimCheckDiv`, `nimInvalidObjConv`: the fatal class.
 - `lib/std/system/memory.nim` — `missingBytes`, `continueAfterOutOfMem`,
   `threadOutOfMem`: the recoverable class as it exists today.
 - `lib/std/system.nim` — `localErr` (the *in-flight* error of the `.raises`
@@ -67,10 +67,11 @@ lie about — see the range-check case below.
 | failure | continuation | class | status |
 |---|---|---|---|
 | `+` `-` `*` on signed ints | wrap | recoverable | **[dsgn]** unchecked today: `AddI` → `(add …)` → C `+` |
-| `div`/`mod` by zero | `0` | recoverable | **[impl]** `cprelude.nim`, flag already returned |
+| signed `div`/`mod` by zero | none | **fatal** | **[impl]** a contract obligation (`contracts_fir.analyseDivMod`); undecided: `panic "division by zero"` from `hexer/desugar` `trDivMod`, under `RangeCheck` |
+| unsigned `div`/`mod` by zero (also `/%`, `%%`) | none | **fatal** | **[impl]** as signed |
 | `low(int) div -1` | `low(int)` | recoverable | **[impl]** same helpers |
 | `succ`/`pred`/`inc`/`dec` | wrap | recoverable | **[dsgn]** |
-| narrowing conversion to a machine-range type | truncate | recoverable | **[dsgn]** `RangeCheck` is in `CheckMode` and in `DefaultSettings`, but nothing reads it |
+| narrowing conversion to a machine-range type | truncate | recoverable | **[dsgn]** `RangeCheck` is in `CheckMode` and in `DefaultSettings`, but it gates only the division-by-zero check |
 | assignment into `range[a..b]` | **clamp**, not truncate | recoverable | **[dsgn]** see below |
 | `alloc` out of memory | `nil: pointer` | recoverable | **[impl]** `missingBytes`; `-d:nimMaxHeap=N` injects it |
 | `new` out of memory | none: `ref T` is not-nil | **fatal**, unless reported or asked for | **[impl]** panics; `.raises` raises, a `nil T` destination is handed the `nil`. See below |
@@ -518,7 +519,8 @@ signed-wrapping rule and the sticky slot need a paragraph in
    suspension point.
 2. Whether the `.raises` auto-merge is a module feature, a routine pragma, or
    neither.
-3. Whether `RangeCheck` (already in `CheckMode`, read by nothing) is implemented
+3. Whether `RangeCheck` (already in `CheckMode`, so far gating only the
+   division-by-zero check) is implemented for narrowing conversions
    as clamp-and-record from the start, or first as a panic and relaxed later.
 4. Whether `Table.[]` is demoted in this work or on its own schedule — it is a
    breaking stdlib change and an independently worthwhile one.

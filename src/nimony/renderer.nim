@@ -1847,6 +1847,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         put(g, tkSymbol, opr)
         put(g, tkSpaces, Space)
         gsub(g, n)
+        if n.hasMore: skip n # the `.` of a proven divisor (doc/tags.md)
 
     of ModX, ShrX, ShlX, BitandX, BitorX, BitxorX, BitnotX:
       let opr = $n.exprKind
@@ -1857,6 +1858,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         put(g, tkSymbol, opr)
         put(g, tkSpaces, Space)
         gsub(g, n)
+        if n.hasMore: skip n # the `.` of a proven divisor
 
     of AshrX:
       n.into:
