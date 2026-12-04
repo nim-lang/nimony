@@ -1154,6 +1154,17 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         return
       if targetType.typeKind == CstringT and val.isStringLit:
         result = val
+      elif targetType.typeKind in {IntT, UIntT} and val.kind == FloatLit:
+        # truncates toward zero; a value the target cannot hold does not fold.
+        # `-half - 1.0` rounds to `-half` at 64 bits, hence `f == -half`.
+        let f = val.floatVal
+        let half = float64(1'u64 shl (signedWidth(c, targetType) - 1))
+        if targetType.typeKind == IntT and (f == -half or f > -half - 1.0) and f < half:
+          result = intValue(c, int64(f), nOrig.info)
+        elif targetType.typeKind == UIntT and f > -1.0 and f < 2.0 * half:
+          result = uintValue(c, uint64(f), nOrig.info)
+        else:
+          cannotEval nOrig
       elif targetType.typeKind == FloatT:
         if val.kind == FloatLit:
           result = val

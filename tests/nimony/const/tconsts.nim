@@ -23,3 +23,7 @@ const
   offset: array[3..4, char] = ['a', 'b']
   sub = (arr[1][0], called[1], tup[1], offset[4])
 assert sub == (3, 2, "six", 'b')
+
+# a float converted to an integer type truncates toward zero
+const truncated = (int(1.5), int64(-1.5), int8(-128.9), uint8(255.9), uint64(1e19))
+assert truncated == (1, -1'i64, -128'i8, 255'u8, 10000000000000000000'u64)
