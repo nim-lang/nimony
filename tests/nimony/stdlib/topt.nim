@@ -1,6 +1,6 @@
 import std/[assertions, opt]
 
-proc find(k: string): Opt[int] =
+func find(k: string): Opt[int] =
   if k == "x": result = some(1)
   else: result = none[int]()
 

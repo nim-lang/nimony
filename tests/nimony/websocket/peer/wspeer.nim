@@ -60,7 +60,7 @@ type
     payload*: string
     masked*: bool
 
-proc defaultMaskKey(payload: string): string =
+func defaultMaskKey(payload: string): string =
   ## A mask key derived from the payload.
   ##
   ## Derived rather than counted: a counter would be a global, and the
@@ -73,7 +73,7 @@ proc defaultMaskKey(payload: string): string =
   for i in 0 ..< 4:
     result.add chr(int((h shr (8 * i)) and 0xFF))
 
-proc frame*(fin = true; opcode = 0x1; payload = ""; mask = true; rsv = 0;
+func frame*(fin = true; opcode = 0x1; payload = ""; mask = true; rsv = 0;
             maskKey = ""; lengthField = -1; wide = false): WsFrameSpec =
   ## A frame to send.
   ##
@@ -86,7 +86,7 @@ proc frame*(fin = true; opcode = 0x1; payload = ""; mask = true; rsv = 0;
                        rsv: rsv, maskKey: maskKey, lengthField: lengthField,
                        wide: wide)
 
-proc encodeFrame(spec: WsFrameSpec): string =
+func encodeFrame(spec: WsFrameSpec): string =
   ## The bytes of one frame, header first.
   ##
   ## The length is written exactly as `spec` asks for it: the honest one, a
@@ -199,7 +199,7 @@ proc readFrame*(p: var WsPeer): WsIncoming {.passive, raises.} =
     else:
       result.payload = payload
 
-proc statusOf(line: string): int =
+func statusOf(line: string): int =
   ## The status code of a status line: `HTTP/1.1 101 Switching Protocols`.
   var i = 0
   while i < line.len and line[i] != ' ': inc i
@@ -236,17 +236,17 @@ proc closePeer*(p: var WsPeer) =
     p.sock.close()
     p.open = false
 
-proc isOpen*(p: WsPeer): bool {.inline.} =
+func isOpen*(p: WsPeer): bool {.inline.} =
   ## Whether the connection is still there.
   p.open
 
-proc closeCode*(f: WsIncoming): int =
+func closeCode*(f: WsIncoming): int =
   ## The status code of a close frame, or `0` when it carried none.
   result = 0
   if f.payload.len >= 2:
     result = (ord(f.payload[0]) shl 8) or ord(f.payload[1])
 
-proc opcodeName(op: int): string =
+func opcodeName(op: int): string =
   ## The name of an opcode, for a report a human reads.
   case op
   of 0x0: "continuation"
@@ -257,7 +257,7 @@ proc opcodeName(op: int): string =
   of 0xA: "pong"
   else: "reserved(" & $op & ")"
 
-proc describe*(f: WsIncoming): string =
+func describe*(f: WsIncoming): string =
   ## One line about a frame, for a report a human reads.
   result = opcodeName(f.opcode)
   if f.opcode == 0x8:

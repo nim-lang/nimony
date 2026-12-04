@@ -7,8 +7,8 @@ import std/syncio
 
 type Maker = proc(x: int): int {.closure.}
 
-proc mkAdder(n: int): Maker =
-  result = proc(x: int): int {.closure.} = x + n
+func mkAdder(n: int): Maker =
+  result = func(x: int): int {.closure.} = x + n
 
 proc apply(f: Maker; v: int): int = f(v)
 
@@ -19,18 +19,18 @@ echo apply(add3, 5)           # 8
 echo add10(100)               # 110
 
 # mutable capture across calls
-proc counter(): proc(): int {.closure.} =
+func counter(): proc(): int {.closure.} =
   var c = 0
-  result = proc(): int {.closure.} = (c = c + 1; c)
+  result = func(): int {.closure.} = (c = c + 1; c)
 
 let next = counter()
 echo next()                   # 1
 echo next()                   # 2
 
 # a closure capturing an aggregate (seq)
-proc collector(): proc(v: int): int {.closure.} =
+func collector(): proc(v: int): int {.closure.} =
   var xs: seq[int] = @[]
-  result = proc(v: int): int {.closure.} =
+  result = func(v: int): int {.closure.} =
     xs.add v
     var s = 0
     for x in xs: s = s + x

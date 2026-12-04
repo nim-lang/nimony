@@ -13,7 +13,7 @@ import std/syncio
 proc caller(deferFn: proc(fn: proc() {.closure.}) {.closure.}) =
   deferFn(proc () {.closure.} = echo "inner")
 
-proc make(): proc(fn: proc() {.closure.}) {.closure.} =
+func make(): proc(fn: proc() {.closure.}) {.closure.} =
   let tag = "outer"
   result = proc(fn: proc() {.closure.}) {.closure.} =
     echo tag

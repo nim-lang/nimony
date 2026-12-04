@@ -6,7 +6,7 @@ import std/syncio
 # smaller float type. Off by default because the narrowing may lose precision.
 
 const M_PI = 3.14
-proc takeF32(f: float32): float32 = f
+func takeF32(f: float32): float32 = f
 
 echo takeF32(M_PI)        # float64 constant -> float32
 let big: float64 = 2.5

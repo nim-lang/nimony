@@ -3,7 +3,7 @@
 # not again inside the argument.
 import deps/mparamshadow
 
-proc f(s: string): char =
+func f(s: string): char =
   var i = 0
   if i + 1 < s.len:
     result = at(s, i + 1)

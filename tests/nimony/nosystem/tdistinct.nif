@@ -79,7 +79,7 @@
   (pragmas)
   (distinct@2
    (i@9 64)))
- (proc@,S :\2B.1.@5 x . .
+ (func@,S :\2B.1.@5 x . .
   (params@9
    (param@1 :x.4 . . VarId.0.@6 .)
    (param@4 :y.3 . . VarId.0.@3 .))VarId.0.@F

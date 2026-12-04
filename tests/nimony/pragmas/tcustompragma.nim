@@ -1,5 +1,5 @@
 {.pragma: customPragma, noinit, discardable, tags: [].}
 
-proc foo(): int {.customPragma.} = discard
+func foo(): int {.customPragma.} = discard
 
 foo()

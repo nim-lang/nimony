@@ -75,7 +75,7 @@
   (pragmas)
   (object@2 .))
  (gvar@4,O :stdout.0. . . File.0.@8 .)
- (proc@,Q :write.0.@5 . . .
+ (func@,Q :write.0.@5 . . .
   (params@A
    (param@1 :f.0 . .
     (mut@3 File.0.@4).)
@@ -83,7 +83,7 @@
     (c@3 8).)). . .
   (stmts@Z
    (discard .)))
- (proc@,R :write.1.@5 . . .
+ (func@,R :write.1.@5 . . .
   (params@A
    (param@1 :f.1 . .
     (mut@3 File.0.@4).)

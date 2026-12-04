@@ -7,10 +7,10 @@
 
 import std/syncio
 
-proc risky(x: int) {.raises.} =
+func risky(x: int) {.raises.} =
   if x > 3: raise Failure
 
-proc sumUntil3(s: seq[int]): int =
+func sumUntil3(s: seq[int]): int =
   result = 0
   if s.len > 2:
     for k in 0 ..< s.len:
@@ -18,7 +18,7 @@ proc sumUntil3(s: seq[int]): int =
       result += s[k]
     result += s[2]                # `s.len > 2` holds after both exits
 
-proc firstAt(s: seq[int]; x: int): int =
+func firstAt(s: seq[int]; x: int): int =
   result = -1
   for k in 0 ..< s.len:
     if s[k] == x:
@@ -130,12 +130,12 @@ proc returnValue(): int {.ensures: result == 7.} =
   finally:
     echo "finally"
 
-proc deferKeeps(): int {.ensures: result == 3.} =
+func deferKeeps(): int {.ensures: result == 3.} =
   var log = 0
   defer: log = 1
   result = 3
 
-proc nested(): int {.ensures: result == 4.} =
+func nested(): int {.ensures: result == 4.} =
   var y = 0
   try:
     try:
@@ -170,7 +170,7 @@ proc returnProduct(a: range[0..5]): int {.ensures: result >= 0.} =
   finally:
     echo "finally"
 
-proc returnFromResult(): int {.ensures: result == 1.} =
+func returnFromResult(): int {.ensures: result == 1.} =
   result = 0
   try:
     return result + 1

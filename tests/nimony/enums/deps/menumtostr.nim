@@ -10,4 +10,4 @@ type
   Tint* = enum
     warm, cold
 
-proc `$`*(t: Tint): string = "custom-" & (if t == warm: "w" else: "c")
+func `$`*(t: Tint): string = "custom-" & (if t == warm: "w" else: "c")

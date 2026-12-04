@@ -1,39 +1,39 @@
 ## Test forward declarations
 
 # Forward declaration
-proc foo(): int
+func foo(): int
 
-proc bar(): int =
+func bar(): int =
   result = foo()  # Call forward declared proc
 
 # Implementation
-proc foo(): int =
+func foo(): int =
   result = 42
 
 type Base = ref object of RootObj
 method meth(x: Base): int {.base.}
 iterator count(): int
 func setOut(x: out int)
-proc stop() {.noreturn.}
-proc clamp(x: int): int {.ensures: 0 <= result.}
-proc exported*(): int
+func stop() {.noreturn.}
+func clamp(x: int): int {.ensures: 0 <= result.}
+func exported*(): int
 when true:
-  proc inWhen(): int
+  func inWhen(): int
 when false:
   proc neverImplemented(): int
 proc fromInclude(): int
 include deps / forward_decl_include
-proc fromIncluder(): int = 20
+func fromIncluder(): int = 20
 
 method meth(x: Base): int {.base.} = 3
 iterator count(): int =
   yield 4
 func setOut(x: out int) = x = 5
-proc stop() {.noreturn.} =
+func stop() {.noreturn.} =
   while true: discard
-proc clamp(x: int): int {.ensures: 0 <= result.} = (if x < 0: 0 else: x)
-proc exported*(): int = 6
-proc inWhen(): int = 7
+func clamp(x: int): int {.ensures: 0 <= result.} = (if x < 0: 0 else: x)
+func exported*(): int = 6
+func inWhen(): int = 7
 
 # Test
 import std/assertions

@@ -1,20 +1,20 @@
-proc g(x: var int): var int =
+func g(x: var int): var int =
   result = x
 
-proc foo =
+func foo =
   var s = 12
   let x {.used.} = g(s)
 
 foo()
 
 
-proc g1(x: var int): var int =
+func g1(x: var int): var int =
   result = x
 
-proc g2(x: var int): var int =
+func g2(x: var int): var int =
   result = x
 
-proc foo1(x: int) =
+func foo1(x: int) =
   var x = x
   var s = g1(x)
   let y {.used.} = g2(s)
@@ -22,7 +22,7 @@ proc foo1(x: int) =
 
 foo1(12)
 
-proc g21(x: var int): int =
+func g21(x: var int): int =
   var m = x
   result = m
   result = x

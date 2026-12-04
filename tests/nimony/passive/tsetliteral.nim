@@ -4,7 +4,7 @@
 # read ("cannot determine array length").
 import std/[syncio, strutils]
 
-proc trimmed(s: string): string {.passive.} =
+func trimmed(s: string): string {.passive.} =
   result = s.strip(chars = {'0', ' '}, trailing = false)
 
 echo trimmed("  007")

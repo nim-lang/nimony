@@ -3,7 +3,7 @@ import std / syncio
 template unchanged(value: typed): untyped {.plugin: "deps/mcookbook_identity".}
 template checked(body: typed) {.plugin: "deps/mcookbook_check".}
 
-proc nextValue(calls: var int): int =
+func nextValue(calls: var int): int =
   inc calls
   calls
 

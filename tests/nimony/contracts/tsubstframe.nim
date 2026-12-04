@@ -8,7 +8,7 @@
 import std/syncio
 import deps/[msubstframe, msubstframe2]
 
-proc filler(s: uint8; a: int) = discard
+func filler(s: uint8; a: int) = discard
 
 proc temp(s, t: uint8) =
   if t < 10:

@@ -38,7 +38,7 @@ proc main4() =
 main4()
 
 
-proc sum(a, b: int): int {.passive.} =
+func sum(a, b: int): int {.passive.} =
   return a + b
 
 proc main5() {.passive.}=

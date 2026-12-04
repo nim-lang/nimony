@@ -1,6 +1,6 @@
 import std/assertions
 
-proc main() =
+func main() =
   let x {.used.} = newSeq[int](3)
   var s = default(seq[int])
   s.add(123)

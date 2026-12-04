@@ -7,7 +7,7 @@
 import std/[assertions]
 import tcross_module_ord_a
 
-proc classify(x: E): int =
+func classify(x: E): int =
   case x
   of MySet:
     result = 1

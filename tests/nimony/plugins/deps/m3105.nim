@@ -1,4 +1,4 @@
 type Foo* = object
   x*: int
 
-proc mk*(): seq[Foo] = @[Foo(x: 1)]
+func mk*(): seq[Foo] = @[Foo(x: 1)]

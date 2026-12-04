@@ -22,26 +22,26 @@
 
 import std / syncio
 
-proc callee(a, b: int): int {.noinline.} = a * b + 1
+func callee(a, b: int): int {.noinline.} = a * b + 1
 
-proc tailInt(a, b: int): int {.noinline.} = callee(a, b)
+func tailInt(a, b: int): int {.noinline.} = callee(a, b)
 
-proc mkStr(n: int): string {.noinline.} = "x"
+func mkStr(n: int): string {.noinline.} = "x"
 
-proc tailStr(n: int): string {.noinline.} = mkStr(n)      # destructible result
+func tailStr(n: int): string {.noinline.} = mkStr(n)      # destructible result
 
-proc tailCond(a, b: int): int {.noinline.} =
+func tailCond(a, b: int): int {.noinline.} =
   if a > b: callee(a, b) else: a
 
 proc selfRec(n, acc: int): int {.noinline.} =
   if n == 0: acc else: selfRec(n - 1, acc + n)
 
-proc tailWithLocal(n: int): int {.noinline.} =
+func tailWithLocal(n: int): int {.noinline.} =
   ## a destructor runs between the call and the return: NOT a tail call
   let s = mkStr(n)
   callee(n, s.len)
 
-proc twoReads(a, b: int): int {.noinline.} =
+func twoReads(a, b: int): int {.noinline.} =
   ## the temp is read twice: must not be folded into the `ret`
   let t = callee(a, b)
   if t > 100: return t

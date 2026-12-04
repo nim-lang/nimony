@@ -5,10 +5,10 @@
 # `if result > 0` asserted on it in `join` (#2672). Now it is dropped.
 import std/syncio
 
-proc advance(i: var int) =
+func advance(i: var int) =
   discard
 
-proc scan(n: int): int =
+func scan(n: int): int =
   result = 0
   var i = 0
   let integerStart = i

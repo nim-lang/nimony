@@ -5,7 +5,7 @@
 import std/assertions
 import deps/mselfnamealias as tselfnamealias
 
-proc mine(): int = 42
+func mine(): int = 42
 
 assert tselfnamealias.aliased() == 7
 assert mine() == 42

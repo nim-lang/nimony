@@ -16,9 +16,9 @@ template clampLow(dest: var int; call: untyped) =
   else:
     dest = 1
 
-proc negate(x: int): int = -x
+func negate(x: int): int = -x
 
-proc viaCondition(x: int): int =
+func viaCondition(x: int): int =
   result = -1
   clampLow result, negate(x)
 
@@ -35,9 +35,9 @@ template emit(j: var int; call: untyped) =
   if n < 0: return n
   j += n
 
-proc twice(x: int): int = x + x
+func twice(x: int): int = x + x
 
-proc viaLocal(x: int): int =
+func viaLocal(x: int): int =
   var j = 0
   emit j, twice(x)
   emit j, twice(x)
@@ -53,7 +53,7 @@ template sumInto(acc: var int; call: untyped) =
   for i in 0 ..< n:
     acc += i
 
-proc viaLoop(x: int): int =
+func viaLoop(x: int): int =
   result = 0
   sumInto result, twice(x)
 

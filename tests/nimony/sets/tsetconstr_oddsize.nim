@@ -9,10 +9,10 @@ type Reg = enum
   R16, R17, R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R29, R30,
   SP, NoReg
 
-proc pick(on: bool; r: Reg): set[Reg] =
+func pick(on: bool; r: Reg): set[Reg] =
   result = if on: {r} else: {}
 
-proc range3(a: Reg): set[Reg] =
+func range3(a: Reg): set[Reg] =
   result = {a .. Reg(ord(a) + 2), NoReg}
 
 let s = pick(true, R29)

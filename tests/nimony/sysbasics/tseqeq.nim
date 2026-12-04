@@ -12,7 +12,7 @@ type
 
 func `==`(a, b: D): bool {.borrow.}
 
-proc eqOpen(a, b: openArray[int]): bool = a == b
+func eqOpen(a, b: openArray[int]): bool = a == b
 proc eqGeneric[T: Equatable](a, b: seq[T]): bool = a == b
 
 let xs = @[1, 2, 3]

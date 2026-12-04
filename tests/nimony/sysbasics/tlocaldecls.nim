@@ -16,7 +16,7 @@ block:
   var s: Int = 10
   var obj = Object(a: 1, b: 2)
 
-proc foo =
+func foo =
   type Int2 = int
 
   type Object2 = object

@@ -29,10 +29,10 @@ proc `=destroy`(x: CellObj) =
   if x.freed != nil:
     inc x.freed[]
 
-proc `=wasMoved`(x: var CellObj) =
+func `=wasMoved`(x: var CellObj) =
   x.freed = nil
 
-proc checkCopy() =
+func checkCopy() =
   var freed = 0
   block:
     let src = Box(id: 42, cell: Cell(value: 5, freed: addr freed))
@@ -48,7 +48,7 @@ proc checkCopy() =
     assert dest.cell.value == 5
   assert freed == 2
 
-proc checkSink() =
+func checkSink() =
   var freed = 0
   block:
     var src = Box(id: 42, cell: Cell(value: 5, freed: addr freed))
@@ -60,7 +60,7 @@ proc checkSink() =
     assert dest.cell.value == 5
   assert freed == 2
 
-proc checkCaseObject() =
+func checkCaseObject() =
   var freed = 0
   block:
     let src = Tree(k: kCell, cell: Cell(value: 5, freed: addr freed), tail: "t")
@@ -76,7 +76,7 @@ proc checkCaseObject() =
     assert freed == 0 and dest.cell.value == 7
   assert freed == 2
 
-proc checkSourceInOldBranch() =
+func checkSourceInOldBranch() =
   # like `result = result.sons[0]`: the old branch owns the source
   var t = Tree(k: kNode, child: Node(sub: Tree(k: kNode, child: Node(), tail: "inner tail held on the heap " & $1)), tail: "outer")
   `=copy`(t, t.child.sub)

@@ -7,11 +7,11 @@ import std/syncio
 var gs = @[1, 2, 3]
 var arr: array[10, int]
 
-proc log(msg: string) = discard
+func log(msg: string) = discard
 
 func pick(a: int; b: int): int = a + b
 
-proc localAsVar(): int =
+func localAsVar(): int =
   # a local passed as `var` stays private: what `[]=` promises holds after it
   var s = @[1, 2, 3]
   result = 0
@@ -19,7 +19,7 @@ proc localAsVar(): int =
     s[i] = s[i] + 1
     result = result + s[i]
 
-proc funcKeepsBorrowed(v: var seq[int]): int =
+func funcKeepsBorrowed(v: var seq[int]): int =
   # a `func` without a `var` or pointer argument writes nothing behind a `ref`
   result = 0
   if v.len > 2:
@@ -41,7 +41,7 @@ proc copyKeeps(): int =
     log("x")
     result = s[2]
 
-proc elementAddr(s: var seq[int]): int =
+func elementAddr(s: var seq[int]): int =
   # `addr s[0]` points into the buffer, not into `s`'s own storage
   result = 0
   if s.len > 1:

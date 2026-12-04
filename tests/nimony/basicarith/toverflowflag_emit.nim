@@ -4,7 +4,7 @@ import std/syncio
 # it is lowered to a `keepovf` in front of the `emit`, which then names its
 # temporary. C back end only: arkham has no `emit`.
 
-proc e(a, b, c: int): int =
+func e(a, b, c: int): int =
   var r = 0
   {.keepOverflowFlag.}:
     {.emit: [r, " = ", a + b * c, ";"].}

@@ -7,10 +7,10 @@ import std/syncio
 # only this control-flow shape is affected. Real-world: every WS/HTTP
 # receive loop wants `while open: ... if not send(...): return`.
 
-proc inner(x: int): bool {.passive.} =
+func inner(x: int): bool {.passive.} =
   result = x < 3
 
-proc outer(n: int): int {.passive.} =
+func outer(n: int): int {.passive.} =
   result = 0
   var k = 0
   while k < n:

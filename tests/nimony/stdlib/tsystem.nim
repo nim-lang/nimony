@@ -1,6 +1,6 @@
 import std/[assertions]
 
-proc testnotin(s: string): bool =
+func testnotin(s: string): bool =
   for c in items s:
     if c notin {'A'..'Z', 'a'..'z'}:
       return false
@@ -110,7 +110,7 @@ block: # add(var string, openArray[char])
   var b0 = "foobar"
   a0.add b0.toOpenArray(1,3)
   assert a0 == "hioob"
-  proc fn(c: openArray[char]): string =
+  func fn(c: openArray[char]): string =
     result = ""
     result.add c
   assert fn("def") == "def"

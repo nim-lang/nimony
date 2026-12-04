@@ -30,7 +30,7 @@ type
     d: Desc
     tag: int
 
-proc sumVia(h: Holder): int =
+func sumVia(h: Holder): int =
   # `var loc = h.d` is an aggregate load, not a constructor.
   let loc = h.d
   result = 0

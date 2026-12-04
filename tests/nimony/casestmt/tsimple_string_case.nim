@@ -14,7 +14,7 @@ proc dispatch(x: string) =
   else:
     echo "unknown"
 
-proc isCppKeyword(s: string): bool =
+func isCppKeyword(s: string): bool =
   case s
   of "alignas", "alignof", "and", "and_eq", "asm", "atomic_cancel", "atomic_commit",
      "atomic_noexcept", "auto",
@@ -160,7 +160,7 @@ block:
   type Result = enum none, a, b, c, d, e, f
 
   block:
-    proc foo1(x: cstring): Result =
+    func foo1(x: cstring): Result =
       const y = cstring"hash"
       result = none
       case x
@@ -174,7 +174,7 @@ block:
     assert foo1(s.toCString) == a
 
   block:
-    proc foo1(): Result =
+    func foo1(): Result =
       const y = cstring"hash"
       result = none
       case "Andreas".cstring
@@ -187,7 +187,7 @@ block:
     assert foo1() == a
 
   block:
-    proc foo1(): Result =
+    func foo1(): Result =
       const y = cstring"hash"
       var x = "Andreas"
       result = none
@@ -201,7 +201,7 @@ block:
     assert foo1() == a
 
 block:
-  proc foo(x: int): string =
+  func foo(x: int): string =
     case x
     of 1: result = "digit"
     else: result = "number"

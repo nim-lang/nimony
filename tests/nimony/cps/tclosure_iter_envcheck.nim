@@ -26,7 +26,7 @@ iterator gen(): int {.closure.} =
 
 var decoyBase: CoroutineBase
 
-proc decoyStep(coro: ptr CoroutineBase): Continuation {.nimcall.} =
+func decoyStep(coro: ptr CoroutineBase): Continuation {.nimcall.} =
   result = Continuation(fn: nil, env: nil)
 
 var ticks = 0

@@ -37,6 +37,6 @@ echo arr[0], " ", arr[1], " ", tup.x, " ", tup.z[0], " ", card(st), " ", obj.t[0
 # array key evaluated to an enum field counts as its ordinal.
 type E = enum ea, eb
 const eBlock = (block: eb)
-proc mkE(): E = ea
+func mkE(): E = ea
 let byKey = [mkE(): "x", eb: "y"]
 echo eBlock, " ", byKey[eb]

@@ -13,32 +13,32 @@ type
   Box[T] = object
     x: T
 
-proc `[]`(x: View, i: int): int {.borrow.}
+func `[]`(x: View, i: int): int {.borrow.}
 
-proc view(a: array[2, int]): View =
+func view(a: array[2, int]): View =
   View(a.toOpenArray(0, 1))
 
-proc aliasView(a: array[2, int]): AliasView =
+func aliasView(a: array[2, int]): AliasView =
   View(a.toOpenArray(0, 1))
 
-proc genView(a: array[2, int]): GenView[int] =
+func genView(a: array[2, int]): GenView[int] =
   GenView[int](a.toOpenArray(0, 1))
 
-proc boxView(a: array[2, int]): Box[openArray[int]] =
+func boxView(a: array[2, int]): Box[openArray[int]] =
   Box[openArray[int]](x: a.toOpenArray(0, 1))
 
-proc tupView(a: array[2, int]): (int, openArray[int]) =
+func tupView(a: array[2, int]): (int, openArray[int]) =
   (1, a.toOpenArray(0, 1))
 
-proc arrView(a: array[2, int]): array[1, openArray[int]] =
+func arrView(a: array[2, int]): array[1, openArray[int]] =
   [a.toOpenArray(0, 1)]
 
-proc clobber(a: int): int {.noinline.} =
+func clobber(a: int): int {.noinline.} =
   var x = default(array[16, int])
   for i in 0..15: x[i] = a
   x[a]
 
-proc sum(v: View): int =
+func sum(v: View): int =
   discard clobber(7)
   v[0] + v[1]
 
@@ -47,15 +47,15 @@ proc sumGen(v: GenView[int]): int =
   let o = openArray[int](v)
   o[0] + o[1]
 
-proc sumBox(v: Box[openArray[int]]): int =
+func sumBox(v: Box[openArray[int]]): int =
   discard clobber(7)
   v.x[0] + v.x[1]
 
-proc sumTup(v: (int, openArray[int])): int =
+func sumTup(v: (int, openArray[int])): int =
   discard clobber(7)
   v[1][0] + v[1][1]
 
-proc sumArr(v: array[1, openArray[int]]): int =
+func sumArr(v: array[1, openArray[int]]): int =
   discard clobber(7)
   v[0][0] + v[0][1]
 

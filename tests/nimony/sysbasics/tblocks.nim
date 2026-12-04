@@ -1,13 +1,13 @@
 import std/assertions
 
-proc foo =
+func foo =
   var x = block: "?"
 
   assert x == "?"
 
 foo()
 
-proc main =
+func main =
   block endLess:
     let s {.used.} = 12
     break endLess
@@ -26,13 +26,13 @@ block:
   var m = Bytes(s)
   assert int(m) == 22
 
-  proc check(s: Bytes) =
+  func check(s: Bytes) =
     discard
 
   check(m)
 
 
-proc test(): int {.discardable.} =
+func test(): int {.discardable.} =
   result = 0
 
 block:

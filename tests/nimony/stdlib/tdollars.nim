@@ -27,7 +27,7 @@ let named = (x: 1, y: "two")
 let unnamed = (1, "two")
 let single = (42,)
 
-proc showOpen(x: openArray[int]): string =
+func showOpen(x: openArray[int]): string =
   $x
 
 let cs: cstring = "abc"

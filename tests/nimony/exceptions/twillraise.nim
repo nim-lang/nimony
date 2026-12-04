@@ -1,7 +1,7 @@
 
 import std / syncio
 
-proc willFail() {.raises.} =
+func willFail() {.raises.} =
   raise Failure
 
 try:
@@ -9,7 +9,7 @@ try:
 except:
   echo "failed"
 
-proc anotherFailure(): string {.raises.} =
+func anotherFailure(): string {.raises.} =
   raise OutOfMemError
 
 proc shield() =

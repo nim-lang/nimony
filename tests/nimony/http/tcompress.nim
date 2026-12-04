@@ -22,7 +22,7 @@ proc awaitFlag(flag: var int) =
   assert atomicLoad(flag, moAcquire) == 1, "a passive chain never finished"
   atomicStore(flag, 0, moRelease)
 
-proc page(): string =
+func page(): string =
   ## Big enough to be worth compressing, repetitive enough that it must
   ## shrink a lot.
   result = ""

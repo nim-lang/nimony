@@ -1,1 +1,1 @@
-proc foo(): int {.noinit.} = discard
+func foo(): int {.noinit.} = discard

@@ -1,2 +1,2 @@
-proc usesString*() =
+func usesString*() =
   discard "abc"

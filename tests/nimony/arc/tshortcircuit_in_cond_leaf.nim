@@ -4,13 +4,13 @@
 
 import std/syncio
 
-proc ne(i, c: int): bool =
+func ne(i, c: int): bool =
   if (i == 4 or i == 7) != (c == 1): false else: true
 
-proc onSpine(i, c: int): bool =
+func onSpine(i, c: int): bool =
   if c >= 0 and (i == 4 or i == 7) != (c == 1): false else: true
 
-proc loop(i, c: int): int =
+func loop(i, c: int): int =
   result = 0
   var c = c
   while (i == 4 or i == 7) != (c == 1) and result < 3:

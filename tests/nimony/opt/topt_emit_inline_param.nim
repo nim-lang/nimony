@@ -3,11 +3,11 @@
 
 import std/syncio
 
-proc f(a: int): int {.inline.} =
+func f(a: int): int {.inline.} =
   {.emit: [a, " += 40;"].}
   result = a
 
-proc caller(k: int): int =
+func caller(k: int): int =
   result = f(2) + f(k)
 
 echo caller(1)

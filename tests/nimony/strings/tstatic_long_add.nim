@@ -11,7 +11,7 @@
 
 import std / syncio
 
-proc toHex2(b: byte): string =
+func toHex2(b: byte): string =
   const Hex = "0123456789abcdef"
   result = ""
   result.add Hex[int(b shr 4)]

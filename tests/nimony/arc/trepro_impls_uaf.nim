@@ -28,21 +28,21 @@ type
 
   ImplScopeIdx = int
 
-proc createImplications(): Implications =
+func createImplications(): Implications =
   Implications(items: @[], startIdx: 0)
 
-proc pushScope(impls: var Implications): ImplScopeIdx =
+func pushScope(impls: var Implications): ImplScopeIdx =
   result = impls.startIdx
   impls.startIdx = impls.items.len
 
-proc popScope(impls: var Implications; saved: ImplScopeIdx) =
+func popScope(impls: var Implications; saved: ImplScopeIdx) =
   impls.items.setLen(impls.startIdx)
   impls.startIdx = saved
 
-proc checkpoint(impls: Implications): int {.inline.} =
+func checkpoint(impls: Implications): int {.inline.} =
   impls.items.len
 
-proc take(impls: var Implications; cp: int): seq[Implication] =
+func take(impls: var Implications; cp: int): seq[Implication] =
   result = @[]
   var i = cp
   while i < impls.items.len:
@@ -50,7 +50,7 @@ proc take(impls: var Implications; cp: int): seq[Implication] =
     inc i
   impls.items.setLen(cp)
 
-proc add(impls: var Implications; imp: Implication) =
+func add(impls: var Implications; imp: Implication) =
   for i in impls.startIdx ..< impls.items.len:
     if impls.items[i] == imp: return
   if imp.kind in {IfTrue, IfFalse}:
@@ -62,10 +62,10 @@ proc add(impls: var Implications; imp: Implication) =
         return
   impls.items.add imp
 
-proc always(sym: SymId): Implication {.inline.} =
+func always(sym: SymId): Implication {.inline.} =
   Implication(kind: Always, cond: default(SymId), sym: sym)
 
-proc ifTrue(cond, sym: SymId): Implication {.inline.} =
+func ifTrue(cond, sym: SymId): Implication {.inline.} =
   Implication(kind: IfTrue, cond: cond, sym: sym)
 
 # Mirror traverseStmt + traverseIte + traverseProc shape: nested pushScope
@@ -73,7 +73,7 @@ proc ifTrue(cond, sym: SymId): Implication {.inline.} =
 # through a range that includes the 1-element edge `add` is asking
 # valgrind about.
 
-proc innerWork(impls: var Implications; symBase: int; n: int) =
+func innerWork(impls: var Implications; symBase: int; n: int) =
   for i in 0 ..< n:
     impls.add always(SymId(uint32(symBase + i)))
 

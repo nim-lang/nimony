@@ -13,15 +13,15 @@ import std/[syncio]
 type Holder = ref object
   cb: proc(): float {.closure.}
 
-proc makeVar(): Holder =
+func makeVar(): Holder =
   var startX, startY: float   # multi-name var, both captured, empty init
   startX = 1.5
   startY = 2.5
-  result = Holder(cb: proc(): float {.closure.} = startX + startY)
+  result = Holder(cb: func(): float {.closure.} = startX + startY)
 
-proc makeLet(a: float): Holder =
+func makeLet(a: float): Holder =
   let p, q: float = a         # multi-name let, both captured
-  result = Holder(cb: proc(): float {.closure.} = p + q)
+  result = Holder(cb: func(): float {.closure.} = p + q)
 
 let hv = makeVar()
 echo hv.cb()

@@ -1,6 +1,6 @@
 {.emit: "int s = 12;".}
 
-proc foo =
+func foo =
   var s = 12
   {.emit: [s, " = ", 3, ";"].}
 

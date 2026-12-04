@@ -1,8 +1,8 @@
 import std/[syncio, assertions]
 
-proc getStr(s: string): string = s
+func getStr(s: string): string = s
 
-proc bump(s: var int; v: string): string =
+func bump(s: var int; v: string): string =
   inc s
   result = v
 

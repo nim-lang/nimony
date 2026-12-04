@@ -31,4 +31,4 @@ proc getOrDefault*[T](opt: Option[T]; default: T): T =
   of None():
     result = default
 
-proc flipErr*(msg: string): Flip = Err(msg: msg)
+func flipErr*(msg: string): Flip = Err(msg: msg)

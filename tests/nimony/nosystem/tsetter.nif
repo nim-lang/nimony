@@ -8,14 +8,14 @@
  (type@9,2 :Foo.0.~4 . .
   (pragmas)
   (object@2 .))
- (proc@,4 :bar=.0.@5 . . .
+ (func@,4 :bar=.0.@5 . . .
   (params@B
    (param@1 :x.0 . . Foo.0.@3 .)
    (param@9 :y.0 . .
     (i@3 64).)). . .
   (stmts@U
    (discard .)))
- (proc@,5 :\5B\5D=.0.@5 . . .
+ (func@,5 :\5B\5D=.0.@5 . . .
   (params@A
    (param@1 :x.1 . . Foo.0.@3 .)
    (param@9 :y.1 . .

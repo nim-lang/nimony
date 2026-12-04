@@ -36,7 +36,7 @@ assert e == true
 var bar2 = bar
 assert bar2.x == true
 
-proc fx(x: Foo): Foo =
+func fx(x: Foo): Foo =
   let s = x
   return s
 

@@ -5,7 +5,7 @@ type
     data*: int
     onChange*: owned nil proc () {.closure.}
 
-proc len*(n: nil Node): int =
+func len*(n: nil Node): int =
   result = 0
   var it = n
   while it != nil:

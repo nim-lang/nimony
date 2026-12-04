@@ -35,7 +35,7 @@ type
   Own = enum
     o1, o2
 
-proc `$`(x: Own): string = "own"
+func `$`(x: Own): string = "own"
 
 echo $warm
 echo $o2
@@ -44,7 +44,7 @@ echo k
 proc inner =
   type Inner = enum
     p, q
-  proc `$`(x: Inner): string = "inner"
+  func `$`(x: Inner): string = "inner"
   echo $q
 inner()
 # a checked generic binds `$` at its definition: the built-in one

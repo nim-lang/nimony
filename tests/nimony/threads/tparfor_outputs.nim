@@ -3,7 +3,7 @@
 ## reads of the element written and of inputs at any index.
 import std / [parfor, syncio]
 
-proc bump(x: var int) = inc x
+func bump(x: var int) = inc x
 
 proc main =
   const N = 100_000

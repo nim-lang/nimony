@@ -15,7 +15,7 @@ const
 
 proc cAbs(x: cint): cint {.cdecl, importc: "abs", used.}
 
-proc unusedHelper() {.used.} =
+func unusedHelper() {.used.} =
   discard
 
 var unusedGlobal {.used.} = 42

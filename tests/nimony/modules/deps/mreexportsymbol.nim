@@ -2,6 +2,6 @@
 import mreexportsymbol_source as owners
 
 type Stream* = owners.Conn
-proc open*(): Stream = owners.newConn()
+func open*(): Stream = owners.newConn()
 
 export owners.value

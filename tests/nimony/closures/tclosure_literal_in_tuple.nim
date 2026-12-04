@@ -4,7 +4,7 @@ import std/syncio
 
 proc main() =
   var pre = 3
-  let cl = proc (x: int): int {.closure.} = x + pre
+  let cl = func (x: int): int {.closure.} = x + pre
   let t = (cl, 1)
   echo t[1], " ", t[0](4)
   let n = (f: cl, k: 2)
@@ -14,7 +14,7 @@ proc main() =
   # `addr` builds `ptr` of the literal's proc type
   var cl2 = cl
   let p = addr cl2
-  var g = proc (n: int): int =
+  var g = func (n: int): int =
     var s = 0
     for i in 0 ..< n: s += i
     s

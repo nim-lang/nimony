@@ -23,12 +23,12 @@ type
     onArg: proc (level: int) {.closure.}
     onArgs: proc (study: string; series: int) {.closure.}
 
-proc newState(): State =
+func newState(): State =
   ## Every closure field is not-nil, so the constructor owes each one a value;
   ## each builder below then overwrites the single field it is about.
-  State(onZero: proc () {.closure.} = discard,
-        onArg: proc (level: int) {.closure.} = discard,
-        onArgs: proc (study: string; series: int) {.closure.} = discard)
+  State(onZero: func () {.closure.} = discard,
+        onArg: func (level: int) {.closure.} = discard,
+        onArgs: func (study: string; series: int) {.closure.} = discard)
 
 # --- control: field called from a PLAIN proc (state is a real param, not
 # captured — getType already types the ddot). Guards against an over-fix.

@@ -39,7 +39,7 @@ proc f[T](x: T) = g(x)
 proc `=destroy`[T](h: var Outer[T]) {.sideEffect.} = f(h.v)
 proc `=wasMoved`[T](h: var Outer[T]) = discard
 
-proc main =
+func main =
   var o {.used.} = Outer[int](v: 3)
 main()
 useHolder()

@@ -13,9 +13,9 @@ type
 
 var destroyed = 0
 proc `=destroy`(cell: CellObj) = inc destroyed
-proc `=wasMoved`(cell: var CellObj) = cell.id = 0
+func `=wasMoved`(cell: var CellObj) = cell.id = 0
 
-proc keep(p: sink pointer) = discard
+func keep(p: sink pointer) = discard
 
 proc main() =
   block:

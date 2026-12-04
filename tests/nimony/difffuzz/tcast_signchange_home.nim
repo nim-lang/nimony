@@ -7,16 +7,16 @@ type V = object
   x, y: float64
   n: uint32
 
-proc h0(q0: float64; q1: V; q2: uint32): V =
+func h0(q0: float64; q1: V; q2: uint32): V =
   V(x: 1e300, y: ((q0 / q0) / q0), n: ((q1.n or 0x00000001'u32) - (q2 xor q2)))
 
-proc h1(q0: float32; q1: int32): float32 =
+func h1(q0: float32; q1: int32): float32 =
   float32(((not 0x00000005'u32) + 0x00008000'u32))
 
-proc h2(q0: uint64; q1: uint32): uint64 =
+func h2(q0: uint64; q1: uint32): uint64 =
   ((q0 - (0x7FFFFFFFFFFFFFFF'u64 or 0x0000000100000000'u64)) xor (q0 shl ((0x00000000000000FF'u64 or q0) and 63'u64)))
 
-proc h3(q0: float32; q1: int32): float32 =
+func h3(q0: float32; q1: int32): float32 =
   (if ((if true: (2147483648'i64) else: (-1'i64)) != (2147483648'i64)): float32((2.5 / cast[float64](0x000FFFFFFFFFFFFF'u64))) else: q0)
 
 proc t11(p0: uint64; p1: float64; p2: uint32; p3: float32; p4: int32) =

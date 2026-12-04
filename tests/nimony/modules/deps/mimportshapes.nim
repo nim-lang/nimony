@@ -29,7 +29,7 @@ template defineDoubler() {.untyped.} =
   ## Named `doubler.1` (local layout) it was absent from that index, and a
   ## native build of an importer could not resolve the call this module's own
   ## init makes to it.
-  proc doubler(a: int): int =
+  func doubler(a: int): int =
     result = a * 2
   echo "doubled: ", doubler(21)
 
@@ -47,7 +47,7 @@ template defineAnswer() =
 
 defineAnswer()
 
-proc theAnswer*(): int = answer
+func theAnswer*(): int = answer
 
 template defineInWhen(flag: untyped) {.untyped.} =
   ## A gensym'd `var` in a branch of a `when`: expanded here it is a

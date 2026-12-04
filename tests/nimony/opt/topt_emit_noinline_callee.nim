@@ -3,10 +3,10 @@
 
 import std/syncio
 
-proc setP(p: ptr int) {.noinline.} =
+func setP(p: ptr int) {.noinline.} =
   {.emit: ["*", p, " = 50;"].}
 
-proc reader(): int {.noinline.} =
+func reader(): int {.noinline.} =
   var x = 1
   let a = x
   setP(addr x)

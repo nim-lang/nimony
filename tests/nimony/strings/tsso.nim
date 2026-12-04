@@ -5,7 +5,7 @@ import std / [syncio, assertions, strutils]
 
 # ---- len ----
 
-proc testLen() =
+func testLen() =
   var s = ""
   assert s.len == 0
   s = "hello"
@@ -26,7 +26,7 @@ echo "len ok"
 
 # ---- add char ----
 
-proc testAddChar() =
+func testAddChar() =
   var s = ""
   s.add 'a'
   s.add 'b'
@@ -58,7 +58,7 @@ echo "add char ok"
 
 # ---- add str ----
 
-proc testAddStr() =
+func testAddStr() =
   var s = "hello"
   s.add " world"
   assert s.len == 11
@@ -70,7 +70,7 @@ echo "add str ok"
 
 # ---- equality ----
 
-proc testEq() =
+func testEq() =
   # short strings
   assert "hello" == "hello"
   assert not ("hello" == "world")
@@ -83,7 +83,7 @@ echo "equality ok"
 
 # ---- concatenation ----
 
-proc testConcat() =
+func testConcat() =
   # short result
   var c = "foo" & "bar"
   assert c.len == 6
@@ -99,7 +99,7 @@ echo "concat ok"
 
 # ---- startsWith ----
 
-proc testStartsWith() =
+func testStartsWith() =
   # empty prefix always matches
   assert "hello".startsWith("")
   assert "".startsWith("")

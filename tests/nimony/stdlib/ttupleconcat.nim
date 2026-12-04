@@ -36,7 +36,7 @@ assert greet(("hi ", p)) == "hi Ann"
 
 # `&` is a template: the constructor's elements are evaluated once each, in
 # order, without materializing the tuple.
-proc next(c: var int): int =
+func next(c: var int): int =
   inc c
   c
 var c = 0

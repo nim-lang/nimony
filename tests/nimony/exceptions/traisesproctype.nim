@@ -15,7 +15,7 @@ import raiseslib
 
 type LocalFn = proc (x: int): int {.raises.}
 
-proc localInt(x: int): int {.raises.} =
+func localInt(x: int): int {.raises.} =
   if x < 0: raise SyntaxError
   result = x * 2
 

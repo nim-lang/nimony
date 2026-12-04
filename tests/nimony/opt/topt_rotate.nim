@@ -21,14 +21,14 @@ import std/[syncio, cmdline]
 type Obj = object
   f: int
 
-proc zeroTrip(p: ptr Obj; n: int): int {.noinline.} =
+func zeroTrip(p: ptr Obj; n: int): int {.noinline.} =
   result = 0
   var i = 0
   while i < n:
     result += p.f
     inc i
 
-proc exitFirst(p: ptr Obj; n: int): int {.noinline.} =
+func exitFirst(p: ptr Obj; n: int): int {.noinline.} =
   result = 0
   var i = 0
   while i < n:
@@ -36,7 +36,7 @@ proc exitFirst(p: ptr Obj; n: int): int {.noinline.} =
     result += p.f
     inc i
 
-proc withContinue(n: int): int {.noinline.} =
+func withContinue(n: int): int {.noinline.} =
   result = 0
   var i = 0
   while i < n:
@@ -45,44 +45,44 @@ proc withContinue(n: int): int {.noinline.} =
     if i == 7: break
     result += i
 
-proc letInCond(n: int): int {.noinline.} =
+func letInCond(n: int): int {.noinline.} =
   result = 0
   var x = n
   while (let s = x; s > 0):
     result += s
     dec x
 
-proc below(i, n: int): bool {.noinline.} = i < n
+func below(i, n: int): bool {.noinline.} = i < n
 
-proc callInCond(n: int): int {.noinline.} =
+func callInCond(n: int): int {.noinline.} =
   result = 0
   var i = 0
   while below(i, n):
     result += i
     inc i
 
-proc floatLt(n: float): int {.noinline.} =
+func floatLt(n: float): int {.noinline.} =
   result = 0
   var x = 0.0
   while x < n:
     x += 1.0
     inc result
 
-proc floatLe(n: float): int {.noinline.} =
+func floatLe(n: float): int {.noinline.} =
   result = 0
   var x = 0.0
   while x <= n:
     x += 1.0
     inc result
 
-proc floatEq(x: float): int {.noinline.} =
+func floatEq(x: float): int {.noinline.} =
   result = 0
   var y = x
   while y == x:
     inc result
     if result == 3: y = x + 1.0
 
-proc floatNeq(start: float): int {.noinline.} =
+func floatNeq(start: float): int {.noinline.} =
   result = 0
   var x = start
   while x != 3.0:

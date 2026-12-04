@@ -18,17 +18,17 @@ type
 
 var destroyed = 0
 
-proc `=wasMoved`(x: var Payload) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var Payload) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(v: Payload) {.sideEffect.} =
   destroyed = destroyed + 1
 
-proc mkNode(id: int): Node {.raises.} =
+func mkNode(id: int): Node {.raises.} =
   result = Node(p: Payload(id: id))
 
-proc wrap(h: Holder): Node {.raises.} =
+func wrap(h: Holder): Node {.raises.} =
   result = Node(p: Payload(id: h.p.id))
 
-proc consumeDirect(): Node {.raises.} =
+func consumeDirect(): Node {.raises.} =
   # raising call directly in `result =` position
   result = mkNode(1)
 

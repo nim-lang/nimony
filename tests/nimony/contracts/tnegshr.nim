@@ -4,7 +4,7 @@
 {.feature: "staticContracts".}
 import std/syncio
 
-proc facts(): int =
+func facts(): int =
   {.assert: (-1) shr 1 == -1.}
   {.assert: ((-1) shr 1) <= (-1).}
   {.assert: (-7) shr 1 == -4.}

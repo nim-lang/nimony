@@ -4,5 +4,5 @@ type
   Widget* = ref object
     cb*: proc () {.closure.}
 
-proc makeWidget*(): Widget =
+func makeWidget*(): Widget =
   result = Widget(cb: proc () {.closure.} = echo "cb")

@@ -5,7 +5,7 @@ import std/private/ospaths2 except normalizePath
 import std/pathnorm
 
 
-proc normalizePath2(path: Path; dirSep = DirSep): Path =
+func normalizePath2(path: Path; dirSep = DirSep): Path =
   result = path(pathnorm.normalizePath($path, dirSep))
 
 # func joinPath(parts: varargs[Path]): Path =
@@ -183,7 +183,7 @@ block splitFile:
       assert lastPathPart(path(r"foo\bar.txt")) == path"bar.txt"
       assert lastPathPart(path(r"foo\")) == path"foo"
 
-  proc canon(x: string): Path =
+  func canon(x: string): Path =
     result = normalizePath2(path(x), '/')
   assert canon"/foo/../bar" == path"/bar"
   assert canon"foo/../bar" == path"bar"

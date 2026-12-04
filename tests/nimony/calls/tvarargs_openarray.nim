@@ -5,7 +5,7 @@ proc count[T](items: varargs[T]): int = items.len
 
 proc last[T](items: varargs[T]): T = items[items.len - 1]
 
-proc countStrings(items: varargs[string, `$`]): int = items.len
+func countStrings(items: varargs[string, `$`]): int = items.len
 
 proc withTail(items: varargs[int]; tail: int): int =
   result = tail
@@ -59,15 +59,15 @@ assert total(@[1, 2, 3]) == 6
 assert total([1, 2, 3]) == 6
 assert total([]) == 0
 
-proc lenOf(items: openArray[int]): int = items.len
-proc forwardToOpenArray(items: varargs[int]): int = lenOf(items)
+func lenOf(items: openArray[int]): int = items.len
+func forwardToOpenArray(items: varargs[int]): int = lenOf(items)
 
 # a `varargs` parameter passed on to a non-generic `openArray` (llms#486)
 assert forwardToOpenArray(1, 2) == 2
 
-proc pick(x: openArray[int]): string = "oa"
-proc pick(x: varargs[int]): string = "va"
-proc forwardPick(xs: varargs[int]): string = pick(xs)
+func pick(x: openArray[int]): string = "oa"
+func pick(x: varargs[int]): string = "va"
+func forwardPick(xs: varargs[int]): string = pick(xs)
 
 # the `varargs` overload still takes a forwarded `varargs` parameter
 assert forwardPick(1, 2) == "va"

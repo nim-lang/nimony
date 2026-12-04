@@ -5,10 +5,10 @@
 # SPLICED into the importer's generated code, which is what makes the
 # importer's codegen depend on this file (nim-lang/nimony#1897).
 
-proc bump*(x: int): int {.inline.} =
+func bump*(x: int): int {.inline.} =
   x + 1
 
-proc scaled*(x: int): int =
+func scaled*(x: int): int =
   ## NOT inline, and big enough that no inliner takes it: the `body-dep` phase
   ## edits the factor and expects only this module's code to be regenerated.
   var acc = 0

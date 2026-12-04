@@ -14,7 +14,7 @@ type
     p: Payload
     note: int
 
-proc mk(s: string): Payload = Payload(items: @[s, s & s])
+func mk(s: string): Payload = Payload(items: @[s, s & s])
 
 var created = 0
 var destroyed = 0
@@ -25,7 +25,7 @@ type
 
 proc `=destroy`(c: Counted) {.sideEffect.} =
   if c.x != 0: inc destroyed
-proc `=wasMoved`(c: var Counted) = c.x = 0
+func `=wasMoved`(c: var Counted) = c.x = 0
 proc `=dup`(c: Counted): Counted {.error.}
 proc `=copy`(a: var Counted; b: Counted) {.error.}
 

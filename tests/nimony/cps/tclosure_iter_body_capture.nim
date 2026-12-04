@@ -23,7 +23,7 @@ iterator countup(a, b: int): int {.closure.} =
 
 proc outer() =
   var sum = 0
-  proc accumulate(x: int) {.closure.} =
+  func accumulate(x: int) {.closure.} =
     sum += x
   for x in countup(1, 5):
     accumulate(x)

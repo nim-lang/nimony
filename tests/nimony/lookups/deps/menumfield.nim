@@ -1,7 +1,7 @@
 type Foo* = enum
   cmdEnd
 
-proc useFoo() =
+func useFoo() =
   let a1 = cmdEnd
   let a2 {.used.}: Foo = a1
   let b1 = Foo.cmdEnd

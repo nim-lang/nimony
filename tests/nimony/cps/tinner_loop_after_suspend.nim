@@ -6,7 +6,7 @@ import std/syncio
 # it met into a jump to `loopHeads[^1]`. The inner loop then ran exactly one
 # iteration per outer round and jumped back to the outer loop's head state.
 
-proc ping() {.passive.} = discard
+func ping() {.passive.} = discard
 
 # the issue's own repro
 var got = 0
@@ -27,7 +27,7 @@ echo got
 
 # a source-level `continue` in the inner loop keeps working next to the
 # back-edge the inner loop owns
-proc withContinue(): int {.passive.} =
+func withContinue(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -42,7 +42,7 @@ proc withContinue(): int {.passive.} =
 echo withContinue()
 
 # ... and so does a `break` out of it
-proc withBreak(): int {.passive.} =
+func withBreak(): int {.passive.} =
   result = 0
   var round = 0
   while round < 3:
@@ -57,7 +57,7 @@ proc withBreak(): int {.passive.} =
 echo withBreak()
 
 # two inner loops in sequence: each needs a back-edge of its own
-proc twoLoops(): int {.passive.} =
+func twoLoops(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -75,7 +75,7 @@ proc twoLoops(): int {.passive.} =
 echo twoLoops()
 
 # nesting: the innermost `continue` belongs to the innermost loop
-proc nested(): int {.passive.} =
+func nested(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -93,7 +93,7 @@ echo nested()
 
 # the inner loop suspends too, so it is a state machine of its own: this
 # shape already worked and must stay working
-proc bothSuspend(): int {.passive.} =
+func bothSuspend(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -109,7 +109,7 @@ echo bothSuspend()
 
 # the loop construct is irrelevant to the bug — `for` lowers to the same
 # `(loop ...)` construct, so it needs a back-edge of its own just the same
-proc forRange(): int {.passive.} =
+func forRange(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -132,7 +132,7 @@ proc forSeq(): int {.passive.} =
 
 echo forSeq()
 
-proc forWithJumps(): int {.passive.} =
+func forWithJumps(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:
@@ -153,7 +153,7 @@ iterator counter(n: int): int {.closure.} =
     yield i
     i = i + 1
 
-proc forCoro(): int {.passive.} =
+func forCoro(): int {.passive.} =
   result = 0
   var round = 0
   while round < 2:

@@ -15,10 +15,10 @@ proc localImportc() =
 
 proc localBody() =
   var calls = 0
-  proc ignore(f: cstring) {.varargs.} = discard
+  func ignore(f: cstring) {.varargs.} = discard
   ignore("x", 2)
   inc calls
-  let lit = proc (f: cstring) {.varargs.} = discard
+  let lit = func (f: cstring) {.varargs.} = discard
   lit("y", 3)
   inc calls
   echo "local body ", calls

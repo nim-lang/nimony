@@ -24,7 +24,7 @@ import std / syncio
 
 var gMode = 2
 
-proc pass(): int {.passive.} =
+func pass(): int {.passive.} =
   result = 1
 
 proc ensure(): int {.passive.} =

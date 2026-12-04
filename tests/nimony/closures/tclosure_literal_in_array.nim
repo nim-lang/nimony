@@ -2,21 +2,21 @@
 # type (`itertype` for a closure iterator).
 import std/syncio
 
-let cl = proc (x: int): int {.closure.} = x + 1
+let cl = func (x: int): int {.closure.} = x + 1
 let a = [cl]
 echo a.len, " ", a[0](4)
 
 proc main() =
   var pre = 3
-  let b = [proc (x: int): int {.closure.} = x + pre]
+  let b = [func (x: int): int {.closure.} = x + pre]
   echo b.len, " ", b[0](4)
   let c = [b[0], b[0]]
   echo c[1](5)
   # a named closure, and a nimcall literal whose body has a loop
-  proc f(x: int): int {.closure.} = x + pre
+  func f(x: int): int {.closure.} = x + pre
   let e = [f]
   echo e[0](4)
-  let g = [proc (n: int): int =
+  let g = [func (n: int): int =
     var s = 0
     for i in 0 ..< n: s += i
     s]

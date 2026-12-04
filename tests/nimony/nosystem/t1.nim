@@ -31,15 +31,15 @@ type
 
 proc `+`*(x, y: int): int {.magic: "AddI".}
 
-proc foo(x: int; y: string): int =
+func foo(x: int; y: string): int =
   var x {.used.} = "abc"
   result = 4
 
-proc overloaded() =
+func overloaded() =
   let someInt {.used.} = `+`(23, 90)
   discard foo(34+56, "xyz")
 
-proc overloaded(s: string) =
+func overloaded(s: string) =
   discard "with string parameter"
 
 type
@@ -57,13 +57,13 @@ overloaded("abc")
 "abc".overloaded
 "abc".overloaded()
 
-proc discardable(x: int): int {.discardable.} =
+func discardable(x: int): int {.discardable.} =
   result = x + 7
 
 discardable(123)
 discard discardable(123)
 
-proc foo_block* =
+func foo_block* =
   var x = 12
   x = 3
 
@@ -86,17 +86,17 @@ proc foo_block* =
     block lab2:
       break late
 
-proc testPragmaInline*() {.inline.} =
+func testPragmaInline*() {.inline.} =
   let data {.used.} = 1
 
 proc `==`*(x, y: int): bool {.magic: "EqI".}
 
-proc whileStmt =
+func whileStmt =
   while 1 == 2:
     var s {.used.} = 12
     break
 
-proc ifExpr(): int =
+func ifExpr(): int =
   let x =
     if 1 == 1:
       123
@@ -135,7 +135,7 @@ let s: float = Inf
 
 proc `[]`*[I;T](a: T; i: I): T {.magic: "ArrGet".}
 
-proc foo2 =
+func foo2 =
   var x = [1, 2, 3]
   let m {.used.} = x[1]
 
@@ -156,7 +156,7 @@ type
     Red5 = "456", Blue5 = 5, Green5 = (7, "r3")
 
 
-proc fooColor =
+func fooColor =
   var x = Red1
   case x
   of Red1:

@@ -11,9 +11,9 @@
 import std/[syncio, socket, asyncio, ioring]
 
 proc takeSocket(s: sink Socket) = discard s.buffered
-proc takeFile(f: sink asyncio.File) = discard f.rlen
+func takeFile(f: sink asyncio.File) = discard f.rlen
 
-proc newFile(): asyncio.File =
+func newFile(): asyncio.File =
   asyncio.File(fd: -1, deadline: never, rbuf: newSeq[char](asyncio.ReadChunk), rlen: 0, rpos: 0)
 
 proc sockets() =
@@ -28,12 +28,12 @@ proc socketMoves() =
     s.scratch(4096)[0] = 'x'
     takeSocket(move s)
 
-proc files() =
+func files() =
   for i in 0 ..< 100:
     var f = newFile()
     discard f.rlen
 
-proc fileMoves() =
+func fileMoves() =
   for i in 0 ..< 100:
     var f = newFile()
     takeFile(move f)

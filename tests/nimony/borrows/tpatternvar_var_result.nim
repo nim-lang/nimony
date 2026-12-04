@@ -21,7 +21,7 @@ type
     of GBranch:
       child: array[2, nil Box[T]]
 
-proc getNode(n: Node): Node = n
+func getNode(n: Node): Node = n
 
 proc value(n: Node): var int =
   case n

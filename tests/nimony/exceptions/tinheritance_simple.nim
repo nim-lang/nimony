@@ -8,7 +8,7 @@ type
     extra: int
 
 # Should be able to raise DerivedError in a function that declares raises: BaseError
-proc foo(): int {.raises: BaseError.} =
+func foo(): int {.raises: BaseError.} =
   var e = DerivedError(value: 1, extra: 2)
   raise e
   result = 0

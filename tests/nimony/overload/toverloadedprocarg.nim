@@ -2,8 +2,8 @@
 # unique overload whose signature matches the parameter type. nim-lang/nimony#1973
 import std/syncio
 
-proc combine(a, b: int): int = a * b
-proc combine(a, b: string): int = a.len + b.len
+func combine(a, b: int): int = a * b
+func combine(a, b: string): int = a.len + b.len
 
 proc applyInt(f: proc (a, b: int): int): int = f(6, 7)
 proc applyStr(f: proc (a, b: string): int): int = f("ab", "cde")

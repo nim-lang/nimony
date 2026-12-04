@@ -10,7 +10,7 @@ type
   Other = object
     m: float
 
-proc value(o: Other): float = o.m
+func value(o: Other): float = o.m
 
 template make(T: untyped) {.untyped.} =
   let x = T(value: 1.0)

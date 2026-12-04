@@ -1,4 +1,4 @@
-proc helper(): seq[int] = @[4, 5]
+func helper(): seq[int] = @[4, 5]
 
 proc ones[T](n: int): seq[T] =
   result = @[]

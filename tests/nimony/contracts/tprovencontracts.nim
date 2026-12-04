@@ -11,57 +11,57 @@
 
 import std/assertions
 
-proc needsPositive(x: int) {.requires: x > 0.} =
+func needsPositive(x: int) {.requires: x > 0.} =
   discard x
 
-proc literals =
+func literals =
   needsPositive(2)
   needsPositive(high(int))
 
-proc fromAGuard(y: int) =
+func fromAGuard(y: int) =
   if y > 0:
     needsPositive(y)
 
-proc fromAnEqualityGuard(y: int) =
+func fromAnEqualityGuard(y: int) =
   if y == 7:
     needsPositive(y)
 
-proc fromALocal =
+func fromALocal =
   let y = 5
   needsPositive(y)
 
-proc seqIndexUnderAGuard(s: seq[int]; i: int): int =
+func seqIndexUnderAGuard(s: seq[int]; i: int): int =
   result = 0
   if i >= 0 and i < s.len:
     result = s[i]
 
-proc seqIndexInAForLoop(s: seq[int]): int =
+func seqIndexInAForLoop(s: seq[int]): int =
   result = 0
   for i in 0 ..< s.len:
     result = result + s[i]
 
-proc stringIndexInAForLoop(s: string): int =
+func stringIndexInAForLoop(s: string): int =
   result = 0
   for i in 0 ..< s.len:
     result = result + ord(s[i])
 
-proc openArrayIndexInAForLoop(s: openArray[int]): int =
+func openArrayIndexInAForLoop(s: openArray[int]): int =
   result = 0
   for i in 0 ..< s.len:
     result = result + s[i]
 
-proc inclusiveRange(s: seq[int]): int =
+func inclusiveRange(s: seq[int]): int =
   result = 0
   for i in 0 .. s.len - 1:
     result = result + s[i]
 
-proc elementWritesKeepTheBound(s: var seq[int]) =
+func elementWritesKeepTheBound(s: var seq[int]) =
   # writing elements leaves `s.len` alone, so the bound read at loop entry
   # still describes it (#2765)
   for i in 0 ..< s.len:
     s[i] = s[i] + 1
 
-proc contractIsAssumedInTheBody(x: int) {.requires: x > 0.} =
+func contractIsAssumedInTheBody(x: int) {.requires: x > 0.} =
   # A body may assume its own precondition: every call site had to discharge it.
   needsPositive(x)
 
@@ -79,7 +79,7 @@ elementWritesKeepTheBound(bumped)
 assert bumped == @[2, 3]
 contractIsAssumedInTheBody(1)
 
-proc ensuresCarriesToTheCallSite(s: string; q: seq[int]): int =
+func ensuresCarriesToTheCallSite(s: string; q: seq[int]): int =
   # `len` states `0 <= result` with a pragma rather than with a `Natural` return
   # type: the type would change what `var x = len(s)` infers, the pragma only
   # states the fact. `assumeEnsures` reads it at the call site.

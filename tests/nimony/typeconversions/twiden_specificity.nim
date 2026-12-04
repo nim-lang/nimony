@@ -17,8 +17,8 @@ var u32 = 4'u32
 assert typeof(u8 + u32) is uint32
 
 # An overload set with two candidates the argument widens to: the narrower wins.
-proc pick(x: int32): string = "int32"
-proc pick(x: int64): string = "int64"
+func pick(x: int32): string = "int32"
+func pick(x: int64): string = "int64"
 echo pick(5'i8)
 echo pick(5'i16)
 echo pick(5'i64)

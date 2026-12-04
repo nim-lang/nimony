@@ -3,6 +3,6 @@
 # for a not-nil `T` an error -- but a `cast` says "this representation, on my
 # head", the standing `addr` has. `io_uring.prepRw` hands C its NULL addr
 # exactly this way, so taking it away would leave no way to write one.
-proc take(p: pointer) = discard
+func take(p: pointer) = discard
 
 take(cast[pointer](nil))

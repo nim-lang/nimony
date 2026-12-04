@@ -14,10 +14,10 @@ block: # issue #24080, longer string
   b = a.s
   assert b == "ab"
 
-proc f(): seq[int] =
+func f(): seq[int] =
   @[1, 2, 3]
 
-proc main(cond: bool) =
+func main(cond: bool) =
   var a, b: seq[seq[int]] = @[]
   var x = f()
   if cond:
@@ -31,7 +31,7 @@ proc main(cond: bool) =
 main(false)
 
 
-proc tfor(cond: bool) =
+func tfor(cond: bool) =
   var a, b: seq[seq[int]] = @[]
 
   var x = f()
@@ -79,10 +79,10 @@ type
         leafError: string
     input: string
 
-proc ret(input: string, lefterr, righterr: Error): Error =
+func ret(input: string, lefterr, righterr: Error): Error =
   result = Error(kind: Branch, left: lefterr, right: righterr, input: input)
 
-proc parser() =
+func parser() =
   var rerrors: Error
   let lerrors = Error(
     kind: Leaf,
@@ -130,10 +130,10 @@ type
   PNode = ref object
     discard
 
-proc genAddrOf(n: PNode) =
+func genAddrOf(n: PNode) =
   assert n != nil, "moved?!"
 
-proc atomicClosureOp =
+func atomicClosureOp =
   let x = PNode()
 
   genAddrOf:
@@ -148,7 +148,7 @@ proc atomicClosureOp =
 atomicClosureOp()
 
 # misc
-proc smoltest(x: bool): bool =
+func smoltest(x: bool): bool =
   result = false
   while true:
     if true: return x
@@ -166,31 +166,31 @@ type
   TestTestObj = object of RootObj
     bar: TestObj
 
-proc `=wasMoved`(x: var TestTestObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var TestTestObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: TestTestObj) {.sideEffect.} =
   echo "Destructor for TestTestObj"
   let test {.used.} = Test2(foo: TestObj())
 
-proc testCaseT() =
+func testCaseT() =
   let tt1 {.used.} = TestTestObj(bar: TestObj())
 
 
-proc mainxx() =
+func mainxx() =
   testCaseT()
 
 mainxx()
 
 
 
-proc takeSink(x: sink string): bool = true
+func takeSink(x: sink string): bool = true
 
-proc b(x: sink string): string =
+func b(x: sink string): string =
   if takeSink(x):
     return x & "abc"
   else:
     result = ""
 
-proc bbb(inp: string) =
+func bbb(inp: string) =
   let y = inp & "xyz"
   assert b(y) == "123xyzabc"
 

@@ -13,7 +13,7 @@
 
 import std/syncio
 
-proc ltSum(k: int): int {.noinline.} =
+func ltSum(k: int): int {.noinline.} =
   var arr = default(array[100, int])
   for i in 0..<100:
     arr[i] = i * k                   # counter read as a value: stays
@@ -21,7 +21,7 @@ proc ltSum(k: int): int {.noinline.} =
   for i in 0..<100:
     result += arr[i]                 # only indexes: counter removed
 
-proc leSum(k: int): int {.noinline.} =
+func leSum(k: int): int {.noinline.} =
   var arr = default(array[50, int])
   for i in 0..49:
     arr[i] = k
@@ -29,7 +29,7 @@ proc leSum(k: int): int {.noinline.} =
   for i in 0..49:                    # `le` test
     result += arr[i]
 
-proc neqSum(k: int): int {.noinline.} =
+func neqSum(k: int): int {.noinline.} =
   var arr = default(array[20, int])
   var i = 0
   while i != 20:
@@ -41,7 +41,7 @@ proc neqSum(k: int): int {.noinline.} =
     result += arr[j]
     inc j
 
-proc twoArrays(k: int): int {.noinline.} =
+func twoArrays(k: int): int {.noinline.} =
   var a = default(array[30, int])
   var b = default(array[30, int])
   for i in 0..<30:
@@ -52,7 +52,7 @@ proc twoArrays(k: int): int {.noinline.} =
   for i in 0..<30:
     result += b[i]
 
-proc usedAfter(k: int): int {.noinline.} =
+func usedAfter(k: int): int {.noinline.} =
   var arr = default(array[10, int])
   var i = 0
   while i < 10:
@@ -60,7 +60,7 @@ proc usedAfter(k: int): int {.noinline.} =
     inc i
   result = i + arr[9]                # the counter's final value is read
 
-proc zeroTrip(k: int): int {.noinline.} =
+func zeroTrip(k: int): int {.noinline.} =
   var arr = default(array[10, int])
   result = k
   var i = 10

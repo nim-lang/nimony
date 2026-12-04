@@ -1,6 +1,6 @@
 import std / [syncio, assertions]
 
-proc sort(a: var openArray[int]) =
+func sort(a: var openArray[int]) =
   var n = a.len
   while true:
     var swapped = false
@@ -23,7 +23,7 @@ while i < x.len:
 
 # issue #1349
 # tests if procs can assign a value to var openArray parameter element
-proc fill(a: var openArray[int], x: int) =
+func fill(a: var openArray[int], x: int) =
   for i in 0 ..< a.len:
     a[i] = x
 
@@ -33,25 +33,25 @@ block:
   for i in x:
     echo i
 
-proc foo(x: openArray[int]) =
+func foo(x: openArray[int]) =
   assert x.low == 0
   assert x.high == 2
 
 foo([1, 2, 3])
 
-proc empty1(args: openArray[int]) =
+func empty1(args: openArray[int]) =
   assert args.len == 0
 
 empty1([])
 empty1(@[])
 
-proc execProcess*(
+func execProcess*(
     args: openArray[int] = []) =
   discard
 
 execProcess()
 
-proc execProcess2*(
+func execProcess2*(
     args: openArray[int] = @[]) =
   discard
 
@@ -95,9 +95,9 @@ block:
 # has to be passed by reference — inlined or not, called directly or through a
 # proc variable. Reading the characters back is not a reliable check (a dead
 # frame often still holds them), the address is.
-proc head(s: string): openArray[char] = s.toOpenArray(0, 1)
+func head(s: string): openArray[char] = s.toOpenArray(0, 1)
 
-proc headAt(s: string; at: int): openArray[char] {.noinline.} =
+func headAt(s: string; at: int): openArray[char] {.noinline.} =
   result = s.toOpenArray(at, at + 1)
 
 proc viewsOfByValueParams =

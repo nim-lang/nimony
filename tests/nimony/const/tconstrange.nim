@@ -3,9 +3,9 @@ import std/syncio
 type
   D = distinct int
   R = range[0..10]
-proc g(): range[0..10] = 4
-proc g2(): R = 7
-proc g3(): range['a'..'z'] = 'q'
+func g(): range[0..10] = 4
+func g2(): R = 7
+func g3(): range['a'..'z'] = 'q'
 const c = g()
 const c2 = g2()
 const c3 = g3()

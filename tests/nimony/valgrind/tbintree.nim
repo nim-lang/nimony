@@ -5,7 +5,7 @@ type
     le, ri: nil BinaryTree
     data: string
 
-proc newNode*(data: sink string): BinaryTree = BinaryTree(data: data)
+func newNode*(data: sink string): BinaryTree = BinaryTree(data: data)
 
 proc append*(root: var nil BinaryTree; n: BinaryTree) =
   # insert a node into the tree

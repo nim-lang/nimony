@@ -24,7 +24,7 @@ proc ptrCopy(d, s: ptr UncheckedArray[int32]; lo, hi: int) =
     d[i] = s[i]
     inc i
 
-proc seqCopy(dst: var seq[int32]; src: seq[int32]) =
+func seqCopy(dst: var seq[int32]; src: seq[int32]) =
   for i in 0 ..< src.len: dst[i] = src[i]
 
 echo localArrays()

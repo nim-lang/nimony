@@ -15,7 +15,7 @@ proc pingpong*() {.passive.} =
   innerStep()
   echo "pong"
 
-proc addUp*(a, b: int): int {.passive.} =
+func addUp*(a, b: int): int {.passive.} =
   return a + b
 
 # `.passive` methods whose overrides live in another module. A call site

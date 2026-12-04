@@ -34,7 +34,7 @@ try: nestedFinally()
 except: discard
 
 
-proc raiser {.raises: ref Exception.} =
+func raiser {.raises: ref Exception.} =
   raise KeyExc(msg: "bad")
 
 proc tryFinallyPropagates {.raises: ref Exception.} =

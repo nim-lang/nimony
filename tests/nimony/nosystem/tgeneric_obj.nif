@@ -109,7 +109,7 @@
   (params@F). . .
   (stmts@2,1
    (break .)))
- (proc@,h :foo.0.@5 . . .
+ (func@,h :foo.0.@5 . . .
   (params@8
    (param@1 :x.2 . .
     (i@3 64).)
@@ -122,7 +122,7 @@
    (asgn@7,1 result.0 4@2)
    (asgn@2,2 x.5 "34"@2)
    (ret@4,2 result.0)))
- (proc@,m :overloaded.0.@5 . . .
+ (func@,m :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
    (let@C :someInt.0~8 .

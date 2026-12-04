@@ -12,14 +12,14 @@ proc bothProcs*[T: proc](a, b: T): bool = true
 proc oneProc*[T: proc](a: T): int = 7
 proc oneIter*[T: iterator](a: T): int = 9
 
-proc plain(x: int) = discard
+func plain(x: int) = discard
 
 type
   PlainH = proc(x: int)
   ClosureH = proc(x: int) {.closure.}
 
-proc mkClosure(): ClosureH =
-  result = proc(x: int) {.closure.} = discard
+func mkClosure(): ClosureH =
+  result = func(x: int) {.closure.} = discard
 
 let p: PlainH = plain
 let c = mkClosure()

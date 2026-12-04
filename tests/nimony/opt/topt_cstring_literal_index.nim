@@ -26,7 +26,7 @@ assert greeting[4] == 'd'
 
 # The shape that actually caught this: an inline proc whose `cstring`
 # parameter is indexed, called with a literal, copying into a fixed buffer.
-proc copyInto(dest: var array[8, char], src: cstring) {.inline.} =
+func copyInto(dest: var array[8, char], src: cstring) {.inline.} =
   var i = 0
   while i < dest.len - 1 and src[i] != '\0':
     dest[i] = src[i]
@@ -41,5 +41,5 @@ assert buf[2] == 'c'
 assert buf[3] == '\0'
 
 # Indexing a literal inside an expression, not just an assignment.
-proc firstOf(s: cstring): char {.inline.} = s[0]
+func firstOf(s: cstring): char {.inline.} = s[0]
 assert firstOf("zebra") == 'z'

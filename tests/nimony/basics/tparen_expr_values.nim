@@ -3,10 +3,10 @@
 # the indented `if`.
 import std/syncio
 
-proc f(): int = 7
-proc fr(): int {.raises.} = 9
+func f(): int = 7
+func fr(): int {.raises.} = 9
 proc id[T](x: T): T = x
-proc two(a, b: int): int = a * 10 + b
+func two(a, b: int): int = a * 10 + b
 type K = enum ka, kb
 
 proc run(c: bool; k: int) =

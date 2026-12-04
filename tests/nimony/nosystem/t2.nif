@@ -47,7 +47,7 @@
   (i@D 64)
   (pragmas@Q
    (magic@2 "AddI"@7)). .)
- (proc@,J :foo.0.@5 . . .
+ (func@,J :foo.0.@5 . . .
   (params@8
    (param@1 :x.2 . .
     (i@3 64).)
@@ -60,7 +60,7 @@
    (asgn@7,1 result.0 4@2)
    (asgn@2,2 x.4 "34"@2)
    (ret@4,2 result.0)))
- (proc@,O :overloaded.0.@5 . . .
+ (func@,O :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
    (let@C :someInt.0~8 .
@@ -74,7 +74,7 @@
     (call~N,1 foo.0.
      (add@6
       (i@,~9 64)34~2 56@1)"xyz"@B))))
- (proc@,S :exprReturn.0.@5 . . .
+ (func@,S :exprReturn.0.@5 . . .
   (params@F
    (param@1 :x.3 . .
     (i@3 64).))

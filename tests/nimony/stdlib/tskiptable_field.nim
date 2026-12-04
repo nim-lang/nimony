@@ -21,7 +21,7 @@ func initM(sub: string): M =
   initSkipTable(result.table, sub)
   result.needle = sub
 
-proc initNoCtor(sub: string): M =
+func initNoCtor(sub: string): M =
   result = default(M)
   initSkipTable(result.table, sub)
   result.needle = sub
@@ -30,12 +30,12 @@ proc initRef(sub: string): R =
   result = R()
   initSkipTable(result.table, sub)
 
-proc initNested(sub: string): W =
+func initNested(sub: string): W =
   result = W()
   initSkipTable(result.inner.table, sub)
   result.inner.needle = sub
 
-proc viaVar(m: var M; sub: string) =
+func viaVar(m: var M; sub: string) =
   initSkipTable(m.table, sub)
   m.needle = sub
 

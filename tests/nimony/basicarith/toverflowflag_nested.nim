@@ -4,40 +4,40 @@ import std/syncio
 # becomes its own `keepovf` statement, and `overflowFlag()` reports the last of
 # them: the outermost operation, which is evaluated after its operands.
 
-proc madd(a, b, c: int): int =
+func madd(a, b, c: int): int =
   {.keepOverflowFlag.}:
     result = a + b * c
     if overflowFlag(): result = -1
 
-proc msub(a, b, c: int): int =
+func msub(a, b, c: int): int =
   {.keepOverflowFlag.}:
     let r = a * b - c
     if overflowFlag(): result = -1
     else: result = r
 
-proc mboth(a, b, c, d: int): int =
+func mboth(a, b, c, d: int): int =
   {.keepOverflowFlag.}:
     var r = 0
     r = a * b + c * d
     if overflowFlag(): result = -1
     else: result = r
 
-proc deep(a, b, c, d: int): int =
+func deep(a, b, c, d: int): int =
   {.keepOverflowFlag.}:
     result = (a + b) * (c - d) - a * (b + c * d)
 
-proc id(x: int): int = x
+func id(x: int): int = x
 
-proc viaCall(a, b, c: int): int =
+func viaCall(a, b, c: int): int =
   {.keepOverflowFlag.}:
     result = a + id(b * c)
 
-proc inCond(a, b, c: int): string =
+func inCond(a, b, c: int): string =
   {.keepOverflowFlag.}:
     if a * b + c > 10: result = "big"
     else: result = "small"
 
-proc inLoop(n: int): int =
+func inLoop(n: int): int =
   var i = 0
   result = 0
   {.keepOverflowFlag.}:
@@ -45,7 +45,7 @@ proc inLoop(n: int): int =
       result = result + i * i
       i = i + 1
 
-proc retDirect(a, b, c: int): int =
+func retDirect(a, b, c: int): int =
   {.keepOverflowFlag.}:
     return a * b + c
 
@@ -53,14 +53,14 @@ proc gen[T](a, b, c: T): T {.untyped.} =
   {.keepOverflowFlag.}:
     result = a + b * c
 
-proc innerOnly(a, b, c: int): (int, bool) =
+func innerOnly(a, b, c: int): (int, bool) =
   {.keepOverflowFlag.}:
     let r = a - b * c
     var f = false
     if overflowFlag(): f = true
     result = (r, f)
 
-proc condOperand(c: bool; a, b, d: int): (int, bool) =
+func condOperand(c: bool; a, b, d: int): (int, bool) =
   {.keepOverflowFlag.}:
     let r = (if c: a * b else: 0) + d
     var f = false

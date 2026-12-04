@@ -1,6 +1,6 @@
 import std/[assertions, varints]
 
-proc roundtrip(x: uint64) =
+func roundtrip(x: uint64) =
   var buf: array[maxVarIntLen, byte] = default(array[maxVarIntLen, byte])
   let n = writeVu64(buf, x)
   assert n >= 1 and n <= maxVarIntLen

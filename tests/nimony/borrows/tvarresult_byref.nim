@@ -11,22 +11,22 @@ type
   Big = object
     a: array[8, int]
 
-proc first(x: openArray[int]): var int = x[0]
-proc firstC(x: openArray[char]): var char = x[0]
-proc firstL(x: openArray[int]): lent int = x[0]
+func first(x: openArray[int]): var int = x[0]
+func firstC(x: openArray[char]): var char = x[0]
+func firstL(x: openArray[int]): lent int = x[0]
 
-proc atSmall(a: array[1, int]): var int = first(a)
-proc atField(o: O): var int = first(o.a)
-proc atTuple(t: (array[1, int], int)): var int = first(t[0])
-proc atDistinct(d: D): var int = first(array[1, int](d))
-proc atString(s: string): var char = firstC(s)
-proc direct(a: array[1, int]): var int = a[0]
-proc directBig(b: Big): var int = b.a[7]
+func atSmall(a: array[1, int]): var int = first(a)
+func atField(o: O): var int = first(o.a)
+func atTuple(t: (array[1, int], int)): var int = first(t[0])
+func atDistinct(d: D): var int = first(array[1, int](d))
+func atString(s: string): var char = firstC(s)
+func direct(a: array[1, int]): var int = a[0]
+func directBig(b: Big): var int = b.a[7]
 proc directInt(i: int): var int = (addr i)[]
-proc atL(a: array[1, int]): lent int = firstL(a)
-proc directL(a: array[1, int]): lent int = a[0]
-proc atLS(s: seq[int]): lent int = firstL(s)
-proc twice(a: array[1, int]): var int = direct(a)
+func atL(a: array[1, int]): lent int = firstL(a)
+func directL(a: array[1, int]): lent int = a[0]
+func atLS(s: seq[int]): lent int = firstL(s)
+func twice(a: array[1, int]): var int = direct(a)
 proc generic[T](x: T): var T = x
 
 var va = [0]

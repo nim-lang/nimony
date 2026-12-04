@@ -14,7 +14,7 @@ when defined(linux):
   proc schedSetaffinity(pid: cint; setsize: csize_t; mask: pointer): cint {.
     importc: "sched_setaffinity".}
 
-  proc popcount(m: CpuMask): int =
+  func popcount(m: CpuMask): int =
     result = 0
     for i in 0 ..< m.abi.len:
       var w = m.abi[i]

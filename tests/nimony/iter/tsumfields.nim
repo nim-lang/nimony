@@ -12,14 +12,14 @@ type
     of false:
       other: string
 
-proc checkTrue() =
+func checkTrue() =
   var o = Outer(a: true, b: true, inner: 5)
   var fields: seq[string] = @[]
   for name, value in fieldPairs(o):
     fields.add name & "=" & $value
   assert fields == @["a=true", "b=true", "inner=5"]
 
-proc checkFalse() =
+func checkFalse() =
   var o = Outer(a: false, other: "x")
   var fields: seq[string] = @[]
   for name, value in fieldPairs(o):

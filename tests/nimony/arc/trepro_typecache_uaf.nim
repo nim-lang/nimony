@@ -44,21 +44,21 @@ type
     mem: seq[TokenBuf]
     current: TypeScope
 
-proc createTypeCache(): TypeCache =
+func createTypeCache(): TypeCache =
   TypeCache()
 
-proc openScope(c: var TypeCache; kind = OtherScope) =
+func openScope(c: var TypeCache; kind = OtherScope) =
   c.current = TypeScope(
     locals: initTable[SymId, LocalInfo](),
     parent: c.current, kind: kind)
 
-proc closeScope(c: var TypeCache) =
+func closeScope(c: var TypeCache) =
   c.current = c.current.parent
 
 proc registerLocal(c: var TypeCache; s: SymId; kind: SymKind; typ: Cursor) =
   c.current.locals[s] = LocalInfo(kind: kind, typ: typ)
 
-proc getLocalInfo(c: var TypeCache; s: SymId): LocalInfo =
+func getLocalInfo(c: var TypeCache; s: SymId): LocalInfo =
   var it {.cursor.} = c.current
   var crossedProc = 0
   while it != nil:
