@@ -526,6 +526,12 @@ type
     source: TransformedCallSource
       ## type of expression the call was transformed from
     argsScopeClosed: bool
+    sumType: TypeCursor
+      ## `T` of `T.Branch(...)`, a sum type constructor that names its type
+    sumTypeArgs: Cursor
+      ## the type arguments of `T[A, _].Branch(...)`, as written
+    wildcardArgs: Cursor
+      ## `T[A, _]` before the dot; only a sum type's branch may follow it
 
 proc leaveCall(dest: var TokenBuf; it: var Item; cs: CallState) =
   ## Closes the call tree in `dest` and advances `it.n` past the call
@@ -590,8 +596,10 @@ proc semConvFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: Ca
   commonType c, dest, it, beforeExpr, expected
 
 proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item)
-proc semQualifiedSumTypeCall(c: var SemContext; dest: var TokenBuf;
-                              it: var Item): bool
+proc hasWildcardArgs(n: Cursor): bool
+proc inferWildcardSumType(c: var SemContext; dest: var TokenBuf; branch: SymId;
+                           sumType, typeArgs, fields: Cursor;
+                           info: NifLineInfo): TypeCursor
 
 proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: CallState) =
   it.n = cs.scope; skip it.n
@@ -605,13 +613,20 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
 
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
                                it: var Item; cs: var CallState) =
+  ## `Branch(field: value, ...)` and `T.Branch(field: value, ...)`.
   it.n = cs.scope; skip it.n
   let info = cs.callNodeInfo
-  assert cs.fn.n.isSymbol
   let efldSym = cs.fn.n.symId
+  if cs.source == MethodCall and cs.args.len > 0 and cs.args[0].typ.typeKind == TypedescT:
+    # `T.Branch(...)` where `Branch` is a branch of another sum type than `T`:
+    buildErr c, dest, info, "undeclared sum type branch: " & pool.strings[symToIdent(efldSym)]
+    return
   var objBuf = createTokenBuf(32)
   objBuf.addParLe(OconstrX, info)
-  objBuf.addIdent(symToIdent(efldSym), info)
+  if cursorIsNil(cs.sumType):
+    objBuf.addIdent(symToIdent(efldSym), info) # the expected type picks it
+  else:
+    objBuf.addSymUse(efldSym, info)
   for arg in cs.args:
     let orig = arg.orig
     if orig.substructureKind == VvU:
@@ -623,9 +638,23 @@ proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
     else:
       objBuf.addSubtree orig # reported by `semObjConstr`
   objBuf.addParRi()
-  var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
-  semObjConstr c, dest, objConstr
-  it.typ = objConstr.typ
+  if cursorIsNil(cs.sumType):
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+  else:
+    let expected = it.typ
+    var sumType = cs.sumType
+    if not cursorIsNil(cs.sumTypeArgs):
+      var fields = sub(cursorAt(objBuf, 0))
+      skip fields # the branch
+      sumType = inferWildcardSumType(c, dest, efldSym, cs.sumType, cs.sumTypeArgs, fields, info)
+      if sumType == default(TypeCursor): return
+    let beforeExpr = dest.len
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: sumType)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+    commonType c, dest, it, beforeExpr, expected
 
 func anyArgTypeIsError(cs: CallState): bool =
   ## True when an argument already carries an `(err)` type, i.e. semchecking it
@@ -1515,7 +1544,6 @@ proc hasGenericRoutine(n: Cursor): bool =
 
 proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
               lhsOrig: Cursor = default(Cursor)) =
-  if source == RegularCall and semQualifiedSumTypeCall(c, dest, it): return
   var cs = CallState(
     beforeCall: dest.len,
     callNode: it.n.load(),
@@ -1573,7 +1601,16 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     var lhsBuf = createTokenBuf(4)
     let lhsOrig = cs.fn.n
     var lhs = Item(n: cs.fn.n, typ: c.types.autoType)
-    semExpr c, lhsBuf, lhs, {AllowModuleSym}
+    if hasWildcardArgs(cs.fn.n):
+      # `Res[_, string].Ok(v: 5)`: the fields fill in `_`, so only `Res` is
+      # checked here and the arguments are left to `semSumTypeConstrFromCall`:
+      cs.wildcardArgs = sub(cs.fn.n)
+      skip cs.wildcardArgs
+      lhs.n = sub(cs.fn.n)
+      semExpr c, lhsBuf, lhs, {AllowModuleSym}
+      lhs.n = lhsOrig; skip lhs.n
+    else:
+      semExpr c, lhsBuf, lhs, {AllowModuleSym}
     cs.fn.n = lhs.n
     lhs.n = cursorAt(lhsBuf, 0)
     let fieldNameCursor = cs.fn.n
@@ -1592,6 +1629,17 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     # now interpret the dot expression:
     let dotState = tryBuiltinDot(c, dest, cs.fn, lhs, fieldName, dotInfo,
                                   dotFlags, dotAccessToken)
+    if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
+      cs.sumType = lhs.typ.childCursor
+      cs.sumTypeArgs = cs.wildcardArgs
+    elif not cursorIsNil(cs.wildcardArgs):
+      dest.shrink dotStart
+      swap dest, cs.dest
+      closeArgsScope c, cs, merge = false
+      buildErr c, dest, dotInfo, "`_` type arguments are only allowed before a sum type's branch"
+      it.n = cs.scope; skip it.n
+      it.typ = c.types.autoType
+      return
     if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the
