@@ -4278,7 +4278,9 @@ proc analyseDivMod(c: var FirContext; pc: var Cursor; call: var CallContext) =
       discard "nothing to judge"
     elif valueBounds(c, d, lo, hi) and (zero() < lo or hi < zero()) or
         # whatever the backend's layout, a type with any size is not empty
-        d.exprKind == SizeofX and zero() < getSize(d.childCursor, c.bits div 8):
+        d.exprKind == SizeofX and zero() < getSize(d.childCursor, c.bits div 8) or
+        # `d` is `v + k`, and a disequality fact says `v != -k`
+        pure and v != VarId(0) and impliesNe(c.facts, query(v, VarId(0), -k)):
       if not c.dischargedIndexes.containsOrIncl(nodePos) and c.assumedSteps.len > 0:
         c.proofLog.add (ProvenIndex, nodePos)
     elif pure and v == VarId(0) and k == zero():
