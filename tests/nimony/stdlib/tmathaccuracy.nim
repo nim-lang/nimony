@@ -5,6 +5,11 @@
 # sqrt was a Newton iteration (0.75 ulp), sin/cos dropped the reduction tail
 # (1.4 ulp), tan was sin/cos (2.6 ulp), and the large-argument reducer kept a
 # fixed window of fraction bits (134 ulp for cos near a multiple of pi/2).
+#
+# pow (f64) is the table-driven algorithm of Arm Optimized Routines / musl
+# (worst case 0.54 ulp). The cases below are correctly rounded results
+# (mpmath, 400 bits) that the fdlibm port it replaced missed by one unit in
+# the last place (0.50 to 0.84 ulp off).
 import std/[syncio, math]
 
 const Cases = [
@@ -54,4 +59,40 @@ for c in Cases:
   if ulpDist(got, want) != 0:
     inc bad
     echo "FAIL ", c[0], " ulp distance ", ulpDist(got, want)
-echo "math accuracy: ", Cases.len, " cases, ", bad, " failures"
+const PowCases = [
+  # (x, y, pow(x, y))
+  (0x3FE35174A4158B8A'u64, 0x402F6357FA390E04'u64, 0x3F37CD32812E2EE9'u64),
+  (0x40209CD020658999'u64, 0xC032923ED0A4C76C'u64, 0x3C636BF01802E4E9'u64),
+  (0x3F877B427CD81541'u64, 0xC02B7700DD51C55C'u64, 0x45770D157D558129'u64),
+  (0x4207D3FA92363557'u64, 0x4018F9C6DF28AB70'u64, 0x4D08E24122AD17A5'u64),
+  (0x3FA9DC47DFBC6CE2'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF6AABFFE70E195'u64),
+  (0x3FCA1E4C42E1E37B'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF3427F7267DD83'u64),
+  (0x3FA0A61DA798EF29'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF7DCAAE7A0EBFB'u64),
+  (0x3FEDA4FF4C6D7232'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF024B351526A67'u64),
+  (0x3FEFFD9114573EBC'u64, 0xC0CCFC60726D02E7'u64, 0x40548B14BA5CE041'u64),
+  (0x3FF00149B6E663A2'u64, 0x40ED8ED3C83122AD'u64, 0x41A5F54C99F55DDD'u64),
+  (0x3FEFFF11847368DF'u64, 0xC0A7E0AD5E6A968F'u64, 0x3FF6A6716D20E18D'u64),
+  (0x3FF0012C906042F8'u64, 0x40E978AA8EFB7628'u64, 0x4147BCA86480E4B1'u64),
+  # The edges of the range: 2^1023, 2^1024 (inf), 2^-1022, 2^-1074, 2^-1075 (a
+  # tie that rounds to zero), (-2)^-1075, (-2)^1023, 10^308, 10^-320 (subnormal),
+  # the largest double to the 1/4, the largest subnormal to the -1/3.
+  (0x4000000000000000'u64, 0x408FF80000000000'u64, 0x7FE0000000000000'u64),
+  (0x4000000000000000'u64, 0x4090000000000000'u64, 0x7FF0000000000000'u64),
+  (0x4000000000000000'u64, 0xC08FF00000000000'u64, 0x0010000000000000'u64),
+  (0x4000000000000000'u64, 0xC090C80000000000'u64, 0x0000000000000001'u64),
+  (0x4000000000000000'u64, 0xC090CC0000000000'u64, 0x0000000000000000'u64),
+  (0xC000000000000000'u64, 0xC090CC0000000000'u64, 0x8000000000000000'u64),
+  (0xC000000000000000'u64, 0x408FF80000000000'u64, 0xFFE0000000000000'u64),
+  (0x4024000000000000'u64, 0x4073400000000000'u64, 0x7FE1CCF385EBC8A0'u64),
+  (0x4024000000000000'u64, 0xC074000000000000'u64, 0x00000000000007E8'u64),
+  (0x7FEFFFFFFFFFFFFF'u64, 0x3FD0000000000000'u64, 0x4FF0000000000000'u64),
+  (0x000FFFFFFFFFFFFF'u64, 0xBFD5555555555555'u64, 0x553965FEA53D6DDF'u64),
+]
+
+for c in PowCases:
+  let got = pow(cast[float64](c[0]), cast[float64](c[1]))
+  let want = cast[float64](c[2])
+  if ulpDist(got, want) != 0:
+    inc bad
+    echo "FAIL pow ulp distance ", ulpDist(got, want)
+echo "math accuracy: ", Cases.len + PowCases.len, " cases, ", bad, " failures"
