@@ -448,11 +448,6 @@ proc compileProgram(c: var CmdOptions) =
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
     c.commandLineArgs.add " --define:nimNativeBackend"
-    # arkham has no lowering for the C compiler's popcount builtins, so make
-    # `std/system/countbits_impl` use its portable implementation even though
-    # the default `ccKey` now says `gcc` (`defined(gcc)` is true by default).
-    c.config.addDefine "noIntrinsicsBitOpts"
-    c.commandLineArgs.add " --define:noIntrinsicsBitOpts"
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
