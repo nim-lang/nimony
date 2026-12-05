@@ -544,7 +544,11 @@ proc semMagicInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: 
   var m = cursorAt(typeBuf, 0)
   semLocalTypeImpl c, dest, m, InLocalDecl
 
-proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = InLocalDecl) =
+proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                   context: TypeDeclContext; open: var OpenInvoke; allowWildcards: bool) =
+  ## `allowWildcards`: `n` is a constructor's type, whose arguments written `_`
+  ## the constructor infers from its fields; when there is one, `dest` gets
+  ## the bare generic type and `open` the arguments that were written.
   let typeStart = dest.len
   let info = n.info
   dest.addParLe(n.cursorTagId, n.info) # copy `at`
@@ -596,11 +600,17 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   let beforeArgs = dest.len
   var argErr = ""
   var argErrInfo = info
+  var hasWildcard = false
   if ok:
     for (v, kind, elemType) in genericParams(headId):
       inc paramCount
       if n.hasMore:
         inc argCount
+        if allowWildcards and n.isIdent and pool.strings[n.strId] == "_":
+          # left open: the constructor's fields determine it
+          hasWildcard = true
+          inc n
+          continue
         let argInfo = n.info
         var argBuf = createTokenBuf(16)
         semLocalTypeImpl c, argBuf, n, AllowValues
@@ -651,6 +661,17 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   if argErr.len > 0:
     dest.shrink typeStart
     c.buildErr dest, argErrInfo, argErr
+    return
+  if hasWildcard:
+    # No instance without every argument; the constructor completes it:
+    open.head = headId
+    for (v, _, _) in genericParams(headId):
+      if m.inferred.hasKey(v):
+        var argBuf = createTokenBuf(8)
+        argBuf.addSubtree m.inferred.getOrQuit(v)
+        open.written[v] = typeToCursor(c, argBuf, 0)
+    dest.shrink typeStart
+    dest.addSymUse(headId, info)
     return
 
   if isConcrete or
@@ -705,6 +726,18 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
       sym.name = targetSym
     assert sym.name != SymId(0)
     semTypeSym c, dest, sym, info, typeStart, context
+
+proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = InLocalDecl) =
+  var open = OpenInvoke()
+  semInvokeImpl c, dest, n, context, open, allowWildcards = false
+
+proc semConstrInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                     open: var OpenInvoke): TypeCursor =
+  ## The type `T[A, B]` of a constructor `T[A, B](...)` or `T[A, B].Branch(...)`,
+  ## which may write `_` for an argument; see `OpenInvoke`.
+  let insertPos = dest.len
+  semInvokeImpl c, dest, n, InInvokeHead, open, allowWildcards = true
+  result = typeToCursor(c, dest, insertPos)
 
 proc isSymbolicLength(n: Cursor): bool =
   ## In an `array` index slot that still mentions generic parameters, tell a

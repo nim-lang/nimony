@@ -91,6 +91,13 @@ type
     InGenericConstraint, InInvokeHead,
     InTypeValue ## a type name used as an expression: a `typedesc` value
 
+  OpenInvoke* = object
+    ## `T[A, _]` as a constructor's type: the generic type `T`, set iff an
+    ## argument is `_`, and the arguments written, keyed by `T`'s typevars.
+    ## The constructor's fields determine the rest.
+    head*: SymId
+    written*: Table[SymId, Cursor]
+
   CrucialPragma* = object
     ## Pragma summary collected while sem-checking a routine/type's pragmas.
     ## Fields are exported so the pragma module (sempragmas) and the sem core

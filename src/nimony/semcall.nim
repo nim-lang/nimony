@@ -526,6 +526,8 @@ type
     source: TransformedCallSource
       ## type of expression the call was transformed from
     argsScopeClosed: bool
+    sumType: TypeCursor
+      ## `T` of `T.Branch(...)`, a sum type constructor that names its type
 
 proc leaveCall(dest: var TokenBuf; it: var Item; cs: CallState) =
   ## Closes the call tree in `dest` and advances `it.n` past the call
@@ -603,41 +605,42 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
 
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
                                it: var Item; cs: var CallState) =
+  ## `Branch(field: value, ...)` and `T.Branch(field: value, ...)`.
   it.n = cs.scope; skip it.n
   let info = cs.callNodeInfo
-  let expected = it.typ
-  assert cs.fn.n.isSymbol
   let efldSym = cs.fn.n.symId
+  if cs.source == MethodCall and cs.args.len > 0 and cs.args[0].typ.typeKind == TypedescT:
+    # `T.Branch(...)` where `Branch` is a branch of another sum type than `T`:
+    buildErr c, dest, info, "undeclared sum type branch: " & pool.strings[symToIdent(efldSym)]
+    return
   var objBuf = createTokenBuf(32)
   objBuf.addParLe(OconstrX, info)
-  if expected.typeKind == AutoT:
-    # Use ident so semObjConstr can do generic type inference:
-    let efldName = symToIdent(efldSym)
-    objBuf.addIdent(efldName, info)
+  if cursorIsNil(cs.sumType):
+    objBuf.addIdent(symToIdent(efldSym), info) # the expected type picks it
   else:
-    objBuf.addSubtree expected
-    let kindName = pool.strings.getOrIncl("`kind")
-    objBuf.addParLe(KvU, info)
-    objBuf.addIdent(kindName, info)
     objBuf.addSymUse(efldSym, info)
-    objBuf.addParRi()
   for arg in cs.args:
     let orig = arg.orig
     if orig.substructureKind == VvU:
-      var scan = orig
-      inc scan
+      var scan = sub(orig)
       objBuf.addParLe(KvU, orig.info)
-      objBuf.addSubtree scan
-      skip scan
-      objBuf.addSubtree scan
+      objBuf.takeTree scan
+      objBuf.takeTree scan
       objBuf.addParRi()
     else:
-      buildErr c, dest, orig.info, "sum type constructor requires named arguments"
-      return
+      objBuf.addSubtree orig # reported by `semObjConstr`
   objBuf.addParRi()
-  var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
-  semObjConstr c, dest, objConstr
-  it.typ = objConstr.typ
+  if cursorIsNil(cs.sumType):
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+  else:
+    let expected = it.typ
+    let beforeExpr = dest.len
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: cs.sumType)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+    commonType c, dest, it, beforeExpr, expected
 
 func anyArgTypeIsError(cs: CallState): bool =
   ## True when an argument already carries an `(err)` type, i.e. semchecking it
@@ -1603,6 +1606,8 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     # now interpret the dot expression:
     let dotState = tryBuiltinDot(c, dest, cs.fn, lhs, fieldName, dotInfo,
                                   dotFlags, dotAccessToken)
+    if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
+      cs.sumType = lhs.typ.childCursor
     if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the

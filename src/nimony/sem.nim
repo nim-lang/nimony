@@ -824,6 +824,7 @@ type
     InvalidDot
 
 proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Item; fieldName: StrId; info: NifLineInfo; flags: set[SemFlag]; accessToken = ""): DotExprState
+proc findSumTypeBranch(sumType: TypeCursor; name: StrId): SymId
 
 proc tryBuiltinSubscript(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Item;
                          atStart: Cursor): bool
@@ -1398,19 +1399,19 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
         let decl = getTypeSection(tval.symId)
         if decl.kind == TypeY:
           tval = decl.body
-      if tval.typeKind in {EnumT, OnumT, AnumT}:
-        # check for qualified enum field i.e. Foo.Bar
-        let field = findEnumField(asEnumDecl(tval), fieldName)
-        if field != SymId(0):
-          result = MatchedDotSym
-          recordSymUses c, lhs.n # `Foo` in `Foo.Bar` vanishes; idetools need it
-          dest.shrink exprStart
-          dest.addSymUse(field, info)
-          let s = Sym(kind: EfldY, name: field, pos: ImportedPos) # placeholder pos
-          semExprSym c, dest, it, s, exprStart, flags
-          return
-        else:
-          dest.addIdent(fieldName, info)
+      # A qualified enum field `Foo.Bar`, or a sum type's branch `T.Branch`,
+      # which a call turns into `T`'s constructor:
+      let field =
+        if tval.typeKind in {EnumT, OnumT, AnumT}: findEnumField(asEnumDecl(tval), fieldName)
+        else: findSumTypeBranch(t.childCursor, fieldName)
+      if field != SymId(0):
+        result = MatchedDotSym
+        recordSymUses c, lhs.n # `Foo` in `Foo.Bar` vanishes; idetools need it
+        dest.shrink exprStart
+        dest.addSymUse(field, info)
+        let s = Sym(kind: EfldY, name: field, pos: ImportedPos) # placeholder pos
+        semExprSym c, dest, it, s, exprStart, flags
+        return
       else:
         dest.addIdent(fieldName, info)
     else:
@@ -3160,6 +3161,15 @@ proc findSumTypeInfo(selectorType: TypeCursor): SumTypeInfo =
         result = SumTypeInfo(valid: true, discrimSym: fld.name.symId,
                              discrimType: fld.typ, isRef: isRef,
                              objTypeSym: typeSym, invokeArgs: invokeArgs)
+
+proc findSumTypeBranch(sumType: TypeCursor; name: StrId): SymId =
+  ## The branch `name` of the sum type `sumType`, or `SymId(0)`.
+  result = SymId(0)
+  let sumInfo = findSumTypeInfo(sumType)
+  if sumInfo.valid and sumInfo.discrimType.isSymbol:
+    let anum = getTypeSection(sumInfo.discrimType.symId)
+    if anum.kind == TypeY and anum.body.typeKind == AnumT:
+      result = findEnumField(asEnumDecl(anum.body), name)
 
 type
   SumTypeBranchField = object
@@ -5545,10 +5555,26 @@ proc inferTypevarFromTypes(formal, actual: Cursor; inferred: var Table[SymId, Cu
       inferTypevarFromTypes(f, a, inferred)
       skip f; skip a
 
+type
+  FieldClash = object
+    ## The first field whose value contradicts a type argument `inferred`
+    ## already held, as the constructor wrote it.
+    found: bool
+    info: NifLineInfo
+    msg: string
+
+proc isNumericLiteral(n: Cursor): bool =
+  n.kind in {IntLit, UIntLit, FloatLit, CharLit}
+
 proc inferFieldTypes(c: var SemContext; args: Cursor;
                       fieldTypesByName: Table[StrId, TypeCursor];
-                      inferred: var Table[SymId, Cursor]) =
+                      inferred: var Table[SymId, Cursor];
+                      clash: var FieldClash) =
   ## Scan KV argument pairs, semcheck values with AutoT, and infer typevars.
+  ## A field typed by a typevar that `inferred` already binds must carry that
+  ## type; the first one that does not is recorded in `clash`. A numeric
+  ## literal takes the type its destination asks for, so it is left to the
+  ## constructor's own check.
   var scan = args
   while scan.hasMore:
     if scan.substructureKind == KvU:
@@ -5557,9 +5583,17 @@ proc inferFieldTypes(c: var SemContext; args: Cursor;
       let fieldName = takeIdent(scan)
       if fieldName != StrId(0) and fieldTypesByName.hasKey(fieldName):
         var valBuf = createTokenBuf(16)
+        let valInfo = scan.info
         var val = Item(n: scan, typ: c.types.autoType)
         semExpr c, valBuf, val
-        inferTypevarFromTypes(fieldTypesByName.getOrQuit(fieldName), val.typ, inferred)
+        let formal = fieldTypesByName.getOrQuit(fieldName)
+        if not clash.found and formal.isSymbol and inferred.hasKey(formal.symId) and
+            val.typ.typeKind != ErrT and val.typ.typeKind != AutoT and not isNumericLiteral(cursorAt(valBuf, 0)):
+          let held = inferred.getOrQuit(formal.symId)
+          if not sameTrees(held, val.typ):
+            clash = FieldClash(found: true, info: valInfo,
+              msg: "type mismatch: got: " & typeToString(val.typ) & " but wanted: " & typeToString(held))
+        inferTypevarFromTypes(formal, val.typ, inferred)
         scan = val.n
       else:
         skip scan
@@ -5613,8 +5647,14 @@ proc fieldTypesByNameFromObj(decl: TypeDecl): Table[StrId, TypeCursor] =
 
 proc inferSumTypeFromFields(c: var SemContext; dest: var TokenBuf;
                              efldSym: SymId; args: Cursor;
-                             info: NifLineInfo): TypeCursor =
+                             info: NifLineInfo;
+                             inferred: var Table[SymId, Cursor];
+                             clash: var FieldClash): TypeCursor =
   ## Infer generic type for a sum type constructor like `Some(val: 4)`.
+  ## `inferred` is keyed by the typevars of the sum type's object. It starts
+  ## with the type arguments the constructor wrote (empty when it wrote none),
+  ## which the fields never override, and it ends with what the fields added,
+  ## so a caller can name the parameters that stay open.
   let ownerTypeSym = getAnumOwnerType(efldSym)
   if ownerTypeSym == SymId(0): return default(TypeCursor)
 
@@ -5636,40 +5676,150 @@ proc inferSumTypeFromFields(c: var SemContext; dest: var TokenBuf;
   for bf in branchFields:
     fieldTypesByName[symToIdent(bf.sym)] = bf.typ
 
-  var inferred = initTable[SymId, Cursor]()
-  inferFieldTypes(c, args, fieldTypesByName, inferred)
+  inferFieldTypes(c, args, fieldTypesByName, inferred, clash)
   result = buildInferredInvoke(c, ownerTypeSym, objDecl.typevars, inferred, info)
 
 proc inferObjTypeFromFields(c: var SemContext; objTypeSym: SymId;
                              decl: TypeDecl; args: Cursor;
-                             info: NifLineInfo): TypeCursor =
-  ## Infer generic type for an object constructor like `Foo(x: 4)`.
+                             info: NifLineInfo;
+                             written: Table[SymId, Cursor]): TypeCursor =
+  ## Infer generic type for an object constructor like `Foo(x: 4)`. `written`
+  ## holds the type arguments of a `Foo[int, _](...)`, keyed by `decl`'s
+  ## typevars; the fields fill in the rest.
   let fieldTypesByName = fieldTypesByNameFromObj(decl)
-  var inferred = initTable[SymId, Cursor]()
-  inferFieldTypes(c, args, fieldTypesByName, inferred)
+  var inferred = written
+  var clash = FieldClash()
+  inferFieldTypes(c, args, fieldTypesByName, inferred, clash)
   result = buildInferredInvoke(c, objTypeSym, decl.typevars, inferred, info)
 
-proc semSumTypeObjConstr(c: var SemContext; dest: var TokenBuf; it: var Item;
-                          efldSym: SymId; expected: TypeCursor; info: NifLineInfo;
-                          oconstrStart: Cursor) =
-  let branchInfo = it.n.info
+proc seedFromWritten(open: OpenInvoke; typevars: Cursor): Table[SymId, Cursor] =
+  ## `open.written` keyed by `typevars` instead of `open.head`'s, matched
+  ## positionally: for a `ref` type `T` they are the split-off `T.Obj`'s.
+  result = initTable[SymId, Cursor]()
+  if open.head == SymId(0): return
+  var tv = sub(typevars)
+  for (v, _, _) in genericParams(open.head):
+    if not tv.hasMore: break
+    if open.written.hasKey(v):
+      result[asLocal(tv).name.symId] = open.written.getOrQuit(v)
+    skip tv
+
+proc inferOpenSumType(c: var SemContext; dest: var TokenBuf; branch: SymId;
+                       open: OpenInvoke; fields: Cursor; info: NifLineInfo): TypeCursor =
+  ## `Res[_, string].Ok(v: 5)`: the type arguments written seed the inference;
+  ## the fields fill in each `_` and never override a written argument. On an
+  ## error it reports it to `dest` and answers `default(TypeCursor)`.
+  result = default(TypeCursor)
+  let objDecl = sumTypeObjDecl(open.head)
+  if objDecl.kind != TypeY: return
+  var inferred = seedFromWritten(open, objDecl.typevars)
+  var clash = FieldClash()
+  result = inferSumTypeFromFields(c, dest, branch, fields, info, inferred, clash)
+  if result != default(TypeCursor): return
+  if clash.found:
+    c.buildErr dest, clash.info, clash.msg
+    return
+  var tv = sub(objDecl.typevars)
+  while tv.hasMore:
+    let tvSym = asLocal(tv).name.symId
+    if not inferred.hasKey(tvSym):
+      c.buildErr dest, info, "cannot infer type parameter '" & asNimSym(tvSym) &
+        "' of the sum type of branch `" & pool.strings[symToIdent(branch)] & "`; write it instead of `_`"
+      return
+    skip tv
+  c.buildErr dest, info, "cannot infer generic type for sum type constructor"
+
+type
+  DotHead = object
+    ## The `T` of a constructor head `T.x`.
+    isType: bool
+    typ: TypeCursor   ## `T`; for an `open` one the bare generic type
+    open: OpenInvoke
+
+proc semDotHeadLhs(c: var SemContext; head: Cursor): DotHead =
+  ## Whether the `T` of the constructor head `T.x` is a type, and which. A
+  ## `T[A, B]` is a type iff `T` is one; it is then the constructor's
+  ## invocation, whose arguments may be `_`.
+  result = DotHead(isType: false)
+  var lhs = sub(head)
+  var buf = createTokenBuf(4)
+  if lhs.exprKind == AtX:
+    var item = Item(n: sub(lhs), typ: c.types.autoType)
+    semExpr c, buf, item, {AllowModuleSym}
+    if item.typ.typeKind == TypedescT:
+      buf.shrink 0
+      result.isType = true
+      result.typ = semConstrInvoke(c, buf, lhs, result.open)
+  else:
+    var item = Item(n: lhs, typ: c.types.autoType)
+    semExpr c, buf, item, {AllowModuleSym}
+    if item.typ.typeKind == TypedescT:
+      result.isType = true
+      result.typ = item.typ.childCursor
+
+proc semQualifiedBranchHead(c: var SemContext; dest: var TokenBuf; it: var Item;
+                             lhs: DotHead; info: NifLineInfo; branch: var SymId): bool =
+  ## The head `T.Branch` of `T.Branch(field: value, ...)`, whose `T`, checked
+  ## as `lhs`, is a type: the sum type, an alias of it or an instance of it.
+  ## `T` may write `_` for a type argument the fields determine, as `Ok(v: 5)`
+  ## does for `T` of `Res[T, E]`. Sets `it.typ` and `branch` and moves `it.n`
+  ## to the fields; on an error it reports it to `dest` and answers false.
+  result = false
+  var parts = sub(it.n)
+  skip parts
+  let branchName = takeIdent(parts)
+  skip it.n
+  if lhs.typ.typeKind == ErrT:
+    dest.addSubtree lhs.typ
+    return
+  if not findSumTypeInfo(lhs.typ).valid:
+    c.buildErr dest, info, "`" & pool.strings[branchName] & "` is a branch of a sum type, but the type before the dot is not one"
+    return
+  branch = findSumTypeBranch(lhs.typ, branchName)
+  if branch == SymId(0):
+    c.buildErr dest, info, "undeclared sum type branch: " & pool.strings[branchName]
+    return
+  if lhs.open.head != SymId(0):
+    let inferred = inferOpenSumType(c, dest, branch, lhs.open, it.n, info)
+    result = inferred != default(TypeCursor)
+    if result: it.typ = inferred
+  else:
+    it.typ = lhs.typ
+    result = true
+
+proc semBranchHead(c: var SemContext; dest: var TokenBuf; it: var Item;
+                    expected: TypeCursor; info: NifLineInfo; branch: var SymId): bool =
+  ## The head `Branch` of `Branch(field: value, ...)`. The type is the one the
+  ## context expects, else it is inferred from the fields. Sets `it.typ` and
+  ## `branch` and moves `it.n` to the fields; on an error it reports it to
+  ## `dest` and answers false. A symbol is the branch of `T.Branch(...)`,
+  ## whose call passes `T` as `expected`.
+  if it.n.isSymbol:
+    branch = it.n.symId
+    inc it.n
+    it.typ = expected
+    return true
+  let branchName = it.n.strId
   inc it.n
-  var objBuf = createTokenBuf(32)
-  objBuf.addParLe(OconstrX, info)
-  objBuf.addSubtree expected
-  let kindName = pool.strings.getOrIncl("`kind")
-  objBuf.addParLe(KvU, branchInfo)
-  objBuf.addIdent(kindName, branchInfo)
-  objBuf.addSymUse(efldSym, branchInfo)
-  objBuf.addParRi()
-  while it.n.hasMore:
-    objBuf.addSubtree it.n
-    skip it.n
-  objBuf.addParRi()
-  it.n = oconstrStart; skip it.n
-  var objConstr = Item(n: cursorAt(objBuf, 0), typ: expected)
-  semObjConstr c, dest, objConstr
-  it.typ = objConstr.typ
+  if expected.typeKind != AutoT:
+    # Of equally named branches, the expected sum type's one. Another sum
+    # type's branch is reported as the `kind` that does not fit:
+    let sumInfo = findSumTypeInfo(expected)
+    if sumInfo.valid:
+      branch = findOneofEfld(c, branchName, sumInfo.discrimType.symId)
+    if branch == SymId(0):
+      branch = findOneofEfld(c, branchName)
+    it.typ = expected
+    return true
+  branch = findOneofEfld(c, branchName)
+  var inferred = initTable[SymId, Cursor]()
+  var clash = FieldClash()
+  let typ = inferSumTypeFromFields(c, dest, branch, it.n, info, inferred, clash)
+  result = typ != default(TypeCursor)
+  if result:
+    it.typ = typ
+  else:
+    c.buildErr dest, info, "cannot infer generic type for sum type constructor"
 
 func asksForNil(typ: TypeCursor): bool =
   ## Whether a destination type spells `nil T`, i.e. asks to be handed the `nil`
@@ -5731,48 +5881,65 @@ proc ownedAllocResult(c: var SemContext; typ: TypeCursor; info: NifLineInfo): Ty
   buf.addParRi()
   result = typeToCursor(c, buf, 0)
 
+proc setBranchField(c: var SemContext; dest, fieldBuf: var TokenBuf;
+                     setFieldPositions: var Table[SymId, int]; decl: TypeDecl;
+                     bindings: Table[SymId, Cursor]; branch: SymId; info: NifLineInfo) =
+  ## A sum type constructor's first field: `kind` is its branch.
+  let kindField = findObjFieldConsiderVis(c, decl, pool.strings.getOrIncl("`kind"),
+                                          bindings, info, bypassVis = true)
+  if kindField.level < 0:
+    c.buildErr dest, info, "`" & pool.strings[symToIdent(branch)] & "` is a branch of a sum type, but the constructed type is not one"
+    return
+  setFieldPositions[kindField.sym] = fieldBuf.len
+  fieldBuf.addParLe(KvU, info)
+  fieldBuf.addSymUse(kindField.sym, info)
+  var valBuf = createTokenBuf(1)
+  valBuf.addSymUse(branch, info)
+  var val = Item(n: cursorAt(valBuf, 0), typ: kindField.typ)
+  semExpr c, fieldBuf, val
+  if kindField.level > 0:
+    fieldBuf.addIntLit(kindField.level, info)
+  fieldBuf.addParRi()
+
 proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
+  ## `T(field: value, ...)`, and a sum type's `Branch(field: value, ...)` and
+  ## `T.Branch(field: value, ...)`, which set the `kind` field to `Branch`.
+  ## The parser makes every `x(a: b, ...)` one of these. `T` may write `_`
+  ## for a type argument that the fields determine.
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
   let oconstrStart = it.n
   it.n = sub(it.n)
-  if it.n.isIdent:
-    block sumTypeCheck:
-      var efldSym = findOneofEfld(c, it.n.strId)
-      if efldSym != SymId(0):
-        # where a sum type is expected, `Ok(...)` names that type's `Ok` if it
-        # is in scope, not the first `Ok` in scope:
-        let st = findSumTypeInfo(expected)
-        if st.valid:
-          let own = findOneofEfld(c, it.n.strId, st.discrimType.symId)
-          if own != SymId(0): efldSym = own
-        var inferredExpected = expected
-        if expected.typeKind == AutoT:
-          # Try to infer generic type parameters from field values:
-          let savedN = it.n
-          inc it.n # skip constructor name ident
-          inferredExpected = inferSumTypeFromFields(c, dest, efldSym, it.n, info)
-          it.n = savedN # restore cursor for semSumTypeObjConstr
-          if inferredExpected == default(TypeCursor):
-            c.buildErr dest, info, "cannot infer generic type for sum type constructor"
-            while it.n.hasMore: skip it.n
-            it.n = oconstrStart; skip it.n
-            return
-        semSumTypeObjConstr(c, dest, it, efldSym, inferredExpected, info, oconstrStart)
-        return
-  it.typ = semLocalType(c, dest, it.n, InInvokeHead) # `Pair(first: 1)` infers `Pair`'s arguments
-  if it.typ.typeKind == ErrT:
-    # the type's own error, already in `dest`, is the diagnostic
-    while it.n.hasMore: skip it.n
-    it.n = oconstrStart; skip it.n
-    return
-  # The constructor is emitted from the interned `it.typ`, whose symbols carry
-  # the line info of the type's first use; keep this use for idetools:
-  var typeTokens = readonlyCursorAt(dest, exprStart)
-  recordSymUses c, typeTokens
-  endRead typeTokens
-  dest.shrink exprStart
+  let headInfo = it.n.info
+  var branch = SymId(0)
+  var open = OpenInvoke()
+  if (it.n.isIdent and findOneofEfld(c, it.n.strId) != SymId(0)) or
+      (it.n.isSymbol and isAnumEfld(it.n.symId)):
+    if not semBranchHead(c, dest, it, expected, info, branch):
+      it.n = oconstrStart; skip it.n
+      return
+  elif it.n.exprKind == DotX and (let lhs = semDotHeadLhs(c, it.n); lhs.isType):
+    # `T.Branch(...)`; a `module.T(...)` has a module on the left:
+    if not semQualifiedBranchHead(c, dest, it, lhs, info, branch):
+      it.n = oconstrStart; skip it.n
+      return
+  else:
+    # `Pair(first: 1)` and `Pair[int, _](first: 1, second: "x")` infer `Pair`'s arguments:
+    it.typ =
+      if it.n.exprKind == AtX: semConstrInvoke(c, dest, it.n, open)
+      else: semLocalType(c, dest, it.n, InInvokeHead)
+    if it.typ.typeKind == ErrT:
+      # the type's own error, already in `dest`, is the diagnostic
+      while it.n.hasMore: skip it.n
+      it.n = oconstrStart; skip it.n
+      return
+    # The constructor is emitted from the interned `it.typ`, whose symbols carry
+    # the line info of the type's first use; keep this use for idetools:
+    var typeTokens = readonlyCursorAt(dest, exprStart)
+    recordSymUses c, typeTokens
+    endRead typeTokens
+    dest.shrink exprStart
   var decl = default(TypeDecl)
   var objType = it.typ
   if objType.typeKind in {RefT, PtrT}:
@@ -5805,7 +5972,8 @@ proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
     return
   if decl.isGeneric and invokeArgs == default(Cursor):
     # Generic object without explicit type params — infer from field values:
-    let inferred = inferObjTypeFromFields(c, typeSym, decl, it.n, info)
+    let inferred = inferObjTypeFromFields(c, typeSym, decl, it.n, info,
+                                          seedFromWritten(open, decl.typevars))
     if inferred == default(TypeCursor):
       c.buildErr dest, info, "cannot infer generic type for object constructor"
       while it.n.hasMore: skip it.n
@@ -5823,9 +5991,13 @@ proc semObjConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
   let bindings = bindInvokeArgs(decl, invokeArgs)
   var fieldBuf = createTokenBuf(16)
   var setFieldPositions = initTable[SymId, int]()
+  if branch != SymId(0):
+    setBranchField(c, dest, fieldBuf, setFieldPositions, decl, bindings, branch, headInfo)
   while it.n.hasMore:
     if it.n.substructureKind != KvU:
-      c.buildErr dest, it.n.info, "expected key/value pair in object constructor"
+      let msg = if branch != SymId(0): "sum type constructor requires named arguments"
+                else: "expected key/value pair in object constructor"
+      c.buildErr dest, it.n.info, msg
       skip it.n
     else:
       let fieldStart = fieldBuf.len
