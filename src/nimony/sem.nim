@@ -2304,6 +2304,14 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
           return
       elif s.kind.isRoutine:
         var thisProc = asRoutine(n)
+        if KeepMagics notin flags and thisProc.hasNoAddress:
+          # not a callee: the template, macro or magic is used as a value
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          let what = if thisProc.exported.isTagLit: "magic" else: $s.kind
+          c.buildErr dest, info, what & " '" & pool.symBasename(s.name) & "' must be called"
+          it.typ = c.types.autoType
+          return
         # Closure iterators surface as a first-class `itertype` value. Same
         # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
         # lengcgen route both through the same paths.
@@ -4231,18 +4239,23 @@ proc semRaise(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
 proc semYield(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
+  let passive = c.routine.pragmas.contains(PassiveP)
+  let start = dest.len
   takeInto dest, it.n:
-    if c.routine.kind != IteratorY and not c.routine.pragmas.contains(PassiveP):
-      buildErr c, dest, info, "`yield` only allowed within an `iterator`"
     if it.n.isDotToken:
       takeTree dest, it.n
     else:
       let expectedType =
-        if c.routine.pragmas.contains(PassiveP): c.types.autoType
-        else: c.routine.returnType
+        if c.routine.kind == IteratorY and not passive: c.routine.returnType
+        else: c.types.autoType
       var a = Item(n: it.n, typ: expectedType)
       semExpr c, dest, a
       it.n = a.n
+  # A template's `yield` belongs to the iterator it is expanded into: the
+  # expansion is checked again there, as for `raise`. The error replaces the
+  # node: an extra child would break `yield`'s arity in a stored body.
+  if c.routine.kind notin {IteratorY, TemplateY} and not passive:
+    combineErr c, dest, start, info, "`yield` only allowed within an `iterator`"
   producesVoid c, dest, info, it.typ
 
 proc semTypedBinaryArithmetic(c: var SemContext; dest: var TokenBuf; it: var Item) =

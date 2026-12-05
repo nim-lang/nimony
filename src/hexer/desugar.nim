@@ -1404,6 +1404,30 @@ proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor) =
   while scopes.len > 0:
     n = scopes.pop(); skip n, SkipFull
 
+proc trTupleStores(c: var Context; dest: var TokenBuf; lhs: Cursor;
+                   src: TokenBuf; info: NifLineInfo) =
+  ## `(asgn a_i (tupat src i))` for each element `a_i` of the tuple
+  ## constructor `lhs`; a nested tuple destination recurses with
+  ## `(tupat src i)` as its source.
+  var n = sub(lhs)
+  skip n # the constructor's type
+  var i = 0
+  while n.hasMore:
+    var elemSrc = createTokenBuf(src.len + 4)
+    elemSrc.addParLe TupatX, info
+    elemSrc.add src
+    elemSrc.addIntLit(i, info)
+    elemSrc.addParRi()
+    if n.exprKind in {TupX, TupconstrX}:
+      trTupleStores c, dest, n, elemSrc, info
+      skip n
+    else:
+      dest.addParLe AsgnS, info
+      tr c, dest, n
+      dest.add elemSrc
+      dest.addParRi()
+    inc i
+
 proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Lower `(a, b, ...) = rhs` (LHS is `tup`/`tupconstr`) into:
   ##   (stmts (var :tmp <tupleType> <rhs>)
@@ -1412,22 +1436,17 @@ proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ##          ...)
   ## NIFC rejects the naive `(asgn (oconstr ...) rhs)` because an oconstr
   ## is not a valid L-value, so the destructuring assignment must be
-  ## broken apart before codegen sees it.
+  ## broken apart before codegen sees it. A nested tuple destination reads
+  ## `(tupat (tupat tmp i) j)`: every value is in `tmp` before any store.
   let info = n.info
   let asgnStart = n # past `asgn` tag
   n = sub(n)
   let lhsTagInfo = n.info
-  let lhsStart = n # past LHS `tup`/`tupconstr` tag
-  n = sub(n)
+  let lhs = n
   # The tuple constructor's first child is the type (a `(tuple ...)`
   # subtree); the remaining children are the actual element expressions.
-  let tupleType = n
-  skip n
-  var lhsItems: seq[Cursor] = @[]
-  while n.hasMore:
-    lhsItems.add n
-    skip n, SkipExpr
-  n = lhsStart; skip n # past LHS close
+  let tupleType = sub(n)
+  skip n # past LHS
 
   dest.addParLe StmtsS, info
 
@@ -1437,15 +1456,9 @@ proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
   n = asgnStart; skip n # close original `(asgn ...)`
 
-  for i in 0 ..< lhsItems.len:
-    var lhsLocal = lhsItems[i]
-    dest.addParLe AsgnS, info
-    tr c, dest, lhsLocal
-    dest.addParLe TupatX, info
-    dest.addSymUse(tmp, info)
-    dest.addIntLit(i, info)
-    dest.addParRi() # close tupat
-    dest.addParRi() # close asgn
+  var src = createTokenBuf(4)
+  src.addSymUse(tmp, info)
+  trTupleStores c, dest, lhs, src, info
 
   dest.addParRi()     # close stmts
 
