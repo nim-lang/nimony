@@ -5,7 +5,7 @@
 var gLen = 0
 type Digit = range[0..9]
 
-proc use(d: Digit): int = int(d)
+func use(d: Digit): int = int(d)
 
 proc clobber() = gLen = 1000
 
@@ -57,4 +57,24 @@ proc inLoop(v: var int): int =
       result = result + use(v)
       clobber()             # a barrier in the body is one before each iteration
 
+iterator viaYield(v: var int): int =
+  if v >= 0 and v < 10:
+    yield 0                 # the caller's loop body runs here: a barrier
+    yield use(v)
+
+iterator yieldInLoop(v: var int): int =
+  if v >= 0 and v < 10:
+    while true:
+      yield use(v)          # a `yield` in the body is one before each iteration
+
+iterator ownedAcrossYield(v: var int): int =
+  let n = v
+  if n >= 0 and n < 10:
+    yield 0
+    yield use(n)            # fine: the loop body cannot write `n`
+
 discard viaGlobal() + viaCopy() + ownedLocal() + viaAddr()
+var g = 3
+for x in viaYield(g): discard x
+for x in yieldInLoop(g): discard x
+for x in ownedAcrossYield(g): discard x

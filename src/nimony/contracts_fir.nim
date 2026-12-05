@@ -5615,6 +5615,7 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if killIsBarrier(c, n): noteBarrier(w, [])
     skip n
     return
+  if n.stmtKind == YldS: noteBarrier(w, []) # runs the caller's loop body
   if n.stmtKind in {IncS, DecS}:
     # `inc x, y` writes `x = x + y`: a step whose direction the value tells
     let start = n
@@ -6791,6 +6792,8 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         let yieldType = c.p.yieldType
         if isYield and not cursorIsNil(yieldType):
           checkStoreNilMatch c, value, yieldType
+      # The caller's loop body runs here and may write any shared variable.
+      if isYield: forgetShared(c)
     of EmitS, InclS, ExclS:
       skip n
     of IncS, DecS:
