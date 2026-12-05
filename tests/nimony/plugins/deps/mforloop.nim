@@ -60,6 +60,16 @@ proc transform(n: NifCursor): NifBuilder =
       for i in 1..3:
         var body = forLoopBody(n)
         emitSubst(result, body, loopSym, i)
+  elif mode == "withLocal":
+    # declares a local that the loop body never references
+    result.withTree StmtsS, info:
+      result.openTree("let")
+      result.addIdent("pluginTmp")
+      result.addEmptyNode3()
+      result.addIntLit(1)
+      result.closeTree()
+      var body = forLoopBody(n)
+      result.addSubtree(body)
   elif mode == "valueSource":
     result = emitValueSource(n)
   elif mode == "pluginValues":
