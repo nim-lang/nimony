@@ -12,6 +12,11 @@
 ## `encode` produces standard base64 by default, or the URL- and
 ## filename-safe alphabet (`-`/`_` instead of `+`/`/`) when `safe = true`.
 ## `decode` accepts either alphabet and ignores `=` padding and whitespace.
+##
+## `encodeUrlSafe` and `decodeUrlSafe` are the strict, canonical URL-safe
+## pair: no padding by default, no whitespace, no standard alphabet and no
+## non-zero trailing bits. Use them for protocols that need one exact spelling,
+## such as JOSE/JWT.
 
 {.feature: "staticContracts".}
 
@@ -108,3 +113,88 @@ func decode*(s: string): string =
     if bits >= 8:
       bits -= 8
       result.add char((buf shr bits) and 0xFF)
+
+func decodeUrlSafeChar(c: char): int =
+  ## Maps one URL-safe base64 character to its 6-bit value. Unlike
+  ## `decodeByte`, the standard alphabet and padding are not accepted.
+  case c
+  of 'A'..'Z': ord(c) - ord('A')
+  of 'a'..'z': ord(c) - ord('a') + 26
+  of '0'..'9': ord(c) - ord('0') + 52
+  of '-': 62
+  of '_': 63
+  else: -1
+
+func encodeUrlSafe*[T: byte|char](s: openArray[T]; pad = false): string =
+  ## Encodes `s` with the URL- and filename-safe base64 alphabet.
+  ##
+  ## Padding is omitted by default, which is what JOSE/JWT uses. Pass
+  ## `pad = true` for the padded RFC 4648 form.
+  runnableExamples:
+    assert encodeUrlSafe("foo") == "Zm9v"
+    assert encodeUrlSafe("f") == "Zg"
+    assert encodeUrlSafe("f", pad = true) == "Zg=="
+  result = encode(s, cb64safe)
+  if not pad:
+    while result.len > 0 and result[result.len - 1] == '=':
+      result.setLen(result.len - 1)
+
+func decodeUrlSafe*(s: string; dest: var string; pad = false): bool =
+  ## Decodes URL-safe base64 into `dest`.
+  ##
+  ## This is the strict, canonical decoder: it accepts only the URL-safe
+  ## alphabet, rejects whitespace, the standard alphabet and invalid
+  ## characters, and rejects non-zero trailing bits. With `pad = false`
+  ## (the default) it rejects `=` entirely; with `pad = true` it accepts
+  ## exactly the padding RFC 4648 requires.
+  ##
+  ## Returns `false` and clears `dest` on any error. It does not raise, so
+  ## callers can map the failure into their own error type.
+  runnableExamples:
+    var decoded = ""
+    assert decodeUrlSafe("Zm9v", decoded)
+    assert decoded == "foo"
+    assert decodeUrlSafe("Zg", decoded)
+    assert decoded == "f"
+    assert not decodeUrlSafe("Zg==", decoded)
+    assert decodeUrlSafe("Zg==", decoded, pad = true)
+    assert decoded == "f"
+  dest = ""
+  var n = s.len
+  if pad:
+    var padCount = 0
+    while n > 0 and s[n - 1] == '=':
+      inc padCount
+      dec n
+    if padCount > 2: return false
+    let rem = n mod 4
+    if rem == 0:
+      if padCount != 0: return false
+    elif rem == 2:
+      if padCount != 2: return false
+    elif rem == 3:
+      if padCount != 1: return false
+    else:
+      return false
+  elif n mod 4 == 1:
+    return false
+  var buf = 0
+  var bits = 0
+  var i = 0
+  while i < n:
+    let v = decodeUrlSafeChar(s[i])
+    if v < 0:
+      dest = ""
+      return false
+    buf = (buf shl 6) or v
+    bits += 6
+    if bits >= 8:
+      bits -= 8
+      dest.add char((buf shr bits) and 0xFF)
+    inc i
+  if bits > 0:
+    let mask = (1 shl bits) - 1
+    if (buf and mask) != 0:
+      dest = ""
+      return false
+  result = true
