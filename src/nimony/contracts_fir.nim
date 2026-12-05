@@ -5089,6 +5089,31 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
           "assign the right-hand side to a temporary first"
         break
 
+proc invalidateStoreTo(c: var FirContext; n: Cursor) =
+  ## A write to `d.count` (or through a pointer) must drop what is known about
+  ## the derived locations it can reach. Attributing it to a root is the common
+  ## case; when we cannot, every derived location is suspect. A tuple
+  ## destination `(x, o.f) = v` writes each of its elements.
+  if n.exprKind == TupconstrX:
+    var e = n.childCursor
+    skip e # the tuple type
+    while e.hasMore:
+      invalidateStoreTo(c, e)
+      skip e
+    return
+  let destRoot = writtenRoot(c, n)
+  let viaResult = varResultRoot(c, n)
+  if viaResult != NoSymId:
+    invalidateFactsAbout(c.facts, getVarId(c, viaResult))
+    invalidateDerivedFrom(c, viaResult)
+  elif isElementWrite(n):
+    discard
+  elif destRoot != NoSymId:
+    invalidateFactsAbout(c.facts, getVarId(c, destRoot))
+    invalidateWrittenPath(c, n, destRoot)
+  else:
+    invalidateAllDerived(c)
+
 proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: Cursor;
                 call: var CallContext) =
   ## The store half of an assignment, after its value has been analysed: `n`
@@ -5200,22 +5225,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     let expected = storeTargetType(c, n)
     checkStoreNilMatch c, valueStart, expected
     checkRangeAssign c, expected, valueStart
-    # A write to `d.count` (or through a pointer) must drop what is known about
-    # the derived locations it can reach. Attributing it to a root is the common
-    # case; when we cannot, every derived location is suspect.
     let destLoc = plainLocationVarId(c, n)
-    let destRoot = writtenRoot(c, n)
-    let viaResult = varResultRoot(c, n)
-    if viaResult != NoSymId:
-      invalidateFactsAbout(c.facts, getVarId(c, viaResult))
-      invalidateDerivedFrom(c, viaResult)
-    elif isElementWrite(n):
-      discard
-    elif destRoot != NoSymId:
-      invalidateFactsAbout(c.facts, getVarId(c, destRoot))
-      invalidateWrittenPath(c, n, destRoot)
-    else:
-      invalidateAllDerived(c)
+    invalidateStoreTo(c, n)
     if destLoc != InvalidVarId:
       # ... and then record what the write established, so that
       # `d.count = n` proves `d.count == n` for the guard that follows.
@@ -5558,6 +5569,14 @@ proc stepOfValue(c: var FirContext; w: LoopWrites; destLoc: VarId;
   result = directionOf(v.exprKind == SubX, k)
 
 proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Cursor) {.nimcall.} =
+  if dest.exprKind == TupconstrX:
+    # `(x, y) = v`: each element gets a value nothing here follows
+    var e = dest.childCursor
+    skip e # the tuple type
+    while e.hasMore:
+      noteWriteTo(c, w, e, default(Cursor))
+      skip e
+    return
   if isElementWrite(dest): return
   let root = writtenRoot(c, dest)
   if root == NoSymId:
