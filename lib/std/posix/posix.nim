@@ -86,7 +86,9 @@ when defined(posix):
   # GCC treats POSIX functions like execve as builtins and diagnoses pointer
   # qualifier differences in our header-free bindings despite identical ABI
   # (nim-lang/nimony#2148). Clang has no such warning, so guard this to GCC.
-  when defined(gcc):
+  # On macOS, iOS and Android the default `gcc` command is commonly a clang
+  # alias; clang rejects the GCC-only flag with `-Wunknown-warning-option`.
+  when defined(gcc) and not (defined(osx) or defined(ios) or defined(android)):
     {.passC: "-Wno-builtin-declaration-mismatch".}
 
   proc fcntl*(a1: cint, a2: cint): cint {.varargs, importc: "fcntl", sideEffect.}
