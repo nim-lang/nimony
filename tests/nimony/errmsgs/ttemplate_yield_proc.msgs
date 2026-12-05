@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/ttemplate_yield_proc.nim(4, 3) Trace: instantiation from here
+tests/nimony/errmsgs/ttemplate_yield_proc.nim(2, 26) Error: `yield` only allowed within an `iterator`
