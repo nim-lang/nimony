@@ -55,6 +55,9 @@ const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
 const
+  DefaultCC* = when defined(freebsd): "clang" else: "gcc"
+    ## The compiler family selected when `--cc` is not given. The matching
+    ## `defined()` name must be initialized with it, not left empty.
   DefaultMM* = "atomicarc"
     ## `--mm:atomicArc`: the default strategy. Reference counting with atomic
     ## increments/decrements, so a `ref` may be shared between threads.
@@ -254,8 +257,10 @@ proc initNifConfig*(baseDir: sink string): NifConfig =
     targetCPU: platform.nameToCPU(hostCPU),
     targetOS: platform.nameToOS(hostOS),
     # FreeBSD's base system ships clang as its only C compiler; elsewhere
-    # `gcc` is either GCC or (macOS) a clang alias.
-    cc: (when defined(freebsd): "clang" else: "gcc"),
+    # `gcc` is either GCC or (macOS) a clang alias. `ccKey` drives
+    # `defined(gcc)`/`defined(clang)`, so it needs the same default.
+    cc: DefaultCC,
+    ccKey: DefaultCC,
     linker: "",
     appType: appConsole, # console is the default
     checkFlags: "br"     # = genFlags(DefaultSettings) (BoundCheck + RangeCheck);
