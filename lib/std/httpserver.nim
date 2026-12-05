@@ -262,6 +262,18 @@ proc close*(c: var HttpConnection) =
     c.phase = phClosed
     c.conn.close()
 
+func fd*(c: HttpConnection): cint {.inline.} =
+  ## The connection's descriptor.
+  ##
+  ## For an upgraded protocol that has to do more than read and write: duplicate
+  ## the descriptor so a second stream half gets its own deadline, or
+  ## `shutdown(2)` it to wake a task parked in a read when the connection is
+  ## closed. Read it *before* `takeStreams`, which gives the descriptor up and
+  ## makes this answer `-1`.
+  ##
+  ## The descriptor is still owned by the connection: do not close it here.
+  c.conn.fd
+
 func takeStreams*(c: var HttpConnection): (Reader, Writer) =
   ## The connection's streams, given up.
   ##
