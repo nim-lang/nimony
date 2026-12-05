@@ -42,6 +42,7 @@ when defined(nimony):
 import std / [parsejson, streams, parseutils, assertions, formatfloat, syncio, typetraits, tables, opt]
 import ../../src/lib/nifcore
 
+export nifcore    # the flat-buffer model is std/json's public substrate
 export parsejson  # callers may want JsonParser, getTok, etc.
 
 # ── Types ────────────────────────────────────────────────────────────────────
@@ -88,14 +89,14 @@ type
       ## skips it. Empty (default) ⇒ no discriminator.
     allowMissingKeys*: bool   ## `fromJson`: a field without a member keeps its default
     allowExtraKeys*: bool     ## `fromJson`: a member that names no field is skipped
-    readError: string         ## `fromJson`: why a reader raised; the entry copies it to the tree
+    readError*: string        ## `fromJson`: why a reader raised; the entry copies it to the tree
 
   JsonTree* = object
     ## Owns the flat token buffer backing a JSON document. Move-only (the
     ## underlying `TokenBuf` forbids copy); a `JsonNode` obtained via `root` keeps
     ## the data alive independently through `nifcore`'s reference counting.
     buf*: TokenBuf
-    readError: string  ## why the last `fromJson(tree, T)` raised; see `errorMsg`
+    readError*: string  ## why the last `fromJson(tree, T)` raised; see `errorMsg`
 
   JsonNode* = object
     ## A handle to one node inside a `JsonTree`: a `nifcore.Cursor` wrapped so the
