@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tdisequality_written.nim(14, 5) Error: cannot prove contract: not x == 0 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tdisequality_written.nim(20, 7) Error: cannot prove contract: not x == 0 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tdisequality_written.nim(27, 5) Error: cannot prove contract: not x == 0 [pass --verbose for the Final IR]
