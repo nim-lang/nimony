@@ -35,8 +35,8 @@
 | `(add T X X)`          | LengExpr, NimonyExpr | |
 | `(sub T X X)`          | LengExpr, NimonyExpr | |
 | `(mul T X X)`          | LengExpr, NimonyExpr | |
-| `(div T X X)`          | LengExpr, NimonyExpr | |
-| `(mod T X X)`          | LengExpr, NimonyExpr | |
+| `(div T X X .X?)`      | LengExpr, NimonyExpr | a trailing `.` says the divisor is proven non-zero, so no division-by-zero check is owed. The contract prover writes it into the published (post-sem) module, so every reader of a published body sees it (`expreval`, `renderer`, the hexer passes up to `desugar`, which drops it); no Leng tree carries it |
+| `(mod T X X .X?)`      | LengExpr, NimonyExpr | like `div` |
 | `(shr T X X)`          | LengExpr, NimonyExpr | |
 | `(shl T X X)`          | LengExpr, NimonyExpr | |
 | `(bitand T X X)`       | LengExpr, NimonyExpr | |

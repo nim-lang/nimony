@@ -1192,6 +1192,34 @@ proc trFloatArith(c: var Context; dest: var TokenBuf; n: var Cursor) =
   trSons(c, dest, n)
   tryFoldFloatExpr(dest, start, c.bits)
 
+proc trDivMod(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## An integer divisor owes `!= 0`. Unless the prover discharged that (a
+  ## trailing `.`, `contracts_fir.analyseDivMod`, which goes no further than
+  ## here) it goes through `nimCheckDiv`, in place, so the dividend is still
+  ## evaluated first.
+  var d = n
+  inc d
+  let typ = d
+  skip d
+  skip d
+  skip d
+  let checked = RangeCheck in c.activeChecks and typ.typeKind in {IntT, UIntT} and not d.hasMore
+  let info = n.info
+  let start = dest.len
+  copyInto dest, n:
+    tr(c, dest, n) # type
+    tr(c, dest, n) # dividend
+    if checked:
+      copyIntoKind dest, ConvX, info:
+        dest.copyTree typ
+        copyIntoKind dest, CallX, info:
+          dest.addSymUse pool.symId("nimCheckDiv.0." & SystemModuleSuffix), info
+          addIntTypedOp dest, ConvX, 64, info, tr(c, dest, n)
+    else:
+      tr(c, dest, n)
+    if n.hasMore: inc n # the prover's `.`
+  if not checked: tryFoldFloatExpr(dest, start, c.bits)
+
 # ---------------------------------------------------------------------
 # `delay(f(args))` hands `f`'s frame to a scheduler: it outlives the
 # statement that created it. A borrowed parameter of an owning type would
@@ -1733,8 +1761,10 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
       # added to that list. Comparing is the comparator's job.
       if not tryClosureCompare(c, dest, n):
         trFloatArith(c, dest, n)
-    of AddX, SubX, MulX, DivX, NegX, LeX, LtX:
+    of AddX, SubX, MulX, NegX, LeX, LtX:
       trFloatArith(c, dest, n)
+    of DivX, ModX:
+      trDivMod(c, dest, n)
     of SuccX, PredX:
       genSuccPred(c, dest, n)
     of AndX, OrX:
@@ -1747,7 +1777,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
         InfX, NeginfX, NanX, FalseX, TrueX, XorX,
         NotX, SizeofX, CanFormCyclesX, SupportsCopyMemX, AlignofX, OffsetofX, OconstrX,
         AconstrX, BracketX, CurlyX, CurlyatX, OvfX,
-        ModX, ShrX, ShlX, BitandX, BitorX, BitxorX,
+        ShrX, ShlX, BitandX, BitorX, BitxorX,
         BitnotX, CastX,
         CchoiceX, OchoiceX, PragmaxX, QuotedX, HderefX,
         HaddrX, NewrefX, NewobjX, TupX, TupconstrX, TabconstrX,
