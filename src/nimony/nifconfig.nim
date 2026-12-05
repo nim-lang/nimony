@@ -381,6 +381,10 @@ func isDefined*(config: NifConfig; symbol: string): bool =
                             osAndroid, osNintendoSwitch, osFreeRTOS, osCrossos, osZephyr, osNuttX}
     of "linux":
       result = config.targetOS in {osLinux, osAndroid}
+    # A nifos program is freestanding: the runtime's `embedded` arms are its own,
+    # except for the console and the exit (`system/x86debug`).
+    of "embedded":
+      result = config.targetOS == osNifos
     of "bsd":
       result = config.targetOS in {osNetbsd, osFreebsd, osOpenbsd, osDragonfly, osCrossos}
     of "freebsd":
