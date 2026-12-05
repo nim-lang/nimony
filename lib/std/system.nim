@@ -172,10 +172,8 @@ when defined(embedded):
   # The console of a bare-metal image, and its `exit`. Included before `exits`,
   # which uses it, and only on the target that has no OS to ask instead. x86 has
   # no semihosting; QEMU's debug devices give it the same two primitives.
-  when defined(nifos):
-    include "system/nifoscon"
-  elif defined(amd64):
-    include "system/x86debug"
+  when defined(nifos): include "system/nifoscon"
+  elif defined(amd64): include "system/x86debug"
   else:
     include "system/semihosting"
 
