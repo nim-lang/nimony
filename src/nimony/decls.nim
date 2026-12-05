@@ -183,6 +183,11 @@ type
 func isGeneric*(r: Routine): bool {.inline.} =
   r.typevars.substructureKind == TypevarsU
 
+func hasNoAddress*(r: Routine): bool {.inline.} =
+  ## A template or macro is expanded at its call and a magic (its tag sits in
+  ## the export slot) is inlined there: none can be used as a routine value.
+  r.kind in {TemplateY, MacroY} or r.exported.isTagLit
+
 func takeRoutine*(c: var Cursor; mode: SkipMode): Routine {.nifReads.} =
   let kind = symKind c
   result = Routine(kind: kind)

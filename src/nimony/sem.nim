@@ -2304,6 +2304,14 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
           return
       elif s.kind.isRoutine:
         var thisProc = asRoutine(n)
+        if KeepMagics notin flags and thisProc.hasNoAddress:
+          # not a callee: the template, macro or magic is used as a value
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          let what = if thisProc.exported.isTagLit: "magic" else: $s.kind
+          c.buildErr dest, info, what & " '" & pool.symBasename(s.name) & "' must be called"
+          it.typ = c.types.autoType
+          return
         # Closure iterators surface as a first-class `itertype` value. Same
         # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
         # lengcgen route both through the same paths.

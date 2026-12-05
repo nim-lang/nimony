@@ -1890,7 +1890,8 @@ proc procTypeOfRoutineSym(sym: SymId; buf: var TokenBuf): bool =
   ## compared against a formal proc type with `procTypeMatch`.
   let res = tryLoadSym(sym)
   result = false
-  if res.status == LacksNothing and res.decl.symKind in RoutineKinds:
+  if res.status == LacksNothing and res.decl.symKind in RoutineKinds and
+      not asRoutine(res.decl).hasNoAddress:
     let r = asRoutine(res.decl)
     buf.addParLe ProctypeT
     buf.addDotToken() # nilability tag
