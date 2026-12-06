@@ -829,8 +829,11 @@ proc conceptExtends*(sub, sup: SymId): bool {.sideEffect.} =
     return true
   if not isConceptSym(sub):
     return false
-  let body = getTypeSection(sub).body
-  for p in conceptParentSyms(conceptParentsSlot(body)):
+  let parents = conceptParentsSlot(getTypeSection(sub).body)
+  if not conceptParentsWellFormed(parents):
+    # its parent list was reported already
+    return false
+  for p in conceptParentSyms(parents):
     if p == sup or conceptExtends(p, sup):
       return true
   false

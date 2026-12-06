@@ -2223,8 +2223,21 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
   newPragmas.addParRi()
   dest.replace cursorAt(newPragmas, 0), pragmasPos
 
+proc isEarlyCheckedConcept(c: var SemContext; s: SymId): bool =
+  c.phase == SemcheckSignatures and prog.mem.hasKey(s) and
+    prog.mem[s].phase >= SemcheckSignatures and
+    readonlyCursorAt(prog.mem[s].buffer, 0).stmtKind == TypeS and
+    asTypeDecl(readonlyCursorAt(prog.mem[s].buffer, 0)).body.typeKind == ConceptT
+
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
+  let nameCursor = n.childCursor
+  if nameCursor.kind == SymbolDef and isEarlyCheckedConcept(c, nameCursor.symId):
+    # a concept that a child declared earlier in the section inherits from was
+    # checked then; checking it again would declare a second `Self`
+    dest.add prog.mem[nameCursor.symId].buffer
+    skip n
+    return
   let declStart = dest.len
   var delayed = default(DelayedSym)
   var isRefPtrObj = false
