@@ -3400,6 +3400,7 @@ proc takeSettledTemp(g: var CodeGen): Location =
   ## argument registers as scratch, and Cortex-M's last-resort draw may hand
   ## those out too. Skip every register the intrinsic can touch; if none is
   ## free, spill instead of gambling on a live value.
+  result = dontCare
   let maxPicks = g.md.intTempRegs.len + g.md.intCalleeSaved.len +
                  g.md.intArgRegs.len + 1
   var skipped: seq[Reg] = @[]
@@ -3903,7 +3904,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         else:
           m.kind = (if m.kind == msReg: msLoc else: msSlotPtrWord)
           m.loc = copy; m.reads = {}
-    proc deferMoves(g: var CodeGen; j: int; ms: var seq[ArgMove]) =
+    proc deferMoves(g: var CodeGen; j: int; ms: var seq[ArgMove]) {.closure.} =
       ## Argument `j`'s moves wait for phase 2; a source a later argument
       ## destroys is copied out of its way first.
       for r in laterClob[j+1]: g.redirect(ms, r)
