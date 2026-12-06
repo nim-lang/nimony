@@ -6116,10 +6116,13 @@ proc semTupleDefault(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
-    it.typ = semLocalType(c, dest, it.n)
+  var typ = default(TypeCursor)
+  copyInto dest, it.n:
+    typ = semLocalType(c, dest, it.n)
+  if not containsGenericParams(typ):
     dest.shrink exprStart
-  buildDefaultTuple(c, dest, it.typ, info)
+    buildDefaultTuple(c, dest, typ, info)
+  it.typ = typ
   commonType c, dest, it, exprStart, expected
 
 proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
