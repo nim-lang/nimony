@@ -249,11 +249,19 @@ proc semOneConceptParent(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       c.buildErr dest, info, "concept can only inherit from other concepts"
     return
   dest.shrink before
+  # a parent declared later in the section is checked first; one still in
+  # progress inherits, directly or not, from this concept
+  if ps == ownerSym or
+      loadSymWithPhase(c, ps, SemcheckSignatures).status != LacksNothing and
+        ensurePhase(ps, SemcheckSignatures) == PhaseCycle:
+    hadError = true
+    c.buildErr dest, info, "concept inheritance cycle detected"
+    return
   if not isConceptSym(ps):
     hadError = true
     c.buildErr dest, info, "concept can only inherit from other concepts, got: " & typeToString(parentType)
     return
-  if ps == ownerSym or conceptExtends(ps, ownerSym):
+  if conceptExtends(ps, ownerSym):
     hadError = true
     c.buildErr dest, info, "concept inheritance cycle detected"
     return
@@ -298,25 +306,27 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
     wantDot c, dest, n, "a concept cannot have pragmas"
     var parentsFailed = false
     let hasParents = semConceptParents(c, dest, n, ownerSym, parentsFailed)
-    if n.symKind == TypevarY:
-      let selfStart = dest.len
-      takeTree dest, n
-      # Generic instantiations copy Self from the concept body; publish it so
-      # requirement signatures can resolve the instantiated Self sym.
-      var selfNode = cursorAt(dest, selfStart)
-      inc selfNode
-      if selfNode.isSymbolDef:
-        publish c, dest, selfNode.symId, selfStart
-    else:
-      declareConceptSelf c, dest, n.info
-    let bodyInfo = n.info
-    if n.stmtKind == StmtsS:
-      var hasLocalReqs = false
-      dest.takeInto n:
-        let oldScopeKind = c.currentScope.kind
-        withNewScope c:
-          # make syms of routines in toplevel concept also toplevel:
-          c.currentScope.kind = oldScopeKind
+    let oldScopeKind = c.currentScope.kind
+    # `Self` is this concept's own: in the section's scope a later concept's
+    # requirements would resolve to it
+    withNewScope c:
+      # make syms of routines in toplevel concept also toplevel:
+      c.currentScope.kind = oldScopeKind
+      if n.symKind == TypevarY:
+        let selfStart = dest.len
+        takeTree dest, n
+        # Generic instantiations copy Self from the concept body; publish it so
+        # requirement signatures can resolve the instantiated Self sym.
+        var selfNode = cursorAt(dest, selfStart)
+        inc selfNode
+        if selfNode.isSymbolDef:
+          publish c, dest, selfNode.symId, selfStart
+      else:
+        declareConceptSelf c, dest, n.info
+      let bodyInfo = n.info
+      if n.stmtKind == StmtsS:
+        var hasLocalReqs = false
+        dest.takeInto n:
           while n.hasMore:
             let k = n.symKind
             if k in RoutineKinds:
@@ -329,20 +339,20 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
             else:
               buildErr c, dest, n.info, "illformed AST inside concept: " & asNimCode(n)
               skip n
-      if not hasParents and not hasLocalReqs and not parentsFailed:
-        c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
-    elif n.isDotToken:
-      skip n
-      if not hasParents:
-        # a broken parent list already reported its own error; don't pile on
-        if not parentsFailed:
+        if not hasParents and not hasLocalReqs and not parentsFailed:
           c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
+      elif n.isDotToken:
+        skip n
+        if not hasParents:
+          # a broken parent list already reported its own error; don't pile on
+          if not parentsFailed:
+            c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
+        else:
+          dest.addParLe(StmtsS, bodyInfo)
+          dest.addParRi()
       else:
-        dest.addParLe(StmtsS, bodyInfo)
-        dest.addParRi()
-    else:
-      bug "(stmts) or empty body expected, but got: ", n
-      skip n
+        bug "(stmts) or empty body expected, but got: ", n
+        skip n
   onConceptDeclSem(c, ownerSym, dest, conceptStart)
 
 proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =

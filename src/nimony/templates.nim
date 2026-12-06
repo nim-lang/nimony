@@ -531,13 +531,15 @@ proc tryTypeObjectEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
   ## later produces the same tree. Bodies: a construction (in a `const`, a
   ## parameter default, an earlier proc body, a generic instance) needs the
   ## typed field defaults (`semFieldDefaults`). Signatures: `object of Base`
-  ## before `Base` in a type section needs `Base`'s checked declaration.
+  ## before `Base` in a type section needs `Base`'s checked declaration, and
+  ## so does `concept of Parent` before `Parent`.
   result = false
   let before = if target == SemcheckBodies: SemcheckSignatures else: SemcheckTopLevelSyms
+  let earlyKinds = if target == SemcheckBodies: {ObjectT} else: {ObjectT, ConceptT}
   if prog.mem.hasKey(sym) and prog.mem[sym].phase == before and
       pool.symModule(sym) == c.thisModuleSuffix and
       readonlyCursorAt(prog.mem[sym].buffer, 0).stmtKind == TypeS and
-      asTypeDecl(readonlyCursorAt(prog.mem[sym].buffer, 0)).body.typeKind == ObjectT:
+      asTypeDecl(readonlyCursorAt(prog.mem[sym].buffer, 0)).body.typeKind in earlyKinds:
     # copied: publishing the typed declaration replaces this buffer
     var decl = createTokenBuf(prog.mem[sym].buffer.len)
     decl.add prog.mem[sym].buffer
@@ -568,8 +570,8 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   ## Drive `symId` toward `targetPhase` on demand, then load it. This is the
   ## single entry point for cross-phase symbol resolution: today the
   ## registered drivers are template-body promotion (Signatures -> Bodies, see
-  ## `tryPromoteTemplateBody`) and the early check of an object type
-  ## (to Signatures or Bodies, `tryTypeObjectEarly`); as more of the
+  ## `tryPromoteTemplateBody`) and the early check of an object or concept
+  ## type (to Signatures or Bodies, `tryTypeObjectEarly`); as more of the
   ## phased passes become on-demand, additional drivers hang off here rather
   ## than being invoked ad hoc at each consumption site (toward
   ## nim-lang/nimony#2064's phase de-rigidification).
