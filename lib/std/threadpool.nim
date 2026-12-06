@@ -373,11 +373,23 @@ proc workerLoop(arg: pointer) {.nimcall.} =
 
 var poolState: int
 
+const poolSpareCpus {.intdefine.} = 1
+  ## How many CPUs `initPool` leaves free when it sizes the pool itself. The
+  ## default leaves one to the thread that started the pool, which usually
+  ## works alongside it. A program whose other threads only wait, a server
+  ## whose main thread sleeps until shutdown for one, passes
+  ## `-d:poolSpareCpus=0` for a worker on every CPU.
+  ##
+  ## It is a define and not an argument because `std/ioring` starts the pool,
+  ## and sizes its lanes to match, when it is imported: no call of the
+  ## program's own comes early enough to choose.
+
 proc initPool*(count = 0) =
-  ## Start the worker pool: `count` threads, or one fewer than
-  ## `countProcessors()` when `count` is 0. Idempotent: once a pool is up,
-  ## later calls return at once and their `count` is ignored. Workers are not
-  ## pinned to CPUs; the scheduler places them within the process's affinity.
+  ## Start the worker pool: `count` threads, or `countProcessors()` less
+  ## `poolSpareCpus` (one, unless defined) when `count` is 0. Idempotent:
+  ## once a pool is up, later calls return at once and their `count` is
+  ## ignored. Workers are not pinned to CPUs; the scheduler places them
+  ## within the process's affinity.
   # Only `poolState` gates this; `workerCount` must not, because the CAS winner
   # publishes it *before* allocating `workerMetrics`/`localQueues`/`injectQueue`.
   # A second caller that returned on `workerCount > 0` would race ahead and index
@@ -385,7 +397,7 @@ proc initPool*(count = 0) =
   if atomicLoad(poolState, moAcquire) == 2: return
   var expected = 0
   if atomicCompareExchange(poolState, expected, 1):
-    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - 1)
+    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - max(0, poolSpareCpus))
     setPassiveWaitHook passiveWait
     when defined(threadpoolMetrics):
       workerMetrics = newSeq[WorkerMetrics](workerCount)
