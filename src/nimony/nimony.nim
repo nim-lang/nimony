@@ -78,6 +78,12 @@ Options:
                             complete stdout/stderr lines go to
                             console.log/console.error, and the export surface
                             lands on globalThis.NIF.
+  --hostImports[:on|off]    wasm backend: a bodyless `importc` proc becomes an
+                            `env` import under its C name, for the host page
+                            to provide (default off: it is refused). Part of
+                            the backend's cache key.
+  --exportAll[:on|off]      wasm backend: also export every function as
+                            `dbg$<name>` (debugging)
   --silentMake              suppresses make output
   --parallelBuild:N         run at most N build processes at once;
                             0 (the default) = one per core
@@ -322,6 +328,15 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             # JS backend: emit for a browser host instead of node. Consumed here
             # and forwarded to jorogumo as --target:browser (see deps.nim).
             c.config.jsBrowser = true
+            forwardArg = false
+          of "hostimports", "exportall":
+            var enable = false
+            case normalize(val)
+            of "", "on": enable = true
+            of "off": enable = false
+            else: quit "invalid value for --" & key & " (on|off)"
+            if normalize(key) == "hostimports": c.config.hostImports = enable
+            else: c.config.exportAll = enable
             forwardArg = false
           of "target":
             case normalize(val)
