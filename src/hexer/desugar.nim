@@ -773,8 +773,13 @@ proc genSingleInclSmall(dest: var TokenBuf; s, elem: Cursor; size: int; info: Ni
       addUIntTypedOp dest, ShlX, bits, info:
         addUIntTypedOp dest, CastX, bits, info:
           dest.addIntLit(1, info)
+        # `elem` is a `uint` (64-bit) temp; narrow it to the operation's own
+        # type first. `bits` divides 2^bits, so the truncation does not change
+        # the result, and an untyped mismatch here is only hidden by C's
+        # implicit conversions: nifasm rejects it (`kqueuePoll`'s `{dir}`).
         addUIntTypedOp dest, ModX, bits, info:
-          dest.addSubtree elem
+          addUIntTypedOp dest, CastX, bits, info:
+            dest.addSubtree elem
           dest.addUIntLit(uint64(bits), info)
 
 proc genSingleInclBig(dest: var TokenBuf; s, elem: Cursor; info: NifLineInfo) =

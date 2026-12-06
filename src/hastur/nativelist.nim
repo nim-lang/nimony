@@ -374,6 +374,11 @@ const
     # test is an indexed load from a global — a shape the C backend never sees a
     # register problem in and arkham got wrong twice. Native-only by nature.
     "tests/nimony/sets/tconstsetscan",
+    # A set constructor with a runtime element, for every word-sized set width.
+    # The element temp is a `uint`, the bit-picking `mod` the set's width: C
+    # converts between the two and never showed the mismatch; nifasm refused it
+    # (it took std/ioring's kqueue backend, `{dir}` in `kqueuePoll`, with it).
+    "tests/nimony/sets/tsetconstr_word",
     # The one test here whose point is where its code is compiled rather than
     # what it does: everything it checks lives in `deps/mimportshapes`, so this
     # is the suite's only native compile of a non-main module. Every other test
