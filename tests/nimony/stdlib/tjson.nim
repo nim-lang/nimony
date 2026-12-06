@@ -301,6 +301,18 @@ proc main() {.raises.} =
     check kind(t.root), JNull
     check errorMsg(t), "tjson_no_such_file.json Error: cannot open file"
 
+  block public_read_error:
+    var opts = JsonOptions()
+    opts.readError = "custom reason"
+    check opts.readError, "custom reason"
+
+  block public_substrate:
+    # std/json exports nifcore: the flat token buffer is part of its API.
+    var tb = createTokenBuf(4)
+    tb.openTag JKNull.tagId
+    tb.closeTag()
+    check tb.len, 1
+
   echo "json self-tests passed"
 
 try: main()
