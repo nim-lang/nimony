@@ -10,6 +10,7 @@
 ## is the toggle case with an output that exists in both modes: a program with
 ## no bridge functions, built with and without the `dbg$` exports.
 import std / [os, osproc, strutils]
+import "../../src/hastur/kit"
 
 proc arg(name: string): string =
   let prefix = "--" & name & ":"
@@ -21,7 +22,6 @@ let dir = if arg("dir").len > 0: arg("dir") else: "tests/webhostimports"
 let bindir = absolutePath(if arg("bindir").len > 0: arg("bindir") else: "bin")
 let cachedir = if arg("cachedir").len > 0: arg("cachedir") else: "nimcache"
 let nimony = (bindir / "nimony".addFileExt(ExeExt)).quoteShell
-let hastur = (bindir / "hastur".addFileExt(ExeExt)).quoteShell
 let work = absolutePath(cachedir / "webhostimports")
 let hostJs = absolutePath(dir / "host.js")
 let node = findExe("node")
@@ -38,12 +38,14 @@ if node.len == 0:
   echo "SKIP tests/webhostimports: `node` not found on PATH"
   quit 0
 
-if not fileExists(bindir / "jorogumo".addFileExt(ExeExt)):
-  # Not part of `build all`; the sibling nativenif checkout provides it.
-  if "--no-build" in commandLineParams():
-    quit "FAILURE tests/webhostimports: " & bindir / "jorogumo" & " is missing; run `hastur build jorogumo`"
-  let (bout, bcode) = execCmdEx(hastur & " build jorogumo")
-  if bcode != 0: quit "FAILURE tests/webhostimports: build jorogumo\n" & bout
+# `build all` does not build jorogumo, so this suite builds its own tool even
+# under the tree walk's `--no-build`, as tests/importjs does. Without the
+# sibling checkout there is none.
+if not dirExists(NativenifDir):
+  echo "SKIP tests/webhostimports: ", NativenifDir, " not found"
+  quit 0
+if arg("bindir").len > 0: toolchainDir = arg("bindir")
+buildJorogumo()
 
 removeDir work
 createDir work
