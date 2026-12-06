@@ -71,7 +71,9 @@ Options:
                             `--mm:rt/mygc`)
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
   --cpu:SYMBOL              set the target processor (cross-compilation)
-  --os:SYMBOL               set the target operating system (cross-compilation)
+  --os:SYMBOL|PATH          set the target operating system (cross-compilation);
+                            a path selects a module that ports the runtime to
+                            a kernel of your own (e.g. `--os:rt/mykernel.nim`)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,

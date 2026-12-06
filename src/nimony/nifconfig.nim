@@ -58,6 +58,9 @@ const
   DefaultMM* = "atomicarc"
     ## `--mm:atomicArc`: the default strategy. Reference counting with atomic
     ## increments/decrements, so a `ref` may be shared between threads.
+  OsPlaceholder* = "$OS"
+    ## `include "$OS"` in `system.nim`: the module `--os:PATH` named, the
+    ## primitives of a kernel the compiler does not know (`osModule`).
   MmPlaceholder* = "$MM"
     ## What `system.nim` writes instead of naming a strategy: `include "$MM"`.
     ## Expanded by `expandMM` to the module `--mm` selected. A new strategy is
@@ -120,6 +123,11 @@ type
                  ## strategies under `MmDir`, or the path of a runtime of the
                  ## user's own, verbatim. `expandMM` turns it into the module
                  ## `system.nim` includes.
+    osModule*: string  ## `--os:PATH`: the module that ports the runtime to a
+                       ## kernel of the user's own, as `--mm:PATH` names a
+                       ## runtime of the user's own. Empty for a known OS. With
+                       ## one, `targetOS` is `osEmbedded`: the program is
+                       ## freestanding but for what this module provides.
     cycles*: bool  ## `--cycles`: the runtime collects cycles. The driver finds
                    ## `{.enableTrace.}` in it (`deps.processDep`) and passes
                    ## this on to nimsem and hexer, which then lift `=trace`.
@@ -196,7 +204,8 @@ func executableName*(config: NifConfig; name: string; native: bool): string =
   ## (`\EFI\BOOT\BOOTX64.EFI`).
   if native and config.targetOS == osWindows:
     name.changeFileExt("exe")
-  elif native and config.targetOS == osEmbedded and config.targetCPU == cpuAmd64:
+  elif native and config.targetOS == osEmbedded and config.targetCPU == cpuAmd64 and
+       config.osModule.len == 0:
     name.changeFileExt("efi")
   else:
     name.addFileExt(ExeExt)
@@ -272,11 +281,28 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
+func isOsModulePath*(val: string): bool =
+  ## Whether an `--os:` value is the path of an OS module rather than an OS
+  ## name: it has a directory separator, a `.nim` extension or a `$VAR`.
+  result = val.len > 0 and (val.find({'/', '\\'}) >= 0 or val.endsWith(".nim") or
+                            val[0] == '$')
+
 func setTargetOS*(config: var NifConfig; symbol: string): bool =
   # `findOS`, not `nameToOS`: the first enum value is the bare-metal target now
   # (`osEmbedded`), so a typo must still be rejected rather than quietly
   # selecting it.
+  config.osModule = ""
   result = platform.findOS(symbol, config.targetOS)
+  if not result and isOsModulePath(symbol):
+    # A kernel of the user's own: freestanding, plus what its module provides.
+    config.osModule = symbol
+    config.targetOS = osEmbedded
+    result = true
+
+func osModuleName*(config: NifConfig): string =
+  ## The OS module's name, the way `defined()` spells it: `--os:rt/myKernel.nim`
+  ## makes `defined(myKernel)` true. Empty for a known OS.
+  result = if config.osModule.len > 0: normalize(splitFile(config.osModule).name) else: ""
 
 proc parseConfig(c: Cursor; result: var NifConfig) =
   ## Interprets the single tree at `c`; unknown tags are searched
@@ -339,8 +365,12 @@ func expandMM*(config: NifConfig; path: string): string =
   ## like any other `include` path, so an absolute path, one found via `--path`
   ## and a `$VAR`-relative one (`resolveFile`'s environment-variable rule, which
   ## only a `--mm` path can put there) all work.
+  ##
+  ## `"$OS"` likewise expands to the `--os:PATH` module (`osModule`).
   result = path
-  if result.endsWith(MmPlaceholder):
+  if result == OsPlaceholder and config.osModule.len > 0:
+    result = config.osModule
+  elif result.endsWith(MmPlaceholder):
     when defined(nimony):
       result.shrink result.len - MmPlaceholder.len
     else:
@@ -365,6 +395,11 @@ func isDefined*(config: NifConfig; symbol: string): bool =
     result = true
   elif cmpIgnoreStyle(symbol, config.ccKey) == 0:
     result = true
+  elif config.osModule.len > 0 and (symbol.normalize == config.osModuleName or
+                                    symbol.normalize == "nimosmodule"):
+    # `--os:PATH`: `defined(<module name>)`, and `defined(nimOsModule)`, which
+    # is what `system.nim` asks before it includes the module.
+    result = true
   else:
     case symbol.normalize
     # `arm` is what code that predates the `arm32` rename says, and what code
@@ -381,10 +416,6 @@ func isDefined*(config: NifConfig; symbol: string): bool =
                             osAndroid, osNintendoSwitch, osFreeRTOS, osCrossos, osZephyr, osNuttX}
     of "linux":
       result = config.targetOS in {osLinux, osAndroid}
-    # A nifos program is freestanding: the runtime's `embedded` arms are its own,
-    # except for the console and the exit (`system/x86debug`).
-    of "embedded":
-      result = config.targetOS == osNifos
     of "bsd":
       result = config.targetOS in {osNetbsd, osFreebsd, osOpenbsd, osDragonfly, osCrossos}
     of "freebsd":

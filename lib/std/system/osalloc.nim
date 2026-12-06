@@ -272,9 +272,7 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     # board layout to be the second answer the comment above warns about — the
     # image IS the reservation. So the heap is a `.bss` region of it, sized by
     # `-d:efiHeapSize=N`, and it costs nothing on disk: nifasm writes only a
-    # section's initialized prefix. A nifos program (`--os:nifos`) is the same:
-    # the kernel's loader zero-fills its `.bss`, and a page source can later
-    # ask the kernel for more.
+    # section's initialized prefix.
     const efiHeapSize {.intdefine.} = 16 * 1024 * 1024
     var efiHeap {.noinit.}: array[efiHeapSize, byte]
 
