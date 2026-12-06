@@ -1328,7 +1328,9 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
         # its use, so the base subtree must take survivors.
         var idxPeek = n; skip idxPeek
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let clob = g.sealIndexClobbers(idxPeek)      # nor a register the index pins
         g.emitLvalWalk(n, globBase, isStore, held)   # base (stack array, deref, or global)
+        g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index — folds, no scratch
         else: g.getExpr(n, false, "")                # register index (folds via scale)
         while n.hasMore: skip n
@@ -1336,7 +1338,9 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       n.into:
         var idxPeek = n; skip idxPeek                # same base-vs-calling-index hazard
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
+        let clob = g.sealIndexClobbers(idxPeek)
         g.getExpr(n, held, "a pat base held across an index call")        # the pointer
+        g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index
         else: g.getExpr(n, false, "")
         while n.hasMore: skip n

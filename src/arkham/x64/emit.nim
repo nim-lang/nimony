@@ -675,6 +675,25 @@ proc stagingCapacity*(g: var CodeGen): int =
     if r notin g.stagingHeld and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       inc result
 
+proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
+  ## How many distinct registers `pickStagingScratch` could hand out right now,
+  ## not counting `exclude`. Mirrors its three loops without their side effects,
+  ## so a lowering that needs several picks can fall back to one that needs
+  ## fewer BEFORE it emits anything (`emitDivByMagic`).
+  var free: set[Reg] = {}
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
+    if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
+  for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
+    if not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+       not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
+       r notin g.rawHomeRegs:
+      free.incl r
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let r = g.md.intCalleeSaved[i]
+    if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
+  result = card(free - exclude - g.plan.sealed)
+
 export bridges
 
 template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
@@ -2141,6 +2160,18 @@ proc resolveLvalVal*(g: var CodeGen; c: Cursor; dest: var Location) =
       # receive a `(nil)` (measured: deref_nil_dead on x64 and Cortex-M).
       dest = needsReg(g.exprSlot(c))
     g.forceRegDest(dest)                            # computed: reserve the result
+
+proc sealIndexClobbers*(g: var CodeGen; idx: Cursor): set[Reg] =
+  ## An `(at base idx)` / `(pat p idx)` materializes its base BEFORE its index
+  ## and reads it back AFTER, so the base's register must survive the index's
+  ## evaluation. A calling index is `held`'s business; this is the other way an
+  ## index destroys registers: an instruction the ISA pins to one
+  ## (`fixedRegsClobberedBy` — rax/rdx for a division, rcx for a variable
+  ## shift). Seal those for the base's picks, so `LUT[i mod 10]` does not stage
+  ## `&LUT` in the rax its dividend is about to take (#3351). Returns what it
+  ## sealed, for the caller to `unseal` once the base is decided.
+  result = g.fixedRegsClobberedBy(idx) - g.plan.sealed
+  g.plan.seal result
 
 proc getExpr*(g: var CodeGen; n: var Cursor; held: bool; what: string) =
   ## PHASE B acquire: home the lvalue-embedded value at `n` and plan it there,

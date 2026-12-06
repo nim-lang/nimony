@@ -983,7 +983,10 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
       let atPos = cursorToPosition(g.buf[], c)
       var cc = c
       cc.into:
+        var idxPeek = cc; skip idxPeek
+        let clob = g.sealIndexClobbers(idxPeek)         # an emit-time base staging pick
         g.prematLval(cc, asBase = true, hint = hint); skip cc   # base IS indexed by THIS at
+        g.plan.unseal clob
         if cc.kind notin {IntLit, UIntLit}:             # register index → its reg
           g.prematAddrVal(cc)                           # follow steals
         while cc.hasMore: skip cc
@@ -992,7 +995,10 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
       let patPos = cursorToPosition(g.buf[], c)
       var cc = c
       cc.into:
+        var idxPeek = cc; skip idxPeek
+        let clob = g.sealIndexClobbers(idxPeek)         # a spilled pointer's reload
         g.prematAddrVal(cc)                             # the pointer → its register (follow steals)
+        g.plan.unseal clob
         skip cc
         if cc.kind notin {IntLit, UIntLit}:             # register index → its reg
           g.prematAddrVal(cc)                           # follow steals
@@ -2634,22 +2640,31 @@ proc emitDivByMagic(g: var CodeGen; divC: Cursor; dval: int64;
   if absD <= 2'u64 or (absD and (absD - 1'u64)) == 0'u64: return false
   if signed and dval == low(int64): return false
   let m = if signed: signedDivMagic(dval) else: unsignedDivMagic(ud)
+  let acc = g.md.intRetReg                              # rax: dividend, then quotient
+  let hiR = g.md.divRemReg                              # rdx: the high half of the product
+  # The dividend is still needed after `mul` overwrites rax: by the fixups and
+  # by the remainder. The unsigned no-add quotient alone does without it.
+  let keepN = signed or m.add or wantRem
+  # Both picks below are off rax and rdx. When the register file cannot supply
+  # them (a deep address chain, `ARKHAM_STRESS=2`), `idiv` is the lowering that
+  # copes: its divisor may sit in a stack slot.
+  if g.stagingFreeNow({acc, hiR}) < (if keepN: 2 else: 1): return false
   result = true
   # The dividend (kept for the fixups and the remainder) and the 64-bit
   # multiplier, which `mul` only takes from a register, are live at once.
   g.bridgeStep("a magic division", bdTwoInRegs)
-  let acc = g.md.intRetReg                              # rax: dividend, then quotient
-  let hiR = g.md.divRemReg                              # rdx: the high half of the product
   var aD = regLoc(acc, ScalarSlot)
   g.emitValue(divC, aD)                                 # dividend → rax
-  # The dividend is still needed after `mul` overwrites rax: by the fixups and
-  # by the remainder. The unsigned no-add quotient alone does without it.
-  let keepN = signed or m.add or wantRem
+  # Both picks are read after `mul`, which writes rdx as well as rax: neither
+  # may land there (a dividend copy in rdx was the high half by the remainder).
+  let hiSealed = {hiR} - g.plan.sealed
+  g.plan.seal hiSealed
   var nR = NoReg
   if keepN:
     nR = g.pickStagingSealed("a magic-division dividend", ScalarSlot, avoid = acc)
     g.movReg(nR, acc)
   let mR = g.pickStagingSealed("a magic-division multiplier", ScalarSlot, avoid = acc)
+  g.plan.unseal hiSealed
   g.movImm(mR, cast[int64](m.magic))
   # `mul` writes rdx:rax without naming them, like `idiv`: the value in rax is
   # the dividend being consumed, rdx is proved free above.

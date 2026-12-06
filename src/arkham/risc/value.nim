@@ -3291,6 +3291,19 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     else:
       g.storeScalar(dest, res)
 
+proc callsWideDivider(g: var CodeGen; n: Cursor): bool =
+  ## Does evaluating `n` call the 64-bit divider? On a 32-bit target a 64-bit
+  ## `div`/`mod` is a `bl`, which the IR does not show as a call; on a 64-bit
+  ## one nothing is wide and the answer is always no.
+  if n.kind != TagLit: return false
+  if n.exprKind in {DivC, ModC} and g.isWideExpr(n): return true
+  var cc = n
+  cc.into:
+    while cc.hasMore:
+      if g.callsWideDivider(cc): return true
+      skip cc
+  return false
+
 proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
                tail = false) =
   ## A call: every argument expression runs, each register-passed word becomes a
@@ -3518,6 +3531,17 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   for j in 0 ..< argCurs.len:
     if plan.args[j].isWideScalar or g.isWideExpr(argCurs[j]):
       wideArgSlots[j] = g.wideValueIntoTemp(argCurs[j])
+  # Which registers does a LATER argument's evaluation destroy? x64's rule
+  # (`laterClob`), with the 32-bit divider as the instruction that writes by
+  # fiat: an argument that is not itself 64-bit can still divide in 64 bits
+  # while it is computed — `use(s, LUT[i mod 10])` divides for the ADDRESS of
+  # the aggregate it passes (#3351) — and that `bl` writes every register the
+  # convention lets it.
+  var laterClob = newSeq[set[Reg]](argCurs.len + 1)
+  for j in countdown(argCurs.len - 1, 0):
+    laterClob[j] = laterClob[j+1]
+    if wideArgSlots[j] == NoSymId and g.callsWideDivider(argCurs[j]):
+      for r in g.md.convClobbersGpr: laterClob[j].incl r
   # ── chibicc's shape, as on x86-64 (see `x64/value.nim` for the full argument).
   #
   # Phase 1 runs EVERY argument expression and reduces each register-passed word
@@ -3530,10 +3554,12 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # a by-reference pointer) is just a move whose read the resolver orders — or,
   # in a cycle, redirects through a copy.
   #
-  # No RISC machine here pins an argument register to an instruction
-  # (`divRemReg` / `shiftCountReg` are `NoReg`), so no source is ever destroyed
-  # by a later argument; the rule is kept in the x64 shape anyway. MODEL:
-  # proofs/call_marshal.tla, `Fixed = {}` (the runner's `risc` row).
+  # A source must SURVIVE phase 1, and a move goes early only into a register
+  # no later argument destroys (`laterClob`). No RISC instruction pins an
+  # argument register (`divRemReg` / `shiftCountReg` are `NoReg`); what
+  # destroys one here is the 32-bit target's 64-bit divider, a `bl` through
+  # r0–r3. MODEL: proofs/call_marshal.tla, `Fixed` (x64's row; on a 64-bit
+  # RISC target `laterClob` is empty, which is the runner's `risc` row).
   #
   # From here to the `(call)` marker, an argument that has been loaded is LIVE in
   # its ABI register: nothing else may take it (`stagedArgs`), and on Cortex-M —
@@ -3557,10 +3583,10 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   for j, pl in plan.args:
     if pl.isFloat and not pl.onStack:
       fclaims.incl g.md.floatArgRegs[pl.fpIndex]
-  var reads = newSeq[set[Reg]](argCurs.len)      # among the claimed registers
+  var reads = newSeq[set[Reg]](argCurs.len)      # claimed or later-destroyed regs
   var freads = newSeq[set[FReg]](argCurs.len)
   for j in 0 ..< argCurs.len:
-    for r in claims:
+    for r in claims + laterClob[0]:
       if g.exprReadsReg(argCurs[j], r): reads[j].incl r
     for f in fclaims:
       if g.exprReadsFReg(argCurs[j], f): freads[j].incl f
@@ -3569,14 +3595,16 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
     ## that `computes` its value is evaluation, not movement: the stress mode
     ## leaves it be (see `stressLateMoves`).
     if stressLateMoves and not computes: return false
+    if m.fdst == NoFReg and m.dst in laterClob[j+1]: return false
     for k in 0 ..< reads.len:
       if k != j and (if m.fdst != NoFReg: m.fdst in freads[k] else: m.dst in reads[k]):
         return false
     true
   proc park(g: var CodeGen; slot: AsmSlot): Location {.closure.} =
-    ## A value held until the moves: a temp outside the argument registers, or
-    ## a spill slot when none is free. Freed after the call.
-    let r = g.pickTempReg(avoid = claims)
+    ## A value held until the moves: a temp outside the argument registers and
+    ## whatever a later argument destroys, or a spill slot when none is free.
+    ## Freed after the call.
+    let r = g.pickTempReg(avoid = claims + laterClob[0])
     if r == NoReg:
       let nm = g.mintSpillName("etmp")
       g.declSpillSlot(nm, slot, isFloat = false)
@@ -3724,6 +3752,11 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         else:
           m.kind = (if m.kind == msReg: msLoc else: msSlotPtrWord)
           m.loc = copy; m.reads = {}
+    proc deferMoves(g: var CodeGen; j: int; ms: var seq[ArgMove]) =
+      ## Argument `j`'s moves wait for phase 2; a source a later argument
+      ## destroys is copied out of its way first.
+      for r in laterClob[j+1]: g.redirect(ms, r)
+      for m in ms: pending.add m
     proc fredirect(g: var CodeGen; ms: var seq[ArgMove]; d: FReg) =
       ## `redirect` for a float register. A float park is never an argument
       ## register — the float temp pools exclude them on every target.
@@ -3752,7 +3785,8 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
       else:
         if not leaf:
           g.evalInto(m, (if m.fdst != NoFReg: g.fpark(m.bytes) else: g.park(ScalarSlot)))
-        pending.add m
+        var ms = @[m]
+        g.deferMoves(j, ms)
     proc resolve(g: var CodeGen; ms: seq[ArgMove]) =
       ## Perform `ms` as one parallel move: a move goes once no other remaining
       ## move reads its destination. When none can go, every remaining
@@ -3903,8 +3937,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
               m.name = home
               m.kind = (if pl.byRef: msHomeAddr else: msHomeWord)
         if now: g.resolve(ms)
-        else:
-          for m in ms: pending.add m
+        else: g.deferMoves(j, ms)
       elif pl.isFloat:
         # The width is the argument's OWN: `emitFValue` picks a LITERAL's bit
         # pattern from the destination slot, and a `float32` literal materialized
@@ -3927,8 +3960,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
                          kind: (if pl.isWideScalar: msWideWord else: msWideTrunc))
           if not placeNow(j, ms[^1]): now = false
         if now: g.resolve(ms)
-        else:
-          for m in ms: pending.add m
+        else: g.deferMoves(j, ms)
       else:
         var m = ArgMove(fdst: NoFReg, f: NoFReg, dst: g.md.gprAt(pl), nameIdx: j, word: -1,
                         kind: msLeaf, cur: a, r: NoReg, reads: reads[j])
