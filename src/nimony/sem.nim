@@ -284,9 +284,17 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
         if convMatch.err:
           # adding type args errored
           buildErr c, dest, info, getErrorMsg(convMatch)
-        else:
+        elif c.inGenericDefinition == 0:
           let inst = c.requestRoutineInstance(convMatch.fn.sym, convMatch.typeArgs, convMatch.inferred, info)
           setSymIdAt(dest, lastValueStart(dest), inst.targetSym)
+        else:
+          # in generics, cannot instantiate yet (as in `addArgsInstConverters`):
+          # the type args may name the routine's own type parameters (#3293)
+          dest.shrink lastValueStart(dest)
+          dest.addParLe(AtX, info)
+          dest.addSymUse(convMatch.fn.sym, info)
+          dest.add convMatch.typeArgs
+          dest.addParRi()
       # ignore refineArgType case, probably environment is generic
       dest.add convMatch.args
       dest.addParRi()
