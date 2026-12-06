@@ -104,7 +104,8 @@ proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
 
 proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
   let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
-  let retType = getType(c.typeCache, n)
+  var lowered = false
+  let retType = passiveCallResult(c, n, typ, lowered)
   if not isVoidType(retType):
     assert not cursorIsNil(target), "passive call without target"
   # A `.raises` coroutine hands its ErrorCode back through the result slot, so

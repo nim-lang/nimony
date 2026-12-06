@@ -904,6 +904,47 @@ proc trIterCancelled(c: var Context; dest: var TokenBuf; n: var Cursor) =
       dest.addSymUse pool.symId(EnvParamName), info
   skip n, SkipFull # the argument-less call, replaced
 
+proc passiveCallResult*(c: var Context; call, typ: Cursor;
+                        lowered: var bool): Cursor =
+  ## The return type of the `.passive` call `call`, whose callee has the type
+  ## `typ`. A callee read off an object's field is typed from the object's
+  ## declaration, and `coroTr` publishes each type declaration with its
+  ## proctypes already in the wrapper form `(args..., result: ptr T, caller:
+  ## Continuation): Continuation`. Then the answer is `T`, the `result`
+  ## parameter's pointee, or void when the wrapper has none, and `lowered` is
+  ## set: `T` must not be lowered a second time.
+  lowered = false
+  result = getType(c.typeCache, call)
+  if typ.typeKind != ProctypeT: return
+  var p = typ
+  inc p
+  skip p # nilability tag
+  if not p.isTagLit: return
+  var last = default(Cursor)
+  var beforeLast = default(Cursor)
+  p = sub(p)
+  while p.hasMore:
+    beforeLast = last
+    last = p
+    skip p
+  if cursorIsNil(last): return
+  var name = last
+  inc name
+  if name.kind != SymbolDef or name.symId != pool.symId(CallerParamName): return
+  lowered = true
+  result = name
+  inc result # the `caller` parameter's export marker: a dot, so void
+  if not cursorIsNil(beforeLast):
+    var r = beforeLast
+    inc r
+    if r.kind == SymbolDef and r.symId == pool.symId(ResultParamName):
+      skip r # name
+      skip r # exported
+      skip r # pragmas
+      if r.typeKind == PtrT:
+        result = r
+        inc result
+
 proc trCall*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let fn = n.childCursor
   if fn.kind == Symbol and fn.symId == sysCall("iterCancelled"):
@@ -911,7 +952,8 @@ proc trCall*(c: var Context; dest: var TokenBuf; n: var Cursor) =
     return
   let typ = c.typeCache.getType(fn, {SkipAliases})
   if procHasPragma(typ, PassiveP):
-    var retType = getType(c.typeCache, n)
+    var lowered = false
+    var retType = passiveCallResult(c, n, typ, lowered)
     # `retType` is the Nimony answer. A `.raises` callee hands back an
     # `ErrorCode` beside it — or instead of it — so the temp receiving the call
     # has to be the Leng type, and a callee that returns nothing still has one.
@@ -937,7 +979,10 @@ proc trCall*(c: var Context; dest: var TokenBuf; n: var Cursor) =
             else:
               dest.copyIntoKind TupleT, info:
                 dest.addSymUse pool.symId(ErrorCodeName), info
-                coroTr c, dest, retType
+                if lowered: dest.copyTree retType
+                else: coroTr c, dest, retType
+          elif lowered:
+            dest.copyTree retType
           else:
             coroTr c, dest, retType # type
           dest.addDotToken()
