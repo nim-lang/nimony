@@ -17,7 +17,7 @@
 ##         (var pforIt … pforLo)
 ##         (while (infix < pforIt pforHi)
 ##           (stmts
-##             (let pforI … (infix + pforA (infix * pforIt pforStep)))
+##             (let pforI . (pragmas (used)) . (infix + pforA (infix * pforIt pforStep)))
 ##             (pragmas (call linearObligation X pforI "reason"))*
 ##             <BODY[i→pforI]> (asgn pforIt (infix + pforIt 1))))
 ##         (call parChunkDone (call addr pforJ))))
@@ -256,7 +256,13 @@ proc transform(n: NifCursor): NifBuilder =
       result.emitInfix("<", "pforIt", "pforHi")
       result.withTree StmtsS, info:
         # let pforI = pforA + pforIt * pforStep
-        result.beginVar("let", "pforI")
+        # `(used)`: a body that never reads the loop variable leaves it
+        # without a reference, as an ordinary `for` variable may be
+        result.openTree("let")
+        result.addIdent("pforI")
+        result.addDotToken()             # exported
+        result.openTree("pragmas"); result.addIdent("used"); result.closeTree()
+        result.addDotToken()             # type
         result.openTree("infix"); result.addIdent("+"); result.addIdent("pforA")
         result.openTree("infix"); result.addIdent("*")
         result.addIdent("pforIt"); result.addIdent("pforStep")
