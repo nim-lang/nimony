@@ -207,6 +207,8 @@ let
       # NOT `SubwordExtend`: RV32I has no `sext.b`/`zext.h` (that is Zbb), so an
       #   extend is the shift pair, as on AArch64.
       # NOT `BitScanOps`: `clz`/`rbit`/`rev` are Zbb too.
+      # NOT `Zbb`: cpop is also Zbb. It becomes legal only in the opt-in variant
+      #   below, never in the baseline RV32IMAFD model.
       # NOT `FloatConvert`: the precision convert is spelled `fcvt.s.d`, which is
       #   not the `(fcvt …)` row AArch64 uses. A tag for it is outstanding.
       # NOT `SimdVector`: the V extension is not baseline and would not share
@@ -226,6 +228,13 @@ let
     abiCalleeSaved: @IntCalleeSaved,
     intCallerSavedSet: {R1, R5, R6, R7, R10..R17, R28, R29, R30},
     convClobbersGpr: @ConvClobbersGpr)
+
+proc rv32MachineZbb*(): MachineDesc =
+  ## The opt-in RV32 variant that also has Zbb. Everything else is the baseline
+  ## model above; the capability changes only which instructions the emitter may
+  ## select, and `--feature:zbb` is the user's assertion that the core has them.
+  result = rv32Machine
+  result.caps.incl Zbb
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —

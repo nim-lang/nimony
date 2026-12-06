@@ -819,6 +819,13 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
       let s = toRegRv(ctx, val, n)
       let w = if instTag == StrbRv: MemByte else: memWidthRv(mem.typ).width
       emitMemAccessRv(ctx, s, mem.mem, w, isLoad = false, n = n)
+  of CpopRv:
+    # `(cpop D S)` — Zbb population count. The extension is opt-in for Arkham,
+    # but nifasm accepts the row whenever it is explicitly written.
+    inc n
+    let dst = parseDestRv(n, ctx)
+    let src = parseOperandRv(n, ctx)
+    rv.emitCpop(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
   of AddRv, AddwRv:   alu2Rv(n, ctx, aAdd)
   of SubRv, SubwRv:   alu2Rv(n, ctx, aSub)
   of MulRv, MulwRv:   alu2Rv(n, ctx, aMul)

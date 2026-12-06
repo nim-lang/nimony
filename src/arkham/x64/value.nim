@@ -619,6 +619,10 @@ proc emitBitBuiltin(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
     g.movReg(RAX, ar)
     g.ab.tree BswapX64: (g.emReg RAX; g.ab.intLit 32)
     g.ab.tree ShrX64: (g.emReg RAX; g.ab.intLit 16)
+  of "__builtin_popcountll":
+    g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 64)
+  of "__builtin_popcount":
+    g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 32)
   else:
     raiseAssert "arkham x64n: bit builtin not yet implemented: " & builtin
 

@@ -989,6 +989,13 @@ proc emitVAddv*(dest: var Bytes; rd, rn: FloatRegister; single = false) =
   else:
     dest.addUint32(0x7E70D800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
+proc emitVPopcnt*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## Population count over all 16 bytes of Vn, reduced to the scalar low byte of
+  ## Vd: `cnt Vd.16B, Vn.16B` + `addv Bd, Vd.16B`. The destination is also the
+  ## source of the reduction, so rd == rn is fine.
+  dest.addUint32(0x4E205800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+  dest.addUint32(0x4E31B800'u32 or (encodeFReg(rd) shl 5) or encodeFReg(rd))
+
 proc emitFstpPre*(dest: var Bytes; rt1, rt2: FloatRegister; rn: Register; offset: int32) =
   ## STP Dt1, Dt2, [Xn, #offset]! — pre-indexed store pair of doubles.
   let scaled = offset div 8

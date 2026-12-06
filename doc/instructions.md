@@ -7,8 +7,8 @@ the authoritative list of what exists.
 
 The `Enums` column names the Nim enums a tag becomes a member of, and thereby
 which target it belongs to: `X64Inst` (x86-64), `A64Inst` (AArch64), `MInst`
-(Thumb-2 / Cortex-M), `RvInst` (RV32IMAFD), `AvrInst` (AVR / avr5), or several of them for the
-cross-target vocabulary. This table is the input to
+(Thumb-2 / Cortex-M), `RvInst` (RV32IMAFD, plus the opt-in Zbb row `cpop`),
+`AvrInst` (AVR / avr5), or several of them for the cross-target vocabulary. This table is the input to
 `tools/gen_instructions.nim`, which generates `src/nifasm/core/tags.nim` (the tag
 ids) and `src/nifasm/core/model.nim` (the enums). Both are generated — edit this file, not
 them, and regenerate from the repository root:
@@ -19,11 +19,13 @@ nim c tools/gen_instructions.nim && ./tools/gen_instructions doc/instructions.md
 
 ## RV32 and the tags it does not have
 
-RV32 mints no register spellings and, so far, no mnemonics: every `RvInst` and
-`RvReg` member above comes from a row that already named another target. That is
-not thrift, it is the property that makes the target cheap to add — a row gaining
-a *second* enum keeps its position in `genTags`' ordering, so the whole table's
-tag ids are unmoved by this target's existence.
+RV32 mints no register spellings and, apart from the opt-in `(cpop …)`, no
+mnemonics: every shared `RvInst` and `RvReg` member above comes from a row that
+already named another target. That is not thrift, it is the property that makes
+the target cheap to add — a row gaining a *second* enum keeps its position in
+`genTags`' ordering, so the whole table's tag ids are unmoved by this target's
+existence. `(cpop …)` is the one RV32-only row, which is why it lives at the end
+of the late block.
 
 The register file is AArch64's, reinterpreted. `(x0)`..`(x30)` are RISC-V's
 `x0`..`x30`, `(sp)` is `x2`, and `x31` is simply not mapped — 31 slots already
@@ -34,10 +36,12 @@ already emits from a width. Deliberately **not** RISC-V's ABI names: `s0`..`s11`
 are integer saved registers there, and one tag meaning two different register
 *files* is a worse hazard than one meaning two machines.
 
-These rows are still outstanding, each waiting on a decision the encoder has to
-make first rather than on transcription. (Written as a list and not as a table
-because `gen_instructions` reads *every* line beginning with `|` as a tag row —
-a second table anywhere in this file is parsed as vocabulary.)
+`(cpop D S)` is present but gated: the default `embedded/riscv32` target is
+RV32IMAFD, and Arkham selects the instruction only when `--feature:zbb` says the
+target has Zbb. The rows still outstanding each wait on a decision the encoder
+has to make first rather than on transcription. (Written as a list and not as a
+table because `gen_instructions` reads *every* line beginning with `|` as a tag
+row — a second table anywhere in this file is parsed as vocabulary.)
 
 * **`(gload …)`, `(gstore …)`** — whether a global's address folds into the access
   that uses it. RISC-V spells the fold as an `auipc` carrying `%pcrel_hi` plus a
@@ -760,3 +764,5 @@ a second table anywhere in this file is parsed as vocabulary.)
 | `(wrss S)`             | X64Inst | x86-64: `mov ss, S`. After a new GDT this one matters even in long mode: `iretq` reloads SS from the descriptor it names |
 | `(wrfs S)`             | X64Inst | x86-64: `mov fs, S`. Loading a selector may reset the FS base, so it comes BEFORE a base is set, never after |
 | `(wrgs S)`             | X64Inst | x86-64: `mov gs, S`. Same caveat as `(wrfs)` |
+| `(vpopcnt D S)`        | A64Inst | AdvSIMD population count of S's 16 bytes, reduced to a scalar in D's low byte (`cnt Vd.16b, Vn.16b` + `addv Bd, Vd.16b`). Bytes above a staged 32/64-bit value are zero, so the result is that value's popcount |
+| `(cpop D S)`           | RvInst | Zbb population count of S into D. Not part of the baseline RV32IMAFD target; Arkham emits it only when `--feature:zbb` is given |

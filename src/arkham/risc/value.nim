@@ -846,6 +846,109 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
     g.emLab(done)
   else: raiseAssert "arkham a64n: unsupported mem intrinsic: " & builtin
 
+proc emitPopcountSw(g: var CodeGen; dst, scratch, mask: Reg; bits: int) =
+  ## `dst = popcount(dst)` with the classic SWAR sequence. The scratch registers
+  ## are raw argument registers: this is a leaf intrinsic and Leng calls are
+  ## flat, so no allocator-owned value lives in them at the call position.
+  ## `bits` is 32 or 64; on a 32-bit machine only the former reaches here (a
+  ## 64-bit operand is split by `emitBitBuiltin`).
+  let wide = bits == 64
+  if wide and wordBits() == 32:
+    raiseAssert "arkham a64n: 64-bit popcount SWAR on a 32-bit target"
+  if not wide and wordBits() == 64:
+    # `cuint` should already be zero-extended, but a cast or a signed source
+    # must not let bits 32..63 leak into the count.
+    g.movImm(mask, 0xFFFF_FFFF'i64)
+    g.binReg3(AndA64, dst, dst, mask)
+  let shift = if wide: 56 else: 24
+  g.movImm(mask, if wide: 0x5555_5555_5555_5555'i64 else: 0x5555_5555'i64)
+  g.binImm3(LsrA64, scratch, dst, 1)
+  g.binReg3(AndA64, scratch, scratch, mask)
+  g.binReg3(SubA64, dst, dst, scratch)
+  g.movImm(mask, if wide: 0x3333_3333_3333_3333'i64 else: 0x3333_3333'i64)
+  g.binImm3(LsrA64, scratch, dst, 2)
+  g.binReg3(AndA64, scratch, scratch, mask)
+  g.binReg3(AndA64, dst, dst, mask)
+  g.binReg3(AddA64, dst, dst, scratch)
+  g.movImm(mask, if wide: 0x0F0F_0F0F_0F0F_0F0F'i64 else: 0x0F0F_0F0F'i64)
+  g.binImm3(LsrA64, scratch, dst, 4)
+  g.binReg3(AddA64, dst, dst, scratch)
+  g.binReg3(AndA64, dst, dst, mask)
+  g.movImm(mask, if wide: 0x0101_0101_0101_0101'i64 else: 0x0101_0101'i64)
+  g.binReg3(MulA64, dst, dst, mask)
+  g.binImm(LsrA64, dst, shift)
+  g.binImm(AndA64, dst, 0xFF)
+
+proc emitPopcountNeon(g: var CodeGen; dst: Reg; bits: int) =
+  ## AArch64's scalar popcount through AdvSIMD: stage the low 32/64 bits in
+  ## V0, count its bytes, reduce them, and move the scalar back. AdvSIMD is
+  ## mandatory on AArch64, so this needs no feature gate. V0 is a caller-saved
+  ## argument/return register and this builtin is a call: nothing can be live
+  ## in it at the call position.
+  let f = g.md.floatArgRegs[0]
+  g.fmovFromGpr(f, dst, bits)
+  g.ab.tree VpopcntA64:
+    g.emFReg(f, 64)
+    g.emFReg(f, 64)
+  g.fmovToGpr(dst, f, bits)
+
+proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
+  ## A GCC bit builtin lowered inline. The only ones nimony's stdlib reaches
+  ## are `__builtin_popcount` and `__builtin_popcountll` (the `countBits32`/
+  ## `countBits64` pair in `countbits_impl`). The argument is placed in the
+  ## normal integer-argument register and the result left in `intRetReg`.
+  let bits =
+    case builtin
+    of "__builtin_popcount": 32
+    of "__builtin_popcountll": 64
+    else: raiseAssert "arkham a64n: bit builtin not yet implemented: " & builtin
+  let arg = g.md.intArgRegs[0]
+  let scratch = g.md.intArgRegs[1]
+  let mask = g.md.intArgRegs[2]
+  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
+  let useZbb = g.md.arch == Rv32 and Zbb in g.md.caps
+  if bits == 64 and wordBits() == 32:
+    # A 64-bit argument lives in two words on a 32-bit target. Materialize it
+    # once, count each half, and add the two counts. `arg` is the low word and
+    # the final result; the other argument registers serve as the high word
+    # and the SWAR scratch. The caller's argument registers are unused here:
+    # this is the whole call, and Leng calls are flat.
+    let high = scratch
+    let swar = g.md.intArgRegs[3]
+    let wide = g.wideValueSlot(argCurs[0])
+    g.releaseArgDest(arg, argSym)
+    g.releaseStaleName(high)
+    g.releaseStaleName(mask)
+    g.releaseStaleName(swar)
+    g.wideLoad(arg, wide, 0)
+    g.wideLoad(high, wide, 1)
+    g.releaseStaleName(arg)                # the count is raw from here on
+    if useZbb:
+      g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
+      g.ab.tree CpopRv: (g.emReg(high); g.emReg(high))
+    else:
+      g.emitPopcountSw(arg, mask, swar, 32)
+      g.emitPopcountSw(high, mask, swar, 32)
+    g.binReg3(AddA64, arg, arg, high)
+  else:
+    g.releaseArgDest(arg, argSym)
+    var aD = regLoc(arg, ScalarSlot)
+    g.emitValue(argCurs[0], aD)
+    if aD.kind != InReg or aD.r != arg:
+      g.place(aD, arg)
+    g.unbindTemp(arg)
+    g.releaseStaleName(arg)                # the count is raw from here on
+    g.releaseStaleName(scratch)
+    g.releaseStaleName(mask)
+    if g.md.arch == Arm64:
+      g.emitPopcountNeon(arg, bits)
+    elif useZbb:
+      g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
+    else:
+      g.emitPopcountSw(arg, scratch, mask, bits)
+  if g.md.intRetReg != arg:
+    g.movReg(g.md.intRetReg, arg)
+
 # ── Cortex-M atomics: LDREX/STREX, and the barrier is a separate instruction ──
 # ARMv7-M has the exclusive pair and NOTHING else: no acquire/release form of a
 # load or a store (that is ARMv8-M), and no 64-bit exclusive pair at all. So an
@@ -3291,6 +3394,52 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     else:
       g.storeScalar(dest, res)
 
+proc takeSettledTemp(g: var CodeGen): Location =
+  ## An expression temp that a later bit builtin cannot overwrite. The pools
+  ## already keep the return register out, but the builtin uses the other
+  ## argument registers as scratch, and Cortex-M's last-resort draw may hand
+  ## those out too. Skip every register the intrinsic can touch; if none is
+  ## free, spill instead of gambling on a live value.
+  let maxPicks = g.md.intTempRegs.len + g.md.intCalleeSaved.len +
+                 g.md.intArgRegs.len + 1
+  var skipped: seq[Reg] = @[]
+  var found = false
+  for _ in 0 ..< maxPicks:
+    result = g.takeTmp(ScalarSlot)
+    if result.kind != InReg:
+      found = true
+      break
+    if result.r != g.md.intRetReg and result.r notin g.md.intArgRegs:
+      found = true
+      break
+    skipped.add result.r
+  if not found:
+    let nm = g.mintSpillName("etmp")
+    g.declSpillSlot(nm, ScalarSlot, isFloat = false)
+    result = namedStackLoc(nm, ScalarSlot, spillTemp = true)
+  for r in skipped: g.unbindTemp(r)
+
+proc settleResultReg(g: var CodeGen; dest: var Location; resReg: Reg) =
+  ## Move a value produced in a fixed register into `dest`. An unconstrained
+  ## destination gets an ordinary expression temp, not `resReg` itself: the
+  ## value may have to survive the evaluation of a sibling operand. A second
+  ## intrinsic there writes the same fixed register without asking who lives in
+  ## it, so `add(popcount(a), popcountll(b))` used to compile to `add x0, x0`.
+  ## `takeSettledTemp` also keeps the temp out of the intrinsic's scratch.
+  case dest.kind
+  of Undef, NeedsReg, RegOrImm:
+    dest = g.takeSettledTemp()
+    g.settleResultReg(dest, resReg)
+  of InReg:
+    if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+    if dest.r != resReg: g.movReg(dest.r, resReg)
+  of NamedStack, Mem:
+    let bound = g.rb.isBoundTemp(resReg)
+    if not bound: g.bindTemp(resReg, ScalarSlot)
+    g.storeReg(dest, resReg)
+    if not bound: g.unbindTemp(resReg)
+  else: raiseAssert "arkham a64n: result-register dest " & $dest.kind
+
 proc callsWideDivider(g: var CodeGen; n: Cursor): bool =
   ## Does evaluating `n` call the 64-bit divider? On a 32-bit target a 64-bit
   ## `div`/`mod` is a `bl`, which the IR does not show as a call; on a 64-bit
@@ -3409,7 +3558,9 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         g.movReg(dest.r, g.md.intRetReg)
       return
     if tgt.bitBuiltin.len > 0:
-      raiseAssert "arkham a64n: bit builtin not yet implemented: " & tgt.bitBuiltin
+      g.emitBitBuiltin(argCurs, tgt.bitBuiltin)
+      g.settleResultReg(dest, g.md.intRetReg)
+      return
   let hasResult = not retIsVoid(tgt.retType)
   let resSlot = if hasResult: slotOf(g.prog, tgt.retType) else: ScalarSlot
   let resultIsFloat = hasResult and resSlot.kind == AFloat

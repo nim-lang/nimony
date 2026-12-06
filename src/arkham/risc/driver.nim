@@ -343,9 +343,11 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
 
 proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    board = layout.Layout(); facts: seq[string] = @[];
-                   strict = false): string =
+                   strict = false; zbb = false): string =
   ## Compile a parsed Leng module to RV32IMAFD asm-NIF, which nifasm's `riscv32`
-  ## target assembles into a bare-metal firmware image.
+  ## target assembles into a bare-metal firmware image. `zbb` enables the
+  ## optional Zbb instructions (currently `cpop`); the default stays the
+  ## RV32IMAFD baseline.
   ##
   ## The same emitter again, driven by a fourth machine model — which is what the
   ## whole `risc/` directory exists to make possible. 75 of the mnemonics it
@@ -353,7 +355,8 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   ## genuinely disagree about is a `TargetFeature` this model answers rather than
   ## a branch on which target is being emitted.
   setTargetWord Word32             # 4-byte pointers, 4-byte platform int
-  var g = newCodeGen(buf, stressed(machine_rv32.rv32Machine),
+  let md = if zbb: machine_rv32.rv32MachineZbb() else: machine_rv32.rv32Machine
+  var g = newCodeGen(buf, stressed(md),
                      machine_rv32.regName)      # `(x0)`..`(x30)`/`(sp)`
   g.entryExits = true              # bare metal: the entry cannot RETURN, because
                                    # `ra` at reset holds no valid address

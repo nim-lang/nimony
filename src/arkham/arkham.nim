@@ -44,6 +44,9 @@ Options:
   --plat:FACT              add a platform fact for Leng `(defined ...)`
                            (repeatable). `--os:x` and `--cpu:x` imply the fact
                            `x`; Nimony passes the rest (`posix`, `bsd`, ...)
+  --feature:zbb            RV32 only: the target implements the Zbb extension, so
+                           Arkham may use instructions such as `cpop`. Baseline
+                           embedded/riscv32 remains RV32IMAFD
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and
                            their thread-local reservation, and the heap. A `(layout …)` NIF tree; see doc/layout.md.
@@ -67,7 +70,7 @@ Supported --os/--cpu combinations (same symbols as Nimony's flags):
   embedded/avr  embedded/riscv32  embedded/amd64
   (embedded/arm32 is bare-metal Cortex-M4; see doc/internals/cortex_m.md.
    embedded/avr is bare-metal avr5; see doc/internals/avr.md.
-   embedded/riscv32 is bare-metal RV32IMAFD.
+   embedded/riscv32 is bare-metal RV32IMAFD; add `--feature:zbb` for Zbb.)
    embedded/amd64 is a UEFI application; see doc/internals/x64_efi.md)
 """
 
@@ -142,7 +145,7 @@ proc archOf(os, cpu: string): string =
          QuitFailure)
 
 proc run(input, output, arch: string; board: layout.Layout; crt: bool;
-         facts: seq[string]; strict: bool) =
+         facts: seq[string]; strict, zbb: bool) =
   # One shared tag pool across the main module and any foreign modules the
   # program model loads on demand, so tag ordinals (hence stmtKind/typeKind
   # decoding) line up across modules.
@@ -159,7 +162,7 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
                generateCortexM(buf, input, tags, board, facts, strict)
              of "avr": generateAvr(buf, input, tags, facts, strict)
              of "riscv32", "rv32":
-               generateRv32(buf, input, tags, board, facts, strict)
+               generateRv32(buf, input, tags, board, facts, strict, zbb)
              else: quit("arkham: unknown --arch:" & arch, QuitFailure)
   onRaiseQuit writeFile(output, code)
 
@@ -169,6 +172,7 @@ proc main() =
   var board = Layout()
   var crt = false
   var strict = false
+  var zbb = false
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -180,6 +184,10 @@ proc main() =
       of "os": os = val
       of "cpu": cpu = val
       of "plat": facts.add val
+      of "feature":
+        case val.normalize
+        of "zbb": zbb = true
+        else: quit("arkham: unknown --feature:" & val & " (supported: zbb)", QuitFailure)
       of "crt": crt = true
       of "strict": strict = true
       of "layout":
@@ -207,7 +215,9 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
-  run(input, output, arch, board, crt, facts, strict)
+  if zbb and arch notin ["riscv32", "rv32"]:
+    quit("arkham: --feature:zbb is only valid for an RV32 target", QuitFailure)
+  run(input, output, arch, board, crt, facts, strict, zbb)
   when defined(arkhamTempDbg): dumpTempStats()
 
 when isMainModule:

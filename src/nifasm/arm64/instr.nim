@@ -1688,6 +1688,15 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
       inc n
     arm64.emitVAddv(ctx.buf.data, rd, rn, single)
 
+  of VpopcntA64:
+    # (vpopcnt D S) — AdvSIMD count of S's 16 bytes, reduced into D's low byte.
+    # The d/s spelling picks the register object, not a lane arrangement: the
+    # operation is always over the full 16-byte view.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseFloatOperandA64(n, ctx)
+    arm64.emitVPopcnt(ctx.buf.data, rd, rn)
+
   of VeorA64:
     # (veor D A B) — 16-byte xor; `(veor X X X)` zeroes X.
     inc n

@@ -1962,6 +1962,50 @@ proc rv32CodegenTests() =
        native, " RV32-native"
 
 
+proc rv32ZbbTests() =
+  ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
+  ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
+  ## `cpop` and run on a QEMU CPU that has the extension.
+  let qemu = requiredExe(rv32Qemu, "the RV32 popcount tests")
+  if qemu.len == 0:
+    echo rv32Qemu, " not found - skipping the RV32 popcount tests"
+    return
+  let arkhamExe = ("bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  for zbb in [false, true]:
+    let label = if zbb: "Zbb" else: "baseline"
+    let stem = "tests" / "arkham_rv32" / ("popcount_" & label)
+    let asmNif = stem & ".asm.nif"
+    let elf = stem & ".elf"
+    let feature = if zbb: " --feature:zbb" else: ""
+    let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
+      " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
+      " " & quoteShell("tests" / "arkham" / "popcount_builtins.c.nif"))
+    if ac != 0:
+      quit "FAILURE (RV32 " & label & " codegen)\n" & ao
+    let hasCpop = "(cpop" in readFile(asmNif)
+    if hasCpop != zbb:
+      quit "FAILURE (RV32 " & label & " codegen): cpop selection was " & $hasCpop
+    let (no, nc) = execCmdEx(quoteShell(nifasmExe) & " -o:" & quoteShell(elf) &
+                             " " & quoteShell(asmNif))
+    if nc != 0:
+      quit "FAILURE (RV32 " & label & " assemble)\n" & no
+    var args: seq[string] = @[]
+    for a in rv32Args: args.add a
+    args.add elf
+    if zbb:
+      args.add "-cpu"
+      args.add "rv32,zbb=on"
+    let (output, code) = runProgram(qemu, args)
+    if code == timeoutExitCode:
+      quit "FAILURE (TIMEOUT) RV32 " & label & " popcount\n" & output
+    if code != 72:
+      quit "FAILURE (RV32 " & label & " popcount): exit code " & $code &
+           ", expected 72\n" & output
+    removeFile asmNif
+    removeFile elf
+  echo "2 / 2 RV32 popcount tests successful"
+
 const rv32StressLevel = 2
   ## `ARKHAM_STRESS=k` for the RV32 pass below. TWO, and the number is
   ## `EmitterBridgeDemand` — the same relation `StagingFloor` states for x86-64.
@@ -2810,6 +2854,7 @@ thumb2SelfTest()
 rv32SelfTest()
 rv32AsmTests()
 rv32CodegenTests()
+rv32ZbbTests()
 rv32RejectionTests()
 rv32StressTests()
 rv32StressTests(moves = "late")

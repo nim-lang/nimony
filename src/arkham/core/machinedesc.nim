@@ -135,6 +135,10 @@ type
                       ## which is the one place they are written down, so a target
                       ## without them refuses the intrinsic BY NAME rather than
                       ## emitting a tag its selector will not recognise.
+    Zbb               ## the selected RV32 target includes the Zbb extension. It is
+                      ## NOT part of the baseline RV32IMAFD model: the user opts in
+                      ## with `--feature:zbb`, which is what makes `(cpop …)` legal
+                      ## instead of a trap on a core that only implements the base.
     FloatConvert      ## a one-instruction convert BETWEEN float precisions
                       ## (`fcvt`). Reachable only where `Float64` is also present —
                       ## with one precision there is nothing to convert to — but it
