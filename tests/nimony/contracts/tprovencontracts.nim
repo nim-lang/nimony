@@ -79,6 +79,35 @@ elementWritesKeepTheBound(bumped)
 assert bumped == @[2, 3]
 contractIsAssumedInTheBody(1)
 
+# A disequality is a fact (llms#673): from a `!=` guard, from the false path of
+# `==` (an early exit), and from a precondition. For an unsigned value it is a
+# strict lower bound.
+proc needsNonZero(x: int) {.requires: x != 0.} =
+  discard x
+
+proc needsPositiveU(x: uint) {.requires: x > 0'u.} =
+  discard x
+
+proc fromADisequalityGuard(y: int) =
+  if y != 0:
+    needsNonZero(y)
+
+proc fromAnEarlyExit(y: int) =
+  if y == 0: return
+  needsNonZero(y)
+
+proc unsignedNonZero(y: uint) =
+  if y != 0'u:
+    needsPositiveU(y)
+
+proc disequalityIsAssumedInTheBody(x: int) {.requires: x != 0.} =
+  needsNonZero(x)
+
+fromADisequalityGuard(1)
+fromAnEarlyExit(1)
+unsignedNonZero(1'u)
+disequalityIsAssumedInTheBody(1)
+
 func ensuresCarriesToTheCallSite(s: string; q: seq[int]): int =
   # `len` states `0 <= result` with a pragma rather than with a `Natural` return
   # type: the type would change what `var x = len(s)` infers, the pragma only

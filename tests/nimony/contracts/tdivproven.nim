@@ -19,5 +19,17 @@ proc unsignedGuarded(a, b: uint): uint =
 
 proc bySize(bytes: int): int = bytes div sizeof(int64)
 
+# a disequality is a fact too (llms#673)
+proc notZero(a, b: int): int =
+  result = 0
+  if b != 0: result = a div b
+
+proc earlyExit(a, b: uint): uint =
+  if b == 0'u: return 0'u
+  result = a mod b
+
+proc required(a, b: int): int {.requires: b != 0.} = a div b
+
 echo byConst(10), " ", guarded(7, 2), " ", guarded(7, -4), " ",
-  unsignedGuarded(9'u, 4'u), " ", bySize(64)
+  unsignedGuarded(9'u, 4'u), " ", bySize(64), " ", notZero(7, 2), " ",
+  earlyExit(7'u, 3'u), " ", required(9, 3)

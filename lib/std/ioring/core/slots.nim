@@ -121,9 +121,11 @@ iterator pendingFds*(a: var SlotArena): cint =
   ## Every fd that has at least one in-flight slot. The table is mutated by
   ## `freeSlot`, so a caller that completes ops must collect the fds first and
   ## dispatch afterwards — never `complete` from inside this loop.
-  for i in 0 ..< a.fdHeads.len:
+  var i = 0
+  while i < a.fdHeads.len:
     if a.fdHeads[i] != nil:
       yield cint(i - 1)
+    inc i
 
 iterator allSlots*(a: var SlotArena): Slot =
   ## Every in-flight slot. The body must not complete any of them.

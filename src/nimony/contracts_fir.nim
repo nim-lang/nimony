@@ -1378,6 +1378,9 @@ proc forgetShared(c: var FirContext; spared: openArray[SymId] = []) =
   for n in c.facts.nilFacts:
     let v = if n.a == NilVarId: n.b else: n.a
     if int(v) > 0 or int(v) <= FirstDerivedVarId: vars.incl v
+  for n in c.facts.neFacts:
+    for v in [n.a, n.b]:
+      if int(v) > 0 or int(v) <= FirstDerivedVarId: vars.incl v
   for v in vars:
     let root = if int(v) > 0: SymId(int(v))
                else: c.derivedRoots[FirstDerivedVarId - int(v)]
@@ -3078,17 +3081,25 @@ proc translateCond(c: var FirContext; pc: var Cursor; kind: var CondKind;
 proc strictDisequality(c: var FirContext; eq: LeXplusC): LeXplusC =
   ## `a != b + c` where `a >= b + c` is known is `a >= b + c + 1`, and where
   ## `a <= b + c` is known, `a <= b + c - 1`: `s.len != 0` beside `0 <= s.len`.
-  ## Invalid when neither direction is known.
+  ## Invalid when neither direction is known. The location's type is a bound
+  ## too: `b != 0'u` is `b >= 1'u`.
   result = LeXplusC(a: InvalidVarId, b: InvalidVarId, c: zero())
-  if impliesHere(c, eq.geXplusC):
+  if impliesNoWrap(c, eq.geXplusC):
     result = eq
     negateFact(result)
-  elif impliesHere(c, eq):
+  elif impliesNoWrap(c, eq):
     result = eq.geXplusC
     negateFact(result)
 
+proc assumeDisequality(c: var FirContext; eq: LeXplusC) =
+  ## `eq`, an equality, is false: a fact of its own, and strict in a direction
+  ## a bound is already known in.
+  let strict = strictDisequality(c, eq)
+  if strict.isValid: c.facts.add strict
+  c.facts.addNe eq
+
 proc analyseCondition(c: var FirContext; pc: var Cursor;
-                      elseFacts: var seq[LeXplusC]; call: var CallContext): int =
+                      elseFacts, elseNe: var seq[LeXplusC]; call: var CallContext): int =
   ## Returns number of facts added
   if pc.exprKind == AndX:
     # `a and b`: on the true path both conjuncts hold, so both are facts.
@@ -3100,11 +3111,12 @@ proc analyseCondition(c: var FirContext; pc: var Cursor;
     # negation is not the conjunction of the negations.
     let start = pc
     var r = sub(pc)
-    result = analyseCondition(c, r, elseFacts, call)
-    result = result + analyseCondition(c, r, elseFacts, call)
+    result = analyseCondition(c, r, elseFacts, elseNe, call)
+    result = result + analyseCondition(c, r, elseFacts, elseNe, call)
     # The negation of a conjunction is not the conjunction of the negations, so
     # the false path of an `and` learns nothing.
     elseFacts.setLen 0
+    elseNe.setLen 0
     pc = start
     skip pc
     return result
@@ -3132,6 +3144,7 @@ proc analyseCondition(c: var FirContext; pc: var Cursor;
     # "known" and the false path would be handed a contradiction.
     let strict = strictDisequality(c, fact)
     if strict.isValid: elseFacts.add strict
+    elseNe.add fact
     c.facts.add fact
     c.facts.add fact.geXplusC
     result = 2
@@ -3140,12 +3153,9 @@ proc analyseCondition(c: var FirContext; pc: var Cursor;
     # learns only what `strictDisequality` can make of it.
     elseFacts.add fact
     elseFacts.add fact.geXplusC
-    let strict = strictDisequality(c, fact)
-    if strict.isValid:
-      c.facts.add strict
-      result = 1
-    else:
-      result = 0
+    let before = c.facts.len
+    assumeDisequality(c, fact)
+    result = c.facts.len - before
 
 # --- Not-nil checking ---
 
@@ -3844,7 +3854,13 @@ proc proveCond(c: var FirContext; n: Cursor; rd: Reading): ProofRes =
     result = a or proveCond(c, r, rd)
   of NotX:
     var r = sub(n)
+    if r.exprKind == NotX: return proveCond(c, sub(r), rd) # `not not x` is `x`
     result = not proveCond(c, r, rd)
+    if result == Unprovable:
+      # a disequality fact discharges `not (a == b)`; it never refutes `a == b`
+      var wasEquality = false
+      let eq = pureCompare(c, r, rd, wasEquality)
+      if wasEquality and impliesNe(c.facts, eq): result = Proven
   of TrueX:
     result = Proven
   of FalseX:
@@ -3891,9 +3907,12 @@ proc assumeCond(c: var FirContext; n: Cursor; rd: Reading) =
     var r = sub(n)
     var wasEquality = false
     var fact = pureCompare(c, r, rd, wasEquality)
-    if fact.isValid and not wasEquality and assumableCompare(c, r, rd):
-      negateFact(fact)
-      c.facts.add fact
+    if fact.isValid and assumableCompare(c, r, rd):
+      if wasEquality:
+        assumeDisequality(c, fact)
+      else:
+        negateFact(fact)
+        c.facts.add fact
   of ExprX:
     var r = n
     while r.exprKind == ExprX:
@@ -4259,7 +4278,9 @@ proc analyseDivMod(c: var FirContext; pc: var Cursor; call: var CallContext) =
       discard "nothing to judge"
     elif valueBounds(c, d, lo, hi) and (zero() < lo or hi < zero()) or
         # whatever the backend's layout, a type with any size is not empty
-        d.exprKind == SizeofX and zero() < getSize(d.childCursor, c.bits div 8):
+        d.exprKind == SizeofX and zero() < getSize(d.childCursor, c.bits div 8) or
+        # `d` is `v + k`, and a disequality fact says `v != -k`
+        pure and v != VarId(0) and impliesNe(c.facts, query(v, VarId(0), -k)):
       if not c.dischargedIndexes.containsOrIncl(nodePos) and c.assumedSteps.len > 0:
         c.proofLog.add (ProvenIndex, nodePos)
     elif pure and v == VarId(0) and k == zero():
@@ -5070,6 +5091,31 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
           "assign the right-hand side to a temporary first"
         break
 
+proc invalidateStoreTo(c: var FirContext; n: Cursor) =
+  ## A write to `d.count` (or through a pointer) must drop what is known about
+  ## the derived locations it can reach. Attributing it to a root is the common
+  ## case; when we cannot, every derived location is suspect. A tuple
+  ## destination `(x, o.f) = v` writes each of its elements.
+  if n.exprKind == TupconstrX:
+    var e = n.childCursor
+    skip e # the tuple type
+    while e.hasMore:
+      invalidateStoreTo(c, e)
+      skip e
+    return
+  let destRoot = writtenRoot(c, n)
+  let viaResult = varResultRoot(c, n)
+  if viaResult != NoSymId:
+    invalidateFactsAbout(c.facts, getVarId(c, viaResult))
+    invalidateDerivedFrom(c, viaResult)
+  elif isElementWrite(n):
+    discard
+  elif destRoot != NoSymId:
+    invalidateFactsAbout(c.facts, getVarId(c, destRoot))
+    invalidateWrittenPath(c, n, destRoot)
+  else:
+    invalidateAllDerived(c)
+
 proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: Cursor;
                 call: var CallContext) =
   ## The store half of an assignment, after its value has been analysed: `n`
@@ -5181,22 +5227,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     let expected = storeTargetType(c, n)
     checkStoreNilMatch c, valueStart, expected
     checkRangeAssign c, expected, valueStart
-    # A write to `d.count` (or through a pointer) must drop what is known about
-    # the derived locations it can reach. Attributing it to a root is the common
-    # case; when we cannot, every derived location is suspect.
     let destLoc = plainLocationVarId(c, n)
-    let destRoot = writtenRoot(c, n)
-    let viaResult = varResultRoot(c, n)
-    if viaResult != NoSymId:
-      invalidateFactsAbout(c.facts, getVarId(c, viaResult))
-      invalidateDerivedFrom(c, viaResult)
-    elif isElementWrite(n):
-      discard
-    elif destRoot != NoSymId:
-      invalidateFactsAbout(c.facts, getVarId(c, destRoot))
-      invalidateWrittenPath(c, n, destRoot)
-    else:
-      invalidateAllDerived(c)
+    invalidateStoreTo(c, n)
     if destLoc != InvalidVarId:
       # ... and then record what the write established, so that
       # `d.count = n` proves `d.count == n` for the guard that follows.
@@ -5344,8 +5376,9 @@ proc traverseIte(c: var FirContext; n: var Cursor) =
   # false path knows; only it can tell the two apart (`a != b` is the case where
   # all the knowledge sits on the false path).
   var condFactsList: seq[LeXplusC] = @[]
+  var condNe: seq[LeXplusC] = @[]
   let cond = n
-  discard analyseCondition(c, n, condFactsList, call)
+  discard analyseCondition(c, n, condFactsList, condNe, call)
   if c.p.lentTemps.len > 0: readTemps c, cond
 
   # then-branch (under assume(c)):
@@ -5362,6 +5395,8 @@ proc traverseIte(c: var FirContext; n: var Cursor) =
   elif constCond == 0: c.p.tr.live = liveBeforeThen
   for f in condFactsList:
     c.facts.add f
+  for f in condNe:
+    c.facts.addNe f
   if n.isDotToken:
     inc n
   else:
@@ -5536,6 +5571,14 @@ proc stepOfValue(c: var FirContext; w: LoopWrites; destLoc: VarId;
   result = directionOf(v.exprKind == SubX, k)
 
 proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Cursor) {.nimcall.} =
+  if dest.exprKind == TupconstrX:
+    # `(x, y) = v`: each element gets a value nothing here follows
+    var e = dest.childCursor
+    skip e # the tuple type
+    while e.hasMore:
+      noteWriteTo(c, w, e, default(Cursor))
+      skip e
+    return
   if isElementWrite(dest): return
   let root = writtenRoot(c, dest)
   if root == NoSymId:
@@ -5593,6 +5636,7 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if killIsBarrier(c, n): noteBarrier(w, [])
     skip n
     return
+  if n.stmtKind == YldS: noteBarrier(w, []) # runs the caller's loop body
   if n.stmtKind in {IncS, DecS}:
     # `inc x, y` writes `x = x + y`: a step whose direction the value tells
     let start = n
@@ -5759,6 +5803,13 @@ proc restrictFactsToLoopInvariants(c: var FirContext; w: LoopWrites) =
   for n in c.facts.nilFacts:
     if not isLoopInvariant(c, w, n): gone.add n
   for n in gone: dropNilFact(c.facts, n)
+  # `a != b + c` survives only if neither side moves: both orientations hold.
+  gone.setLen 0
+  for n in c.facts.neFacts:
+    if not (isLoopInvariant(c, w, n) and isLoopInvariant(c, w, n.geXplusC)): gone.add n
+  for n in gone:
+    for v in [n.a, n.b]:
+      if w.kinds.hasKey(v) or w.opaque: dropNeAbout(c.facts, v)
   for v in keepNonNeg:
     c.facts.add query(VarId(0), v, zero())
   for ch in bypasses:
@@ -6762,6 +6813,8 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         let yieldType = c.p.yieldType
         if isYield and not cursorIsNil(yieldType):
           checkStoreNilMatch c, value, yieldType
+      # The caller's loop body runs here and may write any shared variable.
+      if isYield: forgetShared(c)
     of EmitS, InclS, ExclS:
       skip n
     of IncS, DecS:

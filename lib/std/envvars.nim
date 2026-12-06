@@ -258,7 +258,9 @@ else:
     ## * `putEnv proc <#putEnv,string,string>`_
     ## * `delEnv proc <#delEnv,string>`_
     getEnvVarsC()
-    for i in 0 ..< environment.len:
+    var i = 0
+    while i < environment.len:
       var p = find(environment[i], '=')
       yield (substr(environment[i], 0, p-1),
              substr(environment[i], p+1))
+      inc i
