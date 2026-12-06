@@ -1,0 +1,1 @@
+tests/nimony/modules/timported_typebound_hidden.nim(6, 9) Error: undeclared identifier: 'getN'

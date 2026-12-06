@@ -1,6 +1,6 @@
 # std/tempfiles: genTempPath, createTempFile and createTempDir.
 
-import std/[assertions, syncio, appdirs, dirs, files, strutils]
+import std/[assertions, syncio, appdirs, dirs, files, paths, strutils]
 from std/os import fileExists, dirExists
 import std/tempfiles
 

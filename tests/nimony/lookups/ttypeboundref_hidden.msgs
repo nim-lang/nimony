@@ -1,0 +1,2 @@
+tests/nimony/lookups/ttypeboundref_hidden.nim(7, 1) Trace: instantiation from here
+tests/nimony/lookups/ttypeboundref_hidden.nim(7, 7) Error: undeclared field: 'weight' for type ref Tree.Obj not nil

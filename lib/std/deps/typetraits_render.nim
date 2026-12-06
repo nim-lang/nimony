@@ -2,6 +2,7 @@
 ## Mirrors the type-position subset of `src/nimony/renderer.nim` (`gtype`).
 
 import std/strutils
+import nifcore
 import plugins
 
 proc takeNumberType(n: var NifCursor; base: string): string =

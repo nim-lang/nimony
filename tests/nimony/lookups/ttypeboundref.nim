@@ -1,6 +1,6 @@
-# The routines of a `ref` type's module come with its values, as they do for
-# an object or distinct type: `echo` finds `write`, and `t.weight` is found,
-# although this module does not import `mrefbound1`.
+# Type bound operators come with the value's type: `echo` finds `write`
+# although this module does not import `mrefbound1`. An ordinary routine
+# (`weight`) does not, exactly as in Nim; `ttypeboundref_hidden` pins that.
 import std / syncio
 import deps / mrefbound2
 
@@ -8,6 +8,5 @@ proc main =
   let t = makeTree()
   echo t
   echo makeNode()
-  echo t.weight
 
 main()

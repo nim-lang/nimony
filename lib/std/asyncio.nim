@@ -34,7 +34,7 @@ else:
   from std/posix/posix import Off, pcall
 
 export ioring.Deadline, ioring.never, ioring.afterMs, ioring.after,
-       ioring.earlier, ioring.monoNow
+       ioring.earlier, ioring.millisUntil, ioring.monoNow
 
 const
   ReadChunk* = 8 * 1024

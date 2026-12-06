@@ -464,11 +464,18 @@ proc hasAttachedParam(params: Cursor; typ: SymId): bool =
         while params.hasMore: skip params  # mop-up before early-exit
         return true
 
-proc addTypeboundOps(c: var SemContext; fn: StrId; s: SymId; cands: var FnCandidates) =
+proc addTypeboundOps(c: var SemContext; fn: StrId; s: SymId; cands: var FnCandidates;
+                     conceptsOnly = false) =
   let res = tryLoadSym(s)
   assert res.status == LacksNothing
   let decl = asTypeDecl(res.decl)
   if decl.kind == TypeY:
+    # An undeclared callee may only be supplied by a concept requirement.
+    # A nominal type must not make the routines of its declaring module
+    # visible: that is what `import` and `export` are for. Nim applies type
+    # bound operators only after normal lookup produced a candidate, which
+    # `conceptsOnly` mirrors for the no-candidate case.
+    if conceptsOnly: return
     let moduleSuffix = pool.symModule(s)
     if moduleSuffix == "" or
         # with --noSystem, magic types can have the system module suffix
@@ -724,11 +731,14 @@ proc buildCallSource(buf: var TokenBuf; cs: CallState; callee: Cursor) =
     buf.addSubtree cs.args[valueIndex].n
   buf.addParRi()
 
-proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; args: openArray[CallArg], genericArgs: Cursor, hasNamedArgs: bool, expected: TypeCursor) =
+proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; args: openArray[CallArg], genericArgs: Cursor, hasNamedArgs: bool, expected: TypeCursor; conceptsOnly = false) =
   # scope extension: procs attached to argument types are also considered
   # If the type is Typevar and it has attached
   # a concept, use the concepts symbols too:
   # This is somewhat similar to C++'s ADL (Argument Dependent Lookup).
+  # `conceptsOnly` narrows the scan to concept requirements: it is used when
+  # the callee was undeclared, where a nominal type's module must not leak
+  # its routines into scope.
   if fnName != StrId(0):
     # XXX maybe only trigger for open symchoice/ident callee, but the latter is not tracked
     var candidates = FnCandidates(marker: initHashSet[SymId]())
@@ -740,7 +750,7 @@ proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; a
     for arg in args:
       let root = nominalRoot(arg.typ, allowTypevar = true, skipPtrs = true)
       if root != SymId(0):
-        addTypeboundOps c, fnName, root, candidates
+        addTypeboundOps c, fnName, root, candidates, conceptsOnly
     # now match them:
     for candidate in candidates.a:
       m.add createMatch(addr c, expected)
@@ -1146,11 +1156,13 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       # symchoice contained no callable symbols and no typebound ops
       buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & calleeName(cs, sub(cs.fn.n).symId) & "'"
   elif cs.fn.n.isIdent:
-    # Callee stayed as an `Ident` because `AllowUndeclared` was set (typical
-    # for dot-call desugaring and generic bodies). Still run ADL / concept
-    # lookup on the argument types so e.g. `t.one()` → `one(t)` can match a
-    # concept requirement without a real `one` in scope yet.
-    considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
+    # Callee stayed as an `Ident`, so normal lookup found nothing. Only a
+    # concept requirement may still supply it (`t.one()` → `one(t)` inside a
+    # constrained generic). Nominal type bound ops must not: extending them
+    # here would resolve a routine from the argument type's module even
+    # though that module was never imported. Nim has the same rule, and
+    # applies type bound ops only to a name that is already in scope.
+    considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ, conceptsOnly = true)
   elif cs.fn.typ.typeKind == TypedescT and cs.args.len == 1:
     closeArgsScope c, cs
     semConvFromCall c, dest, it, cs

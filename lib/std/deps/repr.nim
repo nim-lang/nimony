@@ -7,6 +7,7 @@
 ## because object type names and the distinction between `object` and `ref
 ## object` can only be decided from the concrete type.
 
+import nifcore
 import plugins
 import typetraits_render
 import ../private/reprimpl

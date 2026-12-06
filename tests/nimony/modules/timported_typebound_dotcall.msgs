@@ -1,0 +1,1 @@
+tests/nimony/modules/timported_typebound_dotcall.nim(5, 21) Error: undeclared identifier: 'getN'
