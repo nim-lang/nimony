@@ -158,7 +158,8 @@ type
       ## Op-dependent: a byte count for `opRead`/`opWrite`, the accepted fd for
       ## `opAccept`, the opened fd for `opOpen`, -1 on failure — and for
       ## `opPollAdd` the fired directions encoded as a bit mask, which
-      ## `readyEvents` decodes into `IoEvents`.
+      ## `readyEvents` decodes into `IoEvents` (or a negative errno when the
+      ## poll timed out, was cancelled or failed).
 
   OpBuf* = object
     ## A caller-owned buffer and its byte count: the entire payload of the
@@ -349,10 +350,12 @@ func toEventMask*(events: IoEvents): int {.inline.} =
   if evWrite in events: result = result or (1 shl ord(evWrite))
 
 func toIoEvents*(mask: int): IoEvents {.inline.} =
-  ## Inverse of `toEventMask`.
+  ## Inverse of `toEventMask`. Empty for a negative errno: a poll that timed
+  ## out, was cancelled or failed fired no direction.
   result = {}
-  if (mask and (1 shl ord(evRead))) != 0: result.incl evRead
-  if (mask and (1 shl ord(evWrite))) != 0: result.incl evWrite
+  if mask >= 0:
+    if (mask and (1 shl ord(evRead))) != 0: result.incl evRead
+    if (mask and (1 shl ord(evWrite))) != 0: result.incl evWrite
 
 func readyEvents*(c: IoCompletion): IoEvents {.inline.} =
   ## The direction(s) that fired, for an `opPollAdd` completion. Empty for

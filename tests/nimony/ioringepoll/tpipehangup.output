@@ -1,3 +1,4 @@
 poll, writer closes: completions=1 readable=true
 read, writer closes: completions=1 res=0
 poll, data then close: completions=1 readable=true
+poll, deadline passes: completions=1 events=0
