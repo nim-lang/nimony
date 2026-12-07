@@ -1162,9 +1162,6 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         targetType = toTypeImpl(typ)
         skip n
         val = propagateError eval(c, n)
-      if isDistinct:
-        result = val
-        return
       if targetType.typeKind == CstringT and val.isStringLit:
         result = val
       elif targetType.typeKind in {IntT, UIntT} and val.kind == FloatLit:
@@ -1226,6 +1223,9 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         if isNaN(x) or isNaN(lo): cannotEval nOrig
         elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
         else: result = val
+      elif isDistinct:
+        # a distinct of a type without a conversion here keeps the operand
+        result = val
       else:
         # other conversions not implemented
         cannotEval nOrig
