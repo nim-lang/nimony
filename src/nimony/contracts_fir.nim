@@ -5124,6 +5124,28 @@ proc invalidateStoreTo(c: var FirContext; n: Cursor) =
   else:
     invalidateAllDerived(c)
 
+proc checkLetStore(c: var FirContext; symId: SymId; info: NifLineInfo) =
+  ## A `let` is assigned once. A `for` binder is marked initialized at the
+  ## `for`, so its binding (tuple unpacking, a closure iterator's resume) is
+  ## not a reassignment. Sem already rejected a source-level `x = …` on it.
+  if getLocalInfo(c.typeCache, symId).kind in {LetY, GletY, TletY} and
+      symId notin c.forBinders and isInitialized(c, symId):
+    c.buildErr info, "invalid reassignment to `let` variable"
+
+proc markTupleDestInit(c: var FirContext; n: Cursor) =
+  ## A tuple destination `(x, (y, o.f)) = v` assigns each of its elements: a
+  ## variable named there is initialized from now on.
+  if n.exprKind != TupconstrX: return
+  var e = n.childCursor
+  skip e # the tuple type
+  while e.hasMore:
+    let s = extractSymIdForStore(e)
+    if s != NoSymId:
+      checkLetStore(c, s, e.info)
+      markInit(c, s)
+    else: markTupleDestInit(c, e)
+    skip e
+
 proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: Cursor;
                 call: var CallContext) =
   ## The store half of an assignment, after its value has been analysed: `n`
@@ -5176,14 +5198,9 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
   if destSymId != NoSymId:
     let symId = destSymId
     if n.kind == Symbol: checkSharedAccess c, n
+    checkLetStore(c, symId, n.info)
     let x = getLocalInfo(c.typeCache, symId)
-    if x.kind in {LetY, GletY, TletY} and symId notin c.forBinders:
-      # A `for` binder is marked initialized at the `for`, so its binding
-      # (tuple unpacking, a closure iterator's resume) is not a reassignment.
-      # Sem already rejected a source-level `x = …` on it.
-      if isInitialized(c, symId):
-        c.buildErr n.info, "invalid reassignment to `let` variable"
-    elif isParamLike(x.kind) and isVarOpenArray(c, x.typ):
+    if isParamLike(x.kind) and isVarOpenArray(c, x.typ):
       c.buildErr n.info, "a `var openArray` parameter cannot be replaced; only its elements can change"
 
     var fact = query(getVarId(c, symId), InvalidVarId, createXint(0'i32))
@@ -5247,6 +5264,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       c.rereading = false
       if hasRhs and fact.a != fact.b:
         addAsgnFact c, fact
+    markTupleDestInit c, n
     traverseExpr c, n, call
     if written.barrier: forgetShared(c, [written.sym])
 

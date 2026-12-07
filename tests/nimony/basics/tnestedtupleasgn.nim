@@ -13,3 +13,10 @@ var s2 = "bbbbbbbbbbbbbbbb2"
 var s3 = "cccccccccccccccc3"
 ((s1, s2), s3) = ((s2, s3), s1)
 echo s1, " ", s2, " ", s3
+
+proc fresh =
+  # a tuple destination initializes the variables it names (llms#707)
+  var a, b, c: int
+  ((a, b), c) = ((4, 5), 6)
+  echo a, " ", b, " ", c
+fresh()

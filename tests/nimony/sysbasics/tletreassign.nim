@@ -18,3 +18,15 @@ proc maine(e: MyEnum) =
   x = 9
 
 maine(valA)
+
+proc tupled =
+  # a tuple destination assigns each `let` it names, once (llms#707)
+  let a: int
+  var b: int
+  (a, b) = (1, 2)
+  use a
+  (a, b) = (3, 4)
+  use a
+  use b
+
+tupled()
