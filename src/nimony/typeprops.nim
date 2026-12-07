@@ -531,6 +531,14 @@ proc raisesFamily*(t: Cursor): RaisesFamily =
       return NotRaisable
   result = UnknownRaises
 
+proc raisesRef*(pragmas: Cursor): bool =
+  ## Can a routine with these pragmas leave with a `ref` error in flight in
+  ## `exc`? Not when it raises `ErrorCode` (a bare `.raises` does): sem
+  ## refuses a `ref` raise that would leave such a routine.
+  let value = extractPragma(pragmas, RaisesP)
+  result = not cursorIsNil(value) and value.hasMore and
+    raisesFamily(value) != CodeRaises
+
 proc isPure*(n: Cursor): bool =
   typeHasPragma(n, PureP)
 

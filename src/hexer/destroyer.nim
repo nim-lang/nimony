@@ -50,7 +50,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / [nifindexes, symparser, treemangler]
 import passes
-import ".." / nimony / [nimony_model, programs, typenav, decls]
+import ".." / nimony / [nimony_model, programs, typenav, decls, builtintypes, typeprops]
 import ".." / lengc / shoggoth / trackers
 import lifter
 import ".." / finalir / finalir_model
@@ -86,6 +86,10 @@ type
     #procStart: Cursor
     anonBlock: SymId
     dest: TokenBuf
+    tmpCounter: int
+    raisesRef: bool
+      ## Can a `ret` leave the routine being translated with a `ref` error in
+      ## flight? See `typeprops.raisesRef`.
     lifter: ref LiftingCtx
     flow: Tracker[SymId, bool]
       ## Path bookkeeping: **has control already left this statement list?**
@@ -174,6 +178,29 @@ proc leaveScope(c: var Context; sptr: ptr Scope) =
   for i in countdown(sptr.destroyOps.high, 0):
     callDestroy c, sptr.destroyOps[i].destroyProc, sptr.destroyOps[i].arg
 
+proc leaveScopesForExit(c: var Context; target: SymId; carriesError: bool) =
+  ## The destructors a `jmp`/`ret` runs on its way out: those of every scope
+  ## up to the one that declares `target` (all of them for `NoLabel`). If the
+  ## exit can carry a `ref` error in `exc`, they run with it moved aside, as
+  ## the `finally`s the eraiser put before the exit do: a destructor is free
+  ## to raise and catch, which overwrites `exc` and leaves it nil.
+  var runsAny = false
+  var it = addr(c.currentScope)
+  while it != nil and target notin it.labels:
+    runsAny = runsAny or it.destroyOps.len > 0
+    it = it.parent
+  var saved = NoSymId
+  if runsAny and carriesError:
+    saved = pool.symId("`exitExc." & $c.tmpCounter)
+    inc c.tmpCounter
+    addExcMoveOut c.dest, saved, c.currentScope.info
+  it = addr(c.currentScope)
+  while it != nil and target notin it.labels:
+    leaveScope(c, it)
+    it = it.parent
+  if saved != NoSymId:
+    addExcMoveBack c.dest, saved, c.currentScope.info
+
 proc trReturn(c: var Context; n: var Cursor) =
   if c.terminates:
     #[ Unreachable: the statement list already ended in a jump, which ran
@@ -186,10 +213,7 @@ proc trReturn(c: var Context; n: var Cursor) =
        `(ret result)`. ]#
     takeTree c.dest, n
     return
-  var it = addr(c.currentScope)
-  while it != nil:
-    leaveScope(c, it)
-    it = it.parent
+  leaveScopesForExit(c, NoLabel, c.raisesRef)
   takeTree c.dest, n
 
 proc trRaise(c: var Context; n: var Cursor) =
@@ -202,10 +226,7 @@ proc trRaise(c: var Context; n: var Cursor) =
     # unreachable: an earlier jump already left these scopes
     takeTree c.dest, n
     return
-  var it = addr(c.currentScope)
-  while it != nil:
-    leaveScope(c, it)
-    it = it.parent
+  leaveScopesForExit(c, NoLabel, c.raisesRef)
   takeTree c.dest, n
 
 proc trLocal(c: var Context; n: var Cursor) =
@@ -286,7 +307,10 @@ proc trProcDecl(c: var Context; n: var Cursor) =
       var outerFlow = initTracker[SymId, bool]()
       swap c.flow, outerFlow
       registerSinkParameters(c, r.params)
+      let outerRaisesRef = c.raisesRef
+      c.raisesRef = raisesRef(r.pragmas)
       trScope c, r.body
+      c.raisesRef = outerRaisesRef
       swap c.flow, outerFlow
       swap c.currentScope, s2
   else:
@@ -497,10 +521,8 @@ proc tr(c: var Context; n: var Cursor) =
       while probe != nil and targetSym notin probe.labels:
         probe = probe.parent
       if probe != nil:
-        var it = addr(c.currentScope)
-        while it != nil and targetSym notin it.labels:
-          leaveScope(c, it)
-          it = it.parent
+        # a `jmp` can be a raise on its way to the handler
+        leaveScopesForExit(c, targetSym, carriesError = true)
       takeTree c.dest, n
       c.flow.gotoLabel target
     of LabS:

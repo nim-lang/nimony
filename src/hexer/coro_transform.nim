@@ -122,6 +122,9 @@ type
       ## True for `.closure` iters specifically. Drives the resume-slot
       ## writeback at yield sites and the two-branch wrapper body.
       ## `.passive` iters use the factory model and don't set this.
+    raisesRef*: bool
+      ## A return from the routine can leave with a `ref` error in flight
+      ## in `exc` (`typeprops.raisesRef`).
     capturedEnvField*: SymId
       ## Set for a `.closure` iter whose body captures locals of the
       ## enclosing proc: the coro frame grows one extra field holding the
@@ -640,10 +643,19 @@ proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
         dest.addParPair NilX, info
       dest.copyIntoKind StmtsS, info:
         # The body's locals live in the frame since lambdalifting, before
-        # the destroyer ran: nothing in it destroys them, so this does.
+        # the destroyer ran: nothing in it destroys them, so this does. Like
+        # the destroyer's scope exits, with a `ref` error in flight moved
+        # out of `exc` while their destructors run.
+        var saved = NoSymId
+        if c.currentProc.raisesRef:
+          saved = pool.symId("`frameExc." & $c.currentProc.counter)
+          inc c.currentProc.counter
+          addExcMoveOut dest, saved, info
         dest.copyIntoKind DestroyX, info:
           dest.copyIntoKind DerefX, info:
             dest.addSymUse envSym, info
+        if saved != NoSymId:
+          addExcMoveBack dest, saved, info
         emitDeallocFrame(c, dest, info)
       dest.addDotToken()
     dest.copyIntoKind RetS, info:
@@ -2562,6 +2574,7 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
         isCoroutine = true
         c.currentProc.kind = (if kind == IteratorY: IsIterator else: IsPassive)
         c.currentProc.isClosureIter = kind == IteratorY and hasPragma(n, ClosureP)
+        c.currentProc.raisesRef = raisesRef(n)
         # Only concrete coroutines get lowered: their signature gets
         # the state-machine wrapper params and their tag becomes
         # `proc`. Generic templates pass through unchanged — only

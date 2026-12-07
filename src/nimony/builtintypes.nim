@@ -95,6 +95,29 @@ proc addRaisedCode*(dest: var TokenBuf; loweredRetType: Cursor; code, resultSym:
       dest.addParRi()
     dest.addParRi()
 
+proc addExcMoveOut*(dest: var TokenBuf; saved: SymId; info: NifLineInfo) =
+  ## `let saved = exc; exc = nil`: moves a `ref` error in flight out of the
+  ## threadvar `exc` while cleanup code runs that is free to use `exc` itself.
+  ## Pair with `addExcMoveBack`. A move written without `(emove ...)`, the
+  ## form `derefs` uses for an `except` binding, so the duplifier and the
+  ## bitcopy semantics after it both read it as one.
+  dest.copyIntoKind LetS, info:
+    dest.addSymDef saved, info
+    dest.addEmpty2 info # export marker, pragmas
+    dest.copyIntoKind RefT, info:
+      dest.addSymUse pool.symId(ExceptionName), info
+    dest.addSymUse pool.symId(ExcThreadVarName), info
+  dest.copyIntoKind AsgnS, info:
+    dest.addSymUse pool.symId(ExcThreadVarName), info
+    dest.copyIntoKind NilX, info:
+      discard
+
+proc addExcMoveBack*(dest: var TokenBuf; saved: SymId; info: NifLineInfo) =
+  ## `exc = saved`, closing an `addExcMoveOut`.
+  dest.copyIntoKind AsgnS, info:
+    dest.addSymUse pool.symId(ExcThreadVarName), info
+    dest.addSymUse saved, info
+
 proc addLengReturnType*(dest: var TokenBuf; retType, pragmas: Cursor;
                         info: NifLineInfo) =
   ## The mapping from a routine's Nimony return type to its Leng one, and the
