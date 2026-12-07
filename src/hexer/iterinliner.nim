@@ -452,6 +452,22 @@ proc inlineForBody(e: var EContext; dest: var TokenBuf; c: var Cursor;
     copyFreshened(e, forBuf, c, mapping)
     var f = beginRead(forBuf)
     transformForFir(e, dest, f)
+  elif c.stmtKind in NestedRoutines:
+    # A routine declared in the body is copied like the rest, but its own
+    # body still has to go through this pass: nothing else descends into it,
+    # so an inner `for` would survive into the destroyer (#3350).
+    let d = c.childCursor
+    let routineSym =
+      if d.kind == SymbolDef: mapping.names.getOrDefault(d.symId)
+      else: SymId(0)
+    var routineBuf = createTokenBuf()
+    copyFreshened(e, routineBuf, c, mapping)
+    var r = beginRead(routineBuf)
+    let start = dest.len
+    transformStmt(e, dest, r)
+    if routineSym != SymId(0) and dest.len > start:
+      # later passes look the copy up: publish the transformed one
+      publish routineSym, dest, start
   elif c.kind != TagLit or c.exprKind in {DotX, DdotX} or
       c.substructureKind == KvU or
       c.stmtKind in {ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS,
