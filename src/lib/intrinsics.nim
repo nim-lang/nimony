@@ -330,6 +330,8 @@ type
     LidtOp       # lidt(p: ptr DescriptorPointer)
     LtrOp        # ltr(sel: uint16)
     InvlpgOp     # invlpg(p: pointer)
+    FxsaveOp     # fxsave(p: pointer)  — 512 bytes of x87/SSE state, 16-aligned
+    FxrstorOp    # fxrstor(p: pointer)
     Rdcr0Op      # uint64 = rdcr0()
     Rdcr2Op
     Rdcr3Op
@@ -536,7 +538,7 @@ const
     "pushfq", "popfq", "push", "pop",
     "cpuid", "rdtsc", "rdmsr", "wrmsr", "xgetbv", "xsetbv",
     "in8", "in16", "in32", "out8", "out16", "out32",
-    "lgdt", "lidt", "ltr", "invlpg",
+    "lgdt", "lidt", "ltr", "invlpg", "fxsave", "fxrstor",
     "rdcr0", "rdcr2", "rdcr3", "rdcr4", "rdcr8",
     "wrcr0", "wrcr3", "wrcr4", "wrcr8",
     "wrds", "wres", "wrss", "wrfs", "wrgs",
@@ -652,7 +654,8 @@ const
   SysEff = {efReads, efWrites, efBarrier}
   SysFixedEff = {efReads, efWrites, efBarrier, efFixedRegs}
   PtrOp = [ptAnyPtr, ptNone, ptNone, ptNone, ptNone, ptNone]
-    ## one pointer: `lgdt`/`lidt`'s descriptor, `invlpg`'s page
+    ## one pointer: `lgdt`/`lidt`'s descriptor, `invlpg`'s page, the
+    ## `fxsave`/`fxrstor` area
 
   IntrinsicRows*: array[IntrinsicOp, IntrinsicRow] = [
     # The `NoIntrinsicOp` placeholder. Every field is spelled out: this file also
@@ -1385,6 +1388,16 @@ const
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # invlpg
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    # The x87/SSE register state, to and from the 512-byte area the pointer
+    # names (64-bit forms: rip and the operand pointers are 64 bits wide). A
+    # kernel saves a thread's with one and loads the next thread's with the
+    # other.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # fxsave
+                 params: PtrOp, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # fxrstor
+                 params: PtrOp, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
     # Control registers: one row per register, because which one is part of the
     # encoding and not an operand. A read is not `efPure` — CR2 changes on every
     # page fault and CR3 on every address-space switch, so two reads are not one.
@@ -1547,10 +1560,11 @@ func isMachineQuery*(op: IntrinsicOp): bool {.inline.} =
 
 proc isSysOperandRow*(op: IntrinsicOp): bool {.inline.} =
   ## An x86-64 system row with ONE register or pointer operand and no result:
-  ## `lgdt`, `lidt`, `ltr`, `invlpg`, `wrcrN`, `wrds` … `wrgs`, and `push`. The
+  ## `lgdt`, `lidt`, `ltr`, `invlpg`, `fxsave`, `fxrstor`, `wrcrN`, `wrds` …
+  ## `wrgs`, and `push`. The
   ## back ends lower them alike — the operand in a register, the opcode over it
   ## (through `(mem …)` for the pointer ones).
-  op == PushOp or (ord(op) >= ord(LgdtOp) and ord(op) <= ord(InvlpgOp)) or
+  op == PushOp or (ord(op) >= ord(LgdtOp) and ord(op) <= ord(FxrstorOp)) or
     (ord(op) >= ord(Wrcr0Op) and ord(op) <= ord(WrgsOp))
 
 func isNullaryVoid*(r: IntrinsicRow): bool {.inline.} =

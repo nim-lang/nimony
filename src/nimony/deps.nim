@@ -1427,7 +1427,10 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         b.addStrLit findTool("arkham")
         # Forward the target verbatim — arkham speaks the same platform symbols
         # and errors on an unsupported combination (no silent host fallback).
-        b.addStrLit "--os:" & platform.OS[c.config.targetOS].name
+        # An `--os:PATH` kernel is none arkham knows either: to it the program
+        # is a freestanding ELF whose OS module supplies the entry hooks.
+        b.addStrLit "--os:" & (if c.config.osModule.len > 0: "freestanding"
+                               else: platform.OS[c.config.targetOS].name)
         b.addStrLit "--cpu:" & platform.CPU[c.config.targetCPU].name
         # The platform facts `(defined "a" ...)` is folded with: every platform name
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
@@ -1675,6 +1678,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         b.withTree "input":
           b.addIntLit 0
           b.addIntLit 0  # only the main module's .asm.nif on the command line
+        if c.config.osModule.len > 0:
+          # With a kernel of the user's own nifasm is the whole linker, and the
+          # OS module's `{.passL.}` is how it says where the image goes
+          # (`--image-base:`).
+          if passL.len > 0:
+            for arg in passL.split(' '):
+              if arg.len > 0: b.addStrLit arg
+          for i in c.passL: b.addStrLit i
     elif c.cmd in {DoCompile, DoRun}:
       # Plain C/LLVM backend: `niflink` is the default linker. It reads the link
       # manifest (input 0) — every object, the app-type, and the link flags — and
@@ -2313,6 +2324,7 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
       b.addStrLit platform.CPU[config.targetCPU].name
     b.withTree "os":
       b.addStrLit platform.OS[config.targetOS].name
+      if config.osModule.len > 0: b.addStrLit config.osModule
     b.withTree "app":
       b.addStrLit $config.appType
     b.withTree "cc":
