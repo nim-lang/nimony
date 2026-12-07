@@ -1,0 +1,2 @@
+--define:StandaloneHeapSize
+--define:efiHeapSize=33554432
