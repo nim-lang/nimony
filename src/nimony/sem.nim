@@ -228,7 +228,10 @@ proc semStaticExpr(c: var SemContext; dest: var TokenBuf; it: var Item) =
   var n = it.n
   inc n # tag
   var inner = Item(n: n, typ: it.typ)
+  # the operand is replaced by its value, so it keeps no declaration
+  openShadowScope(c.currentScope)
   semConstExpr c, dest, inner
+  rollbackShadowScope(c.currentScope)
   it.typ = inner.typ
   skip it.n
 
@@ -2069,7 +2072,10 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   else:
     assert false
 
+  # the operand is never emitted, so it keeps no declaration
+  openShadowScope(c.currentScope)
   semExpr c, dest, it, semFlags
+  rollbackShadowScope(c.currentScope)
   var t = it.typ
   if t.typeKind == TypedescT: inc t
   # `typeof` produces the *value* type: drop reference qualifiers so that e.g.

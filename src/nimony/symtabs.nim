@@ -56,8 +56,12 @@ proc openShadowScope*(s: Scope) =
   s.undo.add initTable[StrId, int]()
 
 proc commitShadowScope*(s: Scope) =
-  let newLen = s.undo.len - 1
-  s.undo.shrink newLen
+  let last = s.undo.len - 1
+  if last > 0:
+    # an enclosing shadow scope must still be able to undo what this one kept
+    for k, oldLen in uncheckedBorrow(s.undo[last]):
+      if not s.undo[last-1].hasKey(k): s.undo[last-1][k] = oldLen
+  s.undo.shrink last
 
 proc rollbackShadowScope*(s: Scope) =
   let last = s.undo.len - 1
