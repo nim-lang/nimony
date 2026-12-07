@@ -180,6 +180,11 @@ type
     currentProc*: ProcContext
     continuationProcImpl*: Cursor
     shouldPublish*: seq[tuple[sym: SymId, start: int]]
+    loweredTypeDecls*: seq[tuple[sym: SymId, decl: TokenBuf]]
+      ## Type declarations whose `.passive` proctypes `coroTr` rewrote to the
+      ## wrapper form. Published only once the whole module is translated:
+      ## while it runs, every type this pass asks typenav about has to be
+      ## nimsem's, and a field's type is read from its object's declaration.
     coroTypes*: TokenBuf
     hooks*: Hooks
     awaitingSuspendPark*: bool
@@ -2672,7 +2677,9 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         takeTree dest, n # pragmas
         c.hooks.trProctype(c, dest, n) # body
       if typeSym != SymId(0):
-        programs.publish(typeSym, dest, typeStart)
+        var decl = createTokenBuf(dest.len - typeStart + 1)
+        for i in typeStart..<dest.len: decl.add dest[i]
+        c.loweredTypeDecls.add (sym: typeSym, decl: ensureMove decl)
     of MacroS, TemplateS, EmitS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,

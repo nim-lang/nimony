@@ -455,6 +455,8 @@ proc transformToCps*(pass: var Pass) =
       var buf = createTokenBuf(16)
       buf.copyTree pass.dest.cursorAt(start)
       publishSignature buf, sym, 0
+    for i in 0..<c.loweredTypeDecls.len:
+      programs.publish(c.loweredTypeDecls[i].sym, move c.loweredTypeDecls[i].decl)
     c.coroTypes.add pass.dest # concat coroTypes and other statements
     c.coroTypes.addParRi() # close the root; its source ParRi may be elided
   swap c.coroTypes, pass.dest
