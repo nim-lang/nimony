@@ -1243,7 +1243,7 @@ func computeStableAT(c: var Context; sc: StabScan) =
           if p in sc.storeLhsSyms: why.add " derived-storeLhs:" & c.names.getOrDefault(p)
           if p in sc.valueEscaped: why.add " derived-valEsc:" & c.names.getOrDefault(p)
           if p in c.addrTaken: why.add " derived-addrTaken:" & c.names.getOrDefault(p)
-      echo "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
+      debugEcho "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
     if s in c.writtenEver or s in sc.addrTainted: continue
     var ok = true
     for p, origins in sc.derived:
