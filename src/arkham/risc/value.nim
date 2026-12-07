@@ -3981,6 +3981,13 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
       let pl = plan.args[j]
       let aSym = if a.kind == Symbol: a.symId else: NoSymId
       if pl.onStack:
+        # The outgoing area lives at the bottom of the fixed frame (nifasm folds
+        # the largest one into `(ssize)`), so a call with a stack argument needs
+        # the frame `sub` even in a proc without a stack variable of its own.
+        # Without it `(mem (sp) (arg …))` is the prologue's register-save pair:
+        # `fcntl(fd, F_SETFL, flags)` (variadic on Darwin, so `flags` goes on
+        # the stack) wrote `flags` over the caller's saved x20.
+        g.plan.hasStackVars = true
         # The outgoing slot IS the park: stored now, from wherever the value is.
         if g.exprSlot(a).kind == AMem:
           g.marshalStackAggrArg(a, g.paramName(j))
