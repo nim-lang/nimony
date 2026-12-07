@@ -211,8 +211,8 @@ when defined(posix):
     func WIFSTOPPED*(s: cint): bool = (s and 0xff) == 0x7f
     when defined(freebsd):
       # FreeBSD reports a continued child as SIGCONT, not a terminating signal.
-      proc WIFCONTINUED*(s: cint): bool = s == SIGCONT
-      proc WIFSIGNALED*(s: cint): bool =
+      func WIFCONTINUED*(s: cint): bool = s == SIGCONT
+      func WIFSIGNALED*(s: cint): bool =
         WTERMSIG(s) != 0x7f and WTERMSIG(s) != 0 and s != SIGCONT
     else:
       func WIFSIGNALED*(s: cint): bool = (cast[int8]((s and 0x7f) + 1) shr 1) > 0
