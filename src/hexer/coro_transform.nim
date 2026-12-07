@@ -1003,7 +1003,6 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       takeTree dest, n # export marker
       takeTree dest, n # pragmas
       c.typeCache.registerLocal(sym, kind, n)
-      let isPassive = procHasPragma(n, PassiveP)
       # Use trProctype hook for the type slot so inline itertypes /
       # passive proctypes get the wrapper-signature rewrite — same
       # coverage as the TypeS path. sem often inlines named iter types
@@ -1016,14 +1015,6 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         callExpr = n
         dest.addDotToken()
         skip n
-      elif isPassive and n.kind == Symbol:
-        # rhs is a `.passive` proc/iter sym used as a value — rewrite to
-        # its init wrapper, not `target.symId` (that's the local var).
-        # A non-Symbol rhs (e.g. `nil`, or another value of the same
-        # type) is left to `coroTr`: the lowered passive type is a bare
-        # wrapper proctype, so a plain `(nil)` is already well-typed.
-        dest.addSymUse coroWrapperProc(c, n.symId), info
-        inc n
       else:
         coroTr(c, dest, n)
     if pcall:
