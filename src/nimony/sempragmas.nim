@@ -1237,9 +1237,6 @@ proc semLinkPragma(c: var SemContext; dest: var TokenBuf; n: var Cursor; info: N
   ## directory); `.o` is appended when it has no extension.
   var file = ""
   if not constPragmaString(c, dest, n, file): return
-  if n.hasMore:
-    buildErr c, dest, info, "link expected 1 parameter"
-    return
   if file.splitFile.ext.len == 0: file.add ".o"
   let currentDir = absoluteParentDir(info.getFile)
   let path = replaceSubs(file, currentDir, c.g.config).toAbsolutePath(currentDir)
@@ -1273,6 +1270,23 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     if hasScope:
       it.n = start; skip it.n
     else: skipParRi it.n # degenerate bare-ident form; historical behavior
+  template withArgs(lo, hi: int; body: untyped) =
+    ## Steps into the pragma's arguments and runs `body` when there are `lo..hi`
+    ## of them (a bare pragma has none); reading an absent one would run past
+    ## the pragma line.
+    let argsInfo = it.n.info
+    toPragmaArgs()
+    var a = it.n
+    var count = 0
+    while hasScope and a.hasMore:
+      inc count
+      skip a
+    if count < lo or count > hi:
+      buildErr c, dest, argsInfo, "wrong number of arguments"
+      if hasScope: closePragmaLine()
+    else:
+      body
+      closePragmaLine()
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
       it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP}:
@@ -1348,53 +1362,50 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     closePragmaLine()
   of LinkP:
     let info = it.n.info
-    toPragmaArgs()
-    semLinkPragma c, dest, it.n, info
-    closePragmaLine()
+    withArgs 1, 1:
+      semLinkPragma c, dest, it.n, info
   of EmitP:
-    toPragmaArgs()
-    semEmit c, dest, it
-    closePragmaLine()
+    withArgs 1, 1:
+      semEmit c, dest, it
   of AssumeP, AssertP, InvariantP:
     let pk = it.n.pragmaKind
     let kind = if pk == AssumeP: AssumeS elif pk == AssertP: AssertS else: InvariantS
     let info = it.n.info
     if pk == InvariantP and not loopHead:
       buildErr c, dest, info, "an `invariant` must be the first statement of a loop body"
-    toPragmaArgs()
-    dest.addParLe(kind, info)
-    semBoolExpr c, dest, it.n
-    dest.addParRi()
-    closePragmaLine()
+    withArgs 1, 1:
+      dest.addParLe(kind, info)
+      semBoolExpr c, dest, it.n
+      dest.addParRi()
   of LinearObligationP:
     # `{.linearObligation(x, i, "reason").}`: `derefs` holds the rest of the
     # statement list to write `x` only element-wise, at `x[i ± c]` (doc/tags.md).
     let info = it.n.info
-    toPragmaArgs()
-    dest.addParLe(PragmasS, info)
-    dest.addParLe(LinearObligationP, info)
-    for k in 0 ..< 2: # `x`, `i`
-      var x = Item(n: it.n, typ: c.types.autoType)
-      c.semExprCB(c, dest, x, {})
-      it.n = x.n
-    if it.n.hasMore and it.n.isStringLit:
-      dest.takeTree it.n # the reason, for the error message
-    dest.addParRi()
-    dest.addParRi()
-    closePragmaLine()
+    withArgs 2, 3:
+      dest.addParLe(PragmasS, info)
+      dest.addParLe(LinearObligationP, info)
+      for k in 0 ..< 2: # `x`, `i`
+        var x = Item(n: it.n, typ: c.types.autoType)
+        c.semExprCB(c, dest, x, {})
+        it.n = x.n
+      if it.n.hasMore and it.n.isStringLit:
+        dest.takeTree it.n # the reason, for the error message
+      elif it.n.hasMore:
+        buildErr c, dest, it.n.info, "expected a string literal for the reason"
+      dest.addParRi()
+      dest.addParRi()
   of ErrorP:
     # Statement-level `{.error: "msg".}` — distinct from `{.error.}` on a routine
     # decl (handled in `semPragma`). Classic Nim calls `localError` here; dead
     # branches (`when false: ... else: {.error.}`) never reach this.
     let info = it.n.info
-    toPragmaArgs()
-    let start = dest.len
-    let stringType = c.types.stringType
-    let s = evalConstStrExpr(c, dest, it.n, stringType)
-    closePragmaLine()
-    if s != StrId(0):
-      dest.shrink start
-      buildErr c, dest, info, pool.strings[s]
+    withArgs 1, 1:
+      let start = dest.len
+      let stringType = c.types.stringType
+      let s = evalConstStrExpr(c, dest, it.n, stringType)
+      if s != StrId(0):
+        dest.shrink start
+        buildErr c, dest, info, pool.strings[s]
   of KeepOverflowFlagP:
     if not isPragmaBlock:
       buildErr c, dest, it.n.info, "`keepOverflowFlag` pragma must be used in a pragma block"
