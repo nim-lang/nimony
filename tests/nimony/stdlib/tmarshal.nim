@@ -23,7 +23,11 @@ type
 
 proc incOne(x: int): int = x + 1
 
+func encode[T](x: T): string = $$x
+
 proc main() {.raises.} =
+  assert encode(42) == "42"
+  assert encode((x: 2, y: "b")) == """{"x": 2, "y": "b"}"""
   assert $$42 == "42"
   assert $$true == "true"
   assert $$'A' == "\"A\""

@@ -50,7 +50,7 @@ import std/[streams, json, tables, intsets, unicode]
 {.feature: "lenientnils".}
   # The format represents a nil ref/pointer as JSON `null`.
 
-proc escapeJson(s: string): string =
+func escapeJson(s: string): string =
   ## Escapes `s` as a JSON string. Kept local because `std/json` does not
   ## export its emitter.
   result = "\""
@@ -72,10 +72,10 @@ proc escapeJson(s: string): string =
       result.add c
   result.add "\""
 
-proc storeValue(s: var string; x: bool; stored: var IntSet) =
+func storeValue(s: var string; x: bool; stored: var IntSet) =
   s.add(if x: "true" else: "false")
 
-proc storeValue(s: var string; x: char; stored: var IntSet) =
+func storeValue(s: var string; x: char; stored: var IntSet) =
   if ord(x) < 128:
     var str = ""
     str.add x
@@ -83,19 +83,19 @@ proc storeValue(s: var string; x: char; stored: var IntSet) =
   else:
     s.add $ord(x)
 
-proc storeValue[T: SomeSignedInt](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: SomeSignedInt](s: var string; x: T; stored: var IntSet) =
   s.add $x
 
-proc storeValue[T: SomeUnsignedInt](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: SomeUnsignedInt](s: var string; x: T; stored: var IntSet) =
   s.add $x
 
-proc storeValue[T: SomeFloat](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: SomeFloat](s: var string; x: T; stored: var IntSet) =
   s.add $x
 
-proc storeValue[T: enum](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: enum](s: var string; x: T; stored: var IntSet) =
   s.add escapeJson($x)
 
-proc storeValue[T: range](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: range](s: var string; x: T; stored: var IntSet) =
   when T is enum:
     storeValue(s, $x, stored)
   elif T is char:
@@ -105,7 +105,7 @@ proc storeValue[T: range](s: var string; x: T; stored: var IntSet) =
   else:
     storeValue(s, int(x), stored)
 
-proc storeValue(s: var string; x: string; stored: var IntSet) =
+func storeValue(s: var string; x: string; stored: var IntSet) =
   if x.validateUtf8() == -1:
     s.add escapeJson(x)
   else:
@@ -117,7 +117,7 @@ proc storeValue(s: var string; x: string; stored: var IntSet) =
       inc i
     s.add "]"
 
-proc storeValue[T](s: var string; x: seq[T]; stored: var IntSet) =
+func storeValue[T](s: var string; x: seq[T]; stored: var IntSet) =
   s.add "["
   var i = 0
   for it in x:
@@ -126,7 +126,7 @@ proc storeValue[T](s: var string; x: seq[T]; stored: var IntSet) =
     inc i
   s.add "]"
 
-proc storeValue[I, T](s: var string; x: array[I, T]; stored: var IntSet) =
+func storeValue[I, T](s: var string; x: array[I, T]; stored: var IntSet) =
   s.add "["
   var i = 0
   for it in x:
@@ -135,7 +135,7 @@ proc storeValue[I, T](s: var string; x: array[I, T]; stored: var IntSet) =
     inc i
   s.add "]"
 
-proc storeValue[T](s: var string; x: set[T]; stored: var IntSet) =
+func storeValue[T](s: var string; x: set[T]; stored: var IntSet) =
   s.add "["
   var i = 0
   for it in x:
@@ -144,7 +144,7 @@ proc storeValue[T](s: var string; x: set[T]; stored: var IntSet) =
     inc i
   s.add "]"
 
-proc storeValue[T: object | tuple](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: object | tuple](s: var string; x: T; stored: var IntSet) =
   s.add "{"
   var i = 0
   for name, f in fieldPairs(x):
@@ -157,7 +157,7 @@ proc storeValue[T: object | tuple](s: var string; x: T; stored: var IntSet) =
     inc i
   s.add "}"
 
-proc storeValue[T](s: var string; x: ref T; stored: var IntSet) =
+func storeValue[T](s: var string; x: ref T; stored: var IntSet) =
   if x == nil:
     s.add "null"
   else:
@@ -171,7 +171,7 @@ proc storeValue[T](s: var string; x: ref T; stored: var IntSet) =
       storeValue(s, x[], stored)
       s.add "]"
 
-proc storeValue[T](s: var string; x: ptr T; stored: var IntSet) =
+func storeValue[T](s: var string; x: ptr T; stored: var IntSet) =
   if x == nil:
     s.add "null"
   else:
@@ -185,16 +185,16 @@ proc storeValue[T](s: var string; x: ptr T; stored: var IntSet) =
       storeValue(s, x[], stored)
       s.add "]"
 
-proc storeValue(s: var string; x: pointer; stored: var IntSet) =
+func storeValue(s: var string; x: pointer; stored: var IntSet) =
   s.add $cast[int](x)
 
-proc storeValue(s: var string; x: cstring; stored: var IntSet) =
+func storeValue(s: var string; x: cstring; stored: var IntSet) =
   s.add $cast[int](x)
 
-proc storeValue[T: proc](s: var string; x: T; stored: var IntSet) =
+func storeValue[T: proc](s: var string; x: T; stored: var IntSet) =
   s.add $cast[int](x)
 
-proc loadValue(n: JsonNode; x: var bool; tab: var Table[BiggestInt, uint]) {.raises.} =
+func loadValue(n: JsonNode; x: var bool; tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind != JBool: raise ValueError
   x = n.getBool
 
@@ -209,17 +209,17 @@ proc loadValue(n: JsonNode; x: var char; tab: var Table[BiggestInt, uint]) {.rai
   else:
     raise ValueError
 
-proc loadValue[T: SomeSignedInt](n: JsonNode; x: var T;
+func loadValue[T: SomeSignedInt](n: JsonNode; x: var T;
                                  tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind != JInt: raise ValueError
   x = T(n.getInt)
 
-proc loadValue[T: SomeUnsignedInt](n: JsonNode; x: var T;
+func loadValue[T: SomeUnsignedInt](n: JsonNode; x: var T;
                                    tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind != JInt: raise ValueError
   x = T(n.getInt)
 
-proc loadValue[T: SomeFloat](n: JsonNode; x: var T;
+func loadValue[T: SomeFloat](n: JsonNode; x: var T;
                              tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind notin {JInt, JFloat}: raise ValueError
   x = T(n.getFloat)
@@ -359,7 +359,7 @@ proc loadValue[T](n: JsonNode; x: var ptr T;
   else:
     raise ValueError
 
-proc loadValue(n: JsonNode; x: var pointer;
+func loadValue(n: JsonNode; x: var pointer;
                tab: var Table[BiggestInt, uint]) {.raises.} =
   case n.kind
   of JNull:
@@ -369,7 +369,7 @@ proc loadValue(n: JsonNode; x: var pointer;
   else:
     raise ValueError
 
-proc loadValue(n: JsonNode; x: var cstring;
+func loadValue(n: JsonNode; x: var cstring;
                tab: var Table[BiggestInt, uint]) {.raises.} =
   case n.kind
   of JNull:
@@ -379,7 +379,7 @@ proc loadValue(n: JsonNode; x: var cstring;
   else:
     raise ValueError
 
-proc loadValue[T: proc](n: JsonNode; x: var T;
+func loadValue[T: proc](n: JsonNode; x: var T;
                         tab: var Table[BiggestInt, uint]) {.raises.} =
   case n.kind
   of JNull:
@@ -407,7 +407,7 @@ proc store*[T](s: Stream, data: sink T) {.raises.} =
   storeValue(res, data, stored)
   s.write(res)
 
-proc `$$`*[T](x: sink T): string =
+func `$$`*[T](x: sink T): string =
   ## Returns a string representation of `x` (serialization, marshalling).
   var stored = initIntSet()
   result = ""
