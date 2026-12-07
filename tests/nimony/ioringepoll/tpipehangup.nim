@@ -10,6 +10,7 @@ when not defined(linux):
   echo "poll, writer closes: completions=1 readable=true"
   echo "read, writer closes: completions=1 res=0"
   echo "poll, data then close: completions=1 readable=true"
+  echo "poll, deadline passes: completions=1 events=0"
 else:
   import std / [ioring, syncio, assertions]
   import std/ioring/platform
@@ -70,5 +71,15 @@ else:
          " readable=", (got.len > 0 and got[0].result >= 0 and evRead in toIoEvents(got[0].result))
     closeFd(r)
     while pollCompletions(comps) > 0: discard
+
+  block pollTimeout:
+    # A poll whose deadline passes fires no direction (`result` is -ETIMEDOUT).
+    let (r, w) = mkPipe()
+    discard submitPollAdd(r, afterMs(50), {evRead})
+    let got = settle(150)
+    echo "poll, deadline passes: completions=", got.len,
+         " events=", (if got.len > 0: card(got[0].readyEvents) else: -1)
+    closeFd(r)
+    discard close(w)
 
 {.feature: "assumeSync".}  # test program: globals shared freely
