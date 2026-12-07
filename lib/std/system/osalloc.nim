@@ -274,9 +274,12 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     # `-d:efiHeapSize=N`, and it costs nothing on disk: nifasm writes only a
     # section's initialized prefix.
     const efiHeapSize {.intdefine.} = 16 * 1024 * 1024
-    var efiHeap {.noinit.}: array[efiHeapSize, byte]
+    # The allocator needs page-aligned chunks, and a back end may place the
+    # array at any alignment: reserve one page more and start on a page.
+    var efiHeap {.noinit.}: array[efiHeapSize + PageSize, byte]
 
-    proc heapStart(): pointer {.inline.} = addr efiHeap[0]
+    proc heapStart(): pointer {.inline.} =
+      cast[pointer]((cast[int](addr efiHeap[0]) + PageSize - 1) and not (PageSize - 1))
     func heapSize(): uint {.inline.} = uint(efiHeapSize)
   else:
     func heapStart(): pointer {.intrinsic: "HeapStart".}
