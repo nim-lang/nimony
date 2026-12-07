@@ -483,12 +483,15 @@ proc isClosureIterSym*(s: SymId): bool =
 # ---------------------------------------------------------------------
 
 proc isProc*(c: var Context; s: SymId): bool =
+  ## A routine that is not an iterator: every kind `trCoroutine` lowers
+  ## to a state proc plus `init` wrapper.
+  const Kinds = {ProcY, FuncY, ConverterY, MethodY}
   let res = tryLoadSym(s)
   if res.status == LacksNothing:
-    result = res.decl.symKind == ProcY
+    result = res.decl.symKind in Kinds
   else:
     let info = getLocalInfo(c.typeCache, s)
-    result = info.kind == ProcY
+    result = info.kind in Kinds
 
 proc isClosureIter*(s: SymId): bool =
   ## True for any coroutine-shaped iter decl — `.closure` or `.passive`.

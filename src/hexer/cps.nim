@@ -80,7 +80,7 @@ proc isPassive*(c: var Context; s: SymId): bool =
   return false
 
 proc passiveProcHook(c: var Context; s: SymId): bool =
-  ## `Hooks.isPassiveProc`: only ProcY symbols can carry `{.passive.}`.
+  ## `Hooks.isPassiveProc`: a `{.passive.}` routine that is not an iterator.
   isProc(c, s) and isPassive(c, s)
 
 proc passiveCallHook(c: var Context; n: Cursor): bool =
