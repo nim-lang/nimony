@@ -634,7 +634,6 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
       dest.addSymDef(def, info)
       inc n
   elif n.isSymbolDef:
-    discard "ok, and no need to re-add it to the symbol table ... or is there?"
     let status =
       if c.phase == SemcheckBodies and kind in {ParamY, StaticParamY, TypevarY, StaticTypevarY}: OkNew
       elif not c.freshSyms.missingOrExcl(n.symId): OkExistingFresh
