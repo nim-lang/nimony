@@ -8,7 +8,7 @@ when defined(nimony):
   # `Scope.up` is a nilable chain: the toplevel scope has nothing above it.
   {.feature: "lenientnils".}
 
-import std / [tables]
+import std / [tables, sets]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import nimony_model, identstyle
@@ -56,15 +56,29 @@ proc openShadowScope*(s: Scope) =
   s.undo.add initTable[StrId, int]()
 
 proc commitShadowScope*(s: Scope) =
-  let newLen = s.undo.len - 1
-  s.undo.shrink newLen
+  let last = s.undo.len - 1
+  if last > 0:
+    # an enclosing shadow scope must still be able to undo what this one kept
+    for k, oldLen in uncheckedBorrow(s.undo[last]):
+      if not s.undo[last-1].hasKey(k): s.undo[last-1][k] = oldLen
+  s.undo.shrink last
 
-proc rollbackShadowScope*(s: Scope) =
+proc onlyDeclares*(s: Scope; name: StrId; sym: SymId): bool =
+  ## `name` is free in `s` or names `sym` itself (an injected namesake wins).
+  result = true
+  for x in s.tab.getOrDefault(name):
+    if x.name != sym: result = false
+
+proc rollbackShadowScope*(s: Scope; discarded: var HashSet[SymId]) =
+  ## `discarded` collects the locals removed, so a later emission can declare them again.
   let last = s.undo.len - 1
   for k, oldLen in uncheckedBorrow(s.undo[last]):
     # `k` was recorded here when we shadowed it, so the entry exists; use
     # `mgetOrPut` rather than `[]` to stay non-raising.
-    s.tab.mgetOrPut(k, @[]).shrink oldLen
+    let syms = addr s.tab.mgetOrPut(k, @[])
+    for i in oldLen ..< syms[].len:
+      if syms[][i].kind in {LetY, VarY, GletY, GvarY, TletY, TvarY, ConstY}: discarded.incl syms[][i].name
+    syms[].shrink oldLen
   s.undo.shrink last
 
 proc remember(s: Scope; name: StrId) {.inline.} =

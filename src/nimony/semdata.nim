@@ -302,6 +302,7 @@ type
     classes*: Classes # class entries with methods for vtables
     exports*: OrderedTable[SymId, ImportFilter] # module syms to export filter
     freshSyms*: HashSet[SymId] ## symdefs that should count as new for semchecking
+    discardedDefs*: HashSet[SymId] ## locals a shadow-scope rollback removed; declared again when emitted
     toBuild*: TokenBuf
     toBundle*: TokenBuf ## `.bundle` custom-linker entries (link-step override)
     toLink*: seq[string] ## absolute paths of the `.link`ed objects/libraries

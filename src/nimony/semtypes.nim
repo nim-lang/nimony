@@ -788,10 +788,12 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
   # 3. full ordinal type i.e. `uint8`, `Enum`, `range[a..b]`
   # 4. standalone unresolved expression/type variable, could resolve to 1 or 3
   if isRangeExpr(n):
-    semRangeTypeFromExpr c, dest, n, info
+    withOperandScope c: # an index range is never emitted
+      semRangeTypeFromExpr c, dest, n, info
   else:
     var indexBuf = createTokenBuf(4)
-    semLocalTypeImpl c, indexBuf, n, AllowValues
+    withOperandScope c: # a length is never emitted
+      semLocalTypeImpl c, indexBuf, n, AllowValues
     var index = cursorAt(indexBuf, 0)
     if index.typeKind == RangetypeT:
       # direct range type

@@ -255,6 +255,12 @@ template withNewScope*(c: var SemContext; body: untyped) =
   finally:
     closeScope(c)
 
+template withOperandScope*(c: var SemContext; body: untyped) =
+  ## An operand that is checked but never emitted keeps no declaration.
+  openShadowScope(c.currentScope)
+  body
+  rollbackShadowScope(c.currentScope, c.discardedDefs)
+
 # -------------------------- error handling -------------------------
 
 func pushErrorContext*(c: var SemContext; info: NifLineInfo) = c.instantiatedFrom.add info
@@ -632,6 +638,8 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
     let status =
       if c.phase == SemcheckBodies and kind in {ParamY, StaticParamY, TypevarY, StaticTypevarY}: OkNew
       elif not c.freshSyms.missingOrExcl(n.symId): OkExistingFresh
+      elif c.discardedDefs.contains(n.symId) and c.currentScope.onlyDeclares(symToIdent(n.symId), n.symId):
+        OkNew # emitted after a rollback; a second emission into one scope is a redeclaration
       else: OkExisting
 
     let s = Sym(kind: kind, name: n.symId, pos: dest.len)

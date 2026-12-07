@@ -2069,7 +2069,8 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   else:
     assert false
 
-  semExpr c, dest, it, semFlags
+  withOperandScope c:
+    semExpr c, dest, it, semFlags
   var t = it.typ
   if t.typeKind == TypedescT: inc t
   # `typeof` produces the *value* type: drop reference qualifiers so that e.g.

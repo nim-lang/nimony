@@ -56,7 +56,9 @@ proc semBoolExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
 
 proc semConstBoolExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; allowUnresolved = false) =
   let start = dest.len
-  let it = semBoolExprBody(c, dest, n, start)
+  var it = default(Item)
+  withOperandScope c:
+    it = semBoolExprBody(c, dest, n, start)
   n = it.n
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e)
@@ -119,7 +121,8 @@ proc semConstIntExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; phas
   var it = Item(n: n, typ: c.types.autoType)
   let oldPhase = c.phase
   c.phase = phaseOverride
-  semExpr c, dest, it
+  withOperandScope c:
+    semExpr c, dest, it
   c.phase = oldPhase
   n = it.n
   let t = skipModifier(it.typ)
@@ -146,7 +149,8 @@ proc semConstExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let orig = it.n
   var phase = SemcheckBodies
   swap c.phase, phase
-  semExpr c, dest, it
+  withOperandScope c:
+    semExpr c, dest, it
   swap c.phase, phase
   if c.inGenericDefinition > 0 and containsGenericParams(readonlyCursorAt(dest, start)):
     # `const n = sizeof(T)`: the value depends on a type parameter, so like a

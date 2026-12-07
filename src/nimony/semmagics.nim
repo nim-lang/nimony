@@ -1157,7 +1157,8 @@ proc semIs*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   var rhs = default(TypeCursor)
   it.n.into:
     lhs.n = it.n
-    semExpr c, dest, lhs
+    withOperandScope c:
+      semExpr c, dest, lhs
     it.n = lhs.n
     if lhs.typ.typeKind == TypedescT:
       inc lhs.typ

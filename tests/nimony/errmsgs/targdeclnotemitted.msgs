@@ -1,0 +1,18 @@
+tests/nimony/errmsgs/targdeclnotemitted.nim(9, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(9, 8) Error: undeclared identifier: a
+tests/nimony/errmsgs/targdeclnotemitted.nim(13, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(13, 8) Error: undeclared identifier: b
+tests/nimony/errmsgs/targdeclnotemitted.nim(17, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(17, 8) Error: undeclared identifier: c
+tests/nimony/errmsgs/targdeclnotemitted.nim(21, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(21, 11) Error: undeclared identifier: d
+tests/nimony/errmsgs/targdeclnotemitted.nim(25, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(25, 8) Error: undeclared identifier: e
+tests/nimony/errmsgs/targdeclnotemitted.nim(30, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(30, 8) Error: undeclared identifier: w
+tests/nimony/errmsgs/targdeclnotemitted.nim(35, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(35, 22) Error: undeclared identifier: n
+tests/nimony/errmsgs/targdeclnotemitted.nim(35, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(35, 25) Error: undeclared identifier: r
+tests/nimony/errmsgs/targdeclnotemitted.nim(39, 3) Trace: instantiation from here
+tests/nimony/errmsgs/targdeclnotemitted.nim(39, 16) Error: attempt to redeclare: t
