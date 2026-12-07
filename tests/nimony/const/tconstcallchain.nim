@@ -46,3 +46,9 @@ func system(x: int): int = x
 func viaSystem(): int = system(4)
 const sys = viaSystem()
 echo sys
+
+# 64-bit results wider than a 32-bit target's `int` come back unchanged.
+func next64(x: int64): int64 = x + 1
+func nextU64(x: uint64): uint64 = x + 1
+const wide = (next64(5_000_000_000'i64), nextU64(5_000_000_000'u64))
+echo wide[0], " ", wide[1]
