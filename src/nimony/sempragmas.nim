@@ -1440,52 +1440,44 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     # `("path", "<version>")` tuple form was removed when the Nim 2 plugin
     # compile path went away.)
     let pragInfo = it.n.info
-    toPragmaArgs()
-    var path = StrId(0)
-    var pathInfo = it.n.endInfo
-    var errMsg = ""
-    if it.n.hasMore and it.n.isStringLit:
-      path = it.n.strId
-      pathInfo = it.n.info
-      inc it.n
-    else:
-      errMsg = "plugin path must be a string literal"
-      if it.n.hasMore: skip it.n
-    if path != StrId(0) and errMsg.len == 0:
-      if c.routine.inGeneric == 0 and path notin c.pluginBlacklist:
-        c.pendingModulePlugins.add PluginObj(path: path, info: pathInfo)
-    closePragmaLine()                   # close the original (plugin ...)
-    dest.addParLe(PragmasS, pragInfo)
-    dest.addParLe(PluginP, pragInfo)
-    if errMsg.len > 0:
-      buildErr c, dest, pathInfo, errMsg
-    elif path != StrId(0):
-      dest.addStrLit(path, pathInfo)
-    dest.addParRi()                     # close (plugin
-    dest.addParRi()                     # close (pragmas
+    withArgs 1, 1:
+      var path = StrId(0)
+      let pathInfo = it.n.info
+      if it.n.isStringLit:
+        path = it.n.strId
+        if c.routine.inGeneric == 0 and path notin c.pluginBlacklist:
+          c.pendingModulePlugins.add PluginObj(path: path, info: pathInfo)
+      skip it.n
+      dest.addParLe(PragmasS, pragInfo)
+      dest.addParLe(PluginP, pragInfo)
+      if path == StrId(0):
+        buildErr c, dest, pathInfo, "plugin path must be a string literal"
+      else:
+        dest.addStrLit(path, pathInfo)
+      dest.addParRi()                   # close (plugin
+      dest.addParRi()                   # close (pragmas
   of PragmaP:
-    dest.addParLe(PragmasS, it.n.info)
-    dest.addParLe(PragmaP, it.n.info)
-    toPragmaArgs()
-    let name = takeIdent(it.n)
-    if name == StrId(0):
-      buildErr c, dest, it.n.endInfo, "expected identifier for pragma"
-      dest.addParRi()
-      closePragmaLine()
-      while it.n.hasMore:
-        takeTree dest, it.n
-    else:
-      var buf = createTokenBuf(16)
-      dest.addIdent(name, it.n.endInfo)
-      dest.addParRi()
-      closePragmaLine()
-      # take remaining pragmas:
-      while it.n.hasMore:
-        buf.addSubtree it.n
-        takeTree dest, it.n
-      # no closing sentinel: consumers iterate with `hasMore`
-      c.userPragmas[name] = buf
-    dest.addParRi()
+    # `{.pragma: name, p1, p2.}`: `name` stands for the rest of the line.
+    let info = it.n.info
+    withArgs 1, 1:
+      let name = takeIdent(it.n)
+      if name == StrId(0):
+        buildErr c, dest, it.n.endInfo, "expected identifier for pragma"
+      else:
+        dest.addParLe(PragmasS, info)
+        dest.addParLe(PragmaP, info)
+        dest.addIdent(name, it.n.endInfo)
+        dest.addParRi()
+        var buf = createTokenBuf(16)
+        var rest = start
+        skip rest # take the remaining pragmas of the line:
+        while rest.hasMore:
+          buf.addSubtree rest
+          takeTree dest, rest
+        # no closing sentinel: consumers iterate with `hasMore`
+        c.userPragmas[name] = buf
+        dest.addParRi()
+    while it.n.hasMore: skip it.n
   of PushP:
     var n = it.n
     if n.isTagLit:
