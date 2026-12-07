@@ -43,3 +43,10 @@ assert fields == (3, 4)
 # a float converted to an integer range truncates first, then is range-checked
 const rangedTrunc = (Natural(3.7), range[1..2](2.9), Natural(-0.5), range[1'u8..9'u8](2.5))
 assert rangedTrunc[0] == 3 and rangedTrunc[1] == 2 and rangedTrunc[2] == 0 and rangedTrunc[3] == 2'u8
+
+# a conversion to a distinct type converts to the distinct's base type
+type
+  DistInt = distinct int
+  DistNat = distinct Natural
+const distTrunc = (DistInt(3.7), DistNat(3.7))
+assert int(distTrunc[0]) == 3 and int(distTrunc[1]) == 3
