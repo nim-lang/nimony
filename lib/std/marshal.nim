@@ -50,28 +50,6 @@ import std/[streams, json, tables, intsets, unicode]
 {.feature: "lenientnils".}
   # The format represents a nil ref/pointer as JSON `null`.
 
-func escapeJson(s: string): string =
-  ## Escapes `s` as a JSON string. Kept local because `std/json` does not
-  ## export its emitter.
-  result = "\""
-  for c in s:
-    case c
-    of '\L': result.add "\\n"
-    of '\b': result.add "\\b"
-    of '\f': result.add "\\f"
-    of '\t': result.add "\\t"
-    of '\r': result.add "\\r"
-    of '"': result.add "\\\""
-    of '\\': result.add "\\\\"
-    of '\x00'..'\x07', '\v', '\x0E'..'\x1F':
-      const HexDigits = "0123456789abcdef"
-      result.add "\\u00"
-      result.add HexDigits[ord(c) shr 4]
-      result.add HexDigits[ord(c) and 15]
-    else:
-      result.add c
-  result.add "\""
-
 func storeValue(s: var string; x: bool; stored: var IntSet) =
   s.add(if x: "true" else: "false")
 
