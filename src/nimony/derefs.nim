@@ -913,7 +913,8 @@ proc checkObligation(c: var Context; o: var ObligationCheck; n: var Cursor; writ
         return
       var after = fnType
       skip after # the parameters
-      let returnsLocation = after.typeKind in {MutT, LentT}
+      # a view result, `toOpenArray(x)`, is written through its first argument
+      let returnsLocation = after.typeKind in {MutT, LentT} or isViewType(after)
       skip after # the return type
       let linear = hasLinearPragma(after)
       inc fnType
