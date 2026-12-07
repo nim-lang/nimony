@@ -41,9 +41,15 @@ proc nested(s, t: uint8) =
     {.assert: nxt3(t) > t.}
     echo nxt3(t), " > ", t
 
+proc widened(s: uint8; t: int32) =
+  # `wide(t)` is `int64(t)`, which keeps every `int32` (llms#706)
+  if t < 10:
+    g64(t)
+
 filler(0, 0)
 temp(255, 9)
 nestedTemps(255, 9)
 argPath(J(h: I(x: 3)), J(h: I(x: 100)))
 offsetPath(J(h: I(x: 0)), J(h: I(x: 50)), 2)
 nested(0, 9)
+widened(255, 7)
