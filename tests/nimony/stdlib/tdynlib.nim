@@ -26,5 +26,9 @@ except ErrorCode as e:
   echo "missing symbol raised IOError"
 
 unloadLib(lib)
+
+let self = loadLib()
+assert self != nil
+unloadLib(self)
 assert loadLibPattern("libnimony_definitely_missing(|.1).so") == nil
 echo "dynlib ok"

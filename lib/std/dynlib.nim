@@ -92,6 +92,8 @@ elif defined(windows):
       importc: "FreeLibrary", stdcall, dynlib: "kernel32".}
   proc winLoadLibrary(path: cstring): LibHandle {.
       importc: "LoadLibraryA", stdcall, dynlib: "kernel32".}
+  proc getModuleHandleExA(flags: uint32; name: cstring; h: var LibHandle): int32 {.
+      importc: "GetModuleHandleExA", stdcall, dynlib: "kernel32".}
 
 else:
   {.error: "no implementation for dynlib".}
@@ -115,7 +117,9 @@ proc loadLib*(): LibHandle =
   when defined(posix):
     result = dlopen(nil, RTLD_NOW)
   elif defined(windows):
-    result = winLoadLibrary(nil)
+    # Flags 0 take a reference, which `unloadLib`'s `FreeLibrary` gives back.
+    result = LibHandle(nil)
+    discard getModuleHandleExA(0, nil, result)
 
 proc unloadLib*(lib: LibHandle) =
   ## Unloads the library `lib`.
