@@ -47,3 +47,35 @@ proc tryFinallyPropagates {.raises: ref Exception.} =
 
 try: tryFinallyPropagates()
 except: echo "caught"
+
+# A `ref` error raised and caught inside a `finally` while another one is
+# propagating must not clobber the one in flight (#3371).
+proc cleanupCatches() {.raises: KeyExc.} =
+  try:
+    raise KeyExc(msg: "in flight")
+  finally:
+    try: raise KeyExc(msg: "cleanup")
+    except KeyExc: discard
+
+try: cleanupCatches()
+except KeyExc as e: echo "caught: ", e.msg
+
+proc swallow() =
+  try: raise ValueExc(msg: "swallowed")
+  except ValueExc: discard
+
+proc cleanupCalls() {.raises: KeyExc.} =
+  defer: swallow()
+  raise KeyExc(msg: "in flight via defer")
+
+try: cleanupCalls()
+except KeyExc as e: echo "caught: ", e.msg
+
+proc cleanupRaises() {.raises: KeyExc.} =
+  try:
+    raise KeyExc(msg: "replaced")
+  finally:
+    raise KeyExc(msg: "replacement")
+
+try: cleanupRaises()
+except KeyExc as e: echo "caught: ", e.msg

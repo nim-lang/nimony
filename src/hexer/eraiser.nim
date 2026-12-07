@@ -371,6 +371,39 @@ proc emitFinsDownTo(c: var Context; dest: var TokenBuf; stopAt: int) =
     replicateFin c, dest, i
     dec i
 
+proc emitFinsOnRaise(c: var Context; dest: var TokenBuf; stopAt: int;
+                     info: NifLineInfo) =
+  ## `emitFinsDownTo` for a raise on its way out. A `ref` error in flight lives
+  ## in the threadvar `exc`, which a `finally` is free to use itself: a `raise`
+  ## in it overwrites `exc` and an `except` there resets it to nil (#3371). So
+  ## the error is moved out of `exc` while they run and back in afterwards. If
+  ## one of them raises instead, the new error wins and the saved one dies
+  ## with the scope.
+  var hasFin = false
+  for i in stopAt ..< c.exits.len:
+    if not cursorIsNil(c.exits[i].fin): hasFin = true
+  if hasFin:
+    let excSym = pool.symId(ExcThreadVarName)
+    let saved = pool.symId("`savedExc." & $c.tmpCounter)
+    inc c.tmpCounter
+    copyIntoKind dest, ScopeS, info:
+      # `let saved = exc; exc = nil`: a move the duplifier understands, the
+      # same form `derefs` uses for an `except` binding.
+      copyIntoKind dest, LetS, info:
+        dest.addSymDef saved, info
+        dest.addEmpty2 info # export marker, pragmas
+        copyIntoKind dest, RefT, info:
+          dest.addSymUse pool.symId(ExceptionName), info
+        dest.addSymUse excSym, info
+      copyIntoKind dest, AsgnS, info:
+        dest.addSymUse excSym, info
+        copyIntoKind dest, NilX, info:
+          discard
+      emitFinsDownTo c, dest, stopAt
+      copyIntoKind dest, AsgnS, info:
+        dest.addSymUse excSym, info
+        dest.addSymUse saved, info
+
 func catchingFrame(c: Context): int =
   ## Index of the `try` whose handler catches a raise thrown here, or -1 when
   ## nothing does and the raise leaves the routine.
@@ -391,7 +424,7 @@ proc emitUnwind(c: var Context; dest: var TokenBuf; code: TokenBuf;
     copyIntoKind dest, AsgnS, info:
       dest.addSymUse c.exits[target].exceptVar, info
       dest.add code
-  emitFinsDownTo c, dest, (if target >= 0: target + 1 else: 0)
+  emitFinsOnRaise c, dest, (if target >= 0: target + 1 else: 0), info
   if target >= 0:
     copyIntoKind dest, JmpS, info:
       dest.addSymUse c.exits[target].label, info
