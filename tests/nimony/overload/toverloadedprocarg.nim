@@ -17,3 +17,9 @@ template mul(a, b: int): int = a + b
 proc mul(a, b: int): int = a * b
 let m: proc (a, b: int): int {.nimcall.} = mul
 echo applyInt(mul), " ", m(2, 3)
+
+# so is an explicit instantiation of the two
+template pick[T](x: T): string = "template"
+proc pick[T](x: T): string = "proc"
+let t = pick[int]
+echo t(5)

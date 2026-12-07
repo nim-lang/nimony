@@ -1275,6 +1275,12 @@ proc semQualifiedIdent(c: var SemContext; dest: var TokenBuf; module: SymId; ide
   else:
     result = Sym(kind: if count == 0: NoSym else: CchoiceY)
 
+proc mustBeCalled(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
+                  r: Routine; name: SymId) =
+  ## `r` has no address (`hasNoAddress`) and is used as a value.
+  let what = if r.exported.isTagLit: "magic" else: $r.kind
+  c.buildErr dest, info, what & " '" & pool.symBasename(name) & "' must be called"
+
 proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; start: int;
                 flags: set[SemFlag]; nearestIsUnique = false)
 
@@ -2317,8 +2323,7 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
           # not a callee: the template, macro or magic is used as a value
           let info = readonlyCursorAt(dest, start).info
           dest.shrink start
-          let what = if thisProc.exported.isTagLit: "magic" else: $s.kind
-          c.buildErr dest, info, what & " '" & pool.symBasename(s.name) & "' must be called"
+          mustBeCalled c, dest, info, thisProc, s.name
           it.typ = c.types.autoType
           return
         # Closure iterators surface as a first-class `itertype` value. Same
@@ -6219,12 +6224,14 @@ proc semTupAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
     commonType c, dest, it, exprStart, expected
 
 proc collectExplicitInstMatches(c: var SemContext; dest: var TokenBuf; syms: Cursor;
-                                args: Cursor; matches: var int; lastMatch: var Match;
-                                instLastMatch: var bool; errMsg: var string;
-                                errInfo: var NifLineInfo) =
+                                args: Cursor; matches: var int; addrMatches: var int;
+                                addrMatch: var Match; noAddrSym: var SymId;
+                                errMsg: var string; errInfo: var NifLineInfo) =
   ## Walks a symchoice tree (or a bare symbol), adding every sym whose
-  ## typevars match `args` to `dest`. Malformed content is reported via
-  ## `errMsg`/`errInfo` (empty `errMsg` means success).
+  ## typevars match `args` to `dest`. Of the matches only the ones with an
+  ## address can be instantiated: `addrMatch` is the last of them, `noAddrSym`
+  ## a template, macro or magic among the others. Malformed content is
+  ## reported via `errMsg`/`errInfo` (empty `errMsg` means success).
   var syms = syms
   case syms.kind
   of Symbol:
@@ -6239,14 +6246,16 @@ proc collectExplicitInstMatches(c: var SemContext; dest: var TokenBuf; syms: Cur
       # match
       dest.addSymUse(sym, syms.info)
       inc matches
-      lastMatch = m
-      # mark if routine is suitable for instantiation:
-      instLastMatch = routine.kind notin {TemplateY, MacroY} and not routine.exported.isTagLit
+      if routine.hasNoAddress:
+        noAddrSym = sym
+      else:
+        inc addrMatches
+        addrMatch = m
   of TagLit:
     if syms.exprKind in {CchoiceX, OchoiceX}:
       syms.loopInto:
-        collectExplicitInstMatches(c, dest, syms, args, matches, lastMatch,
-                                   instLastMatch, errMsg, errInfo)
+        collectExplicitInstMatches(c, dest, syms, args, matches, addrMatches,
+                                   addrMatch, noAddrSym, errMsg, errInfo)
         if errMsg.len > 0: return
         skip syms
     else:
@@ -6276,12 +6285,13 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
   # XXX investigate this further, seems odd and prevents us from eliminating the swaps:
   let args = cursorAt(argBuf, 0)
   var matches = 0
-  var lastMatch = createMatch(addr c)
-  var instLastMatch = false
+  var addrMatches = 0
+  var addrMatch = createMatch(addr c)
+  var noAddrSym = SymId(0)
   var errMsg = ""
   var errInfo = info
-  collectExplicitInstMatches(c, dest, syms, args, matches, lastMatch,
-                             instLastMatch, errMsg, errInfo)
+  collectExplicitInstMatches(c, dest, syms, args, matches, addrMatches,
+                             addrMatch, noAddrSym, errMsg, errInfo)
   if errMsg.len > 0:
     dest.shrink exprStart
     c.buildErr dest, errInfo, errMsg
@@ -6290,17 +6300,28 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
   if matches == 0:
     dest.shrink exprStart
     result = false
-  elif matches == 1 and c.inGenericDefinition == 0 and instLastMatch:
-    # can instantiate single match
+  elif addrMatches == 1 and c.inGenericDefinition == 0:
+    # can instantiate single match; a template, macro or magic is no value
     dest.shrink exprStart
-    let inst = c.requestRoutineInstance(lastMatch.fn.sym, lastMatch.typeArgs, lastMatch.inferred, info)
+    let inst = c.requestRoutineInstance(addrMatch.fn.sym, addrMatch.typeArgs, addrMatch.inferred, info)
     dest.addSymUse(inst.targetSym, info)
     it.typ = inst.procType
-    it.kind = lastMatch.fn.kind
+    it.kind = addrMatch.fn.kind
+    it.n = argRead
+    result = true
+  elif c.inGenericDefinition == 0:
+    # a call takes another path (`semCall`): this is a value, and no
+    # routine or more than one can be it
+    dest.shrink exprStart
+    if addrMatches == 0:
+      mustBeCalled c, dest, info, getProcDecl(noAddrSym), noAddrSym
+    else:
+      c.buildErr dest, info, "ambiguous identifier"
+    it.typ = c.types.autoType
     it.n = argRead
     result = true
   else:
-    # multiple matches, leave as subscript of symchoice
+    # in a generic definition, leave as subscript of symchoice
     dest.add argBuf
     dest.addParRi() # close the `(at` (classic argBuf ended in a sentinel ParRi
                     # that doubled as this close)
