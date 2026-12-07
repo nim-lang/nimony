@@ -266,7 +266,7 @@ when defined(windows):
       inc i
 
   func nameToCodePage*(name: string): CodePage =
-    var nameAsInt: int = 0
+    var nameAsInt: BiggestInt = 0
     # `<= 0`: 0 = not a number, negative = out-of-range integer; neither is a
     # valid code-page number, so fall back to the name lookup.
     if parseBiggestInt(name, nameAsInt) <= 0: nameAsInt = -1
