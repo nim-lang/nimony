@@ -1,1 +1,2 @@
 tests/nimony/errmsgs/trangeconvconst.nim(2, 12) Error: value out of range: 2..5(7)
+tests/nimony/errmsgs/trangeconvconst.nim(3, 12) Error: value out of range: 2..5(7.5)
