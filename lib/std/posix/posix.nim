@@ -11,7 +11,7 @@
 
 when defined(haiku):
   # On Haiku wait4 lives in libbsd
-  {.passl: "-lbsd".}
+  {.passL: "-lbsd".}
 
 # Workaround https://github.com/nim-lang/nimony/issues/985
 when defined(posix):
