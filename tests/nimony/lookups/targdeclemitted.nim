@@ -29,8 +29,10 @@ template inj(x: int; body: untyped) =
     let it {.inject.} = 3
     echo x
     body
-inj((let it = 1; it)):
-  echo it
+proc pinj() =
+  inj((let it = 1; it)):
+    echo it
+pinj()
 
 # a const declared in a typed argument
 proc pc() =
