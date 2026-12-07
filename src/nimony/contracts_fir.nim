@@ -1638,6 +1638,14 @@ proc locationKey(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor];
     key = "c" & $uint32(fnSym) & "(" & key & ")"
     inc steps
     result = true
+  of ConvX, HconvX:
+    # whether a callee's `int64(s)` keeps its value is a question about the
+    # arguments: read it with them in place, as `pureOperand` does
+    if subst.len == 0: return false
+    var buf = createTokenBuf(16)
+    addSubstituted(buf, m, subst)
+    let noSubst = initTable[SymId, Cursor]()
+    result = locationKey(c, cursorAt(buf, 0), noSubst, root, key, steps, depth+1)
   else:
     result = false
 
