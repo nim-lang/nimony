@@ -9,8 +9,10 @@ template mixed(x: int; y: untyped): int = x
 macro id(x: untyped): untyped = x
 
 # a magic's operand is checked once: no "attempt to redeclare"
-echo static(f((let s = 1; s)) + 1)
-echo static(f((let s = 1; s)) + 1)
+proc p() =
+  echo static(f((let s = 1; s)) + 1)
+  echo static(f((let s = 1; s)) + 1)
+p()
 
 # emitted through an untyped template, a typed template, a macro
 echo t(f((let a = 1; a))), a
