@@ -1,1 +1,2 @@
 tests/nimony/sysbasics/tletreassign.nim(18, 5) Error: invalid reassignment to `let` variable [pass --verbose for the Final IR]
+tests/nimony/sysbasics/tletreassign.nim(28, 4) Error: invalid reassignment to `let` variable [pass --verbose for the Final IR]
