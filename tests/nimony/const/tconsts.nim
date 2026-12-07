@@ -39,3 +39,7 @@ func mkBox(v: int): Box = Box(v: v)
 const box = Box(v: 3)
 const fields = (box.v, mkBox(4).v)
 assert fields == (3, 4)
+
+# a float converted to an integer range truncates first, then is range-checked
+const rangedTrunc = (Natural(3.7), range[1..2](2.9), Natural(-0.5), range[1'u8..9'u8](2.5))
+assert rangedTrunc[0] == 3 and rangedTrunc[1] == 2 and rangedTrunc[2] == 0 and rangedTrunc[3] == 2'u8

@@ -1028,6 +1028,18 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   else:
     cannotEval nOrig
 
+proc truncFloat(c: var EvalContext; intType: Cursor; f: float64; n: Cursor): Cursor =
+  ## `f` converted to the integer type `intType`: truncates toward zero; a value
+  ## the type cannot hold does not fold. `-half - 1.0` rounds to `-half` at 64
+  ## bits, hence `f == -half`.
+  let half = float64(1'u64 shl (signedWidth(c, intType) - 1))
+  if intType.typeKind == IntT and (f == -half or f > -half - 1.0) and f < half:
+    result = intValue(c, int64(f), n.info)
+  elif intType.typeKind == UIntT and f > -1.0 and f < 2.0 * half:
+    result = uintValue(c, uint64(f), n.info)
+  else:
+    cannotEval n
+
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor
 
 proc eval*(c: var EvalContext; n: var Cursor): Cursor =
@@ -1156,16 +1168,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
       if targetType.typeKind == CstringT and val.isStringLit:
         result = val
       elif targetType.typeKind in {IntT, UIntT} and val.kind == FloatLit:
-        # truncates toward zero; a value the target cannot hold does not fold.
-        # `-half - 1.0` rounds to `-half` at 64 bits, hence `f == -half`.
-        let f = val.floatVal
-        let half = float64(1'u64 shl (signedWidth(c, targetType) - 1))
-        if targetType.typeKind == IntT and (f == -half or f > -half - 1.0) and f < half:
-          result = intValue(c, int64(f), nOrig.info)
-        elif targetType.typeKind == UIntT and f > -1.0 and f < 2.0 * half:
-          result = uintValue(c, uint64(f), nOrig.info)
-        else:
-          cannotEval nOrig
+        result = truncFloat(c, targetType, val.floatVal, nOrig)
       elif targetType.typeKind == FloatT:
         if val.kind == FloatLit:
           result = val
@@ -1214,6 +1217,8 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
       elif targetType.typeKind == RangetypeT:
         # a range value is spelled as a literal of the range's base type
         var bound = targetType.childCursor
+        if val.kind == FloatLit:
+          val = propagateError truncFloat(c, toTypeImpl(bound), val.floatVal, nOrig)
         skip bound # base type
         let x = getConstOrdinalValue(val)
         let lo = getConstOrdinalValue(bound)
