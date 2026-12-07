@@ -70,6 +70,12 @@ proc main() {.raises.} =
     var t = parseJson("\"\\u0000\\u0001\\b\\u000b\\u001b\\u001f \"")
     check $t, "\"\\u0000\\u0001\\b\\u000b\\u001b\\u001f \""
 
+  block exported_escaping:
+    check escapeJson(""), "\"\""
+    check escapeJson("a\"b\\c\L\t\x01"), "\"a\\\"b\\\\c\\n\\t\\u0001\""
+    var back = parseJson(escapeJson("a\"b\\c\L\t\x01"))
+    check $back, "\"a\\\"b\\\\c\\n\\t\\u0001\""
+
   block line_info:
     var t = parseJson("{\n  \"a\": 1\n}", "doc.json", KeepLineInfo)
     let c = t{"a"}

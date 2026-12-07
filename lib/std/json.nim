@@ -585,6 +585,12 @@ func emitEscaped(s: string; r: var string) =
     else:    r.add c
   r.add '"'
 
+func escapeJson*(s: string): string =
+  ## Returns `s` as a quoted JSON string, with the characters JSON requires
+  ## escaped.
+  result = newStringOfCap(s.len + 2)
+  emitEscaped(s, result)
+
 proc emitUgly(c: var JsonNode; r: var string) =
   case kind(c)
   of JNull:  r.add "null"; c.skip
