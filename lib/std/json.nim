@@ -746,12 +746,22 @@ proc toJson*[T](x: T; opts = JsonOptions()): JsonTree =
 # A mismatch records the reason in `opts` and raises `ValueError`; the entry
 # point `fromJson(tree, T)` hands it on to `errorMsg(tree)`.
 
-template fail(opts: var JsonOptions; msg: string) =
-  opts.readError = msg
+# The message is built out of line so that the readers, instantiated once
+# per type, carry only a call and the `raise`.
+
+func setReadError(opts: var JsonOptions; what, detail: string) =
+  opts.readError = what & detail
+
+func setExpectError(opts: var JsonOptions; c: JsonNode; what: string) =
+  opts.readError = "expected " & what & ", found " & $kind(c)
+
+template fail(opts: var JsonOptions; what, detail: string) =
+  setReadError(opts, what, detail)
   raise ValueError
 
 template expect(opts: var JsonOptions; c: JsonNode; what: string) =
-  fail(opts, "expected " & what & ", found " & $kind(c))
+  setExpectError(opts, c, what)
+  raise ValueError
 
 proc fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
   ## A value outside `T`'s range raises instead of wrapping around.
@@ -759,19 +769,19 @@ proc fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOp
   of IntLit:
     let v = intVal(c)
     when uint64(high(T)) > uint64(high(int64)):
-      if v < 0: fail(opts, "out of range for " & $T)
+      if v < 0: fail(opts, "out of range for ", $T)
     else:
-      if v < int64(low(T)) or v > int64(high(T)): fail(opts, "out of range for " & $T)
+      if v < int64(low(T)) or v > int64(high(T)): fail(opts, "out of range for ", $T)
     result = T(v)
   of UIntLit:
     let u = uintVal(c)
     when T is SomeUnsignedInt:
-      if u < uint64(low(T)) or u > uint64(high(T)): fail(opts, "out of range for " & $T)
+      if u < uint64(low(T)) or u > uint64(high(T)): fail(opts, "out of range for ", $T)
       result = T(u)
     else:
-      if u > uint64(high(T)): fail(opts, "out of range for " & $T)
+      if u > uint64(high(T)): fail(opts, "out of range for ", $T)
       let v = int64(u)
-      if v < int64(low(T)): fail(opts, "out of range for " & $T)
+      if v < int64(low(T)): fail(opts, "out of range for ", $T)
       result = T(v)
   else:
     expect(opts, c, "int")
@@ -810,7 +820,7 @@ proc fromJson*[E: enum](c: var JsonNode; t: typedesc[E]; opts: var JsonOptions):
   let s = strVal(c); c.inc
   for e in E.low..E.high:
     if $e == s: return e
-  fail(opts, "unknown enum value: " & s)
+  fail(opts, "unknown enum value: ", s)
 
 proc fromJson*[T: not typedesc](c: var JsonNode; x: var T; opts: var JsonOptions) {.untyped, inline, raises.} =
   x = fromJson(c, T, opts)
@@ -868,8 +878,8 @@ proc fromJson*[O: object](c: var JsonNode; t: typedesc[O]; opts: var JsonOptions
         m = members                  # JSON members are unordered: find by key
         while not found and m.hasMore: found = readField(m, name, f, opts)
       if found: c.skip               # one member per field; what is left is extra
-      elif not opts.allowMissingKeys: fail(opts, "missing member: " & name)
-    if c.hasMore and not opts.allowExtraKeys: fail(opts, "extra member")
+      elif not opts.allowMissingKeys: fail(opts, "missing member: ", name)
+    if c.hasMore and not opts.allowExtraKeys: fail(opts, "extra member", "")
     while c.hasMore: c.skip
 
 proc fromJson*[T](t: var JsonTree; tt: typedesc[T]; opts = JsonOptions()): T {.raises.} =
