@@ -847,11 +847,11 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
   else: raiseAssert "arkham a64n: unsupported mem intrinsic: " & builtin
 
 proc emitPopcountSw(g: var CodeGen; dst, scratch, mask: Reg; bits: int) =
-  ## `dst = popcount(dst)` with the classic SWAR sequence. The scratch registers
-  ## are raw argument registers: this is a leaf intrinsic and Leng calls are
-  ## flat, so no allocator-owned value lives in them at the call position.
-  ## `bits` is 32 or 64; on a 32-bit machine only the former reaches here (a
-  ## 64-bit operand is split by `emitBitBuiltin`).
+  ## `dst = popcount(dst)` with the classic SWAR sequence. `scratch` and `mask`
+  ## must name registers the sequence may clobber: the C builtin passes raw
+  ## argument registers (a call-like leaf), while the portable intrinsic takes
+  ## them from the wide scratch pool. `bits` is 32 or 64; on a 32-bit machine
+  ## only the former reaches here (a 64-bit operand is split before the call).
   let wide = bits == 64
   if wide and wordBits() == 32:
     raiseAssert "arkham a64n: 64-bit popcount SWAR on a 32-bit target"
@@ -879,14 +879,14 @@ proc emitPopcountSw(g: var CodeGen; dst, scratch, mask: Reg; bits: int) =
   g.binImm(LsrA64, dst, shift)
   g.binImm(AndA64, dst, 0xFF)
 
-proc emitPopcountNeon(g: var CodeGen; dst: Reg; bits: int) =
-  ## AArch64's scalar popcount through AdvSIMD: stage the low 32/64 bits in
-  ## V0, count its bytes, reduce them, and move the scalar back. AdvSIMD is
-  ## mandatory on AArch64, so this needs no feature gate. V0 is a caller-saved
-  ## argument/return register and this builtin is a call: nothing can be live
-  ## in it at the call position.
-  let f = g.md.floatArgRegs[0]
-  g.fmovFromGpr(f, dst, bits)
+proc emitPopcountNeon(g: var CodeGen; dst, src: Reg; bits: int; f: FReg) =
+  ## AArch64's scalar popcount through AdvSIMD: stage the low 32/64 bits in a
+  ## vector register, count its bytes, reduce them, and move the scalar back.
+  ## AdvSIMD is mandatory on AArch64, so this needs no feature gate. The caller
+  ## names the scratch register: the C builtin uses V0 (a call-like leaf), while
+  ## the portable intrinsic uses the emitter's reserved float bridge so it can
+  ## nest inside an ordinary integer expression.
+  g.fmovFromGpr(f, src, bits)
   g.ab.tree VpopcntA64:
     g.emFReg(f, 64)
     g.emFReg(f, 64)
@@ -1086,7 +1086,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
     g.releaseStaleName(scratch)
     g.releaseStaleName(mask)
     if g.md.arch == Arm64:
-      g.emitPopcountNeon(arg, bits)
+      g.emitPopcountNeon(arg, arg, bits, g.md.floatArgRegs[0])
     elif useZbb:
       g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
     else:
@@ -4490,6 +4490,42 @@ proc emitFloatInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locati
     else: FsqrtA64
   g.ab.tree tag: (g.emFReg(dest.f, bits); g.emFReg(dest.f, bits))
 
+proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
+                      dest: var Location) =
+  ## `Popcount` of a 64-bit operand on a 32-bit target. The value is two words
+  ## in memory, so the wide lowering's own scratch pool supplies the high word
+  ## and the SWAR scratch; the result is still one `int32` in a register.
+  case dest.kind
+  of NeedsReg, RegOrImm: dest = g.takeInstrReg(dest.typ, false)
+  of Undef: dest = g.takeInstrReg(ScalarSlot, false)
+  of InReg: discard
+  else:
+    lengError c, "`Popcount` cannot produce directly into " & $dest.kind,
+              lengInfo(c)
+  let res = dest
+  let sealedHere = res.kind == InReg and not res.isTemp and
+                   not g.plan.isSealed(res.r)
+  if sealedHere: g.plan.seal {res.r}
+  let wide = g.wideValueSlot(arg)
+  if sealedHere: g.plan.unseal {res.r}
+  if res.isTemp and not g.rb.isBoundTemp(res.r):
+    g.bindTemp(res.r, res.typ)
+  let scratch = g.takeWideRegs(3, "a 64-bit popcount")
+  let high = scratch[0]
+  let s1 = scratch[1]
+  let s2 = scratch[2]
+  g.wideLoad(res.r, wide, 0)
+  g.wideLoad(high, wide, 1)
+  if g.md.arch == Rv32 and Zbb in g.md.caps:
+    g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
+    g.ab.tree CpopRv: (g.emReg high; g.emReg high)
+  else:
+    g.emitPopcountSw(res.r, s1, s2, 32)
+    g.emitPopcountSw(high, s1, s2, 32)
+  g.binReg3(AddA64, res.r, res.r, high)
+  g.dropWideRegs(scratch)
+  dest = res
+
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 `(instr SYM X*)`: operand placement inline (pool → survivor,
   ## never a bridge — the atomics own x14/x15/x16); resolved operand Locations
@@ -4601,6 +4637,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       raiseAssert "arkham arm: no lowering for the nullary intrinsic `" &
                   IntrinsicNames[tgt.op] & "`"
     dest = Location(kind: Undef)
+    return
+  if tgt.op == PopcountOp and wordBits() == 32 and tgt.argBits == 64:
+    g.emitWidePopcount(c, argCurs[0], dest)
     return
   # Resolve the result FIRST and seal it, so an operand pick cannot land on it.
   var res = Location(kind: Undef)
@@ -4727,6 +4766,20 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       lengError c, "`" & IntrinsicNames[tgt.op] &
         "` on RV32 requires the Zbb extension; pass --feature:zbb"
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
+  of PopcountOp:
+    if g.md.arch == Rv32 and Zbb in g.md.caps:
+      g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
+    elif g.md.arch == Arm64 and
+         not g.rb.isBoundFTmp(g.md.floatBridgeReg):
+      g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
+    else:
+      # The float bridge is busy (or this is a 32-bit target): use the same
+      # SWAR expansion as the C builtin, with scratch from the wide pool.
+      let scratch = g.takeWideRegs(2, "a popcount")
+      if res.r != src: g.movReg(res.r, src)
+      g.emitPopcountSw(res.r, scratch[0], scratch[1],
+                       (if g.md.arch == Arm64: bits else: 32))
+      g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of CtzOp:

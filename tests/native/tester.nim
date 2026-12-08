@@ -17,6 +17,18 @@ const
     ## What `runProgram` reports for a killed child, following `timeout(1)`. No fixture
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
+const
+  popcountA64 = intrinsics.tgA64 in
+                intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
+    ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
+    ## on this checkout's emitter having the code: nativenif's CI checks out the
+    ## default branch of nimony, so a target row that has not merged yet must keep
+    ## the fixture out of the run instead of turning the whole pass red.
+  popcountThumbM = intrinsics.tgThumbM in
+                   intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
+  popcountRv32 = intrinsics.tgRv32 in
+                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
+
 proc runProgram(exe: string; args: openArray[string] = [];
                 timeoutMs = runTimeoutMs): tuple[output: string, exitCode: int] =
   ## `execCmdEx` for a *generated program*, with a deadline. Miscompiled code loops
@@ -160,13 +172,11 @@ const arkhamA64Unsupported: seq[string] = @[
   # corpus pins the web back end's handling (wasm + JS), which carries it for
   # hand-written fixtures. See `arkhamKnownUnsupported`.
   "eh_onerr",
-  # `bintrin`'s two `Popcount` rows. The `Ctz`/`Clz` rows lower on a64 (and the
-  # portable `intrinsics` covers those anyway); what a64 has no row for is the
-  # population count, which the backend refuses by design — "guard the call with
-  # a `when`" (doc/intrinsics.md). One fixture per intrinsic *group* was the
-  # cheaper corpus, so the group is quarantined for its one missing row.
+  # `bintrin` also exercises the C `__builtin_ctz` path, which the AArch64
+  # backend refuses until the ctz builtin lowering lands. Its portable
+  # `Popcount` rows have their own fixture below.
   "bintrin",
-]
+] & (if popcountA64: @[] else: @["popcount_intrinsic"])
 
 const arkhamX64Unsupported: seq[string] = @[
   # The mirror of `arkhamA64Unsupported`: a fixture whose `{.register: "…".}`
@@ -1931,6 +1941,7 @@ proc rv32CodegenTests() =
   for file in walkFiles("tests/arkham_rv32/*.c.nif"):
     let base = file.extractFilename.changeFileExt("").changeFileExt("")
     if base.startsWith("err_"): continue          # rejection fixtures; see below
+    if base == "popcount_intrinsic" and not popcountRv32: continue
     inc native
     let asmNif = "tests" / "arkham_rv32" / (base & ".asm.nif")
     let elf = "tests" / "arkham_rv32" / (base & ".elf")
@@ -2715,8 +2726,8 @@ const cortexMUnsupported: seq[string] = @[
   # reach that path. The fixture pins the web back end's copy semantics.
   "aggarg",
   # `bintrin` exercises the portable `Ctz`/`Clz`/`Popcount` rows, and this core
-  # refuses `Ctz` by name ("guard the call with a `when`"), as a64 does
-  # `Popcount` (see `arkhamA64Unsupported`).
+  # refuses the portable `Ctz` row by name ("guard the call with a `when`"). Its
+  # `Popcount` rows have a fixture of their own.
   "bintrin",
 
   # ── 64-bit intrinsics ───────────────────────────────────────────────────────
@@ -2790,7 +2801,7 @@ const cortexMUnsupported: seq[string] = @[
   # and its labels (planetis-m/nimony-bugs-llms#233): two labels that differ only
   # in the high word are taken (exit 242, not 42).
   "case_suffixed_labels",
-]
+] & (if popcountThumbM: @[] else: @["popcount_intrinsic"])
 
 proc arkhamCortexM64Tests() =
   ## The FULL `tests/arkham/` corpus — the 64-bit one — compiled for Cortex-M and
@@ -3015,13 +3026,13 @@ when defined(linux) and defined(amd64):
 const arkhamDarwinAssembleKnown: seq[string] = @[
   "assembler_x64", "intrinsics_x64", "naked_stacktrace_x64",   # x86-64-pinned
   # This pass consults only its own list — it is the one that does not honour
-  # `arkhamA64Unsupported`, and the two stems quarantined there for a MISSING
+  # `arkhamA64Unsupported`, and the stems quarantined there for a MISSING
   # CONSTRUCT (not a Darwin gap) have to be named here too or they read as new
   # AArch64 breakage: `onerr`, which no arkham backend lowers
-  # (`arkhamKnownUnsupported`), and `bintrin`'s `Popcount` rows, which AArch64
-  # refuses by design.
+  # (`arkhamKnownUnsupported`), and `bintrin`'s C `__builtin_ctz` call, which
+  # the AArch64 backend refuses until that builtin lowering lands.
   "eh_onerr", "bintrin",
-]
+] & (if popcountA64: @[] else: @["popcount_intrinsic"])
 proc arkhamDarwinAssembleTests() =
   let arkham = ("bin" / "arkham").addFileExt(ExeExt)
   let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
