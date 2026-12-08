@@ -80,6 +80,11 @@ proc main() {.raises.} =
   block exported_escaping:
     check escapeJson(""), "\"\""
     check escapeJson("a\"b\\c\L\t\x01"), "\"a\\\"b\\\\c\\n\\t\\u0001\""
+    # from Nim's tests/stdlib/tjson.nim
+    check escapeJsonUnquoted("\10Foo🎃barÄ"), "\\nFoo🎃barÄ"
+    check escapeJsonUnquoted("\0\7\20"), "\\u0000\\u0007\\u0014"
+    check escapeJson("\10Foo🎃barÄ"), "\"\\nFoo🎃barÄ\""
+    check escapeJson("\0\7\20"), "\"\\u0000\\u0007\\u0014\""
     var back = parseJson(escapeJson("a\"b\\c\L\t\x01"))
     check $back, "\"a\\\"b\\\\c\\n\\t\\u0001\""
 

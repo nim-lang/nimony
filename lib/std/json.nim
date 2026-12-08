@@ -574,31 +574,42 @@ proc `{}`*(t: var JsonTree; key: string): JsonNode =
 
 # ── Pretty-print ─────────────────────────────────────────────────────────────
 
-func emitEscaped(s: string; r: var string) =
-  r.add '"'
+func escapeJsonUnquoted*(s: string; result: var string) =
+  ## Appends `s` to `result` as the body of a JSON string, without quotes,
+  ## with the characters JSON requires escaped.
   for c in s:
     case c
-    of '\L': r.add "\\n"
-    of '\b': r.add "\\b"
-    of '\f': r.add "\\f"
-    of '\t': r.add "\\t"
-    of '\r': r.add "\\r"
-    of '"':  r.add "\\\""
-    of '\\': r.add "\\\\"
+    of '\L': result.add "\\n"
+    of '\b': result.add "\\b"
+    of '\f': result.add "\\f"
+    of '\t': result.add "\\t"
+    of '\r': result.add "\\r"
+    of '"':  result.add "\\\""
+    of '\\': result.add "\\\\"
     of '\x00'..'\x07', '\v', '\x0E'..'\x1F':
       # RFC 8259 section 7: every control character must be escaped.
       const HexDigits = "0123456789abcdef"
-      r.add "\\u00"
-      r.add HexDigits[ord(c) shr 4]
-      r.add HexDigits[ord(c) and 15]
-    else:    r.add c
-  r.add '"'
+      result.add "\\u00"
+      result.add HexDigits[ord(c) shr 4]
+      result.add HexDigits[ord(c) and 15]
+    else:    result.add c
+
+func escapeJsonUnquoted*(s: string): string =
+  ## Returns `s` as the body of a JSON string, without quotes.
+  result = newStringOfCap(s.len + s.len shr 3)
+  escapeJsonUnquoted(s, result)
+
+func escapeJson*(s: string; result: var string) =
+  ## Appends `s` to `result` as a quoted JSON string.
+  result.add '"'
+  escapeJsonUnquoted(s, result)
+  result.add '"'
 
 func escapeJson*(s: string): string =
   ## Returns `s` as a quoted JSON string, with the characters JSON requires
   ## escaped.
   result = newStringOfCap(s.len + 2)
-  emitEscaped(s, result)
+  escapeJson(s, result)
 
 proc emitUgly(c: var JsonNode; r: var string) =
   case kind(c)
@@ -611,7 +622,7 @@ proc emitUgly(c: var JsonNode; r: var string) =
       r.add rawNumberStr(c)
       c.skip
     else:
-      emitEscaped(getStr(c), r)
+      escapeJson(getStr(c), r)
       c.inc
   of JArray:
     r.add '['
@@ -631,7 +642,7 @@ proc emitUgly(c: var JsonNode; r: var string) =
         first = false
         assert jsonKind(c.cursorTagId) == JKKv
         c.into:
-          emitEscaped(strVal(c), r)
+          escapeJson(strVal(c), r)
           r.add ':'
           c.inc
           emitUgly(c, r)
