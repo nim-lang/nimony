@@ -811,5 +811,6 @@ proc fromJson*[T](t: var JsonTree; tt: typedesc[T]; opts = JsonOptions()): T {.r
   try:
     result = fromJson(c, T, o)
   except ErrorCode as e:
-    t.readError = o.readError
+    # A user-written reader can raise without recording a reason.
+    t.readError = if o.readError.len > 0: o.readError else: $e
     raise e

@@ -21,6 +21,13 @@ type Tabled = object
 type Guide = object             # from Nim's tests/stdlib/tjsonutils.nim
   question: string
   answer: int
+type Count = distinct int
+
+proc fromJson(c: var JsonNode; typ: typedesc[Count];
+              opts: var JsonOptions): Count {.raises.} =
+  ## A reader that raises without recording a reason.
+  if kind(c) == JString: raise ValueError
+  result = Count(fromJson(c, int, opts))
 
 template check(a, b) =
   let xx = a
@@ -312,6 +319,16 @@ proc main() {.raises.} =
     var t = parseFile(".")
     check kind(t.root), JNull
     check errorMsg(t), ". Error: cannot read from file"
+
+  block reader_without_reason:
+    # A user reader that raises without a reason still leaves one on the tree.
+    var t = parseJson("\"many\"")
+    var raised = false
+    try: discard fromJson(t, Count)
+    except ErrorCode: raised = true
+    check raised, true
+    check hasError(t), true
+    check errorMsg(t), "ValueError"
 
   echo "json self-tests passed"
 
