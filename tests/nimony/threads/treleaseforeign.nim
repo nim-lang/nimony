@@ -28,8 +28,11 @@ proc main =
   let free1 = getFreeMem()
   let r1 = releaseFreePages()
   let free2 = getFreeMem()
+  # The libc-free native build has no call to release pages with: it adopts
+  # the blocks and answers 0.
+  const MinReleased = when defined(nimNoLibc): 0 else: (Blocks - 2) * BlockSize
   if free1 >= free0 + Blocks * BlockSize or free2 < free0 + Blocks * BlockSize or
-      r1 - r0 < (Blocks - 2) * BlockSize:
+      r1 - r0 < MinReleased:
     # the numbers, since how much comes back depends on the OS
     quit "free0=" & $free0 & " free1=" & $free1 & " free2=" & $free2 &
          " r0=" & $r0 & " r1=" & $r1
