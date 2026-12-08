@@ -622,7 +622,7 @@ func escapeJson*(s: string; result: var string) =
 func escapeJson*(s: string): string =
   ## Returns `s` as a quoted JSON string, with the characters JSON requires
   ## escaped.
-  result = newStringOfCap(s.len + 2)
+  result = newStringOfCap(s.len + s.len shr 3 + 2)
   escapeJson(s, result)
 
 proc emitUgly(c: var JsonNode; r: var string) =
