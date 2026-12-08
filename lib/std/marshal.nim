@@ -373,29 +373,20 @@ proc loadAny[T](s: Stream; data: var T) {.raises.} =
 
 proc load*[T](s: Stream, data: var T) {.raises.} =
   ## Loads `data` from the stream `s`. Raises an error code in case of an error.
-  when T is (proc):
-    {.error: "proc values are not serializable by std/marshal".}
-  else:
-    loadAny(s, data)
+  loadAny(s, data)
 
 proc store*[T](s: Stream, data: sink T) {.raises.} =
   ## Stores `data` into the stream `s`. Raises an error code in case of an error.
-  when T is (proc):
-    {.error: "proc values are not serializable by std/marshal".}
-  else:
-    var stored = initIntSet()
-    var res = ""
-    storeValue(res, data, stored)
-    s.write(res)
+  var stored = initIntSet()
+  var res = ""
+  storeValue(res, data, stored)
+  s.write(res)
 
 func `$$`*[T](x: sink T): string =
   ## Returns a string representation of `x` (serialization, marshalling).
-  when T is (proc):
-    {.error: "proc values are not serializable by std/marshal".}
-  else:
-    var stored = initIntSet()
-    result = ""
-    storeValue(result, x, stored)
+  var stored = initIntSet()
+  result = ""
+  storeValue(result, x, stored)
 
 proc parseTo[T](data: string; result: var T) {.raises.} =
   var tree = parseJson(data)
