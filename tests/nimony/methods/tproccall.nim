@@ -113,3 +113,10 @@ template staticInTemplate(p: Parent) =
   procCall m(p)
 
 staticInTemplate(Child())
+
+# A method as a `nimcall` value dispatches like a call of it (llms#717).
+proc callWith(f: proc (x: Parent) {.nimcall.}; x: Parent) = f(x)
+
+let mv: proc (x: Parent) {.nimcall.} = m
+mv(Child())
+callWith(m, Child())
