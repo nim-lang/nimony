@@ -360,7 +360,7 @@ type
     ## do. A pinned row can be available everywhere (`mov`/`add`/`cmp` are both
     ## `X64Inst` and `A64Inst`) and is still pinned: `{.instruction: "add".}` means
     ## the machine's two-address add, not "a portable addition". A portable row
-    ## can be missing on a target (`Popcount`, until a64 gets a lowering) and is
+    ## can be missing on a target whose backend has not implemented it yet and is
     ## still portable. Deriving the class from `targets` would also make a
     ## declaration's legal spelling flip the day a backend gains an expansion.
     icPortable   ## `{.intrinsic: "X".}` — target-neutral opcode, any expansion
@@ -674,13 +674,11 @@ const
     IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptInt32,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # `Popcount` is x86-64 only for now: it lowers to SSE4.2 `POPCNT` there, while
-    # AArch64 has no scalar population count (the NEON `cnt`/`addv` pair needs FP
-    # register handling nifasm does not model yet, and the scalar SWAR expansion
-    # needs a scratch register the operand model cannot request yet). `targets` is
-    # exactly the field that says so, and a call on a64 is a compile error naming
-    # the target rather than a silent fallback.
-    IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 1,
+    # `Popcount` lowers to SSE4.2 `POPCNT` on x86-64, AdvSIMD `vpopcnt` on AArch64,
+    # and a SWAR expansion on Cortex-M/RV32. RV32 selects the Zbb `cpop`
+    # instruction when the feature is enabled and keeps the expansion otherwise;
+    # 64-bit operands on the 32-bit targets are counted a word at a time.
+    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 1,
                  params: Un, roles: AllIn, ret: ptInt32,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # A byte swap preserves the width, so `W` appears on both sides.
