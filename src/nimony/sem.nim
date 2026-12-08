@@ -6660,11 +6660,15 @@ proc semProccall(c: var SemContext; dest: var TokenBuf; it: var Item) =
   if not n.isIntLit:
     semCall c, dest, it, {}
     return
+  skip n  # the magic's marker, `n` is at the checked operand
+  if n.exprKind notin CallKinds - {ProccallX}:
+    c.buildErr dest, it.n.info, "`procCall` expects a call of a proc or method", n
+    skip it.n
+    return
   let info = it.n.info
   var callBuf = createTokenBuf(16)
   it.n.into:  # skip (proccall
     skip it.n  # the magic's marker
-    assert it.n.exprKind in CallKinds - {ProccallX}
     callBuf.addParLe(ProccallX, info)
     it.n.into:  # skip inner (call
       while it.n.hasMore:
