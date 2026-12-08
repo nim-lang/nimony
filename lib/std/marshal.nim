@@ -163,13 +163,13 @@ func storeValue[T](s: var string; x: ptr T; stored: var IntSet) =
       storeValue(s, x[], stored)
       s.add "]"
 
+func storeValue[T: proc](s: var string; x: T; stored: var IntSet) =
+  {.error: "proc values are not serializable by std/marshal".}
+
 func storeValue(s: var string; x: pointer; stored: var IntSet) =
   s.add $cast[int](x)
 
 func storeValue(s: var string; x: cstring; stored: var IntSet) =
-  s.add $cast[int](x)
-
-func storeValue[T: proc](s: var string; x: T; stored: var IntSet) =
   s.add $cast[int](x)
 
 func loadValue(n: JsonNode; x: var bool; tab: var Table[BiggestInt, uint]) {.raises.} =
@@ -340,6 +340,10 @@ proc loadValue[T](n: JsonNode; x: var ptr T;
   else:
     raise ValueError
 
+func loadValue[T: proc](n: JsonNode; x: var T;
+                        tab: var Table[BiggestInt, uint]) {.raises.} =
+  {.error: "proc values are not serializable by std/marshal".}
+
 func loadValue(n: JsonNode; x: var pointer;
                tab: var Table[BiggestInt, uint]) {.raises.} =
   case n.kind
@@ -360,16 +364,6 @@ func loadValue(n: JsonNode; x: var cstring;
   else:
     raise ValueError
 
-func loadValue[T: proc](n: JsonNode; x: var T;
-                        tab: var Table[BiggestInt, uint]) {.raises.} =
-  case n.kind
-  of JNull:
-    x = nil
-  of JInt:
-    x = cast[T](n.getInt)
-  else:
-    raise ValueError
-
 proc loadAny[T](s: Stream; data: var T) {.raises.} =
   var tree = parseJson(s.readAll())
   if tree.hasError:
@@ -379,20 +373,29 @@ proc loadAny[T](s: Stream; data: var T) {.raises.} =
 
 proc load*[T](s: Stream, data: var T) {.raises.} =
   ## Loads `data` from the stream `s`. Raises an error code in case of an error.
-  loadAny(s, data)
+  when T is (proc):
+    {.error: "proc values are not serializable by std/marshal".}
+  else:
+    loadAny(s, data)
 
 proc store*[T](s: Stream, data: sink T) {.raises.} =
   ## Stores `data` into the stream `s`. Raises an error code in case of an error.
-  var stored = initIntSet()
-  var res = ""
-  storeValue(res, data, stored)
-  s.write(res)
+  when T is (proc):
+    {.error: "proc values are not serializable by std/marshal".}
+  else:
+    var stored = initIntSet()
+    var res = ""
+    storeValue(res, data, stored)
+    s.write(res)
 
 func `$$`*[T](x: sink T): string =
   ## Returns a string representation of `x` (serialization, marshalling).
-  var stored = initIntSet()
-  result = ""
-  storeValue(result, x, stored)
+  when T is (proc):
+    {.error: "proc values are not serializable by std/marshal".}
+  else:
+    var stored = initIntSet()
+    result = ""
+    storeValue(result, x, stored)
 
 proc parseTo[T](data: string; result: var T) {.raises.} =
   var tree = parseJson(data)
@@ -404,12 +407,10 @@ proc parseTo[T](data: string; result: var T) {.raises.} =
 template initValue[T](x: var T) =
   x = default(T)
 
-template initValue[T: proc](x: var T) =
-  # Proc values cannot be default-initialized in Nimony; start from a null
-  # pointer and let `loadValue` restore the address.
-  x = nil
-
 proc to*[T](data: string): T {.raises.} =
   ## Reads data and transforms it to a type `T` (deserialization, unmarshalling).
-  initValue(result)
-  parseTo(data, result)
+  when T is (proc):
+    {.error: "proc values are not serializable by std/marshal".}
+  else:
+    initValue(result)
+    parseTo(data, result)

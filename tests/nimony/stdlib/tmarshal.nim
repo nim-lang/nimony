@@ -20,9 +20,6 @@ type
   Node = ref object
     value: int
     next: Node
-  Fn = proc(x: int): int
-
-proc incOne(x: int): int = x + 1
 
 func encode[T](x: T): string = $$x
 
@@ -112,10 +109,6 @@ proc main() {.raises.} =
   var nilRef: FooRef = nil
   assert $$nilRef == "null"
   assert ("null".to[:FooRef]) == nil
-
-  let fn: Fn = incOne
-  let fn2 = ($$fn).to[:Fn]
-  assert fn2(1) == 2
 
   let n1 = Node(value: 1)
   let n2 = Node(value: 2)
