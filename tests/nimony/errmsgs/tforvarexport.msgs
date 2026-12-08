@@ -1,1 +1,2 @@
 tests/nimony/errmsgs/tforvarexport.nim(1, 5) Error: a `for` loop variable cannot be exported
+tests/nimony/errmsgs/tforvarexport.nim(7, 3) Error: only toplevel declarations can be exported

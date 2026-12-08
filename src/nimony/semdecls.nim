@@ -1621,11 +1621,18 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         (symId, status) = declareOverloadableSym(c, dest, it, kind)
 
     let beforeExportMarker = dest.len
+    var nestedExport = false
     let publicImplOfPrivateFwd = implementsFwd and not fwdExported and not it.n.isDotToken
     if fwdExported and it.n.isDotToken:
       # exported by the forward declaration
       dest.addIdent(pool.strings.getOrIncl("x"), it.n.info)
       inc it.n
+    elif isNestedExport(c, it.n):
+      # Not in the export slot: a tag there reads as a magic. It goes to the
+      # `effects` slot below.
+      dest.addDotToken()
+      inc it.n
+      nestedExport = true
     else:
       wantExportMarker c, dest, it.n
     if it.n.isDotToken:
@@ -1733,7 +1740,9 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # stated until they are in `dest`. So is an override with more side
       # effects than the method it overrides, asked in the body pass.
       let intrinsicErr =
-        if crucial.intrinsic != NoIntrinsicOp:
+        if nestedExport:
+          NestedExportErr
+        elif crucial.intrinsic != NoIntrinsicOp:
           intrinsicSignatureError(c, dest, beforeParams, crucial.intrinsic)
         elif InterruptP in crucial.flags:
           interruptSignatureError(dest, beforeParams)

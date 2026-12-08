@@ -1573,6 +1573,11 @@ proc semContinue(c: var SemContext; dest: var TokenBuf; it: var Item) =
       wantDot c, dest, it.n, "`continue` cannot have a label"
   producesNoReturn c, dest, info, it.typ
 
+const NestedExportErr = "only toplevel declarations can be exported"
+
+proc isNestedExport(c: var SemContext; n: Cursor): bool =
+  n.isIdent and pool.strings[n.strId] == "x" and c.currentScope.kind != ToplevelScope
+
 proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): bool =
   result = false
   if n.isDotToken:
@@ -1580,7 +1585,7 @@ proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): b
     inc n
   elif n.isIdent and pool.strings[n.strId] == "x":
     if c.currentScope.kind != ToplevelScope:
-      buildErr c, dest, n.info, "only toplevel declarations can be exported"
+      buildErr c, dest, n.info, NestedExportErr
     else:
       result = true
       dest.addSubtree n
