@@ -6715,7 +6715,7 @@ proc semTableConstructor(c: var SemContext; dest: var TokenBuf; it: var Item; fl
 
 proc semDefer(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
-  if c.currentScope.kind == ToplevelScope:
+  if c.routine.kind == NoSym:
     buildErr c, dest, info, "defer statement not supported at top level"
     skip it.n
     it.typ = c.types.voidType

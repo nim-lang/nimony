@@ -1,1 +1,3 @@
 tests/nimony/errmsgs/tdefercaseerror.nim(16, 3) Error: not all cases are covered; missing: {kC}
+tests/nimony/errmsgs/tdefercaseerror.nim(29, 3) Error: defer statement not supported at top level
+tests/nimony/errmsgs/tdefercaseerror.nim(34, 3) Error: defer statement not supported at top level
