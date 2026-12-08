@@ -233,7 +233,7 @@ proc discoverNativeSuite(dir: string; result: var seq[string]) =
   ## leaf directories (`walk.collectTests`), in the categories that compile
   ## with nothing `nimony n` lacks, minus the tests pinned to C — a golden
   ## `.nim.c`, a `.nif` dump, a valgrind run, or a C pragma of their own —
-  ## and minus what `nativeDenied` records as failing here.
+  ## and minus what `nativeBlacklisted` records as failing here.
   let cat = categoryOfDir(dir)
   if cat notin {Normal, Optimized}: return
   var hasNim = false
@@ -248,7 +248,7 @@ proc discoverNativeSuite(dir: string; result: var seq[string]) =
       var pinnedToC = false
       for ext in [".nim.c", ".nif", ".valgrind"]:
         if f.changeFileExt(ext).fileExists(): pinnedToC = true
-      if pinnedToC or usesCBackend(f) or nativeDenied(f): continue
+      if pinnedToC or usesCBackend(f) or nativeBlacklisted(f): continue
       result.add slashed(f)
   else:
     for s in subs: discoverNativeSuite(s, result)
@@ -261,7 +261,7 @@ proc nativeSuiteFiles*(): seq[string] =
   var seen = initHashSet[string]()
   proc add(result: var seq[string]; seen: var HashSet[string]; f: string) =
     let f = slashed(f)
-    if not seen.containsOrIncl(f) and not nativeDenied(f): result.add f
+    if not seen.containsOrIncl(f) and not nativeBlacklisted(f): result.add f
   var dirs: seq[string] = @NativeTestDirs
   when defined(windows): dirs.add @NativeTestDirsWindows
   when defined(amd64): dirs.add @NativeTestDirsX64

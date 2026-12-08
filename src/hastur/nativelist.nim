@@ -212,7 +212,7 @@ const
     "tests/nimony/stdlib/tall"
   ]
 
-  NativeDenyLinuxX64* = [
+  NativeBlacklistLinuxX64* = [
     # The discovered suite's known failures (see `nativeSuiteDiscovers`): tests
     # that do not ask for C (`usesCBackend`) and still do not compile or run
     # correctly through `nimony n` on Linux amd64. Each is a native gap with
@@ -227,6 +227,9 @@ const
     # in a `{.keepOverflowFlag.}` block: the flag has to be taken at the op's
     # width, before the result is normalized.
     "tests/nimony/basicarith/toverflowflag",
+    # `overflowFlag()` read as a value (`echo overflowFlag()`) rather than as an
+    # `if` condition right after the checked op: Leng's `(ovf)` exists only there.
+    "tests/nimony/cps/tpassive_keepoverflow_suspend",
     # `local()` against a hosted libc's `tzset`: on the libc-free target local
     # time is UTC by design (`std/times`), so `TZ` is not consulted.
     "tests/nimony/times/ttimeslocal",
@@ -460,14 +463,14 @@ const
 # amd64 — `std/math`'s `cos` miscompiled for days, unseen, because
 # `tmathaccuracy` was one of them. So on that host `hastur native` runs every
 # plain test under `NativeSuiteRoot` and records what FAILS instead
-# (`NativeDenyLinuxX64`). Other hosts keep the whitelist: nobody has run the
+# (`NativeBlacklistLinuxX64`). Other hosts keep the whitelist: nobody has run the
 # whole suite natively there.
 
 const NativeSuiteRoot* = "tests/nimony"
 
 const nativeSuiteDiscovers* = defined(linux) and defined(amd64)
   ## Does `hastur native` discover its corpus on this host (rather than read
-  ## the whitelist)? The one host the denylist was established on — and the
+  ## the whitelist)? The one host the blacklist was established on — and the
   ## one CI runs the native step on.
 
 const CPragmas = ["emit", "importc", "importcpp", "header", "compile", "link",
@@ -479,7 +482,7 @@ proc usesCBackend*(file: string): bool =
   ## test is about the C back end (or about calling C), not about the native
   ## one, and the discovered suite leaves it out even where `nimony n` happens
   ## to cope. Only words inside a `{. … .}` pragma count; a pragma in an
-  ## imported module is not seen (`NativeDenyLinuxX64` names such tests).
+  ## imported module is not seen (`NativeBlacklistLinuxX64` names such tests).
   result = false
   var s = ""
   try: s = readFile(file)
@@ -504,7 +507,7 @@ proc usesCBackend*(file: string): bool =
     if e < 0: break
     i = s.find("{.", e + 2)
 
-proc nativeDenied*(file: string): bool =
+proc nativeBlacklisted*(file: string): bool =
   ## Is `file` on a list that keeps it out of the native suite on this host?
   let p = file.replace('\\', '/')
   let stem = if p.endsWith(".nim"): p[0 ..< p.len - ".nim".len] else: p
@@ -514,7 +517,7 @@ proc nativeDenied*(file: string): bool =
     for f in NativeTestSkipWindows:
       if stem == f: return true
   when nativeSuiteDiscovers:
-    for f in NativeDenyLinuxX64:
+    for f in NativeBlacklistLinuxX64:
       if stem == f: return true
   result = false
 

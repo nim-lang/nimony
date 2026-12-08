@@ -87,7 +87,7 @@ Commands:
                        `nimony n` (arkham + nifasm, from the sibling
                        `../nativenif` checkout), in parallel (`--jobs`, default
                        every core). On Linux amd64 that is every plain test
-                       minus the C-pinned ones and `NativeDenyLinuxX64`;
+                       minus the C-pinned ones and `NativeBlacklistLinuxX64`;
                        elsewhere the `NativeTestDirs`/`Files` whitelist. With
                        files: just those.
   wasmdiff             differential harness: run every `tests/ithaqua/*.nim`
