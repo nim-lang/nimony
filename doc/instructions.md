@@ -39,9 +39,10 @@ are integer saved registers there, and one tag meaning two different register
 `(cpop D S)` and the shared `(clz D S N)` row are gated: the default
 `embedded/riscv32` target is RV32IMAFD, and Arkham selects the native
 instructions only when `--feature:zbb` says the target has Zbb. Baseline RV32
-uses the software clz fallback for `__builtin_clz`; the assembler row itself is
-still an opt-in Zbb encoding. The rows still outstanding each wait on a decision
-the encoder has to make first rather than on transcription. (Written as a list
+uses the software clz fallback for `__builtin_clz` and for the clz half of
+`__builtin_ctz`; the assembler row itself is still an opt-in Zbb encoding. The
+rows still outstanding each wait on a decision the encoder has to make first
+rather than on transcription. (Written as a list
 and not as a table because `gen_instructions` reads *every* line beginning with
 `|` as a tag row — a second table anywhere in this file is parsed as vocabulary.)
 

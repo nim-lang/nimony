@@ -1965,9 +1965,9 @@ proc rv32CodegenTests() =
 proc rv32ZbbTests() =
   ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
   ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
-  ## `cpop` and run on a QEMU CPU that has the extension. The clz fixture then
-  ## checks both directions too: baseline selects the SWAR fallback, Zbb selects
-  ## `clz`.
+  ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
+  ## fixtures then check both directions too: baseline selects the SWAR
+  ## fallback, Zbb selects `clz`.
   let qemu = requiredExe(rv32Qemu, "the RV32 bit-builtin tests")
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping the RV32 bit-builtin tests"
@@ -2038,7 +2038,39 @@ proc rv32ZbbTests() =
            ", expected 85\n" & output
     removeFile asmNif
     removeFile elf
-  echo "4 / 4 RV32 bit-builtin tests successful"
+  for zbb in [false, true]:
+    let label = if zbb: "Zbb" else: "baseline"
+    let stem = "tests" / "arkham_rv32" / ("ctz_" & label)
+    let asmNif = stem & ".asm.nif"
+    let elf = stem & ".elf"
+    let feature = if zbb: " --feature:zbb" else: ""
+    let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
+      " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
+      " " & quoteShell("tests" / "arkham" / "ctz_builtins.c.nif"))
+    if ac != 0:
+      quit "FAILURE (RV32 " & label & " ctz codegen)\n" & ao
+    let hasClz = "(clz" in readFile(asmNif)
+    if hasClz != zbb:
+      quit "FAILURE (RV32 " & label & " ctz codegen): clz selection was " & $hasClz
+    let (no, nc) = execCmdEx(quoteShell(nifasmExe) & " -o:" & quoteShell(elf) &
+                             " " & quoteShell(asmNif))
+    if nc != 0:
+      quit "FAILURE (RV32 " & label & " ctz assemble)\n" & no
+    var args: seq[string] = @[]
+    for a in rv32Args: args.add a
+    args.add elf
+    if zbb:
+      args.add "-cpu"
+      args.add "rv32,zbb=on"
+    let (output, code) = runProgram(qemu, args)
+    if code == timeoutExitCode:
+      quit "FAILURE (TIMEOUT) RV32 " & label & " ctz\n" & output
+    if code != 137:
+      quit "FAILURE (RV32 " & label & " ctz): exit code " & $code &
+           ", expected 137\n" & output
+    removeFile asmNif
+    removeFile elf
+  echo "6 / 6 RV32 bit-builtin tests successful"
 
 const rv32StressLevel = 2
   ## `ARKHAM_STRESS=k` for the RV32 pass below. TWO, and the number is

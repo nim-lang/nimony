@@ -961,18 +961,91 @@ proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
   if g.md.intRetReg != arg:
     g.movReg(g.md.intRetReg, arg)
 
+proc emitCtz32(g: var CodeGen; dst, scratch, mask: Reg) =
+  ## `dst = ctz(dst)` for a 32-bit operand. AArch64 and Cortex-M have
+  ## `rbit` + `clz` directly. RV32 has `clz` only under Zbb, so isolate the
+  ## lowest set bit and subtract its leading-zero count from 31: that is the
+  ## number of trailing zeroes. The baseline reuses `emitClz32Sw`.
+  if g.md.arch == Rv32:
+    g.movReg(scratch, dst)
+    g.emNeg(scratch)
+    g.binReg3(AndA64, dst, dst, scratch)
+    if Zbb in g.md.caps:
+      g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
+    else:
+      g.emitClz32Sw(dst, scratch, mask)
+    g.binImm(EorA64, dst, 31)
+  else:
+    g.ab.tree RbitA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
+    g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
+
+proc emitCtzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
+  ## `__builtin_ctz`/`__builtin_ctzll`, a call-like leaf. AArch64 and Cortex-M
+  ## use `rbit` + `clz`; RV32 uses the clz-based identity in `emitCtz32`.
+  let arg = g.md.intArgRegs[0]
+  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
+  if bits == 64 and wordBits() == 32:
+    # A 64-bit operand is two words. If the low word is nonzero its CTZ is the
+    # answer; otherwise the high word's CTZ plus 32 is. A branch diamond, not a
+    # conditional select: Zicond is not baseline RV32.
+    let high = g.md.intArgRegs[1]
+    let scratch = g.md.intArgRegs[2]
+    let mask = g.md.intArgRegs[3]
+    let wide = g.wideValueSlot(argCurs[0])
+    g.releaseArgDest(arg, argSym)
+    g.releaseStaleName(high)
+    g.releaseStaleName(scratch)
+    g.releaseStaleName(mask)
+    g.wideLoad(arg, wide, 0)
+    g.wideLoad(high, wide, 1)
+    g.releaseStaleName(arg)
+    g.releaseStaleName(high)
+    let lHigh = g.freshLabel()
+    let lDone = g.freshLabel()
+    g.ab.tree CmpA64: (g.emReg arg; g.ab.intLit 0)
+    g.emBr(BeqA64, lHigh)
+    g.emitCtz32(arg, scratch, mask)
+    g.emBr(BA64, lDone)
+    g.emLab(lHigh)
+    g.emitCtz32(high, scratch, mask)
+    g.movReg(arg, high)
+    g.binImm(AddA64, arg, 32)
+    g.emLab(lDone)
+  else:
+    let scratch = g.md.intArgRegs[1]
+    let mask = g.md.intArgRegs[2]
+    g.releaseArgDest(arg, argSym)
+    var aD = regLoc(arg, ScalarSlot)
+    g.emitValue(argCurs[0], aD)
+    if aD.kind != InReg or aD.r != arg:
+      g.place(aD, arg)
+    g.unbindTemp(arg)
+    g.releaseStaleName(arg)
+    if g.md.arch == Rv32:
+      g.releaseStaleName(scratch)
+      g.releaseStaleName(mask)
+      g.emitCtz32(arg, scratch, mask)
+    else:
+      g.ab.tree RbitA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
+      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
+  if g.md.intRetReg != arg:
+    g.movReg(g.md.intRetReg, arg)
+
 proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
   ## A GCC bit builtin lowered inline. Popcount is the path nimony's stdlib
-  ## reaches (`countBits32`/`countBits64` in `countbits_impl`); clz is here for
-  ## C-builtin compatibility. The argument is placed in the normal
+  ## reaches (`countBits32`/`countBits64` in `countbits_impl`); clz and ctz are
+  ## here for C-builtin compatibility. The argument is placed in the normal
   ## integer-argument register and the result left in `intRetReg`.
   let bits =
     case builtin
-    of "__builtin_popcount", "__builtin_clz": 32
-    of "__builtin_popcountll", "__builtin_clzll": 64
+    of "__builtin_popcount", "__builtin_clz", "__builtin_ctz": 32
+    of "__builtin_popcountll", "__builtin_clzll", "__builtin_ctzll": 64
     else: raiseAssert "arkham a64n: bit builtin not yet implemented: " & builtin
   if builtin in ["__builtin_clz", "__builtin_clzll"]:
     g.emitClzBuiltin(argCurs, bits)
+    return
+  if builtin in ["__builtin_ctz", "__builtin_ctzll"]:
+    g.emitCtzBuiltin(argCurs, bits)
     return
   let arg = g.md.intArgRegs[0]
   let scratch = g.md.intArgRegs[1]
