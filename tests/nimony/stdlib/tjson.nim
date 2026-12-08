@@ -307,6 +307,12 @@ proc main() {.raises.} =
     check kind(t.root), JNull
     check errorMsg(t), "tjson_no_such_file.json Error: cannot open file"
 
+  block unreadable_input:
+    # A directory opens but cannot be read: that is reported, not a syntax error.
+    var t = parseFile(".")
+    check kind(t.root), JNull
+    check errorMsg(t), ". Error: cannot read from file"
+
   echo "json self-tests passed"
 
 try: main()

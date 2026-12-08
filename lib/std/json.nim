@@ -317,9 +317,18 @@ proc parseInto(stream: Stream; filename: string; lineInfo: LineInfoMode;
   var file = NoFile
   if lineInfo != DiscardLineInfo:
     file = t.buf.pool.filenames.getOrIncl(filename)
+  let start = t.buf.len
   discard getTok(p)
   parseValue(p, t, lineInfo, file, 0, rawIntegers, rawFloats)
-  if p.tok != tkEof:
+  if p.ioError:
+    # A failed read ends the input early: what was parsed says nothing about
+    # the document, so the document is one error placeholder, as when the
+    # file cannot be opened.
+    t.buf.shrink start
+    t.buf.openTag JKNull.tagId
+    t.buf.addStrLit filename & " Error: cannot read from file"
+    t.buf.closeTag()
+  elif p.tok != tkEof:
     # Trailing input after the document (`[1] [2]`, `{} x`): recorded as a
     # second top-level error node, which `errorMsg(tree)` looks at but `root`
     # never reaches.
