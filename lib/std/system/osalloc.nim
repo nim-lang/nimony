@@ -415,6 +415,16 @@ elif defined(windows):
     processorLevel, processorRevision: uint16
   proc getSystemInfo(info: ptr SystemInfo) {.stdcall, importc: "GetSystemInfo",
                                              dynlib: "kernel32".}
+  type MemoryBasicInformation {.pure.} = object # MEMORY_BASIC_INFORMATION
+    baseAddress, allocationBase: pointer
+    allocationProtect: uint32
+    when sizeof(int) == 8:
+      partitionId: uint16
+    regionSize: uint
+    state, protect, typ: uint32
+  proc virtualQuery(lpAddress: pointer, lpBuffer: ptr MemoryBasicInformation,
+                    dwLength: int): int {.stdcall, importc: "VirtualQuery",
+                                          dynlib: "kernel32".}
 
   var osPageSize: int # 0 until the first release; relaxed atomics, racing threads store the same value
 
@@ -428,10 +438,29 @@ elif defined(windows):
     let (first, len) = releasableRange(cast[int](p), size, page)
     # The range stays committed; Windows may discard its contents instead of
     # paging them out. `flProtect` is ignored for MEM_RESET but must be valid.
-    if len > 0 and virtualAlloc(cast[pointer](first), len, MEM_RESET, PAGE_READWRITE) != nil:
+    result = 0
+    if len <= 0:
+      discard
+    elif virtualAlloc(cast[pointer](first), len, MEM_RESET, PAGE_READWRITE) != nil:
       result = len
     else:
-      result = 0
+      # One call cannot cross from one `VirtualAlloc` allocation into the next
+      # (ERROR_INVALID_ADDRESS), and a free chunk does when the allocator has
+      # merged adjacent allocations. Reset it one allocation at a time: a
+      # region `VirtualQuery` reports never crosses an allocation's end.
+      var cur = first
+      let last = first + len
+      while cur < last:
+        var info = default(MemoryBasicInformation)
+        if virtualQuery(cast[pointer](cur), addr info, sizeof(MemoryBasicInformation)) == 0:
+          break
+        var n = cast[int](info.baseAddress) + cast[int](info.regionSize) - cur
+        if n <= 0: break
+        if n > last - cur: n = last - cur
+        if info.state == MEM_COMMIT.uint32 and
+            virtualAlloc(cast[pointer](cur), n, MEM_RESET, PAGE_READWRITE) != nil:
+          inc result, n
+        cur = cur + n
 
 else:
   # Haiku, Solaris and the rest: no advice wired up.

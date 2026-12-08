@@ -25,10 +25,14 @@ proc main =
   except: quit "cannot create thread"
   join t
   # The foreign frees are not this heap's free memory yet.
-  assert getFreeMem() < free0 + Blocks * BlockSize
+  let free1 = getFreeMem()
   let r1 = releaseFreePages()
-  assert getFreeMem() >= free0 + Blocks * BlockSize
-  assert r1 - r0 >= (Blocks - 2) * BlockSize
+  let free2 = getFreeMem()
+  if free1 >= free0 + Blocks * BlockSize or free2 < free0 + Blocks * BlockSize or
+      r1 - r0 < (Blocks - 2) * BlockSize:
+    # the numbers, since how much comes back depends on the OS
+    quit "free0=" & $free0 & " free1=" & $free1 & " free2=" & $free2 &
+         " r0=" & $r0 & " r1=" & $r1
   # and the adopted chunks serve this thread's allocations again
   for i in 0..<Blocks:
     blocks[i] = alloc(BlockSize)
