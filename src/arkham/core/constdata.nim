@@ -239,31 +239,44 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
     # layout (`aggrLayout`), found by NAME: a variant's constructor names only the
     # active branch's fields, so position says nothing. Fields it omits stay zero.
     # A trailing `flexarray` field (size 0) extends the bytes past the fixed part.
-    var oc = rt
-    oc.into:
-      # An inherited type's constant is not implemented: fail loudly.
-      if oc.kind == Symbol:
-        raiseAssert "arkham: object constant of an inherited type not yet supported"
-      while oc.hasMore: skip oc
     let startLen = buf.len
     let lay = aggrLayout(p, typ.symId)       # an object type is always named
     for i in 0 ..< typeSizeAlign(p, typ)[0]: buf.add '\0'
     var vc = val
     vc.into:
       skip vc                                # the constructed type
+      var posIdx = 0
       while vc.hasMore:
-        vc.into:                             # (kv field value)
-          let field = vc.symId; inc vc
-          var at = startLen
-          for f in lay:
-            if f.name == field: at = startLen + f.off
-          var fbuf = ""
-          var frel: seq[(int, SymId)] = @[]
-          constToBytes(p, fieldType(p, rt, field), vc, fbuf, frel)
-          while vc.hasMore: skip vc
-          while buf.len < at + fbuf.len: buf.add '\0'
-          for i in 0 ..< fbuf.len: buf[at + i] = fbuf[i]
-          for (o, s) in frel: relocs.add (at + o, s)
+        var value = vc
+        var valueType: Cursor
+        var at = startLen
+        if vc.kind == TagLit and vc.exprKind == OconstrC:
+          # A nested constructor initializes the base subobject at offset zero
+          valueType = sub(rt)
+          if valueType.kind != Symbol or sub(vc).kind != Symbol or
+              resolveType(p, sub(vc)).toUniqueId != resolveType(p, valueType).toUniqueId:
+            raiseAssert "arkham: nested object constant does not construct its base"
+        else:
+          var idx = posIdx
+          if vc.kind == TagLit and vc.substructureKind == KvU:
+            value = sub(vc)                  # (kv field value [depth])
+            let field = value.symId
+            inc value
+            idx = 0
+            while idx < lay.len and lay[idx].name != field: inc idx
+          else:
+            # A bare initializer names the next field in flattened layout order
+            inc posIdx
+          if idx >= lay.len: raiseAssert "arkham: no such field in object constant"
+          at += lay[idx].off
+          valueType = fieldType(p, rt, lay[idx].name)
+        var fbuf = ""
+        var frel: seq[(int, SymId)] = @[]
+        constToBytes(p, valueType, value, fbuf, frel)
+        while buf.len < at + fbuf.len: buf.add '\0'
+        for i in 0 ..< fbuf.len: buf[at + i] = fbuf[i]
+        for (o, s) in frel: relocs.add (at + o, s)
+        skip vc
   of UnionT:
     # A union CONSTANT names at most one member — `defaultvalues` skips the
     # siblings on purpose, because members share storage and a second designated

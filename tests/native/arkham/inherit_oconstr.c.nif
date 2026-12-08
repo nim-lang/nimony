@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 870              )
+(.indexat 1186             )
 (stmts
  (type :Base.0 .
   (object .
@@ -17,6 +17,11 @@
   (object Mid.0
    (fld :d.0 .
     (i 64))))
+ (gvar :initial.0 . Deep.0
+  (oconstr Deep.0
+   (kv h.0 5 2)
+   (kv m.0 6 1)
+   (kv d.0 15)))
  (proc :exit.0
   (params
    (param :code.0 .
@@ -30,6 +35,9 @@
   (pragmas
    (exportc "main"))
   (stmts
+   (if (elif (neq (dot initial.0 h.0 2) 5) (stmts (call exit.0 1))))
+   (if (elif (neq (dot initial.0 m.0 1) 6) (stmts (call exit.0 2))))
+   (if (elif (neq (dot initial.0 d.0 0) 15) (stmts (call exit.0 3))))
    (var :a.0 . Derived.0
     (oconstr Derived.0 5
      (kv x.0 15)))
