@@ -180,7 +180,7 @@ func resize[T](dest: var seq[T]; addedElements: int): bool {.nodestroy.} =
     result = true
 
 func copyImpl[T](dest: var seq[T]; src: seq[T]) {.nodestroy.} =
-  if dest.data == src.data: return
+  if dest.data == src.data and dest.len == src.len: return
   if src.len < dest.len:
     var i = src.len
     while i < dest.len:

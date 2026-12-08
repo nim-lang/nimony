@@ -42,3 +42,16 @@ type Abc = enum ea, eb, ec
 let fromFour: array[4..5, int] = [1, 2]
 let fromB = [eb: 3, ec: 4]
 echo @fromFour == @[1, 2], " ", @fromB == @[3, 4], " ", @[-2: 5, -1: 6] == @[5, 6]
+# zero-size elements: seqs grown only by `add` keep a nil data pointer, so
+# `==` and `=copy` must not take two of them for one seq when the lengths differ
+type Empty = object
+func `==`(a, b: Empty): bool = true
+var n1: seq[Empty] = @[]
+n1.add Empty()
+var n2: seq[Empty] = @[]
+n2.add Empty(); n2.add Empty()
+echo n1 == n2
+var n3: seq[Empty] = @[]
+n3.add Empty(); n3.add Empty(); n3.add Empty()
+`=copy`(n3, n1)
+echo n3.len
