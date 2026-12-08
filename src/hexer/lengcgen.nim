@@ -693,10 +693,12 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
     of RefT:
       trAsNamedType c, dest, n
     of ArrayT, RoutineTypes:
-      if IsNodecl in flags:
+      if IsNodecl notin flags:
+        trAsNamedType c, dest, n
+      elif n.typeKind == ArrayT:
         trArrayBody c, dest, n
       else:
-        trAsNamedType c, dest, n
+        trProcTypeBody c, dest, n
     of RangetypeT:
       # skip to base type
       n.into:
