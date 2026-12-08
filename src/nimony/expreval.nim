@@ -722,7 +722,10 @@ template evalBitnot(c0: var EvalContext; n: var Cursor) {.dirty.} =
     cannotEval orig
 
 proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
-  case toTypeImpl(typ).typeKind
+  let typ = toTypeImpl(typ)
+  case typ.typeKind
+  of RangetypeT:
+    result.intToToken x, typ.childCursor
   of IntT, EnumT, HoleyEnumT, AnumT:
     result.addIntLit x
   of UIntT:
