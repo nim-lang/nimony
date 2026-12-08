@@ -6134,6 +6134,10 @@ proc semNewref(c: var SemContext; dest: var TokenBuf; it: var Item) =
   commonType c, dest, it, exprStart, expected
 
 proc buildDefaultTuple(c: var SemContext; dest: var TokenBuf; typ: Cursor; info: NifLineInfo) =
+  if typ.typeKind == TypekindT:
+    # the type class `tuple` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $typ.childCursor.typeKind
+    return
   dest.addParLe(TupconstrX, info)
   dest.addSubtree typ
   var currentField = typ
@@ -6161,6 +6165,11 @@ proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.n.into:
     it.typ = semLocalType(c, dest, it.n)
     dest.shrink exprStart
+  if it.typ.typeKind == TypekindT:
+    # the type class `distinct` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $it.typ.childCursor.typeKind
+    commonType c, dest, it, exprStart, expected
+    return
   var isDistinct = false
   let srcBase = distinctBase(it.typ, isDistinct)
 

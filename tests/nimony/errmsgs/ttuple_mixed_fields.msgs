@@ -1,3 +1,5 @@
 tests/nimony/errmsgs/ttuple_mixed_fields.nim(2, 26) Error: expected field name for named tuple constructor
 tests/nimony/errmsgs/ttuple_mixed_fields.nim(6, 37) Error: expected field name for named tuple constructor
 tests/nimony/errmsgs/ttuple_mixed_fields.nim(10, 34) Error: expected field name for named tuple constructor
+tests/nimony/errmsgs/ttuple_mixed_fields.nim(14, 16) Error: cannot build default value for type class: tuple
+tests/nimony/errmsgs/ttuple_mixed_fields.nim(15, 16) Error: cannot build default value for type class: distinct
