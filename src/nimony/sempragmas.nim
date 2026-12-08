@@ -1289,7 +1289,7 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       closePragmaLine()
   if it.n.pragmaKind != InvariantP: loopHead = false
   if c.phase == SemcheckSignatures and not isPragmaBlock and
-      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP}:
+      it.n.pragmaKind in {CompileP, LinkP, PassCP, PassLP, ErrorP, PluginP, EmitP}:
     # A toplevel pragma line is checked in both phases, so one with an effect
     # on the module must take it in one of them, the bodies phase:
     # `compile`, `link`, `passC`, `passL` and `error` evaluate their arguments
@@ -1297,7 +1297,8 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     # `a & "b"` is left unchecked, so it cannot be evaluated (and would come
     # back as an expression statement). A module `plugin` queues its run, and
     # queuing it in both phases ran it twice, the second time on its own
-    # output. Re-emit the line for `SemcheckBodies`.
+    # output. An `emit` may name a toplevel let/var, which is only declared
+    # in the bodies phase. Re-emit the line for `SemcheckBodies`.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
       var line = start

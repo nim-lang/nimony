@@ -31,3 +31,9 @@ proc addTwo[T](x: T): T =
 assert addOne(41) == 42
 assert addOne(1.5) == 2.5
 assert addTwo(40) == 42
+
+# A toplevel emit names a toplevel var declared above it.
+var emittedGlobal = 7
+{.emit: ["static long long readEmittedGlobal(void) { return ", emittedGlobal, "; }"].}
+proc readEmittedGlobal(): int64 {.importc, nodecl.}
+assert readEmittedGlobal() == 7
