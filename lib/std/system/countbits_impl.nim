@@ -2,8 +2,12 @@
 
 # C compiler defines seem to not be defined yet:
 const useBuiltins = not defined(noIntrinsicsBitOpts)
+# The native backend (`nimony n`) has no C compiler to hand a `__builtin_*` to:
+# it takes the portable `Popcount` intrinsic row instead, which arkham lowers on
+# every target it supports.
+const useNativeIntrinsic = defined(nimNativeBackend) and useBuiltins
 const useGCC_builtins = (defined(gcc) or defined(llvm_gcc) or
-                         defined(clang)) and useBuiltins
+                         defined(clang)) and useBuiltins and not useNativeIntrinsic
 const useICC_builtins = defined(icc) and useBuiltins
 const useVCC_builtins = defined(vcc) and useBuiltins
 const arch64 = true # sizeof(int) == 8
@@ -24,7 +28,11 @@ template countBitsImpl(n: uint64): int =
   ((v * 0x0101010101010101'u64) shr 56).int
 
 
-when useGCC_builtins:
+when useNativeIntrinsic:
+  func intrinsicPopcount32(x: uint32): int32 {.intrinsic: "Popcount".}
+  func intrinsicPopcount64(x: uint64): int32 {.intrinsic: "Popcount".}
+
+elif useGCC_builtins:
   # Returns the number of set 1-bits in value.
   func builtin_popcount(x: cuint): cint {.importc: "__builtin_popcount", nodecl.}
   func builtin_popcountll(x: culonglong): cint {.
@@ -49,7 +57,9 @@ elif useICC_builtins:
       importc: "_popcnt64", header: "<immintrin.h>".}
 
 func countBits32*(x: uint32): int {.inline.} =
-  when useGCC_builtins:
+  when useNativeIntrinsic:
+    result = intrinsicPopcount32(x).int
+  elif useGCC_builtins:
     result = builtin_popcount(x.cuint).int
   elif useVCC_builtins:
     result = builtin_popcnt32(x.uint32).int
@@ -59,7 +69,9 @@ func countBits32*(x: uint32): int {.inline.} =
     result = countBitsImpl(x.uint32)
 
 func countBits64*(x: uint64): int {.inline.} =
-  when useGCC_builtins:
+  when useNativeIntrinsic:
+    result = intrinsicPopcount64(x).int
+  elif useGCC_builtins:
     result = builtin_popcountll(x.culonglong).int
   elif useVCC_builtins:
     when arch64: result = builtin_popcnt64(x.uint64).int

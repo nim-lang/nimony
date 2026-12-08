@@ -8,7 +8,7 @@
 ## the other — and the list has to be the same list for both, or the walk
 ## would compile natively what the native suite never vouched for.
 
-import std / strutils
+import std / [strutils, syncio]
 import category
 when defined(windows):
   # Only the Windows branch of `walkUsesNative` looks at the file system (a
@@ -121,43 +121,53 @@ const
   ]
 
   NativeTestSkip* = [
-    # Files a `NativeTestDir` does not cover yet, with the reason each fails. All
-    # but the last pass through the C backend, so each of those is a gap in the
-    # native path rather than in the test — which is what makes them worth naming
-    # individually instead of dropping the directory.
+    # Files a `NativeTestDir` (or, on Linux amd64, the discovered suite) does
+    # not cover yet, on EVERY host, with the reason each fails. All of them
+    # pass through the C backend, so each is a gap in the native path rather
+    # than in the test. What fails on Windows only is `NativeTestSkipWindows`.
     #
-    # A libc math/stdio extern with a float parameter. Win64 indexes its SSE
-    # argument registers positionally (an xmm slot burns the GPR of the same
-    # position), which arkham's ABI planner does not model — `emitWinExtproc`
-    # rejects it rather than guess. Moot until the freestanding target has a libc
-    # to bind these to at all.
-    "tests/nimony/stdlib/tcomplex",     # sqrtf
-    "tests/nimony/stdlib/tmath",        # frexp
-    "tests/nimony/stdlib/tstrutils",    # snprintf
-    # `mov` of a `bool` into an `(i 64)` result: nifasm's widening rule admits
-    # int→int only, so a bool source is a type error. Arch-neutral.
-    "tests/nimony/stdlib/thashes",
-    # Compiles and links, but the result diverges from the spec-pinned output —
-    # a native miscompile (all three are green on the C backend). Undiagnosed.
-    "tests/nimony/stdlib/tbitops",
+    # Win64: a libc math extern with a float parameter (`frexp`) — Win64
+    # indexes its SSE argument registers positionally, which arkham's ABI
+    # planner does not model, and `emitWinExtproc` rejects it rather than
+    # guess. Linux amd64: a runtime assertion. Undiagnosed.
+    "tests/nimony/stdlib/tmath",
+    # `std/encodings` binds `iconv` through `dynlib`; a static native
+    # executable has no dynamic loader to bind it with.
     "tests/nimony/stdlib/tencodings",
-    "tests/nimony/stdlib/trandom",
-    # x86-64 float negation is lowered as `0.0 - x`, so `-(+0.0)` is `+0.0` and
-    # `"-0"`, `"-0.0e5"` and `"-1e-400"` parse to a positive zero. Diagnosed:
-    # arkham's `NegC` float branch (`x64/value.nim`); AArch64's `fneg` is right.
-    "tests/nimony/stdlib/tparsefloat",
-    # arkham asserts while reading the module's Leng: `nifcore.nim(1270, 3)
-    # c.load.kind == TagLit into requires cursor at TagLit`. Undiagnosed.
+    # A global whose initializer is not a compile-time constant reaches the
+    # native back end unlowered ("Runtime initialization belongs in the
+    # module's init proc"); same as `sysbasics/tfloathighlow`.
     "tests/nimony/stdlib/trepr",
-    # The libc extern `remove` names no import library on Windows (arkham:
-    # "annotate the declaration with `dynlib`"); the native build fails on Linux too.
+    # The libc extern `remove`: no import library names it on Windows (arkham:
+    # "annotate the declaration with `dynlib`"), and the libc-free Linux build
+    # has no implementation of it.
     "tests/nimony/stdlib/tsyncio_filemodes",
     # Installs its SIGALRM handler through libc `sigaction` (a C header type);
     # arkham's syscall table has no `rt_sigaction`.
-    "tests/nimony/stdlib/treadline_eintr",
-    # A C-backend test (it makes C excess initializers fatal). On win_x64 a
-    # proc taking a zero-sized array by value fails in nifasm: "unwind info:
-    # unmodelled prologue step in f0 (cfa delta 0, 0 saves)", on d484b018 too;
+    "tests/nimony/stdlib/treadline_eintr"
+  ]
+
+  NativeTestSkipWindows* = [
+    # Gaps seen on Windows (under Wine, see `NativeTestDirsWindows`). Each of
+    # these passes on Linux amd64 (2026-12-08), which is why they are not in
+    # `NativeTestSkip`; whether the arch-neutral ones are still red on Windows
+    # was not rechecked when they moved here.
+    #
+    # A libc math/stdio extern with a float parameter: Win64's positional SSE
+    # argument registers, as `tmath` above.
+    "tests/nimony/stdlib/tcomplex",     # sqrtf
+    "tests/nimony/stdlib/tstrutils",    # snprintf
+    # `mov` of a `bool` into an `(i 64)` result: nifasm's widening rule admits
+    # int→int only, so a bool source is a type error.
+    "tests/nimony/stdlib/thashes",
+    # Compiled and linked, but the result diverged from the spec-pinned output.
+    "tests/nimony/stdlib/tbitops",
+    "tests/nimony/stdlib/trandom",
+    # x86-64 float negation was lowered as `0.0 - x`, so `-(+0.0)` was `+0.0`
+    # and `"-0"`, `"-0.0e5"` and `"-1e-400"` parsed to a positive zero.
+    "tests/nimony/stdlib/tparsefloat",
+    # On win_x64 a proc taking a zero-sized array by value fails in nifasm:
+    # "unwind info: unmodelled prologue step in f0 (cfa delta 0, 0 saves)";
     # `nimony n --os:windows` reproduces it on Linux.
     "tests/nimony/types/tzero_sized_array_default",
     # The one test on Windows that drives the ring on real sockets — every other
@@ -189,23 +199,78 @@ const
     # suspect is register pressure: `&threadvar` went from one FS-relative load
     # to a five-instruction walk through the TEB, and `ioLane()` does two of them.
     "tests/nimony/threads/tioringwin",
-    # The odd one out: not a native gap. Its `std/typetraits` compile-time plugin
-    # fails to run ("vfs: open failed"), and the C backend fails it identically,
-    # so nothing here would fix it.
+    # Its `std/typetraits` compile-time plugin failed to run ("vfs: open
+    # failed"), and the C backend failed it identically.
     "tests/nimony/stdlib/ttypetraits",
     # `tall` imports every stdlib module, which is the point of it: that they
-    # still compile together, and that `dagon` can document them. Nothing about
-    # it is a native assertion, and running it as one asks a much larger question
-    # than the file was written to ask — it reaches `threadpool`, `parfor`,
-    # `ticketlocks`, `socket`, `ioring` and the http modules, so it needs every
-    # threadvar the pinned arkham gets wrong on win_x64. It compiles and then
+    # still compile together, and that `dagon` can document them. On win_x64 it
+    # needs every threadvar the pinned arkham gets wrong: it compiles and then
     # faults on a null read before its first `echo`. nativenif #157 (`arkham/
     # nifasm: real thread-locals on win_x64`) fixes exactly that — verified with
-    # `nimony n --os:windows` under wine, where all 45 of this directory's
-    # native-eligible tests pass with it and `tall` prints `ok` — but that commit
-    # is not the pin yet. Delete this line when it is.
+    # `nimony n --os:windows` under wine — but that commit is not the pin yet.
+    # Delete this line when it is.
     "tests/nimony/stdlib/tall"
   ]
+
+  NativeDenyLinuxX64* = [
+    # The discovered suite's known failures (see `nativeSuiteDiscovers`): tests
+    # that do not ask for C (`usesCBackend`) and still do not compile or run
+    # correctly through `nimony n` on Linux amd64. Each is a native gap with
+    # its symptom; delete the line when the gap closes. Established 2026-12-08
+    # by running every test through `nimony n`.
+    #
+    # nifasm: "Unknown type" for a base type declared after (or local to /
+    # generic over) its derived type.
+    "tests/nimony/types/tlocal_type_forward",
+    "tests/nimony/object/tforwardbase",
+    "tests/nimony/object/tgenericbasematch",
+    "tests/nimony/methods/tgenericinheritance",
+    # arkham: `symId on TagLit` — a case object whose selector the constructor
+    # computes or nests.
+    "tests/nimony/iter/tsumfields",
+    "tests/nimony/object/tnestedcase",
+    "tests/nimony/object/tcaseobj_runtime_nested",
+    "tests/nimony/object/tcaseobj_selectordefault",
+    # A global whose initializer is not a compile-time constant reaches the
+    # native back end unlowered (see `trepr` in `NativeTestSkip`).
+    "tests/nimony/sysbasics/tfloathighlow",
+    "tests/nimony/object/tsumtype_generic",
+    # yrc: an `index -1` IndexDefect while compiling. Undiagnosed.
+    "tests/nimony/yrc/tyrc_cycles",
+    "tests/nimony/yrc/tyrc_futures",
+    "tests/nimony/yrc/tyrc_threads",
+    # arkham: "(ovf) is only valid as an if/ite condition right after keepovf".
+    "tests/nimony/basicarith/toverflowflag",
+    "tests/nimony/cps/tpassive_keepoverflow_suspend",
+    # arkham: "aggregate sym store rhs baseobj".
+    "tests/nimony/methods/tmof",
+    # arkham: "aggregate call-arg of non-nominal type".
+    "tests/nimony/const/tconstcstring",
+    # arkham: "malformed type".
+    "tests/nimony/cps/tclosure_iter_bare_yield",
+    # nifasm: "Operation 'cmp' requires a comparable type, got void".
+    "tests/nimony/opt/topt_cstring_literal_index",
+    # nifasm: "lea requires an address expression" in a derived object's
+    # generated `=dup`.
+    "tests/nimony/object/tdup_derived",
+    # The libc-free stdlib has no `setenv`/`unsetenv` (`std/envvars`) or
+    # `link` (`std/symlinks`); they bind libc externs nothing provides.
+    "tests/nimony/times/ttimeslocal",
+    "tests/nimony/stdlib/tenvvars",
+    "tests/nimony/stdlib/tssl_certs",
+    "tests/nimony/stdlib/tsymlinks",
+    # `dlopen`/`iconv` through `dynlib`: a static native executable has no
+    # dynamic loader. Not a gap to close in this backend's static mode.
+    "tests/nimony/stdlib/tdynlib",
+    "tests/nimony/sysbasics/tdynlibs2",
+    # Its directory builds with `-d:useLibc`, which links libc through the
+    # system linker; the native build segfaults at startup.
+    "tests/nimony/timeslibc/ttimeslibc",
+    # A C function through an inline `importc` that `usesCBackend` cannot see:
+    # the pragma is in its imported `deps/minlineimportc`.
+    "tests/nimony/ffi/tinlineimportc"
+  ]
+
   NativeTestFilesPosix* = [
     # Natively compiled everywhere but Windows, where `nimony n` cannot link a
     # `{.compile.}`d C object yet: arkham's `--crt` is passed only for Linux
@@ -403,6 +468,71 @@ const
     "tests/nimony/threads/tconcurrentdecref"
   ]
 
+# ── the discovered suite (Linux amd64) ──────────────────────────────────────
+# Where the backend is far enough along, listing what works is the wrong way
+# round: the lists above stopped growing while the backend kept gaining, and by
+# 2026-12-08 about 850 tests outside them passed through `nimony n` on Linux
+# amd64 — `std/math`'s `cos` miscompiled for days, unseen, because
+# `tmathaccuracy` was one of them. So on that host `hastur native` runs every
+# plain test under `NativeSuiteRoot` and records what FAILS instead
+# (`NativeDenyLinuxX64`). Other hosts keep the whitelist: nobody has run the
+# whole suite natively there.
+
+const NativeSuiteRoot* = "tests/nimony"
+
+const nativeSuiteDiscovers* = defined(linux) and defined(amd64)
+  ## Does `hastur native` discover its corpus on this host (rather than read
+  ## the whitelist)? The one host the denylist was established on — and the
+  ## one CI runs the native step on.
+
+const CPragmas = ["emit", "importc", "importcpp", "header", "compile", "link",
+                  "passc", "passl", "codegendecl"]
+  ## The pragmas that hand something to a C compiler or a C linker.
+
+proc usesCBackend*(file: string): bool =
+  ## Does the test at `file` ask for C itself — `emit`, `importc` & co.? Such a
+  ## test is about the C back end (or about calling C), not about the native
+  ## one, and the discovered suite leaves it out even where `nimony n` happens
+  ## to cope. Only words inside a `{. … .}` pragma count; a pragma in an
+  ## imported module is not seen (`NativeDenyLinuxX64` names such tests).
+  result = false
+  var s = ""
+  try: s = readFile(file)
+  except IOError: return false
+  var i = s.find("{.")
+  while i >= 0:
+    let e = s.find(".}", i + 2)
+    let stop = if e < 0: s.len else: e
+    var j = i + 2
+    while j < stop:
+      if s[j] in {'a'..'z', 'A'..'Z'}:
+        var k = j
+        while k < stop and s[k] in {'a'..'z', 'A'..'Z', '0'..'9', '_'}: inc k
+        if s.substr(j, k - 1).toLowerAscii in CPragmas: return true
+        j = k
+      elif s[j] == '"':
+        inc j                                    # a string argument: skip it
+        while j < stop and s[j] != '"': inc j
+        inc j
+      else:
+        inc j
+    if e < 0: break
+    i = s.find("{.", e + 2)
+
+proc nativeDenied*(file: string): bool =
+  ## Is `file` on a list that keeps it out of the native suite on this host?
+  let p = file.replace('\\', '/')
+  let stem = if p.endsWith(".nim"): p[0 ..< p.len - ".nim".len] else: p
+  for f in NativeTestSkip:
+    if stem == f: return true
+  when defined(windows):
+    for f in NativeTestSkipWindows:
+      if stem == f: return true
+  when nativeSuiteDiscovers:
+    for f in NativeDenyLinuxX64:
+      if stem == f: return true
+  result = false
+
 # ── native compilation inside the tree walk ──────────────────────────────────
 # What a Windows test costs is mostly not nimony: it is the gcc invocation per
 # module and the link that follow it, each a process creation the platform
@@ -433,6 +563,9 @@ proc nativeWhitelisted(file: string): bool =
   let stem = p[0 ..< p.len - ".nim".len]
   for f in NativeTestSkip:
     if stem == f: return false
+  when defined(windows):
+    for f in NativeTestSkipWindows:
+      if stem == f: return false
   for f in NativeTestFiles:
     if stem == f: return true
   when not defined(windows):
