@@ -225,15 +225,18 @@ proc loadValue[T: range](n: JsonNode; x: var T;
   elif T is char:
     var c = '\0'
     loadValue(n, c, tab)
-    x = cast[T](c)
+    if c < char(T.low) or c > char(T.high): raise ValueError
+    x = T(c)
   elif T is uint:
     var u = 0'u
     loadValue(n, u, tab)
-    x = cast[T](u)
+    if u < uint(T.low) or u > uint(T.high): raise ValueError
+    x = T(u)
   else:
     var i = 0
     loadValue(n, i, tab)
-    x = cast[T](i)
+    if i < int(T.low) or i > int(T.high): raise ValueError
+    x = T(i)
 
 proc loadValue(n: JsonNode; x: var string;
                tab: var Table[BiggestInt, uint]) {.raises.} =

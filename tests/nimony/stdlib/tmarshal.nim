@@ -14,6 +14,7 @@ type
   Triple = array[3, int]
   Colors = set[Color]
   Small = range[0..10]
+  URange = range[0'u..10'u]
   ERange = range[red..green]
   CRange = range['a'..'z']
   Node = ref object
@@ -58,12 +59,32 @@ proc main() {.raises.} =
   let rv: Small = 4
   assert $$rv == "4"
   assert ($$rv).to[:Small] == rv
+  let uv2: URange = 4'u
+  assert $$uv2 == "4"
+  assert ($$uv2).to[:URange] == uv2
   let ev: ERange = green
   assert $$ev == "\"green\""
   assert ($$ev).to[:ERange] == ev
   let cv: CRange = 'c'
   assert $$cv == "\"c\""
   assert ($$cv).to[:CRange] == cv
+
+  for bad in ["-1", "11"]:
+    try:
+      discard bad.to[:Small]
+      assert false
+    except ErrorCode as e:
+      assert e == ValueError
+  try:
+    discard "11".to[:URange]
+    assert false
+  except ErrorCode as e:
+    assert e == ValueError
+  try:
+    discard "\"A\"".to[:CRange]
+    assert false
+  except ErrorCode as e:
+    assert e == ValueError
 
   let p = (x: 2, y: "b")
   assert $$p == """{"x": 2, "y": "b"}"""
