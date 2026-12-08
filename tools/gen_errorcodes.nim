@@ -186,7 +186,9 @@ func addDecls(dest: var string; values: string) =
     for val in vals:
       let v = val.strip
       if v.len > 0 and v[0] == 'E':
-        dest.add "var "
+        # `let`, not `var`: errno values are constants. A mutable global is
+        # rejected by the shared-global check when a proc reads it.
+        dest.add "let "
         dest.add v
         dest.add " {.importc: \""
         dest.add v

@@ -126,6 +126,11 @@ const
     # a qualified type `module.T` in an untyped template body, which sem
     # leaves unresolved until the template expands
     "dot",
+    # likewise a type named by a backquoted identifier, `` `reg _ Val` ``,
+    # which only becomes a name when the template expands
+    "quoted",
+    # and `static int`, `(cmd static int)`, until the template expands
+    "cmd",
     # decl kinds that may appear nullary as kind markers
     "const"
   ]

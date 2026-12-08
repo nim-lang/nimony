@@ -351,8 +351,18 @@ proc semTemplPragmas(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   # XXX should call `semTemplBody` but ignore valid pragma identifiers
   takeTree dest, n
 
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
+                   routine = NoSym)
+
 proc semTemplGenericParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
-  semTemplBodySons c, dest, n
+  # A typevar is declared like a parameter, so its uses in the routine do not
+  # bind to an outer symbol of the same name.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.substructureKind == TypevarU:
+        semTemplLocal(c, dest, n, TypevarY)
+      else:
+        semTemplBody c, dest, n
 
 proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   case n.typeKind
