@@ -511,6 +511,30 @@ proc checkRoutineGlobalInit(c: var SemContext; dest: var TokenBuf; typePos: int)
     c.buildErr dest, info, "the initializer of a `.global` variable cannot refer to the local `" &
       pool.symBasename(culprit) & "`"
 
+proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: TypeCursor;
+                       typeStart: int; info: NifLineInfo; kind: SymKind): TypeCursor =
+  ## The checks of a declared type `typ` (at `typeStart` in `dest`), written
+  ## as `written` at the declaration or given by `using`.
+  result = typ
+  if kind == ParamY and c.currentScope == c.routine.paramScope:
+    result = implicitGenericParam(c, dest, written, result, typeStart, info)
+  if kind == ParamY and isTypeclassParamType(result, c.routine.kind):
+    # A bare type class as a parameter type. `typedesc` is a meta type like
+    # `untyped`/`typed` and only a template or macro may take it; any other
+    # use would be an implicit generic, which only `implicitGenerics` has.
+    let isMetaType = result.typeKind == TypekindT and
+      result.childCursor.typeKind == TypedescT
+    if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
+      let what = asNimCode(written)
+      dest.shrink typeStart
+      if isMetaType:
+        c.buildErr dest, info, "a bare 'typedesc' parameter is only valid for templates and macros; use an explicit generic parameter such as `proc f[T](x: typedesc[T])`"
+      else:
+        c.buildErr dest, info, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
+      result = typeToCursor(c, dest, typeStart)
+  if kind notin {ResultY, PatternvarY} and result.typeKind != ErrT:
+    checkLocalTypeAllowed c, dest, result, typeStart, info, kind
+
 proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
   var kind = kind
   if kind == TypevarY:
@@ -599,7 +623,11 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             it.typ = c.types.untypedType
             dest.takeTree it.n # empty value slot
           elif c.usingStmtMap.hasKey(delayed.lit):
-            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
+            # checked as a type written here, the one the `using` resolved
+            var typBuf = createTokenBuf(8)
+            let typ = c.usingStmtMap.getOrQuit(delayed.lit)
+            typBuf.addSubtree typ
+            it.typ = checkDeclaredType(c, typBuf, typ, typeToCursor(c, typBuf, 0), 0, delayed.info, kind)
             dest.takeTree it.n # empty value slot
           else:
             # A parameter without a type and without a default value. Produce an
@@ -643,24 +671,7 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
         c.inlinedAlias = NoSymId
         c.inlinedAliasDepth = c.templCallInfos.len
         var typ = semLocalType(c, dest, n) # 3
-        if kind == ParamY and c.currentScope == c.routine.paramScope:
-          typ = implicitGenericParam(c, dest, writtenType, typ, typeStart, typeInfo)
-        if kind == ParamY and isTypeclassParamType(typ, c.routine.kind):
-          # A bare type class as a parameter type. `typedesc` is a meta type like
-          # `untyped`/`typed` and only a template or macro may take it; any other
-          # use would be an implicit generic, which only `implicitGenerics` has.
-          let isMetaType = typ.typeKind == TypekindT and
-            typ.childCursor.typeKind == TypedescT
-          if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
-            let what = asNimCode(writtenType)
-            dest.shrink typeStart
-            if isMetaType:
-              c.buildErr dest, typeInfo, "a bare 'typedesc' parameter is only valid for templates and macros; use an explicit generic parameter such as `proc f[T](x: typedesc[T])`"
-            else:
-              c.buildErr dest, typeInfo, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
-            typ = typeToCursor(c, dest, typeStart)
-        if kind notin {ResultY, PatternvarY} and typ.typeKind != ErrT:
-          checkLocalTypeAllowed c, dest, typ, typeStart, typeInfo, kind
+        typ = checkDeclaredType(c, dest, writtenType, typ, typeStart, typeInfo, kind)
         if n.isDotToken:
           # empty value
           takeTree dest, n

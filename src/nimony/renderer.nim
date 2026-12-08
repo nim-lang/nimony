@@ -1803,10 +1803,11 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         raiseAssert "unreachable"
       n.into:
         gsub(g, n)
-        put(g, tkSpaces, Space)
-        put(g, tkSymbol, opr)
-        put(g, tkSpaces, Space)
-        gsub(g, n)
+        while n.hasMore: # a checked type class is one flat `(or T T ...)`
+          put(g, tkSpaces, Space)
+          put(g, tkSymbol, opr)
+          put(g, tkSpaces, Space)
+          gsub(g, n)
 
     of IsX, InstanceofX:
       let opr: string

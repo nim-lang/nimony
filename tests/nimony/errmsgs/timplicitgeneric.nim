@@ -11,3 +11,10 @@ discard ok(3'u8)
 # a template only constrains its argument:
 template t(x: int or float) = discard
 t(1)
+
+# a `using` type class is refused as when written (llms#550):
+using
+  u: SomeInteger
+  v: var SomeInteger
+proc s(u) = discard
+proc s2(v) = discard
