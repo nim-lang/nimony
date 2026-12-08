@@ -7,3 +7,9 @@ template declareT(name: untyped) {.untyped.} =
   func name[T](x: T): T = x
 declareT(f)
 echo f[int](3)
+
+const N = 5
+template declareN(name: untyped) {.untyped.} =
+  func name[N: static int](): int = N
+declareN(g)
+echo g[3]()

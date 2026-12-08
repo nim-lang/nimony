@@ -129,6 +129,8 @@ const
     # likewise a type named by a backquoted identifier, `` `reg _ Val` ``,
     # which only becomes a name when the template expands
     "quoted",
+    # and `static int`, `(cmd static int)`, until the template expands
+    "cmd",
     # decl kinds that may appear nullary as kind markers
     "const"
   ]

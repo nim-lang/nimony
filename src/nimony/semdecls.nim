@@ -204,6 +204,22 @@ proc semLocalValue(c: var SemContext; dest: var TokenBuf; it: var Item; crucial:
   else:
     semExpr c, dest, it
 
+proc isStaticHead(n: Cursor): bool =
+  ## `n` is the `static` identifier, or the `static` magic that an untyped
+  ## template or generic body already bound it to.
+  if n.isIdent:
+    result = pool.strings[n.strId] == "static"
+  elif n.isSymbol:
+    let res = tryLoadSym(n.symId)
+    result = res.status == LacksNothing
+    if result:
+      var decl = res.decl
+      inc decl # the symbol kind
+      inc decl # the name; a magic is in the export marker slot
+      result = decl.exprKind == StaticX
+  else:
+    result = false
+
 proc isStaticConstraint(n: Cursor): bool =
   ## Detects the `static[T]` / `static T` / bare `static` constraint forms of a
   ## parameter before semchecking: nifler keeps `static` as a plain identifier,
@@ -212,16 +228,16 @@ proc isStaticConstraint(n: Cursor): bool =
   if n.typeKind == StaticT: return true
   var n = n
   if n.exprKind in {AtX, CmdX}: inc n
-  n.isIdent and pool.strings[n.strId] == "static"
+  isStaticHead(n)
 
 proc isStaticSugarHead(n: Cursor): bool =
   ## True when the `AtX`/`CmdX` cursor `n` is the `static[T]` / `static T`
-  ## sugar, i.e. its head is the literal `static` identifier — as opposed to an
+  ## sugar, i.e. its head is `static` — as opposed to an
   ## already-desugared element type that is itself an invocation such as
   ## `Shape[N]` (`(at Shape N)`).
   var head = n
   inc head # past `at`
-  result = head.isIdent and pool.strings[head.strId] == "static"
+  result = isStaticHead(head)
 
 proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   ## Sem the element type of a value generic parameter (`N: static[int]`). The
@@ -248,8 +264,8 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
         if n.hasMore:
           c.buildErr dest, info, "`static` takes a single element type"
           while n.hasMore: skip n
-  elif n.isIdent and pool.strings[n.strId] == "static":
-    # bare `static` identifier
+  elif isStaticHead(n):
+    # bare `static`
     skip n
     c.buildErr dest, info, "`static` requires an explicit element type, e.g. `static[int]`"
   else:
