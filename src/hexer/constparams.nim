@@ -24,6 +24,7 @@ include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, sizeof, typeprops, builtintypes]
 import ".." / models / tags
 import duplifier, passes
+import ".." / finalir / finalir_model
 include ".." / nimony / nif_annotations
 
 type
@@ -34,6 +35,9 @@ type
     sizeofCache: SizeofCache  ## shared size-by-symbol memoization
     needsXelim: bool
     keepOverflowFlag: bool
+    ovfFlag: SymId
+      ## The hidden bool a `{.keepOverflowFlag.}` block that reads
+      ## `overflowFlag()` as a VALUE keeps the flag in (`trPragmaBlock`).
 
 when not defined(nimony):
   proc tr(c: var Context; dest: var TokenBuf; n: var Cursor)
@@ -219,18 +223,56 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
   dest.addParRi()
   c.typeCache.closeScope()
 
+proc readsOvfAsValue(n: Cursor): bool =
+  ## Does the subtree read `(ovf)` other than as the condition of an
+  ## `elif`/`ite`?
+  result = false
+  if n.kind != TagLit: return false
+  if n.exprKind == OvfX: return true
+  var c = n
+  let isElif = c.substructureKind == ElifU or c.tagEnum == IteTagId
+  c.into:
+    if isElif:
+      if c.exprKind != OvfX and readsOvfAsValue(c): return true
+      skip c                                     # the condition
+    while c.hasMore:
+      if readsOvfAsValue(c): return true
+      skip c
+
 proc trPragmaBlock(c: var Context; dest: var TokenBuf; n: var Cursor) =
   n.into: # pragmax
     let oldKeepOverflowFlag = c.keepOverflowFlag
+    let oldOvfFlag = c.ovfFlag
+    var opensBlock = false
     n.into: # pragmas
       while n.hasMore:
         if n.pragmaKind == KeepOverflowFlagP:
+          opensBlock = not c.keepOverflowFlag
           c.keepOverflowFlag = true
         elif n.pragmaKind != CastP:
           bug "unknown pragma block: " & toString(n, false)
         skip n
-    tr(c, dest, n)
+    # The flag is the machine's on the native back end, and only an `elif`
+    # condition right after its `keepovf` can test it there (`leng-spec.md`).
+    # A block that READS `overflowFlag()` — `echo overflowFlag()`, possibly
+    # after unrelated arithmetic that clobbers the flags — keeps it in a bool
+    # instead, set after every checked operation; its `(ovf)` reads that bool.
+    if opensBlock and readsOvfAsValue(n):
+      let info = n.info
+      c.ovfFlag = pool.symId("`ovfFlag." & $c.tmpCounter)
+      inc c.tmpCounter
+      dest.addParLe(StmtsS, info)
+      copyIntoKind dest, VarS, info:
+        addSymDef dest, c.ovfFlag, info
+        dest.addEmpty2 info # export marker, pragma
+        dest.addParPair BoolT, info
+        dest.addParPair FalseX, info
+      tr(c, dest, n)
+      dest.addParRi()
+    else:
+      tr(c, dest, n)
     c.keepOverflowFlag = oldKeepOverflowFlag
+    c.ovfFlag = oldOvfFlag
 
 proc checkedArithOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let info = n.info
@@ -252,6 +294,18 @@ proc checkedArithOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
     tr(c, dest, n) # operand B
   dest.addSymUse target, info
   dest.addParRi() # "keepovf"
+  if c.ovfFlag != NoSymId:
+    # This pass runs on the Final IR, so the branch is an `ite`:
+    # (ite (ovf) (stmts (asgn flag (true))) (stmts (asgn flag (false))))
+    dest.addParLe(IteV, info)
+    dest.addParPair OvfX, info
+    for val in [TrueX, FalseX]:
+      dest.addParLe(StmtsS, info)
+      copyIntoKind dest, AsgnS, info:
+        dest.addSymUse c.ovfFlag, info
+        dest.addParPair val, info
+      dest.addParRi() # stmts
+    dest.addParRi() # ite
   dest.addParRi() # stmts
   dest.addSymUse target, info
   dest.addParRi() # expr
@@ -307,6 +361,12 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
           dest.takeTree n
     of OconstrX:
       trObjConstr c, dest, n
+    of OvfX:
+      if c.ovfFlag != NoSymId:
+        dest.addSymUse c.ovfFlag, n.info
+        skip n
+      else:
+        takeTree dest, n
     else:
       case n.stmtKind
       of ProcS, FuncS, MethodS, ConverterS:

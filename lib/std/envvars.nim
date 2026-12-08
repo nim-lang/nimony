@@ -62,10 +62,13 @@ else:
     import widestrs
     import windows/winlean
 
-  when not useWinEnv:
-    # Real libc exports; bare importc, no <stdlib.h>. On the truly
-    # freestanding (arkham) target these have no implementation, but that
-    # target never mutates the process environment either.
+  const useLibcEnv = not useWinEnv and not defined(nimNoLibc)
+    ## Write through to libc's own copy, for C code in the process to see. The
+    ## libc-free (`nimony n`) target has none: `environment` below is the whole
+    ## environment there, and `osproc` builds a child's from it (`envPairs`).
+
+  when useLibcEnv:
+    # Real libc exports; bare importc, no <stdlib.h>.
     proc c_setenv(envname: cstring, envval: cstring, overwrite: cint): cint {.importc: "setenv".}
     proc c_unsetenv(env: cstring): cint {.importc: "unsetenv".}
 
@@ -201,15 +204,17 @@ else:
       add environment, (key & '=' & val)
       indx = high(environment)
 
-    var key = key
-    var val = val
     when useWinEnv:
+      var key = key
+      var val = val
       var k = newWideCString(key)
       var v = newWideCString(val)
       if isFail setEnvironmentVariableW(k.toWideCString(), v.toWideCString()):
         raiseOSError(osLastError())
 
-    else:
+    elif useLibcEnv:
+      var key = key
+      var val = val
       let kc = key.toCString()
       let vc = val.toCString()
       if kc.isNil:
@@ -235,7 +240,7 @@ else:
         var k = newWideCString(key)
         if isFail setEnvironmentVariableW(k.toWideCString(), nil):
           raiseOSError(osLastError())
-      else:
+      elif useLibcEnv:
         var key = key
         let kc = key.toCString()
         if kc.isNil:

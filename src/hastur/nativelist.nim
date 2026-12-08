@@ -134,10 +134,6 @@ const
     # `std/encodings` binds `iconv` through `dynlib`; a static native
     # executable has no dynamic loader to bind it with.
     "tests/nimony/stdlib/tencodings",
-    # A global whose initializer is not a compile-time constant reaches the
-    # native back end unlowered ("Runtime initialization belongs in the
-    # module's init proc"); same as `sysbasics/tfloathighlow`.
-    "tests/nimony/stdlib/trepr",
     # The libc extern `remove`: no import library names it on Windows (arkham:
     # "annotate the declaration with `dynlib`"), and the libc-free Linux build
     # has no implementation of it.
@@ -199,6 +195,10 @@ const
     # suspect is register pressure: `&threadvar` went from one FS-relative load
     # to a five-instruction walk through the TEB, and `ioLane()` does two of them.
     "tests/nimony/threads/tioringwin",
+    # arkham asserted while reading the module's Leng (`symId on TagLit`, a
+    # global of a nested variant); fixed and green on Linux amd64, not rerun
+    # on Windows.
+    "tests/nimony/stdlib/trepr",
     # Its `std/typetraits` compile-time plugin failed to run ("vfs: open
     # failed"), and the C backend failed it identically.
     "tests/nimony/stdlib/ttypetraits",
@@ -219,29 +219,17 @@ const
     # its symptom; delete the line when the gap closes. Established 2026-12-08
     # by running every test through `nimony n`.
     #
-    # nifasm: "Unknown type" for a base type declared after (or local to /
-    # generic over) its derived type.
-    "tests/nimony/types/tlocal_type_forward",
-    "tests/nimony/object/tforwardbase",
-    "tests/nimony/object/tgenericbasematch",
-    "tests/nimony/methods/tgenericinheritance",
-    # arkham: `symId on TagLit` — a case object whose selector the constructor
-    # computes or nests.
-    "tests/nimony/iter/tsumfields",
-    "tests/nimony/object/tnestedcase",
-    "tests/nimony/object/tcaseobj_runtime_nested",
-    "tests/nimony/object/tcaseobj_selectordefault",
-    # A global whose initializer is not a compile-time constant reaches the
-    # native back end unlowered (see `trepr` in `NativeTestSkip`).
-    "tests/nimony/sysbasics/tfloathighlow",
-    "tests/nimony/object/tsumtype_generic",
     # yrc: an `index -1` IndexDefect while compiling. Undiagnosed.
     "tests/nimony/yrc/tyrc_cycles",
     "tests/nimony/yrc/tyrc_futures",
     "tests/nimony/yrc/tyrc_threads",
-    # arkham: "(ovf) is only valid as an if/ite condition right after keepovf".
+    # arkham x64: "keepovf for sub-64-bit type not yet supported" — an `int32`
+    # in a `{.keepOverflowFlag.}` block: the flag has to be taken at the op's
+    # width, before the result is normalized.
     "tests/nimony/basicarith/toverflowflag",
-    "tests/nimony/cps/tpassive_keepoverflow_suspend",
+    # `local()` against a hosted libc's `tzset`: on the libc-free target local
+    # time is UTC by design (`std/times`), so `TZ` is not consulted.
+    "tests/nimony/times/ttimeslocal",
     # arkham: "aggregate sym store rhs baseobj".
     "tests/nimony/methods/tmof",
     # arkham: "aggregate call-arg of non-nominal type".
@@ -253,12 +241,6 @@ const
     # nifasm: "lea requires an address expression" in a derived object's
     # generated `=dup`.
     "tests/nimony/object/tdup_derived",
-    # The libc-free stdlib has no `setenv`/`unsetenv` (`std/envvars`) or
-    # `link` (`std/symlinks`); they bind libc externs nothing provides.
-    "tests/nimony/times/ttimeslocal",
-    "tests/nimony/stdlib/tenvvars",
-    "tests/nimony/stdlib/tssl_certs",
-    "tests/nimony/stdlib/tsymlinks",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
