@@ -1,0 +1,12 @@
+dtor code ValueError
+dtor swallowed 1
+caught leaves routine
+dtor code ValueError
+dtor swallowed 2
+local to handler
+dtor code ValueError
+dtor swallowed 6
+caught closure iterator 6
+dtor code ValueError
+dtor swallowed 5
+caught passive

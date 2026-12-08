@@ -383,26 +383,12 @@ proc emitFinsOnRaise(c: var Context; dest: var TokenBuf; stopAt: int;
   for i in stopAt ..< c.exits.len:
     if not cursorIsNil(c.exits[i].fin): hasFin = true
   if hasFin:
-    let excSym = pool.symId(ExcThreadVarName)
     let saved = pool.symId("`savedExc." & $c.tmpCounter)
     inc c.tmpCounter
     copyIntoKind dest, ScopeS, info:
-      # `let saved = exc; exc = nil`: a move the duplifier understands, the
-      # same form `derefs` uses for an `except` binding.
-      copyIntoKind dest, LetS, info:
-        dest.addSymDef saved, info
-        dest.addEmpty2 info # export marker, pragmas
-        copyIntoKind dest, RefT, info:
-          dest.addSymUse pool.symId(ExceptionName), info
-        dest.addSymUse excSym, info
-      copyIntoKind dest, AsgnS, info:
-        dest.addSymUse excSym, info
-        copyIntoKind dest, NilX, info:
-          discard
+      addExcMoveOut dest, saved, info
       emitFinsDownTo c, dest, stopAt
-      copyIntoKind dest, AsgnS, info:
-        dest.addSymUse excSym, info
-        dest.addSymUse saved, info
+      addExcMoveBack dest, saved, info
 
 func catchingFrame(c: Context): int =
   ## Index of the `try` whose handler catches a raise thrown here, or -1 when
