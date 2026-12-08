@@ -151,6 +151,13 @@ proc emitInfo(p: var JsonParser; t: var JsonTree; mode: LineInfoMode;
     let col = if mode == KeepColumnInfo: int32(getColumn(p)) else: 0'i32
     t.buf.appendLineInfo(file, int32(getLine(p)), col)
 
+proc emitError(t: var JsonTree; msg: string) =
+  ## Emit a standalone `(null "<msg>")` error placeholder without source position
+  ## (used for file-level open/read failures).
+  t.buf.openTag JKNull.tagId
+  t.buf.addStrLit msg
+  t.buf.closeTag()
+
 proc emitError(p: var JsonParser; t: var JsonTree; mode: LineInfoMode;
                file: FileId; err: JsonError) =
   ## Emit an error placeholder — `(null "<diagnostic>")` — in the value slot the
@@ -266,7 +273,7 @@ proc parseValue(p: var JsonParser; t: var JsonTree; mode: LineInfoMode; file: Fi
         # an unsigned atom keeps the value exact.
         t.buf.addUIntLit uint64(u)
       else:
-        # Integer literal outside the uint64 range: the standard JSON fallback
+        # Integer literal outside the int64..uint64 range: the standard JSON fallback
         # is to keep it as a (lossy) float atom rather than aborting the parse.
         var f: BiggestFloat = 0.0
         discard parseBiggestFloat(p.a, f)
@@ -330,9 +337,7 @@ proc parseInto(stream: Stream; filename: string; lineInfo: LineInfoMode;
     # the document, so the document is one error placeholder, as when the
     # file cannot be opened.
     t.buf.shrink start
-    t.buf.openTag JKNull.tagId
-    t.buf.addStrLit filename & " Error: cannot read from file"
-    t.buf.closeTag()
+    emitError(t, filename & " Error: cannot read from file")
   elif p.tok != tkEof:
     # Trailing input after the document (`[1] [2]`, `{} x`): recorded as a
     # second top-level error node, which `errorMsg(tree)` looks at but `root`
@@ -367,9 +372,7 @@ proc parseFile*(filename: string;
   result = createJsonTree(sharedPool)
   var fs = newFileStream(filename, fmRead)
   if fs == nil:
-    result.buf.openTag JKNull.tagId
-    result.buf.addStrLit filename & " Error: cannot open file"
-    result.buf.closeTag()
+    emitError(result, filename & " Error: cannot open file")
   else:
     parseInto(fs, filename, lineInfo, result, rawIntegers, rawFloats)
 
@@ -588,25 +591,35 @@ proc `{}`*(t: var JsonTree; key: string): JsonNode =
 
 # ── Pretty-print ─────────────────────────────────────────────────────────────
 
+func addEscaped(s: var string; c: char) {.inline.} =
+  case c
+  of '\L': s.add "\\n"
+  of '\b': s.add "\\b"
+  of '\f': s.add "\\f"
+  of '\t': s.add "\\t"
+  of '\r': s.add "\\r"
+  of '"':  s.add "\\\""
+  of '\\': s.add "\\\\"
+  else:
+    # RFC 8259 section 7: every control character must be escaped.
+    const Hex = "0123456789abcdef"
+    s.add "\\u00"
+    s.add Hex[ord(c) shr 4]
+    s.add Hex[ord(c) and 15]
+
 func escapeJsonUnquoted*(s: string; result: var string) =
   ## Appends `s` to `result` as the body of a JSON string, without quotes,
   ## with the characters JSON requires escaped.
-  for c in s:
-    case c
-    of '\L': result.add "\\n"
-    of '\b': result.add "\\b"
-    of '\f': result.add "\\f"
-    of '\t': result.add "\\t"
-    of '\r': result.add "\\r"
-    of '"':  result.add "\\\""
-    of '\\': result.add "\\\\"
-    of '\x00'..'\x07', '\v', '\x0E'..'\x1F':
-      # RFC 8259 section 7: every control character must be escaped.
-      const HexDigits = "0123456789abcdef"
-      result.add "\\u00"
-      result.add HexDigits[ord(c) shr 4]
-      result.add HexDigits[ord(c) and 15]
-    else:    result.add c
+  var start = 0
+  for i in 0 ..< s.len:
+    let c = s[i]
+    if c == '"' or c == '\\' or ord(c) < 0x20:
+      if i > start:
+        result.add toOpenArray(s, start, i - 1)
+      addEscaped(result, c)
+      start = i + 1
+  if start < s.len:
+    result.add toOpenArray(s, start, s.len - 1)
 
 func escapeJsonUnquoted*(s: string): string =
   ## Returns `s` as the body of a JSON string, without quotes.
@@ -631,12 +644,9 @@ proc emitUgly(c: var JsonNode; r: var string) =
   of UIntLit:  r.addInt uintVal(c); c.inc
   of FloatLit:
     let f = floatVal(c)
-    # JSON has no number for NaN and the infinities: as in Nim 2, they are
-    # written as the strings "nan", "inf" and "-inf"
+    # JSON has no number for NaN or the infinities: emit `null`, as `JSON.stringify` does.
     if f - f == 0.0: r.addFloat f
-    elif f != f: r.add "\"nan\""
-    elif f > 0.0: r.add "\"inf\""
-    else: r.add "\"-inf\""
+    else: r.add "null"
     c.inc
   of StrLit:   escapeJson(strVal(c), r); c.inc
   of TagLit:
@@ -749,13 +759,13 @@ proc toJson*[T](x: T; opts = JsonOptions()): JsonTree =
 # The message is built out of line so that the readers, instantiated once
 # per type, carry only a call and the `raise`.
 
-func setReadError(opts: var JsonOptions; what, detail: string) =
+func setReadError(opts: var JsonOptions; what: string; detail = "") {.noinline.} =
   opts.readError = what & detail
 
-func setExpectError(opts: var JsonOptions; c: JsonNode; what: string) =
+func setExpectError(opts: var JsonOptions; c: JsonNode; what: string) {.noinline.} =
   opts.readError = "expected " & what & ", found " & $kind(c)
 
-template fail(opts: var JsonOptions; what, detail: string) =
+template fail(opts: var JsonOptions; what: string; detail = "") =
   setReadError(opts, what, detail)
   raise ValueError
 
@@ -763,21 +773,26 @@ template expect(opts: var JsonOptions; c: JsonNode; what: string) =
   setExpectError(opts, c, what)
   raise ValueError
 
-proc fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
+func fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
   ## A value outside `T`'s range raises instead of wrapping around.
   case rawKind(c)
   of IntLit:
     let v = intVal(c)
-    when uint64(high(T)) > uint64(high(int64)):
+    when T is SomeUnsignedInt:
       if v < 0: fail(opts, "out of range for ", $T)
+      let u = uint64(v)
+      if u < uint64(low(T)) or u > uint64(high(T)): fail(opts, "out of range for ", $T)
+      result = T(u)
     else:
       if v < int64(low(T)) or v > int64(high(T)): fail(opts, "out of range for ", $T)
-    result = T(v)
+      result = T(v)
   of UIntLit:
     let u = uintVal(c)
     when T is SomeUnsignedInt:
       if u < uint64(low(T)) or u > uint64(high(T)): fail(opts, "out of range for ", $T)
       result = T(u)
+    elif int64(high(T)) < 0:
+      fail(opts, "out of range for ", $T)
     else:
       if u > uint64(high(T)): fail(opts, "out of range for ", $T)
       let v = int64(u)
@@ -787,24 +802,13 @@ proc fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOp
     expect(opts, c, "int")
   c.inc
 
-proc nonFinite(c: JsonNode; opts: var JsonOptions): float64 {.raises.} =
-  ## The strings `$` writes for NaN and the infinities.
-  result = 0.0
-  if rawKind(c) != StrLit: expect(opts, c, "number")
-  let s = strVal(c)
-  if s == "nan": result = NaN
-  elif s == "inf": result = Inf
-  elif s == "-inf": result = NegInf
-  else: expect(opts, c, "number")
-
-proc fromJson*[T: SomeFloat](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
-  ## Also reads an integer, and the strings `"nan"`, `"inf"` and `"-inf"`
-  ## that `$` writes for non-finite values.
+func fromJson*[T: SomeFloat](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
+  ## Also reads an integer.
   case rawKind(c)
   of FloatLit: result = T(floatVal(c))
   of IntLit:   result = T(intVal(c))
   of UIntLit:  result = T(uintVal(c))
-  else:        result = T(nonFinite(c, opts))
+  else:        expect(opts, c, "number")
   c.inc
 
 proc fromJson*(c: var JsonNode; t: typedesc[string]; opts: var JsonOptions): string {.raises.} =
@@ -879,7 +883,7 @@ proc fromJson*[O: object](c: var JsonNode; t: typedesc[O]; opts: var JsonOptions
         while not found and m.hasMore: found = readField(m, name, f, opts)
       if found: c.skip               # one member per field; what is left is extra
       elif not opts.allowMissingKeys: fail(opts, "missing member: ", name)
-    if c.hasMore and not opts.allowExtraKeys: fail(opts, "extra member", "")
+    if c.hasMore and not opts.allowExtraKeys: fail(opts, "extra member")
     while c.hasMore: c.skip
 
 proc fromJson*[T](t: var JsonTree; tt: typedesc[T]; opts = JsonOptions()): T {.raises.} =
@@ -888,6 +892,7 @@ proc fromJson*[T](t: var JsonTree; tt: typedesc[T]; opts = JsonOptions()): T {.r
   t.readError = ""
   var c = t.root
   var o = opts
+  o.readError = ""
   try:
     result = fromJson(c, T, o)
   except ErrorCode as e:

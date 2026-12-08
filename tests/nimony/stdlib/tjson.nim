@@ -95,12 +95,18 @@ proc main() {.raises.} =
 
   block exported_escaping:
     check escapeJson(""), "\"\""
+    check escapeJson("plain"), "\"plain\""
     check escapeJson("a\"b\\c\L\t\x01"), "\"a\\\"b\\\\c\\n\\t\\u0001\""
     # from Nim's tests/stdlib/tjson.nim
     check escapeJsonUnquoted("\10Foo🎃barÄ"), "\\nFoo🎃barÄ"
     check escapeJsonUnquoted("\0\7\20"), "\\u0000\\u0007\\u0014"
     check escapeJson("\10Foo🎃barÄ"), "\"\\nFoo🎃barÄ\""
     check escapeJson("\0\7\20"), "\"\\u0000\\u0007\\u0014\""
+    var buf = "p:"
+    escapeJsonUnquoted("a\rb", buf)
+    buf.add ","
+    escapeJson("x\f\"", buf)
+    check buf, "p:a\\rb,\"x\\f\\\"\""
     var back = parseJson(escapeJson("a\"b\\c\L\t\x01"))
     check $back, "\"a\\\"b\\\\c\\n\\t\\u0001\""
 
@@ -225,7 +231,6 @@ proc main() {.raises.} =
     var normal = parseJson("18446744073709551615")
     check kind(normal.root), JInt
     check $normal, "18446744073709551615"
-
 
     var line = parseJson("18446744073709551615", "raw.json", KeepLineInfo,
                          nil, rawIntegers = true)
@@ -364,37 +369,92 @@ proc main() {.raises.} =
     var back = parseJson(s)
     let m = fromJson(back, Numbers)
     check m.i8, n.i8
+    check m.i16, n.i16
+    check m.i32, n.i32
     check m.i64, n.i64
+    check m.u, n.u
+    check m.u8, n.u8
+    check m.u16, n.u16
     check m.u32, n.u32
     check m.u64, n.u64
     check m.f32, n.f32
+    check m.f64, n.f64
     check m.nat, n.nat
     check m.r, n.r
+    check m.us[0], n.us[0]
     check m.us[1], n.us[1]
     check m.o.get(0), -5'i32
 
+    # Direct tree round-trip (UIntLit -> unsigned/signed/float & getInt/getFloat)
+    let direct = fromJson(t, Numbers)
+    check direct.u64, n.u64
+    check direct.i8, n.i8
+    var uSmall = toJson(5'u8)
+    check getInt(uSmall.root), 5'i64
+    check getFloat(uSmall.root), 5.0
+    check fromJson(uSmall, int8), 5'i8
+    check fromJson(uSmall, float32), 5.0'f32
+    var uZero = toJson(0'u8)
+    var uZeroErr = ""
+    try: discard fromJson(uZero, range[1..5])
+    except ErrorCode: uZeroErr = errorMsg(uZero)
+    check uZeroErr, "out of range for 1..5"
+    var uMax = parseJson("18446744073709551615")
+    check fromJson(uMax, float) > 1.8e19, true
+
+    # Boundary values: low(int64) - 1 -> JFloat, high(int64), 2^63
+    var belowMin = parseJson("-9223372036854775809")
+    check kind(belowMin.root), JFloat
+    var maxSigned = parseJson("9223372036854775807")
+    check fromJson(maxSigned, int64), high(int64)
+    var pow2_63 = parseJson("9223372036854775808")
+    check fromJson(pow2_63, uint64), 9223372036854775808'u64
+
+    # Negative-only and unsigned subranges
+    type NegRange = range[-10 .. -1]
+    var negOk = parseJson("-5")
+    check fromJson(negOk, NegRange), NegRange(-5)
+    var uRangeOk = parseJson("3")
+    check fromJson(uRangeOk, range[1'u8..5'u8]), range[1'u8..5'u8](3)
+
   block numbers_out_of_range:
     # Values outside the target type raise instead of wrapping around.
+    type NegRange = range[-10 .. -1]
     check failure("200", int8), "out of range for int8"
     check failure("-1", uint8), "out of range for uint8"
     check failure("-1", uint64), "out of range for uint64"
+    check failure("9223372036854775808", int64), "out of range for int"
     check failure("18446744073709551615", int64), "out of range for int"
     check failure("9", range[1..5]), "out of range for 1..5"
-    check failure("-1", Natural), "out of range for 0..9223372036854775807"
+    check failure("0", NegRange), "out of range for -10..-1"
+    check failure("-11", NegRange), "out of range for -10..-1"
+    check failure("18446744073709551615", NegRange), "out of range for -10..-1"
+    var uZeroNeg = toJson(0'u)
+    var uZeroNegErr = ""
+    try: discard fromJson(uZeroNeg, NegRange)
+    except ErrorCode: uZeroNegErr = errorMsg(uZeroNeg)
+    check uZeroNegErr, "out of range for -10..-1"
+    check failure("0", range[1'u8..5'u8]), "out of range for 1..5"
+    check failure("6", range[1'u8..5'u8]), "out of range for 1..5"
+    check failure("-1", Natural), "out of range for 0.." & $high(int)
     check failure("1.5", int), "expected int, found JFloat"
     check failure("\"x\"", float32), "expected number, found JString"
 
   block non_finite_floats:
-    # JSON has no NaN or infinity: they travel as strings, as in Nim 2.
-    for x in [Inf, NegInf]:
+    # JSON has no NaN or infinity: `$` writes `null`, as `JSON.stringify` does,
+    # so `parseJson($toJson(x))` always produces valid JSON.
+    for x in [NaN, Inf, NegInf]:
       var t = toJson(x)
+      check $t, "null"
       var back = parseJson($t)
       check hasError(back), false
-      check fromJson(back, float), x
-    var nan = toJson(NaN)
-    check $nan, "\"nan\""
-    let y = fromJson(nan, float32)
+      check kind(back.root), JNull
+      check fromJson(back, Opt[float]).isNone, true
+    var nan32 = toJson(float32(NaN))
+    check $nan32, "null"
+    let y = fromJson(nan32, float32)
     check y != y, true
+    check failure("null", float32), "expected number, found JNull"
 
   block reader_without_reason:
     # A user reader that raises without a reason still leaves one on the tree.
