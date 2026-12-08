@@ -470,6 +470,16 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
+const
+  ValueExprs = {InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX, NotX, NegX,
+    SizeofX, AlignofX, OffsetofX, AconstrX, BracketX, CurlyX, SetconstrX,
+    AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
+    EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
+    LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
+    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX, SufX}
+    ## Expressions that produce a value, never a location: they cannot be
+    ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
+
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
   let n = skipToRoot(c, n)
@@ -506,7 +516,7 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
     else:
       result = false
   elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
-       n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} or
+       n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} + ValueExprs or
        (n.exprKind in CallKinds and
         (not callReturnsLocation(c, n) or callIsReadonlyView(c, n)))):
     result = true
@@ -2319,16 +2329,6 @@ proc trStringConcatChain(c: var Context; n: var Cursor) =
       c.dest.add u
   c.dest.addSymUse s, info
   c.dest.addParRi()
-
-const
-  ValueExprs = {InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX, NotX, NegX,
-    SizeofX, AlignofX, OffsetofX, AconstrX, BracketX, CurlyX, SetconstrX,
-    AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
-    EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
-    LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
-    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX, SufX}
-    ## Expressions that produce a value, never a location: they cannot be
-    ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
 
 proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cursor)) =
   case n.kind
