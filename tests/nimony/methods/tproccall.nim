@@ -120,3 +120,11 @@ proc callWith(f: proc (x: Parent) {.nimcall.}; x: Parent) = f(x)
 let mv: proc (x: Parent) {.nimcall.} = m
 mv(Child())
 callWith(m, Child())
+
+# A `procCall` statement whose callee or argument is itself a call binds that
+# call first (llms#593).
+func plusOne(x: int): int = x + 1
+proc show(x: int) = echo x
+
+procCall getFn()()
+procCall show(plusOne(1))
