@@ -239,10 +239,20 @@ proc coroHelperName*(routineSym: SymId; tag, fallbackSuffix: string): SymId =
   ## preserves an intermediate `I<hash>` segment: two instantiations of one
   ## generic (`gen.12.Iaaaa.mod`, `gen.12.Ibbbb.mod`) would otherwise share
   ## the stem `gen.12` and collide on every helper name.
+  ##
+  ## The `init` wrapper is the routine's address — what a proc value, a vtable
+  ## slot or a caller names — so for an instantiation it carries the
+  ## routine's key: every module that has the instance names the same
+  ## wrapper and DCE merges the copies, as it merges the routine itself.
   let owning = pool.symModule(routineSym)
   let module = if owning.len > 0: owning else: fallbackSuffix
-  result = pool.symId(
-    derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
+  if tag == "init" and pool.symIsInstantiation(routineSym):
+    let s = pool.sym(routineSym)
+    result = pool.symId(pool.strings[s.name] & "`" & tag, s.disamb, module,
+                        pool.strings[s.dedup])
+  else:
+    result = pool.symId(
+      derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
 
 proc coroTypeForProc*(c: Context; procId: SymId): SymId =
   coroHelperName(procId, "coro", c.thisModuleSuffix)
