@@ -892,16 +892,88 @@ proc emitPopcountNeon(g: var CodeGen; dst: Reg; bits: int) =
     g.emFReg(f, 64)
   g.fmovToGpr(dst, f, bits)
 
+proc emitClz32Sw(g: var CodeGen; dst, scratch, mask: Reg) =
+  ## `dst = clz32(dst)` without Zbb. Smear every bit below the highest set bit
+  ## down to bit 0, invert the word, and count the zeroes that are now ones.
+  ## `x == 0` is undefined in the C builtin and yields 32 here.
+  for shift in [1, 2, 4, 8, 16]:
+    g.binImm3(LsrA64, scratch, dst, shift)
+    g.binReg3(OrrA64, dst, dst, scratch)
+  g.binImm(EorA64, dst, -1)
+  g.emitPopcountSw(dst, scratch, mask, 32)
+
+proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
+  ## `__builtin_clz`/`__builtin_clzll`, a call-like leaf. AArch64 and Cortex-M
+  ## have `clz` directly. RV32 uses it under Zbb and a SWAR fallback on the
+  ## baseline, where the instruction does not exist.
+  let sw = g.md.arch == Rv32 and Zbb notin g.md.caps
+  let arg = g.md.intArgRegs[0]
+  let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
+  if bits == 64 and wordBits() == 32:
+    # A 64-bit operand is two words. If the high word is nonzero its CLZ is the
+    # answer; otherwise the low word's CLZ is the remaining part. This is a
+    # branch diamond, not a conditional select: Zicond is not baseline RV32.
+    let high = g.md.intArgRegs[1]
+    let scratch = g.md.intArgRegs[2]
+    let mask = g.md.intArgRegs[3]
+    let wide = g.wideValueSlot(argCurs[0])
+    g.releaseArgDest(arg, argSym)
+    g.releaseStaleName(high)
+    g.releaseStaleName(scratch)
+    g.releaseStaleName(mask)
+    g.wideLoad(arg, wide, 0)
+    g.wideLoad(high, wide, 1)
+    g.releaseStaleName(arg)
+    g.releaseStaleName(high)
+    let lHighZero = g.freshLabel()
+    let lDone = g.freshLabel()
+    g.ab.tree CmpA64: (g.emReg high; g.ab.intLit 0)
+    g.emBr(BeqA64, lHighZero)
+    if sw:
+      g.emitClz32Sw(high, scratch, mask)
+      g.movReg(arg, high)
+    else:
+      g.ab.tree ClzA64: (g.emReg arg; g.emReg high; g.ab.intLit 32)
+    g.emBr(BA64, lDone)
+    g.emLab(lHighZero)
+    if sw:
+      g.emitClz32Sw(arg, scratch, mask)
+    else:
+      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit 32)
+    g.binImm(AddA64, arg, 32)
+    g.emLab(lDone)
+  else:
+    let scratch = g.md.intArgRegs[1]
+    let mask = g.md.intArgRegs[2]
+    g.releaseArgDest(arg, argSym)
+    var aD = regLoc(arg, ScalarSlot)
+    g.emitValue(argCurs[0], aD)
+    if aD.kind != InReg or aD.r != arg:
+      g.place(aD, arg)
+    g.unbindTemp(arg)
+    g.releaseStaleName(arg)
+    if sw:
+      g.releaseStaleName(scratch)
+      g.releaseStaleName(mask)
+      g.emitClz32Sw(arg, scratch, mask)
+    else:
+      g.ab.tree ClzA64: (g.emReg arg; g.emReg arg; g.ab.intLit bits)
+  if g.md.intRetReg != arg:
+    g.movReg(g.md.intRetReg, arg)
+
 proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
-  ## A GCC bit builtin lowered inline. The only ones nimony's stdlib reaches
-  ## are `__builtin_popcount` and `__builtin_popcountll` (the `countBits32`/
-  ## `countBits64` pair in `countbits_impl`). The argument is placed in the
-  ## normal integer-argument register and the result left in `intRetReg`.
+  ## A GCC bit builtin lowered inline. Popcount is the path nimony's stdlib
+  ## reaches (`countBits32`/`countBits64` in `countbits_impl`); clz is here for
+  ## C-builtin compatibility. The argument is placed in the normal
+  ## integer-argument register and the result left in `intRetReg`.
   let bits =
     case builtin
-    of "__builtin_popcount": 32
-    of "__builtin_popcountll": 64
+    of "__builtin_popcount", "__builtin_clz": 32
+    of "__builtin_popcountll", "__builtin_clzll": 64
     else: raiseAssert "arkham a64n: bit builtin not yet implemented: " & builtin
+  if builtin in ["__builtin_clz", "__builtin_clzll"]:
+    g.emitClzBuiltin(argCurs, bits)
+    return
   let arg = g.md.intArgRegs[0]
   let scratch = g.md.intArgRegs[1]
   let mask = g.md.intArgRegs[2]
@@ -4578,6 +4650,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
   of ClzPinnedOp, ClzOp:
+    if g.md.arch == Rv32 and Zbb notin g.md.caps:
+      lengError c, "`" & IntrinsicNames[tgt.op] &
+        "` on RV32 requires the Zbb extension; pass --feature:zbb"
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)

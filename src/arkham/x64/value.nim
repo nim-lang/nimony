@@ -623,6 +623,13 @@ proc emitBitBuiltin(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
     g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 64)
   of "__builtin_popcount":
     g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 32)
+  of "__builtin_clzll", "__builtin_clz":
+    # BSR gives the index of the highest set bit; CLZ is (W-1) - BSR, which for
+    # a power-of-two W is BSR xor (W-1). The same lowering as ClzOp, including
+    # the C `x == 0` undefined case.
+    let bits = if builtin == "__builtin_clzll": 64 else: 32
+    g.ab.tree BsrX64: (g.emReg RAX; g.emReg ar)
+    g.ab.tree XorX64: (g.emReg RAX; g.ab.intLit(bits - 1))
   else:
     raiseAssert "arkham x64n: bit builtin not yet implemented: " & builtin
 

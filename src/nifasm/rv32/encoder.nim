@@ -231,6 +231,12 @@ proc emitCpop*(dest: var Bytes; rd, rs1: Register) =
   ## opcode with funct3=1 and the fixed immediate 0x602, not as an R-type word.
   dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x602)
 
+proc emitClz*(dest: var Bytes; rd, rs1: Register) =
+  ## Zbb `clz rd, rs1`: the same OP-IMM encoding as `cpop`, with the fixed
+  ## immediate 0x600. RV32 has no 64-bit register form; a 64-bit operand is
+  ## split by the caller.
+  dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x600)
+
 # ── RV32I: register-register ALU ────────────────────────────────────────────
 
 proc emitAdd*(dest: var Bytes; rd, rs1, rs2: Register) =

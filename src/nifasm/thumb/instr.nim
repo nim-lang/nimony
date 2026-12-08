@@ -385,6 +385,26 @@ proc genInstM(n: var Cursor; ctx: var GenContext) =
       ctx.loadToRegM(sr, sOp, start)
     emitter(ctx.buf.data, dr, sr)
 
+  template unaryWidth(emitter: untyped) {.untyped.} =
+    ## The shared `clz`/`rbit`/`rev` rows carry an operand width for AArch64.
+    ## Cortex-M registers are 32 bits, so consume and validate it instead of
+    ## leaving the width token for the statement parser to trip over.
+    inc n
+    let d = parseDestM(n, ctx)
+    let sOp = parseOperandM(n, ctx)
+    if n.kind != IntLit:
+      error("instruction requires a width operand (32)", start)
+    let width = int(getInt(n)); inc n
+    if width != 32:
+      error("Cortex-M supports 32-bit operands only", start)
+    let dr = regOfM(d, "destination", start)
+    var sr: thumb2.Register
+    if sOp.kind == okReg: sr = sOp.reg
+    else:
+      sr = ctx.scratchM(dr)
+      ctx.loadToRegM(sr, sOp, start)
+    emitter(ctx.buf.data, dr, sr)
+
   template loadStore(width: thumb2.MemWidth; loading: bool; signExt: bool) =
     ## The template parameters are deliberately NOT called `isLoad`/`signed`:
     ## those are the encoder's own parameter names, and a template argument of
@@ -553,9 +573,9 @@ proc genInstM(n: var Cursor; ctx: var GenContext) =
   of UdivM: bin3(thumb2.emitUdiv)
   of NegM: unary(thumb2.emitNeg)
   of MvnM: unary(thumb2.emitMvn)
-  of ClzM: unary(thumb2.emitClz)
-  of RbitM: unary(thumb2.emitRbit)
-  of RevM: unary(thumb2.emitRev)
+  of ClzM: unaryWidth(thumb2.emitClz)
+  of RbitM: unaryWidth(thumb2.emitRbit)
+  of RevM: unaryWidth(thumb2.emitRev)
   of UxtbM: unary(thumb2.emitUxtb)
   of SxtbM: unary(thumb2.emitSxtb)
   of UxthM: unary(thumb2.emitUxth)

@@ -826,6 +826,19 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
     let dst = parseDestRv(n, ctx)
     let src = parseOperandRv(n, ctx)
     rv.emitCpop(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
+  of ClzRv:
+    # `(clz D S N)` — Zbb count leading zeros. The N operand is shared with the
+    # A64/M-instruction row; RV32 has only the 32-bit form and no 64-bit
+    # registers, so a wider request is refused rather than silently narrowed.
+    inc n
+    let dst = parseDestRv(n, ctx)
+    let src = parseOperandRv(n, ctx)
+    if n.kind != IntLit:
+      error("clz requires a width operand (32 or 64)", n)
+    let width = int(getInt(n)); inc n
+    if width != 32:
+      error("RV32 clz supports 32-bit operands only", n)
+    rv.emitClz(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
   of AddRv, AddwRv:   alu2Rv(n, ctx, aAdd)
   of SubRv, SubwRv:   alu2Rv(n, ctx, aSub)
   of MulRv, MulwRv:   alu2Rv(n, ctx, aMul)

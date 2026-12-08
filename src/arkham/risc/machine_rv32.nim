@@ -206,9 +206,13 @@ let
       #   pairing nothing here does yet.
       # NOT `SubwordExtend`: RV32I has no `sext.b`/`zext.h` (that is Zbb), so an
       #   extend is the shift pair, as on AArch64.
-      # NOT `BitScanOps`: `clz`/`rbit`/`rev` are Zbb too.
-      # NOT `Zbb`: cpop is also Zbb. It becomes legal only in the opt-in variant
-      #   below, never in the baseline RV32IMAFD model.
+      # NOT `BitScanOps`: `rbit`/`rev` are Zbb too, and the `.assembler`
+      #   rows are all-or-nothing. The C `__builtin_clz` path selects `clz`
+      #   directly under Zbb, uses a SWAR fallback on the baseline, and splits
+      #   a 64-bit operand itself.
+      # NOT `Zbb`: cpop and clz are also Zbb. They become legal only in the
+      #   opt-in variant below, never in the baseline RV32IMAFD model. The
+      #   baseline software clz sequence deliberately does not set this cap.
       # NOT `FloatConvert`: the precision convert is spelled `fcvt.s.d`, which is
       #   not the `(fcvt …)` row AArch64 uses. A tag for it is outstanding.
       # NOT `SimdVector`: the V extension is not baseline and would not share

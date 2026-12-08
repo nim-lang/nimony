@@ -1035,8 +1035,10 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                           "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
           # GCC bit builtin (count-trailing/leading-zeros, popcount, byte-swap):
           # lowered inline to a native bit instruction — no libc/extproc. See
-          # genBitBuiltin. (nimony's `firstSetBit`/`countTrailingZeroBits` reach
-          # `ctz64` ⇒ `__builtin_ctzll` ⇒ a single `bsf`.)
+          # `emitBitBuiltin`. (nimony's `firstSetBit`/`countTrailingZeroBits`
+          # reach `ctz64` ⇒ `__builtin_ctzll` ⇒ a single `bsf`; clz and clzll
+          # share the path, splitting a 64-bit operand on 32-bit targets and
+          # using a SWAR fallback on baseline RV32.)
           result.callTarget[pname] = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:

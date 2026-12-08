@@ -45,7 +45,7 @@ Options:
                            (repeatable). `--os:x` and `--cpu:x` imply the fact
                            `x`; Nimony passes the rest (`posix`, `bsd`, ...)
   --feature:zbb            RV32 only: the target implements the Zbb extension, so
-                           Arkham may use instructions such as `cpop`. Baseline
+                           Arkham may use instructions such as `cpop` and `clz`. Baseline
                            embedded/riscv32 remains RV32IMAFD
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and

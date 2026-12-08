@@ -346,8 +346,8 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    strict = false; zbb = false): string =
   ## Compile a parsed Leng module to RV32IMAFD asm-NIF, which nifasm's `riscv32`
   ## target assembles into a bare-metal firmware image. `zbb` enables the
-  ## optional Zbb instructions (currently `cpop`); the default stays the
-  ## RV32IMAFD baseline.
+  ## optional Zbb instructions (currently `cpop` and `clz`); the default stays
+  ## the RV32IMAFD baseline.
   ##
   ## The same emitter again, driven by a fourth machine model — which is what the
   ## whole `risc/` directory exists to make possible. 75 of the mnemonics it

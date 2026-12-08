@@ -24,8 +24,11 @@ in `tester.nim` beside the pass.
 
 `tester.rv32ZbbTests` compiles the shared popcount fixture twice: the baseline
 RV32IMAFD run must emit the SWAR fallback, while `--feature:zbb` must select
-`cpop` and is run under `-cpu rv32,zbb=on`. Zbb is opt-in because the baseline
-target does not promise it.
+`cpop` and is run under `-cpu rv32,zbb=on`. It then compiles the shared
+`clz_builtins` fixture: baseline must use the SWAR fallback, while
+`--feature:zbb` must select `clz` for both the 32-bit form and the high/low
+split of the 64-bit form. Both runs must return the same result. Zbb is opt-in
+because the baseline target does not promise it.
 
 ## 126 of 130 shared, plus 4 RV32-native — and nothing left unsupported
 
