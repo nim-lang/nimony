@@ -2014,8 +2014,16 @@ proc methodThunk(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): 
   ## to `p`; `vtables` dispatches that call. One per method and module.
   result = c.methodThunks.getOrDefault(p)
   if result == SymId(0):
-    result = pool.symId("`cthunk." & $c.counter & "." & c.thisModuleSuffix)
-    inc c.counter
+    # A method value: named after the method and keyed by what tells it
+    # apart from a same-named one (its module, or its instance key), the
+    # way a generic instance is keyed under its `name.disamb`. Every module
+    # derives the same name, so DCE merges the copies (`dce2`) and the
+    # value is one routine program-wide, as `==` requires.
+    let s = pool.sym(p)
+    let key = if pool.symIsInstantiation(p): pool.strings[s.dedup]
+              else: "I" & pool.symModule(p)
+    result = pool.symId(pool.strings[s.name] & "`mthunk", s.disamb,
+                        c.thisModuleSuffix, key)
     c.methodThunks[p] = result
     var decl = createTokenBuf(32)
     let (params, retType) = thunkHead(c, decl, result, origTyp, info, withEnv = false)
