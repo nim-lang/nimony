@@ -1316,6 +1316,9 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # arithmetic: its operands are expressions, and a nested checked
       # operation in one of them is an `(expr (stmts ...) tmp)` to hoist.
       trStmtCall c, dest, n
+    elif n.exprKind == ProccallX:
+      # a call without a statement twin: bind its operand calls like `trStmtCall`
+      trStmtCall c, dest, n
     else:
       takeTree dest, n
   of PragmaxS:

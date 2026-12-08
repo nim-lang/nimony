@@ -482,11 +482,11 @@ func `==`*[T: tuple|object](x, y: T): bool =
 func `==`*[T: Equatable](x, y: seq[T]): bool =
   ## Generic equals operator for sequences: relies on a equals operator for
   ## the element type `T`.
-  if y.rawData == x.rawData:
-    return true
-
   if x.len != y.len:
     return false
+
+  if y.rawData == x.rawData:
+    return true
 
   for i in 0 ..< x.len:
     if x[i] != y[i]:

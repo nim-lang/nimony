@@ -1573,6 +1573,11 @@ proc semContinue(c: var SemContext; dest: var TokenBuf; it: var Item) =
       wantDot c, dest, it.n, "`continue` cannot have a label"
   producesNoReturn c, dest, info, it.typ
 
+const NestedExportErr = "only toplevel declarations can be exported"
+
+proc isNestedExport(c: var SemContext; n: Cursor): bool =
+  n.isIdent and pool.strings[n.strId] == "x" and c.currentScope.kind != ToplevelScope
+
 proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): bool =
   result = false
   if n.isDotToken:
@@ -1580,7 +1585,7 @@ proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): b
     inc n
   elif n.isIdent and pool.strings[n.strId] == "x":
     if c.currentScope.kind != ToplevelScope:
-      buildErr c, dest, n.info, "only toplevel declarations can be exported"
+      buildErr c, dest, n.info, NestedExportErr
     else:
       result = true
       dest.addSubtree n
@@ -6134,6 +6139,10 @@ proc semNewref(c: var SemContext; dest: var TokenBuf; it: var Item) =
   commonType c, dest, it, exprStart, expected
 
 proc buildDefaultTuple(c: var SemContext; dest: var TokenBuf; typ: Cursor; info: NifLineInfo) =
+  if typ.typeKind == TypekindT:
+    # the type class `tuple` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $typ.childCursor.typeKind
+    return
   dest.addParLe(TupconstrX, info)
   dest.addSubtree typ
   var currentField = typ
@@ -6161,8 +6170,13 @@ proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.n.into:
     it.typ = semLocalType(c, dest, it.n)
     dest.shrink exprStart
+  if it.typ.typeKind == TypekindT:
+    # the type class `distinct` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $it.typ.childCursor.typeKind
+    commonType c, dest, it, exprStart, expected
+    return
   var isDistinct = false
-  let srcBase = skipDistinct(it.typ, isDistinct)
+  let srcBase = distinctBase(it.typ, isDistinct)
 
   dest.addParLe(DconvX, info)
   dest.addSubtree it.typ
@@ -6580,8 +6594,8 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     it.n = x.n
 
     var isDistinct = false
-    let destBase = skipDistinct(destType, isDistinct)
-    let srcBase = skipDistinct(x.typ, isDistinct)
+    let destBase = distinctBase(destType, isDistinct)
+    let srcBase = distinctBase(x.typ, isDistinct)
     if not isDistinct and not sameTrees(destBase, srcBase):
       shrink dest, beforeExpr
       c.buildErr dest, info, "`dconv` operation only valid for type conversions involving `distinct` types"
@@ -6660,11 +6674,15 @@ proc semProccall(c: var SemContext; dest: var TokenBuf; it: var Item) =
   if not n.isIntLit:
     semCall c, dest, it, {}
     return
+  skip n  # the magic's marker, `n` is at the checked operand
+  if n.exprKind notin CallKinds - {ProccallX}:
+    c.buildErr dest, it.n.info, "`procCall` expects a call of a proc or method", n
+    skip it.n
+    return
   let info = it.n.info
   var callBuf = createTokenBuf(16)
   it.n.into:  # skip (proccall
     skip it.n  # the magic's marker
-    assert it.n.exprKind in CallKinds - {ProccallX}
     callBuf.addParLe(ProccallX, info)
     it.n.into:  # skip inner (call
       while it.n.hasMore:
@@ -6715,7 +6733,7 @@ proc semTableConstructor(c: var SemContext; dest: var TokenBuf; it: var Item; fl
 
 proc semDefer(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
-  if c.currentScope.kind == ToplevelScope:
+  if c.routine.kind == NoSym:
     buildErr c, dest, info, "defer statement not supported at top level"
     skip it.n
     it.typ = c.types.voidType

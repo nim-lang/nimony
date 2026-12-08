@@ -40,4 +40,25 @@ proc main =
 
 main()
 
+# Two seqs of a zero-size element type each hold a 0-byte block. The allocator
+# gave every 0-byte block one shared cell, so a foreign thread freeing both
+# linked that cell into the owner's shared free list twice, as a cycle: the
+# owner's next allocation walked it forever.
+type Empty = object
+
+var a, b: seq[Empty]
+
+proc freer(arg: pointer) {.nimcall.} =
+  a = @[]
+  b = @[]
+
+a = newSeq[Empty](3)
+b = newSeq[Empty](4)
+var t {.noinit.}: RawThread
+try: create(t, freer, nil)
+except: quit "cannot create thread"
+join t
+let c = newSeq[Empty](5)
+echo a.len, " ", b.len, " ", c.len
+
 {.feature: "assumeSync".}  # test program: globals shared freely

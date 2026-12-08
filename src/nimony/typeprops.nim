@@ -574,27 +574,34 @@ proc getTypeSection*(s: SymId): TypeDecl =
   assert res.status == LacksNothing, "could not load type declaration: " & pool.symString(s)
   result = asTypeDecl(res.decl)
 
-proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## The type a `distinct` chain (through aliases) is based on. A named base
+  ## stays its symbol, so the result can be emitted as a type.
   # XXX Consider generic types here and construct `DistinctType[Params...]` for these!
-  var n = n
+  result = n
   var i = 0
   while i < 10:
-    n = skipModifier(n)
-    if n.isSymbol:
-      let section = getTypeSection(n.symId)
-      if section.kind == TypeY:
-        let s = n
-        n = section.body
-        if n.typeKind == DistinctT:
-          isDistinct = true
-          inc n
-        elif n.typeKind == ObjectT:
-          n = s
-          break
-      inc i
-    else:
+    result = skipModifier(result)
+    if not result.isSymbol: break
+    let section = getTypeSection(result.symId)
+    if section.kind != TypeY: break
+    var body = section.body
+    if body.typeKind == DistinctT:
+      isDistinct = true
+      inc body
+    elif not body.isSymbol:
       break
-  result = n
+    result = body
+    inc i
+
+proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## Like `distinctBase`, but a named base other than an object is replaced
+  ## by its body (an enum's `(enum ...)`), for comparing type kinds.
+  result = distinctBase(n, isDistinct)
+  if result.isSymbol:
+    let section = getTypeSection(result.symId)
+    if section.kind == TypeY and section.body.typeKind != ObjectT:
+      result = section.body
 
 func isAtomTypeclass(n: TypeCursor): bool {.inline.} =
   var n = n

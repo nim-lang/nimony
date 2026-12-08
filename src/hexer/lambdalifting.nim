@@ -160,6 +160,8 @@ type
       ## IR has no `(expr …)`. `treStmt` splices them in.
     thunks: Table[SymId, SymId]
       ## routine -> its `cthunk`, see `nonClosureToClosure`
+    methodThunks: Table[SymId, SymId]
+      ## method -> the thunk that is its value, see `methodThunk`
     thunkDecls: TokenBuf
       ## the thunks generated
       ## while walking the module; emitted in front of the module's statements
@@ -1915,9 +1917,9 @@ proc treKv(c: var Context; dest: var TokenBuf; n: var Cursor) =
       tre(c, dest, n)
 
 proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
-               info: NifLineInfo): (seq[SymId], Cursor) =
-  ## Opens the routine `sym` with `origTyp`'s parameters plus the env
-  ## parameter, its return type and, of its pragmas, the calling convention,
+               info: NifLineInfo; withEnv = true): (seq[SymId], Cursor) =
+  ## Opens the routine `sym` with `origTyp`'s parameters plus, if `withEnv`,
+  ## the env parameter, its return type and, of its pragmas, the calling convention,
   ## `.raises` and `.passive` (cps lowers the thunk along
   ## with the callee). Returns the parameter names and the (untranslated) return
   ## type; `thunkBody` adds the body.
@@ -1942,7 +1944,7 @@ proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
           while n.hasMore:
             result[0].add asLocal(n).name.symId
             tre c, dest, n
-      addClosureEnvParam dest, info, SymId(0)
+      if withEnv: addClosureEnvParam dest, info, SymId(0)
     result[1] = n
     treType c, dest, n # return type
     # `importc`, `exportc` and the like belong to `origTyp` alone
@@ -2001,6 +2003,30 @@ proc thunkFor(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): Sym
     c.thunks[p] = result
     var decl = createTokenBuf(32)
     let (params, retType) = thunkHead(c, decl, result, origTyp, info)
+    var callee = createTokenBuf(1)
+    callee.addSymUse p, info
+    thunkBody(c, decl, callee, params, retType, info)
+    programs.publish(result, decl, 0)
+    c.thunkDecls.add decl
+
+proc methodThunk(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): SymId =
+  ## The value of the method `p`: `p`'s signature, no env parameter, forwarding
+  ## to `p`; `vtables` dispatches that call. One per method and module.
+  result = c.methodThunks.getOrDefault(p)
+  if result == SymId(0):
+    # A method value: named after the method and keyed by what tells it
+    # apart from a same-named one (its module, or its instance key), the
+    # way a generic instance is keyed under its `name.disamb`. Every module
+    # derives the same name, so DCE merges the copies (`dce2`) and the
+    # value is one routine program-wide, as `==` requires.
+    let s = pool.sym(p)
+    let key = if pool.symIsInstantiation(p): pool.strings[s.dedup]
+              else: "I" & pool.symModule(p)
+    result = pool.symId(pool.strings[s.name] & "`mthunk", s.disamb,
+                        c.thisModuleSuffix, key)
+    c.methodThunks[p] = result
+    var decl = createTokenBuf(32)
+    let (params, retType) = thunkHead(c, decl, result, origTyp, info, withEnv = false)
     var callee = createTokenBuf(1)
     callee.addSymUse p, info
     thunkBody(c, decl, callee, params, retType, info)
@@ -2074,6 +2100,12 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # too, but the env-injection path below would feed them the
       # wrong shape.
       emitIterValue c, dest, n.symId, info
+      inc n
+    elif origTyp.typeKind == MethodT:
+      # A method as a value dispatches like a call of it (doc/language.md,
+      # "Methods"): the value is a thunk whose body is that call, which
+      # `vtables` dispatches. A call's head never gets here (`genCall`).
+      dest.addSymUse methodThunk(c, n.symId, origTyp, info), info
       inc n
     elif origTyp.typeKind in RoutineTypes and isClosure(origTyp) and c.typeCache.fetchSymKind(n.symId) in RoutineKinds:
       if c.closureProcs.contains(n.symId):
