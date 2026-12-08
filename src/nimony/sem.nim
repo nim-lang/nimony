@@ -4540,8 +4540,13 @@ type ArrayConstrContext = object
   firstIdx: xint
   hasFirstIdx: bool
 
+proc staysUntyped(arrCtx: ArrayConstrContext; elemType: TypeCursor): bool =
+  ## A key or element typed by a template parameter: checked at expansion.
+  arrCtx.firstKeyType.typeKind in {UntypedT, TypedT} or elemType.typeKind in {UntypedT, TypedT}
+
 proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, it: Item, arrCtx: var ArrayConstrContext) =
   if elem.n.substructureKind == KvU:
+    let kvInfo = elem.n.info
     var indexType = c.types.autoType
     if it.typ.typeKind == ArrayT:
       var it2 = it.typ
@@ -4576,7 +4581,14 @@ proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, i
           c.buildErr(dest, cursorAt(keyBuf, 0).info, "invalid order in array constructor")
         arrCtx.currentIndex = val
       elem.n = key.n
-      semExpr c, dest, elem
+      var elemBuf = createTokenBuf(16)
+      semExpr c, elemBuf, elem
+      if staysUntyped(arrCtx, elem.typ):
+        dest.buildTree KvU, kvInfo: # the key survives to the expansion's check
+          dest.add keyBuf
+          dest.add elemBuf
+      else:
+        dest.add elemBuf
   else:
     if arrCtx.hasFirstIdx:
       inc arrCtx.currentIndex
@@ -4660,7 +4672,7 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
   it.n = elem.n
   dest.addParRi(it.n.endInfo)
   it.n = bracketStart; skip it.n
-  if elem.typ.typeKind in {UntypedT, TypedT} and ctx.firstKeyType.typeKind == AutoT:
+  if staysUntyped(ctx, elem.typ):
     keepUntypedConstr c, dest, it, exprStart, BracketX
     return
   let typeStart = dest.len

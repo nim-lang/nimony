@@ -69,3 +69,10 @@ template castU(x: untyped): int = cast[int](x)
 template castT(x: typed): int = cast[int](x)
 var c32 = 1'u32
 echo castU(c32), castT(c32)
+
+# a keyed array constructor keeps its keys until the template expands
+template arrFrom(k: untyped): untyped = [k: 1, 6: 2]
+template arrKeyed(v: untyped): untyped = [3: v, 4: v]
+let ak = arrFrom(5)
+let av = arrKeyed('v')
+echo ak.len, low(ak), ak[6], " ", low(av), av[4]
