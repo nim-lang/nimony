@@ -334,6 +334,8 @@ const LinuxSyscalls* = {
   "readlink":   (89,  -1),
   "readlinkat": (267, 78),
   "symlinkat":  (266, 36),
+  # std/posix's libc-free `link` (`createHardlink`): asm-generic has no `link`.
+  "linkat":     (265, 37),
   # std/terminal's isatty → ioctl(fd, TCGETS). Same number on both arches.
   "ioctl":      (16,  29),
   # Threads (`std/rawthreads`). `gettid` is the thread's own kernel id — libc has
@@ -472,6 +474,7 @@ const FreeBsdSyscalls* = {
   "readlink":    58,
   "readlinkat":  500,
   "symlinkat":   502,
+  "linkat":      495,
   "ioctl":       54,
   "thr_self":    432,
   "thr_new":     455,
@@ -877,6 +880,50 @@ proc checkImportLib*(tgt: CallTarget) =
       "` names no import library; annotate the declaration with " &
       "`dynlib` (e.g. `dynlib: \"kernel32\"`)"
 
+proc embeddedTypeRefs(c: Cursor; acc: var seq[SymId]) =
+  ## The named types the type tree at `c` contains BY VALUE: an object's base
+  ## and its fields' types, an array's element. A pointer's pointee and a proc
+  ## type's signature are not embedded — nifasm resolves those lazily.
+  if c.kind == Symbol:
+    acc.add c.symId
+  elif c.kind == TagLit:
+    if c.typeKind in {PtrT, AptrT, ProctypeT}: return
+    var cc = c
+    cc.into:
+      while cc.hasMore:
+        embeddedTypeRefs(cc, acc)
+        skip cc
+
+proc orderTypesByEmbedding(list: var seq[(SymId, Cursor)]) =
+  ## Leng keeps a type section in source order, where a type may name one
+  ## declared after it (`C = object of Base` before `Base`). arkham inlines a
+  ## field's object type but names a BASE type, and nifasm resolves such a name
+  ## as it reads the declaration — so a derived type ahead of its base was
+  ## "Unknown type". Each type is emitted after every type it embeds; otherwise
+  ## the declaration order stands. Leng has no by-value cycles to break.
+  var index = initTable[SymId, int]()
+  for i, (name, _) in list: index[name] = i
+  var state = newSeq[int](list.len)             # 0 unvisited, 1 on stack, 2 done
+  var ordered = newSeqOfCap[(SymId, Cursor)](list.len)
+  proc visit(i: int; list: seq[(SymId, Cursor)]; index: Table[SymId, int];
+             state: var seq[int]; ordered: var seq[(SymId, Cursor)]) =
+    if state[i] != 0: return
+    state[i] = 1
+    var deps: seq[SymId] = @[]
+    var c = list[i][1]
+    c.into:
+      inc c                                     # name
+      skip c                                    # type pragmas
+      embeddedTypeRefs(c, deps)
+      while c.hasMore: skip c                   # drain so `into` stays balanced
+    for d in deps:
+      let j = index.getOrDefault(d, -1)
+      if j >= 0: visit(j, list, index, state, ordered)
+    state[i] = 2
+    ordered.add list[i]
+  for i in 0 ..< list.len: visit(i, list, index, state, ordered)
+  list = ordered
+
 proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
               darwin = false; windows = false; crtEntry = false;
               freebsd = false; facts: seq[string] = @[]; efi = false): Program =
@@ -947,6 +994,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           result.mainTypeList.add (tc.symId, typeStart)   # emitted as text
           while tc.hasMore: skip tc           # drain so `into` stays balanced
       skip ct
+  orderTypesByEmbedding(result.mainTypeList)
   # Pass 2: globals, thread-locals and procs.
   var c = buf.beginRead()
   c.into:
@@ -1854,6 +1902,46 @@ proc aggrByteSize*(p: var Program; typeSym: SymId): int =
 
 # ── structural type navigation (the pieces arkham's `getType` walks) ────────
 
+proc findFieldType(c: var Cursor; field: SymId; res: var Cursor): bool =
+  ## Search the field children from `c` to the end of the enclosing object for
+  ## `field`, storing its type in `res`. An object VARIANT's fields live in
+  ## `(union …)` branches, and a branch body is an `(object . …)` whose
+  ## children may be a union again: a `case` nested in a branch.
+  result = false
+  while c.hasMore:
+    if c.kind == TagLit and c.typeKind == UnionT:
+      # Each branch is `(of RANGES BODY)` / `(else BODY)` whose body is an
+      # `(object . fld* union*)`, or `.` when it declares no fields (`of x: nil`).
+      var u = c
+      u.into:
+        while u.hasMore:
+          var br = unionBranchBody(u)
+          if br.kind == TagLit and br.substructureKind == FldU:
+            var fc = br                       # a `{.union.}` member: a bare field
+            fc.into:
+              let fn = fc.symId; inc fc
+              skip fc                         # field-pragmas
+              if fn == field:
+                res = fc
+                return true
+              while fc.hasMore: skip fc
+          elif br.kind != DotToken:
+            br.into:
+              skip br                         # branch base slot (`.`)
+              if findFieldType(br, field, res): return true
+          skip u
+      skip c
+    else:
+      var f = c
+      f.into:                                 # (fld :name pragmas type)
+        let fn = f.symId; inc f
+        skip f                                # field-pragmas
+        if fn == field:
+          res = f                             # field type (a copy)
+          return true
+        while f.hasMore: skip f
+      skip c
+
 proc fieldType*(p: var Program; objType: Cursor; field: SymId): Cursor =
   ## The structural type cursor of `field` in a resolved `(object …)` type.
   ## An inherited field (the Leng `(dot base field depth)` selector counts the
@@ -1885,32 +1973,8 @@ proc fieldType*(p: var Program; objType: Cursor; field: SymId): Cursor =
     baseType = oc                             # base / inheritance (a type, or `.`)
     hasBase = oc.kind != DotToken
     skip oc
-    while oc.hasMore:
-      if oc.kind == TagLit and oc.typeKind == UnionT:
-        # An object VARIANT: search each branch's fields. A branch is `(of RANGES
-        # BODY)` / `(else BODY)` whose body is an `(object . fld*)`, or `.` when it
-        # declares no fields (`of x: nil`) and so has nothing to find.
-        var u = oc
-        u.into:
-          while u.hasMore:
-            var br = unionBranchBody(u)
-            if br.kind != DotToken:
-              br.into:
-                skip br                        # branch base slot (`.`)
-                while br.hasMore:
-                  br.into:                     # (fld :name pragmas type)
-                    let fn = br.symId; inc br
-                    skip br                     # field-pragmas
-                    result = br; skip br
-                    if fn == field: return
-            skip u
-        skip oc
-      else:
-        oc.into:                              # (fld :name pragmas type)
-          let fn = oc.symId; inc oc
-          skip oc                             # field-pragmas
-          result = oc; skip oc                # field type (a copy)
-          if fn == field: return
+    var ft = default(Cursor)
+    if findFieldType(oc, field, ft): return ft
   if hasBase:                                 # not here → look in the inherited base
     return fieldType(p, resolveType(p, baseType), field)
   raiseAssert "arkham: field '" & symString(p.pool, field) & "' not found"

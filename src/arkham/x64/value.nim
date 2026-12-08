@@ -2465,8 +2465,12 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # A deferred lhs memory operand is read at placement time, AFTER the rhs: a
     # variable shift has moved its count into rcx by then, so an address that reads
     # rcx is loaded now instead.
+    # Nor is it deferred when computing that address itself runs a variable shift:
+    # that writes cl over the count.
     lLoc = g.leafLoc(lhsC, lhsMem,
-                   not (varShift and g.exprReadsReg(lhsC, g.md.shiftCountReg)), lDeferred)
+                   not (varShift and
+                        (g.exprReadsReg(lhsC, g.md.shiftCountReg) or
+                         g.md.shiftCountReg in g.fixedRegsClobberedBy(lhsC))), lDeferred)
   else:
     # A computed lhs accumulates: straight into the pinned dest when the rhs is a
     # leaf that does not read it (and the dest is not the shift-count register a
@@ -2499,6 +2503,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     lLoc = safe
   var rLoc = dontCare
   var rDeferred = false
+  var countSealed: set[Reg] = {}
   if varShift:
     # x86 variable shift: the count must be in cl. A live bound TEMP there is a real
     # hazard; a (`ShiftRegOk`) HOME is interval-proved dead at every variable shift,
@@ -2511,6 +2516,13 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.releaseStaleName(g.md.shiftCountReg)
     rLoc = regLoc(g.md.shiftCountReg, ScalarSlot)
     g.emitValue(rhsC, rLoc)
+    # The count now lives in cl, unbound, until the shift reads it. What runs in
+    # between — the result's staging, a deferred lhs address (`a[i div 24] shr
+    # (i mod 24)`: the magic division's multiplier) — picks scratch registers and
+    # would take rcx as free. Sealed until the op is emitted.
+    if not g.plan.isSealed(g.md.shiftCountReg):
+      countSealed = {g.md.shiftCountReg}
+      g.plan.seal countSealed
   elif rhsLeaf:
     # A deferred rhs memory operand folds into the op, which runs AFTER the lhs is
     # placed into the result register — so it must not read a pinned dest.
@@ -2597,6 +2609,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     var rtc2 = resTypeC
     g.bindTemp(rD, slotOf(g.prog, rtc2))
   if rdSeal: g.plan.unseal {rD}
+  g.plan.unseal countSealed
   if rDeferred: g.freeLvalTemps(rhsC)                    # the deferred fold's picks
   elif not reusedRhs: g.freeVal(rLoc)                    # freeVal frees only temps
   if lDeferred: g.freeLvalTemps(lhsC)

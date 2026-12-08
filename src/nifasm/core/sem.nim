@@ -216,10 +216,10 @@ proc asmAlignOf*(t: Type): int =
   of BoolT: 1
   of NilT: asmWordSize() # a pointer-sized null
   of IntT, UIntT, FloatT, IntLitT:
-    let size = t.bits div 8
-    # Alignment is typically the size, but capped at the target word: a 64-bit
-    # scalar on a 32-bit target is 4-aligned, not 8-aligned.
-    if size <= asmWordSize(): size else: asmWordSize()
+    # Natural alignment, on every target: AAPCS32 and the RISC-V ilp32 psABI
+    # both 8-align a 64-bit scalar on a 32-bit machine. arkham's `typeSizeAlign`
+    # says the same; a word cap here put an i64 after a bool at offset 4.
+    t.bits div 8
   of PtrT, AptrT: asmWordSize()
   of ArrayT: asmAlignOf(t.elem)
   of ObjectT, UnionT: t.align

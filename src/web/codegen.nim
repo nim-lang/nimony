@@ -531,6 +531,9 @@ proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
     case v.exprKind
     of TrueC: result = 1
     of FalseC, NilC: result = 0
+    of InfC: result = cast[uint64](Inf)
+    of NeginfC: result = cast[uint64](-Inf)
+    of NanC: result = cast[uint64](NaN)
     of SufC, ParC:
       var t = v
       inc t
@@ -606,6 +609,14 @@ proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
   ## `bytes`; offsets mirror the runtime layout queries, so a constant and a
   ## load of the same field agree by construction.
   let rt = resolveType(g.prog, typ)
+  var v = v
+  while v.kind == TagLit and v.exprKind == ConvC:
+    # An aggregate constant converted to its own type (`let b = some(10)` of a
+    # generic sum type): a conversion between object types moves no bytes.
+    var inner = v
+    inc inner; skip inner                      # past the tag + target type
+    if inner.kind == TagLit and inner.exprKind in {OconstrC, AconstrC, ConvC}: v = inner
+    else: break
   if v.kind == TagLit and v.exprKind == OconstrC:
     var t = v
     t.into:
@@ -711,7 +722,10 @@ proc staticInit(g: var WebGen; decl: Cursor; typ, initv: var Cursor;
       let ptrTarget = t.kind != DotToken and isPtrType(g, t)
       skip t                                   # the conv target type
       staticInner = t.kind in {IntLit, UIntLit, CharLit, FloatLit, StrLit} or
-        (t.kind == TagLit and t.exprKind in {TrueC, FalseC, SufC, NegC}) or
+        (t.kind == TagLit and t.exprKind in {TrueC, FalseC, SufC, NegC,
+                                             InfC, NeginfC, NanC}) or
+        # an aggregate constructor converted to its own type
+        (not ptrTarget and t.kind == TagLit and t.exprKind in {OconstrC, AconstrC}) or
         # a cast to a pointer holds an ADDRESS, which the layout already knows;
         # a cast of a PROC holds its function-table slot, also a static value
         (ptrTarget and t.kind == Symbol and
@@ -720,7 +734,8 @@ proc staticInit(g: var WebGen; decl: Cursor; typ, initv: var Cursor;
       while t.hasMore: skip t
     result = staticInner
   elif initv.kind == TagLit and
-      initv.exprKind notin {OconstrC, AconstrC, TrueC, SufC, ParC, AddrC, HaddrC, NegC}:
+      initv.exprKind notin {OconstrC, AconstrC, TrueC, SufC, ParC, AddrC, HaddrC, NegC,
+                            InfC, NeginfC, NanC}:
     result = false                             # runtime-computed init
   else:
     result = true
