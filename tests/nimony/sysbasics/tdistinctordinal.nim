@@ -64,3 +64,14 @@ let defO = DefO()
 echo ord(DefE(defO.d))
 let defS = newSeq[DefD](2)
 echo ord(DefE(defS[1]))
+
+# `.borrow` for a distinct enum (llms#649).
+type
+  BorE = enum boA, boB, boC
+  BorD = distinct BorE
+
+proc `==`(a, b: BorD): bool {.borrow.}
+proc `$`(d: BorD): string {.borrow.}
+
+echo BorD(boA) == BorD(boB), " ", BorD(boC) == BorD(boC)
+echo $BorD(boB)
