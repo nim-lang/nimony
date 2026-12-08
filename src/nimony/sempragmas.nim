@@ -24,7 +24,7 @@ import ".." / lib / [symparser, intrinsics]
 import nimony_model, builtintypes, decls, asthelpers, programs,
   magics, nifconfig, semdata, sembasics,
   semchecks, semconst, semos, renderer, features, pragmacanon, identstyle,
-  symtabs, typeprops
+  symtabs, typeprops, semuntyped
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
 # (const-eval entry points — semBoolExpr, semConstIntExpr, … — come directly
@@ -1311,11 +1311,16 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
   if c.inGenericDefinition > 0 and not isPragmaBlock and it.n.pragmaKind == ErrorP:
     # A generic's `when not supportsCopyMem(T): {.error.}`: the branch is
     # checked at definition time, but whether it is taken is only known for a
-    # concrete `T`. Re-emit the line for the instantiation to decide.
+    # concrete `T`. Re-emit the line for the instantiation to decide, its
+    # names bound as in an untyped generic body: a template expansion replaces
+    # its formals by symbol.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
-      var line = start
-      dest.takeTree line
+      dest.addParLe start.cursorTagId, start.info
+      dest.takeTree it.n # the pragma name
+      var ctx = createUntypedContext(addr c, UntypedGeneric)
+      while it.n.hasMore: semTemplBody ctx, dest, it.n
+      dest.addParRi()
       it.n = start; skip it.n
     else:
       dest.takeTree it.n
