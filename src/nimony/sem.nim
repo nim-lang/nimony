@@ -6162,7 +6162,7 @@ proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
     it.typ = semLocalType(c, dest, it.n)
     dest.shrink exprStart
   var isDistinct = false
-  let srcBase = skipDistinct(it.typ, isDistinct)
+  let srcBase = distinctBase(it.typ, isDistinct)
 
   dest.addParLe(DconvX, info)
   dest.addSubtree it.typ
@@ -6580,8 +6580,8 @@ proc semDconv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     it.n = x.n
 
     var isDistinct = false
-    let destBase = skipDistinct(destType, isDistinct)
-    let srcBase = skipDistinct(x.typ, isDistinct)
+    let destBase = distinctBase(destType, isDistinct)
+    let srcBase = distinctBase(x.typ, isDistinct)
     if not isDistinct and not sameTrees(destBase, srcBase):
       shrink dest, beforeExpr
       c.buildErr dest, info, "`dconv` operation only valid for type conversions involving `distinct` types"
