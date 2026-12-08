@@ -17,6 +17,7 @@
 ##   true   → (true)
 ##   false  → (false)
 ##   42     → IntLit 42           # inline atom
+##   2^64-1 → UIntLit 2^64-1     # an unsigned value, or a parsed integer beyond int64
 ##   3.14   → FloatLit 3.14
 ##   "hi"   → StrLit "hi"
 ##   [a,b]  → (aconstr a b)
@@ -257,12 +258,16 @@ proc parseValue(p: var JsonParser; t: var JsonTree; mode: LineInfoMode; file: Fi
       t.buf.closeTag()
     else:
       var v: BiggestInt = 0
+      var u: BiggestUInt = 0
       if parseBiggestInt(p.a, v) > 0:
         t.buf.addIntLit int64(v)
+      elif parseBiggestUInt(p.a, u) > 0:
+        # Beyond int64 but within uint64 (e.g. C's UINT64_MAX in header dumps):
+        # an unsigned atom keeps the value exact.
+        t.buf.addUIntLit uint64(u)
       else:
-        # Integer literal outside the int64 range (e.g. C's UINT64_MAX in header
-        # dumps): the standard JSON fallback is to keep it as a (lossy) float atom
-        # rather than aborting the whole parse.
+        # Integer literal outside the uint64 range: the standard JSON fallback
+        # is to keep it as a (lossy) float atom rather than aborting the parse.
         var f: BiggestFloat = 0.0
         discard parseBiggestFloat(p.a, f)
         t.buf.addFloatLit float64(f)
@@ -383,6 +388,7 @@ func rawKind(n: JsonNode): NifKind {.inline.}   = nifcore.kind(n.c)
 func cursorTagId(n: JsonNode): TagId {.inline.} = nifcore.cursorTagId(n.c)
 proc strVal(n: JsonNode): string {.inline.}     = strVal(n.c)
 func intVal(n: JsonNode): int64 {.inline.}      = intVal(n.c)
+func uintVal(n: JsonNode): uint64 {.inline.}    = uintVal(n.c)
 func floatVal(n: JsonNode): float64 {.inline.}  = floatVal(n.c)
 func inc(n: var JsonNode) {.inline.}            = inc n.c
 func skip(n: var JsonNode) {.inline.}           = skip n.c
@@ -404,7 +410,7 @@ func kind*(n: JsonNode): JsonNodeKind =
   ## Effective high-level kind of the node. Coexists with `nifcore.kind(Cursor)`
   ## as a plain overload because `n` is a `JsonNode`, not a `Cursor`.
   case rawKind(n)
-  of IntLit:   JInt
+  of IntLit, UIntLit: JInt
   of FloatLit: JFloat
   of StrLit:   JString
   of TagLit:
@@ -432,12 +438,20 @@ proc getStr*(n: JsonNode; default = ""): string =
   else: default
 
 func getInt*(n: JsonNode; default: int64 = 0): int64 =
-  if rawKind(n) == IntLit: intVal(n) else: default
+  ## An integer beyond `high(int64)` gives `default`; read it with
+  ## `fromJson(n, uint64, opts)` or `getFloat`.
+  case rawKind(n)
+  of IntLit: intVal(n)
+  of UIntLit:
+    let u = uintVal(n)
+    if u <= uint64(high(int64)): int64(u) else: default
+  else: default
 
 func getFloat*(n: JsonNode; default = 0.0): float =
   case rawKind(n)
   of FloatLit: floatVal(n)
   of IntLit:   float(intVal(n))
+  of UIntLit:  float(uintVal(n))
   else:        default
 
 func getBool*(n: JsonNode; default = false): bool =
@@ -612,41 +626,49 @@ func escapeJson*(s: string): string =
   escapeJson(s, result)
 
 proc emitUgly(c: var JsonNode; r: var string) =
-  case kind(c)
-  of JNull:  r.add "null"; c.skip
-  of JBool:  r.add (if getBool(c): "true" else: "false"); c.skip
-  of JInt:   r.add $getInt(c);   c.inc
-  of JFloat: r.add $getFloat(c); c.inc
-  of JString:
-    if isRawNumber(c):
-      r.add rawNumberStr(c)
-      c.skip
-    else:
-      escapeJson(getStr(c), r)
-      c.inc
-  of JArray:
-    r.add '['
-    var first = true
-    c.into:
-      while c.hasMore:
-        if not first: r.add ','
-        first = false
-        emitUgly(c, r)
-    r.add ']'
-  of JObject:
-    r.add '{'
-    var first = true
-    c.into:
-      while c.hasMore:
-        if not first: r.add ','
-        first = false
-        assert jsonKind(c.cursorTagId) == JKKv
-        c.into:
-          escapeJson(strVal(c), r)
-          r.add ':'
-          c.inc
+  case rawKind(c)
+  of IntLit:   r.addInt intVal(c); c.inc
+  of UIntLit:  r.addInt uintVal(c); c.inc
+  of FloatLit:
+    let f = floatVal(c)
+    # JSON has no number for NaN and the infinities: as in Nim 2, they are
+    # written as the strings "nan", "inf" and "-inf"
+    if f - f == 0.0: r.addFloat f
+    elif f != f: r.add "\"nan\""
+    elif f > 0.0: r.add "\"inf\""
+    else: r.add "\"-inf\""
+    c.inc
+  of StrLit:   escapeJson(strVal(c), r); c.inc
+  of TagLit:
+    case jsonKind(c.cursorTagId)
+    of JKTrue:  r.add "true"; c.skip
+    of JKFalse: r.add "false"; c.skip
+    of JKRaw:   r.add rawNumberStr(c); c.skip
+    of JKArray:
+      r.add '['
+      var first = true
+      c.into:
+        while c.hasMore:
+          if not first: r.add ','
+          first = false
           emitUgly(c, r)
-    r.add '}'
+      r.add ']'
+    of JKObject:
+      r.add '{'
+      var first = true
+      c.into:
+        while c.hasMore:
+          if not first: r.add ','
+          first = false
+          assert jsonKind(c.cursorTagId) == JKKv
+          c.into:
+            escapeJson(strVal(c), r)
+            r.add ':'
+            c.inc
+            emitUgly(c, r)
+      r.add '}'
+    of JKNull, JKKv: r.add "null"; c.skip
+  else: r.add "null"; c.skip
 
 proc `$`*(t: var JsonTree): string =
   result = newStringOfCap(64)
@@ -665,9 +687,11 @@ func typeKey(name: string): string =
     if c == '[': break
     result.add c
 
-proc toJson*(t: var JsonTree; x: int; opts: JsonOptions) =
+proc toJson*[T: SomeSignedInt](t: var JsonTree; x: T; opts: JsonOptions) =
   t.buf.addIntLit int64(x)
-proc toJson*(t: var JsonTree; x: float; opts: JsonOptions) =
+proc toJson*[T: SomeUnsignedInt](t: var JsonTree; x: T; opts: JsonOptions) =
+  t.buf.addUIntLit uint64(x)
+proc toJson*[T: SomeFloat](t: var JsonTree; x: T; opts: JsonOptions) =
   t.buf.addFloatLit float64(x)
 proc toJson*(t: var JsonTree; x: string; opts: JsonOptions) =
   t.buf.addStrLit x
@@ -729,15 +753,50 @@ template fail(opts: var JsonOptions; msg: string) =
 template expect(opts: var JsonOptions; c: JsonNode; what: string) =
   fail(opts, "expected " & what & ", found " & $kind(c))
 
-func fromJson*(c: var JsonNode; t: typedesc[int]; opts: var JsonOptions): int {.raises.} =
-  if rawKind(c) != IntLit: expect(opts, c, "int")
-  result = int(intVal(c)); c.inc
-func fromJson*(c: var JsonNode; t: typedesc[float]; opts: var JsonOptions): float {.raises.} =
+proc fromJson*[T: SomeInteger](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
+  ## A value outside `T`'s range raises instead of wrapping around.
   case rawKind(c)
-  of FloatLit: result = floatVal(c)
-  of IntLit:   result = float(intVal(c))
-  else:        expect(opts, c, "number")
+  of IntLit:
+    let v = intVal(c)
+    when uint64(high(T)) > uint64(high(int64)):
+      if v < 0: fail(opts, "out of range for " & $T)
+    else:
+      if v < int64(low(T)) or v > int64(high(T)): fail(opts, "out of range for " & $T)
+    result = T(v)
+  of UIntLit:
+    let u = uintVal(c)
+    when T is SomeUnsignedInt:
+      if u < uint64(low(T)) or u > uint64(high(T)): fail(opts, "out of range for " & $T)
+      result = T(u)
+    else:
+      if u > uint64(high(T)): fail(opts, "out of range for " & $T)
+      let v = int64(u)
+      if v < int64(low(T)): fail(opts, "out of range for " & $T)
+      result = T(v)
+  else:
+    expect(opts, c, "int")
   c.inc
+
+proc nonFinite(c: JsonNode; opts: var JsonOptions): float64 {.raises.} =
+  ## The strings `$` writes for NaN and the infinities.
+  result = 0.0
+  if rawKind(c) != StrLit: expect(opts, c, "number")
+  let s = strVal(c)
+  if s == "nan": result = NaN
+  elif s == "inf": result = Inf
+  elif s == "-inf": result = NegInf
+  else: expect(opts, c, "number")
+
+proc fromJson*[T: SomeFloat](c: var JsonNode; t: typedesc[T]; opts: var JsonOptions): T {.raises.} =
+  ## Also reads an integer, and the strings `"nan"`, `"inf"` and `"-inf"`
+  ## that `$` writes for non-finite values.
+  case rawKind(c)
+  of FloatLit: result = T(floatVal(c))
+  of IntLit:   result = T(intVal(c))
+  of UIntLit:  result = T(uintVal(c))
+  else:        result = T(nonFinite(c, opts))
+  c.inc
+
 proc fromJson*(c: var JsonNode; t: typedesc[string]; opts: var JsonOptions): string {.raises.} =
   if rawKind(c) != StrLit: expect(opts, c, "string")
   result = strVal(c); c.inc

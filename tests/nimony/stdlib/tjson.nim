@@ -22,6 +22,22 @@ type Guide = object             # from Nim's tests/stdlib/tjsonutils.nim
   question: string
   answer: int
 type Count = distinct int
+type Numbers = object
+  i8: int8
+  i16: int16
+  i32: int32
+  i64: int64
+  u: uint
+  u8: uint8
+  u16: uint16
+  u32: uint32
+  u64: uint64
+  f32: float32
+  f64: float64
+  nat: Natural
+  r: range[1..5]
+  us: seq[uint64]
+  o: Opt[int32]
 
 proc fromJson(c: var JsonNode; typ: typedesc[Count];
               opts: var JsonOptions): Count {.raises.} =
@@ -207,7 +223,9 @@ proc main() {.raises.} =
     check $nested, """{"a":[1.20,3],"b":true}"""
 
     var normal = parseJson("18446744073709551615")
-    check kind(normal.root), JFloat
+    check kind(normal.root), JInt
+    check $normal, "18446744073709551615"
+
 
     var line = parseJson("18446744073709551615", "raw.json", KeepLineInfo,
                          nil, rawIntegers = true)
@@ -249,11 +267,12 @@ proc main() {.raises.} =
 
   block out_of_range_int:
     # An integer literal beyond int64 (e.g. C's UINT64_MAX in header dumps) used
-    # to abort the whole parse; now it falls back to a float atom, JSON-style,
-    # and the surrounding integers still parse.
-    var t = parseJson("[1, 18446744073709551615, 3]")
+    # to abort the whole parse. One that fits uint64 stays an exact integer; a
+    # larger one falls back to a float atom, JSON-style. The surrounding
+    # integers still parse.
+    var t = parseJson("[1, 18446744073709551615, 3, 18446744073709551616]")
     check kind(t.root), JArray
-    check len(t.root), 3
+    check len(t.root), 4
     var c = t.root
     var ints: seq[int64] = @[]
     var floats = 0
@@ -261,10 +280,12 @@ proc main() {.raises.} =
       var m = el
       if kind(m) == JInt: ints.add getInt(m)
       elif kind(m) == JFloat: inc floats
-    check ints.len, 2
+    check ints.len, 3
     check ints[0], 1'i64
-    check ints[1], 3'i64
+    check ints[1], 0'i64          # beyond int64: `getInt` gives the default
+    check ints[2], 3'i64
     check floats, 1
+    check $t, "[1,18446744073709551615,3,1.8446744073709552e+19]"
 
   block error_inside_object:
     var t = parseJson("""{"a": 1, "b": nope}""")
@@ -324,6 +345,52 @@ proc main() {.raises.} =
     var t = parseFile(".")
     check kind(t.root), JNull
     check errorMsg(t), ". Error: cannot read from file"
+
+  block numbers_round_trip:
+    let n = Numbers(i8: low(int8), i16: high(int16), i32: low(int32),
+                    i64: low(int64), u: 7, u8: high(uint8), u16: high(uint16),
+                    u32: high(uint32), u64: high(uint64), f32: 0.25, f64: 1.5,
+                    nat: 9, r: 3, us: @[0'u64, 9223372036854775808'u64],
+                    o: some(-5'i32))
+    var t = toJson(n)
+    let s = $t
+    check s, """{"i8":-128,"i16":32767,"i32":-2147483648,"i64":-9223372036854775808,""" &
+             """"u":7,"u8":255,"u16":65535,"u32":4294967295,"u64":18446744073709551615,""" &
+             """"f32":0.25,"f64":1.5,"nat":9,"r":3,"us":[0,9223372036854775808],"o":-5}"""
+    var back = parseJson(s)
+    let m = fromJson(back, Numbers)
+    check m.i8, n.i8
+    check m.i64, n.i64
+    check m.u32, n.u32
+    check m.u64, n.u64
+    check m.f32, n.f32
+    check m.nat, n.nat
+    check m.r, n.r
+    check m.us[1], n.us[1]
+    check m.o.get(0), -5'i32
+
+  block numbers_out_of_range:
+    # Values outside the target type raise instead of wrapping around.
+    check failure("200", int8), "out of range for int8"
+    check failure("-1", uint8), "out of range for uint8"
+    check failure("-1", uint64), "out of range for uint64"
+    check failure("18446744073709551615", int64), "out of range for int"
+    check failure("9", range[1..5]), "out of range for 1..5"
+    check failure("-1", Natural), "out of range for 0..9223372036854775807"
+    check failure("1.5", int), "expected int, found JFloat"
+    check failure("\"x\"", float32), "expected number, found JString"
+
+  block non_finite_floats:
+    # JSON has no NaN or infinity: they travel as strings, as in Nim 2.
+    for x in [Inf, NegInf]:
+      var t = toJson(x)
+      var back = parseJson($t)
+      check hasError(back), false
+      check fromJson(back, float), x
+    var nan = toJson(NaN)
+    check $nan, "\"nan\""
+    let y = fromJson(nan, float32)
+    check y != y, true
 
   block reader_without_reason:
     # A user reader that raises without a reason still leaves one on the tree.
