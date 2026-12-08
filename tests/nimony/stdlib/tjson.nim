@@ -341,10 +341,14 @@ proc main() {.raises.} =
     check errorMsg(t), "tjson_no_such_file.json Error: cannot open file"
 
   block unreadable_input:
-    # A directory opens but cannot be read: that is reported, not a syntax error.
+    # On POSIX a directory opens but cannot be read: that is reported, not a
+    # syntax error. Windows refuses to open a directory as a file.
     var t = parseFile(".")
     check kind(t.root), JNull
-    check errorMsg(t), ". Error: cannot read from file"
+    when defined(windows):
+      check errorMsg(t), ". Error: cannot open file"
+    else:
+      check errorMsg(t), ". Error: cannot read from file"
 
   block numbers_round_trip:
     let n = Numbers(i8: low(int8), i16: high(int16), i32: low(int32),
