@@ -6982,7 +6982,12 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
               semEmitOperand c, dest, it
           producesVoid c, dest, info, it.typ
       of PragmasS:
-        if c.phase == SemcheckTopLevelSyms:
+        var first = sub(it.n)
+        if first.hasMore and first.substructureKind == KvU: inc first
+        if c.phase == SemcheckTopLevelSyms and
+            not (first.hasMore and first.pragmaKind == PragmaP):
+          # (A `{.pragma: name, ...}` line is checked in phase1 too: the
+          # types checked there may use `name`.)
           # Extract feature pragmas even in phase1 so that e.g. lenientnils
           # is known before type declarations are processed:
           var probe = it.n
