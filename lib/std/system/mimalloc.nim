@@ -85,6 +85,16 @@ proc getTotalMem*(): int =
   let st = readStats()
   result = int st.committed.current
 
+proc mi_collect(force: bool) {.importc: "mi_collect", cdecl.}
+
+proc releaseFreePages*(): int =
+  ## The native allocator's call, for code that runs on either heap: here a
+  ## forced `mi_collect` of the calling thread's heap, which purges its free
+  ## pages on mimalloc's own schedule. Answers 0, since mimalloc does not
+  ## report what it purged.
+  mi_collect(true)
+  result = 0
+
 proc getFreeMem*(): int =
   ## Returns the number of bytes that are owned by the process, but do not hold any meaningful data.
   let st = readStats()

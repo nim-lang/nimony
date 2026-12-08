@@ -1615,6 +1615,40 @@ when usesRegionHandles:
         if c == nil: break
         deallocBigChunk(a, c)
 
+proc releaseFreePages(a: var MemRegion): int =
+  ## Gives the interior pages of every free big chunk of `a` back to the OS,
+  ## keeping them mapped (`osReleasePages`); answers the bytes handed back.
+  ##
+  ## Called explicitly, never from alloc/dealloc. What it relies on:
+  ## - a free chunk in the matrix holds nothing past its header (`BigChunk`,
+  ##   which fits in its first page): with `overwriteFree` off nothing is
+  ##   written there, and a later split or `getSmallChunk` writes every header
+  ##   field it reads back (`splitChunk2`, `rawAlloc`);
+  ## - coalescing reads only the headers at chunk starts (`chunkStarts`), and
+  ##   an interior page of a free chunk is never one: a merge `excl`s the
+  ##   absorbed header, a split `incl`s the new one;
+  ## - small chunks are never returned to the matrix (see `rawDealloc`), so
+  ##   their cells cannot be touched.
+  ## `osReleasePages` clips each range to whole OS pages, which may be larger
+  ## than `PageSize`; a chunk smaller than an OS page releases nothing.
+  ## Huge chunks (`HugeChunkSize`, ~1008 MiB and up) are never in the matrix.
+  ## Already-released chunks are advised again: the matrix keeps no record of
+  ## it, and a second advice on absent pages is a page-table walk.
+  when usesRegionHandles:
+    # Blocks other threads freed wait on the handle's queues; take them in, so
+    # the big ones coalesce with their neighbours before the walk.
+    drainForeignFrees(a)
+  result = 0
+  for fl in 0 ..< RealFli:
+    if (a.flBitmap and (1'u32 shl fl)) != 0:
+      for sl in 0 ..< MaxSli:
+        var c = a.matrix[fl][sl]
+        while c != nil:
+          if c.size > PageSize:
+            inc result, osReleasePages(cast[pointer](c) +! PageSize, c.size - PageSize)
+          c = c.next
+
+when usesRegionHandles:
   proc collectRegion(a: var MemRegion; epoch: int) =
     ## Brings `a` up to `epoch`. Only whoever may mutate `a` calls it: its
     ## online thread, or a waiter that took it offline-to-collecting.
