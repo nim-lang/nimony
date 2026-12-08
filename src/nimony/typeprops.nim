@@ -811,9 +811,11 @@ func conceptHasParents*(parents: Cursor): bool =
 
 iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
   var p = parents
-  if not conceptParentsWellFormed(p):
+  if p.exprKind == ErrX:
+    discard "a refused parent, reported already"
+  elif not conceptParentsWellFormed(p):
     bug "illformed concept parents: ", p
-  if p.isDotToken:
+  elif p.isDotToken:
     discard
   elif p.isSymbol:
     yield p.symId

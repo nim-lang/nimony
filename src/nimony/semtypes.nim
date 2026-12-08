@@ -284,10 +284,14 @@ proc semConceptParents(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   if n.exprKind == ParX or n.typeKind == AndT:
     n.into:
       while n.hasMore:
-        semOneConceptParent c, dest, n, ownerSym, parents, hadError
+        # the first refused parent's `(err)` takes the slot
+        if hadError: skip n
+        else: semOneConceptParent c, dest, n, ownerSym, parents, hadError
   else:
     semOneConceptParent c, dest, n, ownerSym, parents, hadError
-  if parents.len == 0:
+  if hadError:
+    discard "the slot is that error"
+  elif parents.len == 0:
     dest.addDotToken()
   elif parents.len == 1:
     dest.add parents[0].body
@@ -343,13 +347,12 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
           c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
       elif n.isDotToken:
         skip n
-        if not hasParents:
+        if hasParents or parentsFailed:
           # a broken parent list already reported its own error; don't pile on
-          if not parentsFailed:
-            c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
-        else:
           dest.addParLe(StmtsS, bodyInfo)
           dest.addParRi()
+        else:
+          c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
       else:
         bug "(stmts) or empty body expected, but got: ", n
         skip n
