@@ -52,3 +52,9 @@ func captured(x: static[int]): int =
   func next(): int {.closure.} = x + 1
   next()
 echo captured(9)
+
+type Box[T] = object
+  v: T
+proc unbox[T](b: static Box[T]): T = b.v
+const bx = Box[int](v: 5)
+echo unbox(bx)
