@@ -83,7 +83,7 @@
 ## so an overlapping copy still runs the loop it always ran, and no label in
 ## that loop is ever duplicated.
 
-import std / [tables, sets, assertions, strutils]
+import std / [tables, sets, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/typeKind/substructureKind
 import ".." / nifmodules                      # MainModule
@@ -92,6 +92,7 @@ import patchsets
 import vmrewriter                             # subtreeEqual
 import countedloops                           # detectGuardedLoop
 import ".." / ".." / "lib" / intrinsics       # ZeroMemOp / CopyMemOp
+from ".." / ".." / "nimony" / builtintypes import SystemModuleSuffix
 
 type
   LeafKind = enum
@@ -729,7 +730,7 @@ proc tryCopyMemCall(s: var MemScan; w: Cursor) =
     while cc.hasMore:
       args.add cc; skip cc
   if callee.kind != Symbol or args.len != 3: return
-  if not s.m[].pool.symString(callee.symId).startsWith("copyMem."): return
+  if callee.symId != s.m[].pool.symId("copyMem.0." & SystemModuleSuffix): return
   let n = litCount(args[2])
   if n < 1 or n > 64: return
   let start = s.scratch.len
