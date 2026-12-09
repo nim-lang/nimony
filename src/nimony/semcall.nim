@@ -1284,7 +1284,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       # `(call f (hcall toOpenArray.0[I,T] (aconstr …)))` straight into
       # `dest`. Skipped for templates (`firstVarargMatch` substitution
       # needs the flat args) and macros (their plugin reads `cs.args`).
-      var varargsElem = compatVarargsParamElem(m[idx].fn)
+      var varargsElem = m[idx].varargsElem
       if not cursorIsNil(varargsElem):
         if m[idx].inferred.len != 0:
           # generic `varargs[T]`: bundle with the inferred element type

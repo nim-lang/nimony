@@ -117,6 +117,8 @@ type
     varargsEndPosition*: int
     bundledVarargs*: bool
     lastVarargsArg: bool ## the argument is the last one, for a varargs slot that ends the parameters
+    varargsElem*: Cursor ## the element type of the typed varargs slot the
+                         ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
@@ -2912,6 +2914,11 @@ proc matchEmptyContainer(m: var Match; f: var Cursor; arg: CallArg) =
           m.args.addParRi()
           dec m.opened
 
+func slotIsEmpty(m: Match): bool {.inline.} =
+  ## No argument went into the varargs slot yet. `sigmatchLoop` sets the
+  ## slot's start; a lone `typematch` against a varargs formal has none.
+  m.firstVarargPosition < 0 or m.args.len == m.firstVarargPosition
+
 proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   # `(varargs T [conv])` — match each call-site arg against the element
   # type T. `sigmatchLoop` keeps `f` parked on the varargs param across
@@ -2933,8 +2940,6 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   var elem = f
   elem = sub(elem) # bounded: nothing remains at a bare `(varargs)`
   if not elem.hasMore or elem.typeKind in {UntypedT, TypedT}:
-    if m.firstVarargPosition < 0:
-      m.firstVarargPosition = m.args.len
     m.useArg arg, elem
   else:
     let argTyp = skipModifier(arg.typ)
@@ -2955,10 +2960,9 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       let errSave = m.err
       if wholeSlot: linearMatch m, fElem, aElem
       if not m.err:
-        if m.firstVarargPosition >= 0:
+        if not slotIsEmpty(m):
           m.error(InvalidMatch, f, arg.typ)
           return
-        m.firstVarargPosition = m.args.len
         m.bundledVarargs = true
         if argTyp.typeKind != VarargsT:
           # final tiebreaker: an overload that does not take this
@@ -2969,7 +2973,7 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       # element type didn't match — undo and fall through to per-element
       m.args.shrink argsSave
       m.err = errSave
-    elif not m.err and m.lastVarargsArg and m.firstVarargPosition < 0 and
+    elif not m.err and m.lastVarargsArg and slotIsEmpty(m) and
         isArrayOrSeqType(argTyp, aElem):
       # the slot's only argument, an array or seq of its element type, is no
       # element even of a generic `varargs[T]`: it fills the slot as the
@@ -2982,8 +2986,6 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
         return
       m.args.shrink argsSave
       m.err = false
-    if m.firstVarargPosition < 0:
-      m.firstVarargPosition = m.args.len
     var elemMut = elem
     singleArg(m, elemMut, arg)
 
@@ -3116,10 +3118,8 @@ proc isMatchForIs*(m: Match; formal: TypeCursor): bool =
 
 proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
   var i = 0
-  # Trailing non-varargs params after the varargs slot, lazily computed
-  # the first time the varargs branch is hit (so signatures without
-  # varargs pay nothing). `< 0` means "not yet scanned".
-  var trailingParams = -1
+  var slotEnd = -1 # the varargs slot takes `args[i ..< slotEnd]`
+  var slotSeen = false
   while f.hasMore:
     m.skippedMod = NoType
 
@@ -3132,24 +3132,28 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
       if i >= args.len: break
       skip f
     else:
-      if trailingParams < 0:
-        var scanF = f
-        skip scanF
-        trailingParams = 0
-        while scanF.hasMore:
+      if slotEnd < 0:
+        if slotSeen:
+          # a second varargs parameter: no call fills two slots
+          m.error(InvalidMatch, ftyp, if i < args.len: args[i].typ else: ftyp)
+          break
+        slotSeen = true
+        # the slot takes the arguments the parameters after it leave over
+        var after = f
+        skip after
+        var trailingParams = 0
+        while after.hasMore:
           inc trailingParams
-          skip scanF
-      if i >= args.len or (trailingParams > 0 and args.len - i <= trailingParams):
-        # Done with the varargs slot: either out of args (tail varargs
-        # exhausted, or non-tail varargs with all remaining args bound to
-        # trailing params), or remaining args are reserved for the
-        # trailing non-varargs params.
+          skip after
+        slotEnd = max(i, args.len - trailingParams)
         if m.firstVarargPosition < 0:
           m.firstVarargPosition = m.args.len
-        if trailingParams > 0:
-          m.varargsEndPosition = m.args.len
+        let elem = ftyp.childCursor
+        if elem.hasMore: m.varargsElem = elem
+      if i >= slotEnd:
+        m.varargsEndPosition = m.args.len
+        slotEnd = -1
         skip f
-        if i >= args.len: break
         continue
     if args[i].n.isDotToken:
       # default parameter
@@ -3162,7 +3166,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         break
     else:
       m.argInfo = args[i].n.info
-      m.lastVarargsArg = trailingParams == 0 and i == args.len - 1
+      m.lastVarargsArg = slotEnd == args.len and i == slotEnd - 1
       singleArg m, ftyp, args[i]
       if m.err: break
       if param.kind == StaticParamY:
