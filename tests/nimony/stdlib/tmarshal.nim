@@ -5,6 +5,11 @@ import std/[marshal, assertions, streams, syncio]
 type
   Color = enum
     red, green
+  Holey = enum
+    hA = 1, hB = 5, hC = 10
+  HoleyRange = range[hA..hB]
+  Blank = enum
+    blankA = "", blankB = "b"
   Foo = object
     id: int
     name: string
@@ -66,6 +71,9 @@ proc main() {.raises.} =
   let ev: ERange = green
   assert $$ev == "\"green\""
   assert ($$ev).to[:ERange] == ev
+  assert ($$hB).to[:Holey] == hB
+  assert ($$HoleyRange(hB)).to[:HoleyRange] == hB
+  assert ($$blankA).to[:Blank] == blankA
   let cv: CRange = 'c'
   assert $$cv == "\"c\""
   assert ($$cv).to[:CRange] == cv
@@ -83,6 +91,16 @@ proc main() {.raises.} =
     assert e == ValueError
   try:
     discard "\"A\"".to[:CRange]
+    assert false
+  except ErrorCode as e:
+    assert e == ValueError
+  try:
+    discard "\"\"".to[:Holey] # "" is the `$` of a hole, not a member
+    assert false
+  except ErrorCode as e:
+    assert e == ValueError
+  try:
+    discard "\"\"".to[:HoleyRange]
     assert false
   except ErrorCode as e:
     assert e == ValueError
