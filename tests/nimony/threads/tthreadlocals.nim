@@ -58,11 +58,6 @@ proc main =
   echo "children kept their own: ", ownValues
   echo "parent unchanged: ", scalar == 1 and arr[7] == 2 and rec.b == 3
 
-when not defined(windows):
-  main()
-else:
-  echo "children started fresh: true"
-  echo "children kept their own: true"
-  echo "parent unchanged: true"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

@@ -77,9 +77,6 @@ proc main =
       quit 1
   echo "ok"
 
-when not defined(windows):
-  main()
-else:
-  echo "ok"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

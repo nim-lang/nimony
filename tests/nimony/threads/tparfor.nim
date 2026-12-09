@@ -72,9 +72,6 @@ proc main =
   else:
     echo "parfor FAIL"
 
-when not defined(windows):
-  main()
-else:
-  echo "parfor ok"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

@@ -30,7 +30,4 @@ proc main =
       ok = false
   echo (if ok: "fib ok" else: "fib FAIL")
 
-when not defined(windows):
-  main()
-else:
-  echo "fib ok"
+main()
