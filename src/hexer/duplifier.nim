@@ -243,24 +243,12 @@ proc containsSym(n: Cursor; d: SymId): bool =
   else:
     result = false
 
-proc countSym(n: Cursor; d: SymId; count: var int) =
-  var n = n
-  case n.kind
-  of Symbol:
-    if n.symId == d: inc count
-  of TagLit:
-    n.loopInto:
-      countSym(n, d, count)
-      skip n
-  else:
-    discard
-
-proc readTwice(n: Cursor; d: SymId): bool =
-  ## Does `d` occur more than once in `n`? Then moving it out of one operand
-  ## invalidates what another operand reads.
-  var count = 0
-  countSym(n, d, count)
-  result = count > 1
+proc readTwice(c: var Context; d: SymId): bool =
+  ## Does `d` occur more than once in `c.constr`? Then moving it out of one
+  ## operand invalidates what another operand reads. It is asked for every move
+  ## in that constructor (`genLastRead`), so the mover's index of the pass's
+  ## input answers it, not a walk of the constructor.
+  result = countNamed(c.mover, c.source[], d, c.constr) > 1
 
 proc potentialAliasing(le, ri: Cursor): bool =
   var destHdrefs = false
@@ -1466,7 +1454,7 @@ proc genLastRead(c: var Context; n: var Cursor; typ: Cursor)
     # expression, by which time every operand has read. The bitcopy above
     # already owns the value, so the delay is invisible to everything else.
     let root = rootOf(ex, CannotFollowDerefs)
-    if root != NoSymId and not c.constr.cursorIsNil and readTwice(c.constr, root):
+    if root != NoSymId and not c.constr.cursorIsNil and readTwice(c, root):
       var pending = createTokenBuf(8)
       copyIntoKind pending, CallS, info:
         copyIntoSymUse pending, hookProc, info

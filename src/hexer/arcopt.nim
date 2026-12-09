@@ -12,7 +12,7 @@
 ## Elides `=wasMoved(x); =destroy(x)` pairs when analysis can prove that
 ## all relevant paths move the same location before destruction.
 
-import std / [assertions, intsets]
+import std / [assertions, intsets, tables]
 when defined(nimony):
   {.feature: "lenientnils".}
 include ".." / lib / nifprelude
@@ -31,12 +31,13 @@ type
   BasicBlockKind = enum
     BbOther, BbWhileStmt, BbBlockStmt
 
-  WasMovedLoc = object
-    callPos: int
-    target: Cursor
-
   BasicBlock = object
-    wasMovedLocs: seq[WasMovedLoc]
+    wasMoved: Table[SymId, seq[int]]
+      ## The positions of the pending `=wasMoved` calls, by the local each one
+      ## moves. Only a whole local is tracked (see `analyse`), so a question
+      ## about a location is one lookup of its symbol. A list of them was
+      ## scanned at every symbol instead, which made a constructor of n
+      ## elements, whose n moved temps stay pending to its end, quadratic.
     kind: BasicBlockKind
     hasReturn: bool
     label: SymId
@@ -93,14 +94,9 @@ func peelComparableArg(n: Cursor): Cursor =
     else:
       break
 
-proc sameLocation(a, b: Cursor): bool {.inline.} =
-  var a = peelComparableArg(a)
-  var b = peelComparableArg(b)
-  result = sameTrees(a, b)
-
 func nestedBlock(parent: var BasicBlock; kind = BbOther): BasicBlock =
   BasicBlock(
-    wasMovedLocs: @[],
+    wasMoved: default(Table[SymId, seq[int]]),
     kind: kind,
     hasReturn: false,
     label: NoLabel,
@@ -112,7 +108,7 @@ proc returnStmt(b: var BasicBlock) =
   b.hasReturn = true
   var it = addr(b)
   while it != nil:
-    it.wasMovedLocs.setLen 0
+    it.wasMoved.clear()
     it = it.parent
 
 proc joinStmt(b: var BasicBlock) =
@@ -120,7 +116,7 @@ proc joinStmt(b: var BasicBlock) =
   ## not have run the pending `=wasMoved` calls, so nothing survives it.
   var it = addr(b)
   while it != nil:
-    it.wasMovedLocs.setLen 0
+    it.wasMoved.clear()
     it = it.parent
 
 proc labelOf(n: Cursor): SymId =
@@ -146,41 +142,38 @@ proc collectJmpTargets(targets: var IntSet; n: var Cursor) =
   else:
     inc n
 
+proc addWasMoved(b: var BasicBlock; local: SymId; callPos: int) =
+  b.wasMoved.mgetOrPut(local, newSeq[int]()).add callPos
+
+proc addWasMoved(b: var BasicBlock; moved: Table[SymId, seq[int]]) =
+  for local, calls in moved:
+    for callPos in calls: b.addWasMoved(local, callPos)
+
 proc invalidateWasMoved(c: var BasicBlock; x: Cursor) =
-  var i = 0
-  while i < c.wasMovedLocs.len:
-    if sameLocation(c.wasMovedLocs[i].target, x):
-      c.wasMovedLocs.del i
-    else:
-      inc i
+  ## Forgets the pending moves of the local the location `x` is; only one that
+  ## peels to a symbol can be a tracked local.
+  let loc = peelComparableArg(x)
+  if loc.kind == Symbol:
+    c.wasMoved.del loc.symId
 
 proc mergeBasicBlockInfo(parent: var BasicBlock; this: BasicBlock) {.inline.} =
   if this.hasReturn:
-    parent.wasMovedLocs.setLen 0
+    parent.wasMoved.clear()
     parent.hasReturn = true
   elif this.symToDel.len > 0:
     parent.symToDel = this.symToDel
     for i in this.symToDel:
       invalidateWasMoved(parent, i)
 
-proc wasMovedTarget(matches: var IntSet; branch: seq[WasMovedLoc];
-                    moveTarget: Cursor): bool =
-  result = false
-  for i in 0..<branch.len:
-    if sameLocation(branch[i].target, moveTarget):
-      result = true
-      matches.incl i
-
-proc intersect(summary: var seq[WasMovedLoc]; branch: seq[WasMovedLoc]) =
-  var i = 0
-  var matches = initIntSet()
-  while i < summary.len:
-    if wasMovedTarget(matches, branch, summary[i].target):
-      inc i
-    else:
-      summary.del i
-  for m in matches:
-    summary.add branch[m]
+proc intersect(summary: var Table[SymId, seq[int]]; branch: Table[SymId, seq[int]]) =
+  ## The locals moved on both paths, each with the calls of both.
+  var both = default(Table[SymId, seq[int]])
+  for local, calls in summary:
+    if branch.hasKey(local):
+      var all = calls
+      for callPos in branch.getOrQuit(local): all.add callPos
+      both[local] = ensureMove(all)
+  summary = ensureMove(both)
 
 func isExhaustive(n: Cursor; exhaustiveKind: SubstructureKind): bool =
   var it = n
@@ -211,15 +204,13 @@ proc getCallInfo(n: Cursor; attachedOp: var AttachedOp; arg: var Cursor): bool =
   result = true
 
 proc wasMovedDestroyPair(c: var Con; b: var BasicBlock; d, darg: Cursor) =
-  var i = 0
-  while i < b.wasMovedLocs.len:
-    if sameLocation(b.wasMovedLocs[i].target, darg):
-      c.toDelete.incl b.wasMovedLocs[i].callPos
-      c.toDelete.incl cursorToPosition(c.source[], d)
-      c.somethingTodo = true
-      b.wasMovedLocs.del i
-    else:
-      inc i
+  let loc = peelComparableArg(darg)
+  if loc.kind == Symbol and b.wasMoved.hasKey(loc.symId):
+    for callPos in b.wasMoved.getOrQuit(loc.symId):
+      c.toDelete.incl callPos
+    c.toDelete.incl cursorToPosition(c.source[], d)
+    c.somethingTodo = true
+    b.wasMoved.del loc.symId
 
 proc analyse(c: var Con; b: var BasicBlock; n: var Cursor)
 
@@ -257,10 +248,7 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
         # it, and a global by any call.
         let target = peelComparableArg(callArg)
         if target.kind == Symbol and isLocalName(pool.syms[target.symId]):
-          b.wasMovedLocs.add WasMovedLoc(
-            callPos: cursorToPosition(c.source[], n),
-            target: target
-          )
+          b.addWasMoved(target.symId, cursorToPosition(c.source[], n))
         # Do not descend into the children of `=wasMoved`/`=destroy`. Their
         # argument *is* the location being tracked, and the `Symbol` case
         # counts every occurrence as a use and calls `invalidateWasMoved` —
@@ -297,7 +285,7 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
     if tag == TagId(leng_tags.IteS):
       # `(ite C T E|.)`: `IfS` below with one condition. The condition is not a
       # branch of its own; with a real else-branch the two arms are exhaustive.
-      var wasMovedSet: seq[WasMovedLoc] = @[]
+      var wasMovedSet = default(Table[SymId, seq[int]])
       n.into:
         if n.hasMore: analyse(c, b, n)        # the condition
         var thenB = nestedBlock(b)
@@ -307,11 +295,10 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
           var elseB = nestedBlock(b)
           analyse(c, elseB, n)
           mergeBasicBlockInfo(b, elseB)
-          wasMovedSet = move(thenB.wasMovedLocs)
-          wasMovedSet.intersect(elseB.wasMovedLocs)
+          wasMovedSet = move(thenB.wasMoved)
+          wasMovedSet.intersect(elseB.wasMoved)
         while n.hasMore: skip n
-      for x in wasMovedSet:
-        b.wasMovedLocs.add x
+      b.addWasMoved(wasMovedSet)
       return
     if tag == TagId(leng_tags.LoopS):
       # `(loop (stmts … (continue .X)))`: `WhileS` below; the `continue`'s
@@ -336,7 +323,7 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
           analyse(c, b, le)
     of IfS:
       let exhaustive = isExhaustive(n, ElseU)
-      var wasMovedSet: seq[WasMovedLoc] = @[]
+      var wasMovedSet = default(Table[SymId, seq[int]])
       n.into:
         var i = 0
         while n.hasMore:
@@ -345,15 +332,14 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
           mergeBasicBlockInfo(b, branch)
           if exhaustive:
             if i == 0:
-              wasMovedSet = move(branch.wasMovedLocs)
+              wasMovedSet = move(branch.wasMoved)
             else:
-              wasMovedSet.intersect(branch.wasMovedLocs)
+              wasMovedSet.intersect(branch.wasMoved)
           inc i
-      for x in wasMovedSet:
-        b.wasMovedLocs.add x
+      b.addWasMoved(wasMovedSet)
     of CaseS:
       let exhaustive = isExhaustive(n, ElseU)
-      var wasMovedSet: seq[WasMovedLoc] = @[]
+      var wasMovedSet = default(Table[SymId, seq[int]])
       n.into:
         if n.hasMore:
           analyse(c, b, n) # selector
@@ -364,12 +350,11 @@ proc analyse(c: var Con; b: var BasicBlock; n: var Cursor) =
           mergeBasicBlockInfo(b, branch)
           if exhaustive:
             if i == 0:
-              wasMovedSet = move(branch.wasMovedLocs)
+              wasMovedSet = move(branch.wasMoved)
             else:
-              wasMovedSet.intersect(branch.wasMovedLocs)
+              wasMovedSet.intersect(branch.wasMoved)
           inc i
-      for x in wasMovedSet:
-        b.wasMovedLocs.add x
+      b.addWasMoved(wasMovedSet)
     of TryS:
       n.into:
         while n.hasMore:
@@ -446,7 +431,7 @@ proc optimizeArc*(pass: var Pass) =
   var targetScan = pass.n
   collectJmpTargets(c.jmpTargets, targetScan)
   var b = BasicBlock(
-    wasMovedLocs: @[],
+    wasMoved: default(Table[SymId, seq[int]]),
     kind: BbOther,
     hasReturn: false,
     label: NoLabel,

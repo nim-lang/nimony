@@ -46,7 +46,7 @@ of bug: the goto form could impose an evaluation order that a later pass then
 contradicted (see the `AndX`/`OrX` note in `xelim.isComplex`).
 ]##
 
-import std / [assertions, intsets]
+import std / [assertions, intsets, tables]
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
@@ -65,6 +65,22 @@ type
       ## contains token `i`, or -1 for the root. This is what makes "what runs
       ## after this subtree" answerable from any position in the middle of the
       ## tree, which is what a flat goto stream gave for free.
+    occurrenceSlot: Table[SymId, int32]
+      ## A symbol's entry in `occurrences`.
+    occurrences: seq[seq[int32]]
+      ## The positions of the tokens that name each symbol, ascending.
+      ## `containsRoot` finds a read only at a token that names the root, so a
+      ## range of tokens that names no root needs no scan. Without it a query
+      ## scanned every operand after its read: each of the n elements of a
+      ## constructor, one statement, scanned all those after it.
+    walkStopSlot: Table[int32, int32]
+      ## A routine's entry in `walkStops`, by the routine's position (-1 for
+      ## the statements outside every routine).
+    walkStops: seq[seq[int32]]
+      ## The positions of the statements in each routine that a walk cannot
+      ## pass over unread, ascending: a `jmp`, which it must resolve, and the
+      ## forms `finalir.nim` lowered, which it reports (`execStmt`). A walk
+      ## never enters another routine, so a nested one's are its own.
     built: bool
 
 proc rootOf*(n: Cursor; mode = CanFollowDerefs): SymId =
@@ -386,6 +402,26 @@ proc pushEnclosingHandlers(m: MoverContext; base: Cursor; pos: int32;
       pushHandlers(m, base, par, pcs)
     child = par
 
+proc firstAtOrAfter(s: openArray[int32]; pos: int32): int =
+  ## The index of the first entry of the ascending `s` that is `pos` or more.
+  var lo = 0
+  var hi = s.len
+  while lo < hi:
+    let mid = (lo + hi) div 2
+    if s[mid] < pos: lo = mid + 1
+    else: hi = mid
+  result = lo
+
+proc mayName(m: MoverContext; x: Cursor; a, b: int32): bool =
+  ## False when no token in `[a, b)` names the root of `x`: then `containsRoot`
+  ## finds no read of `x` there, and the range needs no scan.
+  let r = rootOf(x)
+  if r == NoSymId: return true # `containsRoot` decides
+  let slot = m.occurrenceSlot.getOrDefault(r, -1'i32)
+  if slot < 0: return false
+  let i = firstAtOrAfter(m.occurrences[slot], a)
+  result = i < m.occurrences[slot].len and m.occurrences[slot][i] < b
+
 proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
                pcs: var seq[int32]; otherUsage: var Cursor): bool =
   ## `pos` has just been evaluated: push where control goes next. While walking
@@ -465,7 +501,8 @@ proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
       child = par                     # a branch body finished
     of ncOther:
       let isAsgn = p.stmtKind == AsgnS
-      if isAsgn or p.exprKind in CallKinds:
+      if (isAsgn or p.exprKind in CallKinds) and
+          mayName(m, x, firstChild(base, par), child):
         # A location the node writes only after all its operands are read: an
         # assignment's partial LHS, a call's `var` argument (`haddr`). In
         # `x.f = x` and `add(x.s, x)` that write through `x` follows the read,
@@ -479,7 +516,7 @@ proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
             otherUsage = at(base, q)
             return false
           q = endOf(base, q)
-      if p.exprKind notin SelectorOnlyExprs:
+      if p.exprKind notin SelectorOnlyExprs and mayName(m, x, childEnd, parEnd):
         var q = childEnd
         while q < parEnd:
           var t = at(base, q)
@@ -490,11 +527,14 @@ proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
           q = nxt
       child = par
 
-proc scanAt(base: Cursor; pos: int32; x: Cursor; otherUsage: var Cursor): bool =
+proc scanAt(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
+            otherUsage: var Cursor): bool =
   ## True if the subtree at `pos` reads the location `x` stands for.
-  var t = at(base, pos)
-  result = containsRoot(t, x)
-  if result: otherUsage = at(base, pos)
+  result = false
+  if mayName(m, x, pos, endOf(base, pos)):
+    var t = at(base, pos)
+    result = containsRoot(t, x)
+    if result: otherUsage = at(base, pos)
 
 proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
               pcs: var seq[int32]; otherUsage: var Cursor): bool =
@@ -524,7 +564,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     # the operand is read here; afterwards this path is over (a `raise` that
     # lands in a handler is covered: entering the `try` pushed them).
     let v = firstChild(base, pc)
-    result = v >= endOf(base, pc) or not scanAt(base, v, x, otherUsage)
+    result = v >= endOf(base, pc) or not scanAt(m, base, v, x, otherUsage)
   of JmpS:
     let target = at(base, firstChild(base, pc))
     let landing = if target.kind == Symbol: labelAfter(m, base, pc, target.symId)
@@ -559,13 +599,13 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
       # object it keeps the object live. `containsRoot` skips statically
       # disjoint sibling fields, so `a.other = v` after a move of `a.field`
       # still sinks.
-      if scanAt(base, lhsPos, x, otherUsage): return false
+      if scanAt(m, base, lhsPos, x, otherUsage): return false
     # The RHS is evaluated *before* the store, so a read of the old value here
     # (as in `x = f(x)`) means the earlier occurrence is not the last use —
     # even when the LHS fully redefines `root`. This must be checked before the
     # redefinition case below.
     let rhsPos = endOf(base, lhsPos)
-    if rhsPos < endOf(base, pc) and scanAt(base, rhsPos, x, otherUsage):
+    if rhsPos < endOf(base, pc) and scanAt(m, base, rhsPos, x, otherUsage):
       return false
     if lhsRedefinesRoot:
       result = true # old value overwritten unread: this path is done
@@ -577,13 +617,13 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     let value = lastChild(base, pc) # name, export marker, pragmas, type, value
     if root != NoSymId and name.kind == SymbolDef and name.symId == root:
       result = true # the declaration itself: the location gets a new value
-    elif value >= 0 and scanAt(base, value, x, otherUsage):
+    elif value >= 0 and scanAt(m, base, value, x, otherUsage):
       result = false
     else:
       result = afterNode(m, base, pc, x, pcs, otherUsage)
   of CaseS:
     let selPos = firstChild(base, pc)
-    if scanAt(base, selPos, x, otherUsage):
+    if scanAt(m, base, selPos, x, otherUsage):
       result = false
     else:
       result = afterNode(m, base, selPos, x, pcs, otherUsage)
@@ -595,7 +635,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     case n.finalIrKind
     of IteV:
       let condPos = firstChild(base, pc)
-      if scanAt(base, condPos, x, otherUsage):
+      if scanAt(m, base, condPos, x, otherUsage):
         result = false
       else:
         result = afterNode(m, base, condPos, x, pcs, otherUsage)
@@ -608,7 +648,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
       if n.substructureKind in BranchKinds:
         pcs.add lastChild(base, pc) # `of`/`else`/`except`/`fin`: run the body
         result = true
-      elif scanAt(base, pc, x, otherUsage): # a bare expression statement
+      elif scanAt(m, base, pc, x, otherUsage): # a bare expression statement
         result = false
       else:
         result = afterNode(m, base, pc, x, pcs, otherUsage)
@@ -616,7 +656,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
      InclS, ExclS, IncS, DecS, YldS:
     # `(yld .)` from the closure-iter rewrite carries no operand; scanning it
     # is harmless and keeps the shape uniform.
-    if scanAt(base, pc, x, otherUsage):
+    if scanAt(m, base, pc, x, otherUsage):
       result = false
     else:
       result = afterNode(m, base, pc, x, pcs, otherUsage)
@@ -629,7 +669,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
   of CoroforS:
     # The iterator call runs first; `afterNode` schedules the body from there.
     let callPos = firstChild(base, pc)
-    if scanAt(base, callPos, x, otherUsage):
+    if scanAt(m, base, callPos, x, otherUsage):
       result = false
     else:
       result = afterNode(m, base, callPos, x, pcs, otherUsage)
@@ -637,6 +677,36 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     # `finalir.nim` lowered all of these; seeing one means a pass regressed the
     # normal form (see `doc/final_ir.md`).
     bug "statement not eliminated: " & $n.stmtKind
+
+proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool =
+  ## True when the walk from `pc` cannot find a read of `x`. Unless a loop
+  ## around `pc` leads back or an expression around it is scanned behind it
+  ## (`afterNode`), all the walk reaches from `pc` lies between `pc` and the
+  ## end of `pc`'s routine; when no token there names the root of `x` and no
+  ## statement there is a walk stop, walking it would find nothing. Without
+  ## this every query walked to the end of its routine, and the n elements of
+  ## a literal, n statements of temps, each did.
+  result = false
+  var routine = -1'i32
+  var fin = int32(m.parents.len)
+  var child = pc
+  while true:
+    let par = m.parents[child]
+    if par < 0: break
+    case classify(at(base, par))
+    of ncRoutine:
+      routine = par
+      fin = endOf(base, par)
+      break
+    of ncLoop, ncCorofor, ncOther:
+      return false
+    else:
+      child = par
+  if mayName(m, x, pc, fin): return false
+  let slot = m.walkStopSlot.getOrDefault(routine, -1'i32)
+  if slot < 0: return true
+  let i = firstAtOrAfter(m.walkStops[slot], pc)
+  result = i >= m.walkStops[slot].len or m.walkStops[slot][i] >= fin
 
 proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
                     otherUsage: var Cursor): bool =
@@ -650,7 +720,8 @@ proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
   var marks = initIntSet()
   while pcs.len > 0:
     let pc = pcs.pop()
-    if pc < 0 or marks.containsOrIncl(int pc): continue
+    if pc < 0 or marks.containsOrIncl(int pc) or readsNothingFrom(m, base, pc, x):
+      continue
     if not execStmt(m, base, pc, x, root, pcs, otherUsage): return false
   result = true
 
@@ -675,7 +746,36 @@ proc build(m: var MoverContext; buf: TokenBuf) =
       let c = readonlyCursorAt(buf, i)
       openAt.add int32(i)
       openLast.add int32(i + subtreeWidth(c) - 1)
+      if c.stmtKind in {JmpS, IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS}:
+        var routine = m.parents[i]
+        while routine >= 0 and readonlyCursorAt(buf, routine).stmtKind notin RoutineKinds:
+          routine = m.parents[routine]
+        let slot = m.walkStopSlot.getOrDefault(routine, -1'i32)
+        if slot < 0:
+          m.walkStopSlot[routine] = int32(m.walkStops.len)
+          m.walkStops.add @[int32(i)]
+        else:
+          m.walkStops[slot].add int32(i)
+    elif buf[i].kind == Symbol:
+      let s = readonlyCursorAt(buf, i).symId
+      let slot = m.occurrenceSlot.getOrDefault(s, -1'i32)
+      if slot < 0:
+        m.occurrenceSlot[s] = int32(m.occurrences.len)
+        m.occurrences.add @[int32(i)]
+      else:
+        m.occurrences[slot].add int32(i)
   m.built = true
+
+proc countNamed*(m: var MoverContext; buf: var TokenBuf; r: SymId; n: Cursor): int =
+  ## How many tokens of the subtree `n`, a cursor into `buf`, name `r`.
+  if not m.built:
+    build(m, buf)
+  let a = int32(cursorToPosition(buf, n))
+  let b = a + int32(subtreeWidth(n))
+  let slot = m.occurrenceSlot.getOrDefault(r, -1'i32)
+  if slot < 0: return 0
+  result = firstAtOrAfter(m.occurrences[slot], b) -
+           firstAtOrAfter(m.occurrences[slot], a)
 
 proc isLastUse*(n: Cursor; buf: var TokenBuf;
                 otherUsage: var NifLineInfo;
