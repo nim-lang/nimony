@@ -3343,12 +3343,22 @@ proc isSumTypeConstr(c: var SemContext; n: Cursor): bool =
     result = head.isIdent and findOneofEfld(c, head.strId) != SymId(0)
 
 proc yieldsSumTypeConstr(c: var SemContext; n: Cursor): bool =
-  ## Every value `n` can produce is a sum type constructor or tuple/array/set literal: the
+  ## Every value `n` can produce is a sum type constructor, a tuple/array/set
+  ## literal or an overloaded name the return type picks: the
   ## constructor itself, or an `if` with an `else`, a `case`, or a block whose
   ## every branch ends in one. Such an expression needs the type its context
-  ## expects, and it cannot be a statement, so giving it that type never turns
-  ## a statement (`result = ...`) into a type error.
+  ## expects. A constructor cannot be a statement, so giving it that type never
+  ## turns a statement (`result = ...`) into a type error.
   if n.exprKind in {TupX, BracketX, CurlyX} or isSumTypeConstr(c, n): return true
+  if n.kind == Ident or n.exprKind == QuotedX:
+    # An overloaded name (`step` for a `proc` return type) can be a statement
+    # too: a parameterless template among its overloads. The narrowing check,
+    # not the name's shape, keeps that one a statement: the name gets the
+    # return type only when the return type picks one of its candidates.
+    var choice = createTokenBuf(8)
+    if buildSymChoice(c, choice, getIdent(n), n.info, InnerMost) > 1 and
+        tryNarrowChoice(addr c, cursorAt(choice, 0), c.routine.returnType) != SymId(0):
+      return true
   result = false
   # `if`s rather than a `case`: `stmtKind` and `substructureKind` are enums
   # in which only a few values matter here, and nimony does not allow an
