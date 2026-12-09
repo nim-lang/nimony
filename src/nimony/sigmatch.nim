@@ -1067,9 +1067,11 @@ proc conceptMethodsForInvocation*(c: var SemContext; fn: StrId; typ: Cursor): se
   result = @[]
   if isConceptInvocation(typ):
     let (conceptSym, args) = conceptInvocationArgs(typ)
-    var bindings = initTable[SymId, Cursor]()
-    for (s, arg) in args:
-      bindings[s] = arg
+    # Inherited requirements (`concept of Parent[T]`) are written in terms of
+    # the parent's own type parameters: bind those too, through the parent
+    # slots, or `[]` of `A[T]` reached via `B[T]` returns A's unbound `T`.
+    var scratch: seq[TokenBuf] = @[]
+    let bindings = conceptCheckBindings(initTable[SymId, Cursor](), conceptSym, args, scratch)
     for cand in collectConceptMethodsFor(fn, conceptSym, getTypeSection(conceptSym).body):
       var buf = createTokenBuf(32)
       substituteTypevars(buf, cand.typ, bindings)
