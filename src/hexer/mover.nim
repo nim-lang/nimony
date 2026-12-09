@@ -78,11 +78,18 @@ type
     labels: seq[seq[int32]]
       ## The positions of the `(lab L)` statements of each label name,
       ## ascending: what `jmpLanding` looks a `(jmp L)` up in.
-    walkStops: seq[int32]
-      ## The positions, ascending, of the statements at which `execStmt` stops
-      ## a walk without having found a read: a `jmp` that does not resolve, and
-      ## the `LoweredStmts`, which it crashes on. `readsNothingFrom` does not
-      ## skip a walk that could reach one.
+    stopSlot: Table[int32, int32]
+      ## A routine's entry in `walkStops`, by the routine's position (-1 for
+      ## the code outside every routine).
+    walkStops: seq[seq[int32]]
+      ## For each routine, the positions, ascending, of the tags whose
+      ## innermost enclosing routine it is and at which `execStmt` would stop
+      ## a walk without having found a read, were it to run one: a `jmp` that
+      ## does not resolve, and the `LoweredStmts`, which it crashes on. Not
+      ## every entry can be reached (a `LoweredStmts` tag in an expression,
+      ## or under another one, is never run as a statement); every tag a walk
+      ## can stop at is one. `readsNothingFrom` does not skip a walk that
+      ## could reach one.
     built: bool
 
 proc rootTokenOf(n: Cursor; mode = CanFollowDerefs): Cursor =
@@ -728,11 +735,23 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
   ## * A `jmp` that resolves lands on a later `lab` inside the same routine
   ##   (`jmpLanding`); `try` pushes its own children.
   ##
+  ## Nor does the walk run any statement of a routine nested in `pc`'s: the
+  ## only pushes that go down the tree are a statement's own parts (a list's
+  ## first statement, an arm, a body, a handler), and `execStmt` passes over
+  ## a routine declaration without pushing any (`afterNode`); every climb
+  ## (`afterNode`, `enclosingLoop`, `jmpLanding`, `pushEnclosingHandlers`)
+  ## stops at the routine it starts in. So every statement the walk runs has
+  ## `pc`'s routine as its innermost one.
+  ##
   ## `execStmt` answers false only at a read, which is at a token naming the
   ## root of `x`, or at a `jmp` that does not resolve, and crashes only on the
-  ## `LoweredStmts`. So with no token naming the root and no `walkStops` entry
-  ## in `[pc, fin)` the walk would return true from everywhere it goes, and
-  ## leave `otherUsage` alone. Skipping it does not change the answer of the
+  ## `LoweredStmts`. So with no token naming the root in `[pc, fin)`, and no
+  ## entry of `pc`'s routine's `walkStops` there, the walk would return true
+  ## from everywhere it goes, and leave `otherUsage` alone. The stops of the
+  ## routines nested in it do not count: a template or a generic routine
+  ## keeps its `if`s and `for`s until it is instantiated, and one declared
+  ## after a literal would otherwise keep every walk before it, to the end
+  ## of the module, from being skipped. Skipping it does not change the answer of the
   ## query either: what it would have visited (and marked) is reached from no
   ## statement that can answer false, so the walk visits those statements in
   ## the same order with or without it.
@@ -743,6 +762,7 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
   ## The climb below costs what `afterNode`'s climb from `pc` costs.
   result = false
   var fin = int32(m.parents.len)
+  var routine = -1'i32
   var child = pc
   while true:
     let par = m.parents[child]
@@ -750,14 +770,19 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
     case classify(at(base, par))
     of ncRoutine:
       fin = endOf(base, par)
+      routine = par
       break
     of ncLoop, ncCorofor, ncOther:
       return false
     else:
       child = par
   if mayName(m, x, pc, fin): return false
-  let i = firstAtOrAfter(m.walkStops, pc)
-  result = i >= m.walkStops.len or m.walkStops[i] >= fin
+  let slot = m.stopSlot.getOrDefault(routine, -1'i32)
+  if slot < 0:
+    result = true
+  else:
+    let i = firstAtOrAfter(m.walkStops[slot], pc)
+    result = i >= m.walkStops[slot].len or m.walkStops[slot][i] >= fin
   when isMainModule:
     if result: inc skippedWalks
 
@@ -778,8 +803,8 @@ proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
     if not execStmt(m, base, pc, x, root, pcs, otherUsage): return false
   result = true
 
-proc addTo(slots: var Table[uint64, int32]; lists: var seq[seq[int32]];
-           key: uint64; pos: int32) =
+proc addTo[K](slots: var Table[K, int32]; lists: var seq[seq[int32]];
+              key: K; pos: int32) =
   let slot = slots.getOrDefault(key, -1'i32)
   if slot < 0:
     slots[key] = int32(lists.len)
@@ -793,28 +818,34 @@ proc build(m: var MoverContext; buf: TokenBuf) =
   ## and is tracked on a stack of last-content indexes. The same scan indexes
   ## the names (`occurrences`), the labels and the candidate `walkStops`.
   m.parents = newSeq[int32](buf.len)
-  # The stack of tags still open at `i`, as two parallel columns: where the tag
-  # sits and the index of its last content token.
+  # The stack of tags still open at `i`, as three parallel columns: where the
+  # tag sits, the index of its last content token, and the innermost routine
+  # among the tag and those around it (-1 for none).
   var openAt: seq[int32] = @[]
   var openLast: seq[int32] = @[]
-  # `jmp`s and `LoweredStmts`, ascending; a `jmp` can be resolved only once
-  # every label is known.
-  var stopCandidates: seq[int32] = @[]
+  var openRoutine: seq[int32] = @[]
+  # `jmp`s and `LoweredStmts`, ascending, with their innermost enclosing
+  # routine; a `jmp` can be resolved only once every label is known.
+  var stopCandidates: seq[(int32, int32)] = @[]
   for i in 0 ..< buf.len:
     while openLast.len > 0 and openLast[openLast.len-1] < int32(i):
       discard openAt.pop()
       discard openLast.pop()
+      discard openRoutine.pop()
     if openAt.len > 0:
       m.parents[i] = openAt[openAt.len-1]
     else:
       m.parents[i] = -1'i32
     if buf[i].kind == TagLit:
       let c = readonlyCursorAt(buf, i)
+      let k = c.stmtKind
+      let routine = if openRoutine.len > 0: openRoutine[openRoutine.len-1]
+                    else: -1'i32
       openAt.add int32(i)
       openLast.add int32(i + subtreeWidth(c) - 1)
-      let k = c.stmtKind
+      openRoutine.add(if k in RoutineKinds: int32(i) else: routine)
       if k == JmpS or k in LoweredStmts:
-        stopCandidates.add int32(i)
+        stopCandidates.add (int32(i), routine)
       elif k == LabS:
         let name = childCursor(c)
         if name.kind in {Symbol, SymbolDef}:
@@ -823,9 +854,9 @@ proc build(m: var MoverContext; buf: TokenBuf) =
       addTo(m.occurrenceSlot, m.occurrences,
             nameKey(readonlyCursorAt(buf, i)), int32(i))
   let base = readonlyCursorAt(buf, 0)
-  for pos in stopCandidates:
+  for (pos, routine) in stopCandidates:
     if at(base, pos).stmtKind != JmpS or jmpLanding(m, base, pos) < 0:
-      m.walkStops.add pos
+      addTo(m.stopSlot, m.walkStops, routine, pos)
   m.built = true
 
 proc isLastUse*(n: Cursor; buf: var TokenBuf;
@@ -1072,3 +1103,28 @@ when isMainModule:
 
   )"""
   test InlineNameSkipTest, true, skips = true
+
+  # A template keeps its `if` until it is instantiated. The walk never runs a
+  # statement of a routine nested in the query's, so that `if` does not keep
+  # the walk from the statements before it from being spared.
+  const LaterTemplateTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (call use other.var)
+    (template :t.1 . . . . . . . (stmts
+      (if (elif (call cond) (stmts (call use other.var))))))
+
+  )"""
+  test LaterTemplateTest, true, skips = true
+
+  # The same with the query in a routine and the template declared in it.
+  const LaterLocalTemplateTest = """(stmts
+    (proc :p.1 . . . . . . . (stmts
+      (var :my.var . . (array (i +8) +6) .)
+      (discard (emove my.var))
+      (call use other.var)
+      (template :t.1 . . . . . . . (stmts
+        (if (elif (call cond) (stmts (jmp L.3))))))))
+
+  )"""
+  test LaterLocalTemplateTest, true, skips = true
