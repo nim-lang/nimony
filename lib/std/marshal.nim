@@ -195,7 +195,14 @@ func loadValue[T: SomeSignedInt](n: JsonNode; x: var T;
 func loadValue[T: SomeUnsignedInt](n: JsonNode; x: var T;
                                    tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind != JInt: raise ValueError
-  x = T(n.getInt)
+  let i = n.getInt
+  if i < 0:
+    # Nim 2 stores a `uint64` above `high(int64)` as a negative number.
+    x = T(i)
+  else:
+    var c = n
+    var opts = JsonOptions()
+    x = T(fromJson(c, uint64, opts))
 
 func loadValue[T: SomeFloat](n: JsonNode; x: var T;
                              tab: var Table[BiggestInt, uint]) {.raises.} =

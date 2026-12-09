@@ -37,6 +37,10 @@ proc main() {.raises.} =
   assert ($$fv).to[:float] == fv
   let uv = 7'u16
   assert ($$uv).to[:uint16] == uv
+  for u in [0'u64, uint64(high(int64)), 1'u64 shl 63, high(uint64)]:
+    assert ($$u).to[:uint64] == u
+  assert $$high(uint64) == "18446744073709551615"
+  assert "-1".to[:uint64] == high(uint64) # how Nim 2 stores it
   let seqVal = @[1, 2, 3]
   assert $$seqVal == "[1, 2, 3]"
   let arrVal = [1, 2, 3]
