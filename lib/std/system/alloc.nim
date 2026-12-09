@@ -1472,10 +1472,7 @@ proc alloc(allocator: var MemRegion, size: Natural): pointer {.inline, gcsafe.} 
     result = cast[pointer](cast[int](result) +% sizeof(FreeCell))
     track("alloc", result, size)
   else:
-    # A cell holds at least a `FreeCell` (rawAlloc's precondition): 0-byte
-    # cells would all share one address, and freeing two of them would link
-    # that cell into a free list twice.
-    result = rawAlloc(allocator, max(size, sizeof(FreeCell)))
+    result = rawAlloc(allocator, size)
 
 proc alloc0(allocator: var MemRegion, size: Natural): pointer =
   result = alloc(allocator, size)
