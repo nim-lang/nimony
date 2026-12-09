@@ -346,6 +346,15 @@ proc unravelObjFields(c: var SynthesizeSerializerCtx; n: var Cursor; param: Toke
         var selectorField = takeLocal(n, SkipFinalParRi)
         let sel = accessObjField(c, param, selectorField.name, needsDeref)
 
+        # A sum type's branch fields are guarded; the `case` on the
+        # discriminator above already guards each access:
+        # `{.cast(uncheckedAccess).}: case ...`
+        c.dest.addParLe PragmaxS, info
+        c.dest.copyIntoKind PragmasU, info:
+          c.dest.copyIntoKind CastP, info:
+            c.dest.addDotToken()
+            c.dest.addIdent "uncheckedAccess", info
+        c.dest.addParLe StmtsS, info
         c.dest.addParLe CaseU, info
         c.dest.add sel
 
@@ -366,6 +375,8 @@ proc unravelObjFields(c: var SynthesizeSerializerCtx; n: var Cursor; param: Toke
             error "expected `of` or `else` inside `case`"
 
       c.dest.addParRi() # end of case
+      c.dest.addParRi() # stmts
+      c.dest.addParRi() # pragmax
 
     of FldU, GfldU:
       unravelObjField c, n, param, needsDeref, depth
@@ -590,6 +601,8 @@ proc unravelEnum(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenB
   var enumDecl = orig
   enumDecl.into:  # (enum baseType field1 field2 …)
     skip enumDecl, SkipType  # base type
+    if orig.typeKind == AnumT:
+      skip enumDecl  # owner object type sym (or dot)
     while enumDecl.hasMore:
       let enumDeclInfo = enumDecl.info
       c.dest.copyIntoKind OfU, enumDeclInfo:
