@@ -304,7 +304,6 @@ proc loadValue[T](n: JsonNode; x: var ref T;
     let slot = n.getInt
     if not tab.hasKey(slot): raise ValueError
     x = cast[ref T](cast[pointer](tab[slot]))
-    discard `=dup`(x)
   of JArray:
     new(x)
     var first = true
