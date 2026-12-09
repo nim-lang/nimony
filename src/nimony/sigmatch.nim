@@ -3620,7 +3620,9 @@ proc orderArgs*(m: var Match; paramsCursor: Cursor; args: openArray[CallArg]): s
   fi = 0
   while fi < params.len:
     ai = positions[fi]
-    if ai < 0:
+    if ai < 0 and params.isVarargs[fi]:
+      discard "no argument goes into the varargs slot"
+    elif ai < 0:
       # does not fail early here for missing default value
       m.insertedParam = true
       result.add CallArg(n: emptyNode(m.context[]), typ: m.context.types.autoType)

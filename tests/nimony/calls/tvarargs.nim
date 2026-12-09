@@ -24,3 +24,7 @@ func v(o: Obj; keys: varargs[string, `$`]; value: float) =
 
 var o = Obj()
 v(o, "a", "b", 1.0)
+
+# an empty slot before a named argument (llms#826)
+proc countBefore(args: varargs[int]; tail: float): int = args.len
+echo countBefore(tail = 2.0)
