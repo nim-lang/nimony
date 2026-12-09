@@ -126,90 +126,23 @@ const
     # pass through the C backend, so each is a gap in the native path rather
     # than in the test. What fails on Windows only is `NativeTestSkipWindows`.
     #
-    # Win64: a libc math extern with a float parameter (`frexp`) — Win64
-    # indexes its SSE argument registers positionally, which arkham's ABI
-    # planner does not model, and `emitWinExtproc` rejects it rather than
-    # guess. Linux amd64: a runtime assertion. Undiagnosed.
-    "tests/nimony/stdlib/tmath",
     # `std/encodings` binds `iconv` through `dynlib`; a static native
     # executable has no dynamic loader to bind it with.
     "tests/nimony/stdlib/tencodings",
-    # The libc extern `remove`: no import library names it on Windows (arkham:
-    # "annotate the declaration with `dynlib`"), and the libc-free Linux build
-    # has no implementation of it.
-    "tests/nimony/stdlib/tsyncio_filemodes",
     # Installs its SIGALRM handler through libc `sigaction` (a C header type);
     # arkham's syscall table has no `rt_sigaction`.
     "tests/nimony/stdlib/treadline_eintr"
   ]
 
-  NativeTestSkipWindows* = [
-    # Gaps seen on Windows (under Wine, see `NativeTestDirsWindows`). Each of
-    # these passes on Linux amd64 (2026-12-08), which is why they are not in
-    # `NativeTestSkip`; whether the arch-neutral ones are still red on Windows
-    # was not rechecked when they moved here.
-    #
-    # A libc math/stdio extern with a float parameter: Win64's positional SSE
-    # argument registers, as `tmath` above.
-    "tests/nimony/stdlib/tcomplex",     # sqrtf
-    "tests/nimony/stdlib/tstrutils",    # snprintf
-    # `mov` of a `bool` into an `(i 64)` result: nifasm's widening rule admits
-    # int→int only, so a bool source is a type error.
-    "tests/nimony/stdlib/thashes",
-    # Compiled and linked, but the result diverged from the spec-pinned output.
-    "tests/nimony/stdlib/tbitops",
-    "tests/nimony/stdlib/trandom",
-    # x86-64 float negation was lowered as `0.0 - x`, so `-(+0.0)` was `+0.0`
-    # and `"-0"`, `"-0.0e5"` and `"-1e-400"` parsed to a positive zero.
-    "tests/nimony/stdlib/tparsefloat",
-    # On win_x64 a proc taking a zero-sized array by value fails in nifasm:
-    # "unwind info: unmodelled prologue step in f0 (cfa delta 0, 0 saves)";
-    # `nimony n --os:windows` reproduces it on Linux.
-    "tests/nimony/types/tzero_sized_array_default",
-    # The one test on Windows that drives the ring on real sockets — every other
-    # test in `tests/nimony/threads` either stubs itself out here or never
-    # reaches `rawthreads.create`. Three native gaps have been found through it;
-    # the first two are fixed in arkham/nifasm (a `stdcall` proc definition is
-    # entered under the Win64 ABI, and `nil` is a legal proc value), and so is
-    # the third:
-    #
-    #   `{.threadvar.}` used to be a plain global in a native Windows build.
-    #
-    # arkham collected thread-locals as ordinary globals on win_x64 on the
-    # premise that the PE image is single-threaded. `std/rawthreads` calls
-    # `CreateThread`, so every thread shared one copy of every thread-local —
-    # `threadpool.threadIdx` included, which made `ioLane()` answer the same lane
-    # for the main thread and every worker: 32 threads on one unlocked slot
-    # arena, hence the double `complete()` that surfaced as
-    #   lib/std/system/seqimpl.nim(167, 41): i < s.len
-    # It is fixed with real PE static TLS (nativenif `4dc7e7a`).
-    #
-    # It stays skipped for a FOURTH problem, which only became reachable once the
-    # lanes were finally distinct: the native build now hangs instead. The main
-    # thread spins in `waitCompletions` while all 31 workers sleep in their
-    # completion wait, i.e. a completion it is waiting for never arrives. What
-    # says this is code generation and not the ring: the same library built with
-    # `nimony c` passes 10 runs out of 10 under Wine while the native build hangs
-    # 6 out of 6, and any perturbation of `waitCompletions` — adding two locals
-    # and a branch — makes the native build pass 10 out of 10 too. The obvious
-    # suspect is register pressure: `&threadvar` went from one FS-relative load
-    # to a five-instruction walk through the TEB, and `ioLane()` does two of them.
-    "tests/nimony/threads/tioringwin",
-    # arkham asserted while reading the module's Leng (`symId on TagLit`, a
-    # global of a nested variant); fixed and green on Linux amd64, not rerun
-    # on Windows.
-    "tests/nimony/stdlib/trepr",
-    # Its `std/typetraits` compile-time plugin failed to run ("vfs: open
-    # failed"), and the C backend failed it identically.
-    "tests/nimony/stdlib/ttypetraits",
-    # `tall` imports every stdlib module, which is the point of it: that they
-    # still compile together, and that `dagon` can document them. On win_x64 it
-    # needs every threadvar the pinned arkham gets wrong: it compiles and then
-    # faults on a null read before its first `echo`. nativenif #157 (`arkham/
-    # nifasm: real thread-locals on win_x64`) fixes exactly that — verified with
-    # `nimony n --os:windows` under wine — but that commit is not the pin yet.
-    # Delete this line when it is.
-    "tests/nimony/stdlib/tall"
+  NativeTestSkipWindows*: array[0, string] = [
+    # Native gaps seen on Windows only (they pass on Linux amd64, so they are
+    # not in `NativeTestSkip`). Empty since 2026-12-09: every entry was rerun
+    # natively on Windows against nativenif d66214a and now passes. That
+    # includes `tioringwin`, whose hang after the real-TLS fix no longer
+    # reproduces (6 runs out of 6). The last nifasm gap was
+    # `tzero_sized_array_default`, where a frame of zero-sized slots opened
+    # with `sub rsp, 0`, which the PE unwind encoder had no op for. arkham now
+    # emits no frame for such a proc (nim-lang/nativenif#260).
   ]
 
   NativeBlacklistLinuxX64* = [
