@@ -466,12 +466,12 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     toPragmaArgs()
     if hasParRi:
       while n.hasMore: skip n
-  of ViewP, InheritableP, PureP, FinalP, PackedP, UnionP, AcyclicP:
+  of ViewP, HasViewP, InheritableP, PureP, FinalP, PackedP, UnionP, AcyclicP:
     var hasErr = false
     if kind != TypeY:
       buildErr c, dest, n.info, $pk & " pragma is only allowed on types"
       hasErr = true
-    elif pk in {ViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
+    elif pk in {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
       # peek across the pragmas' close at the type decl's body slot:
       var n2 = n
       while n2.hasMore: skip n2
@@ -483,7 +483,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       # that form as valid — the first pass has already validated the shape.
       # A `distinct` view (`distinct openArray[T]`) is a view, too (#3251).
       if n2.kind != Symbol and n2.typeKind != ObjectT and
-          not (pk == ViewP and n2.typeKind == DistinctT):
+          not (pk in {ViewP, HasViewP} and n2.typeKind == DistinctT):
         buildErr c, dest, n.info, $pk & " pragma is only allowed on object types", n
         hasErr = true
     if not hasErr:

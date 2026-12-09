@@ -551,7 +551,7 @@ proc varViewFromReadonly(c: var Context; n: Cursor): bool =
   ## not see it; it must still not be made from a `.readonlyView` call, or
   ## from a variable bound to one (#2924).
   let rt = c.r.returnType
-  if not cursorIsNil(rt) and rt.typeKind == MutT and isViewType(rt.childCursor):
+  if not cursorIsNil(rt) and rt.typeKind == MutT and varIsTheView(rt.childCursor):
     let root = skipToRoot(c, n)
     result = (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
       (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
@@ -1028,7 +1028,7 @@ proc trProcDecl(c: var Context; n: var Cursor) =
         # a `var`/`lent` view is the view itself, not a pointer to it (see
         # `lengcgen.trType`), so its result is not taken by address
         if n.typeKind == OutT or
-            (n.typeKind in {MutT, LentT} and not isViewType(n.childCursor)):
+            (n.typeKind in {MutT, LentT} and not varIsTheView(n.childCursor)):
           c.r.returnExpects = WantVarTResult
         takeTree c.dest, n
       else:
@@ -1136,7 +1136,7 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
       if pk in {MutT, LentT}:
         var elemType = param.typ
         inc elemType
-        if isViewType(elemType):
+        if varIsTheView(elemType):
           e = WantMutableT
         else:
           e = WantVarT
@@ -1260,7 +1260,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   var needHderef = false
   if retType.typeKind in {MutT, LentT}:
     if e in {WantT, WantForwarding}:
-      needHderef = not isViewType(retType.childCursor)
+      needHderef = not varIsTheView(retType.childCursor)
       finishCallArgs()
     elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
       finishCallArgs()
@@ -1414,7 +1414,7 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
       else:
         trSonsLocation c, n, WantT
     else:
-      if (k in {MutT, LentT} and not isViewType(typ.childCursor)) or k == OutT:
+      if (k in {MutT, LentT} and not varIsTheView(typ.childCursor)) or k == OutT:
         if endsWithOpenHderef(c.dest):
           trSonsLocation c, n, WantT
         else:

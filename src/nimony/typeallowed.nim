@@ -24,8 +24,8 @@
 ##   is a generic constraint or a template or macro parameter or return type;
 ##   `semdecls` reports a routine's type class parameter with a better message.
 ##
-## Views are not restricted here: holding one by value needs `.view` (see
-## `semdecls.checkViewPragma`), and a view on the heap is an open question.
+## Views are not restricted here: holding one by value marks a type `.hasView`
+## (see `semdecls.markHasView`), and a view on the heap is an open question.
 
 include ".." / lib / nifprelude
 import nimony_model, decls, programs, renderer

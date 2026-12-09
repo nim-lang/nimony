@@ -1,4 +1,0 @@
-tests/nimony/borrows/tview_pragma_errors.nim(4, 7) Error: type 'D' holds a view and must be marked `.view`
-tests/nimony/borrows/tview_pragma_errors.nim(5, 7) Error: type 'O' holds a view and must be marked `.view`
-tests/nimony/borrows/tview_pragma_errors.nim(8, 10) Error: type 'G' holds a view and must be marked `.view`
-tests/nimony/borrows/tview_pragma_errors.nim(10, 9) Error: type 'Tup' holds a view and must be marked `.view`
