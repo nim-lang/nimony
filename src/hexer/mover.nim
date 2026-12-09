@@ -73,14 +73,16 @@ type
       ## range of tokens that names no root needs no scan. Without it a query
       ## scanned every operand after its read: each of the n elements of a
       ## constructor, one statement, scanned all those after it.
-    walkStopSlot: Table[int32, int32]
-      ## A routine's entry in `walkStops`, by the routine's position (-1 for
-      ## the statements outside every routine).
-    walkStops: seq[seq[int32]]
-      ## The positions of the statements in each routine that a walk cannot
-      ## pass over unread, ascending: a `jmp`, which it must resolve, and the
-      ## forms `finalir.nim` lowered, which it reports (`execStmt`). A walk
-      ## never enters another routine, so a nested one's are its own.
+    labelSlot: Table[uint64, int32]
+      ## A label name's entry in `labels`, by `nameKey`.
+    labels: seq[seq[int32]]
+      ## The positions of the `(lab L)` statements of each label name,
+      ## ascending: what `jmpLanding` looks a `(jmp L)` up in.
+    walkStops: seq[int32]
+      ## The positions, ascending, of the statements at which `execStmt` stops
+      ## a walk without having found a read: a `jmp` that does not resolve, and
+      ## the `LoweredStmts`, which it crashes on. `readsNothingFrom` does not
+      ## skip a walk that could reach one.
     built: bool
 
 proc rootTokenOf(n: Cursor; mode = CanFollowDerefs): Cursor =
@@ -303,6 +305,9 @@ const
     ## enters it past the pragma list.
   RoutineKinds = {ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS}
   BranchKinds = {OfU, ElseU, ExceptU, FinU}
+  LoweredStmts = {IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS}
+    ## What `finalir.nim` lowered: a pass that leaves one behind regressed the
+    ## normal form (`doc/final_ir.md`), and `execStmt` crashes on it.
   SelectorOnlyExprs = {DotX, DdotX, TupatX, BaseobjX}
     ## Accessors whose trailing operands are a field name, a tuple index or an
     ## inheritance depth — never a read. `containsRoot` skips them for the same
@@ -332,9 +337,8 @@ func classify(n: Cursor): NodeClass =
     # name, not by where they sit, so they need no class of their own.
     result = ncOther
   of CoroforS: result = ncCorofor
-  of IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS:
-    # `finalir.nim` lowered all of these; `execStmt` `bug`s on one, and until
-    # then it is a node like any other.
+  of LoweredStmts:
+    # `execStmt` `bug`s on one; until then it is a node like any other.
     result = ncOther
 
 proc at(base: Cursor; pos: int32): Cursor {.inline.} = base +! int(pos)
@@ -370,14 +374,29 @@ proc enclosingLoop(m: MoverContext; base: Cursor; pos: int32): int32 =
     if p.stmtKind in RoutineKinds: break
     child = par
 
-proc labelAfter(m: MoverContext; base: Cursor; jmpPos: int32; lab: SymId): int32 =
-  ## Where a `(jmp lab)` at `jmpPos` lands. `jmp` is forward-only and scoped
-  ## (`doc/final_ir.md`), so its `(lab lab)` is a *later direct child* of one of
-  ## the enclosing statement lists — the same guarantee `destroyer.collectLabels`
-  ## relies on. Resolving it this way rather than through a module-wide
-  ## symbol->position table is what keeps two routines that mint the same label
-  ## name apart.
+proc firstAtOrAfter(s: openArray[int32]; pos: int32): int =
+  ## The index of the first entry of the ascending `s` that is `pos` or more.
+  var lo = 0
+  var hi = s.len
+  while lo < hi:
+    let mid = (lo + hi) div 2
+    if s[mid] < pos: lo = mid + 1
+    else: hi = mid
+  result = lo
+
+proc jmpLanding(m: MoverContext; base: Cursor; jmpPos: int32): int32 =
+  ## Where the `(jmp L)` at `jmpPos` lands, or -1. `jmp` is forward-only and
+  ## scoped (`doc/final_ir.md`), so its `(lab L)` is a *later direct child* of
+  ## one of the enclosing statement lists — the same guarantee
+  ## `destroyer.collectLabels` relies on. Resolving it this way rather than
+  ## through a module-wide name->position table is what keeps two routines
+  ## that mint the same label name apart; `labels` only narrows the search to
+  ## the labels of that name.
   result = -1
+  let target = at(base, firstChild(base, jmpPos))
+  if target.kind != Symbol: return
+  let slot = m.labelSlot.getOrDefault(nameKey(target), -1'i32)
+  if slot < 0: return
   var child = jmpPos
   while true:
     let par = m.parents[child]
@@ -385,14 +404,11 @@ proc labelAfter(m: MoverContext; base: Cursor; jmpPos: int32; lab: SymId): int32
     let p = at(base, par)
     if classify(p) == ncStmtList:
       let fin = endOf(base, par)
-      var q = endOf(base, child)
-      while q < fin:
-        let s = at(base, q)
-        if s.stmtKind == LabS:
-          let name = childCursor(s)
-          if name.kind in {Symbol, SymbolDef} and name.symId == lab:
-            return q
-        q = endOf(base, q)
+      var i = firstAtOrAfter(m.labels[slot], endOf(base, child))
+      while i < m.labels[slot].len and m.labels[slot][i] < fin:
+        if m.parents[m.labels[slot][i]] == par:
+          return m.labels[slot][i]
+        inc i
     if p.stmtKind in RoutineKinds: break
     child = par
 
@@ -420,16 +436,6 @@ proc pushEnclosingHandlers(m: MoverContext; base: Cursor; pos: int32;
     if p.stmtKind == TryS and at(base, child).substructureKind != FinU:
       pushHandlers(m, base, par, pcs)
     child = par
-
-proc firstAtOrAfter(s: openArray[int32]; pos: int32): int =
-  ## The index of the first entry of the ascending `s` that is `pos` or more.
-  var lo = 0
-  var hi = s.len
-  while lo < hi:
-    let mid = (lo + hi) div 2
-    if s[mid] < pos: lo = mid + 1
-    else: hi = mid
-  result = lo
 
 proc mayName(m: MoverContext; x: Cursor; a, b: int32): bool =
   ## False when no token in `[a, b)` names the root of `x`: then `containsRoot`
@@ -560,6 +566,11 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
   ## Run one Final IR statement through the analysis and schedule its
   ## successors. Returns false when a read of `x` is found: then this is not
   ## the last read and the whole query is answered.
+  ##
+  ## It returns false nowhere else but at a `jmp` that does not resolve, and
+  ## it crashes on the `LoweredStmts`; every read it finds is at a token that
+  ## names the root of `x` (`containsRoot`). `readsNothingFrom` relies on
+  ## exactly this: keep it in step with any new way to stop a walk.
   let n = at(base, pc)
   case n.stmtKind
   of StmtListKinds, AlwaysS:
@@ -585,9 +596,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     let v = firstChild(base, pc)
     result = v >= endOf(base, pc) or not scanAt(m, base, v, x, otherUsage)
   of JmpS:
-    let target = at(base, firstChild(base, pc))
-    let landing = if target.kind == Symbol: labelAfter(m, base, pc, target.symId)
-                  else: -1'i32
+    let landing = jmpLanding(m, base, pc)
     if landing >= 0:
       pcs.add landing
       result = true
@@ -692,21 +701,47 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
       result = false
     else:
       result = afterNode(m, base, callPos, x, pcs, otherUsage)
-  of IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS:
-    # `finalir.nim` lowered all of these; seeing one means a pass regressed the
-    # normal form (see `doc/final_ir.md`).
+  of LoweredStmts:
     bug "statement not eliminated: " & $n.stmtKind
 
+when isMainModule:
+  var skippedWalks = 0 ## how many walks `readsNothingFrom` spared the tests
+
 proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool =
-  ## True when the walk from `pc` cannot find a read of `x`. Unless a loop
-  ## around `pc` leads back or an expression around it is scanned behind it
-  ## (`afterNode`), all the walk reaches from `pc` lies between `pc` and the
-  ## end of `pc`'s routine; when no token there names the root of `x` and no
-  ## statement there is a walk stop, walking it would find nothing. Without
-  ## this every query walked to the end of its routine, and the n elements of
-  ## a literal, n statements of temps, each did.
+  ## True when the walk from the statement `pc` cannot answer "not the last
+  ## read": then it need not be taken. Without this every query walked to the
+  ## end of its routine, and the n elements of a literal, n statements of
+  ## temps declared before it, each did.
+  ##
+  ## Let `fin` be the end of `pc`'s routine (of the buffer outside every
+  ## routine). When no ancestor of `pc` below the routine is a loop, a
+  ## `corofor` or an expression (`ncOther`), everything the walk from `pc`
+  ## visits or scans lies in `[pc, fin)`:
+  ##
+  ## * `afterNode` from a position in `[pc, fin)` climbs ancestors that are
+  ##   either ancestors of `pc`, which by the condition only push what follows
+  ##   the child it came from, or nodes that start at `pc` or later, whose
+  ##   scans and pushes stay inside them; it stops at the routine.
+  ## * A back-edge (a `loop`'s, a `continue`'s, a `corofor`'s) leads to the
+  ##   start of a loop around its source; that loop is not an ancestor of `pc`,
+  ##   so it starts at `pc` or later.
+  ## * A `jmp` that resolves lands on a later `lab` inside the same routine
+  ##   (`jmpLanding`); `try` pushes its own children.
+  ##
+  ## `execStmt` answers false only at a read, which is at a token naming the
+  ## root of `x`, or at a `jmp` that does not resolve, and crashes only on the
+  ## `LoweredStmts`. So with no token naming the root and no `walkStops` entry
+  ## in `[pc, fin)` the walk would return true from everywhere it goes, and
+  ## leave `otherUsage` alone. Skipping it does not change the answer of the
+  ## query either: what it would have visited (and marked) is reached from no
+  ## statement that can answer false, so the walk visits those statements in
+  ## the same order with or without it.
+  ##
+  ## A statement in a loop body is not skipped: the back-edge leads to the
+  ## loop's start, before `pc`, where the query's own read usually is.
+  ##
+  ## The climb below costs what `afterNode`'s climb from `pc` costs.
   result = false
-  var routine = -1'i32
   var fin = int32(m.parents.len)
   var child = pc
   while true:
@@ -714,7 +749,6 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
     if par < 0: break
     case classify(at(base, par))
     of ncRoutine:
-      routine = par
       fin = endOf(base, par)
       break
     of ncLoop, ncCorofor, ncOther:
@@ -722,10 +756,10 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
     else:
       child = par
   if mayName(m, x, pc, fin): return false
-  let slot = m.walkStopSlot.getOrDefault(routine, -1'i32)
-  if slot < 0: return true
-  let i = firstAtOrAfter(m.walkStops[slot], pc)
-  result = i >= m.walkStops[slot].len or m.walkStops[slot][i] >= fin
+  let i = firstAtOrAfter(m.walkStops, pc)
+  result = i >= m.walkStops.len or m.walkStops[i] >= fin
+  when isMainModule:
+    if result: inc skippedWalks
 
 proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
                     otherUsage: var Cursor): bool =
@@ -744,15 +778,28 @@ proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
     if not execStmt(m, base, pc, x, root, pcs, otherUsage): return false
   result = true
 
+proc addTo(slots: var Table[uint64, int32]; lists: var seq[seq[int32]];
+           key: uint64; pos: int32) =
+  let slot = slots.getOrDefault(key, -1'i32)
+  if slot < 0:
+    slots[key] = int32(lists.len)
+    lists.add @[pos]
+  else:
+    lists[slot].add pos
+
 proc build(m: var MoverContext; buf: TokenBuf) =
   ## One scan over the module recording each token's enclosing tag. nifcore
   ## materialises no closing token, so a tag's extent comes from `subtreeWidth`
-  ## and is tracked on a stack of last-content indexes.
+  ## and is tracked on a stack of last-content indexes. The same scan indexes
+  ## the names (`occurrences`), the labels and the candidate `walkStops`.
   m.parents = newSeq[int32](buf.len)
   # The stack of tags still open at `i`, as two parallel columns: where the tag
   # sits and the index of its last content token.
   var openAt: seq[int32] = @[]
   var openLast: seq[int32] = @[]
+  # `jmp`s and `LoweredStmts`, ascending; a `jmp` can be resolved only once
+  # every label is known.
+  var stopCandidates: seq[int32] = @[]
   for i in 0 ..< buf.len:
     while openLast.len > 0 and openLast[openLast.len-1] < int32(i):
       discard openAt.pop()
@@ -765,24 +812,20 @@ proc build(m: var MoverContext; buf: TokenBuf) =
       let c = readonlyCursorAt(buf, i)
       openAt.add int32(i)
       openLast.add int32(i + subtreeWidth(c) - 1)
-      if c.stmtKind in {JmpS, IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS}:
-        var routine = m.parents[i]
-        while routine >= 0 and readonlyCursorAt(buf, routine).stmtKind notin RoutineKinds:
-          routine = m.parents[routine]
-        let slot = m.walkStopSlot.getOrDefault(routine, -1'i32)
-        if slot < 0:
-          m.walkStopSlot[routine] = int32(m.walkStops.len)
-          m.walkStops.add @[int32(i)]
-        else:
-          m.walkStops[slot].add int32(i)
+      let k = c.stmtKind
+      if k == JmpS or k in LoweredStmts:
+        stopCandidates.add int32(i)
+      elif k == LabS:
+        let name = childCursor(c)
+        if name.kind in {Symbol, SymbolDef}:
+          addTo(m.labelSlot, m.labels, nameKey(name), int32(i))
     elif buf[i].kind == Symbol:
-      let s = nameKey(readonlyCursorAt(buf, i))
-      let slot = m.occurrenceSlot.getOrDefault(s, -1'i32)
-      if slot < 0:
-        m.occurrenceSlot[s] = int32(m.occurrences.len)
-        m.occurrences.add @[int32(i)]
-      else:
-        m.occurrences[slot].add int32(i)
+      addTo(m.occurrenceSlot, m.occurrences,
+            nameKey(readonlyCursorAt(buf, i)), int32(i))
+  let base = readonlyCursorAt(buf, 0)
+  for pos in stopCandidates:
+    if at(base, pos).stmtKind != JmpS or jmpLanding(m, base, pos) < 0:
+      m.walkStops.add pos
   m.built = true
 
 proc isLastUse*(n: Cursor; buf: var TokenBuf;
@@ -810,14 +853,19 @@ when isMainModule:
         return result
     bug "no 'ensureMove' found"
 
-  proc test(s: string; expected: bool) =
+  proc test(s: string; expected: bool; skips = false) =
+    ## `skips`: the walk from a statement after the query is spared
+    ## (`readsNothingFrom`), which is what keeps a long routine linear.
     var input = parseFromBuffer(s, "")
     var otherUsage = NoLineInfo
     let n = findX(beginRead(input))
     var mover = MoverContext()
+    let before = skippedWalks
     let res = isLastUse(n, input, otherUsage, mover)
     if res != expected:
       echo "FAILED Test case: ", s
+    if (skippedWalks > before) != skips:
+      echo "FAILED Test case (", (if skips: "no walk spared" else: "a walk spared"), "): ", s
 
   const BasicTest1 = """(stmts
   (let :my.var . . (array (i +8) +6) .)
@@ -873,7 +921,7 @@ when isMainModule:
       (scope (discard +1)))
 
   )"""
-  test IteUseTest, false
+  test IteUseTest, false, skips = true
 
   const IteRedefTest = """(stmts
     (var :my.var . . (array (i +8) +6) .)
@@ -907,7 +955,7 @@ when isMainModule:
     (lab :L.0)
 
   )"""
-  test JmpTest, true
+  test JmpTest, true, skips = true
 
   # A `case` forks into every branch.
   const CaseTest = """(stmts
@@ -920,3 +968,107 @@ when isMainModule:
 
   )"""
   test CaseTest, false
+
+  # The statements after the query name neither the moved local nor a stop:
+  # nothing after it reads it, and that walk is spared.
+  const LaterStmtsTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (var :other.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (call use other.var)
+    (asgn other.var +1)
+
+  )"""
+  test LaterStmtsTest, true, skips = true
+
+  # The same in a loop body: the back-edge leads to the query again.
+  const LaterStmtsLoopTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (var :other.var . . (array (i +8) +6) .)
+    (loop (stmts
+      (discard (emove my.var))
+      (call use other.var)
+      (continue .)))
+
+  )"""
+  test LaterStmtsLoopTest, false
+
+  # A `jmp` with no label to land on: the location is assumed live.
+  const UnresolvedJmpTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (call use other.var)
+    (jmp L.9)
+
+  )"""
+  test UnresolvedJmpTest, false
+
+  # A label of that name in another routine does not resolve it.
+  const OtherRoutineLabelTest = """(stmts
+    (proc :p.1 . . . . . . . (stmts
+      (var :my.var . . (array (i +8) +6) .)
+      (discard (emove my.var))
+      (jmp L.0)))
+    (proc :p.2 . . . . . . . (stmts
+      (lab :L.0)))
+
+  )"""
+  test OtherRoutineLabelTest, false
+
+  # A `jmp` that resolves lands later in the routine, so it does not keep the
+  # walk from being spared: the lowered `for`, `while`, `and`, `or` and
+  # `break` after a literal are all such `jmp`s.
+  const ResolvedJmpTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (ite (call cond)
+      (stmts (call use other.var) (jmp L.0))
+      (stmts (call use other.var)))
+    (call use other.var)
+    (lab :L.0)
+    (call use other.var)
+
+  )"""
+  test ResolvedJmpTest, true, skips = true
+
+  # The same `jmp` taken by a walk that cannot be spared: the redefinition
+  # after the label ends the path.
+  const ResolvedJmpWalkTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (jmp L.0)
+    (call use my.var)
+    (lab :L.0)
+    (asgn my.var +3)
+    (call use my.var)
+
+  )"""
+  test ResolvedJmpWalkTest, true
+
+  # A call writes through a `var` argument only after reading every operand.
+  const StoreBeforeTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (call add (haddr my.var) (emove my.var))
+
+  )"""
+  test StoreBeforeTest, false
+
+  # Names of up to three bytes sit inside their tokens rather than in the
+  # pool; a later read through one is found all the same.
+  const InlineNameTest = """(stmts
+    (var :a.0 . . (array (i +8) +6) .)
+    (discard (emove a.0))
+    (call use b.0)
+    (call use a.0)
+
+  )"""
+  test InlineNameTest, false
+
+  const InlineNameSkipTest = """(stmts
+    (var :a.0 . . (array (i +8) +6) .)
+    (discard (emove a.0))
+    (call use b.0)
+    (call use b.1)
+
+  )"""
+  test InlineNameSkipTest, true, skips = true
