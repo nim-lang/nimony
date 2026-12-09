@@ -117,6 +117,7 @@ type
     varargsEndPosition*: int
     bundledVarargs*: bool
     lastVarargsArg: bool ## the argument is the last one, for a varargs slot that ends the parameters
+    varargsCount*: int ## the arguments the varargs slot took
     varargsElem*: Cursor ## the element type of the typed varargs slot the
                          ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
@@ -3146,6 +3147,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
           inc trailingParams
           skip after
         slotEnd = max(i, args.len - trailingParams)
+        m.varargsCount = slotEnd - i
         if m.firstVarargPosition < 0:
           m.firstVarargPosition = m.args.len
         let elem = ftyp.childCursor
