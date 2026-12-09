@@ -5,6 +5,8 @@ import std/[json, streams, syncio, tables, opt]
 import mjson_private
 
 type Color = enum red, green, blue
+type Holey = enum h1 = 1, h5 = 5, h10 = 10
+type Blank = enum blankA = "", blankB = "b"
 type Point = object
   x, y: int
   label: string
@@ -136,10 +138,18 @@ proc main() {.raises.} =
     let sec = fromJson(privIn, Secret)
     check sec.id, 6
     check sec.hidden, "t"
+    var holey = parseJson("[\"h5\",\"h10\"]")
+    let hs = fromJson(holey, seq[Holey])
+    check hs[0], h5
+    check hs[1], h10
+    var blank = parseJson("\"\"")
+    check fromJson(blank, Blank), blankA
 
   block typed_errors:
     check failure("""[{"v":1},{"v":true}]""", seq[Box]), "expected int, found JBool"
     check failure("""{"x":1,"y":2,"label":"","shade":"pink"}""", Point), "unknown enum value: pink"
+    check failure("\"h2\"", Holey), "unknown enum value: h2"
+    check failure("\"\"", Holey), "unknown enum value: "   # not a hole
     check failure("""{"v":[]}""", seq[Box]), "expected array, found JObject"
     check failure("""{"answer":42}""", Guide), "missing member: question"
     check failure("""{"question":"q","answer":42,"author":"D"}""", Guide), "extra member"

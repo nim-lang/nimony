@@ -822,8 +822,11 @@ func fromJson*(c: var JsonNode; t: typedesc[bool]; opts: var JsonOptions): bool 
 proc fromJson*[E: enum](c: var JsonNode; t: typedesc[E]; opts: var JsonOptions): E {.raises.} =
   if rawKind(c) != StrLit: expect(opts, c, "enum string")
   let s = strVal(c); c.inc
-  for e in E.low..E.high:
-    if $e == s: return e
+  for i in ord(E.low)..ord(E.high):
+    # Walks the ordinals: an enum with holes has no `..` or `items`. A
+    # hole's `$` is "", so "" matches only a real member of an ordinal enum.
+    let e = cast[E](i)
+    if $e == s and (s.len > 0 or E is OrdinalEnum): return e
   fail(opts, "unknown enum value: ", s)
 
 proc fromJson*[T: not typedesc](c: var JsonNode; x: var T; opts: var JsonOptions) {.untyped, inline, raises.} =
