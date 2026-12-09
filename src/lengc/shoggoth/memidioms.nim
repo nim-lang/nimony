@@ -83,7 +83,7 @@
 ## so an overlapping copy still runs the loop it always ran, and no label in
 ## that loop is ever duplicated.
 
-import std / [tables, sets, assertions]
+import std / [tables, sets, assertions, strutils]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/typeKind/substructureKind
 import ".." / nifmodules                      # MainModule
@@ -685,6 +685,63 @@ proc tryLoop(s: var MemScan; w: Cursor) =
       emitReplacement(s.scratch, lm, memIntrinsicName(op, s.suffix), isCopy, guarded)
       s.sites.add MemSite(pos: s.posOf(w), start: start, insert: guarded)
 
+proc litCount(c: Cursor): int64 =
+  ## The literal byte count under `suf`/`par`/`conv`/`cast` wrappers, or -1.
+  var a = c
+  while a.kind == TagLit and a.exprKind in {SufC, ParC, ConvC, CastC}:
+    if a.exprKind in {ConvC, CastC}:
+      inc a; skip a              # type child -> operand
+    else:
+      inc a                      # value child
+  case a.kind
+  of IntLit: intVal(a)
+  of UIntLit: cast[int64](uintVal(a))
+  else: -1
+
+proc emitMemLoc(b: var TokenBuf; arg: Cursor) =
+  ## The location operand a pointer argument names: `(conv|cast (ptr _) (addr L))`
+  ## is `L` itself; any other pointer value is read through `(deref arg)`.
+  var a = arg
+  while a.kind == TagLit and a.exprKind in {ConvC, CastC}:
+    inc a; skip a                # type child -> operand
+  if a.kind == TagLit and a.exprKind == AddrC:
+    inc a                        # the lvalue
+    b.addSubtree a
+  else:
+    b.openTag TagId(DerefC)
+    b.addSubtree arg
+    b.closeTag()
+
+proc tryCopyMemCall(s: var MemScan; w: Cursor) =
+  ## A statement `(call copyMem D S N)` with a literal byte count is one
+  ## `copyMemIns` row. `copyMem` is a memcpy: no overlap, exactly the row's
+  ## forward copy, and its operands become locations — `(haddr Dloc)` /
+  ## `Sloc` — so no `(addr …)` survives the rewrite. Only the statement form:
+  ## a value-position call's result (the dest pointer) stays a call.
+  if w.stmtKind != CallS: return
+  var callee: Cursor
+  var args: seq[Cursor] = @[]
+  var cc = w
+  cc.into:
+    callee = cc; skip cc
+    while cc.hasMore:
+      args.add cc; skip cc
+  if callee.kind != Symbol or args.len != 3: return
+  if not s.m[].pool.symString(callee.symId).startsWith("copyMem."): return
+  let n = litCount(args[2])
+  if n < 1 or n > 64: return
+  s.used.incl CopyMemOp
+  let start = s.scratch.len
+  s.scratch.openTag TagId(InstrS)
+  s.scratch.addSymUse memIntrinsicName(CopyMemOp, s.suffix)
+  s.scratch.openTag TagId(HaddrC)
+  emitMemLoc(s.scratch, args[0])
+  s.scratch.closeTag()
+  emitMemLoc(s.scratch, args[1])
+  s.scratch.addSubtree args[2]
+  s.scratch.closeTag()
+  s.sites.add MemSite(pos: s.posOf(w), start: start, insert: false)
+
 # ---- adjacent field stores ------------------------------------------------
 #
 # `o.a = 1; o.b = 2` with `a`, `b` adjacent one-byte fields becomes a single 16-bit
@@ -975,6 +1032,8 @@ proc scanList(s: var MemScan; list: Cursor) =
   while it.hasMore:
     if it.kind == TagLit and it.stmtKind == IteS and s.opts.intrinsics:
       tryLoop(s, it)
+    if it.kind == TagLit and it.stmtKind == CallS and s.opts.intrinsics:
+      tryCopyMemCall(s, it)
     scan(s, it)
     skip it
 
