@@ -306,33 +306,110 @@ proc forget(sc: var StatCache; node: Node) =
   for input in node.inputs:
     sc.entries.del input
 
-proc needsRebuild(sc: var StatCache; node: Node): bool =
-  ## Check if a node needs to be rebuilt
-  result = false
+type
+  Staleness = enum
+    UpToDate
+    OnlyBumped  ## every input newer than the outputs is a file this run
+                ## bumped: bump the outputs too instead of running
+    Stale
 
+  Bumped = Table[string, int64]
+    ## The outputs this nifmake run left untouched and re-stamped, with the
+    ## mtime it gave them. A file whose mtime still is that one has the very
+    ## content its consumers last read.
+
+proc staleness(sc: var StatCache; node: Node; bumped: Bumped): Staleness =
+  ## The freshest output is the staleness reference (max, not min): a run
+  ## rewrites only the outputs whose content changed (`OnlyIfChanged`), and
+  ## when it rewrote none, `bumpOutputs` re-stamps them all. Either way the
+  ## freshest output says "the node ran since its inputs last changed".
   # Nodes with no outputs are side-effectful (e.g. idetools printing to stdout);
   # always run them.
   if node.outputs.len == 0:
-    return true
-
-  # Use the *freshest* output as the staleness reference (max instead of
-  # min). A node's interface files (Nimony's `doc/internals/ic.md`) are
-  # written only when they change and keep their old mtime otherwise; the
-  # node's main output is written on every run and proves "we ran since the
-  # inputs last changed". Using min would re-fire the node forever.
+    return Stale
   var freshestOutput = low(int64)
   for output in node.outputs:
     let o = sc.stat(output)
     # A missing output is the one unconditional reason to run.
     if not o.exists:
-      return true
+      return Stale
     if o.mtime > freshestOutput:
       freshestOutput = o.mtime
 
+  result = UpToDate
   for input in node.inputs:
     let i = sc.stat(input)
     if i.exists and i.mtime > freshestOutput:
-      return true
+      if bumped.getOrDefault(input, low(int64)) == i.mtime:
+        result = OnlyBumped
+      else:
+        return Stale
+
+proc needsRebuild(sc: var StatCache; node: Node): bool =
+  ## Without this run's bumps: a node that is only `OnlyBumped` counts as
+  ## stale, which is what an estimate or a fresh nifmake has to assume.
+  staleness(sc, node, default(Bumped)) != UpToDate
+
+proc inputStamp(sc: var StatCache; node: Node): int64 =
+  ## The newest mtime among the node's inputs, read before it runs: what
+  ## its outputs are stamped with when the run leaves them as they were. An
+  ## input saved while the tool runs is newer than this, so the node runs
+  ## again next time.
+  result = low(int64)
+  for input in node.inputs:
+    let i = sc.stat(input)
+    if i.exists and i.mtime > result:
+      result = i.mtime
+
+proc outputMtimes(sc: var StatCache; node: Node): seq[int64] =
+  result = newSeq[int64](node.outputs.len)
+  for i, output in node.outputs:
+    let o = sc.stat(output)
+    result[i] = if o.exists: o.mtime else: low(int64)
+
+when defined(windows):
+  proc setMtimeNs(path: string; ns: int64): bool =
+    const FileWriteAttributes = 0x100'i32
+    let h = createFileW(newWideCString(path), FileWriteAttributes,
+                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                        nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
+    if h == INVALID_HANDLE_VALUE: return false
+    # 100ns intervals since 1601; the mtimes nifmake reads have that grain.
+    let v = ns div 100 + 116444736000000000'i64
+    var ft = FILETIME(dwLowDateTime: DWORD(v and 0xFFFF_FFFF'i64),
+                      dwHighDateTime: DWORD(v shr 32))
+    result = setFileTime(h, nil, nil, addr ft) != 0
+    discard closeHandle(h)
+else:
+  var AtFdCwd {.importc: "AT_FDCWD", header: "<fcntl.h>".}: cint
+  var UtimeOmit {.importc: "UTIME_OMIT", header: "<sys/stat.h>".}: clong
+  proc utimensat(dirfd: cint; path: cstring; times: ptr array[2, Timespec];
+                 flags: cint): cint {.importc, header: "<sys/stat.h>".}
+
+  proc setMtimeNs(path: string; ns: int64): bool =
+    ## Nanoseconds, the grain nifmake compares with. `os.setLastModificationTime`
+    ## goes through `utimes` and drops the last three digits, which would put
+    ## a bumped output below its stamp and re-fire its node forever.
+    var ts = default(array[2, Timespec])
+    ts[0].tv_nsec = UtimeOmit   # leave the access time alone
+    ts[1].tv_sec = posix.Time(ns div 1_000_000_000'i64)
+    ts[1].tv_nsec = clong(ns mod 1_000_000_000'i64)
+    result = utimensat(AtFdCwd, cstring(path), addr ts, 0) == 0
+
+proc bumpOutputs(sc: var StatCache; node: Node; stamp: int64;
+                 bumped: var Bumped) =
+  ## The node's outputs keep their content but must say "up to date with
+  ## inputs as of `stamp`": re-stamp them, and remember it so that their
+  ## consumers in this run bump instead of running. An output that cannot be
+  ## re-stamped is not remembered: its node then runs again next time. Nor is
+  ## one already at or past the stamp (only `--rerun` runs a node whose
+  ## outputs are not older than its inputs): nothing says what its
+  ## consumers last read.
+  for output in node.outputs:
+    let o = sc.stat(output)
+    if o.exists and o.mtime < stamp and setMtimeNs(output, stamp):
+      bumped[output] = stamp
+      sc.entries[output] = (true, stamp)
 
 proc visit(nodes: var seq[Node]; nodeId: int; sortedNodes: var seq[int]; maxDepth: var int): bool =
   case nodes[nodeId].state
@@ -491,6 +568,8 @@ type
     start: MonoTime
     tmpOutputs: seq[string]  # an `atomic` node's outputs, as written
     lockOffs: seq[int64]     # the `NodeLocks` bytes it holds
+    stamp: int64             # `inputStamp` before the run
+    before: seq[int64]       # the outputs' mtimes before the run
 
 proc atomicTmpNames(node: Node; nodeId: int): seq[string] =
   ## Where an `atomic` node's command writes its outputs instead. The names are
@@ -769,23 +848,33 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
   let execStart = if profile != nil: getMonoTime() else: MonoTime()
 
   var busy: seq[int] = @[]  # stale nodes another build holds the lock of
+  var bumped = default(Bumped)
+  template judge(node: Node): Staleness =
+    if Force in opt or Rerun in opt: Stale else: staleness(sc, node, bumped)
   while sched.done < sortedNodes.len:
     # Dispatch everything that fits.
     while (not aborted or KeepGoing in opt) and pool.len < jobs and sched.ready.len > 0:
       let nodeId = sched.takeReady()
       let node = addr dag.nodes[nodeId]
-      var stale = Force in opt or Rerun in opt or needsRebuild(sc, node[])
+      var verdict = judge(node[])
       var lockOffs: seq[int64] = @[]
-      if stale and locks.file != nil and node.outputs.len > 0:
+      if verdict != UpToDate and locks.file != nil and node.outputs.len > 0:
+        # Bumping writes the outputs' mtimes: it needs the lock as much as a run.
         lockOffs = lockOffsets(node[])
         if not locks.tryAcquireAll(lockOffs):
           busy.add nodeId
           continue
         # The build that held it may have just built it.
         sc.forget node[]
-        stale = Force in opt or Rerun in opt or needsRebuild(sc, node[])
-        if not stale: locks.releaseAll lockOffs
-      if stale:
+        verdict = judge(node[])
+        if verdict == UpToDate: locks.releaseAll lockOffs
+      if verdict == OnlyBumped:
+        if Verbose in opt:
+          echo "Unchanged inputs: ", node.outputs.join(", ")
+        bumpOutputs(sc, node[], inputStamp(sc, node[]), bumped)
+        locks.releaseAll lockOffs
+        sched.complete nodeId
+      elif verdict == Stale:
         if Verbose in opt:
           echo "Building: ", node.outputs.join(", ")
         let tmpOutputs = if node.atomic: atomicTmpNames(node[], nodeId)
@@ -795,6 +884,10 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
                                         node.args, dag.baseDir)
         if Verbose in opt:
           echo "Command: ", expandedCmd
+        # Read before the tool starts: an input saved while it runs must come
+        # out newer than the stamp.
+        let stamp = inputStamp(sc, node[])
+        let before = outputMtimes(sc, node[])
         pool.add RunningJob(
           process: startProcess(expandedCmd,
                                 options = {poStdErrToStdOut, poParentStreams, poEvalCommand}),
@@ -804,7 +897,9 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
           label: nodeLabel(dag, node[]),
           start: (if profile != nil: getMonoTime() else: MonoTime()),
           tmpOutputs: tmpOutputs,
-          lockOffs: lockOffs)
+          lockOffs: lockOffs,
+          stamp: stamp,
+          before: before)
       else:
         if Verbose in opt:
           echo "Up to date: ", node.outputs.join(", ")
@@ -838,12 +933,18 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
     prog.draw job.label
     if job.tmpOutputs.len > 0:
       commitAtomic(dag.nodes[job.nodeId], job.tmpOutputs, exitCode == 0)
-    locks.releaseAll job.lockOffs
     if exitCode == 0:
-      if Force in opt: touchOutputs(dag.nodes[job.nodeId], opt)
-      sc.invalidate dag.nodes[job.nodeId]
+      let node = addr dag.nodes[job.nodeId]
+      sc.invalidate node[]
+      if Force in opt: touchOutputs(node[], opt)
+      elif node.outputs.len > 0 and outputMtimes(sc, node[]) == job.before:
+        # The tool rewrote none of its outputs (`OnlyIfChanged`): they are
+        # what it would have written, as of the inputs it read.
+        bumpOutputs(sc, node[], job.stamp, bumped)
+      locks.releaseAll job.lockOffs
       sched.complete job.nodeId
     else:
+      locks.releaseAll job.lockOffs
       if prog.active:
         stdout.write "\n"
         stdout.flushFile()

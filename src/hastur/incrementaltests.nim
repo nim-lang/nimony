@@ -119,12 +119,12 @@ proc incrementalTests*() =
       expect reportField(r[1], "total") == 0,
              "noop: backend re-ran " & $reportField(r[1], "total") & " commands"
 
-  # Phase 3: touch (no content change). Only interface files are written
-  # unchanged-is-untouched (doc/internals/ic.md), so the touched module's own
-  # chain runs once — sem, hexer, emit, codegen, C compiler, link — and its
-  # `.s.idx.nif`/`.c.idx.nif` spare every other module. A second build has
-  # nothing to do: a node that ran is up to date even when its output came
-  # out the same.
+  # Phase 3: touch (no content change). The touched module's own chain runs
+  # once — sem, hexer, emit, codegen — and its `.s.idx.nif`/`.c.idx.nif`
+  # spare every other module. Its `.c` comes out byte for byte the same, so
+  # lengc leaves it alone and neither the C compiler nor the link runs
+  # (doc/internals/ic.md, rule 1). A second build has nothing to do: a node
+  # that ran is up to date even when its output came out the same.
   block:
     setLastModificationTime(src, getTime())
     var r = run("touch")
@@ -133,8 +133,8 @@ proc incrementalTests*() =
              "touch: nimsem ran " & $reportField(r[0], "nimsem") & " times (expected 1)"
       expect reportField(r[1], "lengc") == 1,
              "touch: lengc ran " & $reportField(r[1], "lengc") & " times (expected 1)"
-      expect reportField(r[1], "cc") == 1,
-             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 1)"
+      expect reportField(r[1], "cc") == 0,
+             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 0)"
     r = run("touch-settle")
     if r.len == 2:
       expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
@@ -197,6 +197,26 @@ proc incrementalTests*() =
 
   restoreSources()
   discard run("body-dep-settle")
+
+  # Phase 5b2: edit a long string literal in an imported proc's body. The
+  # literal is a program-wide constant, so the callee's Leng interface changes
+  # and every module's lengc runs; only the callee's `.c` comes out
+  # different, and only it is compiled again (nim-lang/nimony#3408).
+  block:
+    writeFile(dep, originalDep.replace("greetings from inlinedep",
+                                       "greetings from the edited inlinedep"))
+    let r = run("literal-dep")
+    if r.len == 2:
+      expect reportField(r[1], "lengc") >= 2,
+             "literal-dep: lengc ran " & $reportField(r[1], "lengc") &
+             " times (expected every module's)"
+      expect reportField(r[1], "cc") == 1,
+             "literal-dep: cc ran " & $reportField(r[1], "cc") & " times (expected 1)"
+    expect lastOutput.contains("the edited inlinedep"),
+           "literal-dep: ran a stale literal"
+
+  restoreSources()
+  discard run("literal-dep-settle")
 
   # Phase 5c: edit the body of an imported generic proc. The importer
   # instantiates it from that body, so the callee's interface checksum covers

@@ -11,35 +11,45 @@ document states them.
 nifmake knows files, nothing else. A node runs when
 
 * one of its outputs is missing, or
-* one of its inputs is newer than its *freshest* output.
+* one of its inputs is newer than its *freshest* output, and that input is
+  not a file this nifmake run *bumped* (below).
 
 It never looks at a tool's flags or at file contents. Two consequences
 shape everything below: what a tool does to an output's mtime is the only
 way it can tell nifmake "this did not change", and an option that is not a
 file is invisible to it.
 
-## Rule 1: a node always writes its outputs
+## Rule 1: a tool writes an output only when it changed
 
-Every node rewrites its main output on every run, even when the bytes come
-out the same. That is what records "this node ran since its inputs last
-changed": the node is up to date afterwards, whatever it produced.
+A tool may write an output only when its content changed (`OnlyIfChanged`,
+`vfsWriteIfChanged`); its consumers then do not run again for it. When a
+run left every output of its node untouched, nifmake itself records that the
+node ran: it sets the outputs' mtimes to the newest mtime among the node's
+inputs, as it read them before the run, and remembers those files as
+**bumped** for the rest of the run. A consumer whose only newer inputs are
+bumped files does not run either: nifmake bumps its outputs the same way,
+and so on downstream. After a build every output is at least as new as its
+inputs, and no node ran on the input contents of its previous run.
 
-The opposite policy, keeping the old mtime when the content is unchanged,
-looks like it saves work downstream, and it does, once. But the node's input
-is now newer than its output for good, so the node itself runs again on
-every later build, finds the same content again, and keeps the old mtime
-again. A backend switch, an option change or a `touch` was enough to leave
-nodes in that state indefinitely.
+Without the bump, keeping an old mtime saves work downstream once, but the
+node's input is newer than its output for good: the node runs again on every
+later build and finds the same content again. And bumping to the current
+time instead would hide a source saved while the tool ran; the inputs' own
+mtime does not. Bumping uses nanosecond timestamps (`utimensat`), the grain
+nifmake compares with.
+
+The bumped set lives in one nifmake run. A file bumped by the frontend's
+nifmake looks newer to the backend's, whose consumer of it runs: wasted
+work, not a wrong build.
 
 ## Rule 2: sparing goes through interface files
 
 Not rerunning the modules that use a changed module is the job of
 **interface files**: small files next to a main output that hold exactly the
-part of it that OTHER modules read. They are the one exception to rule 1:
-written only when they change, so their old mtime spares everything that
-depends on them. A node that writes one also writes a main output, so by
-rule 1 it is still up to date after it ran (nifmake compares against the
-freshest output).
+part of it that OTHER modules read. Most runs that change a module change
+its main output, but its interface only when the declarations other modules
+see changed, so the interface's old mtime spares everything that depends on
+it.
 
 The other modules depend on the interface, never on the main output.
 
@@ -77,9 +87,13 @@ The other modules depend on the interface, never on the main output.
   ".c.idx.nif")`), because the owner of a symbol, a deduplicated string
   literal for example, is not predictable from the import graph.
 
-Everything else is a main output and always written: `.p.nif`,
-`.p.deps.nif`, `.s.nif`, `.s.deps.nif`, `.x.nif`, `.c.nif`, `.oc.nif`, `.c`,
-`.ll`, `.asm.nif`, objects, executables.
+The `.c` and `.ll` files are written only when they change too: their
+lengc node depends on every module's interface, so a changed interface runs
+every lengc node, and most of them reproduce their file byte for byte. The
+C compiler of such a module does not run (rule 1). The other main outputs
+are rewritten on every run: `.p.nif`, `.p.deps.nif`, `.s.nif`,
+`.s.deps.nif`, `.x.nif`, `.c.nif`, `.oc.nif`, `.asm.nif`, objects,
+executables.
 
 What a change costs, then:
 
@@ -264,5 +278,6 @@ main module.
 Shoggoth's inter-module inliner and its function summaries read any proc
 body of any module, so an `optimize` node depends on every module's full
 `.c.nif`, not on its interface. With `--opt:speed`/`--opt:size` (and
-`-d:release`), a changed proc body therefore reruns every `optimize` node,
-and by rule 1 every module's `lengc` and C compiler after it.
+`-d:release`), a changed proc body therefore reruns every `optimize` node
+and every module's `lengc` after it; the C compiler runs only where the `.c`
+came out different (rule 1).
