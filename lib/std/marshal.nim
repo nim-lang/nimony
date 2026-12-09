@@ -275,7 +275,7 @@ proc loadValue[I, T](n: JsonNode; x: var array[I, T];
   var i = 0
   for it in n:
     if i >= x.len: raise ValueError
-    loadValue(it, x[i], tab)
+    loadValue(it, x[ord(low(x)) + i], tab)
     inc i
 
 proc loadValue[T](n: JsonNode; x: var set[T];

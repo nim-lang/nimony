@@ -102,6 +102,8 @@ proc main() {.raises.} =
   let a = [1, 2, 3]
   let b = ($$a).to[:Triple]
   assert b == a
+  let offset: array[5..7, int] = [1, 2, 3]
+  assert ($$offset).to[:array[5..7, int]] == offset
 
   let r = FooRef(id: 3, name: "r", ok: false)
   let text = $$r
