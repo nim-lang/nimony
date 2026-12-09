@@ -337,40 +337,6 @@ proc conceptMethodAlreadyListed(cands: FnCandidates; routine: Cursor): bool =
 proc sameConceptMethod(a, b: FnCandidate): bool {.inline.} =
   sameConceptRoutineTrees(a.typ, b.typ, equivKinds = true)
 
-proc collectConceptMethodsFor(fn: StrId; conceptSym: SymId; concpt: Cursor): seq[FnCandidate] =
-  ## All routines named `fn` required by `concpt` (including its parents),
-  ## deduplicated by signature shape.
-  result = @[]
-  for _, _, routine in conceptHierarchyRoutines(conceptSym, concpt):
-    var prc = routine
-    inc prc
-    if prc.isSymbolDef and sameIdent(prc.symId, fn):
-      var dup = false
-      for ex in result:
-        if sameConceptRoutineTrees(routine, ex.typ, equivKinds = true):
-          dup = true
-          break
-      if not dup:
-        result.add FnCandidate(kind: routine.symKind, sym: prc.symId,
-                               typ: routine, fromConcept: true)
-
-proc conceptMethodsForInvocation(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
-  ## `typ` is `(at Concept A1 ... An)`: the requirements of a container concept
-  ## with the concept's own type parameters replaced by `A1 ... An`, so that
-  ## `iterator items(x: Self): T` of `Findable[T]` yields the caller's `T` and
-  ## `proc ==(a, b: T)` accepts it.
-  result = @[]
-  if isConceptInvocation(typ):
-    let (conceptSym, args) = conceptInvocationArgs(typ)
-    var bindings = initTable[SymId, Cursor]()
-    for (s, arg) in args:
-      bindings[s] = arg
-    for cand in collectConceptMethodsFor(fn, conceptSym, getTypeSection(conceptSym).body):
-      var buf = createTokenBuf(32)
-      substituteTypevars(buf, cand.typ, bindings)
-      result.add FnCandidate(kind: cand.kind, sym: cand.sym,
-                             typ: typeToCursor(c, buf, 0), fromConcept: true)
-
 proc conceptMethodsForConstraint(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
   ## Candidate routines named `fn` that are *guaranteed* to be available on a
   ## type variable constrained by `typ`. `and` exposes the union of its

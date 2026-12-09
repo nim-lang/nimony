@@ -1041,6 +1041,41 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
   if not result:
     undoInferred(m, adopted)
 
+proc collectConceptMethodsFor*(fn: StrId; conceptSym: SymId; concpt: Cursor): seq[FnCandidate] =
+  ## All routines named `fn` required by `concpt` (including its parents),
+  ## deduplicated by signature shape.
+  result = @[]
+  for _, _, routine in conceptHierarchyRoutines(conceptSym, concpt):
+    var prc = routine
+    inc prc
+    if prc.isSymbolDef and pool.symNameId(prc.symId) == fn:
+      var dup = false
+      for ex in result:
+        if sameConceptRoutineTrees(routine, ex.typ, equivKinds = true):
+          dup = true
+          break
+      if not dup:
+        result.add FnCandidate(kind: routine.symKind, sym: prc.symId,
+                               typ: routine, fromConcept: true)
+
+proc conceptMethodsForInvocation*(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
+  ## `typ` is `(at Concept A1 ... An)`: the requirements of a container concept
+  ## with the concept's own type parameters replaced by `A1 ... An`, so that
+  ## `iterator items(x: Self): T` of `Findable[T]` yields the caller's `T` and
+  ## `proc ==(a, b: T)` accepts it. These are what a generic body constrained
+  ## by `typ` calls (`semcall` adds them as `fromConcept` candidates).
+  result = @[]
+  if isConceptInvocation(typ):
+    let (conceptSym, args) = conceptInvocationArgs(typ)
+    var bindings = initTable[SymId, Cursor]()
+    for (s, arg) in args:
+      bindings[s] = arg
+    for cand in collectConceptMethodsFor(fn, conceptSym, getTypeSection(conceptSym).body):
+      var buf = createTokenBuf(32)
+      substituteTypevars(buf, cand.typ, bindings)
+      result.add FnCandidate(kind: cand.kind, sym: cand.sym,
+                             typ: typeToCursor(c, buf, 0), fromConcept: true)
+
 proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
                              checkBindings: Table[SymId, Cursor]): bool =
   ## `conceptSym` is the concept that *declares* `routine`, which for an
@@ -1091,6 +1126,16 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
   for tv in req.fixed:
     req.inferable.excl tv
   let basename = conceptRoutineBasename(routine)
+  if isConceptInvocation(a):
+    # `a` is the constraint of a typevar of a checked generic body
+    # (`func g[T; M: Sub[T]](x: M)` calling `f[U; N: Req[U]]`). Inside that
+    # body nothing but Sub's requirements is known about `M`: they are the
+    # candidates, exactly the `fromConcept` ones a call in the body resolves to.
+    for cand in conceptMethodsForInvocation(m.context[], basename, a):
+      if conceptRoutineKindsCompatible(routine.symKind, cand.kind, cand.typ) and
+          conceptCandidateMatches(m, cand.sym, cand.typ, req):
+        return true
+    return false
   for cand in collectConceptRoutineCandidates(m.context, conceptSym, basename, a):
     let res = tryLoadSym(cand)
     if res.status != LacksNothing or res.decl.symKind notin RoutineKinds:
