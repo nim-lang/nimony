@@ -251,17 +251,17 @@ proc readTwice(c: var Context; d: SymId): bool =
   ## Does `d` occur more than once in `c.constr`? Then moving it out of one
   ## operand invalidates what another operand reads. `genLastRead` asks for
   ## every move in the constructor, so the constructor's symbols are counted
-  ## once, at the first question, rather than the constructor walked for each:
-  ## a literal of n elements took n walks of n elements.
+  ## once, at the first question.
   ##
-  ## The count asks `symId` of every symbol in the constructor, in order, as
-  ## the walk for each question did. That adds the short names that live in
+  ## The count asks `symId` of every symbol in the constructor, in token
+  ## order, at the first question. That adds the short names that live in
   ## their tokens to the pool, and the order names enter the pool numbers
-  ## every `SymId` created after them (see `mover.nameKey`): counting at the
-  ## first question keeps that order. The later walks added nothing new.
+  ## every `SymId` created after them (see `mover.nameKey`).
   if not c.constrCounted:
     c.constrCounted = true
     let a = cursorToPosition(c.source[], c.constr)
+    # The count reads `constr` by position in `source`: it must point there.
+    assert a >= 0 and a + subtreeWidth(c.constr) <= c.source[].len
     for i in a ..< a + subtreeWidth(c.constr):
       if c.source[][i].kind == Symbol:
         inc c.constrNames.mgetOrPut(readonlyCursorAt(c.source[], i).symId, 0)

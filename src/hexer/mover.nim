@@ -313,8 +313,9 @@ const
   RoutineKinds = {ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS}
   BranchKinds = {OfU, ElseU, ExceptU, FinU}
   LoweredStmts = {IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS}
-    ## What `finalir.nim` lowered: a pass that leaves one behind regressed the
-    ## normal form (`doc/final_ir.md`), and `execStmt` crashes on it.
+    ## What `finalir.nim` lowered (its header lists the forms that remain): a
+    ## pass that leaves one behind regressed the normal form, and `execStmt`
+    ## crashes on it.
   SelectorOnlyExprs = {DotX, DdotX, TupatX, BaseobjX}
     ## Accessors whose trailing operands are a field name, a tuple index or an
     ## inheritance depth — never a read. `containsRoot` skips them for the same
@@ -393,8 +394,8 @@ proc firstAtOrAfter(s: openArray[int32]; pos: int32): int =
 
 proc jmpLanding(m: MoverContext; base: Cursor; jmpPos: int32): int32 =
   ## Where the `(jmp L)` at `jmpPos` lands, or -1. `jmp` is forward-only and
-  ## scoped (`doc/final_ir.md`), so its `(lab L)` is a *later direct child* of
-  ## one of the enclosing statement lists — the same guarantee
+  ## scoped (the header of `finalir.nim`), so its `(lab L)` is a *later direct
+  ## child* of one of the enclosing statement lists — the same guarantee
   ## `destroyer.collectLabels` relies on. Resolving it this way rather than
   ## through a module-wide name->position table is what keeps two routines
   ## that mint the same label name apart; `labels` only narrows the search to
@@ -711,9 +712,6 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
   of LoweredStmts:
     bug "statement not eliminated: " & $n.stmtKind
 
-when isMainModule:
-  var skippedWalks = 0 ## how many walks `readsNothingFrom` spared the tests
-
 proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool =
   ## True when the walk from the statement `pc` cannot answer "not the last
   ## read": then it need not be taken. Without this every query walked to the
@@ -783,8 +781,6 @@ proc readsNothingFrom(m: MoverContext; base: Cursor; pc: int32; x: Cursor): bool
   else:
     let i = firstAtOrAfter(m.walkStops[slot], pc)
     result = i >= m.walkStops[slot].len or m.walkStops[slot][i] >= fin
-  when isMainModule:
-    if result: inc skippedWalks
 
 proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
                     otherUsage: var Cursor): bool =
@@ -884,6 +880,31 @@ when isMainModule:
         return result
     bug "no 'ensureMove' found"
 
+  proc walkSpared(m: MoverContext; buf: TokenBuf; n: Cursor;
+                  answer: var bool): bool =
+    ## `isLastReadImpl`'s walk, step for step, telling also whether
+    ## `readsNothingFrom` spared a statement of it. `answer` is the walk's
+    ## answer; `test` checks that it is `isLastUse`'s.
+    let base = readonlyCursorAt(buf, 0)
+    let x = n
+    let root = rootOf(x)
+    var otherUsage = default(Cursor)
+    var pcs: seq[int32] = @[]
+    result = false
+    answer = afterNode(m, base, int32(cursorToPosition(buf, n)), x, pcs, otherUsage)
+    if not answer: return
+    pushEnclosingHandlers(m, base, int32(cursorToPosition(buf, n)), pcs)
+    var marks = initIntSet()
+    while pcs.len > 0:
+      let pc = pcs.pop()
+      if pc < 0 or marks.containsOrIncl(int pc): continue
+      if readsNothingFrom(m, base, pc, x):
+        result = true
+        continue
+      if not execStmt(m, base, pc, x, root, pcs, otherUsage):
+        answer = false
+        return
+
   proc test(s: string; expected: bool; skips = false) =
     ## `skips`: the walk from a statement after the query is spared
     ## (`readsNothingFrom`), which is what keeps a long routine linear.
@@ -891,11 +912,14 @@ when isMainModule:
     var otherUsage = NoLineInfo
     let n = findX(beginRead(input))
     var mover = MoverContext()
-    let before = skippedWalks
     let res = isLastUse(n, input, otherUsage, mover)
     if res != expected:
       echo "FAILED Test case: ", s
-    if (skippedWalks > before) != skips:
+    var answer = false
+    let spared = walkSpared(mover, input, n, answer)
+    if answer != res:
+      echo "FAILED Test case (the test's walk answers otherwise): ", s
+    if spared != skips:
       echo "FAILED Test case (", (if skips: "no walk spared" else: "a walk spared"), "): ", s
 
   const BasicTest1 = """(stmts

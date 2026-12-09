@@ -35,9 +35,8 @@ type
     wasMoved: Table[SymId, seq[int]]
       ## The positions of the pending `=wasMoved` calls, by the local each one
       ## moves. Only a whole local is tracked (see `analyse`), so a question
-      ## about a location is one lookup of its symbol. A list of them was
-      ## scanned at every symbol instead, which made a constructor of n
-      ## elements, whose n moved temps stay pending to its end, quadratic.
+      ## about a location is one lookup of its symbol, however many moves of
+      ## a constructor's n temps stay pending to its end.
     kind: BasicBlockKind
     hasReturn: bool
     label: SymId
