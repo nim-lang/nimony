@@ -698,19 +698,21 @@ proc litCount(c: Cursor): int64 =
   of UIntLit: cast[int64](uintVal(a))
   else: -1
 
-proc emitMemLoc(b: var TokenBuf; arg: Cursor) =
-  ## The location operand a pointer argument names: `(conv|cast (ptr _) (addr L))`
-  ## is `L` itself; any other pointer value is read through `(deref arg)`.
+proc emitMemLoc(b: var TokenBuf; arg: Cursor): bool =
+  ## The location operand an `(addr L)` argument names, under any
+  ## `conv`/`cast` to a pointer type: `L` itself. Any other pointer value
+  ## returns false — a `(deref arg)` row operand spells `&(*ptr)` in C,
+  ## which the C backend rejects for computed and cast pointers alike, so
+  ## those copies stay calls.
   var a = arg
   while a.kind == TagLit and a.exprKind in {ConvC, CastC}:
     inc a; skip a                # type child -> operand
   if a.kind == TagLit and a.exprKind == AddrC:
     inc a                        # the lvalue
     b.addSubtree a
+    true
   else:
-    b.openTag TagId(DerefC)
-    b.addSubtree arg
-    b.closeTag()
+    false
 
 proc tryCopyMemCall(s: var MemScan; w: Cursor) =
   ## A statement `(call copyMem D S N)` with a literal byte count is one
@@ -730,16 +732,18 @@ proc tryCopyMemCall(s: var MemScan; w: Cursor) =
   if not s.m[].pool.symString(callee.symId).startsWith("copyMem."): return
   let n = litCount(args[2])
   if n < 1 or n > 64: return
-  s.used.incl CopyMemOp
   let start = s.scratch.len
   s.scratch.openTag TagId(InstrS)
   s.scratch.addSymUse memIntrinsicName(CopyMemOp, s.suffix)
   s.scratch.openTag TagId(HaddrC)
-  emitMemLoc(s.scratch, args[0])
+  if not emitMemLoc(s.scratch, args[0]):
+    s.scratch.shrink start; return
   s.scratch.closeTag()
-  emitMemLoc(s.scratch, args[1])
+  if not emitMemLoc(s.scratch, args[1]):
+    s.scratch.shrink start; return
   s.scratch.addSubtree args[2]
   s.scratch.closeTag()
+  s.used.incl CopyMemOp
   s.sites.add MemSite(pos: s.posOf(w), start: start, insert: false)
 
 # ---- adjacent field stores ------------------------------------------------
