@@ -753,18 +753,19 @@ proc runToTokens(result: var TokenBuf; first, last: int; elementTyp: Cursor) =
     result.intToToken last, elementTyp
     result.addParRi
 
+proc bitsetOffset*(baseType: Cursor): xint
+
 proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; info: NifLineInfo) =
   result.addParLe SetconstrX, info
   result.copyInto(TagId(SetT), NoLineInfo):
     result.addSubtree elementTyp
 
   let bitCount = x.len * 8
-  # A signed element type keeps its negative half in the upper bits (see
-  # `evalBitSetImpl`), so its elements are walked from the most negative one.
-  let first = if ordinalImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
+  var err = false
+  let first = int asSigned(bitsetOffset(elementTyp), err)
   var start = first - 1 # first element of the run being collected, below `first` outside of a run
   for val in first ..< first + bitCount:
-    let bit = if val < 0: val + bitCount else: val
+    let bit = val - first
     if (x[bit shr 3] and (1'u8 shl (bit and 7))) != 0:
       if start < first: start = val
     elif start >= first:
@@ -2044,6 +2045,26 @@ func div8Roundup(a: int64): int64 =
   else:
     result = (a shr 3) + 1
 
+proc bitsetOffset*(baseType: Cursor): xint =
+  ## The value at bit 0 of a `set[baseType]`: `min(low(baseType), 0)`. Element
+  ## `v` is bit `v - bitsetOffset`, so a type without negative values keeps
+  ## bit `v` (a flag set casts to the C bit mask) and a negative value gets a
+  ## bit of its own.
+  let t = ordinalImpl(baseType)
+  case t.typeKind
+  of IntT:
+    result = createXint(0'i64) - (createXint(1'i64) shl (int(t.childCursor.intVal) - 1))
+  of EnumT, HoleyEnumT, AnumT:
+    result = enumBounds(t).lo
+  of RangetypeT:
+    var lo = t
+    inc lo # tag
+    skip lo # basetype
+    result = evalOrdinal(nil, lo)
+  else:
+    result = createXint(0'i64)
+  if result > createXint(0'i64): result = createXint(0'i64)
+
 proc bitsetSizeInBytes*(baseType: Cursor): xint =
   var baseType = toTypeImpl baseType
   case baseType.typeKind
@@ -2057,10 +2078,8 @@ proc bitsetSizeInBytes*(baseType: Cursor): xint =
     result = createXint(1'i64)
   of EnumT, HoleyEnumT, AnumT:
     let b = enumBounds(baseType)
-    # XXX We don't use an offset != 0 anymore for set[MyEnum] construction
-    # so we only consider the 'hi' value here:
     var err = false
-    let m = asSigned(b.hi, err) + 1'i64
+    let m = asSigned(b.hi - bitsetOffset(baseType), err) + 1'i64
     if err: result = createNaN()
     else:
       result = createXint div8Roundup(m)
@@ -2083,11 +2102,10 @@ proc bitsetSizeInBytes*(baseType: Cursor): xint =
     var index = baseType
     inc index # tag
     skip index # basetype
-    # XXX offset not implemented
     skip index # lo
     let hi = evalOrdinal(nil, index)
     var err = false
-    let m = asSigned(hi, err) + 1'i64
+    let m = asSigned(hi - bitsetOffset(baseType), err) + 1'i64
     if err: result = createNaN()
     else: result = createXint div8Roundup(m)
   of DistinctT:
@@ -2150,13 +2168,10 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
   if err:
     return @[]
   result = newSeq[uint8](s)
-  # In a set of a signed integer type a negative element occupies the bit of
-  # its unsigned bit pattern, as with the run-time constructor's cast (-1'i8 is
-  # bit 255), and `bitSetToTokens` reads it back. Elsewhere it stays unevaluated.
-  let wraps = ordinalImpl(typ.childCursor).typeKind == IntT
+  let offset = asSigned(bitsetOffset(typ.childCursor), err)
   template incl(x: int64) =
-    if x >= 0 or wraps:
-      let i = if x < 0: x + s * 8 else: x
+    let i = x - offset
+    if i >= 0 and i < s * 8:
       result[i shr 3] = result[i shr 3] or (1'u8 shl (i and 7))
     else:
       err = true

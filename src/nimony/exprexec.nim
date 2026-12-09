@@ -470,12 +470,12 @@ proc newIndexVar(c: var SynthesizeSerializerCtx): SymId =
   result = pool.symId("`idx" & $c.indexVars & ".0")
   inc c.indexVars
 
-proc declareIndexVar(c: var SynthesizeSerializerCtx; indexVar: SymId) =
+proc declareIndexVar(c: var SynthesizeSerializerCtx; indexVar: SymId; start = 0'i64) =
   copyIntoKind c.dest, VarY, c.info:
     addSymDef c.dest, indexVar, c.info
     c.dest.addEmpty2 c.info # not exported, no pragmas
     addIntType c
-    c.dest.addIntLit(0, c.info)
+    c.dest.addIntLit(start, c.info)
 
 proc unravelArray(c: var SynthesizeSerializerCtx;
                   orig: Cursor; param: TokenBuf) =
@@ -554,12 +554,15 @@ proc unravelPtrUarrayField(c: var SynthesizeSerializerCtx;
 proc unravelSet(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenBuf) =
   assert orig.typeKind == SetT
   let baseType = orig.childCursor
-  let maxValue = bitsetSizeInBytes(baseType) * createXint(8'i64)
+  # the values whose bits the set has: `offset ..< offset + 8 * size`
+  let offset = bitsetOffset(baseType)
+  let maxValue = offset + bitsetSizeInBytes(baseType) * createXint(8'i64)
   genStringCall(c, "writeNifParLe", "setconstr")
   genTypeCall(c, orig)
 
   let indexVar = newIndexVar(c)
-  declareIndexVar c, indexVar
+  var err = false
+  declareIndexVar c, indexVar, asSigned(offset, err)
   # the element is our int indexVar, converted back to the set's base type
   var indexVarAsBuf = createTokenBuf(4)
   copyIntoKind indexVarAsBuf, ConvX, c.info:
