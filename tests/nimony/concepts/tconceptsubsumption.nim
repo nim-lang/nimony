@@ -26,12 +26,20 @@ type
   Sized = concept
     func len(x: Self): int
 
+  Counted = concept
+    func count(x: Self): int
+
 func topLeftElem[T; M: A[T]](a: M): T = a[0, 0]
 func topLeftTwice[T; M: B[T]](a: M): T = topLeftElem(a)
 
 func last[T; C: Indexable[T]](c: C): T = c[c.len - 1]
 func size[C: Sized](c: C): int = c.len
 func both[T; C: Mut[T]](c: C): (T, int) = (last(c), size(c))
+
+# `count` is not one of A's requirements but a routine in scope
+func count[T; M: A[T]](a: M): int = 4
+func countOf[M: Counted](a: M): int = a.count
+func countVia[T; M: A[T]](a: M): int = countOf(a)
 
 type
   Mat = object
@@ -51,3 +59,4 @@ let tl: float = topLeftTwice(m)
 echo tl
 let (l, s) = both(V(d: [1, 2, 7]))
 echo l, " ", s
+echo countVia(m)
