@@ -15,6 +15,7 @@ import codegen, llvmcodegen          # nifcore backends (local to shoggoth/)
 import noptions
 import ".." / lib / symparser
 import ".." / lib / vfs
+import ".." / lib / nifbuilder
 import ".." / lib / nimversion
 
 include ".." / lib / compat2
@@ -52,6 +53,15 @@ Options:
 proc writeHelp() = quit(Usage, QuitSuccess)
 proc writeVersion() = quit(Version & "\n", QuitSuccess)
 
+proc writeRunRecord(s: State; inp, outp: string) =
+  ## `<modname>.lengc.nif`, the node's main output, written on every run: the
+  ## generated file `outp` is written only when its code changed, so that an
+  ## unchanged translation unit is not compiled again (doc/internals/ic.md).
+  var b = nifbuilder.open(s.config.nifcacheDir / splitModulePath(inp).name & ".lengc.nif")
+  b.withTree "lengc":
+    b.addStrLit outp
+  b.close()
+
 proc generateBackend(s: var State; action: Action; files: seq[string]; flags: set[GenFlag]) =
   assert action in {atC, atCpp}
   if files.len == 0:
@@ -62,9 +72,11 @@ proc generateBackend(s: var State; action: Action; files: seq[string]; flags: se
     let inp = files[i]
     let outp = s.config.nifcacheDir / splitModulePath(inp).name & destExt
     generateCode s, inp, outp, {}
+    writeRunRecord s, inp, outp
   let inp = files[^1]
   let outp = s.config.nifcacheDir / splitModulePath(inp).name & destExt
   generateCode s, inp, outp, flags
+  writeRunRecord s, inp, outp
 
 proc generateLLVMBackend(s: var State; files: seq[string]; flags: set[LLVMGenFlag]) =
   if files.len == 0:
@@ -73,9 +85,11 @@ proc generateLLVMBackend(s: var State; files: seq[string]; flags: set[LLVMGenFla
     let inp = files[i]
     let outp = s.config.nifcacheDir / splitModulePath(inp).name & ".ll"
     generateLLVMCode s, inp, outp, {}
+    writeRunRecord s, inp, outp
   let inp = files[^1]
   let outp = s.config.nifcacheDir / splitModulePath(inp).name & ".ll"
   generateLLVMCode s, inp, outp, flags
+  writeRunRecord s, inp, outp
 
 proc handleCmdLine() =
   var toRun = false

@@ -912,15 +912,22 @@ proc generateCode*(s: var State, inp, outp: string; flags: set[GenFlag]) =
     writeTokenSeq f, c.init, c
     f.write "}\n\n"
 
-  # Always written: the `.c` file is no interface file, its one consumer is
-  # this module's C compiler (doc/internals/ic.md).
-  vfsWrite outp, f.buf
+  # Written only when it changed: its one consumer is this module's C
+  # compiler, which an unchanged `.c` spares. The run record `lengc` writes
+  # afterwards is what says this node ran (doc/internals/ic.md).
+  if vfsExists(outp) and vfsRead(outp) == f.buf:
+    discard "unchanged, keep mtime for incremental builds"
+  else:
+    vfsWrite outp, f.buf
 
   if c.headerFile.len > 0:
     let selectHeader = outp.changeFileExt(".h")
     var hbuf = ""
     for x in items(c.headerFile):
       hbuf.add c.tokens[x]
-    vfsWrite selectHeader, hbuf
+    if vfsExists(selectHeader) and vfsRead(selectHeader) == hbuf:
+      discard "unchanged, keep mtime for incremental builds"
+    else:
+      vfsWrite selectHeader, hbuf
 
   c.m.closeScope()

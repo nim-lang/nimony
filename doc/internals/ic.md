@@ -35,11 +35,11 @@ nodes in that state indefinitely.
 
 Not rerunning the modules that use a changed module is the job of
 **interface files**: small files next to a main output that hold exactly the
-part of it that OTHER modules read. They are the one exception to rule 1:
+part of it that OTHER modules read. They are an exception to rule 1:
 written only when they change, so their old mtime spares everything that
 depends on them. A node that writes one also writes a main output, so by
 rule 1 it is still up to date after it ran (nifmake compares against the
-freshest output).
+freshest output). The generated C is the other exception (below).
 
 The other modules depend on the interface, never on the main output.
 
@@ -77,20 +77,29 @@ The other modules depend on the interface, never on the main output.
   ".c.idx.nif")`), because the owner of a symbol, a deduplicated string
   literal for example, is not predictable from the import graph.
 
+The generated C, `M.c` (`M.ll` with the LLVM backend), is also written only
+when it changes, although no other module reads it: one changed interface
+runs every `lengc` node, and most of them generate the same code again,
+which then spares their C compiler, and the link when no object changed.
+`lengc`'s main output is `M.lengc.nif`, a record of the run written every
+time.
+
 Everything else is a main output and always written: `.p.nif`,
-`.p.deps.nif`, `.s.nif`, `.s.deps.nif`, `.x.nif`, `.c.nif`, `.oc.nif`, `.c`,
-`.ll`, `.asm.nif`, objects, executables.
+`.p.deps.nif`, `.s.nif`, `.s.deps.nif`, `.x.nif`, `.c.nif`, `.oc.nif`,
+`.lengc.nif`, `.asm.nif`, objects, executables.
 
 What a change costs, then:
 
 * `touch`, or an edit that changes nothing sem sees: the module's own chain
-  runs once (sem, hexer, emit, codegen, C compiler, link); its interface
-  files spare every other module.
-* A changed body of a non-inline, non-generic proc: the same, one
-  translation unit.
+  runs once up to its codegen (sem, hexer, emit, codegen); its interface
+  files spare every other module, and its unchanged C its C compiler and
+  the link.
+* A changed body of a non-inline, non-generic proc: the module's own chain,
+  C compiler and link included: one translation unit.
 * A changed `.inline` or generic body, or a changed declaration: every
-  importer is re-semmed, and
-  every module that reads the changed declaration is compiled again.
+  importer is re-semmed, every module's codegen runs again, and the
+  translation units whose code changed, those that read the changed
+  declaration, are compiled again.
 
 ## Rule 3: the driver's own files are sources
 
@@ -265,4 +274,5 @@ Shoggoth's inter-module inliner and its function summaries read any proc
 body of any module, so an `optimize` node depends on every module's full
 `.c.nif`, not on its interface. With `--opt:speed`/`--opt:size` (and
 `-d:release`), a changed proc body therefore reruns every `optimize` node,
-and by rule 1 every module's `lengc` and C compiler after it.
+and by rule 1 every module's `lengc` after it; the C compiler compiles the
+translation units whose code changed.

@@ -137,6 +137,11 @@ func cFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
 func llFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".ll"
+func lengcRecordFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+  ## `lengc` writes its `.c` or `.ll` only when the code changed and this
+  ## record of the run every time: the node's main output (doc/internals/ic.md).
+  let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
+  base / f.modname & ".lengc.nif"
 func asmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## arkham rewrites `<modname>.c.nif` (or `.oc.nif`) into this typed asm-NIF.
   ## nifasm consumes the main module's file (by path) and resolves the dependent
@@ -2026,6 +2031,10 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # those files are inputs of this node exactly as they are of
           # `arkham`'s (nim-lang/nimony#1897). Only input[0] (this module's
           # `lengcInput`) reaches lengc's command line (the cmd uses `(input)`).
+          # Every module's interface is an input, so one changed interface
+          # runs every lengc node; each writes its `.c` only when the code
+          # changed, sparing the C compiler of the others, and its run record
+          # every time.
           b.withTree "do":
             b.addIdent "lengc"
             b.withTree "args":
@@ -2038,6 +2047,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             addInlineSourceInputs(b, useOptimizer)
             b.withTree "output":
               b.addStrLit c.config.genFile(v.files[0], backend)
+            b.withTree "output":
+              b.addStrLit c.config.lengcRecordFile(v.files[0], backend)
 
         # Build .x.nif files from .s.nif files via hexer. A stdlib module's
         # is built by the stdlib's own build file (`generateStdBackendBuildFile`).
@@ -2657,6 +2668,8 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
           b.addStrLit config.nifcachePath / nifFile & ".c.nif"
         b.withTree "output":
           b.addStrLit config.nifcachePath / nifFile & ".c"
+        b.withTree "output":
+          b.addStrLit config.nifcachePath / nifFile & ".lengc.nif"
 
       let objFile = config.nifcachePath / nifFile & ".o"
       b.withTree "do":

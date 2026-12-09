@@ -119,10 +119,11 @@ proc incrementalTests*() =
       expect reportField(r[1], "total") == 0,
              "noop: backend re-ran " & $reportField(r[1], "total") & " commands"
 
-  # Phase 3: touch (no content change). Only interface files are written
-  # unchanged-is-untouched (doc/internals/ic.md), so the touched module's own
-  # chain runs once — sem, hexer, emit, codegen, C compiler, link — and its
-  # `.s.idx.nif`/`.c.idx.nif` spare every other module. A second build has
+  # Phase 3: touch (no content change). Only interface files and the
+  # generated C are written unchanged-is-untouched (doc/internals/ic.md), so
+  # the touched module's own chain runs once up to its codegen — sem, hexer,
+  # emit, codegen — its `.s.idx.nif`/`.c.idx.nif` spare every other module,
+  # and its unchanged `.c` its C compiler and the link. A second build has
   # nothing to do: a node that ran is up to date even when its output came
   # out the same.
   block:
@@ -133,8 +134,8 @@ proc incrementalTests*() =
              "touch: nimsem ran " & $reportField(r[0], "nimsem") & " times (expected 1)"
       expect reportField(r[1], "lengc") == 1,
              "touch: lengc ran " & $reportField(r[1], "lengc") & " times (expected 1)"
-      expect reportField(r[1], "cc") == 1,
-             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 1)"
+      expect reportField(r[1], "cc") == 0,
+             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 0)"
     r = run("touch-settle")
     if r.len == 2:
       expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
@@ -164,13 +165,18 @@ proc incrementalTests*() =
   # symbol the splice names, and a silently stale binary when it does not
   # (nim-lang/nimony#1897). Two `.c` files must be regenerated here — the
   # callee's, because its body changed, and the importer's, because of the
-  # splice — and the program has to print the new value.
+  # splice — and the program has to print the new value. The callee's
+  # interface changed, so every module's codegen runs, but the other `.c`
+  # files come out the same and are not compiled again.
   block:
     writeFile(dep, originalDep.replace("x + 1", "x + 1000"))
     let r = run("inline-dep")
     if r.len == 2:
       expect reportField(r[1], "lengc") >= 2,
              "inline-dep: lengc ran " & $reportField(r[1], "lengc") &
+             " times (expected the callee's and the importer's)"
+      expect reportField(r[1], "cc") == 2,
+             "inline-dep: cc ran " & $reportField(r[1], "cc") &
              " times (expected the callee's and the importer's)"
     expect lastOutput.contains("1010"),
            "inline-dep: ran a stale inlined body; expected the program to print 1010"
