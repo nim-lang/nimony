@@ -584,7 +584,9 @@ proc emAggrDot*(g: var CodeGen; base, field: SymId) =
 
 proc emStackVar*(g: var CodeGen; name: SymId; typeSym: SymId) =
   ## Declare a nifasm-managed stack slot `(var :name (s) typeSym)`.
-  g.plan.hasStackVars = true                   # a `(s)` var exists ⇒ frame sub needed
+  # A `(s)` var with bytes needs the frame `sub`; a zero-sized one does not
+  # (see `noteAggrSlot`).
+  if g.prog.aggrByteSize(typeSym) > 0: g.plan.hasStackVars = true
   g.ab.open NifasmDecl.VarD
   g.ab.symDef name
   g.ab.keyword SO

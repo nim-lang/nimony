@@ -339,7 +339,12 @@ proc unwindInfoFor*(p: ProcUnwind): seq[byte] =
       quit "nifasm: unwind info: prologue of " & p.name & " exceeds 255 bytes"
     let prev = (if i > 0: p.steps[i-1].cfaOff else: 8'i32)   # entry: the pushed RA
     let delta = s.cfaOff - prev
-    if s.saves.len == 1 and delta == 8:
+    if s.saves.len == 0 and delta == 0:
+      # A frame whose only slots are zero-sized (a by-value `array[0, T]`
+      # parameter) still opens with `sub rsp, 0`: a step that moves nothing,
+      # so there is nothing for the unwinder to undo.
+      discard
+    elif s.saves.len == 1 and delta == 8:
       codes.add byte(off)
       codes.add byte(UWOP_PUSH_NONVOL or (uint8(s.saves[0].reg) shl 4))
       inc count
@@ -364,6 +369,9 @@ proc unwindInfoFor*(p: ProcUnwind): seq[byte] =
     else:
       quit "nifasm: unwind info: unmodelled prologue step in " & p.name &
            " (cfa delta " & $delta & ", " & $s.saves.len & " saves)"
+  # Every step moved nothing: the return address is still at `[rsp]`, which is
+  # what the OS assumes of a proc without an entry.
+  if count == 0: return @[]
   result = @[]
   result.add 1'u8                             # version 1, no flags
   result.add byte(p.steps[^1].at - p.start)   # SizeOfProlog

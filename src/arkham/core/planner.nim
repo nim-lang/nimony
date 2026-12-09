@@ -732,6 +732,12 @@ proc coldestVictim(b: var Builder; maxW, ceilLen, thiefDepth: int;
       if vw < bestW or (vw == bestW and b.rangeLen(v) > bestLen):
         bestW = vw; bestLen = b.rangeLen(v); result = v
 
+proc noteAggrSlot*(plan: var Plan; slot: AsmSlot) {.inline.} =
+  ## An aggregate got a `(s)` home. Only one with bytes needs the frame `sub`:
+  ## a zero-sized one (`array[0, T]`, an empty object) is never read or
+  ## written, and on its own would open the frame with a `sub rsp, 0`.
+  if slot.size > 0: plan.hasStackVars = true
+
 proc addSpillTemp*(plan: var Plan; name: SymId; typ: AsmSlot; isFloat = false) =
   ## Queue a spill slot for the PROLOGUE to declare. For the planner's own slots
   ## only — a `csave` cell, and the wide `etmp` of a 32-bit target. The value core
@@ -991,7 +997,7 @@ proc allocVarDecl(b: var Builder; n: var Cursor) =
       # var, addressed by name — arkham does not register-allocate it. (No
       # early `return` here: that would skip the `into` epilogue and desync.)
       b.recordSym(pos, name, namedStackLoc(name, slot))
-      b.plan.hasStackVars = true
+      b.plan.noteAggrSlot(slot)
     else:
       let props = b.an.vars.getOrDefault(name).props
       # ── same-width cast/copy home inheritance ──────────────────────────────────
@@ -1243,7 +1249,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
             b.recordSym(pos, name, regPairLoc(r0, r1, slot))
           else:
             b.recordSym(pos, name, namedStackLoc(name, slot))
-            b.plan.hasStackVars = true
+            b.plan.noteAggrSlot(slot)
         elif aggrStack and b.md.arch in {X86, Avr}:
           # (No early `continue`/`return`: that skips the `into` epilogue.) These home the
           # aggregate in its own `(s)` slot; only a register-passed one consumes GPRs.
@@ -1254,7 +1260,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
           # (below, like a by-ref aggregate): `emitStackParamLoads` computes `&incoming`
           # with `Lea` and the body reads fields through it — no copy.
           b.recordSym(pos, name, namedStackLoc(name, slot))
-          b.plan.hasStackVars = true
+          b.plan.noteAggrSlot(slot)
         else:
           # `effSlot` is the in-register value: the scalar itself, or a pointer — to
           # the aggregate copy (by-ref), or to the incoming stack bytes (a64 stack-passed

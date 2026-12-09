@@ -110,7 +110,9 @@ proc exitScope*(g: var CodeGen) =
 
 proc emStackVar*(g: var CodeGen; name: SymId; typeSym: SymId) =
   ## `(var :name (s) typeSym)` — a nifasm-managed aggregate stack slot.
-  g.plan.hasStackVars = true                   # a `(s)` var exists ⇒ frame sub needed
+  # A `(s)` var with bytes needs the frame `sub`; a zero-sized one does not
+  # (see `noteAggrSlot`).
+  if g.prog.aggrByteSize(typeSym) > 0: g.plan.hasStackVars = true
   g.stackSlots.incl name
   g.ab.open NifasmDecl.VarD
   g.ab.symDef name

@@ -3875,7 +3875,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   var claims: set[Reg] = {}
   for pl in plan.args:
     if not pl.onStack and not pl.isFloat:
-      for k in 0 ..< max(pl.words, 1): claims.incl g.md.gprAt(pl, k)
+      for k in 0 ..< pl.words: claims.incl g.md.gprAt(pl, k)
   var fclaims: set[FReg] = {}
   for j, pl in plan.args:
     if pl.isFloat and not pl.onStack:
@@ -4186,7 +4186,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
         let byteSize = aggrByteSize(g.prog, tn)
         var now = true
         var ms: seq[ArgMove] = @[]
-        for k in 0 ..< max(pl.words, 1):
+        for k in 0 ..< pl.words:
           ms.add ArgMove(dst: g.md.gprAt(pl, k), fdst: NoFReg, f: NoFReg, nameIdx: j,
                          word: (if pl.byRef: -1 else: k), idx: k, bytes: byteSize, r: NoReg)
           if not placeNow(j, ms[^1]): now = false
