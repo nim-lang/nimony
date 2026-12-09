@@ -1320,6 +1320,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # A routine declaration in a type slot (`seq[typeof(cl)]` for
       # `let cl = proc ...`) stands for its type: write that type, as
       # `semExprSym` does for a routine symbol, so checking it again is a no-op.
+      let typeStart = dest.len
       if isTypeForm: dest.addParLe(n.cursorTagId, n.info)
       elif tk == IteratorT and hasPragma(asRoutine(n).pragmas, ClosureP):
         dest.addParLe(ItertypeT, n.info)
@@ -1397,11 +1398,15 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       c.closeScope()
       if hasNilSuffix:
         skip n
-      if crucial.hasVarargs.isValid:
+      let varargsIter = readonlyCursorAt(dest, typeStart).typeKind == ItertypeT and crucial.hasVarargs.isValid
+      if crucial.hasVarargs.isValid and not varargsIter:
         # while the routine tree is still open — see `addVarargsParameter`
         addVarargsParameter c, dest, beforeParams, crucial.hasVarargs
       dest.addParRi(n.endInfo)
       n = routineStart; skip n
+      if varargsIter:
+        dest.shrink typeStart
+        c.buildErr dest, crucial.hasVarargs, "`varargs` pragma is only allowed on procs, proc types and templates"
     of InvokeT:
       semInvoke c, dest, n, context
     of PluginCallT:

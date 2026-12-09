@@ -504,9 +504,12 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       toPragmaArgs()
     dest.addParRi()
   of VarargsP:
-    crucial.hasVarargs = n.info
-    dest.addParLe(pk, n.info)
-    dest.addParRi()
+    if kind == IteratorY:
+      buildErr c, dest, n.info, "`varargs` pragma is only allowed on procs, proc types and templates"
+    else:
+      crucial.hasVarargs = n.info
+      dest.addParLe(pk, n.info)
+      dest.addParRi()
     toPragmaArgs()
   of RequiresP, EnsuresP:
     crucial.flags.incl pk

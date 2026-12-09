@@ -15,3 +15,5 @@ tests/nimony/errmsgs/twrongpragmas.nim(21, 63) Trace: instantiation from here
 tests/nimony/errmsgs/twrongpragmas.nim(21, 56) Error: undeclared identifier: result
 tests/nimony/errmsgs/twrongpragmas.nim(23, 32) Error: undeclared identifier: undeclaredName
 tests/nimony/errmsgs/twrongpragmas.nim(24, 30) Error: expected `string` but got: int64
+tests/nimony/errmsgs/twrongpragmas.nim(27, 37) Error: `varargs` pragma is only allowed on procs, proc types and templates
+tests/nimony/errmsgs/twrongpragmas.nim(28, 58) Error: `varargs` pragma is only allowed on procs, proc types and templates
