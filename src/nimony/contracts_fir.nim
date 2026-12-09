@@ -675,10 +675,12 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
   ## (`held = false`) conflicts only with the `lentTemps`.
   var conflict = false
   if held:
-    for b in c.p.flow.borrows:
+    var borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
+    for b in borrows:
       if overlaps(c, mut, true, b.loc, true):
         conflict = true
         break
+    c.p.flow.borrows = move borrows
   if not readsInlineTemp(c, mut):
     for t in lentTemps:
       let init = c.p.inlineVars.getOrQuit(t)
@@ -6765,9 +6767,11 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         if s != NoSymId: dying.add s
         skip m
       var escaping: seq[BorrowInfo] = @[]
-      for b in c.p.flow.borrows:
+      var borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
+      for b in borrows:
         if b.borrower notin dying and locRootSym(c, b.loc) in dying:
           escaping.add b
+      c.p.flow.borrows = move borrows
       for b in escaping:
         buildErr c, b.info, "borrow of " & borrowedName(c, locRootSym(c, b.loc)) &
           " escapes its scope; it does not live long enough"
