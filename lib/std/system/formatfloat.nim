@@ -1578,11 +1578,11 @@ func addFloat*(result: var string; x: float) =
   var buffer = default(array[FloatBufferLen, char])
   let n = toChars(buffer, x, true)
   fmtAssert(0 <= n and n <= FloatBufferLen)
-  for i in 0 ..< n: result.add buffer[i]
+  if n > 0: result.add toOpenArray(buffer, 0, n - 1)
 
 func addFloat*(result: var string; x: float32) =
   ## `float32` overload of `addFloat`.
   var buffer = default(array[FloatBufferLen, char])
   let n = float32ToChars(buffer, x, true)
   fmtAssert(0 <= n and n <= FloatBufferLen)
-  for i in 0 ..< n: result.add buffer[i]
+  if n > 0: result.add toOpenArray(buffer, 0, n - 1)

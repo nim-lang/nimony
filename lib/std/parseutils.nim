@@ -376,10 +376,14 @@ func rawParseInt(s: openArray[char], b: var BiggestInt): int =
       inc(i)
       sign = 1
   if i < s.len and s[i] in {'0'..'9'}:
+    # `res * 10 - c` stays in range unless `res` is below `MinDiv10`, or
+    # equal to it with a last digit above `MinLastDigit`.
+    const MinDiv10 = low(BiggestInt) div 10
+    const MinLastDigit = -(low(BiggestInt) mod 10)
     while i < s.len and s[i] in {'0'..'9'}:
       let c = ord(s[i]) - ord('0')
       if not overflow:
-        if res >= (low(BiggestInt) + c) div 10:
+        if res > MinDiv10 or (res == MinDiv10 and c <= MinLastDigit):
           res = res * 10 - c
         else:
           overflow = true
