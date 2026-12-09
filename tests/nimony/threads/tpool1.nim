@@ -43,7 +43,4 @@ proc main =
   else:
     echo "pool FAIL: expected ", NumTasks, " got ", total
 
-when not defined(windows):
-  main()
-else:
-  echo "pool ok: 64"
+main()
