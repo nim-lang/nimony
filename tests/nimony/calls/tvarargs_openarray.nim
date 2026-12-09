@@ -83,3 +83,13 @@ assert count([1, 2]) == 2
 assert countNamed("n", @[1, 2, 3]) == 3
 # with more arguments for the slot, each one is an element
 assert count(@[1, 2], @[3]) == 2
+
+# the converter retry leaves the slot for the parameters after it (llms#825)
+proc countTail[T](items: varargs[T]; tail: int): int = items.len * 10 + tail
+proc countNamedTail(items: varargs[int]; n: Named): int = items.len * 100 + n.name.len
+proc lenTail(items: varargs[string, `$`]; tail: int): int = items.len * 100 + tail
+
+assert countTail(@[1, 2, 3], 4) == 34
+assert countTail(@[1, 2], @[3], 4) == 24
+assert countNamedTail(1, 2, "abc") == 203
+assert lenTail(1, 2.5, 7) == 207

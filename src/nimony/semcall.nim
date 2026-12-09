@@ -1194,29 +1194,31 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       param = sub(param) # throwaway copy; bounds the walk under vpr
       var ai = 0
       var converted = 0 # arguments this retry wraps in a converter call
-      var varargsStart = -1 # the first argument for the `varargs` slot
+      var slotStart = -1 # the `varargs` slot takes `cs.args[slotStart ..< slotEnd]`
+      var slotEnd = -1
       while param.hasMore:
-        # varargs not handled yet
         if ai >= cs.args.len: break
         let f = asLocal(param).typ
         let isVarargs = f.typeKind == VarargsT
         if not isVarargs:
           skip param
+        elif slotStart < 0:
+          slotStart = ai
+          slotEnd = varargsSlotEnd(param, ai, cs.args.len)
+        if isVarargs and ai >= slotEnd:
+          skip param # the slot is done; the parameters after it follow
+          continue
         var arg = cs.args[ai]
         var convMatch = createMatch(addr c)
         # an array or seq of the element type fills a `varargs` slot as an
         # `openArray`, as it would fill an `openArray[T]` parameter; for a
-        # generic element only as the only argument of a slot that ends the
-        # parameters (`varargsMatch`)
+        # generic element only as the slot's only argument (`varargsMatch`)
         var target = f
         var wholeSlot = createTokenBuf(4)
         let elem = if isVarargs: compatVarargsElem(f) else: default(Cursor)
-        if isVarargs and varargsStart < 0: varargsStart = ai
         var argElem = default(Cursor)
-        var afterSlot = param
-        if isVarargs: skip afterSlot
         if not cursorIsNil(elem) and (not containsGenericParams(elem) or
-            not afterSlot.hasMore and varargsStart == ai and ai == cs.args.len - 1 and
+            slotStart == ai and ai == slotEnd - 1 and
             isArrayOrSeqType(skipModifier(arg.typ), argElem)):
           wholeSlot.addParLe(InvokeT, arg.n.info)
           wholeSlot.addSymUse(pool.symId(OpenArrayHeadName), arg.n.info)
