@@ -116,6 +116,7 @@ type
     firstVarargPosition*: int
     varargsEndPosition*: int
     bundledVarargs*: bool
+    lastVarargsArg: bool ## the argument is the last one, for a varargs slot that ends the parameters
     genericConverter*, refineArgType*, insertedParam*: bool
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
@@ -2301,6 +2302,16 @@ proc isSomeSeqType*(a: Cursor): bool {.inline.} =
   var dummy = default(Cursor)
   result = isSomeSeqType(a, dummy)
 
+proc isArrayOrSeqType*(a: Cursor, elemType: var Cursor): bool =
+  ## An array or seq: the containers that fill a `varargs` slot as an
+  ## `openArray` when they are its only argument.
+  if a.typeKind == ArrayT:
+    elemType = a
+    inc elemType
+    result = true
+  else:
+    result = isSomeSeqType(a, elemType)
+
 proc isSomeOpenArrayType*(a: Cursor, elemType: var Cursor): bool =
   # check that `a` is either an instantiation of openArray or an invocation to it
   result = false
@@ -2958,6 +2969,19 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       # element type didn't match — undo and fall through to per-element
       m.args.shrink argsSave
       m.err = errSave
+    elif not m.err and m.lastVarargsArg and m.firstVarargPosition < 0 and
+        isArrayOrSeqType(argTyp, aElem):
+      # the slot's only argument, an array or seq of its element type, is no
+      # element even of a generic `varargs[T]`: it fills the slot as the
+      # `openArray` the converter retry in `resolveOverloads` makes of it
+      var fElem = elem
+      let argsSave = m.args.len
+      linearMatch m, fElem, aElem
+      if not m.err:
+        m.error(InvalidMatch, f, arg.typ)
+        return
+      m.args.shrink argsSave
+      m.err = false
     if m.firstVarargPosition < 0:
       m.firstVarargPosition = m.args.len
     var elemMut = elem
@@ -3138,6 +3162,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         break
     else:
       m.argInfo = args[i].n.info
+      m.lastVarargsArg = trailingParams == 0 and i == args.len - 1
       singleArg m, ftyp, args[i]
       if m.err: break
       if param.kind == StaticParamY:
