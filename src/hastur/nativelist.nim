@@ -137,11 +137,12 @@ const
   NativeTestSkipWindows*: array[0, string] = [
     # Native gaps seen on Windows only (they pass on Linux amd64, so they are
     # not in `NativeTestSkip`). Empty since 2026-12-09: every entry was rerun
-    # natively on Windows against nativenif f624348 and now passes. That
+    # natively on Windows against nativenif e0f6d41 and now passes. That
     # includes `tioringwin`, whose hang after the real-TLS fix no longer
     # reproduces (6 runs out of 6). The last nifasm gap was
     # `tzero_sized_array_default`, where a frame of zero-sized slots opened
-    # with `sub rsp, 0` and the PE unwind encoder had no op for a zero step.
+    # with `sub rsp, 0`, which the PE unwind encoder had no op for. arkham now
+    # emits no frame for such a proc (nim-lang/nativenif#260).
   ]
 
   NativeBlacklistLinuxX64* = [
