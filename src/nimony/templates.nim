@@ -26,6 +26,7 @@ type
     newVars: Table[SymId, SymId]
     formalParams, typevars: Table[SymId, Cursor]
     firstVarargMatch: Cursor
+    varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
     inferred: ptr Table[SymId, Cursor]
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
@@ -86,10 +87,10 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       inc fv
       inc fv
       let vid = fv.symId
-      if arg.hasMore and not arg.isDotToken:
+      if e.varargsCount > 0 and not arg.isDotToken:
         # every copy of the body declares its locals afresh
         let outerVars = e.newVars
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           e.newVars = outerVars
           e.formalParams[vid] = arg
           expandTemplateImpl c, dest, e, forStmt.body, atToplevel
@@ -100,11 +101,11 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       var arg = e.firstVarargMatch
       if not un.hasMore:
         # `unpack()` variant:
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           dest.takeTree arg
       else:
         # `unpack(fn)` variant:
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           dest.addParLe CallX, arg.info
           dest.copyTree un # fn
           dest.takeTree arg
@@ -584,7 +585,7 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   result = tryLoadSym(symId)
 
 proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
-                     templateDecl, args, firstVarargMatch: Cursor;
+                     templateDecl, args, firstVarargMatch: Cursor; varargsCount: int;
                      inferred: ptr Table[SymId, Cursor];
                      info: NifLineInfo; errMsg: var string): PluginOutcome =
   var templ = asRoutine(templateDecl, SkipInclBody)
@@ -597,6 +598,7 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
     newVars: initTable[SymId, SymId](),
     formalParams: initTable[SymId, Cursor](),
     firstVarargMatch: firstVarargMatch,
+    varargsCount: varargsCount,
     inferred: inferred)
 
   var a = args
@@ -609,7 +611,10 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
         inc param
         assert param.isSymbolDef
         e.formalParams[param.symId] = a
-        skip a
+        if asLocal(f).typ.typeKind == VarargsT:
+          for _ in 0 ..< varargsCount: skip a # the slot's arguments
+        else:
+          skip a
         skip f
       while f.hasMore: skip f  # mop-up if a ran out first
 

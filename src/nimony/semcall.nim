@@ -216,7 +216,7 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     var args = cursorTailAt(dest, argsPos)
     var firstVarargMatch = cursorTailAt(dest, argsPos + m.firstVarargPosition)
     var pluginErr = ""
-    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch,
+    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
                                  addr m.inferred, callInfo, pluginErr)
     # Release the rc refs the cursor constructors bumped on `dest`, so the
     # subsequent `shrink dest` + body re-sem can mutate `dest` without
