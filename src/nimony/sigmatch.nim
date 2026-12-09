@@ -781,6 +781,37 @@ proc foldStaticArg(m: var Match; elemType, a: Cursor): Cursor =
     return
   result = typeToCursor(m.context[], buf, 0)
 
+proc isPlainOrdinalType(t: Cursor): bool =
+  ## An element type whose values `canonicalSetConstr` can write back: a
+  ## `distinct` element type is left out.
+  let t = toTypeImpl(t)
+  case t.typeKind
+  of IntT, UIntT, EnumT, HoleyEnumT, AnumT, CharT, BoolT: result = true
+  of RangetypeT: result = isPlainOrdinalType(t.childCursor)
+  else: result = false
+
+proc canonicalStaticSet(m: var Match; a: Cursor): Cursor =
+  ## A set value bound to a value (`static`) parameter, in canonical form: the
+  ## parameter is a set, so `{B, A}`, `{A, B}` and `{A..B}` must bind the same
+  ## value and instantiate the same type (#2726). Returns `a` unchanged when it
+  ## is not a concrete set constructor.
+  result = a
+  if m.context == nil or a.exprKind != SetconstrX or containsGenericParams(a):
+    return
+  var typ = a
+  inc typ # the constructor's set type
+  if typ.typeKind != SetT or not isPlainOrdinalType(typ.childCursor): return
+  var canon = createTokenBuf(16)
+  if not canonicalSetConstr(canon, a, typ, m.context.g.config.bits): return
+  # the elements come back as plain ordinals; re-type them so an enum element
+  # is its field symbol again
+  var buf = createTokenBuf(16)
+  annotateConstantType(buf, typ, beginRead(canon))
+  let typed = cursorAt(buf, 0)
+  if typed.isTagLit and typed.cursorTagId == nifpools.ErrT:
+    return
+  result = typeToCursor(m.context[], buf, 0)
+
 proc isEnumFieldSym(a: Cursor): bool =
   if a.kind != Symbol: return false
   let res = tryLoadSym(a.symId)
@@ -871,6 +902,8 @@ proc staticValueToBind(m: var Match; elemType: Cursor; a: Cursor): Cursor =
           result = typeToCursor(m.context[], buf, 0)
   else:
     discard
+  if result != default(Cursor) and result.exprKind == SetconstrX:
+    result = canonicalStaticSet(m, result)
 
 proc bindStaticTypevar(m: var Match; fs: SymId; elemType: Cursor; a: Cursor): bool =
   ## Bind or check a value (`static`) generic parameter against the value `a`:

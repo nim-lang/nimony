@@ -2182,3 +2182,13 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
     return @[]
 
 proc evalBitSet*(n, typ: Cursor; bits: int): seq[uint8] = evalBitSetImpl(n, typ, bits)
+
+proc canonicalSetConstr*(buf: var TokenBuf; n, typ: Cursor; bits: int): bool =
+  ## Emits the set value `n`, a `setconstr` of type `typ`, in its canonical
+  ## form: every element once, in ascending order, long runs as ranges, so
+  ## `{B, A}`, `{A, B}` and `{A..B}` produce the same tokens. Returns false and
+  ## emits nothing when `n` cannot be evaluated.
+  let x = evalBitSetImpl(n, typ, bits)
+  result = x.len > 0
+  if result:
+    bitSetToTokens(buf, x, typ.childCursor, n.info)
