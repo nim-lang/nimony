@@ -444,10 +444,25 @@ proc arrayToPointer(dest: var TokenBuf; arr: Cursor; info: NifLineInfo) =
       dest.addSubtree arr
       dest.addIntLit(0, info)
 
-proc genSetElem(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  # XXX could implement offset here
-  addUIntTypedOp dest, CastX, -1, n.info:
-    tr(c, dest, n)
+proc setOffset(elemTyp: Cursor): int64 =
+  var err = false
+  result = asSigned(bitsetOffset(elemTyp), err)
+  assert not err
+
+template addSetBit(dest: var TokenBuf; offset: int64; info: NifLineInfo; elem: typed) {.untyped.} =
+  ## The bit of a set element as a `uint`: `elem - offset` (see `bitsetOffset`).
+  ## A negative `elem` is widened to `int` first: the cast zero-extends.
+  if offset == 0:
+    addUIntTypedOp dest, CastX, -1, info, elem
+  else:
+    addUIntTypedOp dest, SubX, -1, info:
+      addUIntTypedOp dest, CastX, -1, info:
+        addIntTypedOp dest, ConvX, -1, info, elem
+      dest.addUIntLit(cast[uint64](offset), info)
+
+proc genSetElem(c: var Context; dest: var TokenBuf; n: var Cursor; offset: int64) =
+  let info = n.info
+  addSetBit dest, offset, info, tr(c, dest, n)
 
 proc isConstSym(n: Cursor): bool =
   ## Does `n` name a `const`? Such a symbol survives any side effect the other
@@ -516,7 +531,7 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   tr(c, dest, n)
   let bStart = dest.len
   if kind == InsetX:
-    genSetElem(c, dest, n)
+    genSetElem(c, dest, n, setOffset(baseType))
   else:
     tr(c, dest, n)
   swap dest, argsBuf
@@ -849,7 +864,7 @@ proc genSetConstrRuntime(c: var Context; dest: var TokenBuf; n: var Cursor) =
       let b = if needsTemp(bOrig): liftTemp(c, pre, bOrig, intType, elemInfo) else: bOrig
       let i = liftTemp(c, pre, a, intType, elemInfo)
       var elemBuf = createTokenBuf(8)
-      addUIntTypedOp elemBuf, CastX, -1, elemInfo:
+      addSetBit elemBuf, setOffset(elemTyp), elemInfo:
         copyIntoKind elemBuf, ConvX, elemInfo:
           elemBuf.addSubtree elemTyp
           elemBuf.addSubtree i
@@ -872,7 +887,7 @@ proc genSetConstrRuntime(c: var Context; dest: var TokenBuf; n: var Cursor) =
     else:
       var argsBuf = createTokenBuf(16)
       let aStart = argsBuf.len
-      genSetElem(c, argsBuf, n)
+      genSetElem(c, argsBuf, n, setOffset(elemTyp))
       let aOrig = cursorAt(argsBuf, aStart)
       let useTemp = needsTemp(aOrig)
       let a: Cursor
@@ -963,6 +978,9 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var err = false
   let size = asSigned(bitsetSizeInBytes(baseType), err)
   assert not err
+  var bitBuf = createTokenBuf(8)
+  addSetBit bitBuf, setOffset(baseType), info, bitBuf.addSubtree(b)
+  let bit = beginRead(bitBuf)
   case size
   of 1, 2, 4, 8:
     let mask = size * 8 - 1
@@ -982,8 +1000,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addTypedOp dest, CastX, cType, info:
           dest.addIntLit(1, info)
         addUIntTypedOp dest, BitandX, -1, info:
-          addUIntTypedOp dest, CastX, -1, info:
-            dest.addSubtree b
+          dest.addSubtree bit
           dest.addIntLit(mask, info)
       if kind == InclS:
         dest.addParRi() # bitor
@@ -995,8 +1012,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       copyIntoKind dest, ArratX, info:
         dest.addSubtree a
         addUIntTypedOp dest, ShrX, -1, info:
-          addUIntTypedOp dest, CastX, -1, info:
-            dest.addSubtree b
+          dest.addSubtree bit
           dest.addUIntLit(3)
     copyIntoKind dest, AsgnS, info:
       addLhs()
@@ -1008,8 +1024,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addUIntTypedOp dest, ShlX, 8, info:
           dest.addUIntLit(1, info)
           addUIntTypedOp dest, BitandX, -1, info:
-            addUIntTypedOp dest, CastX, -1, info:
-              dest.addSubtree b
+            dest.addSubtree bit
             dest.addUIntLit(7, info)
         if kind == ExclS:
           dest.addParRi()
