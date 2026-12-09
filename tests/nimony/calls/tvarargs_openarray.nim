@@ -71,3 +71,15 @@ func forwardPick(xs: varargs[int]): string = pick(xs)
 
 # the `varargs` overload still takes a forwarded `varargs` parameter
 assert forwardPick(1, 2) == "va"
+
+type Named = object
+  name: string
+converter toNamed(s: string): Named = Named(name: s)
+proc countNamed[T](n: Named; items: varargs[T]): int = items.len
+
+# the only argument of a generic slot, an array or seq, fills it too (llms#708)
+assert count(@[1, 2, 3]) == 3
+assert count([1, 2]) == 2
+assert countNamed("n", @[1, 2, 3]) == 3
+# with more arguments for the slot, each one is an element
+assert count(@[1, 2], @[3]) == 2
