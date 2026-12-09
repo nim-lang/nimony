@@ -1630,10 +1630,17 @@ proc hasCastUncheckedAccess(n: Cursor): bool =
     if scan.pragmaKind == UncheckedAccessP:
       result = true
     else:
-      scan.linearScan:
-        if scan.pragmaKind == UncheckedAccessP:
-          result = true
-          break
+      # the pragma is an ident as parsed, `(cast . uncheckedAccess)`, and a
+      # tag once semchecked:
+      var arg = scan.childCursor
+      while scan.pragmaKind == CastP and arg.hasMore and not result:
+        result = arg.pragmaKind == UncheckedAccessP
+        skip arg
+      if not result:
+        scan.linearScan:
+          if scan.pragmaKind == UncheckedAccessP:
+            result = true
+            break
 
 proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
