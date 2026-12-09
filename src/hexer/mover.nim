@@ -1152,3 +1152,27 @@ when isMainModule:
 
   )"""
   test LaterLocalTemplateTest, true, skips = true
+
+  # A label of that name later in the routine, but inside another statement
+  # (here an arm) rather than in a list around the `jmp`, does not resolve
+  # it: the `jmp` stops the walk, and the walk before it is not spared.
+  const NestedLabelTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (discard (emove my.var))
+    (call use other.var)
+    (jmp L.0)
+    (ite (call cond) (stmts (lab :L.0)) .)
+
+  )"""
+  test NestedLabelTest, false
+
+  # A statement inside an expression is not spared: the expression around it
+  # may still read the location once the statement has run. Here the call
+  # writes through `haddr my.var` after its operands are evaluated.
+  const InExpressionTest = """(stmts
+    (var :my.var . . (array (i +8) +6) .)
+    (call add (haddr my.var)
+      (expr (stmts (discard (emove my.var)) (call use other.var)) +1))
+
+  )"""
+  test InExpressionTest, false
