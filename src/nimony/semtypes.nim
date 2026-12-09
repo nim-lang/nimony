@@ -442,6 +442,16 @@ proc addRangeValues(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   addRangeBound c, dest, n
   addRangeBound c, dest, n
 
+proc rangeBase(t: TypeCursor): TypeCursor =
+  ## The base type for a range with bounds of type `t`: a range of a subrange
+  ## (`range[R(1)..R(3)]`) is carved out of R's base. Follows plain aliases.
+  var body = t
+  while body.isSymbol:
+    let s = tryLoadSym(body.symId)
+    if s.status != LacksNothing or s.decl.symKind != TypeY: return t
+    body = asTypeDecl(s.decl).body
+  result = if body.typeKind == RangetypeT: body.childCursor else: t
+
 proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
   let callStart = n # call tag
   n = sub(n)
@@ -460,7 +470,7 @@ proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; 
   swap c.phase, phase
   n = it.n
   # insert base type:
-  dest.addSubtree it.typ
+  dest.addSubtree rangeBase(it.typ)
   var values = cursorAt(valuesBuf, 0)
   addRangeValues c, dest, values
   dest.addParRi(n.endInfo)
@@ -859,7 +869,9 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
 
 proc semRangeType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: TypeDeclContext) =
   dest.takeInto n:
-    semLocalTypeImpl c, dest, n, InLocalDecl
+    var baseBuf = createTokenBuf(4)
+    semLocalTypeImpl c, baseBuf, n, InLocalDecl
+    dest.addSubtree rangeBase(cursorAt(baseBuf, 0))
     var valuesBuf = createTokenBuf(4)
     semLocalTypeImpl c, valuesBuf, n, AllowValues
     semLocalTypeImpl c, valuesBuf, n, AllowValues
