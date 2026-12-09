@@ -39,11 +39,19 @@ template `$`*(x: Json): string =
 func len*(s: Json): int {.borrow.}
 func `==`*(a, b: Json): bool {.borrow.}
 
+func add(s: var Json; c: char) {.borrow.}
+func add(s: var Json; part: string) {.borrow.}
+func add(s: var Json; chars: openArray[char]) {.borrow.}
+func addInt(s: var Json; x: int64) {.borrow.}
+func addInt(s: var Json; x: uint64) {.borrow.}
+func addFloat(result: var Json; x: float) {.borrow.}
+func addFloat(result: var Json; x: float32) {.borrow.}
+
 func addFormatted*(s: var string; x: Json) {.inline.} =
   ## `std/system/dollars` hook so `Json` interpolates verbatim into `&(...)`.
   s.add string(x)
 
-func addEscaped(s: var string; c: char) {.inline.} =
+func addEscaped(s: var Json; c: char) {.inline.} =
   case c
   of '\L': s.add "\\n"
   of '\b': s.add "\\b"
@@ -58,7 +66,7 @@ func addEscaped(s: var string; c: char) {.inline.} =
     s.add Hex[ord(c) shr 4]
     s.add Hex[ord(c) and 15]
 
-func addStr(s: var string; x: string) =
+func addStr(s: var Json; x: string) =
   s.add '"'
   var start = 0
   for i in 0 ..< x.len:
@@ -75,19 +83,19 @@ func addStr(s: var string; x: string) =
 # `addJson` is the hook behind `%`. It appends a value's JSON text directly
 # into `s` without allocating an intermediate tree.
 
-func addJson*(s: var string; x: Json) {.inline.} =
+func addJson*(s: var Json; x: Json) {.inline.} =
   ## Appends an already-formatted `Json` value verbatim.
   s.add string(x)
 
-func addJson*(s: var string; x: string) {.inline.} =
+func addJson*(s: var Json; x: string) {.inline.} =
   ## Appends `x` as an escaped JSON string.
   addStr(s, x)
 
-func addJson*(s: var string; x: cstring) {.inline.} =
+func addJson*(s: var Json; x: cstring) {.inline.} =
   ## Appends `x` as an escaped JSON string.
   addStr(s, $x)
 
-func addJson*(s: var string; x: char) =
+func addJson*(s: var Json; x: char) =
   ## Appends `x` as a one-character escaped JSON string.
   s.add '"'
   if x == '"' or x == '\\' or ord(x) < 0x20:
@@ -96,34 +104,34 @@ func addJson*(s: var string; x: char) =
     s.add x
   s.add '"'
 
-func addJson*(s: var string; x: bool) {.inline.} =
+func addJson*(s: var Json; x: bool) {.inline.} =
   ## Appends `true` or `false`.
   if x: s.add "true" else: s.add "false"
 
-func addJson*[T: SomeSignedInt](s: var string; x: T) {.inline.} =
+func addJson*[T: SomeSignedInt](s: var Json; x: T) {.inline.} =
   ## Appends `x` in decimal, directly into `s`.
   s.addInt int64(x)
 
-func addJson*[T: SomeUnsignedInt](s: var string; x: T) {.inline.} =
+func addJson*[T: SomeUnsignedInt](s: var Json; x: T) {.inline.} =
   ## Appends `x` in decimal, directly into `s`.
   s.addInt uint64(x)
 
-func addJson*[T: SomeFloat](s: var string; x: T) {.inline, untyped.} =
+func addJson*[T: SomeFloat](s: var Json; x: T) {.inline, untyped.} =
   ## Appends `x` like `$` does, or `null` for NaN/Inf.
   if x - x != T(0): s.add "null"
   else: s.addFloat x
 
-func addJson*[E: enum](s: var string; x: E) {.inline.} =
+func addJson*[E: enum](s: var Json; x: E) {.inline.} =
   ## Appends `x` as its stringified enum name.
   addStr(s, $x)
 
-func addJson*[T](s: var string; x: Opt[T]) {.untyped.} =
+func addJson*[T](s: var Json; x: Opt[T]) {.untyped.} =
   ## Appends the inner value when `some`, or `null` when `none`.
   case x
   of Some(val): s.addJson val
   of None(): s.add "null"
 
-func addJson*[V](s: var string; x: openArray[(string, V)]) {.untyped.} =
+func addJson*[V](s: var Json; x: openArray[(string, V)]) {.untyped.} =
   ## Appends an array or seq of `(string, V)` pairs as a JSON object.
   ## Matches Nim's native `{"k": v}` and `@{"k": v}` table constructors.
   s.add '{'
@@ -134,7 +142,7 @@ func addJson*[V](s: var string; x: openArray[(string, V)]) {.untyped.} =
     s.addJson x[i][1]
   s.add '}'
 
-func addJson*[T](s: var string; x: openArray[T]) {.untyped.} =
+func addJson*[T](s: var Json; x: openArray[T]) {.untyped.} =
   ## Appends `x` as a JSON array.
   s.add '['
   for i in 0 ..< x.len:
@@ -142,7 +150,7 @@ func addJson*[T](s: var string; x: openArray[T]) {.untyped.} =
     s.addJson x[i]
   s.add ']'
 
-func addJson*[V; M: Table[string, V] | OrderedTable[string, V]](s: var string;
+func addJson*[V; M: Table[string, V] | OrderedTable[string, V]](s: var Json;
     x: M) {.untyped.} =
   ## Appends `x` as a JSON object.
   s.add '{'
@@ -155,7 +163,7 @@ func addJson*[V; M: Table[string, V] | OrderedTable[string, V]](s: var string;
     s.addJson v
   s.add '}'
 
-func addJson*[O: object](s: var string; x: O) {.untyped.} =
+func addJson*[O: object](s: var Json; x: O) {.untyped.} =
   ## Appends `x` as a JSON object using its field names.
   s.add '{'
   var first = true
@@ -168,7 +176,7 @@ func addJson*[O: object](s: var string; x: O) {.untyped.} =
     s.addJson val
   s.add '}'
 
-func addJson*[T: tuple](s: var string; x: T) {.untyped.} =
+func addJson*[T: tuple](s: var Json; x: T) {.untyped.} =
   ## Appends a tuple as a heterogeneous JSON array.
   s.add '['
   var first = true
@@ -191,6 +199,6 @@ template `%`*(x: untyped): Json =
   ## `(string, V)` tuples) emits a JSON object, arrays and tuples emit JSON
   ## arrays, `Json` values embed verbatim, and any other type uses its `addJson`
   ## overload.
-  var res = newStringOfCap(64)
+  var res = Json(newStringOfCap(64))
   res.addJson x
-  Json(res)
+  res

@@ -19,7 +19,7 @@ type
   Tag = object
     code: string
 
-func addJson(s: var string; x: Tag) =
+func addJson(s: var Json; x: Tag) =
   s.addJson "TAG:" & x.code
 
 proc stdJson[T](x: T): string =
@@ -147,9 +147,15 @@ block parity_with_std_json:
   assert $(%(b)) == stdJson(b)
   assert $(%(@[a, b])) == stdJson(@[a, b])
 
-  var buf = newStringOfCap(256)
+  var buf = Json(newStringOfCap(256))
   buf.addJson a
-  assert buf == stdJson(a)
+  assert $buf == stdJson(a)
+  # `buf` is already `Json`, so it embeds verbatim without double-escaping
+  check %{"item": buf}, """{"item":""" & stdJson(a) & "}"
+
+  var emptyBuf = Json("")
+  emptyBuf.addJson [1, 2]
+  check emptyBuf, "[1,2]"
 
   var tbl = initOrderedTable[string, int]()
   tbl["a\"b"] = 1
