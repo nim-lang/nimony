@@ -1858,7 +1858,10 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
   if not implementedFwd: publish c, dest, symId, declStart
   onRoutineDeclSem c
 
-  if kind == MacroY and pass == checkBody:
+  if kind == MacroY and pass == checkBody and asRoutine(readonlyCursorAt(dest, declStart), SkipInclBody).body.isDotToken:
+    # nothing to build a plugin from: a macro has no forward declarations
+    c.buildErr dest, info, "implementation of '" & pool.symBasename(symId) & "' expected"
+  elif kind == MacroY and pass == checkBody:
     let macroDecl = cursorAt(dest, declStart)
     let macroBinPath = compileMacroPlugin(c.g.config.nifcachePath, macroDecl, symId, info,
                                           c.hostCommandLineArgs)
