@@ -162,3 +162,20 @@ block rangeelements:
   assert letters == {Letters('a'), Letters('z')}
   assert letterRun == {Letters('a')..Letters('z')}
   assert colors == {Colors(red), Colors(green)}
+
+block distinctElements:
+  type
+    Shade = enum light, mid, dark
+    DRange = distinct range[0..15]
+    DEnum = distinct Shade
+    DByte = distinct uint8
+    DInt8 = distinct int8
+  const
+    dRange = {DRange(1)} + {DRange(15)}
+    dEnum = {DEnum(mid)} + {DEnum(dark)}
+    dByte = {DByte(1)} + {DByte(200)}
+    dInt8 = {DInt8(-1)} + {DInt8(2)}
+  assert dRange == {DRange(1), DRange(15)}
+  assert dEnum == {DEnum(mid), DEnum(dark)}
+  assert dByte == {DByte(1), DByte(200)}
+  assert dInt8 == {DInt8(-1), DInt8(2)}
