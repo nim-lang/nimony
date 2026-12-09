@@ -137,7 +137,7 @@ const
   NativeTestSkipWindows*: array[0, string] = [
     # Native gaps seen on Windows only (they pass on Linux amd64, so they are
     # not in `NativeTestSkip`). Empty since 2026-12-09: every entry was rerun
-    # natively on Windows against nativenif e0f6d41 and now passes. That
+    # natively on Windows against nativenif d66214a and now passes. That
     # includes `tioringwin`, whose hang after the real-TLS fix no longer
     # reproduces (6 runs out of 6). The last nifasm gap was
     # `tzero_sized_array_default`, where a frame of zero-sized slots opened
