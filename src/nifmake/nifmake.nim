@@ -11,7 +11,7 @@
 import std/[assertions, os, strutils, sequtils, tables, hashes, times, monotimes, sets, parseopt, syncio, osproc, algorithm, terminal]
 import ".." / lib / [bitabs, lineinfos, nifreader, tooldirs, argsfinder, vfs, nifpools, nimversion]
 when defined(windows):
-  import std/winlean
+  import std/[winlean, widestrs]
 else:
   import std/posix
 
@@ -376,8 +376,10 @@ when defined(windows):
     if h == INVALID_HANDLE_VALUE: return false
     # 100ns intervals since 1601; the mtimes nifmake reads have that grain.
     let v = ns div 100 + 116444736000000000'i64
-    var ft = FILETIME(dwLowDateTime: DWORD(v and 0xFFFF_FFFF'i64),
-                      dwHighDateTime: DWORD(v shr 32))
+    # DWORD is `int32`: a plain conversion of the low half raises for half of
+    # all timestamps.
+    var ft = FILETIME(dwLowDateTime: cast[DWORD](uint32(v and 0xFFFF_FFFF'i64)),
+                      dwHighDateTime: cast[DWORD](uint32(v shr 32)))
     result = setFileTime(h, nil, nil, addr ft) != 0
     discard closeHandle(h)
 else:
