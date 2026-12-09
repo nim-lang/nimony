@@ -1350,6 +1350,7 @@ when defined(linux) and defined(amd64):
   # Sub-width register ALU via explicit `(cast (u N) (reg))`: 32-bit ops
   # zero-extend, 8/16-bit ops preserve the upper bits, flags at the operation
   # width, shift counts masked to it, REX-sensitive byte registers (sil/r14b).
+  # First: a `u` literal immediate is its 64-bit pattern.
   execRun "tests/alu_subwidth"
   # Sized mem±reg ALU (32/8-bit add/or into a cast-typed slot; reg += mem32)
   # and rotate-by-CL.

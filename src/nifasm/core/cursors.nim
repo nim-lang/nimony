@@ -23,6 +23,11 @@ proc getInt*(n: Cursor): int64 =
   else:
     error("Expected integer literal", n)
 
+proc getImm*(n: Cursor): int64 =
+  ## An immediate operand: a `u` literal stands for the 64-bit pattern it spells
+  ## (`18446744073709551615u` is `-1`), see "Instructions" in doc/nifasm.md.
+  if n.kind == UIntLit: cast[int64](n.uintVal) else: getInt(n)
+
 proc parseSlotAlign*(n: var Cursor): int =
   ## `n` is positioned at a `(s …)` stack-slot location. Read its optional
   ## `(align N)` child — the STACK-slot alignment, kept DISTINCT from the type's

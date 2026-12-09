@@ -448,9 +448,9 @@ proc parseOperandM*(n: var Cursor; ctx: var GenContext): OperandM =
       return
     else:
       error("Unsupported Cortex-M operand", n)
-  elif n.kind == IntLit:
+  elif n.kind in {IntLit, UIntLit}:
     result.kind = okImm
-    result.immVal = getInt(n)
+    result.immVal = getImm(n)
     result.typ = Type(kind: IntLitT, bits: 32, litVal: result.immVal)
     inc n
   elif n.kind == Symbol:

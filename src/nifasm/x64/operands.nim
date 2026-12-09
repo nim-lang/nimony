@@ -744,9 +744,9 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
       result.typ = resPtr.typ
     else:
       error("Unexpected operand tag: " & $t, n)
-  elif n.kind == IntLit:
+  elif n.kind in {IntLit, UIntLit}:
     result.kind = okImm
-    result.immVal = getInt(n)
+    result.immVal = getImm(n)
     result.typ = Type(kind: IntLitT, bits: 64, litVal: result.immVal)
     inc n
   elif n.kind == Symbol:

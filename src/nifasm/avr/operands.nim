@@ -398,9 +398,9 @@ proc parseOperandAvr*(n: var Cursor; ctx: var GenContext): OperandAvr =
       return
     else:
       error("Unsupported AVR operand", n)
-  elif n.kind == IntLit:
+  elif n.kind in {IntLit, UIntLit}:
     result.kind = okImm
-    result.immVal = getInt(n)
+    result.immVal = getImm(n)
     result.typ = Type(kind: IntLitT, bits: 16, litVal: result.immVal)
     inc n
   elif n.kind == Symbol:

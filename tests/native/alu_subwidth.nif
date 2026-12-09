@@ -6,6 +6,11 @@
   (clobber)
   (stmts
    (mov
+    (rbx)18446744073709551615u)
+   (cmp
+    (rbx)-1)
+   (jne fail.0)
+   (mov
     (rbx)4294967295)
    (add
     (cast

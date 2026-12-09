@@ -666,6 +666,9 @@ What is worth knowing about it in prose:
   dividend/quotient/remainder registers even though the encoding has no choice, so the
   type checker can see the clobber.
 - Memory operands always go through `(mem ...)`, as described under *Addressing modes*.
+- An immediate operand is an integer literal, signed or `u`. A `u` literal stands for the
+  64-bit pattern it spells (`18446744073709551615u` is the same immediate as `-1`), and the
+  operand's width decides whether it fits, exactly as for the signed literal.
 - `(ite ...)` and `(loop ...)` are lowered to conditional and unconditional jumps by the
   assembler.
 - x86-64 atomics are the `(lock <instr>)` prefix over a memory-modifying instruction, plus
