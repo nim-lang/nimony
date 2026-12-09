@@ -65,10 +65,10 @@ type
       ## contains token `i`, or -1 for the root. This is what makes "what runs
       ## after this subtree" answerable from any position in the middle of the
       ## tree, which is what a flat goto stream gave for free.
-    occurrenceSlot: Table[SymId, int32]
-      ## A symbol's entry in `occurrences`.
+    occurrenceSlot: Table[uint64, int32]
+      ## A name's entry in `occurrences`, by `nameKey`.
     occurrences: seq[seq[int32]]
-      ## The positions of the tokens that name each symbol, ascending.
+      ## The positions of the `Symbol` tokens of each name, ascending.
       ## `containsRoot` finds a read only at a token that names the root, so a
       ## range of tokens that names no root needs no scan. Without it a query
       ## scanned every operand after its read: each of the n elements of a
@@ -83,7 +83,9 @@ type
       ## never enters another routine, so a nested one's are its own.
     built: bool
 
-proc rootOf*(n: Cursor; mode = CanFollowDerefs): SymId =
+proc rootTokenOf(n: Cursor; mode = CanFollowDerefs): Cursor =
+  ## The token `rootOf` reads the root from: a `Symbol` when the location has
+  ## a root, anything else when it has none.
   var n = n
   while true:
     case n.exprKind
@@ -122,10 +124,27 @@ proc rootOf*(n: Cursor; mode = CanFollowDerefs): SymId =
        DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX, InternalTypeNameX,
        InternalFieldPairsX, FailedX, IsX, EnvpX, ToClosureX, PluginCallX:
       break
+  result = n
+
+proc rootOf*(n: Cursor; mode = CanFollowDerefs): SymId =
+  let n = rootTokenOf(n, mode)
   if n.kind == Symbol:
     result = n.symId
   else:
     result = NoSymId
+
+proc nameKey(n: Cursor): uint64 {.inline.} =
+  ## The name the `Symbol`/`SymbolDef` token `n` spells, as a key that tokens
+  ## of one buffer agree on exactly when their names do: the token's payload.
+  ## nifcore writes a spelling as one payload only (inline up to
+  ## `StrInlineMaxLen` bytes, a pool id beyond; `internedSymToken`), so equal
+  ## payloads mean equal `symId`s. Unlike `symId` this does not add an inline
+  ## name to the pool. The order in which names enter the pool numbers every
+  ## `SymId` created after them, and later passes emit tables keyed by `SymId`
+  ## in an order that follows the numbers (`emitVTables`, the coroutine frames):
+  ## an index that interned every name of the module up front changed their
+  ## output.
+  combinedPayload(n)
 
 proc sameTreesIgnoreArrayIndexes*(a, b: Cursor): bool =
   var a = a
@@ -415,9 +434,9 @@ proc firstAtOrAfter(s: openArray[int32]; pos: int32): int =
 proc mayName(m: MoverContext; x: Cursor; a, b: int32): bool =
   ## False when no token in `[a, b)` names the root of `x`: then `containsRoot`
   ## finds no read of `x` there, and the range needs no scan.
-  let r = rootOf(x)
-  if r == NoSymId: return true # `containsRoot` decides
-  let slot = m.occurrenceSlot.getOrDefault(r, -1'i32)
+  let r = rootTokenOf(x)
+  if r.kind != Symbol: return true # `containsRoot` decides
+  let slot = m.occurrenceSlot.getOrDefault(nameKey(r), -1'i32)
   if slot < 0: return false
   let i = firstAtOrAfter(m.occurrences[slot], a)
   result = i < m.occurrences[slot].len and m.occurrences[slot][i] < b
@@ -757,7 +776,7 @@ proc build(m: var MoverContext; buf: TokenBuf) =
         else:
           m.walkStops[slot].add int32(i)
     elif buf[i].kind == Symbol:
-      let s = readonlyCursorAt(buf, i).symId
+      let s = nameKey(readonlyCursorAt(buf, i))
       let slot = m.occurrenceSlot.getOrDefault(s, -1'i32)
       if slot < 0:
         m.occurrenceSlot[s] = int32(m.occurrences.len)
@@ -765,17 +784,6 @@ proc build(m: var MoverContext; buf: TokenBuf) =
       else:
         m.occurrences[slot].add int32(i)
   m.built = true
-
-proc countNamed*(m: var MoverContext; buf: var TokenBuf; r: SymId; n: Cursor): int =
-  ## How many tokens of the subtree `n`, a cursor into `buf`, name `r`.
-  if not m.built:
-    build(m, buf)
-  let a = int32(cursorToPosition(buf, n))
-  let b = a + int32(subtreeWidth(n))
-  let slot = m.occurrenceSlot.getOrDefault(r, -1'i32)
-  if slot < 0: return 0
-  result = firstAtOrAfter(m.occurrences[slot], b) -
-           firstAtOrAfter(m.occurrences[slot], a)
 
 proc isLastUse*(n: Cursor; buf: var TokenBuf;
                 otherUsage: var NifLineInfo;

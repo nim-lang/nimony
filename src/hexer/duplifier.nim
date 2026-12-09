@@ -67,6 +67,10 @@ type
       ## The outermost constructing expression currently being translated, or
       ## nil. `genLastRead` asks it whether a sibling operand also reads the
       ## location it is about to move.
+    constrNames: Table[SymId, int]
+      ## How many `Symbol` tokens of `constr` name each symbol, once
+      ## `constrCounted`.
+    constrCounted: bool
     pendingMoves: seq[TokenBuf]
       ## `=wasMoved` calls `genLastRead` deferred. `trConstructing` schedules
       ## them after `constr`; `trStmts` is the fallback when `constr` had no
@@ -245,10 +249,23 @@ proc containsSym(n: Cursor; d: SymId): bool =
 
 proc readTwice(c: var Context; d: SymId): bool =
   ## Does `d` occur more than once in `c.constr`? Then moving it out of one
-  ## operand invalidates what another operand reads. It is asked for every move
-  ## in that constructor (`genLastRead`), so the mover's index of the pass's
-  ## input answers it, not a walk of the constructor.
-  result = countNamed(c.mover, c.source[], d, c.constr) > 1
+  ## operand invalidates what another operand reads. `genLastRead` asks for
+  ## every move in the constructor, so the constructor's symbols are counted
+  ## once, at the first question, rather than the constructor walked for each:
+  ## a literal of n elements took n walks of n elements.
+  ##
+  ## The count asks `symId` of every symbol in the constructor, in order, as
+  ## the walk for each question did. That adds the short names that live in
+  ## their tokens to the pool, and the order names enter the pool numbers
+  ## every `SymId` created after them (see `mover.nameKey`): counting at the
+  ## first question keeps that order. The later walks added nothing new.
+  if not c.constrCounted:
+    c.constrCounted = true
+    let a = cursorToPosition(c.source[], c.constr)
+    for i in a ..< a + subtreeWidth(c.constr):
+      if c.source[][i].kind == Symbol:
+        inc c.constrNames.mgetOrPut(readonlyCursorAt(c.source[], i).symId, 0)
+  result = c.constrNames.getOrDefault(d, 0) > 1
 
 proc potentialAliasing(le, ri: Cursor): bool =
   var destHdrefs = false
@@ -1735,6 +1752,9 @@ proc trConstructing(c: var Context; n: var Cursor; e: Expects; k: ExprKind)
   else: trCall c, n, e
   if outermost:
     c.constr = default(Cursor)
+    if c.constrCounted:
+      c.constrNames.clear()
+      c.constrCounted = false
     if c.pendingMoves.len > 0:
       # Ask for the type only now: `getType` hands out a cursor into the type
       # cache, and the translation above grows that cache — a type read before
