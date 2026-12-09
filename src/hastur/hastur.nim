@@ -83,9 +83,13 @@ Commands:
                        (`lib/std/system/valgrind.nim`) describes the heap
                        truthfully rather than plausibly. Linux/AArch64 for now,
                        which is where `VgClientRequest` has a lowering.
-  native               run the curated native-backend regression set through
+  native [files]       run the native-backend regression set through
                        `nimony n` (arkham + nifasm, from the sibling
-                       `../nativenif` checkout). See `NativeTestDirs`/`Files`.
+                       `../nativenif` checkout), in parallel (`--jobs`, default
+                       every core). On Linux amd64 that is every plain test
+                       minus the C-pinned ones and `NativeBlacklistLinuxX64`;
+                       elsewhere the `NativeTestDirs`/`Files` whitelist. With
+                       files: just those.
   wasmdiff             differential harness: run every `tests/ithaqua/*.nim`
                        through BOTH the native backend (arkham, the oracle)
                        and the wasm backend (`jorogumo w`) and require matching
@@ -230,6 +234,7 @@ proc handleCmdLine =
   var forward = ""
   var withValgrind = false
   var scratchCache = false
+  var jobsGiven = false
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -260,6 +265,7 @@ proc handleCmdLine =
         toolchainDir = val
         skipBuild = true
       of "jobs", "j":
+        jobsGiven = true
         if val == "auto" or val.len == 0:
           parallelJobs = countProcessors()
         else:
@@ -487,7 +493,12 @@ proc handleCmdLine =
       buildNifmake()
       buildArkham()
       buildNifasm()
-    nativetests(overwrite)
+    if args.len > 0:
+      # A pool worker (or a hand-run subset): just these tests.
+      nativeTestFiles(args, overwrite)
+    else:
+      # ~850 native compiles on Linux amd64: every core unless `--jobs` says.
+      nativetests(overwrite, if jobsGiven: parallelJobs else: countProcessors())
 
   of "nativevalgrind":
     # The same corpus as `native`, built with `-d:valgrind` and run under

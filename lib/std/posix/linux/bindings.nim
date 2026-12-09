@@ -30,10 +30,16 @@ when not linuxA64Raw:
       importc: "renameat", sideEffect.}
     proc rename*(a1, a2: cstring): cint {.inline, sideEffect.} =
       renameat(cint(-100), a1, cint(-100), a2)  # AT_FDCWD
+    # And `linkat` rather than `link`.
+    proc linkat(oldDirfd: cint; oldpath: cstring;
+                newDirfd: cint; newpath: cstring; flags: cint): cint {.
+      importc: "linkat", sideEffect.}
+    proc link*(a1, a2: cstring): cint {.inline, sideEffect.} =
+      linkat(cint(-100), a1, cint(-100), a2, 0)  # AT_FDCWD, no AT_SYMLINK_FOLLOW
   else:
     proc symlink*(a1, a2: cstring): cint {.importc: "symlink".}
     proc rename*(a1, a2: cstring): cint {.importc: "rename", sideEffect.}
-  proc link*(a1, a2: cstring): cint {.importc: "link", sideEffect.}
+    proc link*(a1, a2: cstring): cint {.importc: "link", sideEffect.}
 
   proc chmod*(path: cstring, mode: Mode): cint {.importc: "chmod", sideEffect.}
   proc mkdir*(path: cstring, mode: Mode): cint {.importc: "mkdir", sideEffect.}
