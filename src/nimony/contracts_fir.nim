@@ -6047,6 +6047,23 @@ proc declareForVars(c: var FirContext; vars: Cursor; firstArg: Cursor;
       elif mode.isTracked:
         c.p.flow.borrows.incl BorrowInfo(borrower: name, loc: firstArg, info: firstArg.info)
 
+proc borrowIterated(c: var FirContext; firstArg: Cursor; binders: seq[SymId]) =
+  ## A loop borrows what it iterates for as long as it runs, whatever its
+  ## binders are: an iterator that yields by value still reads its container
+  ## between the yields, so `for x in each(s): s = @[]` would leave it
+  ## reading a freed buffer. A loop whose binders borrow already holds the
+  ## borrow (`declareForVars`). A container behind a `ref` is left alone here:
+  ## only a binder that points into it makes iterating it an error. A
+  ## trivially copied argument cannot be invalidated by a write.
+  if binders.len == 0 or cursorIsNil(firstArg): return
+  for b in c.p.flow.borrows:
+    if b.borrower in binders: return
+  var container = firstArg
+  if container.exprKind == HaddrX: inc container # a `var` parameter
+  if borrowMode(c, firstArg).isTracked and not throughPointer(c, firstArg, {RefT}) and
+      not isTrivial(c.lifter[], getType(c.typeCache, container)):
+    c.p.flow.borrows.incl BorrowInfo(borrower: binders[0], loc: firstArg, info: firstArg.info)
+
 proc traverseFor(c: var FirContext; n: var Cursor) =
   ## `(for iterCall vars body)`. The iterator's `.ensures` about the loop
   ## variables arrives as `(assume …)` at the head of the body
@@ -6065,6 +6082,7 @@ proc traverseFor(c: var FirContext; n: var Cursor) =
     traverseExpr c, n, call
     var binders: seq[SymId] = @[]
     declareForVars c, n, firstArg, binders
+    borrowIterated c, firstArg, binders
     skip n # the loop variables
     let liveBefore = c.p.tr.live
     analyseLoopBody c, n, iterBarrier, iterNamed

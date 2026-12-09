@@ -1,0 +1,2 @@
+tests/nimony/borrows/titer_byvalue_errors.nim(15, 7) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/titer_byvalue_errors.nim(20, 5) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]

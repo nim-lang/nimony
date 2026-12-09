@@ -2694,6 +2694,21 @@ During the borrow, the borrowed path cannot be mutated:
 This prevents iterator invalidation: mutating a `seq` during iteration could
 reallocate the underlying buffer while references into it are still alive.
 
+The borrow is taken from the iterator's first argument and lasts for the whole
+loop, whatever the iterator yields: an iterator that yields by value still
+reads its container between the yields. A first argument that is trivially
+copied, such as the bound in `for i in 0 ..< n`, is not borrowed:
+
+  ```nim
+  iterator each(s: seq[int]): int =
+    for i in 0 ..< s.len:
+      yield s[i]
+
+  var s = @[1, 2, 3]
+  for x in each(s):
+    s = @[x]   # Error: 's' is borrowed and cannot be mutated
+  ```
+
 The rule is based on **prefix exclusion**: if a path `a.b.c` is borrowed,
 neither `a`, `a.b`, nor `a.b.c` can be mutated until the borrow ends.
 Other fields at the same level (siblings) remain accessible:
