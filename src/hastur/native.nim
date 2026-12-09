@@ -106,10 +106,14 @@ proc nativeFlags(file: string): string =
   ## shoggoth passes, so it is compiled with them, natively as under `c`.
   if categoryOf(file) == Optimized: "--opt:speed " else: ""
 
-proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
+proc isNegativeTest(file: string): bool =
+  ## Its `.msgs` holds an error: a front-end diagnostic, the same under `c` and
+  ## `n`, so the C-backend suite checks it and the native suite leaves it out.
   let msgs = file.changeFileExt(".msgs")
-  if msgs.fileExists() and readFile(msgs).containsError:
-    return
+  msgs.fileExists() and readFile(msgs).containsError
+
+proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
+  if isNegativeTest(file): return
   inc c.total
   let (compilerOutput, compilerExitCode) =
     execNimonyNative(nativeFlags(file) & quoteShell(file))
@@ -256,12 +260,15 @@ proc discoverNativeSuite(dir: string; result: var seq[string]) =
 proc nativeSuiteFiles*(): seq[string] =
   ## The corpus `hastur native` runs on this host: the whitelist
   ## (`NativeTestDirs`, `NativeTestFiles`, …) minus `NativeTestSkip`, plus, on
-  ## a host where `nativeSuiteDiscovers`, every test the discovery finds.
+  ## a host where `nativeSuiteDiscovers`, every test the discovery finds; never
+  ## a negative test, which a pool worker would skip and the pool count as a pass.
   result = @[]
   var seen = initHashSet[string]()
   proc add(result: var seq[string]; seen: var HashSet[string]; f: string) =
     let f = slashed(f)
-    if not seen.containsOrIncl(f) and not nativeBlacklisted(f): result.add f
+    if not seen.containsOrIncl(f) and not nativeBlacklisted(f) and
+        not isNegativeTest(f):
+      result.add f
   var dirs: seq[string] = @NativeTestDirs
   when defined(windows): dirs.add @NativeTestDirsWindows
   when defined(amd64): dirs.add @NativeTestDirsX64
