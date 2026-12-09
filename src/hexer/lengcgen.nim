@@ -675,7 +675,7 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
       dest.addParLe(pointerTag(n), n.info)
       let ptrStart = n
       n = sub(n)
-      if isViewType(n):
+      if varIsTheView(n):
         dest.shrink ptrPos # remove the "ptr" again
         trType c, dest, n, {}
         n = ptrStart; skip n
@@ -946,7 +946,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
           of NodeclP, SelectanyP, ThreadvarP, DiscardableP, NoreturnP,
              VarargsP, NoSideEffectP, NodestroyP, LiftedP, BycopyP, ByrefP,
              InlineP, NoinlineP, AlwaysInlineP, NoinitP, InjectP, GensymP, DirtyP,
-             UntypedP, ViewP,
+             UntypedP, ViewP, HasViewP,
              InheritableP, PureP, AcyclicP, ClosureP, PackedP, UnionP, IncompleteStructP,
              EstablishesBorrowP, ReadonlyViewP:
             result.flags.incl pk

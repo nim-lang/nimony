@@ -381,6 +381,7 @@ type
     AlwaysTagId
     SupportsCopyMemTagId
     OptionkeyTagId
+    HasViewTagId
 const
   TagData*: array[TagEnum, (string, int)] = [
     ("InvalidTagId", 0),
@@ -761,5 +762,6 @@ const
     ("canFormCycles", 375),
     ("always", 376),
     ("supportsCopyMem", 377),
-    ("optionkey", 378)
+    ("optionkey", 378),
+    ("hasView", 379)
   ]

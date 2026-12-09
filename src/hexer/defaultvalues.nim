@@ -206,7 +206,7 @@ proc addDefaultValue*(dest: var TokenBuf; typ: Cursor; info: NifLineInfo; ptrSiz
     # returns `var openArray[char]` built by `toOpenArray(buf, …)` — the two
     # words are constructed in the callee and have no storage of their own, so
     # a `ptr openArray` return would name a temporary. `lengcgen.trType`'s
-    # `isViewType` arm is where that is decided (it drops the `ptr` it was
+    # `varIsTheView` arm is where that is decided (it drops the `ptr` it was
     # about to write), and this consults the same predicate.
     #
     # The two must agree because they are one decision made twice. `(nil T)` is
@@ -216,7 +216,7 @@ proc addDefaultValue*(dest: var TokenBuf; typ: Cursor; info: NifLineInfo; ptrSiz
     # `var openArray` temp in a `.passive` proc becomes a coroutine-frame field
     # and this is the constructor for that frame.
     var base = impl.childCursor
-    if isViewType(base):
+    if varIsTheView(base):
       addDefaultValue(dest, base, info, ptrSize)
     else:
       addNil(dest, typ, info)

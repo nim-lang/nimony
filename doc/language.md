@@ -2583,20 +2583,29 @@ exemptions for `sink`, `ptr`, `ref` and `varargs` first parameters are kept.
 ### View types
 
 A *view type* is a type marked with the `view` pragma, such as `openArray`, or
-an alias of one. An `object` or `distinct` type that holds a view by value
-(through its fields, base object, tuple and array elements or its distinct
-base, but not behind a `ptr`, `ref` or `seq`) must be marked `view` itself:
+an alias of one. A `var` of a view type is the view itself, not a pointer to
+it: the locations it refers to can be written through it, but the view itself
+cannot be replaced or resized.
+
+An `object` or `distinct` type that holds a view by value (through its fields,
+base object, tuple and array elements or its distinct base, but not behind a
+`ptr`, `ref` or `seq`) borrows like a view does, and so does a tuple or an
+array that holds one, but it needs no pragma and is no view type: a `var` of
+it is an ordinary pointer, so its other fields can be written:
 
   ```nim
   type
-    Slice {.view.} = distinct openArray[int]  # ok
-    Bad = distinct openArray[int]             # Error: must be marked `.view`
-    Span {.view.} = object
+    Reader = object
       data: openArray[byte]
+      pos: int
+
+  proc next(r: var Reader): byte =
+    result = r.data[r.pos]
+    inc r.pos # visible to the caller
   ```
 
-An instance of a generic type is the exception: whether `Box[T]` holds a view
-depends on `T`, so `Box[openArray[int]]` is a view type without a pragma.
+This holds for an instance of a generic type, too: `Box[openArray[int]]`
+borrows like a view.
 
 
 ### Future directions

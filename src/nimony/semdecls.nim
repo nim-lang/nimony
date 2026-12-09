@@ -2158,7 +2158,9 @@ proc holdsByValue(t: Cursor; target: SymId; visited: var HashSet[SymId]): bool =
     let res = tryLoadSym(s)
     if res.status == LacksNothing and res.decl.symKind == TypeY:
       let decl = asTypeDecl(res.decl)
-      if target == SymId(0) and hasPragma(decl.pragmas, ViewP): return true
+      if target == SymId(0) and (hasPragma(decl.pragmas, ViewP) or
+          hasPragma(decl.pragmas, HasViewP)):
+        return true
       result = not decl.isGeneric and holdsByValue(decl.body, target, visited)
   elif t.typeKind == InvokeT:
     if target == SymId(0):
@@ -2210,15 +2212,17 @@ proc semFieldDefaults(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   else:
     takeTree dest, n
 
-proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart: int;
-                     sym, ownerSym: SymId) =
-  ## An `object` or `distinct` type that holds a view by value is a view itself
-  ## and must say so with `.view`: the calling convention (see
-  ## `firstParamPassedByRef`) and the borrow rules ask the declaration, so they
-  ## never have to search a type for a view (#3251). A generic instance is the
-  ## exception: whether `Option[T]` holds a view depends on `T`, so an instance
-  ## that does gets the pragma here. The inner object of a `ref object` lives
-  ## on the heap and is not checked.
+proc markHasView(c: var SemContext; dest: var TokenBuf; declStart, typeStart: int;
+                 sym: SymId) =
+  ## An `object` or `distinct` type that holds a view by value borrows like a
+  ## view does. It gets the internal `.hasView` pragma here: the calling
+  ## convention (see `firstParamPassedByRef`) and the borrow rules ask the
+  ## declaration, so they never have to search a type for a view (#3251). It
+  ## does not become a `.view` itself: a `var` of it is an ordinary pointer
+  ## (see `varIsTheView`), so its other fields stay writable. A generic
+  ## instance is decided here too, as whether `Option[T]` holds a view depends
+  ## on `T`. The inner object of a `ref object` lives on the heap and is not
+  ## checked.
   let body = readonlyCursorAt(dest, typeStart)
   if body.typeKind notin {ObjectT, DistinctT} or c.refObjOwners.hasKey(sym):
     return
@@ -2226,11 +2230,9 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
   for i in 0 ..< 3: # name, export marker, generic params
     pragmasPos += subtreeWidth(readonlyCursorAt(dest, pragmasPos))
   let pragmas = readonlyCursorAt(dest, pragmasPos)
-  if hasPragma(pragmas, ViewP): return
+  if hasPragma(pragmas, ViewP) or hasPragma(pragmas, HasViewP): return
   var visited = initHashSet[SymId]()
   if not holdsByValue(body, SymId(0), visited): return
-  # the error goes into the pragmas too: the body stays, so uses of the
-  # type do not report follow-up errors
   var newPragmas = createTokenBuf(8)
   if pragmas.isDotToken:
     newPragmas.addParLe(PragmasU, body.info)
@@ -2239,12 +2241,8 @@ proc checkViewPragma(c: var SemContext; dest: var TokenBuf; declStart, typeStart
     var p = sub(pragmas)
     while p.hasMore:
       newPragmas.takeTree p
-  if c.inTypeInst > 0:
-    newPragmas.addParLe(ViewP, body.info)
-    newPragmas.addParRi()
-  else:
-    c.buildErr newPragmas, body.info, "type '" & pool.symBasename(ownerSym) &
-      "' holds a view and must be marked `.view`"
+  newPragmas.addParLe(HasViewP, body.info)
+  newPragmas.addParRi()
   newPragmas.addParRi()
   dest.replace cursorAt(newPragmas, 0), pragmasPos
 
@@ -2344,7 +2342,7 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
             c.buildErr dest, delayed.info,
               "illegal recursion in type '" & pool.symBasename(ownerSym) & "'"
         fitTypeToPragmas(c, dest, crucial, typeStart)
-        checkViewPragma(c, dest, declStart, typeStart, delayed.s.name, ownerSym)
+        markHasView(c, dest, declStart, typeStart, delayed.s.name)
         let body = readonlyCursorAt(dest, typeStart)
         let bodyInfo = body.info
         if body.typeKind != ErrT:

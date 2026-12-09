@@ -380,10 +380,12 @@ proc typeHasPragma*(n: Cursor; pragma: NimonyPragma; bodyKindRestriction = NoTyp
   return false
 
 proc isViewType*(n: Cursor): bool =
-  ## A `.view` type, an alias of one, or a tuple or array that holds one by
-  ## value. A nominal type that holds a view carries the pragma itself (see
-  ## `semdecls.checkViewPragma`), so only the structural types, which cannot,
-  ## are walked here (#3251).
+  ## A type that borrows: a `.view` type, a nominal type that holds a view by
+  ## value (`.hasView`), an alias of one, or a tuple or array that holds one by
+  ## value. Sem gives a nominal type that holds a view the `.hasView` pragma
+  ## (see `semdecls.markHasView`), so only the structural types, which
+  ## cannot carry one, are walked here (#3251). Whether a `var` of the type is
+  ## the view itself is a different question: see `varIsTheView`.
   case n.typeKind
   of TupleT:
     result = false
@@ -402,7 +404,8 @@ proc isViewType*(n: Cursor): bool =
       let res = tryLoadSym(n.symId)
       if res.status != LacksNothing or res.decl.symKind != TypeY: break
       let impl = asTypeDecl(res.decl)
-      if hasPragma(impl.pragmas, ViewP): return true
+      if hasPragma(impl.pragmas, ViewP) or hasPragma(impl.pragmas, HasViewP):
+        return true
       # an alias, possibly of a tuple or an array:
       if impl.body.isSymbol:
         n = impl.body
@@ -410,6 +413,24 @@ proc isViewType*(n: Cursor): bool =
         return isViewType(impl.body)
       else:
         break
+
+proc varIsTheView*(n: Cursor): bool =
+  ## Is `n` a `.view` type (or an alias of one), like `openArray[T]`? A `var`
+  ## of such a type is the view itself, not a pointer to it: the view cannot
+  ## be replaced or resized through the `var`, only the locations it refers to
+  ## can be written. A type that merely holds a view (`.hasView`), and a tuple
+  ## or array that does, is no such type: a `var` of it is an ordinary
+  ## pointer, so its other fields can be written.
+  result = false
+  var counter = 20
+  var n = n
+  while counter > 0 and n.isSymbol:
+    dec counter
+    let res = tryLoadSym(n.symId)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: break
+    let impl = asTypeDecl(res.decl)
+    if hasPragma(impl.pragmas, ViewP): return true
+    n = impl.body # an alias, if a symbol
 
 proc firstParamPassedByRef*(params: Cursor): bool =
   ## A routine whose result is a `var T`, a `lent T` or a view (`openArray`, a

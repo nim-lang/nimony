@@ -1,8 +1,8 @@
 # A routine returning a `distinct openArray` must pass its first parameter by
 # reference, like one returning a plain `openArray` does: otherwise the view
 # points into the callee's copy of it (#3251). A nominal type that holds a
-# view must be marked `.view`; a generic instance holding one becomes a view,
-# and so is a tuple or an array that holds one.
+# view, a generic instance holding one, and a tuple or an array that holds one
+# all borrow like a view does.
 
 import std/[assertions, syncio]
 
