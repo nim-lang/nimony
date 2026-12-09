@@ -6537,7 +6537,7 @@ proc semConv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     destType = semLocalType(c, dest, it.n)
     var arg = Item(n: it.n, typ: c.types.autoType)
     var argBuf = createTokenBuf(16)
-    semExpr c, argBuf, arg
+    semExpr c, argBuf, arg, {KeepChoices} # semConvArg narrows a choice
     it.n = arg.n
     arg.n = cursorAt(argBuf, 0)
     semConvArg(c, dest, destType, arg, info, beforeExpr)
@@ -6771,11 +6771,27 @@ proc expandSymChoice(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     addSymChoiceSyms(c, dest, pool.strings.getOrIncl(name), marker, info)
 
 proc semSymChoice(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag] = {}) =
+  let start = dest.len
   if it.n.exprKind == OchoiceX:
     # could restrict to callees
     expandSymChoice c, dest, it.n
   else:
     takeTree dest, it.n
+  # resolved like an identifier's choice: by context, else ambiguous (llms#436)
+  var choice = readonlyCursorAt(dest, start)
+  var cand = childCursor(choice)
+  let first = cand.symId
+  skip cand
+  let single = not cand.hasMore
+  endRead cand
+  endRead choice
+  if single:
+    let info = dest[start].info
+    dest.shrink start
+    dest.addSymUse(first, info)
+    semExprSym c, dest, it, fetchSym(c, first), start, flags
+  else:
+    semExprSym c, dest, it, Sym(kind: CchoiceY), start, flags
 
 proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag] = {}) =
   case it.n.kind
@@ -7150,7 +7166,7 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
       # like system's `in` — `contains(y, x)` — can never see a `contains` the
       # *caller* imported: `sub in str` failed while `contains(str, sub)` on the
       # same line resolved. `cchoice` stays closed; that is what `bind` is for.
-      semSymChoice c, dest, it
+      semSymChoice c, dest, it, flags
     of HaddrX, HderefX:
       takeInto dest, it.n:
         # this is exactly what we need here as these operators have the same
