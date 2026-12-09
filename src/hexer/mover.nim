@@ -799,7 +799,7 @@ proc isLastReadImpl(m: MoverContext; buf: TokenBuf; xPos: int32; x: Cursor;
     if not execStmt(m, base, pc, x, root, pcs, otherUsage): return false
   result = true
 
-proc addTo[K](slots: var Table[K, int32]; lists: var seq[seq[int32]];
+proc addTo[K: Keyable](slots: var Table[K, int32]; lists: var seq[seq[int32]];
               key: K; pos: int32) =
   let slot = slots.getOrDefault(key, -1'i32)
   if slot < 0:
