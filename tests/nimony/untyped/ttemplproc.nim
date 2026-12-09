@@ -74,3 +74,11 @@ template namedEnum(nm: untyped) {.untyped.} =
   echo b4
 
 namedEnum(`Q R`)
+
+# A proc parameter typed by `using`:
+using ux: int
+template usingParam() {.untyped.} =
+  proc withUsing(ux) = echo ux
+  withUsing(5)
+
+usingParam()
