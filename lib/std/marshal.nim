@@ -213,8 +213,11 @@ proc loadValue[T: enum](n: JsonNode; x: var T;
                         tab: var Table[BiggestInt, uint]) {.raises.} =
   if n.kind != JString: raise ValueError
   let str = n.getStr
-  for e in T.low..T.high:
-    if $e == str:
+  for i in ord(T.low)..ord(T.high):
+    # Walks the ordinals: an enum with holes has no `..` or `items`. A
+    # hole's `$` is "", so "" matches only a real member of an ordinal enum.
+    let e = cast[T](i)
+    if $e == str and (str.len > 0 or T is OrdinalEnum):
       x = e
       return
   raise ValueError
@@ -224,8 +227,9 @@ proc loadValue[T: range](n: JsonNode; x: var T;
   when T is enum:
     if n.kind != JString: raise ValueError
     let str = n.getStr
-    for e in T.low..T.high:
-      if $e == str:
+    for i in ord(T.low)..ord(T.high):
+      let e = cast[T](i)
+      if $e == str and (str.len > 0 or T is OrdinalEnum):
         x = e
         return
     raise ValueError
