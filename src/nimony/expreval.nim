@@ -721,8 +721,13 @@ template evalBitnot(c0: var EvalContext; n: var Cursor) {.dirty.} =
   else:
     cannotEval orig
 
+proc ordinalImpl(typ: Cursor): Cursor =
+  ## The implementation of a set element type, with `distinct` layers removed.
+  result = toTypeImpl(typ)
+  while result.typeKind == DistinctT: result = toTypeImpl(result.childCursor)
+
 proc intToToken(result: var TokenBuf; x: int; typ: Cursor) =
-  let typ = toTypeImpl(typ)
+  let typ = ordinalImpl(typ)
   case typ.typeKind
   of RangetypeT:
     result.intToToken x, typ.childCursor
@@ -756,7 +761,7 @@ proc bitSetToTokens(result: var TokenBuf; x: seq[uint8]; elementTyp: Cursor; inf
   let bitCount = x.len * 8
   # A signed element type keeps its negative half in the upper bits (see
   # `evalBitSetImpl`), so its elements are walked from the most negative one.
-  let first = if toTypeImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
+  let first = if ordinalImpl(elementTyp).typeKind == IntT: -(bitCount div 2) else: 0
   var start = first - 1 # first element of the run being collected, below `first` outside of a run
   for val in first ..< first + bitCount:
     let bit = if val < 0: val + bitCount else: val
@@ -2148,7 +2153,7 @@ proc evalBitSetImpl(n, typ: Cursor; bits: int): seq[uint8] =
   # In a set of a signed integer type a negative element occupies the bit of
   # its unsigned bit pattern, as with the run-time constructor's cast (-1'i8 is
   # bit 255), and `bitSetToTokens` reads it back. Elsewhere it stays unevaluated.
-  let wraps = toTypeImpl(typ.childCursor).typeKind == IntT
+  let wraps = ordinalImpl(typ.childCursor).typeKind == IntT
   template incl(x: int64) =
     if x >= 0 or wraps:
       let i = if x < 0: x + s * 8 else: x
