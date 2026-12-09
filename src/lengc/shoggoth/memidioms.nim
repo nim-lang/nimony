@@ -685,7 +685,7 @@ proc tryLoop(s: var MemScan; w: Cursor) =
       emitReplacement(s.scratch, lm, memIntrinsicName(op, s.suffix), isCopy, guarded)
       s.sites.add MemSite(pos: s.posOf(w), start: start, insert: guarded)
 
-proc litCount(c: Cursor): int64 =
+func litCount(c: Cursor): int64 =
   ## The literal byte count under `suf`/`par`/`conv`/`cast` wrappers, or -1.
   var a = c
   while a.kind == TagLit and a.exprKind in {SufC, ParC, ConvC, CastC}:
