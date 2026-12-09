@@ -1753,7 +1753,9 @@ proc trConstructing(c: var Context; n: var Cursor; e: Expects; k: ExprKind)
   if outermost:
     c.constr = default(Cursor)
     if c.constrCounted:
-      c.constrNames.clear()
+      # A fresh table rather than `clear`, which costs the capacity of the
+      # largest constructor counted so far, at every later one.
+      c.constrNames = default(Table[SymId, int])
       c.constrCounted = false
     if c.pendingMoves.len > 0:
       # Ask for the type only now: `getType` hands out a cursor into the type

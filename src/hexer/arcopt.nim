@@ -104,11 +104,20 @@ func nestedBlock(parent: var BasicBlock; kind = BbOther): BasicBlock =
     symToDel: @[]
   )
 
+proc forgetPending(b: var BasicBlock) =
+  ## Drops the pending `=wasMoved` calls of `b`. A fresh table rather than
+  ## `clear`: `clear` costs the table's capacity, which never shrinks, and
+  ## this runs at every `jmp` and at every label a `jmp` targets, for the
+  ## block and every block around it. Dropping a table costs its capacity
+  ## once; the new one grows only with what is added to it.
+  if b.wasMoved.len > 0:
+    b.wasMoved = default(Table[SymId, seq[int]])
+
 proc returnStmt(b: var BasicBlock) =
   b.hasReturn = true
   var it = addr(b)
   while it != nil:
-    it.wasMoved.clear()
+    it[].forgetPending()
     it = it.parent
 
 proc joinStmt(b: var BasicBlock) =
@@ -116,7 +125,7 @@ proc joinStmt(b: var BasicBlock) =
   ## not have run the pending `=wasMoved` calls, so nothing survives it.
   var it = addr(b)
   while it != nil:
-    it.wasMoved.clear()
+    it[].forgetPending()
     it = it.parent
 
 proc labelOf(n: Cursor): SymId =
@@ -158,7 +167,7 @@ proc invalidateWasMoved(c: var BasicBlock; x: Cursor) =
 
 proc mergeBasicBlockInfo(parent: var BasicBlock; this: BasicBlock) {.inline.} =
   if this.hasReturn:
-    parent.wasMoved.clear()
+    parent.forgetPending()
     parent.hasReturn = true
   elif this.symToDel.len > 0:
     parent.symToDel = this.symToDel
