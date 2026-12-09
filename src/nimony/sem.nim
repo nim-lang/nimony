@@ -1996,7 +1996,7 @@ proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; i
   ## The enclosing routine tree must still be open when this runs:
   ## `insert`/`replace` maintain the open-tag bookkeeping but cannot widen
   ## the sealed jump of an enclosing scope.
-  const vanon = "vanon"
+  const vanon = "`vanon" # unspellable: a user param or body cannot name it
   # The name is a symbol definition, as for every other param. It is always
   # local: proc type params are local syms too, and the proc type path calls
   # this after closing the param scope.
@@ -2559,11 +2559,15 @@ proc semDiscard(c: var SemContext; dest: var TokenBuf; it: var Item) =
       takeTree dest, it.n
     else:
       let exInfo = it.n.info
+      let exStart = dest.len
       var a = Item(n: it.n, typ: c.types.autoType)
       semExpr c, dest, a
       it.n = a.n
-      if classifyType(c, a.typ) == VoidT:
-        buildErr c, dest, exInfo, "expression of type `" & typeToString(a.typ) & "` must not be discarded"
+      if classifyType(c, a.typ) in {VoidT, TypedescT}:
+        # `discard int`: a type is not a value either
+        let msg = "expression of type `" & typeToString(a.typ) & "` must not be discarded"
+        dest.shrink exStart
+        buildErr c, dest, exInfo, msg
   producesVoid c, dest, info, it.typ
 
 func isNilMarkedPtr(t: Cursor): bool =
@@ -4888,7 +4892,15 @@ proc semSuf(c: var SemContext; dest: var TokenBuf, it: var Item) =
   of "f": it.typ = c.types.floatType
   of "f32": it.typ = c.types.float32Type
   of "f64": it.typ = c.types.float64Type
-  of "R", "T": it.typ = c.types.stringType
+  of "R", "T":
+    # `r"..."` and `"""..."""` are plain string literals once parsed (llms#454)
+    dest.shrink exprStart
+    var lit = Item(n: sub(sufStart), typ: expected)
+    let stringType = c.types.stringType
+    literal c, dest, lit, stringType
+    it.typ = lit.typ
+    it.n = sufStart; skip it.n
+    return
   of "C": it.typ = c.types.cstringType
   else:
     # the whole `suf` node becomes the error: a `suf` whose suffix is an
@@ -6525,7 +6537,7 @@ proc semConv(c: var SemContext; dest: var TokenBuf; it: var Item) =
     destType = semLocalType(c, dest, it.n)
     var arg = Item(n: it.n, typ: c.types.autoType)
     var argBuf = createTokenBuf(16)
-    semExpr c, argBuf, arg
+    semExpr c, argBuf, arg, {KeepChoices} # semConvArg narrows a choice
     it.n = arg.n
     arg.n = cursorAt(argBuf, 0)
     semConvArg(c, dest, destType, arg, info, beforeExpr)
@@ -6759,11 +6771,27 @@ proc expandSymChoice(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     addSymChoiceSyms(c, dest, pool.strings.getOrIncl(name), marker, info)
 
 proc semSymChoice(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag] = {}) =
+  let start = dest.len
   if it.n.exprKind == OchoiceX:
     # could restrict to callees
     expandSymChoice c, dest, it.n
   else:
     takeTree dest, it.n
+  # resolved like an identifier's choice: by context, else ambiguous (llms#436)
+  var choice = readonlyCursorAt(dest, start)
+  var cand = childCursor(choice)
+  let first = cand.symId
+  skip cand
+  let single = not cand.hasMore
+  endRead cand
+  endRead choice
+  if single:
+    let info = dest[start].info
+    dest.shrink start
+    dest.addSymUse(first, info)
+    semExprSym c, dest, it, fetchSym(c, first), start, flags
+  else:
+    semExprSym c, dest, it, Sym(kind: CchoiceY), start, flags
 
 proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag] = {}) =
   case it.n.kind
@@ -7138,7 +7166,7 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
       # like system's `in` — `contains(y, x)` — can never see a `contains` the
       # *caller* imported: `sub in str` failed while `contains(str, sub)` on the
       # same line resolved. `cchoice` stays closed; that is what `bind` is for.
-      semSymChoice c, dest, it
+      semSymChoice c, dest, it, flags
     of HaddrX, HderefX:
       takeInto dest, it.n:
         # this is exactly what we need here as these operators have the same

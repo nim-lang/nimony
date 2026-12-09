@@ -10,7 +10,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 
 import nimony_model, decls, programs, semdata, typeprops, xints, builtintypes, renderer, asthelpers,
-  features, symtabs, sigconcepts, conceptcache, expreval, staticmatches
+  features, symtabs, sigconcepts, conceptcache, expreval, staticmatches, typeallowed
 import ".." / lib / symparser
 import ".." / models / tags
 
@@ -3247,6 +3247,12 @@ proc matchGenericExplicitArgs(m: var Match; fn: SymId; explicitArgs: Cursor) =
     elif not e.hasMore:
       m.error0Typevar MissingExplicitGenericParameter, v
       break
+    elif kind == TypevarY and isTypeClass(e):
+      # `g[SomeInteger](x)`: a type class is never a generic argument
+      # (doc/language.md, "Type positions")
+      m.argInfo = e.info
+      m.error InvalidGenericArg, e, e
+      skip e
     else:
       matchExplicitGenericArg m, v, kind, elemType, e
       skip e

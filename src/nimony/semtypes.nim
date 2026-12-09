@@ -442,6 +442,16 @@ proc addRangeValues(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   addRangeBound c, dest, n
   addRangeBound c, dest, n
 
+proc rangeBase(t: TypeCursor): TypeCursor =
+  ## The base type for a range with bounds of type `t`: a range of a subrange
+  ## (`range[R(1)..R(3)]`) is carved out of R's base. Follows plain aliases.
+  var body = t
+  while body.isSymbol:
+    let s = tryLoadSym(body.symId)
+    if s.status != LacksNothing or s.decl.symKind != TypeY: return t
+    body = asTypeDecl(s.decl).body
+  result = if body.typeKind == RangetypeT: body.childCursor else: t
+
 proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
   let callStart = n # call tag
   n = sub(n)
@@ -460,7 +470,7 @@ proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; 
   swap c.phase, phase
   n = it.n
   # insert base type:
-  dest.addSubtree it.typ
+  dest.addSubtree rangeBase(it.typ)
   var values = cursorAt(valuesBuf, 0)
   addRangeValues c, dest, values
   dest.addParRi(n.endInfo)
@@ -859,7 +869,9 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
 
 proc semRangeType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: TypeDeclContext) =
   dest.takeInto n:
-    semLocalTypeImpl c, dest, n, InLocalDecl
+    var baseBuf = createTokenBuf(4)
+    semLocalTypeImpl c, baseBuf, n, InLocalDecl
+    dest.addSubtree rangeBase(cursorAt(baseBuf, 0))
     var valuesBuf = createTokenBuf(4)
     semLocalTypeImpl c, valuesBuf, n, AllowValues
     semLocalTypeImpl c, valuesBuf, n, AllowValues
@@ -1320,6 +1332,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # A routine declaration in a type slot (`seq[typeof(cl)]` for
       # `let cl = proc ...`) stands for its type: write that type, as
       # `semExprSym` does for a routine symbol, so checking it again is a no-op.
+      let typeStart = dest.len
       if isTypeForm: dest.addParLe(n.cursorTagId, n.info)
       elif tk == IteratorT and hasPragma(asRoutine(n).pragmas, ClosureP):
         dest.addParLe(ItertypeT, n.info)
@@ -1397,11 +1410,15 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       c.closeScope()
       if hasNilSuffix:
         skip n
-      if crucial.hasVarargs.isValid:
+      let varargsIter = readonlyCursorAt(dest, typeStart).typeKind == ItertypeT and crucial.hasVarargs.isValid
+      if crucial.hasVarargs.isValid and not varargsIter:
         # while the routine tree is still open — see `addVarargsParameter`
         addVarargsParameter c, dest, beforeParams, crucial.hasVarargs
       dest.addParRi(n.endInfo)
       n = routineStart; skip n
+      if varargsIter:
+        dest.shrink typeStart
+        c.buildErr dest, crucial.hasVarargs, "`varargs` pragma is only allowed on procs, proc types and templates"
     of InvokeT:
       semInvoke c, dest, n, context
     of PluginCallT:

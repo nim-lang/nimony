@@ -124,14 +124,10 @@ proc emit(w: var Writer; n: Node; reference: NifLineInfo;
   case kind(n)
   of TagLit:
     let tg = tagKind(n)
-    let first = n.down
-    # `nkLambda` writes its position after the name placeholder:
-    # `(proc .@5,1 . . . (params) ...)`
-    let lambda = tg == ProcL and first != nil and kind(first) == DotToken
     # `nkStmtListExpr` writes none on `expr` and its own on the `stmts`
     let stmtListExpr = tg == ExprL
     w.b.addTree tagName(w, n)
-    if not lambda and not stmtListExpr:
+    if not stmtListExpr:
       w.lineInfo(info, reference)
     let own = if info.isValid: info else: reference
     let childInForTuple = tg == UnpacktupL and forLoop
@@ -159,7 +155,6 @@ proc emit(w: var Writer; n: Node; reference: NifLineInfo;
         let dots = runAt(runs, i)
         if dots > 0:
           w.b.addEmpty dots
-          if lambda and i == 0: w.lineInfo(info, reference)
       else:
         if routine and kind(k) == TagLit and tagKind(k) == ParamsL:
           let pinfo = k.info

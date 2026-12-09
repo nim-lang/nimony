@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tlambda_lineinfo.nim(6, 9) Error: attempt to redeclare: w
+tests/nimony/errmsgs/tlambda_lineinfo.nim(7, 5) Trace: instantiation from here
+tests/nimony/errmsgs/tlambda_lineinfo.nim(7, 10) Error: undeclared identifier: zz

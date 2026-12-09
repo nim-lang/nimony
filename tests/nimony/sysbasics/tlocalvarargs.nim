@@ -45,3 +45,7 @@ var g: proc (buf: pointer; n: csize_t; f: cstring): cint {.cdecl, varargs.} = sn
 echo "toplevel proc var ", g(addr buf, csize_t sizeof(buf), "%d", 55555)
 let t: Snprintf = snprintf
 echo "toplevel proc type ", t(addr buf, csize_t sizeof(buf), "%s", cstring"abcdef")
+
+# a parameter spelled like the hidden varargs parameter is an ordinary one
+proc namedVanon(vanon: cstring) {.varargs.} = echo vanon, " 7"
+namedVanon("vanon", 7)

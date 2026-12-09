@@ -471,6 +471,14 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
       dest.addParLe(UntypedT, n.info)
       dest.addParRi()
       inc n
+    elif n.isDotToken and k == ParamY:
+      # a proc parameter without a type and without a default value: only a
+      # `using` entry of this module can type it, as `semLocal` does
+      if local.name.isIdent and c.c[].usingStmtMap.hasKey(local.name.strId):
+        dest.addSubtree c.c[].usingStmtMap.getOrQuit(local.name.strId)
+      else:
+        c.c[].buildErr dest, n.info, "type or init value expected"
+      inc n
     else:
       semTemplType c, dest, n # type
     let valueStart = dest.len

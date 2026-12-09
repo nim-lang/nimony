@@ -535,8 +535,8 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.b.endTree()
   of nkLambda:
     c.b.addTree(ProcL)
-    c.b.addEmpty # adds name placeholder
     relLineInfo(n, parent, c)
+    c.b.addEmpty # adds name placeholder
     nestedScope c:
       for i in 0..<n.len:
         toNif(n[i], n, c, allowEmpty = true)

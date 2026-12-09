@@ -4,3 +4,4 @@ nested 3
 local proc var 4
 toplevel proc var 5
 toplevel proc type 6
+vanon 7
