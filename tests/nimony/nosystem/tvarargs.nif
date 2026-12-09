@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3272             )
+(.indexat 3273             )
 (stmts@,2,tests/nimony/nosystem/tvarargs.nim
  (type@2,1 :int.0.
   (i 64).
@@ -100,7 +100,7 @@
    (magic@2 Unpack@7)). .)
  (template@,X :echo.0.@9 x . .
   (params@E
-   (param@5 :vanon.0 . .
+   (param@5 :`vanon.0 . .
     (varargs).)).
   (pragmas@H
    (varargs@2)).
@@ -166,4 +166,4 @@
  (h write.1. 154)
  (x unpack.0. 210)
  (x echo.0. 108)
- (h someVar.0. 335))
+ (h someVar.0. 336))

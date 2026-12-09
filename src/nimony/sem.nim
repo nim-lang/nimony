@@ -1996,7 +1996,7 @@ proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; i
   ## The enclosing routine tree must still be open when this runs:
   ## `insert`/`replace` maintain the open-tag bookkeeping but cannot widen
   ## the sealed jump of an enclosing scope.
-  const vanon = "vanon"
+  const vanon = "`vanon" # unspellable: a user param or body cannot name it
   # The name is a symbol definition, as for every other param. It is always
   # local: proc type params are local syms too, and the proc type path calls
   # this after closing the param scope.
