@@ -255,8 +255,8 @@ proc typeChildIndices(parentTag: string): seq[int] =
   ## tag. Used to decide whether to descend into type context.
   case parentTag
   # Declarations `(<kind> D E P T .X)` or `(<kind> D P T .X)`:
-  of "var", "let", "const", "gvar", "tvar", "glet", "tlet",
-     "cursor", "patternvar", "result", "typevar", "staticTypevar", "param", "fld", "gfld":
+  of "var", "let", "const", "gvar", "tvar", "glet", "tlet", "cursor", "patternvar",
+     "result", "typevar", "staticTypevar", "staticParam", "param", "fld", "gfld":
     @[3]
   of "efld":
     @[3]
@@ -272,7 +272,7 @@ proc typeChildIndices(parentTag: string): seq[int] =
     @[0]
   # `(rangetype T X X)`, `(set T)`, `(sink T)`, `(lent T)`, `(uarray T)`:
   of "rangetype", "set", "sink", "lent", "uarray", "typedesc",
-     "ptr", "ref", "mut", "out", "distinct", "flexarray", "aptr":
+     "ptr", "ref", "mut", "out", "distinct", "flexarray", "aptr", "varargs":
     @[0]
   # `(array T T)`:
   of "array":
@@ -285,7 +285,7 @@ proc typeChildIndices(parentTag: string): seq[int] =
      "add", "sub", "mul", "div", "mod", "shr", "shl", "ashr",
      "bitand", "bitor", "bitxor", "bitnot",
      "eq", "neq", "le", "lt",
-     "card", "sizeof", "alignof", "offsetof",
+     "card", "sizeof", "alignof", "offsetof", "canFormCycles", "supportsCopyMem",
      "oconstr", "aconstr", "setconstr", "newobj", "tupconstr",
      "defaultobj", "defaulttup", "defaultdistinct",
      "plusset", "minusset", "mulset", "xorset",
