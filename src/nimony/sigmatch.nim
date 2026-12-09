@@ -116,7 +116,7 @@ type
     firstVarargPosition*: int
     varargsEndPosition*: int
     bundledVarargs*: bool
-    lastVarargsArg: bool ## the argument is the last one, for a varargs slot that ends the parameters
+    slotLastArg: bool ## the argument is the last one of the varargs slot
     varargsCount*: int ## the arguments the varargs slot took
     varargsElem*: Cursor ## the element type of the typed varargs slot the
                          ## arguments reached; nil for a bare `(varargs)`
@@ -2974,7 +2974,7 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       # element type didn't match — undo and fall through to per-element
       m.args.shrink argsSave
       m.err = errSave
-    elif not m.err and m.lastVarargsArg and slotIsEmpty(m) and
+    elif not m.err and m.slotLastArg and slotIsEmpty(m) and
         isArrayOrSeqType(argTyp, aElem):
       # the slot's only argument, an array or seq of its element type, is no
       # element even of a generic `varargs[T]`: it fills the slot as the
@@ -3117,6 +3117,17 @@ proc isMatchForIs*(m: Match; formal: TypeCursor): bool =
   of IntLitMatch, IntConvMatch, ConvertibleMatch:
     return isTypeclassConstraint(formal)
 
+func varargsSlotEnd*(param: Cursor; i, argsLen: int): int =
+  ## The varargs parameter at `param`, reached at argument `i`, takes
+  ## `args[i ..< result]`: the arguments the parameters after it leave over.
+  var after = param
+  skip after
+  var trailingParams = 0
+  while after.hasMore:
+    inc trailingParams
+    skip after
+  result = max(i, argsLen - trailingParams)
+
 proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
   var i = 0
   var slotEnd = -1 # the varargs slot takes `args[i ..< slotEnd]`
@@ -3139,14 +3150,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
           m.error(InvalidMatch, ftyp, if i < args.len: args[i].typ else: ftyp)
           break
         slotSeen = true
-        # the slot takes the arguments the parameters after it leave over
-        var after = f
-        skip after
-        var trailingParams = 0
-        while after.hasMore:
-          inc trailingParams
-          skip after
-        slotEnd = max(i, args.len - trailingParams)
+        slotEnd = varargsSlotEnd(f, i, args.len)
         m.varargsCount = slotEnd - i
         if m.firstVarargPosition < 0:
           m.firstVarargPosition = m.args.len
@@ -3168,7 +3172,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         break
     else:
       m.argInfo = args[i].n.info
-      m.lastVarargsArg = slotEnd == args.len and i == slotEnd - 1
+      m.slotLastArg = i == slotEnd - 1
       singleArg m, ftyp, args[i]
       if m.err: break
       if param.kind == StaticParamY:
