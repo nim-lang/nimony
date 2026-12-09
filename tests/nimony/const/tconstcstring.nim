@@ -34,3 +34,7 @@ generic(1)
 proc withDefault(s: cstring = Combined) = show s
 withDefault()
 show cstring(Greeting)
+# raw and triple-quoted literals are string literals too (llms#454)
+show r"raw\n"
+let triple: cstring = """triple"""
+show triple

@@ -4892,7 +4892,15 @@ proc semSuf(c: var SemContext; dest: var TokenBuf, it: var Item) =
   of "f": it.typ = c.types.floatType
   of "f32": it.typ = c.types.float32Type
   of "f64": it.typ = c.types.float64Type
-  of "R", "T": it.typ = c.types.stringType
+  of "R", "T":
+    # `r"..."` and `"""..."""` are plain string literals once parsed (llms#454)
+    dest.shrink exprStart
+    var lit = Item(n: sub(sufStart), typ: expected)
+    let stringType = c.types.stringType
+    literal c, dest, lit, stringType
+    it.typ = lit.typ
+    it.n = sufStart; skip it.n
+    return
   of "C": it.typ = c.types.cstringType
   else:
     # the whole `suf` node becomes the error: a `suf` whose suffix is an
