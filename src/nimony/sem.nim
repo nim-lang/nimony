@@ -2559,11 +2559,15 @@ proc semDiscard(c: var SemContext; dest: var TokenBuf; it: var Item) =
       takeTree dest, it.n
     else:
       let exInfo = it.n.info
+      let exStart = dest.len
       var a = Item(n: it.n, typ: c.types.autoType)
       semExpr c, dest, a
       it.n = a.n
-      if classifyType(c, a.typ) == VoidT:
-        buildErr c, dest, exInfo, "expression of type `" & typeToString(a.typ) & "` must not be discarded"
+      if classifyType(c, a.typ) in {VoidT, TypedescT}:
+        # `discard int`: a type is not a value either
+        let msg = "expression of type `" & typeToString(a.typ) & "` must not be discarded"
+        dest.shrink exStart
+        buildErr c, dest, exInfo, msg
   producesVoid c, dest, info, it.typ
 
 func isNilMarkedPtr(t: Cursor): bool =
