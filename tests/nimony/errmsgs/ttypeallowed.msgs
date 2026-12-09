@@ -23,4 +23,7 @@ tests/nimony/errmsgs/ttypeallowed.nim(33, 26) Error: invalid type 'var int64' fo
 tests/nimony/errmsgs/ttypeallowed.nim(43, 12) Error: invalid type 'C' for a generic argument
 tests/nimony/errmsgs/ttypeallowed.nim(44, 5) Error: invalid type 'C' for an element type
 tests/nimony/errmsgs/ttypeallowed.nim(45, 12) Error: type class 'C' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: C](x: T)`
+tests/nimony/errmsgs/ttypeallowed.nim(49, 25) Error: Type mismatch at [position]
+gen(3'u8)
+[1] invalid type 'int64|int8|int16|int32|int64|uint64|uint8|uint16|uint32|uint64' for a generic argument (declared in tests/nimony/errmsgs/ttypeallowed.nim(48, 1))
 tests/nimony/errmsgs/ttypeallowed.nim(27, 12) Error: invalid type 'void' for a field

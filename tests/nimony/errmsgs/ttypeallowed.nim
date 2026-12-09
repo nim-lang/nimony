@@ -43,3 +43,7 @@ template t3(x: C): C = x
 var q: Box[C]
 proc p7(): (C, int) = discard
 proc p8(x: C) = discard
+
+# a type class is not an explicit generic argument of a routine either:
+proc gen[T](x: T): int = sizeof(T)
+discard gen[SomeInteger](3'u8)
