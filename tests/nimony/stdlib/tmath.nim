@@ -1,8 +1,10 @@
-import std/[math, assertions]
+import std/[math, assertions, fenv]
 
+# `std/fenv`'s literals rather than an `importc` of `<float.h>`: a C header
+# macro has no value in a native build, where it reads as zero.
 let
-  FLT_MIN {.importc: "FLT_MIN", header: "<float.h>".}: float32
-  DBL_MIN {.importc: "DBL_MIN", header: "<float.h>".}: float64
+  FLT_MIN = minimumPositiveValue(float32)
+  DBL_MIN = minimumPositiveValue(float64)
 
 block:  # signbit
   assert not signbit(0.0)

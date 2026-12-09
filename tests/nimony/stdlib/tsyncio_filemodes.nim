@@ -1,11 +1,12 @@
-import std/[syncio, assertions]
+import std/[syncio, assertions, files]
 
 # Keep this test independent of std/os and its platform-specific Stat ABI.
-proc removeFile(path: cstring = cstring"tsyncio_filemodes.tmp"): cint {.
-  importc: "remove", header: "<stdio.h>".}
-
+# Not libc's `remove` either: a native build has no C runtime to bind it to.
 const filename = "tsyncio_filemodes.tmp"
-discard removeFile()
+
+proc removeTmp(): bool = tryRemoveFile(path(filename)) == Success
+
+discard removeTmp()
 
 proc checkContents(expected: string) =
   var f: File
@@ -37,7 +38,7 @@ assert open(f, filename, fmAppend)
 f.write "z"
 close(f)
 checkContents("xyz")
-assert removeFile() == 0
+assert removeTmp()
 assert open(f, filename, fmAppend)
 f.write "abc"
 close(f)
@@ -54,9 +55,9 @@ assert open(f, filename, fmReadWrite)
 f.write "q"
 close(f)
 checkContents("q")
-assert removeFile() == 0
+assert removeTmp()
 assert open(f, filename, fmReadWrite)
 f.write "r"
 close(f)
 checkContents("r")
-assert removeFile() == 0
+assert removeTmp()
