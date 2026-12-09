@@ -18,6 +18,13 @@ func scaled*(x: int): int =
     inc i
   result = acc div x
 
+proc greeting*(): string =
+  ## The `literal-dep` phase edits this literal. Longer than 7 bytes, so it
+  ## is a program-wide constant and part of this module's Leng interface:
+  ## every module's lengc runs, but only this module's `.c` changes
+  ## (nim-lang/nimony#3408).
+  "greetings from inlinedep"
+
 proc genericBase[T](x: T): int =
   ## Private, yet instantiated in the importer through `twice`: the
   ## `generic-dep` phase edits this body and nothing else.

@@ -912,15 +912,16 @@ proc generateCode*(s: var State, inp, outp: string; flags: set[GenFlag]) =
     writeTokenSeq f, c.init, c
     f.write "}\n\n"
 
-  # Always written: the `.c` file is no interface file, its one consumer is
-  # this module's C compiler (doc/internals/ic.md).
-  vfsWrite outp, f.buf
+  # Written only when it changed: every module's Leng interface is an input
+  # of every lengc node, so most runs reproduce the `.c` byte for byte, and
+  # its C compile must not run again for that (doc/internals/ic.md).
+  vfsWriteIfChanged outp, f.buf
 
   if c.headerFile.len > 0:
     let selectHeader = outp.changeFileExt(".h")
     var hbuf = ""
     for x in items(c.headerFile):
       hbuf.add c.tokens[x]
-    vfsWrite selectHeader, hbuf
+    vfsWriteIfChanged selectHeader, hbuf
 
   c.m.closeScope()

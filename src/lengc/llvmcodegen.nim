@@ -977,7 +977,7 @@ proc generateLLVMCode*(s: var State; inp, outp: string; flags: set[LLVMGenFlag])
 
   let llText = serializeModule(c.module)
 
-  # Always written, as the C backend's `.c` (doc/internals/ic.md).
-  vfsWrite outp, llText
+  # Written only when it changed, as the C backend's `.c` (doc/internals/ic.md).
+  vfsWriteIfChanged outp, llText
 
   c.m.closeScope()
