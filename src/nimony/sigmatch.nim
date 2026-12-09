@@ -1130,14 +1130,13 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
   let basename = conceptRoutineBasename(routine)
   if isConceptInvocation(a):
     # `a` is the constraint of a typevar of a checked generic body
-    # (`func g[T; M: Sub[T]](x: M)` calling `f[U; N: Req[U]]`). Inside that
-    # body nothing but Sub's requirements is known about `M`: they are the
-    # candidates, exactly the `fromConcept` ones a call in the body resolves to.
+    # (`func g[T; M: Sub[T]](x: M)` calling `f[U; N: Req[U]]`). A call in that
+    # body resolves to Sub's requirements (the `fromConcept` candidates) and
+    # to the routines in scope (a helper `size[T; C: Sub[T]]`), so both count.
     for cand in conceptMethodsForInvocation(m.context[], basename, a):
       if conceptRoutineKindsCompatible(routine.symKind, cand.kind, cand.typ) and
           conceptCandidateMatches(m, cand.sym, cand.typ, req):
         return true
-    return false
   for cand in collectConceptRoutineCandidates(m.context, conceptSym, basename, a):
     let res = tryLoadSym(cand)
     if res.status != LacksNothing or res.decl.symKind notin RoutineKinds:
