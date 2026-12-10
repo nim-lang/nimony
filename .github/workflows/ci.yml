@@ -17,9 +17,9 @@ concurrency:
 # The suite runs as TWO jobs per platform, in parallel:
 #
 #   build — the tree walk minus `tests/boot`
-#   boot  — `tests/boot` (the deterministic 3-stage self-host) on its own
+#   boot  — `tests/boot` (the deterministic 2-stage self-host) on its own
 #
-# They are independent: `boot` reads `bin/` and writes `bin0..bin3` +
+# They are independent: `boot` reads `bin/` and writes `bin0..bin2` +
 # `nimcache/boot`, the tree walk writes `nimcache/.par`. Serially the bootstrap
 # was 601s of the 1917s Windows run (measured 2026-08-02) with everything else
 # waiting on it, so splitting takes that platform's wall time down by roughly a
