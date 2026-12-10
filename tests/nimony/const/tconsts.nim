@@ -50,3 +50,12 @@ type
   DistNat = distinct Natural
 const distTrunc = (DistInt(3.7), DistNat(3.7))
 assert int(distTrunc[0]) == 3 and int(distTrunc[1]) == 3
+
+# a conversion to a tuple type folds (nimony-bugs-llms#114)
+type
+  IntPair = (int, int)
+  NamedPair = tuple[a, b: int]
+const convPair = IntPair((1, 2))
+const convNamed = NamedPair((3, 4))
+assert convPair[1] == 2
+assert convNamed.b == 4
