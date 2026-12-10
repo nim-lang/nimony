@@ -2,3 +2,5 @@ tests/nimony/errmsgs/tcallresult_write.nim(23, 8) Error: cannot mutate expressio
 tests/nimony/errmsgs/tcallresult_write.nim(24, 12) Error: cannot pass get(b).n to var/out T parameter
 tests/nimony/errmsgs/tcallresult_write.nim(25, 13) Error: cannot pass get(b).n to var/out T parameter
 tests/nimony/errmsgs/tcallresult_write.nim(26, 9) Error: cannot mutate expression make().n
+tests/nimony/errmsgs/tcallresult_write.nim(35, 6) Error: cannot mutate expression 1 + 1
+tests/nimony/errmsgs/tcallresult_write.nim(36, 6) Error: cannot mutate expression i == 0

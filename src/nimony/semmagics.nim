@@ -25,7 +25,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import nimony_model, builtintypes, decls, asthelpers, programs, sigmatch,
   nifconfig, typeprops, semdata, sembasics, semchecks, derefs,
-  renderer, langmodes, semimport
+  renderer, langmodes, semimport, typeallowed
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
 
@@ -882,9 +882,17 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
 proc semSizeof*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let beforeExpr = dest.len
   let expected = it.typ
+  let info = it.n.info
+  var err = default(TypeError)
   copyInto dest, it.n:
     # handle types
+    let typeStart = dest.len
     semLocalTypeImpl c, dest, it.n, InLocalDecl
+    err = checkTypeAllowed(cursorAt(dest, typeStart), PosSizeof, ProcY)
+  if not cursorIsNil(err.bad):
+    # a type class, `void`, `var T`, ...: no size (nimony-bugs-llms#750)
+    dest.shrink beforeExpr
+    c.buildErr dest, info, err.msg
   it.typ = c.types.intType
   commonType c, dest, it, beforeExpr, expected
 

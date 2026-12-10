@@ -66,11 +66,16 @@ proc runModulePluginWithTypes(c: var SemContext; inp: var TokenBuf; info: NifLin
         if not provided.containsOrIncl(s):
           progress = true
           discard appendModuleDecl(s, decls)
-      if not progress:
-        c.buildErr inp, info, "plugin '" & pluginPath & "' asked again for declarations it was already given"
-        return
-      if rounds >= MaxModulePluginRounds:
-        c.buildErr inp, info, "plugin '" & pluginPath & "' kept asking for declarations (" & $rounds & " rounds)"
+      if not progress or rounds >= MaxModulePluginRounds:
+        let msg = if not progress:
+            "plugin '" & pluginPath & "' asked again for declarations it was already given"
+          else:
+            "plugin '" & pluginPath & "' kept asking for declarations (" & $rounds & " rounds)"
+        # The next sem round reads the module's `(stmts …)` only: reopen it so
+        # the error is its last statement.
+        inp.reopenLastTree 0
+        c.buildErr inp, info, msg
+        inp.addParRi()
         return
     else:
       inp = ensureMove destB

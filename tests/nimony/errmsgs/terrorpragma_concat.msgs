@@ -1,2 +1,6 @@
 tests/nimony/errmsgs/terrorpragma_concat.nim(3, 5) Error: first part, second part
 tests/nimony/errmsgs/terrorpragma_concat.nim(5, 3) Error: ab
+tests/nimony/errmsgs/terrorpragma_concat.nim(8, 5) Trace: instantiation from here
+tests/nimony/errmsgs/terrorpragma_concat.nim(7, 30) Error: from a template
+tests/nimony/errmsgs/terrorpragma_concat.nim(13, 2) Trace: instantiation from here
+tests/nimony/errmsgs/terrorpragma_concat.nim(11, 7) Error: size 8

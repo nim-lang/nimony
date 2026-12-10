@@ -1,3 +1,5 @@
 tests/nimony/errmsgs/timplicitgeneric.nim(3, 11) Error: type class 'SomeInteger' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: SomeInteger](x: T)`
 tests/nimony/errmsgs/timplicitgeneric.nim(4, 15) Error: type class 'int or float' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: int or float](x: T)`
 tests/nimony/errmsgs/timplicitgeneric.nim(5, 20) Error: type class 'not(int)' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: not(int)](x: T)`
+tests/nimony/errmsgs/timplicitgeneric.nim(19, 8) Error: type class 'int64 or int8 or int16 or int32 or int64 or uint64 or uint8 or uint16 or uint32 or uint64' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: int64 or int8 or int16 or int32 or int64 or uint64 or uint8 or uint16 or uint32 or uint64](x: T)`
+tests/nimony/errmsgs/timplicitgeneric.nim(20, 9) Error: invalid type 'int64|int8|int16|int32|int64|uint64|uint8|uint16|uint32|uint64' for an element type

@@ -31,5 +31,8 @@ proc main() =
   makeRef().n = 7
   var i = 0
   pair(i).x = 3
+  # an operator's result is a value too (planetis-m/nimony-bugs-llms#719)
+  (1 + 1) = 3
+  (i == 0) = true
 
 main()

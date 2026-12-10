@@ -41,6 +41,7 @@ type
                    ## element, pointer target, `var` target ...
     PosGenericArg  ## an argument of a generic type invocation
     PosYieldElem   ## a field of a returned tuple: `(int, var T)`
+    PosSizeof      ## the operand of `sizeof`: a type with a size
 
   TypeError* = object
     bad*: Cursor   ## the offending subtree; `cursorIsNil` when the type is fine
@@ -59,6 +60,7 @@ func posName(pos: TypePos): string =
   of PosElem: "an element type"
   of PosGenericArg: "a generic argument"
   of PosYieldElem: "an element type"
+  of PosSizeof: "`sizeof`"
 
 proc isTypeClass*(t: Cursor): bool =
   result = t.typeKind in {TypekindT, OrT, AndT, NotT}

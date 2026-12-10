@@ -660,16 +660,19 @@ proc handleSymDef*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: S
       result = DelayedSym(status: OkNew, lit: lit, s: s, info: info)
       dest.addSymDef(def, info)
 
-proc addSym*(c: var SemContext; dest: var TokenBuf; s: DelayedSym) =
-  if s.status == OkNew:
-    if addNonOverloadable(c.currentScope, s.lit, s.s) == Conflict:
-      c.buildErr dest, s.info, "attempt to redeclare: " & pool.strings[s.lit]
-
 proc addSymForwardError*(c: var SemContext; s: DelayedSym): bool =
   if s.status == OkNew:
+    if c.currentScope.kind == ToplevelScope:
+      # A toplevel declaration named like this module shadows the implicit
+      # self-module symbol, as in Nim (and as an import of that name does).
+      c.currentScope.removeOverloadable(s.lit, c.selfModuleSym)
     result = addNonOverloadable(c.currentScope, s.lit, s.s) == Conflict
   else:
     result = false
+
+proc addSym*(c: var SemContext; dest: var TokenBuf; s: DelayedSym) =
+  if addSymForwardError(c, s):
+    c.buildErr dest, s.info, "attempt to redeclare: " & pool.strings[s.lit]
 
 proc markSymInProgress*(c: var SemContext; s: SymId) =
   ## Mark a symbol as being processed (for cycle detection in phase 2/3)

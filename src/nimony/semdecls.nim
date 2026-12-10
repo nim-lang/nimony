@@ -511,6 +511,30 @@ proc checkRoutineGlobalInit(c: var SemContext; dest: var TokenBuf; typePos: int)
     c.buildErr dest, info, "the initializer of a `.global` variable cannot refer to the local `" &
       pool.symBasename(culprit) & "`"
 
+proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: TypeCursor;
+                       typeStart: int; info: NifLineInfo; kind: SymKind): TypeCursor =
+  ## The checks of a declared type `typ` (at `typeStart` in `dest`), written
+  ## as `written` at the declaration or given by `using`.
+  result = typ
+  if kind == ParamY and c.currentScope == c.routine.paramScope:
+    result = implicitGenericParam(c, dest, written, result, typeStart, info)
+  if kind == ParamY and isTypeclassParamType(result, c.routine.kind):
+    # A bare type class as a parameter type. `typedesc` is a meta type like
+    # `untyped`/`typed` and only a template or macro may take it; any other
+    # use would be an implicit generic, which only `implicitGenerics` has.
+    let isMetaType = result.typeKind == TypekindT and
+      result.childCursor.typeKind == TypedescT
+    if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
+      let what = asNimCode(written)
+      dest.shrink typeStart
+      if isMetaType:
+        c.buildErr dest, info, "a bare 'typedesc' parameter is only valid for templates and macros; use an explicit generic parameter such as `proc f[T](x: typedesc[T])`"
+      else:
+        c.buildErr dest, info, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
+      result = typeToCursor(c, dest, typeStart)
+  if kind notin {ResultY, PatternvarY} and result.typeKind != ErrT:
+    checkLocalTypeAllowed c, dest, result, typeStart, info, kind
+
 proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
   var kind = kind
   if kind == TypevarY:
@@ -599,7 +623,11 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
             it.typ = c.types.untypedType
             dest.takeTree it.n # empty value slot
           elif c.usingStmtMap.hasKey(delayed.lit):
-            it.typ = c.usingStmtMap.getOrQuit(delayed.lit)
+            # checked as a type written here, the one the `using` resolved
+            var typBuf = createTokenBuf(8)
+            let typ = c.usingStmtMap.getOrQuit(delayed.lit)
+            typBuf.addSubtree typ
+            it.typ = checkDeclaredType(c, typBuf, typ, typeToCursor(c, typBuf, 0), 0, delayed.info, kind)
             dest.takeTree it.n # empty value slot
           else:
             # A parameter without a type and without a default value. Produce an
@@ -643,24 +671,7 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
         c.inlinedAlias = NoSymId
         c.inlinedAliasDepth = c.templCallInfos.len
         var typ = semLocalType(c, dest, n) # 3
-        if kind == ParamY and c.currentScope == c.routine.paramScope:
-          typ = implicitGenericParam(c, dest, writtenType, typ, typeStart, typeInfo)
-        if kind == ParamY and isTypeclassParamType(typ, c.routine.kind):
-          # A bare type class as a parameter type. `typedesc` is a meta type like
-          # `untyped`/`typed` and only a template or macro may take it; any other
-          # use would be an implicit generic, which only `implicitGenerics` has.
-          let isMetaType = typ.typeKind == TypekindT and
-            typ.childCursor.typeKind == TypedescT
-          if not isMetaType or c.routine.kind notin {TemplateY, MacroY}:
-            let what = asNimCode(writtenType)
-            dest.shrink typeStart
-            if isMetaType:
-              c.buildErr dest, typeInfo, "a bare 'typedesc' parameter is only valid for templates and macros; use an explicit generic parameter such as `proc f[T](x: typedesc[T])`"
-            else:
-              c.buildErr dest, typeInfo, "type class '" & what & "' cannot be used as a parameter type; use an explicit generic parameter such as `proc f[T: " & what & "](x: T)`"
-            typ = typeToCursor(c, dest, typeStart)
-        if kind notin {ResultY, PatternvarY} and typ.typeKind != ErrT:
-          checkLocalTypeAllowed c, dest, typ, typeStart, typeInfo, kind
+        typ = checkDeclaredType(c, dest, writtenType, typ, typeStart, typeInfo, kind)
         if n.isDotToken:
           # empty value
           takeTree dest, n
@@ -1431,24 +1442,17 @@ proc attachSpecialProc(c: var SemContext; dest: var TokenBuf; kind: SymKind;
 func untypedIsActive(c: SemContext; crucial: CrucialPragma): bool {.inline.} =
   result = UntypedP in crucial.flags or UntypedFeature in c.features
 
-proc hasUntypedOrTypedParam(dest: var TokenBuf; beforeParams: int): bool =
-  ## Check if any of the routine's params (already sem'd into dest at
-  ## position `beforeParams`) carries `(untyped)` or `(typed)` as its type.
-  ## Used to decide whether a macro body needs the special "skip user-side
-  ## sem" path (which the plugin sub-compile re-sems with NimNode-typed
-  ## params).
+proc hasNimNodeParam(dest: var TokenBuf; beforeParams: int): bool =
+  ## Whether the `(params ...)` at `beforeParams` has a `param` that is not
+  ## `varargs`: the plugin passes it as a `NimNode`. A `static` parameter is
+  ## tagged `staticParam`, so it does not count.
   result = false
   var n = cursorAt(dest, beforeParams)
   if n.substructureKind != ParamsU:
     return
   n.loopInto:
-    if isParamLike(n.substructureKind):
-      var p = n
-      inc p
-      # Skip name, exported marker, pragmas to land on the type slot.
-      skip p; skip p; skip p
-      if p.isTagLit and p.typeKind in {UntypedT, TypedT}:
-        return true
+    if n.substructureKind == ParamU and asLocal(n).typ.typeKind != VarargsT:
+      return true
     skip n
 
 proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
@@ -1488,10 +1492,10 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
   c.openScope() # open body scope
   var resId = SymId(0)
   let bodyStart = dest.len
-  if kind == MacroY and hasUntypedOrTypedParam(dest, beforeParams):
-    # The user's macro takes an `untyped` / `typed` param. We can't
-    # type-check uses like `body[0]` / `body.kind` at the user-side
-    # because untyped has no NimNode methods. The plugin sub-compile
+  if kind == MacroY and hasNimNodeParam(dest, beforeParams):
+    # The user's macro takes a NimNode param. We can't type-check
+    # uses like `body[0]` / `body.kind` at the user-side because its
+    # declared type (`untyped`, `int`) has no NimNode methods. The plugin sub-compile
     # rewrites those param types to NimNode and does the real sem; here
     # we just store the body as raw AST. Downstream passes (derefs etc.)
     # already skip MacroS bodies. Side-effect: nested macro calls in this
@@ -1499,7 +1503,7 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
     # under the plugin's import scope.
     dest.takeTree it.n
   elif kind == MacroY:
-    # Macro without untyped/typed params — sem normally so nested macro
+    # Macro without NimNode params — sem normally so nested macro
     # calls expand at user-sem time (see project_macro_plugins.md).
     dest.addParLe(it.n.cursorTagId, it.n.info)
     it.n.into:
