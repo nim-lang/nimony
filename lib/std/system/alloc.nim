@@ -13,9 +13,11 @@
 include osalloc
 include valgrind
 
+when defined(debugHeapLinks) or defined(nimAvlcorruption):
+  proc cprintf(frmt: cstring) {.varargs, importc: "printf", header: "<stdio.h>", sideEffect.}
+
 template track(op, address, size) {.untyped.} =
-  when defined(memTracker):
-    memTrackerOp(op, address, size)
+  discard # Nim 2's memory tracker (`-d:memTracker`) is not ported
 
 # We manage *chunks* of memory. Each chunk is a multiple of the page size.
 # Each chunk starts at an address that is divisible by the page size.
@@ -437,8 +439,6 @@ proc llAlloc(a: var MemRegion, size: int): pointer =
     sysAssert roundup(size+sizeof(LLChunk), PageSize) == PageSize, "roundup 6"
     var old = a.llmem # can be nil and is correct with nil
     a.llmem = cast[PLLChunk](allocPages(a, PageSize))
-    when defined(nimAvlcorruption):
-      trackLocation(a.llmem, PageSize)
     incCurrMem(a, PageSize)
     a.llmem.size = PageSize - sizeof(LLChunk)
     a.llmem.acc = sizeof(LLChunk)
@@ -697,9 +697,6 @@ proc requestOsChunks(a: var MemRegion, size: int): PBigChunk =
   when defined(debugHeapLinks):
     cprintf("owner: %p; result: %p; next pointer %p; size: %ld\n", addr(a),
       result, heapLink, size)
-
-  when defined(memtracker):
-    trackLocation(addr result.size, sizeof(int))
 
   sysAssert((cast[int](result) and PageMask) == 0, "requestOsChunks 1")
   #zeroMem(result, size)
