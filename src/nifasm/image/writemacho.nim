@@ -21,7 +21,7 @@ import macho, writecommon
 include compat2   # getOrQuit on host Nim
 
 when defined(macosx):
-  import std / osproc
+  import std / os
 
 proc writeMachO*(a: var GenContext; outfile: string) =
   fillTraceTable(a)
@@ -131,7 +131,7 @@ proc writeMachO*(a: var GenContext; outfile: string) =
 
   # macOS arm64 requires code signing for all executables
   when defined(macosx):
-    let codesignResult = execCmd("codesign -s - " & quoteShell(outfile))
+    let codesignResult = execShellCmd("codesign -s - " & quoteShell(outfile))
     if codesignResult != 0:
       quit("nifasm: codesign failed with exit code " & $codesignResult)
 

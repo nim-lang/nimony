@@ -639,6 +639,17 @@ proc buildToolchain() =
   # `typeToSlot` calls passing an argument its callee no longer took, and the
   # backend simply did not compile.
   exec "nim c --hints:off src/jorogumo/jorogumo.nim"
+  exec "nim c --hints:off -o:bin/ghast src/ghast/ghast.nim"
+
+proc ghastTests() =
+  ## ghast (Leng -> SPIR-V): a proc with a parameter and a local, and a kernel
+  ## with a buffer parameter.
+  let spv = "bin" / "ghast_param.spv"
+  exec quoteShell(("bin" / "ghast").addFileExt(ExeExt)) & " " &
+       quoteShell("tests" / "ghast_param.c.nif") & " " & quoteShell(spv)
+  let text = readFile(spv)
+  doAssert "%x = OpFunctionParameter %int32" in text
+  doAssert "%buf = OpVariable" in text
 
 proc requiredExe(name, what: string): string =
   ## `findExe` for a runner a suite needs, with one extra job.
@@ -1193,6 +1204,8 @@ proc arkhamQemuTests() =
 # BEFORE anything that runs them, and unconditionally: a suite that skips still
 # leaves the next one needing these, and not every suite here can skip.
 buildToolchain()
+
+ghastTests()
 
 # The web back end: host-independent (node is the only runner it needs), so
 # it runs everywhere in the matrix rather than only where native output executes.

@@ -21,6 +21,7 @@
 import std / [os, syncio]
 import "." / [translate, render]
 import nifcore, nifcoreparse, nifcdecl
+include compat2   # onRaiseQuit
 
 proc main() =
   if paramCount() < 2:
@@ -33,10 +34,10 @@ proc main() =
   var spv = translateModule(buf)
 
   # Dump the SPIR-V *as NIF* (inspectable; `render`'s CLI reads exactly this).
-  writeFile(output & ".spv.nif", toString(spv))
+  onRaiseQuit writeFile(output & ".spv.nif", toString(spv))
   # The artifact itself is the rendered, real-syntax SPIR-V assembly.
   var text = ""
   renderSpirv(spv, text)
-  writeFile(output, text)
+  onRaiseQuit writeFile(output, text)
 
 main()
