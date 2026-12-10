@@ -6,7 +6,9 @@
 # via `--passC` (see hastur's `testFile`, `prebuildSharedObjects`, and
 # `boot --valgrind`); that flag flows into the same `cc` command that compiles
 # `static.c`, so tracking is preserved exactly where it's wanted.
-{.compile("${path}/../../../vendor/mimalloc/src/static.c", "-DMI_STATS=1 -I${path}/../../../vendor/mimalloc/include").}
+# `-DMI_BUILD_RELEASE`: without it mimalloc is a debug build (`MI_DEBUG=2`) with
+# internal assertions and messages on stderr; `--passC:-DMI_DEBUG=2` opts back in.
+{.compile("${path}/../../../vendor/mimalloc/src/static.c", "-DMI_STAT=1 -DMI_BUILD_RELEASE -I${path}/../../../vendor/mimalloc/include").}
 when defined(arm):
   {.passL:"-latomic".}
 
