@@ -1,0 +1,2 @@
+tests/nimony/cps/tdelaynonpassive.nim(7, 16) Error: `delay` requires a `.passive` routine, but `plain` is not `.passive`
+tests/nimony/cps/tdelaynonpassive.nim(10, 14) Error: `delay` requires a `.passive` routine, but `plain` is not `.passive`

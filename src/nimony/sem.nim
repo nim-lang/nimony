@@ -4437,6 +4437,19 @@ proc undelayableResult(c: var SemContext; dest: var TokenBuf; fn: Cursor): strin
   elif hasPragma(r.pragmas, RaisesP):
     result = "is `.raises`, but nothing can receive the error"
 
+proc isNonPassiveRoutine(c: var SemContext; dest: var TokenBuf; fn: Cursor): bool =
+  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` routine
+  ## has one: anything else crashes the backend over a missing frame type.
+  result = false
+  if not fn.isSymbol: return
+  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
+  if res.status == LacksNothing and isRoutine(res.decl.symKind):
+    result = not hasPragma(asRoutine(res.decl, SkipExclBody).pragmas, PassiveP)
+
+proc delayNonPassiveErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; fn: Cursor) =
+  buildErr c, dest, info,
+    "`delay` requires a `.passive` routine, but `" & asNimCode(fn.symId) & "` is not `.passive`"
+
 proc delayResultErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
                     fn: Cursor; what: string) =
   buildErr c, dest, info,
@@ -4469,7 +4482,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(it.n)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if not cursorIsNil(escaping.name):
+    if isNonPassiveRoutine(c, dest, fn):
+      delayNonPassiveErr c, dest, info, fn
+      it.n = delayStart; skip it.n
+    elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
       it.n = delayStart; skip it.n
     elif unreceived.len > 0:
@@ -4500,7 +4516,9 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(semmed)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if not cursorIsNil(escaping.name):
+    if isNonPassiveRoutine(c, dest, fn):
+      delayNonPassiveErr c, dest, info, fn
+    elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
     elif unreceived.len > 0:
       delayResultErr c, dest, info, fn, unreceived
