@@ -375,3 +375,10 @@ else:
   proc vfsMtime*(path: string): int64 {.inline.} = mtimeRelay(path)
   proc vfsNow*(): int64 {.inline.} = nowRelay()
   proc vfsRemove*(path: string) {.inline.} = removeRelay(path)
+
+proc vfsWriteIfChanged*(path, content: string) =
+  ## Leaves `path` and its mtime alone when it already holds `content`, so a
+  ## consumer of it does not run again for nothing. nifmake notices a node
+  ## that rewrote none of its outputs and re-stamps them itself.
+  if not (vfsExists(path) and vfsRead(path) == content):
+    vfsWrite(path, content)

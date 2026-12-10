@@ -2724,11 +2724,37 @@ Other fields at the same level (siblings) remain accessible:
     # c.elements.add(x)    # Error: 'c.elements' is borrowed
   ```
 
+### Borrows carried by views
+
+A view keeps borrowing what it was made from for as long as it lives, and so
+does every value that holds one: an object, tuple or array that stores it, or a
+conversion of it. A call whose result is a view or holds one borrows its
+**first argument**, the rule `var T` results follow:
+
+  ```nim
+  type
+    Reader = object
+      data: openArray[int]
+      pos: int
+
+  func reader(data: openArray[int]): Reader = Reader(data: data, pos: 0)
+
+  var s = @[1, 2, 3]
+  let r = reader(s)            # borrows 's'
+  let t = (1, toOpenArray(s))  # borrows 's' too
+  s.add 4                      # Error: 's' is borrowed and cannot be mutated
+  echo r.data[0], t[1][0]
+  ```
+
+A first argument that is a `ptr`, `ref`, `pointer` or `cstring` is not
+borrowed: the view refers to what it points to, which the pointer variable
+does not own.
+
 ### `establishesBorrow` pragma
 
 A routine marked `establishesBorrow`:idx: declares that its result keeps aliasing
-its **first parameter** after the call returns. The borrow then lasts as long as
-whatever the result was bound to:
+its **first parameter** after the call returns, whatever the types involved.
+The borrow then lasts as long as whatever the result was bound to:
 
   ```nim
   var s = @[1, 2, 3]
@@ -2737,19 +2763,19 @@ whatever the result was bound to:
   echo view[0]
   ```
 
-The annotation is required because the borrow checker cannot see the aliasing
-otherwise. A view constructor stores a raw pointer into its result, and a raw
-pointer is exactly where a path it can follow ends. The declaration is what
-carries the information across the call boundary:
+For a routine that returns a view this is what the rule above gives anyway.
+The annotation matters where that rule does not apply. A view constructor
+stores a raw pointer into its result, and a raw pointer is exactly where a path
+the borrow checker can follow ends. The declaration is what carries the
+information across the call boundary:
 
   ```nim
   converter toOpenArray*[T](s: seq[T]): openArray[T] {.inline, establishesBorrow.} =
     openArray[T](a: rawData(s), len: s.len)
   ```
 
-Because the pragma names an aliasing relationship rather than a property of the
-type, overloads that build a view out of something with no owner do not carry it
-— borrowing from a raw pointer would be meaningless:
+Overloads that build a view out of something with no owner do not carry it —
+borrowing from a raw pointer would be meaningless:
 
   ```nim
   func toOpenArray*[T](x: ptr UncheckedArray[T]; first, last: int): openArray[T] =

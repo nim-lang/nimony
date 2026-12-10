@@ -713,22 +713,68 @@ proc outlivesProc(c: var FirContext; s: SymId): bool =
   result = x.kind in {GvarY, TvarY, GletY, TletY} or
            (isParamLike(x.kind) and x.typ.typeKind in {MutT, OutT})
 
-proc borrowCarriedBy(c: var FirContext; value: Cursor): BorrowInfo =
-  ## The borrow `value` carries, if any: one already held by the symbol
-  ## (`let v = toOpenArray(a)` … `g = v`), one the expression establishes on the
-  ## spot (`g = toOpenArray(a)`), or one held by the inline temp the value was
-  ## hoisted into (`return toOpenArray(a)` becomes `(let `x …) (ret `x)`).
-  result = BorrowInfo(info: value.info)
+proc derivesView(c: var FirContext; n: Cursor): bool =
+  ## A call whose result is a view, or holds one, made from its first
+  ## argument: `half(s)`, `reader(s)`. Like a `var T` result it borrows from
+  ## that argument ("Var return type" in the spec), and `locInner` follows the
+  ## call into it. A view of what a pointer points to borrows nothing the
+  ## pointer variable owns: `toOpenArray(p, 0, 3)` for a `ptr UncheckedArray`.
+  ## Only `.establishesBorrow` says otherwise.
+  result = false
+  if n.isTagLit and n.exprKind in CallKinds:
+    if establishesBorrow(c, n):
+      result = true
+    elif isViewType(getType(c.typeCache, n)):
+      var arg = n.childCursor
+      skip arg # fn
+      result = arg.hasMore and toTypeImpl(getType(c.typeCache, arg)).typeKind notin
+        {PtrT, RefT, PointerT, CstringT}
+
+proc borrowsCarriedBy(c: var FirContext; value: Cursor;
+                      dest: var seq[BorrowInfo]) =
+  ## The borrows `value` carries: the ones already held by the symbol
+  ## (`let v = toOpenArray(a)` … `g = v`), one the expression establishes on
+  ## the spot (`g = toOpenArray(a)`, `g = reader(a)`), the ones held by the
+  ## inline temp the value was hoisted into (`return toOpenArray(a)` becomes
+  ## `(let `x …) (ret `x)`), and those of the views a constructor or a
+  ## conversion stores (`Reader(data: toOpenArray(a))`, `D(toOpenArray(a))`).
   let s = extractSymId(value)
   if s != NoSymId:
     for b in c.p.flow.borrows:
       if b.borrower == s:
-        return b
+        dest.add b
     if s in c.p.inlineVars:
       let init = c.p.inlineVars.getOrQuit(s)
-      return borrowCarriedBy(c, init)
-  if establishesBorrow(c, value):
-    result.loc = value
+      borrowsCarriedBy(c, init, dest)
+  elif derivesView(c, value):
+    dest.add BorrowInfo(loc: value, info: value.info)
+  elif value.isTagLit:
+    # a borrow a part of the value carries is reported at the whole value,
+    # like any other
+    let first = dest.len
+    case value.exprKind
+    of HconvX, ConvX, DconvX:
+      var n = value.childCursor
+      skip n # type
+      borrowsCarriedBy(c, n, dest)
+    of OconstrX, TupconstrX, AconstrX:
+      var n = value.childCursor
+      skip n # type
+      while n.hasMore:
+        var v = n
+        if v.substructureKind == KvU:
+          v = v.childCursor
+          skip v # the field
+        if canCarryBorrow(c, v):
+          borrowsCarriedBy(c, v, dest)
+        skip n
+    else:
+      discard
+    for i in first ..< dest.len: dest[i].info = value.info
+
+proc borrowsCarriedBy(c: var FirContext; value: Cursor): seq[BorrowInfo] =
+  result = @[]
+  borrowsCarriedBy(c, value, result)
 
 proc borrowedName(c: var FirContext; root: SymId): string =
   ## What a borrow is *of*, for a message: a hoisted temp has no name the user
@@ -741,11 +787,12 @@ proc checkBorrowOutlivesProc(c: var FirContext; value: Cursor) =
   ## local `a` leaves `g` pointing into a dead frame, which no amount of
   ## mutation checking downstream can catch — by then the owner is gone.
   if not canCarryBorrow(c, value): return
-  let borrowed = borrowCarriedBy(c, value).loc
-  let root = locRootSym(c, borrowed)
-  if borrowMode(c, borrowed) == IsBorrowable and diesWithProc(c, root):
-    buildErr c, value.info, "borrow of " & borrowedName(c, root) &
-      " escapes the proc; it does not live long enough"
+  for b in borrowsCarriedBy(c, value):
+    let root = locRootSym(c, b.loc)
+    if borrowMode(c, b.loc) == IsBorrowable and diesWithProc(c, root):
+      buildErr c, value.info, "borrow of " & borrowedName(c, root) &
+        " escapes the proc; it does not live long enough"
+      break
 
 proc checkResultBorrow(c: var FirContext; value: Cursor) =
   ## A view the routine returns may only borrow from its first parameter — the
@@ -754,11 +801,12 @@ proc checkResultBorrow(c: var FirContext; value: Cursor) =
   ## other parameter can be a copy that dies with the call: a short `string`
   ## keeps its characters inline (#2837).
   if canCarryBorrow(c, value):
-    let borrowed = borrowCarriedBy(c, value).loc
-    let root = locRootSym(c, borrowed)
-    if root in c.p.laterParams and borrowMode(c, borrowed) == IsBorrowable:
-      buildErr c, value.info, "borrow of " & borrowedName(c, root) &
-        " escapes the proc; a returned view can only borrow from the first parameter"
+    for b in borrowsCarriedBy(c, value):
+      let root = locRootSym(c, b.loc)
+      if root in c.p.laterParams and borrowMode(c, b.loc) == IsBorrowable:
+        buildErr c, value.info, "borrow of " & borrowedName(c, root) &
+          " escapes the proc; a returned view can only borrow from the first parameter"
+        break
 
 proc checkEscapingBorrow(c: var FirContext; value: Cursor; destRoot: SymId) =
   if destRoot != NoSymId and outlivesProc(c, destRoot):
@@ -5191,12 +5239,17 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     # What the value carries is asked *before* the destination's own borrow
     # ends: `a = toOpenArray(a, 1, 2)` is derived from `a` itself, so `a` keeps
     # what it borrowed instead of ending up borrowing from itself.
-    var b = borrowCarriedBy(c, valueStart)
-    if locRootSym(c, b.loc) != destSymId:
+    let carried = borrowsCarriedBy(c, valueStart)
+    var fromItself = false
+    for b in carried:
+      if locRootSym(c, b.loc) == destSymId: fromItself = true
+    if not fromItself:
       endBorrow(c, destSymId)
-      if borrowMode(c, b.loc).isTracked:
-        b.borrower = destSymId
-        c.p.flow.borrows.incl b
+      for b in carried:
+        if borrowMode(c, b.loc).isTracked:
+          var b = b
+          b.borrower = destSymId
+          c.p.flow.borrows.incl b
   if destSymId != NoSymId:
     let symId = destSymId
     if n.kind == Symbol: checkSharedAccess c, n
@@ -6456,7 +6509,7 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     elif mode == NotBorrowable:
       buildErr c, n.info, "cannot borrow from '" & asNimCode(inner) &
         "': path is not borrowable; use 'addr' to override or a temporary move"
-  elif not isInline and establishesBorrow(c, n):
+  elif not isInline and derivesView(c, n):
     # `let v = toOpenArray(s)`: `v` keeps aliasing `s` until `v` is killed, so
     # `s` must not be mutated in between. Unlike the `(haddr X)` case a path we
     # cannot follow is not an error here — the argument may legitimately be a
@@ -6470,14 +6523,16 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     # look-through in `locInner`.
     if borrowMode(c, n).isTracked:
       c.p.flow.borrows.incl BorrowInfo(borrower: name, loc: n, info: n.info)
-  elif not isInline and n.isSymbol and canCarryBorrow(c, n):
+  elif not isInline and canCarryBorrow(c, n):
     # `let a = b` for a view `b`: `a` aliases whatever `b` does, so it takes over
     # `b`'s borrow. Otherwise `b = toOpenArray(r)` would release the only borrow
-    # on `b`'s old source while `a` still points into it.
-    var b = borrowCarriedBy(c, n)
-    if borrowMode(c, b.loc).isTracked:
-      b.borrower = name
-      c.p.flow.borrows.incl b
+    # on `b`'s old source while `a` still points into it. A constructor or a
+    # conversion carries the borrows of the views it stores.
+    for b in borrowsCarriedBy(c, n):
+      if borrowMode(c, b.loc).isTracked:
+        var b = b
+        b.borrower = name
+        c.p.flow.borrows.incl b
   if not n.isDotToken and localType.typeKind in {PtrT, RefT, CstringT, PointerT, ProctypeT, ItertypeT}:
     checkNilMatch c, n, localType
   if not n.isDotToken:

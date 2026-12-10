@@ -338,11 +338,18 @@ proc valgrindSmokeTest*(exe: string) =
     quit "FAILURE: valgrind reported errors in " & exe
   echo "[boot] valgrind smoke check passed"
 
-const BootSelfCompilePasses = 3
+const BootSelfCompilePasses = 2
   ## Number of self-compile passes the bootstrap runs (`bin1/` … `binN/`).
   ## Fixed so that `boot` is deterministic: every invocation produces the
   ## same set of stage directories regardless of whether earlier stages
   ## happen to converge to a byte-identical binary.
+  ##
+  ## Two is the fixed-point check: `bin1/` is the first Nimony-built
+  ## toolchain and `bin2/` is that toolchain rebuilding itself, so
+  ## `bin1 == bin2` says the compiler reproduces itself. A third pass only
+  ## re-ran `bin2/`, a byte-identical copy of `bin1/`, on the same sources;
+  ## a deterministic compiler can only reproduce `bin2/` from that, and it cost
+  ## a full stage (~19s of a ~70s Windows boot).
 
 proc specifiesOptLevel*(args: string): bool =
   ## Does the caller already pick a build mode for the bootstrapped compiler?
