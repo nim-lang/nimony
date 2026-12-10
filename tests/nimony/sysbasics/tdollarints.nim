@@ -26,8 +26,11 @@ assert $10'u == "10"
 assert $11'u == "11"
 assert $123'u == "123"
 assert $1234567890'u == "1234567890"
-assert $9223372036854775807'u == "9223372036854775807"
-assert $0xffffffffffffffff'u == "18446744073709551615"
+when sizeof(uint) == 8:
+  assert $9223372036854775807'u == "9223372036854775807"
+  assert $0xffffffffffffffff'u == "18446744073709551615"
+assert $9223372036854775807'u64 == "9223372036854775807"
+assert $0xffffffffffffffff'u64 == "18446744073709551615"
 
 assert $true == "true"
 assert $false == "false"
