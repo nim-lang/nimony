@@ -145,6 +145,19 @@ block:
         "SUCCESS " & (g / "tb.nim") in o and "the group broke, not a member" in o,
         "a group that breaks while its members pass is reported", o)
 
+block:
+  # llms#567: `exitcode: N` pins the status of a failing test program
+  let prog = ("ta.nim", "import std/syncio\necho \"first\"\nquit 7\n")
+  let pass = group("exitpass", [prog, ("ta.exitcode", "exitcode: 7\nfirst\n")])
+  proc run(g: string): (string, int) =
+    execCmdEx(quoteShell(hastur) & " --bindir:" & quoteShell(bindir) &
+      " --cachedir:" & quoteShell(g & "-cache") & " " & quoteShell(g))
+  let (o, code) = run(pass)
+  check(code == 0, "a program exiting with the .exitcode's status passes", o)
+  let fail = group("exitfail", [prog, ("ta.exitcode", "exitcode: 1\nfirst\n")])
+  let (o2, code2) = run(fail)
+  check(code2 == 1 and "exitcode: 7" in o2, "a program exiting with another status fails", o2)
+
 if failures > 0:
   quit "FAILURE: " & $failures & " hastur check(s) failed"
 removeDir work

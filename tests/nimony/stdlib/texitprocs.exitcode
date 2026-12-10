@@ -1,3 +1,4 @@
+exitcode: 7
 main
 closure 42
 noconv
