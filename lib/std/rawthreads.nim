@@ -597,7 +597,7 @@ elif defined(freebsd):
   when defined(amd64) or defined(i386):
     const SYS_thr_self = 432
   else:
-    var SYS_thr_self {.importc:"SYS_thr_self", header:"<sys/syscall.h>".}: cint
+    let SYS_thr_self {.importc: "SYS_thr_self", header: "<sys/syscall.h>".}: cint
 
   when defined(cpu64):
     type
