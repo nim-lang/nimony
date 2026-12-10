@@ -5086,6 +5086,30 @@ proc readsSym(n: Cursor; s: SymId): bool =
   else:
     result = false
 
+proc keyFieldLocations(c: var FirContext; root: SymId; key: string; typ: Cursor;
+                       depth: int) =
+  ## Gives the integral fields of the value object of type `typ` keyed `key`
+  ## locations of their own, nested value objects included. A parameter's
+  ## fields are otherwise keyed only once something reads them, so a copy
+  ## `result = o` would have no field of `o` to carry over.
+  if depth > MaxLocationDepth or not isValueObject(c, typ): return
+  var t = default(Cursor)
+  discard typeBody(c, typ, t)
+  var f = t
+  f = sub(f)
+  skip f # the inheritance slot
+  var iter = initObjFieldIter()
+  while nextField(iter, f):
+    let field = takeLocal(f, SkipFinalParRi)
+    if field.kind in {FldY, GfldY}:
+      let fieldKey = key & "." & $uint32(field.name.symId)
+      if arithType(field.typ).typeKind in {IT, UT, CT, BoolT, EnumT, OnumT, AnumT}:
+        discard derivedIdOf(c, fieldKey, root)
+      else:
+        keyFieldLocations(c, root, fieldKey, field.typ, depth+1)
+    else:
+      skip f
+
 proc addFieldFacts(c: var FirContext; root: SymId; key: string; value: Cursor;
                    depth = 0) =
   ## What storing `value` into the location keyed `key` says about the fields
@@ -5117,6 +5141,7 @@ proc addFieldFacts(c: var FirContext; root: SymId; key: string; value: Cursor;
     let src = extractSymId(v)
     if src != NoSymId and src != root and isValueObject(c, getType(c.typeCache, v)):
       let srcKey = "v" & $uint32(src)
+      keyFieldLocations(c, src, srcKey, getType(c.typeCache, v), depth)
       let known = c.derivedRoots.len # the loop adds `root`'s own paths
       for i in 0 ..< known:
         let k = c.derivedKeys[i]
