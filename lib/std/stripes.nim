@@ -27,9 +27,16 @@ type
     ## instead of spinning, so a preempted holder or waiter does not stall
     ## every thread queued behind it. `init` must run before first use, and an
     ## initialised stripe must not be moved.
+    ##
+    ## `count` is written only under `lock`, always with a relaxed atomic store,
+    ## because `tryBulkDequeue` reads it without the lock (a relaxed atomic
+    ## load). Reads under the lock may stay plain: no write can race them.
     lock*: SysLock
     head*, tail*, count*: int
     data*: seq[T]
+
+template setCount[T](s: var FifoStripe[T]; n: int) =
+  atomicStore(s.count, n, moRelaxed)
 
 proc init*[T: HasDefault](s: var FifoStripe[T]; capacity: int) =
   let cap = nextPow2(capacity)
@@ -42,7 +49,7 @@ proc tryEnqueue*[T: HasDefault](s: var FifoStripe[T]; item: T): bool =
   if result and s.data.len > 0:
     s.data[s.tail and (s.data.len - 1)] = item
     s.tail = (s.tail + 1) and (s.data.len - 1)
-    inc s.count
+    setCount(s, s.count + 1)
   releaseSys(s.lock)
 
 proc tryBulkEnqueue*[T: HasDefault](s: var FifoStripe[T]; items: openArray[T]): int =
@@ -54,7 +61,7 @@ proc tryBulkEnqueue*[T: HasDefault](s: var FifoStripe[T]; items: openArray[T]): 
     for i in 0 ..< result:
       s.data[s.tail and (s.data.len - 1)] = items[i]
       s.tail = (s.tail + 1) and (s.data.len - 1)
-  inc s.count, result
+  setCount(s, s.count + result)
   releaseSys(s.lock)
 
 proc tryBulkDequeue*[T: HasDefault](s: var FifoStripe[T]; bulkSize: int; buf: var openArray[T]): int =
@@ -62,7 +69,9 @@ proc tryBulkDequeue*[T: HasDefault](s: var FifoStripe[T]; bulkSize: int; buf: va
   # cycle, and all but one are usually empty — so it is answered without the
   # lock. The read is racy on purpose: a stale zero only means the task waits
   # for the next cycle, and a stale non-zero takes the lock and finds nothing.
-  if s.count == 0: return 0
+  # It is still a relaxed atomic load, not a plain one: a plain read that
+  # overlaps a locked write is a data race in C (#3372).
+  if atomicLoad(s.count, moRelaxed) == 0: return 0
   acquireSys(s.lock)
   result = min(s.count, min(bulkSize, buf.len))
   if s.data.len > 0:
@@ -72,7 +81,7 @@ proc tryBulkDequeue*[T: HasDefault](s: var FifoStripe[T]; bulkSize: int; buf: va
       {.assume: s.data.len > 0.}
       buf[i] = s.data[s.head and (s.data.len - 1)]
       s.head = (s.head + 1) and (s.data.len - 1)
-  dec s.count, result
+  setCount(s, s.count - result)
   releaseSys(s.lock)
 
 proc growLocked[T: HasDefault](s: var FifoStripe[T]; newCapacity: int) =
@@ -104,7 +113,7 @@ proc tryEnqueue*[T: HasDefault](s: var FifoStripe[T]; item: T; maxCapacity: int)
   if result:
     s.data[s.tail and (s.data.len - 1)] = item
     s.tail = (s.tail + 1) and (s.data.len - 1)
-    inc s.count
+    setCount(s, s.count + 1)
   releaseSys(s.lock)
 
 # --- LocalRing: a ring touched by one thread ---
