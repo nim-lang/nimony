@@ -727,7 +727,7 @@ proc requestOsChunks(a: var MemRegion, size: int): PBigChunk =
 func isAccessible(a: MemRegion, p: pointer): bool {.inline.} =
   result = contains(a.chunkStarts, pageIndex(p))
 
-func contains[T](list, x: T): bool {.untyped.} =
+func listContains[T](list, x: T): bool {.untyped.} =
   result = false
   var it = list
   while it != nil:
@@ -735,7 +735,7 @@ func contains[T](list, x: T): bool {.untyped.} =
     it = it.next
 
 proc listAdd[T](head: var T, c: T) {.inline, untyped.} =
-  sysAssert(c notin head, "listAdd 1")
+  sysAssert(not listContains(head, c), "listAdd 1")
   sysAssert c.prev == nil, "listAdd 2"
   sysAssert c.next == nil, "listAdd 3"
   c.next = head
@@ -745,7 +745,7 @@ proc listAdd[T](head: var T, c: T) {.inline, untyped.} =
   head = c
 
 proc listRemove[T](head: var T, c: T) {.inline, untyped.} =
-  sysAssert(c in head, "listRemove")
+  sysAssert(listContains(head, c), "listRemove")
   if c == head:
     head = c.next
     sysAssert c.prev == nil, "listRemove 2"
