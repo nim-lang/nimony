@@ -59,3 +59,9 @@ func localEnumKey(): string =
   let b = [(block: lb): "c", lc: "d"]
   result = b[lc]
 echo [(block: ea): "x", eb: "y"][eb], localEnumKey()
+# keys of an enum or char range type index by the range's base type
+type AbcR = range[eb..ec]
+type CharR = range['a'..'c']
+let byEnumRange = [AbcR(eb): "g", AbcR(ec): "h"]
+let byCharRange = [CharR('a'): 1, CharR('b'): 2]
+echo byEnumRange[AbcR(ec)], byCharRange[CharR('b')]

@@ -4714,6 +4714,7 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
       var idxType = c.types.intType
       if ctx.firstKeyType.typeKind != AutoT:
         idxType = ctx.firstKeyType
+        while idxType.typeKind == RangetypeT: inc idxType # over the key range's base type
       dest.addSubtree idxType
       var serr = false
       dest.addIntLit(asSigned(ctx.firstIdx, serr), info)
