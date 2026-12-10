@@ -1,2 +1,6 @@
 tests/nimony/errmsgs/twrongsetelem.nim(1, 10) Error: set element type must be ordinal
 tests/nimony/errmsgs/twrongsetelem.nim(2, 10) Error: type uint64 is too large to be a set element type
+tests/nimony/errmsgs/twrongsetelem.nim(3, 18) Error: type int64 is too large to be a set element type
+tests/nimony/errmsgs/twrongsetelem.nim(3, 11) Error: cannot evaluate expression at compile time: block: {1'i64, 2, type int64 is too large to be a set element type}
+
+unsupported type for compile-time evaluation
