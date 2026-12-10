@@ -22,7 +22,7 @@ echo float64(d)
 # operands the evaluator cannot reduce leave the expression alone rather
 # than reaching for the SemContext that hexer does not have:
 type Obj = object
-  a, b: int
+  a, b: int64
 echo float(sizeof(Obj)) + 1.0
 echo float(1 shl 4) + 0.5
 echo float(not 0'i32) + 0.5

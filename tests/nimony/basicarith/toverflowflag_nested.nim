@@ -94,8 +94,10 @@ echo tmpl(10, 2, 3)
 # The flag itself: only the inner `*` wraps, so it is clear ...
 show innerOnly(0, high(int), 2)
 # ... and set when the outer `-` overflows.
-show innerOnly(low(int), 1, 1)
+let wrapped = innerOnly(low(int), 1, 1)
+echo wrapped[0] == high(int), " ", wrapped[1]
 # An operand that is a conditional holding a checked operation.
 show condOperand(true, high(int), 2, 1)
 show condOperand(false, high(int), 2, 1)
-show condOperand(true, 1, 2, high(int))
+let wrapped2 = condOperand(true, 1, 2, high(int))
+echo wrapped2[0] == -high(int), " ", wrapped2[1]
