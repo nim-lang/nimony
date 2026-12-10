@@ -16,9 +16,6 @@ include valgrind
 when defined(debugHeapLinks) or defined(nimAvlcorruption):
   proc cprintf(frmt: cstring) {.varargs, importc: "printf", header: "<stdio.h>", sideEffect.}
 
-template track(op, address, size) {.untyped.} =
-  discard # Nim 2's memory tracker (`-d:memTracker`) is not ported
-
 # We manage *chunks* of memory. Each chunk is a multiple of the page size.
 # Each chunk starts at an address that is divisible by the page size.
 # Small chunks may be divided into smaller cells of reusable pointers to reduce the number of page allocations.
@@ -469,8 +466,6 @@ when not UseDestructors:
     result.link[0] = bottom
     result.link[1] = bottom
     result.level = 1
-    #when defined(nimAvlcorruption):
-    #  track("allocAvlNode", result, sizeof(AvlNode))
     sysAssert(bottom == addr(a.bottomData), "bottom data")
     sysAssert(bottom.link[0] == bottom, "bottom link[0]")
     sysAssert(bottom.link[1] == bottom, "bottom link[1]")
@@ -767,7 +762,6 @@ proc updatePrevSize(a: var MemRegion, c: PBigChunk,
 proc splitChunk2(a: var MemRegion, c: PBigChunk, size: int): PBigChunk =
   result = cast[PBigChunk](cast[int](c) +% size)
   result.size = c.size - size
-  track("result.size", addr result.size, sizeof(int))
   when not defined(nimOptimizedSplitChunk):
     # still active because of weird codegen issue on some of our CIs:
     result.next = nil
@@ -849,7 +843,6 @@ proc getBigChunk(a: var MemRegion, size: int): PBigChunk =
       splitChunk(a, result, size)
   # set 'used' to to true:
   result.prevSize = 1
-  track("setUsedToFalse", addr result.size, sizeof(int))
   sysAssert result.owner == regionOwner(a), "getBigChunk: No owner set!"
 
   incl(a, pageIndex(result))
@@ -1467,7 +1460,6 @@ proc alloc(allocator: var MemRegion, size: Natural): pointer {.inline, gcsafe.} 
     cast[ptr FreeCell](result).zeroField = 1 # mark it as used
     sysAssert(not isAllocatedPtr(allocator, result), "alloc")
     result = cast[pointer](cast[int](result) +% sizeof(FreeCell))
-    track("alloc", result, size)
   else:
     result = rawAlloc(allocator, size)
 
@@ -1484,7 +1476,6 @@ proc dealloc(allocator: var MemRegion, p: pointer) {.inline.} =
     sysAssert(cast[ptr FreeCell](x).zeroField == 1, "dealloc: object header corrupted")
     rawDealloc(allocator, x)
     sysAssert(not isAllocatedPtr(allocator, x), "dealloc: object still accessible")
-    track("dealloc", p, 0)
   else:
     rawDealloc(allocator, p)
 
