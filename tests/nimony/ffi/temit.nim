@@ -37,3 +37,14 @@ var emittedGlobal = 7
 {.emit: ["static long long readEmittedGlobal(void) { return ", emittedGlobal, "; }"].}
 proc readEmittedGlobal(): int64 {.importc, nodecl.}
 assert readEmittedGlobal() == 7
+
+# `p.a` through a `ptr` is an implicit dereference in an emit, too
+# (nimony-bugs-llms#621)
+type EmitObj = object
+  a, b: int
+proc setViaPtr(p: ptr EmitObj): int =
+  let u = p.a
+  {.emit: [p.a, " = 9;"].}
+  result = u + p.a
+var emitObj = EmitObj(a: 3, b: 4)
+assert setViaPtr(addr emitObj) == 12
