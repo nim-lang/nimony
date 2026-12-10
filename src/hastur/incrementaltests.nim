@@ -895,10 +895,13 @@ proc incrementalTests*() =
       writeFile namesRoot / main & ".nim",
         "import std/syncio\nimport long/deeply/nested/lib/a\nimport b\n" &
         "if use(mk()) == 1: echo \"names ok\"\n"
-    proc runNames(label, cache, dir, main: string; opts = ""): bool =
-      let (output, ec) = execCmdEx(absolutePath(nimony).quoteShell & " c -r --silentMake --path:" &
-        quoteShell(nested / "bind") & opts & " --nimcache:" & quoteShell(namesRoot / cache) & " " &
+    var namesSemmed = 0
+    proc runNames(label, cache, dir, main: string; opts = ""; bindPath = nested / "bind"): bool =
+      let (output, ec) = execCmdEx(absolutePath(nimony).quoteShell & " c -r --silentMake --report --path:" &
+        quoteShell(bindPath) & opts & " --nimcache:" & quoteShell(namesRoot / cache) & " " &
         quoteShell(namesRoot / main & ".nim"), workingDir = dir)
+      namesSemmed = 0
+      for r in parseNifmakeReports(output): namesSemmed += reportField(r, "nimsem")
       result = ec == 0 and output.contains("names ok")
       if not result:
         failures.add label & ": " & (if ec != 0: "compile failed: " else: "expected 'names ok': ") &
@@ -912,6 +915,11 @@ proc incrementalTests*() =
     if runNames("names-link", "link", namesRoot, "namesmain") and
         runNames("names-link-more", "link", namesRoot, "namesmain", rootPath):
       discard runNames("names-link-again", "link", namesRoot, "namesmain")
+    # the same search path spelled otherwise semchecks nothing again (llms#542)
+    if runNames("names-spelling", "spelling", namesRoot, "namesmain"):
+      for p in [nested / "bind/", "long/deeply/nested/bind", "./long/deeply/nested/bind/"]:
+        if runNames("names-spelling", "spelling", namesRoot, "namesmain", "", p):
+          expect namesSemmed == 0, "names-spelling: --path:" & p & " ran nimsem " & $namesSemmed & " times"
     # another directory, then another program. The build from `nested`
     # semchecks `b` again, on a parse of its own: the root's names `b`
     # relative to the root, and `slurp` and `.compile` resolved against that

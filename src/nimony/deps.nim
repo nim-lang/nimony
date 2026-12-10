@@ -2383,8 +2383,9 @@ proc optionKey(config: NifConfig; stdcache: bool): string =
       b.withTree "cwd":
         b.addStrLit onRaiseQuit(os.getCurrentDir())
       for p in config.paths:
+        # as `moduleSuffix` reads it: `lib`, `lib/` and `./lib` name one directory
         b.withTree "path":
-          b.addStrLit p
+          b.addStrLit normalizedPath(onRaiseQuit(absolutePath(p)))
   result = computeChecksum(b.extract())
 
 proc backendMemo(c: DepContext; passC, passL: string): string =
