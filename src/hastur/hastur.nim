@@ -470,7 +470,7 @@ proc handleCmdLine =
       buildPnak(showProgress)
     else:
       writeHelp()
-    removeDir "nimcache"
+    removeDir nimcacheDir
 
   of "native":
     # Run the curated native-backend regression set through `nimony n`. Build the

@@ -158,6 +158,18 @@ block:
   let (o2, code2) = run(fail)
   check(code2 == 1 and "exitcode: 7" in o2, "a program exiting with another status fails", o2)
 
+block:
+  # llms#7: a `compat` directory resets the `--cachedir` in effect
+  let g = group("compatreset", [ta, taOut, ("hastur.mode", "compat\n")])
+  createDir g & "-cache"
+  writeFile g & "-cache" / "marker", ""
+  createDir work / "nimcache"
+  writeFile work / "nimcache" / "marker", ""
+  let (o, _) = execCmdEx(quoteShell(hastur) & " --bindir:" & quoteShell(bindir) &
+    " --cachedir:" & quoteShell(g & "-cache") & " " & quoteShell(g), workingDir = work)
+  check(not fileExists(g & "-cache" / "marker") and fileExists(work / "nimcache" / "marker"),
+        "a compat directory resets the --cachedir, not ./nimcache", o)
+
 if failures > 0:
   quit "FAILURE: " & $failures & " hastur check(s) failed"
 removeDir work

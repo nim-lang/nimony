@@ -246,7 +246,7 @@ proc testDir*(c: var TestCounters; dir: string; overwrite: bool; cat: Category; 
         files.add x.path
   sort files
   if cat in {Compat, Basics}:
-    removeDir "nimcache"
+    removeDir nimcacheDir
   if joined:
     joinedTest c, dir, members, overwrite, forward
   if parallelJobs > 1 and canRunParallel(cat):
@@ -259,7 +259,7 @@ proc testDir*(c: var TestCounters; dir: string; overwrite: bool; cat: Category; 
     for f in items files:
       testFile c, f, overwrite, cat, forward
   if cat in {Compat, Basics}:
-    removeDir "nimcache"
+    removeDir nimcacheDir
 
 proc test*(t: string; overwrite: bool; cat: Category; forward: string) =
   var c = TestCounters(total: 0, failures: 0)
