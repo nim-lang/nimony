@@ -1,10 +1,11 @@
-# Sem-checked for --cpu:arm (Linux and Android) by setup.nim: std/posix needs
-# the 32-bit ARM ABI, whose `struct stat64` is 104 bytes (st_size at 48).
+# Sem-checked for --cpu:arm (Linux and Android) and FreeBSD/arm64 by setup.nim:
+# std/posix needs the 32-bit ARM ABI, whose `struct stat64` is 104 bytes
+# (st_size at 48).
 import std/[os, syncio, locks, rawthreads]
 import std/posix/posix
 import std/crypto/sysrand
 
-when sizeof(Stat) != 104:
+when defined(linux) and sizeof(Stat) != 104:
   {.error: "Linux/ARM struct stat64 is 104 bytes".}
 
 var lock: Lock
