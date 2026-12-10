@@ -113,7 +113,7 @@ type
     procStack: seq[SymId]
     dest: TokenBuf
     closureProcs, createsEnv, escapes: HashSet[SymId]
-    nestedProcs: HashSet[SymId]
+    nestedProcs: OrderedTable[SymId, bool]
       ## the routines nested inside the current lifting root (root itself
       ## excluded). Cleared when the root is done — `closureProcs` is
       ## module-wide, so the propagation below must not follow an edge into
@@ -295,7 +295,7 @@ proc propagateEnvNeed(c: var Context; root: SymId) =
   c.nestedRefs.shrink 0
   let heap = c.escapes.contains(root)
   let nested = move c.nestedProcs # move out: the loop below mutates `c`
-  for q in nested:
+  for q in nested.keys:
     if q in c.closureProcs:
       let creator = creatorOf(c, c.parentOf.getOrDefault(q))
       c.envCreatorOf[q] = creator
@@ -314,7 +314,7 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.currentProc = ProcContext()   # fresh per lifting root
     c.procStack.add(symId)
     if c.procStack.len > 1:
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
@@ -368,7 +368,7 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # participate in `propagateEnvNeed`: a routine that mentions a
       # capturing iter has to carry the environment to the point where the
       # iter's value (and with it the env slot in its frame) is built.
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
       if i == ParamsPos:
