@@ -631,13 +631,11 @@ proc isLocation(n: Cursor): bool =
   while true:
     if n.kind == Symbol: return true
     if n.kind != TagLit: return false
-    case n.exprKind
-    of DotX, TupatX, ArratX, AtX:
+    let k = n.exprKind
+    if k in {DotX, TupatX, ArratX, AtX}:
       inc n
-    of DdotX, HderefX, DerefX, PatX:
-      return true
     else:
-      return false
+      return k in {DdotX, HderefX, DerefX, PatX}
 
 proc isSimpleLocation(n: Cursor): bool =
   ## A variable, or a field, tuple element or constant index of one, possibly
@@ -647,17 +645,15 @@ proc isSimpleLocation(n: Cursor): bool =
   while true:
     if n.kind == Symbol: return true
     if n.kind != TagLit: return false
-    case n.exprKind
-    of DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX:
-      let isIndex = n.exprKind in {TupatX, ArratX, AtX}
-      var arg = n.childCursor
-      skip arg # the operand
-      while arg.hasMore:
-        if arg.kind == TagLit or (isIndex and arg.kind == Symbol): return false
-        skip arg
-      inc n
-    else:
-      return false
+    let k = n.exprKind
+    if k notin {DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX}: return false
+    let isIndex = k in {TupatX, ArratX, AtX}
+    var arg = n.childCursor
+    skip arg # the operand
+    while arg.hasMore:
+      if arg.kind == TagLit or (isIndex and arg.kind == Symbol): return false
+      skip arg
+    inc n
 
 proc bindsByAddr(e: var EContext; typ, arg: Cursor): bool =
   ## Is the parameter of type `typ` bound to the argument `arg` through its
