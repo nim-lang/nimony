@@ -2065,11 +2065,10 @@ proc generateSemInstructions(c: DepContext; v: Node; b: var Builder; isMain: boo
       if not seenDeps.containsOrIncl(pf):
         b.withTree "input":
           b.addStrLit pf
-    # Input: the compiler. A stdlib module's results outlive any one build of
-    # it (`stdCacheDir`), so a rebuilt nimsem must redo them.
-    if v.files[0].std:
-      b.withTree "input":
-        b.addStrLit c.nimsem
+    # Input: the compiler: a rebuilt nimsem must redo every module's results,
+    # a stdlib module's (`stdCacheDir`) and a project's alike.
+    b.withTree "input":
+      b.addStrLit c.nimsem
     # Input: dependencies
     for j in 0 ..< v.deps.len:
       let i = v.deps[j]
