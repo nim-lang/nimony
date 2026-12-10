@@ -281,7 +281,7 @@ proc addTree*(t: var NifBuilder; child: NifBuilder) {.nifEmits: "Any".} =
   t.addBufferSamePool(child)
 
 proc addSymUse*(t: var NifBuilder; s: SymId;
-                info: LineInfo = NoLineInfo) {.nifEmits: "Y".} =
+                info: LineInfo) {.nifEmits: "Y".} =
   ## Appends a symbol use from a plugin-pool symbol handle.
   nifcore.addSymUse(t, s)
   appendInfo(t, info)
@@ -293,13 +293,13 @@ proc addSymUse*(t: var NifBuilder; s: string;
   appendInfo(t, info)
 
 proc addSymDef*(t: var NifBuilder; s: SymId;
-                info: LineInfo = NoLineInfo) {.nifEmits: "D".} =
+                info: LineInfo) {.nifEmits: "D".} =
   ## Appends a symbol definition from a plugin-pool symbol handle.
   nifcore.addSymDef(t, s)
   appendInfo(t, info)
 
 proc addSymDef*(t: var NifBuilder; s: string;
-                info: LineInfo = NoLineInfo) {.nifEmits: "D".} =
+                info: LineInfo) {.nifEmits: "D".} =
   ## Appends a symbol definition from its textual name.
   nifcore.addSymDef(t, s)
   appendInfo(t, info)

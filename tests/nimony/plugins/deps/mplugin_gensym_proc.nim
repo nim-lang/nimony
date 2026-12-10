@@ -7,7 +7,7 @@ proc transform(): NifBuilder =
     result.addEmptyNode()
     result.withTree StmtsS, NoLineInfo:
       result.withTree ProcS, NoLineInfo:
-        result.addSymDef procedure, NoLineInfo
+        result.addSymDef procedure
         result.addEmptyNode3()
         result.withTree ParamsU, NoLineInfo: discard
         result.bindSym("int")
@@ -15,7 +15,7 @@ proc transform(): NifBuilder =
         result.withTree StmtsS, NoLineInfo:
           result.withTree RetS, NoLineInfo: result.addIntLit 42
       result.withTree CallX, NoLineInfo:
-        result.addSymUse procedure, NoLineInfo
+        result.addSymUse procedure
 
 let input = loadPluginInput()
 saveTree transform()
