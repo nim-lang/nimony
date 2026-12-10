@@ -641,6 +641,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
         buildErr c, dest, info, "`pragma` takes no arguments"
         while n.hasMore: skip n
       else:
+        crucial.flags.incl pk
         var basename = pool.symBasename(crucial.sym)
         c.customPragmaTemplates.incl pool.strings.getOrIncl(basename)
         dest.addParLe(PragmaP, info)

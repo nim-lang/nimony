@@ -1615,6 +1615,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     var implementedFwd = false
     var fwdExported = false
     var implementsFwd = false
+    var lacksBody = false
     let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
@@ -1804,6 +1805,9 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
                           beforeGenericParams, beforeParams, hk,
                           isMagic = crucial.magic.len > 0)
       let beforeBody = dest.len
+      # a bodyless template is only valid as a custom pragma, a plugin's entry or a borrow
+      lacksBody = it.n.isDotToken and (kind == MacroY or
+        kind == TemplateY and crucial.flags * {PragmaP, PluginP, BorrowP} == {})
       if not it.n.isDotToken:
         var list = createTokenBuf(0)
         let body = it.n
@@ -1862,8 +1866,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
   if not implementedFwd: publish c, dest, symId, declStart
   onRoutineDeclSem c
 
-  if kind == MacroY and pass == checkBody and asRoutine(readonlyCursorAt(dest, declStart), SkipInclBody).body.isDotToken:
-    # nothing to build a plugin from: a macro has no forward declarations
+  if lacksBody and pass == checkBody:
+    # nothing to build a plugin from or to expand: neither has forward declarations
     c.buildErr dest, info, "implementation of '" & pool.symBasename(symId) & "' expected"
   elif kind == MacroY and pass == checkBody:
     let macroDecl = cursorAt(dest, declStart)

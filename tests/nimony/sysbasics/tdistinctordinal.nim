@@ -12,11 +12,13 @@ type
 func `==`(a, b: Day): bool {.borrow.}
 func `<=`(a, b: Day): bool {.borrow.}
 func `<`(a, b: Day): bool {.borrow.}
+template `-`(a, b: Day): Day {.borrow.}
 
 var d = Day(3)
 echo ord(d), " ", ord(succ(d)), " ", ord(low(Slot)), " ", ord(high(Slot))
 inc d
 echo d == Day(4), " ", d < Day(4), " ", d <= Day(4)
+echo int(d - Day(1))
 
 case d
 of Day(4): echo "four"

@@ -1,1 +1,2 @@
 macro mac()
+template tmpl()
