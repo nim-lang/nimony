@@ -749,8 +749,9 @@ proc genProcDeclLLVM(c: var LLVMCode; n: var Cursor; isExtern: bool) =
     # body names machine registers and promises a one-to-one instruction mapping,
     # which no IR-level backend can honour. Refuse it by name instead of emitting
     # a body that silently means something else.
-    errorAt c.m, "the LLVM backend cannot compile an `{.assembler.}` proc; it must " &
-      "be assembled by arkham and linked as an object (see doc/asm-c-interop.md)",
+    errorAt c.m, "the LLVM backend cannot compile an `{.assembler.}` proc; guard it " &
+      "with `when defined(nimNativeBackend)` and give the other backends a " &
+      "portable body (see doc/assembler.md)",
       prc.name
   if InterruptP in prag.flags:
     errorAt c.m, "the LLVM backend has no interrupt table to install an " &
