@@ -108,6 +108,10 @@ func zeroMem*(dest: pointer; size: int) {.inline.} =
 # bookkeeping on every allocation -- and it covers the default configuration,
 # since `nimNativeAlloc` is the default. A `-d:useMimalloc` build ignores both.
 
+const hasThreadSupport = true
+  ## Every Nimony program may run threads, whichever allocator it uses: Nim's
+  ## ported allocator and `--mm:yrc` read this.
+
 when not defined(nimNativeAlloc):
   # Note: `-d:valgrind` does nothing here. It instruments the native allocator
   # (`system/valgrind.nim`), and this build uses mimalloc, whose heap valgrind
@@ -148,7 +152,6 @@ else:
     coalescRight = true
     coalescLeft = true
     logAlloc = false
-    hasThreadSupport = true    # owner-stamped lock-free deferred free
     reallyOsDealloc = false    # keep pages mapped (matches Nim's macosx/arm default)
     UseDestructors = true      # Nimony is always destructor-based; selects the
                                # gcDestructors code paths in the ported alloc.nim
