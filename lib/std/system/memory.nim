@@ -162,9 +162,8 @@ else:
     # Reached only when the OS itself refuses to map pages; nothing to recover.
     # `noreturn` because `cAbort` is, and saying so is what lets a caller whose
     # only other arm assigns `result` be proved to initialise it — which is how
-    # the bare-metal `osAllocPages` typechecks at all. The message is a
-    # `cstring` literal: nothing here may allocate.
-    writeErr(cstring("out of memory\n"))
+    # the bare-metal `osAllocPages` typechecks at all.
+    writeErr("out of memory\n")
     cAbort()
 
   template `+!`(p: pointer; x: int): pointer = cast[pointer](cast[int](p) + x)
