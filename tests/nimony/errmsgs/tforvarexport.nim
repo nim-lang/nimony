@@ -9,3 +9,15 @@ proc outer() =
   let f = p
 
 outer()
+
+# A nested local with an export marker is reported once, not at every use
+# (llms#751).
+proc locals() =
+  var x* = 1
+  discard x
+  type O* = object
+    a: int
+  let o = O(a: x)
+  discard o.a
+
+locals()
