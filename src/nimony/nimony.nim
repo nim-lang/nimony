@@ -101,6 +101,9 @@ Options:
                             arkham and nifasm build the image against. See
                             nativenif's doc/layout.md
   --nimcache:PATH           set the path used for generated files
+  --stdcache:DIR            put the stdlib's build artifacts, which all builds
+                            with the same options share, into DIR (default:
+                            under the user's cache dir, `<cache>/nimony/stdlib`)
   -o, --out:PATH            write the executable to PATH (overrides the
                             default `<nimcache>/<backend>/<modhash>/<basename>.exe`,
                             `<backend>` being the command letter).
