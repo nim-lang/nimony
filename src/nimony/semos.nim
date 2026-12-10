@@ -1080,11 +1080,25 @@ proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: H
   # binary. Compilation must keep the outer cwd (nimcache paths are relative
   # to the invoking compile). Only the execution step uses `workingDir` so
   # relative paths like `doc/version.md` resolve next to the caller module.
+  #
+  # Helper binaries always live under nimcache, never under the user's
+  # `--outdir`. Nested `nimony` reads `nimony.args` and would otherwise link
+  # here (same fix as `buildPluginInto`'s `-o:` and macro plugins).
+  let modname = extractModuleSuffix(file)
+  let backendDir = if native: BackendDirNative else: BackendDirC
+  let exe = nimcachePath / backendDir / modname / exeName
+  var exeAbs = ""
+  try:
+    exeAbs = os.absolutePath(exe)
+  except:
+    return (output: "failed to resolve exe path: " & exe, exitCode: -1)
   let nimonyExe = findTool("nimony")
   var compileCmd = quoteShell(nimonyExe) & shellArgs(commandLineArgs) &
     " --nimcache:" & quoteShell(nimcachePath)
   if stdcachePath.len > 0:
     compileCmd.add " --stdcache:" & quoteShell(stdcachePath)
+  compileCmd.add " -o:"
+  compileCmd.add quoteShell(exeAbs)
   compileCmd.add " s " & quoteShell(file)
   try:
     result = execCmdEx(compileCmd)
@@ -1092,17 +1106,8 @@ proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: H
     result = (output: "failed to run: " & compileCmd, exitCode: -1)
   if result.exitCode != 0: return
 
-  let modname = extractModuleSuffix(file)
-  let backendDir = if native: BackendDirNative else: BackendDirC
-  let exe = nimcachePath / backendDir / modname / exeName
-  # The child may start in `sourceDir`; keep the exe path absolute so it
-  # still resolves against the outer compile's cwd, not the module dir.
-  var exeToRun = exe
-  if sourceDir.len > 0:
-    try:
-      exeToRun = os.absolutePath(exe)
-    except:
-      return (output: "failed to resolve exe path: " & exe, exitCode: -1)
+  # The child may start in `sourceDir`; the exe path is already absolute.
+  let exeToRun = exeAbs
   let runCmd = quoteShell(exeToRun)
   try:
     result = execCmdEx(runCmd, workingDir = sourceDir)
