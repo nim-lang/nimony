@@ -1717,7 +1717,7 @@ proc maybeInlineMagic(c: var SemContext; dest: var TokenBuf; res: LoadResult): b
     inc n # skip the symbol kind
     if n.isSymbolDef:
       inc n # skip the SymbolDef
-      if n.isTagLit:
+      if n.isTagLit and n.exprKind != ErrX: # an error is not a magic
         result = true
         # ^ export marker position has a `(`? If so, it is a magic!
         # The trailing symbol occupies its token plus any line-info suffix:
