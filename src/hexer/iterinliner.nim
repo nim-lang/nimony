@@ -4,7 +4,7 @@ include ".." / lib / compat2
 import hexer_context, passes
 import ".." / nimony / [nimony_model, programs, decls, typenav]
 import ".." / finalir / finalir_model
-import duplifier
+import duplifier, lifter
 
 
 proc createDecl(e: var EContext; dest: var TokenBuf; destSym: SymId;
@@ -187,7 +187,8 @@ proc createYieldMapping(e: var EContext; dest: var TokenBuf; c: var Cursor, vars
 proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor)
 proc transformForFir(e: var EContext; dest: var TokenBuf; c: var Cursor)
 
-proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor; relations: var Table[SymId, SymId]) =
+proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
+                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId]) =
   case c.kind
   of DotToken:
     dest.addSubtree c
@@ -203,7 +204,7 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor; relations
         dest.addSymDef(newName, c.info)
         inc c
         while c.hasMore:
-          replaceSymbol(e, dest, c, relations)
+          replaceSymbol(e, dest, c, relations, byAddr)
     of PragmasS:
       # Pragma lists declare no locals to rename, so copy them verbatim instead
       # of descending. This also keeps us from treating a `(cursor)` *pragma* as
@@ -228,20 +229,25 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor; relations
         takeInto dest, c:
           dest.takeTree c
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations)
+            replaceSymbol(e, dest, c, relations, byAddr)
       elif c.exprKind in {DotX, DdotX}:
         takeInto dest, c:
-          replaceSymbol(e, dest, c, relations)
+          replaceSymbol(e, dest, c, relations, byAddr)
           while c.hasMore:
             dest.takeTree c
       else:
         takeInto dest, c:
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations)
+            replaceSymbol(e, dest, c, relations, byAddr)
   of Symbol:
     let s = c.symId
     if relations.hasKey(s):
-      dest.addSymUse(relations.getOrQuit(s), c.info)
+      let r = relations.getOrQuit(s)
+      if r in byAddr:
+        dest.copyIntoKind HderefX, c.info:
+          dest.addSymUse(r, c.info)
+      else:
+        dest.addSymUse(r, c.info)
     else:
       dest.addSubtree c
     inc c
@@ -616,6 +622,28 @@ proc emitCoroForFir(e: var EContext; dest: var TokenBuf; forStmt: ForStmt) =
   emitForBody(e, dest, forStmt.body, noMapping, prefix)
   dest.addParRi() # close corofor
 
+proc isLocation(n: Cursor): bool =
+  ## A variable or a path into one: something `haddr` can take.
+  var n = n
+  while true:
+    if n.kind == Symbol: return true
+    if n.kind != TagLit: return false
+    case n.exprKind
+    of DotX, TupatX, ArratX, AtX:
+      inc n
+    of DdotX, HderefX, DerefX, PatX:
+      return true
+    else:
+      return false
+
+proc bindsByAddr(e: var EContext; typ, arg: Cursor): bool =
+  ## Is the parameter of type `typ` bound to the argument `arg` through its
+  ## address? Only a location whose bitwise copy would share memory it owns:
+  ## a trivially copied value is independent of the caller's location, and a
+  ## `var` or `sink` parameter is already bound as it must be.
+  result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
+    isLocation(arg) and not isTrivial(e.liftingCtx[], typ)
+
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
   ## `iter` is at the callee of the iterator call.
@@ -627,6 +655,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   params = sub(params) # (params; peek only, never left
   inc iter # name
   var relationsMap = initTable[SymId, SymId]()
+  var byAddr = initHashSet[SymId]()
   var paramCount = 0
   while params.hasMore:
     let param = asLocal(params)
@@ -641,13 +670,30 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    createDecl(e, w, newName, typ, iter, name.info,
-               if constructsValue(iter): VarS else: CursorS, needsAddr=false)
+    if bindsByAddr(e, typ, iter):
+      # The parameter names the caller's location, not a bitwise copy of it:
+      # a copy would keep the old buffer after the loop body replaced it, and
+      # the iterator would read freed memory (#3425). Bound like a `var`
+      # parameter, the iterator sees the new value and its bounds checks
+      # see the new length.
+      w.addParLe CursorS, name.info
+      w.addSymDef(newName, name.info)
+      w.addDotToken()
+      w.addDotToken()
+      w.copyIntoKind MutT, name.info:
+        w.takeTree typ
+      w.copyIntoKind HaddrX, name.info:
+        w.takeTree iter
+      w.addParRi()
+      byAddr.incl newName
+    else:
+      createDecl(e, w, newName, typ, iter, name.info,
+                 if constructsValue(iter): VarS else: CursorS, needsAddr=false)
     relationsMap[name.symId] = newName
     inc paramCount
     skip params
   var body = routine.body
-  replaceSymbol(e, w, body, relationsMap)
+  replaceSymbol(e, w, body, relationsMap, byAddr)
   w.addParRi()
 
   # Fresh names for what the body declares, but not for the parameter

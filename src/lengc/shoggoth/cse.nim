@@ -768,23 +768,19 @@ proc clearCacheReachable(c: var Context) =
   ## provably cannot reach. This is the difference between "a call happened, drop
   ## everything" and using the summaries we compute.
   var toClear: seq[string] = @[]
-  var cache = move c.cache # moved out: `c` is passed alongside
-  for key, entry in cache.pairs:
+  for key, entry in c.cache.pairs:
     if not entry.hasFirst: continue
     if not unreachableByCallee(c, cursorAt(c.orig[], entry.firstExprPos)):
       toClear.add key
     else:
       when defined(cseSummaryStats): inc gEntriesKept
-  c.cache = move cache
   for key in toClear:
     c.cache[key] = default(CachedEntry)
   var dropFacts: seq[string] = @[]
   var provenRoots = move c.provenRoots # moved out: `c` is passed alongside
-  var proven = move c.proven # moved out: `c` is passed alongside
-  for key, idx in proven.pairs:
+  for key, idx in c.proven.pairs:
     if idx > 0 and not rootsUnreachableByCallee(c, provenRoots[idx-1]):
       dropFacts.add key
-  c.proven = move proven
   c.provenRoots = move provenRoots
   for key in dropFacts: c.proven[key] = 0
 
@@ -793,14 +789,12 @@ proc dropFactsInClasses(c: var Context; reps: HashSet[SymId]) =
   ## alias-class rule in both modes — identical to `master` either way.
   var dropFacts: seq[string] = @[]
   var provenRoots = move c.provenRoots # moved out: `c` is passed alongside
-  var proven = move c.proven # moved out: `c` is passed alongside
-  for key, idx in proven.pairs:
+  for key, idx in c.proven.pairs:
     if idx == 0: continue
     for s in provenRoots[idx-1]:
       if inClasses(c, s, reps):
         dropFacts.add key
         break
-  c.proven = move proven
   c.provenRoots = move provenRoots
   for key in dropFacts: c.proven[key] = 0
 
@@ -810,13 +804,11 @@ proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
   ## store writes — a leaf write does not move its own address).
   if reps.len == 0: return
   var toClear: seq[string] = @[]
-  var cache = move c.cache # moved out: `c` is passed alongside
-  for key, entry in cache.pairs:
+  for key, entry in c.cache.pairs:
     if not entry.hasFirst: continue
     if key == exempt: continue
     if expressionTouchesClass(c, cursorAt(c.orig[], entry.firstExprPos), reps):
       toClear.add key
-  c.cache = move cache
   for key in toClear:
     c.cache[key] = default(CachedEntry)
   dropFactsInClasses(c, reps)
@@ -909,8 +901,7 @@ proc callClobbersEntry(c: var Context; cur: Cursor; written: seq[AccessPath];
 proc clobberForCall(c: var Context; written: seq[AccessPath];
                     reps: HashSet[SymId]) =
   var toClear: seq[string] = @[]
-  var cache = move c.cache # moved out: `c` is passed alongside
-  for key, entry in cache.pairs:
+  for key, entry in c.cache.pairs:
     if not entry.hasFirst: continue
     let exprCur = cursorAt(c.orig[], entry.firstExprPos)
     let killed = callClobbersEntry(c, exprCur, written, reps)
@@ -919,7 +910,6 @@ proc clobberForCall(c: var Context; written: seq[AccessPath];
         inc gPathSavedCall
     if killed:
       toClear.add key
-  c.cache = move cache
   for key in toClear:
     c.cache[key] = default(CachedEntry)
   dropFactsInClasses(c, reps)
@@ -930,8 +920,7 @@ proc clobberPath(c: var Context; w: AccessPath; exempt = "") =
   when defined(cseSummaryStats):
     var reps = initHashSet[SymId]()
     reps.incl c.aa.find(w.root)
-  var cache = move c.cache # moved out: `c` is passed alongside
-  for key, entry in cache.pairs:
+  for key, entry in c.cache.pairs:
     if not entry.hasFirst: continue
     if key == exempt: continue
     let exprCur = cursorAt(c.orig[], entry.firstExprPos)
@@ -942,7 +931,6 @@ proc clobberPath(c: var Context; w: AccessPath; exempt = "") =
         inc gPathSavedStore
     if killed:
       toClear.add key
-  c.cache = move cache
   for key in toClear:
     c.cache[key] = default(CachedEntry)
 
@@ -1379,13 +1367,11 @@ proc dropVariantCache(c: var Context; frame: LoopFrame) =
   ## a blanket `clearCache` at loop entry so a pre-loop load can be reused
   ## inside (and after) a loop that does not clobber it.
   var toClear: seq[string] = @[]
-  var cache = move c.cache # moved out: `c` is passed alongside
-  for key, entry in cache.pairs:
+  for key, entry in c.cache.pairs:
     if not entry.hasFirst: continue
     let expr = cursorAt(c.orig[], entry.firstExprPos)
     if not invariantIn(c, expr, frame):
       toClear.add key
-  c.cache = move cache
   for key in toClear:
     c.cache[key] = default(CachedEntry)
 

@@ -675,12 +675,10 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
   ## (`held = false`) conflicts only with the `lentTemps`.
   var conflict = false
   if held:
-    var borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
-    for b in borrows:
+    for b in c.p.flow.borrows:
       if overlaps(c, mut, true, b.loc, true):
         conflict = true
         break
-    c.p.flow.borrows = move borrows
   if not readsInlineTemp(c, mut):
     for t in lentTemps:
       let init = c.p.inlineVars.getOrQuit(t)
@@ -6102,23 +6100,6 @@ proc declareForVars(c: var FirContext; vars: Cursor; firstArg: Cursor;
       elif mode.isTracked:
         c.p.flow.borrows.incl BorrowInfo(borrower: name, loc: firstArg, info: firstArg.info)
 
-proc borrowIterated(c: var FirContext; firstArg: Cursor; binders: seq[SymId]) =
-  ## A loop borrows what it iterates for as long as it runs, whatever its
-  ## binders are: an iterator that yields by value still reads its container
-  ## between the yields, so `for x in each(s): s = @[]` would leave it
-  ## reading a freed buffer. A loop whose binders borrow already holds the
-  ## borrow (`declareForVars`). A container behind a `ref` is left alone here:
-  ## only a binder that points into it makes iterating it an error. A
-  ## trivially copied argument cannot be invalidated by a write.
-  if binders.len == 0 or cursorIsNil(firstArg): return
-  for b in c.p.flow.borrows:
-    if b.borrower in binders: return
-  var container = firstArg
-  if container.exprKind == HaddrX: inc container # a `var` parameter
-  if borrowMode(c, firstArg).isTracked and not throughPointer(c, firstArg, {RefT}) and
-      not isTrivial(c.lifter[], getType(c.typeCache, container)):
-    c.p.flow.borrows.incl BorrowInfo(borrower: binders[0], loc: firstArg, info: firstArg.info)
-
 proc traverseFor(c: var FirContext; n: var Cursor) =
   ## `(for iterCall vars body)`. The iterator's `.ensures` about the loop
   ## variables arrives as `(assume …)` at the head of the body
@@ -6137,7 +6118,6 @@ proc traverseFor(c: var FirContext; n: var Cursor) =
     traverseExpr c, n, call
     var binders: seq[SymId] = @[]
     declareForVars c, n, firstArg, binders
-    borrowIterated c, firstArg, binders
     skip n # the loop variables
     let liveBefore = c.p.tr.live
     analyseLoopBody c, n, iterBarrier, iterNamed
@@ -6822,11 +6802,9 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         if s != NoSymId: dying.add s
         skip m
       var escaping: seq[BorrowInfo] = @[]
-      var borrows = move c.p.flow.borrows # moved out: `c` is passed alongside
-      for b in borrows:
+      for b in c.p.flow.borrows:
         if b.borrower notin dying and locRootSym(c, b.loc) in dying:
           escaping.add b
-      c.p.flow.borrows = move borrows
       for b in escaping:
         buildErr c, b.info, "borrow of " & borrowedName(c, locRootSym(c, b.loc)) &
           " escapes its scope; it does not live long enough"
