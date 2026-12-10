@@ -188,7 +188,8 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor)
 proc transformForFir(e: var EContext; dest: var TokenBuf; c: var Cursor)
 
 proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
-                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId]) =
+                   relations: var Table[SymId, SymId]; byAddr: HashSet[SymId];
+                   substs: Table[SymId, Cursor]) =
   case c.kind
   of DotToken:
     dest.addSubtree c
@@ -204,7 +205,7 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         dest.addSymDef(newName, c.info)
         inc c
         while c.hasMore:
-          replaceSymbol(e, dest, c, relations, byAddr)
+          replaceSymbol(e, dest, c, relations, byAddr, substs)
     of PragmasS:
       # Pragma lists declare no locals to rename, so copy them verbatim instead
       # of descending. This also keeps us from treating a `(cursor)` *pragma* as
@@ -229,19 +230,21 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
         takeInto dest, c:
           dest.takeTree c
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr)
+            replaceSymbol(e, dest, c, relations, byAddr, substs)
       elif c.exprKind in {DotX, DdotX}:
         takeInto dest, c:
-          replaceSymbol(e, dest, c, relations, byAddr)
+          replaceSymbol(e, dest, c, relations, byAddr, substs)
           while c.hasMore:
             dest.takeTree c
       else:
         takeInto dest, c:
           while c.hasMore:
-            replaceSymbol(e, dest, c, relations, byAddr)
+            replaceSymbol(e, dest, c, relations, byAddr, substs)
   of Symbol:
     let s = c.symId
-    if relations.hasKey(s):
+    if substs.hasKey(s):
+      dest.addSubtree substs.getOrQuit(s)
+    elif relations.hasKey(s):
       let r = relations.getOrQuit(s)
       if r in byAddr:
         dest.copyIntoKind HderefX, c.info:
@@ -636,6 +639,26 @@ proc isLocation(n: Cursor): bool =
     else:
       return false
 
+proc isSimpleLocation(n: Cursor): bool =
+  ## A variable, or a field, tuple element or constant index of one, possibly
+  ## behind a dereference: cheap to evaluate again, and evaluating it again
+  ## names the same location unless the loop body changes it.
+  var n = n
+  while true:
+    if n.kind == Symbol: return true
+    if n.kind != TagLit: return false
+    case n.exprKind
+    of DotX, DdotX, TupatX, ArratX, AtX, HderefX, DerefX:
+      let isIndex = n.exprKind in {TupatX, ArratX, AtX}
+      var arg = n.childCursor
+      skip arg # the operand
+      while arg.hasMore:
+        if arg.kind == TagLit or (isIndex and arg.kind == Symbol): return false
+        skip arg
+      inc n
+    else:
+      return false
+
 proc bindsByAddr(e: var EContext; typ, arg: Cursor): bool =
   ## Is the parameter of type `typ` bound to the argument `arg` through its
   ## address? Only a location whose bitwise copy would share memory it owns:
@@ -656,6 +679,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   inc iter # name
   var relationsMap = initTable[SymId, SymId]()
   var byAddr = initHashSet[SymId]()
+  var substs = initTable[SymId, Cursor]()
   var paramCount = 0
   while params.hasMore:
     let param = asLocal(params)
@@ -665,6 +689,13 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       # Compile-time parameter: no local, the backend has no type for it.
       if iter.kind == Symbol:
         relationsMap[name.symId] = iter.symId
+      skip iter
+      skip params
+      continue
+    if bindsByAddr(e, typ, iter) and isSimpleLocation(iter):
+      # The parameter stands for the caller's location (see below); a simple
+      # one is written out at every use instead of through a pointer.
+      substs[name.symId] = iter
       skip iter
       skip params
       continue
@@ -693,7 +724,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
     inc paramCount
     skip params
   var body = routine.body
-  replaceSymbol(e, w, body, relationsMap, byAddr)
+  replaceSymbol(e, w, body, relationsMap, byAddr, substs)
   w.addParRi()
 
   # Fresh names for what the body declares, but not for the parameter

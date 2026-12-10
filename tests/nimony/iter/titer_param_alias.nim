@@ -51,6 +51,19 @@ proc replaceField =
       h.s = @[7, 8, 9]
   show seen
 
+proc replaceElement =
+  # A variable index is not written out at every use: the location is taken
+  # once, through its address.
+  var hs = @[@[0], @[1, 2, 3]]
+  var k = 1
+  var seen: seq[int] = @[]
+  for x in each(hs[k]):
+    seen.add x
+    if seen.len == 1:
+      hs[k] = @[4, 5, 6]
+      k = 0
+  show seen
+
 proc countingCopiesBound =
   # A trivially copied argument stays a copy: the bound is the value at the
   # loop's start.
@@ -64,4 +77,5 @@ proc countingCopiesBound =
 replaceFirst()
 replaceSecond()
 replaceField()
+replaceElement()
 countingCopiesBound()
