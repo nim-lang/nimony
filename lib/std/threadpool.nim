@@ -318,7 +318,10 @@ proc workCycle(stripe: int): bool =
   result = drainOnce(stripe)
   # 2. Poll I/O — non-blocking when we just ran work, 1ms wait when idle.
   let eventFired = reactorPoll(if result: 0.cint else: 1.cint)
-  if not eventFired and not result and not gReactorWaits:
+  # `gReactorWaits` is read only once `reactorReady` has acquired
+  # `gReactorState`: `setupRing` stores it after the workers are running, and
+  # the release store that publishes the reactor is what orders it (#3373).
+  if not eventFired and not result and not (reactorReady() and gReactorWaits):
     # Only when the reactor did not wait for us. Behind one that did, this
     # nap is the difference between noticing a completion when it arrives
     # and noticing it up to a millisecond later.
