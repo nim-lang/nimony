@@ -4,7 +4,7 @@ include ".." / lib / compat2
 import hexer_context, passes
 import ".." / nimony / [nimony_model, programs, decls, typenav]
 import ".." / finalir / finalir_model
-import duplifier, lifter
+import duplifier
 
 
 proc createDecl(e: var EContext; dest: var TokenBuf; destSym: SymId;
@@ -655,13 +655,12 @@ proc isSimpleLocation(n: Cursor): bool =
       skip arg
     inc n
 
-proc bindsByAddr(e: var EContext; typ, arg: Cursor): bool =
-  ## Is the parameter of type `typ` bound to the argument `arg` through its
-  ## address? Only a location whose bitwise copy would share memory it owns:
-  ## a trivially copied value is independent of the caller's location, and a
+proc bindsByAddr(typ, arg: Cursor): bool =
+  ## Is the parameter of type `typ` bound to the argument `arg` as the
+  ## caller's location rather than a copy of its value? Every location is; a
   ## `var` or `sink` parameter is already bound as it must be.
   result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
-    isLocation(arg) and not isTrivial(e.liftingCtx[], typ)
+    isLocation(arg)
 
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
@@ -688,7 +687,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       skip iter
       skip params
       continue
-    if bindsByAddr(e, typ, iter) and isSimpleLocation(iter):
+    if bindsByAddr(typ, iter) and isSimpleLocation(iter):
       # The parameter stands for the caller's location (see below); a simple
       # one is written out at every use instead of through a pointer.
       substs[name.symId] = iter
@@ -697,7 +696,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    if bindsByAddr(e, typ, iter):
+    if bindsByAddr(typ, iter):
       # The parameter names the caller's location, not a bitwise copy of it:
       # a copy would keep the old buffer after the loop body replaced it, and
       # the iterator would read freed memory (#3425). Bound like a `var`

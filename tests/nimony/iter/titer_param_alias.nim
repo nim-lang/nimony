@@ -64,9 +64,9 @@ proc replaceElement =
       k = 0
   show seen
 
-proc countingCopiesBound =
-  # A trivially copied argument stays a copy: the bound is the value at the
-  # loop's start.
+proc countingReadsBound =
+  # Every location argument is the caller's location, an `int` too: the
+  # bound is read on every iteration.
   var n = 3
   var count = 0
   for i in 0 ..< n:
@@ -78,4 +78,4 @@ replaceFirst()
 replaceSecond()
 replaceField()
 replaceElement()
-countingCopiesBound()
+countingReadsBound()
