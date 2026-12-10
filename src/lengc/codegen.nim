@@ -343,10 +343,10 @@ proc parseProcPragmas(c: var GeneratedCode; n: var Cursor): PragmaInfo =
       of AssemblerP, NakedP:
         # `{.assembler.}`/`{.naked.}` bodies are transliterated by arkham, not
         # compiled to C.
-        # Routing them into a C build means assembling them separately and
-        # linking the object — see `nativenif/doc/asm-c-interop.md`, which is not
-        # built yet. Reject loudly rather than emit a prototype that will fail to
-        # link with no explanation.
+        # Code that wants them keeps a portable body beside them under
+        # `when defined(nimNativeBackend)` (doc/assembler.md). Reject loudly
+        # rather than emit a prototype that will fail to link with no
+        # explanation.
         result.flags.incl pk
         skip n
       of InterruptP:
@@ -673,8 +673,9 @@ proc genProcDecl(c: var GeneratedCode; n: var Cursor; isExtern: bool) =
 
   let prag = parseProcPragmas(c, prc.pragmas)
   if prag.flags * {AssemblerP, NakedP} != {}:
-    errorAt c.m, "the C backend cannot compile an `{.assembler.}` proc; it must " &
-      "be assembled by arkham and linked as an object (see doc/asm-c-interop.md)",
+    errorAt c.m, "the C backend cannot compile an `{.assembler.}` proc; guard it " &
+      "with `when defined(nimNativeBackend)` and give the other backends a " &
+      "portable body (see doc/assembler.md)",
       prc.name
   if InterruptP in prag.flags:
     errorAt c.m, "the C backend has no interrupt table to install an `{.interrupt.}` " &
