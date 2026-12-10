@@ -529,20 +529,23 @@ proc readLine*(s: var Socket; dl = never): string {.passive, raises.} =
   result = ""
   let dl2 = budget(s, dl)
   while true:
-    let view = s.peek
     var nl = -1
-    for i in 0 ..< view.len:
-      if view[i] == '\n':
-        nl = i
-        break
-    # `nl < view.len` whenever it was found: stating it carries the bound past
-    # the loop
-    if nl >= 0 and nl < view.len:
-      var last = nl
-      if last > 0 and view[last - 1] == '\r':
-        dec last
-      for i in 0 ..< last:
-        result.add view[i]
+    block:
+      # the view borrows `s`: it must be gone before `consume` or `fill`
+      let view = s.peek
+      for i in 0 ..< view.len:
+        if view[i] == '\n':
+          nl = i
+          break
+      # `nl < view.len` whenever it was found: stating it carries the bound
+      # past the loop
+      if nl >= 0 and nl < view.len:
+        var last = nl
+        if last > 0 and view[last - 1] == '\r':
+          dec last
+        for i in 0 ..< last:
+          result.add view[i]
+    if nl >= 0:
       s.consume(nl + 1)
       return
     if s.fill(dl2) <= 0: return
