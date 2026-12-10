@@ -5132,19 +5132,23 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     var i = 0
     for a in argCurs:
       if i >= row.evaluatedOperands: break      # trailing memory-order knobs: never evaluated
-      var d =
-        if (row.tie >= 0 and i != row.tie) or atomicValueMayBeImm(tgt.op, i):
-          regOrImm(g.exprSlot(a))
-        else:
-          g.instrOperandInPlace(a, written)
-      if d.kind == Undef:
-        # An in-place row `mov`s operand 0 INTO the result register below, so the
-        # two bindings have to agree on type. Taking the operand at the
-        # expression's own slot types a bare literal `(i 64)`, and `bswap`'s
-        # `(mov `x.8 `tmp33.0)` into a `(u 32)` local is a mismatch nifasm rejects.
-        let slot = if i == 0 and inPlace and res.kind == InReg: res.typ
-                   else: g.exprSlot(a)
-        d = g.takeInstrReg(slot)
+      var d: Location
+      if i == 0 and inPlace and res.kind == InReg:
+        # Operand 0 of an in-place row is `emitBin`'s lhs: the ACCUMULATOR. A
+        # leaf is not materialized — it stays a location, and the one `place`
+        # below seeds the result from it, which is nothing at all when the leaf
+        # already lives there (`x = bswap(x)`). A computed operand accumulates
+        # straight into the result: the only other operand an in-place row has
+        # is `rol`/`ror`'s immediate count, which cannot read it.
+        d = if g.isFoldableLeaf(a) or isImmLeaf(a): dontCare else: res
+      else:
+        d =
+          if (row.tie >= 0 and i != row.tie) or atomicValueMayBeImm(tgt.op, i):
+            regOrImm(g.exprSlot(a))
+          else:
+            g.instrOperandInPlace(a, written)
+        if d.kind == Undef:
+          d = g.takeInstrReg(g.exprSlot(a))
       g.emitValue(a, d)
       g.plan.planAtEmitTime(cursorToPosition(g.buf[], a), d)
       ops.add d

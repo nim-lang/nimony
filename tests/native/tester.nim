@@ -677,7 +677,8 @@ const webUnsupported: seq[string] = @[
   "err_cmov_imm",
   "err_a64_adcs_no_carry", "err_a64_csel_after_loop", "err_a64_mem_arith",
   "err_a64_narrow_shl", "err_a64_adds_imm",
-  "intrinsics", "intrinsics_x64", "naked_stacktrace_x64", "volatile_access",
+  "intrinsic_inplace", "intrinsics", "intrinsics_x64", "naked_stacktrace_x64",
+  "volatile_access",
   # 2. Pointer arithmetic, refused by arkham's own rule (`checkArithResultType`).
   "err_aptr_arith", "err_ptr_arith",
   # 3. Not whole programs. The `mod_*` fixtures are foreign helper MODULES that
@@ -2740,7 +2741,7 @@ const cortexMUnsupported: seq[string] = @[
   # `tests/arkham_m/atomics` covers every row at 32 bits. The overflow-checked
   # 64-bit multiply wants `smulh`, which does not exist here.
   "atomic", "atomic2", "atomic_cas", "atomic_cas_regpressure",
-  "intrinsics", "intrinsics_x64",
+  "intrinsic_inplace", "intrinsics", "intrinsics_x64",
   "mul_overflow", "mul_overflow_pow2",
 
   # ── register pressure ───────────────────────────────────────────────────────

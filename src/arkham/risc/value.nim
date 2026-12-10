@@ -4656,9 +4656,23 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     var i = 0
     for a in argCurs:
       if i >= row.evaluatedOperands: break     # trailing memory-order knobs
-      # No immediate atomics on a64 (the LL/SC loops have no spare scratch to
-      # materialize one — the allocator's atomicValueMayBeImm was x86-only).
-      var d = g.takeInstrReg(g.exprSlot(a), tgt.op.isAtomic)
+      # Operand 0 of a three-address row is `emitBin`'s leaf lhs: read where it
+      # lives, not copied into a register of its own first — the tail takes an
+      # `InReg` location as its source (`rev x, x` for `x = bswap(x)`, `rev y, x`
+      # for `y = bswap(x)`). Only a register home qualifies: these instructions
+      # have no memory or immediate form, and the result may be narrower than
+      # the operand (`popcount` of an `int64` is an `int32`), so a value that
+      # needs loading is loaded at its own width, into its own register. The
+      # atomic and volatile sequences pick every operand themselves.
+      var d =
+        if i == 0 and res.kind == InReg and not tgt.op.isAtomic and
+           not tgt.op.isVolatile and a.kind == Symbol and
+           g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a)).kind == InReg:
+          dontCare
+        else:
+          # No immediate atomics on a64 (the LL/SC loops have no spare scratch to
+          # materialize one — the allocator's atomicValueMayBeImm was x86-only).
+          g.takeInstrReg(g.exprSlot(a), tgt.op.isAtomic)
       g.emitValue(a, d)
       g.plan.planAtEmitTime(cursorToPosition(g.buf[], a), d)
       ops.add d
