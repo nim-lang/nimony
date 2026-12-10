@@ -35,6 +35,14 @@ proc main {.raises.} =
   assert c.get(0) == 5
   assert d.error(0) == 7
 
+func pure(s: string): int =
+  # the accessors are funcs, so a func can call them
+  let r = if s == "": err[int, string]("empty") else: ok[int, string](s.len)
+  result = if r.isOk and not r.isErr: r.get(0) else: r.error("").len
+
+assert pure("abc") == 3
+assert pure("") == 5
+
 try:
   main()
 except:
