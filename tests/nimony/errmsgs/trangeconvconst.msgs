@@ -1,3 +1,5 @@
 tests/nimony/errmsgs/trangeconvconst.nim(2, 12) Error: value out of range: 2..5(7)
 tests/nimony/errmsgs/trangeconvconst.nim(3, 12) Error: value out of range: 2..5(7.5)
 tests/nimony/errmsgs/trangeconvconst.nim(6, 13) Error: value out of range: DR(-1)
+tests/nimony/errmsgs/trangeconvconst.nim(8, 15) Error: value out of range: int8(300)
+tests/nimony/errmsgs/trangeconvconst.nim(9, 15) Error: value out of range: int8(-129)

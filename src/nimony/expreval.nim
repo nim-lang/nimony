@@ -1198,6 +1198,8 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         let i = asSigned(x, err)
         if err:
           cannotEval nOrig
+        elif not fitsSigned(i, signedWidth(c, targetType)):
+          error "value out of range: " & asNimCode(nOrig), nOrig.info
         else:
           result = intValue(c, i, nOrig.info)
       elif targetType.typeKind == CharT:
