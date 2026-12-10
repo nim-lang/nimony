@@ -28,9 +28,10 @@ type
     ## every thread queued behind it. `init` must run before first use, and an
     ## initialised stripe must not be moved.
     ##
-    ## `count` is written only under `lock`, always with a relaxed atomic store,
-    ## because `tryBulkDequeue` reads it without the lock (a relaxed atomic
-    ## load). Reads under the lock may stay plain: no write can race them.
+    ## `count` is written only under `lock`, and every write (an `inc`/`dec`
+    ## too) is a relaxed atomic store (`setCount`): `tryBulkDequeue` reads it
+    ## without the lock, and the lock does not order that read against a locked
+    ## write. Plain *reads* under the lock are fine: every writer holds it.
     lock*: SysLock
     head*, tail*, count*: int
     data*: seq[T]
