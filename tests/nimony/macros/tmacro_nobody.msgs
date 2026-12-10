@@ -1,1 +1,2 @@
 tests/nimony/macros/tmacro_nobody.nim(1, 1) Error: implementation of 'mac' expected
+tests/nimony/macros/tmacro_nobody.nim(2, 1) Error: implementation of 'tmpl' expected
