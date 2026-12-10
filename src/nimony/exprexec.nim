@@ -458,7 +458,7 @@ proc indexVarLowerThanArrayLen(c: var SynthesizeSerializerCtx; indexVar: SymId; 
     else:
       err = false
       let ualen = asUnsigned(arrayLen, err)
-      assert(not err)
+      if err: c.errorMsg = "unsupported type for compile-time evaluation" # a set of `int64`, say
       c.dest.addUIntLit(ualen, c.info)
 
 proc addIntType(c: var SynthesizeSerializerCtx) =
