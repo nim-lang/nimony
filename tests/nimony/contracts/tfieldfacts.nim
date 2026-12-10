@@ -2,7 +2,7 @@
 # locations of their own, so an `.ensures` about `result.f` can be proven: by a
 # `result = T(...)`, a `return T(...)`, a local that is returned, a join of two
 # such stores, and nested constructors. A copy keeps its fields when its source
-# is written afterwards.
+# is written afterwards. A copy of a parameter carries its fields over (#3421).
 
 {.feature: "staticContracts".}
 
@@ -46,6 +46,14 @@ func nested(x: int): Outer {.requires: x >= 0 and x < 3,
   let h = Hit(thing: x, dist: 0.0)
   return Outer(inner: h, n: 1)
 
+func copyParam(o: Outer): Outer {.ensures: result.n == o.n and
+    result.inner.thing == o.inner.thing.} =
+  result = o
+
+func keepsN(o: Outer; x: int): Outer {.ensures: result.n == o.n.} =
+  result = o
+  result.inner.thing = x
+
 func use(h: Hit): int {.requires: h.thing >= 0 and h.thing < 3.} =
   things[h.thing]
 
@@ -54,3 +62,5 @@ if h.thing != -1:
   echo use(h)
 echo viaJoin(1.0).thing, " ", probe(0, -1.0).thing, " ", copySurvives(7).thing,
   " ", nested(2).inner.thing
+let o = Outer(inner: Hit(thing: 2, dist: 0.0), n: 4)
+echo copyParam(o).n, " ", keepsN(o, 7).n, " ", keepsN(o, 7).inner.thing
