@@ -1719,7 +1719,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
           takeTree dest, n
       of BreakS:
         bug "`break` reached Hexer: the Final IR lowers every `break` to a `jmp`", n
-      of MacroS, TemplateS, EmitS, ContinueS,
+      of MacroS, TemplateS, ContinueS,
         ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
         ExportS, CommentS,
         PragmasS, LabS, JmpS:
@@ -1752,7 +1752,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
           PragmaxS, ImportasS, ExportexceptS, DiscardS,
           TryS, RaiseS, UnpackdeclS, AssumeS, AssertS, InvariantS,
           CallstrlitS, InfixS, PrefixS, HcallS, StaticstmtS,
-          BindS, MixinS, UsingS, AsmS, DeferS:
+          BindS, MixinS, UsingS, AsmS, EmitS, DeferS:
         trSons(c, dest, n)
     of SetconstrX:
       genSetConstr(c, dest, n)
