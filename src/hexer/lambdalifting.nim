@@ -96,7 +96,7 @@ type
     ## one root every capture targets `procStack[0]`'s single shared env, so
     ## the type half is constant here — kept for shape-compatibility with
     ## `envTypeForProc` lookups.
-    localToEnv: Table[(SymId, SymId), EnvField]
+    localToEnv: OrderedTable[(SymId, SymId), EnvField]
     env: CurrentEnv
     raisingLoopVars: HashSet[SymId]
       ## The loop variables of this root's `for` loops over a `.raises`
@@ -138,7 +138,7 @@ type
     toplevelStmts: int
       ## counts the module level statements that are lifting roots, see
       ## `toplevelRoot`
-    procEnvs: Table[SymId, ProcContext]
+    procEnvs: OrderedTable[SymId, ProcContext]
       ## finished roots, keyed by root sym: pass 1 deposits each root's
       ## ProcContext here; pass 2 re-installs it while walking that root;
       ## `genObjectTypes` emits every root's env object types from it.
@@ -2283,7 +2283,7 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
     bug "unexpected ')' inside" # classic: a physical ParRi; nifcore: suffix kinds (never heads)
 
 proc genObjectTypes(c: var Context; dest: var TokenBuf) =
-  var objectTypes = initTable[SymId, seq[EnvField]]()
+  var objectTypes = initOrderedTable[SymId, seq[EnvField]]()
   for _, procCtx in c.procEnvs:
     for local, field in procCtx.localToEnv:
       objectTypes.mgetOrPut(field.objType, @[]).add(field)
