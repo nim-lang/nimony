@@ -67,7 +67,19 @@ proc main =
     x[i] = input[i] * 2 + 1
   let okChunks = check(0, N)
 
-  if okFull and okSub and okReduce and okStep and okChunks:
+  # A field read (`o.code`) and a nested `||<` (whose expansion constructs
+  # `ParJoin(remaining: ...)`) in the body: field names are not shared variables.
+  type Obj = object
+    code: int
+  let o = Obj(code: 1)
+  for i in 0 ||< N:
+    var row = newSeq[int](2)
+    for j in 0 ||< 2:
+      row[j] = j
+    x[i] = input[i] * 2 + row[1] * o.code
+  let okFields = check(0, N)
+
+  if okFull and okSub and okReduce and okStep and okChunks and okFields:
     echo "parfor ok"
   else:
     echo "parfor FAIL"

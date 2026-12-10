@@ -102,9 +102,16 @@ proc collectShared(n: var NifCursor; loopSym: SymId; locals: seq[SymId];
       shared.add s
     skip n
   elif n.kind == TagLit:
+    # a field name is no variable: `(dot x field depth)`, `(kv field value)`
+    let fieldPos = if n.exprKind in {DotX, DdotX}: 1
+                   elif n.otherKind == KvU: 0
+                   else: -1
+    var i = 0
     n.into:
       while n.hasMore:
-        collectShared(n, loopSym, locals, shared)
+        if i == fieldPos: skip n
+        else: collectShared(n, loopSym, locals, shared)
+        inc i
   else:
     skip n
 
