@@ -204,6 +204,13 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # the tag's contract), and the cleanup below optimizes the scalar remainder
   # loop it leaves behind like any other loop.
   if target.vecMode != vecOff and passOn("vectorize"):
+    # The inliner's by-address residue is folded first. A `var seq` read
+    # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
+    # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
+    # base the matcher takes for invariant, and two spellings of one base fail
+    # the vectorizer's "same access" test, so its runtime disjointness guard
+    # would compare `c` against itself and never pass.
+    if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
     if runVectorizer(buf, "vec." & suffix):
       inc st.vectorized
   var f = Fixpoint()
@@ -468,4 +475,28 @@ when isMainModule:
     cleanupFixpoint(b, f, st, nil, nil, default(Cursor), nil)
     let got = toString(b)
     doAssert "oconstr" notin got, "nested aggregate left unsplit: " & got
+  block vectorizer_sees_folded_bases:
+    # `c[i] = c[i] + av * b[i]` over a `var seq` and a `seq`, as the inliner
+    # leaves it: the loads go through `[]`'s by-address parameter.
+    var b = parseFromBuffer(
+      "(stmts (var :i.0.t . (i 64) 0) " &
+      "(ite (lt i.0.t n.0.t) (stmts (loop (stmts (stmts (scope " &
+      "(var :p.0.t . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn p.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "(deref c.0.t))))) data.0.t 0) i.0.t))))) " &
+      "(var :q.0.t . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn q.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "b.0.t)))) data.0.t 0) i.0.t))))) " &
+      "(scope (var :e.0.t . (f 64) (add (f 64) (deref p.0.t) " &
+      "(mul (f 64) av.0.t (deref q.0.t)))) " &
+      "(scope (stmts (asgn (pat (dot (deref c.0.t) data.0.t 0) i.0.t) e.0.t)))) " &
+      "(asgn i.0.t (add (i 64) i.0.t 1)))) " &
+      "(continue (lt i.0.t n.0.t))))) .))",
+      "t", 100, sharedTags = createLengTagPool())
+    var st = Stats()
+    let eng = newEngine(ArithRules, b.pool, b.tags)
+    optimizeBody(b, "t", st, nil, nil, default(Cursor), eng,
+                 Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
+    let got = toString(b)
+    doAssert st.vectorized == 1, "loop not vectorized: " & got
   echo "optdriver self-tests passed"
