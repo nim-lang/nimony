@@ -5174,7 +5174,12 @@ proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitS
         # for invoked object types, bindings are built from the given arguments
         # and the field type is instantiated based on them here
         typ = instantiateType(c, typ, bindings)
-      callDefault c, dest, typ, info
+      let firstBranch = firstSumTypeBranch(typ)
+      if firstBranch != SymId(0):
+        # a sum type's selector: its default is the first branch
+        dest.addSymUse(firstBranch, info)
+      else:
+        callDefault c, dest, typ, info
     if depth != 0:
       dest.addIntLit(depth, info)
     dest.addParRi()

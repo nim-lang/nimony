@@ -595,6 +595,24 @@ proc getTypeSection*(s: SymId): TypeDecl =
   assert res.status == LacksNothing, "could not load type declaration: " & pool.symString(s)
   result = asTypeDecl(res.decl)
 
+proc firstSumTypeBranch*(typ: Cursor): SymId =
+  ## `typ` is the hidden selector type of a sum type (an `anum`): its first
+  ## branch, the one `default` selects. `SymId(0)` for any other type.
+  result = SymId(0)
+  if typ.isSymbol:
+    let res = tryLoadSym(typ.symId)
+    if res.status == LacksNothing and res.decl.symKind == TypeY:
+      let decl = asTypeDecl(res.decl)
+      if decl.body.typeKind == AnumT:
+        var n = decl.body
+        inc n  # (anum
+        skip n # base type
+        skip n # owner type
+        if n.substructureKind == EfldU:
+          inc n
+          if n.kind == SymbolDef:
+            result = n.symId
+
 proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
   ## The type a `distinct` chain (through aliases) is based on. A named base
   ## stays its symbol, so the result can be emitted as a type.
