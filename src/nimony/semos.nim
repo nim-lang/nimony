@@ -653,6 +653,7 @@ proc pluginProgramImports*(plugin: string; config: NifConfig): seq[string] =
   for path in resolvedImports(plugin, config, allResolve):
     discard resolvedImports(path, config, allResolve)
     if allResolve: result.add path
+
 proc programModules*(plugin: string; config: NifConfig): HashSet[string] =
   ## The module suffixes of everything `plugin`'s program imports bring into
   ## its user's program: those imports and, transitively, theirs. `when`
