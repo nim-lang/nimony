@@ -592,6 +592,11 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     else: default(Cursor)
   if invokeHead.isSymbol:
     headId = invokeHead.symId
+    # `Holder = object (m: Mask[int])` before `Mask[T]` in the same type
+    # section: the instance is built from the generic's declaration, which
+    # must be checked first; its raw form lacks what the check synthesizes
+    # (a sum type's discriminator and branch constructors, nimony#3427).
+    discard loadSymWithPhase(c, headId, SemcheckSignatures)
     decl = getTypeSection(headId)
     if decl.kind != TypeY:
       headErr = "cannot attempt to instantiate a non-type"
