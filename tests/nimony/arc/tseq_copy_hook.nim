@@ -9,7 +9,7 @@ type
 proc `=destroy`(x: Obj) =
   if x.freed != nil: inc x.freed[]
 
-proc `=wasMoved`(x: var Obj) = x.freed = nil
+func `=wasMoved`(x: var Obj) = x.freed = nil
 
 proc overwrite() =
   var freed = 0

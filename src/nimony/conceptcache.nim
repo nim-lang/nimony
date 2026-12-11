@@ -54,22 +54,22 @@ type
   ConceptMetadata* = object
     parents*: seq[SymId]
 
-proc `==`*(a, b: ConceptTypeKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: ConceptTypeKey): bool {.inline.} =
   a.root == b.root and a.aux == b.aux
 
-proc hash*(k: ConceptTypeKey): Hash {.noSideEffect.} =
+func hash*(k: ConceptTypeKey): Hash =
   result = Hash(k.root.int) xor k.aux
 
-proc `==`*(a, b: BodyCacheKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: BodyCacheKey): bool {.inline.} =
   a.conceptSym == b.conceptSym and a.typeKey == b.typeKey
 
-proc hash*(k: BodyCacheKey): Hash {.noSideEffect.} =
+func hash*(k: BodyCacheKey): Hash =
   result = Hash(k.conceptSym.int) !& hash(k.typeKey)
 
-proc `==`*(a, b: CandidatesCacheKey): bool {.inline, noSideEffect.} =
+func `==`*(a, b: CandidatesCacheKey): bool {.inline.} =
   a.conceptSym == b.conceptSym and a.basename == b.basename and a.typeRoot == b.typeRoot
 
-proc hash*(k: CandidatesCacheKey): Hash {.noSideEffect.} =
+func hash*(k: CandidatesCacheKey): Hash =
   result = Hash(k.conceptSym.int) !& Hash(k.basename.int) !& Hash(k.typeRoot.int)
 
 type
@@ -87,15 +87,17 @@ type
                          ## a verdict computed while this moved must not be
                          ## memoized (see `conceptVerdictIsFinal`)
 
-proc initConceptCache*(c: var SemContext) =
+func initConceptCache*(c: var SemContext) =
   if c.conceptCache == nil:
     c.conceptCache = ConceptCacheImpl(capacity: DefaultConceptCacheCapacity)
 
+# Deliberately a proc: writes through a raw `ptr SemContext`; host strictFuncs
+# cannot prove that the pointee mutation is confined to the caller's storage.
 proc initConceptCache*(c: ptr SemContext) =
   if c != nil and c.conceptCache == nil:
     c.conceptCache = ConceptCacheImpl(capacity: DefaultConceptCacheCapacity)
 
-proc asConceptCacheImpl(cache: RootRef): ConceptCacheImpl {.inline.} =
+func asConceptCacheImpl(cache: RootRef): ConceptCacheImpl {.inline.} =
   cast[ConceptCacheImpl](cache)
 
 proc ensureConceptCache(c: ptr SemContext): ConceptCacheImpl =
@@ -222,7 +224,7 @@ proc getConceptMetadata*(c: ptr SemContext; conceptSym: SymId; body: Cursor): Co
 proc isConceptTypeArg(a: Cursor): bool {.inline.} =
   a.isSymbol and isConceptSym(a.symId)
 
-proc cacheCapacity(cache: ConceptCacheImpl): int =
+func cacheCapacity(cache: ConceptCacheImpl): int =
   if cache.capacity > 0: cache.capacity else: DefaultConceptCacheCapacity
 
 proc bodyCheckCacheable(c: ptr SemContext; conceptSym: SymId; a: Cursor): bool {.inline.} =
@@ -274,11 +276,11 @@ proc leaveBodyCheck*(c: ptr SemContext; conceptSym: SymId; a: Cursor) =
   let cache = ensureConceptCache(c)
   cache.inProgress.excl bodyCacheKey(conceptSym, a)
 
-proc conceptAssumptionHits*(c: ptr SemContext): int =
+func conceptAssumptionHits*(c: ptr SemContext): int =
   if c == nil or c.conceptCache == nil: 0
   else: asConceptCacheImpl(c.conceptCache).assumptionHits
 
-proc conceptVerdictIsFinal*(c: ptr SemContext; hitsBefore: int): bool =
+func conceptVerdictIsFinal*(c: ptr SemContext; hitsBefore: int): bool =
   ## Whether a verdict computed since `hitsBefore` may be memoized. A verdict
   ## that consulted an in-progress assumption is only trusted for the
   ## outermost check, whose own assumption is the one that was consulted; an

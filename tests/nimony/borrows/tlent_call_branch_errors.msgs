@@ -1,0 +1,7 @@
+tests/nimony/borrows/tlent_call_branch_errors.nim(25, 30) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(28, 1) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(29, 30) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(30, 42) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(31, 39) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(32, 36) Error: 'x' is borrowed and cannot be passed to a 'sink' parameter [pass --verbose for the Final IR]
+tests/nimony/borrows/tlent_call_branch_errors.nim(33, 45) Error: 'x' is borrowed and cannot be moved [pass --verbose for the Final IR]

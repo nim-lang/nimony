@@ -22,7 +22,8 @@
 ## - a write through a `ptr`, a `ref` or a view;
 ## - a write to a global or a `var` parameter, which may be another name
 ##   of a different shared variable;
-## - the destruction of a local whose `=destroy` is not a `func`.
+## - the destruction of a local whose `=destroy` is not a `func`;
+## - a `yield`, where the caller's loop body runs.
 ##
 ## A barrier keeps what is known about the variables it writes by name: the
 ## write itself accounts for them.
@@ -146,7 +147,7 @@ proc writtenRootOf*(tc: var TypeCache; loc: Cursor;
     else:
       return
 
-proc isRvalueBase(loc: Cursor): bool =
+func isRvalueBase(loc: Cursor): bool =
   ## Is the location `loc` rooted in no variable at all, but in a temporary
   ## value (a constructor, a literal)? A write to it is seen by nobody.
   var n = loc

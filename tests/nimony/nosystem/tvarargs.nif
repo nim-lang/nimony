@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3637             )
+(.indexat 3273             )
 (stmts@,2,tests/nimony/nosystem/tvarargs.nim
  (type@2,1 :int.0.
   (i 64).
@@ -30,27 +30,12 @@
     (tup 0 "typeOfProc"))
    (efld~C,2 :typeOfIter.0. x . TypeOfMode.0.
     (tup 1 "typeOfIter"))))
- (func@2,7 :dollar`.TypeOfMode.0. x . .
-  (params
-   (param :e.0 . . TypeOfMode.0. .))string.0.sysvq0asl . .
-  (stmts
-   (result@E :result.0 . . string.0.sysvq0asl .)
-   (case@E e.0
-    (of~C,1
-     (ranges typeOfProc.0.)
-     (scope
-      (ret "typeOfProc")))
-    (of~C,2
-     (ranges typeOfIter.0.)
-     (scope
-      (ret "typeOfIter"))))
-   (ret@2,2 result.0)))
  (func@,B :typeof.0.@5
   (typeof). .
   (params@B
    (param@1 :x.0 . .
     (untyped@3).)
-   (param@D :mode.0 . . TypeOfMode.0.~M,~4 typeOfIter.0.@7))
+   (param@D :mode.0 . . TypeOfMode.0.~K,~2 typeOfIter.0.@7))
   (typekind@X
    (typedesc))
   (pragmas@r
@@ -90,7 +75,7 @@
   (pragmas)
   (object@2 .))
  (gvar@4,O :stdout.0. . . File.0.@8 .)
- (proc@,Q :write.0.@5 . . .
+ (func@,Q :write.0.@5 . . .
   (params@A
    (param@1 :f.0 . .
     (mut@3 File.0.@4).)
@@ -98,7 +83,7 @@
     (c@3 8).)). . .
   (stmts@Z
    (discard .)))
- (proc@,R :write.1.@5 . . .
+ (func@,R :write.1.@5 . . .
   (params@A
    (param@1 :f.1 . .
     (mut@3 File.0.@4).)
@@ -115,7 +100,7 @@
    (magic@2 Unpack@7)). .)
  (template@,X :echo.0.@9 x . .
   (params@E
-   (param@5 :vanon.0 . .
+   (param@5 :`vanon.0 . .
     (varargs).)).
   (pragmas@H
    (varargs@2)).
@@ -170,8 +155,7 @@
  (x TypeOfMode.0. 72)
  (x@G,7 typeOfProc.0. 53)
  (x@G,7 typeOfIter.0. 72)
- (x dollar`.TypeOfMode.0. 74)
- (x typeof.0. 365)
+ (x typeof.0. 74)
  (x string.0. 218)
  (x \2B.0. 50)
  (x \2D.0. 170)
@@ -182,4 +166,4 @@
  (h write.1. 154)
  (x unpack.0. 210)
  (x echo.0. 108)
- (h someVar.0. 335))
+ (h someVar.0. 336))

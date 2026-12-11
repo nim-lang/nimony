@@ -1,15 +1,15 @@
 # issue #2612: a `case`/`if` expression whose leading branch ends in `return`.
 import std/syncio
 
-proc p() = discard
+func p() = discard
 
-proc a(c: int32): int =
+func a(c: int32): int =
   case c
   of 0: return 4
   of 2: 3
   else: 6
 
-proc b(c: int32): int =
+func b(c: int32): int =
   case c
   of 0:
     if c < 0: return -1
@@ -17,7 +17,7 @@ proc b(c: int32): int =
     return 3
   else: 4
 
-proc d(c: int32): int =
+func d(c: int32): int =
   if c == 0:
     if c < 0: return -1
     p()

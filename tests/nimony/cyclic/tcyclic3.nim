@@ -4,7 +4,7 @@ import std/syncio
 import deps/mcyc3_dns
 import deps/mcyc3_chan
 
-proc reexported(r: Reader; w: Writer): bool = true
+func reexported(r: Reader; w: Writer): bool = true
 
 echo use()
 echo reexported(Reader(), Writer())

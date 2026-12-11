@@ -26,7 +26,7 @@ const
     ## how often the lowercase form must occur in the scanned comments for an
     ## uppercase word to count as shouted rather than an acronym
 
-proc commentOf(line: string; inBlock, inTriple: var bool): string =
+func commentOf(line: string; inBlock, inTriple: var bool): string =
   ## The part of `line` that is comment. `inBlock` and `inTriple` carry a
   ## `#[ ]#` comment and a `"""` string over to the next line.
   result = ""
@@ -73,7 +73,7 @@ proc commentOf(line: string; inBlock, inTriple: var bool): string =
     else:
       inc i
 
-proc maskCode(s: var string) =
+func maskCode(s: var string) =
   ## Blanks out what is between backticks: code, which may be uppercase.
   var inCode = false
   for i in 0 ..< s.len:
@@ -113,7 +113,7 @@ proc scan(s: var Scan; file: string) =
       let w = c.substr(b[0], b[1])
       s.prose[w] = s.prose.getOrDefault(w, 0) + 1
 
-proc isShouted(s: Scan; w: string): bool =
+func isShouted(s: Scan; w: string): bool =
   ## An uppercase word is shouted English, not an acronym or a placeholder
   ## of a grammar, when the comments also use it as an ordinary word.
   s.prose.getOrDefault(toLowerAscii(w), 0) >= MinProse
@@ -143,7 +143,7 @@ proc main() =
       if s.isShouted(h.word): counts[h.word] = counts.getOrDefault(h.word, 0) + 1
     var all: seq[(int, string)] = @[]
     for w, n in pairs(counts): all.add (n, w)
-    sort all, proc (a, b: (int, string)): int =
+    sort all, func (a, b: (int, string)): int =
       result = cmp(b[0], a[0])
       if result == 0: result = cmp(a[1], b[1])
     for x in all: echo x[0], "\t", x[1]

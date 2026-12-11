@@ -33,7 +33,7 @@ import typenav, nifmodules                 # nifcore MainModule + getType (local
 type
   Token = distinct uint32
 
-proc `==`(a, b: Token): bool {.borrow.}
+func `==`(a, b: Token): bool {.borrow.}
 
 type
   PredefinedToken = enum
@@ -89,8 +89,8 @@ type
 # packed line info; here a StrLit carries its StrId in its own buffer's pool,
 # and line info is a plain NifLineInfo on the cursor.
 proc litId(c: Cursor): StrId {.inline.} = strId(c)
-proc info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
-proc firstSon(c: Cursor): Cursor {.inline.} =
+func info(c: Cursor): NifLineInfo {.inline.} = rawLineInfo(c)
+func firstSon(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 proc toString(c: Cursor; spaces: bool): string =
@@ -141,7 +141,7 @@ proc initGeneratedCode*(m: sink MainModule, flags: set[GenFlag]; bits: int): Gen
       objConstrNeedsType: true, bits: bits)
   fillTokenTable(result.tokens)
 
-proc add*(c: var GeneratedCode; t: PredefinedToken) {.inline.} =
+func add*(c: var GeneratedCode; t: PredefinedToken) {.inline.} =
   c.code.add Token(t)
 
 proc add*(c: var GeneratedCode; s: string) {.inline.} =
@@ -151,10 +151,10 @@ type
   CppFile = object
     buf: string  # write to buffer, then to the file at the end
 
-proc write(f: var CppFile; s: string) = f.buf.add s
-proc write(f: var CppFile; c: char) = f.buf.add c
+func write(f: var CppFile; s: string) = f.buf.add s
+func write(f: var CppFile; c: char) = f.buf.add c
 
-proc writeTokenSeq(f: var CppFile; s: seq[Token]; c: GeneratedCode) =
+func writeTokenSeq(f: var CppFile; s: seq[Token]; c: GeneratedCode) =
   var indent = 0
   for i in 0..<s.len:
     let x = s[i]
@@ -244,7 +244,7 @@ proc genUIntLit(c: var GeneratedCode; i: uint64) =
 
 # Type graph
 
-proc callingConvToStr(cc: CallConv): string =
+func callingConvToStr(cc: CallConv): string =
   case cc
   of NoCallConv: ""
   of Cdecl: "N_CDECL"
@@ -384,7 +384,7 @@ proc parseProcPragmas(c: var GeneratedCode; n: var Cursor): PragmaInfo =
   else:
     error c.m, "expected proc pragmas but got: ", n
 
-proc isBareImportProc(prag: PragmaInfo): bool {.inline.} =
+func isBareImportProc(prag: PragmaInfo): bool {.inline.} =
   ## `importc` proc with neither `header` nor `nodecl`: declared by us, under
   ## its mangled name + `__asm__` label (collision-proof against header
   ## prototypes for the same libc identifier — see `mangleSym`).
@@ -570,7 +570,7 @@ proc genVarInitValue(c: var GeneratedCode; n: var Cursor) =
     genx c, n
     c.add Semicolon
 
-proc hasPragma(n: Cursor; p: LengPragma): bool =
+func hasPragma(n: Cursor; p: LengPragma): bool =
   result = false
   if n.substructureKind == PragmasU:
     var n = n
@@ -864,7 +864,7 @@ proc traverseCode(c: var GeneratedCode; n: var Cursor) =
   else:
     error c.m, "expected `stmts` but got: ", n
 
-proc writeLineDir(f: var CppFile, c: var GeneratedCode) =
+func writeLineDir(f: var CppFile, c: var GeneratedCode) =
   for id in items(c.fileIds):
     let name = "FX_" & $(int id)
     let def = "#define " & name & " \"" & c.m.pool.filenames[id] & "\""
@@ -912,15 +912,16 @@ proc generateCode*(s: var State, inp, outp: string; flags: set[GenFlag]) =
     writeTokenSeq f, c.init, c
     f.write "}\n\n"
 
-  # Always written: the `.c` file is no interface file, its one consumer is
-  # this module's C compiler (doc/internals/ic.md).
-  vfsWrite outp, f.buf
+  # Written only when it changed: every module's Leng interface is an input
+  # of every lengc node, so most runs reproduce the `.c` byte for byte, and
+  # its C compile must not run again for that (doc/internals/ic.md).
+  vfsWriteIfChanged outp, f.buf
 
   if c.headerFile.len > 0:
     let selectHeader = outp.changeFileExt(".h")
     var hbuf = ""
     for x in items(c.headerFile):
       hbuf.add c.tokens[x]
-    vfsWrite selectHeader, hbuf
+    vfsWriteIfChanged selectHeader, hbuf
 
   c.m.closeScope()

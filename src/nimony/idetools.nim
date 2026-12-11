@@ -10,7 +10,7 @@ import ".." / lib / [symparser, nifindexes, tooldirs]
 import semos, programs, typenav, typeprops, decls, nifconfig, nimony_model
 import ".."/gear2/modnames
 
-proc lineInfoMatch*(info, toTrack: NifLineInfo; tokenLen: int): bool =
+func lineInfoMatch*(info, toTrack: NifLineInfo; tokenLen: int): bool =
   let i = info
   let t = toTrack
   if i.file.isValid and t.file.isValid:

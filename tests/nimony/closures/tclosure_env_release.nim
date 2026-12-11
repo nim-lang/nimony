@@ -17,7 +17,7 @@ proc fire(h: Holder) =
   # not at the end of the caller
   h.onEvent()
 
-proc attach(h: var Holder; tag: string) =
+func attach(h: var Holder; tag: string) =
   var res = Resource(name: tag)
   let cb = proc() {.closure.} = touch("event ", res)
   h.onEvent = cb

@@ -31,7 +31,7 @@ proc defaults() =
   echo sumArr(a), " ", sumArr(c), " ", o.x + o.y + o.z, " ", sumArr(o.arr),
        " ", o.f, " ", o.inner.a, " ", o.inner.s.len, " ", o.inner.p == nil
 
-proc zeroTail(s: var seq[Obj]; start: int) =
+func zeroTail(s: var seq[Obj]; start: int) =
   # an all-zero object stored per element: one memset over the range
   var i = start
   while i < s.len:
@@ -57,7 +57,7 @@ proc fillThroughGlobal(n: int) =
   # so they cannot change it and the loop may become a memset
   for i in 0 ..< n: globalBuf[i] = 0
 
-proc u8Loop(): int =
+func u8Loop(): int =
   # `le` up to the type's maximum would never terminate as a loop: such a loop
   # must stay a loop. This one stops at 254.
   var a = default(array[256, uint8])
@@ -65,7 +65,7 @@ proc u8Loop(): int =
   result = 0
   for x in a: result = result + int(x)
 
-proc clearRowTails(m: var array[3, array[4, int]]) =
+func clearRowTails(m: var array[3, array[4, int]]) =
   # a fill loop inside a counted loop: the outer loop's passes ask about the
   # memset row the inner loop became
   for r in 0 ..< 3:

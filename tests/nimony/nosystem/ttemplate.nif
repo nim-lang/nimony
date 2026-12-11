@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 3660             )
+(.indexat 3295             )
 (stmts@,2,tests/nimony/nosystem/ttemplate.nim
  (type@2,1 :int.0.
   (i 64).
@@ -37,27 +37,12 @@
     (tup 0 "typeOfProc"))
    (efld~C,2 :typeOfIter.0. x . TypeOfMode.0.
     (tup 1 "typeOfIter"))))
- (func@2,A :dollar`.TypeOfMode.0. x . .
-  (params
-   (param :e.0 . . TypeOfMode.0. .))string.0.sysvq0asl . .
-  (stmts
-   (result@E :result.0 . . string.0.sysvq0asl .)
-   (case@E e.0
-    (of~C,1
-     (ranges typeOfProc.0.)
-     (scope
-      (ret "typeOfProc")))
-    (of~C,2
-     (ranges typeOfIter.0.)
-     (scope
-      (ret "typeOfIter"))))
-   (ret@2,2 result.0)))
  (proc@,E :typeof.0.@5
   (typeof). .
   (params@B
    (param@1 :x.0 . .
     (untyped@3).)
-   (param@D :mode.0 . . TypeOfMode.0.~M,~4 typeOfIter.0.@7))
+   (param@D :mode.0 . . TypeOfMode.0.~K,~2 typeOfIter.0.@7))
   (typekind@X
    (typedesc))
   (pragmas@r
@@ -94,24 +79,24 @@
   (stmts@W
    (add@2
     (i~I,~2 64)x.2~2 y.1@2)))
- (proc@,Y :foo.0.@5 . . .
+ (func@,Y :foo.0.@5 . . .
   (params@8
    (param@1 :x.3 . .
     (i@3 64).)
    (param@9 :y.2 . . string.0.sysvq0asl .))
   (i@L 64).@L .
   (stmts@2,1
-   (result@4 :result.1 . .
+   (result@4 :result.0 . .
     (i@A,~5 64).@A,~5)
    (var@4 :x.5 . . string.0.sysvq0asl "abc"@4)
-   (asgn@7,1 result.1
+   (asgn@7,1 result.0
     (add@P,~4
      (i~I,~2 64)4~I,4
      (add
       (i~I,~2 64)2~A,4 89~7,4)))
    (asgn@2,2 x.5 "34"@2)
-   (ret@4,2 result.1)))
- (proc@,d :overloaded.0.@5 . . .
+   (ret@4,2 result.0)))
+ (func@,d :overloaded.0.@5 . . .
   (params@F). . .
   (stmts@2,1
    (let@C :someInt.0~8 .
@@ -170,8 +155,7 @@
  (x TypeOfMode.0. 72)
  (x@G,A typeOfProc.0. 53)
  (x@G,A typeOfIter.0. 72)
- (x dollar`.TypeOfMode.0. 74)
- (x typeof.0. 365)
+ (x typeof.0. 74)
  (x string.0. 218)
  (h MyGeneric.0. 50)
  (h@B,K T.2. 43)

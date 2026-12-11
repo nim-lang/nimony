@@ -29,23 +29,23 @@ const
 
 # ---- Debug metadata infrastructure -----------------------------------
 
-proc addMetadata(c: var LLVMCode; node: string): int =
+func addMetadata(c: var LLVMCode; node: string): int =
   ## Add a metadata node, return its ID.
   result = c.debug.nextMetadataId
   c.debug.metadata.add node
   inc c.debug.nextMetadataId
 
-proc initDebugInfo(c: var LLVMCode; filename: string) =
+func initDebugInfo(c: var LLVMCode; filename: string) =
   ## Debug metadata is initialized lazily: the first call to
   ## ``getOrCreateDIFile`` creates the DICompileUnit using the first
   ## real source file as its file reference.
   discard
 
-proc bitsFromLLVMType(typ: LLType; defaultBits: int): int =
+func bitsFromLLVMType(typ: LLType; defaultBits: int): int =
   if typ != nil and typ.kind == llInt: typ.intBits
   else: defaultBits
 
-proc genDIBasicType(c: var LLVMCode; name: string; sizeBits,
+func genDIBasicType(c: var LLVMCode; name: string; sizeBits,
     encoding: int): int =
   ## Get or create a DIBasicType metadata node. Cached by name+size+encoding.
   let key = name & ":" & $sizeBits & ":" & $encoding
@@ -110,7 +110,7 @@ proc dbgLocationId(c: var LLVMCode; info: NifLineInfo): int =
 
   # The call site: the location this expansion was written at, in the enclosing
   # proc. Everything the chain builds hangs off it.
-  proc scopeInProc(c: var LLVMCode; fileId: int): int =
+  func scopeInProc(c: var LLVMCode; fileId: int): int =
     if fileId == c.currentProc.subprogramFileId:
       c.currentProc.subprogramId
     else:
@@ -211,7 +211,7 @@ proc createSubprogram(c: var LLVMCode; name: string; info: NifLineInfo): int =
   # placeholder (content replaced later by finalizeSubprogram)
   result = c.addMetadata("")
 
-proc finalizeSubprogram(c: var LLVMCode; spId: int;
+func finalizeSubprogram(c: var LLVMCode; spId: int;
                          paramDITypes, retainedNodes: seq[int]) =
   if spId == 0: return
   let fid = c.currentProc.subprogramFileId
@@ -580,7 +580,7 @@ proc branchName(c: var LLVMCode; b: UnionBranch; selectorType: Cursor): string =
         result = enumFieldName(c, selectorType, int64(uintVal(v)))
     while r.hasMore: skip r
 
-proc diElemsList(members: seq[int]): string =
+func diElemsList(members: seq[int]): string =
   result = ""
   for i, m in members:
     if i > 0: result.add ", "

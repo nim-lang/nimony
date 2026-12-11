@@ -53,7 +53,7 @@ proc genBorrowedProcBody*(c: var SemContext; fn: StrId; signature: Cursor; info:
       let param = asLocal(n)
       if isParamLike(param.kind) and param.name.isSymbolDef:
         var isDistinct = false
-        let destType = skipDistinct(param.typ, isDistinct)
+        let destType = distinctBase(param.typ, isDistinct)
         if isDistinct:
           result.addParLe(DconvX, info)
           result.copyTree destType

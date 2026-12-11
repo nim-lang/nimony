@@ -145,7 +145,7 @@ type
 
 proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: var EnumTypeState)
 
-proc sizeToBaseType(c: var SemContext; size: int): Cursor =
+func sizeToBaseType(c: var SemContext; size: int): Cursor =
   ## Maps a `{.size: X.}` value in bytes to the corresponding integer type.
   ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64.
   case size
@@ -159,10 +159,7 @@ proc semEnumType(c: var SemContext; dest: var TokenBuf; n: var Cursor; enumType:
   let start = dest.len
   dest.takeInto n:
     let baseTypeStart = dest.len
-    if n.isDotToken:
-      wantDot c, dest, n
-    else:
-      takeTree dest, n
+    takeTree dest, n
     let magicToken = dest[beforeExportMarker]
     var state = EnumTypeState(enumType: enumType, thisValue: createXint(0'i64), hasHole: false,
       isBoolType: magicToken.isTagLit and globalTags.tags[magicToken.tagId] == $BoolT,
@@ -252,11 +249,19 @@ proc semOneConceptParent(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       c.buildErr dest, info, "concept can only inherit from other concepts"
     return
   dest.shrink before
+  # a parent declared later in the section is checked first; one still in
+  # progress inherits, directly or not, from this concept
+  if ps == ownerSym or
+      loadSymWithPhase(c, ps, SemcheckSignatures).status != LacksNothing and
+        ensurePhase(ps, SemcheckSignatures) == PhaseCycle:
+    hadError = true
+    c.buildErr dest, info, "concept inheritance cycle detected"
+    return
   if not isConceptSym(ps):
     hadError = true
     c.buildErr dest, info, "concept can only inherit from other concepts, got: " & typeToString(parentType)
     return
-  if ps == ownerSym or conceptExtends(ps, ownerSym):
+  if conceptExtends(ps, ownerSym):
     hadError = true
     c.buildErr dest, info, "concept inheritance cycle detected"
     return
@@ -274,13 +279,19 @@ proc semConceptParents(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     takeTree dest, n
     return false
   var parents: seq[ConceptParent] = @[]
-  if n.exprKind == ParX:
-    n.into ParX:
+  # `(and A B)` is the list this proc emits for several parents; a generic
+  # concept's instance is checked again from that form
+  if n.exprKind == ParX or n.typeKind == AndT:
+    n.into:
       while n.hasMore:
-        semOneConceptParent c, dest, n, ownerSym, parents, hadError
+        # the first refused parent's `(err)` takes the slot
+        if hadError: skip n
+        else: semOneConceptParent c, dest, n, ownerSym, parents, hadError
   else:
     semOneConceptParent c, dest, n, ownerSym, parents, hadError
-  if parents.len == 0:
+  if hadError:
+    discard "the slot is that error"
+  elif parents.len == 0:
     dest.addDotToken()
   elif parents.len == 1:
     dest.add parents[0].body
@@ -295,29 +306,31 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   let conceptStart = dest.len
   dest.takeInto n:
     # Nifler layout: `(concept S0 S1 Parents Body)` with two reserved slots.
-    wantDot c, dest, n
-    wantDot c, dest, n
+    wantDot c, dest, n, "a concept has no parameters; use `Self` for the checked type"
+    wantDot c, dest, n, "a concept cannot have pragmas"
     var parentsFailed = false
     let hasParents = semConceptParents(c, dest, n, ownerSym, parentsFailed)
-    if n.symKind == TypevarY:
-      let selfStart = dest.len
-      takeTree dest, n
-      # Generic instantiations copy Self from the concept body; publish it so
-      # requirement signatures can resolve the instantiated Self sym.
-      var selfNode = cursorAt(dest, selfStart)
-      inc selfNode
-      if selfNode.isSymbolDef:
-        publish c, dest, selfNode.symId, selfStart
-    else:
-      declareConceptSelf c, dest, n.info
-    let bodyInfo = n.info
-    if n.stmtKind == StmtsS:
-      var hasLocalReqs = false
-      dest.takeInto n:
-        let oldScopeKind = c.currentScope.kind
-        withNewScope c:
-          # make syms of routines in toplevel concept also toplevel:
-          c.currentScope.kind = oldScopeKind
+    let oldScopeKind = c.currentScope.kind
+    # `Self` is this concept's own: in the section's scope a later concept's
+    # requirements would resolve to it
+    withNewScope c:
+      # make syms of routines in toplevel concept also toplevel:
+      c.currentScope.kind = oldScopeKind
+      if n.symKind == TypevarY:
+        let selfStart = dest.len
+        takeTree dest, n
+        # Generic instantiations copy Self from the concept body; publish it so
+        # requirement signatures can resolve the instantiated Self sym.
+        var selfNode = cursorAt(dest, selfStart)
+        inc selfNode
+        if selfNode.isSymbolDef:
+          publish c, dest, selfNode.symId, selfStart
+      else:
+        declareConceptSelf c, dest, n.info
+      let bodyInfo = n.info
+      if n.stmtKind == StmtsS:
+        var hasLocalReqs = false
+        dest.takeInto n:
           while n.hasMore:
             let k = n.symKind
             if k in RoutineKinds:
@@ -330,20 +343,19 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
             else:
               buildErr c, dest, n.info, "illformed AST inside concept: " & asNimCode(n)
               skip n
-      if not hasParents and not hasLocalReqs and not parentsFailed:
-        c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
-    elif n.isDotToken:
-      skip n
-      if not hasParents:
-        # a broken parent list already reported its own error; don't pile on
-        if not parentsFailed:
+        if not hasParents and not hasLocalReqs and not parentsFailed:
+          c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
+      elif n.isDotToken:
+        skip n
+        if hasParents or parentsFailed:
+          # a broken parent list already reported its own error; don't pile on
+          dest.addParLe(StmtsS, bodyInfo)
+          dest.addParRi()
+        else:
           c.buildErr dest, bodyInfo, "concept must declare at least one requirement or inherit from another concept"
       else:
-        dest.addParLe(StmtsS, bodyInfo)
-        dest.addParRi()
-    else:
-      bug "(stmts) or empty body expected, but got: ", n
-      skip n
+        bug "(stmts) or empty body expected, but got: ", n
+        skip n
   onConceptDeclSem(c, ownerSym, dest, conceptStart)
 
 proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =
@@ -433,6 +445,16 @@ proc addRangeValues(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   addRangeBound c, dest, n
   addRangeBound c, dest, n
 
+proc rangeBase(t: TypeCursor): TypeCursor =
+  ## The base type for a range with bounds of type `t`: a range of a subrange
+  ## (`range[R(1)..R(3)]`) is carved out of R's base. Follows plain aliases.
+  var body = t
+  while body.isSymbol:
+    let s = tryLoadSym(body.symId)
+    if s.status != LacksNothing or s.decl.symKind != TypeY: return t
+    body = asTypeDecl(s.decl).body
+  result = if body.typeKind == RangetypeT: body.childCursor else: t
+
 proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
   let callStart = n # call tag
   n = sub(n)
@@ -451,7 +473,7 @@ proc semRangeTypeFromExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; 
   swap c.phase, phase
   n = it.n
   # insert base type:
-  dest.addSubtree it.typ
+  dest.addSubtree rangeBase(it.typ)
   var values = cursorAt(valuesBuf, 0)
   addRangeValues c, dest, values
   dest.addParRi(n.endInfo)
@@ -545,7 +567,11 @@ proc semMagicInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: 
   var m = cursorAt(typeBuf, 0)
   semLocalTypeImpl c, dest, m, InLocalDecl
 
-proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = InLocalDecl) =
+proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                   context: TypeDeclContext; open: var OpenInvoke; allowWildcards: bool) =
+  ## `allowWildcards`: `n` is a constructor's type, whose arguments written `_`
+  ## the constructor infers from its fields; when there is one, `dest` gets
+  ## the bare generic type and `open` the arguments that were written.
   let typeStart = dest.len
   let info = n.info
   dest.addParLe(n.cursorTagId, n.info) # copy `at`
@@ -597,11 +623,17 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   let beforeArgs = dest.len
   var argErr = ""
   var argErrInfo = info
+  var hasWildcard = false
   if ok:
     for (v, kind, elemType) in genericParams(headId):
       inc paramCount
       if n.hasMore:
         inc argCount
+        if allowWildcards and n.isIdent and pool.strings[n.strId] == "_":
+          # left open: the constructor's fields determine it
+          hasWildcard = true
+          inc n
+          continue
         let argInfo = n.info
         var argBuf = createTokenBuf(16)
         semLocalTypeImpl c, argBuf, n, AllowValues
@@ -652,6 +684,17 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
   if argErr.len > 0:
     dest.shrink typeStart
     c.buildErr dest, argErrInfo, argErr
+    return
+  if hasWildcard:
+    # No instance without every argument; the constructor completes it:
+    open.head = headId
+    for (v, _, _) in genericParams(headId):
+      if m.inferred.hasKey(v):
+        var argBuf = createTokenBuf(8)
+        argBuf.addSubtree m.inferred.getOrQuit(v)
+        open.written[v] = typeToCursor(c, argBuf, 0)
+    dest.shrink typeStart
+    dest.addSymUse(headId, info)
     return
 
   if isConcrete or
@@ -706,6 +749,18 @@ proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = I
       sym.name = targetSym
     assert sym.name != SymId(0)
     semTypeSym c, dest, sym, info, typeStart, context
+
+proc semInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor; context = InLocalDecl) =
+  var open = OpenInvoke()
+  semInvokeImpl c, dest, n, context, open, allowWildcards = false
+
+proc semConstrInvoke(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                     open: var OpenInvoke): TypeCursor =
+  ## The type `T[A, B]` of a constructor `T[A, B](...)` or `T[A, B].Branch(...)`,
+  ## which may write `_` for an argument; see `OpenInvoke`.
+  let insertPos = dest.len
+  semInvokeImpl c, dest, n, InInvokeHead, open, allowWildcards = true
+  result = typeToCursor(c, dest, insertPos)
 
 proc isSymbolicLength(n: Cursor): bool =
   ## In an `array` index slot that still mentions generic parameters, tell a
@@ -817,7 +872,9 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
 
 proc semRangeType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: TypeDeclContext) =
   dest.takeInto n:
-    semLocalTypeImpl c, dest, n, InLocalDecl
+    var baseBuf = createTokenBuf(4)
+    semLocalTypeImpl c, baseBuf, n, InLocalDecl
+    dest.addSubtree rangeBase(cursorAt(baseBuf, 0))
     var valuesBuf = createTokenBuf(4)
     semLocalTypeImpl c, valuesBuf, n, AllowValues
     semLocalTypeImpl c, valuesBuf, n, AllowValues
@@ -904,7 +961,7 @@ proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; con
   else:
     dest.shrink before
 
-proc isPointerTypeClass(n: Cursor): bool {.inline.} =
+func isPointerTypeClass(n: Cursor): bool {.inline.} =
   result = n.typeKind == TypekindT and
     n.childCursor.typeKind in {RefT, PtrT, PointerT, CstringT, ProctypeT}
 
@@ -1278,6 +1335,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # A routine declaration in a type slot (`seq[typeof(cl)]` for
       # `let cl = proc ...`) stands for its type: write that type, as
       # `semExprSym` does for a routine symbol, so checking it again is a no-op.
+      let typeStart = dest.len
       if isTypeForm: dest.addParLe(n.cursorTagId, n.info)
       elif tk == IteratorT and hasPragma(asRoutine(n).pragmas, ClosureP):
         dest.addParLe(ItertypeT, n.info)
@@ -1355,11 +1413,15 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       c.closeScope()
       if hasNilSuffix:
         skip n
-      if crucial.hasVarargs.isValid:
+      let varargsIter = readonlyCursorAt(dest, typeStart).typeKind == ItertypeT and crucial.hasVarargs.isValid
+      if crucial.hasVarargs.isValid and not varargsIter:
         # while the routine tree is still open — see `addVarargsParameter`
         addVarargsParameter c, dest, beforeParams, crucial.hasVarargs
       dest.addParRi(n.endInfo)
       n = routineStart; skip n
+      if varargsIter:
+        dest.shrink typeStart
+        c.buildErr dest, crucial.hasVarargs, "`varargs` pragma is only allowed on procs, proc types and templates"
     of InvokeT:
       semInvoke c, dest, n, context
     of PluginCallT:

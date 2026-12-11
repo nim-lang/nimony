@@ -1,7 +1,7 @@
 import std/assertions
 # issue #703
 
-proc main() =
+func main() =
   for i in 0 ..< 1:
     # Compile
     while true: discard i

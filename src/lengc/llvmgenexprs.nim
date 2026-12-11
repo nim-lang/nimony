@@ -11,10 +11,10 @@
 # Generates LLVM IR for expressions. Each expression returns an LLValue
 # and may emit LLInstr instructions to the current block.
 
-proc zeroVal(typ: LLType): LLValue {.inline.} =
+func zeroVal(typ: LLType): LLValue {.inline.} =
   if typ != nil and typ.kind == llPtr: llNull(typ) else: llIntTextC("0", typ)
 
-proc isFloatType(t: LLType): bool {.inline.} =
+func isFloatType(t: LLType): bool {.inline.} =
   t != nil and t.kind == llFloat
 
 proc scalarTypeKind(c: var LLVMCode; typ: Cursor): LengType =
@@ -143,10 +143,10 @@ proc getExternName(c: var LLVMCode; s: SymId): string =
   else:
     result = ""
 
-proc memoryOrderToLLVM(val: LLValue): LLAtomicOrdering =
+func memoryOrderToLLVM(val: LLValue): LLAtomicOrdering =
   result = llaoSeqCst
 
-proc atomicAlign(c: var LLVMCode; typ: LLType): int {.inline.} =
+func atomicAlign(c: var LLVMCode; typ: LLType): int {.inline.} =
   if typ == nil: c.bits div 8
   elif typ.kind == llPtr: c.bits div 8
   elif typ.kind == llInt:
@@ -158,7 +158,7 @@ proc atomicAlign(c: var LLVMCode; typ: LLType): int {.inline.} =
     else: c.bits div 8
   else: c.bits div 8
 
-proc declareExtern(c: var LLVMCode; e: LLExternDecl) =
+func declareExtern(c: var LLVMCode; e: LLExternDecl) =
   if e.name notin c.declaredExterns:
     c.declaredExterns.incl e.name
     c.module.externs.add e
@@ -316,7 +316,7 @@ proc genAtomicCall(c: var LLVMCode; externName: string; args: seq[LLValue];
                      callRetType: retType, callArgs: args)
       result = res
 
-proc sizeToI64(c: var LLVMCode; v: LLValue): LLValue =
+func sizeToI64(c: var LLVMCode; v: LLValue): LLValue =
   ## The `llvm.mem*` intrinsics take an `i64` length; a Leng size expression
   ## is whatever integer the target's `int` is. Sizes are never negative, so a
   ## narrower one zero-extends.
@@ -403,7 +403,7 @@ const
     "__builtin_expect"
   ]
 
-proc genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
+func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
     retType: LLType; result: var LLValue) =
   let isI32 = retType.kind == llInt and retType.intBits == 32
   template callIntrinsic(iname: string; rtype: LLType): LLValue =
@@ -609,16 +609,16 @@ proc genCallLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
 proc genCallExprLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   genCallLLVM(c, n, result)
 
-proc isLengInt(tk: LengType): bool {.inline.} =
+func isLengInt(tk: LengType): bool {.inline.} =
   tk in {IT, UT, CT, BoolT, EnumT}
 
-proc isLengFloat(tk: LengType): bool {.inline.} =
+func isLengFloat(tk: LengType): bool {.inline.} =
   tk == FT
 
-proc isLengPtr(tk: LengType): bool {.inline.} =
+func isLengPtr(tk: LengType): bool {.inline.} =
   tk in {PtrT, AptrT, ProctypeT}
 
-proc wrapInt(x: uint64; bits: int; unsigned: bool): uint64 =
+func wrapInt(x: uint64; bits: int; unsigned: bool): uint64 =
   ## `x` truncated to `bits`, then zero- or sign-extended back to 64 bits.
   result = x
   if bits < 64:
@@ -626,7 +626,7 @@ proc wrapInt(x: uint64; bits: int; unsigned: bool): uint64 =
     if unsigned or ((x shr (bits - 1)) and 1'u64) == 0'u64: result = x and mask
     else: result = x or not mask
 
-proc foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
+func foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
                   destTyp: LLType; destUnsigned: bool): LLValue =
   ## The decimal integer constant `text` of a `srcBits` wide type, converted to
   ## `destTyp` as `trunc`, `zext` or `sext` would convert it.
@@ -799,7 +799,10 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
     genLvalueLLVM(c, n, obj)
     fldSym = n.symId
     skip n
-    if n.kind == IntLit:
+    # A `dot` only carries an inheritance depth when it has one. After the
+    # field symbol the bounded scope can be empty, so do not read `kind`
+    # past it: the next tree's literal would be mistaken for a depth.
+    if n.hasMore and n.kind == IntLit:
       inhDepth = int(intVal(n))
       inc n
     while n.hasMore: skip n
@@ -819,7 +822,7 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
       gepType = genTypeLLVMReadOnly(c, curType)
   result = genFieldPtrLLVM(c, curBody, fldSym, gepType, gepTarget).withType(c.prim.ptrT)
 
-proc isAddressableExpr(n: Cursor): bool {.inline.} =
+func isAddressableExpr(n: Cursor): bool {.inline.} =
   ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
   ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
   case n.exprKind

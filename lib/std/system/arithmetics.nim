@@ -177,6 +177,53 @@ func `mod`*(x, y: uint32): uint32 {.magic: "ModU", noSideEffect.}
 func `mod`*(x, y: uint64): uint64 {.magic: "ModU", noSideEffect.}
   ## Unsigned remainder.
 
+# wraparound operations on signed integers, treated as unsigned:
+
+func `+%`*(x, y: int8): int8 {.inline.} = cast[int8](cast[uint8](x) + cast[uint8](y))
+func `+%`*(x, y: int16): int16 {.inline.} = cast[int16](cast[uint16](x) + cast[uint16](y))
+func `+%`*(x, y: int32): int32 {.inline.} = cast[int32](cast[uint32](x) + cast[uint32](y))
+func `+%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) + cast[uint64](y))
+  ## Treats `x` and `y` as unsigned and adds them.
+  ##
+  ## The result is truncated to fit into the result.
+  ## This implements modulo arithmetic. No overflow errors are possible.
+
+func `-%`*(x, y: int8): int8 {.inline.} = cast[int8](cast[uint8](x) - cast[uint8](y))
+func `-%`*(x, y: int16): int16 {.inline.} = cast[int16](cast[uint16](x) - cast[uint16](y))
+func `-%`*(x, y: int32): int32 {.inline.} = cast[int32](cast[uint32](x) - cast[uint32](y))
+func `-%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) - cast[uint64](y))
+  ## Treats `x` and `y` as unsigned and subtracts them.
+  ##
+  ## The result is truncated to fit into the result.
+  ## This implements modulo arithmetic. No overflow errors are possible.
+
+func `*%`*(x, y: int8): int8 {.inline.} = cast[int8](cast[uint8](x) * cast[uint8](y))
+func `*%`*(x, y: int16): int16 {.inline.} = cast[int16](cast[uint16](x) * cast[uint16](y))
+func `*%`*(x, y: int32): int32 {.inline.} = cast[int32](cast[uint32](x) * cast[uint32](y))
+func `*%`*(x, y: int64): int64 {.inline.} = cast[int64](cast[uint64](x) * cast[uint64](y))
+  ## Treats `x` and `y` as unsigned and multiplies them.
+  ##
+  ## The result is truncated to fit into the result.
+  ## This implements modulo arithmetic. No overflow errors are possible.
+
+template `/%`*(x, y: int8): int8 = cast[int8](cast[uint8](x) div cast[uint8](y))
+template `/%`*(x, y: int16): int16 = cast[int16](cast[uint16](x) div cast[uint16](y))
+template `/%`*(x, y: int32): int32 = cast[int32](cast[uint32](x) div cast[uint32](y))
+template `/%`*(x, y: int64): int64 = cast[int64](cast[uint64](x) div cast[uint64](y))
+  ## Treats `x` and `y` as unsigned and divides them.
+  ##
+  ## The result is truncated to fit into the result.
+  ## This implements modulo arithmetic. No overflow errors are possible.
+
+template `%%`*(x, y: int8): int8 = cast[int8](cast[uint8](x) mod cast[uint8](y))
+template `%%`*(x, y: int16): int16 = cast[int16](cast[uint16](x) mod cast[uint16](y))
+template `%%`*(x, y: int32): int32 = cast[int32](cast[uint32](x) mod cast[uint32](y))
+template `%%`*(x, y: int64): int64 = cast[int64](cast[uint64](x) mod cast[uint64](y))
+  ## Treats `x` and `y` as unsigned and compute the modulo of `x` and `y`.
+  ##
+  ## The result is truncated to fit into the result.
+  ## This implements modulo arithmetic. No overflow errors are possible.
+
 # floating point operations:
 template `+`*(x: float32): float32 = x
 func `-`*(x: float32): float32 {.magic: "UnaryMinusF64", noSideEffect.}

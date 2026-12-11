@@ -18,7 +18,7 @@ template res(t: ExprKind | StmtKind | TypeKind; bits = 0): (string, int) = ($t, 
 const
   TypedMagic* = -3
 
-proc magicToTag*(m: string; bits: int): (string, int) =
+func magicToTag*(m: string; bits: int): (string, int) =
   case m
   of "Defined": res DefinedX
   of "Declared": res DeclaredX
@@ -132,7 +132,10 @@ proc magicToTag*(m: string; bits: int): (string, int) =
   of "Fields": res FieldsX, TypedMagic
   of "FieldPairs": res FieldpairsX, TypedMagic
   of "Of": res InstanceofX
-  of "ProcCall": res ProccallX
+  of "ProcCall":
+    # the literal marks the magic's input `(proccall 1 (call F A*))`: without
+    # it, that is shaped like `semProccall`'s own output `(proccall F A*)`
+    res ProccallX, 1
   of "InternalTypeName": res InternalTypeNameX
   of "InternalFieldPairs": res InternalFieldPairsX, TypedMagic
   of "OrdinalEnum": res EnumT

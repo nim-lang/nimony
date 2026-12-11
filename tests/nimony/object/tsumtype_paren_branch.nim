@@ -11,9 +11,9 @@ type
     of Bad:
       code: int
 
-proc f(x: int): int = x + 1
+func f(x: int): int = x + 1
 
-proc pick(r: R): int =
+func pick(r: R): int =
   var t = 0
   (case r
    of Ok(v): t = f(f(v))

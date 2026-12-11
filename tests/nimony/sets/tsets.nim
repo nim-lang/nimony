@@ -36,12 +36,12 @@ block:
   assert card(sss) == 26
 
 block:
-  proc test() =
+  func test() =
     discard {'a'}
 
 # issue #1459
 block:
-  proc foo: char = 'a'
+  func foo: char = 'a'
   var x: set[char] = {}
   x.incl foo()
 

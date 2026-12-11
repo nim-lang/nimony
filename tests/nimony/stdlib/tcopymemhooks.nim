@@ -17,7 +17,7 @@ proc `=copy`(dst: var WithCopy; src: WithCopy) {.sideEffect.} =
     inc copies
   dst.x = src.x
 
-proc `=dup`(src: WithDup): WithDup = WithDup(x: src.x)
+func `=dup`(src: WithDup): WithDup = WithDup(x: src.x)
 
 proc copyValue[T](dst: var T; src: T) =
   when supportsCopyMem(T):

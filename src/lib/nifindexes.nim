@@ -25,13 +25,13 @@ include compat2
 
 from nifcoreparse import parse
 
-proc entryKind(tag: TagId): NifIndexKind =
+func entryKind(tag: TagId): NifIndexKind =
   if rawTagIsNifIndexKind(cast[TagEnum](tag)):
     result = cast[NifIndexKind](tag)
   else:
     result = NoIndexTag
 
-proc isImportant(s: string): bool =
+func isImportant(s: string): bool =
   var c = 0
   for ch in s:
     if ch == '.': inc c

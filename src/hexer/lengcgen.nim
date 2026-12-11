@@ -75,7 +75,7 @@ type
   GenPragmas = object
     opened: bool
 
-proc openGenPragmas(): GenPragmas = GenPragmas(opened: false)
+func openGenPragmas(): GenPragmas = GenPragmas(opened: false)
 
 proc maybeOpen(dest: var TokenBuf; g: var GenPragmas; info: NifLineInfo) {.inline.} =
   if not g.opened:
@@ -123,7 +123,7 @@ proc trListMember(c: var EContext; dest: var TokenBuf; n: var Cursor;
   else: trStmt c, dest, n, mode
 
 proc trLocal(c: var EContext; dest: var TokenBuf; n: var Cursor; tag: SymKind; mode: TraverseMode; renameTo: SymId; constRef = false)
-proc getCompilerProc(c: var EContext; name: string; isInline=false): string
+func getCompilerProc(c: var EContext; name: string; isInline=false): string
 
 type
   TypeFlag = enum
@@ -180,7 +180,7 @@ proc trApplication(c: var EContext; dest: var TokenBuf; n: var Cursor) =
       trExpr c, dest, n
     dest.addParRi(n.endInfo)
 
-proc externKind(p: CollectedPragmas): string =
+func externKind(p: CollectedPragmas): string =
   if ImportcP in p.flags:
     result = "importc"
   elif ImportcppP in p.flags:
@@ -587,7 +587,7 @@ proc trObjFields(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[
         ForcallU, DeferexpansionU, NeedtypesU, NoSub:
       error "illformed AST inside object: ", n
 
-proc pointerTag(n: Cursor): string =
+func pointerTag(n: Cursor): string =
   ## Which Leng pointer a `ptr`/`var`/`lent` node becomes: `aptr` when it points at
   ## an `UncheckedArray[T]`, `ptr` otherwise.
   ##
@@ -675,7 +675,7 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
       dest.addParLe(pointerTag(n), n.info)
       let ptrStart = n
       n = sub(n)
-      if isViewType(n):
+      if varIsTheView(n):
         dest.shrink ptrPos # remove the "ptr" again
         trType c, dest, n, {}
         n = ptrStart; skip n
@@ -693,10 +693,12 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
     of RefT:
       trAsNamedType c, dest, n
     of ArrayT, RoutineTypes:
-      if IsNodecl in flags:
+      if IsNodecl notin flags:
+        trAsNamedType c, dest, n
+      elif n.typeKind == ArrayT:
         trArrayBody c, dest, n
       else:
-        trAsNamedType c, dest, n
+        trProcTypeBody c, dest, n
     of RangetypeT:
       # skip to base type
       n.into:
@@ -946,7 +948,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
           of NodeclP, SelectanyP, ThreadvarP, DiscardableP, NoreturnP,
              VarargsP, NoSideEffectP, NodestroyP, LiftedP, BycopyP, ByrefP,
              InlineP, NoinlineP, AlwaysInlineP, NoinitP, InjectP, GensymP, DirtyP,
-             UntypedP, ViewP,
+             UntypedP, ViewP, HasViewP,
              InheritableP, PureP, AcyclicP, ClosureP, PackedP, UnionP, IncompleteStructP,
              EstablishesBorrowP, ReadonlyViewP:
             result.flags.incl pk
@@ -984,7 +986,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
              IntdefineP, BooldefineP, StrdefineP:
             skip n
           of BuildP, BundleP, CompileP, LinkP, EmitP, PushP, PopP, PassLP, PassCP, CallConvP,
-             EnableTraceP:
+             EnableTraceP, LinearObligationP:
             bug "unreachable"
           of GlobalP:
             bug "`.global` reached lengcgen; xelim moves such a variable to module scope and drops the pragma"
@@ -1244,7 +1246,7 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
   else:
     dest.add dst
 
-proc strLitHash(s: string): uint64 =
+func strLitHash(s: string): uint64 =
   ## FNV-1a. Not `hashes.hash`: host Nim and Nimony hash strings differently,
   ## so a hexer built by either named the same literal differently — two caches
   ## could not be mixed, and `boot` through the C back end reached its fixed
@@ -1546,7 +1548,7 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
     trExpr(c, dest, n)
     takeParRi dest, n, convStart
 
-proc isSimpleLiteral(nb: var Cursor): bool =
+func isSimpleLiteral(nb: var Cursor): bool =
   case nb.kind
   of IntLit, UIntLit, FloatLit, CharLit, StrLit, DotToken:
     result = true
@@ -1587,7 +1589,7 @@ proc isSimpleLiteral(nb: var Cursor): bool =
         InternalFieldPairsX, FailedX, IsX, EnvpX, KvX, ToClosureX, PluginCallX, NoExpr:
       result = false
 
-proc getCompilerProc(c: var EContext; name: string; isInline=false): string =
+func getCompilerProc(c: var EContext; name: string; isInline=false): string =
   result = name & ".0." & SystemModuleSuffix
 
 proc trArrAt(c: var EContext; dest: var TokenBuf; n: var Cursor) =
@@ -2135,10 +2137,10 @@ const
   RotateMaxPreTokens = 48
     ## The same for the statements that compute it (`PRE` in `rotateLoop`).
 
-proc isTag(n: Cursor; t: TagEnum): bool {.inline.} =
+func isTag(n: Cursor; t: TagEnum): bool {.inline.} =
   n.hasMore and n.kind == TagLit and n.cursorTagId == TagId(t)
 
-proc peelSingle(n: Cursor): Cursor =
+func peelSingle(n: Cursor): Cursor =
   ## Through `(stmts X)`/`(scope X)` wrappers with exactly one child.
   result = n
   while result.isTag(StmtsTagId) or result.isTag(ScopeTagId):
@@ -2149,7 +2151,7 @@ proc peelSingle(n: Cursor): Cursor =
     if it.hasMore: return
     result = only
 
-proc rotatableCond(n: Cursor; budget: var int): bool =
+func rotatableCond(n: Cursor; budget: var int): bool =
   ## `(continue X)`'s condition: no call, no write, no flag read. A load is
   ## fine: the rotated loop evaluates `X` exactly as often as before.
   dec budget
@@ -2236,7 +2238,7 @@ proc jumpsInto(n: Cursor; labels: HashSet[SymId]): bool =
     result = jumpsInto(it, labels)
     skip it
 
-proc flattenStmts(n: Cursor; dest: var seq[Cursor]) =
+func flattenStmts(n: Cursor; dest: var seq[Cursor]) =
   ## `n`, or its children when it is a `(stmts …)`: a `stmts` wrapper is no
   ## scope, so what it declares is as visible as its siblings' declarations.
   if n.isTag(StmtsTagId):
@@ -2247,7 +2249,7 @@ proc flattenStmts(n: Cursor; dest: var seq[Cursor]) =
   else:
     dest.add n
 
-proc subtreeTokens(n: Cursor): int =
+func subtreeTokens(n: Cursor): int =
   result = 1
   if n.hasMore and n.kind == TagLit:
     var it = n.childCursor
@@ -2671,7 +2673,7 @@ proc makeOutput(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo): Tok
   # Close the stmts wrapper
   result.addParRi()
 
-proc libCandidates(s: string; dest: var seq[string]) =
+func libCandidates(s: string; dest: var seq[string]) =
   ## Expand a dynlib name pattern like "libX11.so(|.6)" into the concrete
   ## candidate names to try, mirroring Nim's `system/dynlib.libCandidates`.
   ## A single `(a|b|...)` group is expanded here; recursion handles any
@@ -2796,7 +2798,7 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
       initDest.addParRi()   # close asgn
   c.dynlibs = move dynlibs
 
-proc initProcName(moduleSuffix: string): string =
+func initProcName(moduleSuffix: string): string =
   "`ini.0." & moduleSuffix
 
 proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; importedSuffixes: seq[string]) =
@@ -3074,8 +3076,15 @@ proc genMainProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
     dest.addParRi() # call
   # (ret programResult) — unreachable on the native path (`cExit` is
   # noreturn), kept for a well-formed proc body; the C `main` returns normally.
+  # `main` returns a C `int` and `programResult` is an `int`: Leng has no implicit
+  # narrowing, so say it.
   dest.addParLe("ret", rootInfo)
+  dest.addParLe("conv", rootInfo)
+  dest.addParLe("i", rootInfo)
+  dest.addIntLit(32, rootInfo)
+  dest.addParRi() # i
   dest.addSymUse(pool.symId(getCompilerProc(c, "programResult")), rootInfo)
+  dest.addParRi() # conv
   dest.addParRi() # ret
   dest.addParRi() # stmts
   dest.addParRi() # proc
@@ -3123,7 +3132,7 @@ proc genLibMain(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo;
   dest.addParRi() # stmts
   dest.addParRi() # proc
 
-proc isTopLevelDecl(n: Cursor): bool {.inline.} =
+func isTopLevelDecl(n: Cursor): bool {.inline.} =
   ## Returns true for declarations that should stay at the top level
   ## (outside the init proc). Everything else is executable code or
   ## local state that belongs inside the init proc.

@@ -96,7 +96,7 @@ type
     ## one root every capture targets `procStack[0]`'s single shared env, so
     ## the type half is constant here — kept for shape-compatibility with
     ## `envTypeForProc` lookups.
-    localToEnv: Table[(SymId, SymId), EnvField]
+    localToEnv: OrderedTable[(SymId, SymId), EnvField]
     env: CurrentEnv
     raisingLoopVars: HashSet[SymId]
       ## The loop variables of this root's `for` loops over a `.raises`
@@ -113,7 +113,7 @@ type
     procStack: seq[SymId]
     dest: TokenBuf
     closureProcs, createsEnv, escapes: HashSet[SymId]
-    nestedProcs: HashSet[SymId]
+    nestedProcs: OrderedTable[SymId, bool]
       ## the routines nested inside the current lifting root (root itself
       ## excluded). Cleared when the root is done — `closureProcs` is
       ## module-wide, so the propagation below must not follow an edge into
@@ -138,7 +138,7 @@ type
     toplevelStmts: int
       ## counts the module level statements that are lifting roots, see
       ## `toplevelRoot`
-    procEnvs: Table[SymId, ProcContext]
+    procEnvs: OrderedTable[SymId, ProcContext]
       ## finished roots, keyed by root sym: pass 1 deposits each root's
       ## ProcContext here; pass 2 re-installs it while walking that root;
       ## `genObjectTypes` emits every root's env object types from it.
@@ -160,6 +160,8 @@ type
       ## IR has no `(expr …)`. `treStmt` splices them in.
     thunks: Table[SymId, SymId]
       ## routine -> its `cthunk`, see `nonClosureToClosure`
+    methodThunks: Table[SymId, SymId]
+      ## method -> the thunk that is its value, see `methodThunk`
     thunkDecls: TokenBuf
       ## the thunks generated
       ## while walking the module; emitted in front of the module's statements
@@ -238,7 +240,7 @@ proc envTypeForProc(c: var Context; procId: SymId): SymId =
   let s = pool.symVersionedBasename(procId)
   result = pool.symId(derivedName(s, "env") & "." & c.thisModuleSuffix)
 
-proc creatorOf(c: var Context; x: SymId): SymId =
+func creatorOf(c: var Context; x: SymId): SymId =
   ## The nearest routine at or above `x` that creates an environment.
   result = x
   while result != SymId(0) and not c.createsEnv.contains(result):
@@ -293,7 +295,7 @@ proc propagateEnvNeed(c: var Context; root: SymId) =
   c.nestedRefs.shrink 0
   let heap = c.escapes.contains(root)
   let nested = move c.nestedProcs # move out: the loop below mutates `c`
-  for q in nested:
+  for q in nested.keys:
     if q in c.closureProcs:
       let creator = creatorOf(c, c.parentOf.getOrDefault(q))
       c.envCreatorOf[q] = creator
@@ -312,7 +314,7 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.currentProc = ProcContext()   # fresh per lifting root
     c.procStack.add(symId)
     if c.procStack.len > 1:
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
@@ -366,7 +368,7 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # participate in `propagateEnvNeed`: a routine that mentions a
       # capturing iter has to carry the environment to the point where the
       # iter's value (and with it the env slot in its frame) is built.
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
       if i == ParamsPos:
@@ -407,7 +409,7 @@ proc localToField(c: var Context; n: Cursor; local, typ: SymId; isCursor = false
     c.currentProc.localToEnv[(typ, local)] = EnvField(objType: typ, field: result, typ: localTyp, isCursor: isCursor)
     c.envFieldType[result] = localTyp
 
-proc noteNestedRef(c: var Context; used: SymId) =
+func noteNestedRef(c: var Context; used: SymId) =
   ## Remember that the innermost nested routine mentions `used`. Whether
   ## `used` turns out to need the environment is not known yet — it may not
   ## even be analysed yet — so the decision is deferred to `propagateEnvNeed`.
@@ -471,7 +473,7 @@ const
   ToplevelRootKinds = {BlockS, IfS, WhenS, CaseS, TryS, ScopeS, CoroforS}
     ## module level statements with locals of their own
 
-proc isToplevelRoot(n: Cursor): bool =
+func isToplevelRoot(n: Cursor): bool =
   ## A module level `while` arrives as the Final IR's `(loop)`. The loop as a
   ## whole is the root: an environment around its body would leave the
   ## trailing `(continue)` nested inside it.
@@ -821,6 +823,7 @@ proc envTypeOfParent(c: var Context; routine: SymId): SymId =
 
 proc tre(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
+proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
 
 proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo)
     {.ensuresNif: addedExpr(dest).} =
@@ -887,8 +890,8 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
 # `.passive`-flavour ones are bug-guards.
 # ---------------------------------------------------------------------
 
-proc llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
-proc llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
+func llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
+func llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
 
 proc llTrPassiveCall(c: var coro_transform.Context; dest: var TokenBuf;
                      n: var Cursor; target: Cursor) =
@@ -900,7 +903,7 @@ proc llTrBug(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
 proc llTakeTree(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
   takeTree dest, n
 
-proc lambdaHooks(): coro_transform.Hooks =
+func lambdaHooks(): coro_transform.Hooks =
   coro_transform.Hooks(
     isPassiveProc: llIsPassiveProc,
     isPassiveCall: llIsPassiveCall,
@@ -1062,7 +1065,7 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       copyInto result, n:
         result.add init
         while n.hasMore:
-          tre(c, result, n)
+          treStmt(c, result, n)
     else:
       takeTree result, n
   discard c.procStack.pop()
@@ -1081,6 +1084,8 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Both kinds of iter are pre-lowered (see `preLowerIter`); a capture-free
   ## one just gets the walk without the env prologue.
   let iterSym = n.childCursor.symId
+  if c.procStack.len == 0:
+    c.currentProc = c.procEnvs.getOrDefault(iterSym)   # pass 1's state for this root
   let captures = c.closureProcs.contains(iterSym)
   if captures:
     # Pass 1 found captures in this body: tell coro_transform to grow the
@@ -1308,7 +1313,7 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.add targetBuf
         var w = argsStart
         for i in 0 ..< realArgCount:
-          dest.takeTree w
+          tre c, dest, w   # ordinary code: captures, raising loop variables
         var addrW = lastArgPos
         dest.takeTree addrW
         if upstreamEnvArg or valSymForEnv != SymId(0):
@@ -1912,9 +1917,9 @@ proc treKv(c: var Context; dest: var TokenBuf; n: var Cursor) =
       tre(c, dest, n)
 
 proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
-               info: NifLineInfo): (seq[SymId], Cursor) =
-  ## Opens the routine `sym` with `origTyp`'s parameters plus the env
-  ## parameter, its return type and, of its pragmas, the calling convention,
+               info: NifLineInfo; withEnv = true): (seq[SymId], Cursor) =
+  ## Opens the routine `sym` with `origTyp`'s parameters plus, if `withEnv`,
+  ## the env parameter, its return type and, of its pragmas, the calling convention,
   ## `.raises` and `.passive` (cps lowers the thunk along
   ## with the callee). Returns the parameter names and the (untranslated) return
   ## type; `thunkBody` adds the body.
@@ -1939,7 +1944,7 @@ proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
           while n.hasMore:
             result[0].add asLocal(n).name.symId
             tre c, dest, n
-      addClosureEnvParam dest, info, SymId(0)
+      if withEnv: addClosureEnvParam dest, info, SymId(0)
     result[1] = n
     treType c, dest, n # return type
     # `importc`, `exportc` and the like belong to `origTyp` alone
@@ -1998,6 +2003,30 @@ proc thunkFor(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): Sym
     c.thunks[p] = result
     var decl = createTokenBuf(32)
     let (params, retType) = thunkHead(c, decl, result, origTyp, info)
+    var callee = createTokenBuf(1)
+    callee.addSymUse p, info
+    thunkBody(c, decl, callee, params, retType, info)
+    programs.publish(result, decl, 0)
+    c.thunkDecls.add decl
+
+proc methodThunk(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): SymId =
+  ## The value of the method `p`: `p`'s signature, no env parameter, forwarding
+  ## to `p`; `vtables` dispatches that call. One per method and module.
+  result = c.methodThunks.getOrDefault(p)
+  if result == SymId(0):
+    # A method value: named after the method and keyed by what tells it
+    # apart from a same-named one (its module, or its instance key), the
+    # way a generic instance is keyed under its `name.disamb`. Every module
+    # derives the same name, so DCE merges the copies (`dce2`) and the
+    # value is one routine program-wide, as `==` requires.
+    let s = pool.sym(p)
+    let key = if pool.symIsInstantiation(p): pool.strings[s.dedup]
+              else: "I" & pool.symModule(p)
+    result = pool.symId(pool.strings[s.name] & "`mthunk", s.disamb,
+                        c.thisModuleSuffix, key)
+    c.methodThunks[p] = result
+    var decl = createTokenBuf(32)
+    let (params, retType) = thunkHead(c, decl, result, origTyp, info, withEnv = false)
     var callee = createTokenBuf(1)
     callee.addSymUse p, info
     thunkBody(c, decl, callee, params, retType, info)
@@ -2071,6 +2100,12 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # too, but the env-injection path below would feed them the
       # wrong shape.
       emitIterValue c, dest, n.symId, info
+      inc n
+    elif origTyp.typeKind == MethodT:
+      # A method as a value dispatches like a call of it (doc/language.md,
+      # "Methods"): the value is a thunk whose body is that call, which
+      # `vtables` dispatches. A call's head never gets here (`genCall`).
+      dest.addSymUse methodThunk(c, n.symId, origTyp, info), info
       inc n
     elif origTyp.typeKind in RoutineTypes and isClosure(origTyp) and c.typeCache.fetchSymKind(n.symId) in RoutineKinds:
       if c.closureProcs.contains(n.symId):
@@ -2248,7 +2283,7 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
     bug "unexpected ')' inside" # classic: a physical ParRi; nifcore: suffix kinds (never heads)
 
 proc genObjectTypes(c: var Context; dest: var TokenBuf) =
-  var objectTypes = initTable[SymId, seq[EnvField]]()
+  var objectTypes = initOrderedTable[SymId, seq[EnvField]]()
   for _, procCtx in c.procEnvs:
     for local, field in procCtx.localToEnv:
       objectTypes.mgetOrPut(field.objType, @[]).add(field)

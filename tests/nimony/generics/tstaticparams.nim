@@ -37,7 +37,7 @@ echo m.data[5]
 echo sizeof(m)
 
 # concrete operands fold: Matrix[2 + 3, 1, int] is Matrix[5, 1, int]
-proc takesFive(x: Matrix[5, 1, int]): int = 5
+func takesFive(x: Matrix[5, 1, int]): int = 5
 
 var m5: Matrix[2 + 3, 1, int]
 echo takesFive(m5)

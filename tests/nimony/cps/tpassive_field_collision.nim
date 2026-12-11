@@ -4,7 +4,7 @@ type
   State = object
     generation: int
 
-proc waitForGeneration(state: ptr State; generation: int) {.passive.} =
+func waitForGeneration(state: ptr State; generation: int) {.passive.} =
   while state[].generation == generation:
     suspend()
 

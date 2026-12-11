@@ -26,9 +26,9 @@ proc scribble() {.noinline.} =
   for i in 0 ..< a.len: s += a[i]
   if s == 0: echo "unreachable"
 
-proc mkList(name: string): Node {.noinline.} = Node(kind: kList, name: name)
-proc mkInt(): Node {.noinline.} = Node(kind: kInt)
-proc mkOther(): Node {.noinline.} = Node(kind: kOther, name: "o")
+func mkList(name: string): Node {.noinline.} = Node(kind: kList, name: name)
+func mkInt(): Node {.noinline.} = Node(kind: kInt)
+func mkOther(): Node {.noinline.} = Node(kind: kOther, name: "o")
 
 for i in 0 .. 1:
   scribble()

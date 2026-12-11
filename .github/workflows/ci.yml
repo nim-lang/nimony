@@ -17,9 +17,9 @@ concurrency:
 # The suite runs as TWO jobs per platform, in parallel:
 #
 #   build — the tree walk minus `tests/boot`
-#   boot  — `tests/boot` (the deterministic 3-stage self-host) on its own
+#   boot  — `tests/boot` (the deterministic 2-stage self-host) on its own
 #
-# They are independent: `boot` reads `bin/` and writes `bin0..bin3` +
+# They are independent: `boot` reads `bin/` and writes `bin0..bin2` +
 # `nimcache/boot`, the tree walk writes `nimcache/.par`. Serially the bootstrap
 # was 601s of the 1917s Windows run (measured 2026-08-02) with everything else
 # waiting on it, so splitting takes that platform's wall time down by roughly a
@@ -270,18 +270,19 @@ jobs:
 
       - name: Run tiers (Linux amd64)
         # `hastur tiers` compiles every module on the bootstrap list with
-        # nimony, arkham and nifasm (from the pinned `../nativenif`) included.
-        # Neither the tree walk nor `tests/boot` compiles those two with
-        # nimony, so without this step they stopped compiling unnoticed
-        # (nim-lang/nativenif#246). One host is enough: the check is nimsem's.
+        # nimony, arkham, nifasm and ghast (from the pinned `../nativenif`)
+        # included. `tests/boot` compiles the nativenif tools too, at every
+        # stage; this step names the smallest module that stops compiling.
+        # One host is enough: the check is nimsem's.
         if: runner.os == 'Linux' && matrix.target.cpu == 'amd64'
         run: |
           cd nimony
           nim c -r src/hastur/hastur tiers
 
       - name: Run native backend tests (Linux amd64)
-        # The curated native regression set (full ARC suite + closures + cps)
-        # through `nimony n`. Only Linux amd64 runs it as a step of its own:
+        # Every plain test through `nimony n`, minus the ones that ask for C
+        # and the known gaps (`NativeBlacklistLinuxX64`), in parallel across the
+        # runner's cores. Only Linux amd64 runs it as a step of its own:
         # Windows reaches the same corpus from inside the tree walk instead,
         # which compiles every whitelisted test with `nimony n` rather than
         # `nimony c` (see `walkUsesNative` in src/hastur/nativelist.nim) — there, skipping

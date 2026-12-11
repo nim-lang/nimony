@@ -135,7 +135,7 @@ type
     suffix: string                   ## the module's, for the intrinsic names
     used: set[IntrinsicOp]           ## which mem intrinsics were emitted
 
-proc posOf(s: MemScan; n: Cursor): int {.inline.} =
+func posOf(s: MemScan; n: Cursor): int {.inline.} =
   cursorToPosition(s.buf[], n)
 
 # ---- proc-wide facts -------------------------------------------------------
@@ -239,7 +239,7 @@ proc leavesOf(m: ptr MainModule; t: Cursor; depth = 0): Leaves =
     res
   else: {lkUnknown}
 
-proc mayClobber(stored, loaded: Leaves): bool {.inline.} =
+func mayClobber(stored, loaded: Leaves): bool {.inline.} =
   ## Can a store of `stored` change a location of type `loaded`?
   lkUnknown in stored + loaded or lkByte in stored + loaded or
     stored * loaded != {}
@@ -296,7 +296,7 @@ proc truncateTo(m: ptr MainModule; t: Cursor; bits: var uint64; depth = 0): bool
       bits = bits and mask
       if b.typeKind == IT and (bits shr (n - 1)) != 0'u64: bits = bits or not mask
 
-proc safeLocal(s: MemScan; sym: SymId): bool {.inline.} =
+func safeLocal(s: MemScan; sym: SymId): bool {.inline.} =
   sym in s.facts.locals and sym notin s.facts.addrTaken
 
 proc constBits(s: MemScan; n: Cursor; bits: var uint64; depth = 0): bool =
@@ -597,7 +597,7 @@ proc emitFinalIv(b: var TokenBuf; lm: LoopMatch) =
     b.addSubtree lm.loop.stop
   b.closeTag()
 
-proc memIntrinsicName(op: IntrinsicOp; suffix: string): string =
+func memIntrinsicName(op: IntrinsicOp; suffix: string): string =
   ## The module-local declaration an `(instr …)` this pass emits names; see
   ## `addMemIntrinsicDecl`.
   (if op == CopyMemOp: "copyMemIns." else: "zeroMemIns.") & suffix
@@ -719,7 +719,7 @@ type
     value: uint64                    ## the constant, masked to `size` bytes
     leaves: Leaves
 
-proc hasLayoutPragma(pragmas: Cursor): bool =
+func hasLayoutPragma(pragmas: Cursor): bool =
   ## Pragmas that move fields away from C's natural layout, or that hand the
   ## layout to a C header we cannot see.
   result = false
@@ -916,7 +916,7 @@ proc mergeRun(s: var MemScan; base: Cursor; run: seq[StoreEntry];
           s.scratch.addDotToken()             # the store goes; a hole is no statement
       break
 
-proc storesField(run: seq[StoreEntry]; fld: SymId): bool =
+func storesField(run: seq[StoreEntry]; fld: SymId): bool =
   result = false
   for e in run: result = result or e.fld == fld
 

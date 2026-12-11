@@ -8,10 +8,10 @@ const
 type
   Path* = distinct string
 
-proc len*(p: Path): int {.inline.} = string(p).len
+func len*(p: Path): int {.inline.} = string(p).len
 template `$`*(p: Path): string = string(p)
 
-proc searchExtPos(path: string): int =
+func searchExtPos(path: string): int =
   # Do not search until 0! .DS_Store is no file extension!
   result = -1
   for i in countdown(len(path)-1, 1):
@@ -35,7 +35,7 @@ proc debug*(f: ParsedFilename) =
   echo f.file
   echo f.ext
 
-proc splitFile(p: string): ParsedFilename =
+func splitFile(p: string): ParsedFilename =
   var extPos = p.len
   var pathEnd = -1
   for i in countdown(p.len-1, 1):
@@ -53,7 +53,7 @@ proc splitFile(p: string): ParsedFilename =
     file: substr(p, pathEnd+1, extPos-1),
     ext: substr(p, extPos, p.len-1))
 
-proc splitFile*(p: Path): ParsedFilename = splitFile(string(p))
+func splitFile*(p: Path): ParsedFilename = splitFile(string(p))
 
 #proc `/`*(a, b: Path): Path =
 #  Path(a.string & "/" & b.string)

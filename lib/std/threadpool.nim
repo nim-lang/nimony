@@ -35,12 +35,12 @@ type
     ## added here for priority, cancellation tokens, diagnostics, etc.
     con*: Continuation
 
-proc toTask*(c: Continuation): Task {.inline.} =
+func toTask*(c: Continuation): Task {.inline.} =
   Task(con: c)
 
 # --- Task queue ---
 
-proc poolPollIo*(timeoutMs: int): bool {.nimcall.} =
+func poolPollIo*(timeoutMs: int): bool {.nimcall.} =
   ## Polls one I/O backend once; returns true if it delivered anything.
   ## `std/ioring` registers one of these.
   result = false
@@ -209,7 +209,7 @@ proc submit*(c: Continuation; hint = -1) {.inline.} =
         # Foreign thread running its own code = a fan-out: rotate. A foreign
         # thread inside a trampoline (helping via poolHelp/passiveWait) keeps
         # the old single-stripe targeting: concentrating a helper's
-        # resubmissions is what makes nested `||` cheap (see parSubmit's
+        # resubmissions is what makes nested `||<` cheap (see parSubmit's
         # comment in parfor.nim -- the hinted-from-non-workers variant of
         # #2390 measured 3.4x worse exactly because helpers' submissions
         # were spread).
@@ -318,7 +318,10 @@ proc workCycle(stripe: int): bool =
   result = drainOnce(stripe)
   # 2. Poll I/O — non-blocking when we just ran work, 1ms wait when idle.
   let eventFired = reactorPoll(if result: 0.cint else: 1.cint)
-  if not eventFired and not result and not gReactorWaits:
+  # `gReactorWaits` is read only once `reactorReady` has acquired
+  # `gReactorState`: `setupRing` stores it after the workers are running, and
+  # the release store that publishes the reactor is what orders it (#3373).
+  if not eventFired and not result and not (reactorReady() and gReactorWaits):
     # Only when the reactor did not wait for us. Behind one that did, this
     # nap is the difference between noticing a completion when it arrives
     # and noticing it up to a millisecond later.
@@ -373,11 +376,23 @@ proc workerLoop(arg: pointer) {.nimcall.} =
 
 var poolState: int
 
+const poolSpareCpus {.intdefine.} = 1
+  ## How many CPUs `initPool` leaves free when it sizes the pool itself. The
+  ## default leaves one to the thread that started the pool, which usually
+  ## works alongside it. A program whose other threads only wait, a server
+  ## whose main thread sleeps until shutdown for one, passes
+  ## `-d:poolSpareCpus=0` for a worker on every CPU.
+  ##
+  ## It is a define and not an argument because `std/ioring` starts the pool,
+  ## and sizes its lanes to match, when it is imported: no call of the
+  ## program's own comes early enough to choose.
+
 proc initPool*(count = 0) =
-  ## Start the worker pool: `count` threads, or one fewer than
-  ## `countProcessors()` when `count` is 0. Idempotent: once a pool is up,
-  ## later calls return at once and their `count` is ignored. Workers are not
-  ## pinned to CPUs; the scheduler places them within the process's affinity.
+  ## Start the worker pool: `count` threads, or `countProcessors()` less
+  ## `poolSpareCpus` (one, unless defined) when `count` is 0. Idempotent:
+  ## once a pool is up, later calls return at once and their `count` is
+  ## ignored. Workers are not pinned to CPUs; the scheduler places them
+  ## within the process's affinity.
   # Only `poolState` gates this; `workerCount` must not, because the CAS winner
   # publishes it *before* allocating `workerMetrics`/`localQueues`/`injectQueue`.
   # A second caller that returned on `workerCount > 0` would race ahead and index
@@ -385,7 +400,7 @@ proc initPool*(count = 0) =
   if atomicLoad(poolState, moAcquire) == 2: return
   var expected = 0
   if atomicCompareExchange(poolState, expected, 1):
-    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - 1)
+    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - max(0, poolSpareCpus))
     setPassiveWaitHook passiveWait
     when defined(threadpoolMetrics):
       workerMetrics = newSeq[WorkerMetrics](workerCount)

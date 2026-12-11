@@ -79,7 +79,7 @@ type
     inLineNode: bool
     depth: int32
 
-proc `$`*(t: ExpandedToken): string =
+func `$`*(t: ExpandedToken): string =
   case t.tk
   of UnknownToken: result = "<unknown token>"
   of EofToken: result = "<eof>"
@@ -131,7 +131,7 @@ template useCpuRegisters(body: untyped) {.untyped.} =
   body
   r.p = p # store back
 
-proc skipWhitespace(r: var Reader) =
+func skipWhitespace(r: var Reader) =
   useCpuRegisters:
     while p < eof:
       case ^p
@@ -143,7 +143,7 @@ proc skipWhitespace(r: var Reader) =
       else:
         break
 
-proc captureComment(r: var Reader; result: var ExpandedToken) {.inline.} =
+func captureComment(r: var Reader; result: var ExpandedToken) {.inline.} =
   ## Consume the bytes up to (and including) the closing `#` and record the
   ## inner span on `result.comment`. Tracks the `CommentHasEscapes` flag so
   ## downstream decoders can take the fast path when no escapes were present.
@@ -163,7 +163,7 @@ proc captureComment(r: var Reader; result: var ExpandedToken) {.inline.} =
           result.flags.incl CommentHasEscapes
         inc p
 
-proc handleHex(p: pchar): char =
+func handleHex(p: pchar): char =
   var output = 0
   case p[0]
   of '0'..'9':
@@ -179,7 +179,7 @@ proc handleHex(p: pchar): char =
   else: discard
   result = char(output)
 
-proc decodeEscape(p: var pchar; sentinel: pointer): char {.inline.} =
+func decodeEscape(p: var pchar; sentinel: pointer): char {.inline.} =
   ## Decode a single NIF27 escape body. Caller has already advanced past the
   ## leading `\`. On return, `p` points just past the escape (advanced by 1
   ## for a shortcut, 2 for a hex pair). The shortcut bodies (`n`, `t`, `r`,
@@ -204,7 +204,7 @@ proc decodeEscape(p: var pchar; sentinel: pointer): char {.inline.} =
     else:
       result = '\\'
 
-proc decodeChar*(t: ExpandedToken): char =
+func decodeChar*(t: ExpandedToken): char =
   assert t.tk == CharLit
   result = ^t.data.p
   if result == '\\':
@@ -213,7 +213,7 @@ proc decodeChar*(t: ExpandedToken): char =
     # the lexer only accepts `'\HH'` as an escaped CharLit
     result = decodeEscape(p, p +! 2)
 
-proc decodeStr*(r: Reader; t: ExpandedToken): string =
+func decodeStr*(r: Reader; t: ExpandedToken): string =
   if TokenHasEscapes in t.flags:
     result = ""
     var p = t.data.p
@@ -245,14 +245,14 @@ proc decodeStr*(r: Reader; t: ExpandedToken): string =
       copyMem(beginStore(result, result.len), t.data.p, t.data.len)
       endStore(result)
 
-proc needsDecoding*(t: ExpandedToken): bool {.inline.} =
+func needsDecoding*(t: ExpandedToken): bool {.inline.} =
   ## Whether `decodeStr` would do anything but copy `t.data`: an escape to
   ## expand, or a module suffix to append. When it is false the bytes are the
   ## value, so a client that interns them (`getOrInclFromView`) can skip
   ## building a string at all.
   TokenHasEscapes in t.flags or TokenHasModuleSuffixExpansion in t.flags
 
-proc decodeComment*(t: ExpandedToken): string =
+func decodeComment*(t: ExpandedToken): string =
   ## Decode the captured `#…#` comment, expanding `\HH` escapes. Returns "" if
   ## no comment is attached.
   if t.comment.len == 0:
@@ -273,7 +273,7 @@ proc decodeComment*(t: ExpandedToken): string =
       result.add ^p
       inc p
 
-proc decodeFilename*(t: ExpandedToken): string =
+func decodeFilename*(t: ExpandedToken): string =
   if FilenameHasEscapes in t.flags:
     result = ""
     var p = t.filename.p
@@ -290,14 +290,14 @@ proc decodeFilename*(t: ExpandedToken): string =
     copyMem(beginStore(result, result.len), t.filename.p, t.filename.len)
     endStore(result)
 
-proc digitValue(c: char): int {.inline.} =
+func digitValue(c: char): int {.inline.} =
   case c
   of '0'..'9': result = ord(c) - ord('0')
   of 'A'..'F': result = ord(c) - ord('A') + 10
   of 'a'..'f': result = ord(c) - ord('a') + 10
   else: result = 0
 
-proc decodeMagnitude(t: ExpandedToken; negative: var bool): BiggestUInt =
+func decodeMagnitude(t: ExpandedToken; negative: var bool): BiggestUInt =
   ## Decodes an integer that has a `0x`, `0o` or `0b` prefix. The lexer
   ## only produces well-formed spellings, so no validation happens here.
   ## Overflow of the 64 bit range is an assertion failure, as it is for the
@@ -323,14 +323,14 @@ proc decodeMagnitude(t: ExpandedToken; negative: var bool): BiggestUInt =
       result = result * base + d
     inc i
 
-proc decodeFloat*(t: ExpandedToken): BiggestFloat =
+func decodeFloat*(t: ExpandedToken): BiggestFloat =
   result = 0.0
   assert t.tk == FloatLit
   # `_` separators are skipped by `parseutils` itself
   let res = parseutils.parseBiggestFloat(toOpenArray(t.data.p, 0, t.data.len-1), result)
   assert res == t.data.len
 
-proc decodeUInt*(t: ExpandedToken): BiggestUInt =
+func decodeUInt*(t: ExpandedToken): BiggestUInt =
   result = 0
   assert t.tk == UIntLit
   if NumberHasBasePrefix in t.flags:
@@ -341,7 +341,7 @@ proc decodeUInt*(t: ExpandedToken): BiggestUInt =
     let res = parseutils.parseBiggestUInt(toOpenArray(t.data.p, 0, t.data.len-1), result)
     assert res == t.data.len
 
-proc decodeInt*(t: ExpandedToken): BiggestInt =
+func decodeInt*(t: ExpandedToken): BiggestInt =
   result = 0
   assert t.tk == IntLit
   if NumberHasBasePrefix in t.flags:
@@ -357,7 +357,7 @@ proc decodeInt*(t: ExpandedToken): BiggestInt =
     let res = parseutils.parseBiggestInt(toOpenArray(t.data.p, 0, t.data.len-1), result)
     assert res == t.data.len
 
-proc decodeDisamb*(t: ExpandedToken): int =
+func decodeDisamb*(t: ExpandedToken): int =
   ## The value of a `SymDisamb` component: `abc.12.mod` gives 12. Only the
   ## leading digits are read (a well-formed symbol has nothing else there).
   assert t.tk == ExtendedSuffix and t.part == SymDisamb
@@ -367,7 +367,7 @@ proc decodeDisamb*(t: ExpandedToken): int =
     result = result * 10 + (ord(t.data[i]) - ord('0'))
     inc i
 
-proc digitsWithSeparators(p: var pchar; eof: pointer; len: var int;
+func digitsWithSeparators(p: var pchar; eof: pointer; len: var int;
                           digitSet: set[char]): bool {.inline.} =
   ## Consumes `D ('_'? D)*`; false if there is no leading digit or a `_` is
   ## not followed by a digit.
@@ -401,7 +401,7 @@ template hasBasePrefix(p: pchar; eof: pointer): bool =
   ## `p` starts `0x`, `0o` or `0b`; see `handlePrefixedNumber`.
   ^p == '0' and p +! 1 < eof and ^(p +! 1) in {'x', 'o', 'b'}
 
-proc handleNumber(r: var Reader; result: var ExpandedToken) =
+func handleNumber(r: var Reader; result: var ExpandedToken) =
   ## Scans a decimal number atom; `_` may separate two digits. A malformed
   ## spelling (`1_`, `1__2`, `1._0`, ...) is consumed and reported as
   ## `UnknownToken`. Base-prefixed integers are `handlePrefixedNumber`'s.
@@ -431,7 +431,7 @@ proc handleNumber(r: var Reader; result: var ExpandedToken) =
       elif result.tk == IntLit:
         unsignedSuffix(p, eof, result)
 
-proc handlePrefixedNumber(r: var Reader; result: var ExpandedToken) =
+func handlePrefixedNumber(r: var Reader; result: var ExpandedToken) =
   ## Scans an integer with a `0x`, `0o` or `0b` prefix; the caller has checked
   ## `hasBasePrefix`. A prefix without digits (`0x`) or a decimal digit outside
   ## the base (`0b102`) makes the whole spelling an `UnknownToken`.
@@ -459,7 +459,7 @@ proc handlePrefixedNumber(r: var Reader; result: var ExpandedToken) =
     else:
       unsignedSuffix(p, eof, result)
 
-proc decodeB62(c: char): int {.inline.} =
+func decodeB62(c: char): int {.inline.} =
   ## Decode a single base62 digit (0-9, A-Z, a-z) to its numeric value 0..61.
   ## Caller must guarantee `c` is in `B62Digits`.
   if c <= '9': result = ord(c) - ord('0')
@@ -543,7 +543,7 @@ proc handleSuffix(r: var Reader; result: var ExpandedToken) {.inline.} =
     inc r.p           # consume the opening '#'
     captureComment r, result   # consumes through the closing '#'
 
-proc splitSymbols*(r: var Reader; enable = true) {.inline.} =
+func splitSymbols*(r: var Reader; enable = true) {.inline.} =
   ## Turn the split-symbol parsing mode on or off (default: off).
   ##
   ## A NIF symbol is not a string but an object: `<name>.<disamb>.<module>`,
@@ -571,16 +571,16 @@ proc splitSymbols*(r: var Reader; enable = true) {.inline.} =
   ## boundary needs the digit, so everything but the module is the name.
   r.splitSyms = enable
 
-proc symbolsAreSplit*(r: Reader): bool {.inline.} = r.splitSyms
+func symbolsAreSplit*(r: Reader): bool {.inline.} = r.splitSyms
 
-proc hasEscapes(data: StringView; first, last: int): bool =
+func hasEscapes(data: StringView; first, last: int): bool =
   var i = first
   while i <= last:
     if data[i] == '\\': return true
     inc i
   result = false
 
-proc splitSymbol(r: var Reader; result: var ExpandedToken) =
+func splitSymbol(r: var Reader; result: var ExpandedToken) =
   ## Cut the just-lexed symbol into its `<name>` and the components that
   ## follow it, which subsequent `next` calls hand out as `ExtendedSuffix`
   ## tokens. `result.data` is shortened to the name.
@@ -648,7 +648,7 @@ proc splitSymbol(r: var Reader; result: var ExpandedToken) =
   if TokenHasEscapes in result.flags and not hasEscapes(result.data, 0, result.data.len-1):
     result.flags.excl TokenHasEscapes
 
-proc nextSymbolPart(r: var Reader; result: var ExpandedToken) =
+func nextSymbolPart(r: var Reader; result: var ExpandedToken) =
   ## Hand out the next component of the symbol returned earlier.
   result = default(ExpandedToken)
   result.tk = ExtendedSuffix
@@ -918,7 +918,7 @@ type
   DirectivesResult* = enum
     WrongHeader, WrongMeta, Success
 
-proc startsWith*(r: Reader; prefix: string): bool =
+func startsWith*(r: Reader; prefix: string): bool =
   let prefixLen = prefix.len
   var i = 0
   var p = r.p
@@ -958,7 +958,7 @@ proc readDirectives(r: var Reader) =
     else:
       break
 
-proc extractModuleSuffix*(filename: string): string =
+func extractModuleSuffix*(filename: string): string =
   result = ""
   var skip = false
   for c in filename:
@@ -1011,16 +1011,16 @@ proc openFromBuffer*(buf: sink string; thisModule: sink string;
   result.f = initBlob(cast[pointer](result.p), n)
   readDirectives result
 
-proc processDirectives*(r: var Reader): DirectivesResult =
+func processDirectives*(r: var Reader): DirectivesResult =
   result = Success
 
-proc fileSize*(r: var Reader): int {.inline.} =
+func fileSize*(r: var Reader): int {.inline.} =
   r.f.size
 
-proc offset*(r: var Reader): int {.inline.} =
+func offset*(r: var Reader): int {.inline.} =
   result = r.p -! cast[pchar](r.f.data)
 
-proc jumpTo*(r: var Reader; offset: int) {.inline.} =
+func jumpTo*(r: var Reader; offset: int) {.inline.} =
   r.p = cast[pchar](r.f.data) +! offset
   assert cast[pointer](r.p) >= r.f.data and r.p < r.eof
   # `offset` is the position after the whole symbol, so a jump abandons the
@@ -1031,10 +1031,10 @@ proc jumpTo*(r: var Reader; offset: int) {.inline.} =
   r.inLineNode = false
   r.depth = 0
 
-proc indexStartsAt*(r: Reader): int =
+func indexStartsAt*(r: Reader): int =
   r.indexAt
 
-proc firstUnusedName*(r: Reader): string =
+func firstUnusedName*(r: Reader): string =
   ## Returns the symbol supplied by the `.unusedname` directive, or `""`.
   result = ""
   if r.unusedNameHint.tk == Symbol:

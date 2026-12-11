@@ -4,31 +4,31 @@ import std/syncio
 # values for every integer width. Whether they set `overflowFlag()` is an open
 # question, so this test never reads the flag after one.
 
-proc d64(a, b: int64): int64 =
+func d64(a, b: int64): int64 =
   {.keepOverflowFlag.}:
     result = a div b
 
-proc m64(a, b: int64): int64 =
+func m64(a, b: int64): int64 =
   {.keepOverflowFlag.}:
     result = a mod b
 
-proc dmInt(a, b: int): int =
+func dmInt(a, b: int): int =
   {.keepOverflowFlag.}:
     result = a div b * 10 + a mod b
 
-proc d32(a, b: int32): int32 =
+func d32(a, b: int32): int32 =
   {.keepOverflowFlag.}:
     result = a div b
 
-proc m8(a, b: int8): int8 =
+func m8(a, b: int8): int8 =
   {.keepOverflowFlag.}:
     result = a mod b
 
-proc dmU64(a, b: uint64): uint64 =
+func dmU64(a, b: uint64): uint64 =
   {.keepOverflowFlag.}:
     result = a div b + a mod b
 
-proc dU8(a, b: uint8): uint8 =
+func dU8(a, b: uint8): uint8 =
   {.keepOverflowFlag.}:
     result = a div b
 

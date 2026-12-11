@@ -129,22 +129,22 @@ const
 # also what the real lexer's end-of-file sentinel is.
 # ---------------------------------------------------------------------------
 
-proc str(c: char): string {.inline.} =
+func str(c: char): string {.inline.} =
   result = ""
   result.add c
 
-proc charAt(buf: string; i: int): char {.inline.} =
+func charAt(buf: string; i: int): char {.inline.} =
   if i >= 0 and i < buf.len: buf[i] else: '\0'
 
-proc ch*(L: Lexer; i: int): char {.inline.} = charAt(L.buf, i)
+func ch*(L: Lexer; i: int): char {.inline.} = charAt(L.buf, i)
 
-proc errorAt(L: var Lexer; line, col: int; msg: string) =
+func errorAt(L: var Lexer; line, col: int; msg: string) =
   L.errors.add L.filename & "(" & $line & ", " & $(col + 1) & ") Error: " & msg
 
-proc error(L: var Lexer; pos: int; msg: string) =
+func error(L: var Lexer; pos: int; msg: string) =
   errorAt L, L.lineNumber, pos - L.lineStart, msg
 
-proc litNumText(L: Lexer; start: int): string =
+func litNumText(L: Lexer; start: int): string =
   ## The number as `lexMessageLitNum` quotes it: everything literal-ish from
   ## `start`, which is behind a leading `-`.
   const LiteralishChars = {'A'..'Z', 'a'..'z', '0'..'9', '_', '.', '\''}
@@ -166,7 +166,7 @@ proc litNumText(L: Lexer; start: int): string =
       result.add L.ch(pos)
       inc pos
 
-proc handleCRLF(L: var Lexer; pos: int): int =
+func handleCRLF(L: var Lexer; pos: int): int =
   result = pos
   if L.ch(result) == '\r':
     inc result
@@ -180,7 +180,7 @@ proc handleCRLF(L: var Lexer; pos: int): int =
 # Identifiers and keywords
 # ---------------------------------------------------------------------------
 
-proc nimIdentNormalize*(s: string): string =
+func nimIdentNormalize*(s: string): string =
   ## Nim's identifier equality made explicit: the first character counts as
   ## written, the rest is lowercased and underscores drop out. The lexer does
   ## not use it; the differential tools compare identifiers with it, because
@@ -202,7 +202,7 @@ proc nimIdentNormalize*(s: string): string =
 type
   UnicodeOprPred = enum uopNone, uopMul, uopAdd
 
-proc unicodeOprLen*(buf: string; pos: int): (int, UnicodeOprPred) =
+func unicodeOprLen*(buf: string; pos: int): (int, UnicodeOprPred) =
   ## Length and precedence class of the unicode operator at `pos`, or
   ## `(0, uopNone)`. A byte in `UnicodeOperatorStartChars` that does not begin
   ## one of these is an ordinary identifier character, which is the whole
@@ -243,7 +243,7 @@ proc unicodeOprLen*(buf: string; pos: int): (int, UnicodeOprPred) =
 # all of it.
 # ---------------------------------------------------------------------------
 
-proc getPrecedence*(tok: Token): int =
+func getPrecedence*(tok: Token): int =
   ## Nim computes an operator's precedence from its spelling, which is why the
   ## grammar's `binary(...)` takes this as a parameter rather than baking a
   ## precedence table into the generated parser.
@@ -280,26 +280,26 @@ proc getPrecedence*(tok: Token): int =
   of tkOr, tkXor, tkPtr, tkRef: result = 3
   else: result = -10
 
-proc isRightAssoc*(tok: Token): bool {.inline.} =
+func isRightAssoc*(tok: Token): bool {.inline.} =
   ## Only `^`-like operators associate to the right, exactly as in
   ## `parser.nim`'s `isRightAssociative`.
   tok.kind == tkOpr and tok.s.len > 0 and tok.s[0] == '^' 
 
-proc isUnary*(tok: Token): bool {.inline.} =
+func isUnary*(tok: Token): bool {.inline.} =
   ## Space in front and none behind: `-x` is a prefix operator, `a - x` is not.
   tok.kind in {tkOpr, tkDotDot} and tok.spacing == {tsLeading}
 
-proc isDotLike*(tok: Token): bool {.inline.} =
+func isDotLike*(tok: Token): bool {.inline.} =
   tok.kind == tkOpr and tok.s.len > 1 and tok.s[0] == '.' and tok.s[1] != '.'
 
-proc isSigilLike*(tok: Token): bool {.inline.} =
+func isSigilLike*(tok: Token): bool {.inline.} =
   tok.kind == tkOpr and tok.s.len > 0 and tok.s[0] == '@'
 
 # ---------------------------------------------------------------------------
 # The generated automata
 # ---------------------------------------------------------------------------
 
-proc numberSuffix(L: var Lexer; tok: var Token; start: int; isFloat: bool) =
+func numberSuffix(L: var Lexer; tok: var Token; start: int; isFloat: bool) =
   ## Second stage, as in `getNumber`: the first automaton matched the number,
   ## this one reads the `'i8` / `u32` / `'myLit` behind it. They are two
   ## automata and not one because the number must be the *longest* number:
@@ -339,7 +339,7 @@ proc numberSuffix(L: var Lexer; tok: var Token; start: int; isFloat: bool) =
     tok.s = L.buf.substr(start, pos-1)
   tok.kind = kind
 
-proc normalizeBasePrefix(tok: var Token) =
+func normalizeBasePrefix(tok: var Token) =
   ## `getNumber` writes the base prefix into the literal in lower case
   ## whatever the source said, so `0X10` and `0x10` are one token and not two
   ## spellings of it.
@@ -349,20 +349,20 @@ proc normalizeBasePrefix(tok: var Token) =
     let c = tok.s[i]
     if c >= 'A' and c <= 'Z': tok.s[i] = chr(ord(c) - ord('A') + ord('a'))
 
-proc hexVal(c: char): int {.inline.} =
+func hexVal(c: char): int {.inline.} =
   if c >= '0' and c <= '9': ord(c) - ord('0')
   elif c >= 'a' and c <= 'f': ord(c) - ord('a') + 10
   elif c >= 'A' and c <= 'F': ord(c) - ord('A') + 10
   else: 0
 
-proc signExtend(x: uint64; bits: int): int64 =
+func signExtend(x: uint64; bits: int): int64 =
   ## `x`'s low `bits` bits, read as a two's complement number. `0x80'i8` is
   ## -128 and not an error, which is the rule for every non-decimal literal.
   let m = 1'u64 shl (bits - 1)
   let masked = x and ((m shl 1) - 1'u64)
   result = cast[int64](masked xor m) - cast[int64](m)
 
-proc numberValue(L: var Lexer; tok: var Token; start: int) =
+func numberValue(L: var Lexer; tok: var Token; start: int) =
   ## The value matters here and not only in the parser: `0xffffffff` is a
   ## `tkInt64Lit` and `0xffff` is a `tkIntLit`, so the token *kind* depends on
   ## it. Floats are left as text.
@@ -432,7 +432,7 @@ proc numberValue(L: var Lexer; tok: var Token; start: int) =
      (tok.iNumber > 2147483647'i64 or tok.iNumber < -2147483648'i64):
     tok.kind = tkInt64Lit
 
-proc scanNumber(L: var Lexer; tok: var Token) =
+func scanNumber(L: var Lexer; tok: var Token) =
   ## One automaton for every numeric literal Nim has. The patterns spell out
   ## `_`'s rule -- between digits, never doubled, never trailing -- rather
   ## than checking for it afterwards, which is the whole hundred lines of
@@ -475,7 +475,7 @@ proc scanNumber(L: var Lexer; tok: var Token) =
   if L.ch(L.pos) in SymChars + {'_'} and unicodeOprLen(L.buf, L.pos)[0] == 0:
     error L, L.pos, "invalid token: no whitespace between number and identifier"
 
-proc symbolKind(s: string; pos: var int): TokKind =
+func symbolKind(s: string; pos: var int): TokKind =
   ## The keyword or identifier starting at `pos`, which is moved behind it;
   ## `tkInvalid`, with `pos` unmoved, when there is none. A keyword ties with
   ## the identifier pattern and wins because it comes first; `iffy` is longer
@@ -550,7 +550,7 @@ proc symbolKind(s: string; pos: var int): TokKind =
   of "yield": result = tkYield
   of r"[a-zA-Z\0128-\0255](_?[a-zA-Z0-9\0128-\0255])*": result = tkSymbol
 
-proc scanSymbol(L: var Lexer; tok: var Token) =
+func scanSymbol(L: var Lexer; tok: var Token) =
   let start = L.pos
   var pos = L.pos
   var kind = symbolKind(L.buf, pos)
@@ -590,7 +590,7 @@ proc scanSymbol(L: var Lexer; tok: var Token) =
 # Comments
 # ---------------------------------------------------------------------------
 
-proc skipMultiLineComment(L: var Lexer; tok: var Token; start: int;
+func skipMultiLineComment(L: var Lexer; tok: var Token; start: int;
                           isDoc: bool) =
   var pos = start
   var toStrip = 0
@@ -645,7 +645,7 @@ proc skipMultiLineComment(L: var Lexer; tok: var Token; start: int;
       inc pos
   L.pos = pos
 
-proc scanComment(L: var Lexer; tok: var Token) =
+func scanComment(L: var Lexer; tok: var Token) =
   ## Only doc comments get here: `skip` eats the ordinary ones. Consecutive
   ## `##` lines become **one** token, and the indentation of the line after
   ## the block is remembered in `indentAhead` for the token that follows.
@@ -690,7 +690,7 @@ proc scanComment(L: var Lexer; tok: var Token) =
 # String and character literals
 # ---------------------------------------------------------------------------
 
-proc handleHexChar(L: var Lexer; xi: var int; position: range[0..4]) =
+func handleHexChar(L: var Lexer; xi: var int; position: range[0..4]) =
   let c = L.ch(L.pos)
   if c >= '0' and c <= '9': xi = (xi shl 4) or (ord(c) - ord('0'))
   elif c >= 'a' and c <= 'f': xi = (xi shl 4) or (ord(c) - ord('a') + 10)
@@ -700,7 +700,7 @@ proc handleHexChar(L: var Lexer; xi: var int; position: range[0..4]) =
     return
   inc L.pos
 
-proc addUnicodeCodePoint(s: var string; i: int) =
+func addUnicodeCodePoint(s: var string; i: int) =
   ## UTF-8 encode; the only place `nimlexer` produces multi-byte output of its
   ## own rather than copying input.
   let i = i and 0x1F_FFFF # a code point's 21 bits; a bigger one was reported
@@ -719,7 +719,7 @@ proc addUnicodeCodePoint(s: var string; i: int) =
     s.add chr(((i shr 6) and 0b0011_1111) or 0b1000_0000)
     s.add chr((i and 0b0011_1111) or 0b1000_0000)
 
-proc getEscapedChar(L: var Lexer; tok: var Token) =
+func getEscapedChar(L: var Lexer; tok: var Token) =
   inc L.pos                   # skip '\'
   let c = L.ch(L.pos)
   case c
@@ -779,7 +779,7 @@ proc getEscapedChar(L: var Lexer; tok: var Token) =
 type
   StringMode = enum smNormal, smRaw, smGeneralized
 
-proc getString(L: var Lexer; tok: var Token; mode: StringMode) =
+func getString(L: var Lexer; tok: var Token; mode: StringMode) =
   var pos = L.pos
   let line = L.lineNumber
   inc pos                     # skip the opening quote
@@ -835,7 +835,7 @@ proc getString(L: var Lexer; tok: var Token; mode: StringMode) =
         inc pos
     L.pos = pos
 
-proc getCharacter(L: var Lexer; tok: var Token) =
+func getCharacter(L: var Lexer; tok: var Token) =
   let startPos = L.pos
   tok.kind = tkCharLit
   inc L.pos                   # skip '
@@ -861,7 +861,7 @@ proc getCharacter(L: var Lexer; tok: var Token) =
 # Operators
 # ---------------------------------------------------------------------------
 
-proc endOperator(L: var Lexer; tok: var Token; start, stop: int) =
+func endOperator(L: var Lexer; tok: var Token; start, stop: int) =
   ## The five operator spellings that are punctuation rather than operators.
   tok.s = L.buf.substr(start, stop)
   if tok.s == ":": tok.kind = tkColon
@@ -872,7 +872,7 @@ proc endOperator(L: var Lexer; tok: var Token; start, stop: int) =
   else: tok.kind = tkOpr
   L.pos = stop + 1
 
-proc getOperator(L: var Lexer; tok: var Token) =
+func getOperator(L: var Lexer; tok: var Token) =
   let start = L.pos
   var pos = L.pos
   while true:
@@ -901,7 +901,7 @@ proc getOperator(L: var Lexer; tok: var Token) =
 # Whitespace, and the indentation it produces
 # ---------------------------------------------------------------------------
 
-proc skip(L: var Lexer; tok: var Token) =
+func skip(L: var Lexer; tok: var Token) =
   ## Everything that is not a token. `tok.indent` comes out of here: it is the
   ## column of the first token on a line and -1 for every other token, which
   ## is the single input the generated parser's `IndClass` is computed from.
@@ -950,7 +950,7 @@ proc skip(L: var Lexer; tok: var Token) =
 # The main dispatch
 # ---------------------------------------------------------------------------
 
-proc openLexer*(src: string; filename = ""): Lexer =
+func openLexer*(src: string; filename = ""): Lexer =
   result = Lexer(buf: src, pos: 0, filename: filename, lineNumber: 1,
                  lineStart: 0, currLineIndent: 0, indentAhead: -1, errors: @[])
   # `nimlexbase` skips a UTF-8 BOM before the lexer ever sees the file; here
@@ -959,7 +959,7 @@ proc openLexer*(src: string; filename = ""): Lexer =
     result.pos = 3
     result.lineStart = 3
 
-proc next*(L: var Lexer; tok: var Token) =
+func next*(L: var Lexer; tok: var Token) =
   ## One token. Mirrors `rawGetTok` in `compiler/lexer.nim` branch for branch,
   ## because that is what the differential test compares against.
   let carry = tok.spacing * {tsLeading}

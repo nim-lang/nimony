@@ -9,7 +9,7 @@ type
   TT = ref object
     x: int
 
-proc getIt(): nil TT = TT()
+func getIt(): nil TT = TT()
 
 proc use(a, b: TT) =
   echo a.x + b.x

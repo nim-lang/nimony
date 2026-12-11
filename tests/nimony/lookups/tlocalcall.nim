@@ -1,6 +1,6 @@
-proc foo(x: int) = discard
-proc foo(y: float) = discard
-proc bar(x: uint8) = discard
+func foo(x: int) = discard
+func foo(y: float) = discard
+func bar(x: uint8) = discard
 
 proc main =
   let foo: proc (x: uint8) = bar

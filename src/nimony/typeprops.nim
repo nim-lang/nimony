@@ -8,10 +8,10 @@ const
   DefaultSetElements* = createXint(1'u64 shl 8)
   MaxSetElements* = createXint(1'u64 shl 16)
 
-proc typebits*(config: NifConfig; n: NifToken): int =
+func typebits*(config: NifConfig; n: NifToken): int =
   if n.isIntLit: result = n.soperand.int  # nifcore stores small ints inline
   else: result = 0
-proc isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
+func isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
   result = kind in {EnumT, IntT, UIntT, CharT, BoolT, RangetypeT}
 
 proc isOrdinalType*(typ: TypeCursor; allowEnumWithHoles: bool = false): bool =
@@ -237,7 +237,7 @@ proc containsGenericParamsAux(n: var TypeCursor): bool =
     inc n
   return false
 
-proc typeValueExpr*(n: Cursor): Cursor =
+func typeValueExpr*(n: Cursor): Cursor =
   ## In a static type slot, a template expansion is emitted as `(expr … value)`.
   ## Peel to `value` when present; otherwise return `n` unchanged.
   result = n
@@ -249,7 +249,7 @@ proc typeValueExpr*(n: Cursor): Cursor =
   if e.hasMore:
     result = e
 
-proc isPureTypeValueExpr*(n: Cursor): bool =
+func isPureTypeValueExpr*(n: Cursor): bool =
   ## True when `n` is an `(expr …)` whose prefix statements are only empty
   ## `(stmts)` nodes — the shape produced by expanding a single-expression
   ## template in a type context.
@@ -380,10 +380,12 @@ proc typeHasPragma*(n: Cursor; pragma: NimonyPragma; bodyKindRestriction = NoTyp
   return false
 
 proc isViewType*(n: Cursor): bool =
-  ## A `.view` type, an alias of one, or a tuple or array that holds one by
-  ## value. A nominal type that holds a view carries the pragma itself (see
-  ## `semdecls.checkViewPragma`), so only the structural types, which cannot,
-  ## are walked here (#3251).
+  ## A type that borrows: a `.view` type, a nominal type that holds a view by
+  ## value (`.hasView`), an alias of one, or a tuple or array that holds one by
+  ## value. Sem gives a nominal type that holds a view the `.hasView` pragma
+  ## (see `semdecls.markHasView`), so only the structural types, which
+  ## cannot carry one, are walked here (#3251). Whether a `var` of the type is
+  ## the view itself is a different question: see `varIsTheView`.
   case n.typeKind
   of TupleT:
     result = false
@@ -402,7 +404,8 @@ proc isViewType*(n: Cursor): bool =
       let res = tryLoadSym(n.symId)
       if res.status != LacksNothing or res.decl.symKind != TypeY: break
       let impl = asTypeDecl(res.decl)
-      if hasPragma(impl.pragmas, ViewP): return true
+      if hasPragma(impl.pragmas, ViewP) or hasPragma(impl.pragmas, HasViewP):
+        return true
       # an alias, possibly of a tuple or an array:
       if impl.body.isSymbol:
         n = impl.body
@@ -410,6 +413,24 @@ proc isViewType*(n: Cursor): bool =
         return isViewType(impl.body)
       else:
         break
+
+proc varIsTheView*(n: Cursor): bool =
+  ## Is `n` a `.view` type (or an alias of one), like `openArray[T]`? A `var`
+  ## of such a type is the view itself, not a pointer to it: the view cannot
+  ## be replaced or resized through the `var`, only the locations it refers to
+  ## can be written. A type that merely holds a view (`.hasView`), and a tuple
+  ## or array that does, is no such type: a `var` of it is an ordinary
+  ## pointer, so its other fields can be written.
+  result = false
+  var counter = 20
+  var n = n
+  while counter > 0 and n.isSymbol:
+    dec counter
+    let res = tryLoadSym(n.symId)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: break
+    let impl = asTypeDecl(res.decl)
+    if hasPragma(impl.pragmas, ViewP): return true
+    n = impl.body # an alias, if a symbol
 
 proc firstParamPassedByRef*(params: Cursor): bool =
   ## A routine whose result is a `var T`, a `lent T` or a view (`openArray`, a
@@ -442,7 +463,7 @@ proc firstParamPassedByRef*(params: Cursor): bool =
   else:
     result = false
 
-proc isVoidType*(t: Cursor): bool {.inline.} =
+func isVoidType*(t: Cursor): bool {.inline.} =
   t.isDotToken or t.typeKind == VoidT
 
 proc typeImpl*(s: SymId): Cursor =
@@ -531,6 +552,14 @@ proc raisesFamily*(t: Cursor): RaisesFamily =
       return NotRaisable
   result = UnknownRaises
 
+proc raisesRef*(pragmas: Cursor): bool =
+  ## Can a routine with these pragmas leave with a `ref` error in flight in
+  ## `exc`? Not when it raises `ErrorCode` (a bare `.raises` does): sem
+  ## refuses a `ref` raise that would leave such a routine.
+  let value = extractPragma(pragmas, RaisesP)
+  result = not cursorIsNil(value) and value.hasMore and
+    raisesFamily(value) != CodeRaises
+
 proc isPure*(n: Cursor): bool =
   typeHasPragma(n, PureP)
 
@@ -566,35 +595,42 @@ proc getTypeSection*(s: SymId): TypeDecl =
   assert res.status == LacksNothing, "could not load type declaration: " & pool.symString(s)
   result = asTypeDecl(res.decl)
 
-proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## The type a `distinct` chain (through aliases) is based on. A named base
+  ## stays its symbol, so the result can be emitted as a type.
   # XXX Consider generic types here and construct `DistinctType[Params...]` for these!
-  var n = n
+  result = n
   var i = 0
   while i < 10:
-    n = skipModifier(n)
-    if n.isSymbol:
-      let section = getTypeSection(n.symId)
-      if section.kind == TypeY:
-        let s = n
-        n = section.body
-        if n.typeKind == DistinctT:
-          isDistinct = true
-          inc n
-        elif n.typeKind == ObjectT:
-          n = s
-          break
-      inc i
-    else:
+    result = skipModifier(result)
+    if not result.isSymbol: break
+    let section = getTypeSection(result.symId)
+    if section.kind != TypeY: break
+    var body = section.body
+    if body.typeKind == DistinctT:
+      isDistinct = true
+      inc body
+    elif not body.isSymbol:
       break
-  result = n
+    result = body
+    inc i
 
-proc isAtomTypeclass(n: TypeCursor): bool {.inline.} =
+proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## Like `distinctBase`, but a named base other than an object is replaced
+  ## by its body (an enum's `(enum ...)`), for comparing type kinds.
+  result = distinctBase(n, isDistinct)
+  if result.isSymbol:
+    let section = getTypeSection(result.symId)
+    if section.kind == TypeY and section.body.typeKind != ObjectT:
+      result = section.body
+
+func isAtomTypeclass(n: TypeCursor): bool {.inline.} =
   var n = n
   while n.typeKind == NotT: # reordering produces only 1 layer
     inc n
   result = n.typeKind notin {AndT, OrT}
 
-proc isMinterm(n: TypeCursor): bool =
+func isMinterm(n: TypeCursor): bool =
   if n.typeKind == AndT:
     result = true
     var n = n
@@ -606,7 +642,7 @@ proc isMinterm(n: TypeCursor): bool =
   else:
     result = isAtomTypeclass(n)
 
-proc isSumOfProducts*(n: TypeCursor): bool =
+func isSumOfProducts*(n: TypeCursor): bool =
   if n.typeKind == OrT:
     result = true
     var n = n
@@ -671,7 +707,7 @@ proc multiplySums(buf: var TokenBuf; a, b: var TypeCursor) =
     else:
       multiplyMinterms(buf, a, b)
 
-proc countProducts(a: TypeCursor): int =
+func countProducts(a: TypeCursor): int =
   result = 0
   if a.typeKind == OrT:
     var a = a
@@ -761,7 +797,7 @@ proc isConceptSym*(s: SymId): bool =
   let section = getTypeSection(s)
   result = section.kind == TypeY and section.body.typeKind == ConceptT
 
-proc conceptParentsSlot*(body: Cursor): Cursor =
+func conceptParentsSlot*(body: Cursor): Cursor =
   ## `(concept S0 S1 Parents ...)` — cursor at `Parents` (after two reserved slots).
   result = body
   assert result.typeKind == ConceptT
@@ -769,7 +805,7 @@ proc conceptParentsSlot*(body: Cursor): Cursor =
   skip result
   skip result
 
-proc isConceptParentInst(p: Cursor): bool {.inline.} =
+func isConceptParentInst(p: Cursor): bool {.inline.} =
   p.typeKind == AtT or p.exprKind == AtX
 
 proc conceptParentHeadSym*(p: Cursor): SymId =
@@ -786,19 +822,21 @@ proc conceptParentHeadSym*(p: Cursor): SymId =
   else:
     SymId(0)
 
-proc conceptParentsWellFormed*(parents: Cursor): bool =
+func conceptParentsWellFormed*(parents: Cursor): bool =
   ## False when parent sem produced an `(err ...)` node or other garbage.
   parents.kind == DotToken or parents.kind == Symbol or
     parents.typeKind == AndT or isConceptParentInst(parents) or parents.exprKind == ParX
 
-proc conceptHasParents*(parents: Cursor): bool =
+func conceptHasParents*(parents: Cursor): bool =
   conceptParentsWellFormed(parents) and not parents.isDotToken
 
 iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
   var p = parents
-  if not conceptParentsWellFormed(p):
+  if p.exprKind == ErrX:
+    discard "a refused parent, reported already"
+  elif not conceptParentsWellFormed(p):
     bug "illformed concept parents: ", p
-  if p.isDotToken:
+  elif p.isDotToken:
     discard
   elif p.isSymbol:
     yield p.symId
@@ -814,11 +852,11 @@ iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
           yield h
         skip p
 
-proc conceptSelfSlot*(body: Cursor): Cursor =
+func conceptSelfSlot*(body: Cursor): Cursor =
   result = conceptParentsSlot(body)
   skip result
 
-proc conceptStmtsSlot*(body: Cursor): Cursor =
+func conceptStmtsSlot*(body: Cursor): Cursor =
   result = conceptSelfSlot(body)
   skip result
 
@@ -829,8 +867,11 @@ proc conceptExtends*(sub, sup: SymId): bool {.sideEffect.} =
     return true
   if not isConceptSym(sub):
     return false
-  let body = getTypeSection(sub).body
-  for p in conceptParentSyms(conceptParentsSlot(body)):
+  let parents = conceptParentsSlot(getTypeSection(sub).body)
+  if not conceptParentsWellFormed(parents):
+    # its parent list was reported already
+    return false
+  for p in conceptParentSyms(parents):
     if p == sup or conceptExtends(p, sup):
       return true
   false

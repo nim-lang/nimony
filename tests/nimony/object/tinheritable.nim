@@ -8,7 +8,7 @@ type
   Rect = object of Shape
     w, h: float
 
-proc main =
+func main =
   # Polymorphic container with mixed dynamic types
   var shapes {.used.}: seq[Shape] = @[
     Circle(r: 3.0).Shape,

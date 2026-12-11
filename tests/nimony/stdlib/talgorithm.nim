@@ -1,9 +1,9 @@
 import std/[assertions, algorithm]
 
-proc myCmpStr(x, y: string): int =
+func myCmpStr(x, y: string): int =
   if x.len() > y.len() or x.len() == y.len(): 1 else: -1
 
-proc myCmpInt(x, y: int): int = cmp(x, y)
+func myCmpInt(x, y: int): int = cmp(x, y)
 
 block:
   var d = ["boo", "fo", "barr", "qux"]

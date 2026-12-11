@@ -173,7 +173,7 @@ proc callCanRaise*(typeCache: var TypeCache; n: Cursor): bool =
   # now pragmas follow:
   result = hasPragma(fnType, RaisesP)
 
-proc loopVarArg(call: Cursor): Cursor =
+func loopVarArg(call: Cursor): Cursor =
   ## The `(haddr forLoopVar)` of a corofor's `(call iter args...
   ## (haddr forLoopVar) (haddr cell))`: the second to last argument, a
   ## structural invariant of the corofor producers (iterinliner and
@@ -371,7 +371,26 @@ proc emitFinsDownTo(c: var Context; dest: var TokenBuf; stopAt: int) =
     replicateFin c, dest, i
     dec i
 
-proc catchingFrame(c: Context): int =
+proc emitFinsOnRaise(c: var Context; dest: var TokenBuf; stopAt: int;
+                     info: NifLineInfo) =
+  ## `emitFinsDownTo` for a raise on its way out. A `ref` error in flight lives
+  ## in the threadvar `exc`, which a `finally` is free to use itself: a `raise`
+  ## in it overwrites `exc` and an `except` there resets it to nil (#3371). So
+  ## the error is moved out of `exc` while they run and back in afterwards. If
+  ## one of them raises instead, the new error wins and the saved one dies
+  ## with the scope.
+  var hasFin = false
+  for i in stopAt ..< c.exits.len:
+    if not cursorIsNil(c.exits[i].fin): hasFin = true
+  if hasFin:
+    let saved = pool.symId("`savedExc." & $c.tmpCounter)
+    inc c.tmpCounter
+    copyIntoKind dest, ScopeS, info:
+      addExcMoveOut dest, saved, info
+      emitFinsDownTo c, dest, stopAt
+      addExcMoveBack dest, saved, info
+
+func catchingFrame(c: Context): int =
   ## Index of the `try` whose handler catches a raise thrown here, or -1 when
   ## nothing does and the raise leaves the routine.
   result = -1
@@ -391,7 +410,7 @@ proc emitUnwind(c: var Context; dest: var TokenBuf; code: TokenBuf;
     copyIntoKind dest, AsgnS, info:
       dest.addSymUse c.exits[target].exceptVar, info
       dest.add code
-  emitFinsDownTo c, dest, (if target >= 0: target + 1 else: 0)
+  emitFinsOnRaise c, dest, (if target >= 0: target + 1 else: 0), info
   if target >= 0:
     copyIntoKind dest, JmpS, info:
       dest.addSymUse c.exits[target].label, info

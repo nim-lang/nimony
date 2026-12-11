@@ -126,6 +126,11 @@ const
     # a qualified type `module.T` in an untyped template body, which sem
     # leaves unresolved until the template expands
     "dot",
+    # likewise a type named by a backquoted identifier, `` `reg _ Val` ``,
+    # which only becomes a name when the template expands
+    "quoted",
+    # and `static int`, `(cmd static int)`, until the template expands
+    "cmd",
     # decl kinds that may appear nullary as kind markers
     "const"
   ]
@@ -250,23 +255,24 @@ proc typeChildIndices(parentTag: string): seq[int] =
   ## tag. Used to decide whether to descend into type context.
   case parentTag
   # Declarations `(<kind> D E P T .X)` or `(<kind> D P T .X)`:
-  of "var", "let", "const", "gvar", "tvar", "glet", "tlet",
-     "cursor", "patternvar", "result", "typevar", "staticTypevar", "param", "fld":
+  of "var", "let", "const", "gvar", "tvar", "glet", "tlet", "cursor", "patternvar",
+     "result", "typevar", "staticTypevar", "staticParam", "param", "fld", "gfld":
     @[3]
   of "efld":
     @[3]
   # `(type D E TV P BODY)` — BODY (slot 4) is a type:
   of "type":
     @[4]
-  # `(proc/func D E Pattern TV Params T P Effects Body)` — T (slot 5) is a type:
-  of "proc", "func":
+  # `(proc D E Pattern TV Params T P Effects Body)` and the other routine
+  # kinds — T (slot 5) is a type:
+  of "proc", "func", "iterator", "converter", "method", "template", "macro":
     @[5]
   # `(object .T (fld ...)*)`:
   of "object":
     @[0]
   # `(rangetype T X X)`, `(set T)`, `(sink T)`, `(lent T)`, `(uarray T)`:
   of "rangetype", "set", "sink", "lent", "uarray", "typedesc",
-     "ptr", "ref", "mut", "out", "distinct", "flexarray", "aptr":
+     "ptr", "ref", "mut", "out", "distinct", "flexarray", "aptr", "varargs":
     @[0]
   # `(array T T)`:
   of "array":
@@ -279,7 +285,7 @@ proc typeChildIndices(parentTag: string): seq[int] =
      "add", "sub", "mul", "div", "mod", "shr", "shl", "ashr",
      "bitand", "bitor", "bitxor", "bitnot",
      "eq", "neq", "le", "lt",
-     "card", "sizeof", "alignof", "offsetof",
+     "card", "sizeof", "alignof", "offsetof", "canFormCycles", "supportsCopyMem",
      "oconstr", "aconstr", "setconstr", "newobj", "tupconstr",
      "defaultobj", "defaulttup", "defaultdistinct",
      "plusset", "minusset", "mulset", "xorset",

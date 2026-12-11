@@ -25,7 +25,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import nimony_model, builtintypes, decls, asthelpers, programs, sigmatch,
   nifconfig, typeprops, semdata, sembasics, semchecks, derefs,
-  renderer, langmodes, semimport
+  renderer, langmodes, semimport, typeallowed
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
 
@@ -261,7 +261,7 @@ proc readBindSymRule(arg: Cursor): string =
   else:
     result = ""
 
-proc addNifSymbol(dest: var string; s: string) =
+func addNifSymbol(dest: var string; s: string) =
   ## Append `s` to `dest` the way NIF spells a symbol.
   ##
   ## `bindSym` round-trips the resolved symbol through text (see below), and a
@@ -525,21 +525,18 @@ proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) 
     it.typ = x.typ
 
 proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
+  ## `$` of an enum value stays `(enumtostr X)`: hexer's `desugar` turns it
+  ## into a call of the one `$` per enum type it generates, and `expreval`
+  ## folds it.
   let beforeExpr = dest.len
   let info = it.n.info
   copyInto dest, it.n:
     var x = Item(n: it.n, typ: c.types.autoType)
-
-    var exprTokenBuf = createTokenBuf()
-    semExpr c, exprTokenBuf, x
+    semExpr c, dest, x
     it.n = x.n
-    if containsGenericParams(x.typ):
-      discard
-    else:
-      # Only nominal enum types have a per-type `dollar`.TypeName compiler proc.
-      # If we don't have a nominal symbol (e.g. the operand is a type class like
-      # `ExprKind|StmtKind|TypeKind`), there is no single `$` to call — report
-      # instead of dereferencing a non-symbol token.
+    if not containsGenericParams(x.typ):
+      # Only a nominal enum type has a `$`. A type class like
+      # `ExprKind|StmtKind|TypeKind` has no single one.
       var typ = x.typ.skipModifier
       if typ.typeKind == RangetypeT:
         inc typ # a subrange is rendered by its base enum's `$`
@@ -548,14 +545,6 @@ proc semEnumToStr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
         c.buildErr dest, info,
           "'$' is not available for type <" & typeToString(x.typ) & ">"
         return
-      let typeSymId = typ.symId
-      let typeName = pool.symString(typeSymId)
-      let dollorName = "dollar`." & typeName
-      let dollorSymId = pool.symId(dollorName)
-      shrink dest, beforeExpr
-      dest.addParLe(CallX, info)
-      dest.addSymUse(dollorSymId, info)
-    dest.add exprTokenBuf
   let expected = it.typ
   it.typ = c.types.stringType
   commonType c, dest, it, beforeExpr, expected
@@ -893,9 +882,17 @@ proc semAddr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
 proc semSizeof*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let beforeExpr = dest.len
   let expected = it.typ
+  let info = it.n.info
+  var err = default(TypeError)
   copyInto dest, it.n:
     # handle types
+    let typeStart = dest.len
     semLocalTypeImpl c, dest, it.n, InLocalDecl
+    err = checkTypeAllowed(cursorAt(dest, typeStart), PosSizeof, ProcY)
+  if not cursorIsNil(err.bad):
+    # a type class, `void`, `var T`, ...: no size (nimony-bugs-llms#750)
+    dest.shrink beforeExpr
+    c.buildErr dest, info, err.msg
   it.typ = c.types.intType
   commonType c, dest, it, beforeExpr, expected
 

@@ -477,7 +477,7 @@ proc currentPath[K: Keyable, V](t: Tracker[K, V]): BranchPath =
   for i in 0 ..< t.groups.len:
     result.add t.groups[i].sibId
 
-proc enclosedBy(labelPath, jumpPath: BranchPath): bool =
+func enclosedBy(labelPath, jumpPath: BranchPath): bool =
   ## True iff `labelPath` is a prefix of `jumpPath`, i.e. the `lab` sits in the
   ## same branch as the `jmp` or in one enclosing it — the only two positions a
   ## structured forward jump may target.

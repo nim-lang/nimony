@@ -52,7 +52,7 @@ type
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
 
-proc hasScaledIndex*(cpu: string): bool =
+func hasScaledIndex*(cpu: string): bool =
   ## x86 and ARM address `[base + index*size]` in one operand (Thumb-2 as
   ## `[rn, rm, lsl #n]`); RISC-V, MIPS, AVR and the rest add first.
   cpu in ["i386", "amd64", "arm32", "arm64"]
@@ -89,7 +89,7 @@ type
     vectorized*: int
     memOps*: set[IntrinsicOp]                 ## the mem rows memidioms emitted
 
-proc extractModuleSuffix(filename: string): string =
+func extractModuleSuffix(filename: string): string =
   ## Pure copy of `nifreader.extractModuleSuffix` (basename up to the first
   ## `.`), reimplemented here so this module need not pull the nifcursors world
   ## in just for one string helper.
@@ -135,7 +135,7 @@ const
     ## scalarization run splits one aggregate layer, leaving a field that is
     ## itself an object as a new local for the next run. Both run every round.
 
-proc mutated(f: var Fixpoint) {.inline.} =
+func mutated(f: var Fixpoint) {.inline.} =
   ## The body changed: every stage has something new to look at.
   f.changed = true
   f.clean = {}
@@ -159,7 +159,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
   f.changed = false
   let rw = eng != nil and passOn("rewrite")
   stage(f, stRewrite, rw): runRewritesFix(eng, buf) > 0
-  stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf)
+  stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf, m)
   stage(f, stScalarize, passOn("scalarize")): runScalarize(buf, m, f.sroa)
   stage(f, stCopyProp, passOn("copyprop")): runCopyProp(buf, params, summaries, m)
   stage(f, stUnswitch, passOn("unswitch")): runUnswitch(buf, f.us) > 0
@@ -246,7 +246,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   if passOn("coldguards"):
     discard runColdGuards(buf, summaries, m, params, isVoid)
 
-proc isAssemblerProc(pragmas: Cursor): bool =
+func isAssemblerProc(pragmas: Cursor): bool =
   ## An `{.assembler.}` body is a one-to-one transcription of machine code
   ## whose locals are pinned to registers, so the passes' view of it is wrong:
   ## copy propagation, for one, cannot see that a write to `rdx` clobbers
@@ -295,7 +295,11 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
       dest.addSubtree d.params
       dest.addSubtree d.returnType
       dest.addSubtree d.pragmas
-      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas):
+      # A body whose `emit` names a location is left as written, like an
+      # assembler one: its C text may write, or take the address of, the
+      # location, which no pass models.
+      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas) and
+          not summaries[].getOrDefault(symId(d.name)).emit:
         if stage == stOptimize: inc st.bodies
         # Open a typenav scope for this proc and register its params, so the
         # alias pass's `getType` can resolve param/local types (mirrors how the C
@@ -365,10 +369,10 @@ proc recognizeMemLoops(src: var TokenBuf; suffix: string; st: var Stats;
   ## `recognizeMemLoopsInBody` over every proc of the module. The intrinsic
   ## declarations the rows need are added by `optimizeModule`, from `st.memOps`.
   var dest = createTokenBuf(src.len + src.len div 32, src.pool, src.tags)
-  var noSummaries = default(FunctionSummaryTable)  # the stage reads none
+  var summaries = collectFunctionSummaries(src)   # the stage reads `emit` only
   var n = src.beginRead()
   while n.hasMore:
-    rebuildTree(dest, n, suffix, st, addr noSummaries, m, nil, target, stLoopIdioms)
+    rebuildTree(dest, n, suffix, st, addr summaries, m, nil, target, stLoopIdioms)
   endRead n
   src = ensureMove(dest)
 

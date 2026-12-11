@@ -9,7 +9,7 @@ func concat[T](a, b: openArray[T]): seq[T] =
   for i in 0 ..< a.len: result.add a[i]
   for i in 0 ..< b.len: result.add b[i]
 
-proc main =
+func main =
   assert concat(@[1, 2], @[3, 4]) == @[1, 2, 3, 4]
   assert concat(@["x"], @["y", "z"]) == @["x", "y", "z"]
 

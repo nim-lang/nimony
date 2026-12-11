@@ -5,8 +5,8 @@
 
 proc printf(format: cstring) {.importc: "printf", varargs, header: "<stdio.h>", nodecl.}
 
-proc getA(): nil cstring = cstring"hello"
-proc getB(): nil cstring = cstring"world"
+func getA(): nil cstring = cstring"hello"
+func getB(): nil cstring = cstring"world"
 
 proc use(a, b: cstring) =
   printf("%s %s\n", a, b)

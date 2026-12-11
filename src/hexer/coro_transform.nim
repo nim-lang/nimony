@@ -87,7 +87,7 @@ type
     IsNormal, IsIterator, IsPassive
 
   ProcContext* = object
-    localToEnv*: Table[SymId, EnvField]
+    localToEnv*: OrderedTable[SymId, EnvField]
     constrFields*: HashSet[SymId]
       ## The frame fields the frame constructor already mentions, filled
       ## in by `patchParamList`. `completeFrameConstr` defaults every
@@ -122,6 +122,9 @@ type
       ## True for `.closure` iters specifically. Drives the resume-slot
       ## writeback at yield sites and the two-branch wrapper body.
       ## `.passive` iters use the factory model and don't set this.
+    raisesRef*: bool
+      ## A return from the routine can leave with a `ref` error in flight
+      ## in `exc` (`typeprops.raisesRef`).
     capturedEnvField*: SymId
       ## Set for a `.closure` iter whose body captures locals of the
       ## enclosing proc: the coro frame grows one extra field holding the
@@ -180,6 +183,11 @@ type
     currentProc*: ProcContext
     continuationProcImpl*: Cursor
     shouldPublish*: seq[tuple[sym: SymId, start: int]]
+    loweredTypeDecls*: seq[tuple[sym: SymId, decl: TokenBuf]]
+      ## Type declarations whose `.passive` proctypes `coroTr` rewrote to the
+      ## wrapper form. Published only once the whole module is translated:
+      ## while it runs, every type this pass asks typenav about has to be
+      ## nimsem's, and a field's type is read from its object's declaration.
     coroTypes*: TokenBuf
     hooks*: Hooks
     awaitingSuspendPark*: bool
@@ -231,10 +239,20 @@ proc coroHelperName*(routineSym: SymId; tag, fallbackSuffix: string): SymId =
   ## preserves an intermediate `I<hash>` segment: two instantiations of one
   ## generic (`gen.12.Iaaaa.mod`, `gen.12.Ibbbb.mod`) would otherwise share
   ## the stem `gen.12` and collide on every helper name.
+  ##
+  ## The `init` wrapper is the routine's address — what a proc value, a vtable
+  ## slot or a caller names — so for an instantiation it carries the
+  ## routine's key: every module that has the instance names the same
+  ## wrapper and DCE merges the copies, as it merges the routine itself.
   let owning = pool.symModule(routineSym)
   let module = if owning.len > 0: owning else: fallbackSuffix
-  result = pool.symId(
-    derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
+  if tag == "init" and pool.symIsInstantiation(routineSym):
+    let s = pool.sym(routineSym)
+    result = pool.symId(pool.strings[s.name] & "`" & tag, s.disamb, module,
+                        pool.strings[s.dedup])
+  else:
+    result = pool.symId(
+      derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
 
 proc coroTypeForProc*(c: Context; procId: SymId): SymId =
   coroHelperName(procId, "coro", c.thisModuleSuffix)
@@ -483,12 +501,15 @@ proc isClosureIterSym*(s: SymId): bool =
 # ---------------------------------------------------------------------
 
 proc isProc*(c: var Context; s: SymId): bool =
+  ## A routine that is not an iterator: every kind `trCoroutine` lowers
+  ## to a state proc plus `init` wrapper.
+  const Kinds = {ProcY, FuncY, ConverterY, MethodY}
   let res = tryLoadSym(s)
   if res.status == LacksNothing:
-    result = res.decl.symKind == ProcY
+    result = res.decl.symKind in Kinds
   else:
     let info = getLocalInfo(c.typeCache, s)
-    result = info.kind == ProcY
+    result = info.kind in Kinds
 
 proc isClosureIter*(s: SymId): bool =
   ## True for any coroutine-shaped iter decl — `.closure` or `.passive`.
@@ -637,10 +658,19 @@ proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
         dest.addParPair NilX, info
       dest.copyIntoKind StmtsS, info:
         # The body's locals live in the frame since lambdalifting, before
-        # the destroyer ran: nothing in it destroys them, so this does.
+        # the destroyer ran: nothing in it destroys them, so this does. Like
+        # the destroyer's scope exits, with a `ref` error in flight moved
+        # out of `exc` while their destructors run.
+        var saved = NoSymId
+        if c.currentProc.raisesRef:
+          saved = pool.symId("`frameExc." & $c.currentProc.counter)
+          inc c.currentProc.counter
+          addExcMoveOut dest, saved, info
         dest.copyIntoKind DestroyX, info:
           dest.copyIntoKind DerefX, info:
             dest.addSymUse envSym, info
+        if saved != NoSymId:
+          addExcMoveBack dest, saved, info
         emitDeallocFrame(c, dest, info)
       dest.addDotToken()
     dest.copyIntoKind RetS, info:
@@ -1000,7 +1030,6 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       takeTree dest, n # export marker
       takeTree dest, n # pragmas
       c.typeCache.registerLocal(sym, kind, n)
-      let isPassive = procHasPragma(n, PassiveP)
       # Use trProctype hook for the type slot so inline itertypes /
       # passive proctypes get the wrapper-signature rewrite — same
       # coverage as the TypeS path. sem often inlines named iter types
@@ -1013,14 +1042,6 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         callExpr = n
         dest.addDotToken()
         skip n
-      elif isPassive and n.kind == Symbol:
-        # rhs is a `.passive` proc/iter sym used as a value — rewrite to
-        # its init wrapper, not `target.symId` (that's the local var).
-        # A non-Symbol rhs (e.g. `nil`, or another value of the same
-        # type) is left to `coroTr`: the lowered passive type is a bare
-        # wrapper proctype, so a plain `(nil)` is already well-typed.
-        dest.addSymUse coroWrapperProc(c, n.symId), info
-        inc n
       else:
         coroTr(c, dest, n)
     if pcall:
@@ -1691,18 +1712,11 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           # `(pragmax (pragmas ...) BODY)`: exactly one body, which `trGoto`
           # would flatten into several statements. A body that suspends must
           # be flattened all the same — its state labels belong at the top
-          # level — and only a `cast` block can give up its wrapper for that,
-          # since it means nothing at run time. Any other pragma block
-          # (`keepOverflowFlag`) still matters to `constparams`, so its
-          # flattened body is cut at each state label and every piece gets
-          # the wrapper back.
+          # level. Its pragmas still matter to `constparams` (any one of them
+          # can be `keepOverflowFlag`), so the flattened body is cut at each
+          # state label and every piece gets the wrapper back.
           let pragmas = n.childCursor
-          let suspends = containsSuspensionPoint(c, n)
-          if suspends and pragmas.childCursor.pragmaKind == CastP:
-            n.into:
-              skip n                                # pragmas
-              while n.hasMore: trGoto c, dest, n
-          elif suspends:
+          if containsSuspensionPoint(c, n):
             let info = n.info
             var body = createTokenBuf(64)
             n.into:
@@ -2575,6 +2589,7 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
         isCoroutine = true
         c.currentProc.kind = (if kind == IteratorY: IsIterator else: IsPassive)
         c.currentProc.isClosureIter = kind == IteratorY and hasPragma(n, ClosureP)
+        c.currentProc.raisesRef = raisesRef(n)
         # Only concrete coroutines get lowered: their signature gets
         # the state-machine wrapper params and their tag becomes
         # `proc`. Generic templates pass through unchanged — only
@@ -2685,7 +2700,9 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         takeTree dest, n # pragmas
         c.hooks.trProctype(c, dest, n) # body
       if typeSym != SymId(0):
-        programs.publish(typeSym, dest, typeStart)
+        var decl = createTokenBuf(dest.len - typeStart + 1)
+        for i in typeStart..<dest.len: decl.add dest[i]
+        c.loweredTypeDecls.add (sym: typeSym, decl: ensureMove decl)
     of MacroS, TemplateS, EmitS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,

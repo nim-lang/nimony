@@ -39,9 +39,14 @@ type
       ## `(at Concept ...)` invocations constraining the signature's typevars,
       ## as in `C: Findable[T]`: their requirements are available on the
       ## typevars passed to them.
+    paramScope*: Scope
+      ## The scope of this routine's own parameters when they may declare
+      ## implicit generic parameters (`implicitGenerics`); nil otherwise.
+    implicitTypevars*: seq[(SymId, SymId)]
+      ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
-proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
+func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const
@@ -86,6 +91,13 @@ type
     InGenericConstraint, InInvokeHead,
     InTypeValue ## a type name used as an expression: a `typedesc` value
 
+  OpenInvoke* = object
+    ## `T[A, _]` as a constructor's type: the generic type `T`, set iff an
+    ## argument is `_`, and the arguments written, keyed by `T`'s typevars.
+    ## The constructor's fields determine the rest.
+    head*: SymId
+    written*: Table[SymId, Cursor]
+
   CrucialPragma* = object
     ## Pragma summary collected while sem-checking a routine/type's pragmas.
     ## Fields are exported so the pragma module (sempragmas) and the sem core
@@ -109,6 +121,7 @@ type
   ForwardDecl* = object
     ## A routine declared without a body, waiting for its implementation.
     sym*: SymId
+    kind*: SymKind ## only an implementation of the same kind matches it
     info*: NifLineInfo
     scope*: Scope ## where it is declared; only an implementation in the
       ## same scope matches it
@@ -214,8 +227,8 @@ type
       ## sibling declaration with nothing pointing back at `T`.
     includeStack*: seq[string]
     templCallInfos*: seq[NifLineInfo]
-      ## call sites of the template expansions being semchecked, innermost
-      ## last; `instantiationInfo` reads the top
+      ## call sites of the template and macro expansions being semchecked,
+      ## innermost last; `instantiationInfo` reads the top
     lookedUpLocals*: HashSet[SymId]
       ## the symbols of this module's scopes a lookup resolved: the unused
       ## check of derefs (`noteLocal`) counts them as used. The tree is no
@@ -344,6 +357,12 @@ type
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
+    inlinedAlias*: SymId
+      ## The first type alias a type's semcheck replaced by its body since this
+      ## was reset to `NoSymId`, outside of any template expansion it entered
+      ## (at `inlinedAliasDepth`): the type class a parameter type names, for
+      ## `implicitGenerics` to bind once.
+    inlinedAliasDepth*: int
     forwardDecls*: seq[ForwardDecl] ## forward declaration candidates, in source order
     forwardDeclsByName*: Table[StrId, seq[int]] ## indexes into `forwardDecls`
     compiledMacros*: Table[SymId, string] # mapping macro SymId to compiled plugin path

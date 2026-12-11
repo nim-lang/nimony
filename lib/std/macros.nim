@@ -187,14 +187,14 @@ iterator pairs*(n: NimNode): (int, NimNode) =
   for i in 0 ..< n.kids.len:
     yield (i, n.kids[i])
 
-proc strVal*(n: NimNode): string {.inline.} =
+func strVal*(n: NimNode): string {.inline.} =
   assert n.kind in {nnkIdent, nnkSym, nnkStrLit, nnkRStrLit, nnkTripleStrLit, nnkCommentStmt}
   n.strValField
 
 proc `strVal=`*(n: NimNode; s: string) {.inline.} =
   n.strValField = s
 
-proc intVal*(n: NimNode): BiggestInt {.inline.} =
+func intVal*(n: NimNode): BiggestInt {.inline.} =
   assert n.kind in {nnkIntLit, nnkInt8Lit, nnkInt16Lit, nnkInt32Lit, nnkInt64Lit,
                     nnkUIntLit, nnkUInt8Lit, nnkUInt16Lit, nnkUInt32Lit, nnkUInt64Lit,
                     nnkCharLit}
@@ -203,7 +203,7 @@ proc intVal*(n: NimNode): BiggestInt {.inline.} =
 proc `intVal=`*(n: NimNode; i: BiggestInt) {.inline.} =
   n.intValField = i
 
-proc floatVal*(n: NimNode): BiggestFloat {.inline.} =
+func floatVal*(n: NimNode): BiggestFloat {.inline.} =
   assert n.kind in {nnkFloatLit, nnkFloat32Lit, nnkFloat64Lit}
   n.floatValField
 
@@ -277,30 +277,22 @@ proc bindSym*(name: string; rule: BindSymRule = brClosed): NimNode {.magic: Bind
   ## candidates; with `brOpen` it will. If multiple symbols match, returns
   ## a `nnkClosedSymChoice` / `nnkOpenSymChoice` accordingly.
 
-proc newTree*(kind: NimNodeKind; children: openArray[NimNode]): NimNode =
+proc newTree*(kind: NimNodeKind; children: varargs[NimNode]): NimNode =
   result = newNimNode(kind)
   for c in children:
     result.kids.add c
 
-proc newCall*(fn: NimNode; args: openArray[NimNode]): NimNode =
+proc newCall*(fn: NimNode; args: varargs[NimNode]): NimNode =
   result = newNimNode(nnkCall)
   result.add fn
   for a in args:
     result.add a
 
-proc newCall*(fn: NimNode): NimNode =
-  result = newNimNode(nnkCall)
-  result.add fn
-
-proc newCall*(fn: string; args: openArray[NimNode]): NimNode =
+proc newCall*(fn: string; args: varargs[NimNode]): NimNode =
   result = newNimNode(nnkCall)
   result.add newIdentNode(fn)
   for a in args:
     result.add a
-
-proc newCall*(fn: string): NimNode =
-  result = newNimNode(nnkCall)
-  result.add newIdentNode(fn)
 
 proc newDotExpr*(a, b: NimNode): NimNode =
   newTree(nnkDotExpr, [a, b])
@@ -308,13 +300,10 @@ proc newDotExpr*(a, b: NimNode): NimNode =
 proc newColonExpr*(a, b: NimNode): NimNode =
   newTree(nnkExprColonExpr, [a, b])
 
-proc newStmtList*(stmts: openArray[NimNode]): NimNode =
+proc newStmtList*(stmts: varargs[NimNode]): NimNode =
   result = newNimNode(nnkStmtList)
   for s in stmts:
     result.add s
-
-func newStmtList*(): NimNode =
-  result = newNimNode(nnkStmtList)
 
 proc newBlockStmt*(label: NimNode; body: NimNode): NimNode =
   newTree(nnkBlockStmt, [label, body])
@@ -442,13 +431,13 @@ proc parseExpr*(code: string): NimNode =
 # Additional utilities
 # ============================================================================
 
-proc expectKind*(n: NimNode; k: NimNodeKind) =
+func expectKind*(n: NimNode; k: NimNodeKind) =
   assert n.kind == k, "Expected " & $k & " but got " & $n.kind
 
-proc expectLen*(n: NimNode; len: int) =
+func expectLen*(n: NimNode; len: int) =
   assert n.len == len, "Expected len " & $len & " but got " & $n.len
 
-proc expectMinLen*(n: NimNode; len: int) =
+func expectMinLen*(n: NimNode; len: int) =
   assert n.len >= len, "Expected min len " & $len & " but got " & $n.len
 
 func `==`*(a, b: NimNode): bool =

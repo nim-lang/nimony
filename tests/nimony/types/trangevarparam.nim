@@ -8,11 +8,11 @@ type
   R = range[0..7]
   R2 = range[0..7]
 
-proc setR(x: var R; v: R) = x = v
-proc outR(x: out R) = x = 6
+func setR(x: var R; v: R) = x = v
+func outR(x: out R) = x = 6
 proc setG[T](x: var T; v: T) = x = v
-proc plusOne(x: int): int = x + 1
-proc setIt(x: var int; v: int) = x = v
+func plusOne(x: int): int = x + 1
+func setIt(x: var int; v: int) = x = v
 
 var r: R = 0
 setR(r, 5)

@@ -86,24 +86,24 @@ type
     journal: seq[InitJEntry]
     journaling: bool
 
-proc initInits*(): Inits = Inits(s: initHashSet[SymId]())
-proc enableJournaling*(x: var Inits) {.inline.} = x.journaling = true
+func initInits*(): Inits = Inits(s: initHashSet[SymId]())
+func enableJournaling*(x: var Inits) {.inline.} = x.journaling = true
 
-proc contains*(x: Inits; sym: SymId): bool {.inline.} = sym in x.s
+func contains*(x: Inits; sym: SymId): bool {.inline.} = sym in x.s
 
-proc incl*(x: var Inits; sym: SymId) =
+func incl*(x: var Inits; sym: SymId) =
   if sym notin x.s:
     x.s.incl sym
     if x.journaling: x.journal.add InitJEntry(op: ijAdd, sym: sym)
 
-proc excl*(x: var Inits; sym: SymId) =
+func excl*(x: var Inits; sym: SymId) =
   if sym in x.s:
     x.s.excl sym
     if x.journaling: x.journal.add InitJEntry(op: ijDel, sym: sym)
 
-proc checkpoint*(x: Inits): int {.inline.} = x.journal.len
+func checkpoint*(x: Inits): int {.inline.} = x.journal.len
 
-proc rollbackTo*(x: var Inits; cp: int) =
+func rollbackTo*(x: var Inits; cp: int) =
   var i = x.journal.len - 1
   while i >= cp:
     let e = x.journal[i]
@@ -113,7 +113,7 @@ proc rollbackTo*(x: var Inits; cp: int) =
     dec i
   x.journal.setLen cp
 
-proc addedSince(x: Inits; cp: int): HashSet[SymId] =
+func addedSince(x: Inits; cp: int): HashSet[SymId] =
   ## The net keys gained since `cp`: those added in the interval and still
   ## present now. Baseline keys are never removed (definite-assignment is
   ## monotone; nested confluences only ever drop keys they themselves added),
@@ -126,7 +126,7 @@ proc addedSince(x: Inits; cp: int): HashSet[SymId] =
     if e.op == ijAdd and e.sym in x.s:
       result.incl e.sym
 
-proc snapshot(x: Inits): HashSet[SymId] = x.s   # a plain value copy
+func snapshot(x: Inits): HashSet[SymId] = x.s   # a plain value copy
 
 # --------------------------------------------------------------- borrows
 
@@ -149,10 +149,10 @@ type
     journal: seq[BorrowJEntry]
     journaling: bool
 
-proc sameBorrow(a, b: BorrowInfo): bool {.inline.} =
+func sameBorrow(a, b: BorrowInfo): bool {.inline.} =
   a.borrower == b.borrower and toUniqueId(a.loc) == toUniqueId(b.loc)
 
-proc find(s: seq[BorrowInfo]; b: BorrowInfo): int =
+func find(s: seq[BorrowInfo]; b: BorrowInfo): int =
   result = -1
   for i in 0 ..< s.len:
     if sameBorrow(s[i], b): return i
@@ -160,25 +160,25 @@ proc find(s: seq[BorrowInfo]; b: BorrowInfo): int =
 iterator items*(x: Borrows): BorrowInfo =
   for b in x.s: yield b
 
-proc incl*(x: var Borrows; b: BorrowInfo) =
+func incl*(x: var Borrows; b: BorrowInfo) =
   if x.s.find(b) < 0:
     x.s.add b
     if x.journaling: x.journal.add BorrowJEntry(added: true, b: b)
 
-proc delAt(x: var Borrows; i: int) =
+func delAt(x: var Borrows; i: int) =
   if x.journaling: x.journal.add BorrowJEntry(added: false, b: x.s[i])
   x.s.del i    # order is irrelevant, so swap-delete is fine
 
-proc endBorrowsOf*(x: var Borrows; borrower: SymId) =
+func endBorrowsOf*(x: var Borrows; borrower: SymId) =
   ## The borrows held by `borrower` end: it died or was rebound.
   var i = 0
   while i < x.s.len:
     if x.s[i].borrower == borrower: x.delAt i
     else: inc i
 
-proc checkpoint*(x: Borrows): int {.inline.} = x.journal.len
+func checkpoint*(x: Borrows): int {.inline.} = x.journal.len
 
-proc rollbackTo*(x: var Borrows; cp: int) =
+func rollbackTo*(x: var Borrows; cp: int) =
   var i = x.journal.len - 1
   while i >= cp:
     let e = x.journal[i]
@@ -190,14 +190,14 @@ proc rollbackTo*(x: var Borrows; cp: int) =
     dec i
   x.journal.setLen cp
 
-proc snapshot(x: Borrows): seq[BorrowInfo] = x.s
+func snapshot(x: Borrows): seq[BorrowInfo] = x.s
 
-proc union(a, b: seq[BorrowInfo]): seq[BorrowInfo] =
+func union(a, b: seq[BorrowInfo]): seq[BorrowInfo] =
   result = a
   for e in b:
     if result.find(e) < 0: result.add e
 
-proc setBorrowsTo(x: var Borrows; cp: int; target: seq[BorrowInfo]) =
+func setBorrowsTo(x: var Borrows; cp: int; target: seq[BorrowInfo]) =
   ## Journaled `x := target`, rolled back to `cp` first so the diff stays small.
   x.rollbackTo cp
   var i = 0
@@ -251,37 +251,37 @@ type
     facts: Facts
     borrows: seq[BorrowInfo]
 
-proc initFlowState*(): FlowState =
+func initFlowState*(): FlowState =
   result = FlowState(inits: initInits(), facts: createFacts())
   result.inits.enableJournaling()
   result.facts.enableJournaling()
   result.borrows.journaling = true
 
-proc checkpoint*(fs: FlowState): FlowCp {.inline.} =
+func checkpoint*(fs: FlowState): FlowCp {.inline.} =
   FlowCp(initsCp: fs.inits.checkpoint, factsCp: fs.facts.checkpoint,
          borrowsCp: fs.borrows.checkpoint)
 
-proc rollbackTo*(fs: var FlowState; cp: FlowCp) {.inline.} =
+func rollbackTo*(fs: var FlowState; cp: FlowCp) {.inline.} =
   fs.inits.rollbackTo cp.initsCp
   fs.facts.rollbackTo cp.factsCp
   fs.borrows.rollbackTo cp.borrowsCp
 
-proc snapshot*(fs: FlowState): FlowSnap =
+func snapshot*(fs: FlowState): FlowSnap =
   FlowSnap(inits: fs.inits.snapshot, facts: snapshotFacts(fs.facts),
            borrows: fs.borrows.snapshot)
 
-proc borrowsOf*(snap: FlowSnap): seq[BorrowInfo] {.inline.} = snap.borrows
+func borrowsOf*(snap: FlowSnap): seq[BorrowInfo] {.inline.} = snap.borrows
 
-proc inclInits*(fs: var FlowState; snap: FlowSnap) =
+func inclInits*(fs: var FlowState; snap: FlowSnap) =
   ## Add `snap`'s inits to `fs` (journaled).
   for s in snap.inits: fs.inits.incl s
 
-proc inclBorrows*(fs: var FlowState; bs: seq[BorrowInfo]) =
+func inclBorrows*(fs: var FlowState; bs: seq[BorrowInfo]) =
   ## Add `bs` to the borrows that may be active (journaled): the may-join of
   ## the current state with a state that reaches the same point.
   for b in bs: fs.borrows.incl b
 
-proc inheritInits*(dst: var FlowState; src: FlowState) =
+func inheritInits*(dst: var FlowState; src: FlowState) =
   ## Seed `dst`'s init-set with `src`'s — used at a *closure* boundary so a
   ## captured outer local stays proven-initialized inside the nested body.
   for s in src.inits.snapshot:
@@ -338,19 +338,19 @@ type
     thenBorrows: seq[BorrowInfo]      ## the then-branch's borrows (if it lives)
     thenDelta: seq[ExitJEntry]        ## the then-branch's net exit contributions
 
-proc initFlowTracker*(): FlowTracker =
+func initFlowTracker*(): FlowTracker =
   FlowTracker(live: true, exits: initTable[ExitKey[SymId], FlowSnap]())
 
 # ---- journaled `exits` access
 
-proc jPut(tr: var FlowTracker; key: ExitKey[SymId]; val: sink FlowSnap) =
+func jPut(tr: var FlowTracker; key: ExitKey[SymId]; val: sink FlowSnap) =
   if key in tr.exits:
     tr.journal.add ExitJEntry(key: key, had: true, old: getOrDefault(tr.exits, key))
   else:
     tr.journal.add ExitJEntry(key: key, had: false)
   tr.exits[key] = val
 
-proc jDel(tr: var FlowTracker; key: ExitKey[SymId]) =
+func jDel(tr: var FlowTracker; key: ExitKey[SymId]) =
   if key in tr.exits:
     tr.journal.add ExitJEntry(key: key, had: true, old: getOrDefault(tr.exits, key))
     tr.exits.del key
@@ -402,16 +402,16 @@ proc bindReturn*(tr: var FlowTracker; fs: var FlowState) {.inline.} =
 proc bindRaise*(tr: var FlowTracker; fs: var FlowState) {.inline.} =
   bindKey(tr, fs, ExitKey[SymId](kind: ekRaise))
 
-proc dropContinue*(tr: var FlowTracker) {.inline.} =
+func dropContinue*(tr: var FlowTracker) {.inline.} =
   ## The loop header consumes the back-edge; a one-pass forward analysis drops it.
   jDel(tr, ExitKey[SymId](kind: ekContinue))
 
-proc pending*(tr: FlowTracker; key: ExitKey[SymId]): bool {.inline.} =
+func pending*(tr: FlowTracker; key: ExitKey[SymId]): bool {.inline.} =
   key in tr.exits
 
 # ---- except / finally
 
-proc takeRaise*(tr: var FlowTracker): bool =
+func takeRaise*(tr: var FlowTracker): bool =
   ## Drop the accumulated `raise` state (an `except` handler resumes from the
   ## conservative pre-`try` state, so it needs only whether a raise was pending).
   let key = ExitKey[SymId](kind: ekRaise)
@@ -420,9 +420,9 @@ proc takeRaise*(tr: var FlowTracker): bool =
 
 # ---- branching
 
-proc exitsCheckpoint*(tr: FlowTracker): int {.inline.} = tr.journal.len
+func exitsCheckpoint*(tr: FlowTracker): int {.inline.} = tr.journal.len
 
-proc stashExits*(tr: var FlowTracker): seq[(ExitKey[SymId], FlowSnap)] =
+func stashExits*(tr: var FlowTracker): seq[(ExitKey[SymId], FlowSnap)] =
   ## Takes the pending exits out (journaled), so that the table then holds
   ## only the exits taken from here on. `restoreExits` joins them back in.
   result = @[]
@@ -432,7 +432,7 @@ proc stashExits*(tr: var FlowTracker): seq[(ExitKey[SymId], FlowSnap)] =
 proc restoreExits*(tr: var FlowTracker; saved: seq[(ExitKey[SymId], FlowSnap)]) =
   for e in saved: joinExit(tr, e[0], e[1])
 
-proc rollbackExits*(tr: var FlowTracker; cp: int) =
+func rollbackExits*(tr: var FlowTracker; cp: int) =
   ## Undo every exit-table mutation since `exitsCheckpoint` returned `cp`.
   while tr.journal.len > cp:
     let e = tr.journal[tr.journal.len - 1]
@@ -440,10 +440,10 @@ proc rollbackExits*(tr: var FlowTracker; cp: int) =
     if e.had: tr.exits[e.key] = e.old
     else: tr.exits.del e.key
 
-proc splitBranch*(tr: var FlowTracker; fs: FlowState): Branch =
+func splitBranch*(tr: var FlowTracker; fs: FlowState): Branch =
   Branch(baseLive: tr.live, cp: fs.checkpoint, ejcp: tr.journal.len)
 
-proc commitThen*(tr: var FlowTracker; fs: var FlowState; b: var Branch) =
+func commitThen*(tr: var FlowTracker; fs: var FlowState; b: var Branch) =
   ## After the then-branch: capture its delta (init keys, facts, exit
   ## contributions), then roll `fs` and `exits` back to the baseline so the
   ## else-branch starts clean. No whole-state copy — only the small delta.
@@ -500,7 +500,7 @@ proc mergeBranches*(tr: var FlowTracker; fs: var FlowState; b: Branch) =
   else:
     tr.live = elseLive   # `fs` already holds the else-branch state
 
-proc backEdgeBorrows*(tr: FlowTracker): seq[BorrowInfo] =
+func backEdgeBorrows*(tr: FlowTracker): seq[BorrowInfo] =
   ## The borrows that reach the loop's back-edge. The body is analyzed once,
   ## from the pre-loop state, but a loop may stop after any iteration: what
   ## the body leaves borrowed is also borrowed after the loop.

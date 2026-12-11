@@ -1,6 +1,6 @@
 import deps/menumiter
 
-proc main() =
+func main() =
   for x in testIter():
     discard
 

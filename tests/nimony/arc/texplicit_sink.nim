@@ -1,6 +1,6 @@
 import std/syncio
 
-proc f(s: string): string =
+func f(s: string): string =
   s
 
 proc main =

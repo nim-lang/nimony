@@ -42,3 +42,20 @@ echo FromBlock[1], FromBlock[2]
 
 template keyed(k: untyped): untyped = [k: "c", k+1: "d"]
 echo keyed(0)[1]
+# a conversion to a range type is a constant key
+type R = range[2..5]
+const RConst = R(3)
+let byRange = [R(2): "e", R(3): "f"]
+echo RConst, byRange[R(2)], byRange[R(3)]
+# a generic definition's key may name a generic parameter: each instance folds it
+proc keyedN[N: static int](): string =
+  let a = ["e", N: "f"]
+  result = a[N] & $low(a)
+echo keyedN[1]()
+# a `block` key yielding a field of a module enum and of a local enum
+type Abc = enum ea, eb, ec
+func localEnumKey(): string =
+  type L = enum la, lb, lc
+  let b = [(block: lb): "c", lc: "d"]
+  result = b[lc]
+echo [(block: ea): "x", eb: "y"][eb], localEnumKey()

@@ -5,6 +5,13 @@
 # sqrt was a Newton iteration (0.75 ulp), sin/cos dropped the reduction tail
 # (1.4 ulp), tan was sin/cos (2.6 ulp), and the large-argument reducer kept a
 # fixed window of fraction bits (134 ulp for cos near a multiple of pi/2).
+#
+# pow (f64): correctly rounded results (mpmath, 400 bits) that the fdlibm port
+# missed before its last step got a table (0.62 to 0.77 ulp off), five with x
+# next to 1 and |y| > 2^31 that it missed by 450 to 640 ulp (the last one is
+# the worst case listed for FreeBSD's pow in the paper power.nim cites), two
+# just above the smallest normal number, and the edges of the range. These are
+# compared bit for bit, so the sign of a zero counts.
 import std/[syncio, math]
 
 const Cases = [
@@ -35,7 +42,7 @@ const Cases = [
   ("tan", 0x3FEFC7C0659C65E8'u64, 0x3FF88BD1DF7B0701'u64),
 ]
 
-proc ulpDist(a, b: float64): int64 =
+func ulpDist(a, b: float64): int64 =
   var ia = cast[int64](a)
   var ib = cast[int64](b)
   if ia < 0: ia = low(int64) - ia
@@ -54,4 +61,51 @@ for c in Cases:
   if ulpDist(got, want) != 0:
     inc bad
     echo "FAIL ", c[0], " ulp distance ", ulpDist(got, want)
-echo "math accuracy: ", Cases.len, " cases, ", bad, " failures"
+const PowCases = [
+  # (x, y, pow(x, y))
+  (0x3FBB7F6953877659'u64, 0xBFF6FB117576DB70'u64, 0x4038A48D602BD9C3'u64),
+  (0x413E1D011EF20DD6'u64, 0xC015B27408189418'u64, 0x38D7AF36194BF68B'u64),
+  (0x41CE8C3082DA044B'u64, 0xC0206918791989AA'u64, 0x3094FE78C31445E9'u64),
+  (0x41F806CE9A30C6E5'u64, 0xC007EB7D5713E278'u64, 0x39D7B2960335AA4B'u64),
+  (0x3FBF988E864FFECE'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF46C5892478C9B'u64),
+  (0x3FA50DA4191A6AE8'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF737A98B423CBD'u64),
+  (0x3FBABBAC52C70CE1'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF4D349E1BD4A6D'u64),
+  (0x3FA281EC06F7900D'u64, 0xBFBDDDDDDDDDDDDD'u64, 0x3FF791B4DFE9193D'u64),
+  (0x3FF001DE3B4F08F0'u64, 0x40DB8B935A8136EE'u64, 0x4117818FF5585C19'u64),
+  (0x3FF0004A10129211'u64, 0x40F470F9DB77ADB5'u64, 0x407720B3321AB361'u64),
+  (0x3FF000EAF066CB9D'u64, 0xC0D5F27F13D6F404'u64, 0x3F7AA73F58038C7F'u64),
+  (0x3FF001C754702857'u64, 0x40F73B7EF0BEB20B'u64, 0x43A848D8031E42E9'u64),
+  # x within 2^-20 of 1, |y| > 2^31.
+  (0x3FEFFFFFCBEB98D3'u64, 0x41FAC1A29FDC37A5'u64, 0x011C65CA07B8FC21'u64),
+  (0x3FEFFFFFCC7353FB'u64, 0x41F8C62AF4067CDD'u64, 0x065B560D2214EE04'u64),
+  (0x3FEFFFFF9AC7F1EA'u64, 0xC1E4D84F75DDED30'u64, 0x6F7FBA1136176DF1'u64),
+  (0x3FF0000034B55055'u64, 0x41E661120BCE8B1D'u64, 0x751D685CFD602387'u64),
+  (0x3FF000002C5E2E99'u64, 0x41EC9EEE35374AF6'u64, 0x792FFFFE0BC9E399'u64),
+  # Results in [2^-1021, 2^-1020).
+  (0x3FF3138D80E3714C'u64, 0xC0AF700000000000'u64, 0x00208E9B57F64AA3'u64),
+  (0x3FF1390095468BE1'u64, 0xC0C2C50000000000'u64, 0x0020C3356B50A8FD'u64),
+  # The edges of the range: 2^1023, 2^1024 (inf), 2^-1022, 2^-1074, 2^-1075 (a
+  # tie that rounds to zero), (-2)^-1075, (-2)^1023, 10^308, 10^-320 (subnormal),
+  # the largest double to the 1/4, the largest subnormal to the -1/3,
+  # (-2)^1025 (-inf), (-2)^-1073 (a negative subnormal).
+  (0x4000000000000000'u64, 0x408FF80000000000'u64, 0x7FE0000000000000'u64),
+  (0x4000000000000000'u64, 0x4090000000000000'u64, 0x7FF0000000000000'u64),
+  (0x4000000000000000'u64, 0xC08FF00000000000'u64, 0x0010000000000000'u64),
+  (0x4000000000000000'u64, 0xC090C80000000000'u64, 0x0000000000000001'u64),
+  (0x4000000000000000'u64, 0xC090CC0000000000'u64, 0x0000000000000000'u64),
+  (0xC000000000000000'u64, 0xC090CC0000000000'u64, 0x8000000000000000'u64),
+  (0xC000000000000000'u64, 0x408FF80000000000'u64, 0xFFE0000000000000'u64),
+  (0x4024000000000000'u64, 0x4073400000000000'u64, 0x7FE1CCF385EBC8A0'u64),
+  (0x4024000000000000'u64, 0xC074000000000000'u64, 0x00000000000007E8'u64),
+  (0x7FEFFFFFFFFFFFFF'u64, 0x3FD0000000000000'u64, 0x4FF0000000000000'u64),
+  (0x000FFFFFFFFFFFFF'u64, 0xBFD5555555555555'u64, 0x553965FEA53D6DDF'u64),
+  (0xC000000000000000'u64, 0x4090040000000000'u64, 0xFFF0000000000000'u64),
+  (0xC000000000000000'u64, 0xC090C40000000000'u64, 0x8000000000000002'u64),
+]
+
+for i, c in PowCases:
+  let got = pow(cast[float64](c[0]), cast[float64](c[1]))
+  if cast[uint64](got) != c[2]:
+    inc bad
+    echo "FAIL pow case ", i, " ulp distance ", ulpDist(got, cast[float64](c[2]))
+echo "math accuracy: ", Cases.len + PowCases.len, " cases, ", bad, " failures"

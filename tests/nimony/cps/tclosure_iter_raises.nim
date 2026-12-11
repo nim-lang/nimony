@@ -40,6 +40,11 @@ iterator guarded(x: int): int {.closure, raises.} =
     yield -1
   yield 3
 
+iterator plusOne(n, failAt: int): int {.closure, raises.} =
+  # a top-level iterator looping over a raising one (nimony-bugs-fuzzers#86)
+  for x in countTo(n, failAt):
+    yield x + 1
+
 proc loopCapture(limit: int) {.raises.} =
   # a capturing closure iterator
   iterator upTo(): int {.closure, raises.} =
@@ -78,7 +83,7 @@ proc loopBreak() {.raises.} =
     echo "brk ", x
   echo "after break"
 
-proc loopViaCall(x: int): int {.raises.} =
+func loopViaCall(x: int): int {.raises.} =
   result = 0
   for v in viaCall(x):
     result += v
@@ -137,6 +142,12 @@ except ErrorCode as e:
 
 try:
   loopValue(countTo)
+  echo "unreachable"
+except ErrorCode as e:
+  echo "caught ", e == SyntaxError
+
+try:
+  for x in plusOne(3, 2): echo "plus ", x
   echo "unreachable"
 except ErrorCode as e:
   echo "caught ", e == SyntaxError

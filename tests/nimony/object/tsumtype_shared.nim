@@ -31,7 +31,7 @@ assert t.color == 0x0000FF
   assert t.x2 == 3.0
   assert t.y3 == 4.0
 
-proc area(s: Shape): float =
+func area(s: Shape): float =
   case s
   of Circle(radius):
     result = 3.14159 * radius * radius
@@ -45,7 +45,7 @@ proc area(s: Shape): float =
 
 assert area(r) == 200.0
 
-proc kindName(s: Shape): string =
+func kindName(s: Shape): string =
   case s
   of Circle(radius):
     result = "circle"

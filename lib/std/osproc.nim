@@ -80,19 +80,19 @@ type
 # Public API — non-platform-specific accessors
 # ---------------------------------------------------------------------------
 
-proc processID*(p: Process): int {.inline.} =
+func processID*(p: Process): int {.inline.} =
   ## Returns `p`'s process ID.
   result = int(p.id)
 
-proc inputHandle*(p: Process): FileHandle {.inline.} =
+func inputHandle*(p: Process): FileHandle {.inline.} =
   ## Returns `p`'s input file handle for writing to.
   result = p.inHandle
 
-proc outputHandle*(p: Process): FileHandle {.inline.} =
+func outputHandle*(p: Process): FileHandle {.inline.} =
   ## Returns `p`'s output file handle for reading from.
   result = p.outHandle
 
-proc errorHandle*(p: Process): FileHandle {.inline.} =
+func errorHandle*(p: Process): FileHandle {.inline.} =
   ## Returns `p`'s error file handle for reading from.
   result = p.errHandle
 
@@ -108,7 +108,7 @@ template streamAccess(p: typed) {.untyped.} =
   assert poParentStreams notin p.options,
     "API usage error: stream access not allowed when you use poParentStreams"
 
-proc joinArgs(args: openArray[string]; sep: string): string =
+func joinArgs(args: openArray[string]; sep: string): string =
   result = ""
   for i in 0 ..< args.len:
     if i > 0: result.add sep
@@ -126,7 +126,7 @@ when not defined(windows):
     readIdx = 0
     writeIdx = 1
 
-  proc isExitStatus(status: cint): bool =
+  func isExitStatus(status: cint): bool =
     WIFEXITED(status) or WIFSIGNALED(status)
 
   proc allocCStringArray(s: openArray[string]): cstringArray =
@@ -143,6 +143,8 @@ when not defined(windows):
     result[n] = nil.cstring
 
   proc deallocCStringArray(a: cstringArray; n: int) =
+    ## Deliberately a `proc`: releases a caller-owned C string array and its
+    ## elements, so it is an ownership-transfer operation, not a pure helper.
     if a == nil: return
     for i in 0 ..< n:
       if a[i] != nil: dealloc(cast[pointer](a[i]))
@@ -178,7 +180,7 @@ when not defined(windows):
       inc i
     result[count] = nil.cstring
 
-  proc countCStringArray(a: cstringArray): int =
+  func countCStringArray(a: cstringArray): int =
     result = 0
     if a == nil: return
     while a[result] != nil: inc result

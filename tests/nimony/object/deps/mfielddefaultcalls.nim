@@ -1,4 +1,4 @@
-proc helper(): seq[int] = @[4, 5]
+func helper(): seq[int] = @[4, 5]
 
 proc ones[T](n: int): seq[T] =
   result = @[]
@@ -15,3 +15,11 @@ type
   GD*[T] = object # the importer constructs instances of it
     s*: seq[T] = ones[T](2)
     n*: int = sizeof(T) + 1
+
+type
+  PxBox = object
+    v: int
+const pxbox = PxBox(v: 7)
+type
+  GPX*[T] = object # a private field read by a default the importer instantiates
+    n*: int = pxbox.v

@@ -8,7 +8,7 @@ type
   IOError = ref object of Exception
     code: int
 
-proc raiseIO(msg: string; code: int) {.raises: IOError.} =
+func raiseIO(msg: string; code: int) {.raises: IOError.} =
   raise IOError(msg: msg, code: code)
 
 proc roundTrip() =

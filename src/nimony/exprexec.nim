@@ -346,6 +346,15 @@ proc unravelObjFields(c: var SynthesizeSerializerCtx; n: var Cursor; param: Toke
         var selectorField = takeLocal(n, SkipFinalParRi)
         let sel = accessObjField(c, param, selectorField.name, needsDeref)
 
+        # A sum type's branch fields are guarded; the `case` on the
+        # discriminator above already guards each access:
+        # `{.cast(uncheckedAccess).}: case ...`
+        c.dest.addParLe PragmaxS, info
+        c.dest.copyIntoKind PragmasU, info:
+          c.dest.copyIntoKind CastP, info:
+            c.dest.addDotToken()
+            c.dest.addIdent "uncheckedAccess", info
+        c.dest.addParLe StmtsS, info
         c.dest.addParLe CaseU, info
         c.dest.add sel
 
@@ -366,6 +375,8 @@ proc unravelObjFields(c: var SynthesizeSerializerCtx; n: var Cursor; param: Toke
             error "expected `of` or `else` inside `case`"
 
       c.dest.addParRi() # end of case
+      c.dest.addParRi() # stmts
+      c.dest.addParRi() # pragmax
 
     of FldU, GfldU:
       unravelObjField c, n, param, needsDeref, depth
@@ -420,11 +431,20 @@ proc unravelTuple(c: var SynthesizeSerializerCtx;
   genParRiCall c
 
 
-proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId): TokenBuf =
+proc accessArrayAt(c: var SynthesizeSerializerCtx; arr: TokenBuf; indexVar: SymId;
+                   first: xint): TokenBuf =
+  ## `indexVar` counts from 0, the array's index type from `first`.
   result = createTokenBuf(4)
   copyIntoKind result, ArratX, c.info:
     copyTree result, arr
-    copyIntoSymUse result, indexVar, c.info
+    var err = false
+    let f = asSigned(first, err)
+    if err: c.errorMsg = "unsupported array index type for compile-time evaluation"
+    copyIntoKind result, AddX, c.info:
+      copyIntoKind result, IntT, c.info:
+        result.addIntLit(c.bits, c.info)
+      copyIntoSymUse result, indexVar, c.info
+      result.addIntLit(f, c.info)
 
 proc indexVarLowerThanArrayLen(c: var SynthesizeSerializerCtx; indexVar: SymId; arrayLen: xint) =
   copyIntoKind c.dest, LtX, c.info:
@@ -461,12 +481,12 @@ proc newIndexVar(c: var SynthesizeSerializerCtx): SymId =
   result = pool.symId("`idx" & $c.indexVars & ".0")
   inc c.indexVars
 
-proc declareIndexVar(c: var SynthesizeSerializerCtx; indexVar: SymId) =
+proc declareIndexVar(c: var SynthesizeSerializerCtx; indexVar: SymId; start = 0'i64) =
   copyIntoKind c.dest, VarY, c.info:
     addSymDef c.dest, indexVar, c.info
     c.dest.addEmpty2 c.info # not exported, no pragmas
     addIntType c
-    c.dest.addIntLit(0, c.info)
+    c.dest.addIntLit(start, c.info)
 
 proc unravelArray(c: var SynthesizeSerializerCtx;
                   orig: Cursor; param: TokenBuf) =
@@ -475,6 +495,8 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   var n = orig
   inc n
   let baseType = n
+  skip n
+  let first = firstOrd(c.semCtx[], n)
 
   let indexVar = newIndexVar(c)
   declareIndexVar c, indexVar
@@ -486,7 +508,7 @@ proc unravelArray(c: var SynthesizeSerializerCtx;
   copyIntoKind c.dest, WhileS, c.info:
     indexVarLowerThanArrayLen c, indexVar, arrayLen
     copyIntoKind c.dest, StmtsS, c.info:
-      let a = accessArrayAt(c, param, indexVar)
+      let a = accessArrayAt(c, param, indexVar, first)
       unravel c, baseType, a
 
       incIndexVar c, indexVar
@@ -543,12 +565,15 @@ proc unravelPtrUarrayField(c: var SynthesizeSerializerCtx;
 proc unravelSet(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenBuf) =
   assert orig.typeKind == SetT
   let baseType = orig.childCursor
-  let maxValue = bitsetSizeInBytes(baseType) * createXint(8'i64)
+  # the values whose bits the set has: `offset ..< offset + 8 * size`
+  let offset = bitsetOffset(baseType)
+  let maxValue = offset + bitsetSizeInBytes(baseType) * createXint(8'i64)
   genStringCall(c, "writeNifParLe", "setconstr")
   genTypeCall(c, orig)
 
   let indexVar = newIndexVar(c)
-  declareIndexVar c, indexVar
+  var err = false
+  declareIndexVar c, indexVar, asSigned(offset, err)
   # the element is our int indexVar, converted back to the set's base type
   var indexVarAsBuf = createTokenBuf(4)
   copyIntoKind indexVarAsBuf, ConvX, c.info:
@@ -576,6 +601,8 @@ proc unravelEnum(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenB
   var enumDecl = orig
   enumDecl.into:  # (enum baseType field1 field2 …)
     skip enumDecl, SkipType  # base type
+    if orig.typeKind == AnumT:
+      skip enumDecl  # owner object type sym (or dot)
     while enumDecl.hasMore:
       let enumDeclInfo = enumDecl.info
       c.dest.copyIntoKind OfU, enumDeclInfo:
@@ -773,12 +800,23 @@ proc emitUsedDecls(c: var SynthesizeSerializerCtx; s: var SemContext; stack: var
         # would miscompile (e.g. an instantiated `@` with empty body
         # returns garbage and the loop iterates billions of times).
         continue
+      let res = tryLoadSym(sym)
+      if res.status == LacksNothing and s.inGenericDefinition == 0 and res.decl.symKind in
+          {GvarY, GletY, TvarY, TletY, VarY, LetY, CursorY, ParamY, ResultY}:
+        c.errorMsg = "cannot evaluate at compile time: " & pool.symBasename(sym) # run-time value only
+        continue
       let owner = pool.symModule(sym)
       if owner == c.thisModuleSuffix:
-        let res = tryLoadSym(sym)
         # A field / enum field resolves to a symbol of its own, but its decl
-        # is a part of the type's, which travels with the type.
-        if res.status == LacksNothing and res.decl.symKind notin {FldY, EfldY}:
+        # is a part of the type's, which travels with the type. An enum field
+        # can be used without its type (`(block: eb)`): push the enum, which
+        # it names as its own type.
+        if res.status == LacksNothing and res.decl.symKind == EfldY:
+          let typ = asLocal(res.decl).typ
+          if typ.kind == Symbol: stack.add typ.symId
+        # A module is imported by the sub-compile, never declared (an ident
+        # `system` also finds the module).
+        elif res.status == LacksNothing and res.decl.symKind notin {FldY, ModuleY}:
           var deps = newSeq[SymId]()
           collectSymDefs(res.decl, inlineDefs)
           var d = res.decl

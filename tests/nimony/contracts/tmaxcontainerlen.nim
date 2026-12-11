@@ -4,21 +4,21 @@
 # cannot relate the three values involved.
 import std/syncio
 
-proc afterMatch(s, sub: string; j: int): Natural =
+func afterMatch(s, sub: string; j: int): Natural =
   # `j + sub.len` for a `j` inside `s`: the end of a match
   result = 0
   if j >= 0 and j < s.len:
     result = j + sub.len
 
-proc twoLens(a, b: string): Natural =
+func twoLens(a, b: string): Natural =
   result = a.len + b.len
 
-proc lenMinusIndex(s: seq[int]; i: int): Natural =
+func lenMinusIndex(s: seq[int]; i: int): Natural =
   result = 0
   if i >= 0 and i <= s.len:
     result = s.len - i
 
-proc stepByRune(s: string; o: int; n: int): Natural =
+func stepByRune(s: string; o: int; n: int): Natural =
   # `o + n` for `o < s.len` and a small, bounded `n`: a UTF-8 decoder's step
   result = 0
   if o >= 0 and o < s.len and n >= 1 and n <= 6:

@@ -55,7 +55,7 @@ type
     importedModuleSuffixes*: seq[string]
     initBody*: TokenBuf
 
-proc dynlibIsStaticImport*(e: EContext): bool {.inline.} =
+func dynlibIsStaticImport*(e: EContext): bool {.inline.} =
   ## How `{.dynlib.}` on an `importc` proc is mapped, which is hexer's call to
   ## make and depends on both the target OS and the backend.
   ##
@@ -80,14 +80,14 @@ proc dynlibIsStaticImport*(e: EContext): bool {.inline.} =
   ## down. A call to address 0 before the process can print anything.
   e.isWindows
 
-proc usesRuntimeDynlibLoader*(e: EContext): bool {.inline.} =
+func usesRuntimeDynlibLoader*(e: EContext): bool {.inline.} =
   ## True when a `dynlib` importc proc is replaced by a function-pointer global
   ## that the module init resolves at run time. The inverse of
   ## `dynlibIsStaticImport` for the C/LLVM backends; the native backend never
   ## emits loader stubs.
   not e.nativeBackend and not e.dynlibIsStaticImport
 
-proc getTmpId*(e: var EContext): int {.inline.} =
+func getTmpId*(e: var EContext): int {.inline.} =
   result = e.tmpId
   inc e.tmpId
 

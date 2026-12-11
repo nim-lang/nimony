@@ -86,10 +86,10 @@ when defined(windows):
     else:
       result = (int64(uint32(hi)) shl 32) or int64(uint32(lo))
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): Handle {.inline.} =
+  func getFileHandle*(f: File): Handle {.inline.} =
     ## The underlying Win32 handle (libc-free build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `_fileno`/`FILE*` to go through.
     f.fd
@@ -111,10 +111,23 @@ elif defined(embedded):
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int =
     semihostWrite(buf, int(n))
   proc sysRead(fd: OsFileHandle; buf: pointer; n: uint): int = -1
-  proc sysOpen(path: cstring; flags: cint): cint = -1
+  proc sysOpen(path: cstring; flags: cint; mode: cint): cint = -1
   proc sysClose(fd: OsFileHandle): cint = 0
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
+
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+    File(fd: fd, flags: flags)
+
+  let
+    stdin* = newFile(0, {ffReadable})
+      ## Standard input. Nothing ever arrives on it (`sysRead` answers -1).
+    stdout* = newFile(1, {ffWritable, ffUnbuf})
+      ## Standard output: the debug console. Unbuffered: the console costs the
+      ## same per byte either way, and a bare-metal program's last words before
+      ## a fault are the ones a buffer would lose.
+    stderr* = newFile(2, {ffWritable, ffUnbuf})
+      ## Standard error: the same console, unbuffered.
 else:
   # --- raw syscall wrappers (arkham lowers these to `syscall` instructions) -
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int {.importc: "write".}
@@ -159,10 +172,10 @@ else:
   else:
     template interrupted(k: int): bool = false
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): cint {.inline.} =
+  func getFileHandle*(f: File): cint {.inline.} =
     ## The underlying OS file descriptor (libc-free posix build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `fileno`/FILE* to go through.
     cint(f.fd)
@@ -209,7 +222,7 @@ proc `=destroy`(fo: var FileObj) {.sideEffect.} =
   `=destroy`(fo.wbuf)
   `=destroy`(fo.rbuf)
 
-proc `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
+func `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
   ## The handle went with the destination: this one must not close it.
   fo.fd = ClosedHandle
   `=wasMoved`(fo.wbuf)
@@ -298,7 +311,7 @@ proc flushStdStreams() {.nimcall.} =
 
 setExitFlush flushStdStreams
 
-proc open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
+func open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
   ## Wraps an already-open OS file handle in a buffered `File` — the native
   ## replacement for libc `fdopen`. Used by `osproc` to turn a pipe end into a
   ## stream. Returns false for an invalid handle. Like `fdopen`, the `File`
@@ -351,6 +364,12 @@ proc write*(f: File; x: float) =
   s.addFloat x
   write f, s
 
+proc write*(f: File; x: float32) =
+  ## Writes the shortest decimal that round-trips as a `float32`, like `$x`.
+  var s = ""
+  s.addFloat x
+  write f, s
+
 proc write*(f: File; s: cstring) =
   ## Writes nothing for `nil`.
   writeBytes(f, cast[pointer](s), s.len)
@@ -378,11 +397,11 @@ proc readBuffer*(f: File; buffer: pointer; size: int): int =
   ## Reads raw bytes from a file.
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
 
-proc failed*(f: File): bool {.inline.} =
+func failed*(f: File): bool {.inline.} =
   ## Checks if a file operation has failed.
   ffError in f.flags
 
-proc nativeFileFlags(mode: FileMode): set[FileFlag] =
+func nativeFileFlags(mode: FileMode): set[FileFlag] =
   case mode
   of fmRead: {ffReadable}
   of fmWrite, fmAppend: {ffWritable}

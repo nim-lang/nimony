@@ -255,7 +255,7 @@ proc applyMask*(data: var openArray[char]; key: array[4, char]; offset = 0) =
     maskBytes(cast[ptr UncheckedArray[char]](addr data[0]), data.len, key,
               offset)
 
-proc parseFrameHeader*(bytes: openArray[char]; f: var WsFrame): int =
+func parseFrameHeader*(bytes: openArray[char]; f: var WsFrame): int =
   ## How many bytes the frame header at the front of `bytes` takes,
   ## `ParseIncomplete` while it has not all arrived, `ParseBad` when the
   ## header breaks the protocol.
@@ -319,7 +319,7 @@ proc parseFrameHeader*(bytes: openArray[char]; f: var WsFrame): int =
       f.key[i] = bytes[2 + ext + i]
   f.len = length
 
-proc headerLen(b1: char): int {.inline.} =
+func headerLen(b1: char): int {.inline.} =
   ## How many bytes the header of a frame takes, from its second byte alone.
   ## That byte holds the mask bit and the length, which is all the header's
   ## size depends on.
@@ -327,22 +327,22 @@ proc headerLen(b1: char): int {.inline.} =
   result = 2 + (if n == 126: 2 elif n == 127: 8 else: 0)
   if (ord(b1) and 0x80) != 0: result += 4
 
-proc frameHeaderLen(payloadLen: int; masked: bool): int {.inline.} =
+func frameHeaderLen(payloadLen: int; masked: bool): int {.inline.} =
   ## How many bytes `fillHeader` writes for a payload of `payloadLen`.
   (if payloadLen < 126: 2 elif payloadLen <= 65535: 4 else: 10) +
     (if masked: 4 else: 0)
 
-proc fillHeader(dest: var openArray[char]; opcode: WsOpcode; payloadLen: int;
+func fillHeader(dest: var string; at: int; opcode: WsOpcode; payloadLen: int;
                 masked: bool; key: array[4, char]; fin: bool): int =
   ## The header of a frame whose payload is `payloadLen` bytes, spelled into
-  ## `dest`; returns how many bytes it took. The length goes in the fewest
+  ## `dest` from `at` on; returns where it ends. The length goes in the fewest
   ## bytes that hold it, as RFC 6455 §5.2 asks — a peer that does not is a
   ## peer the receiver has to refuse, so both sides write it the same way.
   ##
   ## In place and not as a fresh string: a server that fans one message out to
   ## many connections spells one header per delivery, and an allocation there
   ## is a cost the message does not deserve.
-  var i = 0
+  var i = at
   dest[i] = chr(((if fin: 0x80 else: 0) or ord(opcode)) and 0xFF)
   inc i
   let maskBit = if masked: 0x80 else: 0
@@ -369,32 +369,35 @@ proc fillHeader(dest: var openArray[char]; opcode: WsOpcode; payloadLen: int;
       inc i
   result = i
 
-proc fillFrame(dest: var openArray[char]; opcode: WsOpcode;
+proc fillFrame(dest: var string; opcode: WsOpcode;
                payload: openArray[char]; masked: bool; key: array[4, char];
-               fin: bool): int =
-  ## The whole frame in `dest`, and how many bytes it took. One `copyMem` for
-  ## the payload and one pass of masking for a client's frame; nothing is
-  ## allocated.
-  result = fillHeader(dest, opcode, payload.len, masked, key, fin)
+               fin: bool) {.raises.} =
+  ## The whole frame in the last bytes of `dest`, which the caller made room
+  ## for. One `copyMem` for the payload and one pass of masking for a client's
+  ## frame; nothing is allocated.
+  let at = dest.len - frameHeaderLen(payload.len, masked) - payload.len
+  let start = fillHeader(dest, at, opcode, payload.len, masked, key, fin)
   if payload.len > 0:
-    copyMem(addr dest[result], unsafeAddr payload[0], payload.len)
-    if masked:
-      applyMask(toOpenArray(dest, result, result + payload.len - 1), key)
-    result += payload.len
+    # Straight into the buffer as `readPayload` does: unique first, and the
+    # string's inline prefix synced after the raw write.
+    let dp = beginStore(dest, dest.len, start)
+    if dp == nil: raise OutOfMemError
+    copyMem(addr dp[0], unsafeAddr payload[0], payload.len)
+    if masked: maskBytes(dp, payload.len, key, 0)
+    dest.endStore()
 
-proc frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
+func frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
                   key: array[4, char]; fin = true): string =
   ## The header of a frame whose payload is `payloadLen` bytes.
   ##
   ## `fillHeader` with a string to put it in: for a caller that needs the
   ## bytes on their own, not as part of a frame.
   result = newString(frameHeaderLen(payloadLen, masked))
-  discard fillHeader(toOpenArray(result, 0, result.len - 1), opcode, payloadLen,
-                     masked, key, fin)
+  discard fillHeader(result, 0, opcode, payloadLen, masked, key, fin)
 
 # ------------------------------------------------------------------ helpers --
 
-proc isValidUtf8(s: openArray[char]): bool =
+func isValidUtf8(s: openArray[char]): bool =
   ## Whether `s` is well-formed UTF-8.
   ##
   ## Strictly: no overlong forms, no surrogates, nothing above U+10FFFF. A
@@ -403,7 +406,7 @@ proc isValidUtf8(s: openArray[char]): bool =
   ## as characters.
   result = validateUtf8(s) < 0
 
-proc isSendableCloseCode*(code: int): bool =
+func isSendableCloseCode*(code: int): bool =
   ## Whether `code` may go on the wire.
   ##
   ## 1005 and 1006 are what a peer sees when no code was sent, and 1015 is a
@@ -434,7 +437,7 @@ iterator tokens(value: string): string =
       dec stop
     yield value.substr(start, stop - 1)
 
-proc hasToken(value: string; token: string): bool =
+func hasToken(value: string; token: string): bool =
   ## Whether the comma-separated `value` holds `token`, case-insensitively.
   ##
   ## `Connection: keep-alive, Upgrade` is one header with two tokens in it,
@@ -443,7 +446,7 @@ proc hasToken(value: string; token: string): bool =
   for t in tokens(value):
     if cmpIgnoreCase(t, token) == 0: return true
 
-proc isValidKey(key: string): bool =
+func isValidKey(key: string): bool =
   ## Whether `key` is a nonce as RFC 6455 §4.1 wants it: 16 random bytes,
   ## base64-encoded.
   const Base64Chars = {'A'..'Z', 'a'..'z', '0'..'9', '+', '/', '='}
@@ -478,7 +481,7 @@ proc acceptValue(key: string): string =
   raw.endStore()
   result = encode(raw)
 
-proc statusText(status: int): string =
+func statusText(status: int): string =
   case status
   of 400: "Bad Request"
   of 403: "Forbidden"
@@ -502,11 +505,11 @@ proc closePayload(code: int; reason: string): string =
       if reason.len > 0: copyMem(addr p[2], readRawData(reason), reason.len)
       result.endStore()
 
-proc avail(rd: WebSocketReader): int {.inline.} =
+func avail(rd: WebSocketReader): int {.inline.} =
   ## Protocol bytes buffered and not yet consumed.
   rd.r.buffered
 
-proc take(rd: var WebSocketReader; dest: var openArray[char]): int =
+func take(rd: var WebSocketReader; dest: var openArray[char]): int =
   ## Copies what is buffered into `dest`, consuming it. No I/O, so no deadline.
   result = min(dest.len, rd.r.buffered)
   if result > 0:
@@ -523,14 +526,14 @@ proc ensure(rd: var WebSocketReader; n: int): bool {.passive, raises.} =
     if rd.r.fill() == 0: return false
   result = true
 
-proc buffered*(rd: WebSocketReader): int {.inline.} =
+func buffered*(rd: WebSocketReader): int {.inline.} =
   ## Protocol bytes the reader already has and has not consumed. Non-zero means
   ## a `recv` will not wait for the peer, which is what an echo server needs to
   ## know before it decides to flush: while frames are still buffered, the
   ## replies can wait and go out together.
   rd.r.buffered
 
-proc deadline*(rd: WebSocketReader): Deadline {.raises.} =
+func deadline*(rd: WebSocketReader): Deadline {.raises.} =
   ## The standing deadline of the receive side; the writer shares it.
   rd.r.deadline
 
@@ -556,7 +559,7 @@ proc writeProto(wr: var WebSocketWriter; data: openArray[char]) {.
 
 # --------------------------------------------------------------- the server --
 
-proc refusalText(status: int; body: string; extra: string): string =
+func refusalText(status: int; body: string; extra: string): string =
   ## A whole refusal response, written by hand.
   ##
   ## `respond` cannot say this: it adds a `Content-Length` and a `Connection`
@@ -778,8 +781,9 @@ proc connectWebSocket*(url: string;
     if headLen == ParseBad: raise ContentTooLong
     if headLen >= 0: break
     if ws.reader.r.fill() == 0: raise EndOfStreamError
-  var rawHead = newString(headLen)
-  discard ws.reader.take(toOpenArray(rawHead, 0, headLen - 1))
+  var rawHead = ""
+  rawHead.add toOpenArray(ws.reader.r.peek, 0, headLen - 1)
+  ws.reader.r.consume headLen
   if not rawHead.endsWith("\r\n\r\n"): raise ProtocolError
   let stop = rawHead.len - 4            # the head lines end before the last CRLF
   let eol = rawHead.find("\r\n")
@@ -804,35 +808,35 @@ proc connectWebSocket*(url: string;
 
 # ------------------------------------------------------------ the connection --
 
-proc reader*(ws: var WebSocket): var WebSocketReader {.inline.} =
+func reader*(ws: var WebSocket): var WebSocketReader {.inline.} =
   ## The receiving half of the connection. The pair's `recv` is the usual
   ## entry point: it answers the pings and closes this half reports.
   ws.reader
 
-proc writer*(ws: var WebSocket): var WebSocketWriter {.inline.} =
+func writer*(ws: var WebSocket): var WebSocketWriter {.inline.} =
   ## The sending half of the connection. The pair's `send` is the usual entry
   ## point: it is the only place that knows the close handshake.
   ws.writer
 
-proc closeCode*(ws: WebSocket): int =
+func closeCode*(ws: WebSocket): int =
   ## The close code of the connection: the one the peer sent, the one that was
   ## sent, or 0 while the connection is still open.
   if ws.reader.closeCode != 0: ws.reader.closeCode
   else: ws.writer.closeCode
 
-proc closeCode*(rd: WebSocketReader): int =
+func closeCode*(rd: WebSocketReader): int =
   ## The close code the peer sent, or 0 while no close has been seen.
   rd.closeCode
 
-proc subprotocol*(ws: WebSocket): string =
+func subprotocol*(ws: WebSocket): string =
   ## The subprotocol the handshake agreed on; `""` when there is none.
   ws.sub
 
-proc lastError*(ws: WebSocket): ErrorCode =
+func lastError*(ws: WebSocket): ErrorCode =
   ## The error that ended the connection, if one did.
   ws.err
 
-proc lastError*(rd: WebSocketReader): ErrorCode =
+func lastError*(rd: WebSocketReader): ErrorCode =
   ## The error that ended the receive side, if one did.
   rd.err
 
@@ -887,21 +891,20 @@ proc sendFrame(wr: var WebSocketWriter; opcode: WsOpcode;
   if n <= MaxBufferedFrame:
     # The frame is small enough to be worth copying into the buffer, where the
     # next frame joins it.
-    discard fillFrame(wr.w.grow(n), opcode, payload, masked, key, fin)
+    fillFrame(wr.w.grow(n), opcode, payload, masked, key, fin)
   else:
     # Too big to be worth a copy: the header goes in the buffer (anything
     # already there goes out in front of it) and the payload is handed to the
     # kernel straight from the caller's memory.
     wr.w.flush()
     var head = newString(frameHeaderLen(payload.len, masked))
-    discard fillHeader(toOpenArray(head, 0, head.len - 1), opcode, payload.len,
-                       masked, key, fin)
+    discard fillHeader(head, 0, opcode, payload.len, masked, key, fin)
     wr.w.write(head)
     if payload.len > 0:
       if masked:
-        var body = newString(payload.len)
+        var body = newSeq[char](payload.len)
         for i in 0 ..< payload.len: body[i] = payload[i]
-        applyMask(toOpenArray(body, 0, body.len - 1), key)
+        applyMask(body, key)
         wr.w.write(body)
       else:
         wr.w.write(payload)
@@ -972,7 +975,7 @@ proc close*(wr: var WebSocketWriter; code = 1000, reason = "") {.
 
 # -------------------------------------------------------------- reading frames --
 
-proc markFailure(rd: var WebSocketReader; code: int) {.inline.} =
+func markFailure(rd: var WebSocketReader; code: int) {.inline.} =
   ## Remembers the close code that belongs to the protocol error being raised.
   if rd.failCode == 0: rd.failCode = code
 
@@ -1283,12 +1286,14 @@ proc close*(ws: var WebSocket; code = 1000, reason = "") {.passive, raises.} =
 # without one, which is what leaving scope means. A peer that wants a close
 # frame asks for one with `close`; the error paths call `abort`, which drops
 # the streams so that nothing is written on the way out.
+# Deliberately a proc: destructor hooks close the owned streams and are not
+# meant to be callable from a pure context.
 proc `=destroy`*(ws: WebSocket) =
   `=destroy`(ws.reader)
   `=destroy`(ws.writer)
   `=destroy`(ws.sub)
 
-proc `=wasMoved`*(ws: var WebSocket) {.nodestroy, inline.} =
+func `=wasMoved`*(ws: var WebSocket) {.nodestroy, inline.} =
   ## `.nodestroy`: the halves have been handed to the destination, so clearing
   ## this one must not run their destructors on them. A moved-from connection
   ## has no reader, writer or subprotocol of its own.

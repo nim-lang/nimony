@@ -25,8 +25,14 @@ when defined(windows):
     discard cWriteErrFile(cGetStdHandle(STD_ERROR_HANDLE), p, n.uint32,
                           addr written, nil)
 else:
-  # POSIX: error text goes straight to fd 2 via the `write` syscall.
-  proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
+  when defined(embedded):
+    # Bare metal: there is one console, the debug agent's (`semihostWrite`, from
+    # `system/semihosting` or `system/x86debug`), and error text goes to it.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int =
+      semihostWrite(buf, int(n))
+  else:
+    # POSIX: error text goes straight to fd 2 via the `write` syscall.
+    proc cWriteErr(fd: cint; buf: pointer; n: uint): int {.importc: "write".}
 
   proc writeErr*(s: string) =
     discard cWriteErr(2'i32, readRawData(s), s.len.uint)
@@ -91,14 +97,23 @@ proc nimIcheckB(i, b: int): int {.inline, exportc: "nimIcheckB".} =
     raiseIndexError3(i, 0, b)
 
 proc nimUcheckAB(i, a, b: uint): uint {.inline, exportc: "nimUcheckAB".} =
-  result = i-a
-  if result > b:
+  if i >= a and i <= b:
+    result = i-a
+  else:
+    result = 0
     raiseIndexError3(i, a, b)
 
 proc nimUcheckB(i, b: uint): uint {.inline, exportc: "nimUcheckB".} =
   result = i
   if result > b:
     raiseIndexError3(i, 0, b)
+
+proc nimCheckDiv(d: int64): int64 {.inline, exportc: "nimCheckDiv".} =
+  ## The divisor of every integer width, unsigned ones included: the
+  ## conversions around the call keep it bit for bit.
+  result = d
+  if result == 0'i64:
+    panic "division by zero\n"
 
 proc nimInvalidObjConv(name: string) {.inline, exportc: "nimInvalidObjConv".} =
   writeErr "invalid object conversion: "

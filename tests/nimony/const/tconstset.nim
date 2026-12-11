@@ -130,3 +130,52 @@ block negativefold:
   const t = -1'i8 in a
   assert t
   assert card(a) == 2
+
+block rangeelements:
+  type
+    Small = range[0..7]
+    Alias = Small
+    Bytes = range[1'u8..7'u8]
+    Letters = range['a'..'z']
+    Color = enum red, green, blue
+    Colors = range[red..green]
+  const
+    ends = {Small(0)} + {Small(7)}
+    run = {Small(0)..Small(7)} + {Small(1)}
+    difference = run - {Small(0)..Small(5)}
+    intersection = run * {Small(4)..Small(7)}
+    symmetric = ends -+- {Small(0)}
+    empty = ends - ends
+    aliases = {Alias(0)} + {Alias(7)}
+    bytes = {Bytes(1)} + {Bytes(7)}
+    letters = {Letters('a')} + {Letters('z')}
+    letterRun = {Letters('a')..Letters('z')} * {Letters('a')..Letters('z')}
+    colors = {Colors(red)} + {Colors(green)}
+  assert ends == {Small(0), Small(7)}
+  assert run == {Small(0)..Small(7)}
+  assert difference == {Small(6), Small(7)}
+  assert intersection == {Small(4)..Small(7)}
+  assert symmetric == {Small(7)}
+  assert empty == {}
+  assert aliases == {Alias(0), Alias(7)}
+  assert bytes == {Bytes(1), Bytes(7)}
+  assert letters == {Letters('a'), Letters('z')}
+  assert letterRun == {Letters('a')..Letters('z')}
+  assert colors == {Colors(red), Colors(green)}
+
+block distinctElements:
+  type
+    Shade = enum light, mid, dark
+    DRange = distinct range[0..15]
+    DEnum = distinct Shade
+    DByte = distinct uint8
+    DInt8 = distinct int8
+  const
+    dRange = {DRange(1)} + {DRange(15)}
+    dEnum = {DEnum(mid)} + {DEnum(dark)}
+    dByte = {DByte(1)} + {DByte(200)}
+    dInt8 = {DInt8(-1)} + {DInt8(2)}
+  assert dRange == {DRange(1), DRange(15)}
+  assert dEnum == {DEnum(mid), DEnum(dark)}
+  assert dByte == {DByte(1), DByte(200)}
+  assert dInt8 == {DInt8(-1), DInt8(2)}

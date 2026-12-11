@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tredeclare_when.nim(2, 5) Error: attempt to redeclare: i

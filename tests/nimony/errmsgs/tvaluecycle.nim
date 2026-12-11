@@ -23,3 +23,11 @@ type
     s: Self[T]
 
 var s: Self[int]
+
+proc local() =
+  type
+    LA = object
+      b: LB
+    LB = object
+      a: LA
+local()

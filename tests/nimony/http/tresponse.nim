@@ -7,7 +7,7 @@ let hApiKey = registerHeader(tags, "x-api-key")   # the header this test indexes
 
 let poolSizeAtInit = tags.pool.tags.len
 
-var wbuf = default(array[4096, char])
+var wbuf = newString(4096)
 
 proc parseAll(s: string; m: var HttpMsg): int =
   parseResponseHead(toOpenArray(s, 0, s.len - 1), m)
@@ -125,7 +125,7 @@ proc testReasonIsDropped =
   assert parseAll(once, m2) == once.len
   assert render(m2) == once
 
-proc testFindHeadEndOnResponses =
+func testFindHeadEndOnResponses =
   let res = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nBODY"
   let headLen = res.len - 4
   var sc = default(HeadScanner)

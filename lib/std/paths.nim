@@ -31,7 +31,7 @@ func `$`*(x: Path): string {.inline.} =
   ## String form of `x` (native path representation).
   x.data
 
-proc hash*(x: Path): Hash =
+func hash*(x: Path): Hash =
   ## Stable hash honoring filesystem case sensitivity (`hashIgnoreCase` on case-insensitive FS).
   var s = x.data
   ospaths2.normalizePath(s)
@@ -267,26 +267,26 @@ proc getCurrentDir*(): Path {.inline, tags: [], raises.} =
   ## * `getProjectPath proc <macros.html#getProjectPath>`_
   result = path(ospaths2.getCurrentDir())
 
-proc normalizeExe*(file: var Path) =
+func normalizeExe*(file: var Path) =
   ## Normalize executable name.
   ##
   ## On Windows this proc will check if an `.exe` extension needs to be added.
   ## On other platforms it does nothing.
   ospaths2.normalizeExe(file.data)
 
-proc normalizePath*(path: var Path) =
+func normalizePath*(path: var Path) =
   ## Normalize a path.
   ##
   ## Consecutive directory separators are collapsed, including directory separators
   ## at the end of the path.
   ospaths2.normalizePath(path.data)
 
-proc normalizePathEnd*(path: var Path, trailingSep = false) =
+func normalizePathEnd*(path: var Path, trailingSep = false) =
   ## Normalize path so that it maintains a trailing separator or not depending on
   ## the value of the `trailingSep` parameter.
   ospaths2.normalizePathEnd(path.data, trailingSep)
 
-proc absolutePath*(path: Path, root = getCurrentDir()): Path {.raises.} =
+func absolutePath*(path: Path, root = getCurrentDir()): Path {.raises.} =
   ## Returns the absolute path of `path`, rooted at `root` (which must be absolute;
   ## default: current directory).
   ## If `path` is absolute, return it, ignoring `root`.

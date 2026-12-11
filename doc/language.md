@@ -101,6 +101,20 @@ last signed `+`, `-` or `*` overflowed:
 A constant expression that overflows its type, such as
 `const X = 127'i8 + 1'i8`, is a compile-time error.
 
+An integer `div` or `mod`, signed or unsigned (so `/%` and `%%` too), requires
+a divisor that is not zero. The contract prover judges this obligation like an
+array index: a divisor it proves non-zero (a non-zero constant, a `sizeof`, or
+a location the facts on the path bound away from zero, such as `b` inside
+`if b > 0:`) needs no check; a divisor that is zero at compile time, such as
+`1 div 0` or a `const` zero, is a compile-time error, like a literal index
+outside its array; any other divisor is checked at run time, and division by
+zero then writes `division by zero` to stderr and terminates the program, like
+a failed index check. Under
+`{.feature: "staticContracts".}` a divisor the prover cannot show non-zero is
+a compile-time error, and `{.feature: "runtimeContracts".}` leaves every
+divisor to the run-time check. `-d:danger` removes the run-time check, and
+division by zero is then undefined.
+
 The length of a `string`, `seq` or `openArray` is always below `high(int)`: no
 container fits that many elements beside its header. `len` states this in
 its postcondition, so `i + 1` cannot wrap where `i < s.len`.
@@ -2569,20 +2583,29 @@ exemptions for `sink`, `ptr`, `ref` and `varargs` first parameters are kept.
 ### View types
 
 A *view type* is a type marked with the `view` pragma, such as `openArray`, or
-an alias of one. An `object` or `distinct` type that holds a view by value
-(through its fields, base object, tuple and array elements or its distinct
-base, but not behind a `ptr`, `ref` or `seq`) must be marked `view` itself:
+an alias of one. A `var` of a view type is the view itself, not a pointer to
+it: the locations it refers to can be written through it, but the view itself
+cannot be replaced or resized.
+
+An `object` or `distinct` type that holds a view by value (through its fields,
+base object, tuple and array elements or its distinct base, but not behind a
+`ptr`, `ref` or `seq`) borrows like a view does, and so does a tuple or an
+array that holds one, but it needs no pragma and is no view type: a `var` of
+it is an ordinary pointer, so its other fields can be written:
 
   ```nim
   type
-    Slice {.view.} = distinct openArray[int]  # ok
-    Bad = distinct openArray[int]             # Error: must be marked `.view`
-    Span {.view.} = object
+    Reader = object
       data: openArray[byte]
+      pos: int
+
+  proc next(r: var Reader): byte =
+    result = r.data[r.pos]
+    inc r.pos # visible to the caller
   ```
 
-An instance of a generic type is the exception: whether `Box[T]` holds a view
-depends on `T`, so `Box[openArray[int]]` is a view type without a pragma.
+This holds for an instance of a generic type, too: `Box[openArray[int]]`
+borrows like a view.
 
 
 ### Future directions
@@ -2686,11 +2709,37 @@ Other fields at the same level (siblings) remain accessible:
     # c.elements.add(x)    # Error: 'c.elements' is borrowed
   ```
 
+### Borrows carried by views
+
+A view keeps borrowing what it was made from for as long as it lives, and so
+does every value that holds one: an object, tuple or array that stores it, or a
+conversion of it. A call whose result is a view or holds one borrows its
+**first argument**, the rule `var T` results follow:
+
+  ```nim
+  type
+    Reader = object
+      data: openArray[int]
+      pos: int
+
+  func reader(data: openArray[int]): Reader = Reader(data: data, pos: 0)
+
+  var s = @[1, 2, 3]
+  let r = reader(s)            # borrows 's'
+  let t = (1, toOpenArray(s))  # borrows 's' too
+  s.add 4                      # Error: 's' is borrowed and cannot be mutated
+  echo r.data[0], t[1][0]
+  ```
+
+A first argument that is a `ptr`, `ref`, `pointer` or `cstring` is not
+borrowed: the view refers to what it points to, which the pointer variable
+does not own.
+
 ### `establishesBorrow` pragma
 
 A routine marked `establishesBorrow`:idx: declares that its result keeps aliasing
-its **first parameter** after the call returns. The borrow then lasts as long as
-whatever the result was bound to:
+its **first parameter** after the call returns, whatever the types involved.
+The borrow then lasts as long as whatever the result was bound to:
 
   ```nim
   var s = @[1, 2, 3]
@@ -2699,19 +2748,19 @@ whatever the result was bound to:
   echo view[0]
   ```
 
-The annotation is required because the borrow checker cannot see the aliasing
-otherwise. A view constructor stores a raw pointer into its result, and a raw
-pointer is exactly where a path it can follow ends. The declaration is what
-carries the information across the call boundary:
+For a routine that returns a view this is what the rule above gives anyway.
+The annotation matters where that rule does not apply. A view constructor
+stores a raw pointer into its result, and a raw pointer is exactly where a path
+the borrow checker can follow ends. The declaration is what carries the
+information across the call boundary:
 
   ```nim
   converter toOpenArray*[T](s: seq[T]): openArray[T] {.inline, establishesBorrow.} =
     openArray[T](a: rawData(s), len: s.len)
   ```
 
-Because the pragma names an aliasing relationship rather than a property of the
-type, overloads that build a view out of something with no owner do not carry it
-— borrowing from a raw pointer would be meaningless:
+Overloads that build a view out of something with no owner do not carry it —
+borrowing from a raw pointer would be meaningless:
 
   ```nim
   func toOpenArray*[T](x: ptr UncheckedArray[T]; first, last: int): openArray[T] =
@@ -2819,6 +2868,11 @@ another variable it is copied to, is rejected:
   echo view[0]                 # fine
   view[0] = 'X'                # Error: cannot mutate view
   ```
+
+A view built on top of such a view is no more writable than it is:
+`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
+returned as one. Code that fills a `string` in place takes a `var string` and
+writes through the string's own operations.
 
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
@@ -3930,9 +3984,6 @@ like `proc put(t: var Table; k: sink Key, v: sink Value)` should be possible
 without any further overloads and `put` might not take ownership of `k` if
 `k` already exists in the table. Sink parameters enable an affine type system,
 not a linear type system.
-
-`sink T` is written in prefix form only: `sink (int, int)` is a type, but
-`(int, int).sink` is not a valid type construction.
 
 The employed static analysis is limited and only concerned with local variables;
 however, object and tuple fields are treated as separate entities:

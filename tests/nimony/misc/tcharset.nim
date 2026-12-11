@@ -1,6 +1,6 @@
 import std / syncio
 
-proc takesSet(s: set[char]) = discard
+func takesSet(s: set[char]) = discard
 
 proc takesSets[T](a, b: set[T]) =
   let s: string

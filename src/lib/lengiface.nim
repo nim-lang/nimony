@@ -30,7 +30,7 @@ else:
   import std / sha1
   {.pop.}
 
-proc lengInterfaceFile*(lengFile: string): string =
+func lengInterfaceFile*(lengFile: string): string =
   ## `M.c.nif` -> `M.c.idx.nif`, `M.oc.nif` -> `M.oc.idx.nif`.
   const ext = ".nif"
   assert lengFile.len > ext.len and

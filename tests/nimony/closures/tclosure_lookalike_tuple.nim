@@ -15,7 +15,7 @@ type
 
 var trace = 0
 
-proc makeLookalike(step: int): Lookalike =
+func makeLookalike(step: int): Lookalike =
   result = (proc () {.closure.} = trace += step, Payload(tag: step))
 
 proc runIt(x: Lookalike) =

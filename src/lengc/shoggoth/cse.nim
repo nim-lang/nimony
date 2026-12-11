@@ -71,7 +71,7 @@ import ".." / ".." / "models" / tags          # *TagId ordinals for synthesis
 
 include ".." / ".." / "lib" / compat2         # getOrQuit (host Nim)
 
-proc cmpInts(a, b: int): int = cmp(a, b)
+func cmpInts(a, b: int): int = cmp(a, b)
 import trackers, patchsets
 import aliasing                               # intra-proc Steensgaard alias classes
 import accesspaths                            # root :: selector paths (doc/cse.md)
@@ -120,6 +120,8 @@ type
 
   FunctionSummary* = object
     writesGlobal*, readsGlobal*, callsUnknown*, raises*: bool
+    emit*: bool                      ## an `emit` naming a location: the body is
+                                     ## left as written (see hexer/funcsummary)
     noReturn*: bool                  ## `(attr "noreturn")` — control never comes
                                      ## back, so nothing after the call observes
                                      ## anything it wrote. Not part of `(smry …)`;
@@ -157,7 +159,7 @@ when defined(cseSummaryStats):
     ## result about the input (SROA has already scalarized the local objects
     ## whose sibling fields the path rule separates), not about the rule.
 
-proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## `constRef` survives `callsUnknown`: that blanket is there because an
   ## unseen callee might write through a pointer it was handed, but a by-value
   ## source parameter can only be passed onwards by value (again `(constref)`)
@@ -171,21 +173,21 @@ proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-proc paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## Whether the callee lets pointers into this param's graph out. Conservative
   ## on out-of-range actuals (varargs) and unknown callees.
   if s.callsUnknown: return true
   if idx < 0 or idx >= s.params.len: return true
   result = s.params[idx].escapes
 
-proc initSummaryResolver*(summaries: ptr FunctionSummaryTable;
+func initSummaryResolver*(summaries: ptr FunctionSummaryTable;
                           m: ptr MainModule): SummaryResolver =
   SummaryResolver(summaries: summaries, m: m,
                   cache: initTable[SymId, ForeignSummary]())
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   ## Cursor at the first child of the TagLit `c`.
   result = c
   inc result
@@ -355,10 +357,10 @@ proc createContext(orig: ptr TokenBuf;
           checksRemoved: 0,
           loopStack: @[])
 
-proc currentStmtPos(c: Context): int {.inline.} =
+func currentStmtPos(c: Context): int {.inline.} =
   if c.stmtStack.len > 0: c.stmtStack[^1] else: -1
 
-proc freshTempName(c: var Context): string =
+func freshTempName(c: var Context): string =
   inc c.tempCounter
   result = "`cse." & $c.tempCounter
 
@@ -442,7 +444,7 @@ proc isPureExpr(cur: Cursor; m: ptr MainModule): bool =
     return ok
   else: return true
 
-proc soleStmt(body: Cursor; res: var Cursor): bool =
+func soleStmt(body: Cursor; res: var Cursor): bool =
   ## Descend through nested single-statement `(stmts …)`/`(scope …)` wrappers to
   ## the one statement they hold; hexer's scope lowering nests these several deep.
   var cur = body
@@ -546,10 +548,10 @@ proc preScanDefs(c: var Context; start: Cursor) =
     preScanDefs(c, n)
     skip n
 
-proc resolvable(c: Context; s: SymId): bool {.inline.} =
+func resolvable(c: Context; s: SymId): bool {.inline.} =
   s notin c.tainted and c.defCount.getOrDefault(s) == 1 and c.defExpr.hasKey(s)
 
-proc isDiamond(c: Context; s: SymId): bool {.inline.} =
+func isDiamond(c: Context; s: SymId): bool {.inline.} =
   ## The two arms of the diamond are the symbol's only definitions.
   s notin c.tainted and c.shortCircuit.hasKey(s) and
     c.defCount.getOrDefault(s) == 2
@@ -693,18 +695,18 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
 
 const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
 
-proc isExternal(c: var Context; s: SymId): bool =
+func isExternal(c: var Context; s: SymId): bool =
   ## Is `s` a parameter or a global, or in their class? The caller can hand
   ## all of them pointers to the same memory, so external classes may alias
   ## one another although no assignment in the body joined them.
   result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
     c.aa.find(s) in c.externalReps
 
-proc addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
+func addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
   reps.incl c.aa.find(s)
   if isExternal(c, s): reps.incl ExternalClasses
 
-proc inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
+func inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
   result = c.aa.find(s) in reps or (ExternalClasses in reps and isExternal(c, s))
 
 proc expressionTouchesClass(c: var Context; cur: Cursor;
@@ -813,7 +815,7 @@ proc clobberClasses(c: var Context; reps: HashSet[SymId]; exempt = "") =
 
 # ---- path-based invalidation (doc/cse.md) ---------------------------------
 
-proc reachableByPointer(c: var Context; root: SymId): bool =
+func reachableByPointer(c: var Context; root: SymId): bool =
   ## Can any pointer in this body name `root`'s storage? Only if the address of
   ## `root` (or of something its alias class was merged with) has been taken
   ## (`storageTaken`: through a pointer it names the pointee instead), or
@@ -824,13 +826,13 @@ proc reachableByPointer(c: var Context; root: SymId): bool =
   if root notin c.bodyLocals and root notin c.paramSyms: return true
   result = c.aa.find(root) in c.storageTaken
 
-proc classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
+func classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
   ## information feeds. Unknown roots alias everything.
   if a == SymId(0) or b == SymId(0): return true
   result = c.aa.find(a) == c.aa.find(b) or (isExternal(c, a) and isExternal(c, b))
 
-proc mayOverlap(c: var Context; p, w: AccessPath): bool =
+func mayOverlap(c: var Context; p, w: AccessPath): bool =
   ## Can a write to `w` change what a read of `p` reads?
   ##
   ## Two independent over-approximations, and an entry only dies when both say
@@ -932,7 +934,7 @@ proc clobberPath(c: var Context; w: AccessPath; exempt = "") =
   for key in toClear:
     c.cache[key] = default(CachedEntry)
 
-proc goesThroughPointer(lhs: Cursor): bool =
+func goesThroughPointer(lhs: Cursor): bool =
   ## True if the lvalue is reached through a deref/index — not a stack field.
   var n = lhs
   while n.kind == TagLit:
@@ -1022,6 +1024,7 @@ proc readSummary(n: var Cursor; outSummary: var FunctionSummary) =
         of "readGlobal": outSummary.readsGlobal = true; inc n
         of "callsUnknown": outSummary.callsUnknown = true; inc n
         of "raises": outSummary.raises = true; inc n
+        of "emit": outSummary.emit = true; inc n
         of "resultEscapes": outSummary.resultEscapes = true; inc n
         of "result":
           inc n
@@ -1933,7 +1936,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
     invalidateForStore(c, lhsStart)
   else: discard
 
-proc markExits(c: var Context; target: SymId) =
+func markExits(c: var Context; target: SymId) =
   ## A way out of every enclosing loop that does not define `target` (every
   ## loop, for `SymId(0)`: a `ret`, a `raise`, a no-return call).
   for f in c.loopStack.mitems:
@@ -2097,7 +2100,7 @@ proc guardCondition(c: var Context; n: Cursor; cond: var Cursor): bool =
   cond = got
   result = true
 
-proc isHoistAnchor(sk: LengStmt): bool {.inline.} =
+func isHoistAnchor(sk: LengStmt): bool {.inline.} =
   # An anchor is a statement that forms a nested lexical scope — a C `{…}` block:
   # a temp hoisted at the first occurrence's statement must not be reused by an
   # occurrence outside that block, so the block must appear on the anchor stack.

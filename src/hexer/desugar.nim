@@ -9,7 +9,7 @@ else:
 import std / [assertions, tables, hashes, sets, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters]
+import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters, typekeys]
 import hexer_context, passes, closuretypes, lifter
 import ".." / finalir / finalir_model
 include ".." / nimony / nif_annotations
@@ -35,6 +35,7 @@ type
     lifter: ref LiftingCtx
       ## only asked whether a type has a `=destroy` (`delayWrapper`)
     delayWrappers: Table[SymId, SymId]
+    enumToStrProcs: Table[SymId, SymId] ## enum type -> its `$`, one per module
       ## callee -> its `delay` wrapper, one per callee and module
     zeroArrays: Table[SymId, Cursor]
       ## xelim temp -> its array type, for a temp holding a zero
@@ -443,10 +444,25 @@ proc arrayToPointer(dest: var TokenBuf; arr: Cursor; info: NifLineInfo) =
       dest.addSubtree arr
       dest.addIntLit(0, info)
 
-proc genSetElem(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  # XXX could implement offset here
-  addUIntTypedOp dest, CastX, -1, n.info:
-    tr(c, dest, n)
+proc setOffset(elemTyp: Cursor): int64 =
+  var err = false
+  result = asSigned(bitsetOffset(elemTyp), err)
+  assert not err
+
+template addSetBit(dest: var TokenBuf; offset: int64; info: NifLineInfo; elem: typed) {.untyped.} =
+  ## The bit of a set element as a `uint`: `elem - offset` (see `bitsetOffset`).
+  ## A negative `elem` is widened to `int` first: the cast zero-extends.
+  if offset == 0:
+    addUIntTypedOp dest, CastX, -1, info, elem
+  else:
+    addUIntTypedOp dest, SubX, -1, info:
+      addUIntTypedOp dest, CastX, -1, info:
+        addIntTypedOp dest, ConvX, -1, info, elem
+      dest.addUIntLit(cast[uint64](offset), info)
+
+proc genSetElem(c: var Context; dest: var TokenBuf; n: var Cursor; offset: int64) =
+  let info = n.info
+  addSetBit dest, offset, info, tr(c, dest, n)
 
 proc isConstSym(n: Cursor): bool =
   ## Does `n` name a `const`? Such a symbol survives any side effect the other
@@ -457,7 +473,7 @@ proc isConstSym(n: Cursor): bool =
     if res.status == LacksNothing:
       result = asLocal(res.decl).kind == ConstY
 
-proc isLiteralSet(n: Cursor): bool =
+func isLiteralSet(n: Cursor): bool =
   ## Is `n` the `(aconstr <type> <lit>...)` that `genSetConstr` emits for a set
   ## literal whose elements were all known at compile time?
   result = false
@@ -515,7 +531,7 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   tr(c, dest, n)
   let bStart = dest.len
   if kind == InsetX:
-    genSetElem(c, dest, n)
+    genSetElem(c, dest, n, setOffset(baseType))
   else:
     tr(c, dest, n)
   swap dest, argsBuf
@@ -605,7 +621,8 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
             addTypedOp val, CastX, cType, info:
               val.addIntLit(1, info)
             addUIntTypedOp val, BitandX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(uint64(mask), info)
         val.addUIntLit(0, info)
     else:
@@ -705,12 +722,14 @@ proc genSetOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
           copyIntoKind val, ArratX, info:
             val.addSubtree a
             addUIntTypedOp val, ShrX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(3, info)
           addUIntTypedOp val, ShlX, 8, info:
             val.addUIntLit(1, info)
             addUIntTypedOp val, BitandX, -1, info:
-              val.addSubtree b
+              addUIntTypedOp val, CastX, -1, info:
+                val.addSubtree b
               val.addUIntLit(7, info)
         val.addUIntLit(0, info)
     else:
@@ -769,8 +788,13 @@ proc genSingleInclSmall(dest: var TokenBuf; s, elem: Cursor; size: int; info: Ni
       addUIntTypedOp dest, ShlX, bits, info:
         addUIntTypedOp dest, CastX, bits, info:
           dest.addIntLit(1, info)
+        # `elem` is a `uint` (64-bit) temp; narrow it to the operation's own
+        # type first. `bits` divides 2^bits, so the truncation does not change
+        # the result, and an untyped mismatch here is only hidden by C's
+        # implicit conversions: nifasm rejects it (`kqueuePoll`'s `{dir}`).
         addUIntTypedOp dest, ModX, bits, info:
-          dest.addSubtree elem
+          addUIntTypedOp dest, CastX, bits, info:
+            dest.addSubtree elem
           dest.addUIntLit(uint64(bits), info)
 
 proc genSingleInclBig(dest: var TokenBuf; s, elem: Cursor; info: NifLineInfo) =
@@ -840,7 +864,7 @@ proc genSetConstrRuntime(c: var Context; dest: var TokenBuf; n: var Cursor) =
       let b = if needsTemp(bOrig): liftTemp(c, pre, bOrig, intType, elemInfo) else: bOrig
       let i = liftTemp(c, pre, a, intType, elemInfo)
       var elemBuf = createTokenBuf(8)
-      addUIntTypedOp elemBuf, CastX, -1, elemInfo:
+      addSetBit elemBuf, setOffset(elemTyp), elemInfo:
         copyIntoKind elemBuf, ConvX, elemInfo:
           elemBuf.addSubtree elemTyp
           elemBuf.addSubtree i
@@ -863,7 +887,7 @@ proc genSetConstrRuntime(c: var Context; dest: var TokenBuf; n: var Cursor) =
     else:
       var argsBuf = createTokenBuf(16)
       let aStart = argsBuf.len
-      genSetElem(c, argsBuf, n)
+      genSetElem(c, argsBuf, n, setOffset(elemTyp))
       let aOrig = cursorAt(argsBuf, aStart)
       let useTemp = needsTemp(aOrig)
       let a: Cursor
@@ -954,6 +978,9 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var err = false
   let size = asSigned(bitsetSizeInBytes(baseType), err)
   assert not err
+  var bitBuf = createTokenBuf(8)
+  addSetBit bitBuf, setOffset(baseType), info, bitBuf.addSubtree(b)
+  let bit = beginRead(bitBuf)
   case size
   of 1, 2, 4, 8:
     let mask = size * 8 - 1
@@ -973,7 +1000,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addTypedOp dest, CastX, cType, info:
           dest.addIntLit(1, info)
         addUIntTypedOp dest, BitandX, -1, info:
-          dest.addSubtree b
+          dest.addSubtree bit
           dest.addIntLit(mask, info)
       if kind == InclS:
         dest.addParRi() # bitor
@@ -985,8 +1012,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       copyIntoKind dest, ArratX, info:
         dest.addSubtree a
         addUIntTypedOp dest, ShrX, -1, info:
-          addUIntTypedOp dest, CastX, -1, info:
-            dest.addSubtree b
+          dest.addSubtree bit
           dest.addUIntLit(3)
     copyIntoKind dest, AsgnS, info:
       addLhs()
@@ -998,7 +1024,7 @@ proc genInclExcl(c: var Context; dest: var TokenBuf; n: var Cursor) =
         addUIntTypedOp dest, ShlX, 8, info:
           dest.addUIntLit(1, info)
           addUIntTypedOp dest, BitandX, -1, info:
-            dest.addSubtree b
+            dest.addSubtree bit
             dest.addUIntLit(7, info)
         if kind == ExclS:
           dest.addParRi()
@@ -1078,7 +1104,7 @@ proc genIncDec(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 const FoldableFloatExprs = {AddX, SubX, MulX, DivX, NegX, EqX, LeX, LtX}
 
-proc floatOpBits(n: Cursor): int =
+func floatOpBits(n: Cursor): int =
   ## `AddX` & co. carry their type as the first child, so one look decides
   ## whether this is a float op and at which width. Returns 0 for anything
   ## that is not one, which is the "do not fold" answer.
@@ -1186,6 +1212,34 @@ proc trFloatArith(c: var Context; dest: var TokenBuf; n: var Cursor) =
   trSons(c, dest, n)
   tryFoldFloatExpr(dest, start, c.bits)
 
+proc trDivMod(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## An integer divisor owes `!= 0`. Unless the prover discharged that (a
+  ## trailing `.`, `contracts_fir.analyseDivMod`, which goes no further than
+  ## here) it goes through `nimCheckDiv`, in place, so the dividend is still
+  ## evaluated first.
+  var d = n
+  inc d
+  let typ = d
+  skip d
+  skip d
+  skip d
+  let checked = RangeCheck in c.activeChecks and typ.typeKind in {IntT, UIntT} and not d.hasMore
+  let info = n.info
+  let start = dest.len
+  copyInto dest, n:
+    tr(c, dest, n) # type
+    tr(c, dest, n) # dividend
+    if checked:
+      copyIntoKind dest, ConvX, info:
+        dest.copyTree typ
+        copyIntoKind dest, CallX, info:
+          dest.addSymUse pool.symId("nimCheckDiv.0." & SystemModuleSuffix), info
+          addIntTypedOp dest, ConvX, 64, info, tr(c, dest, n)
+    else:
+      tr(c, dest, n)
+    if n.hasMore: inc n # the prover's `.`
+  if not checked: tryFoldFloatExpr(dest, start, c.bits)
+
 # ---------------------------------------------------------------------
 # `delay(f(args))` hands `f`'s frame to a scheduler: it outlives the
 # statement that created it. A borrowed parameter of an owning type would
@@ -1280,6 +1334,82 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         tr c, dest, n
 
+proc emitEnumToStr(c: var Context; enumType: SymId; info: NifLineInfo): SymId =
+  ## The `$` of `enumType`, into `c.pending`:
+  ## `proc $(e: E): string = case e of A: return "A" ...`.
+  ## Its name has the instantiation form `dollar.0.I<key>.<module>` with the
+  ## mangled type as the key, so DCE keeps one copy program-wide, however many
+  ## modules turn the same enum into a string.
+  var typ = createTokenBuf(1)
+  typ.addSymUse enumType, info
+  result = pool.symId("`dollar.0.I" & mangle(cursorAt(typ, 0), Frontend, c.bits) &
+    "." & c.thisModuleSuffix)
+  let res = tryLoadSym(enumType)
+  assert res.status == LacksNothing
+  let decl = asTypeDecl(res.decl)
+  let param = pool.symId("e.0")
+  let resultSym = pool.symId("result.0")
+  let start = c.pending.len
+  copyIntoKind c.pending, ProcS, info:
+    c.pending.addSymDef result, info
+    c.pending.addDotToken() # exported
+    c.pending.addDotToken() # pattern
+    c.pending.addDotToken() # typevars
+    copyIntoKind c.pending, ParamsU, info:
+      copyIntoKind c.pending, ParamU, info:
+        c.pending.addSymDef param, info
+        c.pending.addDotToken() # exported
+        c.pending.addDotToken() # pragmas
+        c.pending.addSymUse enumType, info
+        c.pending.addDotToken() # default value
+    c.pending.addSymUse pool.symId(StringName), info
+    c.pending.addDotToken() # pragmas
+    c.pending.addDotToken() # effects
+    copyIntoKind c.pending, StmtsS, info:
+      copyIntoKind c.pending, ResultS, info:
+        c.pending.addSymDef resultSym, info
+        c.pending.addDotToken() # exported
+        c.pending.addDotToken() # pragmas
+        c.pending.addSymUse pool.symId(StringName), info
+        c.pending.addDotToken() # value
+      copyIntoKind c.pending, CaseS, info:
+        c.pending.addSymUse param, info
+        var fld = decl.body
+        fld.into:
+          skip fld # base type
+          while fld.hasMore:
+            let field = asLocal(fld)
+            var name = field.val
+            inc name # the `tup`'s ordinal value
+            skip name
+            copyIntoKind c.pending, OfU, info:
+              copyIntoKind c.pending, RangesU, info:
+                c.pending.addSymUse field.name.symId, info
+              copyIntoKind c.pending, ScopeS, info:
+                copyIntoKind c.pending, RetS, info:
+                  c.pending.addSubtree name
+            skip fld
+      copyIntoKind c.pending, RetS, info:
+        c.pending.addSymUse resultSym, info
+  programs.publish result, c.pending, start
+
+proc trEnumToStr(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `(enumtostr x)` becomes a call of the `$` of `x`'s enum type.
+  let info = n.info
+  var typ = getType(c.typeCache, n.childCursor).skipModifier
+  if typ.typeKind == RangetypeT:
+    inc typ # a subrange is rendered by its base enum's `$`
+  assert typ.kind == Symbol
+  let enumType = typ.symId
+  var fn = c.enumToStrProcs.getOrDefault(enumType, NoSymId)
+  if fn == NoSymId:
+    fn = emitEnumToStr(c, enumType, info)
+    c.enumToStrProcs[enumType] = fn
+  copyIntoKind dest, CallX, info:
+    dest.addSymUse fn, info
+    n.into:
+      tr c, dest, n
+
 proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor) =
   # Simplify (expr (expr ...)) to (expr (...)) so that our
   # controlflow graph can handle them easily:
@@ -1294,6 +1424,30 @@ proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor) =
   while scopes.len > 0:
     n = scopes.pop(); skip n, SkipFull
 
+proc trTupleStores(c: var Context; dest: var TokenBuf; lhs: Cursor;
+                   src: TokenBuf; info: NifLineInfo) =
+  ## `(asgn a_i (tupat src i))` for each element `a_i` of the tuple
+  ## constructor `lhs`; a nested tuple destination recurses with
+  ## `(tupat src i)` as its source.
+  var n = sub(lhs)
+  skip n # the constructor's type
+  var i = 0
+  while n.hasMore:
+    var elemSrc = createTokenBuf(src.len + 4)
+    elemSrc.addParLe TupatX, info
+    elemSrc.add src
+    elemSrc.addIntLit(i, info)
+    elemSrc.addParRi()
+    if n.exprKind in {TupX, TupconstrX}:
+      trTupleStores c, dest, n, elemSrc, info
+      skip n
+    else:
+      dest.addParLe AsgnS, info
+      tr c, dest, n
+      dest.add elemSrc
+      dest.addParRi()
+    inc i
+
 proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Lower `(a, b, ...) = rhs` (LHS is `tup`/`tupconstr`) into:
   ##   (stmts (var :tmp <tupleType> <rhs>)
@@ -1302,22 +1456,17 @@ proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ##          ...)
   ## NIFC rejects the naive `(asgn (oconstr ...) rhs)` because an oconstr
   ## is not a valid L-value, so the destructuring assignment must be
-  ## broken apart before codegen sees it.
+  ## broken apart before codegen sees it. A nested tuple destination reads
+  ## `(tupat (tupat tmp i) j)`: every value is in `tmp` before any store.
   let info = n.info
   let asgnStart = n # past `asgn` tag
   n = sub(n)
   let lhsTagInfo = n.info
-  let lhsStart = n # past LHS `tup`/`tupconstr` tag
-  n = sub(n)
+  let lhs = n
   # The tuple constructor's first child is the type (a `(tuple ...)`
   # subtree); the remaining children are the actual element expressions.
-  let tupleType = n
-  skip n
-  var lhsItems: seq[Cursor] = @[]
-  while n.hasMore:
-    lhsItems.add n
-    skip n, SkipExpr
-  n = lhsStart; skip n # past LHS close
+  let tupleType = sub(n)
+  skip n # past LHS
 
   dest.addParLe StmtsS, info
 
@@ -1327,15 +1476,9 @@ proc trTupleAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
   n = asgnStart; skip n # close original `(asgn ...)`
 
-  for i in 0 ..< lhsItems.len:
-    var lhsLocal = lhsItems[i]
-    dest.addParLe AsgnS, info
-    tr c, dest, lhsLocal
-    dest.addParLe TupatX, info
-    dest.addSymUse(tmp, info)
-    dest.addIntLit(i, info)
-    dest.addParRi() # close tupat
-    dest.addParRi() # close asgn
+  var src = createTokenBuf(4)
+  src.addSymUse(tmp, info)
+  trTupleStores c, dest, lhs, src, info
 
   dest.addParRi()     # close stmts
 
@@ -1357,6 +1500,28 @@ proc emitCheckedIndex(c: var Context; dest: var TokenBuf; chk: var TokenBuf;
     c.pre.add chk
   dest.addSymUse tmp, info
 
+func isWordInt(t: Cursor; unsigned: bool): bool =
+  ## Is `t` exactly `(i -1)` (or `(u -1)` when `unsigned`)?
+  if t.kind != ParLe: return false
+  if unsigned:
+    if t.typeKind != UIntT: return false
+  elif t.typeKind != IntT: return false
+  var b = t
+  inc b
+  result = b.kind == IntLit and b.intVal == -1
+
+proc trAsWord(c: var Context; dest: var TokenBuf; n: var Cursor; unsigned: bool) =
+  ## Translate the index-like operand `n` as a machine-word integer: Leng has no
+  ## implicit integer promotion, so an enum / `int8` / `char` index handed to
+  ## `nimIcheckB(i, b: int)` or to a `(sub (i -1) …)` is a `conv`, not a C-style
+  ## widening the backend is left to guess (lengc's C hides it; arkham does not).
+  if n.kind in {IntLit, UIntLit} or isWordInt(getType(c.typeCache, n), unsigned):
+    tr(c, dest, n)
+  elif unsigned:
+    addUIntTypedOp dest, ConvX, -1, n.info, tr(c, dest, n)
+  else:
+    addIntTypedOp dest, ConvX, -1, n.info, tr(c, dest, n)
+
 proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Lower the array-index bound check here rather than in `nifcgen`. Sem
   ## attaches the (compile-time) bounds to `(arrat arr idx [hi [lo]])`; we
@@ -1374,14 +1539,14 @@ proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
     # `isUnsigned` is decided from the index's type, exactly as nifcgen did.
     let isUnsigned = getType(c.typeCache, n).typeKind in {UIntT, CharT}
     var idxBuf = createTokenBuf(8)
-    tr(c, idxBuf, n)
+    trAsWord(c, idxBuf, n, isUnsigned)
     if n.hasMore and n.isDotToken:
       # `(arrat arr idx . [lo])`: the prover proved the index, so no check.
       # `lo` stays: NIFC arrays are zero-based, so we index at `i - lo`.
       inc n
       if n.hasMore:
         var loBuf = createTokenBuf(8)
-        tr(c, loBuf, n)
+        trAsWord(c, loBuf, n, isUnsigned)
         if isUnsigned:
           addUIntTypedOp dest, SubX, -1, info:
             dest.add idxBuf
@@ -1396,10 +1561,10 @@ proc trArrAt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # `(arrat arr idx hi [lo])` — `hi` is the inclusive upper bound, `lo`
       # the optional lower bound. nimIcheckAB(i, a, b) wants (i, lo, hi).
       var hiBuf = createTokenBuf(8)
-      tr(c, hiBuf, n)
+      trAsWord(c, hiBuf, n, isUnsigned)
       if n.hasMore:
         var loBuf = createTokenBuf(8)
-        tr(c, loBuf, n)
+        trAsWord(c, loBuf, n, isUnsigned)
         if BoundCheck in c.activeChecks:
           let p = pool.symId(
             (if isUnsigned: "nimUcheckAB" else: "nimIcheckAB") & ".0." & SystemModuleSuffix)
@@ -1629,26 +1794,30 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
       # added to that list. Comparing is the comparator's job.
       if not tryClosureCompare(c, dest, n):
         trFloatArith(c, dest, n)
-    of AddX, SubX, MulX, DivX, NegX, LeX, LtX:
+    of AddX, SubX, MulX, NegX, LeX, LtX:
       trFloatArith(c, dest, n)
+    of DivX, ModX:
+      trDivMod(c, dest, n)
     of SuccX, PredX:
       genSuccPred(c, dest, n)
     of AndX, OrX:
       trShortCircuit(c, dest, n)
+    of EnumtostrX:
+      trEnumToStr c, dest, n
     of DelayX:
       trDelay(c, dest, n)
     of ErrX, SufX, AtX, DerefX, DotX, PatX, ParX, AddrX, NilX,
         InfX, NeginfX, NanX, FalseX, TrueX, XorX,
         NotX, SizeofX, CanFormCyclesX, SupportsCopyMemX, AlignofX, OffsetofX, OconstrX,
         AconstrX, BracketX, CurlyX, CurlyatX, OvfX,
-        ModX, ShrX, ShlX, BitandX, BitorX, BitxorX,
+        ShrX, ShlX, BitandX, BitorX, BitxorX,
         BitnotX, CastX,
         CchoiceX, OchoiceX, PragmaxX, QuotedX, HderefX,
         HaddrX, NewrefX, NewobjX, TupX, TupconstrX, TabconstrX,
         AshrX, BaseobjX, DconvX, HconvX, ConvX,
         CompilesX, StaticX, DeclaredX, DefinedX, ProccallX,
         AstToStrX, BindSymX, BindSymNameX, InstanceofX, HighX, LowX, UnpackX,
-        FieldsX, FieldpairsX, EnumtostrX, IsmainmoduleX, InstantiationinfoX,
+        FieldsX, FieldpairsX, IsmainmoduleX, InstantiationinfoX,
         DefaultobjX, DefaulttupX, DefaultdistinctX,
         Delay0X, SuspendX, DoX, TupatX, EmoveX,
         DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX,

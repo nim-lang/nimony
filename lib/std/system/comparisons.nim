@@ -212,3 +212,25 @@ func `==`*[T: proc](x, y: T): bool {.magic: "EqProc".}
 func `==`*[T: iterator](x, y: T): bool {.magic: "EqProc".}
   ## As above for iterator values: a `.closure` iterator is the same (fn, env)
   ## pair. A `.passive` one is a bare function pointer and compares directly.
+
+func `<=%`*(x, y: int8): bool {.inline.} = cast[uint8](x) <= cast[uint8](y)
+func `<=%`*(x, y: int16): bool {.inline.} = cast[uint16](x) <= cast[uint16](y)
+func `<=%`*(x, y: int32): bool {.inline.} = cast[uint32](x) <= cast[uint32](y)
+func `<=%`*(x, y: int64): bool {.inline.} = cast[uint64](x) <= cast[uint64](y)
+  ## Treats `x` and `y` as unsigned and compares them.
+  ## Returns true if `unsigned(x) <= unsigned(y)`.
+
+func `<%`*(x, y: int8): bool {.inline.} = cast[uint8](x) < cast[uint8](y)
+func `<%`*(x, y: int16): bool {.inline.} = cast[uint16](x) < cast[uint16](y)
+func `<%`*(x, y: int32): bool {.inline.} = cast[uint32](x) < cast[uint32](y)
+func `<%`*(x, y: int64): bool {.inline.} = cast[uint64](x) < cast[uint64](y)
+  ## Treats `x` and `y` as unsigned and compares them.
+  ## Returns true if `unsigned(x) < unsigned(y)`.
+
+template `>=%`*(x, y: untyped): untyped = y <=% x
+  ## Treats `x` and `y` as unsigned and compares them.
+  ## Returns true if `unsigned(x) >= unsigned(y)`.
+
+template `>%`*(x, y: untyped): untyped = y <% x
+  ## Treats `x` and `y` as unsigned and compares them.
+  ## Returns true if `unsigned(x) > unsigned(y)`.

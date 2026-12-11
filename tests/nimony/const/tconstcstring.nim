@@ -21,7 +21,7 @@ show Alias
 show Imported
 let x: cstring = Greeting
 show x
-proc wrap(s: cstring): cstring = s
+func wrap(s: cstring): cstring = s
 show wrap(Imported)
 
 proc generic[T](x: T) =
@@ -34,3 +34,7 @@ generic(1)
 proc withDefault(s: cstring = Combined) = show s
 withDefault()
 show cstring(Greeting)
+# raw and triple-quoted literals are string literals too (llms#454)
+show r"raw\n"
+let triple: cstring = """triple"""
+show triple

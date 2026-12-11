@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/tforward_unimplemented.nim(1, 1) Error: forward declaration of 'stop' has no implementation; an implementation matches only if it spells the generic parameters, parameters and return type with the same tokens
+tests/nimony/errmsgs/tforward_unimplemented.nim(2, 1) Error: forward declaration of 'clamp' has no implementation; an implementation matches only if it spells the generic parameters, parameters and return type with the same tokens
+tests/nimony/errmsgs/tforward_unimplemented.nim(3, 1) Error: forward declaration of 'setOut' has no implementation; an implementation matches only if it spells the generic parameters, parameters and return type with the same tokens
+tests/nimony/errmsgs/tforward_unimplemented.nim(4, 1) Error: forward declaration of 'gen' has no implementation; an implementation matches only if it spells the generic parameters, parameters and return type with the same tokens
+tests/nimony/errmsgs/tforward_unimplemented.nim(5, 1) Error: forward declaration of 'noDecl' has no implementation; an implementation matches only if it spells the generic parameters, parameters and return type with the same tokens

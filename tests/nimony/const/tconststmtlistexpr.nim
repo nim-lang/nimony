@@ -1,4 +1,4 @@
-# Constants whose initializer is a `block`, `if` or `case` expression keep
+# Constants whose initializer is a `block`, `if`, `case` or `try` expression keep
 # their values.
 
 import std/syncio
@@ -18,5 +18,25 @@ proc p =
   const g = block: (let x = 2; x * 21)
   echo g
 
-echo a, " ", b, " ", e, " ", f, " ", h
+const t = (try: 1 except ErrorCode: 2)
+
+echo a, " ", b, " ", e, " ", f, " ", h, " ", t
 p()
+
+# Such an expression as an element of an array, tuple or set constructor is
+# evaluated with the element's type, not the type of the whole constant.
+type O = object
+  t: (int, int)
+const arr = [(block: 2), 3]
+const tup = (x: (block: "y"), z: [(block: 4'i8), 5])
+const st = {(block: 1'u8)..3'u8, 7'u8}
+const obj = O(t: ((block: 5), 6))
+echo arr[0], " ", arr[1], " ", tup.x, " ", tup.z[0], " ", card(st), " ", obj.t[0]
+
+# An enum value: the sub-compile declares the enum of a field it uses, and an
+# array key evaluated to an enum field counts as its ordinal.
+type E = enum ea, eb
+const eBlock = (block: eb)
+func mkE(): E = ea
+let byKey = [mkE(): "x", eb: "y"]
+echo eBlock, " ", byKey[eb]

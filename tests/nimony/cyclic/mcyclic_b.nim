@@ -2,6 +2,6 @@ import tcyclic_a {.cyclic.}
 
 type B* = object
 
-proc fromB*(): int = 2
+func fromB*(): int = 2
 
-proc useA*(a: A): int = fromA()
+func useA*(a: A): int = fromA()

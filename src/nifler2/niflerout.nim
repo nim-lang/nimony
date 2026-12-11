@@ -71,7 +71,7 @@ type
     ## is one dot of its own.
     s1, n1, s2, n2: int
 
-proc runAt(r: EmptyRuns; i: int): int =
+func runAt(r: EmptyRuns; i: int): int =
   ## How many dots the call starting at child `i` wrote; 0 when `i` was
   ## swallowed by an earlier run. The runs are tested before the ranges they
   ## span, because a later run may start inside an earlier one.
@@ -104,13 +104,13 @@ proc emptyRuns(n: Node; tag, parentTag: NiflerKind; inForTuple: bool): EmptyRuns
         result.n1 = 2
   else: discard
 
-proc isDecl(k: NiflerKind): bool =
+func isDecl(k: NiflerKind): bool =
   case k
   of TypeL, VarL, LetL, ConstL, FldL, ParamL, TypevarL, ProcL, FuncL,
      IteratorL, MethodL, MacroL, TemplateL, ConverterL: true
   else: false
 
-proc isRoutine(k: NiflerKind): bool =
+func isRoutine(k: NiflerKind): bool =
   case k
   of ProcL, FuncL, IteratorL, MethodL, MacroL, TemplateL, ConverterL,
      ProctypeL, ItertypeL, DoL: true
@@ -124,14 +124,10 @@ proc emit(w: var Writer; n: Node; reference: NifLineInfo;
   case kind(n)
   of TagLit:
     let tg = tagKind(n)
-    let first = n.down
-    # `nkLambda` writes its position after the name placeholder:
-    # `(proc .@5,1 . . . (params) ...)`
-    let lambda = tg == ProcL and first != nil and kind(first) == DotToken
     # `nkStmtListExpr` writes none on `expr` and its own on the `stmts`
     let stmtListExpr = tg == ExprL
     w.b.addTree tagName(w, n)
-    if not lambda and not stmtListExpr:
+    if not stmtListExpr:
       w.lineInfo(info, reference)
     let own = if info.isValid: info else: reference
     let childInForTuple = tg == UnpacktupL and forLoop
@@ -159,7 +155,6 @@ proc emit(w: var Writer; n: Node; reference: NifLineInfo;
         let dots = runAt(runs, i)
         if dots > 0:
           w.b.addEmpty dots
-          if lambda and i == 0: w.lineInfo(info, reference)
       else:
         if routine and kind(k) == TagLit and tagKind(k) == ParamsL:
           let pinfo = k.info
@@ -231,7 +226,7 @@ proc writeNifler*(first: Node; pool: Pool; tags: TagPool; sizeHint: int;
 #   scanner can decide `when x == "b": import y`.
 # * Nothing inside `runnableExamples` counts.
 
-proc isDep(k: NiflerKind): bool =
+func isDep(k: NiflerKind): bool =
   case k
   of ImportL, ImportexceptL, FromimportL, IncludeL, ExportL, ExportexceptL: true
   else: false

@@ -26,6 +26,7 @@ type
     newVars: Table[SymId, SymId]
     formalParams, typevars: Table[SymId, Cursor]
     firstVarargMatch: Cursor
+    varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
     inferred: ptr Table[SymId, Cursor]
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
@@ -86,10 +87,10 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       inc fv
       inc fv
       let vid = fv.symId
-      if arg.hasMore and not arg.isDotToken:
+      if e.varargsCount > 0 and not arg.isDotToken:
         # every copy of the body declares its locals afresh
         let outerVars = e.newVars
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           e.newVars = outerVars
           e.formalParams[vid] = arg
           expandTemplateImpl c, dest, e, forStmt.body, atToplevel
@@ -100,11 +101,11 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       var arg = e.firstVarargMatch
       if not un.hasMore:
         # `unpack()` variant:
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           dest.takeTree arg
       else:
         # `unpack(fn)` variant:
-        while arg.hasMore:
+        for _ in 0 ..< e.varargsCount:
           dest.addParLe CallX, arg.info
           dest.copyTree un # fn
           dest.takeTree arg
@@ -531,13 +532,15 @@ proc tryTypeObjectEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
   ## later produces the same tree. Bodies: a construction (in a `const`, a
   ## parameter default, an earlier proc body, a generic instance) needs the
   ## typed field defaults (`semFieldDefaults`). Signatures: `object of Base`
-  ## before `Base` in a type section needs `Base`'s checked declaration.
+  ## before `Base` in a type section needs `Base`'s checked declaration, and
+  ## so does `concept of Parent` before `Parent`.
   result = false
   let before = if target == SemcheckBodies: SemcheckSignatures else: SemcheckTopLevelSyms
+  let earlyKinds = if target == SemcheckBodies: {ObjectT} else: {ObjectT, ConceptT}
   if prog.mem.hasKey(sym) and prog.mem[sym].phase == before and
       pool.symModule(sym) == c.thisModuleSuffix and
       readonlyCursorAt(prog.mem[sym].buffer, 0).stmtKind == TypeS and
-      asTypeDecl(readonlyCursorAt(prog.mem[sym].buffer, 0)).body.typeKind == ObjectT:
+      asTypeDecl(readonlyCursorAt(prog.mem[sym].buffer, 0)).body.typeKind in earlyKinds:
     # copied: publishing the typed declaration replaces this buffer
     var decl = createTokenBuf(prog.mem[sym].buffer.len)
     decl.add prog.mem[sym].buffer
@@ -568,8 +571,8 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   ## Drive `symId` toward `targetPhase` on demand, then load it. This is the
   ## single entry point for cross-phase symbol resolution: today the
   ## registered drivers are template-body promotion (Signatures -> Bodies, see
-  ## `tryPromoteTemplateBody`) and the early check of an object type
-  ## (to Signatures or Bodies, `tryTypeObjectEarly`); as more of the
+  ## `tryPromoteTemplateBody`) and the early check of an object or concept
+  ## type (to Signatures or Bodies, `tryTypeObjectEarly`); as more of the
   ## phased passes become on-demand, additional drivers hang off here rather
   ## than being invoked ad hoc at each consumption site (toward
   ## nim-lang/nimony#2064's phase de-rigidification).
@@ -582,7 +585,7 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   result = tryLoadSym(symId)
 
 proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
-                     templateDecl, args, firstVarargMatch: Cursor;
+                     templateDecl, args, firstVarargMatch: Cursor; varargsCount: int;
                      inferred: ptr Table[SymId, Cursor];
                      info: NifLineInfo; errMsg: var string): PluginOutcome =
   var templ = asRoutine(templateDecl, SkipInclBody)
@@ -595,6 +598,7 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
     newVars: initTable[SymId, SymId](),
     formalParams: initTable[SymId, Cursor](),
     firstVarargMatch: firstVarargMatch,
+    varargsCount: varargsCount,
     inferred: inferred)
 
   var a = args
@@ -607,7 +611,10 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
         inc param
         assert param.isSymbolDef
         e.formalParams[param.symId] = a
-        skip a
+        if asLocal(f).typ.typeKind == VarargsT:
+          for _ in 0 ..< varargsCount: skip a # the slot's arguments
+        else:
+          skip a
         skip f
       while f.hasMore: skip f  # mop-up if a ran out first
 

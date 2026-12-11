@@ -7,3 +7,14 @@ macro hello(): untyped =
   result = newCall("echo", [newStrLitNode("hello from macro!")])
 
 hello()
+
+# `newTree` and `newCall` take their children as `varargs` (llms#583)
+macro pair(a: untyped): untyped =
+  result = newCall("echo", a, newTree(nnkPar, newIntLitNode(2)))
+
+pair(1)
+
+# a parameter that is neither `untyped` nor `typed` is the argument's AST too,
+# here with a type class as parameter and return type (llms#578)
+macro twice(x: SomeInteger): SomeInteger = newCall("+", x, x)
+echo twice(21'u8)

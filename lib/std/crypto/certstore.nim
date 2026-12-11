@@ -152,7 +152,7 @@ else:
       "/usr/local/share/certs",                    # FreeBSD
       "/etc/openssl/certs"]                        # NetBSD
 
-proc addRoot(store: var TrustStore; c: sink Certificate) =
+func addRoot(store: var TrustStore; c: sink Certificate) =
   ## A store built from a directory sees each root several times (the file and
   ## its hash-named links); keep one.
   for r in store.roots:

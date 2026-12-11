@@ -10,7 +10,7 @@ import std/[syncio, assertions]
 # The rejections this analysis must keep making live in
 # `tests/nimony/errmsgs/tinitnotproven.nim`.
 
-proc classify(n: int): int =
+func classify(n: int): int =
   let t = n
   if t == 0:
     result = 1

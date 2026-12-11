@@ -31,12 +31,24 @@ proc main() =
   makeRef().n = 7
   var i = 0
   pair(i).x = 3
+  # an operator's result is a value too (planetis-m/nimony-bugs-llms#719)
+  (1 + 1) = 3
+  (i == 0) = true
 
 main()
 
-# A template is a substitution: one expanding to a call that returns a
-# temporary writes to that temporary, with or without statements before it.
-# One expanding to a location does not.
+# The root of a statement list expression `(stmts; x)` is the root of `x`:
+# statements before a temporary do not make it a location, and statements
+# before a location keep it one.
+proc stmtLists() =
+  var b = Box(c: Counter(n: 1))
+  (discard 0; get(b)).n = 1
+  bump (discard 0; get(b)).n
+  (discard 0; getVar(b)).n = 1
+
+stmtLists()
+
+# A template expands to such an expression, or to the bare call.
 template viaCall(b: Box): untyped = get(b)
 template viaStmts(b: Box): untyped =
   discard 0
@@ -55,7 +67,7 @@ proc templates() =
 
 templates()
 
-# A template expanding to a module `let` is the `let` itself.
+# A statement list expression ending in a module `let` is the `let` itself.
 let fixed = Counter(n: 1)
 template viaLet(): untyped =
   discard 0

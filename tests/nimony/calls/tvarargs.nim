@@ -19,8 +19,12 @@ assert sumWith(7, 1, 1, 1, 1, 1) == 12
 type
   Obj = object
 
-proc v(o: Obj; keys: varargs[string, `$`]; value: float) =
+func v(o: Obj; keys: varargs[string, `$`]; value: float) =
   discard
 
 var o = Obj()
 v(o, "a", "b", 1.0)
+
+# an empty slot before a named argument (llms#826)
+proc countBefore(args: varargs[int]; tail: float): int = args.len
+echo countBefore(tail = 2.0)

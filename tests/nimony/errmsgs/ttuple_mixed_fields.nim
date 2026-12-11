@@ -9,3 +9,7 @@ block:
 block:
   let value = (outer: (inner: 1, 2))
   discard value
+
+# `tuple` or `distinct` alone is a type class, which has no default value (llms#544).
+let d = default(tuple)
+let e = default(distinct)

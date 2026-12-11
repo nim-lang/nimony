@@ -62,7 +62,7 @@ proc ifInit(): int =
   result = v
 
 # the initializer runs at module scope: a `try` inside it catches what it raises
-proc mayFail(s: string): int {.raises.} =
+func mayFail(s: string): int {.raises.} =
   if s == "bad": raise Failure
   result = 5
 

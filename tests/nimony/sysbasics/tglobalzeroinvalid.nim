@@ -11,7 +11,7 @@ type
     r: R
     i: int = 7
 
-proc pick(x: R): int =
+func pick(x: R): int =
   let a = [10, 20, 30]
   result = a[int(x) - 1]
 

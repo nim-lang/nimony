@@ -16,13 +16,13 @@ type
     a: array[0, int]
   T1 = tuple[x: array[0, int], y: int]
 
-proc f0(a: array[0, int]): int = a.len
-proc f1(a: array[0, string]): int = a.len
-proc f2(a: array[3, array[0, int]]): int = a.len + a[2].len
-proc f3(a: array[2, array[2, array[0, int]]]): int = a.len + a[1].len
-proc f4(a: array[2, O]): int = a.len + a[1].a.len
-proc f5(a: array[2, T1]): int = a.len + a[1].y
-proc f6(a: array[4, int]): int = a.len + a[0] + a[3]
+func f0(a: array[0, int]): int = a.len
+func f1(a: array[0, string]): int = a.len
+func f2(a: array[3, array[0, int]]): int = a.len + a[2].len
+func f3(a: array[2, array[2, array[0, int]]]): int = a.len + a[1].len
+func f4(a: array[2, O]): int = a.len + a[1].a.len
+func f5(a: array[2, T1]): int = a.len + a[1].y
+func f6(a: array[4, int]): int = a.len + a[0] + a[3]
 
 echo f0(default(array[0, int]))
 echo f1(default(array[0, string]))

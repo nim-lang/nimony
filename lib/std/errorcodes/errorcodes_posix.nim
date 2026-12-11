@@ -4,7 +4,7 @@ when not defined(nimony):
   import errorcodes
 
 when defined(linux):
-  proc posixToErrorCode*(err: int32): ErrorCode =
+  func posixToErrorCode*(err: int32): ErrorCode =
     if err == 0'i32:
       Success
     elif err == 75'i32:
@@ -86,7 +86,7 @@ when defined(linux):
     else:
       Failure
   
-  proc errorCodeToPosix*(err: ErrorCode): int32 =
+  func errorCodeToPosix*(err: ErrorCode): int32 =
     case err
     of Success: 0'i32
     of OverflowError: 75'i32
@@ -505,83 +505,83 @@ elif defined(illumos):
     else: 1'i32
 
 else:
-  var EOVERFLOW {.importc: "EOVERFLOW", header: "<errno.h>".}: int32
-  var ERANGE {.importc: "ERANGE", header: "<errno.h>".}: int32
-  var EDOM {.importc: "EDOM", header: "<errno.h>".}: int32
-  var ENOMEM {.importc: "ENOMEM", header: "<errno.h>".}: int32
-  var ENOSPC {.importc: "ENOSPC", header: "<errno.h>".}: int32
-  var EIO {.importc: "EIO", header: "<errno.h>".}: int32
-  var EINVAL {.importc: "EINVAL", header: "<errno.h>".}: int32
-  var EBADMSG {.importc: "EBADMSG", header: "<errno.h>".}: int32
-  var EILSEQ {.importc: "EILSEQ", header: "<errno.h>".}: int32
-  var ENOMSG {.importc: "ENOMSG", header: "<errno.h>".}: int32
-  var EDESTADDRREQ {.importc: "EDESTADDRREQ", header: "<errno.h>".}: int32
-  var E2BIG {.importc: "E2BIG", header: "<errno.h>".}: int32
-  var ENOBUFS {.importc: "ENOBUFS", header: "<errno.h>".}: int32
-  var ENODATA {.importc: "ENODATA", header: "<errno.h>".}: int32
-  var EBUSY {.importc: "EBUSY", header: "<errno.h>".}: int32
-  var ETXTBSY {.importc: "ETXTBSY", header: "<errno.h>".}: int32
-  var ECHILD {.importc: "ECHILD", header: "<errno.h>".}: int32
-  var EOWNERDEAD {.importc: "EOWNERDEAD", header: "<errno.h>".}: int32
-  var ENOLCK {.importc: "ENOLCK", header: "<errno.h>".}: int32
-  var ENFILE {.importc: "ENFILE", header: "<errno.h>".}: int32
-  var EACCES {.importc: "EACCES", header: "<errno.h>".}: int32
-  var EPERM {.importc: "EPERM", header: "<errno.h>".}: int32
-  var EAGAIN {.importc: "EAGAIN", header: "<errno.h>".}: int32
-  var EWOULDBLOCK {.importc: "EWOULDBLOCK", header: "<errno.h>".}: int32
-  var ETIMEDOUT {.importc: "ETIMEDOUT", header: "<errno.h>".}: int32
-  var ETIME {.importc: "ETIME", header: "<errno.h>".}: int32
-  var EINTR {.importc: "EINTR", header: "<errno.h>".}: int32
-  var EDEADLK {.importc: "EDEADLK", header: "<errno.h>".}: int32
-  var EADDRINUSE {.importc: "EADDRINUSE", header: "<errno.h>".}: int32
-  var EISCONN {.importc: "EISCONN", header: "<errno.h>".}: int32
-  var EADDRNOTAVAIL {.importc: "EADDRNOTAVAIL", header: "<errno.h>".}: int32
-  var EAFNOSUPPORT {.importc: "EAFNOSUPPORT", header: "<errno.h>".}: int32
-  var EOPNOTSUPP {.importc: "EOPNOTSUPP", header: "<errno.h>".}: int32
-  var ENOTSUP {.importc: "ENOTSUP", header: "<errno.h>".}: int32
-  var ENOSYS {.importc: "ENOSYS", header: "<errno.h>".}: int32
-  var EPROTONOSUPPORT {.importc: "EPROTONOSUPPORT", header: "<errno.h>".}: int32
-  var ENOTTY {.importc: "ENOTTY", header: "<errno.h>".}: int32
-  var ESPIPE {.importc: "ESPIPE", header: "<errno.h>".}: int32
-  var EISDIR {.importc: "EISDIR", header: "<errno.h>".}: int32
-  var ENOTEMPTY {.importc: "ENOTEMPTY", header: "<errno.h>".}: int32
-  var ECANCELED {.importc: "ECANCELED", header: "<errno.h>".}: int32
-  var ECONNABORTED {.importc: "ECONNABORTED", header: "<errno.h>".}: int32
-  var ENETRESET {.importc: "ENETRESET", header: "<errno.h>".}: int32
-  var EALREADY {.importc: "EALREADY", header: "<errno.h>".}: int32
-  var EINPROGRESS {.importc: "EINPROGRESS", header: "<errno.h>".}: int32
-  var ENAMETOOLONG {.importc: "ENAMETOOLONG", header: "<errno.h>".}: int32
-  var EEXIST {.importc: "EEXIST", header: "<errno.h>".}: int32
-  var ENOENT {.importc: "ENOENT", header: "<errno.h>".}: int32
-  var EIDRM {.importc: "EIDRM", header: "<errno.h>".}: int32
-  var ENODEV {.importc: "ENODEV", header: "<errno.h>".}: int32
-  var ENOTDIR {.importc: "ENOTDIR", header: "<errno.h>".}: int32
-  var EFBIG {.importc: "EFBIG", header: "<errno.h>".}: int32
-  var EMSGSIZE {.importc: "EMSGSIZE", header: "<errno.h>".}: int32
-  var EPIPE {.importc: "EPIPE", header: "<errno.h>".}: int32
-  var EBADF {.importc: "EBADF", header: "<errno.h>".}: int32
-  var EMFILE {.importc: "EMFILE", header: "<errno.h>".}: int32
-  var ENOSTR {.importc: "ENOSTR", header: "<errno.h>".}: int32
-  var ENOTSOCK {.importc: "ENOTSOCK", header: "<errno.h>".}: int32
-  var ENOSR {.importc: "ENOSR", header: "<errno.h>".}: int32
-  var ENXIO {.importc: "ENXIO", header: "<errno.h>".}: int32
-  var ESRCH {.importc: "ESRCH", header: "<errno.h>".}: int32
-  var ENOEXEC {.importc: "ENOEXEC", header: "<errno.h>".}: int32
-  var ELOOP {.importc: "ELOOP", header: "<errno.h>".}: int32
-  var EMLINK {.importc: "EMLINK", header: "<errno.h>".}: int32
-  var EXDEV {.importc: "EXDEV", header: "<errno.h>".}: int32
-  var EPROTOTYPE {.importc: "EPROTOTYPE", header: "<errno.h>".}: int32
-  var ENOPROTOOPT {.importc: "ENOPROTOOPT", header: "<errno.h>".}: int32
-  var EPROTO {.importc: "EPROTO", header: "<errno.h>".}: int32
-  var EROFS {.importc: "EROFS", header: "<errno.h>".}: int32
-  var EFAULT {.importc: "EFAULT", header: "<errno.h>".}: int32
-  var ENETDOWN {.importc: "ENETDOWN", header: "<errno.h>".}: int32
-  var ENETUNREACH {.importc: "ENETUNREACH", header: "<errno.h>".}: int32
-  var ECONNRESET {.importc: "ECONNRESET", header: "<errno.h>".}: int32
-  var ENOTCONN {.importc: "ENOTCONN", header: "<errno.h>".}: int32
-  var ECONNREFUSED {.importc: "ECONNREFUSED", header: "<errno.h>".}: int32
-  var EHOSTUNREACH {.importc: "EHOSTUNREACH", header: "<errno.h>".}: int32
-  var ENOTRECOVERABLE {.importc: "ENOTRECOVERABLE", header: "<errno.h>".}: int32
+  let EOVERFLOW {.importc: "EOVERFLOW", header: "<errno.h>".}: int32
+  let ERANGE {.importc: "ERANGE", header: "<errno.h>".}: int32
+  let EDOM {.importc: "EDOM", header: "<errno.h>".}: int32
+  let ENOMEM {.importc: "ENOMEM", header: "<errno.h>".}: int32
+  let ENOSPC {.importc: "ENOSPC", header: "<errno.h>".}: int32
+  let EIO {.importc: "EIO", header: "<errno.h>".}: int32
+  let EINVAL {.importc: "EINVAL", header: "<errno.h>".}: int32
+  let EBADMSG {.importc: "EBADMSG", header: "<errno.h>".}: int32
+  let EILSEQ {.importc: "EILSEQ", header: "<errno.h>".}: int32
+  let ENOMSG {.importc: "ENOMSG", header: "<errno.h>".}: int32
+  let EDESTADDRREQ {.importc: "EDESTADDRREQ", header: "<errno.h>".}: int32
+  let E2BIG {.importc: "E2BIG", header: "<errno.h>".}: int32
+  let ENOBUFS {.importc: "ENOBUFS", header: "<errno.h>".}: int32
+  let ENODATA {.importc: "ENODATA", header: "<errno.h>".}: int32
+  let EBUSY {.importc: "EBUSY", header: "<errno.h>".}: int32
+  let ETXTBSY {.importc: "ETXTBSY", header: "<errno.h>".}: int32
+  let ECHILD {.importc: "ECHILD", header: "<errno.h>".}: int32
+  let EOWNERDEAD {.importc: "EOWNERDEAD", header: "<errno.h>".}: int32
+  let ENOLCK {.importc: "ENOLCK", header: "<errno.h>".}: int32
+  let ENFILE {.importc: "ENFILE", header: "<errno.h>".}: int32
+  let EACCES {.importc: "EACCES", header: "<errno.h>".}: int32
+  let EPERM {.importc: "EPERM", header: "<errno.h>".}: int32
+  let EAGAIN {.importc: "EAGAIN", header: "<errno.h>".}: int32
+  let EWOULDBLOCK {.importc: "EWOULDBLOCK", header: "<errno.h>".}: int32
+  let ETIMEDOUT {.importc: "ETIMEDOUT", header: "<errno.h>".}: int32
+  let ETIME {.importc: "ETIME", header: "<errno.h>".}: int32
+  let EINTR {.importc: "EINTR", header: "<errno.h>".}: int32
+  let EDEADLK {.importc: "EDEADLK", header: "<errno.h>".}: int32
+  let EADDRINUSE {.importc: "EADDRINUSE", header: "<errno.h>".}: int32
+  let EISCONN {.importc: "EISCONN", header: "<errno.h>".}: int32
+  let EADDRNOTAVAIL {.importc: "EADDRNOTAVAIL", header: "<errno.h>".}: int32
+  let EAFNOSUPPORT {.importc: "EAFNOSUPPORT", header: "<errno.h>".}: int32
+  let EOPNOTSUPP {.importc: "EOPNOTSUPP", header: "<errno.h>".}: int32
+  let ENOTSUP {.importc: "ENOTSUP", header: "<errno.h>".}: int32
+  let ENOSYS {.importc: "ENOSYS", header: "<errno.h>".}: int32
+  let EPROTONOSUPPORT {.importc: "EPROTONOSUPPORT", header: "<errno.h>".}: int32
+  let ENOTTY {.importc: "ENOTTY", header: "<errno.h>".}: int32
+  let ESPIPE {.importc: "ESPIPE", header: "<errno.h>".}: int32
+  let EISDIR {.importc: "EISDIR", header: "<errno.h>".}: int32
+  let ENOTEMPTY {.importc: "ENOTEMPTY", header: "<errno.h>".}: int32
+  let ECANCELED {.importc: "ECANCELED", header: "<errno.h>".}: int32
+  let ECONNABORTED {.importc: "ECONNABORTED", header: "<errno.h>".}: int32
+  let ENETRESET {.importc: "ENETRESET", header: "<errno.h>".}: int32
+  let EALREADY {.importc: "EALREADY", header: "<errno.h>".}: int32
+  let EINPROGRESS {.importc: "EINPROGRESS", header: "<errno.h>".}: int32
+  let ENAMETOOLONG {.importc: "ENAMETOOLONG", header: "<errno.h>".}: int32
+  let EEXIST {.importc: "EEXIST", header: "<errno.h>".}: int32
+  let ENOENT {.importc: "ENOENT", header: "<errno.h>".}: int32
+  let EIDRM {.importc: "EIDRM", header: "<errno.h>".}: int32
+  let ENODEV {.importc: "ENODEV", header: "<errno.h>".}: int32
+  let ENOTDIR {.importc: "ENOTDIR", header: "<errno.h>".}: int32
+  let EFBIG {.importc: "EFBIG", header: "<errno.h>".}: int32
+  let EMSGSIZE {.importc: "EMSGSIZE", header: "<errno.h>".}: int32
+  let EPIPE {.importc: "EPIPE", header: "<errno.h>".}: int32
+  let EBADF {.importc: "EBADF", header: "<errno.h>".}: int32
+  let EMFILE {.importc: "EMFILE", header: "<errno.h>".}: int32
+  let ENOSTR {.importc: "ENOSTR", header: "<errno.h>".}: int32
+  let ENOTSOCK {.importc: "ENOTSOCK", header: "<errno.h>".}: int32
+  let ENOSR {.importc: "ENOSR", header: "<errno.h>".}: int32
+  let ENXIO {.importc: "ENXIO", header: "<errno.h>".}: int32
+  let ESRCH {.importc: "ESRCH", header: "<errno.h>".}: int32
+  let ENOEXEC {.importc: "ENOEXEC", header: "<errno.h>".}: int32
+  let ELOOP {.importc: "ELOOP", header: "<errno.h>".}: int32
+  let EMLINK {.importc: "EMLINK", header: "<errno.h>".}: int32
+  let EXDEV {.importc: "EXDEV", header: "<errno.h>".}: int32
+  let EPROTOTYPE {.importc: "EPROTOTYPE", header: "<errno.h>".}: int32
+  let ENOPROTOOPT {.importc: "ENOPROTOOPT", header: "<errno.h>".}: int32
+  let EPROTO {.importc: "EPROTO", header: "<errno.h>".}: int32
+  let EROFS {.importc: "EROFS", header: "<errno.h>".}: int32
+  let EFAULT {.importc: "EFAULT", header: "<errno.h>".}: int32
+  let ENETDOWN {.importc: "ENETDOWN", header: "<errno.h>".}: int32
+  let ENETUNREACH {.importc: "ENETUNREACH", header: "<errno.h>".}: int32
+  let ECONNRESET {.importc: "ECONNRESET", header: "<errno.h>".}: int32
+  let ENOTCONN {.importc: "ENOTCONN", header: "<errno.h>".}: int32
+  let ECONNREFUSED {.importc: "ECONNREFUSED", header: "<errno.h>".}: int32
+  let EHOSTUNREACH {.importc: "EHOSTUNREACH", header: "<errno.h>".}: int32
+  let ENOTRECOVERABLE {.importc: "ENOTRECOVERABLE", header: "<errno.h>".}: int32
   
   proc posixToErrorCode*(err: int32): ErrorCode =
     if err == 0'i32:

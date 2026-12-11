@@ -55,9 +55,15 @@ const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
 const
+  DefaultCC* = when defined(freebsd): "clang" else: "gcc"
+    ## The compiler family selected when `--cc` is not given. The matching
+    ## `defined()` name must be initialized with it, not left empty.
   DefaultMM* = "atomicarc"
     ## `--mm:atomicArc`: the default strategy. Reference counting with atomic
     ## increments/decrements, so a `ref` may be shared between threads.
+  OsPlaceholder* = "$OS"
+    ## `include "$OS"` in `system.nim`: the module `--os:PATH` named, the
+    ## primitives of a kernel the compiler does not know (`osModule`).
   MmPlaceholder* = "$MM"
     ## What `system.nim` writes instead of naming a strategy: `include "$MM"`.
     ## Expanded by `expandMM` to the module `--mm` selected. A new strategy is
@@ -68,7 +74,7 @@ const
     ## Where the strategy modules that ship with the stdlib live, relative to
     ## `system.nim`. A `--mm` given as a path does not go through here.
 
-proc isStrategyName*(val: string): bool =
+func isStrategyName*(val: string): bool =
   ## Tells the two kinds of `--mm:` value apart. A bare name (`--mm:atomicArc`)
   ## selects a strategy that ships with the stdlib, a file under `MmDir`.
   ## Anything else is the path of a runtime of the user's own (`--mm:rt/mygc`,
@@ -77,7 +83,7 @@ proc isStrategyName*(val: string): bool =
   for ch in val:
     if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_'}: return false
 
-proc toMM*(val: string): string =
+func toMM*(val: string): string =
   ## What `NifConfig.mm` stores for a `--mm:` value. A strategy name is
   ## `normalize`d, because it becomes a filename under `MmDir` and filenames
   ## stay all-lowercase while the option is spelled in camelCase
@@ -120,6 +126,11 @@ type
                  ## strategies under `MmDir`, or the path of a runtime of the
                  ## user's own, verbatim. `expandMM` turns it into the module
                  ## `system.nim` includes.
+    osModule*: string  ## `--os:PATH`: the module that ports the runtime to a
+                       ## kernel of the user's own, as `--mm:PATH` names a
+                       ## runtime of the user's own. Empty for a known OS. With
+                       ## one, `targetOS` is `osEmbedded`: the program is
+                       ## freestanding but for what this module provides.
     cycles*: bool  ## `--cycles`: the runtime collects cycles. The driver finds
                    ## `{.enableTrace.}` in it (`deps.processDep`) and passes
                    ## this on to nimsem and hexer, which then lift `=trace`.
@@ -154,6 +165,11 @@ type
     jsBrowser*: bool  # `--browser`: the JS backend emits for a browser host
                       # (no Node `fs`/`process`; output buffers, exports on
                       # globalThis.NIF). Forwarded to jorogumo as --target:browser.
+    hostImports*: bool  # `--hostImports`: wasm only. A bodyless `importc` proc
+                        # becomes an `env` import under its C name instead of
+                        # being refused. Forwarded to jorogumo as --host-imports.
+    exportAll*: bool  # `--exportAll`: wasm only. Every function is also exported
+                      # as `dbg$<name>`. Forwarded to jorogumo as --export-all.
     optLevel*: OptLevel
     noValidate*: bool # skip running the validator on plugin sources
     verbose*: bool    # --verbose: dump Final IR on contract/init failures
@@ -183,18 +199,26 @@ type
                          # in every template expansion and only a debug build
                          # reads it.
 
-proc executableName*(config: NifConfig; name: string; native: bool): string =
+func executableName*(config: NifConfig; name: string; native: bool): string =
   ## The file the backend writes for an executable. nifasm's PE writer always
   ## uses `.exe` (`writeExe` calls `changeFileExt("exe")`), even when `--out`
   ## already has another extension; the other backends keep the path they are
   ## given. `native` names the backend actually used, which can differ from
   ## `config.backend` in a CTFE sub-build.
+  ##
+  ## Bare-metal x86-64 is a PE too — a UEFI application, the only thing x86
+  ## firmware boots without a loader of our own — and nifasm names it `.efi`,
+  ## which is also what the firmware's removable-media path expects
+  ## (`\EFI\BOOT\BOOTX64.EFI`).
   if native and config.targetOS == osWindows:
     name.changeFileExt("exe")
+  elif native and config.targetOS == osEmbedded and config.targetCPU == cpuAmd64 and
+       config.osModule.len == 0:
+    name.changeFileExt("efi")
   else:
     name.addFileExt(ExeExt)
 
-proc targetDriverFlags*(config: NifConfig): seq[string] =
+func targetDriverFlags*(config: NifConfig): seq[string] =
   # On SunOS-drived platforms on x86, compilers default to 32-bit output on
   # 64-bit systems. This function adds the necessary compiler flags for this
   # (and potentially other) platforms in the future.
@@ -202,13 +226,13 @@ proc targetDriverFlags*(config: NifConfig): seq[string] =
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
     result.add "-m64"
 
-proc defineKey*(d: string): string =
+func defineKey*(d: string): string =
   ## The name half of a `-d:` entry: `maxMem` for both `maxMem` and `maxMem=10`.
   var i = 0
   while i < d.len and d[i] != '=': inc i
   result = d.substr(0, i-1)
 
-proc addDefine*(config: var NifConfig; symbol: string) =
+func addDefine*(config: var NifConfig; symbol: string) =
   ## `-d:key` or `-d:key=value`. `--define:key:value` is accepted too: the
   ## option parser has already eaten the first `:` as the option's own
   ## separator, so what arrives here is `key:value`. A later definition of a key
@@ -225,7 +249,7 @@ proc addDefine*(config: var NifConfig; symbol: string) =
       return
   config.defines.add symbol
 
-proc defineValue*(config: NifConfig; key: string; value: var string): bool =
+func defineValue*(config: NifConfig; key: string; value: var string): bool =
   ## True when `-d:key` was given, with `value` set to the text after the `=`
   ## (the empty string for a bare `-d:key`). This is what `{.intdefine.}` and
   ## its siblings read.
@@ -247,15 +271,17 @@ proc initNifConfig*(baseDir: sink string): NifConfig =
     targetCPU: platform.nameToCPU(hostCPU),
     targetOS: platform.nameToOS(hostOS),
     # FreeBSD's base system ships clang as its only C compiler; elsewhere
-    # `gcc` is either GCC or (macOS) a clang alias.
-    cc: (when defined(freebsd): "clang" else: "gcc"),
+    # `gcc` is either GCC or (macOS) a clang alias. `ccKey` drives
+    # `defined(gcc)`/`defined(clang)`, so it needs the same default.
+    cc: DefaultCC,
+    ccKey: DefaultCC,
     linker: "",
     appType: appConsole, # console is the default
     checkFlags: "br"     # = genFlags(DefaultSettings) (BoundCheck + RangeCheck);
                          # the normal compile path overrides from `--boundchecks` etc.
   )
 
-proc setTargetCPU*(config: var NifConfig; symbol: string): bool =
+func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## The CPU also decides how wide `int` is. It is not a separate question — a
   ## target whose `int` is not its word is a target nobody asked for — so naming
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
@@ -265,11 +291,28 @@ proc setTargetCPU*(config: var NifConfig; symbol: string): bool =
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
-proc setTargetOS*(config: var NifConfig; symbol: string): bool =
+func isOsModulePath*(val: string): bool =
+  ## Whether an `--os:` value is the path of an OS module rather than an OS
+  ## name: it has a directory separator, a `.nim` extension or a `$VAR`.
+  result = val.len > 0 and (val.find({'/', '\\'}) >= 0 or val.endsWith(".nim") or
+                            val[0] == '$')
+
+func setTargetOS*(config: var NifConfig; symbol: string): bool =
   # `findOS`, not `nameToOS`: the first enum value is the bare-metal target now
   # (`osEmbedded`), so a typo must still be rejected rather than quietly
   # selecting it.
+  config.osModule = ""
   result = platform.findOS(symbol, config.targetOS)
+  if not result and isOsModulePath(symbol):
+    # A kernel of the user's own: freestanding, plus what its module provides.
+    config.osModule = symbol
+    config.targetOS = osEmbedded
+    result = true
+
+func osModuleName*(config: NifConfig): string =
+  ## The OS module's name, the way `defined()` spells it: `--os:rt/myKernel.nim`
+  ## makes `defined(myKernel)` true. Empty for a known OS.
+  result = if config.osModule.len > 0: normalize(splitFile(config.osModule).name) else: ""
 
 proc parseConfig(c: Cursor; result: var NifConfig) =
   ## Interprets the single tree at `c`; unknown tags are searched
@@ -324,7 +367,7 @@ proc parseNifConfig*(configFile: string; result: var NifConfig) =
   nifreader.close(r)
   var c = beginRead(buf)
   parseConfig(c, result)
-proc expandMM*(config: NifConfig; path: string): string =
+func expandMM*(config: NifConfig; path: string): string =
   ## Expands the `$MM` placeholder in an `include` path to the module implementing
   ## the selected memory management strategy: `"$MM"` -> `"system/atomicarc"` for
   ## a strategy that ships with the stdlib, and to `--mm`'s value as written when
@@ -332,8 +375,12 @@ proc expandMM*(config: NifConfig; path: string): string =
   ## like any other `include` path, so an absolute path, one found via `--path`
   ## and a `$VAR`-relative one (`resolveFile`'s environment-variable rule, which
   ## only a `--mm` path can put there) all work.
+  ##
+  ## `"$OS"` likewise expands to the `--os:PATH` module (`osModule`).
   result = path
-  if result.endsWith(MmPlaceholder):
+  if result == OsPlaceholder and config.osModule.len > 0:
+    result = config.osModule
+  elif result.endsWith(MmPlaceholder):
     when defined(nimony):
       result.shrink result.len - MmPlaceholder.len
     else:
@@ -341,13 +388,13 @@ proc expandMM*(config: NifConfig; path: string): string =
     if isStrategyName(config.mm): result.add MmDir
     result.add config.mm
 
-proc mmName*(config: NifConfig): string =
+func mmName*(config: NifConfig): string =
   ## The strategy's name, the way `defined(gcName)` spells it. For a runtime
   ## given as a path that is the module's basename, so `--mm:../rt/myGc.nim`
   ## still makes `defined(gcMyGc)` true.
   result = normalize(splitFile(config.mm).name)
 
-proc isDefined*(config: NifConfig; symbol: string): bool =
+func isDefined*(config: NifConfig; symbol: string): bool =
   var ignored = ""
   if config.defineValue(symbol, ignored):
     # `-d:key=value` defines `key`, so compare the name half, not the whole entry
@@ -357,6 +404,11 @@ proc isDefined*(config: NifConfig; symbol: string): bool =
   elif cmpIgnoreStyle(symbol, platform.OS[config.targetOS].name) == 0:
     result = true
   elif cmpIgnoreStyle(symbol, config.ccKey) == 0:
+    result = true
+  elif config.osModule.len > 0 and (symbol.normalize == config.osModuleName or
+                                    symbol.normalize == "nimosmodule"):
+    # `--os:PATH`: `defined(<module name>)`, and `defined(nimOsModule)`, which
+    # is what `system.nim` asks before it includes the module.
     result = true
   else:
     case symbol.normalize
@@ -417,7 +469,7 @@ const
     ## the OS/CPU names themselves. Endianness and `cpuN` are not platform
     ## facts: a portable bundle has one pointer width and one byte order.
 
-proc isPlatformName*(symbol: string): bool =
+func isPlatformName*(symbol: string): bool =
   ## True for a name whose `defined()` is a fact about the target OS or CPU.
   ## Under `.feature: "totalWhens"` a `when` over such names is not resolved
   ## by sem but becomes a Leng `(defined "a" ...)`.
@@ -429,7 +481,7 @@ proc isPlatformName*(symbol: string): bool =
     if s == cpu.name.normalize: return true
   result = false
 
-proc platformFacts*(config: NifConfig): seq[string] =
+func platformFacts*(config: NifConfig): seq[string] =
   ## Every platform name `defined()` holds for on the configured target, in
   ## normalized spelling. The driver passes them to the backend as `--plat:x`
   ## so `(defined "a")` in Leng means what `defined()` means in the frontend.

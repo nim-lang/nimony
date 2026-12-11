@@ -24,12 +24,12 @@ type Box = object
 var evals = 0
 var destroys = 0
 
-proc `=wasMoved`(x: var Box) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var Box) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(b: Box) {.sideEffect.} =
   if b.s.len > 0: inc destroys
 
-proc `=dup`(b: Box): Box = Box(s: b.s)
-proc `=copy`(dest: var Box; src: Box) = dest.s = src.s
+func `=dup`(b: Box): Box = Box(s: b.s)
+func `=copy`(dest: var Box; src: Box) = dest.s = src.s
 
 proc make(tag: string): Box =
   inc evals

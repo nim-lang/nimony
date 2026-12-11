@@ -1,4 +1,4 @@
-## Test: the `||` parallel-for iterator (std/parfor) lowered by its for-loop
+## Test: the `||<` parallel-for iterator (std/parfor) lowered by its for-loop
 ## plugin. Each iteration writes a disjoint output index `x[i]`, so the result
 ## is data-race free by construction and must match the sequential map.
 import std / [parfor, syncio]
@@ -19,17 +19,16 @@ proc main =
     input[i] = i
     x[i] = 0
 
-  # Full-range parallel map. `||` is inclusive (Nim's standard rule), so the
-  # last index is `N-1`.
-  for i in 0 || (N-1):
+  # Full-range parallel map. `||<` excludes its upper bound, like `..<`.
+  for i in 0 ||< N:
     x[i] = input[i] * 2 + 1
   let okFull = check(0, N)
 
   # Sub-range parallel map (non-zero start) exercises the chunk arithmetic and
-  # pins down inclusivity: `100 || 900` must write `x[900]` but not `x[901]`.
+  # pins down exclusivity: `100 ||< 901` must write `x[900]` but not `x[901]`.
   for i in 0 ..< N:
     x[i] = 0
-  for i in 100 || 900:
+  for i in 100 ||< 901:
     x[i] = input[i] * 2 + 1
   let okSub = check(100, 901) and x[99] == 0 and x[901] == 0
 
@@ -37,7 +36,7 @@ proc main =
   # `x[i]` only *outside* the inner loop, must be accepted by the checker.
   for i in 0 ..< N:
     x[i] = 0
-  for i in 0 || (N-1):
+  for i in 0 ||< N:
     var s = 0
     for k in 0 ..< 2:
       s = s + input[i]
@@ -47,11 +46,11 @@ proc main =
     if x[i] != input[i] * 2 + 1:
       okReduce = false
 
-  # Strided map: `||` with an explicit `step` visits `a, a+step, …, ≤ b`, so
-  # `0 || (N-1)` with step 2 writes only the even indices.
+  # Strided map: `||<` with an explicit `step` visits `a, a+step, …, < b`, so
+  # `0 ||< N` with step 2 writes only the even indices.
   for i in 0 ..< N:
     x[i] = 0
-  for i in `||`(0, N-1, 2):
+  for i in `||<`(0, N, 2):
     x[i] = input[i] * 2 + 1
   var okStep = true
   for i in 0 ..< N:
@@ -64,7 +63,7 @@ proc main =
   # so the result must still match the sequential map.
   for i in 0 ..< N:
     x[i] = 0
-  for i in `||`(0, N-1, chunkSize = 250):
+  for i in `||<`(0, N, chunkSize = 250):
     x[i] = input[i] * 2 + 1
   let okChunks = check(0, N)
 
@@ -73,9 +72,6 @@ proc main =
   else:
     echo "parfor FAIL"
 
-when not defined(windows):
-  main()
-else:
-  echo "parfor ok"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

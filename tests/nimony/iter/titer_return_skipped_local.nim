@@ -16,7 +16,7 @@ proc `=destroy`(p: Probe) {.sideEffect.} =
   if p.id != 0: inc destroyed
   else: inc destroyed, 1000 # never constructed: an uninitialized local
 
-proc `=wasMoved`(p: var Probe) = p.id = 0
+func `=wasMoved`(p: var Probe) = p.id = 0
 proc `=copy`(dest: var Probe; src: Probe) {.error.}
 
 iterator items(stop: bool): int =
@@ -26,7 +26,7 @@ iterator items(stop: bool): int =
   var q = Probe(id: 2)
   yield q.id
 
-proc collect(stop: bool): int =
+func collect(stop: bool): int =
   result = 0
   for x in items(stop):
     result += x

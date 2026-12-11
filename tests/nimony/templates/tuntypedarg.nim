@@ -34,7 +34,7 @@ bar("123")
 
 # `x.each` is `each(x)`: the `untyped` parameter gets `x` unchecked
 iterator split(s: string): string = yield "iter"
-proc split(s: string): seq[string] = @["proc"]
+func split(s: string): seq[string] = @["proc"]
 template each(x: untyped) =
   for y in x: echo y
 each("a b".split)
@@ -42,3 +42,37 @@ each("a b".split)
 template `each=`(x: untyped; v: int) =
   for y in x: echo y, v
 "a b".split.each = 1
+
+# constructors over a template parameter get their type at expansion
+
+template tupOf(x: untyped): untyped = (x, x)
+template namedOf(x: untyped): untyped = (a: x, b: 1)
+template typedOf(x: typed): untyped = (x, x)
+template arrOf(x: untyped): untyped = [x, x]
+template setOf(x: untyped): untyped = {x, 'b'}
+template mixedOf(x: untyped): untyped = ("k", x, [1, 2])
+
+proc constructors =
+  var t = tupOf(2)
+  let n = namedOf("s")
+  let ty = typedOf(2.5)
+  let a = arrOf("e")
+  let m = mixedOf(3)
+  echo t[0], " ", n.a, n.b, " ", ty[1], " ", a[1], " ", card(setOf('a')), " ", m[0], m[1], m[2][1]
+
+constructors()
+var topTup = tupOf(@[1, 2])
+echo topTup[1].len
+
+# a `cast` of a template parameter is checked when the template expands
+template castU(x: untyped): int = cast[int](x)
+template castT(x: typed): int = cast[int](x)
+var c32 = 1'u32
+echo castU(c32), castT(c32)
+
+# a keyed array constructor keeps its keys until the template expands
+template arrFrom(k: untyped): untyped = [k: 1, 6: 2]
+template arrKeyed(v: untyped): untyped = [3: v, 4: v]
+let ak = arrFrom(5)
+let av = arrKeyed('v')
+echo ak.len, low(ak), ak[6], " ", low(av), av[4]

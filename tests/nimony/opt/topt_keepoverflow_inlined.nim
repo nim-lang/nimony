@@ -7,12 +7,12 @@ import std/syncio
 # `overflowFlag()` read. Both callees are tiny and `.inline`, so they are
 # spliced.
 
-proc mulChecked(x, y: int): int {.inline.} =
+func mulChecked(x, y: int): int {.inline.} =
   {.keepOverflowFlag.}:
     result = x * y
     if overflowFlag(): result = -1
 
-proc addChecked(x, y: int): int {.inline.} =
+func addChecked(x, y: int): int {.inline.} =
   {.keepOverflowFlag.}:
     result = x + y
     if overflowFlag(): result = -1

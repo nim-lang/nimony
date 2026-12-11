@@ -5,7 +5,7 @@ import std/syncio
 type Thunk = proc (): int {.closure, noSideEffect.}
 
 func thunk(k: int): Thunk =
-  result = proc (): int {.closure, noSideEffect.} = k * 10
+  result = func (): int {.closure, noSideEffect.} = k * 10
 
 iterator thunks(n: int): Thunk {.closure.} =
   var i = 0

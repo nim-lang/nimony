@@ -10,7 +10,7 @@ sayHello("world")
 
 # Proc with return type inside untyped template:
 template defineAdder() {.untyped.} =
-  proc adder(a, b: int): int {.inject.} =
+  func adder(a, b: int): int {.inject.} =
     result = a + b
 
 defineAdder()
@@ -18,7 +18,7 @@ echo adder(3, 4)
 
 # Proc using gensym (default) used inside the same template body:
 template useLocalProc(x: int) {.untyped.} =
-  proc helper(a: int): int =
+  func helper(a: int): int =
     result = a * 2
   echo helper(x)
 
@@ -26,7 +26,7 @@ useLocalProc(5)
 
 # Nested template inside untyped template:
 template defineOps() {.untyped.} =
-  proc double(x: int): int {.inject.} =
+  func double(x: int): int {.inject.} =
     result = x * 2
   template quadruple(x: int): int {.untyped, inject.} =
     double(double(x))
@@ -40,7 +40,7 @@ template unusedLiteral(n: int) {.untyped.} =
   let f = proc (): int = n
 
 template procLiteral(n: int) {.untyped.} =
-  let f = proc (a: int): int = a + n
+  let f = func (a: int): int = a + n
   echo f(1)
 
 procLiteral(3)
@@ -51,6 +51,13 @@ template defaultParam() {.untyped.} =
   withDefault()
 
 defaultParam()
+
+# A template parameter without a type is `untyped`:
+template typelessParam() {.untyped.} =
+  template inner(x) = echo x
+  inner(3)
+
+typelessParam()
 
 # Enum fields, which never spell their type:
 template defineEnum() {.untyped.} =
@@ -67,3 +74,11 @@ template namedEnum(nm: untyped) {.untyped.} =
   echo b4
 
 namedEnum(`Q R`)
+
+# A proc parameter typed by `using`:
+using ux: int
+template usingParam() {.untyped.} =
+  proc withUsing(ux) = echo ux
+  withUsing(5)
+
+usingParam()

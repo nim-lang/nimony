@@ -5,10 +5,10 @@
 # SPLICED into the importer's generated code, which is what makes the
 # importer's codegen depend on this file (nim-lang/nimony#1897).
 
-proc bump*(x: int): int {.inline.} =
+func bump*(x: int): int {.inline.} =
   x + 1
 
-proc scaled*(x: int): int =
+func scaled*(x: int): int =
   ## NOT inline, and big enough that no inliner takes it: the `body-dep` phase
   ## edits the factor and expects only this module's code to be regenerated.
   var acc = 0
@@ -17,6 +17,13 @@ proc scaled*(x: int): int =
     acc = acc + x * 3
     inc i
   result = acc div x
+
+proc greeting*(): string =
+  ## The `literal-dep` phase edits this literal. Longer than 7 bytes, so it
+  ## is a program-wide constant and part of this module's Leng interface:
+  ## every module's lengc runs, but only this module's `.c` changes
+  ## (nim-lang/nimony#3408).
+  "greetings from inlinedep"
 
 proc genericBase[T](x: T): int =
   ## Private, yet instantiated in the importer through `twice`: the

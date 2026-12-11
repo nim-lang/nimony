@@ -28,7 +28,7 @@ type
     next: nil Node
     val: int
 
-proc getVal(n: nil Node): int {.inline.} =
+func getVal(n: nil Node): int {.inline.} =
   if n == nil:
     result = -1
   else:

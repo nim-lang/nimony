@@ -8,7 +8,7 @@ type
 
 var binaryCalls*, inplaceCalls*: int
 
-proc mat*(a, b, c, d: float): Matrix =
+func mat*(a, b, c, d: float): Matrix =
   result = Matrix(a: [[a, b], [c, d]])
 
 proc `*=`*(x: var Matrix; y: Matrix) =
@@ -49,5 +49,5 @@ proc `-`*(x, y: Matrix): Matrix =
   inc binaryCalls
   result = x; result -= y
 
-proc `$`*(m: Matrix): string =
+func `$`*(m: Matrix): string =
   result = "[" & $m.a[0][0] & ", " & $m.a[0][1] & "; " & $m.a[1][0] & ", " & $m.a[1][1] & "]"

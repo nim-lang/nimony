@@ -3,17 +3,17 @@ import std/assertions
 # Integer -> decimal (`system/formatint`, a port of Rust's `core::fmt::num`).
 # The `$` overloads are in `system/dollars` and use this buffer.
 
-proc viaBuffer(x: int64): string =
+func viaBuffer(x: int64): string =
   var buf = default(NumBuffer)
   result = ""
   for c in buf.formatInto(x): result.add c
 
-proc viaBuffer(x: uint64): string =
+func viaBuffer(x: uint64): string =
   var buf = default(NumBuffer)
   result = ""
   for c in buf.formatInto(x): result.add c
 
-proc naive(x: uint64): string =
+func naive(x: uint64): string =
   # One digit at a time, as a reference.
   result = ""
   var y = x

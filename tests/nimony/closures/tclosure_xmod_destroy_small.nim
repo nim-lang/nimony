@@ -8,7 +8,7 @@ import deps/mclosuresmall
 
 proc plain() =
   var q: seq[Entry] = @[]
-  q.add Entry(a: 1'u64, fn: proc (): int {.closure.} = 41)
+  q.add Entry(a: 1'u64, fn: func (): int {.closure.} = 41)
   q.add mkEntry(2'u64, 42)
   echo q.len, " ", q[0].fn(), " ", q[1].fn()
 
@@ -26,7 +26,7 @@ proc resizing() =
 proc withRef() =
   var q: seq[WithRef] = @[]
   q.add mkWithRef(7)
-  q.add WithRef(node: Node(val: 8), fn: proc (): int {.closure.} = 9)
+  q.add WithRef(node: Node(val: 8), fn: func (): int {.closure.} = 9)
   echo q.len, " ", q[0].node.val, " ", q[0].fn(), " ", q[1].node.val, " ", q[1].fn()
   q.del(0)
   echo q.len, " ", q[0].fn()
@@ -34,7 +34,7 @@ proc withRef() =
 proc nested() =
   var q: seq[Outer] = @[]
   q.add mkOuter(3'u64, 5)
-  q.add Outer(inner: Entry(a: 4'u64, fn: proc (): int {.closure.} = 6), tag: 1)
+  q.add Outer(inner: Entry(a: 4'u64, fn: func (): int {.closure.} = 6), tag: 1)
   echo q.len, " ", q[0].inner.fn(), " ", q[1].inner.fn(), " ", q[1].tag
   q.shrink(1)
   echo q.len

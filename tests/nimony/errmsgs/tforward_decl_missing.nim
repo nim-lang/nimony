@@ -14,3 +14,7 @@ proc outer(): int =
 
 proc ext(x: cint): cint {.importc: "abs", header: "<stdlib.h>".}
 proc nope(x: int) {.error: "nope".}
+
+# only an implementation of the same routine kind
+iterator kinds(n: int): int
+proc kinds(n: int): int = n

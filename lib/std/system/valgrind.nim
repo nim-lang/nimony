@@ -85,6 +85,8 @@ proc vgRunningOnValgrind*(): bool {.inline.} =
   ## Whether a valgrind tool is watching. False in every ordinary run — including
   ## one built with `-d:valgrind` but not launched under valgrind, since the
   ## request sequence then executes as the no-op it is.
+  ## Deliberately a `proc`: under `-d:valgrind` it queries the running tool;
+  ## only the disabled configuration folds to a constant.
   when vgTracking:
     result = vgRequestValue(ReqRunningOnValgrind, 0, 0, 0, 0) != 0'u
   else:

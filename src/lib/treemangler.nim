@@ -18,10 +18,10 @@ type
 
 proc `=copy`(dest: var Mangler; src: Mangler) {.error.}
 
-proc createMangler*(sizeHint: int; bits = -1): Mangler =
+func createMangler*(sizeHint: int; bits = -1): Mangler =
   Mangler(buf: newStringOfCap(sizeHint), bits: bits)
 
-proc extract*(b: sink Mangler): string =
+func extract*(b: sink Mangler): string =
   ## Extracts the buffer from the mangler.
   ## The mangler should not be used afterwards.
   assert b.nesting == 0, "unpaired '(' or ')'"
@@ -30,18 +30,18 @@ proc extract*(b: sink Mangler): string =
   b.buf.setLen i+1
   result = move(b.buf)
 
-proc put(b: var Mangler; s: string) {.inline.} =
+func put(b: var Mangler; s: string) {.inline.} =
   b.buf.add s
 
-proc put(b: var Mangler; s: char) {.inline.} =
+func put(b: var Mangler; s: char) {.inline.} =
   b.buf.add s
 
-proc undoWhitespace(b: var Mangler) =
+func undoWhitespace(b: var Mangler) =
   var i = b.buf.len - 1
   while i >= 0 and b.buf[i] == 'S': dec i
   b.buf.setLen i+1
 
-proc escape(b: var Mangler; c: char) =
+func escape(b: var Mangler; c: char) =
   const HexChars = "0123456789abcdef"
   var n = int(c)
   b.put 'X'
@@ -54,21 +54,21 @@ const
 template needsEscape(c: char): bool =
   c notin ({'a'..'z', '0'..'9', '_'} - ControlLetters)
 
-proc addRaw*(b: var Mangler; s: string) =
+func addRaw*(b: var Mangler; s: string) =
   put b, s
 
-proc addSep(b: var Mangler) =
+func addSep(b: var Mangler) =
   if b.buf.len > 0 and b.buf[b.buf.len-1] == 'Z':
     discard "space not required"
   b.put 'S'
 
-proc addBegin(b: var Mangler) =
+func addBegin(b: var Mangler) =
   if b.buf.len > 0 and b.buf[b.buf.len-1] == 'S':
     b.buf[b.buf.len-1] = 'A'
   else:
     b.put 'A'
 
-proc referencePrevious(b: var Mangler; s: string): bool =
+func referencePrevious(b: var Mangler; s: string): bool =
   result = false
   if s.len > 2:
     let existing = b.seen.getOrDefault(s)
@@ -86,7 +86,7 @@ proc referencePrevious(b: var Mangler; s: string): bool =
 
 #  ------------ Atoms ------------------------
 
-proc putTag*(b: var Mangler; tag: string) =
+func putTag*(b: var Mangler; tag: string) =
   if not referencePrevious(b, tag):
     for c in tag:
       if needsEscape c:
@@ -94,7 +94,7 @@ proc putTag*(b: var Mangler; tag: string) =
       else:
         b.put c
 
-proc addIdent*(b: var Mangler; s: string) =
+func addIdent*(b: var Mangler; s: string) =
   addSep b
   if not referencePrevious(b, s):
     for c in s:
@@ -103,7 +103,7 @@ proc addIdent*(b: var Mangler; s: string) =
       else:
         b.put c
 
-proc addSymbolBody(b: var Mangler; s: string) =
+func addSymbolBody(b: var Mangler; s: string) =
   var first = true
   for part in s.split('.'):
     # keep the part boundaries: `Foo.Obj.0.m` and `FooObj.0.m` must differ
@@ -116,18 +116,18 @@ proc addSymbolBody(b: var Mangler; s: string) =
         else:
           b.put c
 
-proc addSymbol*(b: var Mangler; s: string) =
+func addSymbol*(b: var Mangler; s: string) =
   addSep b
   if not referencePrevious(b, s):
     addSymbolBody(b, s)
 
-proc addSymbolDef*(b: var Mangler; s: string) =
+func addSymbolDef*(b: var Mangler; s: string) =
   addSep b
   b.put 'O'
   if not referencePrevious(b, s):
     addSymbolBody(b, s)
 
-proc addStrLit*(b: var Mangler; s: string) =
+func addStrLit*(b: var Mangler; s: string) =
   addSep b
   b.put 'U'
   for c in s:
@@ -137,12 +137,12 @@ proc addStrLit*(b: var Mangler; s: string) =
       b.put c
   b.put 'U'
 
-proc addEmpty*(b: var Mangler; count = 1) =
+func addEmpty*(b: var Mangler; count = 1) =
   addSep b
   for i in 1..count:
     b.put 'E'
 
-proc addCharLit*(b: var Mangler; c: char) =
+func addCharLit*(b: var Mangler; c: char) =
   addSep b
   b.escape '\''
   if c.needsEscape:
@@ -151,15 +151,15 @@ proc addCharLit*(b: var Mangler; c: char) =
     b.put c
   b.escape '\''
 
-proc addIntLit*(b: var Mangler; i: BiggestInt) =
+func addIntLit*(b: var Mangler; i: BiggestInt) =
   addSep b
   b.put $i
 
-proc addUIntLit*(b: var Mangler; u: BiggestUInt) =
+func addUIntLit*(b: var Mangler; u: BiggestUInt) =
   addSep b
   b.put $u
 
-proc addFloatLit*(b: var Mangler; f: BiggestFloat) =
+func addFloatLit*(b: var Mangler; f: BiggestFloat) =
   addSep b
   var x = ""
   x.addFloat f
@@ -171,13 +171,13 @@ proc addFloatLit*(b: var Mangler; f: BiggestFloat) =
     else:
       b.put c
 
-proc addKeyw*(b: var Mangler; keyw: string) =
+func addKeyw*(b: var Mangler; keyw: string) =
   ## Adds a complete compound node that has no children like `(nil)`.
   b.addBegin
   b.putTag keyw
   b.put 'Z'
 
-proc addTree*(b: var Mangler; kind: string) =
+func addTree*(b: var Mangler; kind: string) =
   ## Starts a new compound node. Must be closed with `endTree`.
   ## See also `withTree`.
   ## `kind` is allowed to start with a dot. This emits a directive then.
@@ -185,7 +185,7 @@ proc addTree*(b: var Mangler; kind: string) =
   b.putTag kind
   inc b.nesting
 
-proc endTree*(b: var Mangler) =
+func endTree*(b: var Mangler) =
   assert b.nesting > 0, "generating ')' would produce a syntax error"
   dec b.nesting
   undoWhitespace b

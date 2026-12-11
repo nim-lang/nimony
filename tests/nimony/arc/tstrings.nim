@@ -17,7 +17,7 @@ proc foo =
 
 foo()
 
-proc myStr(a: string): string =
+func myStr(a: string): string =
   ## strips the last two chars, see test below
   a
 
@@ -25,10 +25,10 @@ let m = myStr"AnB"
 echo m
 
 
-proc cho(x: string): string =
+func cho(x: string): string =
   result = x
 
-proc bar(): string =
+func bar(): string =
   var x = "1212334"
   x.add "123"
   return cho(x)
@@ -40,12 +40,12 @@ type
     raw: string
     data: int
 
-proc foo2(): SafeCString =
+func foo2(): SafeCString =
   result = SafeCString(raw: "123", data: 1)
   result.raw.add "4"
 
 
-proc bar2(): string =
+func bar2(): string =
   # var s = foo().raw
   # let s = foo1()
   return foo2().raw

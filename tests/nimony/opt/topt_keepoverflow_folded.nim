@@ -11,22 +11,22 @@ import std/syncio
 # Both directions matter here: the folded operations must compile AND a genuine
 # overflow must still be reported.
 
-proc mulFolded(x: int): int =
+func mulFolded(x: int): int =
   {.keepOverflowFlag.}:
     result = x * 1
     if overflowFlag(): result = -1
 
-proc addFolded(x: int): int =
+func addFolded(x: int): int =
   {.keepOverflowFlag.}:
     result = x + 0
     if overflowFlag(): result = -1
 
-proc zeroFolded(x: int): int =
+func zeroFolded(x: int): int =
   {.keepOverflowFlag.}:
     result = x * 0
     if overflowFlag(): result = -1
 
-proc mulChecked(x, y: int): int =
+func mulChecked(x, y: int): int =
   {.keepOverflowFlag.}:
     result = x * y
     if overflowFlag(): result = -1

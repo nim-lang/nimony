@@ -1,4 +1,4 @@
-proc concreteArr(arr: array[0, int]) = discard
+func concreteArr(arr: array[0, int]) = discard
 proc genericArr[I, T](x: T, arr: array[I, T]) = discard
 proc genericIndexArr[I](arr: array[I, int]) = discard
 proc genericElemArr[T](x: T, arr: array[0, T]) = discard
@@ -9,14 +9,14 @@ genericIndexArr([])
 genericElemArr(123, [])
 
 type Enum = enum a, b, c
-proc concreteSet(arr: set[Enum]) = discard
+func concreteSet(arr: set[Enum]) = discard
 proc genericSet[T](x: set[T], arr: set[T]) = discard
 
 concreteSet({})
 var x: set[Enum] = {}
 genericSet(x, {})
 
-proc concreteRangeSet(arr: set[range[0..3]]) = discard
+func concreteRangeSet(arr: set[range[0..3]]) = discard
 
 concreteRangeSet({})
 var rangeSet: set[range[0..3]] = {}

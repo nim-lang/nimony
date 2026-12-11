@@ -46,7 +46,7 @@ type
                        ## re-infer (what the self-tests, which parse a body in
                        ## isolation, still do)
 
-proc createContext(orig: ptr TokenBuf;
+func createContext(orig: ptr TokenBuf;
                    m: ptr MainModule; scaledIndex: bool): Context =
   Context(orig: orig, scaledIndex: scaledIndex,
           patchset: initPatchset(orig),
@@ -54,7 +54,7 @@ proc createContext(orig: ptr TokenBuf;
           tempCounter: 0,
           m: m)
 
-proc freshTempName(c: var Context; role = "p"): string =
+func freshTempName(c: var Context; role = "p"): string =
   inc c.tempCounter
   # A pointer induction variable is a local of this body, so its name is a
   # local's: `<ident>.<disamb>`. The backtick keeps it out of the source
@@ -84,7 +84,7 @@ proc isIvIncPattern(c: Cursor; outIvSym: var SymId): bool =
   outIvSym = lhsSym
   return true
 
-proc loopBodyCursor(loopCursor: Cursor): Cursor =
+func loopBodyCursor(loopCursor: Cursor): Cursor =
   ## Cursor at the loop body. Handles `(while cond body)` and `(loop body)`.
   result = loopCursor
   case loopCursor.stmtKind
@@ -95,7 +95,7 @@ proc loopBodyCursor(loopCursor: Cursor): Cursor =
     inc result                               # past `(loop`
   else: discard
 
-proc writeTargetOf(start: Cursor): Cursor =
+func writeTargetOf(start: Cursor): Cursor =
   ## The lvalue a statement writes: `(asgn dest src)` → `dest`.
   result = start
   inc result                                 # past the tag
@@ -255,7 +255,7 @@ proc collectLoopFacts(n: Cursor; f: var LoopFacts) =
     collectLoopFacts(m, f)
     skip m
 
-proc symIsInvariant(c: Context; s: SymId; f: LoopFacts): bool =
+func symIsInvariant(c: Context; s: SymId; f: LoopFacts): bool =
   ## Same value on every iteration: the loop neither writes the symbol nor takes
   ## its address, and — unless it is a local — calls nothing that could.
   s notin f.declared and s notin f.written and s notin f.addrTaken and

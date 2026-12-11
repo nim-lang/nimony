@@ -100,12 +100,12 @@ iterator stylesOfImport*(importTab: OrderedTable[StrId, seq[SymId]];
 
 # -------------- ToplevelEntries methods --------------
 
-proc len*(t: ToplevelEntries): int {.inline.} = t.entries.len
+func len*(t: ToplevelEntries): int {.inline.} = t.entries.len
 
-proc hasKey*(t: ToplevelEntries; s: SymId): bool {.inline.} =
+func hasKey*(t: ToplevelEntries; s: SymId): bool {.inline.} =
   t.bySymId.hasKey(s)
 
-proc inSignatureCheck*(t: ToplevelEntries; s: SymId): bool =
+func inSignatureCheck*(t: ToplevelEntries; s: SymId): bool =
   let d = t.bySymId.getOrDefault(s, -1)
   if d >= 0:
     t.entries[d].phase in {SemcheckSignatures, SemcheckSignaturesInProgress}
@@ -113,7 +113,7 @@ proc inSignatureCheck*(t: ToplevelEntries; s: SymId): bool =
     false
 
 when defined(nimony):
-  proc `[]`*(t: ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
+  func `[]`*(t: ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
     t.entries[t.bySymId.getOrDefault(s)]
 else:
   proc `[]`*(t: ToplevelEntries; s: SymId): lent ToplevelEntry {.inline.} =
@@ -122,7 +122,7 @@ else:
   proc `[]`*(t: var ToplevelEntries; s: SymId): var ToplevelEntry {.inline.} =
     t.entries[t.bySymId[s]]
 
-proc `[]=`*(t: var ToplevelEntries; s: SymId; entry: sink ToplevelEntry) =
+func `[]=`*(t: var ToplevelEntries; s: SymId; entry: sink ToplevelEntry) =
   ## Add or update an entry with a SymId key.
   if t.bySymId.hasKey(s):
     t.entries[t.bySymId.getOrDefault(s)] = entry
@@ -152,7 +152,7 @@ proc ensurePhase*(symId: SymId; targetPhase: SemPhase): EnsurePhaseResult =
   # Below target but not in progress: a forward reference the driver may resolve.
   result = PhaseOk
 
-proc add*(t: var ToplevelEntries; entry: sink ToplevelEntry) =
+func add*(t: var ToplevelEntries; entry: sink ToplevelEntry) =
   ## Add an entry without a SymId (e.g., when statement, import).
   t.entries.add entry
 
@@ -187,7 +187,7 @@ proc newNifModule(infile: string): NifModule =
                      private: initOrderedTable[string, NifIndexEntry]())
   discard nifreader.processDirectives(result.reader)
   result.rootInfo = peekRootInfo(result.reader, pool)
-proc addEmbeddedIndex(public, private: var OrderedTable[string, NifIndexEntry];
+func addEmbeddedIndex(public, private: var OrderedTable[string, NifIndexEntry];
                       embedded: OrderedTable[string, NifIndexEntry]) =
   for k, v in embedded:
     if v.vis == Exported:
@@ -261,7 +261,7 @@ proc load*(suffix: string): NifModule =
   else:
     result = prog.mods.getOrDefault(suffix)
 
-proc mergeFilter*(f: var ImportFilter; g: ImportFilter) =
+func mergeFilter*(f: var ImportFilter; g: ImportFilter) =
   # applies filter f to filter g, commutative since it computes the intersection
   case g.kind
   of ImportAll: discard
@@ -282,7 +282,7 @@ proc mergeFilter*(f: var ImportFilter; g: ImportFilter) =
     of FromImport:
       f.list = intersection(f.list, g.list)
 
-proc unionFilter*(f: var ImportFilter; g: ImportFilter) =
+func unionFilter*(f: var ImportFilter; g: ImportFilter) =
   # combines two filters for the same module that were reached through
   # different export paths: a name passes if either `f` or `g` lets it pass.
   case g.kind
@@ -307,7 +307,7 @@ proc unionFilter*(f: var ImportFilter; g: ImportFilter) =
     of FromImport:
       f.list.incl(g.list)
 
-proc filterAllows*(f: ImportFilter; name: StrId): bool =
+func filterAllows*(f: ImportFilter; name: StrId): bool =
   case f.kind
   of ImportAll: result = true
   of ImportExcept: result = name notin f.list
@@ -404,7 +404,19 @@ type
   HooksPerType* = object
     a*: array[AttachedOp, SymId]
 
-proc hookName*(op: AttachedOp): string =
+proc isAnumEfld*(sym: SymId): bool =
+  result = false
+  let res = tryLoadSym(sym)
+  if res.status == LacksNothing and res.decl.substructureKind == EfldU:
+    var n = res.decl
+    skipToLocalType n
+    if n.isSymbol:
+      let typeRes = tryLoadSym(n.symId)
+      if typeRes.status == LacksNothing:
+        let typeDecl = asTypeDecl(typeRes.decl)
+        result = typeDecl.body.typeKind == AnumT
+
+func hookName*(op: AttachedOp): string =
   case op
   of attachedDestroy: "destroy"
   of attachedWasMoved: "wasmoved"
@@ -413,7 +425,7 @@ proc hookName*(op: AttachedOp): string =
   of attachedSink: "sinkh"
   of attachedTrace: "trace"
 
-proc hookToTag*(op: AttachedOp): TagId =
+func hookToTag*(op: AttachedOp): TagId =
   case op
   of attachedDestroy: TagId(DestroyH)
   of attachedWasMoved: TagId(WasmovedH)

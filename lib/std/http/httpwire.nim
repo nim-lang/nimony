@@ -30,23 +30,23 @@ const
 
 # ------------------------------------------------------------- primitives --
 
-proc writeByte*(dest: var openArray[char]; i: int; c: char): int =
+func writeByte*(dest: var string; i: int; c: char): int =
   if i < 0 or i >= dest.len: return WriteFull
   dest[i] = c
   result = i + 1
 
-proc writeBytes*(dest: var openArray[char]; i: int; s: openArray[char]): int =
+func writeBytes*(dest: var string; i: int; s: openArray[char]): int =
   if i < 0 or dest.len - i < s.len: return WriteFull
   for k in 0..<s.len: dest[i + k] = s[k]
   result = i + s.len
 
-proc writeCrLf*(dest: var openArray[char]; i: int): int {.inline.} =
+func writeCrLf*(dest: var string; i: int): int {.inline.} =
   if i < 0 or dest.len - i < 2: return WriteFull
   dest[i] = '\r'
   dest[i + 1] = '\n'
   result = i + 2
 
-proc digitCount*(x: int): int =
+func digitCount*(x: int): int =
   ## Digits in the decimal form of a non-negative `x`. Multiplications, not
   ## divisions: `headLen` asks this for every integer header of every head
   ## just to size a buffer, and `writeInt` then does the one division pass
@@ -58,7 +58,7 @@ proc digitCount*(x: int): int =
     if limit > high(int) div 10: break     # no wider decimal to compare against
     limit = limit * 10
 
-proc writeInt*(dest: var openArray[char]; i: int; x: int): int =
+func writeInt*(dest: var string; i: int; x: int): int =
   ## Decimal, formatted in place. Negative values are not written: nothing in
   ## an HTTP head is signed, and a `-1` reaching the wire would be a bug
   ## downstream rather than a value.
@@ -79,7 +79,7 @@ proc writeInt*(dest: var openArray[char]; i: int; x: int): int =
 
 # ------------------------------------------------------------ status line --
 
-proc versionText(v: TagId): string =
+func versionText(v: TagId): string =
   ## The three versions spell themselves; anything else is a bug upstream and
   ## `HTTP/1.1` is the safe thing to put on the wire.
   ##
@@ -91,7 +91,7 @@ proc versionText(v: TagId): string =
   elif v == tag(tV20): "HTTP/2"
   else: "HTTP/1.1"
 
-proc reasonPhrase*(status: int): string =
+func reasonPhrase*(status: int): string =
   ## The conventional phrase. Clients ignore it and HTTP/1.1 allows it to be
   ## empty, but middleboxes are happier when it is there. Unlisted codes get
   ## their class's phrase rather than nothing.
@@ -142,7 +142,7 @@ proc reasonPhrase*(status: int): string =
 
 # ---------------------------------------------------------------- values ---
 
-proc writeValue(tags: HttpTags; dest: var openArray[char]; i: int; v: Cursor): int =
+proc writeValue(tags: HttpTags; dest: var string; i: int; v: Cursor): int =
   ## One header value, whatever shape it is stored in.
   if i < 0: return i
   case v.kind
@@ -173,7 +173,7 @@ proc valueLen(tags: HttpTags; v: Cursor): int =
   of TagLit: spelling(tags, v.cursorTagId).len
   else: 0
 
-proc writeHeaderNode(tags: HttpTags; dest: var openArray[char]; i: int; c: Cursor): int =
+proc writeHeaderNode(tags: HttpTags; dest: var string; i: int; c: Cursor): int =
   ## `name: value[, value]*CRLF` for one header node.
   var j: int
   var body = c.sub()
@@ -243,7 +243,7 @@ proc headerNodeLen(tags: HttpTags; c: Cursor): int =
 
 # --------------------------------------------------------------- chunked ---
 
-proc writeHex(dest: var openArray[char]; i: int; x: int): int =
+func writeHex(dest: var string; i: int; x: int): int =
   ## Lowercase hex, no `0x`, no padding — a chunk size and nothing else.
   if x < 0: return WriteFull
   var digits = 1
@@ -262,23 +262,23 @@ proc writeHex(dest: var openArray[char]; i: int; x: int): int =
     dec k
   result = i + digits
 
-proc writeChunkHeader*(dest: var openArray[char]; i: int; size: int): int =
+func writeChunkHeader*(dest: var string; i: int; size: int): int =
   ## `SIZE CRLF`. The data follows, then its own CRLF — see `writeChunkEnd`.
   ## No extensions are ever written: nothing reads them, and every byte in
   ## this line is a byte another parser has to agree with us about.
   result = writeCrLf(dest, writeHex(dest, i, size))
 
-proc writeChunkEnd*(dest: var openArray[char]; i: int): int {.inline.} =
+func writeChunkEnd*(dest: var string; i: int): int {.inline.} =
   ## The CRLF that closes a chunk's data.
   writeCrLf(dest, i)
 
-proc writeLastChunk*(dest: var openArray[char]; i: int): int =
+func writeLastChunk*(dest: var string; i: int): int =
   ## `0 CRLF CRLF` — the zero-length chunk and an empty trailer section.
   ## Written together because a body that stops after the zero chunk is a
   ## body the peer is still waiting on.
   result = writeCrLf(dest, writeChunkHeader(dest, i, 0))
 
-proc writeChunk*(dest: var openArray[char]; i: int; data: openArray[char]): int =
+func writeChunk*(dest: var string; i: int; data: openArray[char]): int =
   ## `SIZE CRLF data CRLF` — a whole chunk, staged in one place so the caller
   ## can send it in one write. A chunk split across writes is a chunk a peer
   ## can be left half-way through.
@@ -286,7 +286,7 @@ proc writeChunk*(dest: var openArray[char]; i: int; data: openArray[char]): int 
   j = writeBytes(dest, j, data)
   result = writeChunkEnd(dest, j)
 
-proc chunkOverhead*(size: int): int =
+func chunkOverhead*(size: int): int =
   ## Bytes `writeChunkHeader` + `writeChunkEnd` add around `size` bytes of
   ## data, so a caller can size a buffer without writing twice: one hex digit
   ## and the two CRLFs, plus a digit for every further nibble.
@@ -298,7 +298,7 @@ proc chunkOverhead*(size: int): int =
 
 # ------------------------------------------------------------ whole heads --
 
-proc writeRequestHead*(dest: var openArray[char]; i: int; m: HttpMsg): int =
+proc writeRequestHead*(dest: var string; i: int; m: HttpMsg): int =
   ## `METHOD SP target SP version CRLF`, the headers, and the blank line.
   assert m.isRequest, "writeRequestHead on a response"
   # The target is the message's second child; reach it through a cursor so it
@@ -317,7 +317,7 @@ proc writeRequestHead*(dest: var openArray[char]; i: int; m: HttpMsg): int =
     j = writeHeaderNode(m.tags, dest, j, c)
   result = writeCrLf(dest, j)
 
-proc writeResponseHead*(dest: var openArray[char]; i: int; m: HttpMsg): int =
+proc writeResponseHead*(dest: var string; i: int; m: HttpMsg): int =
   ## `version SP status SP reason CRLF`, the headers, and the blank line.
   assert m.isResponse, "writeResponseHead on a request"
   let status = m.statusOf
@@ -331,7 +331,7 @@ proc writeResponseHead*(dest: var openArray[char]; i: int; m: HttpMsg): int =
     j = writeHeaderNode(m.tags, dest, j, c)
   result = writeCrLf(dest, j)
 
-proc writeHead*(dest: var openArray[char]; i: int; m: HttpMsg): int =
+proc writeHead*(dest: var string; i: int; m: HttpMsg): int =
   ## Whichever kind `m` is.
   if m.isRequest: writeRequestHead(dest, i, m)
   elif m.isResponse: writeResponseHead(dest, i, m)

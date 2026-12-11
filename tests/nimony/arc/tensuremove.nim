@@ -5,10 +5,10 @@ block:
     type
       JsonNode = ref object
 
-    proc foo(d: JsonNode) =
+    func foo(d: JsonNode) =
       discard
 
-    proc test_something()=
+    func test_something()=
       var a = JsonNode()
       foo ensureMove(a)
 
@@ -19,10 +19,10 @@ block:
       JsonNode = object
         data: int
 
-    proc foo(d: JsonNode) =
+    func foo(d: JsonNode) =
       discard
 
-    proc test_something()=
+    func test_something()=
       var a = JsonNode()
       foo ensureMove(a)
 
@@ -33,13 +33,13 @@ block:
       JsonNode = object
         data: int
 
-    proc `=wasMoved`(x: var JsonNode) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-    proc `=destroy`(x: JsonNode) = discard
+    func `=wasMoved`(x: var JsonNode) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+    func `=destroy`(x: JsonNode) = discard
 
-    proc foo(d: JsonNode) =
+    func foo(d: JsonNode) =
       discard
 
-    proc test_something()=
+    func test_something()=
       var a = JsonNode()
       foo ensureMove(a)
 
@@ -52,18 +52,18 @@ type
     s: string
 
 block:
-  proc `=copy`(x: var X, y: X) =
+  func `=copy`(x: var X, y: X) =
     x.s = "copied " & y.s
 
-  proc `=sink`(x: var X, y: X) =
+  func `=sink`(x: var X, y: X) =
     `=destroy`(x)
     `=wasMoved`(x)
     x.s = "moved " & y.s
 
-  proc consume(x: sink X) =
+  func consume(x: sink X) =
     discard x.s
 
-  proc main =
+  func main =
     let m = "abcdefg"
     var x = X(s: ensureMove m)
     consume(ensureMove x)
@@ -75,7 +75,7 @@ block:
     String = object
       id: string
 
-  proc hello =
+  func hello =
     var s = String(id: "1")
     var m = ensureMove s
     assert m.id == "1"
@@ -87,7 +87,7 @@ block:
     String = object
       id: string
 
-  proc hello =
+  func hello =
     var n = "1"
     var s = String(id: ensureMove n)
     var m = ensureMove s
@@ -100,7 +100,7 @@ block:
     String = object
       id: string
 
-  proc hello =
+  func hello =
     var n = "1"
     var s = [ensureMove n]
     var m = ensureMove s
@@ -113,7 +113,7 @@ block:
     String = object
       id: string
 
-  proc hello =
+  func hello =
     var n = "1"
     var s = @[ensureMove n]
     var m = ensureMove s
@@ -126,7 +126,7 @@ block:
     String = object
       id: string
 
-  proc hello =
+  func hello =
     var s = String(id: "1")
     var m = ensureMove s.id
     assert m == "1"
@@ -134,7 +134,7 @@ block:
   hello()
 
 block:
-  proc foo =
+  func foo =
     var x = 1
     let y = ensureMove x # move
 
@@ -143,14 +143,14 @@ block:
   foo()
 
 block:
-  proc foo =
+  func foo =
     var x = 1
     let y = ensureMove x # move
     assert y == 1
   foo()
 
 block:
-  proc foo =
+  func foo =
     var x = @[1, 2, 3]
     let y = ensureMove x[0] # move
     assert y == 1
@@ -159,7 +159,7 @@ block:
   foo()
 
 block:
-  proc foo =
+  func foo =
     var x = [1, 2, 3]
     let y = ensureMove x[0] # move
     assert y == 1
@@ -168,7 +168,7 @@ block:
   foo()
 
 block:
-  proc foo =
+  func foo =
     var x = @["1", "2", "3"]
     let y = ensureMove x[0] # move
     assert y == "1"

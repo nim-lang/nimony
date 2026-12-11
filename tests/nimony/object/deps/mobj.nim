@@ -2,5 +2,5 @@ type
   FileStream* = object of RootObj
 
 
-proc newFileStream*(): FileStream =
+func newFileStream*(): FileStream =
   result = FileStream()

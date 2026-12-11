@@ -6,17 +6,17 @@
 import std/syncio
 import std/crypto/[chacha20poly1305, x25519, sha2]
 
-proc nibble(c: char): int =
+func nibble(c: char): int =
   if c in {'0'..'9'}: ord(c) - ord('0') else: ord(c) - ord('a') + 10
 
-proc unhex(s: string): seq[byte] =
+func unhex(s: string): seq[byte] =
   result = @[]
   var i = 0
   while i + 1 < s.len:
     result.add byte(nibble(s[i]) * 16 + nibble(s[i+1]))
     i += 2
 
-proc arr32(s: string): array[32, byte] =
+func arr32(s: string): array[32, byte] =
   result = default(array[32, byte])
   let b = unhex(s)
   for i in 0 ..< 32: result[i] = b[i]

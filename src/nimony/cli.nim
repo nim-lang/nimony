@@ -10,7 +10,7 @@ import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
 
-proc parseTrack(s: string; mode: TrackMode): TrackPosition =
+func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
   var i = 0
   var line = 0'i32
@@ -118,8 +118,17 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
-    if not config.setTargetOS(val):
-      quit "unknown OS: " & val
+    # An OS name, or — like `--mm` — the path of a module of your own that
+    # ports the runtime to a kernel this compiler does not know
+    # (`--os:../rt/mykernel.nim`; see `NifConfig.osModule`).
+    if val.find({' ', '\t'}) >= 0 or not config.setTargetOS(val):
+      quit "unknown OS: " & val & " (expected an OS name or the path of an OS module)"
+    if config.osModule.len > 0 and not isAbsolute(val) and val[0] != '$':
+      # Made absolute here for the same reason as a `--mm` path: nimsem and
+      # the sub-compiles must arrive at the same file.
+      let m = val.addFileExt(".nim")
+      if fileExists(m):
+        config.osModule = (try: absolutePath(m) except: m)
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

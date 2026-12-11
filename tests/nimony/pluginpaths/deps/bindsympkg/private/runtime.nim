@@ -2,8 +2,8 @@ type
   Box* = object
     value*: int
 
-proc makeBox*(): Box =
+func makeBox*(): Box =
   result = Box(value: 42)
 
-proc accept*(box: Box) =
+func accept*(box: Box) =
   discard box.value

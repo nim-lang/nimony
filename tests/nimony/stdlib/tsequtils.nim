@@ -1,13 +1,13 @@
 import std/[syncio, assertions, sequtils]
 
-proc isEven(x: int): bool = x mod 2 == 0
-proc dbl(x: int): int = x * 2
+func isEven(x: int): bool = x mod 2 == 0
+func dbl(x: int): int = x * 2
 
-proc getSeq(c: var int): seq[int] =
+func getSeq(c: var int): seq[int] =
   inc c
   result = @[1, 2, 3, 4]
 
-proc evalOnce =
+func evalOnce =
   # #2741: the templates evaluate their collection argument once, and before
   # they inject `it`/`a`/`b`, so a caller's own `a` is not captured.
   let a = @[1, 2, 3, 4]

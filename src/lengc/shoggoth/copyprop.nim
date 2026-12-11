@@ -74,7 +74,7 @@ import ".." / typenav                         # navigateToObjectBody: is a point
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -106,7 +106,7 @@ proc addrRootOf(c: Cursor): SymId =
 const LeafKinds = {Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit}
   ## Side-effect-free initializers a dead local binding may be deleted with.
 
-proc isLeafLit(n: Cursor): bool {.inline.} =
+proc isLeafLit*(n: Cursor): bool {.inline.} =
   ## A side-effect-free literal we can snapshot: atoms and `(true)`/`(false)`.
   ## `(suf 7 "i64")` is how hexer writes a typed integer literal after inlining;
   ## treating it as a non-leaf left `var size = 7i64; memcpy(..., size)` as a
@@ -365,7 +365,7 @@ proc invalidate(c: var Context; s: SymId) =
   for k in toClear:
     c.addrOf[k] = 0
 
-proc isEligible(c: Context; s: SymId): bool {.inline.} =
+func isEligible(c: Context; s: SymId): bool {.inline.} =
   ## A local can participate in copy prop when nothing can mutate it behind the
   ## pass's back: either its address is never taken (only direct assignments —
   ## which `trAsgn` sees — change it), or it is `stableAT` — its address is
@@ -501,7 +501,7 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
   elif root != s:
     substituteSym(c, n, root)
 
-proc enterScope(c: var Context) {.inline.} =
+func enterScope(c: var Context) {.inline.} =
   c.scopeDecls.add @[]
 
 proc leaveScope(c: var Context) =
@@ -1230,7 +1230,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
   else:
     inc n
 
-proc computeStableAT(c: var Context; sc: StabScan) =
+func computeStableAT(c: var Context; sc: StabScan) =
   if sc.hasInstr: return
   for s in c.addrTaken:
     if s notin c.localDefs: continue
@@ -1243,7 +1243,7 @@ proc computeStableAT(c: var Context; sc: StabScan) =
           if p in sc.storeLhsSyms: why.add " derived-storeLhs:" & c.names.getOrDefault(p)
           if p in sc.valueEscaped: why.add " derived-valEsc:" & c.names.getOrDefault(p)
           if p in c.addrTaken: why.add " derived-addrTaken:" & c.names.getOrDefault(p)
-      echo "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
+      debugEcho "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
     if s in c.writtenEver or s in sc.addrTainted: continue
     var ok = true
     for p, origins in sc.derived:

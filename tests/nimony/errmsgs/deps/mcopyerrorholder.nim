@@ -6,4 +6,4 @@ type
   Holder* = object
     hs*: seq[Handle]
 
-proc mk*(): Holder = Holder(hs: handles(3))
+func mk*(): Holder = Holder(hs: handles(3))

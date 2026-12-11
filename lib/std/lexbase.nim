@@ -137,34 +137,47 @@ proc fillBaseLexer(L: var BaseLexer, pos: Natural): Natural =
     result = 0
 
 proc handleCR*(L: var BaseLexer, pos: int): Natural {.
-    ensures: L.lineStart == result.} =
+    requires: pos >= 0, ensures: L.lineStart == result.} =
   ## Call this if you scanned over `'\c'` in the buffer; it returns the
   ## position to continue the scanning from. `pos` must be the position
   ## of the `'\c'`. The returned position is recorded as `L.lineStart`.
-  assert(pos >= 0 and pos < L.buf.len and L.buf[pos] == '\c')
+  assert(pos < L.buf.len and charAt(L.buf, pos) == '\c')
   inc(L.lineNumber)
   result = fillBaseLexer(L, pos)
-  if result < L.buf.len and L.buf[result] == '\L':
+  if result < L.buf.len and charAt(L.buf, result) == '\L':
     result = fillBaseLexer(L, result)
   L.lineStart = result
 
 proc handleLF*(L: var BaseLexer, pos: int): Natural {.
-    ensures: L.lineStart == result.} =
+    requires: pos >= 0, ensures: L.lineStart == result.} =
   ## Call this if you scanned over `'\L'` in the buffer; it returns the
   ## position to continue the scanning from. `pos` must be the position
   ## of the `'\L'`. The returned position is recorded as `L.lineStart`.
-  assert(pos >= 0 and pos < L.buf.len and L.buf[pos] == '\L')
+  assert(pos < L.buf.len and charAt(L.buf, pos) == '\L')
   inc(L.lineNumber)
   result = fillBaseLexer(L, pos) #L.lastNL := result-1; // BUGFIX: was: result;
   L.lineStart = result
 
-proc handleRefillChar*(L: var BaseLexer, pos: int): Natural =
+proc handleRefillChar*(L: var BaseLexer, pos: int): Natural {.
+    requires: pos >= 0.} =
   ## Call this if a terminator character other than a new line is scanned
   ## at `pos`; it returns the position to continue the scanning from.
-  assert(pos >= 0 and pos < L.buf.len and L.buf[pos] in L.refillChars)
+  assert(pos < L.buf.len and charAt(L.buf, pos) in L.refillChars)
   result = fillBaseLexer(L, pos) #L.lastNL := result-1; // BUGFIX: was: result;
 
-proc skipUtf8Bom(L: var BaseLexer) =
+proc handleRefill*(L: var BaseLexer, pos: int): int {.inline.} =
+  ## The bounds-checked dispatcher for a lexer that reads through `charAt`:
+  ## calls `handleCR`, `handleLF` or `handleRefillChar` for the character at
+  ## `pos`. A position outside the buffer is returned unchanged: it does not
+  ## advance, so a caller must not loop on it at such a position.
+  result = pos
+  if pos >= 0 and pos < L.buf.len:
+    case charAt(L.buf, pos)
+    of '\c': result = handleCR(L, pos)
+    of '\L': result = handleLF(L, pos)
+    else: result = handleRefillChar(L, pos)
+
+func skipUtf8Bom(L: var BaseLexer) =
   if L.buf.len >= 3 and L.buf[0] == '\xEF' and L.buf[1] == '\xBB' and L.buf[2] == '\xBF':
     inc(L.bufpos, 3)
     inc(L.lineStart, 3)

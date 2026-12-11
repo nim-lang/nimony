@@ -210,6 +210,34 @@ pays off -- measures +0.1%. `-d:nimNoAtomicArcFastPath` restores the previous
 code path. The same trick does *not* belong in `arc`: measured there it is a
 2--4% loss, because a non-atomic store is cheaper than the branch that avoids it.
 
+### A kernel of your own (`--os:PATH`)
+
+`--os` takes a **path** the way `--mm` does: `--os:rt/mykernel.nim` compiles for
+a kernel the compiler has never heard of. The program is freestanding, exactly
+as with `--os:embedded` (`defined(embedded)` holds), except that `system.nim`
+says `include "$OS"` where a bare-metal image includes its debug console, and
+`$OS` is that module. It defines `defined(nimOsModule)` and, like a `--mm` path,
+its basename: `--os:rt/myKernel.nim` makes `defined(myKernel)` true.
+
+The module provides, as kernel calls:
+
+* `semihostWrite(buf: pointer; n: int): int` — the console `echo` writes to;
+* `semihostExit(code: int) {.noreturn.}` — what `quit` ends with;
+
+and, for the native backend, which links the program as a static ELF
+(nativenif `doc/internals/x64_freestanding.md`):
+
+* `proc nimOsStart(tls: pointer) {.exportc: "nimOsStart".}` — called before
+  `main` with the thread-local block, to make it the thread pointer (FS);
+  it must not touch a thread-local itself;
+* `proc nimOsExit(status: int32) {.exportc: "nimOsExit", noreturn.}` — called
+  with `main`'s result;
+* optionally `{.passL: "--image-base:0x…".}` — where the image is loaded.
+
+```
+nimony n --os:rt/mykernel.nim --cpu:amd64 init.nim
+```
+
 ### Iterators
 
 - `..` is inclusive: `0..3` yields 0, 1, 2, 3.

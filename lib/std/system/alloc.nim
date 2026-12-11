@@ -388,10 +388,10 @@ proc addChunkToMatrix(a: var MemRegion; b: PBigChunk) =
   setBit(sl, a.slBitmap[fl])
   setBit(fl, a.flBitmap)
 
-proc incCurrMem(a: var MemRegion, bytes: int) {.inline.} =
+func incCurrMem(a: var MemRegion, bytes: int) {.inline.} =
   atomicStatInc(a.currMem, bytes)
 
-proc decCurrMem(a: var MemRegion, bytes: int) {.inline.} =
+func decCurrMem(a: var MemRegion, bytes: int) {.inline.} =
   a.maxMem = max(a.maxMem, a.currMem)
   atomicStatDec(a.currMem, bytes)
 
@@ -617,7 +617,9 @@ when usesRegionHandles:
 
   proc moveMemRegion(dest, source: ptr MemRegion) {.inline.} =
     # MemRegion owns only raw allocator state, so transfer it bitwise and
-    # clear the source to leave exactly one owner.
+    # clear the source to leave exactly one owner. Deliberately a `proc`: the
+    # transfer writes through raw pointers and must stay visibly effectful.
+
     copyMem(dest, source, sizeof(MemRegion))
     zeroMem(source, sizeof(MemRegion))
 

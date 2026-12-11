@@ -3,9 +3,9 @@
 # through explicit lookups or a sort before echoing.
 import std/[syncio, tables, sets, algorithm]
 
-proc cmpStr(x, y: string): int =
+func cmpStr(x, y: string): int =
   if x < y: -1 elif x > y: 1 else: 0
-proc cmpInt(x, y: int): int = x - y
+func cmpInt(x, y: int): int = x - y
 
 var t = initTable[string, int]()
 t["alpha"] = 1

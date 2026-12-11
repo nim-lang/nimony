@@ -111,7 +111,7 @@ proc tryOpenDir*(dir: sink Path): DirWalker =
     let r = openDirStream(result.stream, dirStr.toCString)
     result.status = if r < 0: posixToErrorCode(cint(-r)) else: Success
 
-proc fillDirEntry(w: var DirWalker; e: var DirEntry) =
+func fillDirEntry(w: var DirWalker; e: var DirEntry) =
   when defined(windows):
     let isDir = (w.wimpl.dwFileAttributes.uint32 and FILE_ATTRIBUTE_DIRECTORY) != 0'u32
     let isLink = (w.wimpl.dwFileAttributes.uint32 and FILE_ATTRIBUTE_REPARSE_POINT) != 0'u32

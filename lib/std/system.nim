@@ -170,8 +170,12 @@ include "system/ctypes"
 
 when defined(embedded):
   # The console of a bare-metal image, and its `exit`. Included before `exits`,
-  # which uses it, and only on the target that has no OS to ask instead.
-  include "system/semihosting"
+  # which uses it, and only on the target that has no OS to ask instead. x86 has
+  # no semihosting; QEMU's debug devices give it the same two primitives.
+  when defined(nimOsModule): include "$OS"   # `--os:PATH` names it
+  elif defined(amd64): include "system/x86debug"
+  else:
+    include "system/semihosting"
 
 include "system/exits"
 include "system/atomintrin"
@@ -180,7 +184,7 @@ include "system/memory"
 template linear*() {.pragma.}
   ## Marks an indexed accessor (`[]=`, or a `var T`-returning `[]`) as *linear*:
   ## for distinct keys it yields distinct, non-aliasing, stable locations and
-  ## never invalidates a previously obtained location. `std/parfor`'s `||` uses
+  ## never invalidates a previously obtained location. `std/parfor`'s `||<` uses
   ## this to allow parallel `c[i] = …` writes. `seq`/array indexing is linear;
   ## `Table` indexing is not (it may rehash and relocate other slots).
 
@@ -478,11 +482,11 @@ func `==`*[T: tuple|object](x, y: T): bool =
 func `==`*[T: Equatable](x, y: seq[T]): bool =
   ## Generic equals operator for sequences: relies on a equals operator for
   ## the element type `T`.
-  if y.rawData == x.rawData:
-    return true
-
   if x.len != y.len:
     return false
+
+  if y.rawData == x.rawData:
+    return true
 
   for i in 0 ..< x.len:
     if x[i] != y[i]:

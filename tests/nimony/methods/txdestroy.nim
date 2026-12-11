@@ -7,13 +7,13 @@ type
     labels: seq[Label]
   Panel = ref PanelObj
 
-proc use(l: Label): int = childCount(l)
+func use(l: Label): int = childCount(l)
 
 # A subtype-typed local (`Label`) moved into a base-typed result (`Node`):
 # `result = l` upcasts and moves, so the moved-from `l` needs `=wasMoved`
 # through the upcast. The wasmoved arg must be `&l` (cast the address), not
 # `&((Node*)l)` (address of a cast rvalue, which the C compiler rejects).
-proc buildMovedIntoBase(): Node =
+func buildMovedIntoBase(): Node =
   let l: Label = newLabel()
   discard use(l)
   result = l

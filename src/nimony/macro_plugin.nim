@@ -13,7 +13,7 @@ import std/[dirs, paths]
 include ".." / lib / compat2
 
 import ".." / lib / [nifpools, bitabs, nifindexes, symparser]
-import ".." / lib / nifreader
+import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
@@ -26,7 +26,7 @@ type
 
 func hash(s: SymId): Hash {.borrow.}
 
-proc cleanSymbolName(s: string): string =
+func cleanSymbolName(s: string): string =
   ## Extract the base name from a fully-qualified symbol (strip `.0.suffix`).
   let dotPos = s.find('.')
   if dotPos >= 0:
@@ -111,12 +111,13 @@ proc emitNimNodeRetType(dest: var TokenBuf; info: NifLineInfo) =
 
 proc copyParamsRewritingMetatypes(dest: var TokenBuf; params: Cursor;
                                   info: NifLineInfo) =
-  ## Copy a `(params (param ...)*)` subtree but rewrite each param's type slot
-  ## from `(untyped)` / `(typed)` to the ident `NimNode`. The user's macro
-  ## signature uses `untyped` (for "any AST, don't sem-check") which is
-  ## meaningful at the macro call site, but inside the macro body we want
-  ## the parameter to be usable as a `NimNode` (so methods like `len`,
-  ## `[i]`, `kind`, `add`, etc. resolve). This rewrite gives us both.
+  ## Copy a `(params (param ...)*)` subtree but rewrite the type slot
+  ## (`untyped`, `typed`, `int`, ...) of each `param` that is not `varargs`
+  ## to the ident `NimNode` (a `static` parameter is a `staticParam`). The
+  ## user's macro signature type (`untyped` for "any AST, don't sem-check") is
+  ## meaningful at the macro call site, but inside the macro body we want the
+  ## parameter to be usable as a `NimNode` (so methods like `len`, `[i]`,
+  ## `kind`, `add`, etc. resolve). This rewrite gives us both.
   ##
   ## Param shape per `(param :name pragmas TYPE default)`. We pass through
   ## name/pragmas/default verbatim and only swap the type slot.
@@ -125,6 +126,7 @@ proc copyParamsRewritingMetatypes(dest: var TokenBuf; params: Cursor;
   copyInto dest, n:
     while n.hasMore:
       if isParamLike(n.substructureKind):
+        let isNode = n.substructureKind == ParamU
         copyInto dest, n:
           # Slot 0: name (SymbolDef or Ident)
           dest.takeTree n
@@ -132,10 +134,9 @@ proc copyParamsRewritingMetatypes(dest: var TokenBuf; params: Cursor;
           dest.takeTree n
           # Slot 2: pragmas
           dest.takeTree n
-          # Slot 3: type — rewrite (untyped) / (typed) → NimNode
-          let isMetatype = n.isTagLit and
-            (n.typeKind == UntypedT or n.typeKind == TypedT)
-          if isMetatype:
+          # Slot 3: type — a `param` (a `static` one is a `staticParam`) that
+          # is not `varargs` gets its argument's AST, so its type becomes NimNode
+          if isNode and n.typeKind != VarargsT:
             dest.addIdent "NimNode", info
             skip n
           else:
@@ -153,10 +154,10 @@ proc emitImplProc(dest: var TokenBuf; implName: string; macroDecl: Cursor;
   dest.copyInto(globalTags.registerTag("proc"), info):
     dest.addIdent implName, info
     dest.addEmpty3 info                       # exported, pattern, typevars
-    # params: copy verbatim, but swap (untyped)/(typed) types for NimNode so
-    # the body can call NimNode methods on them without losing the call-site
-    # "don't sem-check the arg" semantics (which the user's macro signature
-    # already provides via the untyped/typed metatype).
+    # params: copy verbatim, but swap the type of each `param` that is not
+    # `varargs` for NimNode so the body can call NimNode methods on them
+    # without losing the call-site semantics of the declared type
+    # (`untyped`: don't sem-check the arg).
     if r.params.isDotToken:
       dest.copyInto(globalTags.registerTag("params"), info):
         discard
@@ -226,7 +227,7 @@ proc emitMainProc(dest: var TokenBuf; implName: string; paramCount: int;
         dest.addIdent "saveOutput", info
         dest.addIdent "output", info
 
-proc countParams(macroDecl: Cursor): int =
+func countParams(macroDecl: Cursor): int =
   result = 0
   let r = asRoutine(macroDecl, SkipInclBody)
   if r.params.isDotToken or r.params.substructureKind != ParamsU:
@@ -277,7 +278,15 @@ proc macroFileStem(macroSym: SymId): string =
   ## numbers, and every file named after one was shared between unrelated
   ## macros — their plugin builds clobbered each other's host caches. The
   ## mangling must be injective: `->` and `=>` must not share a stem (#3232).
-  result = "macro_" & mangleToC(pool.symString(macroSym))
+  ## A stem past `MaxStem` bytes keeps a prefix plus the SHA-1 of the name,
+  ## one byte longer than any stem kept whole, so file names stay under the
+  ## 255-byte limit with their extensions.
+  const MaxStem = 200
+  let name = pool.symString(macroSym)
+  result = "macro_" & mangleToC(name)
+  if result.len > MaxStem:
+    result.setLen MaxStem - 40
+    result.add "_" & computeChecksum(name)
 
 proc getMacroPluginPath*(nifcachePath: string; macroSym: SymId): string =
   result = nifcachePath / macroFileStem(macroSym)

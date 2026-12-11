@@ -5,7 +5,7 @@ proc count[T](items: varargs[T]): int = items.len
 
 proc last[T](items: varargs[T]): T = items[items.len - 1]
 
-proc countStrings(items: varargs[string, `$`]): int = items.len
+func countStrings(items: varargs[string, `$`]): int = items.len
 
 proc withTail(items: varargs[int]; tail: int): int =
   result = tail
@@ -49,3 +49,47 @@ assert forwardVarargs(1, 2, 3) == 12
 assert forwardVarargs() == 0
 assert forwardGeneric("a", "b") == "b"
 assert forwardConverted(1, "ab", 3.5) == 6
+
+proc total(items: varargs[int]): int =
+  result = 0
+  for item in items: result += item
+
+# an array or seq of the element type fills the whole slot (llms#464)
+assert total(@[1, 2, 3]) == 6
+assert total([1, 2, 3]) == 6
+assert total([]) == 0
+
+func lenOf(items: openArray[int]): int = items.len
+func forwardToOpenArray(items: varargs[int]): int = lenOf(items)
+
+# a `varargs` parameter passed on to a non-generic `openArray` (llms#486)
+assert forwardToOpenArray(1, 2) == 2
+
+func pick(x: openArray[int]): string = "oa"
+func pick(x: varargs[int]): string = "va"
+func forwardPick(xs: varargs[int]): string = pick(xs)
+
+# the `varargs` overload still takes a forwarded `varargs` parameter
+assert forwardPick(1, 2) == "va"
+
+type Named = object
+  name: string
+converter toNamed(s: string): Named = Named(name: s)
+proc countNamed[T](n: Named; items: varargs[T]): int = items.len
+
+# the only argument of a generic slot, an array or seq, fills it too (llms#708)
+assert count(@[1, 2, 3]) == 3
+assert count([1, 2]) == 2
+assert countNamed("n", @[1, 2, 3]) == 3
+# with more arguments for the slot, each one is an element
+assert count(@[1, 2], @[3]) == 2
+
+# the converter retry leaves the slot for the parameters after it (llms#825)
+proc countTail[T](items: varargs[T]; tail: int): int = items.len * 10 + tail
+proc countNamedTail(items: varargs[int]; n: Named): int = items.len * 100 + n.name.len
+proc lenTail(items: varargs[string, `$`]; tail: int): int = items.len * 100 + tail
+
+assert countTail(@[1, 2, 3], 4) == 34
+assert countTail(@[1, 2], @[3], 4) == 24
+assert countNamedTail(1, 2, "abc") == 203
+assert lenTail(1, 2.5, 7) == 207

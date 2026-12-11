@@ -5,10 +5,10 @@
 import std/syncio
 include std/tls
 
-proc nibble(ch: char): int =
+func nibble(ch: char): int =
   if ch in {'0'..'9'}: ord(ch) - ord('0') else: ord(ch) - ord('a') + 10
 
-proc unhex(s: string): seq[byte] =
+func unhex(s: string): seq[byte] =
   result = @[]
   var i = 0
   while i < s.len - 1:

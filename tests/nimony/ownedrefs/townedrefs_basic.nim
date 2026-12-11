@@ -8,25 +8,25 @@ type
     data: int
   Cb = owned proc (x: int): int {.closure.}
 
-proc sum(list: nil Node): int =
+func sum(list: nil Node): int =
   result = 0
   var it = list
   while it != nil:
     result += it.data
     it = it.next
 
-proc build(n: int): owned nil Node =
+func build(n: int): owned nil Node =
   result = nil
   for i in 1..n:
     let x = Node(data: i, next: move result)
     result = x
 
-proc keep(s: var seq[Node]; x: sink Node) = s.add x
+func keep(s: var seq[Node]; x: sink Node) = s.add x
 
 proc ident[T](x: sink owned T): owned T = x
 
-proc mk(k: int): Cb =
-  result = proc (x: int): int {.closure.} = x + k
+func mk(k: int): Cb =
+  result = func (x: int): int {.closure.} = x + k
 
 proc consume(cb: Cb): int = cb(10)
 

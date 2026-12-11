@@ -274,7 +274,7 @@ type
     cookie*: pointer
     cleanup: proc (b: var VfsBlob) {.nimcall.}
 
-proc initBlob*(data: pointer; size: int;
+func initBlob*(data: pointer; size: int;
                cookie: pointer = nil;
                cleanup: proc (b: var VfsBlob) {.nimcall.} = nil): VfsBlob =
   ## Constructor for non-MemFile backends.
@@ -298,7 +298,7 @@ proc closeBlob*(b: var VfsBlob) =
 proc closeMemFileBlob(b: var VfsBlob) {.nimcall.} =
   try: memfiles.close(b.mf) except: discard
 
-proc fromMemFile*(mf: sink MemFile): VfsBlob =
+func fromMemFile*(mf: sink MemFile): VfsBlob =
   ## Wrap an already-opened MemFile in a blob whose cleanup closes it.
   result = VfsBlob(data: mf.mem, size: mf.size, mf: mf,
                    cookie: nil, cleanup: closeMemFileBlob)
@@ -375,3 +375,10 @@ else:
   proc vfsMtime*(path: string): int64 {.inline.} = mtimeRelay(path)
   proc vfsNow*(): int64 {.inline.} = nowRelay()
   proc vfsRemove*(path: string) {.inline.} = removeRelay(path)
+
+proc vfsWriteIfChanged*(path, content: string) =
+  ## Leaves `path` and its mtime alone when it already holds `content`, so a
+  ## consumer of it does not run again for nothing. nifmake notices a node
+  ## that rewrote none of its outputs and re-stamps them itself.
+  if not (vfsExists(path) and vfsRead(path) == content):
+    vfsWrite(path, content)

@@ -12,7 +12,7 @@ template outer(k: untyped) {.untyped.} =
   inner(1)
   inner(2)
 
-proc f(): int =
+func f(): int =
   outer(10)
 
 echo f()

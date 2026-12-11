@@ -4,7 +4,7 @@
 ## reads too — the whole point of that list being a module of its own.
 
 import std / [syncio, os, osproc, strutils, times, algorithm, sets]
-import context, counters, compile, joined, builders, nativelist
+import context, counters, compile, joined, builders, nativelist, category, parallel, runner
 
 when defined(linux):
   var nativeElfShapeChecked = false
@@ -101,12 +101,22 @@ when defined(linux):
         "sh_addr=0x" & toHex(shAddr, 8) & " is in none of the loaded segments"
       return
 
-proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
+proc nativeFlags(file: string): string =
+  ## What a test's category adds to `nimony n`: the `opt/` suite is about the
+  ## shoggoth passes, so it is compiled with them, natively as under `c`.
+  if categoryOf(file) == Optimized: "--opt:speed " else: ""
+
+proc isNegativeTest(file: string): bool =
+  ## Its `.msgs` holds an error: a front-end diagnostic, the same under `c` and
+  ## `n`, so the C-backend suite checks it and the native suite leaves it out.
   let msgs = file.changeFileExt(".msgs")
-  if msgs.fileExists() and readFile(msgs).containsError:
-    return
+  msgs.fileExists() and readFile(msgs).containsError
+
+proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
+  if isNegativeTest(file): return
   inc c.total
-  let (compilerOutput, compilerExitCode) = execNimonyNative(quoteShell(file))
+  let (compilerOutput, compilerExitCode) =
+    execNimonyNative(nativeFlags(file) & quoteShell(file))
   if compilerExitCode != 0:
     failure c, file, "native compiler exitcode 0",
       removeMakeErrors(compilerOutput) & "\nexitcode " & $compilerExitCode
@@ -131,11 +141,7 @@ proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
       "exitcode 0\n" & testProgramOutput
     return
   if output.fileExists():
-    let outputSpec = readFile(output).strip
-    if outputSpec != testProgramOutput.strip:
-      if overwrite:
-        writeFile(output, testProgramOutput)
-      failure c, file, outputSpec, testProgramOutput
+    checkOutput c, file, output, testProgramOutput, testProgramExitCode, overwrite
 
 proc nativeValgrindTestFile*(c: var TestCounters; file: string) =
   ## One native test built with `-d:valgrind` and run under memcheck.
@@ -207,47 +213,107 @@ proc nativeValgrindTests*() =
   for f in NativeTestFiles:
     if slashed(f.addFileExt(".nim")) in skip: continue
     nativeValgrindTestFile c, f.addFileExt(".nim")
+  when not defined(windows):
+    for f in NativeTestFilesPosix:
+      if slashed(f.addFileExt(".nim")) in skip: continue
+      nativeValgrindTestFile c, f.addFileExt(".nim")
   reportFailures c
   echo c.total - c.failures, " / ", c.total, " native valgrind tests successful in ",
        formatFloat(epochTime() - t0, ffDecimal, precision=2), "s."
   if c.failures > 0:
     quit "FAILURE: Some native valgrind tests failed."
 
-proc nativetests*(overwrite: bool) =
-  ## Run the native-backend regression set (`NativeTestDirs` + `NativeTestFiles`,
-  ## plus `NativeTestDirsWindows` on Windows, minus `NativeTestSkip`) through
-  ## `nimony n`. Requires the sibling `../nativenif` checkout (arkham/nifasm).
-  let t0 = epochTime()
-  var c = TestCounters(total: 0, failures: 0)
-  # `walkDir` joins with the platform separator onto a forward-slashed constant, so
-  # its paths come back mixed (`tests/nimony/stdlib\tbitops.nim` on Windows) and can
-  # only be compared to the skip list once both sides are spelled one way.
-  proc slashed(p: string): string = p.replace('\\', '/')
-  var skip = initHashSet[string]()
-  for f in NativeTestSkip: skip.incl slashed(f.addFileExt(".nim"))
+proc slashed(p: string): string = p.replace('\\', '/')
+  ## `walkDir` joins with the platform separator onto a forward-slashed
+  ## constant, so its paths come back mixed (`tests/nimony/stdlib\tbitops.nim`
+  ## on Windows) and compare to a list only once both sides are spelled one way.
+
+proc discoverNativeSuite(dir: string; result: var seq[string]) =
+  ## Every plain test below `dir` the native suite takes on: the tree walk's
+  ## leaf directories (`walk.collectTests`), in the categories that compile
+  ## with nothing `nimony n` lacks, minus the tests pinned to C — a golden
+  ## `.nim.c`, a `.nif` dump, a valgrind run, or a C pragma of their own —
+  ## and minus what `nativeBlacklisted` records as failing here.
+  let cat = categoryOfDir(dir)
+  if cat notin {Normal, Optimized}: return
+  var hasNim = false
+  var subs: seq[string] = @[]
+  for x in walkDir(dir):
+    if x.kind == pcFile and x.path.endsWith(".nim"): hasNim = true
+    elif x.kind == pcDir: subs.add x.path
+  if hasNim:
+    for x in walkDir(dir):
+      let f = x.path
+      if x.kind != pcFile or not f.endsWith(".nim") or isGeneratedTestFile(f): continue
+      var pinnedToC = false
+      for ext in [".nim.c", ".nif", ".valgrind"]:
+        if f.changeFileExt(ext).fileExists(): pinnedToC = true
+      if pinnedToC or usesCBackend(f) or nativeBlacklisted(f): continue
+      result.add slashed(f)
+  else:
+    for s in subs: discoverNativeSuite(s, result)
+
+proc nativeSuiteFiles*(): seq[string] =
+  ## The corpus `hastur native` runs on this host: the whitelist
+  ## (`NativeTestDirs`, `NativeTestFiles`, …) minus `NativeTestSkip`, plus, on
+  ## a host where `nativeSuiteDiscovers`, every test the discovery finds; never
+  ## a negative test, which a pool worker would skip and the pool count as a pass.
+  result = @[]
+  var seen = initHashSet[string]()
+  proc add(result: var seq[string]; seen: var HashSet[string]; f: string) =
+    let f = slashed(f)
+    if not seen.containsOrIncl(f) and not nativeBlacklisted(f) and
+        not isNegativeTest(f):
+      result.add f
   var dirs: seq[string] = @NativeTestDirs
   when defined(windows): dirs.add @NativeTestDirsWindows
   when defined(amd64): dirs.add @NativeTestDirsX64
   for dir in dirs:
-    var files: seq[string] = @[]
     for x in walkDir(dir):
       # `_hastur_joined.nim` is the C-backend runner's own build artifact, left
       # in the tree by an earlier `hastur tests/…`. Walking it in as a test made
       # the native result depend on whether that run happened, and reported the
       # joined program's arkham gaps against whichever test was added last.
       if x.kind == pcFile and x.path.endsWith(".nim") and
-         not isGeneratedTestFile(x.path) and slashed(x.path) notin skip:
-        files.add x.path
-    sort files
+         not isGeneratedTestFile(x.path):
+        add(result, seen, x.path)
+  for f in NativeTestFiles: add(result, seen, f.addFileExt(".nim"))
+  when not defined(windows):
+    for f in NativeTestFilesPosix: add(result, seen, f.addFileExt(".nim"))
+  when nativeSuiteDiscovers:
+    var found: seq[string] = @[]
+    discoverNativeSuite(NativeSuiteRoot, found)
+    for f in found: add(result, seen, f)
+  sort result
+
+proc nativetests*(overwrite: bool; jobs: int) =
+  ## Run the native-backend regression set (`nativeSuiteFiles`) through
+  ## `nimony n`, `jobs` tests at a time, each in a pool worker with a cache of
+  ## its own. Requires the sibling `../nativenif` checkout (arkham/nifasm).
+  let t0 = epochTime()
+  var c = TestCounters(total: 0, failures: 0)
+  let files = nativeSuiteFiles()
+  if jobs > 1:
+    var items: seq[WorkItem] = @[]
+    for f in files: items.add WorkItem(path: f, native: true, weight: 1)
+    scheduleLongestFirst items
+    parallelTestDir(c, items, overwrite, Normal, "", jobs)
+  else:
     for f in files: nativeTestFile c, f, overwrite
-  for f in NativeTestFiles:
-    nativeTestFile c, f.addFileExt(".nim"), overwrite
   reportFailures c
   echo c.total - c.failures, " / ", c.total, " native tests successful in ", formatFloat(epochTime() - t0, ffDecimal, precision=2), "s."
   if c.failures > 0:
     quit "FAILURE: Some native tests failed."
   else:
     echo "SUCCESS."
+
+proc nativeTestFiles*(files: openArray[string]; overwrite: bool) =
+  ## The pool worker's side of `nativetests`: run the named tests, report, and
+  ## exit non-zero when one failed.
+  var c = TestCounters(total: 0, failures: 0)
+  for f in files: nativeTestFile c, f, overwrite
+  reportFailures c
+  if c.failures > 0: quit 1
 
 proc asmNifTarget*(asmFile: string): string =
   ## The target arkham compiled for, read off the `(arch …)` its asm-NIF opens
@@ -337,11 +403,7 @@ proc runNativeCodegenTests*(dir: string; overwrite: bool) =
           "exitcode " & $testProgramExitCode & "\n" & testProgramOutput
         continue
     if output.fileExists():
-      let outputSpec = readFile(output).strip
-      if outputSpec != testProgramOutput.strip:
-        if overwrite:
-          writeFile(output, testProgramOutput)
-        failure c, file, outputSpec, testProgramOutput
+      checkOutput c, file, output, testProgramOutput, testProgramExitCode, overwrite
   reportFailures c
   echo c.total - c.failures, " / ", c.total,
     " native-codegen tests successful in ",

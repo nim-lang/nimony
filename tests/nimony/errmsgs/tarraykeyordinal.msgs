@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tarraykeyordinal.nim(3, 10) Error: expected ordinal value for array index, got: string
+tests/nimony/errmsgs/tarraykeyordinal.nim(3, 18) Error: expected ordinal value for array index, got: string
+tests/nimony/errmsgs/tarraykeyordinal.nim(4, 10) Error: expected ordinal value for array index, got: float64
+tests/nimony/errmsgs/tarraykeyordinal.nim(7, 12) Error: cannot evaluate at compile time: x

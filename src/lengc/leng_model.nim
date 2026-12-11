@@ -27,7 +27,7 @@ proc skipParRi*(n: var Cursor) =
 
 template tagEnum*(c: Cursor): TagEnum = cast[TagEnum](cursorTagId(c))
 
-proc stmtKind*(c: Cursor): LengStmt {.inline.} =
+func stmtKind*(c: Cursor): LengStmt {.inline.} =
   if c.isTagLit and rawTagIsLengStmt(tagEnum(c)):
     result = cast[LengStmt](tagEnum(c))
   else:
@@ -49,13 +49,13 @@ proc pragmaKind*(c: Cursor): LengPragma {.inline.} =
   else:
     result = NoPragma
 
-proc substructureKind*(c: Cursor): LengOther {.inline.} =
+func substructureKind*(c: Cursor): LengOther {.inline.} =
   if c.isTagLit and rawTagIsLengOther(tagEnum(c)):
     result = cast[LengOther](cursorTagId(c))
   else:
     result = NoSub
 
-proc typeKind*(c: Cursor): LengType {.inline.} =
+func typeKind*(c: Cursor): LengType {.inline.} =
   if c.isTagLit:
     if rawTagIsLengType(tagEnum(c)):
       result = cast[LengType](cursorTagId(c))
@@ -66,7 +66,7 @@ proc typeKind*(c: Cursor): LengType {.inline.} =
   else:
     result = NoType
 
-proc typeQual*(c: Cursor): LengTypeQualifier {.inline.} =
+func typeQual*(c: Cursor): LengTypeQualifier {.inline.} =
   if c.isTagLit and rawTagIsLengTypeQualifier(tagEnum(c)):
     result = cast[LengTypeQualifier](cursorTagId(c))
   else:
@@ -87,7 +87,7 @@ proc callConvKind*(c: Cursor): CallConv {.inline.} =
   else:
     result = NoCallConv
 
-proc exprKind*(c: Cursor): LengExpr {.inline.} =
+func exprKind*(c: Cursor): LengExpr {.inline.} =
   if c.isTagLit:
     if rawTagIsLengExpr(tagEnum(c)):
       result = cast[LengExpr](cursorTagId(c))
@@ -105,7 +105,7 @@ const AddrKinds* = {AddrC, HaddrC}
   ## address-taken analysis that misses `haddr` would let a `var` argument slip
   ## past it — so match this set unless the difference is the point.
 
-proc symKind*(c: Cursor): LengSym {.inline.} =
+func symKind*(c: Cursor): LengSym {.inline.} =
   if c.isTagLit:
     if rawTagIsLengSym(tagEnum(c)):
       result = cast[LengSym](tagEnum(c))
@@ -114,7 +114,7 @@ proc symKind*(c: Cursor): LengSym {.inline.} =
   else:
     result = NoSym
 
-proc tracebackTypeC*(n: Cursor): Cursor =
+func tracebackTypeC*(n: Cursor): Cursor =
   assert n.typeKind in {ObjectT, UnionT, ArrayT, EnumT, ProctypeT}
   result = n
   while result.stmtKind != TypeS:
@@ -129,7 +129,7 @@ type
   TypeDecl* = object
     name*, pragmas*, body*: Cursor
 
-proc asTypeDeclImpl(n: var Cursor): TypeDecl =
+func asTypeDeclImpl(n: var Cursor): TypeDecl =
   ## Reads child positions; advances `n` past the (type) scope close.
   assert n.stmtKind == TypeS
   n.into:
@@ -140,18 +140,18 @@ proc asTypeDeclImpl(n: var Cursor): TypeDecl =
     result.body = n
     skip n  # consume body so the into-epilogue closes the scope cleanly
 
-proc asTypeDecl*(n: Cursor): TypeDecl =
+func asTypeDecl*(n: Cursor): TypeDecl =
   var n = n
   asTypeDeclImpl(n)  # local cursor is dropped on return
 
-proc takeTypeDecl*(n: var Cursor): TypeDecl =
+func takeTypeDecl*(n: var Cursor): TypeDecl =
   asTypeDeclImpl(n)  # advances `n` past the close
 
 type
   FieldDecl* = object
     name*, pragmas*, typ*: Cursor
 
-proc takeFieldDecl*(n: var Cursor): FieldDecl =
+func takeFieldDecl*(n: var Cursor): FieldDecl =
   assert n.substructureKind == FldU
   n.into:
     result = FieldDecl(name: n)
@@ -165,7 +165,7 @@ type
   ParamDecl* = object
     name*, pragmas*, typ*: Cursor
 
-proc takeParamDecl*(n: var Cursor): ParamDecl =
+func takeParamDecl*(n: var Cursor): ParamDecl =
   assert n.substructureKind == ParamU
   n.into:
     result = ParamDecl(name: n)
@@ -180,7 +180,7 @@ type
   ProcType* = object
     params*, returnType*, pragmas*: Cursor
 
-proc takeProcType*(n: var Cursor): ProcType =
+func takeProcType*(n: var Cursor): ProcType =
   if n.typeKind == ParamsT:
     # Already inside a (proc/proctype) scope; the caller entered. Read the
     # remaining sibling cursors without entering a new scope.
@@ -212,7 +212,7 @@ type
   ProcDecl* = object
     name*, params*, returnType*, pragmas*, body*: Cursor
 
-proc takeProcDecl*(n: var Cursor): ProcDecl =
+func takeProcDecl*(n: var Cursor): ProcDecl =
   assert n.stmtKind == ProcS
   n.into:
     result = ProcDecl(name: n)
@@ -230,7 +230,7 @@ type
   VarDecl* = object
     name*, pragmas*, typ*, value*: Cursor
 
-proc takeVarDecl*(n: var Cursor): VarDecl =
+func takeVarDecl*(n: var Cursor): VarDecl =
   assert n.stmtKind in {GvarS, TvarS, VarS, ConstS}
   n.into:
     result = VarDecl(name: n)

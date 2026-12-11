@@ -125,7 +125,7 @@ const
     ## phase 10% (same allocator pressure as `InlineHintBound`); 200 keeps the
     ## win and not the loss.
 
-proc hasVarargsParam(params: Cursor): bool =
+func hasVarargsParam(params: Cursor): bool =
   ## A `(varargs)` parameter cannot be bound to a `(var …)` at a splice site
   ## (the type has no size), so such procs are never inlined.
   result = false
@@ -142,7 +142,7 @@ proc hasVarargsParam(params: Cursor): bool =
           if q.typeKind == VarargsT: result = true
       skip p
 
-proc tokenCountAux(n: var Cursor): int =
+func tokenCountAux(n: var Cursor): int =
   case n.kind
   of TagLit:
     result = 1
@@ -167,16 +167,24 @@ proc tokenCountAux(n: var Cursor): int =
     result = 1
     inc n
 
-proc tokenCount(n: Cursor): int =
+func tokenCount(n: Cursor): int =
   ## Tokens in the subtree rooted at `n` (closing parens not counted — they
   ## may be virtual anyway). A stable cost measure for the policy below.
   var c = n
   result = tokenCountAux(c)
 
+proc emitsLocation(smry: Cursor): bool =
+  ## `(smry emit …)`: the body's `emit` names a location (funcsummary writes
+  ## `emit` first). Spliced, its C text would name the caller's argument.
+  var s = smry
+  inc s
+  result = s.kind == Ident and pool.strings[s.strId] == "emit"
+
 proc computeInlineInfo*(procDecl: Cursor): InlineInfo =
   ## The whole inlining policy, derived from the proc decl itself, and it is
   ## a size question only:
-  ##   - no body / `.noinline` / importc / assembler / interrupt / varargs
+  ##   - no body / `.noinline` / importc / assembler / interrupt / varargs /
+  ##     an `emit` naming a location
   ##     → BANNED, no rule may lift it;
   ##   - body ≤ `InlineTinyBound` tokens, or `.inline` and ≤ `InlineHintBound`
   ##     → inlinable;
@@ -219,7 +227,8 @@ proc computeInlineInfo*(procDecl: Cursor): InlineInfo =
         if pr.isTagLit and pr.pragmaKind == InlineP:
           hinted = true
         if pr.isTagLit and pr.pragmaKind in {NoinlineP, ImportcP, ImportcppP, ImportjsP,
-                                             AssemblerP, NakedP, InterruptP}:
+                                             AssemblerP, NakedP, InterruptP} or
+            (pr.isTagLit and pr.pragmaKind == SmryP and emitsLocation(pr)):
           # importc: the decl's `(stmts .)` "body" is a placeholder — the real
           # code is external. Splicing it deletes the call (measured: memfiles
           # inlined posix `open`'s empty shell and never called open(2)).
@@ -311,7 +320,7 @@ type
       # or mutual, would otherwise recurse forever; `prepareSplice` refuses a
       # callee in this set, and any chain longer than `MaxSpliceDepth`.
 
-proc initInlinerCtx(moduleSuffix: string; src: ptr TokenBuf;
+func initInlinerCtx(moduleSuffix: string; src: ptr TokenBuf;
                     stage: InlineStage; xnifDir: string): InlinerCtx =
   ## The stage's letter is woven into fresh local sym names (`` base`h.<n> ``,
   ## `` returnLabel`x.<n> ``), so a name shoggoth mints can never collide with
@@ -327,7 +336,7 @@ proc initInlinerCtx(moduleSuffix: string; src: ptr TokenBuf;
              foreignInfo: initTable[SymId, InlineInfo](),
              inProgress: initHashSet[SymId]())
 
-proc growthBudget(bodySize: int): int =
+func growthBudget(bodySize: int): int =
   ## How many spliced tokens a proc of `bodySize` may absorb: it may about
   ## double, and small procs get a floor so a forwarder can still swallow a
   ## couple of tiny callees.
@@ -659,7 +668,7 @@ proc isForwardedRet(bnd: Bindings; n: Cursor; targetSym: SymId): bool =
   result = n.isSymbol and not bnd.subst.hasKey(n.symId) and
     bnd.rename.getOrDefault(n.symId, n.symId) == targetSym
 
-proc peelValueConv(c: Cursor): Cursor =
+func peelValueConv(c: Cursor): Cursor =
   ## Skip the value-preserving wrappers a call site puts around an argument:
   ## `(conv T x)`, `(cast T x)`, `(suf x "T")`, `(par x)`. `copyMem(addr x, …)`
   ## arrives as `(conv (ptr (void)) (addr x))`, `sizeof(x)` as a `size_t` conv.
@@ -674,7 +683,7 @@ proc peelValueConv(c: Cursor): Cursor =
       result = t
     else: break
 
-proc isSubstitutableArg(c: Cursor): bool =
+func isSubstitutableArg(c: Cursor): bool =
   ## A literal or nullary constant — stable across the whole body, so it can be
   ## spliced at every use instead of bound to a parameter copy. (Symbol args are
   ## Not included: the inliner cannot prove the caller's variable is unmodified
@@ -709,7 +718,7 @@ proc isStableDerefArg(c: Cursor): bool =
   let s = c.childCursor
   result = s.isSymbol and pool.symIsLocal(s.symId)
 
-proc isStableAddrArg(c: Cursor): bool =
+func isStableAddrArg(c: Cursor): bool =
   ## `(haddr L)` / `(addr L)` for a bare symbol `L`. The argument is an address,
   ## and a named slot's address is a constant for the whole body — so unlike a
   ## symbol's *value* this needs no alias reasoning and holds for globals and
@@ -1831,13 +1840,13 @@ type
   CondVal = enum
     condUnknown, condFalse, condTrue
 
-proc negated(v: CondVal): CondVal =
+func negated(v: CondVal): CondVal =
   case v
   of condTrue: condFalse
   of condFalse: condTrue
   of condUnknown: condUnknown
 
-proc litSame(a, b: Cursor): CondVal =
+func litSame(a, b: Cursor): CondVal =
   ## Literal identity over the operand kinds `isSubstitutableArg` splices;
   ## anything else — including mixed literal kinds — stays `condUnknown`.
   if a.kind == IntLit and b.kind == IntLit:
@@ -1891,7 +1900,7 @@ proc condVal(n: Cursor): CondVal =
             result = (if l == condTrue or r == condTrue: condTrue else: condFalse)
   else: discard
 
-proc hasAnyDef(n: Cursor): bool =
+func hasAnyDef(n: Cursor): bool =
   ## Any SymbolDef in the subtree: a `(lab :L)` someone may jump to, or a
   ## `(var :v …)` declaration later reachable code may reference. Either
   ## makes a dead statement unsafe to drop.

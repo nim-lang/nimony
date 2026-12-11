@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/tbadconverter_call.nim(1, 1) Error: cannot attach converter to type int64
+tests/nimony/errmsgs/tbadconverter_call.nim(2, 1) Error: cannot attach converter to type int64
+tests/nimony/errmsgs/tbadconverter_call.nim(3, 1) Error: cannot attach converter to type tuple[int64, int64]
+tests/nimony/errmsgs/tbadconverter_call.nim(4, 11) Error: undeclared identifier: Foo
+tests/nimony/errmsgs/tbadconverter_call.nim(4, 1) Error: cannot attach converter to type Foo

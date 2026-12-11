@@ -3,8 +3,8 @@
 import std/syncio
 
 proc outer() =
-  proc make(x: int): proc (): int {.closure.} =
-    result = proc (): int {.closure.} = x
+  func make(x: int): proc (): int {.closure.} =
+    result = func (): int {.closure.} = x
   let a = make(1)
   let b = make(2)
   echo a(), " ", b()
@@ -14,7 +14,7 @@ proc recursive(base: int) =
   var fns: seq[proc (): int {.closure.}] = @[]
   proc visit(depth: int) {.closure.} =
     let mine = depth * 10 + base
-    fns.add(proc (): int {.closure.} = mine)
+    fns.add(func (): int {.closure.} = mine)
     if depth < 2: visit(depth + 1)
   visit(0)
   for f in fns: echo f()
@@ -22,10 +22,10 @@ recursive(1)
 
 proc twoLevels() =
   var a = 5
-  proc mid(y: int): proc (): int {.closure.} =
+  func mid(y: int): proc (): int {.closure.} =
     var b = y
-    proc inner(): int {.closure.} = a + b
-    proc sib(): int {.closure.} = inner() * 2
+    func inner(): int {.closure.} = a + b
+    func sib(): int {.closure.} = inner() * 2
     result = sib
   let p = mid(1)
   let q = mid(2)
@@ -33,11 +33,11 @@ proc twoLevels() =
   echo p(), " ", q()
 twoLevels()
 
-proc stackEnvs(): int =
+func stackEnvs(): int =
   var total = 0
-  proc step(k: int) {.closure.} =
+  func step(k: int) {.closure.} =
     var local = k
-    proc bump() {.closure.} =
+    func bump() {.closure.} =
       total += local
       inc local
     bump()
@@ -48,9 +48,9 @@ proc stackEnvs(): int =
 echo stackEnvs()
 
 proc counters() =
-  proc counter(start: int): proc (): int {.closure.} =
+  func counter(start: int): proc (): int {.closure.} =
     var n = start
-    result = proc (): int {.closure.} =
+    result = func (): int {.closure.} =
       inc n
       result = n
   let a = counter(0)
@@ -61,9 +61,9 @@ counters()
 
 proc ownAndOuter() =
   var a = 0
-  proc visit(x: int) {.closure.} =
+  func visit(x: int) {.closure.} =
     inc a
-    let f = proc (): int {.closure.} = x
+    let f = func (): int {.closure.} = x
     a += f()
   visit(5)
   visit(7)
@@ -75,7 +75,7 @@ proc iterInstances() =
   var fs: seq[proc (): int {.closure.}] = @[]
   iterator gen(x: int): int {.closure.} =
     var mine = x
-    fs.add(proc (): int {.closure.} = mine)
+    fs.add(func (): int {.closure.} = mine)
     yield 0
   let a = gen
   for _ in a(1): discard
@@ -89,7 +89,7 @@ proc iterInterleaved() =
   var fs: seq[proc (): int {.closure.}] = @[]
   iterator gen(x: int): int {.closure.} =
     var mine = x
-    fs.add(proc (): int {.closure.} = mine)
+    fs.add(func (): int {.closure.} = mine)
     yield mine
     mine = mine * 10
     yield mine
@@ -106,7 +106,7 @@ iterInterleaved()
 proc iterParamInstances() =
   var fs: seq[proc (): int {.closure.}] = @[]
   iterator gen(x: int): int {.closure.} =
-    fs.add(proc (): int {.closure.} = x)
+    fs.add(func (): int {.closure.} = x)
     yield 0
   let a = gen
   let b = gen
