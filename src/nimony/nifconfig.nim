@@ -54,6 +54,9 @@ when defined(nimony):
 const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
+proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
+  ## The OS this compiler runs on, the default target OS.
+
 const
   DefaultCC* = when defined(freebsd): "clang" else: "gcc"
     ## The compiler family selected when `--cc` is not given. The matching
@@ -271,7 +274,7 @@ proc initNifConfig*(baseDir: sink string): NifConfig =
     mm: DefaultMM,
     bits: sizeof(int)*8,
     targetCPU: platform.nameToCPU(hostCPU),
-    targetOS: platform.nameToOS(hostOS),
+    targetOS: hostOSKind(),
     # FreeBSD's base system ships clang as its only C compiler; elsewhere
     # `gcc` is either GCC or (macOS) a clang alias. `ccKey` drives
     # `defined(gcc)`/`defined(clang)`, so it needs the same default.
