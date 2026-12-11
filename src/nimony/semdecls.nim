@@ -239,6 +239,26 @@ proc isStaticSugarHead(n: Cursor): bool =
   inc head # past `at`
   result = isStaticHead(head)
 
+proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
+                          pos: TypePos; routine: SymKind; typeStart: int;
+                          info: NifLineInfo): bool =
+  ## Replaces the type at `typeStart` with an error when `t` may not be used at
+  ## `pos` (see `typeallowed`).
+  let err = checkTypeAllowed(t, pos, routine)
+  result = not cursorIsNil(err.bad)
+  if result:
+    let msg = err.msg
+    dest.shrink typeStart
+    c.buildErr dest, info, msg
+
+proc semStaticElemType(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## The element type `T` of `static[T]`: no `set` (see `typeallowed`).
+  let typeStart = dest.len
+  let info = n.info
+  discard semLocalType(c, dest, n)
+  discard reportTypeNotAllowed(c, dest, readonlyCursorAt(dest, typeStart),
+                               PosStatic, c.routine.kind, typeStart, info)
+
 proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   ## Sem the element type of a value generic parameter (`N: static[int]`). The
   ## type slot of the resulting `staticTypevar` holds the plain element type;
@@ -249,7 +269,7 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
       if not n.hasMore:
         c.buildErr dest, info, "`static` requires an explicit element type, e.g. `static[int]`"
       else:
-        discard semLocalType(c, dest, n)
+        semStaticElemType c, dest, n
   elif n.exprKind in {AtX, CmdX} and isStaticSugarHead(n):
     # the `static[T]` sugar: nifler renders it as `(at static T)`. An `AtX` whose
     # head is *not* the `static` identifier is an already-desugared element type
@@ -260,7 +280,7 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
       if not n.hasMore:
         c.buildErr dest, info, "`static` requires an explicit element type, e.g. `static[int]`"
       else:
-        discard semLocalType(c, dest, n)
+        semStaticElemType c, dest, n
         if n.hasMore:
           c.buildErr dest, info, "`static` takes a single element type"
           while n.hasMore: skip n
@@ -271,7 +291,7 @@ proc semStaticTypevarType(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
   else:
     # already desugared (re-semming a `staticTypevar` declaration): the slot
     # holds the plain element type
-    discard semLocalType(c, dest, n)
+    semStaticElemType c, dest, n
 
 func parseDefineInt(s: string; value: var int64): bool =
   ## `strutils.parseBiggestInt` already rejects everything that needs rejecting
@@ -431,18 +451,6 @@ proc addImplicitTypevars(c: var SemContext; dest: var TokenBuf; typevarsAt: int)
     tv.addSubtree tryLoadSym(c.routine.implicitTypevars[i][1]).decl
   tv.addParRi()
   dest.replace cursorAt(tv, 0), typevarsAt
-
-proc reportTypeNotAllowed(c: var SemContext; dest: var TokenBuf; t: Cursor;
-                          pos: TypePos; routine: SymKind; typeStart: int;
-                          info: NifLineInfo): bool =
-  ## Replaces the type at `typeStart` with an error when `t` may not be used at
-  ## `pos` (see `typeallowed`).
-  let err = checkTypeAllowed(t, pos, routine)
-  result = not cursorIsNil(err.bad)
-  if result:
-    let msg = err.msg
-    dest.shrink typeStart
-    c.buildErr dest, info, msg
 
 proc hasMagicPragma(n: Cursor): bool =
   ## Peeks at a routine's not yet semchecked pragmas for `magic`: its
