@@ -4,7 +4,7 @@
 ## reads too — the whole point of that list being a module of its own.
 
 import std / [syncio, os, osproc, strutils, times, algorithm, sets]
-import context, counters, compile, joined, builders, nativelist, category, parallel
+import context, counters, compile, joined, builders, nativelist, category, parallel, runner
 
 when defined(linux):
   var nativeElfShapeChecked = false
@@ -141,11 +141,7 @@ proc nativeTestFile*(c: var TestCounters; file: string; overwrite: bool) =
       "exitcode 0\n" & testProgramOutput
     return
   if output.fileExists():
-    let outputSpec = readFile(output).strip
-    if outputSpec != testProgramOutput.strip:
-      if overwrite:
-        writeFile(output, testProgramOutput)
-      failure c, file, outputSpec, testProgramOutput
+    checkOutput c, file, output, testProgramOutput, testProgramExitCode, overwrite
 
 proc nativeValgrindTestFile*(c: var TestCounters; file: string) =
   ## One native test built with `-d:valgrind` and run under memcheck.
@@ -407,11 +403,7 @@ proc runNativeCodegenTests*(dir: string; overwrite: bool) =
           "exitcode " & $testProgramExitCode & "\n" & testProgramOutput
         continue
     if output.fileExists():
-      let outputSpec = readFile(output).strip
-      if outputSpec != testProgramOutput.strip:
-        if overwrite:
-          writeFile(output, testProgramOutput)
-        failure c, file, outputSpec, testProgramOutput
+      checkOutput c, file, output, testProgramOutput, testProgramExitCode, overwrite
   reportFailures c
   echo c.total - c.failures, " / ", c.total,
     " native-codegen tests successful in ",
