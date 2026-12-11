@@ -1783,6 +1783,11 @@ proc trySpliceCond(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor): int =
   # Body must reduce to a single returned expression `result = X`.
   var retVal = default(Cursor)
   if not effectiveReturnExpr(site.pd.body, retVal): return 0
+  # An `X` that is itself a call would land inside the guard, where no splice
+  # position reaches it: a forwarder to an inlinable proc (`isValid(li)` =
+  # `isValid(li.file)`) then stays a call for good. Leave it to `spVarInit`,
+  # whose splice is walked again.
+  if retVal.isTagLit and retVal.stmtKind == CallS: return 0
 
   # Bind params; require *every* param substitutable so the whole inline
   # collapses to `X` with no `(var :p = arg)` prologue to emit before the if.
