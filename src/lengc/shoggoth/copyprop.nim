@@ -177,6 +177,14 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
           while n.hasMore:
             skip n
             result = false
+      of AddC, SubC, MulC:
+        # `a[ai + j]`: an index computed from slot values by arithmetic that
+        # cannot fault reads no memory either. `(op T a b)`.
+        result = true
+        n.into:
+          if n.hasMore: skip n                    # the type
+          while n.hasMore:
+            if not spine(n, deps): result = false
       else:
         skip n
         result = false
@@ -390,6 +398,36 @@ proc keepsScaledAddress(c: Context; dest: SymId; src: Cursor): bool =
   let t = navigateToObjectBody(c.m[], c.pointees.getOrDefault(dest))
   result = t.kind == TagLit and t.typeKind in {ObjectT, UnionT, ArrayT}
 
+proc isAffineValue(c: Cursor; deps: var seq[SymId]): bool =
+  ## `(add T x y)` / `(sub T x y)` / `(mul T x y)` over symbols and integer
+  ## literals, nested: an index like `ai + j`. Its value depends on slot values
+  ## alone and evaluating it cannot fault.
+  proc walk(n: var Cursor; deps: var seq[SymId]): bool =
+    case n.kind
+    of Symbol:
+      deps.add symId(n)
+      skip n
+      result = true
+    of IntLit, UIntLit:
+      skip n
+      result = true
+    of TagLit:
+      if n.exprKind in {AddC, SubC, MulC}:
+        result = true
+        n.into:
+          if n.hasMore: skip n                    # the type
+          while n.hasMore:
+            if not walk(n, deps): result = false
+      else:
+        skip n
+        result = false
+    else:
+      inc n
+      result = false
+  if c.kind != TagLit: return false
+  var n = c
+  result = walk(n, deps)
+
 proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
   ## Record that `dest` now holds `src`'s value. A leaf literal is snapshotted
   ## (survives a later write to a symbol that happened to hold the same bits);
@@ -421,7 +459,9 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
     # into `(deref p)` re-forms `(deref (haddr LVAL))`, which the rewrite
     # engine's `deref_addr` rule then folds back to the plain lvalue.
     var deps: seq[SymId] = @[]
-    if isStableAddrExpr(src, deps) and not keepsScaledAddress(c, dest, src):
+    if (isStableAddrExpr(src, deps) and not keepsScaledAddress(c, dest, src)) or
+        (c.useCount.getOrDefault(dest) - c.asgnTargets.getOrDefault(dest) == 1 and
+         isAffineValue(src, deps)):
       var ok = true
       for d in deps:
         if not c.isEligible(d):
@@ -1642,6 +1682,46 @@ when isMainModule:
       "(asgn (deref p.0.M) 1))",
       "(stmts (var :q.0.M . . (call f.0.M)) " &
       "(asgn (deref (haddr (deref q.0.M))) 1))")
+
+  block addr_snapshot_affine_index:
+    # `a[ai + j]` through the inlined accessor: an index computed from slot
+    # values by `add` is as stable as a bare symbol, so the pointer temp folds.
+    chk(
+      "(stmts (var :a.0.M . . (call f.0.M)) " &
+      "(var :ai.0.M . (i 64) (call g.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :p.0.M . (ptr (f 64)) " &
+      "(haddr (pat (dot a.0.M data.0.M 0) (add (i 64) ai.0.M j.0.M)))) " &
+      "(call use.0.M (deref p.0.M)))",
+      "(stmts (var :a.0.M . . (call f.0.M)) " &
+      "(var :ai.0.M . (i 64) (call g.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(call use.0.M (deref " &
+      "(haddr (pat (dot a.0.M data.0.M 0) (add (i 64) ai.0.M j.0.M))))))")
+
+  block affine_value_single_use_forwarded:
+    # The index parameter of an inlined `[]=`: bound to a temp because the
+    # body writes through a pointer, read once. Forwarding it is what lets
+    # `induction_variables` see `ai + j` on the store as well as on the load.
+    chk(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1))",
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(asgn (pat p.0.M (add (i 64) ai.0.M j.0.M)) 1))")
+
+  block affine_value_two_uses_kept:
+    # Read twice: forwarding would compute the sum twice.
+    assertUnchanged(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block affine_value_operand_write_blocks:
+    # An operand changes between the binding and the use.
+    assertUnchanged(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn j.0.M (call g.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1))")
 
   block inlined_callee_with_early_returns:
     # This is the miscompile the literal snapshots were disabled for. An inlined callee
