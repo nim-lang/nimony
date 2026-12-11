@@ -253,6 +253,12 @@ type
       ## reaching one of them again through aliases is an illegal recursion.
     instantiatedProcs*: Table[(SymId, string), SymId]
     thisModuleSuffix*: string
+    typeofLoop*: int
+      ## > 0 while `typeof` checks a `for` statement: like Nim, its type is
+      ## that of the expression its body ends in (`collect`'s element type).
+      ## A statement with a value records it in `typeofLoopLeaf` instead of
+      ## failing for not being discarded.
+    typeofLoopLeaf*: TypeCursor
     visOwner*: seq[VisOwner]
       ## Stack of expansions currently being semchecked. Private field
       ## visibility must be judged against the module the accessing code was

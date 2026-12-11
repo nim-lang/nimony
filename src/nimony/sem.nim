@@ -703,6 +703,11 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
+  elif c.typeofLoop > 0:
+    # the value of a `for` loop inside `typeof`: the last one counts
+    var leaf = createTokenBuf(8)
+    leaf.addSubtree it.typ
+    c.typeofLoopLeaf = typeToCursor(c, leaf, 0)
   else:
     # analyze the expression that was just produced:
     var ex = cursorAt(dest, exPos)
@@ -2048,6 +2053,20 @@ proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; i
       widenSealed(dest, paramsAt, dest.len - before)
 include semtypes
 
+proc endsInLoop(n: Cursor): bool =
+  ## `for …`, or a statement list that ends in one: a macro's `body: untyped`
+  ## block, as Nim's `collect` passes it to `typeof`.
+  case n.stmtKind
+  of ForS: result = true
+  of StmtsS:
+    result = false
+    var x = n
+    x.into:
+      while x.hasMore:
+        result = endsInLoop(x)
+        skip x
+  else: result = false
+
 proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let beforeExpr = dest.len
   let typeofStart = it.n
@@ -2079,7 +2098,18 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
   # the operand is never emitted, so it keeps no declaration
   openShadowScope(c.currentScope)
+  # `typeof(for x in xs: f(x))` is the type of `f(x)`, as in Nim: what
+  # `collect` needs to name the element type of the container it fills.
+  let isLoop = endsInLoop(it.n)
+  let oldLeaf = c.typeofLoopLeaf
+  if isLoop:
+    inc c.typeofLoop
+    c.typeofLoopLeaf = c.types.voidType
   semExpr c, dest, it, semFlags
+  if isLoop:
+    dec c.typeofLoop
+    it.typ = c.typeofLoopLeaf
+    c.typeofLoopLeaf = oldLeaf
   rollbackShadowScope(c.currentScope)
   var t = it.typ
   if t.typeKind == TypedescT: inc t

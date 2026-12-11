@@ -43,11 +43,10 @@ macro collect(body: untyped): untyped =
       result = newCall(newDotExpr(res, ident("add")), [n])
 
   let res: NimNode = ident("collectResult")
-  # NOTE: a real `collect` would use `typeof(<leaf>)` for the seq's element
-  # type, but Nim's trick relies on bidirectional type inference (Nim 2 lets
-  # `newSeq[empty]` adopt T from the first `add(…)`). Until Nimony has the
-  # equivalent, we hardcode the element type to `int`. Matches the test.
-  let seqType = newTree(nnkBracketExpr, [ident("seq"), ident("int")])
+  # As in Nim: the element type is `typeof` of the loop itself, which is the
+  # type of the expression its body ends in (#3234).
+  let seqType = newTree(nnkBracketExpr,
+    [ident("seq"), newCall(ident("typeof"), [copyNimTree(body)])])
   let initEmpty = newTree(nnkPrefix, [ident("@"), newTree(nnkBracket, [])])
   let varDecl = newTree(nnkVarSection,
     [newTree(nnkIdentDefs, [res, seqType, initEmpty])])
@@ -63,4 +62,10 @@ assert nums[0] == 0
 assert nums[1] == 2
 assert nums[2] == 4
 assert nums[3] == 6
+
+block: # `collectResult` is not hygienic
+  let names = collect:
+    for i in 1..2:
+      "n" & $i
+  assert names == @["n1", "n2"]
 echo "collect ok: ", nums.len, " items"
