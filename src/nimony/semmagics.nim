@@ -25,7 +25,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import nimony_model, builtintypes, decls, asthelpers, programs, sigmatch,
   nifconfig, typeprops, semdata, sembasics, semchecks, derefs,
-  renderer, langmodes, semimport, typeallowed
+  renderer, langmodes, semimport, typeallowed, semos
 
 # --- thin shims forwarding into the sem core via SemContext callbacks ---
 
@@ -353,6 +353,18 @@ proc semBindSymName*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   if resolved.len == 0:
     c.buildErr dest, info, "bindSym: cannot resolve '" & nameStr & "' to a symbol", orig
     return
+  if resolved.len > 1:
+    # The plugin's scope also holds what only the plugin imports, such as
+    # nifcore's `skip` next to parseutils' `skip`. The program can refer to
+    # none of it: its build never builds those modules. Keep only the
+    # candidates that join the program, when there are any.
+    let program = programModules(getFile(info), c.g.config)
+    let systemSuffix = moduleSuffix(stdlibFile("std/system.nim"), c.g.config)
+    var inProgram: seq[SymId] = @[]
+    for s in resolved:
+      let m = pool.symModule(s)
+      if m == systemSuffix or m in program: inProgram.add s
+    if inProgram.len > 0: resolved = inProgram
 
   let forceOpen = ruleName == "brForceOpen"
   var nifText = ""
