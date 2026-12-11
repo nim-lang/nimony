@@ -2269,18 +2269,22 @@ proc markHasView(c: var SemContext; dest: var TokenBuf; declStart, typeStart: in
   newPragmas.addParRi()
   dest.replace cursorAt(newPragmas, 0), pragmasPos
 
-proc isEarlyCheckedConcept(c: var SemContext; s: SymId): bool =
+proc isEarlyCheckedType(c: var SemContext; s: SymId): bool =
+  ## Checked ahead of its in-order visit by `tryTypeObjectEarly`.
   c.phase == SemcheckSignatures and prog.mem.hasKey(s) and
     prog.mem[s].phase >= SemcheckSignatures and
     readonlyCursorAt(prog.mem[s].buffer, 0).stmtKind == TypeS and
-    asTypeDecl(readonlyCursorAt(prog.mem[s].buffer, 0)).body.typeKind == ConceptT
+    asTypeDecl(readonlyCursorAt(prog.mem[s].buffer, 0)).body.typeKind in {ConceptT, ObjectT}
 
 proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let nameCursor = n.childCursor
-  if nameCursor.kind == SymbolDef and isEarlyCheckedConcept(c, nameCursor.symId):
+  if nameCursor.kind == SymbolDef and isEarlyCheckedType(c, nameCursor.symId):
     # a concept that a child declared earlier in the section inherits from was
-    # checked then; checking it again would declare a second `Self`
+    # checked then; checking it again would declare a second `Self`. Likewise
+    # an object used earlier (`object of Base`, a generic instantiated before
+    # its declaration): a second check of a sum type would synthesize a second
+    # discriminator and second branch constructors (nimony#3427)
     dest.add prog.mem[nameCursor.symId].buffer
     skip n
     return
