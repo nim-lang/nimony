@@ -653,6 +653,18 @@ proc pluginProgramImports*(plugin: string; config: NifConfig): seq[string] =
   for path in resolvedImports(plugin, config, allResolve):
     discard resolvedImports(path, config, allResolve)
     if allResolve: result.add path
+proc programModules*(plugin: string; config: NifConfig): HashSet[string] =
+  ## The module suffixes of everything `plugin`'s program imports bring into
+  ## its user's program: those imports and, transitively, theirs. `when`
+  ## conditions are not evaluated, so this may say too much, never too little.
+  result = initHashSet[string]()
+  var todo = pluginProgramImports(plugin, config)
+  while todo.len > 0:
+    let f = todo.pop()
+    if not result.containsOrIncl(moduleSuffix(f, config)):
+      var allResolve = true
+      todo.add resolvedImports(f, config, allResolve)
+
 proc getFile*(info: NifLineInfo): string =
   let fid = info.file
   if fid.isValid:
