@@ -813,8 +813,21 @@ type
       ## offsets this process holds, with the number of running jobs on
       ## each: POSIX locks belong to the process, so two colliding jobs of
       ## ours share one, and only the last of them may release it
+    key: string
+      ## names `file` in `HeldEnv`: the hash of its absolute path
+    ancestors: HashSet[int64]
+      ## offsets of `file` that the builds this one runs inside hold for
+      ## the job that (indirectly) started us: they come free only once we
+      ## are done, so needing one is a cycle, not a wait (#3321)
+    inherited: string   ## `HeldEnv` as we got it, extended for our jobs
 
-const LockSlots = 1'i64 shl 30
+const
+  LockSlots = 1'i64 shl 30
+  HeldEnv = "NIFMAKE_HELD"
+    ## The lock bytes a job's ancestors hold, as `<key>.<offset>` entries
+    ## separated by `,`. A job inherits its nifmake's own and adds the bytes
+    ## of its node: a nested build that a job starts (a plugin compiled on
+    ## demand, compile-time evaluation) finds there what it must not wait for.
 
 when defined(windows):
   proc lockFileEx(hFile: Handle; flags, reserved, bytesLow, bytesHigh: DWORD;
@@ -825,9 +838,33 @@ when defined(windows):
     stdcall, dynlib: "kernel32", importc: "UnlockFileEx".}
 
 proc openNodeLocks(path: string): NodeLocks =
-  result = NodeLocks(file: nil, held: initTable[int64, int]())
+  result = NodeLocks(file: nil, held: initTable[int64, int](),
+                     key: $cast[uint](hash(absolutePath(path))),
+                     ancestors: initHashSet[int64](),
+                     inherited: getEnv(HeldEnv))
   if not open(result.file, path, fmAppend):
     quit "nifmake: cannot open the lock file " & path
+  for entry in result.inherited.split(','):
+    let dot = entry.find('.')
+    if dot > 0 and entry.substr(0, dot-1) == result.key:
+      try:
+        result.ancestors.incl parseBiggestInt(entry.substr(dot+1))
+      except ValueError:
+        discard "not ours to judge: leave it to the build that wrote it"
+
+proc heldByAncestor(l: NodeLocks; offs: openArray[int64]): bool =
+  result = false
+  for off in offs:
+    if off in l.ancestors: return true
+
+proc jobHeldEnv(l: NodeLocks; offs: openArray[int64]): string =
+  ## `HeldEnv` for a job that holds `offs`.
+  result = l.inherited
+  for off in offs:
+    if result.len > 0: result.add ','
+    result.add l.key
+    result.add '.'
+    result.add $off
 
 proc lockOffsets(node: Node): seq[int64] =
   ## Every build names the same output by the same absolute path. Two nodes
@@ -948,6 +985,19 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
         # Bumping writes the outputs' mtimes: it needs the lock as much as a run.
         lockOffs = lockOffsets(node[])
         if not locks.tryAcquireAll(lockOffs):
+          if locks.heldByAncestor(lockOffs):
+            # Waiting would never end: the holder waits for us. A nested
+            # build that needs what the job that started it is building is
+            # a cycle, typically a plugin whose own build runs the plugin.
+            if prog.active:
+              stdout.write "\n"
+              stdout.flushFile()
+            stderr.writeLine "nifmake: cannot build " & node.outputs.join(", ") &
+              ": a build this one runs inside is building it, and waits for" &
+              " this one to finish. A plugin that is needed to build itself?"
+            aborted = true
+            inc sched.done
+            continue
           busy.add nodeId
           continue
         # The build that held it may have just built it.
@@ -974,9 +1024,16 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
         # out newer than the stamp.
         let stamp = inputStamp(sc, dag, node[])
         let before = outputMtimes(sc, node[])
+        if lockOffs.len > 0:
+          # The child inherits our environment: what it must not wait for.
+          putEnv(HeldEnv, locks.jobHeldEnv(lockOffs))
+        let process = startProcess(expandedCmd,
+                                   options = {poStdErrToStdOut, poParentStreams, poEvalCommand})
+        if lockOffs.len > 0:
+          if locks.inherited.len > 0: putEnv(HeldEnv, locks.inherited)
+          else: delEnv(HeldEnv)
         pool.add RunningJob(
-          process: startProcess(expandedCmd,
-                                options = {poStdErrToStdOut, poParentStreams, poEvalCommand}),
+          process: process,
           nodeId: nodeId,
           command: expandedCmd,
           cmdName: dag.commands[node.cmdIdx].name,
@@ -1465,8 +1522,8 @@ proc main() =
     if lockFile.len > 0:
       # Outputs that other builds share, see `NodeLocks`. A nested build that
       # one of our commands starts (Nimony's compile-time evaluation) takes
-      # the locks of its own nodes; it never needs the node whose command
-      # started it, so it never waits for us.
+      # the locks of its own nodes. Should it need the node whose command
+      # started it, it fails instead of waiting for us: see `HeldEnv`.
       if {Force, Rerun} * opt == {} and not anyStale(dag): return
       locks = openNodeLocks(lockFile)
     if Profile in opt or Report in opt:
