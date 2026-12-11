@@ -217,7 +217,7 @@ The frontend key (`deps.addFrontendKey`, plus `--compat`, `--noSystem` and
 of the compiler (the boot stages) make different artifacts. The root is
 `<user cache dir>/nimony/stdlib`, or the directory `--stdcache:DIR` names;
 every build the build starts (a compile-time evaluation's program, a plugin,
-a macro's host) keeps its stdlib under the same root (`--stdcacheroot`), in
+a macro's host) keeps its stdlib under the same root (passed on as `--stdcache`), in
 the directory of its own options. The objects of `.compile` pragmas are shared
 in `<root>/nimcache_static/` when `--stdcache` gives the root. Within one bin
 dir, the tools themselves are inputs of the stdlib's nodes: a rebuilt
@@ -248,8 +248,9 @@ at once hexed the module they both import into the same `.x.nif`. The
 program's stdlib is in the stdlib cache, under its lock, except for a stdlib
 module's evaluation: that runs under the lock its ancestor holds, while the
 ancestor goes on semchecking other stdlib modules, among them
-`std/writenif`'s imports. Such a program's stdlib is under `M.eval/` too
-(`--stdcache` as its root), which only the evaluating module's nimsem writes.
+`std/writenif`'s imports. Such a program's stdlib is in `M.eval/` itself
+(`--stdcachedir`), which only the evaluating module's nimsem writes; its own
+sub-builds keep the user's root (`--stdcache`).
 
 Builds started from any directory share the stdlib cache, so nothing in it
 depends on the directory a build was started from:
@@ -275,7 +276,7 @@ depends on the directory a build was started from:
   older one left relative to its build's directory.
 
 nimsem and hexer find a module in the
-stdlib cache first (`programs.suffixToNif`, `--stdcache`), then next to the
+stdlib cache first (`programs.suffixToNif`, `--stdcachedir`), then next to the
 main module.
 
 ## Known cost: the optimizer

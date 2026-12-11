@@ -175,18 +175,17 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     config.evaluating.incl val
     forwardArgHost = false
   of "stdcache":
-    # deps.nim passes nimsem and hexer the directory of the build's own
-    # options. Given to the driver it is the root under which every option
-    # set's directory lives (`deps.buildGraph`). Never forwarded: a
-    # sub-compile's options need not be the outer build's.
-    config.stdcachePath = val
+    # the root of the stdlib caches (`deps.stdCacheDir`); empty = the default
+    # one. Never forwarded: forwarded args are split at spaces, so each
+    # sub-compile gets it quoted (`semos.stdcacheArg`).
+    config.stdcacheRoot = if val.len > 0: (try: absolutePath(val) except: val) else: ""
     forwardArg = false
     forwardArgHost = false
-  of "stdcacheroot":
-    # internal: `--stdcache`'s root, which every sub-compile builds under.
-    # Passed on quoted (`semos.stdcacheRootArg`): forwarded args are split
-    # at spaces.
-    config.stdcacheRoot = val
+  of "stdcachedir":
+    # internal: deps.nim passes nimsem and shoggoth the directory of the
+    # build's own options. Never forwarded: a sub-compile's options need not
+    # be the outer build's.
+    config.stdcachePath = val
     forwardArg = false
     forwardArgHost = false
   of "out", "o":

@@ -804,7 +804,7 @@ proc incrementalTests*() =
       discard runCwd("cwd-compile-other", cwdDirs[0], "-d:useMimalloc", "-mi")
     # A `const`'s program, a macro's host and a `{.plugin.}` build their
     # stdlib under the root too, each in its options' directory (llms#92):
-    # each one's build files pass nimsem a `--stdcache` in it.
+    # each one's build files pass nimsem a `--stdcachedir` in it.
     writeFile cwdRoot / "cwdeval.nim", "import std/[syncio, macros, typetraits]\n" &
       "proc three(): int = 1 + 2\nconst c = three()\nmacro m(a: untyped): untyped = a\n" &
       "type D = distinct int\nif m(c) == 3 and $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
@@ -814,9 +814,9 @@ proc incrementalTests*() =
         let f = cwdRoot / rel
         if rel.endsWith(".build.nif") and ("-eval" in rel) and
             (".eval" in rel or ".host" in rel or "_d" in rel):
-          for arg in readFile(f).split("\"--stdcache\\3A")[1..^1]:  # NIF escapes `:`
+          for arg in readFile(f).split("\"--stdcachedir\\3A")[1..^1]:  # NIF escapes `:`
             let dir = arg.split('"')[0]
-            expect "stdcache-eval" in dir, "cwd-eval: " & f & " has --stdcache:" & dir
+            expect "stdcache-eval" in dir, "cwd-eval: " & f & " has --stdcachedir:" & dir
             for kind in [".eval", ".host", "_d"]:
               if kind in rel and kind notin subBuilds: subBuilds.add kind
       expect subBuilds.len == 3, "cwd-eval: build files of " & $subBuilds &

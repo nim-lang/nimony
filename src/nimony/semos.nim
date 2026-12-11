@@ -190,10 +190,10 @@ func joinPath*(head, tail: string): string = head / tail
 proc exec*(cmd: string) =
   if execShellCmd(cmd) != 0: quit("FAILURE: " & cmd)
 
-func stdcacheRootArg*(root: string): string =
-  ## `--stdcacheroot` for a sub-compile, so that it builds its stdlib under
-  ## the root `--stdcache` gave (`deps.stdCacheDir`).
-  if root.len > 0: " --stdcacheroot:" & quoteShell(root) else: ""
+func stdcacheArg*(root: string): string =
+  ## `--stdcache` for a sub-compile, so that it builds its stdlib under the
+  ## same root (`deps.stdCacheDir`).
+  if root.len > 0: " --stdcache:" & quoteShell(root) else: ""
 
 func shellArgs*(args: string): string =
   ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
@@ -727,7 +727,7 @@ proc pluginCompileCmd(config: NifConfig; cacheDir: string): string =
     if config.isDefined(d):
       result.add " -d:"
       result.add d
-  result.add stdcacheRootArg(config.stdcacheRoot)
+  result.add stdcacheArg(config.stdcacheRoot)
   # A job cap chosen for a small machine must hold inside the sub-compile too.
   if config.parallelBuild > 0:
     result.add " --parallelBuild:"
@@ -1102,8 +1102,8 @@ proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; 
   var compileCmd = quoteShell(nimonyExe) & shellArgs(commandLineArgs) &
     " --nimcache:" & quoteShell(nimcachePath)
   if stdcachePath.len > 0:
-    compileCmd.add " --stdcache:" & quoteShell(stdcachePath)
-  compileCmd.add stdcacheRootArg(stdcacheRoot)
+    compileCmd.add " --stdcachedir:" & quoteShell(stdcachePath)
+  compileCmd.add stdcacheArg(stdcacheRoot)
   compileCmd.add " -o:"
   compileCmd.add quoteShell(exeAbs)
   compileCmd.add " s " & quoteShell(file)

@@ -970,7 +970,7 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ##
   ## The nimcache is `nimcache`, whatever `commandLineArgs` says: the stdlib's
   ## part of the graph runs in the stdlib cache. Every part learns where that
-  ## is (`--stdcache`), and under which root the sub-builds' are (`--stdcacheroot`).
+  ## is (`--stdcachedir`), and under which root the sub-builds' are (`--stdcache`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
     let baseArg = "--base:" & quoteShell(config.baseDir)
@@ -983,9 +983,9 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
       seen.add arg
   b.addStrLit "--nimcache:" & nimcache
   if config.stdcachePath.len > 0:
-    b.addStrLit "--stdcache:" & config.stdcachePath
+    b.addStrLit "--stdcachedir:" & config.stdcachePath
   if config.stdcacheRoot.len > 0:
-    b.addStrLit "--stdcacheroot:" & config.stdcacheRoot
+    b.addStrLit "--stdcache:" & config.stdcacheRoot
 
 proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; shared = false;
                      name = "nifler") =
@@ -1020,7 +1020,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
     if cycles: b.addStrLit "--cycles"
-    if stdcache.len > 0: b.addStrLit "--stdcache:" & stdcache
+    if stdcache.len > 0: b.addStrLit "--stdcachedir:" & stdcache
     # Forward the active check modes so nifcgen injects only the requested
     # runtime checks (e.g. `--boundchecks:off` ⇒ no `nimUcheckB` in `(at …)`).
     # A bare `--flags` means "no checks" (e.g. `-d:danger`): with a trailing
@@ -2423,7 +2423,7 @@ proc execBackend(cmd, memoPath, memo: string; changed: bool) =
   exec cmd
   if changed: onRaiseQuit writeFile(memoPath, memo)
 
-proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
+proc stdCacheDir*(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
   ## The stdlib's cache for builds with `config`'s frontend key:
   ## `<cache>/stdlib/<toolchain root>/<bin dir>/<key>`, `<cache>/stdlib` being
   ## `--stdcache`'s root when one is given. One per toolchain
@@ -2448,13 +2448,6 @@ proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
   let base = if config.stdcacheRoot.len > 0: config.stdcacheRoot
              else: getCacheDir("nimony") / "stdlib"
   result = base / uhashBase36(root) / bin / uhashBase36(b.extract())
-
-proc stdcacheAsRoot*(config: var NifConfig; moduleFlags: set[ModuleFlag]) =
-  ## `--stdcache:DIR` is a root like the default one: each option set's cache
-  ## is in it, the sub-builds' (`--stdcacheroot`) too.
-  if config.stdcachePath.len > 0:
-    config.stdcacheRoot = onRaiseQuit(absolutePath(config.stdcachePath))
-    config.stdcachePath = stdCacheDir(config, moduleFlags)
 
 proc checkStdImports(c: DepContext) =
   ## A stdlib module importing one that is not: its `.s.nif`, shared by every
@@ -2725,10 +2718,9 @@ proc buildGraph*(config: sink NifConfig; project: string;
       quoteShell(cfgNif)
     parseNifConfig cfgNif, config
 
-  stdcacheAsRoot config, moduleFlags
-  if cmd != DoDoc and config.stdcachePath.len == 0:
-    # `nimony doc` keeps everything in its own nimcache: its `.pc.nif`/
-    # `.sc.nif` carry the comments, which no other build wants.
+  if config.stdcachePath.len == 0 and (cmd != DoDoc or config.stdcacheRoot.len > 0):
+    # Without `--stdcache`, `nimony doc` keeps everything in its own nimcache:
+    # its `.pc.nif`/`.sc.nif` carry the comments, which no other build wants.
     config.stdcachePath = stdCacheDir(config, moduleFlags)
   if config.stdcachePath.len > 0:
     onRaiseQuit createDir(path(config.stdcachePath))
