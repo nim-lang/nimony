@@ -4437,14 +4437,14 @@ proc undelayableResult(c: var SemContext; dest: var TokenBuf; fn: Cursor): strin
   elif hasPragma(r.pragmas, RaisesP):
     result = "is `.raises`, but nothing can receive the error"
 
-proc isNonPassiveRoutine(c: var SemContext; dest: var TokenBuf; fn: Cursor): bool =
-  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` routine
-  ## has one: anything else crashes the backend over a missing frame type.
-  result = false
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status == LacksNothing and isRoutine(res.decl.symKind):
-    result = not hasPragma(asRoutine(res.decl, SkipExclBody).pragmas, PassiveP)
+proc isPassiveCallee(c: var SemContext; fn: Cursor): bool =
+  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` callee
+  ## has one: its type says so, for a routine and a proc variable alike.
+  if not fn.isSymbol: return true
+  var buf = createTokenBuf(16)
+  var callee = Item(n: fn, typ: c.types.autoType)
+  semExpr c, buf, callee
+  result = procHasPragma(callee.typ, PassiveP)
 
 proc delayNonPassiveErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; fn: Cursor) =
   buildErr c, dest, info,
@@ -4482,7 +4482,7 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(it.n)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if isNonPassiveRoutine(c, dest, fn):
+    if not isPassiveCallee(c, fn):
       delayNonPassiveErr c, dest, info, fn
       it.n = delayStart; skip it.n
     elif not cursorIsNil(escaping.name):
@@ -4516,7 +4516,7 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(semmed)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if isNonPassiveRoutine(c, dest, fn):
+    if not isPassiveCallee(c, fn):
       delayNonPassiveErr c, dest, info, fn
     elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
