@@ -2192,16 +2192,27 @@ proc emitMovRipPlaceholder*(dest: var Buffer; reg: Register; bits: int;
   ##
   ## So this MUST be exactly SEVEN bytes, and that is the whole reason for the shape
   ## below: a 32-bit access carries a REX prefix (0x40) it does not otherwise need, so
-  ## that it is the same length as the 64-bit form. 8- and 16-bit accesses cannot be
-  ## made to fit — `movzx`/`movsx` take a two-byte opcode and a 16-bit `mov` takes an
-  ## operand-size prefix, both landing at 8 — so the caller refuses them and the
-  ## address-then-deref form covers those.
+  ## that it is the same length as the 64-bit form. An 8-bit store fits the same way
+  ## (`0x88` under the pad REX), and an 8-bit unsigned load fits WITHOUT a REX
+  ## (`0F B6` movzx: two-byte opcode, no prefix — 7 bytes, but only for low
+  ## registers, whose extension needs no REX.R/B; a signed 8-bit load would need
+  ## `movsbq`'s REX.W and lands at 8). 16-bit accesses cannot be made to fit — an
+  ## operand-size prefix lands at 8 — so the caller refuses those and the
+  ## address-then-deref form covers them.
   result = dest.data.getCurrentPosition()
+  if isLoad and bits == 8:
+    # MOVZX r32, m8: no REX (the caller refuses high registers, whose REX
+    # would make this 8 bytes) — disp32 still lands at +3, RIP at +7.
+    dest.data.add(0x0F'u8)
+    dest.data.add(0xB6'u8)
+    dest.data.add(encodeModRM(amIndirect, int(reg), 5))
+    dest.data.addt32(0)                         # placeholder disp32, patched in writeElf
+    return
   var rex = RexPrefix(w: bits >= 64 or (isLoad and bits == 32 and signed))
   if needsRex(reg): rex.r = true
   dest.data.add(encodeRex(rex))                 # ALWAYS emitted: the 7-byte pad
   dest.data.add(
-    if not isLoad: 0x89'u8                      # MOV r/m, r   (sized by REX.W)
+    if not isLoad: (if bits == 8: 0x88'u8 else: 0x89'u8) # MOV r/m8|r64, r
     elif bits == 32 and signed: 0x63'u8         # MOVSXD r64, r/m32
     else: 0x8B'u8)                              # MOV r, r/m
   dest.data.add(encodeModRM(amIndirect, int(reg), 5)) # Mod=00, RM=101 → RIP-relative

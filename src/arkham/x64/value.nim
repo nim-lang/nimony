@@ -170,7 +170,7 @@ proc scalarMemMov(g: var CodeGen; loc: Location; reg: Reg; load: bool) =
         if load: (g.emReg reg; g.ab.sym loc.name)
         else:    (g.ab.sym loc.name; g.emReg reg)
   of Glob:
-    if g.globalFoldsIntoAccess(loc.name):
+    if g.globalFoldsIntoAccess(loc.name, load, reg):
       # The address folds INTO the access: one RIP-relative `mov` instead of an
       # `(lea T &g)` and a `(mov D (mem T))`, and no staging register at all — which
       # is the half that matters inside an address computation that has already spent
@@ -2124,7 +2124,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
           g.ab.sym dst.name
           g.emReg v.r
     of Glob:                                             # &g into a transient, then store
-      if g.globalFoldsIntoAccess(dst.name):
+      if g.globalFoldsIntoAccess(dst.name, false, v.r):
         g.ab.tree GstoreX64: (g.emReg v.r; g.ab.sym g.prog.gvarRefName(dst.name))
         if glbStaging != NoReg: g.giveBack glbStaging
         elif v.isTemp: g.unbindTemp(v.r)

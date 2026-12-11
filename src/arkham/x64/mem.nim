@@ -227,22 +227,30 @@ proc emGlobalAddr*(g: var CodeGen; dest: Reg; name: SymId) =
   ## because x86-64 cannot combine RIP-relative addressing with an index.
   g.ab.tree LeaX64: (g.emReg dest; g.ab.sym g.prog.gvarRefName(name))
 
-proc globalFoldsIntoAccess*(g: var CodeGen; name: SymId): bool =
+proc globalFoldsIntoAccess*(g: var CodeGen; name: SymId; load: bool;
+                            reg: Reg): bool =
   ## Does this global's ADDRESS fold into the instruction that accesses it — the
   ## `(gload …)`/`(gstore …)` rows — instead of needing an `(lea …)` of its own?
   ##
   ## Two conditions. It must be a real `.bss`/`.data` gvar rather than a rodata
   ## `const` label (`globalIsGvarSlot`, shared with the AArch64 fold), and its scalar
-  ## access must be 4 or 8 bytes wide: nifasm encodes the fold as a RIP-relative `mov`
-  ## that has to be exactly the 7 bytes the gvar patcher assumes, and 8-/16-bit loads
-  ## (a `movzx`/`movsx`, or an operand-size prefix) do not fit. A float global does not
-  ## take this path at all — `floatMemMov` owns those.
+  ## access must be 1, 4 or 8 bytes wide: nifasm encodes the fold as a RIP-relative
+  ## `mov` that has to be exactly the 7 bytes the gvar patcher assumes — a 1-byte
+  ## store fits under the pad REX for any register, and a 1-byte load fits as a
+  ## REX-less `movzx` only for low registers (R8–R15 would need REX.R/B and land
+  ## at 8 bytes) and only unsigned (`movsbq` for signed needs REX.W, also 8), so
+  ## a signed or high-register 1-byte load stays address-then-deref, as do
+  ## 2-byte accesses, whose operand-size prefix lands at 8. A float global does
+  ## not take this path at all — `floatMemMov` owns those.
   ##
   ## Everything this refuses keeps the address-then-deref pair, which is always legal.
   if not g.globalIsGvarSlot(name): return false
   var t = resolveType(g.prog, g.globalDeclType(name))
   let s = typeToSlot(t)
-  result = s.cls in {AInt, AUInt} and s.size in [4, 8]
+  if s.cls notin {AInt, AUInt, ABool}: return false
+  result = s.size in [4, 8] or
+           (s.size == 1 and
+            (not load or (s.cls in {AUInt, ABool} and int(reg) < 8)))
 
 proc emTvarAddr*(g: var CodeGen; dest: Reg; name: SymId) =
   ## `dest ← &threadvar` — THIS thread's block address plus the tvar's FS offset.

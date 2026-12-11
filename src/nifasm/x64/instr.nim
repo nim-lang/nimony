@@ -1920,8 +1920,15 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       if not movTypeOk(okMem, gtyp, okReg, vtyp): typeError(gtyp, vtyp, start)
       checkPtrStore(gtyp, okReg, vtyp, start)
     let (bits, signed) = intMemAccess(gtyp)
-    if bits notin [32, 64]:
-      error(what & " needs a 4- or 8-byte global (got " & $bits &
+    if bits == 8 and isLoad and signed:
+      error(what & " cannot fold a signed 1-byte load (movsbq is 8 bytes) — " &
+            "use (lea …) + (mem …)", n)
+    if isLoad and bits == 8 and int(vreg) >= 8:
+      error(what & " cannot fold a 1-byte load into a high register " &
+            "(its REX would make the instruction 8 bytes) — use (lea …) + (mem …)",
+            n)
+    if bits notin [8, 32, 64]:
+      error(what & " needs a 1-, 4- or 8-byte global (got " & $bits &
             " bits) — use (lea …) + (mem …) for a narrower one", n)
     let pos = x86.emitMovRipPlaceholder(ctx.buf, vreg, bits, signed, isLoad)
     ctx.gvarSites.add (pos, op.gvarSym)
