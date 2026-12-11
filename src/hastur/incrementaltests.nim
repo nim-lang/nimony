@@ -926,7 +926,8 @@ proc incrementalTests*() =
     writeFile nested / "bind" / "b.nim", "import std/syncio, ../lib/a\nproc use*(r: R): int = r.n\n" &
       "const data* = slurp(\"data.txt\")\n{.compile: \"cimpl.c\".}\n"
     writeFile nested / "bind" / "data.txt", "data"
-    writeFile nested / "bind" / "cimpl.c", "int cimpl(void) { return 1; }\n"
+    writeFile nested / "bind" / "cimpl.h", "#define CIMPL 1\n"
+    writeFile nested / "bind" / "cimpl.c", "#include \"cimpl.h\"\nint cimpl(void) { return CIMPL; }\n"
     for main in ["namesmain", "namesother"]:
       writeFile namesRoot / main & ".nim",
         "import std/syncio\nimport long/deeply/nested/lib/a\nimport b\n" &
@@ -948,9 +949,30 @@ proc incrementalTests*() =
         runNames("names-paths-more", "paths", namesRoot, "namesmain", rootPath):
       discard runNames("names-paths-other", "paths", namesRoot, "namesother")
     # another search path, then the same program (it did not link)
+    # `cimpl.c`'s object is shared by every nimcache (`deps.sharedObjFile`)
+    # and compiled again only when what it is made of changed: not for a fresh
+    # nimcache, but for its header or the compiler (llms#902).
+    proc cimplObjs(): seq[(string, Time)] =
+      for f in walkFiles(getCacheDir("nimony") / "nimcache_static" / "cimpl_*.o"):
+        result.add (f, getLastModificationTime(f))
+    let objs = cimplObjs()
     if runNames("names-link", "link", namesRoot, "namesmain") and
         runNames("names-link-more", "link", namesRoot, "namesmain", rootPath):
       discard runNames("names-link-again", "link", namesRoot, "namesmain")
+    let linked = cimplObjs()
+    expect objs.len > 0 and linked == objs, "names-link: the shared cimpl object was compiled again"
+    writeFile nested / "bind" / "cimpl.h", "#define CIMPL 2\n"
+    if runNames("names-link-header", "link", namesRoot, "namesmain"):
+      expect cimplObjs() != linked, "names-link-header: a changed cimpl.h did not rebuild cimpl's object"
+    when defined(posix):
+      let mycc = namesRoot / "mycc"
+      writeFile mycc, "#!/bin/sh\nexec gcc \"$@\"\n"
+      setFilePermissions(mycc, {fpUserRead, fpUserWrite, fpUserExec})
+      if runNames("names-cc", "link", namesRoot, "namesmain", " --cc:" & mycc.quoteShell):
+        let n = cimplObjs().len
+        writeFile mycc, "#!/bin/sh\n# upgraded in place\nexec gcc \"$@\"\n"
+        if runNames("names-cc-upgraded", "link", namesRoot, "namesmain", " --cc:" & mycc.quoteShell):
+          expect cimplObjs().len > n, "names-cc-upgraded: the upgraded --cc did not compile cimpl again"
     # the same search path spelled otherwise semchecks nothing again (llms#542)
     if runNames("names-spelling", "spelling", namesRoot, "namesmain"):
       for p in [nested / "bind/", "long/deeply/nested/bind", "./long/deeply/nested/bind/"]:
