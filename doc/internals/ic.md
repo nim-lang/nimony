@@ -218,7 +218,8 @@ of the compiler (the boot stages) make different artifacts. The root is
 `<user cache dir>/nimony/stdlib`, or the directory `--stdcache:DIR` names;
 every build the build starts (a compile-time evaluation's program, a plugin,
 a macro's host) keeps its stdlib under the same root (`--stdcacheroot`), in
-the directory of its own options. Within one bin
+the directory of its own options. The objects of `.compile` pragmas are shared
+in `<root>/nimcache_static/` when `--stdcache` gives the root. Within one bin
 dir, the tools themselves are inputs of the stdlib's nodes: a rebuilt
 `nimsem` or `shoggoth` reruns them, as does a rebuilt parser.
 

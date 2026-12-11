@@ -938,21 +938,23 @@ proc rootPath(c: DepContext): string =
   result = absoluteParentDir(c.rootNode.files[0].nimFile)
   result = onRaiseQuit relativePath(result, onRaiseQuit os.getCurrentDir())
 
-proc sharedObjDir(): string =
+proc sharedObjDir(config: NifConfig): string =
   ## Cross-project cache for object files produced from `{.compile.}` pragmas
   ## (e.g. `vendor/mimalloc/src/static.c`). Compiling such a TU once and reusing
   ## the .o across nimcaches saves ~4-5 s per cold build on Windows; the object
-  ## names are keyed so that differently compiled TUs never share one.
-  result = getCacheDir("nimony") / "nimcache_static"
+  ## names are keyed so that differently compiled TUs never share one. Under
+  ## `--stdcache`'s root when one is given, as the stdlib's caches are.
+  result = (if config.stdcacheRoot.len > 0: config.stdcacheRoot
+            else: getCacheDir("nimony")) / "nimcache_static"
 
-proc sharedObjFile(cfile: CFile; ccKey: string): string =
+proc sharedObjFile(config: NifConfig; cfile: CFile; ccKey: string): string =
   ## The object of a `.compile`d source. The shared cache outlives any one
   ## project, so the name carries a hash of everything that shapes the object:
   ## the absolute source path (two `util.c` in different directories), the
   ## pragma's flags and the `cc` command line (`ccKey`: compiler, target, opt
   ## level, `passC`). The same source compiled the same way is still shared.
   let key = toAbsolutePath(cfile.name) & "\0" & cfile.customArgs & "\0" & ccKey
-  sharedObjDir() / cfile.objStem & "_" & uhashBase36(key) & ".o"
+  sharedObjDir(config) / cfile.objStem & "_" & uhashBase36(key) & ".o"
 
 proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcache: string) =
   ## Emit the shared `--base:` plus the forwarded `commandLineArgs` for a
@@ -1828,7 +1830,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # the dedup must happen here (not only on the `do`-node ordering inputs).
           var seenObjs = initHashSet[string]()
           for cfile in c.toBuild:
-            let o = sharedObjFile(cfile, ccKey)
+            let o = sharedObjFile(c.config, cfile, ccKey)
             if not seenObjs.containsOrIncl(o): objs.add o
           for v in c.nodes:
             let o = c.config.objFile(v.files[0], backend)
@@ -1906,7 +1908,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             b.addStrLit nativeObj
           objFiles.incl nativeObj
           for cfile in c.toBuild:
-            let obj = sharedObjFile(cfile, ccKey)
+            let obj = sharedObjFile(c.config, cfile, ccKey)
             if not objFiles.containsOrIncl(obj):
               b.withTree "input":
                 b.addStrLit obj
@@ -1945,7 +1947,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       # that uses the `.compile` pragma (`nativeSysLink`) compiles them.
       if (not native) or nativeSysLink:
         for cfile in c.toBuild:
-          let obj = sharedObjFile(cfile, ccKey)
+          let obj = sharedObjFile(c.config, cfile, ccKey)
           if not objFiles.containsOrIncl(obj):
             b.withTree "do":
               b.addIdent "cc"
@@ -2447,6 +2449,13 @@ proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
              else: getCacheDir("nimony") / "stdlib"
   result = base / uhashBase36(root) / bin / uhashBase36(b.extract())
 
+proc stdcacheAsRoot*(config: var NifConfig; moduleFlags: set[ModuleFlag]) =
+  ## `--stdcache:DIR` is a root like the default one: each option set's cache
+  ## is in it, the sub-builds' (`--stdcacheroot`) too.
+  if config.stdcachePath.len > 0:
+    config.stdcacheRoot = onRaiseQuit(absolutePath(config.stdcachePath))
+    config.stdcachePath = stdCacheDir(config, moduleFlags)
+
 proc checkStdImports(c: DepContext) =
   ## A stdlib module importing one that is not: its `.s.nif`, shared by every
   ## build with this key, would depend on this build's sources.
@@ -2716,11 +2725,8 @@ proc buildGraph*(config: sink NifConfig; project: string;
       quoteShell(cfgNif)
     parseNifConfig cfgNif, config
 
-  if config.stdcachePath.len > 0:
-    # `--stdcache:DIR` is a root like the default one: each option set's cache
-    # is in it, the sub-builds' (`--stdcacheroot`) too.
-    config.stdcacheRoot = onRaiseQuit(absolutePath(config.stdcachePath))
-  if cmd != DoDoc or config.stdcacheRoot.len > 0:
+  stdcacheAsRoot config, moduleFlags
+  if cmd != DoDoc and config.stdcachePath.len == 0:
     # `nimony doc` keeps everything in its own nimcache: its `.pc.nif`/
     # `.sc.nif` carry the comments, which no other build wants.
     config.stdcachePath = stdCacheDir(config, moduleFlags)
@@ -2797,7 +2803,7 @@ proc buildGraph*(config: sink NifConfig; project: string;
     c = initDepContext(config, project, true, forceRebuild, moduleFlags, cmd)
     let backend = c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0])
     onRaiseQuit createDir(path(backend))
-    onRaiseQuit createDir(path(sharedObjDir()))
+    onRaiseQuit createDir(path(sharedObjDir(c.config)))
     if c.hasStdNodes:
       onRaiseQuit createDir(path(c.config.stdBackendDir))
       exec stdCommand & progArg(flags, 51, 100, closes = false) &

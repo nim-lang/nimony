@@ -135,6 +135,7 @@ proc writeVersion() = quit(Version & " " & HostPlatform & "\n", QuitSuccess)
 
 proc processSingleModule(nimFile: string; config: sink NifConfig; moduleFlags: set[ModuleFlag];
                          commandLineArgs, hostCommandLineArgs: string; forceRebuild: bool) =
+  stdcacheAsRoot config, moduleFlags
   let nifler = parserTool()
   let name = moduleSuffix(nimFile, config)
   let src = config.nifcachePath / name & ".p.nif"
