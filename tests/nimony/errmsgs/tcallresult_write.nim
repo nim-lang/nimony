@@ -36,3 +36,44 @@ proc main() =
   (i == 0) = true
 
 main()
+
+# The root of a statement list expression `(stmts; x)` is the root of `x`:
+# statements before a temporary do not make it a location, and statements
+# before a location keep it one.
+proc stmtLists() =
+  var b = Box(c: Counter(n: 1))
+  (discard 0; get(b)).n = 1
+  bump (discard 0; get(b)).n
+  (discard 0; getVar(b)).n = 1
+
+stmtLists()
+
+# A template expands to such an expression, or to the bare call.
+template viaCall(b: Box): untyped = get(b)
+template viaStmts(b: Box): untyped =
+  discard 0
+  get(b)
+template viaLocation(b: var Box): untyped =
+  discard 0
+  getVar(b)
+
+proc templates() =
+  var b = Box(c: Counter(n: 1))
+  viaCall(b).n = 1
+  viaStmts(b).n = 1
+  bump viaStmts(b).n
+  viaLocation(b).n = 1
+  bump viaLocation(b).n
+
+templates()
+
+# A statement list expression ending in a module `let` is the `let` itself.
+let fixed = Counter(n: 1)
+template viaLet(): untyped =
+  discard 0
+  fixed
+
+proc letThroughTemplate() =
+  viaLet().n = 5
+
+letThroughTemplate()
