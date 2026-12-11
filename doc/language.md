@@ -1124,6 +1124,16 @@ explicitly (`seq[var int]`, `g[var int](x)`) nor inferred (see "Generic
 inference restrictions"). A generic instance whose field would have the type
 `void` is an error, too: `when T isnot void` leaves such a field out.
 
+The element type of a `static` parameter (`N: static[T]`, `x: static[T]`)
+cannot be a `set`, nor a tuple or array that holds one. Its value is part of a
+type's identity and values are compared as written, so `R[{A, B}]` and
+`R[{B, A}]` would be different types:
+
+  ```nim
+  type
+    R[M: static set[E]] = object  # Error: invalid type 'set[E]' for a `static` parameter
+  ```
+
 A routine with a `magic` pragma is implemented by the compiler and is exempt
 from these rules.
 

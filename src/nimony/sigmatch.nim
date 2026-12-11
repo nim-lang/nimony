@@ -257,8 +257,11 @@ proc getErrorMsg*(m: Match): string =
     "Could not match again: " & asNimCode(m.error.typeVar) & " expected " &
       typeToString(m.error.expected) & " but got " & typeToString(m.error.got)
   of ConstraintMismatch:
-    typeToString(m.error.got) & " does not match constraint " &
-      constraintToString(m.error.expected)
+    if m.error.expected.typeKind == ErrT:
+      "invalid generic parameter type" # reported where the parameter is declared
+    else:
+      typeToString(m.error.got) & " does not match constraint " &
+        constraintToString(m.error.expected)
   of FormalTypeNotAtEndBug:
     "BUG: formal type not at end!"
   of FormalParamsMismatch:

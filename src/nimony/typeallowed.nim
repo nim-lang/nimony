@@ -24,6 +24,12 @@
 ##   is a generic constraint or a template or macro parameter or return type;
 ##   `semdecls` reports a routine's type class parameter with a better message.
 ##
+## - A `static` parameter (`N: static[T]`, `x: static[T]`) cannot hold a
+##   `set`, not even inside a tuple or array: its value is part of a type's or
+##   an instance's identity, and that identity is the value's tree, so
+##   `{A, B}` and `{B, A}` would be different. Deciding when two set
+##   expressions are equal is not the compiler's job (nimony#2726).
+##
 ## Views are not restricted here: holding one by value marks a type `.hasView`
 ## (see `semdecls.markHasView`), and a view on the heap is an open question.
 
@@ -42,6 +48,7 @@ type
     PosGenericArg  ## an argument of a generic type invocation
     PosYieldElem   ## a field of a returned tuple: `(int, var T)`
     PosSizeof      ## the operand of `sizeof`: a type with a size
+    PosStatic      ## the element type of a `static` parameter
 
   TypeError* = object
     bad*: Cursor   ## the offending subtree; `cursorIsNil` when the type is fine
@@ -61,6 +68,7 @@ func posName(pos: TypePos): string =
   of PosGenericArg: "a generic argument"
   of PosYieldElem: "an element type"
   of PosSizeof: "`sizeof`"
+  of PosStatic: "a `static` parameter"
 
 proc isTypeClass*(t: Cursor): bool =
   result = t.typeKind in {TypekindT, OrT, AndT, NotT}
@@ -92,6 +100,19 @@ proc walkProcType(t: Cursor; err: var TypeError) =
         skip p # an `(err …)` already reported by semParams
     if not ret.isDotToken:
       walk ret, PosReturn, ProcY, err
+
+proc walkStatic(t: Cursor; err: var TypeError) =
+  case t.typeKind
+  of SetT:
+    fail t, PosStatic, err
+  of ArrayT:
+    walkStatic t.childCursor, err
+  of TupleT:
+    var f = sub(t)
+    while f.hasMore and cursorIsNil(err.bad):
+      walkStatic getTupleFieldType(f), err
+      skip f
+  else: discard
 
 proc walk(t: Cursor; pos: TypePos; routine: SymKind; err: var TypeError) =
   case t.typeKind
@@ -151,4 +172,7 @@ proc checkTypeAllowed*(t: Cursor; pos: TypePos; routine: SymKind): TypeError =
   ## `routine` is the kind of the routine a parameter or return type belongs
   ## to; templates and macros may use the meta types.
   result = TypeError(bad: default(Cursor), msg: "")
-  walk t, pos, routine, result
+  if pos == PosStatic:
+    walkStatic t, result
+  else:
+    walk t, pos, routine, result
