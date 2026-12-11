@@ -204,7 +204,7 @@ artifacts and its `.x.nif` are not in the build's nimcache but in a cache
 that every build with the same options shares:
 
 ```
-<toolchain>/stdcache/<bin dir>/<frontend key>/
+<root>/<toolchain hash>/<bin dir>/<frontend key>/
   M.p.nif, M.s.nif, ...     as in a nimcache, stdlib modules only
   <hash>.build.nif          the stdlib's part of a stage, named by content
   lock                      held by whoever builds here
@@ -214,7 +214,11 @@ that every build with the same options shares:
 
 The frontend key (`deps.addFrontendKey`, plus `--compat`, `--noSystem` and
 `--keepsemtree`) names the directory, so that cache needs no memo. The bin dir is in the path because tools of different builds
-of the compiler (the boot stages) make different artifacts. Within one bin
+of the compiler (the boot stages) make different artifacts. The root is
+`<user cache dir>/nimony/stdlib`, or the directory `--stdcache:DIR` names;
+every build the build starts (a compile-time evaluation's program, a plugin,
+a macro's host) keeps its stdlib under the same root (`--stdcacheroot`), in
+the directory of its own options. Within one bin
 dir, the tools themselves are inputs of the stdlib's nodes: a rebuilt
 `nimsem` or `shoggoth` reruns them, as does a rebuilt parser.
 
@@ -243,8 +247,8 @@ at once hexed the module they both import into the same `.x.nif`. The
 program's stdlib is in the stdlib cache, under its lock, except for a stdlib
 module's evaluation: that runs under the lock its ancestor holds, while the
 ancestor goes on semchecking other stdlib modules, among them
-`std/writenif`'s imports. Such a program's stdlib is in `M.eval/` too
-(`--stdcache`), which only the evaluating module's nimsem writes.
+`std/writenif`'s imports. Such a program's stdlib is under `M.eval/` too
+(`--stdcache` as its root), which only the evaluating module's nimsem writes.
 
 Builds started from any directory share the stdlib cache, so nothing in it
 depends on the directory a build was started from:

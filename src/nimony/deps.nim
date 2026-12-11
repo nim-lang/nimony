@@ -968,7 +968,7 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ##
   ## The nimcache is `nimcache`, whatever `commandLineArgs` says: the stdlib's
   ## part of the graph runs in the stdlib cache. Every part learns where that
-  ## is (`--stdcache`).
+  ## is (`--stdcache`), and under which root the sub-builds' are (`--stdcacheroot`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
     let baseArg = "--base:" & quoteShell(config.baseDir)
@@ -982,6 +982,8 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   b.addStrLit "--nimcache:" & nimcache
   if config.stdcachePath.len > 0:
     b.addStrLit "--stdcache:" & config.stdcachePath
+  if config.stdcacheRoot.len > 0:
+    b.addStrLit "--stdcacheroot:" & config.stdcacheRoot
 
 proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; shared = false;
                      name = "nifler") =
@@ -2421,7 +2423,8 @@ proc execBackend(cmd, memoPath, memo: string; changed: bool) =
 
 proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
   ## The stdlib's cache for builds with `config`'s frontend key:
-  ## `<cache>/stdlib/<toolchain root>/<bin dir>/<key>`. One per toolchain
+  ## `<cache>/stdlib/<toolchain root>/<bin dir>/<key>`, `<cache>/stdlib` being
+  ## `--stdcache`'s root when one is given. One per toolchain
   ## root and bin dir, because the tools are what made the artifacts: the boot
   ## stages build with compilers of their own, side by side. Within one, a
   ## rebuilt tool makes the nodes stale (`toolInputs`).
@@ -2440,7 +2443,9 @@ proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
     if SkipSystem in moduleFlags: b.addKeyw "nosystem"
     if config.keepSemTree: b.addKeyw "keepsemtree"
   let (root, bin) = splitPath(normalizedPath(getAppDir()))
-  result = getCacheDir("nimony") / "stdlib" / uhashBase36(root) / bin / uhashBase36(b.extract())
+  let base = if config.stdcacheRoot.len > 0: config.stdcacheRoot
+             else: getCacheDir("nimony") / "stdlib"
+  result = base / uhashBase36(root) / bin / uhashBase36(b.extract())
 
 proc checkStdImports(c: DepContext) =
   ## A stdlib module importing one that is not: its `.s.nif`, shared by every
@@ -2711,7 +2716,11 @@ proc buildGraph*(config: sink NifConfig; project: string;
       quoteShell(cfgNif)
     parseNifConfig cfgNif, config
 
-  if cmd != DoDoc and config.stdcachePath.len == 0:
+  if config.stdcachePath.len > 0:
+    # `--stdcache:DIR` is a root like the default one: each option set's cache
+    # is in it, the sub-builds' (`--stdcacheroot`) too.
+    config.stdcacheRoot = onRaiseQuit(absolutePath(config.stdcachePath))
+  if cmd != DoDoc or config.stdcacheRoot.len > 0:
     # `nimony doc` keeps everything in its own nimcache: its `.pc.nif`/
     # `.sc.nif` carry the comments, which no other build wants.
     config.stdcachePath = stdCacheDir(config, moduleFlags)

@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import shellArgs, nativeHostArgs, writeFileIfChanged
+from semos import shellArgs, nativeHostArgs, stdcacheRootArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -308,7 +308,7 @@ proc findMacroPluginPath*(nifcachePath, stdcachePath: string;
 
 proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymId;
                          info: NifLineInfo;
-                         hostCommandLineArgs: string): string =
+                         hostCommandLineArgs, stdcacheRoot: string): string =
   ## Build the plugin module straight from NIF (no Nim text round-trip), write
   ## it as a `.p.nif`, and have Nimony compile it through `s` (the NIF-input
   ## entry point — same one CTFE uses in `semos.runEval`).
@@ -361,7 +361,8 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # A macro plugin is a host program, not part of the target. Build it with
   # the native backend wherever the host supports it: that skips the C compiler
   # round-trip and makes it libc-free even when the outer target is not.
-  let backendArgs = nativeHostArgs()
+  # Its stdlib goes under `--stdcache`'s root, in its options' directory.
+  let backendArgs = nativeHostArgs() & stdcacheRootArg(stdcacheRoot)
 
   # Pre-populate the isolated plugin cache with a host-bits stdlib. `nimony s`
   # only reads its imports' `.s.nif` — it does not build them — so in a fresh
