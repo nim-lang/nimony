@@ -511,8 +511,28 @@ func prepareMutation*(s: var string) =
 
 # ---- beginStore / endStore for bulk writes ----
 
+func beginStoreLong(s: var string; sl, newLen, start: int): ptr UncheckedArray[char]
+    {.noinline, noSideEffect, raises: [], tags: [].} =
+  ## `beginStore` for a string that is long or has to become long. Everything
+  ## that can allocate lives here, so that `beginStore` itself calls nothing on
+  ## its way through the inline case.
+  if sl <= PayloadSize:
+    # Inline/medium → long.
+    transitionToLong(s, sl, newLen)
+  else:
+    # Already long: resize within heap (no transition back to inline).
+    ensureUniqueLong(s, s.more.fullLen, newLen)
+  # Both leave `s` long with a block, or -- refused -- the inline OOM marker
+  # with `more` set to nil, and an address computed from that would point at
+  # nothing.
+  let m = s.more
+  if m != nil:
+    result = cast[ptr UncheckedArray[char]](addr m.data[start])
+  else:
+    result = nil
+
 func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char]
-    {.noSideEffect, raises: [], tags: [].} =
+    {.inline, noSideEffect, raises: [], tags: [].} =
   ## Sets s.len to `newLen` (new bytes are uninitialized), ensures unique
   ## ownership, and returns a pointer to s[start] for bulk writing.
   ## Call endStore(s) after writing to sync the inline cache.
@@ -521,27 +541,13 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
   ## Returns `nil` when the storage could not be allocated: `s` is then the
   ## OOM marker (see `isOom`) and nothing may be written.
   let sl = ssLen(s)
-  let curLen = if sl > PayloadSize: s.more.fullLen else: sl
   if newLen <= PayloadSize and sl <= PayloadSize:
-    # Stay inline/medium.
-    if newLen != curLen:
+    # Stay inline/medium: the common case, and the one that calls nothing.
+    if newLen != sl:
       setSSLen(s, newLen)
     result = cast[ptr UncheckedArray[char]](cast[uint](inlinePtrV(s)) + uint(start))
   else:
-    if sl <= PayloadSize:
-      # Inline/medium → long.
-      transitionToLong(s, curLen, newLen)
-    else:
-      # Already long: resize within heap (no transition back to inline).
-      ensureUniqueLong(s, curLen, newLen)
-    # Both leave `s` long with a block, or -- refused -- the inline OOM marker
-    # with `more` set to nil, and an address computed from that would point at
-    # nothing.
-    let m = s.more
-    if m != nil:
-      result = cast[ptr UncheckedArray[char]](addr m.data[start])
-    else:
-      result = nil
+    result = beginStoreLong(s, sl, newLen, start)
 
 func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   ## Syncs the hot prefix cache after a bulk write via beginStore.
