@@ -109,10 +109,10 @@ proc semNifForSource(nimFile, cacheDir: string): string =
 
 proc stdcacheOf(cacheDir: string): string =
   ## The stdlib cache the build in `cacheDir` read its stdlib modules from:
-  ## what its `.build.nif` passes nimsem as `--stdcache:`. The imports of the
+  ## what its `.build.nif` passes nimsem as `--stdcachedir:`. The imports of the
   ## module are looked up there first (`programs.suffixToNif`).
   result = ""
-  const prefix = "--stdcache:"
+  const prefix = "--stdcachedir:"
   for x in walkDir(cacheDir, relative = true):
     if x.kind != pcFile or not x.path.endsWith(".build.nif"): continue
     var buf = nifcoreparse.parseFromFile(cacheDir / x.path, sharedPool = pool,

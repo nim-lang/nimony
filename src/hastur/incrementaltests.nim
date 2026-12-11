@@ -733,7 +733,8 @@ proc incrementalTests*() =
 
   # Phase 18: builds started from different directories share a stdlib
   # cache, so nothing stored in it may depend on the directory of the build
-  # that wrote it. `--stdcache` gives each step a stdlib cache of its own.
+  # that wrote it. `--stdcache` gives each step a stdlib cache root of its
+  # own; an option set's cache is `<root>/<toolchain>/<bin dir>/<key>` (`keyDirs`).
   # * A rebuilt nimsem reruns the stdlib's sem nodes but not its parse nodes,
   #   so the second build sems `system.nim` from the `.p.nif` the first one
   #   wrote: a path in it relative to the first build's directory sent
@@ -755,6 +756,15 @@ proc incrementalTests*() =
   #   not exist. A parse an older parser left so is made again.
   let cwdRoot = absolutePath("nimcache" / "incremental-cwd")
   let cwdStd = cwdRoot / "stdcache"
+  proc keyDirs(root: string): seq[string] =
+    ## walked, not globbed: Windows globs no directory components
+    result = @[root]
+    for _ in 1..3:
+      var next: seq[string] = @[]
+      for d in result:
+        for kind, sub in walkDir(d):
+          if kind == pcDir: next.add sub
+      result = next
   let cwdDirs = [cwdRoot / "a", cwdRoot / "b" / "sub" / "dir"]
   block:
     inc phases
@@ -777,19 +787,40 @@ proc incrementalTests*() =
                      output.strip.splitLines[0]
     proc semmed(suffix: string): seq[string] =
       result = @[]
-      for f in walkFiles(cwdStd & suffix / "*.s.nif"): result.add f.lastPathPart
+      for d in keyDirs(cwdStd & suffix):
+        for f in walkFiles(d / "*.s.nif"): result.add f.lastPathPart
       sort result
     if runCwd("cwd-first", cwdDirs[0]):
       let old = fromUnix(1_000_000_000)
       var n = 0
       for pattern in ["*.s.nif", "*.s.idx.nif"]:  # a sem node's outputs
-        for f in walkFiles(cwdStd / pattern):
-          setLastModificationTime(f, old)
-          inc n
+        for d in keyDirs(cwdStd):
+          for f in walkFiles(d / pattern):
+            setLastModificationTime(f, old)
+            inc n
       expect n > 0, "cwd-first: no `.s.nif` in " & cwdStd
       discard runCwd("cwd-second", cwdDirs[1])
     if runCwd("cwd-compile-sem", cwdDirs[1], "-d:useMimalloc", "-mi"):
       discard runCwd("cwd-compile-other", cwdDirs[0], "-d:useMimalloc", "-mi")
+    # A `const`'s program, a macro's host and a `{.plugin.}` build their
+    # stdlib under the root too, each in its options' directory (llms#92):
+    # each one's build files pass nimsem a `--stdcachedir` in it.
+    writeFile cwdRoot / "cwdeval.nim", "import std/[syncio, macros, typetraits]\n" &
+      "proc three(): int = 1 + 2\nconst c = three()\nmacro m(a: untyped): untyped = a\n" &
+      "type D = distinct int\nif m(c) == 3 and $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
+    if runCwd("cwd-eval", cwdDirs[0], "", "-eval", cwdRoot / "cwdeval.nim"):
+      var subBuilds: seq[string] = @[]
+      for rel in walkDirRec(cwdRoot, relative = true):
+        let f = cwdRoot / rel
+        if rel.endsWith(".build.nif") and ("-eval" in rel) and
+            (".eval" in rel or ".host" in rel or "_d" in rel):
+          for arg in readFile(f).split("\"--stdcachedir\\3A")[1..^1]:  # NIF escapes `:`
+            let dir = arg.split('"')[0]
+            expect "stdcache-eval" in dir, "cwd-eval: " & f & " has --stdcachedir:" & dir
+            for kind in [".eval", ".host", "_d"]:
+              if kind in rel and kind notin subBuilds: subBuilds.add kind
+      expect subBuilds.len == 3, "cwd-eval: build files of " & $subBuilds &
+             " only (expected the `const`'s program, the macro's host and the plugin)"
     let macrosMain = cwdRoot / "cwdmacros.nim"
     if runCwd("cwd-src-outside", cwdDirs[0], "", "-src", macrosMain):
       let before = semmed("-src")
@@ -801,12 +832,17 @@ proc incrementalTests*() =
     writeFile pluginMain, "import std/[syncio, typetraits]\ntype D = distinct int\n" &
       "if $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
     # the plugin's executable and its sub-compile's nimcache, `<exe>_d`
-    let pluginExe = cwdStd & "-plugin" / moduleSuffix(absolutePath("lib/std/deps/typetraits.nim"),
+    let pluginName = moduleSuffix(absolutePath("lib/std/deps/typetraits.nim"),
       [absolutePath("lib"), absolutePath("src/lib"), absolutePath("src")]).addFileExt(ExeExt)
-    let pluginCache = pluginExe & "_d"
+    proc pluginExe(): string =
+      ## in the stdlib cache of the build's options
+      result = pluginName
+      for d in keyDirs(cwdStd & "-plugin"):
+        if fileExists(d / pluginName): return d / pluginName
+    proc pluginCache(): string = pluginExe() & "_d"
     proc pluginParses(): seq[string] =
       result = @[]
-      for f in walkFiles(pluginCache / "*.p.nif"): result.add f
+      for f in walkFiles(pluginCache() / "*.p.nif"): result.add f
     proc parsedRoot(f: string): string =
       ## The file the root of the `.p.nif` `f` names (`(stmts@col,line,file`),
       ## its `\XX` escapes decoded.
@@ -828,7 +864,7 @@ proc incrementalTests*() =
         inc i
     proc expectAbsolute(label: string) =
       let parses = pluginParses()
-      expect parses.len > 0, label & ": no parse of the plugin in " & pluginCache
+      expect parses.len > 0, label & ": no parse of the plugin in " & pluginCache()
       for f in parses:
         let p = parsedRoot(f)
         expect isAbsolute(p), label & ": the plugin's parse names its source " & p.escape
@@ -839,11 +875,11 @@ proc incrementalTests*() =
       let old = fromUnix(1_000_000_000)
       var n = 0
       for pattern in ["*.s.nif", "*.s.idx.nif", "*.s.deps.nif"]:
-        for f in walkFiles(pluginCache / pattern):
+        for f in walkFiles(pluginCache() / pattern):
           setLastModificationTime(f, old)
           inc n
-      expect n > 0, label & ": no sem of the plugin in " & pluginCache
-      if fileExists(pluginExe): setLastModificationTime(pluginExe, old)
+      expect n > 0, label & ": no sem of the plugin in " & pluginCache()
+      if fileExists(pluginExe()): setLastModificationTime(pluginExe(), old)
     if runCwd("cwd-plugin-first", cwdDirs[0], "", "-plugin", pluginMain):
       expectAbsolute("cwd-plugin-first")
       stalePlugin("cwd-plugin-first")

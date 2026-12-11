@@ -141,6 +141,8 @@ type
                           ## `.x.nif` live, shared by every build with the same
                           ## frontend key (`deps.stdCacheDir`); empty = in
                           ## `nifcachePath` like any other module
+    stdcacheRoot*: string ## the root of the stdlib caches `--stdcache` gave
+                          ## (`deps.stdCacheDir`); empty = the default one
     bits*: int
     bitsExplicit*: bool  ## `--bits:N` (or an `intbits` config row) was given, so
                          ## `--cpu` must not overwrite it. Without this the two

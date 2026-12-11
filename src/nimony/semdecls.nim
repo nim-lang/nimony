@@ -1884,7 +1884,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
   elif kind == MacroY and pass == checkBody:
     let macroDecl = cursorAt(dest, declStart)
     let macroBinPath = compileMacroPlugin(c.g.config.nifcachePath, macroDecl, symId, info,
-                                          c.hostCommandLineArgs)
+                                          c.hostCommandLineArgs, c.g.config.stdcacheRoot)
     if macroBinPath.len > 0:
       c.compiledMacros[symId] = macroBinPath
 

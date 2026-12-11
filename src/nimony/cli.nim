@@ -175,9 +175,16 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     config.evaluating.incl val
     forwardArgHost = false
   of "stdcache":
-    # internal: deps.nim passes it to the frontend and hexer commands it
-    # generates. Never forwarded: a sub-compile computes its own from its own
-    # options, which need not be the outer build's.
+    # the root of the stdlib caches (`deps.stdCacheDir`); empty = the default
+    # one. Never forwarded: forwarded args are split at spaces, so each
+    # sub-compile gets it quoted (`semos.stdcacheArg`).
+    config.stdcacheRoot = if val.len > 0: (try: absolutePath(val) except: val) else: ""
+    forwardArg = false
+    forwardArgHost = false
+  of "stdcachedir":
+    # internal: deps.nim passes nimsem and shoggoth the directory of the
+    # build's own options. Never forwarded: a sub-compile's options need not
+    # be the outer build's.
     config.stdcachePath = val
     forwardArg = false
     forwardArgHost = false

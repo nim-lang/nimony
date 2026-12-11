@@ -190,6 +190,11 @@ func joinPath*(head, tail: string): string = head / tail
 proc exec*(cmd: string) =
   if execShellCmd(cmd) != 0: quit("FAILURE: " & cmd)
 
+func stdcacheArg*(root: string): string =
+  ## `--stdcache` for a sub-compile, so that it builds its stdlib under the
+  ## same root (`deps.stdCacheDir`).
+  if root.len > 0: " --stdcache:" & quoteShell(root) else: ""
+
 func shellArgs*(args: string): string =
   ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
   ## options -- as shell words, each one quoted. The values are the user's
@@ -735,6 +740,7 @@ proc pluginCompileCmd(config: NifConfig; cacheDir: string): string =
     if config.isDefined(d):
       result.add " -d:"
       result.add d
+  result.add stdcacheArg(config.stdcacheRoot)
   # A job cap chosen for a small machine must hold inside the sub-compile too.
   if config.parallelBuild > 0:
     result.add " --parallelBuild:"
@@ -1086,7 +1092,7 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
   var noAdditional = nifcore.createTokenBuf(1)
   runPlugin(c, dest, info, pluginName, input, noAdditional)
 
-proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: HashSet[string];
+proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; usedModules: HashSet[string];
                 commandLineArgs: string; native: bool; exeName: string;
                 sourceDir = ""): tuple[output: string, exitCode: int] =
   # Compile the .p.nif through the full pipeline, then run the resulting
@@ -1109,7 +1115,8 @@ proc runProgram(file: string; nimcachePath, stdcachePath: string; usedModules: H
   var compileCmd = quoteShell(nimonyExe) & shellArgs(commandLineArgs) &
     " --nimcache:" & quoteShell(nimcachePath)
   if stdcachePath.len > 0:
-    compileCmd.add " --stdcache:" & quoteShell(stdcachePath)
+    compileCmd.add " --stdcachedir:" & quoteShell(stdcachePath)
+  compileCmd.add stdcacheArg(stdcacheRoot)
   compileCmd.add " -o:"
   compileCmd.add quoteShell(exeAbs)
   compileCmd.add " s " & quoteShell(file)
@@ -1197,7 +1204,8 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
       evalArgs.add " --native"
     let exeName = c.g.config.executableName(splitFile(progfile).name, nativeEval)
     let (output, exitCode) = runProgram(progfile, evalCache,
-                                        (if isStd: evalCache else: ""), usedModules,
+                                        (if isStd: evalCache else: ""),
+                                        c.g.config.stdcacheRoot, usedModules,
                                         evalArgs, nativeEval, exeName, sourceDir)
     if exitCode != 0:
       # `execCmdEx` ends every line it read with a newline, the last one too
