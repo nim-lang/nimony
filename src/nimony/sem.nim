@@ -4437,6 +4437,19 @@ proc undelayableResult(c: var SemContext; dest: var TokenBuf; fn: Cursor): strin
   elif hasPragma(r.pragmas, RaisesP):
     result = "is `.raises`, but nothing can receive the error"
 
+proc isPassiveCallee(c: var SemContext; fn: Cursor): bool =
+  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` callee
+  ## has one: its type says so, for a routine and a proc variable alike.
+  if not fn.isSymbol: return true
+  var buf = createTokenBuf(16)
+  var callee = Item(n: fn, typ: c.types.autoType)
+  semExpr c, buf, callee
+  result = procHasPragma(callee.typ, PassiveP)
+
+proc delayNonPassiveErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; fn: Cursor) =
+  buildErr c, dest, info,
+    "`delay` requires a `.passive` routine, but `" & asNimCode(fn.symId) & "` is not `.passive`"
+
 proc delayResultErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
                     fn: Cursor; what: string) =
   buildErr c, dest, info,
@@ -4469,7 +4482,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(it.n)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if not cursorIsNil(escaping.name):
+    if not isPassiveCallee(c, fn):
+      delayNonPassiveErr c, dest, info, fn
+      it.n = delayStart; skip it.n
+    elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
       it.n = delayStart; skip it.n
     elif unreceived.len > 0:
@@ -4500,7 +4516,9 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let fn = childCursor(semmed)
     let escaping = escapingDelayParam(c, dest, fn)
     let unreceived = undelayableResult(c, dest, fn)
-    if not cursorIsNil(escaping.name):
+    if not isPassiveCallee(c, fn):
+      delayNonPassiveErr c, dest, info, fn
+    elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
     elif unreceived.len > 0:
       delayResultErr c, dest, info, fn, unreceived
