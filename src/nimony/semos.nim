@@ -663,7 +663,7 @@ proc programModules*(plugin: string; config: NifConfig): HashSet[string] =
     let f = todo.pop()
     if not result.containsOrIncl(moduleSuffix(f, config)):
       var allResolve = true
-      todo.add resolvedImports(f, config, allResolve)
+      for g in resolvedImports(f, config, allResolve): todo.add g
 
 proc getFile*(info: NifLineInfo): string =
   let fid = info.file
