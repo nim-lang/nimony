@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/timportclocal.nim(4, 9) Error: an importc/exportc variable must be global: declare it at module level or as a `let` with `{.global.}`
+tests/nimony/errmsgs/timportclocal.nim(6, 9) Error: an importc/exportc variable must be global: declare it at module level or as a `let` with `{.global.}`
+tests/nimony/errmsgs/timportclocal.nim(20, 9) Trace: instantiation from here
+tests/nimony/errmsgs/timportclocal.nim(14, 9) Error: an importc/exportc variable must be global: declare it at module level or as a `let` with `{.global.}`

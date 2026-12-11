@@ -569,7 +569,19 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     let beforeExportMarker = dest.len
     wantExportMarker c, dest, n # 1
     crucial = CrucialPragma(sym: delayed.s.name)
+    let beforePragmas = dest.len
+    let pragmasInfo = n.info
     semPragmas c, dest, n, crucial, kind # 2
+    if kind in {VarY, LetY} and c.currentScope.kind != ToplevelScope and
+        c.routine.kind notin {TemplateY, MacroY} and # checked where it expands
+        {ImportcP, ImportcppP, ImportjsP, ExportcP} * crucial.flags != {} and
+        {GlobalP, ThreadvarP} * crucial.flags == {}:
+      # the C variable is not this routine's storage (nimony-bugs-llms#521)
+      dest.shrink beforePragmas
+      dest.addParLe PragmasU, pragmasInfo # an error in its list stays as it is when re-checked
+      c.buildErr dest, pragmasInfo, "an importc/exportc variable must be global: " &
+        "declare it at module level or as a `let` with `{.global.}`"
+      dest.addParRi()
     if crucial.magic.len > 0:
       exportMarkerBecomesNifTag c, dest, beforeExportMarker, crucial
     let routineGlobal = isRoutineGlobal(c, kind, crucial)
