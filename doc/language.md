@@ -5286,6 +5286,10 @@ holds a `NimNode` regardless — `untyped` simply tells the compiler not to
 type-check the macro's *output* before inserting it into the callee's
 tree structure.
 
+The macro's binary imports `std/macros` under its own name, not under an
+import alias of the declaring module: with `import std/macros as mm`, a macro
+body writes `nnkIntLit`, not `mm.nnkIntLit`.
+
 
 ### Macros calling macros
 
