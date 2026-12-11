@@ -1,0 +1,2 @@
+tests/nimony/borrows/tlent_result_write_errors.nim(9, 44) Error: cannot pass at(b, 0) to var/out T parameter
+tests/nimony/borrows/tlent_result_write_errors.nim(13, 7) Error: cannot pass at(b, 0) to var/out T parameter

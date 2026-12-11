@@ -73,6 +73,7 @@ type
 
   CurrentRoutine = object
     returnExpects: Expects
+    resultIsLent: bool  # `lent T`: the result borrows, but never writes
     returnType: Cursor  # so `(ret (nil))` knows what the `nil` is
     firstParamIsCallers: bool ## the first parameter is the caller's storage:
                               ## `var`/`out`/`lent`, or passed by reference
@@ -602,6 +603,11 @@ proc trReturn(c: var Context; n: var Cursor) =
 func wantMutable(e: Expects): bool {.inline.} =
   e in {WantVarT, WantVarTResult, WantMutableT}
 
+func wantWritable(c: Context; e: Expects): bool {.inline.} =
+  ## A location is wanted, and something may write through it: anything but
+  ## the result of a `lent` routine, which only borrows (#3426).
+  e.wantMutable and not (e == WantVarTResult and c.r.resultIsLent)
+
 proc trYield(c: var Context; n: var Cursor) =
   takeInto c.dest, n:
     if wantMutable(c.r.returnExpects):
@@ -1043,6 +1049,7 @@ proc trProcDecl(c: var Context; n: var Cursor) =
         if n.typeKind == OutT or
             (n.typeKind in {MutT, LentT} and not varIsTheView(n.childCursor)):
           c.r.returnExpects = WantVarTResult
+          c.r.resultIsLent = n.typeKind == LentT
         takeTree c.dest, n
       else:
         takeTree c.dest, n
@@ -1275,6 +1282,9 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
     if e in {WantT, WantForwarding}:
       needHderef = not varIsTheView(retType.childCursor)
       finishCallArgs()
+    elif retType.typeKind == LentT and wantWritable(c, e):
+      # a `lent` result is a read-only borrow, whatever the first argument is
+      bailCannotPassToVar()
     elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
       finishCallArgs()
     elif not dangerous:
@@ -1421,7 +1431,7 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   if k in {MutT, OutT, LentT}:
     if e.wantMutable:
       # Consider `fvar(returnsVar(someLet))`: We must not allow this.
-      if borrowsFromReadonly(c, n):
+      if wantWritable(c, e) and borrowsFromReadonly(c, n):
         cannotPassToVar c.dest, n.info, n
         skip n
       else:
