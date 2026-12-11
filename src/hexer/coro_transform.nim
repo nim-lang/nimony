@@ -87,7 +87,7 @@ type
     IsNormal, IsIterator, IsPassive
 
   ProcContext* = object
-    localToEnv*: Table[SymId, EnvField]
+    localToEnv*: OrderedTable[SymId, EnvField]
     constrFields*: HashSet[SymId]
       ## The frame fields the frame constructor already mentions, filled
       ## in by `patchParamList`. `completeFrameConstr` defaults every

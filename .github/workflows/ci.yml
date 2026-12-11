@@ -270,10 +270,10 @@ jobs:
 
       - name: Run tiers (Linux amd64)
         # `hastur tiers` compiles every module on the bootstrap list with
-        # nimony, arkham and nifasm (from the pinned `../nativenif`) included.
-        # Neither the tree walk nor `tests/boot` compiles those two with
-        # nimony, so without this step they stopped compiling unnoticed
-        # (nim-lang/nativenif#246). One host is enough: the check is nimsem's.
+        # nimony, arkham, nifasm and ghast (from the pinned `../nativenif`)
+        # included. `tests/boot` compiles the nativenif tools too, at every
+        # stage; this step names the smallest module that stops compiling.
+        # One host is enough: the check is nimsem's.
         if: runner.os == 'Linux' && matrix.target.cpu == 'amd64'
         run: |
           cd nimony

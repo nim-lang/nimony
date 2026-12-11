@@ -54,9 +54,10 @@ Commands:
                        results in place — nothing is installed back to
                        `bin/`. Extra args are forwarded to every
                        `nimony c` invocation. With `../nativenif` checked
-                       out, every stage also compiles the web back end
-                       (`jorogumo`, JS + wasm) so it keeps building with
-                       Nimony; it joins the stage comparison from stage 1.
+                       out, every stage also compiles its tools (jorogumo,
+                       arkham, nifasm, ghast) into `binN/nativenif/` so they
+                       keep building with Nimony; they join the stage
+                       comparison from stage 1.
                        Every stage is compiled with `-d:release` by default
                        (the wider test: shoggoth + the `when defined(release)`
                        paths). `--no-release` boots at the default opt level.

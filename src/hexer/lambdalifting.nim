@@ -96,7 +96,7 @@ type
     ## one root every capture targets `procStack[0]`'s single shared env, so
     ## the type half is constant here — kept for shape-compatibility with
     ## `envTypeForProc` lookups.
-    localToEnv: Table[(SymId, SymId), EnvField]
+    localToEnv: OrderedTable[(SymId, SymId), EnvField]
     env: CurrentEnv
     raisingLoopVars: HashSet[SymId]
       ## The loop variables of this root's `for` loops over a `.raises`
@@ -113,7 +113,7 @@ type
     procStack: seq[SymId]
     dest: TokenBuf
     closureProcs, createsEnv, escapes: HashSet[SymId]
-    nestedProcs: HashSet[SymId]
+    nestedProcs: OrderedTable[SymId, bool]
       ## the routines nested inside the current lifting root (root itself
       ## excluded). Cleared when the root is done — `closureProcs` is
       ## module-wide, so the propagation below must not follow an edge into
@@ -138,7 +138,7 @@ type
     toplevelStmts: int
       ## counts the module level statements that are lifting roots, see
       ## `toplevelRoot`
-    procEnvs: Table[SymId, ProcContext]
+    procEnvs: OrderedTable[SymId, ProcContext]
       ## finished roots, keyed by root sym: pass 1 deposits each root's
       ## ProcContext here; pass 2 re-installs it while walking that root;
       ## `genObjectTypes` emits every root's env object types from it.
@@ -295,7 +295,7 @@ proc propagateEnvNeed(c: var Context; root: SymId) =
   c.nestedRefs.shrink 0
   let heap = c.escapes.contains(root)
   let nested = move c.nestedProcs # move out: the loop below mutates `c`
-  for q in nested:
+  for q in nested.keys:
     if q in c.closureProcs:
       let creator = creatorOf(c, c.parentOf.getOrDefault(q))
       c.envCreatorOf[q] = creator
@@ -314,7 +314,7 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.currentProc = ProcContext()   # fresh per lifting root
     c.procStack.add(symId)
     if c.procStack.len > 1:
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
@@ -368,7 +368,7 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # participate in `propagateEnvNeed`: a routine that mentions a
       # capturing iter has to carry the environment to the point where the
       # iter's value (and with it the env slot in its frame) is built.
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
       if i == ParamsPos:
@@ -2283,7 +2283,7 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
     bug "unexpected ')' inside" # classic: a physical ParRi; nifcore: suffix kinds (never heads)
 
 proc genObjectTypes(c: var Context; dest: var TokenBuf) =
-  var objectTypes = initTable[SymId, seq[EnvField]]()
+  var objectTypes = initOrderedTable[SymId, seq[EnvField]]()
   for _, procCtx in c.procEnvs:
     for local, field in procCtx.localToEnv:
       objectTypes.mgetOrPut(field.objType, @[]).add(field)
