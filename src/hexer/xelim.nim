@@ -272,68 +272,6 @@ proc closeIfElse(c: var Context; dest: var TokenBuf) =
     dest.addParRi() # else
   dest.addParRi() # if/ite
 
-proc trOr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
-  if isComplex(n, c.goal):
-    # `x or y`  <=> `if x: true else: y` <=> `if x: tmp = true else: tmp = y`
-    let info = n.info
-    var tmp = declareTempBool(c, dest, info)
-    n.into:
-
-      var aa = initTarget(IsEmpty)
-      trExpr c, dest, n, aa
-      # Hoist any leading let/var decls in the RHS's stmt-list-expr to outer
-      # scope so they remain visible after the `or` lowering — same idea as
-      # `trAnd` below; see the comment there.
-      var rhs = createTokenBuf(16)
-      hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
-      var rhsCursor = beginRead(rhs)
-      openIfElse c, dest, info
-      dest.addTarget aa                  # if x
-      openThen dest, info
-      copyIntoKind dest, AsgnS, info:    # tmp = true
-        dest.addSymUse tmp, info
-        copyIntoKind dest, TrueX, info: discard
-      openElse c, dest, info
-      trExprInto c, dest, rhsCursor, tmp # tmp = y
-      closeIfElse c, dest
-      tar.t.addSymUse tmp, info
-  else:
-    copyInto tar.t, n:
-      trExpr c, dest, n, tar
-      trExpr c, dest, n, tar
-
-proc trAnd(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
-  if isComplex(n, c.goal):
-    # `x and y` <=> `if x: y else: false` <=> `if x: tmp = y else: tmp = false`
-    let info = n.info
-    var tmp = declareTempBool(c, dest, info)
-    n.into:
-
-      var aa = initTarget(IsEmpty)
-      trExpr c, dest, n, aa
-      # Hoist any `let`/`var` decls that live inside the RHS's stmt-list-expr
-      # to the outer `dest` (alongside `tmp`) so they remain in scope for the
-      # surrounding `if` body. The hoisted decls become `var` placeholders
-      # and the original initialiser is rewritten into an `asgn` that runs
-      # only when `x` is true (preserving short-circuit evaluation).
-      var rhs = createTokenBuf(16)
-      hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
-      var rhsCursor = beginRead(rhs)
-      openIfElse c, dest, info
-      dest.addTarget aa                  # if x
-      openThen dest, info
-      trExprInto c, dest, rhsCursor, tmp # tmp = y
-      openElse c, dest, info
-      copyIntoKind dest, AsgnS, info:    # tmp = false
-        dest.addSymUse tmp, info
-        copyIntoKind dest, FalseX, info: discard
-      closeIfElse c, dest
-      tar.t.addSymUse tmp, info
-  else:
-    copyInto tar.t, n:
-      trExpr c, dest, n, tar
-      trExpr c, dest, n, tar
-
 proc trExprLoop(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   if tar.m in {IsEmpty, IsBound}:
     tar.m = IsAppend
@@ -804,7 +742,7 @@ proc trCondJump(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
       # declaration has to leave the operand. `hoistDeclsFromExprX` splits it
       # into an uninitialised decl emitted at this level and an `(asgn …)` left
       # behind, so the *assignment* stays on the short-circuited path while the
-      # name outlives it. (This is what `trAnd`/`trOr` do to their RHS, for the
+      # name outlives it. (This is what `trShortCircuitValue` does to its RHS, for the
       # same reason.)
       var operand = createTokenBuf(16)
       hoistDeclsFromExprX(c.typeCache, dest, operand, n)
@@ -835,6 +773,95 @@ proc trCondJump(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
           addJmp dest, target, info
     if scoped:
       dest.addParRi()
+
+proc trShortCircuitValue(c: var Context; dest: var TokenBuf; n: var Cursor;
+                         tar: var Target; isAnd: bool) =
+  ## A complex `x and y` / `x or y` in a value position:
+  ##
+  ##   `x and y` <=> `if x: tmp = y else: tmp = false`
+  ##   `x or y`  <=> `if x: tmp = true else: tmp = y`
+  ##
+  ## `x` is the condition of that `if` and is lowered like any other one: a
+  ## short-circuit spine in it compiles against a jump target (`Cx`) or is
+  ## handed on as a pure tree (`trCond`), it never becomes a bool of its own
+  ## that the `if` re-tests. So in `a and b and c` the tests of `a` and `b` sit
+  ## directly in front of `c`, and the contract analysis knows them while it
+  ## checks `c` (#3422).
+  let info = n.info
+  let tmp = declareTempBool(c, dest, info)
+  n.into:
+    let x = n
+    skip n
+    # Hoist any `let`/`var` decls that live inside the RHS's stmt-list-expr
+    # to the outer `dest` (alongside `tmp`) so they remain in scope for the
+    # surrounding code. The hoisted decls become `var` placeholders and the
+    # original initialiser is rewritten into an `asgn` that runs only when `y`
+    # is evaluated (preserving short-circuit evaluation). They are hoisted in
+    # front of `x` so that they are declared on every path through it.
+    var rhs = createTokenBuf(16)
+    hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
+    var rhsCursor = beginRead(rhs)
+    var xc = x
+    if c.goal != LowerCasts and wantsCondJumps(c, xc):
+      #   (scope Cjmp(x)(shortLab, not isAnd); tmp = y); (jmp endLab)
+      #   (lab shortLab); tmp = not isAnd
+      #   (lab endLab)
+      # The scope is what the `if` lowering gives an arm: the temporaries of
+      # `y` (and of `x`) live in it, so the jump to `shortLab` leaves their
+      # scope instead of skipping their initialisation within it — otherwise
+      # they would be destroyed at the end of the enclosing scope also on the
+      # path that never created them.
+      let shortLab = freshLabel(c)
+      let endLab = freshLabel(c)
+      dest.addParLe(ScopeS, info)
+      c.typeCache.openScope()
+      trExprToLabel c, dest, xc, shortLab, not isAnd, false
+      trExprInto c, dest, rhsCursor, tmp
+      c.typeCache.closeScope()
+      dest.addParRi()
+      addJmp dest, endLab, info
+      addLab dest, shortLab, info
+      copyIntoKind dest, AsgnS, info:
+        dest.addSymUse tmp, info
+        dest.addParPair(if isAnd: FalseX else: TrueX, info)
+      addLab dest, endLab, info
+    else:
+      var aa = initTarget(IsEmpty)
+      trCond c, dest, xc, aa
+      openIfElse c, dest, info
+      dest.addTarget aa                    # if x
+      openThen dest, info
+      if isAnd:
+        trExprInto c, dest, rhsCursor, tmp # tmp = y
+      else:
+        copyIntoKind dest, AsgnS, info:    # tmp = true
+          dest.addSymUse tmp, info
+          dest.addParPair(TrueX, info)
+      openElse c, dest, info
+      if isAnd:
+        copyIntoKind dest, AsgnS, info:    # tmp = false
+          dest.addSymUse tmp, info
+          dest.addParPair(FalseX, info)
+      else:
+        trExprInto c, dest, rhsCursor, tmp # tmp = y
+      closeIfElse c, dest
+  tar.t.addSymUse tmp, info
+
+proc trOr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+  if isComplex(n, c.goal):
+    trShortCircuitValue c, dest, n, tar, false
+  else:
+    copyInto tar.t, n:
+      trExpr c, dest, n, tar
+      trExpr c, dest, n, tar
+
+proc trAnd(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+  if isComplex(n, c.goal):
+    trShortCircuitValue c, dest, n, tar, true
+  else:
+    copyInto tar.t, n:
+      trExpr c, dest, n, tar
+      trExpr c, dest, n, tar
 
 proc ifNeedsCondJumps(c: Context; n: Cursor): bool =
   ## Does any arm of this `if` carry a short-circuit condition that would

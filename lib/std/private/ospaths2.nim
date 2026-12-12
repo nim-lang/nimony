@@ -962,11 +962,16 @@ func normalizedPath*(path: string): string {.tags: [].} =
 func normalizeExe*(file: var string) =
   ## on posix, prepends `./` if `file` doesn't contain `/` and is not `"", ".", ".."`.
   runnableExamples:
-    import std/sugar
     when defined(posix):
-      assert "foo".dup(normalizeExe) == "./foo"
-      assert "foo/../bar".dup(normalizeExe) == "foo/../bar"
-    assert "".dup(normalizeExe) == ""
+      var f = "foo"
+      normalizeExe(f)
+      assert f == "./foo"
+      var g = "foo/../bar"
+      normalizeExe(g)
+      assert g == "foo/../bar"
+    var e = ""
+    normalizeExe(e)
+    assert e == ""
   when defined(posix):
     if file.len > 0 and DirSep notin file and file != "." and file != "..":
       file = "./" & file

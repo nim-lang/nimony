@@ -159,9 +159,11 @@ const
     ## the declarations that carry a `(used)` pragma past sem
 
 proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma; kind: SymKind) =
+  let pragmaStart = n
   var hasParRi = n.isTagLit # if false, has no arguments
   var start = default(Cursor)
-  if n.substructureKind == KvU:
+  if n.substructureKind == KvU or n.exprKind == CallX:
+    # `name: arg` and `name(args)` are the same pragma
     start = n; n = sub(n)
   template toPragmaArgs() =
     # step past the pragma name: enter a tag-form pragma's scope, or skip
@@ -214,6 +216,14 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
         if hasParRi:
           while n.hasMore: takeTree dest, n
         dest.addParRi()
+      elif c.phase == SemcheckTopLevelSyms:
+        # A `template p {.pragma.}` of this module is declared only in the
+        # signature phase, but a type's pragmas are checked already now: keep
+        # the annotation as written, the signature phase checks it again.
+        dest.addSubtree pragmaStart
+        toPragmaArgs()
+        if hasParRi:
+          while n.hasMore: skip n
       else:
         buildErr c, dest, n.info, "expected pragma"
         toPragmaArgs()

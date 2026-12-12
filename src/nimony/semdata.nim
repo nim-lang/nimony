@@ -27,6 +27,10 @@ type
     sym*: SymId
     hasDefer*: bool
     inGeneric*, inLoop*, inBlock*, inInst*, inExcept*: int
+    inTypeof*: int
+      ## > 0 while the operand of a `typeof` is checked: there a `for` loop
+      ## whose body ends in an expression has that expression's type, as in
+      ## Nim (`typeof(for x in a: f(x))`, which `collect` relies on)
     breakTargets*: seq[SymId]
       ## What an unlabeled `break` can leave, innermost last: `SymId(0)` for a
       ## loop, the label for a `block` (only under `anonBlockBreaks`).
