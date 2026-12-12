@@ -1354,7 +1354,12 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
     # in `string`'s custom `=destroy`/`=dup` and not in any reachable field —
     # actually calls that hook. The plain field-recursion produced an empty
     # body for such types and silently moved the buffer.
-    unravel(c, typ.childCursor, paramA, paramB)
+    # The base hook of an RTTI class is a method: a distinct is no class of
+    # that hierarchy, so the call is static.
+    if isTrivial(c, typ.childCursor):
+      genTrivialOp c, paramA, paramB
+    else:
+      maybeCallHook c, lift(c, typ.childCursor), paramA, paramB, forceStatic = true
   of TupleT, ClosureTupleT:
     unravelTuple c, typ, paramA, paramB
   of ArrayT:
