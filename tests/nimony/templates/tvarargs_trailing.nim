@@ -22,3 +22,7 @@ untypedTail(1, 2, last = 3)
 typedTail("a", 'b', 4)
 intTail(1, 2, 3.5)
 intTail(last = 0.5)
+
+# A `varargs[untyped]` parameter as a tuple element of a checked template (llms#400).
+template pairWith(xs: varargs[untyped]): untyped = (xs, 1)
+echo pairWith(5)[0]

@@ -4622,6 +4622,14 @@ proc keepUntypedConstr(c: var SemContext; dest: var TokenBuf; it: var Item;
   it.typ = c.types.untypedType
   commonType c, dest, it, exprStart, expected
 
+proc isMetaSlot(t: TypeCursor): bool =
+  ## `untyped`, `typed`, or the `varargs` of one: the type of a template parameter.
+  if t.typeKind == VarargsT:
+    let elem = sub(t)
+    result = elem.hasMore and elem.typeKind in {UntypedT, TypedT}
+  else:
+    result = t.typeKind in {UntypedT, TypedT}
+
 type ArrayConstrContext = object
   firstKeyType: TypeCursor
   currentIndex: xint
@@ -5081,7 +5089,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
       if not typeFieldInfo.isValid: typeFieldInfo = elemInfo
     else:
       allTypes = false
-    hasMeta = hasMeta or elem.typ.typeKind in {UntypedT, TypedT}
+    hasMeta = hasMeta or isMetaSlot(elem.typ)
     typ.addSubtree elem.typ # type
     if named:
       # should be KvX
