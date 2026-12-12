@@ -431,6 +431,8 @@ proc newInstSymId(c: var SemContext; orig: SymId; suffix: string): SymId =
 type
   SubsContext = object
     newVars: Table[SymId, SymId]
+    ahead: Table[SymId, SymId]
+      ## the new names of the definitions a use can precede (`renameAhead`)
     params: ptr Table[SymId, Cursor]
     instSuffix: string
 
@@ -453,7 +455,8 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
     if arg != default(Cursor):
       dest.addSubtree arg
     else:
-      let nv = sc.newVars.getOrDefault(s)
+      var nv = sc.newVars.getOrDefault(s)
+      if nv == SymId(0): nv = sc.ahead.getOrDefault(s)
       if nv != SymId(0):
         dest.addSymUse(nv, n.info)
       else:
@@ -463,12 +466,14 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
       dest.addSubtree n
     else:
       let s = n.symId
-      let newDef =
-        if sc.instSuffix != "":
-          # Don't apply instantiation suffix to field names
-          newInstSymId(c, s, sc.instSuffix)
-        else:
-          newSymId(c, s)
+      var newDef = sc.ahead.getOrDefault(s)
+      if newDef != SymId(0):
+        sc.ahead.del s
+      elif sc.instSuffix != "":
+        # Don't apply instantiation suffix to field names
+        newDef = newInstSymId(c, s, sc.instSuffix)
+      else:
+        newDef = newSymId(c, s)
       sc.newVars[s] = newDef
       dest.addSymDef(newDef, n.info)
   of TagLit:
@@ -482,6 +487,26 @@ proc subs(c: var SemContext; dest: var TokenBuf; sc: var SubsContext; body: Curs
   else:
     # classic: a real ParRi cannot happen (subtree ends are consumed by the
     # bounded scope); nifcore has no ParRi kind.
+    discard
+
+proc renameAhead(c: var SemContext; sc: var SubsContext; n: Cursor;
+                 inType = false; isField = false) =
+  ## Names what the local type declarations of a routine body declare before
+  ## `subs` meets their uses: the types of one section can refer to each
+  ## other, as a sum type's object and its synthesized `anum` always do.
+  case n.kind
+  of SymbolDef:
+    if inType and not isField and not sc.ahead.hasKey(n.symId):
+      sc.ahead[n.symId] = newSymId(c, n.symId)
+  of TagLit:
+    let fld = n.substructureKind in {FldU, GfldU}
+    let typ = inType or n.stmtKind == TypeS
+    var it = n
+    it.into:
+      while it.hasMore:
+        renameAhead c, sc, it, typ, fld
+        skip it
+  else:
     discard
 
 proc produceInvoke(c: var SemContext; dest: var TokenBuf; req: InstRequest;
@@ -536,6 +561,7 @@ proc subsGenericProc(c: var SemContext; dest: var TokenBuf; req: InstRequest) =
     subs(c, dest, sc, decl.retType)
     subs(c, dest, sc, decl.pragmas)
     subs(c, dest, sc, decl.effects)
+    renameAhead(c, sc, decl.body)
     subs(c, dest, sc, decl.body)
     addFreshSyms(c, sc)
 
@@ -3581,21 +3607,22 @@ proc synthSumTypeDiscriminator(c: var SemContext; dest: var TokenBuf;
   typeBuf.addParRi()
   typeBuf.addParRi()
 
-  let typeStart = c.pendingSumtypes.len
-  c.pendingSumtypes.add typeBuf
-  programs.publish oneofTypeSym, c.pendingSumtypes, typeStart, c.phase
-
-  if c.inTypeInst == 0:
+  programs.publish oneofTypeSym, typeBuf, 0, c.phase
+  if c.inTypeInst > 0 or c.typeDeclScope == nil:
+    # a generic instance is declared once per module, at its end:
+    c.pendingSumtypes.add typeBuf
+  else:
+    # emitted after the declaration that owns it, and only if that is:
+    c.declSumtypes.add typeBuf
     # Only inject constructors for the original generic definition,
-    # not for each instantiation (which would cause ambiguous names):
-    var rootScope = c.currentScope
-    while rootScope.up != nil: rootScope = rootScope.up
+    # not for each instantiation (which would cause ambiguous names).
+    # They are declared where the type is, like enum fields:
     for i, (sym, name) in efldSyms:
       var efldBuf = createTokenBuf(10)
       buildEfld(efldBuf, sym, oneofTypeSym, i, name, branches[i].info, state.isExported)
       programs.publish sym, efldBuf, c.phase
       let s = Sym(kind: EfldY, name: sym, pos: ImportedPos)
-      rootScope.addOverloadable(name, s)
+      c.typeDeclScope.addOverloadable(name, s)
 
   var fldNameStr = "`kind"
   c.makeFieldSym(fldNameStr)

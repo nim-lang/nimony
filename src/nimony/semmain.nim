@@ -710,6 +710,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     hostCommandLineArgs: hostCommandLineArgs,
     canSelfExec: canSelfExec,
     pendingSumtypes: initTokenBuf(),
+    declSumtypes: initTokenBuf(),
     pendingObjInits: initTokenBuf(),
     toBuild: initTokenBuf(),
     toBundle: initTokenBuf(),

@@ -2301,6 +2301,41 @@ proc markHasView(c: var SemContext; dest: var TokenBuf; declStart, typeStart: in
   newPragmas.addParRi()
   dest.replace cursorAt(newPragmas, 0), pragmasPos
 
+proc declareSumTypeBranches(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## The `anum` a sum type synthesized (`synthSumTypeDiscriminator`), met as a
+  ## declaration: in a generic routine's instance it is a copy whose branch
+  ## constructors were renamed, so those are declared now, in the scope of the
+  ## type, as the definition's were.
+  let anumStart = dest.len
+  dest.takeTree n
+  var e = readonlyCursorAt(dest, anumStart)
+  e.into:
+    skip e # base type
+    skip e # owner type
+    while e.hasMore:
+      let efldStart = e
+      var name = StrId(0)
+      var sym = SymId(0)
+      e.into:
+        sym = e.symId
+        skip e # name
+        skip e # export marker
+        skip e # pragmas
+        skip e # type
+        e.into: # (tup ordinal "name")
+          skip e
+          name = e.strId
+          skip e
+      if not prog.mem.hasKey(sym) and c.typeDeclScope != nil:
+        var efldBuf = createTokenBuf(10)
+        efldBuf.addSubtree efldStart
+        programs.publish sym, efldBuf, c.phase
+        c.typeDeclScope.addOverloadable(name, Sym(kind: EfldY, name: sym, pos: ImportedPos))
+
+proc isAnumDecl(n: Cursor): bool =
+  ## the declaration of a sum type's synthesized `anum`
+  n.stmtKind == TypeS and asTypeDecl(n).body.typeKind == AnumT
+
 proc isEarlyCheckedType(c: var SemContext; s: SymId): bool =
   ## Checked ahead of its in-order visit by `tryTypeObjectEarly`.
   c.phase == SemcheckSignatures and prog.mem.hasKey(s) and
@@ -2308,7 +2343,7 @@ proc isEarlyCheckedType(c: var SemContext; s: SymId): bool =
     readonlyCursorAt(prog.mem[s].buffer, 0).stmtKind == TypeS and
     asTypeDecl(readonlyCursorAt(prog.mem[s].buffer, 0)).body.typeKind in {ConceptT, ObjectT}
 
-proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let startCursor = n
   let nameCursor = n.childCursor
   if nameCursor.kind == SymbolDef and isEarlyCheckedType(c, nameCursor.symId):
@@ -2370,6 +2405,8 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         case n.typeKind
         of EnumT, HoleyEnumT:
           semEnumType(c, dest, n, delayed.s.name, beforeExportMarker, crucial.size)
+        of AnumT:
+          declareSumTypeBranches c, dest, n
         of RefT, PtrT:
           var obj = n
           inc obj
@@ -2387,7 +2424,7 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
             semLocalTypeImpl c, dest, n, InTypeSection, typeIsExported, ownerSym
         of NoType, ErrT, AtT, AndT, OrT, NotT, ProcT, FuncT, IteratorT, ConverterT, MethodT, MacroT,
            TemplateT, ObjectT, ProctypeT, IT, UT, FT, CT, BoolT, VoidT, ArrayT, VarargsT,
-           StaticT, TupleT, ClosureTupleT, AnumT, MutT, OutT, LentT, SinkT, OwnedT, NiltT, ConceptT,
+           StaticT, TupleT, ClosureTupleT, MutT, OutT, LentT, SinkT, OwnedT, NiltT, ConceptT,
            DistinctT, ItertypeT, RangetypeT, UarrayT, SetT, AutoT, SymkindT, TypekindT, TypedescT,
            UntypedT, TypedT, CstringT, PointerT, OrdinalT, PluginCallT:
           semLocalTypeImpl c, dest, n, InTypeSection, typeIsExported, ownerSym
@@ -2475,8 +2512,29 @@ proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     # the object goes before the alias that names it: a copy of the section
     # (a generic instance) renames a use only after the declaration
     var objDest = createTokenBuf(64)
+    # the `anum` the signature check synthesized precedes the object
+    while decl.hasMore and isAnumDecl(decl):
+      objDest.takeTree decl
     semTypeSection c, objDest, decl
     dest.insert objDest, declStart
+
+proc semTypeSection(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## A sum type's synthesized `anum` precedes the declaration that owns it, so
+  ## that an instance of a generic routine, which checks its local types one
+  ## by one, knows it when it checks the object. Its branch constructors join
+  ## the scope of that declaration: both exist only as far as the declaration
+  ## does. A call argument's check that is then dropped for the argument as
+  ## written (`untyped`) takes them along (#3416).
+  var sumtypes = createTokenBuf()
+  swap c.declSumtypes, sumtypes
+  let outerScope = c.typeDeclScope
+  c.typeDeclScope = c.currentScope
+  let declStart = dest.len
+  semTypeSectionImpl c, dest, n
+  c.typeDeclScope = outerScope
+  swap c.declSumtypes, sumtypes
+  if sumtypes.len > 0:
+    dest.insert sumtypes, declStart
 
 proc addTupleAccess(buf: var TokenBuf; lvalue: SymId; i: int; info: NifLineInfo) =
   buf.addParLe(TupatX, info)

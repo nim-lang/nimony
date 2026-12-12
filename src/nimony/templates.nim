@@ -559,6 +559,14 @@ proc tryTypeObjectEarly(c: var SemContext; sym: SymId; target: SemPhase): bool =
       var typed = createTokenBuf(decl.len)
       var n = beginRead(decl)
       c.semStmtCB(c, typed, n, false)
+      # The in-order visit copies the published declaration, not `typed`:
+      # the `anum` of a sum type that precedes it is emitted at module end.
+      var extra = beginRead(typed)
+      while extra.hasMore:
+        if extra.stmtKind == TypeS and asTypeDecl(extra).body.typeKind == AnumT:
+          c.pendingSumtypes.takeTree extra
+        else:
+          skip extra
       result = true
     finally:
       swap c.phase, phase

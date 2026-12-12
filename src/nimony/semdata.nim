@@ -218,7 +218,15 @@ type
     typeInstDecls*: seq[SymId]
       ## syms of type instantiations to add their declarations to module
     pendingSumtypes*: TokenBuf
-      ## synthesized oneof type declarations to emit at module end
+      ## synthesized oneof type declarations to emit at module end: those of
+      ## generic instances and of early checked types (`tryTypeObjectEarly`)
+    declSumtypes*: TokenBuf
+      ## the oneof types synthesized for the type declaration being checked;
+      ## `semTypeSection` emits them right after it, so that they share its
+      ## fate (a check of a call argument that is then passed as written)
+    typeDeclScope*: Scope
+      ## the scope the type declaration being checked is in; it receives the
+      ## branch constructors of a sum type. nil outside of a type declaration
     pendingObjInits*: TokenBuf
       ## hidden init procs for constructors with a run-time case selector,
       ## emitted at module end (`lowerToObjInit`)
