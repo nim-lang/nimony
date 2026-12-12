@@ -1475,6 +1475,29 @@ proc hasNimNodeParam(dest: var TokenBuf; beforeParams: int): bool =
       return true
     skip n
 
+proc takeRawMacroBody(dest: var TokenBuf; n: var Cursor) =
+  ## Copies the unchecked body of a macro with `NimNode` params (see
+  ## `semBodyCheckBody`). The body stays raw, but it is published in the
+  ## `.s.nif`, whose grammar requires a type for every `const`: an untyped
+  ## `const` gets `(auto)`, just as `semTemplLocal` does for untyped generics.
+  ## The plugin's sem then infers the type from the value.
+  if not n.isTagLit:
+    dest.takeTree n
+  elif n.stmtKind == ConstS:
+    dest.takeInto n:
+      for i in 0 ..< 3: # name, exported, pragmas
+        takeRawMacroBody dest, n
+      if n.kind == DotToken:
+        dest.addParLe(AutoT, n.info)
+        dest.addParRi()
+        inc n
+      while n.hasMore:
+        takeRawMacroBody dest, n
+  else:
+    dest.takeInto n:
+      while n.hasMore:
+        takeRawMacroBody dest, n
+
 proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
                         crucial: CrucialPragma; symId: SymId; beforeParams: int; hk: HookKind) =
   ## Process proc body for generic instantiation pass.
@@ -1521,7 +1544,7 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
     # already skip MacroS bodies. Side-effect: nested macro calls in this
     # body don't expand at user-side; they'd be re-resolved by the plugin
     # under the plugin's import scope.
-    dest.takeTree it.n
+    takeRawMacroBody dest, it.n
   elif kind == MacroY:
     # Macro without NimNode params — sem normally so nested macro
     # calls expand at user-sem time (see project_macro_plugins.md).
