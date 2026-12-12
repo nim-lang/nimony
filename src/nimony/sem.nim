@@ -3864,8 +3864,10 @@ proc semForLoopVar(c: var SemContext; dest: var TokenBuf; it: var Item; loopvarT
     var delayed = default(DelayedSym)
     takeInto dest, it.n:
       delayed = handleSymDef(c, dest, it.n, LetY)
-      c.addSym dest, delayed
       wantDot c, dest, it.n, "a `for` loop variable cannot be exported"
+      if delayed.status == OkExistingFresh and hasPragma(it.n, InjectP):
+        delayed.status = OkNew # a template's `{.inject.}` loop variable
+      c.addSym dest, delayed
       # The loop variable may carry pragmas (e.g. `{.inject.}` from a template, as
       # `mapIt`/`toSeq` use); copy the slot through rather than requiring it empty.
       takeTree dest, it.n # pragmas
