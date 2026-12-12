@@ -1545,6 +1545,12 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         else:
           result = c.error("cannot evaluate expression at compile time: " &
             asNimCode(exprStart) & "\n\n" & errMsg, info)
+      elif n.stmtKind == BlockS:
+        # `(block: 2 + 2 == 4)`: a label and a value expression; `(expr ...)`
+        # above still refuses a body with statements or a runtime value.
+        n.into:
+          skip n # the label
+          result = propagateError eval(c, n)
       else:
         cannotEval n
   else:
