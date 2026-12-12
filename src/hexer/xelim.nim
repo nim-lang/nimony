@@ -437,6 +437,20 @@ proc trStmtCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
       trExpr c, dest, n, tar
   dest.addTarget tar
 
+proc trHookStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## An explicit `=copy`/`=sink`/`=destroy`/`=wasMoved` still has its `(copy dest src)`
+  ## form here. Bind
+  ## the calls nested in its operands, but not an operand call itself: that one
+  ## is the value the hook takes over, a temp would own it and destroy it again.
+  var tar = initTarget(IsAppend)
+  tar.t.copyInto n:
+    while n.hasMore:
+      if n.exprKind in CallKinds:
+        trExprLoop c, dest, n, tar
+      else:
+        trExpr c, dest, n, tar
+  dest.addTarget tar
+
 proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 
 func transparentExpr(n: Cursor): bool
@@ -1346,6 +1360,8 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
     elif n.exprKind == ProccallX:
       # a call without a statement twin: bind its operand calls like `trStmtCall`
       trStmtCall c, dest, n
+    elif n.exprKind in {CopyX, SinkhX, DestroyX, WasmovedX}:
+      trHookStmt c, dest, n
     else:
       takeTree dest, n
   of PragmaxS:
