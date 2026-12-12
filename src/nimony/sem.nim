@@ -6237,10 +6237,12 @@ proc semObjDefault(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation, as in `semLow`
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  buildDefaultObjConstr(c, dest, it.typ, initTable[SymId, Cursor](), info)
+    buildDefaultObjConstr(c, dest, it.typ, initTable[SymId, Cursor](), info)
   commonType c, dest, it, exprStart, expected
 
 proc semNewref(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -6285,31 +6287,36 @@ proc semTupleDefault(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  buildDefaultTuple(c, dest, it.typ, info)
+    buildDefaultTuple(c, dest, it.typ, info)
   commonType c, dest, it, exprStart, expected
+
+proc buildDefaultDistinct(c: var SemContext; dest: var TokenBuf; typ: Cursor; info: NifLineInfo) =
+  if typ.typeKind == TypekindT:
+    # the type class `distinct` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $typ.childCursor.typeKind
+    return
+  var isDistinct = false
+  let srcBase = distinctBase(typ, isDistinct)
+  dest.addParLe(DconvX, info)
+  dest.addSubtree typ
+  callDefault c, dest, srcBase, info
+  dest.addParRi()
 
 proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  if it.typ.typeKind == TypekindT:
-    # the type class `distinct` has no value
-    c.buildErr dest, info, "cannot build default value for type class: " & $it.typ.childCursor.typeKind
-    commonType c, dest, it, exprStart, expected
-    return
-  var isDistinct = false
-  let srcBase = distinctBase(it.typ, isDistinct)
-
-  dest.addParLe(DconvX, info)
-  dest.addSubtree it.typ
-  callDefault c, dest, srcBase, info
-  dest.addParRi()
+    buildDefaultDistinct(c, dest, it.typ, info)
   commonType c, dest, it, exprStart, expected
 
 proc semTupAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
