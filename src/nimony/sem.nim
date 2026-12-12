@@ -7080,12 +7080,11 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           semYield c, dest, it
       of TypeS:
         let info = it.n.info
-        # Only a section that was not declared yet (its name is still an
-        # identifier), and not in a generic or template definition: an
-        # instance or expansion renames a declaration's uses only after the
-        # declaration, so a forward use would keep the definition's own symbol.
-        if c.phase == SemcheckBodies and c.inGenericDefinition == 0 and
-            it.n.childCursor.kind != SymbolDef:
+        # Only a section that was not declared yet: its name is still an
+        # identifier, or a fresh symbol of an instance (`renameAhead` named
+        # its definitions before their uses) or an expansion.
+        if c.phase == SemcheckBodies and
+            (it.n.childCursor.kind != SymbolDef or it.n.childCursor.symId in c.freshSyms):
           semTypeSectionPhases c, dest, it.n
         else:
           semTypeSection c, dest, it.n

@@ -73,3 +73,23 @@ template endsWithSection() =
 tail()
 endsWithSection()
 echo EB(a: EA(a: 12)).a.a
+
+# the same in a generic proc: at its definition, and in each instance
+proc genericForward[T](v: T) =
+  type
+    GA = object
+      b: GB
+    GB = object
+      a: int
+  echo GA(b: GB(a: 13)).b.a
+
+proc genericSelfRef[T](v: T) =
+  type N = ref object
+    next: N
+    x: int
+  echo N(next: N(x: 14), x: 0).next.x
+
+genericForward(1)
+genericForward("s")
+genericSelfRef(1)
+genericSelfRef("s")
