@@ -29,12 +29,15 @@ func parseCmdArg(c: string; i: int; a: var string): int =
 
 func parseCmdLinePosix(c: string; result: var seq[string]) =
   ## Components are separated by whitespace unless the whitespace
-  ## occurs within ``"`` or ``'`` quotes.
+  ## occurs within ``"`` or ``'`` quotes. Leading and trailing whitespace
+  ## produces no (empty) component.
   var i = 0
   var a = ""
   while i < c.len:
-    i = parseCmdArg(c, i, a)
-    result.add(move a)
+    while i < c.len and c[i] in {' ', '\t', '\l', '\r'}: inc(i)
+    if i < c.len:
+      i = parseCmdArg(c, i, a)
+      result.add(move a)
 
 func extractArgsKey*(command: string): string =
   ## Extract the key from a command line option.
@@ -79,7 +82,8 @@ proc findArgs*(baseDir: string; argsFileName: string): string =
 
 proc processArgsFile*(argsFile: string; args: var seq[string]) =
   if argsFile.len == 0: return
-  for line in lines(argsFile):
+  for rawLine in lines(argsFile):
+    let line = rawLine.strip()
     if line.len == 0 or line.startsWith("#"):
       discard "ignore comment"
     else:
@@ -130,6 +134,12 @@ when isMainModule:
   assert extractArgsKey("/usr/local/bin/clang") == "clang"
 
   assert extractArgsKey("'C:\\Program Files\\gcc\\bin\\gcc.exe' -Wall") == "gcc"
+
+  block:
+    var args: seq[string] = @[]
+    parseCmdLinePosix("  --passC:-mavx2 \t", args)
+    parseCmdLinePosix("-d:danger '' \"a b\"", args)
+    assert args == @["--passC:-mavx2", "-d:danger", "", "a b"]
 
   echo findArgs(".", "gcc.args")
 
