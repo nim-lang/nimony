@@ -140,6 +140,7 @@ func magicToTag*(m: string; bits: int): (string, int) =
   of "InternalFieldPairs": res InternalFieldPairsX, TypedMagic
   of "OrdinalEnum": res EnumT
   of "HoleyEnum": res HoleyEnumT
+  of "SumTypeEnum": res AnumT
   of "NaN": res NanX
   of "Inf": res InfX
   of "NegInf": res NeginfX

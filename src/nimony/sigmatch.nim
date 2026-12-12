@@ -1086,81 +1086,6 @@ proc conceptMethodsForInvocation*(c: var SemContext; fn: StrId; typ: Cursor): se
                              typ: typeToCursor(c, buf, 0), fromConcept: true)
 
 proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
-                             checkBindings: Table[SymId, Cursor]): bool
-
-proc collectBodyFieldTypes(n: var Cursor; dest: var seq[Cursor]) =
-  ## The fields of the object body part `n` (entered, bounded) that `default`
-  ## fills with the `default` of their type: those without a declared default
-  ## value. Of a case only the selector counts, unless it selects a sum type's
-  ## branch: then the selector is the first branch and that branch's fields
-  ## count.
-  var iter = initObjFieldIter()
-  while nextField(iter, n, keepCase = true):
-    if n.substructureKind == CaseU:
-      var cs = sub(n)
-      skip n
-      let selector = takeLocal(cs, SkipFinalParRi)
-      if firstSumTypeBranch(selector.typ) != SymId(0):
-        if cs.substructureKind == OfU:
-          var branch = sub(cs)
-          skip branch # ranges
-          collectBodyFieldTypes(branch, dest)
-      elif selector.val.isDotToken:
-        dest.add selector.typ
-    else:
-      let local = takeLocal(n, SkipFinalParRi)
-      if local.val.isDotToken:
-        dest.add local.typ
-
-proc collectDefaultedFieldTypes(a: Cursor; dest: var seq[Cursor]): bool =
-  ## The types of the fields `default(a)` fills with *their* `default`, of the
-  ## object `a` and its parents or of the tuple `a`. Returns false when `a`
-  ## cannot be walked here (a generic invocation, a union).
-  result = true
-  if a.typeKind == TupleT:
-    var t = a
-    t.into:
-      while t.hasMore:
-        dest.add getTupleFieldType(t)
-        skip t
-  elif a.isSymbol:
-    let decl = getTypeSection(a.symId)
-    if decl.kind != TypeY or hasPragma(decl.pragmas, UnionP):
-      return false
-    let obj = asObjectDecl(decl.body)
-    if obj.kind != ObjectT:
-      return false
-    if not obj.parentType.isDotToken:
-      var parent = obj.parentType
-      if parent.typeKind in {RefT, PtrT}:
-        inc parent
-      if not collectDefaultedFieldTypes(parent, dest):
-        return false
-    var n = sub(obj.body) # past (object
-    skip n                # inheritance slot
-    collectBodyFieldTypes(n, dest)
-  else:
-    result = false
-
-proc defaultMagicFits(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor;
-                      checkBindings: Table[SymId, Cursor]; candDecl: Cursor): bool =
-  ## The `default` magics for objects and tuples accept any object or tuple
-  ## but build their value from the `default` of each field: the requirement
-  ## holds for `a` only when it holds for every such field. A sum type's
-  ## default is its first branch, so it has one when that branch's fields
-  ## do (issue #3423).
-  result = true
-  let magic = extractPragma(asRoutine(candDecl).pragmas, MagicP)
-  if not cursorIsNil(magic) and magic.kind in {Ident, StrLit} and
-      pool.strings[magic.strId] in ["DefaultObj", "DefaultTup"]:
-    var fieldTypes: seq[Cursor] = @[]
-    if collectDefaultedFieldTypes(a, fieldTypes):
-      for ft in fieldTypes:
-        if not containsGenericParams(ft) and
-            not conceptRoutineAvailable(m, conceptSym, body, routine, ft, default(Cursor), checkBindings):
-          return false
-
-proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
                              checkBindings: Table[SymId, Cursor]): bool =
   ## `conceptSym` is the concept that *declares* `routine`, which for an
   ## inherited requirement is a parent of the concept being checked.
@@ -1225,8 +1150,7 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
       continue
     if not conceptRoutineKindsCompatible(routine.symKind, res.decl.symKind, res.decl):
       continue
-    if conceptCandidateMatches(m, cand, res.decl, req) and
-        defaultMagicFits(m, conceptSym, body, routine, a, checkBindings, res.decl):
+    if conceptCandidateMatches(m, cand, res.decl, req):
       return true
   false
 

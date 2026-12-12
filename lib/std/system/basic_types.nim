@@ -46,6 +46,9 @@ type # we need to start a new type section here, so that ``0`` can have a type
 type
   OrdinalEnum* {.magic: "OrdinalEnum".}
   HoleyEnum* {.magic: "HoleyEnum".}
+  SumTypeEnum* {.magic: "SumTypeEnum".}
+    ## The hidden selector type of a sum type: one value per branch, in
+    ## declaration order. Not part of `enum`.
   `enum`* = OrdinalEnum | HoleyEnum
 
 type
@@ -110,9 +113,9 @@ type owned*[T]{.magic: "Owned".}
   ## The unique owning edge of a `ref` or closure, see
   ## `.feature: "ownedRefs"`. Erased in modules without that feature.
 
-func low*[T: Ordinal|enum|range|SomeFloat](x: typedesc[T]): T {.magic: "Low".}
+func low*[T: Ordinal|enum|range|SomeFloat|SumTypeEnum](x: typedesc[T]): T {.magic: "Low".}
 func low*[I, T](x: typedesc[array[I, T]]): I {.magic: "Low".}
-func high*[T: Ordinal|enum|range|SomeFloat](x: typedesc[T]): T {.magic: "High".}
+func high*[T: Ordinal|enum|range|SomeFloat|SumTypeEnum](x: typedesc[T]): T {.magic: "High".}
 func high*[I, T](x: typedesc[array[I, T]]): I {.magic: "High".}
 
 template low*[I, T](x: array[I, T]): I =
