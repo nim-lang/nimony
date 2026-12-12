@@ -37,8 +37,8 @@ Usage:
 
 Options:
   -o:file, --output:file   output asm-NIF file (default: <input>.asm.nif)
-  --os:SYMBOL              target OS: linux | windows | macosx | embedded
-                           (default: host)
+  --os:SYMBOL              target OS: linux | android | windows | macosx | embedded
+                           (android is the Linux target: same syscalls, same static ELF)
   --cpu:SYMBOL             target CPU: amd64 | arm64 | arm32 | avr | riscv32
                            (default: host)
   --plat:FACT              add a platform fact for Leng `(defined ...)`
@@ -66,7 +66,7 @@ Options:
   -h, --help               show this help
 
 Supported --os/--cpu combinations (same symbols as Nimony's flags):
-  linux/amd64  windows/amd64  linux/arm64  macosx/arm64  embedded/arm32
+  linux/amd64  android/amd64  windows/amd64  linux/arm64  android/arm64  macosx/arm64  embedded/arm32
   embedded/avr  embedded/riscv32  embedded/amd64
   (embedded/arm32 is bare-metal Cortex-M4; see doc/internals/cortex_m.md.
    embedded/avr is bare-metal avr5; see doc/internals/avr.md.
@@ -88,6 +88,7 @@ when defined(nimony):
       when defined(windows): "windows"
       elif defined(macosx): "macosx"
       elif defined(freebsd): "freebsd"
+      elif defined(android): "android"
       else: "linux"
 
 proc archOf(os, cpu: string): string =
@@ -113,6 +114,14 @@ proc archOf(os, cpu: string): string =
                         " (supported: amd64, arm64, arm32, avr, riscv32)", QuitFailure)
   let osC = case osN
             of "linux": "linux"
+            # Android IS the Linux kernel for everything arkham emits: svc
+            # syscalls with the Linux number table, a static ELF, exit via
+            # exit_group. The native stdlib is libc-free, so Bionic never
+            # enters into it; the `--plat:android` fact nimony forwards is
+            # what distinguishes android in `(defined …)` queries, not the
+            # OS kind here. (This is what lets a native boot run on an
+            # Android host at all.)
+            of "android": "linux"
             of "windows": "windows"
             of "macosx", "macos", "osx": "macosx"
             of "freebsd": "freebsd"
@@ -129,7 +138,7 @@ proc archOf(os, cpu: string): string =
             # whose OS module provides the entry hooks.
             of "freestanding": "freestanding"
             else: quit("arkham: unknown --os:" & os &
-                       " (supported: linux, windows, macosx, freebsd, embedded, freestanding)", QuitFailure)
+                       " (supported: linux, android, windows, macosx, freebsd, embedded, freestanding)", QuitFailure)
   case osC & "/" & cpuC
   of "linux/amd64": "x64"
   of "freebsd/amd64": "freebsd_x64"
@@ -144,7 +153,8 @@ proc archOf(os, cpu: string): string =
   of "freestanding/amd64": "elf_x64"
   else:
     quit("arkham: unsupported --os/--cpu combination: " & osC & "/" & cpuC &
-         " (supported: linux/amd64, freebsd/amd64, windows/amd64, linux/arm64, macosx/arm64," &
+         " (supported: linux/amd64, android/amd64, freebsd/amd64, windows/amd64, linux/arm64," &
+         " android/arm64, macosx/arm64," &
          " embedded/arm32, embedded/avr, embedded/riscv32, embedded/amd64, freestanding/amd64)",
          QuitFailure)
 
