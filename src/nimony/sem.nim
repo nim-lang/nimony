@@ -3655,20 +3655,32 @@ proc semCaseImpl(c: var SemContext; dest: var TokenBuf; it: var Item; mode: Case
       if lastValueStart(savedSelector) != 0 or savedSelector[0].kind != Symbol:
         dest.addParLe(ExprX, info)
         needsExprClose = true
+        # A location (`h.opt`, `p[].opt`, `a[i]`) is bound like a pattern
+        # variable: the temp names the location, evaluated once, so the
+        # bindings are views into it and inherit its mutability (#3424).
+        # Any other selector is a value: a `var` temp holds it.
+        let tmpKind = if not stInfo.isRef and
+                         isAddressable(cursorAt(savedSelector, 0)): PatternvarY
+                      else: VarY
         var tmpName = "`case"
         c.makeLocalSym(tmpName)
         let tmpSym = pool.symId(tmpName)
         let tmpDeclStart = dest.len
-        dest.addParLe(VarS, info)
+        dest.addParLe(if tmpKind == PatternvarY: PatternvarS else: VarS, info)
         dest.addSymDef(tmpSym, info)
         dest.addDotToken()
         dest.addDotToken()
-        dest.addSubtree selectorType
+        if tmpKind == PatternvarY:
+          dest.addParLe(MutT, info)
+          dest.addSubtree selectorType
+          dest.addParRi()
+        else:
+          dest.addSubtree selectorType
         for i in 0 ..< savedSelector.len:
           dest.add savedSelector[i]
         dest.addParRi()
         publish c, dest, tmpSym, tmpDeclStart
-        let s = Sym(kind: VarY, name: tmpSym, pos: tmpDeclStart)
+        let s = Sym(kind: tmpKind, name: tmpSym, pos: tmpDeclStart)
         discard addNonOverloadable(c.currentScope, pool.strings.getOrIncl(tmpName), s)
         savedSelector = createTokenBuf(1)
         savedSelector.addSymUse(tmpSym, info)
