@@ -112,7 +112,8 @@ Commands:
                        command PUTS nativenif on that commit before building
                        it, and FAILS when it cannot (uncommitted changes,
                        a branch checked out, an unfetchable or malformed
-                       pin). The file is read at run time; an empty or
+                       pin). Outside CI, a clean nativenif `master` is
+                       accepted in place of the pin. The file is read at run time; an empty or
                        absent one means "build whatever is checked out".
   update parser        re-pin `src/nifler/nimparser/upstream.commit` — Nim's
                        own `compiler/parser.nim`, which nifler parses `.nim`

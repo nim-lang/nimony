@@ -24,6 +24,8 @@ const
     ## just cloned nimony — and `git@github.com:` needs a key for a read that
     ## does not. A checkout that already exists is never re-pointed, so anyone
     ## who prefers SSH keeps their own remote.
+  NativenifMaster = "master"
+    ## The branch `syncNativenif` accepts in place of the pin.
   NativenifCommitFile* = "src/nativenif.commit"
     ## Under `src/` with the rest of what a build is made of — and so a change to
     ## it invalidates the CI artifact cache, whose key hashes `src/**`. Read
@@ -107,7 +109,8 @@ proc syncNativenif*() =
   ## moved onto the pin. A tree with uncommitted changes or on a branch is
   ## someone's work and is NOT moved: the build stops and says how to proceed.
   ## The pin's own escape hatch stays: an empty or absent pin file builds
-  ## whatever is checked out (for bisecting nativenif itself).
+  ## whatever is checked out (for bisecting nativenif itself). Outside CI a
+  ## clean checkout of nativenif `master` is also accepted as-is.
   if nativenifChecked: return
   nativenifChecked = true
   # The clone comes first and is not conditional on the pin: whether the
@@ -132,12 +135,24 @@ proc syncNativenif*() =
                "Commit or stash them, then `git -C " & NativenifDir &
                " checkout --detach " & pin & "`")
 
+  # Besides the pin, nativenif `master` is accepted as it is: the pin trails
+  # master and master is what the pin gets moved to anyway, so a clean checkout
+  # on master — the branch, or a detached HEAD at `origin/master` — is built
+  # without being moved and without an error. CI and a fresh auto-clone are
+  # still put on the pin, so their results stay reproducible.
+  let (branch, branchCode) = gitIn(NativenifDir, "symbolic-ref --quiet --short HEAD")
+  if getEnv("CI").len == 0 and not justCloned:
+    let (masterOut, masterCode) = gitIn(NativenifDir, "rev-parse --verify --quiet origin/master")
+    if (branchCode == 0 and branch.strip == NativenifMaster) or
+       (masterCode == 0 and cmpIgnoreCase(masterOut.strip, head) == 0):
+      echo "[deps] nativenif: building ", NativenifMaster, " (", head, ") instead of the pin ", pin
+      return
+
   # A checkout sitting on a branch is someone's working tree, and committing a
   # fix there is exactly what makes it stop being dirty — so silently detaching
   # it would build the arkham that fix was replacing. Stop instead. CI and a
   # fresh auto-clone are on their default branch by construction, not because
   # someone is working in them, so those are moved like a detached tree.
-  let (branch, branchCode) = gitIn(NativenifDir, "symbolic-ref --quiet --short HEAD")
   if branchCode == 0 and branch.strip.len > 0 and getEnv("CI").len == 0 and
      not justCloned:
     pinFailure(pin, head, "it is on branch '" & branch.strip & "', which is not moved for you.",
