@@ -162,6 +162,19 @@ proc movReg*(g: var CodeGen; d, s: Reg) =
 proc binReg*(g: var CodeGen; op: X64Inst; d, s: Reg) =      # d op= s
   g.ab.tree op: g.emReg d; g.emReg s
 
+proc imulleaOk*(g: CodeGen; v: int64): bool {.inline.} =
+  ## `x * v` can be `(imullea D S v)`: v is 3, 5 or 9 (`lea D, [S + S*(v-1)]`), and
+  ## we are not inside a `keepovf` window — `lea` writes no flags, and the `(ovf)`
+  ## after such a multiply reads the OF/CF `imul` sets (see `binImm`).
+  v in [3'i64, 5, 9] and g.noFoldPos < 0
+
+proc emitImullea*(g: var CodeGen; d, s: Reg; v: int64) =
+  ## `d = s * v` for v in {3, 5, 9}: one 1-cycle `lea` instead of a 3-cycle `imul`,
+  ## and — being three-operand — no `mov d, s` first when the factor sits elsewhere.
+  ## A row of its own rather than `(lea d (at s s))`, which nifasm rightly rejects
+  ## as an array base and index aliased.
+  g.ab.tree ImulleaX64: (g.emReg d; g.emReg s; g.ab.intLit v)
+
 proc binImm*(g: var CodeGen; op: X64Inst; d: Reg; v: int64) =  # d op= imm
   ## `imul r, 2^k` is a shift: hexer lowers `p + i*sizeof(T)` to a runtime
   ## multiply even after `sizeof` folds to 4/8, and GCC turns that into
@@ -181,6 +194,9 @@ proc binImm*(g: var CodeGen; op: X64Inst; d: Reg; v: int64) =  # d op= imm
     var t = v
     while t > 1: (t = t shr 1; inc k)
     g.ab.tree ShlX64: g.emReg d; g.ab.intLit k
+    return
+  if op == ImulX64 and g.imulleaOk(v):
+    g.emitImullea(d, d, v)
     return
   g.ab.tree op: g.emReg d; g.ab.intLit v
 

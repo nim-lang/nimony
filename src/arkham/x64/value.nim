@@ -2599,8 +2599,17 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
        slotTypeDiffers(g.prog, lLoc.typ, resTypeC):
       var rtcL = resTypeC
       g.bindTemp(lLoc.r, slotOf(g.prog, rtcL))
-    g.place(lLoc, rD)                                    # dest := lhs
-    g.foldInto(op, rD, rLoc, rhsC, res.typ)                # dest op= rhs
+    let lSrc = g.forwardOf(lLoc)                         # what `place` would read
+    if op == ImulX64 and rLoc.kind == Imm and g.imulleaOk(rLoc.ival) and
+       lSrc.kind == InReg and lLoc.typ.cls in {AInt, AUInt}:
+      # Three-operand: `dest := lhs * k` straight from the lhs register, saving the
+      # `mov dest, lhs` that `place` + `binImm` would spend. `rD` is written, so
+      # what it mirrored is stale — `place`'s invalidation, kept.
+      g.killMirror(rD)
+      g.emitImullea(rD, lSrc.r, rLoc.ival)
+    else:
+      g.place(lLoc, rD)                                  # dest := lhs
+      g.foldInto(op, rD, rLoc, rhsC, res.typ)              # dest op= rhs
   if not suppressNorm: g.normalizeBinWidth(resTypeC, rD, op)
   # The op ran and the width was normalized, so the register now holds the RESULT.
   # Put the result's type on the temp that was bound at the incoming type above.

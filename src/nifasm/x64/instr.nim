@@ -844,6 +844,28 @@ proc genAluSubWidth(ctx: var GenContext; dest, op: Operand; kind: SizedAluKind;
   else:
     error("sub-width ALU source must be a register or immediate", n)
 
+proc parseDefReg(n: var Cursor; ctx: var GenContext; mnemonic: string): x86.Register =
+  ## The destination of an instruction that DEFINES it without reading it (`lea`,
+  ## `imullea`): a raw register node, bound or not, or a register-homed local or
+  ## param. Unlike a use (`parseDest`), an unbound raw register is accepted, and a
+  ## destination the clobber tracking marked invalid becomes valid again.
+  if n.kind == Symbol:
+    let sym = lookupWithAutoImport(ctx, ctx.scope, getSymId(n), n)
+    # A register-homed local OR param is a legal destination: the instruction DEFINES
+    # it, and a param kept in its incoming arg register (e.g. `lea rdi, [rdi+off]` when
+    # the param is dead afterwards) is exactly the address-of-a-field marshalling arkham
+    # emits. Match the `{skVar, skParam}` convention used by every other operand path.
+    if sym != nil and sym.kind in {skVar, skParam} and sym.reg != InvalidTagId:
+      result = tagToRegister(sym.reg, n)
+      ctx.clobbered.excl(result)            # writing it makes it valid again
+      inc n
+    else:
+      error(mnemonic & " destination must be a register or register-bound local", n)
+  elif n.kind == TagLit and rawTagIsX64Reg(n.tag):
+    result = parseRegister(n)
+  else:
+    error(mnemonic & " destination must be a register", n)
+
 proc genInstX64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToX64Inst(n.tag)
@@ -1121,6 +1143,27 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       x86.emitImul(ctx.buf.data, dest.reg, op.mem)
     else:
       x86.emitImul(ctx.buf.data, dest.reg, op.reg)
+
+  of ImulleaX64:
+    # `(imullea D S K)`: D = S * K, K in {3, 5, 9}, as `lea D, [S + S*(K-1)]`. An
+    # `(at …)` can spell the same address only with one register as both array base
+    # and index, which `parseOperand` rejects as a codegen bug — this row says the
+    # aliasing is the point. 64-bit like `imul D, imm`: the low bits agree at every
+    # width. No flags are written, so no overflow test may read them afterwards.
+    inc n
+    var destCur = n
+    skip n                                  # S is a READ: check it before D is redefined
+    let op = parseOperand(n, ctx)
+    if op.kind != okReg: error("imullea source must be a register", start)
+    checkIntegerType(op.typ, "imullea", start)
+    if op.reg == x86.RSP: error("imullea source cannot be rsp (no SIB index)", start)
+    if n.kind != IntLit: error("imullea expects the factor 3, 5 or 9", start)
+    let k = getInt(n)
+    if k notin [3'i64, 5, 9]: error("imullea factor must be 3, 5 or 9, got " & $k, n)
+    inc n
+    let dest = parseDefReg(destCur, ctx, "imullea")
+    x86.emitLea(ctx.buf.data, dest, x86.MemoryOperand(
+      base: op.reg, index: op.reg, scale: int(k - 1), hasIndex: true))
 
   of DivX64:
     # (div (rdx) (rax) src)
@@ -1783,23 +1826,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     # raw register node is accepted whether or not it is bound (unlike a use,
     # which parseDest would reject); a named local resolves to its register.
     inc n
-    var dest: x86.Register
-    if n.kind == Symbol:
-      let sym = lookupWithAutoImport(ctx, ctx.scope, getSymId(n), n)
-      # A register-homed local OR param is a legal `lea` destination: `lea` DEFINES it,
-      # and a param kept in its incoming arg register (e.g. `lea rdi, [rdi+off]` when the
-      # param is dead afterwards) is exactly the address-of-a-field marshalling arkham
-      # emits. Match the `{skVar, skParam}` convention used by every other operand path.
-      if sym != nil and sym.kind in {skVar, skParam} and sym.reg != InvalidTagId:
-        dest = tagToRegister(sym.reg, n)
-        ctx.clobbered.excl(dest)            # writing it makes it valid again
-        inc n
-      else:
-        error("lea destination must be a register or register-bound local", n)
-    elif n.kind == TagLit and rawTagIsX64Reg(n.tag):
-      dest = parseRegister(n)
-    else:
-      error("lea destination must be a register", n)
+    let dest = parseDefReg(n, ctx, "lea")
 
     # Check if next is a label or register
     var baseReg = default(x86.Register)

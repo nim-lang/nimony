@@ -133,6 +133,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(sub D S)`            | X64Inst, A64Inst, MInst, RvInst, AvrInst | subtract instruction |
 | `(mul S)`              | X64Inst, A64Inst, MInst, RvInst | unsigned multiply |
 | `(imul D S)`           | X64Inst                  | signed multiply |
+| `(imullea D S K)`      | X64Inst                  | D = S * K for K in {3, 5, 9}, encoded as `lea D, [S + S*(K-1)]`: a multiply by a small constant spelled as such, so the checker need not admit an `(at …)` whose base and index are the same register. Like `lea`, it defines D, may name a different register than S, and leaves the flags alone (no overflow test can follow it) |
 | `(div D S R)`          | X64Inst                  | unsigned divide |
 | `(idiv D S R)`         | X64Inst                  | signed divide |
 | `(sdiv D S)`           | A64Inst, MInst, RvInst | signed divide |
