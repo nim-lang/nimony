@@ -46,3 +46,12 @@ assert vec4(vec2(1, 2), 3, 4) == vec4(1, 2, 3, 4)
 
 func pureDot(a, b: Vec3[float32]): float32 = dot(a, b)
 assert pureDot(vec3(1.0'f32, 2.0'f32, 3.0'f32), vec3(1.0'f32, 1.0'f32, 1.0'f32)) == 6.0'f32
+
+# std/math's concepts: the float types satisfy every one `std/vectors` uses
+func usesMathConcepts[T: HasTrig and HasFloor and HasCeil and HasRound and
+    HasAbs and HasMin and HasMax and HasClamp and HasSign and HasEq and
+    FloatArithmetic](x: T): bool = true
+assert usesMathConcepts(1.0'f32) and usesMathConcepts(1.0)
+
+func sinOf[T: HasTrig](x: T): T = sincos(x).s
+assert sinOf(0.0'f32) == 0.0'f32
