@@ -249,6 +249,28 @@ else:
     {.cast(noSideEffect).}:
       result = getTotalMem(allocator)
 
+  proc releaseFreePages*(): int =
+    ## Hands the free pages of the calling thread's heap back to the OS and
+    ## answers how many bytes that was. The pages stay mapped and remain the
+    ## heap's, so `getTotalMem` does not move and what falls is the process's
+    ## resident memory. `getFreeMem` can rise: blocks other threads freed into
+    ## this heap become its free memory here.
+    ##
+    ## Never called implicitly: the allocator keeps freed pages so that
+    ## reusing them costs no page faults, and this trades that away. Call it
+    ## where a thread has just dropped a working set it will not need again
+    ## soon (the end of a request burst, an idle worker). It first adopts the
+    ## blocks other threads freed into this heap; another thread's heap is
+    ## out of its reach, and so are huge blocks (about 1008 MiB and up), which
+    ## bypass the heap's free lists.
+    ##
+    ## On Linux the pages are dropped at once (`MADV_DONTNEED`); the BSDs and
+    ## macOS reclaim them lazily (`MADV_FREE`), Windows resets them
+    ## (`MEM_RESET`). Only whole OS pages are released, which matters where
+    ## they are larger than the heap's 4 KiB. Elsewhere, and in the libc-free
+    ## native build, it answers 0.
+    result = releaseFreePages(allocator)
+
 # --- fixed-size allocation (emitted by the compiler for `ref` objects) -----
 func allocFixed*(size: int): pointer =
   ## Allocates `size` bytes of uninitialized memory (compiler `new`/ref hook).

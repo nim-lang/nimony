@@ -361,4 +361,114 @@ elif defined(embedded) or defined(StandaloneHeapSize):
 else:
   {.error: "Port memory manager to your platform".}
 
+# ------------ handing the pages of a free range back to the OS -----------
+# `osReleasePages` tells the OS that the contents of `[p, p+size)` are no longer
+# needed while keeping the range mapped and usable: the allocator's bookkeeping
+# does not change, and the next touch gets fresh pages (zero-filled on Linux,
+# undefined elsewhere). Answers the bytes it advised, 0 on targets without such
+# a call.
+#
+# `p` and `size` are multiples of `PageSize`, which is 4 KiB everywhere, but the
+# OS page may be larger (16 KiB or 64 KiB on arm64 and ppc64 Linux, 16 KiB on
+# Apple silicon), and `madvise` rounds the length up to it. So the range is
+# clipped inward to whole OS pages first (`releasableRange`): what lies
+# outside it may be the next live chunk.
+#
+# Only `releaseFreePages` calls it, never the alloc/dealloc paths.
+
+include "releaserange"
+
+when defined(nimAllocPagesViaMalloc) or defined(StandaloneHeapSize) or
+     defined(nimNoLibc) or defined(emscripten) or defined(genode):
+  # The pages belong to malloc, to a fixed heap, or to a target whose syscall
+  # table has no `madvise` row (arkham's `LinuxSyscalls`/`FreeBsdSyscalls`).
+  proc osReleasePages(p: pointer, size: int): int {.inline.} = 0
+
+elif defined(posix) and (defined(linux) or defined(macosx) or defined(freebsd) or
+     defined(netbsd) or defined(openbsd) or defined(dragonfly)):
+  proc madvise(adr: pointer, len: csize_t, advice: cint): cint {.importc: "madvise".}
+  proc sysconf(name: cint): int {.importc: "sysconf", header: "<unistd.h>".}
+  var SC_PAGESIZE {.importc: "_SC_PAGESIZE", header: "<unistd.h>".}: cint
+  when defined(linux):
+    # Drops the pages now, so RSS falls at once; a later touch maps zero pages.
+    var MADV_RELEASE {.importc: "MADV_DONTNEED", header: "<sys/mman.h>".}: cint
+  else:
+    # The BSDs and macOS: the kernel reclaims the pages lazily, under pressure.
+    var MADV_RELEASE {.importc: "MADV_FREE", header: "<sys/mman.h>".}: cint
+
+  var osPageSize: int # 0 until the first release; relaxed atomics, racing threads store the same value
+
+  proc osReleasePages(p: pointer, size: int): int =
+    var page = atomicLoadN(addr osPageSize, ATOMIC_RELAXED)
+    if page == 0:
+      page = sysconf(SC_PAGESIZE)
+      atomicStoreN(addr osPageSize, page, ATOMIC_RELAXED)
+    let (first, len) = releasableRange(cast[int](p), size, page)
+    if len > 0 and madvise(cast[pointer](first), cast[csize_t](len), MADV_RELEASE) == 0:
+      result = len
+    else:
+      result = 0
+
+elif defined(windows):
+  const MEM_RESET = 0x80000'i32
+  type SystemInfo {.pure.} = object # SYSTEM_INFO
+    oemId: uint32
+    pageSize: uint32
+    minimumApplicationAddress, maximumApplicationAddress: pointer
+    activeProcessorMask: uint
+    numberOfProcessors, processorType, allocationGranularity: uint32
+    processorLevel, processorRevision: uint16
+  proc getSystemInfo(info: ptr SystemInfo) {.stdcall, importc: "GetSystemInfo",
+                                             dynlib: "kernel32".}
+  type MemoryBasicInformation {.pure.} = object # MEMORY_BASIC_INFORMATION
+    baseAddress, allocationBase: pointer
+    allocationProtect: uint32
+    when sizeof(int) == 8:
+      partitionId: uint16
+    regionSize: uint
+    state, protect, typ: uint32
+  proc virtualQuery(lpAddress: pointer, lpBuffer: ptr MemoryBasicInformation,
+                    dwLength: int): int {.stdcall, importc: "VirtualQuery",
+                                          dynlib: "kernel32".}
+
+  var osPageSize: int # 0 until the first release; relaxed atomics, racing threads store the same value
+
+  proc osReleasePages(p: pointer, size: int): int =
+    var page = atomicLoadN(addr osPageSize, ATOMIC_RELAXED)
+    if page == 0:
+      var info = default(SystemInfo)
+      getSystemInfo(addr info)
+      page = int(info.pageSize)
+      atomicStoreN(addr osPageSize, page, ATOMIC_RELAXED)
+    let (first, len) = releasableRange(cast[int](p), size, page)
+    # The range stays committed; Windows may discard its contents instead of
+    # paging them out. `flProtect` is ignored for MEM_RESET but must be valid.
+    result = 0
+    if len <= 0:
+      discard
+    elif virtualAlloc(cast[pointer](first), len, MEM_RESET, PAGE_READWRITE) != nil:
+      result = len
+    else:
+      # One call cannot cross from one `VirtualAlloc` allocation into the next
+      # (ERROR_INVALID_ADDRESS), and a free chunk does when the allocator has
+      # merged adjacent allocations. Reset it one allocation at a time: a
+      # region `VirtualQuery` reports never crosses an allocation's end.
+      var cur = first
+      let last = first + len
+      while cur < last:
+        var info = default(MemoryBasicInformation)
+        if virtualQuery(cast[pointer](cur), addr info, sizeof(MemoryBasicInformation)) == 0:
+          break
+        var n = cast[int](info.baseAddress) + cast[int](info.regionSize) - cur
+        if n <= 0: break
+        if n > last - cur: n = last - cur
+        if info.state == MEM_COMMIT.uint32 and
+            virtualAlloc(cast[pointer](cur), n, MEM_RESET, PAGE_READWRITE) != nil:
+          inc result, n
+        cur = cur + n
+
+else:
+  # Haiku, Solaris and the rest: no advice wired up.
+  proc osReleasePages(p: pointer, size: int): int {.inline.} = 0
+
 {.pop.}
