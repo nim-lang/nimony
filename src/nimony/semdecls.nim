@@ -1942,7 +1942,8 @@ proc findMacroInvocs(c: SemContext; n: Cursor; kind: SymKind): seq[Cursor] =
           if n.exprKind == CallX:
             inc n
           let name = getIdent(n)
-          if name != StrId(0) and
+          # `pragmaKind`: a builtin pragma in call syntax, `importc("x")`
+          if name != StrId(0) and pragmaKind(n) == NoPragma and
               not isCustomPragmaTemplate(c, name) and
               not (name in c.userPragmas and not hasParRi):
             result.add start
