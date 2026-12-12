@@ -494,6 +494,9 @@ type
     asmInfo*: string                          ## last `file(line, col)` seen while walking an
                                               ## `.assembler` body: the fallback location for a
                                               ## rejection on a node with no line info of its own
+    asmNaked*: bool                           ## the `.assembler` proc being emitted is
+                                              ## `{.naked.}`: it has no frame, so rsp and rbp
+                                              ## are registers its body may name
     stagedArgs*: set[Reg]                     ## ABI argument registers whose value is
                                               ## CLAIMED right now: a call's arguments
                                               ## between the `(prepare …)` and its `(call)`,

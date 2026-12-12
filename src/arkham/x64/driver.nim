@@ -84,9 +84,16 @@ proc setInterrupt(g: var CodeGen; info: ProcInfo) =
   if ec < 0:
     lengError info.decl, "`" & info.irqName & "` is not an x86-64 interrupt. " &
               "Expected an exception mnemonic (DE, DB, NMI, BP, OF, BR, UD, NM, DF, " &
-              "TS, NP, SS, GP, PF, MF, AC, MC, XM, VE, CP, HV, VC, SX) or \"irq\"",
+              "TS, NP, SS, GP, PF, MF, AC, MC, XM, VE, CP, HV, VC, SX), \"irq\" or \"syscall\"",
               lengInfo(info.decl)
   g.irqErrorCode = ec == 1
+  if info.irqName == "syscall" and not (info.isAsm and info.isNaked):
+    # The CPU arrives with the USER's rsp and no frame of its own: a prologue
+    # would push onto user memory, and `iretq` would pop a frame never pushed.
+    lengError info.decl, "a `{.interrupt: \"syscall\".}` entry must be " &
+              "`{.assembler, naked.}`: the CPU pushes no frame and keeps the " &
+              "caller's stack, so the body switches stacks and returns itself",
+              lengInfo(info.decl)
   if info.isAsm and not info.isNaked:
     # An `.assembler` body has no frame of ours to put the saves in — it owns
     # every register it names, and the handler must therefore own all of them:
@@ -312,7 +319,8 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
 
 proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   windows = false; crtEntry = false; freebsd = false;
-                  facts: seq[string] = @[]; strict = false; efi = false): string =
+                  facts: seq[string] = @[]; strict = false; efi = false;
+                  freestanding = false): string =
   ## Compile a parsed Leng module to x86-64 asm-NIF text — Linux/ELF by default, or
   ## Windows/PE when `windows`, which nifasm's `win_x64` target assembles to a static
   ## `.exe` whose imports bind through the import table (each extern's own
@@ -337,13 +345,13 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.ab.immAnyDest = true                      # `mov r/m, imm32` exists here
   g.ab.arch = "x64"                           # BodyLib entries this target may splice
   g.prog = collect(buf, inputPath, tags, windows = windows, crtEntry = crtEntry,
-                   freebsd = freebsd, facts = facts, efi = efi)
+                   freebsd = freebsd, facts = facts, efi = efi, freestanding = freestanding)
   g.prog.strictLeng = strict
   g.adoptProgram()
   g.ab.tree StmtsX64:
     g.ab.tree ArchD:
       g.ab.ident (if windows: "win_x64" elif freebsd: "freebsd_x64"
-                  elif efi: "efi_x64" else: "x64")
+                  elif efi: "efi_x64" elif freestanding: "elf_x64" else: "x64")
     for i in 0 ..< g.prog.mainTypeList.len:
       let (name, decl) = g.prog.mainTypeList[i]
       g.genType(name, decl)
@@ -366,7 +374,7 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
         for i in 0 ..< g.prog.externOrder.len:
           let ex = g.prog.externOrder[i]
           if ex.dll == dll: g.emitWinExtproc(ex)
-    elif not efi:
+    elif not efi and not freestanding:
       # Linux: an `importc` that is not a syscall names a symbol of a foreign
       # object or of libc. After the types, like the Windows externs above.
       # (A UEFI image declares none: a call to one is refused where it is

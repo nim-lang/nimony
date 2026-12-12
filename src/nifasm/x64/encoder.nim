@@ -1674,6 +1674,18 @@ proc emit0FGroupMem*(dest: var Bytes; opc: byte; digit: int; mem: MemoryOperand)
   dest.add(opc)
   dest.emitMem(digit, mem)
 
+proc emit0FGroupMemW*(dest: var Bytes; opc: byte; digit: int; mem: MemoryOperand) =
+  ## `REX.W 0F opc /digit` on a memory operand: the 64-bit `fxsave`/`fxrstor`
+  ## (0F AE /0, /1), whose saved instruction and operand pointers are 64 bits.
+  emitSegPrefix(dest, mem)
+  var rex = RexPrefix(w: true)
+  if needsRex(mem.base): rex.b = true
+  if mem.hasIndex and needsRex(mem.index): rex.x = true
+  dest.add(encodeRex(rex))
+  dest.add(0x0F)
+  dest.add(opc)
+  dest.emitMem(digit, mem)
+
 # Conditional set instructions
 proc emitSetcc(dest: var Bytes; code: byte; reg: Register) =
   ## Emit SETcc reg (set byte if condition). The destination is an r/m8: to

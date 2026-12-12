@@ -76,6 +76,7 @@ which frame the handler will find (`machine.interruptErrorCode`):
 | --- | --- |
 | `DF` `TS` `NP` `SS` `GP` `PF` `AC` `CP` `VC` `SX` | pushed — the prologue steps over it |
 | `DE` `DB` `NMI` `BP` `OF` `BR` `UD` `NM` `MF` `MC` `XM` `VE` `HV` `irq` | none |
+| `syscall` | no frame at all — see below |
 
 `irq` is every vector that is not an exception: device interrupts, IPIs,
 `int n`. The handler saves every caller-saved GPR and all of xmm0–15 (the CPU
@@ -83,6 +84,25 @@ saves only rip, cs, rflags, rsp, ss), clears DF, and ends in `iretq`; it makes
 no early returns and no tail calls. An `{.assembler.}` handler must be
 `{.naked.}` and do all of that itself. The error code is discarded, not offered
 to the body; a #PF handler reads the faulting address from cr2.
+
+A naked handler is never called, so the rule that keeps a naked proc off the
+callee-saved registers does not apply to it: it may name rbx, rbp and r12–r15
+to save and restore them. Nor does it apply to a `{.noreturn.}` naked proc: it
+is called, but no caller ever sees those registers again. A kernel's way back
+to user mode is one, loading every register from a saved frame before
+`iretq` (`nifos/kernel/user.nim`, `resumeRaw`).
+
+`syscall` names the `syscall` instruction's entry, the address a kernel puts in
+IA32_LSTAR. The CPU pushes nothing and keeps the user's rsp, so it can only be
+an `{.assembler, naked.}` body: it switches stacks itself (`rsp` may be named in
+a naked proc), saves what it must, calls the kernel's dispatcher, and returns
+with `iretq` (or `sysretq`, once there is a row for it).
+
+An `{.assembler.}` body may also read and write a 4- or 8-byte global (`x = g`,
+`g = x`: a RIP-relative `mov`), take a global's address (`p = addr g`), and call
+a proc of the program (`f(a)`, `r = f(a)`) whose arguments are literals or
+already sit in their ABI registers and whose result arrives in rax.
+`nifos/kernel/user.nim` builds its `syscall` entry out of exactly these.
 
 ## System instructions
 

@@ -2641,6 +2641,15 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
                 else: 7
     x86.emit0FGroupMem(ctx.buf.data, 0x01, digit, op.mem)
 
+  of FxsaveX64, FxrstorX64:
+    let it = instTag
+    inc n
+    let opPos = n
+    let op = parseDest(n, ctx)
+    if op.kind != okMem:
+      error($it & " operand must be a memory operand", opPos)
+    x86.emit0FGroupMemW(ctx.buf.data, 0xAE, (if it == FxsaveX64: 0 else: 1), op.mem)
+
   of LtrX64:
     inc n
     let opPos = n

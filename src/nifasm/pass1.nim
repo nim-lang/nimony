@@ -81,8 +81,12 @@ proc handleArch*(n: var Cursor; ctx: var GenContext) =
   inc n
   if n.kind != Ident: error("Expected architecture symbol", n)
   let arch = n.strVal
+  # Every module carries the directive; the image base is the command line's,
+  # not the module's, so it survives each of them.
+  let base = ctx.target.imageBase
   if not targetOfArchName(arch, ctx.target):
     error("Unknown architecture: " & arch, n)
+  ctx.target.imageBase = base
   setAsmWordSize(ctx.target.wordSize)
   inc n
 

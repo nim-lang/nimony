@@ -778,13 +778,15 @@ proc emitIntrinsicOps*(g: var CodeGen; op: IntrinsicOp; argBits: int;
 proc emitSysOperandX64*(g: var CodeGen; op: IntrinsicOp; r: Reg) =
   ## A one-operand system row (`isSysOperandRow`) over the register its operand
   ## is in — shared by the allocated path and the `.assembler` one, which differ
-  ## only in who chose `r`. `lgdt`/`lidt`/`invlpg` take the operand as an
+  ## only in who chose `r`. `lgdt`/`lidt`/`invlpg`/`fxsave`/`fxrstor` take the operand as an
   ## ADDRESS, so it becomes `(mem r)`: the instruction reads the descriptor (or
   ## names the page) there, and a register form does not exist.
   let tag = case op
             of LgdtOp: LgdtX64
             of LidtOp: LidtX64
             of InvlpgOp: InvlpgX64
+            of FxsaveOp: FxsaveX64
+            of FxrstorOp: FxrstorX64
             of LtrOp: LtrX64
             of PushOp: PushX64
             of Wrcr0Op: Wrcr0X64
@@ -799,7 +801,7 @@ proc emitSysOperandX64*(g: var CodeGen; op: IntrinsicOp; r: Reg) =
             else:
               raiseAssert "arkham x64n: `" & IntrinsicNames[op] &
                           "` is not a one-operand system row"
-  if op in {LgdtOp, LidtOp, InvlpgOp}:
+  if op in {LgdtOp, LidtOp, InvlpgOp, FxsaveOp, FxrstorOp}:
     g.ab.tree tag:
       g.ab.tree MemX: g.emReg r
   else:

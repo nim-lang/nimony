@@ -688,6 +688,8 @@ type
     LidtTagId
     LtrTagId
     InvlpgTagId
+    FxsaveTagId
+    FxrstorTagId
     Rdcr0TagId
     Rdcr2TagId
     Rdcr3TagId
@@ -1392,20 +1394,22 @@ const
     ("lidt", 683),
     ("ltr", 684),
     ("invlpg", 685),
-    ("rdcr0", 686),
-    ("rdcr2", 687),
-    ("rdcr3", 688),
-    ("rdcr4", 689),
-    ("rdcr8", 690),
-    ("wrcr0", 691),
-    ("wrcr3", 692),
-    ("wrcr4", 693),
-    ("wrcr8", 694),
-    ("wrds", 695),
-    ("wres", 696),
-    ("wrss", 697),
-    ("wrfs", 698),
-    ("wrgs", 699),
-    ("vpopcnt", 700),
-    ("cpop", 701)
+    ("fxsave", 686),
+    ("fxrstor", 687),
+    ("rdcr0", 688),
+    ("rdcr2", 689),
+    ("rdcr3", 690),
+    ("rdcr4", 691),
+    ("rdcr8", 692),
+    ("wrcr0", 693),
+    ("wrcr3", 694),
+    ("wrcr4", 695),
+    ("wrcr8", 696),
+    ("wrds", 697),
+    ("wres", 698),
+    ("wrss", 699),
+    ("wrfs", 700),
+    ("wrgs", 701),
+    ("vpopcnt", 702),
+    ("cpop", 703)
   ]

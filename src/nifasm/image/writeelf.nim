@@ -22,7 +22,8 @@ import elf, dwarf, writecommon
 
 const ElfHeadersSize = 64 + 56 * 3
   ## ELF header + the three program headers; `.text` byte 0 follows them, so a
-  ## code offset `o` is the address `0x400000 + ElfHeadersSize + o`.
+  ## code offset `o` is the address `elfBase + ElfHeadersSize + o` (0x400000 on
+  ## Linux, see `context.elfBase`).
 
 include compat2   # canRaise
 
@@ -134,17 +135,17 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
     var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
     for name, sym in syms:
       if sym.kind == skProc and labelPos.hasKey(sym.offset):
-        rows.add (0x400000 + hdrBytes + labelPos[sym.offset], a.nameOf(name))
+        rows.add (int(a.target.elfBase) + hdrBytes + labelPos[sym.offset], a.nameOf(name))
     a.rootScope.syms = move syms
     rows.sort(proc (x, y: (int, string)): int = cmp(x[0], y[0]))
     for (va, name) in rows: stderr.writeLine "0x" & toHex(va, 6) & "  " & name
   if a.listing:
     # `.text` byte 0 lands right after the ELF header + the three program headers,
     # the same arithmetic `--symmap` above does.
-    a.writeListing(a.listingPath, 0x400000 + ElfHeadersSize)
+    a.writeListing(a.listingPath, int(a.target.elfBase) + ElfHeadersSize)
   fillTraceTable(a)
   var code = a.buf.data
-  let baseAddr = 0x400000.uint64
+  let baseAddr = a.target.elfBase
   let headersSize = ElfHeadersSize
   let pageSize = 0x1000.uint64
 

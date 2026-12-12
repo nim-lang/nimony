@@ -266,10 +266,14 @@ proc interruptErrorCode*(name: string): int =
   ##
   ## The exceptions take their architectural mnemonic (#DE → "DE"); everything
   ## else — device interrupts, IPIs, the vectors `int n` raises — is "irq".
+  ##
+  ## "syscall" is not a vector but the `syscall` instruction's entry (the address
+  ## in IA32_LSTAR): the CPU pushes nothing at all and does not even switch
+  ## stacks, so only a `{.naked.}` assembler body can be one (`setInterrupt`).
   case name
   of "DF", "TS", "NP", "SS", "GP", "PF", "AC", "CP", "VC", "SX": result = 1
   of "DE", "DB", "NMI", "BP", "OF", "BR", "UD", "NM", "MF", "MC", "XM", "VE",
-     "HV", "irq": result = 0
+     "HV", "irq", "syscall": result = 0
   else: result = -1
   ## The registers a `stdcall` proc definition must give back that arkham's own
   ## convention treats as volatile. Win64's callee-saved set is SysV's plus rdi and

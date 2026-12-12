@@ -17,7 +17,7 @@ import std / [tables, sets]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, asmcommon, 
-                    mirrors, regbind, exprpred]
+                    mirrors, regbind, exprpred, typeutil, typenav]
 import machine as machine_x64
 import emit, mem, value, frame
 
@@ -43,12 +43,15 @@ proc x64RegByName(name: string): Reg =
 proc asmPinReg*(g: var CodeGen; at: Cursor; name: string): Reg =
   ## Resolve a `.register: "…"` spelling to a register, rejecting the ones the
   ## proc's own frame owns: `rsp`/`rbp` move under the prologue's pushes, so a
-  ## value pinned there would be silently destroyed.
+  ## value pinned there would be silently destroyed. A `{.naked.}` proc has no
+  ## frame, and there they are registers like any other — which is what a kernel
+  ## entry needs to switch stacks (`var sp {.register: "rsp".} = kernelStack`).
   result = x64RegByName(name)
   if result == NoReg:
     lengError at, "`" & name & "` is not an x86-64 general-purpose register", g.asmInfo
-  if result in {RSP, RBP}:
-    lengError at, "`" & name & "` is reserved for the stack frame and cannot hold a value",
+  if result in {RSP, RBP} and not g.asmNaked:
+    lengError at, "`" & name & "` is reserved for the stack frame and cannot hold a " &
+              "value (only a `{.naked.}` proc, which has no frame, may name it)",
               g.asmInfo
 
 proc asmDeclLoc*(g: var CodeGen; prag: Cursor): AsmDeclLoc =
@@ -274,6 +277,117 @@ proc asmMem(g: var CodeGen; c: Cursor) {.inline.} =
 
 proc isMemOperand(g: CodeGen; c: Cursor): bool {.inline.} =
   isAsmMemExpr(c) or g.isAsmStackSym(c)
+
+proc isAsmGlobal(g: var CodeGen; c: Cursor): bool =
+  ## A module-level variable named directly. Locals and parameters are looked up
+  ## first: they shadow, and they are the common case.
+  c.kind == Symbol and c.symId notin g.asmReg and c.symId notin g.asmStack and
+    g.lookupSym(c.symId).cat == scGlobal
+
+proc asmGlobalAccess(g: var CodeGen; glob: Cursor; reg: Reg; load: bool) =
+  ## `x = g` / `g = x`: ONE instruction, the RIP-relative `mov` nifasm calls
+  ## `(gload …)`/`(gstore …)`. A global that does not fold into the access (not
+  ## a 4- or 8-byte integer or pointer, nor a byte `globalFoldsIntoAccess` takes
+  ## for this register and direction) would need its address in a register
+  ## first, which `.assembler` does not invent: take `addr g` into one yourself.
+  if not g.globalFoldsIntoAccess(glob.symId, load, reg):
+    lengError glob, "an `.assembler` body reads and writes a global only when it " &
+              "is a 4- or 8-byte integer or pointer (or a byte whose access is " &
+              "still one instruction); for anything else load " &
+              "`addr` of it into a register and go through that", g.asmInfo
+  g.ab.tree (if load: GloadX64 else: GstoreX64):
+    g.emReg reg
+    g.ab.sym g.prog.gvarRefName(glob.symId)
+
+proc asmGlobalAddr(g: var CodeGen; c: Cursor; dst: Reg): bool =
+  ## `x = addr g`: a RIP-relative `lea`. False when `c` is not that shape.
+  if c.kind != TagLit or c.exprKind != AddrC: return false
+  var cc = c
+  cc.into:
+    if not g.isAsmGlobal(cc): return false
+    g.emGlobalAddr(dst, cc.symId)
+    skip cc
+    while cc.hasMore: skip cc
+  result = true
+
+proc asmCall(g: var CodeGen; c: Cursor; dst: Reg) =
+  ## `f(a, b)` / `r = f(a)`: a direct call of a proc of this program. The
+  ## arguments are literals or locals ALREADY in their ABI registers — checked,
+  ## like a `{.register.}` pin, because getting them there is a parallel move
+  ## and `.assembler` does not schedule one. The result arrives in rax, so `r`
+  ## must be pinned there. Everything else is the body's business, and it is
+  ## nifasm that holds it to it: the call clobbers the caller-saved registers,
+  ## and a later read of a name bound to one is an error.
+  var fsym = NoSymId
+  var args: seq[Cursor] = @[]
+  var fc = c
+  fc.into:
+    if fc.kind != Symbol or isIndirectCallTarget(g.typeCtx, fc):
+      lengError c, "an `.assembler` call must name a proc; an indirect call needs " &
+                "its target in a register, which `.assembler` cannot call through yet",
+                g.asmInfo
+    fsym = fc.symId
+    skip fc
+    while fc.hasMore: (args.add asmAtom(fc); skip fc)
+  let tgt = g.directCallTarget(fsym)
+  if tgt.extern or tgt.syscall or tgt.memIntrin.len > 0 or tgt.bitBuiltin.len > 0:
+    lengError c, "an `.assembler` body calls only procs of this program — not an " &
+              "import, a syscall wrapper or a C intrinsic", g.asmInfo
+  if args.len > g.md.intArgRegs.len:
+    lengError c, "an `.assembler` call passes at most " & $g.md.intArgRegs.len &
+              " arguments (the rest would go on the stack)", g.asmInfo
+  let hasResult = not retIsVoid(tgt.retType)
+  if hasResult:
+    let rs = slotOf(g.prog, tgt.retType)
+    if rs.kind in {AFloat, AMem}:
+      lengError c, "an `.assembler` call takes an integer or pointer result in rax; " &
+                "this one is a float or an aggregate", g.asmInfo
+    if dst == NoReg:
+      lengError c, "the result of this call must be assigned, to a local pinned to rax",
+                g.asmInfo
+    if dst != g.md.intRetReg:
+      lengError c, "a call's result arrives in rax; assign it to a local pinned there",
+                g.asmInfo
+  elif dst != NoReg:
+    lengError c, "this call returns nothing to assign", g.asmInfo
+  g.ab.tree PrepareX64:
+    g.ab.sym tgt.asmName
+    for i, a in args:
+      let want = g.md.intArgRegs[i]
+      g.ab.tree MovX64:
+        g.ab.tree ArgX: g.ab.sym g.paramName(i)
+        case a.kind
+        of IntLit: g.ab.intLit intVal(a)
+        of UIntLit: g.ab.intLit cast[int64](uintVal(a))
+        of Symbol:
+          if g.isAsmStackSym(a) or g.isAsmGlobal(a) or g.asmRegOf(a) != want:
+            lengError a, "argument " & $(i+1) & " of an `.assembler` call is passed in " &
+                      x64RegName(want) & "; it must be a literal or a local pinned there",
+                      g.asmInfo
+          g.emReg want
+        else:
+          lengError a, "an `.assembler` call argument must be a literal or a register local",
+                    g.asmInfo
+    g.ab.keyword CallX64
+    if hasResult:
+      g.ab.tree MovX64:
+        g.emReg RAX
+        g.ab.tree ResX: g.ab.sym g.lengSym(synth("ret.0"))
+  g.asmFlags = {}                                  # the callee's flags are not ours
+  g.asmCfBy = NoIntrinsicOp
+
+proc asmHasCall(c: Cursor): bool =
+  ## Does the body call anything? A framed proc then has to keep rsp 16-aligned
+  ## at the call (`computeFrameX64`'s pad).
+  if c.kind != TagLit: return false
+  if c.stmtKind == CallS or c.exprKind == CallC: return true
+  if c.stmtKind in {ProcS, TypeS}: return false
+  var cc = c
+  cc.into:
+    while cc.hasMore:
+      if asmHasCall(cc): return true
+      skip cc
+  result = false
 
 proc asmOperand*(g: var CodeGen; cur: Cursor) =
   ## One source operand of a flag-defining instruction: a register local, a stack
@@ -519,11 +633,22 @@ proc asmAsgn*(g: var CodeGen; c: Cursor) =
       skip cc
       while cc.hasMore: skip cc
       return
+    if g.isAsmGlobal(destC):
+      # a STORE to a global: `g = x`
+      if srcC.kind != Symbol or g.isAsmStackSym(srcC) or g.isAsmGlobal(srcC):
+        lengError srcC, "a store to a global needs a register local as its source",
+                  g.asmInfo
+      g.asmGlobalAccess(destC, g.asmRegOf(srcC), load = false)
+      skip cc
+      while cc.hasMore: skip cc
+      return
     let dst = g.asmRegOf(destC)
     case srcC.kind
     of Symbol:
       if g.isAsmStackSym(srcC):
         g.ab.tree MovX64: (g.emReg dst; g.emStackMem(srcC.symId))
+      elif g.isAsmGlobal(srcC):
+        g.asmGlobalAccess(srcC, dst, load = true)
       else:
         g.movReg(dst, g.asmRegOf(srcC))
     of IntLit:
@@ -534,6 +659,10 @@ proc asmAsgn*(g: var CodeGen; c: Cursor) =
       if isAsmMemExpr(srcC):
         # a LOAD: `x = p[i]`
         g.ab.tree MovX64: (g.emReg dst; g.asmMem(srcC))
+      elif g.asmGlobalAddr(srcC, dst):
+        discard
+      elif srcC.exprKind == CallC:
+        g.asmCall(srcC, dst)
       elif srcC.exprKind != InstrC:
         lengError srcC, "an `.assembler` statement must be one instruction; `" &
                   $srcC.exprKind & "` would need temporaries", g.asmInfo
@@ -659,15 +788,22 @@ proc asmVarDecl*(g: var CodeGen; c: Cursor) =
         of Symbol:
           if g.isAsmStackSym(initC):
             g.ab.tree MovX64: (g.emReg g.asmReg.getOrQuit(nm); g.emStackMem(initC.symId))
+          elif g.isAsmGlobal(initC):
+            g.asmGlobalAccess(initC, g.asmReg.getOrQuit(nm), load = true)
           else:
             g.movReg(g.asmReg.getOrQuit(nm), g.asmRegOf(initC))
         of IntLit: g.movImm(g.asmReg.getOrQuit(nm), intVal(initC))
         of UIntLit: g.movImm(g.asmReg.getOrQuit(nm), cast[int64](uintVal(initC)))
         of TagLit:
-          if initC.exprKind != InstrC:
+          if g.asmGlobalAddr(initC, g.asmReg.getOrQuit(nm)):
+            discard
+          elif initC.exprKind == CallC:
+            g.asmCall(initC, g.asmReg.getOrQuit(nm))
+          elif initC.exprKind != InstrC:
             lengError initC, "an `.assembler` initializer must be one instruction or an atom",
                       g.asmInfo
-          g.asmInstr(nameC, g.asmReg.getOrQuit(nm), initC)
+          else:
+            g.asmInstr(nameC, g.asmReg.getOrQuit(nm), initC)
         else:
           lengError initC, "unsupported `.assembler` initializer", g.asmInfo
       skip cc
@@ -807,6 +943,8 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         else:
           lengError cc, "unsupported `if` shape in an `.assembler` proc", g.asmInfo
         skip cc
+  of CallS:
+    g.asmCall(c, NoReg)
   of BreakS:
     if g.loopEnds.len == 0:
       lengError c, "`break` outside a loop", g.asmInfo
@@ -852,6 +990,7 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
   g.asmFlags = {}                    # the caller's flags are not ours to read
   g.asmCfBy = NoIntrinsicOp
   g.asmInfo = lengInfo(info.decl)
+  g.asmNaked = info.isNaked
   g.loopEnds = @[]
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
   g.indirectReg = NoReg
@@ -927,7 +1066,14 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
     if anyStack:
       lengError info.decl, "a `{.naked.}` proc has no stack frame, so it cannot " &
                 "declare a `{.stack.}` local", g.asmInfo
-    if g.plan.usedCallee != {}:
+    # An interrupt handler is never CALLED: it has no caller whose callee-saved
+    # registers it could return destroyed, and its body saves and restores what
+    # it uses before the `iretq` it ends in — including the callee-saved ones,
+    # which it must be able to name to push them. A `{.noreturn.}` proc is
+    # called but never returns, so no caller ever sees those registers again
+    # either: a kernel's way back to user mode loads every one of them.
+    if g.plan.usedCallee != {} and not g.isInterrupt and
+        not declIsNoReturn(info.decl):
       var names = ""
       for r in g.md.intCalleeSaved:
         if r in g.plan.usedCallee:
@@ -936,8 +1082,21 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
       lengError info.decl, "a `{.naked.}` proc emits no prologue, so it cannot " &
                 "use the callee-saved register(s) " & names &
                 " — the caller's value there would be destroyed", g.asmInfo
+  var hasCall = false
+  block:
+    var bc = info.decl
+    bc.into:
+      inc bc; skip bc; skip bc; skip bc          # name, params, ret, pragmas
+      hasCall = asmHasCall(bc)
+      while bc.hasMore: skip bc
   g.pickStackArgBaseX64(hasStackParams = false)
-  g.computeFrameX64(isEntry = false, hasCall = false)
+  g.computeFrameX64(isEntry = false, hasCall = hasCall)
+  if info.isNaked:
+    # `computeFrameX64` plans an interrupt handler's register and xmm saves, and
+    # marks the slots for the latter as stack variables. A naked body emits no
+    # frame, so none of that exists — and leaving the mark would refuse the very
+    # `push`es with which such a handler saves the interrupted registers.
+    g.plan.hasStackVars = false
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)

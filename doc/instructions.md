@@ -755,6 +755,8 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(lidt O)`             | X64Inst | x86-64: load the IDT register from the 10-byte descriptor at memory operand O |
 | `(ltr S)`              | X64Inst | x86-64: load the task register with the TSS selector in register S |
 | `(invlpg O)`           | X64Inst | x86-64: invalidate the TLB entry for the page that memory operand O addresses |
+| `(fxsave O)`           | X64Inst | x86-64: save the x87/SSE state (512 bytes, 16-aligned) to memory operand O; the 64-bit form (`REX.W 0F AE /0`) |
+| `(fxrstor O)`          | X64Inst | x86-64: load the x87/SSE state from the 512 bytes at memory operand O; the 64-bit form (`REX.W 0F AE /1`) |
 | `(rdcr0 D)`            | X64Inst | x86-64: `mov D, cr0`. One tag per control register: which one is part of the encoding, not an operand |
 | `(rdcr2 D)`            | X64Inst | x86-64: `mov D, cr2` — the faulting address of the last page fault |
 | `(rdcr3 D)`            | X64Inst | x86-64: `mov D, cr3` — the root of the current page table |

@@ -26,6 +26,9 @@ Options:
                             name a frame and walk past it. On ELF `.symtab`
                             costs only file size, while `.eh_frame` is mapped
                             read-only (valgrind rejects CFI it cannot map)
+  --image-base:ADDR         ELF executable only: its load address (hex, page
+                            aligned; default 0x400000). For a kernel whose
+                            address-space layout wants it elsewhere
   --flash:ADDR              Cortex-M only: base of the code/rodata region
                             (default 0x00000000)
   --flash-size:N            its size; the finished image must fit (default 4M)
@@ -61,6 +64,7 @@ proc handleCmdLine() =
   # while it is still a default. Given explicitly, it stays where it was put no
   # matter which order the two flags arrive in.
   var stackTopGiven = false
+  var imageBase = 0'u64
 
   proc num(val, flag: string): uint32 {.closure.} =
     ## An address or a size. `0x` for hex, and a K/M/G suffix multiplies — the
@@ -111,6 +115,15 @@ proc handleCmdLine() =
       of "stack-top", "stacktop":
         memMap.stackTop = num(val, "--stack-top")
         stackTopGiven = true
+      of "image-base", "imagebase":
+        # An ELF executable's load address: a 64-bit address, page aligned. Not
+        # `num`: that one is for a 32-bit board and marks the memory map given.
+        var v = 0'u64
+        let t = val.strip()
+        let used = if t.startsWith("0x") or t.startsWith("0X"): parseHex(t, v) else: -1
+        if used != t.len or v == 0 or (v and 0xFFF'u64) != 0:
+          quit "nifasm: --image-base: expected a page-aligned hex address, got " & val
+        imageBase = v
       of "help", "h": quit(Usage, QuitSuccess)
       of "version", "v": quit(Version, QuitSuccess)
     of cmdEnd: assert false
@@ -127,7 +140,7 @@ proc handleCmdLine() =
     outfile = filename.changeFileExt(if emitObj: "o" else: "")
 
   assemble(filename, outfile, symMap = symMap, emitObj = emitObj, listing = listing,
-           debugInfo = debugInfo, memMap = memMap)
+           debugInfo = debugInfo, memMap = memMap, imageBase = imageBase)
 
 when isMainModule:
   handleCmdLine()
