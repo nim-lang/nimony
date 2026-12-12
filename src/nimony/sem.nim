@@ -6497,7 +6497,9 @@ proc tryBuiltinSubscript(c: var SemContext; dest: var TokenBuf; it: var Item; lh
   var maybeRoutine = lhs.n
   if maybeRoutine.exprKind in {OchoiceX, CchoiceX}:
     inc maybeRoutine
-  if maybeRoutine.isSymbol:
+  # `p[]` has no generic arguments: it is not an explicit instantiation
+  # but a call of `[]` that reports the type mismatch (#3465)
+  if maybeRoutine.isSymbol and it.n.hasMore:
     let res = tryLoadSym(maybeRoutine.symId)
     if res.status == LacksNothing and isRoutine(res.decl.symKind):
       # check for explicit generic routine instantiation
