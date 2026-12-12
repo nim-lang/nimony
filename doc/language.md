@@ -3477,6 +3477,8 @@ proc get(s: seq[int]; i: int): int =
   if i >= 0 and i < s.len:
     {.assert: i + 1 <= s.len.}   # proven from the guard
     result = s[i]
+  else:
+    result = -1
 
 proc first(s: seq[int]): int =
   {.assume: s.len > 0.}          # the caller's word; nothing checks it
