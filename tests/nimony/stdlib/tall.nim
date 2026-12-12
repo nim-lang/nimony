@@ -130,6 +130,7 @@ import std/strmisc
 import std/strscans
 import std/strtabs
 import std/strutils
+import std/sugar
 import std/symlinks
 import std/syncio
 import std/system

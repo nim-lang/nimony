@@ -2079,7 +2079,9 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
   # the operand is never emitted, so it keeps no declaration
   openShadowScope(c.currentScope)
+  inc c.routine.inTypeof
   semExpr c, dest, it, semFlags
+  dec c.routine.inTypeof
   rollbackShadowScope(c.currentScope)
   var t = it.typ
   if t.typeKind == TypedescT: inc t
@@ -4082,8 +4084,17 @@ proc tryForLoopPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
   semExpr c, dest, expandedItem
   producesNoReturn c, dest, info, it.typ
 
+proc semTypeofLoopBody(c: var SemContext; dest: var TokenBuf; n: var Cursor; bodyType: var TypeCursor) =
+  ## The body of a `for` loop inside a `typeof` operand: a branch that may end
+  ## in an expression, whose type becomes the loop's type (`bodyType`).
+  var body = Item(n: n, typ: c.types.autoType)
+  semStmtBranch c, dest, body, false
+  n = body.n
+  bodyType = body.typ
+
 proc semFor(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
+  var bodyType = c.types.autoType
   let orig = it.n
   let forHeadPos = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
@@ -4203,13 +4214,19 @@ proc semFor(c: var SemContext; dest: var TokenBuf; it: var Item) =
     else:
       inc c.routine.inLoop
       c.routine.breakTargets.add SymId(0)
-      semLoopBody c, dest, it.n
+      if c.routine.inTypeof > 0:
+        semTypeofLoopBody c, dest, it.n, bodyType
+      else:
+        semLoopBody c, dest, it.n
       discard c.routine.breakTargets.pop()
       dec c.routine.inLoop
 
   dest.addParRi(it.n.endInfo)
   it.n = forStart; skip it.n
-  producesNoReturn c, dest, info, it.typ
+  if bodyType.typeKind in {VoidT, AutoT}:
+    producesNoReturn c, dest, info, it.typ
+  else:
+    it.typ = bodyType
 
 proc semReturn(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
