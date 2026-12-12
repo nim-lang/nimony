@@ -537,13 +537,15 @@ proc setupFreestandingEntry(ctx: var GenContext) =
     let pos = x86.emitLeaRipPlaceholder(ctx.buf, x86.RDI)   # rdi = &arkham.tls.0
     ctx.gvarSites.add (pos, ctx.tlsBlockSym)
     x86.emitMov(ctx.buf.data, x86.MemoryOperand(base: x86.RDI), x86.RDI)
-    callHook(ctx, ctx.osStartSym)
+    let start = ctx.osStartSym      # a copy: `ctx` is passed as `var`
+    callHook(ctx, start)
   x86.emitMovImmToReg(ctx.buf.data, x86.RDI, 0)               # argc = 0
   x86.emitMovImmToReg(ctx.buf.data, x86.RSI, 0)               # argv = nil
   x86.emitMovImmToReg(ctx.buf.data, x86.RDX, 0)               # envp = nil
   x86.emitCall(ctx.buf, LabelId(ctx.entrySym.offset))         # eax = main.0(0, nil, nil)
   x86.emitMov(ctx.buf.data, x86.RDI, x86.RAX)                 # edi = status
-  callHook(ctx, ctx.osExitSym)
+  let exit = ctx.osExitSym
+  callHook(ctx, exit)
   x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x0B])                # ud2
 
 proc setupTlsWin(ctx: var GenContext) =
