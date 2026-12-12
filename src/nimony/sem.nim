@@ -1994,8 +1994,8 @@ proc semTypeSectionPhases(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
       semStmt c, dest, r, false
   endRead r
 
-proc addImpliedPragma(c: var SemContext; dest: var TokenBuf;
-                      pragmasAt: int; pk: PragmaKind; info: NifLineInfo) =
+proc addImpliedPragma[T: PragmaKind | CallConv](c: var SemContext; dest: var TokenBuf;
+                      pragmasAt: int; pk: T; info: NifLineInfo) =
   ## Splice `(pk)` into the pragmas slot `semPragmas` just emitted at
   ## `pragmasAt`. The enclosing routine tree must still be open: `replace` /
   ## `insert` maintain the open-tag bookkeeping but cannot widen the sealed
@@ -2017,6 +2017,29 @@ proc addImpliedPragma(c: var SemContext; dest: var TokenBuf;
     let before = dest.len
     dest.insert pragmaBuf, insertPos
     widenSealed(dest, pragmasAt, dest.len - before)
+
+proc hasCallConv(pragmas: Cursor): bool =
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var n = pragmas
+    n.loopInto:
+      if callConvKind(n) != NoCallConv: result = true
+      skip n
+
+proc addRoutineTypePragmas(dest: var TokenBuf; pragmas: Cursor; info: NifLineInfo) =
+  ## The pragmas of a proc type built from a routine: the routine's own, plus
+  ## `nimcall` when they name no calling convention, as `semLocalTypeImpl`
+  ## writes it into every proc type.
+  if hasCallConv(pragmas):
+    dest.addSubtree pragmas
+  else:
+    dest.addParLe PragmasU, info
+    if pragmas.substructureKind == PragmasU:
+      var n = pragmas
+      n.loopInto:
+        dest.takeTree n
+    dest.addParPair Nimcall, info
+    dest.addParRi()
 
 proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; info: NifLineInfo) =
   ## The enclosing routine tree must still be open when this runs:
@@ -2375,7 +2398,8 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
         procTypeBuf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
         procTypeBuf.addSubtree thisProc.params
         procTypeBuf.addSubtree thisProc.retType
-        procTypeBuf.addSubtree thisProc.pragmas
+        if isClosureIter: procTypeBuf.addSubtree thisProc.pragmas
+        else: addRoutineTypePragmas procTypeBuf, thisProc.pragmas, thisProc.params.info
         procTypeBuf.addParRi() # end of (proc|iter)type
         n = beginRead(procTypeBuf)
       elif s.kind == ModuleY:

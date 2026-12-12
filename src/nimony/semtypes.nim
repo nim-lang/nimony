@@ -1401,6 +1401,11 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         # Without the feature the annotation is required, as for proc types
         # (doc/language.md, "Closures").
         addImpliedPragma c, dest, beforePragmas, ClosureP, info
+      if readonlyCursorAt(dest, typeStart).typeKind == ProctypeT and
+          not hasCallConv(readonlyCursorAt(dest, beforePragmas)):
+        # `nimcall` is the default calling convention (doc/language.md): written
+        # out, so a proc type that spells it is the same tree as one that does not
+        addImpliedPragma c, dest, beforePragmas, Nimcall, info
       var hasNilSuffix = false
       if isTypeForm and not sourceIsNewLayout:
         var n2 = n
