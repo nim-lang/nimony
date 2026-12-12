@@ -40,10 +40,10 @@ func some*[T](v: T): Opt[T] =
   Some(val: v)
 
 template default*[T](x: typedesc[Opt[T]]): Opt[T] =
-  ## `None` — makes `Opt` fields work in enclosing objects' `default`/`T()`
-  ## construction (the DefaultObj expansion resolves `default` per field, and
-  ## sum types have no compiler-provided default). A template so it out-ranks
-  ## the DefaultObj magic in overload resolution at construction sites.
+  ## `None`. A sum type's built-in default is its first branch, which for
+  ## `Opt` is `None` as well; this keeps that explicit, so reordering the
+  ## branches cannot change it. A template so it out-ranks the DefaultObj
+  ## magic in overload resolution at construction sites.
   none[T]()
 
 func none*[T](): Opt[T] =

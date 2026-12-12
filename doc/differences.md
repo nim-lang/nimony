@@ -4,7 +4,7 @@
 
 - Explicit `nil ref/ptr T` annotations. Benefit: no more null pointer crashes at runtime. See [lenientnils.md](lenientnils.md) for details.
 - `proc mygeneric[T: <ConceptHere>](...) = ...`. Generic bodies are checked at their declaration. Benefit: increased compile-time checking.
-- Sum types: an object's `case` section can omit the discriminator field. The branch names then construct the object (`Value(val: 42)`) and `case n` matches on them (`of Value(val): ...`). Benefit: builtin pattern matching. Nim 2's `case kind: Kind` syntax still works.
+- Sum types: an object's `case` section can omit the discriminator field. The branch names then construct the object (`Value(val: 42)`) and `case n` matches on them (`of Value(val): ...`). A sum type's `default` is its first branch with that branch's fields defaulted. Benefit: builtin pattern matching. Nim 2's `case kind: Kind` syntax still works.
 - Reworked `async` / `await` that is based on continuations. It mitigates the "what color is your function" problem:
   - Instead of `async` write `passive`.
   - Instead of `await` write nothing at all.
