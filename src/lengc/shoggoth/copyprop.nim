@@ -1371,6 +1371,115 @@ proc deleteDeadLocals(c: var Context) =
       c.patchset.addDelete(pos)
       dropValueReads(c, pos, removed, work)
 
+# ---- field stores overwritten by a whole-object assignment ----------------
+# `x.f = v; x = T(...)`: the field store is dead when nothing between the two
+# (nor the constructor itself) can read `x`. This is a statement-list peephole,
+# not part of the copy tracking above, and it needs none of its restrictions:
+# `x` may be a global or have its address taken, because the statements it
+# looks across are restricted instead — no call, no instruction, no `deref`/
+# `pat`, no trap, and no mention of `x` — so not even an alias can read it.
+# The inliner leaves this shape behind for `$int` (nimony#3466): the result
+# string's `bytes` is zeroed and then the whole string is constructed over it.
+
+proc readsNothingOf(n: var Cursor; x: SymId): bool =
+  ## True if evaluating the subtree at `n` cannot read `x` and has no effect: no
+  ## mention of `x` at all, and nothing that could read it behind our back (a
+  ## call or an instruction may read a global or an addr-taken local, a
+  ## `deref`/`pat` may alias it) or that could trap (then `x` is observable in a
+  ## handler, or the program ends and the overwrite never happens).
+  case n.kind
+  of Symbol:
+    result = symId(n) != x
+    inc n
+  of TagLit:
+    if n.exprKind in {CallC, InstrC, DerefC, PatC, DivC, ModC, OvfC, ErrvC}:
+      skip n
+      return false
+    result = true
+    n.into:
+      while n.hasMore:
+        if not readsNothingOf(n, x): result = false
+  else:
+    inc n
+    result = true
+
+proc fieldStoreRoot(n: Cursor): SymId =
+  ## `(asgn (dot/at … x …) v)` with a pure `v`: the `x` whose storage it writes,
+  ## or `SymId(0)` for any other statement. At least one projection step is
+  ## required — a whole-object store is the overwrite, not the dead store.
+  result = SymId(0)
+  if n.stmtKind != AsgnS: return
+  var lhs = child0(n)
+  var rhs = lhs
+  skip rhs
+  if not isPureValueExpr(rhs): return
+  var steps = 0
+  while lhs.kind == TagLit and lhs.exprKind in {DotC, AtC}:
+    if lhs.exprKind == AtC:
+      var idx = child0(lhs)
+      skip idx
+      if not isPureValueExpr(idx): return
+    lhs = child0(lhs)
+    inc steps
+  if steps > 0 and lhs.kind == Symbol: result = symId(lhs)
+
+proc overwritesWhole(n: Cursor; x: SymId): bool =
+  ## `(asgn x e)` where `e` does not read `x`.
+  if n.stmtKind != AsgnS: return false
+  var lhs = child0(n)
+  if lhs.kind != Symbol or symId(lhs) != x: return false
+  skip lhs
+  result = readsNothingOf(lhs, x)
+
+proc isNeutralFor(n: Cursor; x: SymId): bool =
+  ## A statement that may sit between the dead store and its overwrite. A label
+  ## is one: falling through it does nothing, and a jump *to* it comes from a
+  ## path the dead store is not on.
+  case n.stmtKind
+  of LabS: result = true
+  of AsgnS, VarS:
+    var c = n
+    result = readsNothingOf(c, x)
+  else: result = false
+
+proc deleteOverwrittenFieldStores(buf: var TokenBuf): bool =
+  ## The straight-line runs are the statement lists with every nested
+  ## `(scope …)`/`(stmts …)` spliced in: the inliner wraps each inlined body in
+  ## one, so the dead store and its overwrite are rarely siblings (`$int`'s
+  ## zeroing sits two scopes below the constructor that overwrites it).
+  var ps = initPatchset(addr buf)
+  var lists: seq[seq[Cursor]] = @[]
+  proc collect(n: var Cursor; lists: var seq[seq[Cursor]]; run: ptr seq[Cursor]) =
+    ## `run`: the run `n` belongs to when `n` is a statement of a list.
+    if n.kind != TagLit:
+      inc n
+      return
+    if n.stmtKind in {StmtsS, ScopeS}:
+      var own: seq[Cursor] = @[]
+      let r = if run != nil: run else: addr own
+      n.into:
+        while n.hasMore: collect(n, lists, r)
+      if run == nil and own.len > 1: lists.add own
+    else:
+      if run != nil: run[].add n
+      n.into:
+        while n.hasMore: collect(n, lists, nil)
+  var n = beginRead(buf)
+  collect(n, lists, nil)
+  for kids in lists:
+    for i in 0 ..< kids.len - 1:
+      let x = fieldStoreRoot(kids[i])
+      if x == SymId(0): continue
+      for j in i + 1 ..< kids.len:
+        if overwritesWhole(kids[j], x):
+          ps.addDelete(cursorToPosition(buf, kids[i]))
+          break
+        if fieldStoreRoot(kids[j]) != x and not isNeutralFor(kids[j], x): break
+  result = not ps.isEmpty
+  if result:
+    var newBuf = ps.apply()
+    buf = ensureMove(newBuf)
+
 proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
                   summaries: ptr FunctionSummaryTable = nil;
                   m: ptr MainModule = nil): bool {.discardable.} =
@@ -1402,6 +1511,7 @@ proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
     var newBuf = ctx.patchset.apply()
     buf = ensureMove(newBuf)
     result = true
+  if deleteOverwrittenFieldStores(buf): result = true
 
 # ---- self-tests -----------------------------------------------------------
 
@@ -1425,6 +1535,68 @@ when isMainModule:
     let before = toString(buf)
     runCopyProp buf
     doAssert toString(buf) == before, "expected unchanged:\n  " & input
+
+  block field_store_overwritten_by_whole_object:
+    # nimony#3466: `x` is a global (never declared here), so the copy tracking
+    # does not cover it; the peephole does.
+    chk(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))",
+      "(stmts (asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_stores_across_neutral_stmts:
+    chk(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) (asgn (dot x.0.M b.0.M 0) (dot x.0.M a.0.M 0)) " &
+      "(asgn y.0.M 3) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M y.0.M) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M) (haddr y.0.M)))",
+      "(stmts (asgn y.0.M 3) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M y.0.M) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M) (haddr y.0.M)))")
+
+  block field_store_in_inlined_scope:
+    # the `$int` shape: the zeroing in the inlined body's scope, before its
+    # return label; the constructor in the caller's scope
+    chk(
+      "(stmts (var :x.0.M . string.0.M .) (scope (scope " &
+      "(asgn (dot x.0.M bytes.0.M 0) 0) (lab :ret.0.M)) " &
+      "(asgn x.0.M (oconstr string.0.M (kv bytes.0.M 0u) (kv more.0.M (nil)))) " &
+      "(call addInt.0.M (haddr x.0.M) 42)))",
+      "(stmts (var :x.0.M . string.0.M .) (scope (scope " &
+      "(lab :ret.0.M)) " &
+      "(asgn x.0.M (oconstr string.0.M (kv bytes.0.M 0u) (kv more.0.M (nil)))) " &
+      "(call addInt.0.M (haddr x.0.M) 42)))")
+
+  block field_store_before_jmp_survives:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) (jmp out.0.M) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 1) (kv b.0.M 2))) " &
+      "(lab :out.0.M) (call use.0.M (haddr x.0.M)))")
+
+  block field_store_read_by_overwrite_survives:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M (dot x.0.M a.0.M 0)) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_before_call_survives:
+    # the call may read the global `x`
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) (call f.0.M) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 1) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))")
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M (call f.0.M)) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_before_deref_survives:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) (asgn y.0.M (deref p.0.M)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 1) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M) y.0.M))")
 
   block headline_copy_then_dead_binding:
     # var x = f(); var y = x; use y  -->  var x = f(); use x
