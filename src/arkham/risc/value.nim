@@ -2293,13 +2293,19 @@ proc emitDivPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
 
 proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
                  dest: var Location) =
-  ## `x mod 2^k` for an UNSIGNED `x` — one `and` with the low-k mask, in place of a
-  ## divide, a multiply and a subtract. `2^k-1` is a run of ones, hence always a
-  ## valid AArch64 logical immediate for k in 1..63.
+  ## `x mod 2^k` without a divide. Unsigned is one `and` with the low-k mask,
+  ## in place of a divide, a multiply and a subtract; `2^k-1` is a run of ones,
+  ## hence always a valid AArch64 logical immediate for k in 1..63.
   ##
-  ## Signed is deliberately NOT here: `-3 mod 2` is -1, which the mask does not
-  ## give, and the correction sequence is long enough that it stops being an
-  ## obvious win over `sdiv`+`msub`.
+  ## Signed (Nim `mod` truncates toward zero, so the remainder takes the
+  ## dividend's sign): the mask alone gives the Euclidean remainder, so a
+  ## negative dividend selects `-((-x) & mask)` instead of `x & mask` —
+  ## `-3 mod 2` is -1, not 1. AArch64 spells the select with `csellt` over a
+  ## pre-negated bridge (nifasm has no `csneg` tag); the 32-bit targets have
+  ## no conditional select in their baseline ISA, so they take the arithmetic
+  ## form, `u ^ ((t ^ u) & signmask)` with `u = x & mask` and
+  ## `t = -((-x) & mask)`. Both are far cheaper than the `sdiv` sequence —
+  ## on RV32 baseline the alternative is a `__modsi3` libcall.
   var acc = dest
   if acc.kind != InReg: acc = g.takeTmp(g.binResultSlot(resTypeC))
   if acc.kind == NamedStack and acc.spillTemp:
@@ -2311,7 +2317,33 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   g.emitValue(lhsC, ldst)
   if acc.isTemp and not g.rb.isBoundTemp(rD): g.bindTemp(rD, acc.typ)
   g.retypeBinDest(rD, resTypeC, inheritedOperand = false)
-  g.binImm(AndA64, rD, (1'i64 shl k) - 1)
+  let mask = (1'i64 shl k) - 1
+  if not isSignedType(resolveType(g.prog, resTypeC)):
+    g.binImm(AndA64, rD, mask)
+  elif g.md.arch == Arm64:
+    let t = g.takeBridge(avoid = rD)
+    g.movReg(t, rD)                                      # t := x
+    g.emNeg(t)                                           # t := -x
+    g.binImm(AndA64, t, mask)                            # t := (-x) & mask
+    g.emNeg(t)                                           # t := -((-x) & mask)
+    g.ab.tree CmpA64: (g.emReg rD; g.ab.intLit 0)        # LT iff x < 0
+    g.binImm(AndA64, rD, mask)                           # plain AND: flags survive
+    g.ab.tree CselltA64: (g.emReg rD; g.emReg t; g.emReg rD)
+    g.dropBridge t
+  else:
+    let t = g.takeBridge(avoid = rD)
+    let s = g.takeBridge(avoid = rD)
+    g.movReg(t, rD)
+    g.emNeg(t)
+    g.binImm(AndA64, t, mask)
+    g.emNeg(t)                                           # t := -((-x) & mask)
+    g.binImm3(AsrA64, s, rD, 63)                         # s := x < 0 ? -1 : 0
+    g.binImm(AndA64, rD, mask)                           # rD := x & mask
+    g.binReg3(EorA64, t, t, rD)                          # t ^= rD
+    g.binReg(AndA64, t, s)                               # t &= s
+    g.binReg(EorA64, rD, t)                              # rD ^= t
+    g.dropBridge s
+    g.dropBridge t
   dest = acc
 
 # ── emitBin's / emitScalarCmp's operand-side helpers ────────────────────────
@@ -2500,11 +2532,10 @@ proc emitMod(g: var CodeGen; c: Cursor; dest: var Location) =
       dvsC = cc; skip cc
       while cc.hasMore: skip cc
   let signed = isSignedType(rt)
-  if not signed:
-    let k = g.pow2Log(dvsC)
-    if k > 0:
-      g.emitModPow2(c, rt, divC, k, dest)
-      return
+  let k = g.pow2Log(dvsC)
+  if k > 0:
+    g.emitModPow2(c, rt, divC, k, dest)
+    return
   var lD = needsReg(g.binResultSlot(rt))
   g.emitValue(divC, lD)
   var rD0 = needsReg(g.valueSlot(dvsC))

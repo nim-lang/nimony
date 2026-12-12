@@ -2768,19 +2768,40 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
   g.releaseStaleName(g.md.divRemReg)
   let acc = g.md.intRetReg                              # rax: dividend, then result
 
-  # Constant power-of-two divisor → shifts (~20-40 cycles saved). Signed mod
-  # keeps `idiv` (bias is fiddly); a huge unsigned-mod mask falls through.
+  # Constant power-of-two divisor → shifts (~20-40 cycles saved); a huge
+  # mod mask falls through to the magic/`idiv` paths below.
   let (dvsIsConst, dval) = g.tryConstFold(dvsC)
   let isPow2 = dvsIsConst and dval >= 2 and (dval and (dval - 1)) == 0
-  if isPow2 and not (signed and wantRem) and
-     (not wantRem or dval - 1 <= high(int32).int64):
+  if isPow2 and (not wantRem or dval - 1 <= high(int32).int64):
     var k = 0'i64
     var t = dval
     while t > 1: (t = t shr 1; inc k)                   # k = log2(divisor)
     var aD = regLoc(acc, ScalarSlot)
     g.emitValue(divC, aD)                               # dividend → rax
-    if wantRem:                                         # unsigned mod: acc &= 2^k - 1
-      g.binImm(AndX64, acc, dval - 1)
+    if wantRem:
+      if signed:
+        # Truncating remainder: x & mask is the Euclidean remainder, so a
+        # negative dividend selects -((-x) & mask) instead — the arithmetic
+        # twin of the RISC mask-select, `u ^ ((t ^ u) & signmask)`.
+        g.bridgeStep("a signed pow2 mod", bdTwoInRegs)
+        let tmp = g.pickStagingSealed("a pow2-mod negated remainder",
+                                      ScalarSlot, avoid = acc)
+        let sgn = g.pickStagingSealed("a pow2-mod sign mask",
+                                      ScalarSlot, avoid = acc)
+        g.movReg(tmp, acc)
+        g.ab.tree NegX64: g.emReg tmp
+        g.binImm(AndX64, tmp, dval - 1)
+        g.ab.tree NegX64: g.emReg tmp                    # tmp := -((-x) & mask)
+        g.movReg(sgn, acc)
+        g.binImm(SarX64, sgn, 63)                        # sgn := x < 0 ? -1 : 0
+        g.binImm(AndX64, acc, dval - 1)                  # acc := x & mask
+        g.binReg(XorX64, tmp, acc)
+        g.binReg(AndX64, tmp, sgn)
+        g.binReg(XorX64, acc, tmp)
+        g.giveBack sgn
+        g.giveBack tmp
+      else:                                             # unsigned mod: acc &= 2^k - 1
+        g.binImm(AndX64, acc, dval - 1)
     elif not signed:                                    # unsigned div: acc >>>= k
       g.binImm(ShrX64, acc, k)
     else:                                               # signed div: bias, then sar
