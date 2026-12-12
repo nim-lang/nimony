@@ -570,11 +570,10 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
   it.typ = objConstr.typ
 
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
-                               it: var Item; cs: var CallState) =
+                               it: var Item; cs: var CallState; efldSym: SymId) =
   ## `Branch(field: value, ...)` and `T.Branch(field: value, ...)`.
   it.n = cs.scope; skip it.n
   let info = cs.callNodeInfo
-  let efldSym = cs.fn.n.symId
   if cs.source == MethodCall and cs.args.len > 0 and cs.args[0].typ.typeKind == TypedescT:
     # `T.Branch(...)` where `Branch` is a branch of another sum type than `T`:
     buildErr c, dest, info, "undeclared sum type branch: " & pool.strings[symToIdent(efldSym)]
@@ -1076,6 +1075,15 @@ proc calleeName(cs: CallState; sym: SymId): string =
   ## A qualified callee (`m.f`, `E.a`) leaves `fnName` unset (no attached-routine lookup); `sym` names it.
   pool.strings[if cs.fnName != StrId(0): cs.fnName else: symToIdent(sym)]
 
+proc choiceAnumEfld(choice: Cursor): SymId =
+  ## The first sum type branch of a symchoice, or `SymId(0)`.
+  result = SymId(0)
+  var n = sub(choice)
+  while n.hasMore and result == SymId(0):
+    if n.isSymbol and isAnumEfld(n.symId):
+      result = n.symId
+    skip n
+
 proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: var CallState) =
   # Everything the candidate collection below writes to `dest` is a
   # diagnostic ("attempt to call routine", a symchoice element that cannot be
@@ -1109,6 +1117,14 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       inc f
     considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
     if m.len == 0:
+      let efld = choiceAnumEfld(cs.fn.n)
+      if efld != SymId(0):
+        # Equally named branches of several sum types (#3418): the expected
+        # type, else the innermost declaration, picks the branch.
+        dest.shrink errStart
+        closeArgsScope c, cs
+        semSumTypeConstrFromCall c, dest, it, cs, efld
+        return
       # symchoice contained no callable symbols and no typebound ops
       buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & calleeName(cs, sub(cs.fn.n).symId) & "'"
   elif cs.fn.n.isIdent:
@@ -1127,7 +1143,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
     return
   elif cs.fnKind == EfldY and cs.fn.n.isSymbol and isAnumEfld(cs.fn.n.symId):
     closeArgsScope c, cs
-    semSumTypeConstrFromCall c, dest, it, cs
+    semSumTypeConstrFromCall c, dest, it, cs, cs.fn.n.symId
     return
   else:
     # Keep in mind that proc vars are a thing:
