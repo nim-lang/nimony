@@ -185,6 +185,28 @@ proc storeReg*(g: var CodeGen; dst: Location; src: Reg)
 
 # ── scalar Location → register / register → Location ─────────────────────────
 
+proc heldGlobalAddr(g: var CodeGen; name: SymId): Reg =
+  ## Callee-saved register holding `&name` for the rest of this proc, or
+  ## `NoReg` when the folded access is cheaper: materialized on the third
+  ## scalar access to the global, or immediately inside a loop (where the
+  ## access count is dynamic, not static). The folded form costs
+  ## `adrp`+access (2) every time; a held address costs `adrp`+`add` once
+  ## plus one access thereafter — break-even at the fourth access, winning
+  ## in loops. Validity is the temp binding's name: any rebind of the
+  ## register drops the entry.
+  let asmName = g.prog.gvarRefName(name)
+  if g.gAddrRegs.hasKey(asmName):
+    let (r, bindName) = g.gAddrRegs.getOrQuit(asmName)
+    if g.rb.boundName(r) == bindName: return r
+    g.gAddrRegs.del asmName
+  g.gAddrCounts.inc asmName
+  if g.gAddrCounts[asmName] < 3 and g.loopEnds.len == 0: return NoReg
+  result = g.pickHeldReg()
+  if result == NoReg: return NoReg
+  g.bindTemp(result, addrSlot())
+  g.emGlobalAddr(result, name)
+  g.gAddrRegs[asmName] = (result, g.rb.boundName(result))
+
 proc place*(g: var CodeGen; src: Location; dest: Reg) =
   ## `dest ← <scalar Location src>`. The pure-emit analogue of `emitLoad`: a
   ## global/threadvar address is formed straight into `dest` (no borrowed temp),
@@ -205,7 +227,14 @@ proc place*(g: var CodeGen; src: Location; dest: Reg) =
     # arkham stored it or a callee holding `ptr int8` wrote the one byte.
     g.emScalarLoad(dest, src.name)
   of Glob:
-    if g.globalIsGvarSlot(src.name):
+    let hr = g.heldGlobalAddr(src.name)
+    if hr != NoReg:
+      var pt = g.prog.ptrTypeOf(g.globalDeclType(src.name))
+      g.ab.tree MovA64:
+        g.emReg dest
+        g.ab.tree MemX:
+          g.ab.tree CastX: (g.genTypeBody(pt); g.emReg hr)
+    elif g.globalIsGvarSlot(src.name):
       # Fold the page offset into the load: `adrp x17, g@PAGE ; ldr dest, [x17, g@PAGEOFF]`
       # (one `add` fewer than the address-then-deref below). nifasm sizes it from the
       # gvar's own scalar type.
@@ -272,7 +301,14 @@ proc storeReg*(g: var CodeGen; dst: Location; src: Reg) =
   of InReg: g.movReg(dst.r, src)
   of NamedStack: g.emScalarStore(dst.name, src)
   of Glob:
-    if g.globalIsGvarSlot(dst.name):
+    let hr = g.heldGlobalAddr(dst.name)
+    if hr != NoReg:
+      var pt = g.prog.ptrTypeOf(g.globalDeclType(dst.name))
+      g.ab.tree MovA64:
+        g.ab.tree MemX:
+          g.ab.tree CastX: (g.genTypeBody(pt); g.emReg hr)
+        g.emReg src
+    elif g.globalIsGvarSlot(dst.name):
       # Fold: `adrp x17, g@PAGE ; str src, [x17, g@PAGEOFF]` — no bridge, no address `add`.
       g.ab.tree GstoreA64: (g.emReg src; g.ab.sym g.prog.gvarRefName(dst.name))
     else:

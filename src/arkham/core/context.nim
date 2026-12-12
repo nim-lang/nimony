@@ -224,6 +224,9 @@ type
                                              ## result there is still a value to place in the return
                                              ## register after it.
     loopEnds*: seq[SymId]                    ## stack of enclosing-loop end labels (for `break`)
+    gAddrRegs*: Table[SymId, (Reg, SymId)]   ## scalar-accessed global (asm name) → held
+                                             ## address register + its temp binding name
+    gAddrCounts*: CountTable[SymId]          ## scalar accesses per global in this proc
     retLabel2*: SymId                        ## value-core: shared epilogue label a mid-proc `ret` jumps to
     retLabelUsed2*: bool                     ## value-core: a `ret` jumped to retLabel2 ⇒ emit the label
     retAggrSym*: SymId                       ## POOL ID of the current proc's aggregate return
