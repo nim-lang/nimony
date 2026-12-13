@@ -635,6 +635,17 @@ proc instantiateExprIntoBuf(c: var SemContext; buf: var TokenBuf; it: var Item; 
   semExpr(c, buf, it)
   it.n = cursorAt(buf, start)
 
+proc isLocalDecl(c: SemContext; s: SymId): bool =
+  ## `s` is declared in a scope below the module's: in a routine body. In a
+  ## generic's body every instance declares its own copy (`renameAhead`).
+  let identifier = pool.strings.getOrIncl(pool.symBasename(s))
+  var it {.cursor.} = c.currentScope
+  while it != nil and it.kind == NormalScope:
+    for sym in it.tab.getOrDefault(identifier):
+      if sym.name == s: return true
+    it = it.up
+  result = false
+
 proc fetchSym*(c: var SemContext; s: SymId): Sym =
   # yyy find a better solution
   var name = pool.symBasename(s)
@@ -1842,6 +1853,10 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
   if s.kind in {TypeY, TypevarY}:
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
+    if s.kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s.name):
+      # a type declared in a generic's body is one per instance, as a typevar
+      # is: an invocation naming it is built by the instance, not once here
+      inc c.usedTypevars
     if s.kind == TypevarY:
       # likely was not magic
       # maybe substitution performed here?

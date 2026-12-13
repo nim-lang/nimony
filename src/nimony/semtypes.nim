@@ -625,6 +625,10 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   var argCount = 0
   var m = createMatch(addr c)
   let usedTypevarsInitial = c.usedTypevars
+  # a generic type declared in the enclosing generic's body is one per
+  # instance, as its arguments may be: the instance builds the invocation
+  if ok and c.inGenericDefinition > 0 and isLocalDecl(c, headId):
+    inc c.usedTypevars
   let beforeArgs = dest.len
   var argErr = ""
   var argErrInfo = info
