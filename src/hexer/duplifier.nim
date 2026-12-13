@@ -490,10 +490,23 @@ proc tempType(c: var Context; typ: Cursor): Cursor =
   ## the hooks disagree about what they are copying.
   closureValueType(typ)
 
+proc derefsBoxedRef(c: var Context; ptrOperand: Cursor): bool =
+  ## The pointer inside a `(deref ptrOperand)` has boxed `ref` type, so a field
+  ## read through the deref has to hop through the object payload (`d`) rather
+  ## than name the field on the ref cell itself.
+  var typ = getType(c.typeCache, ptrOperand, {SkipAliases})
+  if typ.isTagLit and typ.typeKind == SinkT:
+    inc typ
+  typ = skipTypeAliases(skipOwned(typ))
+  result = not cursorIsNil(typ) and typ.typeKind == RefT
+
 proc evalLeftHandSide(c: var Context; le: var Cursor): TokenBuf =
   result = createTokenBuf(10)
-  if le.kind == Symbol or (le.exprKind in {DerefX, HderefX} and le.childCursor.kind == Symbol):
-    # simple enough:
+  if le.kind == Symbol or (le.exprKind in {DerefX, HderefX} and le.childCursor.kind == Symbol and
+      not derefsBoxedRef(c, le.childCursor)):
+    # simple enough. A deref of a boxed `ref` is not: copied verbatim it would
+    # miss the payload hop (`d`) that `trDeref` adds, so it takes the
+    # address-temp path below which translates it (#3478).
     takeTree result, le
   else:
     # the temp holds the address of the target; `tempType` makes that a `ptr`
@@ -882,16 +895,6 @@ proc trExplicitTrace(c: var Context; n: var Cursor) =
 
 when not defined(nimony):
   proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false)
-
-proc derefsBoxedRef(c: var Context; ptrOperand: Cursor): bool =
-  ## The pointer inside a `(deref ptrOperand)` has boxed `ref` type, so a field
-  ## read through the deref has to hop through the object payload (`d`) rather
-  ## than name the field on the ref cell itself.
-  var typ = getType(c.typeCache, ptrOperand, {SkipAliases})
-  if typ.isTagLit and typ.typeKind == SinkT:
-    inc typ
-  typ = skipTypeAliases(skipOwned(typ))
-  result = not cursorIsNil(typ) and typ.typeKind == RefT
 
 proc addDataFieldHop(c: var Context; info: NifLineInfo) =
   ## Emit the `d 0` that follows an already-emitted `(deref refptr)` to reach the
