@@ -596,12 +596,24 @@ type
 
 proc semProc(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind; pass: PassKind)
 proc instantiateGenericProc(c: var SemContext; dest: var TokenBuf; req: InstRequest) =
+  if req.depth > MaxInstantiationDepth:
+    let oldLen = c.instantiatedFrom.len
+    for i in 0 ..< req.requestFrom.len-1:
+      pushErrorContext c, req.requestFrom[i]
+    buildErr c, dest, req.requestFrom[^1],
+      "generic instantiation too nested (limit is " & $MaxInstantiationDepth &
+      "): " & pool.symBasename(req.origin)
+    shrink c.instantiatedFrom, oldLen
+    return
   var destB = createTokenBuf(40)
+  let oldDepth = c.instDepth
+  c.instDepth = req.depth
   withFromInfo req:
     subsGenericProc c, destB, req
     var it = Item(n: beginRead(destB), typ: c.types.autoType)
     #echo "now in generic proc: ", toString(it.n)
     semProc c, dest, it, it.n.symKind, checkGenericInst
+  c.instDepth = oldDepth
 
 proc instantiateGenerics*(c: var SemContext; dest: var TokenBuf) =
   while c.procRequests.len > 0:
@@ -838,7 +850,8 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
     var req = InstRequest(
       origin: origin,
       targetSym: targetSym,
-      inferred: move(newInferred)
+      inferred: move(newInferred),
+      depth: c.instDepth + 1
     )
     for ins in c.instantiatedFrom: req.requestFrom.add ins
     req.requestFrom.add info
