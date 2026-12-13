@@ -60,6 +60,9 @@ type
     readsGlobal*: bool
     callsUnknown*: bool
     raises*: bool
+    emit*: bool          ## the body holds an `emit` naming a location, whose C
+                         ## text no pass models: the optimizer leaves the body
+                         ## as written and the inliner keeps it a call
     resultCls*: uint32   ## class the result joins; `== params.len` ⇒ own fresh class
     resultEscapes*: bool
     params*: seq[ParamEffect]
@@ -68,13 +71,13 @@ type
 
 # ---- queries used by the optimizer ----------------------------------------
 
-proc isReadOnly*(s: FunctionSummary): bool {.inline.} =
+func isReadOnly*(s: FunctionSummary): bool {.inline.} =
   if s.writesGlobal or s.callsUnknown: return false
   for p in s.params:
     if p.writes or p.slotWritten: return false
   result = true
 
-proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## Conservative: an out-of-range index (e.g. a varargs actual) or an unknown
   ## callee is assumed to write.
   ##
@@ -94,7 +97,7 @@ proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-proc paramDirectEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramDirectEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = idx >= 0 and idx < s.params.len and s.params[idx].escapes
 
@@ -126,11 +129,11 @@ type
     constRef: seq[bool]                ## per param (length nParams): carries
                                        ## `(constref)`. Not derived from the
                                        ## body — see `ParamEffect.constRef`.
-    writesGlobal, readsGlobal, callsUnknown, raises: bool
+    writesGlobal, readsGlobal, callsUnknown, raises, emit: bool
     calls: seq[CallFact]
     copyMem: SymId                     ## `system.copyMem`, see `handleCopyMem`
 
-proc ufFind(u: var seq[int]; x: int): int =
+func ufFind(u: var seq[int]; x: int): int =
   var r = x
   while u[r] != r: r = u[r]
   var i = x
@@ -140,7 +143,7 @@ proc ufFind(u: var seq[int]; x: int): int =
     i = nxt
   result = r
 
-proc ufUnion(u: var seq[int]; a, b: int) =
+func ufUnion(u: var seq[int]; a, b: int) =
   if a < 0 or b < 0 or a >= u.len or b >= u.len: return
   let ra = ufFind(u, a)
   let rb = ufFind(u, b)
@@ -148,14 +151,14 @@ proc ufUnion(u: var seq[int]; a, b: int) =
     if ra < rb: u[rb] = ra      # keep the smaller index as the canonical root
     else: u[ra] = rb
 
-proc markReadElem(a: var ProcAnalysis; e: int) =
+func markReadElem(a: var ProcAnalysis; e: int) =
   if e < 0:
     a.readsGlobal = true        # reading a global / unknown graph
   elif e < a.nParams:
     a.reads[e] = true
   # e == nParams: reading this proc's result local, not a global
 
-proc markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
+func markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
   if e < 0:
     a.writesGlobal = true       # write through a global / unknown graph
   elif e == a.nParams:
@@ -164,11 +167,11 @@ proc markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
     a.writes[e] = true
     if slot: a.slotW[e] = true
 
-proc markEscapeElem(a: var ProcAnalysis; e: int) =
+func markEscapeElem(a: var ProcAnalysis; e: int) =
   if e < 0: a.callsUnknown = true
   elif e <= a.nParams: a.escapes[e] = true
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -290,7 +293,7 @@ proc isIdentityExpr(n: Cursor): bool =
   else:
     result = n.kind == Symbol
 
-proc isTrackedSym(a: ProcAnalysis; s: SymId): bool {.inline.} =
+func isTrackedSym(a: ProcAnalysis; s: SymId): bool {.inline.} =
   s != SymId(0) and (a.paramLookup.hasKey(s) or a.localRoots.hasKey(s))
 
 proc collectParamSyms(params: Cursor): seq[SymId] =
@@ -389,7 +392,7 @@ proc exprRoots(a: var ProcAnalysis; n: Cursor): seq[int] =
 
 proc walkStmt(a: var ProcAnalysis; n: var Cursor)
 
-proc lastChildStart(n: Cursor): Cursor =
+func lastChildStart(n: Cursor): Cursor =
   ## Returns a cursor to the last child of the `(tag ...)` node `n`.
   result = n
   var c = n
@@ -580,6 +583,15 @@ proc walkStmt(a: var ProcAnalysis; n: var Cursor) =
     a.raises = true
     n.loopInto:
       walkStmt(a, n)
+  of EmitS:
+    # The C text may write, or take the address of, every location it names.
+    n.loopInto:
+      if n.kind != StrLit:
+        a.emit = true
+        for r in exprRoots(a, n):
+          markWriteElem(a, r)
+          markEscapeElem(a, r)
+      walkStmt(a, n)
   else:
     if n.exprKind in AddrKinds:
       let escRoots = exprRoots(a, n.childCursor)
@@ -590,7 +602,7 @@ proc walkStmt(a: var ProcAnalysis; n: var Cursor) =
     n.loopInto:
       walkStmt(a, n)
 
-proc markAllUnknown(a: var ProcAnalysis) =
+func markAllUnknown(a: var ProcAnalysis) =
   a.callsUnknown = true
   a.writesGlobal = true
   a.readsGlobal = true
@@ -655,10 +667,10 @@ proc computeProcAnalysis(procDecl: Cursor): ProcAnalysis =
   else:
     markAllUnknown result
 
-proc finalizeSummary(a: var ProcAnalysis): FunctionSummary =
+func finalizeSummary(a: var ProcAnalysis): FunctionSummary =
   result = FunctionSummary(
     writesGlobal: a.writesGlobal, readsGlobal: a.readsGlobal,
-    callsUnknown: a.callsUnknown, raises: a.raises)
+    callsUnknown: a.callsUnknown, raises: a.raises, emit: a.emit)
   result.params = newSeq[ParamEffect](a.nParams)
   for i in 0 ..< a.nParams:
     result.params[i] = ParamEffect(
@@ -702,7 +714,7 @@ proc applyCallee(a: var ProcAnalysis; call: CallFact; callee: FunctionSummary) =
       markWriteElem(a, r)
       markEscapeElem(a, r)
 
-proc applyExternalCall(a: var ProcAnalysis; call: CallFact) =
+func applyExternalCall(a: var ProcAnalysis; call: CallFact) =
   a.callsUnknown = true
   for roots in call.argRoots:
     for r in roots:
@@ -794,6 +806,7 @@ proc readSummary(n: var Cursor; outSummary: var FunctionSummary): bool =
         of "readGlobal": outSummary.readsGlobal = true; inc n
         of "callsUnknown": outSummary.callsUnknown = true; inc n
         of "raises": outSummary.raises = true; inc n
+        of "emit": outSummary.emit = true; inc n
         of "resultEscapes": outSummary.resultEscapes = true; inc n
         of "result":
           inc n
@@ -835,6 +848,7 @@ proc collectFunctionSummaries*(buf: var TokenBuf): FunctionSummaryTable =
 
 proc addSummaryPragma(dest: var TokenBuf; summary: FunctionSummary; info: NifLineInfo) =
   dest.addParLe(TagId(SmryP), info)
+  if summary.emit: dest.addIdent "emit", info  # first: `inliner.emitsLocation`
   if summary.writesGlobal: dest.addIdent "writeGlobal", info
   if summary.readsGlobal: dest.addIdent "readGlobal", info
   if summary.callsUnknown: dest.addIdent "callsUnknown", info

@@ -5,7 +5,7 @@ import std / syncio
 type Box = ref object
   v: int
 
-proc getOpt(x: int): nil Box =
+func getOpt(x: int): nil Box =
   result = nil
   if x > 0: result = Box(v: x)
 

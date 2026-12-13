@@ -1,8 +1,8 @@
 import std/[syncio, assertions, options]
 
-proc dbl(x: int): int = x * 2
-proc isEven(x: int): bool = x mod 2 == 0
-proc halveIfEven(x: int): Option[int] =
+func dbl(x: int): int = x * 2
+func isEven(x: int): bool = x mod 2 == 0
+func halveIfEven(x: int): Option[int] =
   if x mod 2 == 0: some(x div 2) else: none[int]()
 
 proc main =

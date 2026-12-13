@@ -10,7 +10,7 @@ assert foo(1.0) == 1
 
 # Same rule for orphan regular type parameters.
 proc bar[T](x: int): string = "generic"
-proc bar(x: int): string = "concrete"
+func bar(x: int): string = "concrete"
 
 assert bar(1) == "concrete"
 

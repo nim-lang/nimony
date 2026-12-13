@@ -19,7 +19,7 @@ type
     of JObject:
       pairs: seq[tuple[key: string, val: Json]]
 
-proc skipWs(s: string; i: var int) =
+func skipWs(s: string; i: var int) =
   while i < s.len and s[i] in Whitespace:
     inc i
 

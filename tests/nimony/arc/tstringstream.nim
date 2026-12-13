@@ -1,6 +1,6 @@
 import imp/mstringstream
 
-proc foo*(x: StringStream) =
+func foo*(x: StringStream) =
   discard
 
 var s = newStringStream()

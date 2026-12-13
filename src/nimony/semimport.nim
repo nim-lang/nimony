@@ -47,6 +47,9 @@ proc semInclude*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   else:
     for f1 in items(files):
       let f2 = resolveFile(c.g.config.paths, getFile(info), c.g.config.expandMM(f1.path))
+      if f1.path == OsPlaceholder and not semos.fileExists(f2):
+        fatal "cannot find the OS module selected by `--os:" & c.g.config.osModule &
+              "`, expected it at: " & f2
       if f1.path == MmPlaceholder and not semos.fileExists(f2):
         # `include "$MM"` is system.nim's, but the file it names is the user's
         # `--mm` value, so this is a command line error and it stops the
@@ -363,7 +366,6 @@ proc doExport(c: var SemContext; dest: var TokenBuf; sym: SymId; info: NifLineIn
     # overrides previous export mode if exists
     c.exports[sym] = ImportFilter(kind: ImportAll)
   else:
-    let name = pool.symString(sym)
     let suffix = pool.symModule(sym)
     if suffix == "":
       c.buildErr dest, info, "cannot export non-global symbol"
@@ -436,7 +438,6 @@ proc semExport*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   producesVoid c, dest, info, it.typ
 
 proc doExportExcept(c: var SemContext; dest: var TokenBuf; moduleSym, sym: SymId; info: NifLineInfo) =
-  let name = pool.symString(sym)
   let suffix = pool.symModule(sym)
   if not c.processedModules.hasKey(suffix) or
       c.processedModules.getOrQuit(suffix) != moduleSym:

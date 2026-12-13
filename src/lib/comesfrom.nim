@@ -43,7 +43,7 @@ type
     declFile*: string   ## where it was declared; "" when unknown
     declLine*: int32    ## its declaration line; 0 when unknown
 
-proc isCrucialFile*(fname: string): bool {.noSideEffect.} =
+func isCrucialFile*(fname: string): bool =
   ## True when `fname` carries expansion provenance rather than being a plain
   ## source path. Cheap enough to call per token: the `\0` at the end of the
   ## prefix is checked first, and a real path never has one.
@@ -53,8 +53,8 @@ proc isCrucialFile*(fname: string): bool {.noSideEffect.} =
     if fname[i] != CrucialPrefix[i]: return false
   result = true
 
-proc addCrucialInfo*(dest: var string; sym, declFile: string;
-                     declLine: int32) {.noSideEffect.} =
+func addCrucialInfo*(dest: var string; sym, declFile: string;
+                     declLine: int32) =
   ## Append one expansion entry to a forged filename under construction.
   ## Entries are written outermost first; what follows the last one is the real
   ## filename. `dest` starts as `CrucialPrefix`, so building a name is
@@ -72,14 +72,14 @@ proc addCrucialInfo*(dest: var string; sym, declFile: string;
   dest.add $declLine
   dest.add '\0'
 
-proc crucialTail*(fname: string): string {.noSideEffect.} =
+func crucialTail*(fname: string): string =
   ## Everything of `fname` that follows `CrucialPrefix`: its existing entries
   ## plus the real filename, in the exact form they must keep. For a plain
   ## filename that is the name itself, so appending this after some entries
   ## works whether or not `fname` was already forged.
   if isCrucialFile(fname): fname.substr(CrucialPrefix.len) else: fname
 
-proc realFile*(fname: string): string {.noSideEffect.} =
+func realFile*(fname: string): string =
   ## The actual source file, with any expansion provenance stripped. Returns
   ## `fname` unchanged when it carries none, so every consumer can call it.
   if not isCrucialFile(fname): return fname
@@ -88,7 +88,7 @@ proc realFile*(fname: string): string {.noSideEffect.} =
     if fname[i] == '\0': last = i
   if last < 0: fname else: fname.substr(last + 1)
 
-proc parseCrucialOrigin(entry: string): CrucialOrigin {.noSideEffect.} =
+func parseCrucialOrigin(entry: string): CrucialOrigin =
   ## Split one `<sym>\1<declfile>\1<declline>` entry. Tolerates a bare symbol
   ## with no declaration site, so a partially-known chain still names its
   ## frames instead of being discarded.

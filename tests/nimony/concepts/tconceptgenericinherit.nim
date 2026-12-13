@@ -23,3 +23,21 @@ proc useBar*[T: Bar](x: T): T =
   x
 
 assert useBar(3) == 3
+
+## A generic concept with several parents is checked again when instantiated.
+
+type
+  HasA = concept
+    func a(x: Self): int
+  HasB = concept
+    func b(x: Self): int
+  Both[T] = concept of HasA, HasB
+    func both(x: Self): T
+
+func a(x: int): int = x
+func b(x: int): int = x + 1
+func both(x: int): int = x + 2
+
+proc useBoth[X: Both[int]](x: X): int = x.a + x.b + x.both
+
+assert useBoth(3) == 12

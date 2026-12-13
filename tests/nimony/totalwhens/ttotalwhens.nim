@@ -16,10 +16,10 @@ proc `=destroy`(r: Res) {.sideEffect.} =
   # silent: how many run depends on the platform
   if r.s.len > 0: inc destroyed
 
-proc `=wasMoved`(r: var Res) =
+func `=wasMoved`(r: var Res) =
   r.s = ""
 
-proc os(): string =
+func os(): string =
   result = "?"
   when defined(windows):
     result = "windows"
@@ -33,7 +33,7 @@ proc os(): string =
   else:
     result = "other"
 
-proc cpu(): int =
+func cpu(): int =
   result = 0
   when defined(amd64):
     result = 1
@@ -46,7 +46,7 @@ proc cpu(): int =
     else:
       result = 3
 
-proc counted(): int =
+func counted(): int =
   # a loop and a `return` inside a branch
   result = 0
   when defined(windows) or defined(posix):
@@ -56,7 +56,7 @@ proc counted(): int =
   else:
     result = 5
 
-proc pointerBytes(): int =
+func pointerBytes(): int =
   # a platform `when` as an expression is an `if` expression
   result = when defined(amd64) or defined(arm64): 8 else: 8
 

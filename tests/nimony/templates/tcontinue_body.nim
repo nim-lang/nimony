@@ -28,7 +28,7 @@ template retry(attempts: int; body: untyped) =
   retryOn(attempts, RetryError):
     body
 
-proc test() {.raises: ref Exception.} =
+func test() {.raises: ref Exception.} =
   var visits = 0
   repeat:
     inc visits

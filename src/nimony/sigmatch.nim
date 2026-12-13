@@ -10,7 +10,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 
 import nimony_model, decls, programs, semdata, typeprops, xints, builtintypes, renderer, asthelpers,
-  features, symtabs, sigconcepts, conceptcache, expreval, staticmatches
+  features, symtabs, sigconcepts, conceptcache, expreval, staticmatches, typeallowed
 import ".." / lib / symparser
 import ".." / models / tags
 
@@ -51,6 +51,7 @@ type
     ParamAlreadyGiven
     ExplicitGenericArgNotAType
     NotAConstantArg
+    InvalidGenericArg
 
   MatchError* = object
     info: NifLineInfo
@@ -91,6 +92,7 @@ type
                             ## specificity ("concrete beats typevar") is decided
                             ## structurally from the two signatures
     hasError: bool # mark that error message was set
+    rangeAsBase: bool ## a constraint leaf also tries a subrange's base type
     skippedMod: TypeKind
     argInfo: NifLineInfo
     procArg: Cursor ## the argument `procTypeMatch` is matching, if its type is
@@ -98,7 +100,8 @@ type
                     ## routine symbol, does it add the implicit `toClosure`
     pos, opened: int
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
-    convertedArgs*: int ## converter calls the retry inserted; last tiebreaker
+    convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
+                        ## arguments filling a `varargs` slot; last tiebreaker
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -113,6 +116,10 @@ type
     firstVarargPosition*: int
     varargsEndPosition*: int
     bundledVarargs*: bool
+    slotLastArg: bool ## the argument is the last one of the varargs slot
+    varargsCount*: int ## the arguments the varargs slot took
+    varargsElem*: Cursor ## the element type of the typed varargs slot the
+                         ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
@@ -124,13 +131,20 @@ proc createMatch*(context: ptr SemContext; expected: TypeCursor = default(Cursor
         args: initTokenBuf(), typeArgs: initTokenBuf(),
         firstVarargPosition: -1, varargsEndPosition: -1)
 
-proc bindTypevar(m: var Match; fs: SymId; a: Cursor) =
+func error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
+
+func bindTypevar(m: var Match; fs: SymId; a: Cursor) =
   ## Record a fresh binding for the formal typevar `fs`. Every call site is
   ## already inside the "not `inferred.contains(fs)`" branch, so the count is
   ## never decremented twice for the same typevar. Typevars that are not the
   ## candidate's own — an enclosing generic's, or the argument's under
   ## `InferActualTypevar` — are bound but not counted, exactly as
   ## `matchTypevars` did not count them.
+  ## A typevar is never bound to `var T`, `lent T` and friends, explicitly
+  ## (`g[var int]`) or by inference from `proc (x: var int)` (doc/language.md,
+  ## "Generic inference restrictions").
+  if a.typeKind in {MutT, OutT, LentT, SinkT, UntypedT, TypedT}:
+    m.error InvalidGenericArg, a, a
   m.inferred[fs] = a
   if fs in m.tvars: dec m.unboundTvars
 
@@ -139,7 +153,7 @@ proc addMissingConstraint*(m: var Match; routine: Cursor) =
   if key notin m.missingConstraints:
     m.missingConstraints[key] = routine
 
-proc errArgForConstraintCheck(a: Cursor): Cursor =
+func errArgForConstraintCheck(a: Cursor): Cursor =
   ## When matching concept requirements, use the type inside an `(err …)` node,
   ## not the error wrapper itself.
   result = a
@@ -181,7 +195,7 @@ proc scopeBump(m: Match): int =
   if pool.symModuleIs(m.fn.sym, m.context.thisModuleSuffix): return 0
   return 1
 
-proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
+func error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -190,13 +204,13 @@ proc error(m: var Match; k: MatchErrorKind; expected, got: Cursor) =
   #writeStackTrace()
   #echo "ERROR: ", typeToString(m.error.expected)
 
-proc error0(m: var Match; k: MatchErrorKind) =
+func error0(m: var Match; k: MatchErrorKind) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
   m.error = MatchError(info: m.argInfo, kind: k, pos: m.pos+1)
 
-proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
+func errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -204,7 +218,7 @@ proc errorTypevar(m: var Match; k: MatchErrorKind; expected, got: Cursor; typeva
                        typeVar: typevar,
                        expected: expected, got: got, pos: m.pos+1)
 
-proc error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
+func error0Typevar(m: var Match; k: MatchErrorKind; typevar: SymId) =
   m.err = true
   if m.hasError: return # first error is the important one
   m.hasError = true
@@ -230,7 +244,7 @@ proc constraintToString(c: Cursor): string =
         return typeToString(tv.typ)
   typeToString(c)
 
-proc rejectsProcValueToClosure*(m: Match): bool =
+func rejectsProcValueToClosure*(m: Match): bool =
   ## The match failed only because a proc value, not a routine, would need the
   ## implicit `toClosure`. `commonType` reports this instead of "type mismatch".
   m.err and m.error.kind == NotARoutineToClosure
@@ -240,11 +254,14 @@ proc getErrorMsg*(m: Match): string =
   of InvalidMatch:
     "expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of InvalidRematch:
-    "Could not match again: " & pool.symString(m.error.typeVar) & " expected " &
+    "Could not match again: " & asNimCode(m.error.typeVar) & " expected " &
       typeToString(m.error.expected) & " but got " & typeToString(m.error.got)
   of ConstraintMismatch:
-    typeToString(m.error.got) & " does not match constraint " &
-      constraintToString(m.error.expected)
+    if m.error.expected.typeKind == ErrT:
+      "invalid generic parameter type" # reported where the parameter is declared
+    else:
+      typeToString(m.error.got) & " does not match constraint " &
+        constraintToString(m.error.expected)
   of FormalTypeNotAtEndBug:
     "BUG: formal type not at end!"
   of FormalParamsMismatch:
@@ -268,17 +285,20 @@ proc getErrorMsg*(m: Match): string =
     "expression is not a mutable lvalue, cannot be passed to " &
       typeToString(m.error.expected) & " parameter"
   of UnhandledTypeBug:
-    "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
+    if m.error.expected.typeKind == ErrT:
+      "invalid parameter type" # reported where the parameter is declared
+    else:
+      "BUG: unhandled type: " & globalTags.tags[m.error.expected.cursorTagId]
   of MismatchBug:
     "BUG: expected: " & typeToString(m.error.expected) & " but got: " & typeToString(m.error.got)
   of MissingExplicitGenericParameter:
-    "missing explicit generic parameter for " & pool.symString(m.error.typeVar)
+    "missing explicit generic parameter for " & asNimCode(m.error.typeVar)
   of ExtraGenericParameter:
     "extra generic parameter"
   of RoutineIsNotGeneric:
     "routine is not generic"
   of CouldNotInferTypeVar:
-    "could not infer type for " & pool.symString(m.error.typeVar)
+    "could not infer type for " & asNimCode(m.error.typeVar)
   of TooManyArguments:
     "too many arguments"
   of TooFewArguments:
@@ -292,8 +312,10 @@ proc getErrorMsg*(m: Match): string =
   of NotAConstantArg:
     "argument for a `static` parameter must be a constant expression; " &
       "write `static(expr)` to evaluate it at compile time"
+  of InvalidGenericArg:
+    "invalid type '" & typeToString(m.error.got) & "' for a generic argument"
 
-proc errorInfo*(m: Match): NifLineInfo = m.error.info
+func errorInfo*(m: Match): NifLineInfo = m.error.info
 
 proc genericArgErrorMsg*(m: Match): string =
   result = getErrorMsg(m)
@@ -380,7 +402,7 @@ proc tryLinearMatch(m: var Match; f, a: var Cursor; flags: set[LinearMatchFlag] 
 proc matchesConstraint*(m: var Match; f: var Cursor; a: Cursor): bool
 
 proc inheritedBase(fbase, asym: SymId; depth: var int): Cursor
-proc matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor)
+func matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor)
 
 proc matchInheritedConstraint(m: var Match; f, a: Cursor): bool =
   ## `T: Base` also takes a type that inherits from `Base`, and `T: ref Base`
@@ -523,11 +545,18 @@ proc matchTypeConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
     result = tryLinearMatch(m, f, a2, ConstraintMatchFlags) or
       matchInheritedConstraint(m, fOrig, a)
 
-proc matchSingleConstraint(m: var Match; f: var Cursor; a: Cursor): bool {.inline.} =
+proc matchSingleConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
+  let f0 = f
   if f.isSymbol:
     result = matchSymbolConstraint(m, f, a)
   else:
     result = matchTypeConstraint(m, f, a)
+  if not result and m.rangeAsBase and a.typeKind == RangetypeT:
+    # `range[T]` satisfies what `T` satisfies
+    f = f0
+    var base = a
+    inc base
+    result = matchSingleConstraint(m, f, base)
 
 proc matchConstraintSplitAnd(m: var Match; f: var Cursor; a: Cursor): bool =
   if a.typeKind == AndT:
@@ -643,7 +672,17 @@ proc matchesConstraint*(m: var Match; f: var Cursor; a: Cursor): bool =
       # for a value parameter its element type stands in for its "type"
       var typevar = asTypevar(res.decl)
       return matchesConstraint(m, f, typevar.typ)
+  let f0 = f
   result = matchesConstraintAux(m, f, a)
+  if a.typeKind == RangetypeT and not m.rangeAsBase:
+    # a subrange satisfies a constraint when its base type does; when only
+    # the base type does, it is a subrange match (category 4)
+    f = f0
+    m.rangeAsBase = true
+    let viaBase = matchesConstraintAux(m, f, a)
+    m.rangeAsBase = false
+    if viaBase and not result: inc m.inheritanceCosts
+    result = viaBase
 
 proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
   ## The tiny fixed-opcode evaluator for compile-time *values* in type
@@ -947,7 +986,7 @@ proc adoptInferred(m: var Match; probe: Match; fixed: HashSet[SymId]; adopted: v
       bindTypevar m, k, v
       adopted.add k
 
-proc undoInferred(m: var Match; adopted: openArray[SymId]) =
+func undoInferred(m: var Match; adopted: openArray[SymId]) =
   for k in adopted:
     m.inferred.del k
     if k in m.tvars: inc m.unboundTvars
@@ -961,8 +1000,8 @@ type
     inferable: HashSet[SymId]
     fixed: HashSet[SymId] ## the checked type's own typevars, see `Match.inferable`
 
-proc conceptCandidateMatchesWithArgs(m: var Match; candSym: SymId; candDecl: Cursor;
-                                     req: ConceptProbe; args: seq[CallArg]): bool =
+proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
+                             req: ConceptProbe; args: openArray[CallArg]): bool =
   ## Simulated overload resolution: does `candDecl` accept the call `req.args`
   ## and produce a result that fits `req.reqRet`? Exactly the check
   ## instantiation will run later, so widening, subtype and range conversions
@@ -1009,83 +1048,80 @@ proc conceptCandidateMatchesWithArgs(m: var Match; candSym: SymId; candDecl: Cur
   if not result:
     undoInferred(m, adopted)
 
+proc collectConceptMethodsFor*(fn: StrId; conceptSym: SymId; concpt: Cursor): seq[FnCandidate] =
+  ## All routines named `fn` required by `concpt` (including its parents),
+  ## deduplicated by signature shape.
+  result = @[]
+  for _, _, routine in conceptHierarchyRoutines(conceptSym, concpt):
+    var prc = routine
+    inc prc
+    if prc.isSymbolDef and pool.symNameId(prc.symId) == fn:
+      var dup = false
+      for ex in result:
+        if sameConceptRoutineTrees(routine, ex.typ, equivKinds = true):
+          dup = true
+          break
+      if not dup:
+        result.add FnCandidate(kind: routine.symKind, sym: prc.symId,
+                               typ: routine, fromConcept: true)
+
+proc conceptMethodsForInvocation*(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
+  ## `typ` is `(at Concept A1 ... An)`: the requirements of a container concept
+  ## with the concept's own type parameters replaced by `A1 ... An`, so that
+  ## `iterator items(x: Self): T` of `Findable[T]` yields the caller's `T` and
+  ## `proc ==(a, b: T)` accepts it. These are what a generic body constrained
+  ## by `typ` calls (`semcall` adds them as `fromConcept` candidates).
+  result = @[]
+  if isConceptInvocation(typ):
+    let (conceptSym, args) = conceptInvocationArgs(typ)
+    # Inherited requirements (`concept of Parent[T]`) are written in terms of
+    # the parent's own type parameters: bind those too, through the parent
+    # slots, or `[]` of `A[T]` reached via `B[T]` returns A's unbound `T`.
+    var scratch: seq[TokenBuf] = @[]
+    let bindings = conceptCheckBindings(initTable[SymId, Cursor](), conceptSym, args, scratch)
+    for cand in collectConceptMethodsFor(fn, conceptSym, getTypeSection(conceptSym).body):
+      var buf = createTokenBuf(32)
+      substituteTypevars(buf, cand.typ, bindings)
+      result.add FnCandidate(kind: cand.kind, sym: cand.sym,
+                             typ: typeToCursor(c, buf, 0), fromConcept: true)
+
 proc typematch*(m: var Match; formal: Cursor; arg: Item)
 
-proc conceptConverterArgs(m: var Match; target: Cursor; arg: CallArg): seq[CallArg] =
-  ## Find the argument types produced by converters that normal call matching
-  ## would consider for this formal. Concept probing needs only the resulting
-  ## type: it never emits the synthetic converter call.
-  result = @[]
-  let root = nominalRoot(target)
-  if root == SymId(0) and LenientConvertersFeature notin m.context[].features:
-    return
-  var converters = m.context[].converters.getOrDefault(root)
-  if root != SymId(0) and LenientConvertersFeature in m.context[].features:
-    for conv in m.context[].converters.getOrDefault(SymId(0)):
-      converters.add conv
-  for conv in converters:
-    let res = tryLoadSym(conv)
-    if res.status != LacksNothing or res.decl.symKind != ConverterY:
-      continue
-    let fn = asRoutine(res.decl)
-    var inputMatch = createMatch(m.context)
-    sigmatch(inputMatch, FnCandidate(kind: fn.kind, sym: conv, typ: fn.params),
-             [arg], emptyNode(m.context[]))
-    if inputMatch.err or inputMatch.convCosts != 0 or
-        inputMatch.intConvCosts != 0 or inputMatch.intLitCosts != 0:
-      continue
-    if inputMatch.inferred.len != 0 and containsGenericParams(inputMatch.returnType):
-      let hook = m.context.semInstantiateType
-      if hook != nil:
-        inputMatch.returnType = hook(m.context[], inputMatch.returnType, inputMatch.inferred)
-      else:
-        var retBuf = createTokenBuf(16)
-        substituteTypevars(retBuf, inputMatch.returnType, inputMatch.inferred)
-        inputMatch.returnType = typeToCursor(m.context[], retBuf, 0)
-    var f = target
-    var destMatch = createMatch(m.context)
-    typematch(destMatch, f, Item(n: emptyNode(m.context[]), typ: inputMatch.returnType))
-    if destMatch.err or destMatch.inheritanceCosts != 0 or
-        destMatch.convCosts != 0 or destMatch.intConvCosts != 0 or
-        destMatch.intLitCosts != 0:
-      continue
-    result.add CallArg(n: arg.n, typ: inputMatch.returnType, orig: arg.orig)
-
 proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cursor;
-                                      req: ConceptProbe; args: seq[CallArg];
-                                      firstConvertible: int): bool =
+                                      req: ConceptProbe): bool =
+  ## The converter retry of `resolveOverloads` for one candidate: every
+  ## argument its parameter does not accept as it is gets the single type a
+  ## converter makes of it, then the candidate is matched once more. No
+  ## combinations are tried, so this costs one converter lookup per argument.
   result = false
-  let direct = conceptCandidateMatchesWithArgs(m, candSym, candDecl, req, args)
-  if direct:
-    return true
-  if firstConvertible >= args.len:
-    return false
-  var params = asRoutine(candDecl).params
-  if params.substructureKind != ParamsU:
-    return false
-  params = sub(params)
-  var formals: seq[Cursor] = @[]
-  while params.hasMore:
-    let param = takeLocal(params, SkipFinalParRi)
-    formals.add param.typ
-  for i in firstConvertible..<args.len:
-    if i >= formals.len: break
-    var directArgMatch = createMatch(m.context)
-    typematch(directArgMatch, formals[i],
-              Item(n: args[i].n, typ: args[i].typ))
-    if not directArgMatch.err:
-      continue
-    let alternatives = conceptConverterArgs(m, formals[i], args[i])
-    for converted in alternatives:
-      var convertedArgs = args
-      convertedArgs[i] = converted
-      if conceptCandidateMatchesConverted(m, candSym, candDecl, req,
-                                          convertedArgs, i + 1):
-        return true
-
-proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
-                             req: ConceptProbe): bool =
-  conceptCandidateMatchesConverted(m, candSym, candDecl, req, req.args, 0)
+  let hook = m.context.semConvertedType
+  let params = asRoutine(candDecl).params
+  if hook != nil and params.substructureKind == ParamsU:
+    var args = req.args
+    var converted = false
+    var viable = true
+    var p = sub(params)
+    var i = 0
+    # surplus arguments and `varargs` are beyond what a conversion can fix
+    while viable and i < args.len:
+      if p.hasMore and asLocal(p).typ.typeKind != VarargsT:
+        let f = asLocal(p).typ
+        skip p
+        var direct = createMatch(m.context)
+        var ff = f
+        typematch(direct, ff, Item(n: args[i].n, typ: args[i].typ))
+        if direct.err:
+          let t = hook(m.context[], f, args[i].n, args[i].typ)
+          if cursorIsNil(t):
+            viable = false
+          else:
+            args[i].typ = t
+            converted = true
+      else:
+        viable = false
+      inc i
+    if viable and converted:
+      result = conceptCandidateMatches(m, candSym, candDecl, req, args)
 
 proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
                              checkBindings: Table[SymId, Cursor]): bool =
@@ -1137,16 +1173,30 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
   for tv in req.fixed:
     req.inferable.excl tv
   let basename = conceptRoutineBasename(routine)
+  var cands: seq[(SymId, Cursor)] = @[]
+  if isConceptInvocation(a):
+    # `a` is the constraint of a typevar of a checked generic body
+    # (`func g[T; M: Sub[T]](x: M)` calling `f[U; N: Req[U]]`). A call in that
+    # body resolves to Sub's requirements (the `fromConcept` candidates) and
+    # to the routines in scope (a helper `size[T; C: Sub[T]]`), so both count.
+    for cand in conceptMethodsForInvocation(m.context[], basename, a):
+      if conceptRoutineKindsCompatible(routine.symKind, cand.kind, cand.typ):
+        cands.add (cand.sym, cand.typ)
   for cand in collectConceptRoutineCandidates(m.context, conceptSym, basename, a):
     let res = tryLoadSym(cand)
     if res.status != LacksNothing or res.decl.symKind notin RoutineKinds:
       continue
-    if not conceptRoutineKindsCompatible(routine.symKind, res.decl.symKind, res.decl):
-      continue
-    if conceptCandidateMatches(m, cand, res.decl, req):
+    if conceptRoutineKindsCompatible(routine.symKind, res.decl.symKind, res.decl):
+      cands.add (cand, res.decl)
+  for (sym, decl) in cands:
+    if conceptCandidateMatches(m, sym, decl, req, req.args):
       return true
-  
-  return false
+  # Converters last, as at a call site (`resolveOverloads`): only when no
+  # candidate accepts the call as it is.
+  for (sym, decl) in cands:
+    if conceptCandidateMatchesConverted(m, sym, decl, req):
+      return true
+  false
 
 proc matchConceptBody(m: var Match; conceptSym: SymId; body: Cursor; a: Cursor): bool =
   if a.isDotToken:
@@ -1180,8 +1230,7 @@ proc matchConceptBody(m: var Match; conceptSym: SymId; body: Cursor; a: Cursor):
   let satisfied = missing.len == 0
   if conceptVerdictIsFinal(m.context, hitsBefore):
     storeBodyCheck(m.context, conceptSym, a, ConceptBodyResult(satisfied: satisfied, missing: missing))
-  
-  return satisfied
+  satisfied
 
 proc isConceptInvocation*(f: Cursor): bool =
   result = false
@@ -1276,16 +1325,24 @@ proc matchConceptInvocation(m: var Match; f: Cursor; a: Cursor): bool =
     result = true
   else:
     let (conceptSym, args) = conceptInvocationArgs(f)
-    let conceptBody = getTypeSection(conceptSym).body
-    var bindingBufs: seq[TokenBuf] = @[]
-    let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
-    let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
-    result = true
-    for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
-      if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
-        addMissingConstraint(m, routine)
-        result = false
-    discard bindingBufs
+    # Not cached, but on the stack like a body check (`matchConceptBody`): a
+    # candidate for a requirement may itself be constrained by this concept,
+    # `func \`[]\`[T; C: Container[T]]` for `Container`'s own `[]`, and would
+    # ask the question again (issue #3266). A re-entrant question is answered
+    # "not satisfied". The arguments are not part of the key: each round asks
+    # with a fresh instance of the candidate's `T`.
+    result = enterBodyCheck(m.context, conceptSym, a)
+    if result:
+      let conceptBody = getTypeSection(conceptSym).body
+      var bindingBufs: seq[TokenBuf] = @[]
+      let checkBindings = conceptCheckBindings(m.inferred, conceptSym, args, bindingBufs)
+      let actualBody = if isConceptType(a): getTypeSection(a.symId).body else: default(Cursor)
+      for owner, cbody, routine in conceptHierarchyRoutines(conceptSym, conceptBody):
+        if not conceptRoutineAvailable(m, owner, cbody, routine, a, actualBody, checkBindings):
+          addMissingConstraint(m, routine)
+          result = false
+      leaveBodyCheck(m.context, conceptSym, a)
+      discard bindingBufs
 
 proc isTypevar(s: SymId): bool =
   let res = tryLoadSym(s)
@@ -1297,14 +1354,14 @@ proc isTypevar(s: SymId): bool =
     let typevar = asTypevar(res.decl)
     result = isTypevarLike(typevar.kind)
 
-proc cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
+func cmpTypeBits(context: ptr SemContext; f, a: Cursor): int =
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
     result = typebits(context.g.config, f.load) - typebits(context.g.config, a.load)
   else:
     result = -1
 
-proc cmpExactTypeBits(f, a: Cursor): int =
+func cmpExactTypeBits(f, a: Cursor): int =
   # compares type bits without normalizing
   if (f.isIntLit or f.kind == InlineInt) and
      (a.isIntLit or a.kind == InlineInt):
@@ -1317,7 +1374,7 @@ proc sameSymbol(a, b: SymId): bool =
   # consider this case by checking if the instantiation keys are equal:
   result = pool.symSameEntity(a, b)
 
-proc expectParRi(m: var Match; f: var Cursor; start: Cursor) =
+func expectParRi(m: var Match; f: var Cursor; start: Cursor) =
   ## Closes a type-tree scope opened via `sub`: the tree must be
   ## fully consumed, else the match errors (`m.err` doubles as the
   ## mismatch signal). On the error path `f` stays mid-tree — callers
@@ -1338,7 +1395,7 @@ proc expectPtrParRi(m: var Match; f: var Cursor; start: Cursor) =
   else:
     m.error FormalTypeNotAtEndBug, f, f
 
-proc matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor) =
+func matchNilAnnotations(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor) =
   ## Match nil annotations on pointer-like types. `(unchecked)` is compatible
   ## with any other annotation (or none). `(notnil)` and `(nil)` must match exactly.
   let fHas = isNilAnnotation(f)
@@ -1648,7 +1705,7 @@ proc extractProcProps*(c: var Cursor): ProcProperties =
   else:
     bug "No pragmas found"
 
-proc skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
+func skipRoutinePrefix*(n: var Cursor; kind: TypeKind) =
   ## Skips from a routine type's first child (just inside the opening tag)
   ## to its params slot; mirrors `skipToParams` sans the scope entry.
   if kind in {ProctypeT, ItertypeT}:
@@ -1773,7 +1830,7 @@ proc procTypeMatch(m: var Match; f, a: var Cursor) =
   expectParRi m, f, fStart
   # `a` is deliberately left inside its tree (see the contract above)
 
-proc commonType(f, a: Cursor): Cursor =
+func commonType(f, a: Cursor): Cursor =
   # XXX Refine
   result = a
 
@@ -1864,6 +1921,9 @@ proc matchObjectInheritance*(m: var Match; f, a: Cursor; fsym, asym: SymId; ptrK
   inc m.opened
   if m.skippedMod == OutT:
     m.error UnavailableSubtypeRelation, f, a
+  elif m.skippedMod == MutT and ptrKind != NoType:
+    # a `var ptr B` / `var ref B` may be assigned a `B` the caller reads as `D`
+    m.error InvalidMatch, f, a
 
 proc matchObjectTypes(m: var Match; f: var Cursor, a: Cursor; ptrKind: TypeKind) =
   if f.isSymbol:
@@ -1927,7 +1987,8 @@ proc procTypeOfRoutineSym(sym: SymId; buf: var TokenBuf): bool =
   ## compared against a formal proc type with `procTypeMatch`.
   let res = tryLoadSym(sym)
   result = false
-  if res.status == LacksNothing and res.decl.symKind in RoutineKinds:
+  if res.status == LacksNothing and res.decl.symKind in RoutineKinds and
+      not asRoutine(res.decl).hasNoAddress:
     let r = asRoutine(res.decl)
     buf.addParLe ProctypeT
     buf.addDotToken() # nilability tag
@@ -1936,6 +1997,25 @@ proc procTypeOfRoutineSym(sym: SymId; buf: var TokenBuf): bool =
     buf.addSubtree r.pragmas
     buf.addParRi()
     result = true
+
+proc routineHasClosure(sym: SymId): bool =
+  ## Whether the routine declaration itself carries `{.closure.}`.
+  let res = tryLoadSym(sym)
+  result = res.status == LacksNothing and res.decl.symKind in RoutineKinds and
+           hasPragma(asRoutine(res.decl).pragmas, ClosureP)
+
+proc typeHasClosure(t: Cursor): bool =
+  var t = t
+  if t.isSymbol:
+    t = typeImpl(t.symId)
+  result = procHasPragma(t, ClosureP)
+
+proc needsClosureConversion*(formal: Cursor; sym: SymId): bool =
+  ## A symbol choice narrowed against a routine type is emitted as the bare
+  ## routine symbol, so the `toClosure` that `procTypeMatch` adds for a direct
+  ## argument has to be added by the caller: the formal is a closure and the
+  ## chosen routine is not.
+  result = typeHasClosure(formal) and not routineHasClosure(sym)
 
 proc tryMatchProcChoice*(context: ptr SemContext; choice, f: Cursor): SymId =
   ## Find the unique overload in the OchoiceX/CchoiceX `choice` whose proc type
@@ -2056,7 +2136,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
         else:
           singleArgImpl(m, impl, arg)
 
-proc incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
+func incIntegralWidenCost(m: var Match; kind: TypeKind; narrowing, intLit, floatLit: bool) =
   ## Every widening costs the same, whatever its target width: preferring
   ## `int32` over `int64` for an `int16` argument is not decided here but by
   ## specificity in `mutualGenericMatch` (`int32` converts to `int64`, not the
@@ -2078,7 +2158,7 @@ proc checkIntLitRange(context: ptr SemContext; f: Cursor; intLit: Cursor): bool 
     let i = createXint(intLit.intVal)
     result = i >= firstOrd(context[], f) and i <= lastOrd(context[], f)
 
-proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
+func checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): bool =
   if f.typeKind in {IntT, UIntT}:
     result = false
   else:
@@ -2096,7 +2176,7 @@ proc checkFloatLitRange(context: ptr SemContext; f: Cursor; floatLit: Cursor): b
     else:
       result = true
 
-proc skipExpr*(n: Cursor): Cursor =
+func skipExpr*(n: Cursor): Cursor =
   result = n
   while result.exprKind in {ExprX, ParX}:
     result = sub(result) # bound the last-son scan below
@@ -2107,7 +2187,11 @@ proc skipExpr*(n: Cursor): Cursor =
 
 proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
   var a = skipModifier(arg.typ)
-  if a.typeKind == RangetypeT:
+  # A range value matches its base type, but a `var`/`out` formal also
+  # writes back, so it needs the exact type: the callee could store a
+  # value outside the range.
+  let fromRange = a.typeKind == RangetypeT
+  if fromRange:
     inc a # skip to base type
   let ex = skipExpr(arg.n)
   let isIntLit = f.typeKind != CharT and
@@ -2132,7 +2216,8 @@ proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
   let lenientFloat = sameKind and forig.typeKind == FloatT and cmp < 0 and
     m.context != nil and LenientFloatsFeature in m.context.features
   if cmp == 0 and sameKind:
-    discard "same types"
+    if fromRange and m.skippedMod in {MutT, OutT}:
+      m.error InvalidMatch, forig, skipModifier(arg.typ)
   elif cmp > 0 or lenientFloat or
       (isIntLit and checkIntLitRange(m.context, forig, ex)) or
       (isFloatLit and checkFloatLitRange(m.context, forig, ex)):
@@ -2152,7 +2237,7 @@ proc matchIntegralType(m: var Match; f: var Cursor; arg: CallArg) =
     skip f
   expectParRi m, f, fStart
 
-proc symbolicArrayLength(f: Cursor): Cursor =
+func symbolicArrayLength(f: Cursor): Cursor =
   ## `semArrayType` stores a still-symbolic array length as the canonical index
   ## range `0 .. len-1`, so that a generic `array[N, T]` has the same shape as
   ## every instance of it. Recover `len` from that shape -- overload resolution
@@ -2267,6 +2352,16 @@ proc isSomeSeqType*(a: Cursor): bool {.inline.} =
   var dummy = default(Cursor)
   result = isSomeSeqType(a, dummy)
 
+proc isArrayOrSeqType*(a: Cursor, elemType: var Cursor): bool =
+  ## An array or seq: the containers that fill a `varargs` slot as an
+  ## `openArray` when they are its only argument.
+  if a.typeKind == ArrayT:
+    elemType = a
+    inc elemType
+    result = true
+  else:
+    result = isSomeSeqType(a, elemType)
+
 proc isSomeOpenArrayType*(a: Cursor, elemType: var Cursor): bool =
   # check that `a` is either an instantiation of openArray or an invocation to it
   result = false
@@ -2284,7 +2379,7 @@ proc isSomeOpenArrayType*(a: Cursor): bool {.inline.} =
   var dummy = default(Cursor)
   result = isSomeOpenArrayType(a, dummy)
 
-proc getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
+func getTupleFieldTypeSkipTypedesc(c: Cursor): Cursor =
   result = getTupleFieldType(c)
   if result.typeKind == TypedescT:
     inc result
@@ -2409,6 +2504,20 @@ proc singleArgImpl(m: var Match; f: var Cursor; arg: CallArg) =
 proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   ## Matches `arg` by the shape of the formal `f`. Every recursion goes through
   ## `singleArgImpl`, never directly back here.
+  var fElem = default(Cursor)
+  if arg.typ.typeKind == VarargsT and isSomeOpenArrayType(f, fElem):
+    # a forwarded `varargs[U]` parameter is an `openArray[U]`, whether the
+    # formal is spelled `(invoke openArray T)` or is an instance symbol
+    var aElem = arg.typ
+    aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
+    if aElem.hasMore:
+      linearMatch m, fElem, aElem
+      # as in `varargsMatch`: an overload taking the slot as `varargs` wins
+      inc m.convertedArgs
+    else:
+      m.error InvalidMatch, f, arg.typ
+    skip f
+    return
   case f.kind
   of Symbol:
     matchSymbol m, f, arg
@@ -2439,10 +2548,10 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       expectParRi m, f, fStart
     of MutT, OutT, SinkT, LentT:
       var a = arg.typ
+      m.skippedMod = f.typeKind
       if a.typeKind in {MutT, OutT, SinkT, LentT}:
         inc a
       else:
-        m.skippedMod = f.typeKind
         if fk in {MutT, OutT} and m.context != nil and
             VarToverloadsFeature in m.context.features and
             not isMutableLvalue(arg.n):
@@ -2473,23 +2582,6 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       if isObjectType(f) and isObjectType(a):
         # specialized to handle inheritance
         matchObjectTypes m, f, a, NoType
-      elif a.typeKind == VarargsT and isSomeOpenArrayType(f):
-        # `varargs[U]` argument satisfies an `openArray[T]` formal — Nim 2
-        # treats them as the same family at the body-iteration layer
-        # (same iterator, same `[]`, same `len`). Bind the openArray's
-        # type variable to the varargs element type.
-        var aElem = a
-        aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
-        if not aElem.hasMore:
-          # bare `(varargs)` has no element type — can't satisfy openArray[T]
-          m.error InvalidMatch, f, a
-          skip f
-        else:
-          var fHead = f
-          inc fHead   # past `(invoke`
-          inc fHead   # past openArray symbol → at element T
-          linearMatch m, fHead, aElem
-          skip f       # advance the outer cursor past the whole invoke
       else:
         # handled in linearMatch
         linearMatch m, f, a
@@ -2501,7 +2593,11 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       # here. This deliberately accepts legal narrowings such as
       # `range[2..5]` -> `range[0..10]` that an exact-tree match would reject.
       var a = skipModifier(arg.typ)
-      if a.typeKind == RangetypeT:
+      if m.skippedMod in {MutT, OutT}:
+        # a `var`/`out` formal writes back: the argument must have
+        # the same range, not only the same base type
+        linearMatch m, f, a
+      elif a.typeKind == RangetypeT:
         var fb = f
         var ab = a
         inc fb # -> formal base type
@@ -2675,6 +2771,13 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           # `hconv` instead would hide an iterator symbol from the coroutine
           # lowering, which has to replace it by its wrapper proc.
           m.resolvedChoice = chosen
+          # `useArg` emits the chosen symbol bare, so the conversion
+          # `procTypeMatch` adds for a direct argument has to be added here.
+          # Without it the closure slot holds the coroutine init wrapper.
+          if needsClosureConversion(f, chosen):
+            m.args.addParLe ToClosureX, m.argInfo
+            inc m.opened
+            inc m.convCosts
           skip f
         else:
           m.error InvalidMatch, f, a
@@ -2729,7 +2832,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   else:
     m.error MismatchBug, f, arg.typ
 
-proc isEmptyLiteral*(n: Cursor): bool =
+func isEmptyLiteral*(n: Cursor): bool =
   result = n.exprKind in {AconstrX, SetconstrX}
   if result:
     var n = n
@@ -2859,6 +2962,11 @@ proc matchEmptyContainer(m: var Match; f: var Cursor; arg: CallArg) =
           m.args.addParRi()
           dec m.opened
 
+func slotIsEmpty(m: Match): bool {.inline.} =
+  ## No argument went into the varargs slot yet. `sigmatchLoop` sets the
+  ## slot's start; a lone `typematch` against a varargs formal has none.
+  m.firstVarargPosition < 0 or m.args.len == m.firstVarargPosition
+
 proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   # `(varargs T [conv])` — match each call-site arg against the element
   # type T. `sigmatchLoop` keeps `f` parked on the varargs param across
@@ -2880,32 +2988,52 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   var elem = f
   elem = sub(elem) # bounded: nothing remains at a bare `(varargs)`
   if not elem.hasMore or elem.typeKind in {UntypedT, TypedT}:
-    if m.firstVarargPosition < 0:
-      m.firstVarargPosition = m.args.len
     m.useArg arg, elem
   else:
     let argTyp = skipModifier(arg.typ)
     var aElem = default(Cursor)
-    if isSomeOpenArrayType(argTyp, aElem):
+    var wholeSlot = isSomeOpenArrayType(argTyp, aElem)
+    if argTyp.typeKind == VarargsT:
+      # a forwarded `varargs[T']` parameter is an `openArray[T']`
+      aElem = argTyp
+      inc aElem
+      wholeSlot = aElem.kind != ParRi
+    # `[]` or `@[]` the converter retry turned into an `openArray`
+    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
+    if wholeSlot or emptyArray:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      linearMatch m, fElem, aElem
+      if wholeSlot: linearMatch m, fElem, aElem
       if not m.err:
-        if m.firstVarargPosition >= 0:
+        if not slotIsEmpty(m):
           m.error(InvalidMatch, f, arg.typ)
           return
-        m.firstVarargPosition = m.args.len
         m.bundledVarargs = true
+        if argTyp.typeKind != VarargsT:
+          # final tiebreaker: an overload that does not take this
+          # `openArray` argument through a `varargs` parameter wins
+          inc m.convertedArgs
         m.useArg arg, argTyp
         return
       # element type didn't match — undo and fall through to per-element
       m.args.shrink argsSave
       m.err = errSave
-    if m.firstVarargPosition < 0:
-      m.firstVarargPosition = m.args.len
+    elif not m.err and m.slotLastArg and slotIsEmpty(m) and
+        isArrayOrSeqType(argTyp, aElem):
+      # the slot's only argument, an array or seq of its element type, is no
+      # element even of a generic `varargs[T]`: it fills the slot as the
+      # `openArray` the converter retry in `resolveOverloads` makes of it
+      var fElem = elem
+      let argsSave = m.args.len
+      linearMatch m, fElem, aElem
+      if not m.err:
+        m.error(InvalidMatch, f, arg.typ)
+        return
+      m.args.shrink argsSave
+      m.err = false
     var elemMut = elem
     singleArg(m, elemMut, arg)
 
@@ -2997,10 +3125,10 @@ type
     GenericMatch
     EqualMatch
 
-proc usesConversion*(m: Match): bool {.inline.} =
+func usesConversion*(m: Match): bool {.inline.} =
   result = abs(m.inheritanceCosts) + m.intLitCosts + m.intConvCosts + m.convCosts > 0
 
-proc classifyMatch*(m: Match): TypeRelation {.inline.} =
+func classifyMatch*(m: Match): TypeRelation {.inline.} =
   if m.err:
     return NoMatch
   if m.convCosts != 0:
@@ -3036,12 +3164,21 @@ proc isMatchForIs*(m: Match; formal: TypeCursor): bool =
   of IntLitMatch, IntConvMatch, ConvertibleMatch:
     return isTypeclassConstraint(formal)
 
+func varargsSlotEnd*(param: Cursor; i, argsLen: int): int =
+  ## The varargs parameter at `param`, reached at argument `i`, takes
+  ## `args[i ..< result]`: the arguments the parameters after it leave over.
+  var after = param
+  skip after
+  var trailingParams = 0
+  while after.hasMore:
+    inc trailingParams
+    skip after
+  result = max(i, argsLen - trailingParams)
+
 proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
   var i = 0
-  # Trailing non-varargs params after the varargs slot, lazily computed
-  # the first time the varargs branch is hit (so signatures without
-  # varargs pay nothing). `< 0` means "not yet scanned".
-  var trailingParams = -1
+  var slotEnd = -1 # the varargs slot takes `args[i ..< slotEnd]`
+  var slotSeen = false
   while f.hasMore:
     m.skippedMod = NoType
 
@@ -3054,24 +3191,22 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
       if i >= args.len: break
       skip f
     else:
-      if trailingParams < 0:
-        var scanF = f
-        skip scanF
-        trailingParams = 0
-        while scanF.hasMore:
-          inc trailingParams
-          skip scanF
-      if i >= args.len or (trailingParams > 0 and args.len - i <= trailingParams):
-        # Done with the varargs slot: either out of args (tail varargs
-        # exhausted, or non-tail varargs with all remaining args bound to
-        # trailing params), or remaining args are reserved for the
-        # trailing non-varargs params.
+      if slotEnd < 0:
+        if slotSeen:
+          # a second varargs parameter: no call fills two slots
+          m.error(InvalidMatch, ftyp, if i < args.len: args[i].typ else: ftyp)
+          break
+        slotSeen = true
+        slotEnd = varargsSlotEnd(f, i, args.len)
+        m.varargsCount = slotEnd - i
         if m.firstVarargPosition < 0:
           m.firstVarargPosition = m.args.len
-        if trailingParams > 0:
-          m.varargsEndPosition = m.args.len
+        let elem = ftyp.childCursor
+        if elem.hasMore: m.varargsElem = elem
+      if i >= slotEnd:
+        m.varargsEndPosition = m.args.len
+        slotEnd = -1
         skip f
-        if i >= args.len: break
         continue
     if args[i].n.isDotToken:
       # default parameter
@@ -3084,6 +3219,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         break
     else:
       m.argInfo = args[i].n.info
+      m.slotLastArg = i == slotEnd - 1
       singleArg m, ftyp, args[i]
       if m.err: break
       if param.kind == StaticParamY:
@@ -3125,7 +3261,7 @@ iterator typeVars(fn: SymId): SymId {.sideEffect.} =
   for p in genericParams(fn):
     yield p.symId
 
-proc collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
+func collectDefaultValues(m: var Match; f: Cursor): seq[CallArg] =
   var f = f
   result = @[]
   while isParamLike(f.symKind):
@@ -3193,6 +3329,12 @@ proc matchGenericExplicitArgs(m: var Match; fn: SymId; explicitArgs: Cursor) =
     elif not e.hasMore:
       m.error0Typevar MissingExplicitGenericParameter, v
       break
+    elif kind == TypevarY and isTypeClass(e):
+      # `g[SomeInteger](x)`: a type class is never a generic argument
+      # (doc/language.md, "Type positions")
+      m.argInfo = e.info
+      m.error InvalidGenericArg, e, e
+      skip e
     else:
       matchExplicitGenericArg m, v, kind, elemType, e
       skip e
@@ -3234,7 +3376,7 @@ proc inferTypevarsFromExpected(m: var Match) =
       if not m.inferred.hasKey(v):
         bindTypevar m, v, inf
 
-proc anArgIsStillUntyped(args: openArray[CallArg]): bool =
+func anArgIsStillUntyped(args: openArray[CallArg]): bool =
   ## `auto` on an argument is not a type, it is "not decided yet": an empty
   ## literal (`@[]`) whose element type only the enclosing context can supply.
   ## A typevar the arguments left unbound is then unbound because the argument
@@ -3296,7 +3438,7 @@ proc sigmatch*(m: var Match; fn: FnCandidate; args: openArray[CallArg];
           m.error0Typevar CouldNotInferTypeVar, v
           break
 
-proc allUninstantiable*(m: openArray[Match]): bool =
+func allUninstantiable*(m: openArray[Match]): bool =
   ## Every candidate was dropped for the same reason: a type parameter nothing
   ## can bind (see the end of `sigmatch`). The overload-set "Type mismatch"
   ## report would then bury the one fact that matters under a position marker
@@ -3312,7 +3454,10 @@ proc buildTypeArgs*(m: var Match) =
   if not m.err and m.fn.kind in RoutineKinds:
     for v in typeVars(m.fn.sym):
       let inf = m.inferred.getOrDefault(v)
-      if inf == default(Cursor):
+      # Outside a generic definition a typevar bound to itself was bound by
+      # nothing but its own mention, e.g. an omitted `step: V = V(1)`.
+      if inf == default(Cursor) or (inf.isSymbol and inf.symId == v and
+          m.context.inGenericDefinition == 0 and m.fn.kind notin {TemplateY, MacroY}):
         m.error0Typevar CouldNotInferTypeVar, v
         break
       m.typeArgs.addSubtree inf
@@ -3532,7 +3677,9 @@ proc orderArgs*(m: var Match; paramsCursor: Cursor; args: openArray[CallArg]): s
   fi = 0
   while fi < params.len:
     ai = positions[fi]
-    if ai < 0:
+    if ai < 0 and params.isVarargs[fi]:
+      discard "no argument goes into the varargs slot"
+    elif ai < 0:
       # does not fail early here for missing default value
       m.insertedParam = true
       result.add CallArg(n: emptyNode(m.context[]), typ: m.context.types.autoType)
@@ -3543,6 +3690,11 @@ proc orderArgs*(m: var Match; paramsCursor: Cursor; args: openArray[CallArg]): s
         if arg.n.substructureKind == VvU:
           inc arg.n
           skip arg.n
+        # `orig` (what an `untyped` parameter receives) carries the name too;
+        # left in place, `t(a = 1)` substitutes `a = 1` for `a` in the body.
+        if not cursorIsNil(arg.orig) and arg.orig.substructureKind == VvU:
+          inc arg.orig
+          skip arg.orig
         result.add arg
         if cont.len != 0 and cont[ai]:
           inc ai

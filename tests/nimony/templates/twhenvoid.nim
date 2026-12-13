@@ -16,7 +16,7 @@ template stepElse(what: string) =
   else:
     discard
 
-proc f(): int =
+func f(): int =
   step("x")
   stepElse("y")
   result = 1

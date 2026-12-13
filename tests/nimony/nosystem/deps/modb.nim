@@ -2,7 +2,7 @@
 type
   int* {.magic: Int.}
 
-proc use*(x: int) = discard
+func use*(x: int) = discard
 
 type
   char* {.magic: Char.}
@@ -18,5 +18,5 @@ proc typeof(x: untyped; mode = typeOfIter): typedesc {.magic: TypeOf.}
 type
   string* = typeof("")
 
-proc useOverloaded*(x: string) = discard
-proc useOverloaded*(x: int) = discard
+func useOverloaded*(x: string) = discard
+func useOverloaded*(x: int) = discard

@@ -37,5 +37,5 @@ type
     func foo(x: Self): int
   Bar = concept of Foo[seq[Undecl1]]
     func bar(x: Self): int
-proc useBar(x: Bar) = discard
+proc useBar[T: Bar](x: T) = discard
 var w: O[array[3, Undecl2]]

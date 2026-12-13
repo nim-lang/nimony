@@ -26,7 +26,7 @@ const NonModuleDirs = ["system", "includes", "private", "deps", "errorcodes",
   ## `std/math` assembles (`common`/`cmath`/per-category native modules), not
   ## meant to be imported directly.
   ##
-  ## A DENY list on purpose. Everything else under `lib/std` — `http/` today —
+  ## A BLACKLIST on purpose. Everything else under `lib/std` — `http/` today —
   ## is a public module the docs must carry, and a new public subdirectory
   ## should fail this check rather than be silently skipped. A new internals
   ## directory is the case that needs a line here, and its reason with it.

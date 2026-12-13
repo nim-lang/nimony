@@ -10,15 +10,15 @@ type
   Child = ref object of Base
     label: string
 
-proc check(n: int): int {.raises.} =
+func check(n: int): int {.raises.} =
   if n < 0: raise Failure
   result = n
 
-proc make(n: int): Box {.raises.} =
+func make(n: int): Box {.raises.} =
   let value = check(n)
   result = Box(value: value)
 
-proc makeChild(n: int): Child {.raises.} =
+func makeChild(n: int): Child {.raises.} =
   let value = check(n)
   result = Child(value: value, label: "child")
 

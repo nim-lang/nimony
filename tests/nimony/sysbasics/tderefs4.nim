@@ -1,5 +1,5 @@
 block:
-  proc inc2(x: var int) =
+  func inc2(x: var int) =
     discard
 
   proc foo =
@@ -11,7 +11,7 @@ block:
   foo()
 
 block:
-  proc inc2(x: var int) =
+  func inc2(x: var int) =
     discard
 
   proc foo =
@@ -22,7 +22,7 @@ block:
   foo()
 
 block:
-  proc inc3(x: var ptr int) =
+  func inc3(x: var ptr int) =
     discard
 
   proc foo2 =

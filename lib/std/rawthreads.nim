@@ -217,13 +217,15 @@ elif nativeThreads:
       childArgReg = childArg
     result = nr
 
-elif defined(nimNoLibc):
+elif defined(nimNoLibc) and not defined(macosx):
   {.error: "std/rawthreads has no thread implementation for this freestanding " &
-           "target; only Linux/x86-64 has one (see the `clone` path above). " &
-           "Every other `nimNoLibc` target would link against pthreads, which " &
-           "is not there.".}
+           "target; only Linux/x86-64 and FreeBSD/x86-64 have one (see the " &
+           "`clone`/`thr_new` paths above). Every other `nimNoLibc` target " &
+           "would link against pthreads, which is not there.".}
 
 else:
+  # Also the native backend on macOS: `nimNoLibc` is set there, but nifasm
+  # always links the image against libSystem, which is where pthreads live.
   when not (defined(macosx) or defined(haiku)):
     {.passL: "-pthread".}
 
@@ -595,7 +597,7 @@ elif defined(freebsd):
   when defined(amd64) or defined(i386):
     const SYS_thr_self = 432
   else:
-    var SYS_thr_self {.importc:"SYS_thr_self", header:"<sys/syscall.h>".}: cint
+    let SYS_thr_self {.importc: "SYS_thr_self", header: "<sys/syscall.h>".}: cint
 
   when defined(cpu64):
     type

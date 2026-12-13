@@ -9,3 +9,7 @@ proc mixed(items: openArray[int]) =
   discard total(items, items)
 
 mixed([1, 2, 3])
+
+# no call fills two `varargs` slots
+proc twoSlots(a: varargs[int]; b: varargs[string]) = discard
+twoSlots(1, 2, "a")

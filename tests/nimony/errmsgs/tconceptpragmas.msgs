@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tconceptpragmas.nim(1, 18) Error: a concept cannot have pragmas

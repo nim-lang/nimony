@@ -1,6 +1,6 @@
 # No `totalWhens` here: classic `when`, resolved by sem for the build target.
 
-proc classicOs*(): string =
+func classicOs*(): string =
   when defined(windows):
     result = "windows"
   elif defined(linux) or defined(bsd):
@@ -10,7 +10,7 @@ proc classicOs*(): string =
   else:
     result = "other"
 
-proc classicCpu*(): int =
+func classicCpu*(): int =
   when defined(amd64):
     result = 1
   elif defined(arm64):

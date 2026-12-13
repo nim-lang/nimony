@@ -4,5 +4,5 @@ type
     ## A string stream object.
     data*: string ## A string data.
 
-proc newStringStream*(): StringStream =
+func newStringStream*(): StringStream =
   result = StringStream()

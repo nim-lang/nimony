@@ -38,7 +38,7 @@ import channels {.cyclic.}
 
 from std/ioring import Sockaddr_storage, earlier, never, afterMs, submitTimeout, monoNow
 
-proc takeSock(s: var UdpSocket): UdpSocket {.nodestroy, inline.} =
+func takeSock(s: var UdpSocket): UdpSocket {.nodestroy, inline.} =
   ## Moves the socket out and leaves `s` in its `=wasMoved` state. Not
   ## `move`: a socket has no `default` for `move` to reset `s` to.
   result = s
@@ -65,24 +65,24 @@ const
 # is big-endian; the helpers below read and write it as raw bytes so no
 # host-endianness switch exists to get wrong.
 
-proc uw16(a, b: char): uint16 {.inline.} =
+func uw16(a, b: char): uint16 {.inline.} =
   (uint16(ord(a)) shl 8) or uint16(ord(b))
 
-proc uw32(a, b, c, d: char): uint32 {.inline.} =
+func uw32(a, b, c, d: char): uint32 {.inline.} =
   (uint32(ord(a)) shl 24) or (uint32(ord(b)) shl 16) or
   (uint32(ord(c)) shl 8) or uint32(ord(d))
 
-proc put16(s: var seq[char]; v: uint16) =
+func put16(s: var seq[char]; v: uint16) =
   s.add char((v shr 8) and 0xFF)
   s.add char(v and 0xFF)
 
-proc put32(s: var seq[char]; v: uint32) =
+func put32(s: var seq[char]; v: uint32) =
   s.add char((v shr 24) and 0xFF)
   s.add char((v shr 16) and 0xFF)
   s.add char((v shr 8) and 0xFF)
   s.add char(v and 0xFF)
 
-proc canon(name: string): string =
+func canon(name: string): string =
   ## Lowercase and drop any trailing dots: the wire treats DNS names as
   ## case-insensitive and a root-relative spelling as equal to an absolute one,
   ## so the table and the queries must agree on one spelling.
@@ -114,7 +114,7 @@ type
     questions*: seq[Question]
     answers*: seq[Answer]
 
-proc encodeName(s: var seq[char]; name: string) =
+func encodeName(s: var seq[char]; name: string) =
   ## One dotted name as a run of length-prefixed labels, ending in a zero
   ## byte (the root). Queries never compress, so the encode side has nothing
   ## to index: each label carries its own length.
@@ -175,7 +175,7 @@ proc encodeMessage*(m: Message; s: var seq[char]) =
       s.put16 uint16(a.raw.len)
       for c in a.raw: s.add c
 
-proc decodeName(buf: openArray[char]; pos: var int; name: var string): bool =
+func decodeName(buf: openArray[char]; pos: var int; name: var string): bool =
   ## One (possibly compressed) name from `buf`, lowercased into `name`.
   ## `pos` ends past the name in the *original* position — two bytes for a
   ## pointer, the full run for a literal run — so the caller can continue past
@@ -209,7 +209,7 @@ proc decodeName(buf: openArray[char]; pos: var int; name: var string): bool =
         name.add(if c in {'A'..'Z'}: char(ord(c) + 32) else: c)
       p += l + 1
 
-proc decodeMessage*(buf: openArray[char]; m: var Message): bool =
+func decodeMessage*(buf: openArray[char]; m: var Message): bool =
   ## Parse `buf` into `m`, following compression in every name. `false` for
   ## anything a resolver cannot trust. The authority and additional sections
   ## are ignored.
@@ -261,7 +261,7 @@ proc decodeMessage*(buf: openArray[char]; m: var Message): bool =
   # Authority/additional are not parsed: nothing after the answers is read.
   result = true
 
-proc isDots4(s: string): bool =
+func isDots4(s: string): bool =
   ## True for a well-formed dotted quad of decimal octets — the one shape
   ## `/etc/hosts`, `/etc/resolv.conf` and this module's own answers may hold.
   if s.len == 0: return false
@@ -302,7 +302,7 @@ type
     pendingLock: Lock
     pending: Table[uint16, PendingQuery]
 
-proc nextToken(s: string; i: var int): string =
+func nextToken(s: string; i: var int): string =
   ## The next whitespace-delimited run of `s`, and the index past it. A line
   ## parser's only tokenizer; `#` starts a comment and is the caller's call.
   result = ""
@@ -608,7 +608,7 @@ proc resolveOne(r: var Resolver; hostIn: string; serverIdx: int;
       return a.ip4
   raise NameNotFound
 
-proc isLocalhost(host: string): bool =
+func isLocalhost(host: string): bool =
   ## `localhost` and anything under it, the names RFC 6761 reserves: they
   ## resolve to loopback and are never put on the wire. A rule and not a table
   ## entry because it has to hold on a machine whose hosts file does not say

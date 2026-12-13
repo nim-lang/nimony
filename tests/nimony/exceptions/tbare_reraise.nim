@@ -8,7 +8,7 @@ type
   IOError = ref object of Exception
     code: int
 
-proc inner() {.raises: IOError.} =
+func inner() {.raises: IOError.} =
   raise IOError(msg: "inner", code: 7)
 
 proc outer() {.raises: IOError.} =

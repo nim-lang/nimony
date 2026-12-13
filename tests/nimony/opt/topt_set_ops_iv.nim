@@ -40,15 +40,15 @@ const
   ControlLetters = {'A', 'Z', 'E', 'S', 'O', 'U', 'X', 'R'}
   ControlChars = {'\0'..'\31'}
 
-proc needsEscape(c: char): bool =
+func needsEscape(c: char): bool =
   # set difference
   c notin ({'a'..'z', '0'..'9', '_'} - ControlLetters)
 
-proc isControl(c: char): bool =
+func isControl(c: char): bool =
   # set union
   c in (ControlChars + {'.'})
 
-proc isLateLower(c: char): bool =
+func isLateLower(c: char): bool =
   # set intersection
   c in ({'a'..'z'} * {'p'..'z'})
 

@@ -47,6 +47,7 @@ propagate to importers. The full list is in
 | `"varToverloads"` | overloading on `var T` |
 | `"autoclosures"` | implicit `.closure` for nested routines |
 | `"canraise"` | raising without a `.raises` annotation |
+| `"implicitGenerics"` | a type class as a parameter type, `proc p(x: SomeInteger)` |
 
 `{.feature: "v2".}` turns on all compatibility features except
 `canraise`. It is the quickest way to get a module compiling; then remove
@@ -342,8 +343,16 @@ supports only what every type supports, so a body that calls `$x`,
 `[A: Ordinal and Stringable]`. `{.feature: "untyped".}` turns the check
 off, but a ported generic container in `lib/std/` must not use it.
 
-Implicit generics (`proc p(x: SomeInteger)` without a `[T]` section) are
-not supported; write `proc p[T: SomeInteger](x: T)`.
+Implicit generics (`proc p(x: SomeInteger)` without a `[T]` section) need
+`{.feature: "implicitGenerics".}` (also in `v2`); otherwise write
+`proc p[T: SomeInteger](x: T)`. The feature covers a type class as the
+parameter type, also under `var`/`out`/`sink`. A named type class binds
+once: `proc p(a, b: SomeInteger)` takes one integer type for both. Still
+written in the explicit form: a type class inside another type
+(`seq[SomeInteger]`, `openArray[SomeInteger]`) or as a return type, a bare
+generic type (`proc p(x: seq)`), `typedesc` parameters
+(`proc p[T](x: typedesc[T])`), `distinct SomeInteger`, `using` parameters,
+and parameters of proc literals and proc types.
 
 
 ## 13. Alias checking

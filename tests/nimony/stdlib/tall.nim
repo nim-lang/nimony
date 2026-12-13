@@ -51,10 +51,12 @@ import std/cstrutils
 import std/deques
 import std/dirs
 import std/dns
+import std/dynlib
 import std/editdistance
 import std/encodings
 import std/endians
 import std/envvars
+import std/exitprocs
 import std/fenv
 import std/files
 import std/formatfloat
@@ -72,11 +74,13 @@ import std/httpserver
 import std/intsets
 import std/ioring
 import std/json
+import std/jsonfmt
 import std/lenientops
 import std/lexbase
 import std/locks
 import std/logging
 import std/macros
+import std/marshal
 import std/math
 import std/md5
 import std/memfiles
@@ -93,6 +97,7 @@ import std/osproc
 import std/packedsets
 import std/parfor
 import std/parklocks
+import std/parsecfg
 import std/parsecsv
 import std/parsejson
 import std/parseopt
@@ -121,8 +126,11 @@ import std/stats
 import std/streamio
 import std/streams
 import std/stripes
+import std/strmisc
+import std/strscans
 import std/strtabs
 import std/strutils
+import std/sugar
 import std/symlinks
 import std/syncio
 import std/system
@@ -143,5 +151,7 @@ import std/websocket
 import std/widestrs
 import std/wordwrap
 import std/writenif
+import std/xmlparser
+import std/xmltree
 
 echo "ok"

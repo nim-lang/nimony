@@ -1,0 +1,3 @@
+tests/nimony/concepts/tconceptsubsumptionbad.nim(9, 34) Error: Type mismatch at [position]
+f(a)
+[1] M does not match constraint M (declared in tests/nimony/concepts/tconceptsubsumptionbad.nim(8, 1))

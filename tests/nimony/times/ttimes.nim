@@ -219,7 +219,7 @@ block:
 
 # A fixed-offset zone, as an application would define one with `newTimezone`:
 # the conversions are closures, so one proc makes any of them.
-proc fixedZone(name: string; offset: int): Timezone =
+func fixedZone(name: string; offset: int): Timezone =
   newTimezone(name,
     proc (t: Time): ZonedTime {.closure.} =
       ZonedTime(time: t, offsetEast: offset, isDst: false),

@@ -132,7 +132,6 @@ func expm1*(x: float32): float32 =
   ## The result is accurate even for small values of `x`,
   ## where using `exp(x)-1` would lose many significant digits.
   var x = x
-  let x1p127 = cast[float32](0x7f000000'u32)
   var hx = cast[uint32](x)
   let sign = (hx shr 31) != 0
   hx = hx and 0x7fffffff'u32

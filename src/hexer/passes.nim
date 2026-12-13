@@ -98,6 +98,8 @@ proc prepareForNext*(pass: var Pass; nextPassName: string) =
     if passTimingEnabled:
       pass.passStart = getMonoTime()
 
+# Deliberately a proc: logs pass timing/output when enabled. The Nimony build
+# elides those branches, so the effect probe sees no effects.
 proc finishPass*(pass: var Pass) =
   ## Log the final pass's elapsed time. Call once after the last pass body
   ## has finished; no-op when timing is disabled.

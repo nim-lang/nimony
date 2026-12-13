@@ -45,3 +45,11 @@ word: passive
 word: world
 pair: 0 a
 pair: 1 b
+16 16
+true
+main 7
+main 7
+proc 8
+proc 8
+dep 5
+dep 5

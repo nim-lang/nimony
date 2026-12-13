@@ -46,11 +46,6 @@ type
 {.pragma: compilerRtl.}
 {.pragma: inl, inline.}
 
-when not declared(`+%`): # `system/memory` has them with its own allocator
-  template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
-  template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
-  template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
-
 func head(p: pointer): Cell {.inline.} = cast[Cell](p) # a `ref` points at its header
 
 template compileOption(option: string): bool = false

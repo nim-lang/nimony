@@ -12,7 +12,7 @@ for c in Color:
 for c in items(Color):
   echo c
 
-proc countDirs(): int =
+func countDirs(): int =
   result = 0
   for d in Dir:
     inc result

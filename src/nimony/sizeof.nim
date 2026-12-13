@@ -10,7 +10,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 import nimony_model, decls, programs, xints, semdata, expreval
 
-proc align(address, alignment: int): int {.inline.} =
+func align(address, alignment: int): int {.inline.} =
   result = (address + (alignment - 1)) and not (alignment - 1)
 
 type
@@ -18,28 +18,28 @@ type
     size, maxAlign: int   # when maxAlign == 0, it is packed and fields of the object are placed without paddings.
     overflow, strict: bool
 
-proc update(c: var SizeofValue; size, align: int) =
+func update(c: var SizeofValue; size, align: int) =
   if c.maxAlign == 0:
     c.size += size
   else:
     c.maxAlign = max(c.maxAlign, align)
     c.size = align(c.size, align) + size
 
-proc combine(c: var SizeofValue; inner: SizeofValue) =
+func combine(c: var SizeofValue; inner: SizeofValue) =
   if c.maxAlign != 0:
     c.maxAlign = max(c.maxAlign, inner.maxAlign)
   c.size = c.size + inner.size
   c.overflow = c.overflow or inner.overflow
 
-proc combineCaseObject(c: var SizeofValue; inner: SizeofValue) =
+func combineCaseObject(c: var SizeofValue; inner: SizeofValue) =
   c.maxAlign = max(c.maxAlign, inner.maxAlign)
   c.size = max(c.size, inner.size)
   c.overflow = c.overflow or inner.overflow
 
-proc createSizeofValue(strict: bool, packed = false): SizeofValue =
+func createSizeofValue(strict: bool, packed = false): SizeofValue =
   SizeofValue(size: 0, maxAlign: if packed: 0 else: 1, overflow: false, strict: strict)
 
-proc finish(c: var SizeofValue) =
+func finish(c: var SizeofValue) =
   if c.maxAlign != 0:
     c.size = align(c.size, c.maxAlign)
 
@@ -76,7 +76,7 @@ proc parseTypePragmas(n: Cursor): TypePragmas =
   elif not n.isDotToken:
     error "illformed AST inside type section: ", n
 
-proc `<`(x: xint; b: int64): bool = x < createXint(b)
+func `<`(x: xint; b: int64): bool = x < createXint(b)
 
 proc getSize(c: var SizeofValue; cache: var Table[SymId, SizeofValue]; n: Cursor; ptrSize: int)
 

@@ -1,0 +1,1 @@
+tests/nimony/exceptions/texcept_as_notype.nim(4, 8) Error: an `except ... as` arm needs a type

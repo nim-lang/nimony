@@ -16,7 +16,7 @@ proc use(o: MyObj) = discard
 
 proc main(inp: string) =
   var o = MyObj(a: 1, b: 2)
-  let other = o
+  let other {.used.} = o
   use o
 
 main("b")

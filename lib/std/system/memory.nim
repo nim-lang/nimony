@@ -108,6 +108,10 @@ func zeroMem*(dest: pointer; size: int) {.inline.} =
 # bookkeeping on every allocation -- and it covers the default configuration,
 # since `nimNativeAlloc` is the default. A `-d:useMimalloc` build ignores both.
 
+const hasThreadSupport = true
+  ## Every Nimony program may run threads, whichever allocator it uses: Nim's
+  ## ported allocator and `--mm:yrc` read this.
+
 when not defined(nimNativeAlloc):
   # Note: `-d:valgrind` does nothing here. It instruments the native allocator
   # (`system/valgrind.nim`), and this build uses mimalloc, whose heap valgrind
@@ -148,7 +152,6 @@ else:
     coalescRight = true
     coalescLeft = true
     logAlloc = false
-    hasThreadSupport = true    # owner-stamped lock-free deferred free
     reallyOsDealloc = false    # keep pages mapped (matches Nim's macosx/arm default)
     UseDestructors = true      # Nimony is always destructor-based; selects the
                                # gcDestructors code paths in the ported alloc.nim
@@ -163,6 +166,7 @@ else:
     # `noreturn` because `cAbort` is, and saying so is what lets a caller whose
     # only other arm assigns `result` be proved to initialise it — which is how
     # the bare-metal `osAllocPages` typechecks at all.
+    writeErr("out of memory\n")
     cAbort()
 
   template `+!`(p: pointer; x: int): pointer = cast[pointer](cast[int](p) + x)
@@ -170,15 +174,6 @@ else:
 
   func align(address, alignment: int): int {.inline.} =
     result = (address + (alignment - 1)) and not (alignment - 1)
-
-  # unsigned-wraparound operators the allocator relies on
-  template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
-  template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
-  template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
-  template `%%`(x, y: int): int = cast[int](cast[uint](x) mod cast[uint](y))
-  template `<%`(x, y: int): bool = cast[uint](x) < cast[uint](y)
-  template `<=%`(x, y: int): bool = cast[uint](x) <= cast[uint](y)
-  template `>%`(x, y: int): bool = cast[uint](x) > cast[uint](y)
 
   # The atomics the deferred-free path needs under `hasThreadSupport`
   # (`atomicLoadN`/`atomicStoreN`/`atomicExchangeN`/`atomicCompareExchangeN`

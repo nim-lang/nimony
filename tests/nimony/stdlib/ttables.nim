@@ -95,7 +95,7 @@ block:
     assert k == v
 
 block:
-  # Deletion closes the dense gap and rebuilds the index when needed.
+  # Deletion moves the last pair into the gap and repairs the index.
   var t = initTable[int, int]()
   for i in 0 ..< 12:
     t[i] = i * 10
@@ -126,8 +126,8 @@ block:
 
 block:
   # Tables with at most four entries keep their pairs in insertion order and do
-  # not build the hash index. Deleting closes the dense gap; the fifth entry
-  # switches to the indexed representation.
+  # not build the hash index. Deleting moves the last pair into the gap, like
+  # `seq.del`; the fifth entry switches to the indexed representation.
   var t = initTable[int, string]()
   t[3] = "three"
   t[1] = "one"
@@ -144,7 +144,7 @@ block:
   seen = @[]
   for k in t.keys:
     seen.add k
-  assert seen == @[3, 2, 4, 1]
+  assert seen == @[3, 4, 2, 1]
 
   t[5] = "five"
   assert t.len == 5
@@ -391,3 +391,53 @@ block:
   assert merged["b"] == 1
   assert merged["low"] == 1
   assert merged["high"] == 3
+
+type
+  ClumpKey = object
+    value: int
+
+func hash(k: ClumpKey): Hash = Hash(k.value mod 7)
+func `==`(a, b: ClumpKey): bool = a.value == b.value
+
+block:
+  # Swap-remove with long, overlapping, wrapping probe runs: seven home
+  # slots for hundreds of keys. Every deletion shifts entries back into the
+  # gap; the table must agree with a reference after each step.
+  var t = initTable[ClumpKey, int]()
+  var o = initOrderedTable[ClumpKey, int]()
+  var present = newSeq[bool](300)
+  var order: seq[int] = @[]
+  var x = 12345
+  for step in 0 ..< 3000:
+    x = (x * 1103515245 + 12345) and 0x7fffffff
+    let k = x mod 300
+    if present[k] and (x shr 9) mod 3 != 0:
+      t.del(ClumpKey(value: k))
+      o.del(ClumpKey(value: k))
+      present[k] = false
+      var i = 0
+      while order[i] != k: inc i
+      order.delete(i)
+    else:
+      if not present[k]: order.add k
+      t[ClumpKey(value: k)] = k * 2
+      o[ClumpKey(value: k)] = k * 2
+      present[k] = true
+    if step mod 97 == 0 or step == 2999:
+      var n = 0
+      for i in 0 ..< 300:
+        assert t.hasKey(ClumpKey(value: i)) == present[i]
+        assert o.hasKey(ClumpKey(value: i)) == present[i]
+        if present[i]:
+          assert t.getOrQuit(ClumpKey(value: i)) == i * 2
+          inc n
+      assert t.len == n and o.len == n
+      var seen: seq[int] = @[]
+      for k, v in o.pairs: seen.add k.value
+      assert seen == order
+  var v = 0
+  for i in 0 ..< 300:
+    if present[i]:
+      assert t.pop(ClumpKey(value: i), v) and v == i * 2
+      assert o.pop(ClumpKey(value: i), v) and v == i * 2
+  assert t.len == 0 and o.len == 0

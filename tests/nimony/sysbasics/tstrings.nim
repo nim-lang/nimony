@@ -1,6 +1,6 @@
 import std/[assertions, strutils]
 
-proc main() =
+func main() =
   discard "abc" == "abc"
 
 main()

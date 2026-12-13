@@ -52,7 +52,7 @@ proc testQuery =
     echo "  <", k, "> = <", v, ">"
   echo encodeQuery([("a", "1"), ("b", "two words"), ("c", "")])
 
-proc sp(target: string): string =
+func sp(target: string): string =
   var p = ""
   if safePath(toOpenArray(target, 0, target.len - 1), p): p else: "REFUSED"
 

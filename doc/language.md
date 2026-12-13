@@ -101,6 +101,20 @@ last signed `+`, `-` or `*` overflowed:
 A constant expression that overflows its type, such as
 `const X = 127'i8 + 1'i8`, is a compile-time error.
 
+An integer `div` or `mod`, signed or unsigned (so `/%` and `%%` too), requires
+a divisor that is not zero. The contract prover judges this obligation like an
+array index: a divisor it proves non-zero (a non-zero constant, a `sizeof`, or
+a location the facts on the path bound away from zero, such as `b` inside
+`if b > 0:`) needs no check; a divisor that is zero at compile time, such as
+`1 div 0` or a `const` zero, is a compile-time error, like a literal index
+outside its array; any other divisor is checked at run time, and division by
+zero then writes `division by zero` to stderr and terminates the program, like
+a failed index check. Under
+`{.feature: "staticContracts".}` a divisor the prover cannot show non-zero is
+a compile-time error, and `{.feature: "runtimeContracts".}` leaves every
+divisor to the run-time check. `-d:danger` removes the run-time check, and
+division by zero is then undefined.
+
 The length of a `string`, `seq` or `openArray` is always below `high(int)`: no
 container fits that many elements beside its header. `len` states this in
 its postcondition, so `i + 1` cannot wrap where `i < s.len`.
@@ -1080,6 +1094,49 @@ base type and vice versa are allowed.
 A distinct type is an ordinal type if its base type is an ordinal type.
 
 
+## Type positions
+
+Not every type can be used everywhere. The position a type is written in
+decides which types it may be:
+
+| Type | Allowed as |
+|---|---|
+| `var T` | a parameter or a return type |
+| `out T`, `sink T` | a parameter |
+| `lent T` | a return type |
+| `varargs[T]` | a parameter |
+| `typedesc[T]` | a parameter or a return type |
+| `untyped`, `typed` | a parameter or return type of a template or macro |
+| `void` | a return type, a generic argument, or a parameter of a template or macro |
+| a type class (`SomeInteger`, `int or float`, a concept, bare `typedesc`) | a generic constraint, or a parameter or return type of a template or macro |
+
+None of `var`, `out`, `lent` and `sink` can be nested in another type, such as
+`seq[var int]` or `ptr var int`. The one exception is a returned tuple, which
+may hold `var` and `lent` fields, so that an iterator can hand out a location
+together with its index:
+
+  ```nim
+  iterator mpairs[T](a: var openArray[T]): (int, var T)
+  ```
+
+A generic argument is never one of these types either, neither written
+explicitly (`seq[var int]`, `g[var int](x)`) nor inferred (see "Generic
+inference restrictions"). A generic instance whose field would have the type
+`void` is an error, too: `when T isnot void` leaves such a field out.
+
+The element type of a `static` parameter (`N: static[T]`, `x: static[T]`)
+cannot be a `set`, nor a tuple or array that holds one. Its value is part of a
+type's identity and values are compared as written, so `R[{A, B}]` and
+`R[{B, A}]` would be different types:
+
+  ```nim
+  type
+    R[M: static set[E]] = object  # Error: invalid type 'set[E]' for a `static` parameter
+  ```
+
+A routine with a `magic` pragma is implemented by the compiler and is exempt
+from these rules.
+
 
 ## Type relations
 
@@ -1355,7 +1412,8 @@ Let `f` be the formal parameter's type and `a` the type of the argument.
    instance `a` is `int` and `f` is a generic (constrained) parameter
    type (like in `[T]` or `[T: int|char]`).
 4. Subrange or subtype match: `a` is a `range[T]` and `T`
-   matches `f` exactly. Or: `a` is a subtype of `f`.
+   matches `f` exactly. Or: `f` is a constrained generic parameter whose
+   constraint `range[T]` does not satisfy but `T` does. Or: `a` is a subtype of `f`.
 5. Integral conversion match: `a` is convertible to `f` and `f` and `a`
    is some integer or floating-point type.
 6. Conversion match: `a` is convertible to `f`, possibly via a user
@@ -2532,6 +2590,34 @@ reference depending on the object's size). The existing view-result
 exemptions for `sink`, `ptr`, `ref` and `varargs` first parameters are kept.
 
 
+### View types
+
+A *view type* is a type marked with the `view` pragma, such as `openArray`, or
+an alias of one. A `var` of a view type is the view itself, not a pointer to
+it: the locations it refers to can be written through it, but the view itself
+cannot be replaced or resized.
+
+An `object` or `distinct` type that holds a view by value (through its fields,
+base object, tuple and array elements or its distinct base, but not behind a
+`ptr`, `ref` or `seq`) borrows like a view does, and so does a tuple or an
+array that holds one, but it needs no pragma and is no view type: a `var` of
+it is an ordinary pointer, so its other fields can be written:
+
+  ```nim
+  type
+    Reader = object
+      data: openArray[byte]
+      pos: int
+
+  proc next(r: var Reader): byte =
+    result = r.data[r.pos]
+    inc r.pos # visible to the caller
+  ```
+
+This holds for an instance of a generic type, too: `Box[openArray[int]]`
+borrows like a view.
+
+
 ### Future directions
 
 Later versions of Nim can be more precise about the borrowing rule with
@@ -2633,11 +2719,37 @@ Other fields at the same level (siblings) remain accessible:
     # c.elements.add(x)    # Error: 'c.elements' is borrowed
   ```
 
+### Borrows carried by views
+
+A view keeps borrowing what it was made from for as long as it lives, and so
+does every value that holds one: an object, tuple or array that stores it, or a
+conversion of it. A call whose result is a view or holds one borrows its
+**first argument**, the rule `var T` results follow:
+
+  ```nim
+  type
+    Reader = object
+      data: openArray[int]
+      pos: int
+
+  func reader(data: openArray[int]): Reader = Reader(data: data, pos: 0)
+
+  var s = @[1, 2, 3]
+  let r = reader(s)            # borrows 's'
+  let t = (1, toOpenArray(s))  # borrows 's' too
+  s.add 4                      # Error: 's' is borrowed and cannot be mutated
+  echo r.data[0], t[1][0]
+  ```
+
+A first argument that is a `ptr`, `ref`, `pointer` or `cstring` is not
+borrowed: the view refers to what it points to, which the pointer variable
+does not own.
+
 ### `establishesBorrow` pragma
 
 A routine marked `establishesBorrow`:idx: declares that its result keeps aliasing
-its **first parameter** after the call returns. The borrow then lasts as long as
-whatever the result was bound to:
+its **first parameter** after the call returns, whatever the types involved.
+The borrow then lasts as long as whatever the result was bound to:
 
   ```nim
   var s = @[1, 2, 3]
@@ -2646,19 +2758,19 @@ whatever the result was bound to:
   echo view[0]
   ```
 
-The annotation is required because the borrow checker cannot see the aliasing
-otherwise. A view constructor stores a raw pointer into its result, and a raw
-pointer is exactly where a path it can follow ends. The declaration is what
-carries the information across the call boundary:
+For a routine that returns a view this is what the rule above gives anyway.
+The annotation matters where that rule does not apply. A view constructor
+stores a raw pointer into its result, and a raw pointer is exactly where a path
+the borrow checker can follow ends. The declaration is what carries the
+information across the call boundary:
 
   ```nim
   converter toOpenArray*[T](s: seq[T]): openArray[T] {.inline, establishesBorrow.} =
     openArray[T](a: rawData(s), len: s.len)
   ```
 
-Because the pragma names an aliasing relationship rather than a property of the
-type, overloads that build a view out of something with no owner do not carry it
-— borrowing from a raw pointer would be meaningless:
+Overloads that build a view out of something with no owner do not carry it —
+borrowing from a raw pointer would be meaningless:
 
   ```nim
   func toOpenArray*[T](x: ptr UncheckedArray[T]; first, last: int): openArray[T] =
@@ -2756,6 +2868,21 @@ raw view would skip that copy. `string` is such a container:
   poke(b)                 # Error: cannot pass b to var/out T parameter
   poke(toOpenArray(b))    # Error: the same
   ```
+
+A variable bound to such a view keeps the property. The binding itself is
+allowed and so is every read, but a write through the variable, or through
+another variable it is copied to, is rejected:
+
+  ```nim
+  var view = b.toOpenArray()   # fine
+  echo view[0]                 # fine
+  view[0] = 'X'                # Error: cannot mutate view
+  ```
+
+A view built on top of such a view is no more writable than it is:
+`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
+returned as one. Code that fills a `string` in place takes a `var string` and
+writes through the string's own operations.
 
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
@@ -3350,6 +3477,8 @@ proc get(s: seq[int]; i: int): int =
   if i >= 0 and i < s.len:
     {.assert: i + 1 <= s.len.}   # proven from the guard
     result = s[i]
+  else:
+    result = -1
 
 proc first(s: seq[int]): int =
   {.assume: s.len > 0.}          # the caller's word; nothing checks it
@@ -3867,9 +3996,6 @@ like `proc put(t: var Table; k: sink Key, v: sink Value)` should be possible
 without any further overloads and `put` might not take ownership of `k` if
 `k` already exists in the table. Sink parameters enable an affine type system,
 not a linear type system.
-
-`sink T` is written in prefix form only: `sink (int, int)` is a type, but
-`(int, int).sink` is not a valid type construction.
 
 The employed static analysis is limited and only concerned with local variables;
 however, object and tuple fields are treated as separate entities:
@@ -4599,7 +4725,7 @@ A type `A` satisfies a concept when every requirement, read as a call, resolves 
 
 Some consequences of this rule:
 
-- `int8` satisfies `Stringable` even though `$` is only declared for `int64`: the call `$(x)` widens the argument.
+- An argument may widen to meet a requirement: if only `proc f(x: int64)` is visible, `int8` still satisfies a concept that requires `f(x: Self)`.
 - A `var Self` parameter is only met by a candidate that takes a `var` parameter, and a plain `Self` parameter cannot be passed to a `var` parameter.
 - A `func` requirement is met by a `func`, by a `proc` marked `noSideEffect`, or by a `template`; a `proc` requirement is met by any of these plus a `proc`.
 - An `iterator` requirement is only met by an iterator.

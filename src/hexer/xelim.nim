@@ -30,7 +30,7 @@ type
                    # becomes `(jmp)`/`(lab)` (`trCondJump`). Final IR never
                    # introduces a single cfvar.
 
-proc isComplex(n: Cursor; goal: Goal): bool =
+func isComplex(n: Cursor; goal: Goal): bool =
   var n = n
   case n.kind
   of TagLit:
@@ -111,7 +111,7 @@ proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
 
-proc tempSymName(c: var Context): string {.inline.} =
+func tempSymName(c: var Context): string {.inline.} =
   # Separate prefixes: the `LowerCasts` run in hexer sees the temps nimsem's
   # run already published with the module and must not reuse their names.
   result = (if c.goal == LowerCasts: "`xc." else: "`x.") & $c.counter
@@ -271,68 +271,6 @@ proc closeIfElse(c: var Context; dest: var TokenBuf) =
   if c.goal != LowerCasts:
     dest.addParRi() # else
   dest.addParRi() # if/ite
-
-proc trOr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
-  if isComplex(n, c.goal):
-    # `x or y`  <=> `if x: true else: y` <=> `if x: tmp = true else: tmp = y`
-    let info = n.info
-    var tmp = declareTempBool(c, dest, info)
-    n.into:
-
-      var aa = initTarget(IsEmpty)
-      trExpr c, dest, n, aa
-      # Hoist any leading let/var decls in the RHS's stmt-list-expr to outer
-      # scope so they remain visible after the `or` lowering — same idea as
-      # `trAnd` below; see the comment there.
-      var rhs = createTokenBuf(16)
-      hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
-      var rhsCursor = beginRead(rhs)
-      openIfElse c, dest, info
-      dest.addTarget aa                  # if x
-      openThen dest, info
-      copyIntoKind dest, AsgnS, info:    # tmp = true
-        dest.addSymUse tmp, info
-        copyIntoKind dest, TrueX, info: discard
-      openElse c, dest, info
-      trExprInto c, dest, rhsCursor, tmp # tmp = y
-      closeIfElse c, dest
-      tar.t.addSymUse tmp, info
-  else:
-    copyInto tar.t, n:
-      trExpr c, dest, n, tar
-      trExpr c, dest, n, tar
-
-proc trAnd(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
-  if isComplex(n, c.goal):
-    # `x and y` <=> `if x: y else: false` <=> `if x: tmp = y else: tmp = false`
-    let info = n.info
-    var tmp = declareTempBool(c, dest, info)
-    n.into:
-
-      var aa = initTarget(IsEmpty)
-      trExpr c, dest, n, aa
-      # Hoist any `let`/`var` decls that live inside the RHS's stmt-list-expr
-      # to the outer `dest` (alongside `tmp`) so they remain in scope for the
-      # surrounding `if` body. The hoisted decls become `var` placeholders
-      # and the original initialiser is rewritten into an `asgn` that runs
-      # only when `x` is true (preserving short-circuit evaluation).
-      var rhs = createTokenBuf(16)
-      hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
-      var rhsCursor = beginRead(rhs)
-      openIfElse c, dest, info
-      dest.addTarget aa                  # if x
-      openThen dest, info
-      trExprInto c, dest, rhsCursor, tmp # tmp = y
-      openElse c, dest, info
-      copyIntoKind dest, AsgnS, info:    # tmp = false
-        dest.addSymUse tmp, info
-        copyIntoKind dest, FalseX, info: discard
-      closeIfElse c, dest
-      tar.t.addSymUse tmp, info
-  else:
-    copyInto tar.t, n:
-      trExpr c, dest, n, tar
-      trExpr c, dest, n, tar
 
 proc trExprLoop(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   if tar.m in {IsEmpty, IsBound}:
@@ -501,9 +439,9 @@ proc trStmtCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target)
 
-proc transparentExpr(n: Cursor): bool
+func transparentExpr(n: Cursor): bool
 
-proc condNodeSafe(n: Cursor): bool =
+func condNodeSafe(n: Cursor): bool =
   var n = n
   case n.kind
   of TagLit:
@@ -620,7 +558,7 @@ proc trCond(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   else:
     trExpr c, dest, n, tar
 
-proc mayBindToTemp(n: Cursor): bool =
+func mayBindToTemp(n: Cursor): bool =
   ## True when a later pass could want to bind part of `n` to a temporary.
   ##
   ## `condNodeSafe` already rejects calls, casts and statement-expressions. On
@@ -683,7 +621,7 @@ proc addLab(dest: var TokenBuf; lab: SymId; info: NifLineInfo) =
   copyIntoKind dest, LabS, info:
     dest.addSymDef lab, info
 
-proc transparentExpr(n: Cursor): bool =
+func transparentExpr(n: Cursor): bool =
   ## `(expr val)` with exactly one son — what `!=`, `>=`, `notin`, … expand to.
   ## A multi-son `(expr (stmts …) val)` carries statements and is a leaf.
   if n.kind != TagLit or n.exprKind != ExprX: return false
@@ -804,7 +742,7 @@ proc trCondJump(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
       # declaration has to leave the operand. `hoistDeclsFromExprX` splits it
       # into an uninitialised decl emitted at this level and an `(asgn …)` left
       # behind, so the *assignment* stays on the short-circuited path while the
-      # name outlives it. (This is what `trAnd`/`trOr` do to their RHS, for the
+      # name outlives it. (This is what `trShortCircuitValue` does to its RHS, for the
       # same reason.)
       var operand = createTokenBuf(16)
       hoistDeclsFromExprX(c.typeCache, dest, operand, n)
@@ -835,6 +773,95 @@ proc trCondJump(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
           addJmp dest, target, info
     if scoped:
       dest.addParRi()
+
+proc trShortCircuitValue(c: var Context; dest: var TokenBuf; n: var Cursor;
+                         tar: var Target; isAnd: bool) =
+  ## A complex `x and y` / `x or y` in a value position:
+  ##
+  ##   `x and y` <=> `if x: tmp = y else: tmp = false`
+  ##   `x or y`  <=> `if x: tmp = true else: tmp = y`
+  ##
+  ## `x` is the condition of that `if` and is lowered like any other one: a
+  ## short-circuit spine in it compiles against a jump target (`Cx`) or is
+  ## handed on as a pure tree (`trCond`), it never becomes a bool of its own
+  ## that the `if` re-tests. So in `a and b and c` the tests of `a` and `b` sit
+  ## directly in front of `c`, and the contract analysis knows them while it
+  ## checks `c` (#3422).
+  let info = n.info
+  let tmp = declareTempBool(c, dest, info)
+  n.into:
+    let x = n
+    skip n
+    # Hoist any `let`/`var` decls that live inside the RHS's stmt-list-expr
+    # to the outer `dest` (alongside `tmp`) so they remain in scope for the
+    # surrounding code. The hoisted decls become `var` placeholders and the
+    # original initialiser is rewritten into an `asgn` that runs only when `y`
+    # is evaluated (preserving short-circuit evaluation). They are hoisted in
+    # front of `x` so that they are declared on every path through it.
+    var rhs = createTokenBuf(16)
+    hoistDeclsFromExprX(c.typeCache, dest, rhs, n, markNoinit = c.goal == TowardsFinalIr)
+    var rhsCursor = beginRead(rhs)
+    var xc = x
+    if c.goal != LowerCasts and wantsCondJumps(c, xc):
+      #   (scope Cjmp(x)(shortLab, not isAnd); tmp = y); (jmp endLab)
+      #   (lab shortLab); tmp = not isAnd
+      #   (lab endLab)
+      # The scope is what the `if` lowering gives an arm: the temporaries of
+      # `y` (and of `x`) live in it, so the jump to `shortLab` leaves their
+      # scope instead of skipping their initialisation within it — otherwise
+      # they would be destroyed at the end of the enclosing scope also on the
+      # path that never created them.
+      let shortLab = freshLabel(c)
+      let endLab = freshLabel(c)
+      dest.addParLe(ScopeS, info)
+      c.typeCache.openScope()
+      trExprToLabel c, dest, xc, shortLab, not isAnd, false
+      trExprInto c, dest, rhsCursor, tmp
+      c.typeCache.closeScope()
+      dest.addParRi()
+      addJmp dest, endLab, info
+      addLab dest, shortLab, info
+      copyIntoKind dest, AsgnS, info:
+        dest.addSymUse tmp, info
+        dest.addParPair(if isAnd: FalseX else: TrueX, info)
+      addLab dest, endLab, info
+    else:
+      var aa = initTarget(IsEmpty)
+      trCond c, dest, xc, aa
+      openIfElse c, dest, info
+      dest.addTarget aa                    # if x
+      openThen dest, info
+      if isAnd:
+        trExprInto c, dest, rhsCursor, tmp # tmp = y
+      else:
+        copyIntoKind dest, AsgnS, info:    # tmp = true
+          dest.addSymUse tmp, info
+          dest.addParPair(TrueX, info)
+      openElse c, dest, info
+      if isAnd:
+        copyIntoKind dest, AsgnS, info:    # tmp = false
+          dest.addSymUse tmp, info
+          dest.addParPair(FalseX, info)
+      else:
+        trExprInto c, dest, rhsCursor, tmp # tmp = y
+      closeIfElse c, dest
+  tar.t.addSymUse tmp, info
+
+proc trOr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+  if isComplex(n, c.goal):
+    trShortCircuitValue c, dest, n, tar, false
+  else:
+    copyInto tar.t, n:
+      trExpr c, dest, n, tar
+      trExpr c, dest, n, tar
+
+proc trAnd(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+  if isComplex(n, c.goal):
+    trShortCircuitValue c, dest, n, tar, true
+  else:
+    copyInto tar.t, n:
+      trExpr c, dest, n, tar
+      trExpr c, dest, n, tar
 
 proc ifNeedsCondJumps(c: Context; n: Cursor): bool =
   ## Does any arm of this `if` carry a short-circuit condition that would
@@ -1316,6 +1343,9 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # arithmetic: its operands are expressions, and a nested checked
       # operation in one of them is an `(expr (stmts ...) tmp)` to hoist.
       trStmtCall c, dest, n
+    elif n.exprKind == ProccallX:
+      # a call without a statement twin: bind its operand calls like `trStmtCall`
+      trStmtCall c, dest, n
     else:
       takeTree dest, n
   of PragmaxS:
@@ -1428,30 +1458,21 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         trStmt c, dest, n
 
-proc isIntLike(tk: TypeKind): bool {.inline.} =
-  tk in {IntT, UIntT, CharT, BoolT}
-
 proc castKind(t: Cursor): TypeKind =
   ## The kind of `t`'s bit representation: a cast of an enum, `distinct` or
-  ## `range` value reinterprets the bits of its base type.
+  ## `range` value, and of a `sink` parameter, reinterprets the bits of its
+  ## base type.
   var t = toTypeImpl(t)
-  while t.typeKind in {DistinctT, RangetypeT}:
+  while t.typeKind in {DistinctT, RangetypeT, SinkT}:
     inc t
     t = toTypeImpl(t)
   result = if t.typeKind in {EnumT, HoleyEnumT, AnumT}: IntT else: t.typeKind
 
 proc needsBitCast(destType: Cursor; srcType: Cursor): bool =
-  ## Returns true when the cast requires memcpy for bit reinterpretation.
-  ## Integer-to-integer and float-to-float casts can use a plain C cast.
-  ## Integer-to-float (and vice versa) needs memcpy.
-  let dtk = castKind(destType)
-  let stk = castKind(srcType)
-  if dtk == FloatT and stk == FloatT: return false
-  if isIntLike(dtk) and isIntLike(stk): return false
-  # One is float, the other is integer-like (or both are value types of
-  # different families): need memcpy for correct bit reinterpretation.
-  result = dtk in {IntT, UIntT, FloatT, CharT, BoolT} and
-           stk in {IntT, UIntT, FloatT, CharT, BoolT}
+  ## Returns true when the cast requires memcpy for bit reinterpretation:
+  ## exactly one side is a float. A C cast converts a float's value, not its
+  ## bits, and C refuses one between a float and a pointer.
+  result = (castKind(destType) == FloatT) != (castKind(srcType) == FloatT)
 
 proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   let info = n.info
@@ -1462,19 +1483,10 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   takeTree destTypeBuf, n # copy dest type, n now at srcExpr
   let destType = beginRead(destTypeBuf)
 
-  let dtk = castKind(destType)
-  # Quick check: if dest is not a value type, skip getType on source entirely
-  if dtk notin {IntT, UIntT, FloatT, CharT, BoolT}:
-    var srcTarget = initTarget(IsEmpty)
-    trExpr c, dest, n, srcTarget
-    n = castStart; skip n
-    tar.t.addParLe CastX, info
-    tar.t.addSubtree destType
-    tar.t.addTarget srcTarget
-    tar.t.addParRi()
-    return
-
-  let srcType = getType(c, n)
+  # A source typenav cannot type (a method slot `vtables` produced) is no
+  # float, so only a float destination needs its type.
+  let srcType = if castKind(destType) == FloatT: getType(c, n)
+                else: getType(c.typeCache, n)
   if c.bitCastsInBackend or not needsBitCast(destType, srcType):
     # Same-family cast (e.g. int-to-int) - use plain C cast
     var srcTarget = initTarget(IsEmpty)
@@ -1494,15 +1506,17 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   trExpr c, dest, n, srcTarget
   n = castStart; skip n
 
-  # Ensure source is a variable. A `const` or an enum field is a Symbol but not
-  # storage: it becomes a literal later, which would leave `addr <literal>` behind.
+  # Ensure source is a variable. A `const`, an enum field or a routine is a
+  # Symbol but not storage: the first two become literals later, which would
+  # leave `addr <literal>` behind, and a routine's address is its code's.
   var srcSym: SymId
   var srcCur = beginRead(srcTarget.t)
-  var srcIsConst = false
+  var srcIsValue = false
   if srcCur.kind == Symbol:
     let res = tryLoadSym(srcCur.symId)
-    srcIsConst = res.status == LacksNothing and res.decl.symKind in {ConstY, EfldY}
-  if srcCur.kind == Symbol and not srcIsConst:
+    srcIsValue = res.status == LacksNothing and
+      (res.decl.symKind in {ConstY, EfldY} or isRoutine(res.decl.symKind))
+  if srcCur.kind == Symbol and not srcIsValue:
     srcSym = srcCur.symId
   else:
     srcSym = pool.symId(tempSymName(c))

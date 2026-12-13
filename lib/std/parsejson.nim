@@ -284,10 +284,10 @@ proc parseString(my: var JsonParser): TokKind =
         add(my.a, charAt(my.buf, pos))
         inc(pos)
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\c')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     else:
       add(my.a, charAt(my.buf, pos))
@@ -307,10 +307,10 @@ proc skip(my: var JsonParser) =
           of '\0':
             break
           of '\c':
-            pos = lexbase.handleCR(my, pos)
+            pos = handleRefill(my, pos)
             break
           of '\L':
-            pos = lexbase.handleLF(my, pos)
+            pos = handleRefill(my, pos)
             break
           else:
             inc(pos)
@@ -323,9 +323,9 @@ proc skip(my: var JsonParser) =
             my.err = errEOC_Expected
             break
           of '\c':
-            pos = lexbase.handleCR(my, pos)
+            pos = handleRefill(my, pos)
           of '\L':
-            pos = lexbase.handleLF(my, pos)
+            pos = handleRefill(my, pos)
           of '*':
             inc(pos)
             if charAt(my.buf, pos) == '/':
@@ -338,41 +338,39 @@ proc skip(my: var JsonParser) =
     of ' ', '\t':
       inc(pos)
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
     else:
       break
   my.bufpos = pos
 
-func parseNumber(my: var JsonParser) =
+func parseNumber(my: var JsonParser): bool =
+  ## Scans a number into `my.a`; true when it has a fraction or an exponent.
+  ## A leading `.` is spelled `0.`.
   var pos = my.bufpos
-  if charAt(my.buf, pos) == '-':
-    add(my.a, '-')
-    inc(pos)
+  var start = pos
+  result = false
+  if charAt(my.buf, pos) == '-': inc(pos)
   if charAt(my.buf, pos) == '.':
+    if pos > start: add(my.a, '-')
     add(my.a, "0.")
     inc(pos)
+    start = pos
+    result = true
   else:
-    while charAt(my.buf, pos) in Digits:
-      add(my.a, charAt(my.buf, pos))
-      inc(pos)
+    while charAt(my.buf, pos) in Digits: inc(pos)
     if charAt(my.buf, pos) == '.':
-      add(my.a, '.')
       inc(pos)
+      result = true
   # digits after the dot:
-  while charAt(my.buf, pos) in Digits:
-    add(my.a, charAt(my.buf, pos))
-    inc(pos)
+  while charAt(my.buf, pos) in Digits: inc(pos)
   if charAt(my.buf, pos) in {'E', 'e'}:
-    add(my.a, charAt(my.buf, pos))
     inc(pos)
-    if charAt(my.buf, pos) in {'+', '-'}:
-      add(my.a, charAt(my.buf, pos))
-      inc(pos)
-    while charAt(my.buf, pos) in Digits:
-      add(my.a, charAt(my.buf, pos))
-      inc(pos)
+    result = true
+    if charAt(my.buf, pos) in {'+', '-'}: inc(pos)
+    while charAt(my.buf, pos) in Digits: inc(pos)
+  if pos > start: add(my.a, toOpenArray(my.buf, start, pos - 1))
   my.bufpos = pos
 
 func parseName(my: var JsonParser) =
@@ -388,11 +386,7 @@ proc getTok*(my: var JsonParser): TokKind =
   skip(my) # skip whitespace, comments
   case charAt(my.buf, my.bufpos)
   of '-', '.', '0'..'9':
-    parseNumber(my)
-    if contains(my.a, {'.', 'e', 'E'}):
-      result = tkFloat
-    else:
-      result = tkInt
+    result = if parseNumber(my): tkFloat else: tkInt
   of '"':
     result = parseString(my)
   of '[':

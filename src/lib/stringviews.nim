@@ -29,10 +29,10 @@ template eqImpl() {.untyped.} =
   else:
     result = false
 
-proc `==`*(a, b: StringView): bool = eqImpl()
-proc `==`*(a: StringView; b: string): bool = eqImpl()
+func `==`*(a, b: StringView): bool = eqImpl()
+func `==`*(a: StringView; b: string): bool = eqImpl()
 
-proc startsWith*(s: StringView; prefix: string): bool =
+func startsWith*(s: StringView; prefix: string): bool =
   let prefixLen = prefix.len
   let sLen = s.len
   var i = 0
@@ -42,7 +42,7 @@ proc startsWith*(s: StringView; prefix: string): bool =
     inc(i)
   return false
 
-proc add*(s: var string; b: StringView) =
+func add*(s: var string; b: StringView) =
   let l = s.len
   s.setLen l + b.len
   for i in 0..<b.len:
@@ -68,20 +68,20 @@ when not defined(nimony):
     proc endStore*(s: var string) {.inline.} =
       discard
 
-proc `$`*(s: StringView): string =
+func `$`*(s: StringView): string =
   result = newString(s.len)
   if s.len > 0:
     copyMem beginStore(result, s.len, 0), s.p, s.len
     endStore(result)
 
-proc toStringViewUnsafe*(s: string): StringView =
+func toStringViewUnsafe*(s: string): StringView =
   ## Watch out that the string lives longer than the string view!
   if s.len != 0:
     result = StringView(p: cast[pchar](s.readRawData), len: s.len)
   else:
     result = StringView(p: nil, len: 0)
 
-proc hash*(a: StringView): Hash {.inline.} =
+func hash*(a: StringView): Hash {.inline.} =
   when defined(nimony):
     hash borrowCStringUnsafe(cast[cstring](a.p), a.len)
   else:

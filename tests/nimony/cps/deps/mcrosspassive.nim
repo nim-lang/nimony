@@ -15,7 +15,7 @@ proc pingpong*() {.passive.} =
   innerStep()
   echo "pong"
 
-proc addUp*(a, b: int): int {.passive.} =
+func addUp*(a, b: int): int {.passive.} =
   return a + b
 
 # `.passive` methods whose overrides live in another module. A call site
@@ -39,6 +39,10 @@ proc report*(s: Shape) {.passive.} =
   let a = s.area()
   echo s.name, " area: ", a
   s.greet()
+
+# A `.passive` method as a value, taken here and in an importer.
+type AreaFn* = proc (s: Shape): int {.passive.}
+var areaOf*: AreaFn = area
 
 # `.passive` iterators consumed from another module: the `for` loop calls the
 # iterator's `init` wrapper, which only this module's hexer run emits.
@@ -74,3 +78,12 @@ iterator countup*(a, b: int): int {.passive.} =
   while i <= b:
     yield i
     inc i
+
+# One instance of a generic `.closure` iterator, run here and in an importer:
+# both name the same `init` wrapper, and the build keeps one.
+iterator ci*[T](a: T): T {.closure.} =
+  yield a
+  yield a
+
+proc useHere*() =
+  for x in ci(5): echo "dep ", x

@@ -223,21 +223,6 @@ func strlen*(x: cstring): int =
   while x[i] != '\0': inc i
   result = i
 
-func `$`*(x: cstring): string =
-  ## Copies a nil-terminated C string into a Nim `string`.
-  if x == nil:
-    result = ""
-  else:
-    let L = int strlen(x)
-    result = newString(L)
-    for i in 0..<result.len:
-      result[i] = x[i]
-
-func `$`*(x: char): string =
-  ## Returns a one-character string containing `x`.
-  result = newStringOfCap(1)
-  result.add x
-
 func substrEq(s: string, pos: int, substr: string): bool =
   var length = substr.len
   if length > 0:

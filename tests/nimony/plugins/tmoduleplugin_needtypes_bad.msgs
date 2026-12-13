@@ -1,0 +1,1 @@
+tests/nimony/plugins/tmoduleplugin_needtypes_bad.nim(2, 11) Error: plugin 'deps/mneedtypesproc' asked again for declarations it was already given

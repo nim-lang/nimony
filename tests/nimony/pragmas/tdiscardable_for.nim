@@ -6,13 +6,13 @@ import std/syncio
 type Obj = ref object
   v: int
 
-proc make(v: int): Obj {.discardable.} =
+func make(v: int): Obj {.discardable.} =
   result = Obj(v: v)
 
-proc mkStr(v: int): string {.discardable.} =
+func mkStr(v: int): string {.discardable.} =
   result = $v
 
-proc view() =
+func view() =
   for i in 0 ..< 2:
     make(i)
 
@@ -21,19 +21,19 @@ proc viewThenMore() =
     make(i)
   echo "after"
 
-proc nested() =
+func nested() =
   for i in 0 ..< 2:
     for j in 0 ..< 2:
       make(i + j)
       mkStr(j)
 
-proc whileLoop() =
+func whileLoop() =
   var i = 0
   while i < 2:
     inc i
     make(i)
 
-proc explicitDiscard() =
+func explicitDiscard() =
   for i in 0 ..< 2:
     discard make(i)
 

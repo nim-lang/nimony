@@ -137,7 +137,7 @@ proc say(n: int; s: string) =
     report[n].add s
     report[n].add "\n"
 
-proc containsText(hay: string; needle: string): bool =
+func containsText(hay: string; needle: string): bool =
   ## Whether `hay` holds `needle`.
   if needle.len == 0: return true
   var i = 0
@@ -151,7 +151,7 @@ proc containsText(hay: string; needle: string): bool =
     inc i
   result = false
 
-proc handshake(path: string; extra = ""): string =
+func handshake(path: string; extra = ""): string =
   ## A well-formed handshake request.
   result = "GET " & path & " HTTP/1.1\r\n"
   result.add "Host: x\r\n"
@@ -162,13 +162,13 @@ proc handshake(path: string; extra = ""): string =
   result.add extra
   result.add "\r\n"
 
-proc closePayload(code: int): string =
+func closePayload(code: int): string =
   ## The payload of a close frame with the code `code`.
   result = newString(2)
   result[0] = chr((code shr 8) and 0xFF)
   result[1] = chr(code and 0xFF)
 
-proc textFrame(payload: string): WsFrameSpec =
+func textFrame(payload: string): WsFrameSpec =
   ## A masked text frame.
   result = frame(payload = payload)
 

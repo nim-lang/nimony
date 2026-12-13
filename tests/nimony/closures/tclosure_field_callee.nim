@@ -11,7 +11,7 @@ type
 
 var total = 0
 
-proc register(d: var Dispatcher; h: proc (e: Event) {.closure.}) =
+func register(d: var Dispatcher; h: proc (e: Event) {.closure.}) =
   d.handlers.add Handler(handler: h)
 
 proc dispatch(d: Dispatcher; e: Event) =

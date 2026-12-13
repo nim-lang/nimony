@@ -20,12 +20,12 @@ type
 method draw(n: Base) {.base.} = discard
 method draw(n: Derived) = discard
 
-proc viaCompound(h: Holder): string =
+func viaCompound(h: Holder): string =
   # `h.item` is a compound operand -> trBaseobj mints a temp (the fixed path);
   # the downcast's own runtime check runs against that (registered) temp.
   Derived(h.item).text
 
-proc viaSymbol(b: Base): string =
+func viaSymbol(b: Base): string =
   # plain symbol operand -> UsesSelf path (must still work)
   Derived(b).text
 

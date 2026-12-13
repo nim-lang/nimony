@@ -5,24 +5,24 @@
 
 import std/syncio
 
-proc sumViaClosures(n: int): int =
+func sumViaClosures(n: int): int =
   result = 0
   for d in 0 ..< n:
     var v = d * 10
-    proc get(): int {.closure.} = v
+    func get(): int {.closure.} = v
     result += get()
 
 iterator twice(): int =
   yield 1
   yield 2
 
-proc perYieldCopies(): int =
+func perYieldCopies(): int =
   # Two yields: the body, closure included, is copied twice; each copy's
   # closure must see its own copy of `v`.
   result = 0
   for d in twice():
     var v = d * 100
-    proc get(): int {.closure.} = v
+    func get(): int {.closure.} = v
     result += get()
 
 echo sumViaClosures(4)
@@ -67,7 +67,7 @@ iterator counted(): Counted =
 proc sumCounted() =
   var total = 0
   for o in counted():
-    proc helper(x: int): int = x + 1
+    func helper(x: int): int = x + 1
     total += helper(o.v)
   echo total
 sumCounted()

@@ -4,7 +4,8 @@
 ##   - cbrt (f32): FreeBSD /usr/src/lib/msun/src/s_cbrtf.c
 ##   - cbrt (f64): core-math/src/binary64/cbrt/cbrt.c (Copyright (c) 2021-2022 Alexei Sibidanov)
 ##   - pow (f32): FreeBSD /usr/src/lib/msun/src/e_powf.c (Conversion to float by Ian Lance Taylor, Cygnus Support)
-##   - pow (f64): FreeBSD /usr/src/lib/msun/src/e_pow.c (Copyright (C) 2004 by Sun Microsystems, Inc.)
+##   - pow (f64): FreeBSD /usr/src/lib/msun/src/e_pow.c (Copyright (C) 2004 by Sun Microsystems, Inc.);
+##     its last step, 2^(y*log2(x)), follows musl src/math/pow.c (Copyright (c) 2018, Arm Limited; MIT)
 ##   - hypot (f32/f64): core-math (Copyright (c) 2022 Alexei Sibidanov)
 ##
 import std/math/common
@@ -219,6 +220,16 @@ func cbrt*(x: float64): float64 =
 #         arithmetic, where |y'|<=0.5.
 #      3. Return x**y = 2**n*exp(y'*log2)
 #
+# The f64 version leaves e_pow.c in two places. Step 3 splits y*log2(x) as
+# n + j/32 + q with |q| <= 1/64 and takes 2**(j/32) from a table, as musl's
+# pow.c does: exp(y'*log2) without a table cost up to 0.33 ulp on top of the
+# rounding. And an x in [1 - 2**-21, 1 + 2**-20) with |y| > 2**31 takes the
+# general path: e_pow.c has a short series for log2(x) there whose product
+# ivln2_h*t is not exact, which put the result off by hundreds of ulp (the
+# 636 ulp listed for the pow of OpenLibm and FreeBSD in Gladman, Innocente,
+# Mather and Zimmermann, "Accuracy of Mathematical Functions in Single,
+# Double, Double Extended, and Quadruple Precision", August 2025).
+#
 # Special cases:
 #      1.  (anything) ** 0  is 1
 #      2.  1 ** (anything)  is 1
@@ -284,21 +295,12 @@ const L3_F64 = 3.33333329818377432918e-01
 const L4_F64 = 2.72728123808534006489e-01
 const L5_F64 = 2.30660745775561754067e-01
 const L6_F64 = 2.06975017800338417784e-01
-const P1_F64 = 1.66666666666666019037e-01
-const P2_F64 = -2.77777777770155933842e-03
-const P3_F64 = 6.61375632143793436117e-05
-const P4_F64 = -1.65339022054652515390e-06
-const P5_F64 = 4.13813679705723846039e-08
 const LG2_F64 = 6.93147180559945286227e-01
 const LG2_H_F64 = 6.93147182464599609375e-01
 const LG2_L_F64 = -1.90465429995776804525e-09
-const OVT_F64 = 8.0085662595372944372e-017
 const CP_F64 = 9.61796693925975554329e-01
 const CP_H_F64 = 9.61796700954437255859e-01
 const CP_L_F64 = -7.02846165095275826516e-09
-const IVLN2_F64 = 1.44269504088896338700e+00
-const IVLN2_H_F64 = 1.44269502162933349609e+00
-const IVLN2_L_F64 = 1.92596299112661746887e-08
 
 func powScale32(x: float32, n: int32): float32 {.inline.} =
   ## Scale by 2^n, including subnormal results, as fdlibm's scalbnf does.
@@ -477,14 +479,98 @@ func powWithLowWord(x: float64, low: uint32): float64 {.inline.} =
 func powWithHighWord(x: float64, high: uint32): float64 {.inline.} =
   cast[float64]((cast[uint64](x) and 0xffffffff'u64) or (uint64(high) shl 32))
 
-func powScale64(x: float64, n: int32): float64 {.inline.} =
-  ## Scale by 2^n, including subnormal results, as fdlibm's scalbn does.
-  if n < -1022:
-    let scale = cast[float64]((n + 54 + 1023).uint64 shl 52)
-    return (x * scale) * cast[float64](0x3c90000000000000'u64) # 2^-54
-  if n > 1023:
-    return (x * 2.0) * cast[float64](0x7fe0000000000000'u64) # 2^1023
-  x * cast[float64]((n + 1023).uint64 shl 52)
+# 2^(j/32) = H[j] * (1 + T[j]) for j = 0 .. 31, as the pairs T[j] and the bits
+# of H[j] with j shl 47 taken off: adding (32*k + j) shl 47 to them sets the
+# exponent to k.
+const Exp2Tab: array[64, uint64] = [
+  0x0000000000000000'u64, 0x3FF0000000000000'u64,
+  0x3C8CD2523567F613'u64, 0x3FEFD9B0D3158574'u64,
+  0x3C979AA65D837B6D'u64, 0x3FEFB5586CF9890F'u64,
+  0xBC9556522A2FBD0E'u64, 0x3FEF9301D0125B51'u64,
+  0xBC801B15EAA59348'u64, 0x3FEF72B83C7D517B'u64,
+  0x3C9AECF73E3A2F60'u64, 0x3FEF54873168B9AA'u64,
+  0x3C968EFDE3A8A894'u64, 0x3FEF387A6E756238'u64,
+  0x3C82F7E16D09AB31'u64, 0x3FEF1E9DF51FDEE1'u64,
+  0x3C834D754DB0ABB6'u64, 0x3FEF06FE0A31B715'u64,
+  0xBC924AEDCC4B5068'u64, 0x3FEEF1A7373AA9CB'u64,
+  0x3C859F48A72A4C6D'u64, 0x3FEEDEA64C123422'u64,
+  0x3C4363ED60C2AC11'u64, 0x3FEECE086061892D'u64,
+  0x3C7690CEBB7AAFB0'u64, 0x3FEEBFDAD5362A27'u64,
+  0xBC78DEC6BD0F385F'u64, 0x3FEEB42B569D4F82'u64,
+  0x3C9063E1E21C5409'u64, 0x3FEEAB07DD485429'u64,
+  0xBC8C33C53BEF4DA8'u64, 0x3FEEA47EB03A5585'u64,
+  0xBC93B3EFBF5E2228'u64, 0x3FEEA09E667F3BCD'u64,
+  0xBC781F647E5A3ECF'u64, 0x3FEE9F75E8EC5F74'u64,
+  0xBC7B32DCB94DA51D'u64, 0x3FEEA11473EB0187'u64,
+  0xBC9369B6F13B3734'u64, 0x3FEEA589994CCE13'u64,
+  0x3C8DB72FC1F0EAB4'u64, 0x3FEEACE5422AA0DB'u64,
+  0xBC5DA9B88B6C1E29'u64, 0x3FEEB737B0CDC5E5'u64,
+  0x3C71AFFC2B91CE27'u64, 0x3FEEC49182A3F090'u64,
+  0xBC91BBD1D3BCBB15'u64, 0x3FEED503B23E255D'u64,
+  0x3C8C1A7792CB3387'u64, 0x3FEEE89F995AD3AD'u64,
+  0xBC68D6F438AD9334'u64, 0x3FEEFF76F2FB5E47'u64,
+  0x3C736EAE30AF0CB3'u64, 0x3FEF199BDD85529C'u64,
+  0x3C676B2C6C921968'u64, 0x3FEF3720DCEF9069'u64,
+  0x3C74A385A63D07A7'u64, 0x3FEF5818DCFBA487'u64,
+  0xBC82D52107B43E1F'u64, 0x3FEF7C97337B9B5F'u64,
+  0xBC8FF7128FD391F0'u64, 0x3FEFA4AFA2A490DA'u64,
+  0x3C8A64A931D185EE'u64, 0x3FEFD0765B6E4540'u64
+]
+const E2_F64 = 0.5   # 1/2!
+const E3_F64 = 0.16666666666666666   # 1/3!
+const E4_F64 = 0.041666666666666664   # 1/4!
+const E5_F64 = 0.008333333333333333   # 1/5!
+const E6_F64 = 0.001388888888888889   # 1/6!
+const E7_F64 = 0.0001984126984126984   # 1/7!
+
+func powExp2Special(tmp: float64; sbits: uint64; big: bool): float64 =
+  ## scale*(1+tmp) for a result near or beyond the ends of the range;
+  ## `specialcase` of musl's pow.c.
+  if big:
+    let scale = cast[float64](sbits - (1009'u64 shl 52))
+    return cast[float64](0x7F00000000000000'u64) * (scale + scale * tmp)   # 2^1009
+  let low = sbits + (1022'u64 shl 52)
+  let scale = cast[float64](low)
+  var y = scale + scale * tmp
+  if abs(y) < 1.0:
+    # Round y at the precision of the subnormal result before scaling it
+    # down, so that it is rounded once.
+    let one = if y < 0.0: -1.0 else: 1.0
+    var lo = scale - y + scale * tmp
+    let hi = one + y
+    lo = one - hi + y + lo
+    y = (hi + lo) - one
+    if y == 0.0:   # keep the sign of a zero
+      y = cast[float64](low and 0x8000000000000000'u64)
+  cast[float64](0x0010000000000000'u64) * y   # 2^-1022
+
+func powExp2(pH, pL, sn: float64): float64 {.inline.} =
+  ## sn * 2^(pH + pL) for sn = 1 or -1, |pL| much smaller than |pH|.
+  let z = pL + pH
+  if not (abs(z) < 1100.0):
+    return if z > 0.0: sn * HUGE_F64 * HUGE_F64 else: sn * TINY_F64 * TINY_F64
+  # z = k + j/32 + q with |q| <= 1/64; ki = 32*k + j. The conversion truncates,
+  # so the offset makes it round to nearest without a branch on the sign.
+  let ki = int32(z * 32.0 + 35200.5) - 35200'i32
+  let qH = pH - float64(ki) * 0.03125   # exact
+  # r = q * ln2 in two pieces.
+  let t = powWithLowWord(pL + qH, 0'u32)
+  let u = t * LG2_H_F64
+  let v = (pL - (t - qH)) * LG2_F64 + t * LG2_L_F64
+  let r = u + v
+  let r2 = r * r
+  let j = int(ki and 31'i32)
+  # 2^z = scale * (1 + tmp), scale = sn * 2^k * H[j], tmp = T[j] + exp(r) - 1.
+  let tmp = cast[float64](Exp2Tab[2 * j]) + v + u +
+    r2 * ((E2_F64 + r * E3_F64) + r2 * ((E4_F64 + r * E5_F64) + r2 * (E6_F64 + r * E7_F64)))
+  let sbits = Exp2Tab[2 * j + 1] + (cast[uint64](int64(ki)) shl 47) +
+    (cast[uint64](sn) and 0x8000000000000000'u64)
+  if ki < -30720'i32 or ki >= 32736'i32:
+    # k > 1022, or k < -960: from about k = -1015 down `scale * tmp` is
+    # subnormal and loses bits that count; -960 leaves a margin.
+    return powExp2Special(tmp, sbits, ki > 0'i32)
+  let scale = cast[float64](sbits)
+  scale + scale * tmp
 
 func pow*(x, y: float64): float64 =
   ## Port of FreeBSD msun e_pow.c (fdlibm).
@@ -553,22 +639,10 @@ func pow*(x, y: float64): float64 =
     if yisint == 0: return (x - x) / (x - x)
     if yisint == 1: sn = -1.0
 
-  if iy > 0x41e00000'i32:
-    if iy > 0x43f00000'i32:
-      if ix <= 0x3fefffff'i32:
-        return if hy < 0: HUGE_F64 * HUGE_F64 else: TINY_F64 * TINY_F64
-      if ix >= 0x3ff00000'i32:
-        return if hy > 0: HUGE_F64 * HUGE_F64 else: TINY_F64 * TINY_F64
-    if ix < 0x3fefffff'i32:
-      return if hy < 0: sn * HUGE_F64 * HUGE_F64 else: sn * TINY_F64 * TINY_F64
-    if ix > 0x3ff00000'i32:
-      return if hy > 0: sn * HUGE_F64 * HUGE_F64 else: sn * TINY_F64 * TINY_F64
-    let t = ax - 1.0
-    let w = (t * t) * (0.5 - t * (0.3333333333333333333333 - t * 0.25))
-    let u = IVLN2_H_F64 * t
-    let v = t * IVLN2_L_F64 - w * IVLN2_F64
-    t1 = powWithLowWord(u + v, 0'u32)
-    t2 = v - (t1 - u)
+  if iy > 0x41e00000'i32 and (iy > 0x43f00000'i32 or ix < 0x3fefffff'i32 or ix > 0x3ff00000'i32):
+    # |y| > 2^31 and x is not within 2^-20 of 1, or |y| > 2^64: overflow or
+    # underflow. The x that are left take the general path (see above).
+    return if (ix < 0x3ff00000'i32) == (hy < 0): sn * HUGE_F64 * HUGE_F64 else: sn * TINY_F64 * TINY_F64
   else:
     var n: int32 = 0
     if ix < 0x00100000'i32:
@@ -616,46 +690,8 @@ func pow*(x, y: float64): float64 =
 
   let y1 = powWithLowWord(y, 0'u32)
   let pL = (y - y1) * t1 + y * t2
-  var pH = y1 * t1
-  let z = pL + pH
-  var jWord = cast[int32](powHighWord(z))
-  let iWord = cast[int32](powLowWord(z))
-
-  if jWord >= 0x40900000'i32:
-    if ((jWord - 0x40900000'i32) or iWord) != 0: return sn * HUGE_F64 * HUGE_F64
-    if pL + OVT_F64 > z - pH: return sn * HUGE_F64 * HUGE_F64
-  elif (jWord and 0x7fffffff'i32) >= 0x4090cc00'i32:
-    if ((cast[uint32](jWord) - 0xc090cc00'u32) or cast[uint32](iWord)) != 0'u32:
-      return sn * TINY_F64 * TINY_F64
-    if pL <= z - pH: return sn * TINY_F64 * TINY_F64
-
-  let iz = jWord and 0x7fffffff'i32
-  k = (iz shr 20) - 0x3ff
-  var n: int32 = 0
-  if iz > 0x3fe00000'i32:
-    n = jWord + (0x00100000'i32 shr (k + 1))
-    k = ((n and 0x7fffffff'i32) shr 20) - 0x3ff
-    let t = cast[float64](uint64(cast[uint32](n and not (0x000fffff'i32 shr k))) shl 32)
-    n = ((n and 0x000fffff'i32) or 0x00100000'i32) shr (20 - k)
-    if jWord < 0: n = -n
-    pH -= t
-
-  let t = powWithLowWord(pL + pH, 0'u32)
-  let u = t * LG2_H_F64
-  let v = (pL - (t - pH)) * LG2_F64 + t * LG2_L_F64
-  var z2 = u + v
-  let w = v - (z2 - u)
-  let tSquare = z2 * z2
-  let tPoly = z2 - tSquare * (P1_F64 + tSquare * (P2_F64 + tSquare * (P3_F64 + tSquare * (P4_F64 + tSquare * P5_F64))))
-  let r = (z2 * tPoly) / (tPoly - 2.0) - (w + z2 * w)
-  z2 = 1.0 - (r - z2)
-  jWord = cast[int32](powHighWord(z2))
-  jWord += n shl 20
-  if (jWord shr 20) <= 0:
-    z2 = powScale64(z2, n)
-  else:
-    z2 = powWithHighWord(z2, cast[uint32](jWord))
-  sn * z2
+  let pH = y1 * t1
+  powExp2(pH, pL, sn)
 
 # ============================================================================
 # HYPOT Implementation

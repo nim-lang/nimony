@@ -34,10 +34,10 @@ proc buildCandidate(c: var Ctx; key: string; src: TokenBuf; symbol: SymId): FnLi
   let typ = typeToCursorLike(c, key, src)
   result = FnLike(kind: 0, sym: symbol, typ: typ, flag: false)
 
-proc createMatch(): MatchLike =
+func createMatch(): MatchLike =
   MatchLike(fn: FnLike(kind: 0, sym: default(SymId), flag: false), note: -1)
 
-proc setFn(m: var MatchLike; fn: FnLike) =
+func setFn(m: var MatchLike; fn: FnLike) =
   m.fn = fn
 
 proc resolveLike(c: var Ctx) =

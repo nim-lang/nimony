@@ -1,6 +1,6 @@
 import std/[assertions, sequtils, syncio]
 
-proc main =
+func main =
   # ascending exclusive: [a, b)
   assert toSeq(3 ..< 7) == @[3, 4, 5, 6]
   assert toSeq(7 ..< 3) == @[]

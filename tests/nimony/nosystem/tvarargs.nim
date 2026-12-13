@@ -25,8 +25,8 @@ type
 
 var stdout: File
 
-proc write(f: var File; c: char) = discard
-proc write(f: var File; s: string) = discard
+func write(f: var File; c: char) = discard
+func write(f: var File; s: string) = discard
 
 write stdout, '\n'
 

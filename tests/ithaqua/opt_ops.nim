@@ -1,8 +1,8 @@
 import std/[syncio, options]
 
-proc double(x: int): int = x * 2
-proc isPositive(x: int): bool = x > 0
-proc halveIfEven(x: int): Option[int] =
+func double(x: int): int = x * 2
+func isPositive(x: int): bool = x > 0
+func halveIfEven(x: int): Option[int] =
   if x mod 2 == 0: some(x div 2) else: none[int]()
 
 let a = some(21)

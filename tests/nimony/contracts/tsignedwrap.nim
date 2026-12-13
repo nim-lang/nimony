@@ -4,33 +4,33 @@
 # `tests/nimony/errmsgs/tsignedwrap.nim`.
 import std/syncio
 
-proc add8(a, b: int8): int8 = a + b
-proc sub16(a, b: int16): int16 = a - b
-proc mul32(a, b: int32): int32 = a * b
-proc add64(a, b: int): int = a + b
-proc neg64(a: int): int = -a
+func add8(a, b: int8): int8 = a + b
+func sub16(a, b: int16): int16 = a - b
+func mul32(a, b: int32): int32 = a * b
+func add64(a, b: int): int = a + b
+func neg64(a: int): int = -a
 
-proc sum8(a, b: int8): int =
+func sum8(a, b: int8): int =
   # bounded operands: the sum fits
   result = 0
   if a >= 0 and a < 64 and b >= 0 and b < 64:
     {.assert: a + b >= 0.}
     result = int(a + b)
 
-proc ltGuard(i, n: int): int =
+func ltGuard(i, n: int): int =
   # `i < n - 1`, the form of `i + 1 < n` that cannot wrap where `n > 0`
   result = 0
   if i >= 0 and n > 0 and i < n - 1:
     {.assert: i + 1 < n.}
     result = 1
 
-proc lenGuard(s: string; i: int): int =
+func lenGuard(s: string; i: int): int =
   # `i + 1 <= s.len` is exact once `i < s.len`: a `len` is below `high(int)`
   result = 0
   if i >= 0 and i < s.len and i + 1 <= s.len:
     result = ord(s[i])
 
-proc counter(s: string): int =
+func counter(s: string): int =
   # `inc i` under `i < s.len` cannot wrap, so `i` stays non-negative
   var i = 0
   result = 0

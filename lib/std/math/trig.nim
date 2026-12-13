@@ -428,8 +428,13 @@ func reduceQuarter(x: float64): tuple[n: int, y0, y1: float64] {.inline.} =
   # the biased sum hold n (two's complement), the unbiased sum holds it as a
   # float. Exact for |n| < 2^31.
   let t = x * TWO_OVER_PI + ROUND_MAGIC
-  let nf = t - ROUND_MAGIC
-  let n = int(cast[int32](cast[uint32](cast[uint64](t))))
+  when defined(i386):
+    # x87 keeps `t` at 80 bits, so `t - ROUND_MAGIC` would not be rounded.
+    let n = int(cast[int32](cast[uint32](cast[uint64](t))))
+    let nf = float64(n)
+  else:
+    let nf = t - ROUND_MAGIC
+    let n = int(cast[int32](cast[uint32](cast[uint64](t))))
   # r = x - nf*PIO2_A exactly (both products and the subtraction, since the
   # pieces carry <= 26 significant bits and the result stays within 2.1).
   var y = x - nf * PIO2_A

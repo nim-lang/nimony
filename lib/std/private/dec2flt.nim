@@ -966,7 +966,7 @@ func scanSpecial(s: openArray[char]; isNan, negative: var bool): int =
 
 # ── Eisel–Lemire ──────────────────────────────────────────────────────────
 
-proc clz64(x: uint64): int32 {.intrinsic: "Clz", noSideEffect.}
+func clz64(x: uint64): int32 {.intrinsic: "Clz".}
 
 func leadingZeros(x: uint64): int =
   ## For x != 0 (the portable `Clz` intrinsic is undefined at 0).
@@ -1355,7 +1355,7 @@ func fastPath64(n: Number; value: var float64): bool =
     else:
       # Disguised: 123e30 is 123000000000000e22.
       let pow = IntPow10[n.exponent - MaxExpFastPath64]
-      if n.mantissa <= MaxMantissaFastPath64 div pow:
+      if pow > 0'u64 and n.mantissa <= MaxMantissaFastPath64 div pow:
         value = float64(n.mantissa * pow) * Pow10F64[MaxExpFastPath64]
         result = true
 
@@ -1371,7 +1371,7 @@ func fastPath32(n: Number; value: var float32): bool =
       result = true
     else:
       let pow = IntPow10[n.exponent - MaxExpFastPath32]
-      if n.mantissa <= MaxMantissaFastPath32 div pow:
+      if pow > 0'u64 and n.mantissa <= MaxMantissaFastPath32 div pow:
         value = float32(n.mantissa * pow) * Pow10F32[MaxExpFastPath32]
         result = true
 

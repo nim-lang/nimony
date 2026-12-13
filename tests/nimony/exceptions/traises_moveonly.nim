@@ -9,10 +9,10 @@ type
 
 proc `=destroy`(r: Res) {.sideEffect.} =
   if r.fd >= 0: echo "close ", r.fd
-proc `=wasMoved`(r: var Res) = r.fd = -1
+func `=wasMoved`(r: var Res) = r.fd = -1
 proc `=copy`(dest: var Res; src: Res) {.error.}
 
-proc make(fail: bool): Res {.raises.} =
+func make(fail: bool): Res {.raises.} =
   result = Res(fd: 3)
   if fail: raise IOError
 

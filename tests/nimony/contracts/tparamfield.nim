@@ -20,22 +20,22 @@ type
     a, b: int
     c: T
 
-proc sum(b: Big): int = b.a + b.b
-proc plusOne(b: Big): int = b.b + 1
-proc onePlus(b: Big): int = 1 + b.b
-proc sumA(a: Big): int = a.a + a.b
-proc twiceA(b: Big): int = b.a + b.a
-proc cmp(b: Big): bool = b.b > b.a
-proc plain(b: Big): int = b.b
-proc refSum(b: RBig): int = b.a + b.b
-proc ptrSum(b: PBig): int = b.a + b.b
-proc nested(b: Deep): int = b.b.b.b + 1
-proc tup(b: tuple[a, b: int]): int = b.a + b.b
-proc ctor(b: int): int = Big(a: 2, b: b).b + 1
-proc req(b: Big; i: int): int {.requires: i < b.b.} = b.a + i
-proc ens(b: Big): int {.ensures: result == b.b.} = b.b
+func sum(b: Big): int = b.a + b.b
+func plusOne(b: Big): int = b.b + 1
+func onePlus(b: Big): int = 1 + b.b
+func sumA(a: Big): int = a.a + a.b
+func twiceA(b: Big): int = b.a + b.a
+func cmp(b: Big): bool = b.b > b.a
+func plain(b: Big): int = b.b
+func refSum(b: RBig): int = b.a + b.b
+func ptrSum(b: PBig): int = b.a + b.b
+func nested(b: Deep): int = b.b.b.b + 1
+func tup(b: tuple[a, b: int]): int = b.a + b.b
+func ctor(b: int): int = Big(a: 2, b: b).b + 1
+func req(b: Big; i: int): int {.requires: i < b.b.} = b.a + i
+func ens(b: Big): int {.ensures: result == b.b.} = b.b
 proc gen[T](b: G[T]): int = b.a + b.b
-proc caller(b: Outer): int = sum(b.b) + 1
+func caller(b: Outer): int = sum(b.b) + 1
 template tsum(x: Big): int = x.a + x.b
 
 var x = Big(a: 1, b: 2)

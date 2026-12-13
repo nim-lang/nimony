@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_string.nim(11, 5) Error: cannot mutate `s` other than element-wise, through built-in indexing or a `.linear` accessor: `s` is shared by the chunks of a `||<` loop over `i`

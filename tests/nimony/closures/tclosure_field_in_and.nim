@@ -33,7 +33,7 @@ proc callsFieldInAnd(b: B, guard: int): int =
 
 proc main =
   let t = 1
-  let b = B(h: proc(): bool {.closure.} = t >= 0)
+  let b = B(h: func(): bool {.closure.} = t >= 0)
   assert callsFieldInAnd(b, 0) == 1
   assert callsFieldInAnd(b, -1) == 0
   echo "ok"

@@ -57,7 +57,7 @@ proc chkSameExpr(a: int64; b: uint64) =
   note int64(b mod 10'u64 == b mod ud10)
   note int64(a div 7 + a mod 7)
 
-proc next(seed: var uint64): uint64 =
+func next(seed: var uint64): uint64 =
   seed = seed xor (seed shl 13)
   seed = seed xor (seed shr 7)
   seed = seed xor (seed shl 17)

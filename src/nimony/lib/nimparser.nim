@@ -67,3 +67,15 @@ proc parseExpr*(code: string; info = NoLineInfo): NifCursor =
   ## `code` as exactly one expression, every node positioned at `info`. Like
   ## `parseStmt`, an error comes back as an error tree.
   parseNim(code, info, true)
+
+proc parseExprSnippet*(code: string; err: var string): NifCursor =
+  ## Like `parseExpr`, but a syntax error is reported in `err` instead of as an
+  ## error tree, and the nodes keep the positions the parser recorded. The
+  ## returned cursor owns its buffer, so it stays valid after this proc returns.
+  var dest = createTree()
+  var tree = parseSnippet(code, true, dest.pool, dest.tags, err)
+  if err.len == 0:
+    var t = tree
+    result = beginRead(t)
+  else:
+    result = NifCursor()

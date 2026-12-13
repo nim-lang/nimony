@@ -17,9 +17,9 @@ type
     of ka: p: string
     of kb: q: int
 
-proc mkChild(x: string): CaseChild = CaseChild(k: ka, s: x, w: 8)
-proc mkGrand(): CaseGrand = CaseGrand(k: kb, n: 7, w: 8, g: 9)
-proc mkTwo(): TwoCases = TwoCases(k: kb, n: 7, j: ka, p: "p")
+func mkChild(x: string): CaseChild = CaseChild(k: ka, s: x, w: 8)
+func mkGrand(): CaseGrand = CaseGrand(k: kb, n: 7, w: 8, g: 9)
+func mkTwo(): TwoCases = TwoCases(k: kb, n: 7, j: ka, p: "p")
 
 let c = mkChild("s")
 echo c.s, c.w

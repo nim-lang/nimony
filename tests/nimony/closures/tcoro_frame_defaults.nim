@@ -24,13 +24,13 @@
 
 import std / syncio
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
-proc scratch(buf: var array[8, char]; n: int): var openArray[char] =
+func scratch(buf: var array[8, char]; n: int): var openArray[char] =
   ## The `std/socket` shape: a staging area handed out as a writable view.
   toOpenArray(buf, 0, n - 1)
 
-proc fill(dest: var openArray[char]; c: char): int =
+func fill(dest: var openArray[char]; c: char): int =
   for i in 0..<dest.len: dest[i] = c
   result = dest.len
 

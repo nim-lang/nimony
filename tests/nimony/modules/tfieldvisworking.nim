@@ -17,7 +17,7 @@ template resem() =
 resem()
 
 proc scope() =
-  let differentGeneric = createGeneric[float](123)
+  let differentGeneric {.used.} = createGeneric[float](123)
 
 # `{.dirty.}` template touching a private field, expanded inside a generic of
 # the owner module and instantiated HERE. Legitimate: the code was written in

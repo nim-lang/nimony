@@ -4,9 +4,9 @@ import std/syncio
 # and the code reaches the handler as `e = canRaise; jmp exlab`. Copy
 # propagation must not turn `e` in the handler into a temp that is out of scope.
 
-proc f() {.raises, noinline.} = raise IOError
+func f() {.raises, noinline.} = raise IOError
 
-proc run(): ErrorCode =
+func run(): ErrorCode =
   result = Success
   try: f()
   except ErrorCode as e: result = e

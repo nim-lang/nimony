@@ -122,11 +122,11 @@ proc rawInsert(c: var CritBitTree[void], key: string): Node[void] =
       return leaf
   while (newOtherBits and (newOtherBits-1)) != 0:
     newOtherBits = newOtherBits and (newOtherBits-1)
-  newOtherBits = newOtherBits xor 255
+  newOtherBits = (newOtherBits xor 255) and 255
   let ch = byteAt(leaf.key, newByte)
   let dir = ((1 + (ord(ch) or newOtherBits)) shr 8) and 1
 
-  assert newOtherBits >= 0 and newOtherBits <= 255
+  {.assert: newOtherBits >= 0 and newOtherBits <= 255.}
   let newLeaf = Node[void](isLeaf: true, key: key)
   let inner = Node[void](isLeaf: false, byte: newByte,
                          otherBits: chr(newOtherBits), child: [nil, nil])
@@ -198,11 +198,11 @@ proc rawInsert[T: not void and HasDefault](c: var CritBitTree[T], key: string): 
       return leaf
   while (newOtherBits and (newOtherBits-1)) != 0:
     newOtherBits = newOtherBits and (newOtherBits-1)
-  newOtherBits = newOtherBits xor 255
+  newOtherBits = (newOtherBits xor 255) and 255
   let ch = byteAt(leaf.key, newByte)
   let dir = ((1 + (ord(ch) or newOtherBits)) shr 8) and 1
 
-  assert newOtherBits >= 0 and newOtherBits <= 255
+  {.assert: newOtherBits >= 0 and newOtherBits <= 255.}
   let newLeaf = Node[T](isLeaf: true, key: key)
   let inner = Node[T](isLeaf: false, byte: newByte,
                       otherBits: chr(newOtherBits), child: [nil, nil])

@@ -27,7 +27,7 @@ proc `<=`*(x, y: int): bool {.magic: "LeI".}
 type
   VarId* = distinct int
 
-proc `+`*(x, y: VarId): VarId {.borrow.}
+func `+`*(x, y: VarId): VarId {.borrow.}
 # Implementation: Generate a body for this proc in phase 3.
 # The body is a single call of the current proc name, converted
 # to the distinct type, if the return type is one. The type could also

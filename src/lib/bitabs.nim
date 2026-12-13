@@ -24,7 +24,7 @@ type
 
 func initBiTable*[Id, T](): BiTable[Id, T] = BiTable[Id, T](vals: @[], keys: @[])
 
-proc nextTry(h, maxHash: Hash): Hash {.inline.} =
+func nextTry(h, maxHash: Hash): Hash {.inline.} =
   result = (h + 1) and maxHash
 
 template maxHash(t): untyped = high(t.keys).Hash
@@ -32,7 +32,7 @@ template isFilled(x: untyped): bool = x.uint32 > 0'u32
 
 func len*[Id, T](t: BiTable[Id, T]): int = t.vals.len
 
-proc mustRehash(length, counter: int): bool {.inline.} =
+func mustRehash(length, counter: int): bool {.inline.} =
   assert(length > counter)
   result = (length < counter div 2 + counter) or (length - counter < 4)
 

@@ -1,1 +1,1 @@
-proc aliased*(): int = 7
+func aliased*(): int = 7

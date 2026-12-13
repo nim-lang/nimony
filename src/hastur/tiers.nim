@@ -41,7 +41,6 @@ const BootstrapModules = [
   # Tier 12 tips still present after later tiers added.
   "src/nimony/semborrow.nim",
   "src/nimony/semuntyped.nim",
-  "src/nimony/enumtostr.nim",
   "src/nimony/derefs.nim",
 
   # Tier 13 tips still present after later tiers added.
@@ -81,12 +80,14 @@ const BootstrapModules = [
 ]
 
 const SiblingBootstrapModules = [
-  # The native code generator and its assembler/linker, from the sibling
-  # `../nativenif` checkout (see `deps.nim`). Host-Nim-built for everything else
-  # hastur does, so nothing would notice them stop compiling with nimony. Walked
-  # only when the checkout is there, like every other use of it.
+  # The native code generator and its assembler/linker, and the GPU code
+  # generator, from the sibling `../nativenif` checkout (see `deps.nim`).
+  # Host-Nim-built for everything else hastur does, so nothing would notice
+  # them stop compiling with nimony. Walked only when the checkout is there,
+  # like every other use of it.
   NativenifDir & "/src/arkham/arkham.nim",
   NativenifDir & "/src/nifasm/nifasm.nim",
+  NativenifDir & "/src/ghast/ghast.nim",
 ]
 
 # Modules whose `isMainModule` block should also be executed after compilation.

@@ -4,4 +4,4 @@ type
     i*: int
     s*: string
 
-proc mkListeners*(): seq[Listener] = @[Listener(i: 7, s: "first")]
+func mkListeners*(): seq[Listener] = @[Listener(i: 7, s: "first")]

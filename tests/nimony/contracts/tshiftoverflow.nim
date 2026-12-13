@@ -7,13 +7,13 @@
 # and the proc still computes what it says.
 import std/syncio
 
-proc yearsBetween(ay, am, by, bm: int): int =
+func yearsBetween(ay, am, by, bm: int): int =
   if by < ay: return 0
   result = by - ay
   if bm < am:
     result = result - 1
 
-proc countdown(ay, by: int): int =
+func countdown(ay, by: int): int =
   if by < ay: return 0
   var r = by - ay
   r = r - 1

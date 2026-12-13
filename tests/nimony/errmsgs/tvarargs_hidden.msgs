@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tvarargs_hidden.nim(3, 11) Error: undeclared identifier: vanon

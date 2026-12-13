@@ -6,9 +6,9 @@
 
 import std/syncio
 
-proc createCounter(): (proc(): int {.closure.}) =
+func createCounter(): (proc(): int {.closure.}) =
   var count = 0
-  result = proc(): int =
+  result = func(): int =
     inc count
     return count
 
@@ -17,8 +17,8 @@ echo counter() # 1
 echo counter() # 2
 echo counter() # 3
 
-proc createAdder(x: int): (proc(y: int): int {.closure.}) =
-  result = proc(y: int): int =
+func createAdder(x: int): (proc(y: int): int {.closure.}) =
+  result = func(y: int): int =
     return x + y
 
 let add5 = createAdder(5)
@@ -26,9 +26,9 @@ let add10 = createAdder(10)
 echo add5(3)  # 8
 echo add10(3) # 13
 
-proc createAccumulator(): (proc(x: int): int {.closure.}) =
+func createAccumulator(): (proc(x: int): int {.closure.}) =
   var total = 0
-  result = proc(x: int): int =
+  result = func(x: int): int =
     total += x
     return total
 

@@ -15,11 +15,11 @@ type
   Sub = ref object of Base
     xs: seq[int]
 
-proc f(b: Base): bool =
+func f(b: Base): bool =
   var p = b
   p.kind == 1 and Sub(p).xs.len > 0
 
-proc main =
+func main =
   let s = Sub(kind: 1, xs: @[1, 2, 3])
   assert f(s)
 

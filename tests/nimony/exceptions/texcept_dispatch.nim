@@ -8,11 +8,11 @@ type
   ParseError = ref object of Exception
   OtherError = ref object of Exception
 
-proc leaf() {.raises: ParseError.} = raise ParseError(msg: "bad")
-proc lookupRef(): int {.raises: ParseError.} = raise ParseError(msg: "from ref")
+func leaf() {.raises: ParseError.} = raise ParseError(msg: "bad")
+func lookupRef(): int {.raises: ParseError.} = raise ParseError(msg: "from ref")
 
 # #2678: every raise is caught, so a non-raising routine needs no way out.
-proc run(): string =
+func run(): string =
   result = "none"
   try: leaf()
   except OtherError: result = "other"
@@ -32,7 +32,7 @@ proc mixed() =
 mixed()
 
 # A code passes a `try` with only `ref` arms unchanged ...
-proc passThrough(t: Table[string, int]): int {.raises.} =
+func passThrough(t: Table[string, int]): int {.raises.} =
   try:
     result = t["missing"]
   except ParseError:
@@ -42,7 +42,7 @@ try: discard passThrough(initTable[string, int]())
 except ErrorCode as c: echo "passed on: ", c
 
 # ... and a bare `raise` re-raises the code it caught, not `Failure`.
-proc reraise() {.raises.} =
+func reraise() {.raises.} =
   try:
     raise IOError
   except ErrorCode:
@@ -52,14 +52,14 @@ try: reraise()
 except ErrorCode as c: echo "re-raised: ", c
 
 # The dispatcher of a `try` expression yields the value of the arm it takes.
-proc refOrValue(x: int): int {.raises: ParseError.} =
+func refOrValue(x: int): int {.raises: ParseError.} =
   if x == 0: raise ParseError(msg: "zero")
   result = x
 
-proc catchAll(v: int): int =
+func catchAll(v: int): int =
   result = (try: refOrValue(v) except: v + 3)
 
-proc typedArms(v: int): string {.raises: ParseError.} =
+func typedArms(v: int): string {.raises: ParseError.} =
   let s = try: $refOrValue(v)
           except OtherError: "other"
           except ParseError as e:
@@ -68,7 +68,7 @@ proc typedArms(v: int): string {.raises: ParseError.} =
   result = s
 
 # Every raise is caught (#2678): the last typed arm takes what is left.
-proc onlyArm(v: int): int =
+func onlyArm(v: int): int =
   result = (try: refOrValue(v) except ParseError as e: e.msg.len)
 
 proc main() {.raises: ParseError.} =

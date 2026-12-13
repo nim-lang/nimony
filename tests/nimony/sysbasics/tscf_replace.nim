@@ -1,4 +1,4 @@
 #? replace("foo", "bar")
 
-proc bar() = discard
+func bar() = discard
 foo()

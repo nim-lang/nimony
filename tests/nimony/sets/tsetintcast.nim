@@ -12,8 +12,8 @@ type
   Small = enum
     X, Y, Z
 
-proc toNum(f: MyFlags): int = cast[cint](f)
-proc toFlags(v: int): MyFlags = cast[MyFlags](v)
+func toNum(f: MyFlags): int = cast[cint](f)
+func toFlags(v: int): MyFlags = cast[MyFlags](v)
 
 assert toNum({}) == 0
 assert toNum({A}) == 1

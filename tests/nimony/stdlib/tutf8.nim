@@ -27,7 +27,7 @@ check ConstValid
 check ConstInvalid
 check ConstIncomplete == 3
 
-proc checkUtf8(s: string; expected: int) =
+func checkUtf8(s: string; expected: int) =
   check validateUtf8(s) == expected
   check validateUtf8(toOpenArray(s, 0, s.len - 1)) == expected
 

@@ -1,4 +1,4 @@
 import mrefbound1
 
-proc makeTree*(): Tree = newTree(3)
-proc makeNode*(): Node = newNode(4)
+func makeTree*(): Tree = newTree(3)
+func makeNode*(): Node = newNode(4)

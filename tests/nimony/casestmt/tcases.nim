@@ -17,7 +17,7 @@ proc classify1(s: string) {.requires: s.len > 0.} =
 classify1("9123345")
 
 block:
-  proc foo(x: int): string =
+  func foo(x: int): string =
     case x
     of 1: "digit"
     else: "number"
@@ -62,7 +62,7 @@ block:
   assert branch == 1
 
 
-proc hoo =
+func hoo =
   var x = 'a'
   var branch = 0
   case x
@@ -75,7 +75,7 @@ hoo()
 
 # an int literal labels a range of a narrow int type (nimony-bugs-llms#215)
 type R8 = range[0'i8 .. 100'i8]
-proc caseR8(r: R8): int =
+func caseR8(r: R8): int =
   case r
   of 5: 1
   of 6..7: 2
@@ -85,7 +85,7 @@ assert caseR8(R8(7)) == 2
 assert caseR8(R8(9)) == 0
 
 # a float selector (nimony-bugs-llms#205)
-proc caseF(x: float): string =
+func caseF(x: float): string =
   case x
   of 1.5: "a"
   of 2.5, 3: "b"

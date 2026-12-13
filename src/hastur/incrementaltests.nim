@@ -4,6 +4,7 @@
 import std / [syncio, os, osproc, strutils, times, algorithm, sequtils]
 
 import context
+import ".." / gear2 / modnames
 
 # ---- Incremental-build regression test ------------------------------------
 # `nifmake --report` prints a machine-readable summary of which commands
@@ -118,12 +119,12 @@ proc incrementalTests*() =
       expect reportField(r[1], "total") == 0,
              "noop: backend re-ran " & $reportField(r[1], "total") & " commands"
 
-  # Phase 3: touch (no content change). Only interface files are written
-  # unchanged-is-untouched (doc/internals/ic.md), so the touched module's own
-  # chain runs once — sem, hexer, emit, codegen, C compiler, link — and its
-  # `.s.idx.nif`/`.c.idx.nif` spare every other module. A second build has
-  # nothing to do: a node that ran is up to date even when its output came
-  # out the same.
+  # Phase 3: touch (no content change). The touched module's own chain runs
+  # once — sem, hexer, emit, codegen — and its `.s.idx.nif`/`.c.idx.nif`
+  # spare every other module. Its `.c` comes out byte for byte the same, so
+  # lengc leaves it alone and neither the C compiler nor the link runs
+  # (doc/internals/ic.md, rule 1). A second build has nothing to do: a node
+  # that ran is up to date even when its output came out the same.
   block:
     setLastModificationTime(src, getTime())
     var r = run("touch")
@@ -132,8 +133,8 @@ proc incrementalTests*() =
              "touch: nimsem ran " & $reportField(r[0], "nimsem") & " times (expected 1)"
       expect reportField(r[1], "lengc") == 1,
              "touch: lengc ran " & $reportField(r[1], "lengc") & " times (expected 1)"
-      expect reportField(r[1], "cc") == 1,
-             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 1)"
+      expect reportField(r[1], "cc") == 0,
+             "touch: cc ran " & $reportField(r[1], "cc") & " times (expected 0)"
     r = run("touch-settle")
     if r.len == 2:
       expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
@@ -196,6 +197,26 @@ proc incrementalTests*() =
 
   restoreSources()
   discard run("body-dep-settle")
+
+  # Phase 5b2: edit a long string literal in an imported proc's body. The
+  # literal is a program-wide constant, so the callee's Leng interface changes
+  # and every module's lengc runs; only the callee's `.c` comes out
+  # different, and only it is compiled again (nim-lang/nimony#3408).
+  block:
+    writeFile(dep, originalDep.replace("greetings from inlinedep",
+                                       "greetings from the edited inlinedep"))
+    let r = run("literal-dep")
+    if r.len == 2:
+      expect reportField(r[1], "lengc") >= 2,
+             "literal-dep: lengc ran " & $reportField(r[1], "lengc") &
+             " times (expected every module's)"
+      expect reportField(r[1], "cc") == 1,
+             "literal-dep: cc ran " & $reportField(r[1], "cc") & " times (expected 1)"
+    expect lastOutput.contains("the edited inlinedep"),
+           "literal-dep: ran a stale literal"
+
+  restoreSources()
+  discard run("literal-dep-settle")
 
   # Phase 5c: edit the body of an imported generic proc. The importer
   # instantiates it from that body, so the callee's interface checksum covers
@@ -439,7 +460,8 @@ proc incrementalTests*() =
   # stdlib failed every evaluation ("cannot evaluate expression at compile
   # time") until the nimcache was wiped. The program now imports it, so it is
   # rebuilt when stale like every other module; a second evaluation with an
-  # edited bound must not be answered from the first one's memo.
+  # edited bound must not be answered from the first one's memo, nor an
+  # evaluation whose routine's body was edited from the old program's build.
   let evalSrc = "tests/incremental/evaldep.nim"
   let evalCache = "nimcache" / "incremental-eval"
   if fileExists(evalSrc):
@@ -457,11 +479,20 @@ proc incrementalTests*() =
         failures.add label & ": compile failed: " & output.strip.splitLines[^1]
     block:
       if runEval("eval-cold"):
-        expect evalOutput.contains("head-0123"), "eval-cold: expected 'head-0123'"
+        expect evalOutput.contains("head-0123") and evalOutput.contains("width-3"),
+               "eval-cold: expected 'head-0123' and 'width-3'"
+        # Only the body of `width` changes, not the text of `width()`, so
+        # only the program's content says it is a different program. Right
+        # after the cold build: the program's own build has just written its
+        # outputs, which an early index once made look newer than the edit.
+        writeFile(evalSrc, originalEval.replace("width(): int = 3", "width(): int = 4"))
+        if runEval("eval-body-edited"):
+          expect evalOutput.contains("width-4"),
+                 "eval-body-edited: kept the value of `width` before its edit"
         writeFile(evalSrc, originalEval.replace("0 ..< 4", "0 ..< 5"))
         if runEval("eval-edited"):
-          expect evalOutput.contains("head-01234"),
-                 "eval-edited: expected 'head-01234'"
+          expect evalOutput.contains("head-01234") and evalOutput.contains("width-3"),
+                 "eval-edited: expected 'head-01234' and 'width-3'"
     writeFile(evalSrc, originalEval)
 
   # Phase 13: `isMainModule` is folded by sem, so a module's `.s.nif` depends
@@ -702,7 +733,8 @@ proc incrementalTests*() =
 
   # Phase 18: builds started from different directories share a stdlib
   # cache, so nothing stored in it may depend on the directory of the build
-  # that wrote it. `--stdcache` gives each step a stdlib cache of its own.
+  # that wrote it. `--stdcache` gives each step a stdlib cache root of its
+  # own; an option set's cache is `<root>/<toolchain>/<bin dir>/<key>` (`keyDirs`).
   # * A rebuilt nimsem reruns the stdlib's sem nodes but not its parse nodes,
   #   so the second build sems `system.nim` from the `.p.nif` the first one
   #   wrote: a path in it relative to the first build's directory sent
@@ -715,8 +747,24 @@ proc incrementalTests*() =
   #   has the same name in a build started inside `src/`: under another one,
   #   `std/macros` was re-semmed to import it, and a later build from
   #   elsewhere could not compile a macro.
+  # * A stdlib plugin is compiled in a nimcache of its own inside the stdlib
+  #   cache, with its source as the root (`semos.buildPluginInto`), which is
+  #   no stdlib module there. Its parse kept a path relative to the first
+  #   build's directory: once the plugin was stale (a module it imports
+  #   changed), a build from elsewhere semchecked that parse, and
+  #   `std/typetraits` imported `typetraits_render` from a directory that does
+  #   not exist. A parse an older parser left so is made again.
   let cwdRoot = absolutePath("nimcache" / "incremental-cwd")
   let cwdStd = cwdRoot / "stdcache"
+  proc keyDirs(root: string): seq[string] =
+    ## walked, not globbed: Windows globs no directory components
+    result = @[root]
+    for _ in 1..3:
+      var next: seq[string] = @[]
+      for d in result:
+        for kind, sub in walkDir(d):
+          if kind == pcDir: next.add sub
+      result = next
   let cwdDirs = [cwdRoot / "a", cwdRoot / "b" / "sub" / "dir"]
   block:
     inc phases
@@ -739,19 +787,40 @@ proc incrementalTests*() =
                      output.strip.splitLines[0]
     proc semmed(suffix: string): seq[string] =
       result = @[]
-      for f in walkFiles(cwdStd & suffix / "*.s.nif"): result.add f.lastPathPart
+      for d in keyDirs(cwdStd & suffix):
+        for f in walkFiles(d / "*.s.nif"): result.add f.lastPathPart
       sort result
     if runCwd("cwd-first", cwdDirs[0]):
       let old = fromUnix(1_000_000_000)
       var n = 0
       for pattern in ["*.s.nif", "*.s.idx.nif"]:  # a sem node's outputs
-        for f in walkFiles(cwdStd / pattern):
-          setLastModificationTime(f, old)
-          inc n
+        for d in keyDirs(cwdStd):
+          for f in walkFiles(d / pattern):
+            setLastModificationTime(f, old)
+            inc n
       expect n > 0, "cwd-first: no `.s.nif` in " & cwdStd
       discard runCwd("cwd-second", cwdDirs[1])
     if runCwd("cwd-compile-sem", cwdDirs[1], "-d:useMimalloc", "-mi"):
       discard runCwd("cwd-compile-other", cwdDirs[0], "-d:useMimalloc", "-mi")
+    # A `const`'s program, a macro's host and a `{.plugin.}` build their
+    # stdlib under the root too, each in its options' directory (llms#92):
+    # each one's build files pass nimsem a `--stdcachedir` in it.
+    writeFile cwdRoot / "cwdeval.nim", "import std/[syncio, macros, typetraits]\n" &
+      "proc three(): int = 1 + 2\nconst c = three()\nmacro m(a: untyped): untyped = a\n" &
+      "type D = distinct int\nif m(c) == 3 and $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
+    if runCwd("cwd-eval", cwdDirs[0], "", "-eval", cwdRoot / "cwdeval.nim"):
+      var subBuilds: seq[string] = @[]
+      for rel in walkDirRec(cwdRoot, relative = true):
+        let f = cwdRoot / rel
+        if rel.endsWith(".build.nif") and ("-eval" in rel) and
+            (".eval" in rel or ".host" in rel or "_d" in rel):
+          for arg in readFile(f).split("\"--stdcachedir\\3A")[1..^1]:  # NIF escapes `:`
+            let dir = arg.split('"')[0]
+            expect "stdcache-eval" in dir, "cwd-eval: " & f & " has --stdcachedir:" & dir
+            for kind in [".eval", ".host", "_d"]:
+              if kind in rel and kind notin subBuilds: subBuilds.add kind
+      expect subBuilds.len == 3, "cwd-eval: build files of " & $subBuilds &
+             " only (expected the `const`'s program, the macro's host and the plugin)"
     let macrosMain = cwdRoot / "cwdmacros.nim"
     if runCwd("cwd-src-outside", cwdDirs[0], "", "-src", macrosMain):
       let before = semmed("-src")
@@ -759,6 +828,141 @@ proc incrementalTests*() =
         let added = semmed("-src").filterIt(it notin before)
         expect added.len == 0,
                "cwd-src-inside: the stdlib's modules got other names: " & added.join(" ")
+    let pluginMain = cwdRoot / "cwdplugin.nim"
+    writeFile pluginMain, "import std/[syncio, typetraits]\ntype D = distinct int\n" &
+      "if $distinctBase(D) == \"int\": echo \"cwd ok\"\n"
+    # the plugin's executable and its sub-compile's nimcache, `<exe>_d`
+    let pluginName = moduleSuffix(absolutePath("lib/std/deps/typetraits.nim"),
+      [absolutePath("lib"), absolutePath("src/lib"), absolutePath("src")]).addFileExt(ExeExt)
+    proc pluginExe(): string =
+      ## in the stdlib cache of the build's options
+      result = pluginName
+      for d in keyDirs(cwdStd & "-plugin"):
+        if fileExists(d / pluginName): return d / pluginName
+    proc pluginCache(): string = pluginExe() & "_d"
+    proc pluginParses(): seq[string] =
+      result = @[]
+      for f in walkFiles(pluginCache() / "*.p.nif"): result.add f
+    proc parsedRoot(f: string): string =
+      ## The file the root of the `.p.nif` `f` names (`(stmts@col,line,file`),
+      ## its `\XX` escapes decoded.
+      let text = readFile(f)
+      let at = text.find("(stmts@")
+      result = ""
+      if at < 0: return
+      var i = at + "(stmts@".len
+      var commas = 0
+      while i < text.len and text[i] notin {' ', '\n', '(', ')'}:
+        if commas == 2:
+          if text[i] == '\\' and i + 2 < text.len:
+            result.add chr(parseHexInt(text[i + 1 .. i + 2]))
+            i += 3
+            continue
+          result.add text[i]
+        elif text[i] == ',':
+          inc commas
+        inc i
+    proc expectAbsolute(label: string) =
+      let parses = pluginParses()
+      expect parses.len > 0, label & ": no parse of the plugin in " & pluginCache()
+      for f in parses:
+        let p = parsedRoot(f)
+        expect isAbsolute(p), label & ": the plugin's parse names its source " & p.escape
+    proc stalePlugin(label: string) =
+      ## The plugin older than its sources, as after a change to a module it
+      ## imports, and its sem older than its parse: every output of a sem
+      ## node, as nifmake compares the freshest.
+      let old = fromUnix(1_000_000_000)
+      var n = 0
+      for pattern in ["*.s.nif", "*.s.idx.nif", "*.s.deps.nif"]:
+        for f in walkFiles(pluginCache() / pattern):
+          setLastModificationTime(f, old)
+          inc n
+      expect n > 0, label & ": no sem of the plugin in " & pluginCache()
+      if fileExists(pluginExe()): setLastModificationTime(pluginExe(), old)
+    if runCwd("cwd-plugin-first", cwdDirs[0], "", "-plugin", pluginMain):
+      expectAbsolute("cwd-plugin-first")
+      stalePlugin("cwd-plugin-first")
+      if runCwd("cwd-plugin-second", cwdDirs[1], "", "-plugin", pluginMain):
+        # A parse an older parser left: relative to the first directory,
+        # newer than the plugin's source, older than the parser.
+        let parser = if fileExists("bin" / "nifler2".addFileExt(ExeExt)): "bin" / "nifler2".addFileExt(ExeExt)
+                     else: "bin" / "nifler".addFileExt(ExeExt)
+        let source = absolutePath("lib" / "std" / "deps" / "typetraits.nim")
+        let sourceTime = getLastModificationTime(source)
+        let parserTime = getLastModificationTime(parser)
+        expect sourceTime < parserTime, "cwd-plugin-older: the parser is not newer than " & source
+        let between = sourceTime + initDuration(milliseconds = (parserTime - sourceTime).inMilliseconds div 2)
+        for f in pluginParses():
+          let (output, ec) = execCmdEx(absolutePath(parser).quoteShell & " --portablePaths --deps parse " &
+                                       source.quoteShell & " " & f.quoteShell, workingDir = cwdDirs[0])
+          expect ec == 0, "cwd-plugin-older: the parser failed: " & output.strip
+          for written in [f, f.changeFileExt(".deps.nif")]:
+            setLastModificationTime(written, between)
+        stalePlugin("cwd-plugin-older")
+        if runCwd("cwd-plugin-older", cwdDirs[1], "", "-plugin", pluginMain):
+          expectAbsolute("cwd-plugin-older")
+
+  # Phase 19: builds that name a module differently do not reuse each other's
+  # `.s.nif`. A module outside every search path is named by the shortest of
+  # its paths from the current directory and from each search path
+  # (`modnames.moduleSuffix`), so `lib/a.nim` below is `../lib/a.nim` (from
+  # `bind`) for a build from the root, `long/deeply/nested/lib/a.nim` for one
+  # that adds the root as a search path, and `lib/a.nim` for one started in
+  # `long/deeply/nested`. `b.nim`, under `bind`, is `b.nim` in all of them,
+  # one module, whose `.s.nif` refers to `a` by the name it was semchecked
+  # with: reused by a build that names `a` otherwise, `R` met itself as
+  # another type ("expected: R.Obj but got: R.Obj"), or the program did not
+  # link. The current directory and the search paths are in the option key
+  # of every module outside the stdlib cache (`deps.optionKey`).
+  let namesRoot = absolutePath("nimcache" / "incremental-names")
+  let nested = namesRoot / "long" / "deeply" / "nested"
+  block:
+    inc phases
+    removeDir namesRoot
+    createDir nested / "lib"
+    createDir nested / "bind"
+    writeFile nested / "lib" / "a.nim", "type R* = ref object\n  n*: int\nproc mk*(): R = R(n: 1)\n"
+    writeFile nested / "bind" / "b.nim", "import std/syncio, ../lib/a\nproc use*(r: R): int = r.n\n" &
+      "const data* = slurp(\"data.txt\")\n{.compile: \"cimpl.c\".}\n"
+    writeFile nested / "bind" / "data.txt", "data"
+    writeFile nested / "bind" / "cimpl.c", "int cimpl(void) { return 1; }\n"
+    for main in ["namesmain", "namesother"]:
+      writeFile namesRoot / main & ".nim",
+        "import std/syncio\nimport long/deeply/nested/lib/a\nimport b\n" &
+        "if use(mk()) == 1: echo \"names ok\"\n"
+    var namesSemmed = 0
+    proc runNames(label, cache, dir, main: string; opts = ""; bindPath = nested / "bind"): bool =
+      let (output, ec) = execCmdEx(absolutePath(nimony).quoteShell & " c -r --silentMake --report --path:" &
+        quoteShell(bindPath) & opts & " --nimcache:" & quoteShell(namesRoot / cache) & " " &
+        quoteShell(namesRoot / main & ".nim"), workingDir = dir)
+      namesSemmed = 0
+      for r in parseNifmakeReports(output): namesSemmed += reportField(r, "nimsem")
+      result = ec == 0 and output.contains("names ok")
+      if not result:
+        failures.add label & ": " & (if ec != 0: "compile failed: " else: "expected 'names ok': ") &
+                     output.strip.splitLines[0]
+    let rootPath = " --path:" & namesRoot.quoteShell
+    # another search path, then another program
+    if runNames("names-paths", "paths", namesRoot, "namesmain") and
+        runNames("names-paths-more", "paths", namesRoot, "namesmain", rootPath):
+      discard runNames("names-paths-other", "paths", namesRoot, "namesother")
+    # another search path, then the same program (it did not link)
+    if runNames("names-link", "link", namesRoot, "namesmain") and
+        runNames("names-link-more", "link", namesRoot, "namesmain", rootPath):
+      discard runNames("names-link-again", "link", namesRoot, "namesmain")
+    # the same search path spelled otherwise semchecks nothing again (llms#542)
+    if runNames("names-spelling", "spelling", namesRoot, "namesmain"):
+      for p in [nested / "bind/", "long/deeply/nested/bind", "./long/deeply/nested/bind/"]:
+        if runNames("names-spelling", "spelling", namesRoot, "namesmain", "", p):
+          expect namesSemmed == 0, "names-spelling: --path:" & p & " ran nimsem " & $namesSemmed & " times"
+    # another directory, then another program. The build from `nested`
+    # semchecks `b` again, on a parse of its own: the root's names `b`
+    # relative to the root, and `slurp` and `.compile` resolved against that
+    # name from `nested` (`semos.parsedPath`).
+    if runNames("names-dir", "dir", namesRoot, "namesmain") and
+        runNames("names-dir-nested", "dir", nested, "namesmain"):
+      discard runNames("names-dir-other", "dir", namesRoot, "namesother")
 
   let dt = epochTime() - t0
   if failures.len > 0:

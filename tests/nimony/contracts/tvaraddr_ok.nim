@@ -6,8 +6,8 @@ import std/syncio
 type Box = object
   a, b: int
 
-proc forward(x: var int): var int = x
-proc second(x: var Box): var int = x.b
+func forward(x: var int): var int = x
+func second(x: var Box): var int = x.b
 proc use(p: ptr int) = p[] = 7
 
 proc ok(x: var int; b: var Box) =

@@ -376,10 +376,12 @@ type
     BooldefineTagId
     StrdefineTagId
     EnableTraceTagId
+    LinearObligationTagId
     CanFormCyclesTagId
     AlwaysTagId
     SupportsCopyMemTagId
     OptionkeyTagId
+    HasViewTagId
 const
   TagData*: array[TagEnum, (string, int)] = [
     ("InvalidTagId", 0),
@@ -756,8 +758,10 @@ const
     ("booldefine", 371),
     ("strdefine", 372),
     ("enableTrace", 373),
-    ("canFormCycles", 374),
-    ("always", 375),
-    ("supportsCopyMem", 376),
-    ("optionkey", 377)
+    ("linearObligation", 374),
+    ("canFormCycles", 375),
+    ("always", 376),
+    ("supportsCopyMem", 377),
+    ("optionkey", 378),
+    ("hasView", 379)
   ]

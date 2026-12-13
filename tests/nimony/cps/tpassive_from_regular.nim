@@ -24,7 +24,7 @@ proc checkQuota(userId: int): bool {.passive.} =
 proc isAllowed(userId: int): bool =    # not passive
   result = checkQuota(userId)
 
-proc clobberStack(): int =
+func clobberStack(): int =
   var a = default(array[64, int])
   for i in 0..<64: a[i] = 0x4141
   result = a[3]

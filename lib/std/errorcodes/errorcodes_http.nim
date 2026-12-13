@@ -3,7 +3,7 @@
 when not defined(nimony):
   import errorcodes
 
-proc httpToErrorCode*(err: int): ErrorCode =
+func httpToErrorCode*(err: int): ErrorCode =
   if err == 200 or err == 201 or err == 202:
     Success
   elif err == 500:
@@ -45,7 +45,7 @@ proc httpToErrorCode*(err: int): ErrorCode =
   else:
     Failure
 
-proc errorCodeToHttp*(err: ErrorCode): int =
+func errorCodeToHttp*(err: ErrorCode): int =
   case err
   of Success: 200
   of Failure: 500

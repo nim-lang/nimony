@@ -15,14 +15,14 @@ proc wire(c: var Cb, accept: proc(): bool) = c.accept = accept
 
 proc main =
   var p: proc(): bool = alwaysTrue
-  var cb: proc(): bool {.closure.} = p
+  var cb {.used.}: proc(): bool {.closure.} = p
   var q: P = alwaysTrue
   discard takeIt(q)
   var arr: array[2, P] = [alwaysTrue, alwaysTrue]
-  var cb3: PC = arr[0]
+  var cb3 {.used.}: PC = arr[0]
   # fine: a routine, a proc literal, and the explicit wrapper
-  var ok1: PC = alwaysTrue
-  var ok2: PC = proc (): bool = false
-  var ok3: PC = proc (): bool = p()
+  var ok1 {.used.}: PC = alwaysTrue
+  var ok2 {.used.}: PC = proc (): bool = false
+  var ok3 {.used.}: PC = proc (): bool = p()
 
 main()

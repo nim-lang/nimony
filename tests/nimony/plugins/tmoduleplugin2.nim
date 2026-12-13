@@ -9,7 +9,7 @@ echo "this should not be erased"
 block:
   echo "should be erased"
 
-proc checkGenericHooks() =
+func checkGenericHooks() =
   var values = mk()
   values.add Foo(x: 2)
   var table = initTable[string, string]()

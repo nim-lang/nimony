@@ -132,7 +132,7 @@ var
 
 # ── NIF output ───────────────────────────────────────────────────────────
 
-proc addNifStrLit(result: var string; s: string) =
+func addNifStrLit(result: var string; s: string) =
   ## `s` as a NIF string literal. Bytes that would end the literal or the
   ## line are escaped, so that every entry stays on a line of its own.
   const HexChars = "0123456789ABCDEF"
@@ -151,7 +151,7 @@ proc addNifStrLit(result: var string; s: string) =
     else: result.add c
   result.add '"'
 
-proc isAutoString(s: string): bool =
+func isAutoString(s: string): bool =
   ## Whether `s` can be written bare and a line-based NIF reader reads it
   ## back as the string `s`: a word starting like an identifier (or with
   ## `/`) that contains a `-`, `/` or `:` and nothing that ends or escapes it.
@@ -164,23 +164,23 @@ proc isAutoString(s: string): bool =
     if c < '!' or c in Special: return false
     if c in {'-', '/', ':'}: result = true
 
-proc addNifStr(result: var string; s: string) =
+func addNifStr(result: var string; s: string) =
   if isAutoString(s): result.add s
   else: addNifStrLit(result, s)
 
-proc pad(result: var string; x: int; digits: int) =
+func pad(result: var string; x: int; digits: int) =
   let s = $x
   for i in s.len ..< digits: result.add '0'
   result.add s
 
-proc addDate(result: var string; dt: DateTime) =
+func addDate(result: var string; dt: DateTime) =
   pad(result, dt.year, 4)
   result.add '-'
   pad(result, int(dt.month), 2)
   result.add '-'
   pad(result, int(dt.monthday), 2)
 
-proc addTime(result: var string; dt: DateTime) =
+func addTime(result: var string; dt: DateTime) =
   pad(result, int(dt.hour), 2)
   result.add ':'
   pad(result, int(dt.minute), 2)
@@ -265,7 +265,7 @@ method log*(logger: ConsoleLogger; level: Level; args: varargs[string, `$`]) =
     writeLine(handle, ln)
     if level >= logger.flushThreshold: flushFile(handle)
 
-proc newConsoleLogger*(levelThreshold = lvlAll; fmtStr = defaultFmtStr;
+func newConsoleLogger*(levelThreshold = lvlAll; fmtStr = defaultFmtStr;
                        useStderr = false;
                        flushThreshold = defaultFlushThreshold): ConsoleLogger =
   ## Creates a new ConsoleLogger. Entries at or above `flushThreshold` are
@@ -286,7 +286,7 @@ proc defaultFilename*(): string =
   let (path, name, _) = splitFile(getAppFilename())
   result = changeFileExt(path / name, "log")
 
-proc newFileLogger*(file: File; levelThreshold = lvlAll;
+func newFileLogger*(file: File; levelThreshold = lvlAll;
                     fmtStr = defaultFmtStr;
                     flushThreshold = defaultFlushThreshold): FileLogger =
   ## Creates a new FileLogger that logs to an already open `file`.

@@ -23,7 +23,7 @@ else:
 # `declared(module.name)` used to crash nimsem with an unconsumed-children
 # assertion (issue #2927).
 
-proc localProc() = discard
+func localProc() = discard
 
 assert not declared(system.missingSymbol)
 assert declared(system.newSeq)

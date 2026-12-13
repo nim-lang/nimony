@@ -13,9 +13,9 @@ proc branchLocal[T: SomeFloat](x: T): int =
 
 proc f[T](x: T) =
   when T is int:
-    var y = 1
+    var y {.used.} = 1
   else:
-    var y = "a"
+    var y {.used.} = "a"
   discard y
 
 discard branchLocal(1.0'f32)

@@ -12,14 +12,14 @@ proc testNonClosure(c: proc () {.closure.}) =
 testNonClosure(nonClosure)
 assert testNonClosureVar == 123
 
-proc nonClosureInt(x: int): int = x * 3
+func nonClosureInt(x: int): int = x * 3
 
 proc testNonClosureInt(clsr: proc (x: int): int {.closure.}) =
   assert clsr(123) == 369
 
 testNonClosureInt(nonClosureInt)
 
-proc nonClosurePassive(x: int): int {.passive.} = x * -3
+func nonClosurePassive(x: int): int {.passive.} = x * -3
 
 proc testNonClosurePassive(clsr: proc (x: int): int {.closure, passive.}) =
   assert clsr(123) == -369

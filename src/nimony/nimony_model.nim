@@ -23,13 +23,13 @@ template tagEnum*(c: Cursor): TagEnum =
 
 template tagEnum*(c: NifToken): TagEnum = cast[TagEnum](tagId(c))
 
-proc stmtKind*(c: NifToken): NimonyStmt {.inline.} =
+func stmtKind*(c: NifToken): NimonyStmt {.inline.} =
   if c.isTagLit and rawTagIsNimonyStmt(tagEnum(c)):
     result = cast[NimonyStmt](tagEnum(c))
   else:
     result = NoStmt
 
-proc stmtKind*(c: Cursor): NimonyStmt {.inline.} =
+func stmtKind*(c: Cursor): NimonyStmt {.inline.} =
   # Routed through `c.kind` so a bounded cursor at its scope's end (virtual
   # ParRi under `-d:virtualParRi`) yields the none-value instead of asserting.
   if c.isTagLit:
@@ -53,19 +53,19 @@ proc pragmaKind*(c: Cursor): NimonyPragma {.inline.} =
   else:
     result = NoPragma
 
-proc substructureKind*(c: NifToken): NimonyOther {.inline.} =
+func substructureKind*(c: NifToken): NimonyOther {.inline.} =
   if c.isTagLit and rawTagIsNimonyOther(tagEnum(c)):
     result = cast[NimonyOther](tagId(c))
   else:
     result = NoSub
 
-proc substructureKind*(c: Cursor): NimonyOther {.inline.} =
+func substructureKind*(c: Cursor): NimonyOther {.inline.} =
   if c.isTagLit:
     result = substructureKind(c.load())
   else:
     result = NoSub
 
-proc typeKind*(c: Cursor): NimonyType {.alwaysInline.} =
+func typeKind*(c: Cursor): NimonyType {.alwaysInline.} =
   ## `tagEnum` is a template that re-tests `isTagLit`, so spelling it twice
   ## cost three `isTagLit` and two `cursorTagId` where one of each does — the
   ## Leng sibling in `nifcdecl` already hoists it.
@@ -92,7 +92,7 @@ proc callConvKind*(c: Cursor): CallConv {.inline.} =
   else:
     result = NoCallConv
 
-proc exprKind*(c: NifToken): NimonyExpr {.inline.} =
+func exprKind*(c: NifToken): NimonyExpr {.inline.} =
   if c.isTagLit:
     if rawTagIsNimonyExpr(tagEnum(c)):
       result = cast[NimonyExpr](tagEnum(c))
@@ -101,13 +101,13 @@ proc exprKind*(c: NifToken): NimonyExpr {.inline.} =
   else:
     result = NoExpr
 
-proc exprKind*(c: Cursor): NimonyExpr {.inline.} =
+func exprKind*(c: Cursor): NimonyExpr {.inline.} =
   if c.isTagLit:
     result = exprKind(c.load())
   else:
     result = NoExpr
 
-proc symKind*(c: Cursor): NimonySym {.inline.} =
+func symKind*(c: Cursor): NimonySym {.inline.} =
   if c.isTagLit:
     if rawTagIsNimonySym(tagEnum(c)):
       result = cast[NimonySym](tagEnum(c))
@@ -116,7 +116,7 @@ proc symKind*(c: Cursor): NimonySym {.inline.} =
   else:
     result = NoSym
 
-proc cfKind*(c: Cursor): ControlFlowKind {.inline.} =
+func cfKind*(c: Cursor): ControlFlowKind {.inline.} =
   if c.isTagLit:
     if rawTagIsControlFlowKind(tagEnum(c)):
       result = cast[ControlFlowKind](tagEnum(c))
@@ -125,7 +125,7 @@ proc cfKind*(c: Cursor): ControlFlowKind {.inline.} =
   else:
     result = NoControlFlow
 
-proc hookKind*(x: TagId): HookKind {.inline.} =
+func hookKind*(x: TagId): HookKind {.inline.} =
   if rawTagIsHookKind(cast[TagEnum](x)):
     result = cast[HookKind](x)
   else:
@@ -275,7 +275,7 @@ template copyIntoKinds*(dest: var TokenBuf; kinds: array[2, StmtKind]; info: Nif
   dest.addParRi()
   dest.addParRi()
 
-proc skipParRi(n: var Cursor) =
+func skipParRi(n: var Cursor) =
   assert not n.hasMore, "expected ')'"
   consumeParRi n
 
@@ -298,9 +298,9 @@ template takeInto*(dest: var TokenBuf; n: var Cursor; body: untyped) =
     body
     dest.addParRi(n.endInfo)
 
-proc isAtom*(n: Cursor): bool {.inline.} = n.hasMore and not n.isTagLit
+func isAtom*(n: Cursor): bool {.inline.} = n.hasMore and not n.isTagLit
 
-proc isChildless*(n: Cursor): bool {.inline.} =
+func isChildless*(n: Cursor): bool {.inline.} =
   ## True for a sealed `TagLit` with an empty body, like the bare `proc`
   ## typeclass `(proctype)` written as `[T: proc]`. `hasMore` on the node
   ## itself answers a different question -- "are there more tokens left in
@@ -394,7 +394,7 @@ proc sameTreesButIgnoreSymIds*(a, b: Cursor): bool =
   ## Like `sameTrees` but maps symbols back to their base identifier names.
   ## Used for forward declaration matching and concept requirement comparison.
   return sameTreesIgnoreSymIdsNC(a, b)
-proc isDeclarative*(n: Cursor): bool =
+func isDeclarative*(n: Cursor): bool =
   case n.stmtKind
   of FromimportS, ImportS, ExportS, IncludeS, ImportexceptS, TypeS, CommentS, TemplateS:
     result = true
@@ -409,10 +409,10 @@ proc isDeclarative*(n: Cursor): bool =
       else:
         result = false
 
-proc isCompileTimeType*(n: Cursor): bool {.inline.} =
+func isCompileTimeType*(n: Cursor): bool {.inline.} =
   n.typeKind in {TypekindT, TypedescT, SymkindT, OrT, AndT, NotT, ConceptT, StaticT}
 
-proc hookName*(op: HookKind): string =
+func hookName*(op: HookKind): string =
   case op
   of DestroyH: "destroy"
   of WasmovedH: "wasMoved"
@@ -446,21 +446,21 @@ proc hasPragmaOfValue*(n: Cursor; kind: PragmaKind; val: string): bool =
 const
   TypeModifiers* = {MutT, OutT, LentT, SinkT, StaticT}
 
-proc removeModifier*(a: var Cursor) =
+func removeModifier*(a: var Cursor) =
   if a.isTagLit and a.typeKind in TypeModifiers:
     inc a
 
-proc skipModifier*(a: Cursor): Cursor =
+func skipModifier*(a: Cursor): Cursor =
   result = a
   removeModifier(result)
 
-proc skipOwned*(a: Cursor): Cursor {.inline.} =
+func skipOwned*(a: Cursor): Cursor {.inline.} =
   ## `owned T` is a `T` for everything but ownership (RFC #575).
   result = a
   if result.isTagLit and result.typeKind == OwnedT:
     inc result
 
-proc skipModifierAndOwned*(a: Cursor): Cursor {.inline.} =
+func skipModifierAndOwned*(a: Cursor): Cursor {.inline.} =
   result = skipOwned(skipModifier(a))
 
 const
@@ -472,7 +472,7 @@ template skipToLocalType*(n) =
   skip n # skip export marker
   skip n # skip pragmas
 
-proc skipToReturnType*(n: var Cursor) =
+func skipToReturnType*(n: var Cursor) =
   ## Advances `n` past the prefix slots so it points at the return type.
   ## Handles Nimony's compact proctype/itertype layout (`(<tag> <NilTag> (params) RetType ...)`)
   ## and the proc-decl-shaped layout (`(proc Name Export Pattern Typevars (params) RetType ...)`).
@@ -530,7 +530,7 @@ proc calleeEffect*(calleeType: Cursor; pragmas: Cursor): Effect =
   else:
     whichEffect(calleeType.stmtKind, pragmas)
 
-proc isAddrOfAconstrUarray*(n: Cursor): bool =
+func isAddrOfAconstrUarray*(n: Cursor): bool =
   ## True when `n` points at `(addr (aconstr (uarray T) …))`, the
   ## static-uarray-pointer shape `exprexec` produces for an evaluated
   ## const payload. `lengcgen` hoists exactly this shape into a module
@@ -549,18 +549,18 @@ proc isAddrOfAconstrUarray*(n: Cursor): bool =
       inc typSlot # past aconstr tag
       result = typSlot.typeKind == UarrayT
 
-proc isNilAnnotation*(n: Cursor): bool {.inline.} =
+func isNilAnnotation*(n: Cursor): bool {.inline.} =
   ## Returns true if `n` is a `(notnil)`, `(nil)`, or `(unchecked)` annotation.
   n.isTagLit and n.substructureKind in {NotnilU, NilU, UncheckedU}
 
-proc skipNilAnnotation*(n: var Cursor) {.inline.} =
+func skipNilAnnotation*(n: var Cursor) {.inline.} =
   ## Skip a trailing nil annotation `(notnil)`, `(nil)`, or `(unchecked)`
   ## plus any further attributes (importc/header/...) that `fitTypeToPragmas`
   ## may have appended when an importc'd pointer alias was inlined.
   while n.hasMore:
     skip n
 
-proc needsTemp*(n: Cursor): bool =
+func needsTemp*(n: Cursor): bool =
   ## Must `n` be bound to a temporary to be evaluated more than once? A
   ## literal or a location built from symbols is read again for free; anything
   ## with a call or a constructor in it is not.

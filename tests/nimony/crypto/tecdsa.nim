@@ -1,12 +1,12 @@
 import std/syncio
 import std/crypto/ecdsa
 
-proc hexVal(c: char): int =
+func hexVal(c: char): int =
   if c in {'0'..'9'}: ord(c) - ord('0')
   elif c in {'a'..'f'}: ord(c) - ord('a') + 10
   else: ord(c) - ord('A') + 10
 
-proc unhex(s: string): seq[byte] =
+func unhex(s: string): seq[byte] =
   result = @[]
   var i = 0
   while i + 1 < s.len:

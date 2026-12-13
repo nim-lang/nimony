@@ -1,4 +1,33 @@
-# Composite formatting for the built-in types.
+# Formatting for the built-in types.
+
+func `$`*(x: char): string =
+  ## Returns a one-character string containing `x`.
+  result = ""
+  result.add x
+
+func `$`*(x: cstring): string =
+  ## Copies the NUL-terminated C string `x` into a Nim `string`.
+  result = fromCString(x)
+
+func `$`*[T: SomeSignedInt](x: T): string =
+  ## Returns the decimal text of `x`.
+  result = ""
+  result.addInt int64(x)
+
+func `$`*[T: SomeUnsignedInt](x: T): string =
+  ## Returns the decimal text of `x`.
+  result = ""
+  result.addInt uint64(x)
+
+func `$`*(x: float): string =
+  ## Outplace `addFloat` for `float`.
+  result = ""
+  result.addFloat(x)
+
+func `$`*(x: float32): string =
+  ## Outplace `addFloat` for `float32`.
+  result = ""
+  result.addFloat(x)
 
 func collectionToString[T: Stringable](x: openArray[T]; prefix, suffix: string): string =
   ## Shared implementation for the composite `$` overloads. `addQuoted`
@@ -44,9 +73,9 @@ func `$`*[T: tuple](x: T): string =
   var count = 0
   var named = false
   for name, value in fieldPairs(x):
-    # `fieldPairs` invents `Field1`, `Field2`, ... for unnamed tuple fields;
+    # `fieldPairs` invents `Field0`, `Field1`, ... for unnamed tuple fields;
     # suppress those so the output matches Nim's tuple syntax.
-    let synthetic = name == "Field" & $(count + 1)
+    let synthetic = name == "Field" & $count
     inc count
     if not synthetic:
       named = true

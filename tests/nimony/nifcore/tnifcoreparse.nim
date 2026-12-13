@@ -10,7 +10,7 @@ import nifcoreparse
 import nifbuilder
 import std / [assertions, syncio]
 
-proc sameTokens(a, b: var TokenBuf): bool =
+func sameTokens(a, b: var TokenBuf): bool =
   if a.len != b.len: return false
   for i in 0 ..< a.len:
     if not (a[i] == b[i]): return false

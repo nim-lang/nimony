@@ -227,7 +227,7 @@ func `&`*(a: openArray[Rope]): Rope =
   result = nil
   for item in a: result = result & item
 
-proc add*(a: var Rope, b: Rope) =
+func add*(a: var Rope, b: Rope) =
   ## Adds `b` to the rope `a`.
   runnableExamples:
     var r = rope("Hello, ")

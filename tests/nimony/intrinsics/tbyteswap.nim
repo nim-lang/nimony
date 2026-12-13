@@ -2,14 +2,14 @@
 # shifts elsewhere. Operands come from runtime values so nothing folds.
 import std/[bitops, syncio]
 
-proc swap16(x: uint16): uint16 {.noinline.} = byteSwap(x)
-proc swap32(x: uint32): uint32 {.noinline.} = byteSwap(x)
-proc swap64(x: uint64): uint64 {.noinline.} = byteSwap(x)
-proc swapI16(x: int16): int16 {.noinline.} = byteSwap(x)
-proc swapI32(x: int32): int32 {.noinline.} = byteSwap(x)
-proc swapI64(x: int64): int64 {.noinline.} = byteSwap(x)
+func swap16(x: uint16): uint16 {.noinline.} = byteSwap(x)
+func swap32(x: uint32): uint32 {.noinline.} = byteSwap(x)
+func swap64(x: uint64): uint64 {.noinline.} = byteSwap(x)
+func swapI16(x: int16): int16 {.noinline.} = byteSwap(x)
+func swapI32(x: int32): int32 {.noinline.} = byteSwap(x)
+func swapI64(x: int64): int64 {.noinline.} = byteSwap(x)
 
-proc readBE32(b: array[4, uint8]): uint32 {.noinline.} =
+func readBE32(b: array[4, uint8]): uint32 {.noinline.} =
   # a little-endian load then a swap: big-endian decoding
   var w = 0'u32
   for i in 0 ..< 4: w = w or (uint32(b[i]) shl (8 * i))

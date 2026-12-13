@@ -13,10 +13,10 @@ type
   Outer = object
     inner: Inner
 
-proc makeInner(s: sink string): Inner =
+func makeInner(s: sink string): Inner =
   result = Inner(defines: @[s])
 
-proc makeOuter(s: sink string): Outer =
+func makeOuter(s: sink string): Outer =
   Outer(inner: makeInner(s))
 
 import std / syncio

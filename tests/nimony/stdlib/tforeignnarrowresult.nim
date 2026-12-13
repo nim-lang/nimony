@@ -8,7 +8,7 @@ import std / [syncio, os]
 when defined(windows):
   proc mulDiv(a, b, c: int32): int32 {.stdcall, dynlib: "kernel32", importc: "MulDiv".}
 else:
-  proc mulDiv(a, b, c: int32): int32 = int32(int64(a) * int64(b) div int64(c))
+  func mulDiv(a, b, c: int32): int32 = int32(int64(a) * int64(b) div int64(c))
 
 proc main =
   let m = mulDiv(-6'i32, 1'i32, 2'i32)

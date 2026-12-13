@@ -96,7 +96,7 @@ type
     ## one root every capture targets `procStack[0]`'s single shared env, so
     ## the type half is constant here — kept for shape-compatibility with
     ## `envTypeForProc` lookups.
-    localToEnv: Table[(SymId, SymId), EnvField]
+    localToEnv: OrderedTable[(SymId, SymId), EnvField]
     env: CurrentEnv
     raisingLoopVars: HashSet[SymId]
       ## The loop variables of this root's `for` loops over a `.raises`
@@ -113,7 +113,7 @@ type
     procStack: seq[SymId]
     dest: TokenBuf
     closureProcs, createsEnv, escapes: HashSet[SymId]
-    nestedProcs: HashSet[SymId]
+    nestedProcs: OrderedTable[SymId, bool]
       ## the routines nested inside the current lifting root (root itself
       ## excluded). Cleared when the root is done — `closureProcs` is
       ## module-wide, so the propagation below must not follow an edge into
@@ -126,9 +126,6 @@ type
     parentOf: Table[SymId, SymId]
       ## nested routine -> the routine (or module level statement) it is
       ## declared in. Filled by pass 1.
-    closureIters: HashSet[SymId]
-      ## the `.closure` iterators pass 1 walked: their locals live in their
-      ## coroutine frame, so they never own an environment
     envCreatorOf: Table[SymId, SymId]
       ## closure routine -> the routine whose environment its `ep.0` carries:
       ## the nearest routine at or above its parent that creates one
@@ -141,7 +138,7 @@ type
     toplevelStmts: int
       ## counts the module level statements that are lifting roots, see
       ## `toplevelRoot`
-    procEnvs: Table[SymId, ProcContext]
+    procEnvs: OrderedTable[SymId, ProcContext]
       ## finished roots, keyed by root sym: pass 1 deposits each root's
       ## ProcContext here; pass 2 re-installs it while walking that root;
       ## `genObjectTypes` emits every root's env object types from it.
@@ -163,6 +160,8 @@ type
       ## IR has no `(expr …)`. `treStmt` splices them in.
     thunks: Table[SymId, SymId]
       ## routine -> its `cthunk`, see `nonClosureToClosure`
+    methodThunks: Table[SymId, SymId]
+      ## method -> the thunk that is its value, see `methodThunk`
     thunkDecls: TokenBuf
       ## the thunks generated
       ## while walking the module; emitted in front of the module's statements
@@ -229,13 +228,19 @@ proc trLocal(c: var Context; dest: var TokenBuf; n: var Cursor) =
     let typ = n
     tr(c, dest, n)
     c.typeCache.registerLocal(name, kind, typ, n)
-    tr(c, dest, n)  # value
+    if kind == ParamY:
+      # sem copied the default to every call site: it is dead here and
+      # must not count as a capture, so drop it
+      dest.addDotToken()
+      skip n
+    else:
+      tr(c, dest, n)  # value
 
 proc envTypeForProc(c: var Context; procId: SymId): SymId =
   let s = pool.symVersionedBasename(procId)
   result = pool.symId(derivedName(s, "env") & "." & c.thisModuleSuffix)
 
-proc creatorOf(c: var Context; x: SymId): SymId =
+func creatorOf(c: var Context; x: SymId): SymId =
   ## The nearest routine at or above `x` that creates an environment.
   result = x
   while result != SymId(0) and not c.createsEnv.contains(result):
@@ -290,7 +295,7 @@ proc propagateEnvNeed(c: var Context; root: SymId) =
   c.nestedRefs.shrink 0
   let heap = c.escapes.contains(root)
   let nested = move c.nestedProcs # move out: the loop below mutates `c`
-  for q in nested:
+  for q in nested.keys:
     if q in c.closureProcs:
       let creator = creatorOf(c, c.parentOf.getOrDefault(q))
       c.envCreatorOf[q] = creator
@@ -309,7 +314,7 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.currentProc = ProcContext()   # fresh per lifting root
     c.procStack.add(symId)
     if c.procStack.len > 1:
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
@@ -347,24 +352,23 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ##
   ## Unlike `trProc` this does not read `.closure` as "escapes": on an
   ## iterator the pragma says "resumable iter value", not "closure proc".
-  ## What we do mark is the enclosing proc: an iter value can be returned
-  ## from it (that is the whole point of `proc makeIter(): iterator …`),
-  ## so its environment must outlive it and therefore live on the heap.
+  ## What we do mark is the lifting root: an iter value can be returned
+  ## from the enclosing proc (that is the whole point of
+  ## `proc makeIter(): iterator …`), and an iter's own environment lives in
+  ## its frame across yields, so the environments must live on the heap.
   let decl = n
   copyInto dest, n:
     let symId = n.symId
     if c.procStack.len == 0:
       c.currentProc = ProcContext()   # fresh per lifting root
-    else:
-      c.escapes.incl c.procStack[0]
-    c.closureIters.incl symId
     c.procStack.add(symId)
+    c.escapes.incl c.procStack[0]
     if c.procStack.len > 1:
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
       # participate in `propagateEnvNeed`: a routine that mentions a
       # capturing iter has to carry the environment to the point where the
       # iter's value (and with it the env slot in its frame) is built.
-      c.nestedProcs.incl symId
+      c.nestedProcs[symId] = true
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
       if i == ParamsPos:
@@ -405,7 +409,7 @@ proc localToField(c: var Context; n: Cursor; local, typ: SymId; isCursor = false
     c.currentProc.localToEnv[(typ, local)] = EnvField(objType: typ, field: result, typ: localTyp, isCursor: isCursor)
     c.envFieldType[result] = localTyp
 
-proc noteNestedRef(c: var Context; used: SymId) =
+func noteNestedRef(c: var Context; used: SymId) =
   ## Remember that the innermost nested routine mentions `used`. Whether
   ## `used` turns out to need the environment is not known yet — it may not
   ## even be analysed yet — so the decision is deferred to `propagateEnvNeed`.
@@ -469,7 +473,7 @@ const
   ToplevelRootKinds = {BlockS, IfS, WhenS, CaseS, TryS, ScopeS, CoroforS}
     ## module level statements with locals of their own
 
-proc isToplevelRoot(n: Cursor): bool =
+func isToplevelRoot(n: Cursor): bool =
   ## A module level `while` arrives as the Final IR's `(loop)`. The loop as a
   ## whole is the root: an environment around its body would leave the
   ## trailing `(continue)` nested inside it.
@@ -552,12 +556,9 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
       let cross = loc.crossedProc.int
       if cross > 0:
         # The local belongs to the routine `cross` levels up: its env gets
-        # the field, so that every call of that routine has its own (#3160).
-        # A `.closure` iterator keeps its locals in its coroutine frame and
-        # has no env of its own: its captured locals go to the env of the
-        # routine it is nested in.
-        var owner = max(0, c.procStack.len - 1 - cross)
-        while owner > 0 and c.procStack[owner] in c.closureIters: dec owner
+        # the field, so that every call of that routine, and every instance
+        # of a `.closure` iterator, has its own (#3160).
+        let owner = max(0, c.procStack.len - 1 - cross)
         for i in owner + 1 ..< c.procStack.len:
           c.closureProcs.incl(c.procStack[i])
         let destEnv = c.procStack[owner]
@@ -822,6 +823,7 @@ proc envTypeOfParent(c: var Context; routine: SymId): SymId =
 
 proc tre(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
+proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
 
 proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo)
     {.ensuresNif: addedExpr(dest).} =
@@ -839,12 +841,9 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
   coro_transform.publishWrapperSignature(iterSym, c.thisModuleSuffix)
   let captures = c.closureProcs.contains(iterSym)
   if captures and c.currentProc.env.s == SymId(0):
-    # The only shape known to land here: an iterator nested inside another
-    # iterator's body, capturing that iterator's locals. Captures target the
-    # outermost proc's single environment (see the outerA/outerB note in
-    # pass 1) and an iterator's locals live in its coroutine frame instead,
-    # so there is nothing to hand over. Loud beats a nil env at run time.
-    bug "capturing the locals of an enclosing iterator is not supported: " &
+    # `propagateEnvNeed` makes every routine that builds the value carry the
+    # environment. Loud beats a nil env at run time.
+    bug "lambdalifting: no environment for the iterator " &
         pool.symString(iterSym) & " at " & infoToStr(info)
   var frameSym = SymId(0)
   # The frame setup goes in front of the current statement (`treStmt`).
@@ -891,8 +890,8 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
 # `.passive`-flavour ones are bug-guards.
 # ---------------------------------------------------------------------
 
-proc llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
-proc llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
+func llIsPassiveProc(c: var coro_transform.Context; s: SymId): bool = false
+func llIsPassiveCall(c: var coro_transform.Context; n: Cursor): bool = false
 
 proc llTrPassiveCall(c: var coro_transform.Context; dest: var TokenBuf;
                      n: var Cursor; target: Cursor) =
@@ -904,7 +903,7 @@ proc llTrBug(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
 proc llTakeTree(c: var coro_transform.Context; dest: var TokenBuf; n: var Cursor) =
   takeTree dest, n
 
-proc lambdaHooks(): coro_transform.Hooks =
+func lambdaHooks(): coro_transform.Hooks =
   coro_transform.Hooks(
     isPassiveProc: llIsPassiveProc,
     isPassiveCall: llIsPassiveCall,
@@ -915,6 +914,49 @@ proc lambdaHooks(): coro_transform.Hooks =
     trProctype: llTakeTree,
     trCoroutine: llTakeTree
   )
+
+proc genEnvLocal(c: var Context; dest: var TokenBuf; owner: SymId; needsHeap: bool;
+                 name = pool.symId(EnvLocalName)) =
+  ## Declares the environment local of `owner` and makes it the current
+  ## environment. A closure `owner` links it to the one its `ep.0` carries.
+  let envTyp = c.envTypeForProc(owner)
+  let link = c.upLinks.getOrDefault(envTyp)
+  c.currentProc.env = CurrentEnv(s: name, mode: EnvIsLocal, typ: envTyp, needsHeap: needsHeap)
+  dest.copyIntoKind VarS, NoLineInfo:
+    dest.addSymDef c.currentProc.env.s, NoLineInfo
+    dest.addDotToken() # no export marker
+    dest.addDotToken() # no pragmas
+    if needsHeap:
+      dest.copyIntoKind RefT, NoLineInfo:
+        dest.addSymUse c.currentProc.env.typ, NoLineInfo
+      dest.copyIntoKind NewobjX, NoLineInfo:
+        dest.copyIntoKind RefT, NoLineInfo:
+          dest.addSymUse c.currentProc.env.typ, NoLineInfo
+    else:
+      dest.addSymUse c.currentProc.env.typ, NoLineInfo
+      dest.addDotToken() # no default value
+  if needsHeap:
+    # Note: If the environment is on the stack, a single `wasMoved`
+    # hook will be generated for it so we don't need to do anything here.
+    # Otherwise, we need to init the environment via the `=wasMoved` hooks:
+    var fields: seq[SymId] = @[]
+    for _, field in c.currentProc.localToEnv:
+      if field.objType == c.currentProc.env.typ:
+        fields.add field.field
+    if link.field != SymId(0): fields.add link.field
+    for field in fields:
+      dest.copyIntoKind WasmovedX, NoLineInfo:
+        dest.copyIntoKind HaddrX, NoLineInfo:
+          dest.copyIntoKind DotX, NoLineInfo:
+            dest.copyIntoKind DerefX, NoLineInfo:
+              dest.addSymUse c.currentProc.env.s, NoLineInfo
+            dest.addSymUse field, NoLineInfo
+  if link.field != SymId(0) and c.closureProcs.contains(owner):
+    dest.copyIntoKind AsgnS, NoLineInfo:
+      dest.copyIntoKind DotX, NoLineInfo:
+        emitEnvObj c, dest, @[envTyp], 0, NoLineInfo
+        dest.addSymUse link.field, NoLineInfo
+      dest.addSymUse pool.symId(ClosureEnvParamName), NoLineInfo
 
 proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
                   captures: bool): TokenBuf =
@@ -935,6 +977,10 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
   ## transform's side that local is nothing special either: its own
   ## liveness pass hoists it into the frame precisely when a capture is
   ## read after a `yield`, like any other local live across a suspension.
+  ##
+  ## An iter whose own locals are captured creates its environment in the
+  ## prologue, like a proc, so each instance has its own (#3160). Its
+  ## local, too, lives in the frame.
   ##
   ## A capture-free iter has no such env to load, so it gets the walk
   ## without the prologue. It still needs the walk: everything `tre`
@@ -963,6 +1009,8 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
         init.copyIntoKind DerefX, info:
           init.addSymUse pool.symId(coro_transform.EnvParamName), info
         init.addSymUse coro_transform.coroEnvFieldForIter(iterSym), info
+  if c.createsEnv.contains(iterSym):
+    genEnvLocal c, init, iterSym, needsHeap = true
   c.procStack.add iterSym
   var isConcrete = true
   copyInto result, n:
@@ -970,15 +1018,18 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       if i == ParamsPos:
         c.typeCache.openProcScope(iterSym, decl, n)
         if captures:
-          c.typeCache.registerLocal(c.currentProc.env.s, VarY, default(Cursor))
+          c.typeCache.registerLocal(pool.symId(ClosureEnvParamName), VarY, default(Cursor))
+        if c.createsEnv.contains(iterSym):
+          c.typeCache.registerLocal(pool.symId(EnvLocalName), VarY, default(Cursor))
         if n.substructureKind == ParamsU:
-          # Parameter types are copied verbatim on purpose: the iter-value
-          # tuple emitters (`emitIterTupleType*`) build the wrapper's
-          # proctype from the unmodified decl, so lowering a closure-typed
-          # param here would make the two disagree. What we do have to do
-          # is register them for the type navigator and — for a param that
-          # a nested closure captures — write it into the environment,
-          # exactly as `treParams` does for a proc.
+          # A `.closure` proctype in a parameter or the return type becomes
+          # its (fn, env) tuple, as `treParams` / `treType` do for a proc;
+          # `loweredClosureType`, because the iter-value tuple emitters
+          # (`emitIterTupleType*`) rebuild the wrapper's proctype from the
+          # nimsem decl with it and must agree token for token. The type
+          # navigator gets the unlowered type, and a param that a nested
+          # closure captures is written into the environment, as
+          # `treParams` does for a proc.
           copyInto result, n:
             while n.hasMore:
               assert isParamLike(n.substructureKind)
@@ -989,7 +1040,8 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
                 takeTree result, n # export marker
                 takeTree result, n # pragmas
                 c.typeCache.registerLocal(name, ParamY, n)
-                takeTree result, n # type
+                result.add loweredClosureType(n)
+                skip n # type
                 takeTree result, n # default value
                 let fld = c.currentProc.localToEnv.getOrDefault((c.currentProc.env.typ, name))
                 if fld.field != SymId(0):
@@ -1004,12 +1056,16 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       else:
         if i == TypevarsPos:
           isConcrete = n.substructureKind != TypevarsU
-        takeTree result, n
+        if i == ReturnTypePos:
+          result.add loweredClosureType(n)
+          skip n
+        else:
+          takeTree result, n
     if isConcrete and n.stmtKind == StmtsS:
       copyInto result, n:
         result.add init
         while n.hasMore:
-          tre(c, result, n)
+          treStmt(c, result, n)
     else:
       takeTree result, n
   discard c.procStack.pop()
@@ -1028,6 +1084,8 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## Both kinds of iter are pre-lowered (see `preLowerIter`); a capture-free
   ## one just gets the walk without the env prologue.
   let iterSym = n.childCursor.symId
+  if c.procStack.len == 0:
+    c.currentProc = c.procEnvs.getOrDefault(iterSym)   # pass 1's state for this root
   let captures = c.closureProcs.contains(iterSym)
   if captures:
     # Pass 1 found captures in this body: tell coro_transform to grow the
@@ -1255,7 +1313,7 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.add targetBuf
         var w = argsStart
         for i in 0 ..< realArgCount:
-          dest.takeTree w
+          tre c, dest, w   # ordinary code: captures, raising loop variables
         var addrW = lastArgPos
         dest.takeTree addrW
         if upstreamEnvArg or valSymForEnv != SymId(0):
@@ -1403,7 +1461,7 @@ proc toProcType(c: var Context; dest: var TokenBuf; n: Cursor)
   {.ensuresNif: addedType(dest).}
 
 proc treProcType(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  if itertypeNeedsTuple(n):
+  if itertypeNeedsTuple(n) or (n.typeKind == IteratorT and isClosure(n)): # a literal's type
     # Closure / passive iterators get the wrapper-signature tuple shape
     # rather than the closure-proc shape. The wrapper signature lives in cps;
     # we mirror it here so the lifter sees the final tuple shape at
@@ -1556,58 +1614,12 @@ proc treParams(c: var Context; dest, init: var TokenBuf; n: var Cursor; doAddEnv
     if doAddEnvParam:
       addClosureEnvParam dest, n.endInfo, envTyp
 
-proc genEnvLocal(c: var Context; dest: var TokenBuf; owner: SymId; needsHeap: bool;
-                 name = pool.symId(EnvLocalName)) =
-  ## Declares the environment local of the lifting root `owner` and makes it
-  ## the current environment.
-  let envTyp = c.envTypeForProc(owner)
-  c.currentProc.env = CurrentEnv(s: name, mode: EnvIsLocal, typ: envTyp, needsHeap: needsHeap)
-  dest.copyIntoKind VarS, NoLineInfo:
-    dest.addSymDef c.currentProc.env.s, NoLineInfo
-    dest.addDotToken() # no export marker
-    dest.addDotToken() # no pragmas
-    if needsHeap:
-      dest.copyIntoKind RefT, NoLineInfo:
-        dest.addSymUse c.currentProc.env.typ, NoLineInfo
-      dest.copyIntoKind NewobjX, NoLineInfo:
-        dest.copyIntoKind RefT, NoLineInfo:
-          dest.addSymUse c.currentProc.env.typ, NoLineInfo
-    else:
-      dest.addSymUse c.currentProc.env.typ, NoLineInfo
-      dest.addDotToken() # no default value
-  if needsHeap:
-    # Note: If the environment is on the stack, a single `wasMoved`
-    # hook will be generated for it so we don't need to do anything here.
-    # Otherwise, we need to init the environment via the `=wasMoved` hooks:
-    var fields: seq[SymId] = @[]
-    for _, field in c.currentProc.localToEnv:
-      if field.objType == c.currentProc.env.typ:
-        fields.add field.field
-    let link = c.upLinks.getOrDefault(envTyp)
-    if link.field != SymId(0): fields.add link.field
-    for field in fields:
-      dest.copyIntoKind WasmovedX, NoLineInfo:
-        dest.copyIntoKind HaddrX, NoLineInfo:
-          dest.copyIntoKind DotX, NoLineInfo:
-            dest.copyIntoKind DerefX, NoLineInfo:
-              dest.addSymUse c.currentProc.env.s, NoLineInfo
-            dest.addSymUse field, NoLineInfo
-
 proc treProcBody(c: var Context; dest, init: var TokenBuf; n: var Cursor; sym: SymId; needsHeap: bool) =
   if n.stmtKind == StmtsS:
     copyInto dest, n:
       let oldEnv = c.currentProc.env
       if c.createsEnv.contains(sym):
         genEnvLocal c, dest, sym, needsHeap
-        let link = c.upLinks.getOrDefault(c.currentProc.env.typ)
-        if link.field != SymId(0) and c.closureProcs.contains(sym):
-          # link our env to the one we received
-          let info = n.info
-          dest.copyIntoKind AsgnS, info:
-            dest.copyIntoKind DotX, info:
-              emitEnvObj c, dest, @[c.currentProc.env.typ], 0, info
-              dest.addSymUse link.field, info
-            dest.addSymUse pool.symId(ClosureEnvParamName), info
       elif c.closureProcs.contains(sym):
         # The `ep.0 param carries the environment of the nearest enclosing
         # routine that creates one; type it as that.
@@ -1905,9 +1917,9 @@ proc treKv(c: var Context; dest: var TokenBuf; n: var Cursor) =
       tre(c, dest, n)
 
 proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
-               info: NifLineInfo): (seq[SymId], Cursor) =
-  ## Opens the routine `sym` with `origTyp`'s parameters plus the env
-  ## parameter, its return type and, of its pragmas, the calling convention,
+               info: NifLineInfo; withEnv = true): (seq[SymId], Cursor) =
+  ## Opens the routine `sym` with `origTyp`'s parameters plus, if `withEnv`,
+  ## the env parameter, its return type and, of its pragmas, the calling convention,
   ## `.raises` and `.passive` (cps lowers the thunk along
   ## with the callee). Returns the parameter names and the (untranslated) return
   ## type; `thunkBody` adds the body.
@@ -1932,7 +1944,7 @@ proc thunkHead(c: var Context; dest: var TokenBuf; sym: SymId; origTyp: Cursor;
           while n.hasMore:
             result[0].add asLocal(n).name.symId
             tre c, dest, n
-      addClosureEnvParam dest, info, SymId(0)
+      if withEnv: addClosureEnvParam dest, info, SymId(0)
     result[1] = n
     treType c, dest, n # return type
     # `importc`, `exportc` and the like belong to `origTyp` alone
@@ -1991,6 +2003,30 @@ proc thunkFor(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): Sym
     c.thunks[p] = result
     var decl = createTokenBuf(32)
     let (params, retType) = thunkHead(c, decl, result, origTyp, info)
+    var callee = createTokenBuf(1)
+    callee.addSymUse p, info
+    thunkBody(c, decl, callee, params, retType, info)
+    programs.publish(result, decl, 0)
+    c.thunkDecls.add decl
+
+proc methodThunk(c: var Context; p: SymId; origTyp: Cursor; info: NifLineInfo): SymId =
+  ## The value of the method `p`: `p`'s signature, no env parameter, forwarding
+  ## to `p`; `vtables` dispatches that call. One per method and module.
+  result = c.methodThunks.getOrDefault(p)
+  if result == SymId(0):
+    # A method value: named after the method and keyed by what tells it
+    # apart from a same-named one (its module, or its instance key), the
+    # way a generic instance is keyed under its `name.disamb`. Every module
+    # derives the same name, so DCE merges the copies (`dce2`) and the
+    # value is one routine program-wide, as `==` requires.
+    let s = pool.sym(p)
+    let key = if pool.symIsInstantiation(p): pool.strings[s.dedup]
+              else: "I" & pool.symModule(p)
+    result = pool.symId(pool.strings[s.name] & "`mthunk", s.disamb,
+                        c.thisModuleSuffix, key)
+    c.methodThunks[p] = result
+    var decl = createTokenBuf(32)
+    let (params, retType) = thunkHead(c, decl, result, origTyp, info, withEnv = false)
     var callee = createTokenBuf(1)
     callee.addSymUse p, info
     thunkBody(c, decl, callee, params, retType, info)
@@ -2064,6 +2100,12 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # too, but the env-injection path below would feed them the
       # wrong shape.
       emitIterValue c, dest, n.symId, info
+      inc n
+    elif origTyp.typeKind == MethodT:
+      # A method as a value dispatches like a call of it (doc/language.md,
+      # "Methods"): the value is a thunk whose body is that call, which
+      # `vtables` dispatches. A call's head never gets here (`genCall`).
+      dest.addSymUse methodThunk(c, n.symId, origTyp, info), info
       inc n
     elif origTyp.typeKind in RoutineTypes and isClosure(origTyp) and c.typeCache.fetchSymKind(n.symId) in RoutineKinds:
       if c.closureProcs.contains(n.symId):
@@ -2241,7 +2283,7 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
     bug "unexpected ')' inside" # classic: a physical ParRi; nifcore: suffix kinds (never heads)
 
 proc genObjectTypes(c: var Context; dest: var TokenBuf) =
-  var objectTypes = initTable[SymId, seq[EnvField]]()
+  var objectTypes = initOrderedTable[SymId, seq[EnvField]]()
   for _, procCtx in c.procEnvs:
     for local, field in procCtx.localToEnv:
       objectTypes.mgetOrPut(field.objType, @[]).add(field)

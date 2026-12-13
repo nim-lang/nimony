@@ -37,25 +37,28 @@ func swapEndian64*(outp, inp: pointer) {.inline.} =
   ## Copies `inp` to `outp`, reversing the byte order.
   ## Both buffers are supposed to contain at least 8 bytes.
   var tmp = 0'u64
-  copyMem(addr tmp, inp, 8)
+  copyMemIns(tmp, cast[ptr uint64](inp)[])
   tmp = bswap64(tmp)
-  copyMem(outp, addr tmp, 8)
+  {.cast(noSideEffect).}:
+    copyMemIns(cast[ptr uint64](outp)[], tmp)
 
 func swapEndian32*(outp, inp: pointer) {.inline.} =
   ## Copies `inp` to `outp`, reversing the byte order.
   ## Both buffers are supposed to contain at least 4 bytes.
   var tmp = 0'u32
-  copyMem(addr tmp, inp, 4)
+  copyMemIns(tmp, cast[ptr uint32](inp)[])
   tmp = bswap32(tmp)
-  copyMem(outp, addr tmp, 4)
+  {.cast(noSideEffect).}:
+    copyMemIns(cast[ptr uint32](outp)[], tmp)
 
 func swapEndian16*(outp, inp: pointer) {.inline.} =
   ## Copies `inp` to `outp`, reversing the byte order.
   ## Both buffers are supposed to contain at least 2 bytes.
   var tmp = 0'u16
-  copyMem(addr tmp, inp, 2)
+  copyMemIns(tmp, cast[ptr uint16](inp)[])
   tmp = bswap16(tmp)
-  copyMem(outp, addr tmp, 2)
+  {.cast(noSideEffect).}:
+    copyMemIns(cast[ptr uint16](outp)[], tmp)
 
 func littleEndian64*(outp, inp: pointer) {.inline.} =
   ## Copies `inp` to `outp`, storing it in 64-bit little-endian order.

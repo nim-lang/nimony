@@ -5,13 +5,13 @@ type
   Outer* = object
     s*: State
 
-proc check*(m: State) {.requires: m.value >= 0.} =
+func check*(m: State) {.requires: m.value >= 0.} =
   discard
-proc checkVar*(m: var State) {.requires: m.value >= 0.} =
+func checkVar*(m: var State) {.requires: m.value >= 0.} =
   discard
-proc checkRange*(m: State) {.requires: m.r >= 0 and m.r < 11.} =
+func checkRange*(m: State) {.requires: m.r >= 0 and m.r < 11.} =
   discard
-proc checkNested*(o: Outer) {.requires: o.s.value >= 0.} =
+func checkNested*(o: Outer) {.requires: o.s.value >= 0.} =
   discard
-proc checkTwo*(a: State; b: int) {.requires: a.value < b.} =
+func checkTwo*(a: State; b: int) {.requires: a.value < b.} =
   discard

@@ -34,6 +34,11 @@ when defined(nimAllocPagesViaMalloc):
   when not defined(gcArc) and not defined(gcOrc) and not defined(gcAtomicArc) and not defined(gcYrc):
     {.error: "-d:nimAllocPagesViaMalloc is only supported with --mm:arc or --mm:atomicArc or --mm:orc or --mm:yrc".}
 
+  # Declared here: nothing else in the native allocator's system needs libc's
+  # heap, so nothing else declares it.
+  proc c_malloc(size: csize_t): pointer {.importc: "malloc", header: "<stdlib.h>".}
+  proc c_free(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+
   proc osTryAllocPages(size: int): pointer {.inline.} =
     let base = c_malloc(csize_t size + PageSize - 1 + sizeof(uint32))
     if base == nil: raiseOutOfMem()
@@ -51,7 +56,7 @@ when defined(nimAllocPagesViaMalloc):
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
     # read offset at p - 4 bytes, then deallocate (p - offset) pointer
     let offset = cast[ptr uint32](p -! sizeof(uint32))[]
-    c_free(p -! offset)
+    c_free(p -! int(offset))
 
 elif defined(emscripten) and not defined(StandaloneHeapSize):
   const
@@ -152,6 +157,8 @@ elif defined(posix) and not defined(StandaloneHeapSize):
     if result == cast[pointer](-1): result = nil
 
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
+    # Deliberately a `proc`: with `reallyOsDealloc` enabled this unmaps pages;
+    # the current no-op configuration must not hide that contract.
     when reallyOsDealloc: discard munmap(p, cast[csize_t](size))
 
 elif defined(windows) and not defined(StandaloneHeapSize):
@@ -264,12 +271,29 @@ elif defined(embedded) or defined(StandaloneHeapSize):
   # globals are sized too, so the three cannot silently add up to more than the
   # part has. `heapStart`/`heapSize` are link-time constants the image writer
   # patches in (`nifasm`'s `(heapstart)`/`(heapsize)`).
-  func heapStart(): pointer {.intrinsic: "HeapStart".}
-  func heapSize(): uint {.intrinsic: "HeapSize".}
+  when defined(amd64) or not defined(embedded):
+    # Bare-metal x86-64 is a UEFI application (nifasm writes it as one): the
+    # firmware loads the whole image and zero-fills its `.bss`, and there is no
+    # board layout to be the second answer the comment above warns about — the
+    # image IS the reservation. A hosted `-d:StandaloneHeapSize` build has no
+    # board layout either. So the heap is a `.bss` region of it, sized by
+    # `-d:efiHeapSize=N`, and it costs nothing on disk: nifasm writes only a
+    # section's initialized prefix.
+    const efiHeapSize {.intdefine.} = 16 * 1024 * 1024
+    # The allocator needs page-aligned chunks, and a back end may place the
+    # array at any alignment: reserve one page more and start on a page.
+    var efiHeap {.noinit.}: array[efiHeapSize + PageSize, byte]
+
+    proc heapStart(): pointer {.inline.} =
+      cast[pointer]((cast[int](addr efiHeap[0]) + PageSize - 1) and not (PageSize - 1))
+    func heapSize(): uint {.inline.} = uint(efiHeapSize)
+  else:
+    func heapStart(): pointer {.intrinsic: "HeapStart".}
+    func heapSize(): uint {.intrinsic: "HeapSize".}
 
   var bumpPointer = 0
 
-  func heapLimit(): int {.inline.} =
+  proc heapLimit(): int {.inline.} =
     cast[int](heapStart()) + int(heapSize())
 
   proc bumpFrom(size: int): pointer {.inline.} =
@@ -282,8 +306,35 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     else:
       result = nil
 
-  proc osAllocPages(size: int): pointer {.inline.} =
+  when defined(amd64):
+    # A kernel outgrows the `.bss` arena once it manages memory itself: it then
+    # installs a page source, and chunks the arena cannot serve come from it.
+    # The arena stays what early boot allocates from.
+    type
+      PageSourceAlloc* = proc (size: int): nil pointer {.nimcall, raises: [], gcsafe.}
+        ## `size` bytes, page-aligned and a multiple of `PageSize`; nil when out
+        ## of memory.
+      PageSourceFree* = proc (p: pointer; size: int) {.nimcall, raises: [], gcsafe.}
+        ## Takes back exactly what one `PageSourceAlloc` call returned.
+
+    var
+      pageSourceAlloc: PageSourceAlloc = nil
+      pageSourceFree: PageSourceFree = nil
+
+    proc setPageSource*(alloc: PageSourceAlloc; free: PageSourceFree) =
+      ## Bare-metal x86-64 only. Call once, before anything could have come
+      ## from a previous source.
+      pageSourceAlloc = alloc
+      pageSourceFree = free
+
+  proc pagesFrom(size: int): pointer {.inline.} =
     result = bumpFrom(size)
+    when defined(amd64):
+      if result == nil and pageSourceAlloc != nil:
+        result = pageSourceAlloc(size)
+
+  proc osAllocPages(size: int): pointer {.inline.} =
+    result = pagesFrom(size)
     if result == nil: raiseOutOfMem()
 
   proc osTryAllocPages(size: int): pointer {.inline.} =
@@ -291,9 +342,15 @@ elif defined(embedded) or defined(StandaloneHeapSize):
     # and the branch did not say it: with no `else`, `result` was whatever the
     # slot held. Nim zero-initialises it and hid the bug; nimony's
     # initialisation analysis refuses to prove it and found it.
-    result = bumpFrom(size)
+    result = pagesFrom(size)
 
   proc osDeallocPages(p: pointer, size: int) {.inline.} =
+    when defined(amd64):
+      let a = cast[int](p)
+      if pageSourceFree != nil and
+          (a < cast[int](heapStart()) or a >= heapLimit()):
+        pageSourceFree(p, size)
+        return
     # A bump allocator can only give back the last thing it handed out; anything
     # else stays lost until reset. That is the trade a firmware image makes for a
     # page allocator with no bookkeeping of its own, and `alloc.nim` recycles

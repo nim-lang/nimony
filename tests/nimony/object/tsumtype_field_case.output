@@ -1,0 +1,6 @@
+h.opt holds 5
+o.h.opt 20
+o.arr[1] holds 30 idx calls 1
+via ptr 40
+seq 70
+hooks 0

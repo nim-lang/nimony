@@ -3,13 +3,13 @@ import std/[math, syncio]
 
 func hi(x: float64): uint32 {.inline.} = cast[uint32](cast[uint64](x) shr 32)
 
-proc overflowBranch(z: float64): int =
+func overflowBranch(z: float64): int =
   # A same-width `uint32 -> int32` cast reused the zero-extended register
   # without re-extending it, so the signed compare saw 3225616409.
   let j = cast[int32](hi(z))
   if j >= 0x40900000'i32: 1 else: 0
 
-proc aliasFold(r, z0: float64): float64 =
+func aliasFold(r, z0: float64): float64 =
   # `z = 1.0 - (r - z)` with `z` in a register: the lhs used to be computed
   # into z's own register before the rhs had read z.
   var z = z0 * 1.0
@@ -17,7 +17,7 @@ proc aliasFold(r, z0: float64): float64 =
   z = 2.0 - z
   z
 
-proc norm(x, y, z: float64): float64 = sqrt(x*x + y*y + z*z)
+func norm(x, y, z: float64): float64 = sqrt(x*x + y*y + z*z)
 
 var a = 2.0
 var f = 0.25'f32

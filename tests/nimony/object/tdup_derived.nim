@@ -49,21 +49,21 @@ type
   OwnCopy = object of Base
     name: string
 
-proc `=dup`(b: HookBase): HookBase = HookBase(x: b.x + 1000)
-proc `=copy`(dest: var CopyBase; src: CopyBase) = dest.x = src.x + 2000
-proc `=copy`(dest: var OwnCopy; src: OwnCopy) =
+func `=dup`(b: HookBase): HookBase = HookBase(x: b.x + 1000)
+func `=copy`(dest: var CopyBase; src: CopyBase) = dest.x = src.x + 2000
+func `=copy`(dest: var OwnCopy; src: OwnCopy) =
   dest.x = src.x + 5
   dest.name = src.name
 
-proc isDerived(b: Base): bool = b of Derived
-proc isTagged(b: TagBase): bool = b of Tagged
-proc isChild(b: CaseBase): bool = b of CaseChild
-proc isHookedCaseChild(b: HookedCase): bool = b of HookedCaseChild
-proc isHookDerived(b: HookBase): bool = b of HookDerived
-proc isHookLeaf(b: HookBase): bool = b of HookLeaf
-proc isCopyBase(b: RootObj): bool = b of CopyBase
-proc isCopyDerived(b: CopyBase): bool = b of CopyDerived
-proc isOwnCopy(b: Base): bool = b of OwnCopy
+func isDerived(b: Base): bool = b of Derived
+func isTagged(b: TagBase): bool = b of Tagged
+func isChild(b: CaseBase): bool = b of CaseChild
+func isHookedCaseChild(b: HookedCase): bool = b of HookedCaseChild
+func isHookDerived(b: HookBase): bool = b of HookDerived
+func isHookLeaf(b: HookBase): bool = b of HookLeaf
+func isCopyBase(b: RootObj): bool = b of CopyBase
+func isCopyDerived(b: CopyBase): bool = b of CopyDerived
+func isOwnCopy(b: Base): bool = b of OwnCopy
 
 proc main() =
   let d = Derived(x: 42, name: "a name long enough to be held on the heap")

@@ -80,7 +80,7 @@ proc isPassive*(c: var Context; s: SymId): bool =
   return false
 
 proc passiveProcHook(c: var Context; s: SymId): bool =
-  ## `Hooks.isPassiveProc`: only ProcY symbols can carry `{.passive.}`.
+  ## `Hooks.isPassiveProc`: a `{.passive.}` routine that is not an iterator.
   isProc(c, s) and isPassive(c, s)
 
 proc passiveCallHook(c: var Context; n: Cursor): bool =
@@ -426,7 +426,7 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # (lambdalifting.nim) consumers point their `trCoroutine` hook at it.
 # ---------------------------------------------------------------------
 
-proc passiveHooks(): Hooks =
+func passiveHooks(): Hooks =
   Hooks(
     isPassiveProc: passiveProcHook,
     isPassiveCall: passiveCallHook,
@@ -455,6 +455,8 @@ proc transformToCps*(pass: var Pass) =
       var buf = createTokenBuf(16)
       buf.copyTree pass.dest.cursorAt(start)
       publishSignature buf, sym, 0
+    for i in 0..<c.loweredTypeDecls.len:
+      programs.publish(c.loweredTypeDecls[i].sym, move c.loweredTypeDecls[i].decl)
     c.coroTypes.add pass.dest # concat coroTypes and other statements
     c.coroTypes.addParRi() # close the root; its source ParRi may be elided
   swap c.coroTypes, pass.dest

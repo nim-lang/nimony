@@ -21,18 +21,18 @@ type Box = object
 var evals = 0
 var destroys = 0
 
-proc `=wasMoved`(x: var Box) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var Box) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(b: Box) {.sideEffect.} =
   if b.s.len > 0: inc destroys
 
-proc `=dup`(b: Box): Box = Box(s: b.s)
-proc `=copy`(dest: var Box; src: Box) = dest.s = src.s
+func `=dup`(b: Box): Box = Box(s: b.s)
+func `=copy`(dest: var Box; src: Box) = dest.s = src.s
 
 proc make(tag: string): Box =
   inc evals
   result = Box(s: tag)
 
-proc pure(x: int): bool = x > 0
+func pure(x: int): bool = x > 0
 
 proc chain(a, b, c: bool; n = 0): string =
   # `(a or b) and c` — the shape whose naive lowering duplicates arms
@@ -43,7 +43,7 @@ proc chain(a, b, c: bool; n = 0): string =
   else:
     result = "E"
 
-proc withLet(k: bool; n: int): string =
+func withLet(k: bool; n: int): string =
   # a `let` inside the second operand: skipped when `k` is false, but its name
   # is still in scope for the arm body
   if k and (let m = n * 2; m > 4):

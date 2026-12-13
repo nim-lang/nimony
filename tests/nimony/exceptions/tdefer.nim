@@ -68,8 +68,8 @@ except:
 # a branch scope inside a `defer` body must not be mistaken for the enclosing
 # block: the block's first `defer` was wrapped around the `if c` branch only
 proc branchInDefer(c: bool) =
-  var v0 = 0
-  var v1 = 1
+  var v0 {.used.} = 0
+  var v1 {.used.} = 1
   discard 0
   block:
     defer:
@@ -85,7 +85,7 @@ branchInDefer(false)
 
 # a `defer` directly inside a `defer` body
 proc deferInDefer() =
-  var x = 0
+  var x {.used.} = 0
   discard 0
   defer:
     echo "outer"
@@ -95,3 +95,37 @@ proc deferInDefer() =
     echo "body"
 
 deferInDefer()
+
+# a `defer` in an expression's branch: the branch is a scope, its `defer` runs
+# when the branch ends, after the branch's value has been computed
+proc deferInExprBranch(v: int) =
+  var x = 1
+  let a = if v > 0:
+      defer:
+        x = 5
+        echo "leaving branch"
+      x
+    else:
+      0
+  echo a, " ", x
+
+deferInExprBranch(1)
+
+# `(;)` is no scope: its `defer` runs when the enclosing scope exits. Here that
+# scope is the branch or the block, which ends right after the `(;)`
+proc deferInStmtListExpr(v: int) =
+  let a = if v > 0:
+      (echo "s"; defer: echo "d"; v)
+    else:
+      0
+  echo "after ", a
+  let b = if v > 0:
+      (echo "p"; defer: echo "d"; echo "y"; v)
+    else:
+      0
+  echo "after ", b
+  let c = block:
+    (echo "p"; defer: echo "d"; echo "y"; v + 1)
+  echo "after ", c
+
+deferInStmtListExpr(2)

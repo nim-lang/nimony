@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_race_inc.nim(9, 9) Error: cannot mutate `hist` at an index other than the loop index plus or minus a constant: `hist` is shared by the chunks of a `||<` loop over `i`

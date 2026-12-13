@@ -10,11 +10,11 @@ type
 
 func `=destroy`(r: Res) =
   if r.p != nil: dealloc(r.p)
-proc `=wasMoved`(r: var Res) = r.p = nil
+func `=wasMoved`(r: var Res) = r.p = nil
 
 func needsPos(x: int) {.requires: x > 0.} = discard
 
-proc use(x: var int) =
+func use(x: var int) =
   if x > 0:
     block:
       var r = Res(p: nil)

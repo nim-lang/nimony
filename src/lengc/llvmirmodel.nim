@@ -275,77 +275,77 @@ type
 
 # ---- Value constructors ----
 
-proc llReg*(name: string; typ: LLType): LLValue {.inline.} =
+func llReg*(name: string; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvReg, regName: name, typ: typ)
 
-proc llIntText*(text: string; typ: LLType): LLValue {.inline.} =
+func llIntText*(text: string; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvInt, intText: text, typ: typ)
 
-proc llFloatText*(text: string; typ: LLType): LLValue {.inline.} =
+func llFloatText*(text: string; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvFloat, floatText: text, typ: typ)
 
-proc llBoolVal*(b: bool; typ: LLType): LLValue {.inline.} =
+func llBoolVal*(b: bool; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvBool, boolVal: b, typ: typ)
 
-proc llGlobalRef*(name: string; typ: LLType): LLValue {.inline.} =
+func llGlobalRef*(name: string; typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvGlobal, globalName: name, typ: typ)
 
-proc llNull*(typ: LLType): LLValue {.inline.} =
+func llNull*(typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvNull, typ: typ)
 
-proc llUndef*(typ: LLType): LLValue {.inline.} =
+func llUndef*(typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvUndef, typ: typ)
 
-proc llZeroInit*(typ: LLType): LLValue {.inline.} =
+func llZeroInit*(typ: LLType): LLValue {.inline.} =
   LLValue(kind: llvZero, typ: typ)
 
-proc llDefaultZero*(typ: LLType): LLValue {.inline.} =
+func llDefaultZero*(typ: LLType): LLValue {.inline.} =
   ## Zero value for default initialization: pointers get `null`, everything
   ## else `zeroinitializer`. After genTypeLLVM every pointer-ish source type
   ## (PtrT/AptrT/ProctypeT) has collapsed to `llPtr`, so this is the only
   ## distinction that matters.
   if typ != nil and typ.kind == llPtr: llNull(typ) else: llZeroInit(typ)
 
-proc llNoneVal*(): LLValue {.inline.} =
+func llNoneVal*(): LLValue {.inline.} =
   LLValue(kind: llvNone)
 
-proc llCString*(s: string): LLValue {.inline.} =
+func llCString*(s: string): LLValue {.inline.} =
   LLValue(kind: llvCString, strVal: s)
 
 # ---- Type constructors ----
 
-proc newLLVoidType*(): LLType =
+func newLLVoidType*(): LLType =
   LLType(kind: llVoid)
 
-proc newLLIntType*(bits: int): LLType =
+func newLLIntType*(bits: int): LLType =
   LLType(kind: llInt, intBits: bits)
 
-proc newLLFloatType*(bits: int): LLType =
+func newLLFloatType*(bits: int): LLType =
   LLType(kind: llFloat, floatBits: bits)
 
-proc newLLPtrType*(pointee: LLType = nil): LLType =
+func newLLPtrType*(pointee: LLType = nil): LLType =
   LLType(kind: llPtr, ptrPointee: pointee)
 
-proc newLLArrayType*(len: int; elem: LLType): LLType =
+func newLLArrayType*(len: int; elem: LLType): LLType =
   LLType(kind: llArray, arrLen: len, arrElem: elem)
 
-proc newLLStructType*(fields: seq[LLStructField]; packed = false): LLType =
+func newLLStructType*(fields: seq[LLStructField]; packed = false): LLType =
   LLType(kind: llStruct, structFields: fields, structPacked: packed)
 
-proc newLLNamedType*(name: string): LLType =
+func newLLNamedType*(name: string): LLType =
   LLType(kind: llStruct, name: name)
 
-proc newLLUnionType*(members: seq[LLUnionMember]; repType: LLType): LLType =
+func newLLUnionType*(members: seq[LLUnionMember]; repType: LLType): LLType =
   LLType(kind: llUnion, unionMembers: members, repType: repType)
 
-proc newLLFuncType*(retType: LLType; params: seq[LLType];
+func newLLFuncType*(retType: LLType; params: seq[LLType];
     isVarargs = false): LLType =
   LLType(kind: llFunc, funcRetType: retType, funcParamTypes: params,
          funcIsVarargs: isVarargs)
 
 # ---- Instruction constructors ----
 
-proc newLLBinInstr*(res: LLValue; binOp: string;
+func newLLBinInstr*(res: LLValue; binOp: string;
                      binLhs, binRhs: LLValue; dbgLoc = ""): LLInstr =
   ## Construct a binary-op instruction.
   LLInstr(result: res, dbgLoc: dbgLoc, kind: llBinOp,

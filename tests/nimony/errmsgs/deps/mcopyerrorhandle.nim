@@ -3,11 +3,11 @@ type
   Handle* = object
     fd: int
 
-proc `=destroy`*(h: Handle) = discard
-proc `=wasMoved`*(h: var Handle) = h.fd = -1
+func `=destroy`*(h: Handle) = discard
+func `=wasMoved`*(h: var Handle) = h.fd = -1
 proc `=copy`*(dst: var Handle; src: Handle) {.error.}
 proc `=dup`*(src: Handle): Handle {.error.}
 
-proc handles*(fd: int): seq[Handle] =
+func handles*(fd: int): seq[Handle] =
   result = @[]
   result.add Handle(fd: fd)

@@ -8,9 +8,9 @@ import std/syncio
 type Big = object
   a, b: int
 
-proc sum(b: Big): int = b.a + b.b
-proc idx(b: Big; i: int): int {.requires: 0 <= i and i < b.b.} = b.a + i
-proc at(b: Big; s: array[4, int]): int =
+func sum(b: Big): int = b.a + b.b
+func idx(b: Big; i: int): int {.requires: 0 <= i and i < b.b.} = b.a + i
+func at(b: Big; s: array[4, int]): int =
   result = 0
   if 0 <= b.b and b.b < 4: result = s[b.b]
 

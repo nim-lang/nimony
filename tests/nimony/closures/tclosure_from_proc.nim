@@ -7,15 +7,15 @@
 import std/syncio
 import deps/mclosureholder
 
-proc named(n: int): int = n + 1
+func named(n: int): int = n + 1
 
-let a = Holder(f: proc (n: int): int = n + 2)
+let a = Holder(f: func (n: int): int = n + 2)
 let b = Holder(f: named)
 echo callHere(a, 10), " ", callHere(b, 10)
 echo a.f(10), " ", b.f(10)
 
 # the thunk keeps `.raises`
-proc raiser(n: int): int {.raises.} =
+func raiser(n: int): int {.raises.} =
   if n < 0: raise Failure
   result = n * 2
 
@@ -27,7 +27,7 @@ except:
   echo "raised"
 
 # a void proc, and the same routine converted twice shares its thunk
-proc bump(x: var int) = inc x
+func bump(x: var int) = inc x
 proc twice(): int =
   result = 0
   var v1: proc (x: var int) {.closure.} = bump
@@ -41,9 +41,9 @@ echo twice()
 type Setup = proc (n: int): int {.closure.}
 let u: (Setup, int) = (named, 3)
 let un: tuple[a: Setup] = (a: named)
-proc mkReturn(): (Setup, int) =
+func mkReturn(): (Setup, int) =
   return (named, 4)
-proc mkResult(): (Setup, int) =
+func mkResult(): (Setup, int) =
   result = (named, 5)
 let r1 = mkReturn()
 let r2 = mkResult()

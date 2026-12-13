@@ -16,11 +16,11 @@ type
   GenErr[T] = ref object of Exception
     x: T
 
-proc raiseExc() {.raises: ExcErr.} = raise ExcErr(x: 1)
-proc raiseRoot() {.raises: RootErr.} = raise RootErr(x: 2)
-proc raiseOwn() {.raises: OwnRoot.} = raise OwnRoot(x: 3)
-proc raiseFinal() {.raises: FinalErr.} = raise FinalErr(x: 4)
-proc raiseGen() {.raises: GenErr[int].} = raise GenErr[int](x: 5)
+func raiseExc() {.raises: ExcErr.} = raise ExcErr(x: 1)
+func raiseRoot() {.raises: RootErr.} = raise RootErr(x: 2)
+func raiseOwn() {.raises: OwnRoot.} = raise OwnRoot(x: 3)
+func raiseFinal() {.raises: FinalErr.} = raise FinalErr(x: 4)
+func raiseGen() {.raises: GenErr[int].} = raise GenErr[int](x: 5)
 
 proc typedArms() =
   try: raiseExc()

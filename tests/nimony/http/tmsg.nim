@@ -13,7 +13,7 @@ assert not isKnownHeader(hApiKey), "app headers sit past the built-in range"
 
 let poolSizeAtInit = tags.pool.tags.len
 
-proc testLookupNeverGrows =
+func testLookupNeverGrows =
   # The parser's only lookup, and the reason the vocabulary stays fixed:
   # `lookupHeader` answers from a byte compare and cannot intern, so bytes a
   # peer sent never reach the pool.
@@ -31,7 +31,7 @@ proc testLookupNeverGrows =
   assert lookupHeader(tags, long).uint32 == 0'u32
   assert tags.pool.tags.len == poolSizeAtInit, "the pool did not grow"
 
-proc testMethods =
+func testMethods =
   assert lookupMethod(tags, "GET") == tag(mGet)
   assert lookupMethod(tags, "POST") == tag(mPost)
   assert lookupMethod(tags, "get").uint32 == 0'u32, "methods are case-sensitive"

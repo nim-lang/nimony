@@ -26,19 +26,21 @@ type
   Parse = object
     nimFile, output: string  ## `output`: the `.p.nif`, its `.p.deps.nif` next to it
     std: bool
+    shared: bool ## `deps.FilePair.sharedParse`: `inStdcache`, the root included
 
 proc toParse(config: NifConfig; nimFile: string; std: bool): Parse =
   let dir = if std: config.stdcachePath else: config.nifcachePath
-  Parse(nimFile: nimFile, std: std,
-        output: dir / moduleSuffix(nimFile, config) & ".p.nif")
+  let shared = inStdcache(config, nimFile)
+  Parse(nimFile: nimFile, std: std, shared: shared,
+        output: parsedPath(dir, moduleSuffix(nimFile, config), shared))
 
-proc depsOf(p: Parse): string = p.output.changeFileExt(".deps.nif")
+func depsOf(p: Parse): string = p.output.changeFileExt(".deps.nif")
 
 proc isFresh(p: Parse; parser: string): bool =
   ## `deps.execNifler`'s rule for skipping the parser.
   if not (vfsExists(p.output) and vfsExists(p.depsOf)): return false
   var srcTime = vfsMtime(p.nimFile)
-  if p.std: srcTime = max(srcTime, vfsMtime(parser))
+  if p.shared: srcTime = max(srcTime, vfsMtime(parser))
   result = vfsMtime(p.output) > srcTime and vfsMtime(p.depsOf) > srcTime
 
 proc queueImports(config: NifConfig; p: Parse; seen: var HashSet[string];
@@ -99,7 +101,7 @@ proc preparse*(config: NifConfig; parser, root: string; withSystem: bool) =
       # By rename, as `semos.runParser`: builds sharing the stdlib cache
       # parse its files without a lock.
       let tmp = atomicTempPath(p.output) & ".nif"
-      var args = parserFlags(p.std)
+      var args = parserFlags(p.shared)
       args.add "parse"
       args.add p.nimFile
       args.add tmp

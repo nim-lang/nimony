@@ -1,1 +1,4 @@
 tests/nimony/concepts/tconceptinheritbad.nim(1, 23) Error: concept can only inherit from other concepts
+tests/nimony/concepts/tconceptinheritbad.nim(9, 24) Error: concept can only inherit from other concepts
+tests/nimony/concepts/tconceptinheritbad.nim(12, 27) Error: concept can only inherit from other concepts, got: N
+tests/nimony/concepts/tconceptinheritbad.nim(18, 27) Error: concept can only inherit from other concepts, got: N

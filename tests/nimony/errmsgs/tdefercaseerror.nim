@@ -18,3 +18,17 @@ proc main(k: K) =
   of kB: discard
 
 main(kA)
+
+# A `defer` needs a routine around it: a module-level `block` (or `if`, loop,
+# `try`) has none, so it is refused like a `defer` directly at top level
+# (llms#680).
+
+proc f() {.raises.} = discard
+
+block b:
+  defer:
+    try: f()
+    except ErrorCode: discard
+
+block:
+  defer: discard

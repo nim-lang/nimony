@@ -1,15 +1,15 @@
 import std/[assertions, complex, math]
 
-proc close(a, b: float): bool =
+func close(a, b: float): bool =
   abs(a - b) < 1e-9
 
-proc close(a, b: float32): bool =
+func close(a, b: float32): bool =
   abs(a - b) < 1e-5'f32
 
-proc close(a, b: Complex64): bool =
+func close(a, b: Complex64): bool =
   close(a.re, b.re) and close(a.im, b.im)
 
-proc close(a, b: Complex32): bool =
+func close(a, b: Complex32): bool =
   close(a.re, b.re) and close(a.im, b.im)
 
 block: # construction and accessors

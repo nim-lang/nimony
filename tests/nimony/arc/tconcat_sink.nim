@@ -14,7 +14,7 @@ proc `=destroy`(x: R) {.sideEffect.} =
   if x.id != 0:
     {.cast(assumeSync).}:
       inc destroyed
-proc `=wasMoved`(x: var R) = x.id = 0
+func `=wasMoved`(x: var R) = x.id = 0
 proc `=copy`(d: var R; s: R) {.error.}
 
 proc dcount(): int =

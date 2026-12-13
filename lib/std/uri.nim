@@ -131,7 +131,7 @@ func decodeUrl*(src: openArray[char]; dest: var string;
       inc i
   result = true
 
-proc decodeUrl*(src: string; decodePlus = false): string {.raises.} =
+func decodeUrl*(src: string; decodePlus = false): string {.raises.} =
   ## The convenience form, for a caller that already knows its input is a URI
   ## — a literal, or a string this module produced. Raises `SyntaxError` on a
   ## malformed escape.

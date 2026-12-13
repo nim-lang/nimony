@@ -1,0 +1,10 @@
+tests/nimony/errmsgs/tmagicnocall.nim(2, 1) Trace: instantiation from here
+tests/nimony/errmsgs/tmagicnocall.nim(2, 6) Error: magic 'astToStr' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(3, 1) Trace: instantiation from here
+tests/nimony/errmsgs/tmagicnocall.nim(3, 6) Error: magic 'typeof' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(4, 9) Error: magic 'astToStr' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(8, 48) Error: template 'tw' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(9, 9) Error: macro 'mw' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(10, 44) Error: ambiguous identifier
+tests/nimony/errmsgs/tmagicnocall.nim(13, 9) Error: template 'tg' must be called
+tests/nimony/errmsgs/tmagicnocall.nim(16, 9) Error: ambiguous identifier

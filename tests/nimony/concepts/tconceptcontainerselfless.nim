@@ -14,7 +14,7 @@ type
   HasFoo*[T] = concept
     proc foo(_: typedesc[T], ordinal: uint64): T
 
-proc foo*(_: typedesc[uint8], ordinal: uint64): uint8 =
+func foo*(_: typedesc[uint8], ordinal: uint64): uint8 =
   uint8(ordinal)
 
 # The requirement mentions no `Self` and leaves `T` open, so it states nothing
@@ -35,7 +35,7 @@ type
     proc first(x: Self): T
     proc `==`(a, b: T): bool
 
-proc first*(x: seq[int]): int = x[0]
+func first*(x: seq[int]): int = x[0]
 
 assert seq[int] is Findable
 assert not (seq[string] is Findable)

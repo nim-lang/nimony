@@ -27,7 +27,7 @@ func contains*[T](x: set[T], y: T): bool {.magic: "InSet".}
 func cardSetImpl(s: ptr UncheckedArray[uint8], len: int): int {.inline.} =
   var i = 0
   result = 0
-  var num = 0'u64
+  var num {.used.} = 0'u64
   when defined(x86) or defined(amd64):
     while i < len - 8:
       copyMem(addr num, addr s[i], 8)

@@ -84,3 +84,4 @@ content-length: 0
 
 
 [11] short body -> ''
+[12] 5 responses, the last closes: true

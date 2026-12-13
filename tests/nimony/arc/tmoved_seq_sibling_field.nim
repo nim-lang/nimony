@@ -40,16 +40,16 @@ type
     flag: bool
     n: int
 
-proc fill(): seq[int] =
+func fill(): seq[int] =
   result = @[]
   for i in 0 ..< 5:
     result.add i
 
-proc fromParam(xs: seq[int]): WithSeq =
+func fromParam(xs: seq[int]): WithSeq =
   # Shape control: the same literal built from a PARAMETER is correct.
   result = WithSeq(flag: xs.len > 0, n: xs.len, items: xs)
 
-proc take(flag: bool; n: int; items: sink seq[int]): bool =
+func take(flag: bool; n: int; items: sink seq[int]): bool =
   result = flag and n == 5 and items.len == 5
 
 proc main =

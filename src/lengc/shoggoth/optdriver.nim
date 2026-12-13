@@ -52,7 +52,7 @@ type
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
 
-proc hasScaledIndex*(cpu: string): bool =
+func hasScaledIndex*(cpu: string): bool =
   ## x86 and ARM address `[base + index*size]` in one operand (Thumb-2 as
   ## `[rn, rm, lsl #n]`); RISC-V, MIPS, AVR and the rest add first.
   cpu in ["i386", "amd64", "arm32", "arm64"]
@@ -89,7 +89,7 @@ type
     vectorized*: int
     memOps*: set[IntrinsicOp]                 ## the mem rows memidioms emitted
 
-proc extractModuleSuffix(filename: string): string =
+func extractModuleSuffix(filename: string): string =
   ## Pure copy of `nifreader.extractModuleSuffix` (basename up to the first
   ## `.`), reimplemented here so this module need not pull the nifcursors world
   ## in just for one string helper.
@@ -135,7 +135,7 @@ const
     ## scalarization run splits one aggregate layer, leaving a field that is
     ## itself an object as a new local for the next run. Both run every round.
 
-proc mutated(f: var Fixpoint) {.inline.} =
+func mutated(f: var Fixpoint) {.inline.} =
   ## The body changed: every stage has something new to look at.
   f.changed = true
   f.clean = {}
@@ -159,7 +159,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
   f.changed = false
   let rw = eng != nil and passOn("rewrite")
   stage(f, stRewrite, rw): runRewritesFix(eng, buf) > 0
-  stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf)
+  stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf, m)
   stage(f, stScalarize, passOn("scalarize")): runScalarize(buf, m, f.sroa)
   stage(f, stCopyProp, passOn("copyprop")): runCopyProp(buf, params, summaries, m)
   stage(f, stUnswitch, passOn("unswitch")): runUnswitch(buf, f.us) > 0
@@ -204,6 +204,13 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # the tag's contract), and the cleanup below optimizes the scalar remainder
   # loop it leaves behind like any other loop.
   if target.vecMode != vecOff and passOn("vectorize"):
+    # The inliner's by-address residue is folded first. A `var seq` read
+    # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
+    # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
+    # base the matcher takes for invariant, and two spellings of one base fail
+    # the vectorizer's "same access" test, so its runtime disjointness guard
+    # would compare `c` against itself and never pass.
+    if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
     if runVectorizer(buf, "vec." & suffix):
       inc st.vectorized
   var f = Fixpoint()
@@ -246,7 +253,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   if passOn("coldguards"):
     discard runColdGuards(buf, summaries, m, params, isVoid)
 
-proc isAssemblerProc(pragmas: Cursor): bool =
+func isAssemblerProc(pragmas: Cursor): bool =
   ## An `{.assembler.}` body is a one-to-one transcription of machine code
   ## whose locals are pinned to registers, so the passes' view of it is wrong:
   ## copy propagation, for one, cannot see that a write to `rdx` clobbers
@@ -295,7 +302,11 @@ proc rebuildTree(dest: var TokenBuf; n: var Cursor; suffix: string; st: var Stat
       dest.addSubtree d.params
       dest.addSubtree d.returnType
       dest.addSubtree d.pragmas
-      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas):
+      # A body whose `emit` names a location is left as written, like an
+      # assembler one: its C text may write, or take the address of, the
+      # location, which no pass models.
+      if d.body.kind == TagLit and not isAssemblerProc(d.pragmas) and
+          not summaries[].getOrDefault(symId(d.name)).emit:
         if stage == stOptimize: inc st.bodies
         # Open a typenav scope for this proc and register its params, so the
         # alias pass's `getType` can resolve param/local types (mirrors how the C
@@ -365,10 +376,10 @@ proc recognizeMemLoops(src: var TokenBuf; suffix: string; st: var Stats;
   ## `recognizeMemLoopsInBody` over every proc of the module. The intrinsic
   ## declarations the rows need are added by `optimizeModule`, from `st.memOps`.
   var dest = createTokenBuf(src.len + src.len div 32, src.pool, src.tags)
-  var noSummaries = default(FunctionSummaryTable)  # the stage reads none
+  var summaries = collectFunctionSummaries(src)   # the stage reads `emit` only
   var n = src.beginRead()
   while n.hasMore:
-    rebuildTree(dest, n, suffix, st, addr noSummaries, m, nil, target, stLoopIdioms)
+    rebuildTree(dest, n, suffix, st, addr summaries, m, nil, target, stLoopIdioms)
   endRead n
   src = ensureMove(dest)
 
@@ -464,4 +475,28 @@ when isMainModule:
     cleanupFixpoint(b, f, st, nil, nil, default(Cursor), nil)
     let got = toString(b)
     doAssert "oconstr" notin got, "nested aggregate left unsplit: " & got
+  block vectorizer_sees_folded_bases:
+    # `c[i] = c[i] + av * b[i]` over a `var seq` and a `seq`, as the inliner
+    # leaves it: the loads go through `[]`'s by-address parameter.
+    var b = parseFromBuffer(
+      "(stmts (var :i.0.t . (i 64) 0) " &
+      "(ite (lt i.0.t n.0.t) (stmts (loop (stmts (stmts (scope " &
+      "(var :p.0.t . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn p.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "(deref c.0.t))))) data.0.t 0) i.0.t))))) " &
+      "(var :q.0.t . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn q.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "b.0.t)))) data.0.t 0) i.0.t))))) " &
+      "(scope (var :e.0.t . (f 64) (add (f 64) (deref p.0.t) " &
+      "(mul (f 64) av.0.t (deref q.0.t)))) " &
+      "(scope (stmts (asgn (pat (dot (deref c.0.t) data.0.t 0) i.0.t) e.0.t)))) " &
+      "(asgn i.0.t (add (i 64) i.0.t 1)))) " &
+      "(continue (lt i.0.t n.0.t))))) .))",
+      "t", 100, sharedTags = createLengTagPool())
+    var st = Stats()
+    let eng = newEngine(ArithRules, b.pool, b.tags)
+    optimizeBody(b, "t", st, nil, nil, default(Cursor), eng,
+                 Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
+    let got = toString(b)
+    doAssert st.vectorized == 1, "loop not vectorized: " & got
   echo "optdriver self-tests passed"

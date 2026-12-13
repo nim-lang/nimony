@@ -1,0 +1,1 @@
+tests/nimony/threads/tparfor_unused_local.nim(7, 9) Error: 'unused' is declared but not used; mark it `{.used.}` if that is intended

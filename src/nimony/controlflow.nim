@@ -116,7 +116,7 @@ proc codeListing*(c: TokenBuf, start = 0; last = -1): string =
   if i in jumpTargets: b.addRaw("L" & $i & ": End\n")
   result = b.extract()
 
-proc genLabel(c: ControlFlow): Label = Label(c.dest.len)
+func genLabel(c: ControlFlow): Label = Label(c.dest.len)
 
 proc jmpBack(c: var ControlFlow, p: Label; info: NifLineInfo) =
   let diff = p.int - c.dest.len
@@ -944,7 +944,7 @@ proc trRaise(c: var ControlFlow; n: var Cursor) =
   else:
     it.breakInstrs.add c.jmpForw(info)
 
-proc isComplexLhs(n: Cursor): bool =
+func isComplexLhs(n: Cursor): bool =
   var n = n
   if n.isTagLit and n.exprKind in CallKinds+{PatX, ArratX}:
     return true
@@ -1159,7 +1159,7 @@ proc toControlflow*(n: Cursor; bits: int; keepReturns = false): TokenBuf =
   result = ensureMove c.dest
   #echo "result: ", codeListing(result)
 
-proc eliminateDeadInstructions*(c: TokenBuf; start = 0; last = -1): seq[bool] =
+func eliminateDeadInstructions*(c: TokenBuf; start = 0; last = -1): seq[bool] =
   # Create a sequence to track which instructions are reachable
   result = newSeq[bool]((if last < 0: c.len else: last + 1) - start)
   let last = if last < 0: c.len-1 else: min(last, c.len-1)

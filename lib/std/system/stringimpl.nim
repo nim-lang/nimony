@@ -16,11 +16,11 @@ const
 
 const LongStringDataOffset = 3 * sizeof(int)  ## byte offset of LongString.data from start
 
-# OOM cookie: "\nD^OOM\0" packed inline (slen=7). Detect with `isOom(s)`.
+# OOM cookie: a short string, "\nD^OOM\0" (slen=7; "\nD\0", slen=3, on 32-bit) in `bytes`, `more` nil. See `isOom`.
 when defined(bigEndian):
-  const OomBytes*: uint = 0x070A445E4F4F4D00'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x070A445E4F4F4D00'u else: 0x030A4400'u
 else:
-  const OomBytes*: uint = 0x004D4F4F5E440A07'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x004D4F4F5E440A07'u else: 0x00440A03'u
 
 template strOom(s: var string; failedLen: int) =
   {.cast(noSideEffect).}: oomHandler failedLen
@@ -511,8 +511,28 @@ func prepareMutation*(s: var string) =
 
 # ---- beginStore / endStore for bulk writes ----
 
+func beginStoreLong(s: var string; sl, newLen, start: int): ptr UncheckedArray[char]
+    {.noinline, noSideEffect, raises: [], tags: [].} =
+  ## `beginStore` for a string that is long or has to become long. Everything
+  ## that can allocate lives here, so that `beginStore` itself calls nothing on
+  ## its way through the inline case.
+  if sl <= PayloadSize:
+    # Inline/medium → long.
+    transitionToLong(s, sl, newLen)
+  else:
+    # Already long: resize within heap (no transition back to inline).
+    ensureUniqueLong(s, s.more.fullLen, newLen)
+  # Both leave `s` long with a block, or -- refused -- the inline OOM marker
+  # with `more` set to nil, and an address computed from that would point at
+  # nothing.
+  let m = s.more
+  if m != nil:
+    result = cast[ptr UncheckedArray[char]](addr m.data[start])
+  else:
+    result = nil
+
 func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char]
-    {.noSideEffect, raises: [], tags: [].} =
+    {.inline, noSideEffect, raises: [], tags: [].} =
   ## Sets s.len to `newLen` (new bytes are uninitialized), ensures unique
   ## ownership, and returns a pointer to s[start] for bulk writing.
   ## Call endStore(s) after writing to sync the inline cache.
@@ -521,27 +541,13 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
   ## Returns `nil` when the storage could not be allocated: `s` is then the
   ## OOM marker (see `isOom`) and nothing may be written.
   let sl = ssLen(s)
-  let curLen = if sl > PayloadSize: s.more.fullLen else: sl
   if newLen <= PayloadSize and sl <= PayloadSize:
-    # Stay inline/medium.
-    if newLen != curLen:
+    # Stay inline/medium: the common case, and the one that calls nothing.
+    if newLen != sl:
       setSSLen(s, newLen)
     result = cast[ptr UncheckedArray[char]](cast[uint](inlinePtrV(s)) + uint(start))
   else:
-    if sl <= PayloadSize:
-      # Inline/medium → long.
-      transitionToLong(s, curLen, newLen)
-    else:
-      # Already long: resize within heap (no transition back to inline).
-      ensureUniqueLong(s, curLen, newLen)
-    # Both leave `s` long with a block, or -- refused -- the inline OOM marker
-    # with `more` set to nil, and an address computed from that would point at
-    # nothing.
-    let m = s.more
-    if m != nil:
-      result = cast[ptr UncheckedArray[char]](addr m.data[start])
-    else:
-      result = nil
+    result = beginStoreLong(s, sl, newLen, start)
 
 func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   ## Syncs the hot prefix cache after a bulk write via beginStore.
@@ -654,7 +660,6 @@ func setLen*(s: var string; newLen: int) =
   if sl <= PayloadSize:
     let curLen = s.len
     if newLen <= PayloadSize:
-      let inl = inlinePtrV(s)
       if newLen > curLen:
         zeroMem(inlinePtrAt(s, curLen), newLen - curLen)
         setSSLen(s, newLen)
@@ -1135,6 +1140,14 @@ func fromCString*(s: cstring): string =
       copyMem(inlinePtrV(result), addr p.data[0], AlwaysAvail)
     else:
       strOom result, LongStringDataOffset + l
+
+iterator items*(a: cstring): char {.inline.} =
+  ## Walks `a`'s chars up to its NUL terminator; a `nil` `a` has none.
+  if a != nil:
+    var i = 0
+    while a[i] != '\0':
+      yield a[i]
+      inc i
 
 template `$`*(x: string): string = x
 

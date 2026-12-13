@@ -75,7 +75,7 @@
 
 import std / [syncio, monotimes, parseopt, strutils]
 
-proc toInt(s: string; fallback: int): int =
+func toInt(s: string; fallback: int): int =
   ## `parseInt` raises, and in Nimony that is viral: leaving it uncaught would
   ## push `.raises` onto `main` and everything it touches. Caught at the leaf.
   try: result = parseInt(s)
@@ -110,15 +110,15 @@ const
 type Gen = object
   s: uint64
 
-proc nextInt(g: var Gen): int =
+func nextInt(g: var Gen): int =
   g.s = g.s * 6364136223846793005'u64 + 1442695040888963407'u64
   result = int((g.s shr 33'u64) and 0x7FFF_FFFF'u64)
 
-proc below(g: var Gen; n: int): int = g.nextInt() mod n
+func below(g: var Gen; n: int): int = g.nextInt() mod n
 
 # ── float64 kernels ─────────────────────────────────────────────────────────
 
-proc mmIjk64(c: var seq[float64]; a, b: seq[float64]; n: int) =
+func mmIjk64(c: var seq[float64]; a, b: seq[float64]; n: int) =
   ## Accumulates into a local rather than into `c[i*n+j]`, so the inner loop
   ## carries the sum in a register and `c` is written once per element. The
   ## strided read of `b` is the whole cost.
@@ -130,7 +130,7 @@ proc mmIjk64(c: var seq[float64]; a, b: seq[float64]; n: int) =
         s = s + a[ai + k] * b[k * n + j]
       c[ai + j] = s
 
-proc mmIkj64(c: var seq[float64]; a, b: seq[float64]; n: int) =
+func mmIkj64(c: var seq[float64]; a, b: seq[float64]; n: int) =
   ## Zeroes `c` itself — the inner loop is a read-modify-write, so it needs a
   ## known starting state, and O(n^2) of zeroing against O(n^3) of multiplying
   ## is under half a percent at `--size:256`. Timing it is cheaper than
@@ -144,7 +144,7 @@ proc mmIkj64(c: var seq[float64]; a, b: seq[float64]; n: int) =
       for j in 0 ..< n:
         c[ai + j] = c[ai + j] + av * b[bk + j]
 
-proc mmTiled64(c: var seq[float64]; a, b: seq[float64]; n: int) =
+func mmTiled64(c: var seq[float64]; a, b: seq[float64]; n: int) =
   ## `while` rather than a `countup` with a step, so the loop bounds are the
   ## same three integer adds in every backend and the comparison is not
   ## measuring somebody's iterator lowering.
@@ -169,14 +169,14 @@ proc mmTiled64(c: var seq[float64]; a, b: seq[float64]; n: int) =
       kk = kk + Tile
     ii = ii + Tile
 
-proc fill64(s: var seq[float64]; g: var Gen) =
+func fill64(s: var seq[float64]; g: var Gen) =
   # Values in [0, 1): the entries of the product then average n/4, so at any
   # size worth running the checksum stays far inside `float32`'s 24-bit
   # mantissa and the two element types remain comparable.
   for i in 0 ..< s.len:
     s[i] = float64(g.below(65536)) * (1.0 / 65536.0)
 
-proc digest64(s: seq[float64]; n: int): int64 =
+func digest64(s: seq[float64]; n: int): int64 =
   ## The mean entry, in thousandths, truncated. Normalized by `n*n` so the
   ## number stays the same order of magnitude at every `--size`, and integral
   ## so it renders identically under three runtimes — `--size:256` on this
@@ -189,7 +189,7 @@ proc digest64(s: seq[float64]; n: int): int64 =
 # Character-for-character the `float64` ones with the type swapped. See the
 # module doc for why this is not a generic.
 
-proc mmIjk32(c: var seq[float32]; a, b: seq[float32]; n: int) =
+func mmIjk32(c: var seq[float32]; a, b: seq[float32]; n: int) =
   for i in 0 ..< n:
     let ai = i * n
     for j in 0 ..< n:
@@ -198,7 +198,7 @@ proc mmIjk32(c: var seq[float32]; a, b: seq[float32]; n: int) =
         s = s + a[ai + k] * b[k * n + j]
       c[ai + j] = s
 
-proc mmIkj32(c: var seq[float32]; a, b: seq[float32]; n: int) =
+func mmIkj32(c: var seq[float32]; a, b: seq[float32]; n: int) =
   for i in 0 ..< n * n: c[i] = 0.0'f32
   for i in 0 ..< n:
     let ai = i * n
@@ -208,7 +208,7 @@ proc mmIkj32(c: var seq[float32]; a, b: seq[float32]; n: int) =
       for j in 0 ..< n:
         c[ai + j] = c[ai + j] + av * b[bk + j]
 
-proc mmTiled32(c: var seq[float32]; a, b: seq[float32]; n: int) =
+func mmTiled32(c: var seq[float32]; a, b: seq[float32]; n: int) =
   for i in 0 ..< n * n: c[i] = 0.0'f32
   var ii = 0
   while ii < n:
@@ -230,11 +230,11 @@ proc mmTiled32(c: var seq[float32]; a, b: seq[float32]; n: int) =
       kk = kk + Tile
     ii = ii + Tile
 
-proc fill32(s: var seq[float32]; g: var Gen) =
+func fill32(s: var seq[float32]; g: var Gen) =
   for i in 0 ..< s.len:
     s[i] = float32(g.below(65536)) * (1.0'f32 / 65536.0'f32)
 
-proc digest32(s: seq[float32]; n: int): int64 =
+func digest32(s: seq[float32]; n: int): int64 =
   # Accumulated in `float64` on purpose. The kernels are the thing under test;
   # summing 65536 `float32` entries in `float32` would lose the low digits to
   # the checksum's own rounding and hide a real difference between backends.
@@ -282,7 +282,7 @@ template measure(name: string; flops: int64; body: untyped) =
 
 # ── output ──────────────────────────────────────────────────────────────────
 
-proc hundredths(v: int64): string =
+func hundredths(v: int64): string =
   ## `v` is a count of hundredths; render it as `d.dd`. Integer-only, because
   ## `std/formatfloat` bottoms out in `snprintf` and a libc-free `nimony n`
   ## image has no libc to link it from — and because a benchmark whose numbers
@@ -291,13 +291,13 @@ proc hundredths(v: int64): string =
   let frac = v mod 100
   result = $whole & "." & (if frac < 10: "0" else: "") & $frac
 
-proc fmtRate(flops, ns: int64): string =
+func fmtRate(flops, ns: int64): string =
   # MFLOP/s = flops / ns * 1000, to two decimals. `flops * 100_000` is 2.1e14
   # at `--size:1024`, four orders below int64's range.
   if ns <= 0 or flops <= 0: return ""
   result = hundredths((flops * 100_000) div ns) & " MFLOP/s"
 
-proc pad(s: string; w: int): string = s & repeat(' ', max(1, w - s.len))
+func pad(s: string; w: int): string = s & repeat(' ', max(1, w - s.len))
 
 proc printTable(csv: bool) =
   when smoke:

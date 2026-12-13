@@ -14,7 +14,7 @@ proc a(): proc () {.passive,closure.} =
         echo "X ", b
 
 proc main2() =
-    var b = 0
+    var b {.used.} = 0
     let x = a()
     x()
     x()
@@ -28,7 +28,7 @@ proc a2(x: int): proc (q: int) {.passive,closure.} =
         echo "a2 ", b
 
 proc main3() =
-    var b = 0
+    var b {.used.} = 0
     let x = a2(10)
     x(10)
     x(10)
@@ -77,7 +77,7 @@ proc main6() {.passive.} =
 main6()
 
 proc main7() {.passive.} =
-    var b = 0
+    var b {.used.} = 0
     let x = a()
     x()
     x()
@@ -92,7 +92,7 @@ proc main8() {.passive.} =
 main8()
 
 proc main9() {.passive.} =
-    var b = 0
+    var b {.used.} = 0
     let x = a2(10)
     x(10)
     x(10)

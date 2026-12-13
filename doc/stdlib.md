@@ -210,6 +210,34 @@ pays off -- measures +0.1%. `-d:nimNoAtomicArcFastPath` restores the previous
 code path. The same trick does *not* belong in `arc`: measured there it is a
 2--4% loss, because a non-atomic store is cheaper than the branch that avoids it.
 
+### A kernel of your own (`--os:PATH`)
+
+`--os` takes a **path** the way `--mm` does: `--os:rt/mykernel.nim` compiles for
+a kernel the compiler has never heard of. The program is freestanding, exactly
+as with `--os:embedded` (`defined(embedded)` holds), except that `system.nim`
+says `include "$OS"` where a bare-metal image includes its debug console, and
+`$OS` is that module. It defines `defined(nimOsModule)` and, like a `--mm` path,
+its basename: `--os:rt/myKernel.nim` makes `defined(myKernel)` true.
+
+The module provides, as kernel calls:
+
+* `semihostWrite(buf: pointer; n: int): int` — the console `echo` writes to;
+* `semihostExit(code: int) {.noreturn.}` — what `quit` ends with;
+
+and, for the native backend, which links the program as a static ELF
+(nativenif `doc/internals/x64_freestanding.md`):
+
+* `proc nimOsStart(tls: pointer) {.exportc: "nimOsStart".}` — called before
+  `main` with the thread-local block, to make it the thread pointer (FS);
+  it must not touch a thread-local itself;
+* `proc nimOsExit(status: int32) {.exportc: "nimOsExit", noreturn.}` — called
+  with `main`'s result;
+* optionally `{.passL: "--image-base:0x…".}` — where the image is loaded.
+
+```
+nimony n --os:rt/mykernel.nim --cpu:amd64 init.nim
+```
+
 ### Iterators
 
 - `..` is inclusive: `0..3` yields 0, 1, 2, 3.
@@ -349,9 +377,12 @@ Import `std/hashes` when you write a `hash` for your own key type, or
 need `Hash`, `!&` and `!$` by name.
 
 `Table` uses a hybrid strategy: **linear scan for ≤ 4 entries**, and a
-hash table with open addressing for larger sizes. Small tables have no
-hashing overhead at all. The dense pair sequence keeps iteration in
-insertion order, while the optional index maps hashes to pair positions.
+hash table with open addressing for larger sizes. Small tables skip
+hashing, unless they were larger once: `del` keeps the index. The dense
+pair sequence keeps iteration in insertion order until a `del`, `pop` or
+`take`, which moves the last pair
+into the gap (`OrderedTable` keeps the order); the optional index maps
+hashes to pair positions.
 `Table` equality compares contents regardless of insertion order;
 `OrderedTable` also makes order part of equality and supports sorting, and
 `CountTable` maps keys to counts.

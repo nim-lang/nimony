@@ -13,9 +13,8 @@
 include osalloc
 include valgrind
 
-template track(op, address, size) {.untyped.} =
-  when defined(memTracker):
-    memTrackerOp(op, address, size)
+when defined(debugHeapLinks) or defined(nimAvlcorruption):
+  proc cprintf(frmt: cstring) {.varargs, importc: "printf", header: "<stdio.h>", sideEffect.}
 
 # We manage *chunks* of memory. Each chunk is a multiple of the page size.
 # Each chunk starts at an address that is divisible by the page size.
@@ -388,10 +387,10 @@ proc addChunkToMatrix(a: var MemRegion; b: PBigChunk) =
   setBit(sl, a.slBitmap[fl])
   setBit(fl, a.flBitmap)
 
-proc incCurrMem(a: var MemRegion, bytes: int) {.inline.} =
+func incCurrMem(a: var MemRegion, bytes: int) {.inline.} =
   atomicStatInc(a.currMem, bytes)
 
-proc decCurrMem(a: var MemRegion, bytes: int) {.inline.} =
+func decCurrMem(a: var MemRegion, bytes: int) {.inline.} =
   a.maxMem = max(a.maxMem, a.currMem)
   atomicStatDec(a.currMem, bytes)
 
@@ -437,8 +436,6 @@ proc llAlloc(a: var MemRegion, size: int): pointer =
     sysAssert roundup(size+sizeof(LLChunk), PageSize) == PageSize, "roundup 6"
     var old = a.llmem # can be nil and is correct with nil
     a.llmem = cast[PLLChunk](allocPages(a, PageSize))
-    when defined(nimAvlcorruption):
-      trackLocation(a.llmem, PageSize)
     incCurrMem(a, PageSize)
     a.llmem.size = PageSize - sizeof(LLChunk)
     a.llmem.acc = sizeof(LLChunk)
@@ -469,8 +466,6 @@ when not UseDestructors:
     result.link[0] = bottom
     result.link[1] = bottom
     result.level = 1
-    #when defined(nimAvlcorruption):
-    #  track("allocAvlNode", result, sizeof(AvlNode))
     sysAssert(bottom == addr(a.bottomData), "bottom data")
     sysAssert(bottom.link[0] == bottom, "bottom link[0]")
     sysAssert(bottom.link[1] == bottom, "bottom link[1]")
@@ -617,7 +612,9 @@ when usesRegionHandles:
 
   proc moveMemRegion(dest, source: ptr MemRegion) {.inline.} =
     # MemRegion owns only raw allocator state, so transfer it bitwise and
-    # clear the source to leave exactly one owner.
+    # clear the source to leave exactly one owner. Deliberately a `proc`: the
+    # transfer writes through raw pointers and must stay visibly effectful.
+
     copyMem(dest, source, sizeof(MemRegion))
     zeroMem(source, sizeof(MemRegion))
 
@@ -691,13 +688,10 @@ proc requestOsChunks(a: var MemRegion, size: int): PBigChunk =
 
   incCurrMem(a, size)
   inc(a.freeMem, size)
-  let heapLink = a.addHeapLink(result, size)
+  let heapLink {.used.} = a.addHeapLink(result, size)
   when defined(debugHeapLinks):
     cprintf("owner: %p; result: %p; next pointer %p; size: %ld\n", addr(a),
       result, heapLink, size)
-
-  when defined(memtracker):
-    trackLocation(addr result.size, sizeof(int))
 
   sysAssert((cast[int](result) and PageMask) == 0, "requestOsChunks 1")
   #zeroMem(result, size)
@@ -728,7 +722,7 @@ proc requestOsChunks(a: var MemRegion, size: int): PBigChunk =
 func isAccessible(a: MemRegion, p: pointer): bool {.inline.} =
   result = contains(a.chunkStarts, pageIndex(p))
 
-func contains[T](list, x: T): bool {.untyped.} =
+func listContains[T](list, x: T): bool {.untyped.} =
   result = false
   var it = list
   while it != nil:
@@ -736,7 +730,7 @@ func contains[T](list, x: T): bool {.untyped.} =
     it = it.next
 
 proc listAdd[T](head: var T, c: T) {.inline, untyped.} =
-  sysAssert(c notin head, "listAdd 1")
+  sysAssert(not listContains(head, c), "listAdd 1")
   sysAssert c.prev == nil, "listAdd 2"
   sysAssert c.next == nil, "listAdd 3"
   c.next = head
@@ -746,7 +740,7 @@ proc listAdd[T](head: var T, c: T) {.inline, untyped.} =
   head = c
 
 proc listRemove[T](head: var T, c: T) {.inline, untyped.} =
-  sysAssert(c in head, "listRemove")
+  sysAssert(listContains(head, c), "listRemove")
   if c == head:
     head = c.next
     sysAssert c.prev == nil, "listRemove 2"
@@ -768,7 +762,6 @@ proc updatePrevSize(a: var MemRegion, c: PBigChunk,
 proc splitChunk2(a: var MemRegion, c: PBigChunk, size: int): PBigChunk =
   result = cast[PBigChunk](cast[int](c) +% size)
   result.size = c.size - size
-  track("result.size", addr result.size, sizeof(int))
   when not defined(nimOptimizedSplitChunk):
     # still active because of weird codegen issue on some of our CIs:
     result.next = nil
@@ -850,7 +843,6 @@ proc getBigChunk(a: var MemRegion, size: int): PBigChunk =
       splitChunk(a, result, size)
   # set 'used' to to true:
   result.prevSize = 1
-  track("setUsedToFalse", addr result.size, sizeof(int))
   sysAssert result.owner == regionOwner(a), "getBigChunk: No owner set!"
 
   incl(a, pageIndex(result))
@@ -1468,7 +1460,6 @@ proc alloc(allocator: var MemRegion, size: Natural): pointer {.inline, gcsafe.} 
     cast[ptr FreeCell](result).zeroField = 1 # mark it as used
     sysAssert(not isAllocatedPtr(allocator, result), "alloc")
     result = cast[pointer](cast[int](result) +% sizeof(FreeCell))
-    track("alloc", result, size)
   else:
     result = rawAlloc(allocator, size)
 
@@ -1485,7 +1476,6 @@ proc dealloc(allocator: var MemRegion, p: pointer) {.inline.} =
     sysAssert(cast[ptr FreeCell](x).zeroField == 1, "dealloc: object header corrupted")
     rawDealloc(allocator, x)
     sysAssert(not isAllocatedPtr(allocator, x), "dealloc: object still accessible")
-    track("dealloc", p, 0)
   else:
     rawDealloc(allocator, p)
 

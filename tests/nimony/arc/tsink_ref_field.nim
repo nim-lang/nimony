@@ -12,12 +12,12 @@ type
     height: float
     pos: (float, float)
 
-proc use(b: Base): int = b.v
+func use(b: Base): int = b.v
 
-proc conv(h: sink Holder): float32 = float32(h.height)
-proc toBase(h: sink Holder): int = use(h.item)
-proc tupat(h: sink Holder): float = h.pos[0] + h.pos[1]
-proc plain(h: sink Holder): float = h.height
+func conv(h: sink Holder): float32 = float32(h.height)
+func toBase(h: sink Holder): int = use(h.item)
+func tupat(h: sink Holder): float = h.pos[0] + h.pos[1]
+func plain(h: sink Holder): float = h.height
 
 let h = Holder(item: Sub(v: 7), height: 1.5, pos: (2.0, 3.0))
 echo conv(h), " ", toBase(h), " ", tupat(h), " ", plain(h)

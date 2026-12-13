@@ -3,20 +3,20 @@
 import std/syncio
 
 proc runIt(k: int) =
-  proc isK(n: int): bool {.closure.} = n == k
+  func isK(n: int): bool {.closure.} = n == k
   proc probe(n: int) {.closure.} =
     echo "result=", isK(n)
   probe(3)
 
 proc transitive(k: int) =
-  proc leaf(n: int): bool {.closure.} = n == k
-  proc mid(n: int): bool {.closure.} = leaf(n)
-  proc top(n: int): bool {.closure.} = mid(n)
+  func leaf(n: int): bool {.closure.} = n == k
+  func mid(n: int): bool {.closure.} = leaf(n)
+  func top(n: int): bool {.closure.} = mid(n)
   echo "transitive=", top(3)
 
 proc asValue(k: int) =
   # the sibling is used as a VALUE, not called directly
-  proc isK(n: int): bool {.closure.} = n == k
+  func isK(n: int): bool {.closure.} = n == k
   proc probe(n: int) {.closure.} =
     let f: proc (n: int): bool {.closure.} = isK
     echo "asValue=", f(n)
@@ -24,8 +24,8 @@ proc asValue(k: int) =
 
 proc noCapture() =
   # neither sibling needs an environment: no env parameter must appear
-  proc a(): int = 4
-  proc b(): int = a() + 1
+  func a(): int = 4
+  func b(): int = a() + 1
   echo "plain=", b()
 
 proc main() =

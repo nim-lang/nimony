@@ -35,3 +35,10 @@ proc gs[T: string](x: T) =
   case x
   of "abc": discard
   else: discard
+
+template wide(x: untyped): untyped = int64(x)
+
+let e = 46'i32
+case e
+of wide(1), wide(2): discard
+else: discard

@@ -9,7 +9,7 @@ const N = 10
 
 proc main =
   var ips = default(array[N, string])
-  for i in `||`(0, N-1, chunkSize = 1):
+  for i in `||<`(0, N, chunkSize = 1):
     try:
       ips[i] = resolve("localhost")
     except ErrorCode:

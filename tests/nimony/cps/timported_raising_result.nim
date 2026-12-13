@@ -4,7 +4,7 @@
 import std/syncio
 import deps / mraisingvalue
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
 proc caller(x: int) {.passive.} =
   try:

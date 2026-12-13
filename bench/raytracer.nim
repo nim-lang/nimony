@@ -40,45 +40,45 @@ type
     reflect: float64
     roughness: float64
 
-proc vector(x: float64, y: float64, z: float64): Vec3 =
+func vector(x: float64, y: float64, z: float64): Vec3 =
   ## Constructs a position, direction, or RGB color.
   return Vec3(x: x, y: y, z: z)
 
-proc add(a: Vec3, b: Vec3): Vec3 =
+func add(a: Vec3, b: Vec3): Vec3 =
   ## Adds vector or color components.
   return vector(a.x + b.x, a.y + b.y, a.z + b.z)
 
-proc subtract(a: Vec3, b: Vec3): Vec3 =
+func subtract(a: Vec3, b: Vec3): Vec3 =
   ## Subtracts vector components.
   return vector(a.x - b.x, a.y - b.y, a.z - b.z)
 
-proc scale(a: Vec3, amount: float64): Vec3 =
+func scale(a: Vec3, amount: float64): Vec3 =
   ## Scales vector or color components.
   return vector(a.x * amount, a.y * amount, a.z * amount)
 
-proc multiply(a: Vec3, b: Vec3): Vec3 =
+func multiply(a: Vec3, b: Vec3): Vec3 =
   ## Multiplies color components.
   return vector(a.x * b.x, a.y * b.y, a.z * b.z)
 
-proc dot(a: Vec3, b: Vec3): float64 =
+func dot(a: Vec3, b: Vec3): float64 =
   ## Computes the scalar product.
   return a.x * b.x + a.y * b.y + a.z * b.z
 
-proc cross(a: Vec3, b: Vec3): Vec3 =
+func cross(a: Vec3, b: Vec3): Vec3 =
   ## Computes the vector product.
   return vector(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z,
     a.x * b.y - a.y * b.x)
 
-proc magnitude(a: Vec3): float64 =
+func magnitude(a: Vec3): float64 =
   ## Computes vector length.
   return sqrt(dot(a, a))
 
-proc normalize(a: Vec3): Vec3 =
+func normalize(a: Vec3): Vec3 =
   ## Divides each component by length as vmath does.
   let length = magnitude(a)
   return vector(a.x / length, a.y / length, a.z / length)
 
-proc newCamera(pos: Vec3, lookAt: Vec3): Camera =
+func newCamera(pos: Vec3, lookAt: Vec3): Camera =
   ## Builds the original camera basis.
   let
     down = vector(0.0, -1.0, 0.0)
@@ -106,14 +106,14 @@ const
   ]
   camera = newCamera(vector(3.0, 2.0, 4.0), vector(-1.0, 0.5, 0.0))
 
-proc getNormal(thing: int, pos: Vec3): Vec3 {.requires: thing >= 0 and thing < 3.} =
+func getNormal(thing: int, pos: Vec3): Vec3 {.requires: thing >= 0 and thing < 3.} =
   ## Computes the original sphere or plane normal.
   let obj = things[thing]
   if obj.kind == 1:
     return normalize(subtract(pos, obj.center))
   return obj.normal
 
-proc objectIntersect(thing: int, ray: Ray): Intersection {.requires: thing >= 0 and thing < 3,
+func objectIntersect(thing: int, ray: Ray): Intersection {.requires: thing >= 0 and thing < 3,
     ensures: result.thing >= -1 and result.thing < 3.} =
   ## Returns an object index or negative one for a miss.
   let obj = things[thing]
@@ -136,7 +136,7 @@ proc objectIntersect(thing: int, ray: Ray): Intersection {.requires: thing >= 0 
         dist: (dot(obj.normal, ray.start) + obj.offset) / -denominator)
   return Intersection(thing: -1, dist: 0.0)
 
-proc getProperties(thing: int, pos: Vec3): Properties {.requires: thing >= 0 and thing < 3.} =
+func getProperties(thing: int, pos: Vec3): Properties {.requires: thing >= 0 and thing < 3.} =
   ## Selects shiny or checkerboard material properties.
   if things[thing].surface == 1:
     return Properties(diffuse: White, specular: Grey,
@@ -148,7 +148,7 @@ proc getProperties(thing: int, pos: Vec3): Properties {.requires: thing >= 0 and
   return Properties(diffuse: Black, specular: White,
     reflect: 0.7, roughness: 150.0)
 
-proc intersections(ray: Ray): Intersection {.alwaysInline,
+func intersections(ray: Ray): Intersection {.alwaysInline,
     ensures: result.thing >= -1 and result.thing < 3.} =
   ## Finds the nearest intersection before the original far plane.
   var
@@ -162,17 +162,17 @@ proc intersections(ray: Ray): Intersection {.alwaysInline,
       closest = hit.dist
   return nearest
 
-proc shade(ray: Ray, hit: Intersection, depth: int): Vec3 {.
+func shade(ray: Ray, hit: Intersection, depth: int): Vec3 {.
     requires: hit.thing >= 0 and hit.thing < 3.}
 
-proc traceRay(ray: Ray, depth: int): Vec3 =
+func traceRay(ray: Ray, depth: int): Vec3 =
   ## Traces primary or reflected rays using the original background.
   let hit = intersections(ray)
   if hit.thing != -1:
     return shade(ray, hit, depth)
   return Black
 
-proc getNaturalColor(thing: int, pos: Vec3, normal: Vec3,
+func getNaturalColor(thing: int, pos: Vec3, normal: Vec3,
     reflectDir: Vec3): Vec3 {.requires: thing >= 0 and thing < 3.} =
   ## Accumulates unshadowed diffuse and specular light.
   var color = Black
@@ -204,7 +204,7 @@ proc getNaturalColor(thing: int, pos: Vec3, normal: Vec3,
       color = add(add(color, lightColor), specularColor)
   return color
 
-proc shade(ray: Ray, hit: Intersection, depth: int): Vec3 {.
+func shade(ray: Ray, hit: Intersection, depth: int): Vec3 {.
     requires: hit.thing >= 0 and hit.thing < 3.} =
   ## Combines natural illumination and recursive reflections.
   let
@@ -224,7 +224,7 @@ proc shade(ray: Ray, hit: Intersection, depth: int): Vec3 {.
     reflected = scale(color, properties.reflect)
   return add(natural, reflected)
 
-proc getPoint(x: int, y: int): Vec3 =
+func getPoint(x: int, y: int): Vec3 =
   ## Retains vmath's pixel coordinates and camera projection.
   let
     width = float64(ImageSize)
@@ -236,7 +236,7 @@ proc getPoint(x: int, y: int): Vec3 =
     vertical = scale(camera.up, recenterY)
   return normalize(add(camera.forward, add(horizontal, vertical)))
 
-proc channel(value: float64): int =
+func channel(value: float64): int =
   ## Retains the original unchecked byte wrapping for over-bright colors.
   return int(round(value * 255.0)) mod 256
 

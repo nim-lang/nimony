@@ -1,6 +1,6 @@
 import std/assertions
 
-proc foo() {.raises.} =
+func foo() {.raises.} =
   if false:
     return
 

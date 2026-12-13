@@ -4,10 +4,10 @@ import std/syncio
 type
   Failed = ref object of Exception
 
-proc step(n: int) {.raises: Failed.} =
+func step(n: int) {.raises: Failed.} =
   if n > 1: raise Failed(msg: "step")
 
-proc stop(n: int): int =
+func stop(n: int): int =
   var failures = 0
   try:
     step(n)

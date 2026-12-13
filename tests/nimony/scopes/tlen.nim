@@ -8,10 +8,10 @@ const
 type
   Path* = distinct string
 
-proc len*(p: Path): int {.inline.} = string(p).len
+func len*(p: Path): int {.inline.} = string(p).len
 template `$`*(p: Path): string = string(p)
 
-proc searchExtPos(path: string; len: int = 1): int =
+func searchExtPos(path: string; len: int = 1): int =
   # Do not search until 0! .DS_Store is no file extension!
   result = -1
   for i in countdown(len(path)-1, len):

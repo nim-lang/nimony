@@ -139,8 +139,9 @@ func missingOrExcl*[A: Ordinal](s: var PackedSet[A]; key: A): bool =
 
 iterator items*[A: Ordinal](s: PackedSet[A]): A =
   ## Iterates over every element of `s`. Trunks come out in insertion order
-  ## (nimony's `Table` is insertion-ordered) and ascending within a trunk, so
-  ## the traversal is reproducible across runs.
+  ## (nimony's `Table` keeps that order until a `del`, which `PackedSet` never
+  ## does) and ascending within a trunk, so the traversal is reproducible
+  ## across runs.
   for k, tr in s.t.pairs:
     for b in 0'u ..< TrunkSize:
       let word = tr.a[b]

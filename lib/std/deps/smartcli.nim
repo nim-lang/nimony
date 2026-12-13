@@ -37,7 +37,7 @@ type
     argumentNames: seq[string]
     options: seq[OptionSpec]
 
-proc toPascalCase(s: string): string =
+func toPascalCase(s: string): string =
   result = newStringOfCap(s.len)
   var upperNext = true
   for c in s:
@@ -53,7 +53,7 @@ proc toPascalCase(s: string): string =
   if result.len == 0:
     result = "Value"
 
-proc toCamelCase(s: string): string =
+func toCamelCase(s: string): string =
   result = newStringOfCap(s.len)
   var seenWord = false
   var upperNext = false
@@ -73,31 +73,31 @@ proc toCamelCase(s: string): string =
   if result.len == 0:
     result = "value"
 
-proc isVariadic(name: string): bool =
+func isVariadic(name: string): bool =
   result = name.endsWith("...")
 
-proc argumentFieldName(name: string): string =
+func argumentFieldName(name: string): string =
   result = toCamelCase(name)
 
-proc commandEnumName(name: string): string =
+func commandEnumName(name: string): string =
   result = "cmd" & toPascalCase(name)
 
-proc optionFieldName(option: OptionSpec): string =
+func optionFieldName(option: OptionSpec): string =
   result = toCamelCase(option.longName)
 
-proc optionEnumPrefix(option: OptionSpec): string =
+func optionEnumPrefix(option: OptionSpec): string =
   result = "cli" & toPascalCase(option.longName)
 
-proc optionEnumTypeName(option: OptionSpec): string =
+func optionEnumTypeName(option: OptionSpec): string =
   result = "Cli" & toPascalCase(option.longName)
 
-proc optionEnumNoneName(option: OptionSpec): string =
+func optionEnumNoneName(option: OptionSpec): string =
   result = option.optionEnumPrefix & "None"
 
-proc optionEnumValueName(option: OptionSpec; choice: string): string =
+func optionEnumValueName(option: OptionSpec; choice: string): string =
   result = option.optionEnumPrefix & toPascalCase(choice)
 
-proc positionalMode(spec: CliSpec): PositionalMode =
+func positionalMode(spec: CliSpec): PositionalMode =
   if spec.commands.len == 0:
     if spec.argumentNames.len == 0:
       result = pmNone
@@ -109,7 +109,7 @@ proc positionalMode(spec: CliSpec): PositionalMode =
       if command.argumentNames.len > 0:
         return pmInlineCommand
 
-proc parseSectionHeader(line: string): SectionKind =
+func parseSectionHeader(line: string): SectionKind =
   if line.startsWith("Usage:"):
     result = skUsage
   elif line.startsWith("Arguments:"):
@@ -121,7 +121,7 @@ proc parseSectionHeader(line: string): SectionKind =
   else:
     result = skNone
 
-proc parseEntryHead(line: string): string =
+func parseEntryHead(line: string): string =
   result = line.strip(trailing = false)
   var i = 0
   while i < result.len - 1:
@@ -129,12 +129,12 @@ proc parseEntryHead(line: string): string =
       return result.substr(0, i - 1)
     inc i
 
-proc parseArgument(spec: var CliSpec; head: string) =
+func parseArgument(spec: var CliSpec; head: string) =
   let tokenLen = skipUntil(head, Whitespace)
   if tokenLen > 0:
     spec.argumentNames.add head.substr(0, tokenLen - 1)
 
-proc parseCommand(spec: var CliSpec; head: string) =
+func parseCommand(spec: var CliSpec; head: string) =
   var name = ""
   var argumentNames: seq[string] = @[]
   for token in strutils.splitWhitespace(head):
@@ -145,7 +145,7 @@ proc parseCommand(spec: var CliSpec; head: string) =
   if name.len > 0:
     spec.commands.add CommandSpec(name: name, argumentNames: argumentNames)
 
-proc parseOption(spec: var CliSpec; head: string) =
+func parseOption(spec: var CliSpec; head: string) =
   var option = OptionSpec(kind: fkBool)
   for rawPart in head.split(','):
     let part = rawPart.strip()
@@ -169,7 +169,7 @@ proc parseOption(spec: var CliSpec; head: string) =
   if option.longName != "help":
     spec.options.add option
 
-proc parseSectionEntry(spec: var CliSpec; section: SectionKind; line: string) =
+func parseSectionEntry(spec: var CliSpec; section: SectionKind; line: string) =
   let head = parseEntryHead(line)
   if head.len > 0:
     case section
@@ -182,7 +182,7 @@ proc parseSectionEntry(spec: var CliSpec; section: SectionKind; line: string) =
     of skUsage, skNone:
       discard
 
-proc parseSpec(rawSpec: string): CliSpec =
+func parseSpec(rawSpec: string): CliSpec =
   result = CliSpec()
   var currentSection = skNone
   for rawLine in rawSpec.splitLines():
@@ -192,7 +192,7 @@ proc parseSpec(rawSpec: string): CliSpec =
     elif not rawLine.isEmptyOrWhitespace:
       parseSectionEntry result, currentSection, rawLine
 
-proc requiredArguments(names: seq[string]): int =
+func requiredArguments(names: seq[string]): int =
   result = names.len
   if names.len > 0 and names[^1].isVariadic:
     dec result

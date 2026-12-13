@@ -23,7 +23,7 @@ import ".." / "lib" / intrinsics             # the shared `{.instruction.}` row 
 export intrinsics   # `intrinsicOfCallee` returns an `IntrinsicOp`, so every
                     # importer needs the enum and the row table with it
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -68,7 +68,7 @@ proc intrinsicOfCallee*(m: var MainModule; callee: Cursor;
         skip p
     while n.hasMore: skip n
 
-proc cBuiltinFor*(op: IntrinsicOp; bits: int): string =
+func cBuiltinFor*(op: IntrinsicOp; bits: int): string =
   ## The C name a *portable* opcode lowers to: a GCC/clang builtin, or — for the
   ## one row whose spelling is the C compiler's target to choose — a prelude
   ## macro. Target-pinned rows have no portable C spelling by construction and

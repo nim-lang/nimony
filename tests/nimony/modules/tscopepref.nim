@@ -4,7 +4,7 @@ import deps / mscopepref
 
 # Case 1: locally defined proc with the same signature as the imported one
 # should win — local exact match beats imported exact match.
-proc which(x: int): string = "local-int"
+func which(x: int): string = "local-int"
 
 assert which(1) == "local-int"
 

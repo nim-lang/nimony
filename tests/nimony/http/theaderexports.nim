@@ -2,7 +2,7 @@
 # httpclient. Importing both paths refers to the same definitions.
 import std/[httpclient, http/httpheaders, assertions, syncio]
 
-proc checkExports() {.raises.} =
+func checkExports() {.raises.} =
   var h = httpclient.headers("X-Trace: one\r\n")
   httpclient.add(h, "x-trace", "two")
   assert httpclient.get(h, "X-TRACE") == "one"

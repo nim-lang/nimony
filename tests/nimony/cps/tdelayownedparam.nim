@@ -7,7 +7,7 @@ import std/syncio
 type Box = object
   data: string
 
-proc bump(b: var Box) {.passive.} =      # aliases the caller: fine when called
+func bump(b: var Box) {.passive.} =      # aliases the caller: fine when called
   b.data.add "!"
 
 proc consume(b: sink Box) {.passive.} =  # owns it: fine when delayed

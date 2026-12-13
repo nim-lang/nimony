@@ -118,7 +118,7 @@ proc buildNifler2*(showProgress = false) =
   ## `--docs` (`tooldirs.parserTool`), so later builds are self-parsed.
   ##
   ## The build is incremental across runs. nimony's incremental build tracks
-  ## the sources but not the compiler, so the cache is only reused by exactly
+  ## the sources and nimsem but not the other tools, so the cache is only reused by exactly
   ## the toolchain that filled it — any change to one of `Nifler2Toolchain`
   ## (a macOS relink, which re-signs, counts as one) starts it cold.
   let nimony = binDir() / "nimony".addFileExt(ExeExt)

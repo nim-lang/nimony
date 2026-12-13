@@ -37,10 +37,6 @@ proc main =
       return
   echo "all threads found"
 
-when not defined(windows):
-  main()
-else:
-  echo "other"
-  echo "all threads found"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

@@ -47,7 +47,7 @@ proc newCaseNode(data: string): PCaseNode =
     result = PCaseNode(kind: nkWhole, unused: @["", "abc", "abdc"])
   flip = 1 - flip
 
-proc newCaseNode(a, b: PCaseNode): PCaseNode =
+func newCaseNode(a, b: PCaseNode): PCaseNode =
   result = PCaseNode(kind: nkList, sons: @[a, b])
 
 proc caseTree(lvl: int = 0): PCaseNode =
@@ -92,7 +92,7 @@ proc unsureNew(result: var PNode) =
   result.ri.data = $id & ".b"
   inc(id)
 
-proc setSons(n: var TBNode) =
+func setSons(n: var TBNode) =
   n.sons = @[] # free memory of the sons
   n.t.data = @[]
   # setLen on seq not supported; n.t.data is empty here so the loop is a no-op
@@ -130,7 +130,7 @@ proc main() =
     buildBTree(father)
 
   for i in 1..1_00:
-    var t = returnTree()
+    var t {.used.} = returnTree()
     var t2: PNode = nil
     unsureNew(t2)
   write(stdout, "now building bigger trees: ")
@@ -155,8 +155,8 @@ proc start =
   var father = TBNode()
   father.t.data = @["ha", "lets", "stress", "it"]
   father.t.data = @["ha", "lets", "stress", "it"]
-  var t = buildTree()
-  var tg = buildTree()
+  var t {.used.} = buildTree()
+  var tg {.used.} = buildTree()
   buildBTree(father)
 
   write(stdout, "starting main...\n")

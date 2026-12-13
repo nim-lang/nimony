@@ -54,6 +54,20 @@ func log*[T: SomeFloat](x, base: T): T {.untyped.} =
 
   ln(x) / ln(base)
 
+func round*[T: float32|float64](x: T; places: int): T {.untyped.} =
+  ## Rounds `x` to `places` decimal digits; a negative `places` rounds to
+  ## tens, hundreds, ... The result carries binary floating-point error, so
+  ## it is not always the nearest float to the decimal it stands for.
+  runnableExamples:
+    assert round(3.14159, 2) == 3.14
+    assert round(1234.5, -2) == 1200.0
+
+  if places == 0:
+    result = round(x)
+  else:
+    let mult = pow(T(10), T(places))
+    result = round(x * mult) / mult
+
 func `^`*[T: SomeNumber and Arithmetic](x: T; y: Natural): T =
   ## Computes `x` to the power of `y`.
   ##

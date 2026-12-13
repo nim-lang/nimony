@@ -93,12 +93,13 @@ import patchsets
 import accesspaths                            # indexesVariably
 import ".." / nifmodules                      # MainModule (type context, threaded through)
 import ".." / typenav                         # lookupField — the scalar's declared type
+import copyprop                               # isLeafLit: what a `const` read may become
 
 include ".." / ".." / "lib" / compat2         # getOrQuit (host Nim)
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -112,6 +113,11 @@ proc child0(c: Cursor): Cursor {.inline.} =
 # is a call (`isComplex`, xelim.nim) — so every dropped value is pure and dead.
 # A constructor with an inheritance/base part is left alone, mirroring the
 # var-based pass.
+#
+# A `const` is such a constructor under a name nobody writes, so `C.f` and
+# `C[k]` (`k` a literal) project out of its value too, where they are read: a
+# location (`addr` operand, a memory row's operand) is left alone. Only a
+# literal result is copied into the code, never an aggregate, a string or `nil`.
 
 proc projectField(oconstr: Cursor; field: SymId; val: var Cursor): bool =
   ## True (and sets `val` to a cursor at the value) iff `oconstr` is
@@ -146,12 +152,47 @@ proc projectField(oconstr: Cursor; field: SymId; val: var Cursor): bool =
         skip oc                                     # consume the rest (rem == 0)
   result = found and not bail
 
-proc collectProjections(orig: ptr TokenBuf; ps: var Patchset; n: Cursor): int =
-  ## Record a subst for each `(dot (oconstr …) field)` whose field is present.
-  ## Does not recurse into a folded node, so nested/chained `a.f.g` collapse one
+proc constValue(m: var MainModule; n: Cursor; val: var Cursor): bool =
+  ## `n` is `C`, `C.f` or `C[k]` of a `const C`, `k` a literal: `val` is that
+  ## part of `C`'s value.
+  result = false
+  if n.kind == Symbol:
+    let d = if canLoadForeign(m, n.symId): getDeclOrNil(m, n.symId) else: nil
+    if d != nil and d.kind == ConstY and not d.isImport:
+      var decl = d.pos
+      val = takeVarDecl(decl).value
+      result = val.kind != DotToken
+  elif n.exprKind in {DotC, AtC}:
+    var base = default(Cursor)
+    var c = n.childCursor
+    if constValue(m, c, base):
+      skip c
+      if n.exprKind == DotC:
+        result = c.kind == Symbol and base.exprKind == OconstrC and
+          projectField(base, symId(c), val)
+      elif c.kind == IntLit and base.exprKind == AconstrC:
+        var k = intVal(c)
+        val = base.childCursor
+        skip val                                    # the array type
+        while k > 0 and val.hasMore:
+          skip val
+          dec k
+        result = k == 0 and val.hasMore
+
+proc collectProjections(orig: ptr TokenBuf; ps: var Patchset; n: Cursor;
+                        module: ptr MainModule): int =
+  ## Record a subst for each `(dot (oconstr …) field)` whose field is present,
+  ## and for each read of a `const` (`constValue`) that is a literal. Does not
+  ## recurse into a folded node, so nested/chained `a.f.g` collapse one
   ## layer per `runConstructorProjection` round (fixpoint handles the rest).
   result = 0
-  if n.kind != TagLit: return
+  if n.kind != TagLit or n.exprKind in AddrKinds or n.stmtKind == InstrS: return
+  if module != nil and n.exprKind in {DotC, AtC}:
+    var val = default(Cursor)
+    if constValue(module[], n, val) and isLeafLit(val) and
+        (if val.exprKind == SufC: val.childCursor else: val).kind != StrLit:
+      ps.addSubst(cursorToPosition(orig[], n), val)
+      return 1
   if n.exprKind == DotC:
     let base = child0(n)
     if base.kind == TagLit and base.exprKind == OconstrC:
@@ -164,13 +205,14 @@ proc collectProjections(orig: ptr TokenBuf; ps: var Patchset; n: Cursor): int =
           return 1                                  # whole dot replaced
   var m = n
   m.loopInto:
-    result += collectProjections(orig, ps, m)
+    result += collectProjections(orig, ps, m, module)
     skip m
 
-proc runConstructorProjection*(buf: var TokenBuf): bool {.discardable.} =
-  ## Fold field projections off inline (never-bound) object constructors.
+proc runConstructorProjection*(buf: var TokenBuf; m: ptr MainModule = nil): bool {.discardable.} =
+  ## Fold field projections off inline (never-bound) object constructors and
+  ## `const` values.
   ## Iterated to a fixpoint so chains (`T(a: U(x: 1)).a.x`) collapse fully;
-  ## each round removes at least one `oconstr`, so it terminates. Mints no new
+  ## each round removes at least one projection, so it terminates. Mints no new
   ## symbols. Returns whether it folded anything.
   result = false
   var rounds = 0
@@ -179,7 +221,7 @@ proc runConstructorProjection*(buf: var TokenBuf): bool {.discardable.} =
     var ps = initPatchset(addr buf)
     let folded = block:
       let n = beginRead(buf)
-      collectProjections(addr buf, ps, n)
+      collectProjections(addr buf, ps, n, m)
     if folded == 0: break
     var nb = ps.apply()
     buf = ensureMove(nb)
@@ -256,13 +298,15 @@ type
     base: string                       ## while one load is decomposed: the temp holding
                                        ## its source's address, "" ⇒ none (`bindBase`)
 
-proc freshScalarName(c: var Context): string =
+func freshScalarName(c: var Context): string =
   ## A field scalar is a local of the body being scalarized, so its name is a
   ## local's: `<ident>.<disamb>` and nothing else. Two bodies both minting
   ## `` `sroa.1 `` is no more a problem than both having a `result.0`.
   inc c.counter
   result = "`sroa." & $c.counter
 
+# Deliberately a proc: it returns a mutable table slot and host
+# `tables.getOrQuit` is effectful under `--experimental:strictFuncs`.
 proc cand(c: var Context; s: SymId): var Candidate {.inline.} =
   c.candidates.getOrQuit(s)
 
@@ -271,7 +315,7 @@ proc isSurvivor(c: var Context; s: SymId): bool =
 
 # ---- candidate collection -------------------------------------------------
 
-proc newCandidate(declPos, typePos: int; init: InitKind; loadPos = -1): Candidate =
+func newCandidate(declPos, typePos: int; init: InitKind; loadPos = -1): Candidate =
   Candidate(declPos: declPos, typePos: typePos, init: init, loadPos: loadPos,
             valuePos: initTable[SymId, int](),
             names: initTable[SymId, string](),
@@ -618,7 +662,7 @@ proc typeFields(c: var Context; typePos: int): seq[SymId] =
         skip body
   if not ok: result.setLen 0
 
-proc sameFields(order: seq[SymId]; fields: seq[SymId]): bool =
+func sameFields(order: seq[SymId]; fields: seq[SymId]): bool =
   ## `order` names every field of `fields` exactly once (it names each at most
   ## once already, `readKvs`).
   result = order.len == fields.len
@@ -746,9 +790,20 @@ proc emitRewritten(c: var Context; dest: var TokenBuf; n: Cursor) =
     dest.openTag tag
     if li.isValid: dest.appendLineInfo li
     var m = n
-    m.loopInto:
-      emitRewritten(c, dest, m)
-      skip m
+    if n.exprKind == DotC:
+      # Only the object is an expression. The field is a field symbol, not a use of a
+      # local: a local spelled like the field (`let v6 = ... e.address.v6`) shares its
+      # SymId, and rewriting it would put the rebuilt object in the field slot.
+      m.into:
+        emitRewritten(c, dest, m)                    # the object
+        skip m
+        while m.hasMore:                             # field, inheritance depth
+          dest.addSubtree m
+          skip m
+    else:
+      m.loopInto:
+        emitRewritten(c, dest, m)
+        skip m
     dest.closeTag()
   else:
     dest.addSubtree n
@@ -826,7 +881,7 @@ proc buildFieldAsgn(c: var Context; oSym, f: SymId; at: Cursor; value: Cursor;
   else: emitRewritten(c, buf, value)
   result = finishSynth(c, ensureMove(buf))
 
-proc replaceWhole(c: var Context; pos: int; stmts: seq[Cursor]) =
+func replaceWhole(c: var Context; pos: int; stmts: seq[Cursor]) =
   ## The statement at `pos` becomes `stmts`, in order.
   for i in 0 ..< stmts.len:
     if i == 0: c.patchset.addSubst(pos, stmts[i])
@@ -1001,7 +1056,7 @@ proc scalarize(buf: var TokenBuf; m: ptr MainModule; temps: var int;
       if not c.cand(it[1]).disqualified: kept.add it
     survPairs = kept
   if survPairs.len == 0: return
-  survPairs.sort(proc(a, b: (int, SymId)): int = cmp(a[0], b[0]))
+  survPairs.sort(func(a, b: (int, SymId)): int = cmp(a[0], b[0]))
 
   # Assign scalar names in source order (deterministic output / codegen).
   for it in survPairs:

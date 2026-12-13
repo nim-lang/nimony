@@ -17,11 +17,11 @@ type
     inner*: Entry
     tag*: int
 
-proc mkEntry*(a: uint64; r: int): Entry =
-  Entry(a: a, fn: proc (): int {.closure.} = r)
+func mkEntry*(a: uint64; r: int): Entry =
+  Entry(a: a, fn: func (): int {.closure.} = r)
 
-proc mkWithRef*(v: int): WithRef =
-  WithRef(node: Node(val: v), fn: proc (): int {.closure.} = v)
+func mkWithRef*(v: int): WithRef =
+  WithRef(node: Node(val: v), fn: func (): int {.closure.} = v)
 
-proc mkOuter*(a: uint64; r: int): Outer =
+func mkOuter*(a: uint64; r: int): Outer =
   Outer(inner: mkEntry(a, r), tag: r)

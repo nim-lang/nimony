@@ -7,7 +7,8 @@
 #    distribution, for details about the copyright.
 #
 
-## HMAC (RFC 2104) and HKDF (RFC 5869) over SHA-256 and SHA-384.
+## HMAC (RFC 2104) over SHA-256, SHA-384 and SHA-512, and HKDF (RFC 5869)
+## over SHA-256 and SHA-384.
 ##
 ## HKDF is the whole of TLS 1.3's key schedule; `std/tls` builds its
 ## `HKDF-Expand-Label` on `hkdfExpand` here.
@@ -25,9 +26,15 @@ type
   HmacSha384* = object
     inner, outer: Sha512
 
+  HmacSha512* = object
+    ## Incremental HMAC-SHA-512: `initHmacSha512`, any number of `update`s,
+    ## `finish`.
+    inner, outer: Sha512
+
 const
   Sha256Block = 64
   Sha384Block = 128
+  Sha512Block = 128
 
 func initHmacSha256*(key: openArray[byte]): HmacSha256 =
   var k = default(array[Sha256Block, byte])
@@ -84,6 +91,39 @@ func finish*(h: HmacSha384): Sha384Digest =
 
 func hmacSha384*(key, data: openArray[byte]): Sha384Digest =
   var h = initHmacSha384(key)
+  h.update(data)
+  result = h.finish()
+
+# ---------------------------------------------------------------- SHA-512 ---
+
+func initHmacSha512*(key: openArray[byte]): HmacSha512 =
+  ## Incremental HMAC-SHA-512: `initHmacSha512`, any number of `update`s,
+  ## `finish`.
+  var k = default(array[Sha512Block, byte])
+  if key.len > Sha512Block:
+    let d = sha512(key)
+    for i in 0 ..< d.len: k[i] = d[i]
+  else:
+    for i in 0 ..< key.len: k[i] = key[i]
+  var ipad = default(array[Sha512Block, byte])
+  var opad = default(array[Sha512Block, byte])
+  for i in 0 ..< Sha512Block:
+    ipad[i] = k[i] xor 0x36'u8
+    opad[i] = k[i] xor 0x5c'u8
+  result = HmacSha512(inner: initSha512(), outer: initSha512())
+  result.inner.update(ipad)
+  result.outer.update(opad)
+
+func update*(h: var HmacSha512; data: openArray[byte]) {.inline.} =
+  h.inner.update(data)
+
+func finish*(h: HmacSha512): Sha512Digest =
+  var o = h.outer
+  o.update(h.inner.finish())
+  result = o.finish()
+
+func hmacSha512*(key, data: openArray[byte]): Sha512Digest =
+  var h = initHmacSha512(key)
   h.update(data)
   result = h.finish()
 

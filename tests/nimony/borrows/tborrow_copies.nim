@@ -15,31 +15,31 @@ type
   R = object
     id: int
 
-proc take(a: var int, b: int) =
+func take(a: var int, b: int) =
   a = b
 
-proc takeFieldAndObj(a: var int, b: Obj) =
+func takeFieldAndObj(a: var int, b: Obj) =
   a = b.x + b.y
 
-proc resize(s: var seq[int], val: int) =
+func resize(s: var seq[int], val: int) =
   s.add val
 
-proc error(L: var Lexer; pos: int; msg: string) =
+func error(L: var Lexer; pos: int; msg: string) =
   L.errors.add msg
 
-proc forwarded(L: var Lexer) =
+func forwarded(L: var Lexer) =
   # `L` is forwarded as is (#2766); `L.pos` is an `int` copy
   error L, L.pos, "x"
 
-proc `=destroy`(x: R) = discard
-proc `=wasMoved`(x: var R) = x.id = 0
-proc takeLent(x: var R): lent R = x
-proc keep(x: sink R): R = x
-proc eat2(a: sink R; b: sink R): int = a.id + b.id
-proc lentId(x: var R): lent int = x.id
-proc fi(a: int; b: sink R): int = a + b.id
+func `=destroy`(x: R) = discard
+func `=wasMoved`(x: var R) = x.id = 0
+func takeLent(x: var R): lent R = x
+func keep(x: sink R): R = x
+func eat2(a: sink R; b: sink R): int = a.id + b.id
+func lentId(x: var R): lent int = x.id
+func fi(a: int; b: sink R): int = a + b.id
 
-proc copiedOut =
+func copiedOut =
   # The `lent` result is copied into the seq: `x` may be sunk afterwards.
   var x = R(id: 1)
   let s = @[takeLent(x)]
@@ -50,7 +50,7 @@ proc copiedOut =
   var z = R(id: 3)
   assert fi(lentId(z), z) == 6
 
-proc run =
+func run =
   var a = 5
   take(a, a)
   var o = Obj(x: 1, y: 2)

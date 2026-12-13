@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/titerator_sideeffect_range.nim(4, 20) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/titerator_sideeffect_range.nim(7, 26) Error: cannot call a routine with side effects from a `.noSideEffect` context
+tests/nimony/errmsgs/titerator_sideeffect_range.nim(8, 20) Error: cannot call a routine with side effects from a `.noSideEffect` context

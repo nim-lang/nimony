@@ -97,7 +97,7 @@ proc openForeignModule*(path: string): ForeignModule =
       result.hasEmbeddedIndex = true
       result.index = readEmbeddedIndex(result.r)
 
-proc hasDecl*(m: ForeignModule; name: string): bool =
+func hasDecl*(m: ForeignModule; name: string): bool =
   m.decls.hasKey(name) or m.index.hasKey(name)
 
 proc getDecl*(m: ForeignModule; name: string; tags: TagPool; pool: Pool = nil;

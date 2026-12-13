@@ -3,5 +3,5 @@ type Secret* = object
   id*: int
   hidden: string
 
-proc initSecret*(id: int; hidden: string): Secret = Secret(id: id, hidden: hidden)
-proc hidden*(s: Secret): string = s.hidden
+func initSecret*(id: int; hidden: string): Secret = Secret(id: id, hidden: hidden)
+func hidden*(s: Secret): string = s.hidden

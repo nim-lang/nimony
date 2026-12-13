@@ -3,5 +3,5 @@ type
     Red1, Blue1, Green1
 
 
-proc fooColor =
-  let m = $Blue1
+func fooColor =
+  let m {.used.} = $Blue1

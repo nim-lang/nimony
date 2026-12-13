@@ -9,7 +9,7 @@
 
 import std / syncio
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
 iterator count(n: int): int {.passive.} =
   var i = 1
@@ -29,7 +29,7 @@ proc regularBreak() =
     if x == 3: break
     echo "regularBreak ", x
 
-proc regularReturn(): int =
+func regularReturn(): int =
   for x in count(10):
     if x == 4: return x
   result = -1
@@ -39,7 +39,7 @@ proc passiveBreak() {.passive.} =
     if x == 3: break
     echo "passiveBreak ", x
 
-proc passiveReturn(): int {.passive.} =
+func passiveReturn(): int {.passive.} =
   for x in count(10):
     if x == 4: return x
   result = -1

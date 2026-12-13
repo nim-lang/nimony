@@ -58,7 +58,7 @@ proc compatOpenArrayInstance(c: var SemContext; elemType: Cursor;
   var src = cursorAt(invokeBuf, 0)
   result = semLocalType(c, scratch, src)
 
-proc compatVarargsElem(paramType: Cursor): Cursor =
+func compatVarargsElem(paramType: Cursor): Cursor =
   ## If `paramType` is a typed `(varargs T …)`, return a cursor at T.
   ## Returns a nil cursor for the bare `(varargs)` pragma form so callers
   ## can leave that case alone.
@@ -72,24 +72,7 @@ proc compatVarargsElem(paramType: Cursor): Cursor =
     else:
       result = elem
 
-proc compatVarargsParamElem*(fn: FnCandidate): Cursor =
-  ## Walk `fn`'s param list; if any param is a typed `(varargs T …)`,
-  ## return a cursor at T. Nil cursor when the routine has no
-  ## typed-varargs slot (bare `{.varargs.}` C importc procs included).
-  result = default(Cursor)
-  var f = fn.typ
-  if f.typeKind in RoutineTypes:
-    skipToParams f
-  if f.substructureKind == ParamsU:
-    loopInto f:
-      if isParamLike(f.symKind):
-        let p = asLocal(f)
-        let elem = compatVarargsElem(p.typ)
-        if not cursorIsNil(elem):
-          return elem
-      skip f
-
-proc compatVarargsHasHint(paramType: Cursor): bool =
+func compatVarargsHasHint(paramType: Cursor): bool =
   ## True if `(varargs T conv? "hint")` already carries the openArray
   ## mangle hint that `compatAnnotateVarargsParam` injects. Keeps the
   ## annotation idempotent across template re-sem / generic re-instantiation.
@@ -184,14 +167,11 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
   ## when no varargs slot was matched, or sigmatch accepted a whole
   ## openArray argument for the slot
   ##
-  ## When the varargs param has trailing non-varargs params after it
-  ## (non-tail varargs), `m.varargsEndPosition` marks where the varargs
-  ## slot ends; tokens after that belong to the trailing params and are
-  ## preserved verbatim
+  ## `m.varargsEndPosition` marks where the varargs slot ends; tokens after
+  ## it belong to the params after the slot and are preserved verbatim
   let start = m.firstVarargPosition
   if start >= 0 and not m.bundledVarargs:
-    let endPos =
-      if m.varargsEndPosition >= 0: m.varargsEndPosition else: m.args.len
+    let endPos = m.varargsEndPosition
     # Save trailing args (for non-tail varargs) — these belong to params
     # following the varargs slot and must end up after the bundle.
     var trailing = createTokenBuf(max(8, m.args.len - endPos))

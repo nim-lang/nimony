@@ -1,7 +1,7 @@
 import std/[syncio, envvars]
 
-proc f(): cint {.nimcall.} = 1
-proc g(): cint {.nimcall.} = 2
+func f(): cint {.nimcall.} = 1
+func g(): cint {.nimcall.} = 2
 
 var cb: proc (): cint {.nimcall.} = f
 cb = g # top-level code, run by `NimMain`

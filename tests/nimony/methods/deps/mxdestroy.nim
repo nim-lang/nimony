@@ -14,7 +14,7 @@ type
 
 var gDestroyed: int = 0
 proc destroyCount*(): int = gDestroyed
-proc `=wasMoved`(x: var CanaryObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=wasMoved`(x: var CanaryObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
 proc `=destroy`(x: CanaryObj) {.sideEffect.} =
   if x.live: inc gDestroyed
 
@@ -29,5 +29,5 @@ type
 method draw*(n: Node) {.base.} = discard
 method draw*(n: Label) = discard
 
-proc newLabel*(): Label = Label(canary: CanaryObj(live: true))
-proc childCount*(n: Node): int = n.children.len
+func newLabel*(): Label = Label(canary: CanaryObj(live: true))
+func childCount*(n: Node): int = n.children.len

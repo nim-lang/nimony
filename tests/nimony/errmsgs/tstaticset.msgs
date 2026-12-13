@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/tstaticset.nim(7, 18) Error: invalid type 'set[E]' for a `static` parameter
+tests/nimony/errmsgs/tstaticset.nim(8, 15) Error: invalid type 'set[E]' for a `static` parameter
+tests/nimony/errmsgs/tstaticset.nim(9, 20) Error: invalid type 'set[E]' for a `static` parameter
+tests/nimony/errmsgs/tstaticset.nim(12, 13) Error: invalid generic parameter type
+tests/nimony/errmsgs/tstaticset.nim(13, 5) Error: invalid generic parameter type
+tests/nimony/errmsgs/tstaticset.nim(15, 21) Error: invalid type 'set[E]' for a `static` parameter

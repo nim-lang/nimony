@@ -9,7 +9,7 @@ type
     s: Symbol
     all: seq[Symbol]
 
-proc describe(s: Symbol): string = s.name
+func describe(s: Symbol): string = s.name
 
 proc main =
   let a = Symbol(name: "a")

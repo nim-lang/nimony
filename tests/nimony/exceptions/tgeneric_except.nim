@@ -4,7 +4,7 @@ import std/syncio
 
 type Problem = ref object of Exception
 
-proc check(n: int) {.raises: Problem.} =
+func check(n: int) {.raises: Problem.} =
   if n < 0: raise Problem(msg: "negative")
 
 proc caught[T](x: T): bool =

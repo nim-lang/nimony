@@ -11,7 +11,7 @@ func filler2(x: int): int = x + 2
 func filler3(x: int): int = x + 3
 func filler4(x: int): int = x + 4
 func filler5(x: int): int = x + 5
-proc replaceRange(p: var string; first, last: int; s: string): bool =
+func replaceRange(p: var string; first, last: int; s: string): bool =
   ## Replaces p[first ..< last] with s; false does not promise rollback.
   let oldLen = p.len
   if first < 0 or last < first or oldLen < last: return false

@@ -4,9 +4,9 @@ import std/syncio
 type Box = ref object
   v: string
 
-proc mk(s: string): Box = Box(v: s)
+func mk(s: string): Box = Box(v: s)
 
-proc pick(op: string): Box =
+func pick(op: string): Box =
   result = mk(op)
   if op == "t":
     return result

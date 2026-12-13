@@ -146,16 +146,16 @@ var n = 7
 let intPtr = addr n
 var d = 1
 
-proc x() =
+func x() =
   discard
 
-proc b(x: int): proc() =
-  return proc() =
+func b(x: int): proc() =
+  return func() =
     discard
 
 let closureValue = b(0)
 
-proc showOpen(x: openArray[int]): string =
+func showOpen(x: openArray[int]): string =
   repr(x)
 
 proc show[T: Reprable](x: T): string =

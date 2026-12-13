@@ -9,5 +9,5 @@ template wrapEcho(s: string) {.plugin: "deps/mplugin_bindsym".}
 
 # Even with a misleading local `echo` proc, the macro should bind to the
 # system one via bindSym.
-proc echo(x: string) = discard
+func echo(x: string) = discard
 wrapEcho("hygienic echo from the plugin")

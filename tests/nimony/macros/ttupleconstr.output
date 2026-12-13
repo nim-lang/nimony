@@ -1,0 +1,5 @@
+nnkTupleConstr len=2
+nnkTupleConstr len=0
+nnkTupleConstr len=2
+nnkPar len=1
+3 x

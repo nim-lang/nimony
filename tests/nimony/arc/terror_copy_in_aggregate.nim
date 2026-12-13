@@ -12,10 +12,10 @@ type
     data: ptr int
     len: int
 
-proc `=destroy`(x: Inner) =
+func `=destroy`(x: Inner) =
   if x.data != nil: discard
 proc `=copy`(dest: var Inner; src: Inner) {.error.}
-proc `=wasMoved`(dest: var Inner) =
+func `=wasMoved`(dest: var Inner) =
   dest.data = nil
   dest.len = 0
 
@@ -24,10 +24,10 @@ type
     a: int
     b: Inner
 
-proc sink1(o: sink Outer): int =
+func sink1(o: sink Outer): int =
   result = o.a
 
-proc useInner =
+func useInner =
   var o = Outer(a: 42, b: Inner(data: nil, len: 0))
   assert sink1(o) == 42
 

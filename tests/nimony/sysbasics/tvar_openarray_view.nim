@@ -1,7 +1,7 @@
 # issue #2665: an `openArray` variable passed to a `var openArray` parameter
 import std/syncio
 
-proc setIt(x: var openArray[int]; i: int; elem: int) =
+func setIt(x: var openArray[int]; i: int; elem: int) =
   x[i] = elem
 
 var data = [0, 0]

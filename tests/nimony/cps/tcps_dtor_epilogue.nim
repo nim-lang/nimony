@@ -22,10 +22,10 @@
 
 import std/syncio
 
-proc step(s: string): bool {.passive.} =
+func step(s: string): bool {.passive.} =
   result = s.len > 0
 
-proc fallOff(a, b: string): string {.passive.} =
+func fallOff(a, b: string): string {.passive.} =
   result = ""
   let clientId = a & "-client"
   let userId = b & "-user"
@@ -43,7 +43,7 @@ proc fallOff(a, b: string): string {.passive.} =
     return
   result = "sent " & userId & " " & clientId
 
-proc explicitReturn(a, b: string): string {.passive.} =
+func explicitReturn(a, b: string): string {.passive.} =
   result = ""
   let clientId = a & "-client"
   let userId = b & "-user"

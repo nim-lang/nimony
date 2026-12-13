@@ -11,10 +11,10 @@ type
 
   Small = range[3..9]
 
-proc `=destroy`(x: Watermark) =
+func `=destroy`(x: Watermark) =
   `=destroy`(x.data)
 
-proc `=wasMoved`(x: var Watermark) =
+func `=wasMoved`(x: var Watermark) =
   x.len = 0
   `=wasMoved`(x.data)
 

@@ -21,8 +21,8 @@ type
   Holder = ref object
     cb: proc(): int {.closure.}
 
-proc make(x: int): Holder =
-  result = Holder(cb: proc(): int {.closure.} =
+func make(x: int): Holder =
+  result = Holder(cb: func(): int {.closure.} =
     let c = Ctx(x: x, y: x + 1)   # field name `x` collides with captured local
     c.x + c.y)
 

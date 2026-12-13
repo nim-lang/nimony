@@ -23,7 +23,7 @@ var x = TestTestObj(id: 12)
 assert x.id == 12
 
 
-proc foo =
+func foo =
   type
     TestTestObj = object of RootObj
       id: int

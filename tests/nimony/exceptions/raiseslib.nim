@@ -5,9 +5,9 @@
 
 type ForeignFn* = proc (x: int): int {.raises.}
 
-proc foreignVoid*(x: int) {.raises.} =
+func foreignVoid*(x: int) {.raises.} =
   if x < 0: raise SyntaxError
 
-proc foreignInt*(x: int): int {.raises.} =
+func foreignInt*(x: int): int {.raises.} =
   if x < 0: raise SyntaxError
   result = x * 3

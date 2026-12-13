@@ -3,7 +3,7 @@
 import std/syncio
 
 echo block:
-  proc run(): bool =
+  func run(): bool =
     block failed:
       if true: break failed
       return true

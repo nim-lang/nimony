@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/tscanf_errs.nim(11, 43) Error: type mismatch between pattern '$i' and the result variable, which must be an `int` (got <var string>)
+tests/nimony/errmsgs/tscanf_errs.nim(11, 46) Error: type mismatch between pattern '$f' and the result variable, which must be a `float` (got <var int64>)
+tests/nimony/errmsgs/tscanf_errs.nim(11, 49) Error: type mismatch between pattern '$w' and the result variable, which must be a `string` (got <var char>)
+tests/nimony/errmsgs/tscanf_errs.nim(11, 52) Error: type mismatch between pattern '$c' and the result variable, which must be a `char` (got <var float64>)
+tests/nimony/errmsgs/tscanf_errs.nim(12, 26) Error: type mismatch between pattern '$h' and the result variable, which must be an integer (got <var bool>)
+tests/nimony/errmsgs/tscanf_errs.nim(13, 29) Error: type mismatch between pattern '$*' or '$+' and the result variable, which must be a `string` (got <var int64>)

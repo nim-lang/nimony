@@ -361,13 +361,13 @@ proc parseCDATA(my: var XmlParser) =
       markError(my, errEndOfCDataExpected)
       break
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '/':
-      pos = lexbase.handleRefillChar(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '/')
     else:
       add(my.a, charAt(my.buf, pos))
@@ -389,13 +389,13 @@ proc parseComment(my: var XmlParser) =
       markError(my, errEndOfCommentExpected)
       break
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       if my.options.contains(reportComments): add(my.a, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       if my.options.contains(reportComments): add(my.a, '\L')
     of '/':
-      pos = lexbase.handleRefillChar(my, pos)
+      pos = handleRefill(my, pos)
       if my.options.contains(reportComments): add(my.a, '/')
     else:
       if my.options.contains(reportComments): add(my.a, charAt(my.buf, pos))
@@ -412,10 +412,10 @@ proc parseWhitespace(my: var XmlParser, skip = false) =
       inc(pos)
     of '\c':
       # the specification says that CR-LF, CR are to be transformed to LF
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       if not skip: add(my.a, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       if not skip: add(my.a, '\L')
     else:
       break
@@ -425,7 +425,7 @@ const
   NameStartChar = {'A'..'Z', 'a'..'z', '_', ':', '\128'..'\255'}
   NameChar = {'A'..'Z', 'a'..'z', '0'..'9', '.', '-', '_', ':', '\128'..'\255'}
 
-proc parseName(buf: openArray[char]; pos: int; dest: var string): int =
+func parseName(buf: openArray[char]; pos: int; dest: var string): int =
   ## Appends the name starting at `pos` to `dest` and returns the position
   ## after it. If no name starts there, `dest` is unchanged and `pos` is
   ## returned, leaving the error report to the caller.
@@ -436,7 +436,7 @@ proc parseName(buf: openArray[char]; pos: int; dest: var string): int =
       inc(result)
       if charAt(buf, result) notin NameChar: break
 
-proc parseEntity(buf: openArray[char]; pos: int; dest: var string;
+func parseEntity(buf: openArray[char]; pos: int; dest: var string;
                  kind: var XmlEventKind; err: var XmlErrorKind;
                  state: var ParserState): int =
   ## Appends the decoded entity starting at `pos` to `dest` and returns the
@@ -524,13 +524,13 @@ proc parsePI(my: var XmlParser) =
       inc(pos)
     of '\c':
       # the specification says that CR-LF, CR are to be transformed to LF
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.b, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.b, '\L')
     of '/':
-      pos = lexbase.handleRefillChar(my, pos)
+      pos = handleRefill(my, pos)
       add(my.b, '/')
     else:
       add(my.b, charAt(my.buf, pos))
@@ -559,13 +559,13 @@ proc parseSpecial(my: var XmlParser) =
       inc(pos)
       add(my.a, '>')
     of '\c':
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '/':
-      pos = lexbase.handleRefillChar(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '/')
     else:
       add(my.a, charAt(my.buf, pos))
@@ -594,7 +594,7 @@ proc parseTag(my: var XmlParser) =
     my.kind = xmlElementStart
     let slash = charAt(my.buf, my.bufpos) == '/'
     if slash:
-      my.bufpos = lexbase.handleRefillChar(my, my.bufpos)
+      my.bufpos = handleRefill(my, my.bufpos)
     if slash and charAt(my.buf, my.bufpos) == '>':
       inc(my.bufpos)
       my.state = stateEmptyElementTag
@@ -606,7 +606,7 @@ proc parseTag(my: var XmlParser) =
       markError(my, errGtExpected)
 
 proc parseEndTag(my: var XmlParser) =
-  my.bufpos = lexbase.handleRefillChar(my, my.bufpos+1)
+  my.bufpos = handleRefill(my, my.bufpos+1)
   #inc(my.bufpos, 2)
   let nameStart = my.bufpos
   my.bufpos = parseName(my.buf, nameStart, my.a)
@@ -662,16 +662,16 @@ proc parseAttribute(my: var XmlParser) =
         pendingSpace = true
         inc(pos)
       of '\c':
-        pos = lexbase.handleCR(my, pos)
+        pos = handleRefill(my, pos)
         pendingSpace = true
       of '\L':
-        pos = lexbase.handleLF(my, pos)
+        pos = handleRefill(my, pos)
         pendingSpace = true
       of '/':
         if pendingSpace:
           add(my.b, ' ')
           pendingSpace = false
-        pos = lexbase.handleRefillChar(my, pos)
+        pos = handleRefill(my, pos)
         add(my.b, '/')
       else:
         if charAt(my.buf, pos) == quote:
@@ -693,7 +693,7 @@ proc parseAttribute(my: var XmlParser) =
         my.kind = xmlAttribute # parseEntity overwrites my.kind!
         pos = my.bufpos
       elif c == '/':
-        pos = lexbase.handleRefillChar(my, pos)
+        pos = handleRefill(my, pos)
         add(my.b, '/')
       else:
         add(my.b, c)
@@ -716,13 +716,13 @@ proc parseCharData(my: var XmlParser) =
     of '\0', '<', '&': break
     of '\c':
       # the specification says that CR-LF, CR are to be transformed to LF
-      pos = lexbase.handleCR(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '\L':
-      pos = lexbase.handleLF(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '\L')
     of '/':
-      pos = lexbase.handleRefillChar(my, pos)
+      pos = handleRefill(my, pos)
       add(my.a, '/')
     else:
       add(my.a, charAt(my.buf, pos))
@@ -795,7 +795,7 @@ proc next*(my: var XmlParser) =
       inc(my.bufpos)
       my.state = stateNormal
     elif charAt(my.buf, my.bufpos) == '/':
-      my.bufpos = lexbase.handleRefillChar(my, my.bufpos)
+      my.bufpos = handleRefill(my, my.bufpos)
       if charAt(my.buf, my.bufpos) == '>':
         my.kind = xmlElementClose
         inc(my.bufpos)

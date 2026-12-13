@@ -31,7 +31,7 @@ var called = 0
 proc consume(f: Future) =
   inc called
 
-proc newFuture(s: string): Future =
+func newFuture(s: string): Future =
   var r: Future = nil
   r = Future(s: s, callme: proc() {.closure.} =
     consume r)

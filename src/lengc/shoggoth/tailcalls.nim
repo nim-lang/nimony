@@ -99,7 +99,7 @@ type
     folds: seq[FoldSite]
     sinks: seq[SinkSite]
 
-proc posOf(s: TailScan; n: Cursor): int {.inline.} =
+func posOf(s: TailScan; n: Cursor): int {.inline.} =
   cursorToPosition(s.buf[], n)
 
 # ---- grammar ---------------------------------------------------------------
@@ -115,7 +115,7 @@ proc declaredSym(n: Cursor; sym: var SymId): bool =
       sym = c.symId
       result = true
 
-proc varInit(n: Cursor; init: var Cursor): bool =
+func varInit(n: Cursor; init: var Cursor): bool =
   ## The initializer of a node `declaredSym` has already accepted. A decl too
   ## short to have one is not one.
   result = false
@@ -157,7 +157,7 @@ proc matchTailAsgn(n: Cursor; sym: SymId; value: var Cursor): bool =
         skip c
         result = not c.hasMore
 
-proc tailStmtOf(n: Cursor; res: var Cursor): bool =
+func tailStmtOf(n: Cursor; res: var Cursor): bool =
   ## The last real statement of `n`, seen through the nested `(stmts …)`/`(scope …)`
   ## wrappers hexer's scope lowering leaves behind. False when a wrapper is empty.
   var cur = n
@@ -179,7 +179,7 @@ proc tailStmtOf(n: Cursor; res: var Cursor): bool =
     else: result = false
   if result: res = cur
 
-proc matchTotalIf(n: Cursor; bodies: var seq[Cursor]): bool =
+func matchTotalIf(n: Cursor; bodies: var seq[Cursor]): bool =
   ## Every arm's body of a total `if`/`ite` — one that has an `else`. Without an
   ## `else` a path leaves the `if` having assigned nothing, and sinking would
   ## delete the `ret` that path still needed. A malformed arm answers false too.
