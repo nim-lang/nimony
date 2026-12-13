@@ -117,21 +117,17 @@ type Orderable* = concept
 
 func min*(x, y: int8): int8 {.inline,
     ensures: result <= x and result <= y.} =
-  if x <= y: return x
-  result = y
+  if x <= y: x else: y
 func min*(x, y: int16): int16 {.inline,
     ensures: result <= x and result <= y.} =
-  if x <= y: return x
-  result = y
+  if x <= y: x else: y
 func min*(x, y: int32): int32 {.inline,
     ensures: result <= x and result <= y.} =
-  if x <= y: return x
-  result = y
+  if x <= y: x else: y
 func min*(x, y: int64): int64 {.inline,
     ensures: result <= x and result <= y.} =
   ## The minimum value of two integers.
-  if x <= y: return x
-  result = y
+  if x <= y: x else: y
 func min*(x, y: float32): float32 {.inline.} =
   if x <= y or y != y: x else: y
 func min*(x, y: float): float {.inline.} =
@@ -143,21 +139,17 @@ func min*[T: Orderable](x, y: T): T {.inline.} =
 
 func max*(x, y: int8): int8 {.inline,
     ensures: x <= result and y <= result.} =
-  if y <= x: return x
-  result = y
+  if y <= x: x else: y
 func max*(x, y: int16): int16 {.inline,
     ensures: x <= result and y <= result.} =
-  if y <= x: return x
-  result = y
+  if y <= x: x else: y
 func max*(x, y: int32): int32 {.inline,
     ensures: x <= result and y <= result.} =
-  if y <= x: return x
-  result = y
+  if y <= x: x else: y
 func max*(x, y: int64): int64 {.inline,
     ensures: x <= result and y <= result.} =
   ## The maximum value of two integers.
-  if y <= x: return x
-  result = y
+  if y <= x: x else: y
 func max*(x, y: float32): float32 {.inline.} =
   if y <= x or y != y: x else: y
 func max*(x, y: float): float {.inline.} =
