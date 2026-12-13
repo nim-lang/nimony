@@ -60,12 +60,11 @@ proc selectAsgnDstRhs(asgn: Cursor; dstName: var SymId; rhs: var Cursor): bool =
 
 proc singleAsgnOf(stmt: Cursor; asgn: var Cursor): bool =
   ## The lone `(asgn …)` a select-diamond arm carries: the statement itself, or the
-  ## single child of nested `(stmts …)` wrappers. Hexer/xelim often wrap an arm as
-  ## `(stmts (stmts (stmts (asgn …))))`; peel until one assignment remains. False for
-  ## anything else (zero/multiple statements, a non-assignment) — those keep the
-  ## branch lowering.
+  ## single child of nested `(stmts …)`/`(scope …)` wrappers. Hexer/xelim wrap arms
+  ## in both; peel until one assignment remains. False for anything else
+  ## (zero/multiple statements, a non-assignment) — those keep the branch lowering.
   var s = stmt
-  while s.stmtKind == StmtsS:
+  while s.stmtKind in {StmtsS, ScopeS}:
     var inner = sub(s)
     if not inner.hasMore: return false
     let first = inner; skip inner
