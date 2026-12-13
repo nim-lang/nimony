@@ -573,13 +573,15 @@ proc trackFieldStores(c: var Context; lhs, rhs: Cursor; asgnPos: int) =
   var path: seq[SymId] = @[]
   if lhs.kind == Symbol:
     let x = symId(lhs)
-    for st in c.fieldStores.getOrDefault(x):
+    let pending = c.fieldStores.getOrDefault(x)
+    for st in pending:
       if writesPath(rhs, st.path, 0): c.deadFieldStores.add st.pos
     c.fieldStores.del x
   elif fieldStorePath(lhs, root, path):
-    if c.fieldStores.hasKey(root):
+    let pending = c.fieldStores.getOrDefault(root)
+    if pending.len > 0:
       var kept: seq[FieldStore] = @[]
-      for st in c.fieldStores[root]:
+      for st in pending:
         if st.path.startsWith(path): c.deadFieldStores.add st.pos
         else: kept.add st
       c.fieldStores[root] = kept
@@ -1489,7 +1491,8 @@ proc deleteDeadLocals(c: var Context) =
   var deleted = initHashSet[SymId]()
   var work: seq[SymId] = @[]
   for s in c.delCandidates.keys: work.add s
-  for pos in c.deadFieldStores:
+  let deadStores = move c.deadFieldStores
+  for pos in deadStores:
     c.patchset.addDelete(pos)
     dropValueReads(c, pos, removed, work)
   while work.len > 0:
