@@ -1498,6 +1498,21 @@ proc takeRawMacroBody(dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         takeRawMacroBody dest, n
 
+proc checkVarResultSignature(c: var SemContext; dest: var TokenBuf; beforeParams: int) =
+  ## A `var T` result cannot borrow from a plain first parameter (see
+  ## `typeallowed.checkVarResultSource`). Reported as the body's first
+  ## statement: the signature keeps its `var` result, so the call sites get
+  ## no follow-up errors. A forward declaration's implementation reports it.
+  if c.routine.inGeneric == 0 and not c.routine.isMagic and
+      c.routine.kind in {ProcY, FuncY, ConverterY, MethodY, IteratorY}:
+    let params = readonlyCursorAt(dest, beforeParams)
+    var ret = params
+    skip ret
+    let info = ret.info
+    let msg = checkVarResultSource(params, ret).msg
+    if msg.len > 0:
+      c.buildErr dest, info, msg
+
 proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
                         crucial: CrucialPragma; symId: SymId; beforeParams: int; hk: HookKind) =
   ## Process proc body for generic instantiation pass.
@@ -1507,6 +1522,7 @@ proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
   var resId = SymId(0)
   let bodyStart = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
+  checkVarResultSignature c, dest, beforeParams
   it.n.into:
     # The body may already carry an explicit `(result ...)` declaration from a
     # module that was not compiled in untyped mode. In that case we must not
@@ -1564,6 +1580,7 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
     semTemplBody ctx, dest, it.n
   else:
     dest.addParLe(it.n.cursorTagId, it.n.info)
+    checkVarResultSignature c, dest, beforeParams
     it.n.into:
       # Don't declare `result` again if the body already carries an explicit
       # `(result ...)` decl — happens when the proc body has already been

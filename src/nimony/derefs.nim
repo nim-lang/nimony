@@ -46,7 +46,7 @@ include ".." / lib / compat2
 
 import ".." / models / tags
 import ".." / hexer / lifter
-import nimony_model, programs, decls, typenav, sembasics, reporters, renderer, typeprops, vtables_frontend, semdata, builtintypes, typeallowed
+import nimony_model, programs, decls, typenav, sembasics, reporters, renderer, typeprops, vtables_frontend, semdata, builtintypes
 
 type
   Expects = enum
@@ -1028,9 +1028,6 @@ proc trProcDecl(c: var Context; n: var Cursor) =
   takeInto c.dest, n:
     let symId = n.symId
     var isGeneric = false
-    var sigParams = default(Cursor) # for the `var` result check
-    var sigErr = TypeError(bad: default(Cursor), msg: "")
-    var sigErrInfo = NoLineInfo
     for i in 0..<BodyPos:
       if i == TypevarsPos:
         isGeneric = n.substructureKind == TypevarsU
@@ -1048,7 +1045,6 @@ proc trProcDecl(c: var Context; n: var Cursor) =
           c.r.firstParam = firstParam.name.symId
           # A generic body's borrows are checked in its instances.
           c.r.firstParamIsCallers = not isGeneric and firstParamIsCallers(n)
-        sigParams = n
         takeTree c.dest, n
       elif i == ProcPragmasPos:
         if isGeneric:
@@ -1064,9 +1060,6 @@ proc trProcDecl(c: var Context; n: var Cursor) =
             (n.typeKind in {MutT, LentT} and not varIsTheView(n.childCursor)):
           c.r.returnExpects = WantVarTResult
           c.r.resultIsLent = n.typeKind == LentT
-        if not isGeneric and decl.stmtKind in {ProcS, FuncS, ConverterS, MethodS, IteratorS}:
-          sigErr = checkVarResultSource(sigParams, n)
-          sigErrInfo = n.info
         takeTree c.dest, n
       else:
         takeTree c.dest, n
@@ -1082,13 +1075,6 @@ proc trProcDecl(c: var Context; n: var Cursor) =
         # deferred dangerous-location checks:
         c.dest.reopenLastTree bodyStart
         checkForDangerousLocations c, body
-        c.dest.addParRi()
-      if not cursorIsNil(sigErr.bad) and c.dest[bodyStart].kind == TagLit:
-        # Reported in the body, so the signature keeps its `var` result: an
-        # error type there would cause follow-up errors at every call site. A
-        # forward declaration has no body; its implementation reports it.
-        c.dest.reopenLastTree bodyStart
-        buildLocalErr c.dest, sigErrInfo, sigErr.msg
         c.dest.addParRi()
     if c.r.mustBeUsed.len > 0:
       reportUnusedLocals c, bodyStart

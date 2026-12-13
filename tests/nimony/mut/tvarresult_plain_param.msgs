@@ -1,5 +1,9 @@
 tests/nimony/mut/tvarresult_plain_param.nim(15, 11) Error: a `var` result must be derived from the first parameter, but 'int64' is a plain value that cannot be borrowed from
-tests/nimony/mut/tvarresult_plain_param.nim(16, 9) Error: a `var` result must be derived from the first parameter, but 'O' is a plain value that cannot be borrowed from
-tests/nimony/mut/tvarresult_plain_param.nim(17, 9) Error: a `var` result must be derived from the first parameter, but 'D' is a plain value that cannot be borrowed from
-tests/nimony/mut/tvarresult_plain_param.nim(20, 9) Error: a `var` result must be derived from the first parameter, but 'E' is a plain value that cannot be borrowed from
-tests/nimony/mut/tvarresult_plain_param.nim(23, 20) Error: a `var` result must be derived from the first parameter, but 'tuple[int64, float64]' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(16, 21) Error: a `var` result must be derived from the first parameter, but 'array[0..0, int64]' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(17, 9) Error: a `var` result must be derived from the first parameter, but 'O' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(18, 28) Error: a `var` result must be derived from the first parameter, but 'tuple[array[0..0, int64], int64]' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(19, 9) Error: a `var` result must be derived from the first parameter, but 'D' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(20, 11) Error: a `var` result must be derived from the first parameter, but 'int64' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(21, 9) Error: a `var` result must be derived from the first parameter, but 'E' is a plain value that cannot be borrowed from
+tests/nimony/mut/tvarresult_plain_param.nim(27, 8) Trace: instantiation from here
+tests/nimony/mut/tvarresult_plain_param.nim(24, 9) Error: a `var` result must be derived from the first parameter, but 'int64' is a plain value that cannot be borrowed from
