@@ -55,6 +55,9 @@ func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
 
 const
   MaxNestedTemplates* = 100
+  MaxInstantiationDepth* = 25
+    ## limit for nested generic routine instantiations; polymorphic recursion
+    ## like `proc p[N: static int]() = p[N+1]()` would otherwise never terminate
 
   AlreadyChecked* = "*"
     ## Access-token value meaning "validated, but the originating module is no
@@ -145,6 +148,7 @@ type
     #typeParams*: seq[TypeCursor]
     inferred*: Table[SymId, Cursor]
     requestFrom*: seq[NifLineInfo]
+    depth*: int ## generic routine instantiation nesting; see `MaxInstantiationDepth`
 
   ProcInstance* = object
     targetSym*: SymId
@@ -296,6 +300,7 @@ type
     inWhen*: int
     inUncheckedAccess*: int
     templateInstCounter*: int
+    instDepth*: int ## `depth` of the generic routine instance being checked
     commandLineArgs*: string # for IC we make nimony `exec` itself. Thus it is important
                              # to forward command line args properly.
     hostCommandLineArgs*: string # the same minus the target triple, for
