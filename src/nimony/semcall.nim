@@ -818,7 +818,10 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let routine = asRoutine(res.decl)
               if isGeneric(routine):
                 let conv = FnCandidate(kind: routine.kind, sym: sym, typ: routine.params)
-                var convMatch = createMatch(addr c)
+                # the instantiated parameter type binds what the argument
+                # leaves open, as in `tryConverterMatch` (#3461):
+                let paramType = instantiateType(c, asLocal(f).typ, m.inferred)
+                var convMatch = createMatch(addr c, paramType)
                 if i >= origArgs.len:
                   bug "addArgsInstConverters: i=" & $i & " origArgs.len=" & $origArgs.len &
                     " at " & arg.info.infoToStr
@@ -881,7 +884,9 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     var fn = asRoutine(res.decl)
     assert fn.kind == ConverterY
 
-    var inputMatch = createMatch(addr c)
+    # `f` as the expected type: a generic param that the input argument
+    # leaves unbound is inferred from the destination type (#3461)
+    var inputMatch = createMatch(addr c, f)
     let candidate = FnCandidate(kind: fn.kind, sym: conv, typ: fn.params)
 
     var isEmptyOpenArray = false
