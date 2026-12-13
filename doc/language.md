@@ -2577,11 +2577,23 @@ the first parameter pass-by-reference, so the location the routine returns
 is the caller's storage even when that parameter is not a `var` parameter:
 
   ```nim
-  proc first(a: array[1, int]): var int = a[0] # ok, `a` is the caller's array
+  proc first(s: string): var char = s[0] # ok, `s` is the caller's string
 
-  var x = [0]
-  first(x) = 5
-  assert x[0] == 5
+  var x = "ab"
+  first(x) = 'x'
+  assert x == "xb"
+  ```
+
+A `var T` result cannot be derived from a first parameter that is a plain
+value: a type that holds no `ptr`, `ref`, `seq`, `string` or view, such as
+`int`, a `float`, an `enum`, a `set`, or an array, tuple, `distinct` or
+parentless object made only of such types. There is nothing to borrow from,
+and the caller could not tell a location in its argument from one on the
+heap, so such a signature is a static error, whatever the body returns:
+
+  ```nim
+  proc item(i: int): var int = ...           # Error: 'int' is a plain value
+  proc first(a: array[1, int]): var int = ... # Error
   ```
 
 A first parameter of a view type is the exception: it stays the classical

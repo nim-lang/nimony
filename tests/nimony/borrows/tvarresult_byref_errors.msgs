@@ -1,4 +1,8 @@
-tests/nimony/borrows/tvarresult_byref_errors.nim(9, 47) Error: cannot borrow from a[0]
-tests/nimony/borrows/tvarresult_byref_errors.nim(10, 43) Error: cannot borrow from s[0]
-tests/nimony/borrows/tvarresult_byref_errors.nim(12, 7) Error: cannot mutate expression direct(la)
-tests/nimony/borrows/tvarresult_byref_errors.nim(13, 7) Error: cannot mutate expression direct([2])
+tests/nimony/borrows/tvarresult_byref_errors.nim(14, 21) Error: a `var` result must be derived from the first parameter, but 'array[0..0, int64]' is a plain value that cannot be borrowed from
+tests/nimony/borrows/tvarresult_byref_errors.nim(15, 47) Error: cannot borrow from a[0]
+tests/nimony/borrows/tvarresult_byref_errors.nim(16, 43) Error: cannot borrow from s[0]
+tests/nimony/borrows/tvarresult_byref_errors.nim(17, 9) Error: a `var` result must be derived from the first parameter, but 'O' is a plain value that cannot be borrowed from
+tests/nimony/borrows/tvarresult_byref_errors.nim(18, 28) Error: a `var` result must be derived from the first parameter, but 'tuple[array[0..0, int64], int64]' is a plain value that cannot be borrowed from
+tests/nimony/borrows/tvarresult_byref_errors.nim(19, 9) Error: a `var` result must be derived from the first parameter, but 'D' is a plain value that cannot be borrowed from
+tests/nimony/borrows/tvarresult_byref_errors.nim(20, 11) Error: a `var` result must be derived from the first parameter, but 'int64' is a plain value that cannot be borrowed from
+tests/nimony/borrows/tvarresult_byref_errors.nim(21, 9) Error: a `var` result must be derived from the first parameter, but 'int64' is a plain value that cannot be borrowed from
