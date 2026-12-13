@@ -55,7 +55,7 @@ func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
 
 const
   MaxNestedTemplates* = 100
-  MaxInstantiationDepth* = 100
+  MaxInstantiationDepth* = 25
     ## limit for nested generic routine instantiations; polymorphic recursion
     ## like `proc p[N: static int]() = p[N+1]()` would otherwise never terminate
 
