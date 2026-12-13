@@ -411,13 +411,17 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       # a `.readonlyView` result is a read-only root of its own: no view built
       # on top of it, `toOpenArray(s, a, b)` of a `string`, is writable (#2924)
       if not callReturnsLocation(c, n) or callIsReadonlyView(c, n): break
-      n = sub(n)
-      skip n # skip the `fn`
-      if n.hasMore:
-        # borrowing only work from first parameters:
-        discard "n already at the correct position"
-      else:
+      var arg = sub(n)
+      skip arg # skip the `fn`
+      if not arg.hasMore: break
+      # borrowing only works from first parameters. A writable result that
+      # borrows from a `ptr`/`ref` points into its target, which is writable
+      # no matter what holds the pointer (`let p = addr x; item(p, 1) = 5`,
+      # #3483): the call is the root then.
+      if getType(c.typeCache, n, {SkipAliases}).typeKind != LentT and
+          getType(c.typeCache, arg, {SkipAliases}).typeKind in {PtrT, RefT, PointerT}:
         break
+      n = arg
     else:
       break
   result = n
