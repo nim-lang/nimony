@@ -1001,7 +1001,7 @@ type
     fixed: HashSet[SymId] ## the checked type's own typevars, see `Match.inferable`
 
 proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
-                             req: ConceptProbe): bool =
+                             req: ConceptProbe; args: openArray[CallArg]): bool =
   ## Simulated overload resolution: does `candDecl` accept the call `req.args`
   ## and produce a result that fits `req.reqRet`? Exactly the check
   ## instantiation will run later, so widening, subtype and range conversions
@@ -1012,7 +1012,7 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
   var probe = createMatch(m.context)
   probe.inferable = req.inferable
   sigmatch(probe, FnCandidate(kind: candDecl.symKind, sym: candSym, typ: cand.params),
-           req.args, emptyNode(m.context[]))
+           args, emptyNode(m.context[]))
   if probe.err:
     return false
   var adopted: seq[SymId] = @[]
@@ -1085,6 +1085,44 @@ proc conceptMethodsForInvocation*(c: var SemContext; fn: StrId; typ: Cursor): se
       result.add FnCandidate(kind: cand.kind, sym: cand.sym,
                              typ: typeToCursor(c, buf, 0), fromConcept: true)
 
+proc typematch*(m: var Match; formal: Cursor; arg: Item)
+
+proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cursor;
+                                      req: ConceptProbe): bool =
+  ## The converter retry of `resolveOverloads` for one candidate: every
+  ## argument its parameter does not accept as it is gets the single type a
+  ## converter makes of it, then the candidate is matched once more. No
+  ## combinations are tried, so this costs one converter lookup per argument.
+  result = false
+  let hook = m.context.semConvertedType
+  let params = asRoutine(candDecl).params
+  if hook != nil and params.substructureKind == ParamsU:
+    var args = req.args
+    var converted = false
+    var viable = true
+    var p = sub(params)
+    var i = 0
+    # surplus arguments and `varargs` are beyond what a conversion can fix
+    while viable and i < args.len:
+      if p.hasMore and asLocal(p).typ.typeKind != VarargsT:
+        let f = asLocal(p).typ
+        skip p
+        var direct = createMatch(m.context)
+        var ff = f
+        typematch(direct, ff, Item(n: args[i].n, typ: args[i].typ))
+        if direct.err:
+          let t = hook(m.context[], f, args[i].n, args[i].typ)
+          if cursorIsNil(t):
+            viable = false
+          else:
+            args[i].typ = t
+            converted = true
+      else:
+        viable = false
+      inc i
+    if viable and converted:
+      result = conceptCandidateMatches(m, candSym, candDecl, req, args)
+
 proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; routine: Cursor; a: Cursor; actualBody: Cursor;
                              checkBindings: Table[SymId, Cursor]): bool =
   ## `conceptSym` is the concept that *declares* `routine`, which for an
@@ -1135,22 +1173,28 @@ proc conceptRoutineAvailable(m: var Match; conceptSym: SymId; body: Cursor; rout
   for tv in req.fixed:
     req.inferable.excl tv
   let basename = conceptRoutineBasename(routine)
+  var cands: seq[(SymId, Cursor)] = @[]
   if isConceptInvocation(a):
     # `a` is the constraint of a typevar of a checked generic body
     # (`func g[T; M: Sub[T]](x: M)` calling `f[U; N: Req[U]]`). A call in that
     # body resolves to Sub's requirements (the `fromConcept` candidates) and
     # to the routines in scope (a helper `size[T; C: Sub[T]]`), so both count.
     for cand in conceptMethodsForInvocation(m.context[], basename, a):
-      if conceptRoutineKindsCompatible(routine.symKind, cand.kind, cand.typ) and
-          conceptCandidateMatches(m, cand.sym, cand.typ, req):
-        return true
+      if conceptRoutineKindsCompatible(routine.symKind, cand.kind, cand.typ):
+        cands.add (cand.sym, cand.typ)
   for cand in collectConceptRoutineCandidates(m.context, conceptSym, basename, a):
     let res = tryLoadSym(cand)
     if res.status != LacksNothing or res.decl.symKind notin RoutineKinds:
       continue
-    if not conceptRoutineKindsCompatible(routine.symKind, res.decl.symKind, res.decl):
-      continue
-    if conceptCandidateMatches(m, cand, res.decl, req):
+    if conceptRoutineKindsCompatible(routine.symKind, res.decl.symKind, res.decl):
+      cands.add (cand, res.decl)
+  for (sym, decl) in cands:
+    if conceptCandidateMatches(m, sym, decl, req, req.args):
+      return true
+  # Converters last, as at a call site (`resolveOverloads`): only when no
+  # candidate accepts the call as it is.
+  for (sym, decl) in cands:
+    if conceptCandidateMatchesConverted(m, sym, decl, req):
       return true
   false
 

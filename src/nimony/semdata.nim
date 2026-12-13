@@ -191,6 +191,7 @@ type
   SemGetSize* = proc(c: var SemContext; n: Cursor; strict=false): xint {.nimcall.}
   ForceInstantiate* = proc (c: var SemContext; dest: var TokenBuf) {.nimcall.}
   SemInstantiateType* = proc (c: var SemContext; typ: Cursor; bindings: Table[SymId, Cursor]): Cursor {.nimcall.}
+  SemConvertedType* = proc (c: var SemContext; f: Cursor; argN, argTyp: Cursor): Cursor {.nimcall.}
   # Callbacks into the sem core, used by separately-compiled handler modules
   # (e.g. semmagics) to break the otherwise mutual recursion with sem.nim.
   SemExprCallbackT* = proc (c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]) {.nimcall.}
@@ -346,6 +347,9 @@ type
     semGetSize*: SemGetSize
     forceInstantiate*: ForceInstantiate
     semInstantiateType*: SemInstantiateType
+    semConvertedType*: SemConvertedType ## concept probing's view of `tryConverterMatch`
+    converterDepth*: int ## > 0 while a converter's input is matched:
+                         ## conversions do not chain, not even via a concept
     semExprCB*: SemExprCallbackT
     semStmtCB*: SemStmtCallbackT
     commonTypeCB*: CommonTypeCallbackT

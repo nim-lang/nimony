@@ -228,7 +228,11 @@ func cacheCapacity(cache: ConceptCacheImpl): int =
   if cache.capacity > 0: cache.capacity else: DefaultConceptCacheCapacity
 
 proc bodyCheckCacheable(c: ptr SemContext; conceptSym: SymId; a: Cursor): bool {.inline.} =
-  c != nil and conceptSym != SymId(0) and isCacheableConcreteType(a) and not isConceptTypeArg(a)
+  # While a converter's input is matched a probe may not use converters
+  # (`conceptConvertedType`), so its verdict can differ from the one the
+  # cache holds: such verdicts are neither looked up nor stored.
+  c != nil and c.converterDepth == 0 and conceptSym != SymId(0) and
+    isCacheableConcreteType(a) and not isConceptTypeArg(a)
 
 proc tryBodyCheckFromCache*(c: ptr SemContext; conceptSym: SymId; a: Cursor): (bool, ConceptBodyResult) =
   if not bodyCheckCacheable(c, conceptSym, a):

@@ -874,6 +874,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     for conv in c.converters.getOrDefault(SymId(0)):
       converters.add conv
   var convMatches: seq[Match] = @[]
+  inc c.converterDepth
   for conv in items converters:
     # f(a)
     # --> f(conv(a)) ?
@@ -959,6 +960,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
       elif isGeneric(fn):
         inputMatch.genericConverter = true
       convMatches.add inputMatch
+  dec c.converterDepth
   let idx = pickBestMatch(c, convMatches)
   if idx >= 0:
     result = true
@@ -969,6 +971,17 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     # goes out of scope right after, so the wasMoved-zeroed slot's
     # destroy is a no-op.
     convMatch = ensureMove(convMatches[idx])
+
+proc conceptConvertedType*(c: var SemContext; f: Cursor; argN, argTyp: Cursor): Cursor =
+  ## The type a converter turns the argument into for the formal `f`, exactly
+  ## as at a call site, or nil if there is no unique such converter. A probe
+  ## that runs while a converter's input is being matched gets nil: implicit
+  ## conversions never chain, so the search never nests.
+  result = default(Cursor)
+  if c.converterDepth == 0:
+    var convMatch = createMatch(addr c)
+    if tryConverterMatch(c, convMatch, f, CallArg(n: argN, typ: argTyp)):
+      result = convMatch.returnType
 
 func varargsHasConverter(t: Cursor): bool =
   var t = t

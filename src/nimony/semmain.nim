@@ -723,6 +723,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     semGetSize: semGetSize,
     forceInstantiate: forceInstantiateCallback,
     semInstantiateType: instantiateType,
+    semConvertedType: conceptConvertedType,
     semExprCB: semExpr,
     semStmtCB: semStmt,
     commonTypeCB: commonType,
