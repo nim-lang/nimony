@@ -1615,7 +1615,8 @@ proc semContinue(c: var SemContext; dest: var TokenBuf; it: var Item) =
 const NestedExportErr = "only toplevel declarations can be exported"
 
 proc isNestedExport(c: var SemContext; n: Cursor): bool =
-  n.isIdent and pool.strings[n.strId] == "x" and c.currentScope.kind != ToplevelScope
+  n.isIdent and pool.strings[n.strId] == "x" and
+    c.currentScope.kind != ToplevelScope and c.routine.kind != TemplateY
 
 proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): bool =
   result = false
@@ -1623,7 +1624,7 @@ proc handleExportMarker(c: var SemContext; dest: var TokenBuf; n: var Cursor): b
     dest.addSubtree n
     inc n
   elif n.isIdent and pool.strings[n.strId] == "x":
-    if c.currentScope.kind != ToplevelScope:
+    if isNestedExport(c, n):
       buildErr c, dest, n.info, NestedExportErr
     else:
       result = true
@@ -7211,8 +7212,10 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
         # expression it is the empty tuple (a macro may take it as `untyped`)
         semTup c, dest, it
     of CallX, CmdX, CallstrlitX, InfixX, PrefixX, HcallX:
-      toplevelGuard c:
+      if c.phase in {SemcheckSignatures, SemcheckBodies}:
         semCall c, dest, it, flags
+      else:
+        dest.takeTree it.n
     of ProccallX:
       toplevelGuard c:
         semProccall c, dest, it

@@ -2,3 +2,5 @@ tests/nimony/errmsgs/templ_lineinfo.nim(5, 4) Trace: instantiation from here
 tests/nimony/errmsgs/deps/myynclude.nim(8, 37) Error: undeclared identifier: 'undeclaredProc'
 tests/nimony/errmsgs/templ_lineinfo.nim(7, 4) Trace: instantiation from here
 tests/nimony/errmsgs/deps/myimp.nim(4, 37) Error: undeclared identifier: 'anotherUndeclaredProc'
+tests/nimony/errmsgs/templ_lineinfo.nim(13, 14) Trace: instantiation from here
+tests/nimony/errmsgs/templ_lineinfo.nim(11, 35) Error: type mismatch: got: string but wanted: int64

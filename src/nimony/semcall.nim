@@ -216,8 +216,14 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     var args = cursorTailAt(dest, argsPos)
     var firstVarargMatch = cursorTailAt(dest, argsPos + m.firstVarargPosition)
     var pluginErr = ""
-    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
-                                 addr m.inferred, callInfo, pluginErr)
+    let cacheKey = (fnId, callInfo)
+    let cached = c.phase == SemcheckBodies and c.signatureExpansions.hasKey(cacheKey)
+    var outcome = NoPluginRan
+    if cached:
+      expandedInto.addSubtree beginRead(c.signatureExpansions.getOrQuit(cacheKey))
+    else:
+      outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
+                               addr m.inferred, callInfo, pluginErr)
     # Release the rc refs the cursor constructors bumped on `dest`, so the
     # subsequent `shrink dest` + body re-sem can mutate `dest` without
     # forcing the COW slow path (a full copy of the entire module buffer).
@@ -274,17 +280,13 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     c.visOwner.add VisOwner(module: pool.symModule(fnId),
                             file: res.decl.info.file.uint32)
     c.templCallInfos.add callInfo
-    if outcome == PluginExpanded and c.phase == SemcheckBodies and
+    if (c.phase == SemcheckSignatures or
+        (outcome == PluginExpanded and c.phase == SemcheckBodies)) and
         c.currentScope.kind == ToplevelScope and
         (returnType.isDotToken or returnType.typeKind == VoidT):
-      # A toplevel statement is only sem'd in the body phase, so declarations
-      # a plugin expands to would skip the phases before it: no signature pass
-      # means a forward declaration is never matched with its implementation,
-      # and a routine cannot call one declared after it. Give the expansion
-      # every phase, as a toplevel `when` branch gets. Only a statement-shaped
-      # expansion can declare anything; an expression one (`echo foldr(...)`
-      # at the toplevel) must not have its gensyms run through phases meant
-      # for declarations.
+      # Register generated declarations before checking their signatures, as
+      # for a toplevel `when` branch. Plugins first expanded in the body phase
+      # also need the missing signature pass to resolve forward declarations
       semExprMissingPhases c, dest, a, SemcheckBodies
     else:
       semExpr c, dest, a, flags
@@ -312,7 +314,8 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     #
     # Tokens substituted in from the call site keep their own file: they belong
     # to the caller's frame, and are recognised by already carrying `callInfo`'s.
-    forgeExpansionInfo(c, dest, beforeCall, fnId, res.decl.info, callInfo)
+    if not cached:
+      forgeExpansionInfo(c, dest, beforeCall, fnId, res.decl.info, callInfo)
     # now match to expected type:
     it.kind = a.kind
     typeofCallIs c, dest, it, beforeCall, a.typ
@@ -508,6 +511,65 @@ proc closeArgsScope(c: var SemContext; cs: var CallState; merge = true) =
   else:
     rollbackShadowScope(c.currentScope)
   cs.argsScopeClosed = true
+
+proc deferSignatureCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: var CallState) =
+  closeArgsScope c, cs, merge = false
+  dest.shrink cs.beforeCall
+  it.n = cs.scope
+  dest.takeTree it.n
+
+proc containsDeclarationTemplate(c: var SemContext; n: Cursor;
+                                 visiting: var HashSet[SymId]): bool
+
+proc declaresAtToplevel(c: var SemContext; n: Cursor;
+                       visiting: var HashSet[SymId]): bool =
+  result = false
+  case n.stmtKind
+  of TypeS, ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
+    return true
+  of StmtsS, WhenS:
+    var child = sub(n)
+    while child.hasMore:
+      if declaresAtToplevel(c, child, visiting): return true
+      skip child
+  else:
+    if n.substructureKind in {ElifU, ElseU}:
+      var child = sub(n)
+      if n.substructureKind == ElifU: skip child
+      while child.hasMore:
+        if declaresAtToplevel(c, child, visiting): return true
+        skip child
+    elif n.exprKind in {CallX, CmdX, CallstrlitX, InfixX, PrefixX, HcallX}:
+      let callee = sub(n)
+      return containsDeclarationTemplate(c, callee, visiting)
+
+proc containsDeclarationTemplate(c: var SemContext; n: Cursor;
+                                 visiting: var HashSet[SymId]): bool =
+  result = false
+  if n.isSymbol:
+    if n.symId in visiting: return false
+    visiting.incl n.symId
+    let res = tryLoadSym(n.symId)
+    if res.status == LacksNothing and res.decl.symKind == TemplateY:
+      let routine = asRoutine(res.decl, SkipInclBody)
+      if routine.body.isDotToken or hasPragma(routine.pragmas, PluginP):
+        return false
+      return declaresAtToplevel(c, routine.body, visiting)
+  elif n.isIdent:
+    var choices = createTokenBuf(8)
+    var nearestIsUnique = false
+    if buildSymChoice(c, choices, getIdent(n), n.info, FindOverloads, nearestIsUnique) == 0:
+      return false
+    return containsDeclarationTemplate(c, beginRead(choices), visiting)
+  elif n.exprKind in {OchoiceX, CchoiceX}:
+    var child = sub(n)
+    while child.hasMore:
+      if containsDeclarationTemplate(c, child, visiting): return true
+      skip child
+  elif n.exprKind == AtX:
+    return containsDeclarationTemplate(c, sub(n), visiting)
+  elif n.exprKind == DotX:
+    return true
 
 proc untypedCall(c: var SemContext; dest: var TokenBuf; it: var Item; cs: var CallState) =
   closeArgsScope c, cs, merge = false
@@ -1305,6 +1367,11 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       # restore original args for error message generation:
       cs.args = csArgsOrig
 
+  if c.phase == SemcheckSignatures and
+      (idx < 0 or m[idx].fn.kind != TemplateY or hasErrorSince(m[idx].args, 0)):
+    deferSignatureCall c, dest, it, cs
+    return
+
   if idx >= 0:
     dest.addParLe(cs.callNode.tagId, cs.callNodeInfo)
     let finalFn = m[idx].fn
@@ -1354,6 +1421,13 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         withErrorContext c, cs.callNodeInfo:
           semTemplateCall c, dest, it, finalFn.sym, cs.beforeCall, m[idx], cs.flags
         dec c.templateInstCounter
+        if c.phase == SemcheckSignatures and c.templCallInfos.len == 0:
+          # Recheck bodies inside the original call's instantiation context
+          var expansion = createTokenBuf(dest.len - cs.beforeCall)
+          expansion.addSubtree cursorAt(dest, cs.beforeCall)
+          c.signatureExpansions[(finalFn.sym, cs.callNodeInfo)] = move(expansion)
+          dest.shrink cs.beforeCall
+          dest.addSubtree cs.scope
       else:
         # same as above: replace the closed call tree, never append to it
         buildErrAt c, dest, cs.beforeCall, "recursion limit exceeded for template expansions"
@@ -1544,6 +1618,11 @@ proc hasGenericRoutine(n: Cursor): bool =
 
 proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
               lhsOrig: Cursor = default(Cursor)) =
+  if c.phase == SemcheckSignatures:
+    var visiting = initHashSet[SymId]()
+    if not containsDeclarationTemplate(c, sub(it.n), visiting):
+      dest.takeTree it.n
+      return
   var cs = CallState(
     beforeCall: dest.len,
     callNode: it.n.load(),
@@ -1553,6 +1632,13 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     source: source,
     flags: {InTypeContext, AllowEmpty, PreferIterators}*flags
   )
+  # Resolve the callee and arguments normally, then retain only template
+  # expansions in the signature pass; ordinary calls wait for the body pass
+  let signaturePhase = c.phase == SemcheckSignatures
+  let savedPhase = c.phase
+  if signaturePhase:
+    c.phase = SemcheckBodies
+  defer: c.phase = savedPhase
   cs.scope = it.n
   it.n = sub(it.n)
   # open temp scope for args, has to be closed after matching:
@@ -1655,6 +1741,12 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     semExpr(c, dest, cs.fn, {KeepMagics, AllowUndeclared, AllowOverloads})
     cs.fnName = getFnIdent(c, dest)
     it.n = cs.fn.n
+  if signaturePhase:
+    var visiting = initHashSet[SymId]()
+    if not containsDeclarationTemplate(c, cursorAt(dest, 0), visiting):
+      swap dest, cs.dest
+      deferSignatureCall c, dest, it, cs
+      return
   when defined(debug):
     let oldDebugAllowErrors = c.debugAllowErrors
     if cs.fnName in c.unoverloadableMagics:
@@ -1694,8 +1786,13 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
   cs.fn.n = beginRead(cs.dest)
   for i in 0 ..< cs.args.len:
     cs.args[i].n = cursorAt(cs.dest, argIndexes[i])
+  if signaturePhase:
+    c.phase = savedPhase
   if skipSemCheck:
-    untypedCall c, dest, it, cs
+    if signaturePhase:
+      deferSignatureCall c, dest, it, cs
+    else:
+      untypedCall c, dest, it, cs
   else:
     resolveOverloads c, dest, it, cs
   assert cs.argsScopeClosed

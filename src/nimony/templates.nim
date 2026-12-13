@@ -29,6 +29,18 @@ type
     varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
     inferred: ptr Table[SymId, Cursor]
 
+proc isMagicCall(n: Cursor; magic: NimonyExpr): bool =
+  result = false
+  if n.exprKind == magic:
+    return true
+  if n.exprKind in {CallX, CmdX}:
+    var callee = sub(n)
+    if callee.isSymbol:
+      let res = tryLoadSym(callee.symId)
+      skip callee
+      if res.status == LacksNothing and res.decl.symKind in RoutineKinds:
+        return asRoutine(res.decl).exported.exprKind == magic
+
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
                         e: var ExpansionContext; body: Cursor;
                         atToplevel: bool) =
@@ -78,7 +90,7 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
     dest.addSubtree body
   of TagLit:
     let forStmt = asForStmt(body)
-    if forStmt.kind == ForS and forStmt.iter.exprKind == UnpackX:
+    if forStmt.kind == ForS and isMagicCall(forStmt.iter, UnpackX):
       # the loop body is expanded once per matched vararg; the `(for …)`
       # tree itself produces no output
       assert forStmt.vars.substructureKind == UnpackflatU
@@ -95,9 +107,11 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
           e.formalParams[vid] = arg
           expandTemplateImpl c, dest, e, forStmt.body, atToplevel
           skip arg
-    elif body.exprKind == UnpackX:
+    elif isMagicCall(body, UnpackX):
       var un = body
       un = sub(un) # bounded: `kind` is ParRi for a bare `unpack()`
+      if body.exprKind != UnpackX:
+        skip un # callee of an unresolved magic call
       var arg = e.firstVarargMatch
       if not un.hasMore:
         # `unpack()` variant:

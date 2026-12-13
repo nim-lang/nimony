@@ -1,6 +1,8 @@
 # A local in an `{.untyped.}` template body whose type is module-qualified.
 import std/syncio
 import std/syncio as sio
+import std/assertions
+import tinject
 
 proc show(a, b: sio.FileMode) = echo ord(a), " ", ord(b)
 
@@ -19,3 +21,12 @@ proc main(useWrite: bool) =
 
 main(true)
 main(false)
+
+proc shifted(p: PublicPoint): PublicPoint = PublicPoint(x: p.x + 1)
+assert shifted(publicOrigin()).x == 1
+assert publicAnswer == 42
+
+tinject.declareBox(QualifiedBox, int)
+
+proc qualifiedBox(value: int): QualifiedBox = QualifiedBox(value: value)
+assert qualifiedBox(56).value == 56

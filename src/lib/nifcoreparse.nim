@@ -441,7 +441,7 @@ proc emitValueIndexed(bld: var Builder; c: var Cursor; cur: var NifLineInfo;
                       parents: var seq[NifLineInfo]; tags: TagPool; pool: Pool;
                       index: var Builder; dottedSuffix: string;
                       mostRecentOffset, previousOffset: var int;
-                      rootInfo: NifLineInfo) =
+                      rootInfo: NifLineInfo; hideExports = false) =
   ## Like `emitValue`, but also records an index entry for every *global*
   ## SymbolDef. The recorded offset is that of the most recently opened tag (the
   ## declaration's `(`), delta-encoded against the previous entry — mirroring
@@ -456,14 +456,20 @@ proc emitValueIndexed(bld: var Builder; c: var Cursor; cur: var NifLineInfo;
   of TagLit:
     mostRecentOffset = bld.offset            # offset of this `(`
     let escaped = isEscapedTag(c)
-    bld.addTree(tags.tags[resolvedTagId(c)])
+    let tag = tags.tags[resolvedTagId(c)]
+    bld.addTree(tag)
     emitRelLineInfo(bld, abs, parents[^1], pool)
     parents.add abs
     c.into:
       if escaped: c.inc
+      var childIdx = 0
       while c.hasMore:
+        # A template's body retains export markers for expansion, but its
+        # declarations only enter the module interface after expansion
         emitValueIndexed(bld, c, cur, parents, tags, pool, index, dottedSuffix,
-                         mostRecentOffset, previousOffset, rootInfo)
+                         mostRecentOffset, previousOffset, rootInfo,
+                         hideExports or (tag == "template" and childIdx == 8))
+        inc childIdx
     discard parents.pop()
     bld.endTree()
   of SymbolDef:
@@ -473,7 +479,7 @@ proc emitValueIndexed(bld: var Builder; c: var Cursor; cur: var NifLineInfo;
     c.inc
     if isGlobal:
       # Hidden if the next sibling is the empty export marker (`.`), else exported.
-      if c.kind == DotToken: index.addTree "h"
+      if hideExports or c.kind == DotToken: index.addTree "h"
       else: index.addTree "x"
       # Record the indexed compound's parent info (parents[^2]); on lookup `parse`
       # seeds its parent stack with this and the first token it reads — the
