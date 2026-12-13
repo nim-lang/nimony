@@ -590,21 +590,32 @@ proc trackFieldStores(c: var Context; lhs, rhs: Cursor; asgnPos: int) =
 
 # ---- branch-state forwarding (same surface as cse.nim) --------------------
 
+# Pending field stores are not branch-aware: a store in one arm must never
+# meet an overwrite in a sibling arm, so every branch edge forgets them all.
+# `landLabel` does not: a join observes nothing (see `tr`).
+
 proc openBranches(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openBranches(); c.litOf.openBranches(); c.addrOf.openBranches()
 proc openBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openBranch(); c.litOf.openBranch(); c.addrOf.openBranch()
 proc openFinalBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openFinalBranch(); c.litOf.openFinalBranch(); c.addrOf.openFinalBranch()
 proc closeBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.closeBranch(); c.litOf.closeBranch(); c.addrOf.closeBranch()
 proc closeBranches(c: var Context) =
+  forgetFieldStores c
   c.copyOf.closeBranches(); c.litOf.closeBranches(); c.addrOf.closeBranches()
 proc gotoLabel(c: var Context; L: LabelId) =
+  forgetFieldStores c
   c.copyOf.gotoLabel L; c.litOf.gotoLabel L; c.addrOf.gotoLabel L
 proc landLabel(c: var Context; L: LabelId) =
   c.copyOf.landLabel L; c.litOf.landLabel L; c.addrOf.landLabel L
 proc clearAll(c: var Context) =
+  forgetFieldStores c
   c.copyOf.clearAll(); c.litOf.clearAll(); c.addrOf.clearAll()
 
 # ---- substitution synthesis -----------------------------------------------
@@ -1679,6 +1690,19 @@ when isMainModule:
       "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
       "(if (elif c.0.M (stmts (asgn y.0.M 1)))) " &
       "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
+
+  block field_store_in_sibling_arm:
+    # The then-arm's store never meets the else-arm's overwrite.
+    assertUnchanged(
+      "(stmts (ite c.0.M (stmts (asgn (dot x.0.M a.0.M 0) 5)) " &
+      "(stmts (asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_in_sibling_case_arm:
+    assertUnchanged(
+      "(stmts (case c.0.M (of (ranges 1) (stmts (asgn (dot x.0.M a.0.M 0) 5))) " &
+      "(else (stmts (asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2)))))) " &
+      "(call use.0.M (haddr x.0.M)))")
 
   block field_store_union_member_not_written:
     # A union constructor writes only its active member: `a` survives.
