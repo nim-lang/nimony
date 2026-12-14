@@ -176,3 +176,57 @@ proc checkTypeAllowed*(t: Cursor; pos: TypePos; routine: SymKind): TypeError =
     walkStatic t, result
   else:
     walk t, pos, routine, result
+
+proc holdsNoLocation(t: Cursor; depth: int): bool =
+  ## Is `t` a plain value: no `var`, `ptr`, `ref`, view, `seq` or `string`
+  ## anywhere in it, so nothing reached from it outlives a call that takes it
+  ## by value? Atoms, enums, sets, and arrays, tuples, `distinct`s and objects
+  ## (without a parent) of them. Anything else, a type variable included,
+  ## answers false.
+  if depth <= 0: return false
+  case t.typeKind
+  of IntT, UIntT, FloatT, BoolT, CharT, SetT, EnumT, HoleyEnumT:
+    result = true
+  of ArrayT, DistinctT:
+    result = holdsNoLocation(t.childCursor, depth-1)
+  of TupleT:
+    result = true
+    var f = sub(t)
+    while f.hasMore and result:
+      result = holdsNoLocation(getTupleFieldType(f), depth-1)
+      skip f
+  of ObjectT:
+    var f = sub(t)
+    result = f.isDotToken # an object with a parent carries a type header
+    skip f # the parent slot
+    while f.hasMore and result:
+      if f.substructureKind == FldU:
+        result = holdsNoLocation(asLocal(f).typ, depth-1)
+        skip f
+      else:
+        result = false # a `case` part and the like: do not guess
+  else:
+    result = false
+    if t.isSymbol:
+      let res = tryLoadSym(t.symId)
+      if res.status == LacksNothing and res.decl.symKind == TypeY:
+        let decl = asTypeDecl(res.decl)
+        if decl.typevars.isDotToken and not hasPragma(decl.pragmas, ViewP) and
+            not hasPragma(decl.pragmas, HasViewP):
+          result = holdsNoLocation(decl.body, depth-1)
+
+proc checkVarResultSource*(params, ret: Cursor): TypeError =
+  ## A `var T` result is derived from the routine's first parameter or
+  ## reached through a `ptr`/`ref` ("Var return type"). A first parameter
+  ## that is a plain value (`int`) has nothing to borrow from, and the call
+  ## site cannot tell a borrow of it from a heap location: such a signature
+  ## is an error (#3482). A routine without parameters may return a global.
+  result = TypeError(bad: default(Cursor), msg: "")
+  if ret.typeKind == MutT and params.isParamsTag:
+    var p = sub(params)
+    if p.hasMore and p.substructureKind == ParamU:
+      let first = asLocal(p).typ
+      if holdsNoLocation(first, 20):
+        result.bad = ret
+        result.msg = "a `var` result must be derived from the first parameter, but '" &
+          typeToString(first) & "' is a plain value that cannot be borrowed from"

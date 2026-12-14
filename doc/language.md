@@ -2520,20 +2520,19 @@ A proc, converter, or iterator may return a `var` type which means that the
 returned value is an l-value and can be modified by the caller:
 
   ```nim
-  var g = 0
+  proc first(s: var seq[int]): var int =
+    result = s[0]
 
-  proc writeAccessToG(): var int =
-    result = g
-
-  writeAccessToG() = 6
-  assert g == 6
+  var x = @[1, 2]
+  first(x) = 6
+  assert x[0] == 6
   ```
 
 It is a static error if the implicitly introduced pointer could be
 used to access a location beyond its lifetime:
 
   ```nim
-  proc writeAccessToG(): var int =
+  proc first(s: var seq[int]): var int =
     var g = 0
     result = g # Error!
   ```
@@ -2551,9 +2550,7 @@ starts with the prefix `m` per convention.
 
 
 Memory safety for returning by `var T` is ensured by a simple borrowing
-rule: If `result` does not refer to a location pointing to the heap
-(that is in `result = X` the `X` involves a `ptr` or `ref` access)
-then it has to be derived from the routine's first parameter:
+rule: `result` has to be derived from the routine's first parameter:
 
   ```nim
   proc forward[T](x: var T): var T =
@@ -2572,16 +2569,34 @@ In other words, the lifetime of what `result` points to is attached to the
 lifetime of the first parameter and that is enough knowledge to verify
 memory safety at the call site.
 
+A `ptr` or `ref` dereference keeps the compiler from enforcing this rule: when
+in `result = X` the `X` involves a `ptr` or `ref` access, the compiler cannot
+tell where the location lives and accepts it. Returning a location that is not
+derived from the first parameter this way is not officially supported, the
+caller still assumes that its lifetime is that of the first argument.
+
 A `var T` or `lent T` return type of a proc or converter implicitly makes
 the first parameter pass-by-reference, so the location the routine returns
 is the caller's storage even when that parameter is not a `var` parameter:
 
   ```nim
-  proc first(a: array[1, int]): var int = a[0] # ok, `a` is the caller's array
+  proc first(s: seq[int]): var int = s[0] # ok, `s` is the caller's seq
 
-  var x = [0]
+  var x = @[1, 2]
   first(x) = 5
   assert x[0] == 5
+  ```
+
+A `var T` result cannot be derived from a first parameter that is a plain
+value: a type that holds no `ptr`, `ref`, `seq`, `string` or view, such as
+`int`, a `float`, an `enum`, a `set`, or an array, tuple, `distinct` or
+parentless object made only of such types. There is nothing to borrow from,
+and the caller could not tell a location in its argument from one on the
+heap, so such a signature is a static error, whatever the body returns:
+
+  ```nim
+  proc item(i: int): var int = ...           # Error: 'int' is a plain value
+  proc first(a: array[1, int]): var int = ... # Error
   ```
 
 A first parameter of a view type is the exception: it stays the classical
