@@ -1,5 +1,6 @@
-# issue #3482: a `var T` result reached through a `ptr` need not derive from
-# the first parameter (spec, "Var return type").
+# issue #3482: a `var T` result reached through a `ptr` is not checked against
+# the first parameter: the compiler cannot enforce the rule through a pointer
+# deref. Not officially supported (spec, "Var return type"), but accepted.
 {.feature: "assumeSync".}
 import std/syncio
 

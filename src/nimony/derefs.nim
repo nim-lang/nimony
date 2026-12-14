@@ -314,10 +314,10 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
       inc n
       let t = getType(c.typeCache, n, {SkipAliases})
       if t.typeKind in {PtrT, RefT, PointerT}:
-        # The location is reached through a `ptr`/`ref`: it lives on the heap
-        # (or wherever the pointer leads, `addr` is unsafe), not in the frame,
-        # so it need not derive from the first parameter (spec, "Var return
-        # type"; #3482).
+        # The location is reached through a `ptr`/`ref`: we cannot tell where
+        # it lives, so the rule that it derives from the first parameter is
+        # not enforced. Returning such a location that does not derive from
+        # it is not officially supported (spec, "Var return type"; #3482).
         return true
       someIndirection = true
     of HderefX, HaddrX, AddrX:

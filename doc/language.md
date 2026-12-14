@@ -2551,9 +2551,7 @@ starts with the prefix `m` per convention.
 
 
 Memory safety for returning by `var T` is ensured by a simple borrowing
-rule: If `result` does not refer to a location pointing to the heap
-(that is in `result = X` the `X` involves a `ptr` or `ref` access)
-then it has to be derived from the routine's first parameter:
+rule: `result` has to be derived from the routine's first parameter:
 
   ```nim
   proc forward[T](x: var T): var T =
@@ -2571,6 +2569,12 @@ then it has to be derived from the routine's first parameter:
 In other words, the lifetime of what `result` points to is attached to the
 lifetime of the first parameter and that is enough knowledge to verify
 memory safety at the call site.
+
+A `ptr` or `ref` dereference keeps the compiler from enforcing this rule: when
+in `result = X` the `X` involves a `ptr` or `ref` access, the compiler cannot
+tell where the location lives and accepts it. Returning a location that is not
+derived from the first parameter this way is not officially supported, the
+caller still assumes that its lifetime is that of the first argument.
 
 A `var T` or `lent T` return type of a proc or converter implicitly makes
 the first parameter pass-by-reference, so the location the routine returns
