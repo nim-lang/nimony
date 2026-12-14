@@ -555,10 +555,7 @@ proc aggrAddrInto*(g: var CodeGen; lv: Cursor; dest: Reg; aslot: AsmSlot; doBind
       g.place(pLoc, dest)
       if pLoc.kind == InReg and pLoc.isTemp and pLoc.r != dest: g.unbindTemp(pLoc.r)
     else:
-      if doBind: g.bindTemp(dest, aslot)
-      g.prematLval(inner)
-      g.ab.tree LeaA64: (g.emReg dest; g.emLvalAddr(inner))
-      g.unbindLvalTemps(inner)
+      g.aggrAddrInto(inner, dest, aslot, doBind)         # base sub-object at offset 0
   elif lv.kind == Symbol and g.lookupSym(lv.symId).cat in {scGlobal, scTvar}:
     if doBind: g.bindTemp(dest, aslot)
     var lc = lv
