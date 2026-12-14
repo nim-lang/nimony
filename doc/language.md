@@ -2580,11 +2580,11 @@ the first parameter pass-by-reference, so the location the routine returns
 is the caller's storage even when that parameter is not a `var` parameter:
 
   ```nim
-  proc first(s: string): var char = s[0] # ok, `s` is the caller's string
+  proc first(s: seq[int]): var int = s[0] # ok, `s` is the caller's seq
 
-  var x = "ab"
-  first(x) = 'x'
-  assert x == "xb"
+  var x = @[1, 2]
+  first(x) = 5
+  assert x[0] == 5
   ```
 
 A `var T` result cannot be derived from a first parameter that is a plain
