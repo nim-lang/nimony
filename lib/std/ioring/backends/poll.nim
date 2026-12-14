@@ -39,7 +39,7 @@ proc armEventsForFd*(fd: cint): IoEvents =
     case s.op.kind
     of opRead, opAccept, opRecvFrom:
       result.incl evRead
-    of opWrite, opSendTo:
+    of opWrite, opSendTo, opSend:
       result.incl evWrite
     of opPollAdd:
       # Pure readiness probe: exactly the direction(s) the caller asked for.
@@ -376,6 +376,11 @@ when defined(posix):
           let r = int pcall(posixSendto(fd, s.op.sendto.buf, s.op.sendto.len, MsgNoSignal,
                                        to, s.op.sendto.sockAddrLen))
           if transferDone(r): complete(s, r)
+      of opSend:
+        if evWrite in firedEvents:
+          let r = int pcall(posixSendto(fd, s.op.send.buf, s.op.send.len, MsgNoSignal,
+                                       nil, SockLen(0)))
+          if transferDone(r): complete(s, r)
       of opPollAdd:
         # Pure readiness notification: no I/O, just report which direction(s)
         # fired so the caller (e.g. libcurl's multi-socket engine) can decide
@@ -584,6 +589,13 @@ else:
         if evWrite in firedEvents:
           let r = wsSendTo(s, sl.op.sendto.buf, clampLen(sl.op.sendto.len), 0.cint,
                            addr sl.op.sendto.sockAddr, cint(sl.op.sendto.sockAddrLen))
+          if r == SocketError:
+            if not wouldBlock(): complete(sl, -1)
+          else:
+            complete(sl, int(r))
+      of opSend:
+        if evWrite in firedEvents:
+          let r = wsSend(s, sl.op.send.buf, clampLen(sl.op.send.len), 0.cint)
           if r == SocketError:
             if not wouldBlock(): complete(sl, -1)
           else:
