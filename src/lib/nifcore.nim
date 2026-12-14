@@ -1902,6 +1902,62 @@ proc reopenLastTree*(b: var TokenBuf; pos: int) =
   assert b.data[pos].kind == TagLit, "reopenLastTree: no TagLit at pos"
   b.openTags.add pos
 
+proc spliceJumpSuffix(b: var TokenBuf; p: int; count: uint64) =
+  ## The TagLit at `p` has no jump suffix yet but its body `count` is too big
+  ## for the 19-bit jump field. Splice a jump `ExtendedSuffix` immediately
+  ## after the TagLit (before any line-info suffix), shifting the rest right by
+  ## one. The TagLit keeps the low 19 bits of `count`; the suffix carries the
+  ## high bits. `tokenWidth` already counts that spliced suffix as head, so the
+  ## jump still encodes just the body `count` (no +1). Every position past `p`
+  ## moves by one: the head's own line info, and anything a caller recorded
+  ## inside the subtree before this point.
+  let highBits = uint32(count shr JumpBits)
+  let lowBits  = uint32(count and uint64(InlineJumpCap))
+  assert highBits <= PayloadMask,
+         "subtree exceeds 47-bit jump (size " & $count & ")"
+  ensureCap(b)
+  # Shift [p+1 .. b.len-1] right by one to make a hole at p+1.
+  for i in countdown(b.len, p + 2):
+    b.data[i] = b.data[i - 1]
+  inc b.len
+  b.data[p].setJump lowBits
+  b.data[p + 1] = extendedSuffixToken(highBits)
+  # Tags still open past `p` moved with the shift. (`closeTag` has none: the
+  # tag it seals is the innermost open one, its ancestors all sit before `p`.)
+  for k in 0 ..< b.openTags.len:
+    if b.openTags[k] > p: inc b.openTags[k]
+
+func sealedJumpAt*(b: TokenBuf; pos: int): uint64 =
+  ## Body tokens of the sealed TagLit at `pos`, read straight from the buffer
+  ## (no cursor, so a following `setSealedJump` does not copy-on-write).
+  assert b.data[pos].kind == TagLit, "sealedJumpAt: no TagLit at pos"
+  result = uint64(uint32(b.data[pos]) shr JumpShift)
+  if pos + 1 < b.len and b.data[pos + 1].kind == ExtendedSuffix:
+    result = result or (uint64(b.data[pos + 1].uoperand) shl JumpBits)
+
+proc setSealedJump*(b: var TokenBuf; pos: int; jump: uint64): int =
+  ## Rewrite the jump of the sealed TagLit at `pos` to `jump` body tokens,
+  ## whatever its current encoding: inline, or widened by a jump
+  ## `ExtendedSuffix`. Returns the number of tokens spliced into the head
+  ## (0 or 1) — a 1 means every position past `pos` moved, and every sealed
+  ## scope enclosing `pos` grew by one more token.
+  if b.owner != nil: prepareMutation(b)
+  assert b.data[pos].kind == TagLit, "setSealedJump: no TagLit at pos"
+  result = 0
+  if pos + 1 < b.len and b.data[pos + 1].kind == ExtendedSuffix:
+    let highBits = uint32(jump shr JumpBits)
+    assert highBits <= PayloadMask,
+           "subtree exceeds 47-bit jump (size " & $jump & ")"
+    # Keep the suffix even if the high bits drop to zero: removing it would
+    # move positions the other way, and a zero suffix decodes the same.
+    b.data[pos].setJump uint32(jump and uint64(InlineJumpCap))
+    b.data[pos + 1] = extendedSuffixToken(highBits)
+  elif jump <= uint64(InlineJumpCap):
+    b.data[pos].setJump uint32(jump)
+  else:
+    spliceJumpSuffix(b, pos, jump)
+    result = 1
+
 proc closeTag*(b: var TokenBuf) {.nifCloses.} =
   ## Seal the most recently opened tag.
   if b.owner != nil: prepareMutation(b)
@@ -1918,24 +1974,7 @@ proc closeTag*(b: var TokenBuf) {.nifCloses.} =
   if count <= uint64(InlineJumpCap):
     b.data[p].setJump uint32(count)
   else:
-    # Body too big for the 19-bit jump field. Splice a jump `ExtendedSuffix`
-    # immediately after the TagLit (before any line-info suffix), shifting the
-    # rest right by one. The TagLit keeps the low 19 bits of `count`; the
-    # suffix carries the high bits. `tokenWidth` already counts that spliced
-    # suffix as head, so the jump still encodes just the body `count` (no +1).
-    # Still-open outer ancestors have positions < p, so their stored positions
-    # stay valid — they see the extra token in their own count when they close.
-    let highBits = uint32(count shr JumpBits)
-    let lowBits  = uint32(count and uint64(InlineJumpCap))
-    assert highBits <= PayloadMask,
-           "subtree exceeds 47-bit jump (size " & $count & ")"
-    ensureCap(b)
-    # Shift [p+1 .. b.len-1] right by one to make a hole at p+1.
-    for i in countdown(b.len, p + 2):
-      b.data[i] = b.data[i - 1]
-    inc b.len
-    b.data[p].setJump lowBits
-    b.data[p + 1] = extendedSuffixToken(highBits)
+    spliceJumpSuffix(b, p, count)
 
 template buildTree*(b: var TokenBuf; tag: TagId; body: untyped) =
   b.openTag tag

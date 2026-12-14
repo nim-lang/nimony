@@ -134,4 +134,57 @@ proc main =
 
   echo "ok"
 
+proc bigJumps =
+  # #3493: subtrees past the 19-bit inline jump keep a jump `ExtendedSuffix`
+  # between the TagLit and its `LineInfoLit`.
+  let big = int(InlineJumpCap) + 1
+  block close_splices_before_line_info:
+    var b = createTokenBuf(big + 8)
+    let t = b.tags.registerTag("t")
+    let f = b.pool.filenames.getOrIncl("big.nim")
+    b.openTag t
+    b.appendLineInfo f, 7'i32, 3'i32
+    for _ in 0 ..< big: b.addDotToken()
+    b.closeTag()
+    assert b.len == big + 3
+    assert b[1].kind == ExtendedSuffix
+    assert b[2].kind == LineInfoLit
+    assert b[3].kind == DotToken
+    assert sealedJumpAt(b, 0) == uint64(big)
+    var c = b.beginRead()
+    assert c.cursorJump == uint64(big)
+    let li = rawLineInfo(c)
+    assert li.line == 7'i32 and li.col == 3'i32
+    c.skip
+    assert not c.hasMore
+
+  block grow_sealed_past_inline_jump:
+    # Growing a sealed tag across the boundary splices the suffix (and says
+    # so); once it is there, it is rewritten in place.
+    let n = int(InlineJumpCap) - 2
+    var b = createTokenBuf(n + 16)
+    let t = b.tags.registerTag("t")
+    let f = b.pool.filenames.getOrIncl("big.nim")
+    b.openTag t
+    b.appendLineInfo f, 9'i32, 1'i32
+    for _ in 0 ..< n: b.addDotToken()
+    b.closeTag()
+    assert b[1].kind == LineInfoLit            # fits: no suffix yet
+    var extra = createTokenBuf(8)
+    for _ in 0 ..< 5: extra.addDotToken()
+    b.insert extra, 2                          # after the head
+    assert setSealedJump(b, 0, sealedJumpAt(b, 0) + 5'u64) == 1
+    assert b[1].kind == ExtendedSuffix
+    assert b[2].kind == LineInfoLit
+    assert sealedJumpAt(b, 0) == uint64(n + 5)
+    b.insert extra, 3
+    assert setSealedJump(b, 0, sealedJumpAt(b, 0) + 5'u64) == 0
+    assert sealedJumpAt(b, 0) == uint64(n + 10)
+    var c = b.beginRead()
+    assert c.cursorJump == uint64(n + 10)
+    assert rawLineInfo(c).line == 9'i32
+    c.skip
+    assert not c.hasMore
+
+bigJumps()
 main()
