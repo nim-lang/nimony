@@ -729,15 +729,6 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
-  when defined(sealCheck):
-    block:
-      let reports = checkSeals(dest)
-      if reports.len > 0:
-        let u = info
-        echo "SEAL[semStmt after ", (if u.file != FileId(0): pool.filenames[u.file] else: "?"), ":", u.line, "]"
-        for r in reports: echo "  ", r
-        writeStackTrace()
-        quit 1
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -4805,11 +4796,15 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
     semArrayConstrElem(c, dest, elem, it, ctx)
     inc count
   it.n = elem.n
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = bracketStart; skip it.n
   if staysUntyped(ctx, elem.typ):
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, BracketX
     return
+  # The aconstr stays open until its type is inserted: sealing a body past the
+  # 19-bit inline jump splices a jump suffix into the head, which would move
+  # `typeInsertPos` (#3493).
   let typeStart = dest.len
   dest.buildTree ArrayT, info:
     dest.addSubtree elem.typ
@@ -4842,8 +4837,7 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
 
   dest.shrink typeStart
   dest.insert it.typ, typeInsertPos
-  # the aconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, expected
 
 proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[SemFlag]) =
@@ -4941,11 +4935,13 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
     if length.isNaN or length > MaxSetElements:
       c.buildErr dest, elemInfo, "type " & typeToString(elem.typ) & " is too large to be a set element type"
   it.n = elem.n
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = curlyStart; skip it.n
   if hasMeta:
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, CurlyX
     return
+  # The setconstr stays open until its type is inserted (see `semBracket`).
   let typeStart = dest.len
   dest.buildTree SetT, info:
     dest.addSubtree elem.typ
@@ -4953,8 +4949,7 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
   it.typ = typeToCursor(c, dest, typeStart)
   dest.shrink typeStart
   dest.insert it.typ, typeInsertPos
-  # the setconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, expected
 
 proc semArrayConstr(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -5135,12 +5130,15 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
       dest.addParRi(it.n.endInfo)
       it.n = kvStart; skip it.n
       typ.addParRi()
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = tupStart; skip it.n
   typ.addParRi()
   if hasMeta:
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, TupX
     return
+  # The tupconstr stays open until its type is inserted (see `semBracket`);
+  # the paths below that `shrink exprStart` drop the open tag with it.
   if typeFieldInfo.isValid and not allTypes:
     # only an unnamed tuple of types alone is a type, `(int, float)`
     dest.shrink exprStart
@@ -5173,8 +5171,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
     commonType c, dest, it, exprStart, origExpected
     return
   dest.insert it.typ, typePos
-  # the tupconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, origExpected
 
 proc semTupleConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =

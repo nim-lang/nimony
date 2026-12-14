@@ -220,29 +220,37 @@ func info*(n: NifToken): NifLineInfo {.inline.} = NoLineInfo
 
 proc widenSealed*(dest: var TokenBuf; enclosing: int; growth: int) =
   ## After an insert/replace grew a *sealed* scope's contents, widen its jump.
-  ## Handles only the in-field (non-overflow) case; asserts otherwise.
+  ## Crossing the 19-bit inline jump splices a jump suffix into the head (see
+  ## `setSealedJump`), moving everything past `enclosing` by one token; that is
+  ## only safe when the scopes around `enclosing` are still open. Use
+  ## `widenEnclosingSealed` when they are sealed too.
   if growth <= 0: return
-  var tok = dest[enclosing]
-  let cur = uint32(tok) shr JumpShift
-  setJump(tok, cur + uint32(growth))
-  dest[enclosing] = tok
+  discard setSealedJump(dest, enclosing, sealedJumpAt(dest, enclosing) + uint64(growth))
 
 proc widenEnclosingSealed*(dest: var TokenBuf; pos, growth: int) =
   ## Widen the jump of every sealed scope enclosing `pos` after inserting
   ## `growth` tokens there (classic-name mirror; see nifcursors_classic).
   if growth <= 0: return
+  var enclosing: seq[int] = @[]
   var i = 0
   while i < pos:
     let c = readonlyCursorAt(dest, i)
     if c.kind == TagLit:
       let total = subtreeWidth(c)  # head + suffix + body
       if i + total > pos:          # this scope encloses the insertion point
-        widenSealed(dest, i, growth)
+        enclosing.add i
         i += tokenWidth(c)         # descend into the body
       else:
         i += total                 # sealed subtree entirely before `pos`
     else:
       inc i
+  # Innermost first: a jump suffix spliced into a head grows every scope
+  # around it by one more token, and the outer heads sit before it, so their
+  # positions stay valid.
+  var g = growth
+  for k in countdown(enclosing.len - 1, 0):
+    let at = enclosing[k]
+    g += setSealedJump(dest, at, sealedJumpAt(dest, at) + uint64(g))
 
 func cursorToPosition*(base: Cursor; c: Cursor): int {.inline.} =
   ## Token distance of `c` from `base` (classic took two cursors; nifcore's
