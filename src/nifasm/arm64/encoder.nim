@@ -112,6 +112,15 @@ proc emitMovImm64*(dest: var Bytes; rd: Register; imm: uint64) =
       else:
         emitMovK(dest, rd, chunk, uint8(shift))
 
+proc emitMovz*(dest: var Bytes; rd: Register; imm16: uint16) =
+  ## MOVZ rd, #imm16 (no shift).
+  dest.addUint32(0xD2800000'u32 or (uint32(imm16) shl 5) or encodeReg(rd))
+
+proc patchMovz*(dest: var Bytes; at: int; rd: Register; imm16: uint16) =
+  ## Rewrite the MOVZ word at byte offset `at` with a new imm16.
+  let v = 0xD2800000'u32 or (uint32(imm16) shl 5) or encodeReg(rd)
+  for i in 0 ..< 4: dest[at + i] = byte((v shr (8 * i)) and 0xFF)
+
 # The `sf` bit (bit 31) selects the 64-bit (Xd, sf=1) vs 32-bit (Wd, sf=0) form for
 # the add/sub/mul data-processing encodings below. The base opcodes bake in sf=1; the
 # 32-bit W-form (auto zero-extends the result into bits 32..63) is the same encoding
@@ -708,7 +717,7 @@ proc emitAdrp(dest: var Buffer; rd: Register; target: LabelId) =
   dest.addReloc(pos, target, rkADRP, 4)
 
 # BR instruction (branch to register)
-proc emitBr(dest: var Bytes; rn: Register) =
+proc emitBr*(dest: var Bytes; rn: Register) =
   ## Emit BR instruction: BR rn (unconditional branch to address in register)
   # BR Xn: 1101 0110 0001 1111 0000 00nn nnn0 0000
   let instr = 0xD61F0000'u32 or (encodeReg(rn) shl 5)

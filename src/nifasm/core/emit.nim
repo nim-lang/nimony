@@ -93,3 +93,18 @@ proc shiftCodePositions*(ctx: var GenContext; at, by: int) =
     if ctx.unwind[k].stop >= at: ctx.unwind[k].stop += by
     for s in 0 ..< ctx.unwind[k].steps.len:
       if ctx.unwind[k].steps[s].at >= at: ctx.unwind[k].steps[s].at += by
+
+proc padSlotsUniform*(ctx: var GenContext; bounds: seq[(int, int)];
+                      slotSize: int; nop: uint32) =
+  ## NOP-fill every measured slot up to `slotSize` bytes, last-to-first so the
+  ## earlier insert points stay valid; every recorded position past an insert
+  ## is rebased. `nop` is the target's 4-byte NOP word.
+  for i in countdown(bounds.high, 0):
+    let (s, e) = bounds[i]
+    let pad = slotSize - (e - s)
+    if pad > 0:
+      insertRepeated(ctx.buf.data, e, 0'u8, pad)
+      for k in 0 ..< pad div 4:
+        for j in 0 ..< 4:
+          ctx.buf.data[e + k*4 + j] = byte((nop shr (8 * j)) and 0xFF)
+      shiftCodePositions(ctx, e, pad)

@@ -45,6 +45,7 @@ proc longSizeOf(kind: RelocKind): int {.inline.} =
   of rkB, rkBL, rkBEQ, rkBNE, rkCBZ, rkCBNZ, rkTBZ, rkTBNZ, rkADR, rkADRP: 4
   of rkADRADD: 8
   of rkTB, rkTBL, rkTBcond, rkTADR: 4
+  of rkTTbh: 2
   of rkTMovwMovt, rkTMovwMovtFunc: 8
   of rkAvrRjmp, rkAvrRcall, rkAvrBrcond: 2
   of rkAvrJmp, rkAvrCall, rkAvrLdiAddr: 4

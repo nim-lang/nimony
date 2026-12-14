@@ -42,7 +42,7 @@ import std / [tables, sets, algorithm, assertions]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem,
                     tags, model, tagconv, decls, stackslots, relocs, buffers,
-                    modules, emit]
+                    modules, emit, tagpool]
 import encoder as rv
 import regs
 import operands
@@ -655,6 +655,62 @@ proc branchTargetRv(n: var Cursor; ctx: var GenContext): LabelId =
   inc n
   LabelId(sym.offset)
 
+proc genCasejmpRv(n: var Cursor; ctx: var GenContext) =
+  ## `(casejmp S T (stmts …)+)` — computed-goto case dispatch. The k-th
+  ## `(stmts …)` child is slot k's branch body; the bodies are emitted
+  ## back-to-back and NOP-padded to the measured uniform slot size N:
+  ##     la   T, slots
+  ##     li   X31, N
+  ##     mul  S, S, X31
+  ##     add  T, T, S
+  ##     jalr x0, 0(T)
+  ## so no lookup table and no memory load. Every body must end in a
+  ## terminating jump, so the padding is never executed. The [slots, end)
+  ## region is layout-frozen.
+  let start = n
+  intoOperands n:
+    let sel = regOfRv(parseOperandRv(n, ctx), "casejmp selector", start)
+    let base = regOfRv(parseOperandRv(n, ctx), "casejmp scratch", start)
+    if base == sel:
+      error("casejmp scratch and selector occupy the same register", start)
+    let slotsLab = ctx.buf.createLabel()
+    rv.emitLaAbs(ctx.buf, base, slotsLab)
+    let liPos = ctx.buf.data.len
+    rv.emitLui(ctx.buf.data, RvScratch, 0)             # N patched below
+    rv.emitAddi(ctx.buf.data, RvScratch, RvScratch, 0)
+    rv.emitMul(ctx.buf.data, sel, sel, RvScratch)
+    rv.emitAdd(ctx.buf.data, base, base, sel)
+    rv.emitJalr(ctx.buf.data, rv.X0, base, 0)
+    ctx.clobberedRv.excl(sel)                          # both are freshly written here
+    ctx.clobberedRv.excl(base)
+    # ── slot bodies, back-to-back; measure each. Slots execute EXCLUSIVELY,
+    # so clobber state forks per slot and merges as the union. ──
+    ctx.buf.defineLabel(slotsLab)
+    let slotsStart = ctx.buf.data.len
+    let clobBefore = ctx.clobberedRv
+    var clobUnion = ctx.clobberedRv
+    var bounds: seq[(int, int)] = @[]
+    while n.hasMore:
+      if not (n.kind == TagLit and n.tag == StmtsTagId):
+        error("casejmp children must be (stmts …) branch bodies", n)
+      let s = ctx.buf.data.len
+      ctx.clobberedRv = clobBefore
+      genInstRv(n, ctx)
+      clobUnion = clobUnion + ctx.clobberedRv
+      bounds.add (s, ctx.buf.data.len)
+    ctx.clobberedRv = clobUnion
+    if bounds.len == 0:
+      error("casejmp requires at least one (stmts …) branch body", start)
+    var slotSize = 0
+    for (s, e) in bounds: slotSize = max(slotSize, e - s)
+    # ── NOP-pad every slot to the uniform size, last-to-first so earlier
+    # insert points stay valid; every recorded position past an insert is
+    # rebased ──
+    ctx.padSlotsUniform(bounds, slotSize, 0x00000013'u32)   # NOP
+    # patch the measured slot size into the li pair (liPos precedes the region)
+    ctx.buf.data.patchRvLuiAddiPair(liPos, uint32(slotSize))
+    ctx.buf.fixedRanges.add (slotsStart, slotsStart + bounds.len * slotSize)
+
 proc genInstRv(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToRvInst(n.tag)
@@ -729,6 +785,7 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
   case instTag
   of StmtsRv, ScopeRv:
     genStmtRv(n, ctx)
+  of CasejmpRv: genCasejmpRv(n, ctx)
   of IteRv:   genIteRv(n, ctx)
   of LoopRv:  genLoopRv(n, ctx)
   of JtrueRv: genJtrueRv(n, ctx)

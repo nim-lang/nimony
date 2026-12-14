@@ -272,6 +272,11 @@ proc emitMls*(dest: var Bytes; rd, rn, rm, ra: Register) =
   ## ARMv7-M has no modulo instruction, so `a mod b` is `sdiv` then `mls`.
   dest.emitWide(0xFB00'u16 or reg(rn), (reg(ra) shl 12) or (reg(rd) shl 8) or 0x0010'u16 or reg(rm))
 
+proc emitTbh*(dest: var Bytes; rn: Register) =
+  ## TBH [pc, rn, lsl #1]: take the halfword at the table after this
+  ## instruction, index it by `rn`, and branch PC + 2*entry.
+  dest.emitWide(0xE8DF'u16, 0xF010'u16 or reg(rn))
+
 proc emitNeg*(dest: var Bytes; rd, rm: Register) =
   ## RSBS rd, rm, #0 — the 16-bit T1 negate, for low registers.
   if rd.isLow and rm.isLow:

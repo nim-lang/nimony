@@ -16,7 +16,7 @@ import std / [tables, sets, assertions]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem,
                     listing, tags, model, tagconv, decls, 
-                    stackslots, relocs, buffers]
+                    stackslots, relocs, buffers, tagpool]
 import encoder as thumb2
 import regs, operands
 
@@ -272,6 +272,44 @@ proc genCallMarkerM(n: var Cursor; ctx: var GenContext) =
   ctx.callContext.callEmitted = true
   inc n
 
+proc genCasejmpM(n: var Cursor; ctx: var GenContext) =
+  ## `(casejmp S (stmts …)+)` → `tbh [pc, S, lsl #1]`, the halfword offset
+  ## table, then the branch bodies. Entry i is `(body_i - table) / 2`, patched
+  ## through `rkTTbh`; the table start is `entryPos - 2*i`. Bounds checking is
+  ## the emitter's job (arkham compares before the TBH).
+  let start = n
+  intoOperands n:
+    let selOp = parseOperandM(n, ctx)
+    # TBH's table base is Align(PC, 4): keep the instruction word-aligned so the
+    # table sits exactly at +4.
+    if ctx.buf.data.len mod 4 != 0: thumb2.emitNop(ctx.buf.data)
+    thumb2.emitTbh(ctx.buf.data, regOfM(selOp, "casejmp selector", start))
+    var probe = n
+    var count = 0
+    while probe.hasMore:
+      if not (probe.kind == TagLit and probe.tag == StmtsTagId):
+        error("casejmp children must be (stmts …) branch bodies", probe)
+      inc count
+      skip probe
+    if count == 0:
+      error("casejmp requires at least one (stmts …) branch body", start)
+    let tableStart = ctx.buf.data.len
+    var labels: seq[LabelId] = @[]
+    for i in 0 ..< count:
+      let lab = ctx.buf.createLabel()
+      labels.add lab
+      ctx.buf.addReloc(tableStart + 2 * i, lab, rkTTbh, 2, addend = 2 * i)
+      ctx.buf.data.addUint16(0)
+    # Bodies execute exclusively: clobber state forks per body and merges as a union.
+    let clobBefore = ctx.clobberedM
+    var clobUnion = ctx.clobberedM
+    for i in 0 ..< count:
+      ctx.buf.defineLabel(labels[i])
+      ctx.clobberedM = clobBefore
+      genInstM(n, ctx)
+      clobUnion = clobUnion + ctx.clobberedM
+    ctx.clobberedM = clobUnion
+
 proc genInstM(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToMInst(n.tag)
@@ -438,6 +476,7 @@ proc genInstM(n: var Cursor; ctx: var GenContext) =
       genInstM(n, ctx)
     ctx.slots.maxStackSize = max(ctx.slots.maxStackSize, ctx.slots.stackSize)
     ctx.slots.stackSize = savedStackSize
+  of CasejmpM: genCasejmpM(n, ctx)
   of LabM:
     inc n
     if n.kind != SymbolDef: error("Expected label name", n)

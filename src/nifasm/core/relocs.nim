@@ -31,7 +31,7 @@ type
       ## `adr` supplies the PC — so unlike `adrp`+`add` it needs no page arithmetic
       ## and no knowledge of the section's final vaddr, which is why it can live here
       ## and serve Mach-O, ELF and PE alike.
-    rkTB, rkTBL, rkTBcond, rkTADR, rkTMovwMovt, rkTMovwMovtFunc,
+    rkTB, rkTBL, rkTBcond, rkTADR, rkTMovwMovt, rkTMovwMovtFunc, rkTTbh,
     rkAvrRjmp, rkAvrRcall, rkAvrBrcond, rkAvrJmp, rkAvrCall, rkAvrLdiAddr,
       ## AVR. Flash is addressed in WORDS and everything `relocs` measures is in
       ## BYTES, so every displacement here is halved before it is encoded — a
@@ -113,6 +113,7 @@ type
     target*: LabelId      # Target label ID (or IAT slot index for rkIatCall)
     kind*: RelocKind      # Type of relocation/instruction
     originalSize*: int    # Original instruction size in bytes
+    addend*: int          # Extra displacement added to the target distance
 
   # Buffer for accumulating instruction bytes
   Buffer* = object
@@ -181,13 +182,15 @@ proc labelPositions*(buf: Buffer): seq[int] =
     if result[id] < 0: result[id] = labelDef.position
 
 # Relocation helper functions
-proc addReloc*(buf: var Buffer; position: int; target: LabelId; kind: RelocKind; size: int) =
+proc addReloc*(buf: var Buffer; position: int; target: LabelId; kind: RelocKind; size: int;
+               addend = 0) =
   ## Add a relocation entry to the buffer
   buf.relocs.add(RelocEntry(
     position: position,
     target: target,
     kind: kind,
-    originalSize: size
+    originalSize: size,
+    addend: addend
   ))
 
 proc getCurrentPosition*(buf: Bytes): int =
@@ -208,6 +211,8 @@ proc calculateRelocDistance(fromPos: int; toPos: int; kind: RelocKind = rkJmp): 
     toPos - fromPos  # ARM64: distance from start of instruction (will be divided by 4 later)
   of rkTB, rkTBL, rkTBcond, rkTADR:
     toPos - (fromPos + 4)   # Thumb: PC reads two halfwords ahead of the instruction
+  of rkTTbh:
+    toPos - fromPos         # patcher adds `addend` (the entry's 2-byte offset)
   of rkTMovwMovt, rkTMovwMovtFunc:
     toPos                   # absolute: the patcher wants the target, not a distance
   of rkAvrRjmp, rkAvrRcall, rkAvrBrcond:
@@ -307,6 +312,8 @@ proc updateRelocDisplacements*(buf: var Buffer) =
         currentPos + 8  # `adr` + `add|sub` pair
       of rkTB, rkTBL, rkTBcond, rkTADR:
         currentPos + 4  # a 32-bit Thumb-2 encoding: two halfwords
+      of rkTTbh:
+        currentPos + 2  # one halfword table entry
       of rkTMovwMovt, rkTMovwMovtFunc:
         currentPos + 8  # MOVW + MOVT pair
       of rkAvrRjmp, rkAvrRcall, rkAvrBrcond:
@@ -461,6 +468,15 @@ proc updateRelocDisplacements*(buf: var Buffer) =
       if neg: addInstr = addInstr or 0x40000000'u32
       for i in 0 ..< 4:
         buf.data[currentPos + 4 + i] = byte((addInstr shr (8 * i)) and 0xFF)
+    of rkTTbh:
+      # TBH table entry: a 16-bit halfword offset from the table start, which
+      # is `reloc.position - reloc.addend` (entry i sits at tableStart + 2i).
+      let dist = distance + reloc.addend
+      if dist < 0 or dist > 0x1FFFE or (dist and 1) != 0:
+        quit("nifasm: TBH table entry out of range or misaligned: " & $dist)
+      let off = uint16(dist shr 1)
+      buf.data[currentPos] = byte(off and 0xFF)
+      buf.data[currentPos + 1] = byte(off shr 8)
     of rkTB, rkTBL, rkTBcond:
       # Thumb-2 32-bit branches. Two little-endian HALFWORDS, high one first.
       #
