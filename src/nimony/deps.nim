@@ -17,7 +17,7 @@
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
-import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, formatfloat, dirs, paths, algorithm]
+import std/[cmdline, os, tables, sets, syncio, hashes, assertions, strutils, times, formatfloat, dirs, paths, algorithm]
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
 from reporters import shortenDir
 import ".." / gear2 / modnames
@@ -973,10 +973,10 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ## is (`--stdcachedir`), and under which root the sub-builds' are (`--stdcache`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
-    let baseArg = "--base:" & quoteShell(config.baseDir)
+    let baseArg = "--base:" & config.baseDir
     b.addStrLit baseArg
     seen.add baseArg
-  for arg in commandLineArgs.split(' '):
+  for arg in parseCmdLine(commandLineArgs):
     if arg.len > 0 and not arg.startsWith("--base:") and
         not arg.startsWith("--nimcache:") and arg notin seen:
       b.addStrLit arg
@@ -1465,7 +1465,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           b.addStrLit "--plat:" & fact
         b.addKeyw "args"
         if commandLineArgsLengc.len > 0:
-          for arg in commandLineArgsLengc.split(' '):
+          for arg in parseCmdLine(commandLineArgsLengc):
             if arg.len > 0:
               b.addStrLit arg
         b.addKeyw "input"
@@ -2508,7 +2508,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       b.addSymbolDef "nimsem"
       b.addStrLit findTool("nimsem")
       if config.baseDir.len > 0:
-        b.addStrLit "--base:" & quoteShell(config.baseDir)
+        b.addStrLit "--base:" & config.baseDir
       # Match the outer frontend build file's `--cc:VAL` so nifmake's
       # per-cmd staleness check sees the same argv on both sides — without
       # this the static-eval helper's nifmake decides the existing
@@ -2516,7 +2516,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       # the open fails because the outer (paused) nimsem still has the
       # file mmap'd via nifreader.
       if config.ccKey.len > 0:
-        b.addStrLit "--cc:" & quoteShell(config.cc)
+        b.addStrLit "--cc:" & config.cc
       if config.cycles: b.addStrLit "--cycles"
       b.addStrLit "m"
       b.addKeyw "args"
@@ -2867,4 +2867,5 @@ proc buildGraph*(config: sink NifConfig; project: string;
         exec "node " &
              quoteShell(c.config.jsFile(c.rootNode.files[0], backend)) & executableArgs
       else:
-        exec c.config.exeFile(c.rootNode.files[0], backend) & executableArgs
+        # absolute: a bare `--out:name` is no path to the shell
+        exec quoteShell(onRaiseQuit(absolutePath(c.config.exeFile(c.rootNode.files[0], backend)))) & executableArgs
