@@ -41,3 +41,14 @@ let root = Holder(items: @[heapStr("alpha", 4), heapStr("beta", 4)])
 echo "before: ", render(root)
 consume(root)
 echo "after:  ", render(root)
+
+# bug #440: a `distinct` of an inheritable object is no class of the hierarchy:
+# its hooks call the base's `=destroy` method statically.
+type
+  Base = object of RootObj
+    x: int
+  DD = distinct Base
+proc distinctOfClass =
+  let d = DD(Base(x: 1))
+  echo Base(d).x
+distinctOfClass()

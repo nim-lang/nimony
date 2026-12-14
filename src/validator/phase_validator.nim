@@ -131,6 +131,8 @@ const
     "quoted",
     # and `static int`, `(cmd static int)`, until the template expands
     "cmd",
+    # and a parenthesized type, `(ref E)(x: v)`, which nifler keeps as `par`
+    "par",
     # decl kinds that may appear nullary as kind markers
     "const"
   ]

@@ -40,3 +40,11 @@ const eBlock = (block: eb)
 func mkE(): E = ea
 let byKey = [mkE(): "x", eb: "y"]
 echo eBlock, " ", byKey[eb]
+
+# A constant `block` where no expected type reaches the evaluator: a `when`
+# condition, an array length and a range bound (#639, #620).
+when (block: 2 + 2 == 4): echo "four"
+var blockLen: array[(block: 2), int]
+type BlockR = range[(block: 1)..3]
+var blockR: BlockR = 2
+echo blockLen.len, " ", blockR

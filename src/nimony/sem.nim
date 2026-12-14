@@ -2007,8 +2007,8 @@ proc semTypeSectionPhases(c: var SemContext; dest: var TokenBuf; n: var Cursor) 
       semStmt c, dest, r, false
   endRead r
 
-proc addImpliedPragma(c: var SemContext; dest: var TokenBuf;
-                      pragmasAt: int; pk: PragmaKind; info: NifLineInfo) =
+proc addImpliedPragma[T: PragmaKind | CallConv](c: var SemContext; dest: var TokenBuf;
+                      pragmasAt: int; pk: T; info: NifLineInfo) =
   ## Splice `(pk)` into the pragmas slot `semPragmas` just emitted at
   ## `pragmasAt`. The enclosing routine tree must still be open: `replace` /
   ## `insert` maintain the open-tag bookkeeping but cannot widen the sealed
@@ -2030,6 +2030,29 @@ proc addImpliedPragma(c: var SemContext; dest: var TokenBuf;
     let before = dest.len
     dest.insert pragmaBuf, insertPos
     widenSealed(dest, pragmasAt, dest.len - before)
+
+proc hasCallConv(pragmas: Cursor): bool =
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var n = pragmas
+    n.loopInto:
+      if callConvKind(n) != NoCallConv: result = true
+      skip n
+
+proc addRoutineTypePragmas(dest: var TokenBuf; pragmas: Cursor; info: NifLineInfo) =
+  ## The pragmas of a proc type built from a routine: the routine's own, plus
+  ## `nimcall` when they name no calling convention, as `semLocalTypeImpl`
+  ## writes it into every proc type.
+  if hasCallConv(pragmas):
+    dest.addSubtree pragmas
+  else:
+    dest.addParLe PragmasU, info
+    if pragmas.substructureKind == PragmasU:
+      var n = pragmas
+      n.loopInto:
+        dest.takeTree n
+    dest.addParPair Nimcall, info
+    dest.addParRi()
 
 proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; info: NifLineInfo) =
   ## The enclosing routine tree must still be open when this runs:
@@ -2388,7 +2411,8 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
         procTypeBuf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
         procTypeBuf.addSubtree thisProc.params
         procTypeBuf.addSubtree thisProc.retType
-        procTypeBuf.addSubtree thisProc.pragmas
+        if isClosureIter: procTypeBuf.addSubtree thisProc.pragmas
+        else: addRoutineTypePragmas procTypeBuf, thisProc.pragmas, thisProc.params.info
         procTypeBuf.addParRi() # end of (proc|iter)type
         n = beginRead(procTypeBuf)
       elif s.kind == ModuleY:
@@ -3877,8 +3901,10 @@ proc semForLoopVar(c: var SemContext; dest: var TokenBuf; it: var Item; loopvarT
     var delayed = default(DelayedSym)
     takeInto dest, it.n:
       delayed = handleSymDef(c, dest, it.n, LetY)
-      c.addSym dest, delayed
       wantDot c, dest, it.n, "a `for` loop variable cannot be exported"
+      if delayed.status == OkExistingFresh and hasPragma(it.n, InjectP):
+        delayed.status = OkNew # a template's `{.inject.}` loop variable
+      c.addSym dest, delayed
       # The loop variable may carry pragmas (e.g. `{.inject.}` from a template, as
       # `mapIt`/`toSeq` use); copy the slot through rather than requiring it empty.
       takeTree dest, it.n # pragmas
@@ -4635,6 +4661,14 @@ proc keepUntypedConstr(c: var SemContext; dest: var TokenBuf; it: var Item;
   it.typ = c.types.untypedType
   commonType c, dest, it, exprStart, expected
 
+proc isMetaSlot(t: TypeCursor): bool =
+  ## `untyped`, `typed`, or the `varargs` of one: the type of a template parameter.
+  if t.typeKind == VarargsT:
+    let elem = sub(t)
+    result = elem.hasMore and elem.typeKind in {UntypedT, TypedT}
+  else:
+    result = t.typeKind in {UntypedT, TypedT}
+
 type ArrayConstrContext = object
   firstKeyType: TypeCursor
   currentIndex: xint
@@ -5094,7 +5128,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
       if not typeFieldInfo.isValid: typeFieldInfo = elemInfo
     else:
       allTypes = false
-    hasMeta = hasMeta or elem.typ.typeKind in {UntypedT, TypedT}
+    hasMeta = hasMeta or isMetaSlot(elem.typ)
     typ.addSubtree elem.typ # type
     if named:
       # should be KvX
@@ -6242,10 +6276,12 @@ proc semObjDefault(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation, as in `semLow`
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  buildDefaultObjConstr(c, dest, it.typ, initTable[SymId, Cursor](), info)
+    buildDefaultObjConstr(c, dest, it.typ, initTable[SymId, Cursor](), info)
   commonType c, dest, it, exprStart, expected
 
 proc semNewref(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -6290,31 +6326,36 @@ proc semTupleDefault(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  buildDefaultTuple(c, dest, it.typ, info)
+    buildDefaultTuple(c, dest, it.typ, info)
   commonType c, dest, it, exprStart, expected
+
+proc buildDefaultDistinct(c: var SemContext; dest: var TokenBuf; typ: Cursor; info: NifLineInfo) =
+  if typ.typeKind == TypekindT:
+    # the type class `distinct` has no value
+    c.buildErr dest, info, "cannot build default value for type class: " & $typ.childCursor.typeKind
+    return
+  var isDistinct = false
+  let srcBase = distinctBase(typ, isDistinct)
+  dest.addParLe(DconvX, info)
+  dest.addSubtree typ
+  callDefault c, dest, srcBase, info
+  dest.addParRi()
 
 proc semDefaultDistinct(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let exprStart = dest.len
   let expected = it.typ
   let info = it.n.info
-  it.n.into:
+  copyInto dest, it.n:
     it.typ = semLocalType(c, dest, it.n)
+  # a type parameter: the expansion waits for the instantiation
+  if not containsGenericParams(it.typ):
     dest.shrink exprStart
-  if it.typ.typeKind == TypekindT:
-    # the type class `distinct` has no value
-    c.buildErr dest, info, "cannot build default value for type class: " & $it.typ.childCursor.typeKind
-    commonType c, dest, it, exprStart, expected
-    return
-  var isDistinct = false
-  let srcBase = distinctBase(it.typ, isDistinct)
-
-  dest.addParLe(DconvX, info)
-  dest.addSubtree it.typ
-  callDefault c, dest, srcBase, info
-  dest.addParRi()
+    buildDefaultDistinct(c, dest, it.typ, info)
   commonType c, dest, it, exprStart, expected
 
 proc semTupAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -7093,12 +7134,11 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
           semYield c, dest, it
       of TypeS:
         let info = it.n.info
-        # Only a section that was not declared yet (its name is still an
-        # identifier), and not in a generic or template definition: an
-        # instance or expansion renames a declaration's uses only after the
-        # declaration, so a forward use would keep the definition's own symbol.
-        if c.phase == SemcheckBodies and c.inGenericDefinition == 0 and
-            it.n.childCursor.kind != SymbolDef:
+        # Only a section that was not declared yet: its name is still an
+        # identifier, or a fresh symbol of an instance (`renameAhead` named
+        # its definitions before their uses) or an expansion.
+        if c.phase == SemcheckBodies and
+            (it.n.childCursor.kind != SymbolDef or it.n.childCursor.symId in c.freshSyms):
           semTypeSectionPhases c, dest, it.n
         else:
           semTypeSection c, dest, it.n

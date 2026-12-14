@@ -1127,11 +1127,25 @@ proc gtype(g: var SrcGen, n: var Cursor, c: Context) =
           gtype(g, n, c)
         else:
           inc n
-        if not n.isDotToken:
+        if n.isDotToken:
+          inc n
+        elif isProctype:
+          # pragmas, without the default `nimcall` that sem writes into every
+          # proc type
+          var shown = createTokenBuf(8)
+          shown.addParLe PragmasU, n.info
+          var p = n
+          p.loopInto:
+            if callConvKind(p) == Nimcall: skip p
+            else: shown.takeTree p
+          shown.addParRi()
+          skip n
+          if shown.len > 2:
+            var sn = beginRead(shown)
+            gsub(g, sn, c)
+        else:
           # pragmas
           gsub(g, n, c)
-        else:
-          inc n
         if not isProctype:
           skip n, SkipEffects # effects
           skip n, SkipBody # body

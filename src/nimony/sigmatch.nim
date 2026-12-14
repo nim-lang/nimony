@@ -121,6 +121,9 @@ type
     varargsElem*: Cursor ## the element type of the typed varargs slot the
                          ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
+    typeClassArg: bool ## a type class formal (`typedesc`, `A | B`) took an
+                       ## argument: a generic match, though no typevar is
+                       ## inferred
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
                            ## emits it in place of the choice
@@ -2813,14 +2816,18 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           m.err = errSave
           m.opened = openedSave
           skip branches
-        if not matched:
+        if matched:
+          m.typeClassArg = true
+        else:
           m.error InvalidMatch, f, arg.typ
         skip f
     of TypekindT:
       # The meta type `typedesc` (nim-lang/nimony#2625): like `typed`, but it
       # only takes a type. Declarations admit no other bare type class here.
       let fOrig = f
-      if not matchTypeConstraint(m, f, arg.typ):
+      if matchTypeConstraint(m, f, arg.typ):
+        m.typeClassArg = true
+      else:
         m.error InvalidMatch, fOrig, arg.typ
         f = fOrig
         skip f
@@ -3139,7 +3146,7 @@ func classifyMatch*(m: Match): TypeRelation {.inline.} =
     return IntLitMatch
   if m.inheritanceCosts != 0:
     return SubtypeMatch
-  if m.inferred.len != 0:
+  if m.inferred.len != 0 or m.typeClassArg:
     # maybe a better way to track this
     return GenericMatch
   result = EqualMatch
