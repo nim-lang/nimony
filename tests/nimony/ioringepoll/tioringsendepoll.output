@@ -1,0 +1,6 @@
+send: res=5 peer got=hello
+send to a gone peer: res=-32
+queue above the writability threshold: writable=false room=true
+send while not writable: completed=false
+write while not writable: issued at once only on io_uring=true
+after the peer drains: send=true write=true

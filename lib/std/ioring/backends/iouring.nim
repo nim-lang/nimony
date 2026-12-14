@@ -147,6 +147,13 @@ proc fillSqe(sqe: ptr Sqe; slot: Slot) {.inline.} =
       newMsg(slot, addr op.sendto.sockAddr,
              op.sendto.sockAddrLen, cast[pointer](op.sendto.buf), op.sendto.len),
       {MSG_NOSIGNAL})
+  of opSend:
+    # Poll first, then send: issued at once, a send takes whatever room the
+    # socket buffer has, while the readiness backends wait for the socket to
+    # report writable (see `submitSend`). One SQE either way.
+    discard sqe.send(SocketHandle(op.fd), cast[pointer](op.send.buf),
+                     op.send.len, {MSG_NOSIGNAL})
+    sqe.ioprio.incl RECVSEND_POLL_FIRST
   of opNop, opTimeout:
     # A timer needs no SQE. The lane's deadline heap already knows when it is
     # due and bounds the `submit(waitNr)` below, so letting the kernel hold a
