@@ -310,7 +310,12 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
     let sym = n.symId
     # A method has to be dispatched, and its vtable slot holds the `init`
     # wrapper, not the state proc; the wrapper allocates the frame itself.
-    let isMethod = c.typeCache.getType(n, {SkipAliases}).typeKind == MethodT
+    let calleeKind = c.typeCache.getType(n, {SkipAliases}).typeKind
+    let isMethod = calleeKind == MethodT
+    # A variable of a `.passive` proc type holds that wrapper, which allocates
+    # the frame itself, like a method's.
+    let isValue = calleeKind == ProctypeT
+    let callee = n
     inc n, SkipName    # the fn symbol, re-emitted below
     # Create a child coroutine and return it as a Continuation without
     # yielding. The callee's frame is heap-allocated via allocFrame.
@@ -318,11 +323,14 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
       if isMethod:
         publishWrapperSignature(sym, c.thisModuleSuffix)
         dest.addSymUse coroWrapperProc(c, sym), info
+      elif isValue:
+        var v = callee
+        coroTr(c, dest, v) # a parameter or local may live in the frame
       else:
         dest.addSymUse sym, info
       while n.hasMore:
         coroTr(c, dest, n)
-      if not isMethod:
+      if not isMethod and not isValue:
         emitAllocFrame(c, dest, sym, info)
       # Pass StopContinuation as the caller so the child doesn't
       # resume anyone on finish.
