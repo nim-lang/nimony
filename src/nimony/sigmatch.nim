@@ -102,8 +102,7 @@ type
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
     convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
                         ## arguments filling a `varargs` slot; last tiebreaker
-    inferredFromExpected*: bool
-    usedDestinationConverter*: bool ## implicit conversion needed result-type inference
+    inferredFromExpected*: bool ## expected type bound a parameter left by the arguments
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -3551,12 +3550,13 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
         if result == FirstWins: return NobodyWins
         result = SecondWins
 
-proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
+proc cmpMatches*(a, b: Match; preferIterators = false;
+                 preferConvertersInferredFromInput = false): DisambiguationResult =
   assert not a.err
   assert not b.err
-  # Destination-inferred converters are a fallback across overloads too.
-  if a.usedDestinationConverter != b.usedDestinationConverter:
-    return (if a.usedDestinationConverter: SecondWins else: FirstWins)
+  # Only use this fallback when selecting a converter for one destination.
+  if preferConvertersInferredFromInput and a.inferredFromExpected != b.inferredFromExpected:
+    return (if a.inferredFromExpected: SecondWins else: FirstWins)
   if a.fn.typ.typeKind == IteratorT and b.fn.typ.typeKind != IteratorT:
     if preferIterators:
       result = FirstWins

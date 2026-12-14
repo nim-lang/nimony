@@ -11,7 +11,7 @@ converter toOrdinary(x: int): Ordinary = Ordinary(value: x)
 
 proc choose(x: Box[17]): int = x.value
 proc choose(x: Ordinary): int = x.value
-assert choose(3) == 3
+assert not compiles(choose(3))
 
 proc takesBox(x: Box[17]): int = x.value
 assert takesBox(3) == 20
