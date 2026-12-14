@@ -1440,6 +1440,13 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
               # that is already there: it records the original authorization.
               let token =
                 if accessToken.len > 0: accessToken
+                elif c.inGenericDefinition > 0 and
+                    c.refObjOwners.getOrDefault(field.rootOwner, field.rootOwner) in c.perInstanceTypes:
+                  # a local type that every instance declares its own copy of,
+                  # in the instantiating module, which no longer compares with
+                  # this one: the access is authorized here, once. A local type
+                  # that uses no typevar is declared once, here, and needs none.
+                  AlreadyChecked
                 else: visibilityModule(c, info)
               dest.addStrLit(token, info)
             it.typ = field.typ # will be fit later with commonType
