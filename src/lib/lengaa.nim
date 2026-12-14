@@ -164,6 +164,8 @@ func isOwned*(f: LocalFacts; s: SymId): bool {.inline.} =
   ## A parameter or local that only a read or write naming it can observe.
   s in f.locals and s notin f.exposed
 
+func isExposed*(f: LocalFacts; s: SymId): bool {.inline.} = s in f.exposed
+
 func addLocal*(f: var LocalFacts; s: SymId) {.inline.} =
   ## For a pass that introduces a local the facts were not computed with (an
   ## inliner splicing a callee's locals in under fresh names).
