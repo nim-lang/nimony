@@ -555,23 +555,38 @@ proc addPatAccess(c: var Context; q, j: string; info: NifLineInfo): int =
   buf.closeTag()
   c.synth.add ensureMove(buf)
 
-proc countReads(n: Cursor; sym: SymId): int =
-  ## Occurrences of `sym` that read it: everything but its declaration and the
-  ## target of a plain `(asgn sym …)`.
-  result = 0
+type
+  Usages = object
+    reads: int          ## occurrences that read the symbol
+    writes: int         ## its initializer and its `(asgn sym …)`, the step excluded
+    naturalWrites: int  ## those of `writes` that store a literal >= 0
+
+proc countUsages(c: Context; n: Cursor; sym: SymId; stepPos: int; u: var Usages) =
   case n.kind
   of Symbol:
-    if symId(n) == sym: result = 1
+    if symId(n) == sym: inc u.reads
   of TagLit:
     var m = n
-    var first = true
-    let isAsgn = n.stmtKind == AsgnS
-    m.loopInto:
-      if not (first and isAsgn and m.kind == Symbol):
-        result += countReads(m, sym)
-      first = false
-      skip m
+    let k = n.stmtKind
+    m.into:
+      if k in {VarS, AsgnS} and m.kind in {SymbolDef, Symbol} and symId(m) == sym:
+        # the declaration and a plain `(asgn sym …)` target are no reads
+        skip m
+        if k == VarS:
+          skip m                               # pragmas
+          skip m                               # type
+        if cursorToPosition(c.orig[], n) != stepPos:
+          inc u.writes
+          if m.kind == IntLit and intVal(m) >= 0: inc u.naturalWrites
+      while m.hasMore:
+        countUsages(c, m, sym, stepPos, u)
+        skip m
   else: discard
+
+proc countUsages(c: Context; n: Cursor; sym: SymId; stepPos: int): Usages =
+  ## How `sym` is used in `n`; `stepPos` is the position of its step `(asgn …)`.
+  result = Usages()
+  countUsages(c, n, sym, stepPos, result)
 
 # ---- main traversal -------------------------------------------------------
 
@@ -658,16 +673,20 @@ proc transformLoop(c: var Context; n: var Cursor) =
         #
         # Only a rotated `(loop …)` qualifies (`countedloops`): its guard ran the
         # same test before the first iteration, so the decls hoisted in front of
-        # the loop only execute when the loop does — which is also why
-        # `iv - bound` cannot overflow there. `!=` arrives as `(not (eq iv
-        # bound))`; the test rewritten is then the inner `eq`.
+        # the loop only execute when the loop does. For `<` and `<=` every value
+        # stored into `iv` must also be a literal >= 0 (`naturalWrites`): then
+        # `iv - bound` cannot overflow (`-5 ..< high(int) - 2` would). `!=`
+        # arrives as `(not (eq iv bound))`; the test rewritten is then the inner
+        # `eq`, which holds for a wrapped `iv - bound` too.
         let d = detectLoop(n)
         if d.kind in {CountUp, CountUpExclusive, CountUpUntil} and
            d.counterSym == ivInfo.ivSym and d.typ.kind == TagLit and
-           d.typ.typeKind == IT and operandIsInvariant(c, d.stop, facts) and
-           countReads(beginRead(c.orig[]), ivInfo.ivSym) == stable.len + 2:
-          rewriteToZero(c, loopPos, ivInfo.ivSym, ivInfo.incPos, stable, d.test,
-                        d.stop, d.typ)
+           d.typ.typeKind == IT and operandIsInvariant(c, d.stop, facts):
+          let u = countUsages(c, beginRead(c.orig[]), ivInfo.ivSym, ivInfo.incPos)
+          if u.reads == stable.len + 2 and
+             (d.kind == CountUpUntil or u.naturalWrites == u.writes):
+            rewriteToZero(c, loopPos, ivInfo.ivSym, ivInfo.incPos, stable, d.test,
+                          d.stop, d.typ)
 
   # Recurse into the loop body so nested loops are transformed too.
   n.loopInto:
@@ -869,6 +888,13 @@ when isMainModule:
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
       "(continue (lt `iv.j.1 0))))) .))")
+
+  block count_to_zero_needs_natural_start:
+    # `i - n` may overflow when `i` starts below 0 or at an unknown value.
+    assertUnchangedScaled(
+      "(stmts (var :i.0.M . . lo.0.M) (ite (lt lo.0.M n.0.M) (stmts (loop (stmts " &
+      "(asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)) " &
+      "(continue (lt i.0.M n.0.M))))) .))")
 
   block count_to_zero_two_arrays:
     # One index serves both arrays: one increment per iteration, not one each.
