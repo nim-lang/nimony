@@ -195,18 +195,6 @@ func stdcacheArg*(root: string): string =
   ## same root (`deps.stdCacheDir`).
   if root.len > 0: " --stdcache:" & quoteShell(root) else: ""
 
-func shellArgs*(args: string): string =
-  ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
-  ## options -- as shell words, each one quoted. The values are the user's
-  ## (`-d:name=value`) and must reach the sub-compile verbatim, not be
-  ## interpreted by the shell a second time. Split exactly like
-  ## `deps.emitFrontendArgs` splits them for the `.build.nif`.
-  result = ""
-  for arg in args.split(' '):
-    if arg.len > 0:
-      result.add ' '
-      result.add quoteShell(arg)
-
 ## Whether a macro-plugin host program can be built by arkham + nifasm. Kept
 ## to the targets arkham implements; other hosts fall back to the C backend
 ## rather than failing to find the native toolchain.
@@ -680,7 +668,7 @@ proc getFile*(info: NifLineInfo): string =
 
 proc selfExec*(c: var SemContext; file: string; moreArgs: string) =
   let nimonyExe = findTool("nimony")
-  exec quoteShell(nimonyExe) & shellArgs(c.commandLineArgs) & moreArgs & " --ischild m " & quoteShell(file)
+  exec quoteShell(nimonyExe) & c.commandLineArgs & moreArgs & " --ischild m " & quoteShell(file)
   #exec os.getAppFilename() & c.commandLineArgs & moreArgs & " --ischild m " & quoteShell(file)
 
 # ------------------ plugin handling --------------------------
@@ -1112,7 +1100,7 @@ proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; 
   except:
     return (output: "failed to resolve exe path: " & exe, exitCode: -1)
   let nimonyExe = findTool("nimony")
-  var compileCmd = quoteShell(nimonyExe) & shellArgs(commandLineArgs) &
+  var compileCmd = quoteShell(nimonyExe) & commandLineArgs &
     " --nimcache:" & quoteShell(nimcachePath)
   if stdcachePath.len > 0:
     compileCmd.add " --stdcachedir:" & quoteShell(stdcachePath)

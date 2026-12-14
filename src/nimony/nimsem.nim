@@ -151,15 +151,11 @@ proc handleCmdLine() =
           forwardArg = false
         else: writeHelp()
       if forwardArg:
-        commandLineArgs.add " --" & key
-        if val.len > 0:
-          # Raw value: see the matching comment in nimony.nim. These args end
-          # up as StringLits in the `.build.nif`, which nifmake quotes once.
-          commandLineArgs.add ":" & val
+        # quoted, see nimony.nim
+        let opt = " " & quoteShell(if val.len > 0: "--" & key & ":" & val else: "--" & key)
+        commandLineArgs.add opt
         if forwardArgHost:
-          hostCommandLineArgs.add " --" & key
-          if val.len > 0:
-            hostCommandLineArgs.add ":" & val
+          hostCommandLineArgs.add opt
 
     of cmdEnd: assert false, "cannot happen"
   semos.setupPaths(config)

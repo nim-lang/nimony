@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import shellArgs, nativeHostArgs, stdcacheArg, writeFileIfChanged
+from semos import nativeHostArgs, stdcacheArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -377,7 +377,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   except:
     echo "Macro plugin: failed to write ", setupFile
     return ""
-  let setupCmd = quoteShell(nimonyExe) & shellArgs(hostCommandLineArgs) &
+  let setupCmd = quoteShell(nimonyExe) & hostCommandLineArgs &
                  backendArgs &
                  " --path:" & quoteShell(srcLibPath) &
                  " --nimcache:" & quoteShell(pluginCache) &
@@ -400,7 +400,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # and tries to overwrite it — which on Windows fails because the outer
   # nimsem (currently paused waiting on this exec) still has it mmap'd.
   # Same rationale as `semos.runProgram`.
-  let cmd = quoteShell(nimonyExe) & shellArgs(hostCommandLineArgs) &
+  let cmd = quoteShell(nimonyExe) & hostCommandLineArgs &
             backendArgs &
             " --path:" & quoteShell(srcLibPath) &
             " --nimcache:" & quoteShell(pluginCache) &
