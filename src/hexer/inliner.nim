@@ -64,7 +64,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import ".." / lib / foreignmodules
 import ".." / lengc / [leng_model]
-import ".." / lib / lengaa
+import ".." / lib / [lengaa, intrinsics]
 from ".." / models / tags import IteTagId, LoopTagId
 
 type
@@ -472,6 +472,28 @@ proc lookupBody(c: var InlinerCtx; calleeSym: SymId; outCur: var Cursor): bool =
   # `computeInlineInfo` (tiny → always, big → scored, `.noinline` → never).
   result = foreignProc(c, calleeSym, outCur)
 
+proc instrWrites(c: var InlinerCtx; instr: Cursor): bool =
+  ## An `(instr …)` writes memory unless its callee's row in `lib/intrinsics`
+  ## says otherwise: `atomicStoreN` and `zeroMemIns` write, `Ctz` does not.
+  result = true
+  let callee = instr.childCursor
+  var decl = default(Cursor)
+  if callee.kind == Symbol and lookupBody(c, callee.symId, decl):
+    var p = decl
+    var pr = takeProcDecl(p).pragmas
+    if pr.isTagLit:
+      pr.into:
+        while pr.hasMore:
+          if pr.isTagLit and pr.pragmaKind in {InstructionP, IntrinsicP}:
+            let cls = if pr.pragmaKind == InstructionP: icPinned else: icPortable
+            let a = pr.childCursor
+            if a.kind == StrLit:
+              let op = intrinsicOpByName(pool.strings[a.strId], cls)
+              if op != NoIntrinsicOp:
+                result = efWrites in IntrinsicRows[op].effects or
+                  hasInoutOperand(IntrinsicRows[op])
+          skip pr
+
 proc freshSym(c: var InlinerCtx; orig: SymId): SymId =
   ## Mint a fresh local sym for an inlined body's local. The name must carry
   ## No module suffix, so dce2's per-module rewrite emits it unconditionally
@@ -868,7 +890,7 @@ proc writeTargetIsLocalSlot(dst: Cursor): bool =
   let s = slotRootOf(dst)
   result = s != SymId(0) and pool.symIsLocal(s)
 
-proc scanParamUsage(c: Cursor; params: HashSet[SymId];
+proc scanParamUsage(ctx: var InlinerCtx; c: Cursor; params: HashSet[SymId];
                     assigned, addrTaken: var HashSet[SymId];
                     opaqueEffects: var bool) =
   ## Record which parameters have their *slot* reassigned (a bare `p = …`) or
@@ -879,8 +901,8 @@ proc scanParamUsage(c: Cursor; params: HashSet[SymId];
   ##
   ## `opaqueEffects` reports whether the body could write memory the scan
   ## cannot attribute to a named local slot: a store whose destination root is
-  ## a through-pointer/unmodelled lvalue (`slotRootOf` = 0), or any call
-  ## (whose callee may write through captured pointers). While it stays false,
+  ## a through-pointer/unmodelled lvalue (`slotRootOf` = 0), any call
+  ## (whose callee may write through captured pointers) or a writing intrinsic. While it stays false,
   ## the body provably reads — never writes — everything reachable through an
   ## address it takes, which is what lets an address-taken read-only param
   ## still be substituted by a caller lvalue (see `bindingsFor`).
@@ -894,10 +916,12 @@ proc scanParamUsage(c: Cursor; params: HashSet[SymId];
     if s in params: addrTaken.incl s
   elif c.exprKind == CallC or c.stmtKind == CallS:
     opaqueEffects = true                     # callee may write through pointers
+  elif c.exprKind == InstrC or c.stmtKind == InstrS:
+    if instrWrites(ctx, c): opaqueEffects = true
   var n = c
   n.into:
     while n.hasMore:
-      scanParamUsage(n, params, assigned, addrTaken, opaqueEffects)
+      scanParamUsage(ctx, n, params, assigned, addrTaken, opaqueEffects)
       skip n
 
 proc resultLocalOf(body: Cursor; pSyms: seq[SymId]): SymId =
@@ -1246,6 +1270,8 @@ proc bodyIsCallerReadOnly(c: var InlinerCtx; body: Cursor): bool =
   var n = body
   if n.stmtKind == AsgnS:
     if not writeTargetIsLocalSlot(n.childCursor): return false
+  elif n.stmtKind == InstrS or n.exprKind == InstrC:
+    if instrWrites(c, n): return false
   elif n.stmtKind == CallS or n.exprKind == CallC:
     var callee = n.childCursor
     if callee.kind != Symbol: return false
@@ -1267,7 +1293,7 @@ proc bindingsFor(c: var InlinerCtx; pSyms: seq[SymId]; argCursors: seq[Cursor];
   var assigned = initHashSet[SymId]()
   var addrTaken = initHashSet[SymId]()
   var opaqueEffects = false
-  scanParamUsage(body, paramSet, assigned, addrTaken, opaqueEffects)
+  scanParamUsage(c, body, paramSet, assigned, addrTaken, opaqueEffects)
   # Two different "this body cannot disturb the caller" facts, for two
   # different substitutions — neither implies the other:
   #
