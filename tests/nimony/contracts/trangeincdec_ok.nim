@@ -54,3 +54,26 @@ var total = 0
 for x in low(R)..high(R): total = total + x
 for x in R(7)..R(6): total = total + 1000
 echo total
+
+# `+=` / `-=` on a `range` are proven at the call site like `inc`/`dec`
+type S = range[0..10]
+proc stepDown(x: var S) =
+  if x > 0: x -= 1
+proc stepUp(x: var S) =
+  if x < 10: x += 1
+var s: S = 5
+stepDown(s)
+stepUp(s)
+stepUp(s)
+echo s
+
+# generic `SomeNumber` code keeps using the untyped bodies
+proc gen2[T: SomeNumber](x: var T; y: T) =
+  x += y
+  x -= y
+  x += y
+var gi = 1
+gen2(gi, 2)
+var gf = 1.5
+gen2(gf, 1.0)
+echo gi, " ", gf
