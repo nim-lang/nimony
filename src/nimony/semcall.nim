@@ -24,9 +24,11 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
   var other = -1
   for i in 0..<m.len:
     if not m[i].err:
-      if result < 0:
+      # Destination-inferred converters are a fallback across overloads too.
+      if result < 0 or (m[result].usedDestinationConverter and not m[i].usedDestinationConverter):
         result = i
-      else:
+        other = -1
+      elif m[result].usedDestinationConverter == m[i].usedDestinationConverter:
         case cmpMatches(m[result], m[i], preferIterators = PreferIterators in flags)
         of NobodyWins:
           other = i
@@ -959,6 +961,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
         inputMatch.returnType = c.types.autoType
       elif isGeneric(fn):
         inputMatch.genericConverter = true
+      inputMatch.usedDestinationConverter = inputMatch.inferredFromExpected
       convMatches.add inputMatch
   dec c.converterDepth
   let idx = pickBestMatch(c, convMatches)
@@ -1243,6 +1246,14 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           skip param # the slot is done; the parameters after it follow
           continue
         var arg = cs.args[ai]
+        if not isVarargs and arg.typ.typeKind notin {AutoT, ErrT} and not containsGenericParams(f):
+          # A converter needed by a different argument must not wrap this one.
+          var direct = createMatch(addr c)
+          typematch(direct, f, Item(n: arg.n, typ: arg.typ))
+          if not direct.err:
+            newArgs.add arg
+            inc ai
+            continue
         var convMatch = createMatch(addr c)
         # an array or seq of the element type fills a `varargs` slot as an
         # `openArray`, as it would fill an `openArray[T]` parameter; for a
@@ -1272,6 +1283,8 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
         elif tryConverterMatch(c, convMatch, target, arg):
           inc converted
+          if convMatch.usedDestinationConverter:
+            newMatch.usedDestinationConverter = true
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)
           argBuf.addSymUse(convMatch.fn.sym, arg.n.info)
