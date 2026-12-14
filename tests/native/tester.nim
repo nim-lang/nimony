@@ -452,6 +452,35 @@ proc arkhamWinStdcallTests() =
          " (want 3 = fn-pointer call | OS thread callback)"
   echo "1 / 1 arkham win64 stdcall-callback tests successful"
 
+proc arkhamBssZeroTailTests() =
+  ## #277: a zero global costs nothing on disk. `bss_zero_tail` (in a folder of
+  ## its own: a 1 MiB global fits no firmware target of the corpus) declares a 1 MiB
+  ## zero arena BEFORE an initialized global; nifasm lays the zero globals out
+  ## above the initialized ones and writes only up to the last initialized byte,
+  ## so the image stays small on both ELF targets.
+  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "arkham" / "nimcache"
+  createDir workDir
+  var passed = 0
+  for arch in ["x64", "linux_arm64"]:
+    let asmNif = workDir / ("bss_zero_tail." & arch & ".asm.nif")
+    let exe = workDir / ("bss_zero_tail." & arch & ".out")
+    exec quoteShell(arkham) & " -a:" & arch & " -o:" & quoteShell(asmNif) & " " &
+         quoteShell("tests" / "arkham" / "bss_zero_tail" / "bss_zero_tail.c.nif")
+    exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
+    let size = getFileSize(exe)
+    if size > 64 * 1024:
+      quit "FAILURE arkham bss zero tail (" & arch & "): the image is " & $size &
+           " bytes; the zero arena went to disk"
+    when defined(linux) and defined(amd64):
+      if arch == "x64":
+        let (po, pc) = runProgram(exe)
+        if pc != 43:
+          quit "FAILURE arkham bss zero tail: exit code 43 expected, got " & $pc & "\n" & po
+    inc passed
+  echo passed, " / 2 arkham bss zero-tail tests successful"
+
 proc arkhamFreestandingTests() =
   ## The `elf_x64` target: a static ELF for a kernel nifasm knows nothing about
   ## (nimony `--os:PATH`). The program's OS module supplies the kernel's part:
@@ -3073,6 +3102,7 @@ when defined(linux) or defined(windows):
   arkhamWinCrtTests()
 
 # Runs the image only on x86-64 Linux; elsewhere it checks it.
+arkhamBssZeroTailTests()
 arkhamFreestandingTests()
 
 # Additionally exercise the AArch64 backend on an x86-64 Linux host by emitting the

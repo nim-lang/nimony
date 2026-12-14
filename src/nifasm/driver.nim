@@ -122,18 +122,35 @@ proc generateSymbol(ctx: var GenContext; sym: Symbol) =
       # Allocate space in .bss section
       let size = stackslots.alignedSize(sym.typ)
       let align = asmSizeOf(sym.typ)
-      if align > 1:
-        ctx.bssOffset = (ctx.bssOffset + align - 1) and not (align - 1)
-      let labId = ctx.bssBuf.createLabel()
-      sym.offset = int(labId)
-      sym.size = ctx.bssOffset      # byte offset within .bss (for arm64 adrp+add)
-      ctx.bssBuf.defineLabel(labId)
-      # A constant-scalar initializer (arkham emits its bits as the gvar's value
-      # in `(gvar :name type value?)`): record it so writeElf writes the value into
-      # the (writable) .bss image. `takeLocal` bounds the decl and exposes the
-      # optional value via `hasVal`.
+      # `takeLocal` bounds the decl and exposes the optional value via `hasVal`.
       var dn = n
       let lc = takeLocal(dn)
+      let labId = ctx.bssBuf.createLabel()
+      sym.offset = int(labId)
+      ctx.bssBuf.defineLabel(labId)
+      if ctx.sinkZeroGvars and
+          (not lc.hasVal or (lc.val.kind == IntLit and getInt(lc.val) == 0)):
+        # A zero global goes to the zero region, which `placeZeroGvars` puts
+        # above every initialized byte: the file then stops at the last
+        # initialized global and the loader zero-fills the rest (#277). Its
+        # `sym.size` is region-relative until then. The type's natural
+        # alignment, not its size: a 1 MiB arena must not 1 MiB-align the
+        # region; 16 for anything that large keeps SSE access aligned.
+        let zalign = if size >= 16: max(asmAlignOf(sym.typ), 16)
+                     else: asmAlignOf(sym.typ)
+        if zalign > 1:
+          ctx.bssZeroOffset = (ctx.bssZeroOffset + zalign - 1) and not (zalign - 1)
+        ctx.bssZeroAlign = max(ctx.bssZeroAlign, zalign)
+        sym.size = ctx.bssZeroOffset
+        ctx.bssZeroSyms.add sym
+        ctx.bssZeroOffset += size
+        return
+      if align > 1:
+        ctx.bssOffset = (ctx.bssOffset + align - 1) and not (align - 1)
+      sym.size = ctx.bssOffset      # byte offset within .bss (for arm64 adrp+add)
+      # A constant-scalar initializer (arkham emits its bits as the gvar's value
+      # in `(gvar :name type value?)`): record it so writeElf writes the value into
+      # the (writable) .bss image.
       if lc.hasVal and lc.val.kind == IntLit:
         ctx.bssInits.add (off: sym.size.int64, val: getInt(lc.val),
                           size: asmSizeOf(sym.typ))
@@ -790,6 +807,10 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
               ctx.generatedSymbols.incl sym.name   # don't re-allocate in generateSymbol
           tn = start
         skip tn
+
+  # Only an ELF executable relocates its globals at write time from `sym.size`
+  # alone, so only it can lay the zero globals out last (see `placeZeroGvars`).
+  ctx.sinkZeroGvars = ctx.target.format == ImageFormat.Elf and not ctx.emitObj
 
   # Update ctx with proper buffers for pass2
   ctx.buf = initBuffer()

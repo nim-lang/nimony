@@ -95,6 +95,18 @@ proc rejectExternCalls(a: GenContext) =
     quit "nifasm: a thread-local variable needs libc's TLS on linux_arm64 " &
          "(--emit-obj; `nimony n -d:useLibc`)"
 
+proc placeZeroGvars(a: var GenContext) =
+  ## Put the zero region (see `GenContext.sinkZeroGvars`) above every byte with
+  ## an initial value, so the file can end at the last initialized one. Must run
+  ## before anything turns a gvar's `sym.size` into an address.
+  if a.bssZeroOffset == 0: return
+  let align = max(a.bssZeroAlign, 1)
+  let base = (a.bssOffset + align - 1) and not (align - 1)
+  for sym in a.bssZeroSyms: sym.size += base
+  a.bssOffset = base + a.bssZeroOffset
+  a.bssZeroOffset = 0
+  a.bssZeroSyms.setLen 0
+
 proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   rejectExternCalls(a)
   var noExtra: seq[int] = @[]
@@ -164,6 +176,7 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   let entryOff = if a.entryStubOffset >= 0: a.entryStubOffset.uint64 else: 0'u64
   let entryAddr = baseAddr + headersSize.uint64 + entryOff
 
+  placeZeroGvars(a)
   # .bss section comes after .text in memory
   let bssVaddr = textVaddr + textMemSize
   let bssSize = a.bssOffset.uint64
@@ -318,7 +331,19 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
         for i in 0 ..< it.size:
           if it.off.int + i < bssImage.len:
             bssImage[it.off.int + i] = byte((targetVaddr shr (8 * i)) and 0xFF)
-  let bssFileSz = if bssImage.len > 0: bssSize else: 0'u64
+  # Only the initialized prefix goes to the file: its HIGH-WATER MARK, the end
+  # of the last non-zero constant or baked address. The loader zero-fills the
+  # rest up to memsz, so a big zero global — a heap arena — costs nothing on
+  # disk (#277). Zero globals sit above the mark by construction
+  # (`placeZeroGvars`); what can still land below it is a zero-valued byte of an
+  # aggregate initializer, written as the zero it already is.
+  var dataHigh = 0
+  for it in a.bssInits:
+    if it.val != 0: dataHigh = max(dataHigh, int(it.off) + it.size)
+  for it in a.bssSymInits:
+    dataHigh = max(dataHigh, int(it.off) + it.size)
+  if dataHigh < bssImage.len: bssImage.setLen dataHigh
+  let bssFileSz = bssImage.len.uint64
 
   # THREE PT_LOADs, one per permission class:
   #
@@ -384,7 +409,7 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
       f.writeData(unsafeAddr zeros[0], padding)
 
   # Write the initialized .bss image (constant static initializers), if any. The
-  # remaining memsz beyond bssSize is zero-filled by the loader.
+  # remaining memsz beyond its high-water mark is zero-filled by the loader.
   if bssImage.len > 0:
     f.writeData(unsafeAddr bssImage[0], bssImage.len)
 

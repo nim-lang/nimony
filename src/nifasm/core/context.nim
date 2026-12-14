@@ -235,6 +235,13 @@ type
     tlvData*: seq[byte]            # the __thread_data init template (concatenated per-thread initial values, arm64/macOS)
     tlsOffset*: int  # Current TLS offset for thread-local variables (x86)
     bssOffset*: int  # Current offset in .bss section
+    # ELF executables only (`sinkZeroGvars`): zero-initialized gvars are laid out
+    # in a region of their own, offsets relative to it, and `placeZeroGvars` moves
+    # that region above `bssOffset` once every initialized byte has its place.
+    sinkZeroGvars*: bool
+    bssZeroOffset*: int
+    bssZeroAlign*: int
+    bssZeroSyms*: seq[Symbol]
     osStartSym*, osExitSym*: Symbol  ## a freestanding program's entry hooks
     modules*: Table[string, LoadedModule]  # Cache of loaded foreign modules
     pool*: Pool          # The main module's literal/symbol pool. Foreign decls are
