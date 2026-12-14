@@ -1196,18 +1196,13 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     # command line, though: constant evaluation follows the target's word size
     # and CPU semantics -- a cross-CPU evaluator runs under an emulator. The
     # host can neither link nor run a program for another OS, so for a
-    # cross-OS target the evaluator is built for the host OS and CPU, without
-    # the target's toolchain: constant evaluation then sees the host's OS
-    # (`defined(windows)`, `DirSep`), unlike the run time. A cross-OS target
-    # whose word size differs from the host's (win32, 32-bit ARM, ...) cannot
-    # evaluate consts that use `int` yet.
+    # cross-OS target the evaluator is built like a macro plugin, for the host
+    # OS and CPU with the host's toolchain: constant evaluation then sees
+    # the host's OS (`defined(windows)`, `DirSep`), unlike the run time. A
+    # cross-OS target whose word size differs from the host's (win32, 32-bit
+    # ARM, ...) cannot evaluate consts that use `int` yet.
     let crossOS = c.g.config.targetOS != hostOSKind()
-    var evalArgs = c.commandLineArgs
-    if crossOS:
-      evalArgs = ""
-      for a in c.hostCommandLineArgs.split(' '):
-        if a.len > 0 and not a.startsWith("--cc:") and not a.startsWith("--linker:"):
-          evalArgs.add ' ' & a
+    var evalArgs = if crossOS: c.hostCommandLineArgs else: c.commandLineArgs
     # the modules waiting for this build, ours included (`c.commandLineArgs`
     # forwards the ones further out)
     evalArgs.add " --evaluating:" & c.thisModuleSuffix
