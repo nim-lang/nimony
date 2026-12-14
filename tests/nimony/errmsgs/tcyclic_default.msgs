@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tcyclic_default.nim(2, 13) Error: 'a' is used by its own default value

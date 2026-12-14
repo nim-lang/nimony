@@ -724,7 +724,12 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken:
+      if m.insertedParam and arg.isDotToken and m.fn.sym == c.routine.sym and
+          c.routine.returnType == default(Cursor):
+        # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
+        c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
+        inc arg
+      elif m.insertedParam and arg.isDotToken:
         let param = asLocal(f)
         assert not param.val.isDotToken
         var defaultValueBuf = createTokenBuf(30)
@@ -735,7 +740,8 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
         typematch(m, param.typ, defaultValue)
         swap m.args, dest
         if m.err and not prevErr:
-          c.typeMismatch dest, arg.info, defaultValue.typ, param.typ
+          c.buildErr dest, arg.info, "type mismatch: got: " & typeToString(defaultValue.typ) &
+            " but wanted: " & typeToString(param.typ), defaultValue.n # keeps an error inside
         inc arg
       elif m.refineArgType and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
         let isCall = arg.exprKind in CallKinds
