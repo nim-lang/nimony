@@ -1332,6 +1332,13 @@ proc controlDependentIn(c: Context; loopPos: int): bool =
     if sk in {IfS, IteS, CaseS, TryS, OnerrS, WhileS, LoopS}:
       return true
 
+proc skipsToLabel(c: Context; frame: LoopFrame): bool =
+  ## A `jmp` to a label of the loop is pending (`cache` knows): the statements
+  ## up to that label do not run on every iteration.
+  result = false
+  for L in frame.labels:
+    if c.cache.hasPendingJump(LabelId(uint32(L))): return true
+
 proc licmHoistPos(c: var Context; expr: Cursor): int =
   ## Outermost enclosing loop that `expr` is invariant in **and** executes
   ## every iteration of, or -1. An outer miss resets: invariance in an inner
@@ -1343,7 +1350,7 @@ proc licmHoistPos(c: var Context; expr: Cursor): int =
   var stack = move c.loopStack
   for frame in stack:
     if invariantIn(c, expr, frame) and not controlDependentIn(c, frame.pos) and
-       not frame.exited:
+       not frame.exited and not skipsToLabel(c, frame):
       if result < 0: result = frame.pos
     else:
       result = -1
