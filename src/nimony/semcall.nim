@@ -24,11 +24,9 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
   var other = -1
   for i in 0..<m.len:
     if not m[i].err:
-      # Destination-inferred converters are a fallback across overloads too.
-      if result < 0 or (m[result].usedDestinationConverter and not m[i].usedDestinationConverter):
+      if result < 0:
         result = i
-        other = -1
-      elif m[result].usedDestinationConverter == m[i].usedDestinationConverter:
+      else:
         case cmpMatches(m[result], m[i], preferIterators = PreferIterators in flags)
         of NobodyWins:
           other = i

@@ -3554,6 +3554,9 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
 proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
   assert not a.err
   assert not b.err
+  # Destination-inferred converters are a fallback across overloads too.
+  if a.usedDestinationConverter != b.usedDestinationConverter:
+    return (if a.usedDestinationConverter: SecondWins else: FirstWins)
   if a.fn.typ.typeKind == IteratorT and b.fn.typ.typeKind != IteratorT:
     if preferIterators:
       result = FirstWins
