@@ -2649,7 +2649,10 @@ proc semUnpackDecl(c: var SemContext; dest: var TokenBuf; it: var Item) =
       if it.n.hasMore: skip it.n # type, already used for the value
   producesVoid c, dest, info, it.typ
 
-proc semUsing(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+proc semUsing(c: var SemContext; output: var TokenBuf; n: var Cursor) =
+  # `using` has no runtime effect: the checked entries live in `usingStmtMap`
+  # only, a type class in the output would reach the Final IR as an `or`.
+  var dest = createTokenBuf(16)
   takeInto dest, n:
     while n.hasMore:
       assert n.substructureKind == FldU
@@ -2689,6 +2692,8 @@ proc semUsing(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
         else:
           c.buildErr dest, n.info, "illformed AST inside using statement", n
           skip n
+  if hasErrorSince(dest, 0):
+    output.add dest # an erroneous entry stays for the error report
 
 proc semDo(c: var SemContext; dest: var TokenBuf; it: var Item; pass: PassKind) =
   let info = it.n.info
