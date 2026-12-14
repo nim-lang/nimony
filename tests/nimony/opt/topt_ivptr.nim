@@ -70,3 +70,34 @@ func zeroTrip(k: int): int {.noinline.} =
 
 echo ltSum(3), " ", leSum(2), " ", neqSum(4), " ", twoArrays(1), " ",
   usedAfter(7), " ", zeroTrip(5)
+
+# `j = i - bound` wraps when the bounds are far apart: the loops must still run
+# until the break (`lt`: bound near high(int); `le`: start low(int)).
+proc ltWrap(p: ptr UncheckedArray[int]; lo, hi: int) {.noinline.} =
+  for i in lo ..< hi:
+    if p[i] == 0: break
+    p[i] = 7
+
+proc leWrap(a: ptr UncheckedArray[int]; lo, hi: int): int {.noinline.} =
+  result = 0
+  for i in lo..hi:
+    if a[i] == 42: break
+    result = result + a[i]
+
+proc wrapping =
+  var a = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]
+  ltWrap(cast[ptr UncheckedArray[int]](addr a[5]), -5, high(int) - 2)
+  var s = ""
+  for x in a: s.add $x & " "
+  echo s
+  var b = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]
+  ltWrap(cast[ptr UncheckedArray[int]](addr b[5]), -5, 3)   # no wrap: the neighbour
+  s = ""
+  for x in b: s.add $x & " "
+  echo s
+  var buf = [1, 2, 4, 42, 8, 16, 32, 64]
+  # `base[low(int)]` is `buf[0]`: the address arithmetic wraps on purpose
+  let base = cast[ptr UncheckedArray[int]](cast[uint](addr buf[0]) - cast[uint](low(int)) * 8'u)
+  echo leWrap(base, low(int), 5)
+
+wrapping()
