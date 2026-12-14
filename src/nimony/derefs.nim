@@ -336,6 +336,10 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
+      if callIsReadonlyView(c, n):
+        # a `.readonlyView` result, such as a `string` as an `openArray`,
+        # never allows a write: a `var T` cannot be derived from it (#2924).
+        break
       n = sub(n)
       let fn = n
       skip n # skip the `fn`

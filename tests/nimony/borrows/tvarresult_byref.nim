@@ -6,10 +6,8 @@
 import std/syncio
 
 func first(x: openArray[int]): var int = x[0]
-func firstC(x: openArray[char]): var char = x[0]
 func firstL(x: openArray[int]): lent int = x[0]
 
-func atString(s: string): var char = firstC(s)
 func atL(a: array[1, int]): lent int = firstL(a)
 func directL(a: array[1, int]): lent int = a[0]
 func atLS(s: seq[int]): lent int = firstL(s)
@@ -17,9 +15,6 @@ func atLS(s: seq[int]): lent int = firstL(s)
 var va = [0]
 first(va) = 5
 echo va[0]
-var s = "ab"
-atString(s) = 'x'
-echo s
 
 let a = [7]
 echo atL(a)
