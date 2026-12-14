@@ -21,3 +21,11 @@ echo ord(z)
 echo $x
 echo $z
 echo ord(c)
+
+# a sized enum with a negative value has a signed base type
+type
+  NegSmall {.size: 1.} = enum ns1 = -3, ns2 = 4
+  NegWide {.size: 2.} = enum nw1 = -3, nw2 = 4
+var vs = ns1
+var vw = nw1
+echo ord(vs), " ", ord(vw), " ", vs < ns2, " ", ns1 in {ns1, ns2}
