@@ -1581,7 +1581,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       b.addKeyw "input"
       b.addStrLit "-o"
       b.addKeyw "output"
-    let ccKey = ccArgs.join("\x1f")
+      b.withTree "output":
+        b.addStrLit "-MF"
+        b.addIntLit 1
+        b.addIntLit 1
+    # the compiler's identity: in the key, as a package installs it with an
+    # mtime maybe older than the objects
+    let ccExe = findExe(ccArgs[0])
+    let ccKey = ccArgs.join("\x1f") & "\x1f" & ccExe & "\x1f" & $getLastModTime(ccExe)
 
     # Commands for custom backends (`{.build(builder, tool[, args]).}`): each
     # module routes its Leng IR through `tool`, an external program compiled on
@@ -1961,8 +1968,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
                 # passed as a single malformed argument and the `-I` is lost.
                 for flag in splitWhitespace(cfile.customArgs):
                   b.addStrLit flag
+                b.addStrLit "-MD"
               b.withTree "output":
                 b.addStrLit obj
+              b.withTree "depfile":
+                b.addStrLit obj & ".d"
               # The object is shared by every build on the machine, parallel
               # ones included; see `atomicTmpNames` in nifmake.
               b.withTree "atomic":

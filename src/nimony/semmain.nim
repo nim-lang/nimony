@@ -204,18 +204,6 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
     dest.insert importBuf, tokenWidth(readonlyCursorAt(dest, 0))
     # a small module's `(stmts` is sealed; the insert cannot widen it itself:
     widenSealed dest, 0, importBuf.len
-  when defined(sealCheck):
-    for i in 0 ..< dest.len:
-      if dest[i].isTagLit and globalTags.tags[dest[i].tagId] == "aconstr":
-        for k in max(0,i-3) .. min(dest.len-1, i+12):
-          let tk = dest[k]
-          if tk.isTagLit:
-            echo "  [", k, "] TagLit ", globalTags.tags[tk.tagId], " jump=", uint32(tk) shr JumpShift
-          elif tk.kind in {Symbol, SymbolDef}:
-            echo "  [", k, "] ", tk.kind, " ", pool.symString(tk.symId)
-          else:
-            echo "  [", k, "] ", tk.kind
-        break
   onRaiseQuit writeFile(dest, outfile)
   let root = readonlyCursorAt(dest, 0).info
   onRaiseQuit createIndex(outfile, root, true,
@@ -224,12 +212,6 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
       exportBuf: buildIndexExports(c),
       importedChecksums: importedChecksums(c)))
   writeNewDepsFile c, outfile
-
-func dbgCheckSeals*(dest: TokenBuf; label: string) =
-  ## `-d:sealCheck` debugging aid: report inconsistent seals per phase.
-  when defined(sealCheck):
-    for r in checkSeals(dest):
-      echo "SEAL[", label, "] ", r
 
 proc phaseX(c: var SemContext; dest: var TokenBuf; n: Cursor; x: SemPhase) =
   assert n.stmtKind == StmtsS
@@ -512,7 +494,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
   ## add their own copies of the module.
   #echo "PHASE 1"
   var (buf1, moduleLineInfo) = phase1(c, dest, n0)
-  dbgCheckSeals(buf1, "phase1")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf1)
@@ -520,7 +501,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
       endRead(r)
   #echo "PHASE 2"
   var buf2 = phase2(c, buf1, moduleLineInfo)
-  dbgCheckSeals(buf2, "phase2")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf2)
@@ -651,7 +631,6 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
     checkForwardDeclsImplemented c, dest
     checkDestroysHaveWasMoved c, dest
   dest.addParRi()
-  dbgCheckSeals(dest, "phase3")
   when defined(dumpPhases):
     block:
       var r = beginRead(dest)

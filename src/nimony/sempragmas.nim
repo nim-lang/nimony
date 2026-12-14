@@ -723,13 +723,10 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       while n.hasMore: skip n
     n = start; skip n
 
-proc isProcTypeProperty(n: Cursor): bool =
-  ## A pushed pragma that is part of a proc type: `raises`, `closure` or
-  ## `passive`. A pushed calling convention is for the routines of the
-  ## section, never for a proc type (as in Nim 2).
+proc pushedPragmaKind(n: Cursor): NimonyPragma =
   var n = n
   if n.substructureKind == KvU or n.exprKind == CallX: inc n
-  result = pragmaKind(n) in {RaisesP, ClosureP, PassiveP}
+  result = pragmaKind(n)
 
 proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma; kind: SymKind;
                  forProcType = false) =
@@ -773,10 +770,20 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
               skip n
             else:
               semPragma c, dest, n, crucial, kind
+    # A routine's own variable is not a declaration of the section: the
+    # foreign-symbol pragmas are not for it (nimony-bugs-llms#900).
+    let routineLocal = kind in {VarY, LetY} and c.currentScope.kind != ToplevelScope and
+      {GlobalP, ThreadvarP} * crucial.flags == {}
     for i in 0 ..< c.pragmaStack.len:
       var n2 = beginRead(c.pragmaStack[i])
       while n2.hasMore:
-        if (forProcType and not isProcTypeProperty(n2)) or
+        let pk = pushedPragmaKind(n2)
+        # Of a proc type's pragmas only `raises`, `closure` and `passive` are
+        # part of the type; a pushed calling convention is for the routines
+        # of the section, never for a proc type (as in Nim 2).
+        if (forProcType and pk notin {RaisesP, ClosureP, PassiveP}) or
+            (routineLocal and pk in {ImportcP, ImportcppP, ImportjsP, ExportcP,
+                                     HeaderP, DynlibP, NodeclP}) or
             checkedPragmas.isChecked(n2, kind):
           skip n2
         else:
