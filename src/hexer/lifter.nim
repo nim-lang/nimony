@@ -1439,6 +1439,49 @@ proc publishProc(sym: SymId; dest: TokenBuf; procStart: int) =
   for i in procStart ..< dest.len: buf.add dest[i]
   programs.publish(sym, buf)
 
+proc writtenCopyHook(c: var LiftingCtx; typ: TypeCursor): SymId =
+  ## The type's written `=copy`, or `NoSymId`.
+  result = NoSymId
+  if typ.isSymbol or typ.isSymbolDef:
+    result = lookupHookSym(c, attachedCopy, typ.symId)
+    if not isWrittenHook(result): result = NoSymId
+
+proc genDupFromWrittenCopy(c: var LiftingCtx; typ: TypeCursor; userCopy: SymId;
+                           paramTreeA, paramTreeB: TokenBuf) =
+  ## The body of the derived `=dup` (`attachedDup`) of a type with a written
+  ## `=copy` and no written `=dup`. Every other copy of such a type (its use as a
+  ## field, element, parameter, ...) goes through this `=dup`.
+  # `=dup(x)` is `wasMoved(result); =copy(result, x)` (language.md),
+  # `wasMoved` as the zeroed bytes a `not nil` field may not be typed as:
+  copyIntoKind c.dest, CallS, c.info:
+    copyIntoSymUse c.dest, getCompilerProc(c, "zeroMem"), c.info
+    copyIntoKind c.dest, CastX, c.info:
+      copyIntoKind c.dest, PointerT, c.info: discard
+      copyIntoKind c.dest, HaddrX, c.info:
+        copyTree c.dest, paramTreeA
+    copyIntoKind c.dest, SizeofX, c.info:
+      c.addParamType typ
+  if (typ.isSymbol or typ.isSymbolDef) and hasRtti(typ.symId):
+    # `wasMoved` also sets the RTTI field, and the `=copy` may dispatch
+    # through it (`=destroy(dest)`):
+    setupVTableField c, paramTreeA, typ.symId, deref = false
+  # The `=copy` sees `result` as its old value, so it must be the empty
+  # state: the written `=wasMoved`, or the derived one when only a field's
+  # type has a written hook (`lift` answers `NoSymId` when it is trivial).
+  c.op = attachedWasMoved
+  let wasMoved = lift(c, typ)
+  c.op = attachedDup
+  if wasMoved != NoSymId:
+    copyIntoKind c.dest, CallS, c.info:
+      copyIntoSymUse c.dest, wasMoved, c.info
+      copyIntoKind c.dest, HaddrX, c.info:
+        copyTree c.dest, paramTreeA
+  copyIntoKind c.dest, CallX, c.info:
+    copyIntoSymUse c.dest, userCopy, c.info
+    copyIntoKind c.dest, HaddrX, c.info: # `result` is no `var` parameter
+      copyTree c.dest, paramTreeA
+    copyTree c.dest, paramTreeB
+
 proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
   if c.op == attachedCopy:
     let (isErr, info) = siblingHookError(c, typ, attachedDup)
@@ -1515,30 +1558,9 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
     copyIntoKind(c.dest, StmtsS, c.info):
       maybeAddResultDecl c, paramA, typ
       let beforeUnravel = c.dest.len
-      var userCopy = SymId(0)
-      if c.op == attachedDup and (typ.isSymbol or typ.isSymbolDef):
-        userCopy = lookupHookSym(c, attachedCopy, typ.symId)
-        if not isWrittenHook(userCopy): userCopy = SymId(0)
-      if userCopy != SymId(0):
-        # `=dup(x)` is `wasMoved(result); =copy(result, x)` (language.md),
-        # `wasMoved` as the zeroed bytes a `not nil` field may not be typed as:
-        copyIntoKind c.dest, CallS, c.info:
-          copyIntoSymUse c.dest, getCompilerProc(c, "zeroMem"), c.info
-          copyIntoKind c.dest, CastX, c.info:
-            copyIntoKind c.dest, PointerT, c.info: discard
-            copyIntoKind c.dest, HaddrX, c.info:
-              copyTree c.dest, paramTreeA
-          copyIntoKind c.dest, SizeofX, c.info:
-            c.addParamType typ
-        if (typ.isSymbol or typ.isSymbolDef) and hasRtti(typ.symId):
-          # `wasMoved` also sets the RTTI field, and the `=copy` may dispatch
-          # through it (`=destroy(dest)`):
-          setupVTableField c, paramTreeA, typ.symId, deref = false
-        copyIntoKind c.dest, CallX, c.info:
-          copyIntoSymUse c.dest, userCopy, c.info
-          copyIntoKind c.dest, HaddrX, c.info: # `result` is no `var` parameter
-            copyTree c.dest, paramTreeA
-          copyTree c.dest, paramTreeB
+      let userCopy = if c.op == attachedDup: writtenCopyHook(c, typ) else: NoSymId
+      if userCopy != NoSymId:
+        genDupFromWrittenCopy c, typ, userCopy, paramTreeA, paramTreeB
       elif a.typeKind == RefT:
         unravelRef(c, a, paramTreeA, paramTreeB)
       else:
