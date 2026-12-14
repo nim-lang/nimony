@@ -54,3 +54,17 @@ main6()
 proc main7() =
   echo "main7: ", sum(4, 5)
 main7()
+
+# `delay` of a call through a variable of a `.passive` proc type
+# (nimony-bugs-llms#912): a local, and a parameter that lives in the frame.
+type P = proc (x: int) {.passive, nimcall.}
+proc show(x: int) {.passive.} = echo "show ", x
+
+proc delayLocal() {.passive.} =
+  let pv: P = show
+  complete delay(pv(5))
+delayLocal()
+
+proc delayParam(pv: P) {.passive.} =
+  complete delay(pv(6))
+delayParam(show)
