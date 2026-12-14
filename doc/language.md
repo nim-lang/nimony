@@ -2520,20 +2520,19 @@ A proc, converter, or iterator may return a `var` type which means that the
 returned value is an l-value and can be modified by the caller:
 
   ```nim
-  var g = 0
+  proc first(s: var seq[int]): var int =
+    result = s[0]
 
-  proc writeAccessToG(): var int =
-    result = g
-
-  writeAccessToG() = 6
-  assert g == 6
+  var x = @[1, 2]
+  first(x) = 6
+  assert x[0] == 6
   ```
 
 It is a static error if the implicitly introduced pointer could be
 used to access a location beyond its lifetime:
 
   ```nim
-  proc writeAccessToG(): var int =
+  proc first(s: var seq[int]): var int =
     var g = 0
     result = g # Error!
   ```
