@@ -4834,7 +4834,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
   # `assumeEnsures` to read it at: it is taken here, after the mutations it
   # describes. `[]=` promising `s.len == old(s.len)` is what keeps a write loop
   # provable.
-  if not cursorIsNil(ens) and rd.olds.len > 0:
+  if not cursorIsNil(ens):
     var retType = paramsStart
     skip retType
     if retType.isDotToken or retType.typeKind == VoidT:
