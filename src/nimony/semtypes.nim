@@ -625,8 +625,10 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   var argCount = 0
   var m = createMatch(addr c)
   let usedTypevarsInitial = c.usedTypevars
-  # a generic type declared in the enclosing generic's body is one per
-  # instance, as its arguments may be: the instance builds the invocation
+  # a generic type the enclosing generic's body declares (`H` of `H[int]`) is
+  # one per instance, as a typevar is (see `semTypeSym`). Checked here: a
+  # count started before the head would also take the typevars of a forward
+  # generic's declaration, checked while the head is resolved.
   if ok and c.inGenericDefinition > 0 and isLocalDecl(c, headId):
     inc c.usedTypevars
   let beforeArgs = dest.len

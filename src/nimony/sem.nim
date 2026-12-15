@@ -1854,8 +1854,11 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
     if s.kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s.name):
-      # a type declared in a generic's body is one per instance, as a typevar
-      # is: an invocation naming it is built by the instance, not once here
+      # The typevar check below sees only `T` itself, not a type the generic's
+      # body declares (`B` of `seq[B]`, even an enum without a `T`). Every
+      # instance declares its own copy of such a type (`renameAhead`), so it
+      # varies per instance as `T` does: count it too, so that an invocation
+      # naming it is built by the instance, not once here for the definition.
       inc c.usedTypevars
     if s.kind == TypevarY:
       # likely was not magic
