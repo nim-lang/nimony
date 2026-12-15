@@ -686,6 +686,50 @@ func `[]`*[T](s: seq[T]; x: HSlice[int, BackwardsIndex]): seq[T] {.inline.} =
   ## Slice indexing with a backwards upper bound, e.g. `s[a .. ^1]`.
   result = s[x.a .. (s.len - int(x.b))]
 
+func splice(s: var string; first, last: int; b: string) =
+  # Like the slice `[]`, an out-of-range bound is clamped: `a .. e - 1` is the replaced range.
+  let a = min(max(first, 0), s.len)
+  let e = max(min(last + 1, s.len), a)
+  var r = substr(s, 0, a - 1)
+  r.add b
+  r.add substr(s, e, s.len - 1)
+  s = r
+
+func `[]=`*(s: var string; x: HSlice[int, int]; b: string) {.inline.} =
+  ## Slice assignment: replaces the inclusive range `x.a .. x.b` by `b`; when
+  ## `b.len` differs from the range's length the string grows or shrinks.
+  splice(s, x.a, x.b, b)
+
+func `[]=`*(s: var string; x: HSlice[int, BackwardsIndex]; b: string) {.inline.} =
+  ## Slice assignment with a backwards upper bound, e.g. `s[a .. ^2] = b`.
+  splice(s, x.a, s.len - int(x.b), b)
+
+func splice[T](s: var seq[T]; first, last: int; b: openArray[T]) =
+  let a = min(max(first, 0), s.len)
+  let e = max(min(last + 1, s.len), a)
+  var r = s[0 ..< a]
+  var i = 0
+  while i < b.len:
+    r.add b[i]
+    inc i
+  # `e >= a >= 0` by the clamps above
+  {.assume: 0 <= e.}
+  i = e
+  while i < s.len:
+    r.add s[i]
+    inc i
+  s = r
+
+func `[]=`*[T](s: var seq[T]; x: HSlice[int, int]; b: openArray[T]) {.inline.} =
+  ## Slice assignment: replaces the elements of the inclusive range
+  ## `x.a .. x.b` by `b`; when `b.len` differs from the range's length the
+  ## sequence grows or shrinks.
+  splice(s, x.a, x.b, b)
+
+func `[]=`*[T](s: var seq[T]; x: HSlice[int, BackwardsIndex]; b: openArray[T]) {.inline.} =
+  ## Slice assignment with a backwards upper bound, e.g. `s[a .. ^2] = b`.
+  splice(s, x.a, s.len - int(x.b), b)
+
 type
   TypeOfMode* = enum ## Possible modes of `typeof`.
     typeOfProc,      ## Prefer the interpretation that means `x` is a proc call.
