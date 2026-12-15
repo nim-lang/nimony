@@ -1300,10 +1300,8 @@ proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backend
         b.addStrLit "--outdir:" & c.config.hexedOutDir(v.files[0])
     b.withTree "input":
       b.addStrLit c.config.semmedFile(v.files[0], v.plugin)
-    if v.files[0].std:
-      # as the compiler is of the stdlib's sem nodes
-      b.withTree "input":
-        b.addStrLit findTool("shoggoth")
+    b.withTree "input":
+      b.addStrLit findTool("shoggoth")
     # Cross-module hexer dep: imports' `.s.idx.nif` carries both the
     # interface checksum and inline-proc body hashes (see
     # `processForChecksum`'s inline path). Listing imports' `.s.idx.nif`
@@ -2050,6 +2048,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             b.withTree "input":
               b.addStrLit lengcInput
             addInlineSourceInputs(b, useOptimizer)
+            b.withTree "input":
+              b.addStrLit lengc
             b.withTree "output":
               b.addStrLit c.config.genFile(v.files[0], backend)
 
@@ -2251,6 +2251,8 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
         b.addIdent "pluginbuild"
         b.withTree "input":
           b.addStrLit c.pluginSources.getOrDefault(name)
+        b.withTree "input":
+          b.addStrLit c.nimsem
         # the modules the plugin imported last time it was built (#2785):
         let inputs = pluginDepFile(c.pluginExe(name))
         if semos.fileExists(inputs):
