@@ -1207,6 +1207,17 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of CasejmpA64: genCasejmpA64(n, ctx)
 
+  of MaddA64, MsubA64, MaddwA64, MsubwA64:
+    # (madd D A B) fused, destructive: D = D + A * B (msub: D = D - A * B).
+    inc n
+    let w = instTag in {MaddwA64, MsubwA64}
+    let (rd, rn, rm, dstT) = parse3OperandsA64(n, ctx, "madd")
+    checkIntegerType(dstT, "madd", start)
+    checkIntegerType(rm.typ, "madd", start)
+    if rm.kind != okReg: error("madd second source must be a register", n)
+    arm64.emitMadd(ctx.buf.data, rd, rd, rn, rm.reg,
+                   instTag in {MsubA64, MsubwA64}, w)
+
   of And3A64:
     inc n
     let (rd, rn, rm, dstT) = parse3OperandsA64(n, ctx, "and3")
@@ -1751,6 +1762,19 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     if dest.kind != okMem: error("FSTRQ destination must be memory", n)
     let rt = parseFloatOperandA64(n, ctx)
     arm64.emitStrQ(ctx.buf.data, rt, dest.mem.base, dest.mem.offset)
+
+  of FmaddA64, FmsubA64, FnmsubA64:
+    # (fmadd D A B) fused, destructive like vfmla: D = D + A * B (fmsub:
+    # D - A * B; fnmsub: A * B - D).
+    inc n
+    let single = isA64FpSingle(n, ctx)
+    let rd = parseFloatOperandA64(n, ctx)
+    let ra = parseFloatOperandA64(n, ctx)
+    let rb = parseFloatOperandA64(n, ctx)
+    case instTag
+    of FmaddA64: arm64.emitFmadd(ctx.buf.data, rd, rd, ra, rb, false, false, single)
+    of FmsubA64: arm64.emitFmadd(ctx.buf.data, rd, rd, ra, rb, true, false, single)
+    else:        arm64.emitFmadd(ctx.buf.data, rd, rd, ra, rb, false, true, single)
 
   of VfaddA64, VfsubA64, VfmulA64, VfmlaA64:
     # (vop D A B bits?) — lane-wise vector fp; `.2d` when d-spelled, `.4s` when

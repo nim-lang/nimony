@@ -1,0 +1,80 @@
+(.nif27)
+(.indexat 0                )
+(stmts
+ (gvar :a.0 .
+  (i 32)7)
+ (gvar :b.0 .
+  (i 32)1000003)
+ (gvar :c.0 .
+  (i 32)42)
+ (gvar :d.0 .
+  (i 32)1000)
+ (gvar :e.0 .
+  (i 32)3)
+ (gvar :f.0 .
+  (i 32)5)
+ (gvar :g.0 .
+  (i 32)6)
+ (gvar :h.0 .
+  (i 32)100)
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :chk.0
+  (params
+   (param :got.0 .
+    (i 32))
+   (param :want.0 .
+    (i 32))
+   (param :w.0 .
+    (i 32))
+   (param :acc.0 .
+    (i 32)))
+  (i 32)
+  (pragmas)
+  (stmts
+   (if
+    (elif
+     (eq got.0 want.0)
+     (stmts
+      (ret
+       (add
+        (i 32)acc.0 w.0)))))
+   (ret acc.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :acc.0 .
+    (i 32)0)
+   (asgn acc.0
+    (call chk.0
+     (add
+      (i 32)
+      (mul
+       (i 32)a.0 b.0)c.0)7000063 1 acc.0))
+   (asgn acc.0
+    (call chk.0
+     (sub
+      (i 32)d.0
+      (mul
+       (i 32)c.0 e.0))874 2 acc.0))
+   (asgn acc.0
+    (call chk.0
+     (add
+      (i 32)
+      (mul
+       (i 32)f.0 g.0)7)37 4 acc.0))
+   (asgn acc.0
+    (call chk.0
+     (sub
+      (i 32)h.0
+      (mul
+       (i 32)g.0 e.0))82 8 acc.0))
+   (call exit.0 acc.0))))

@@ -267,6 +267,10 @@ proc emitSdiv*(dest: var Bytes; rd, rn, rm: Register) =
 proc emitUdiv*(dest: var Bytes; rd, rn, rm: Register) =
   dest.emitWide(0xFBB0'u16 or reg(rn), 0xF0F0'u16 or (reg(rd) shl 8) or reg(rm))
 
+proc emitMla*(dest: var Bytes; rd, rn, rm, ra: Register) =
+  ## MLA rd, rn, rm, ra  =>  rd = ra + rn*rm.
+  dest.emitWide(0xFB00'u16 or reg(rn), (reg(ra) shl 12) or (reg(rd) shl 8) or reg(rm))
+
 proc emitMls*(dest: var Bytes; rd, rn, rm, ra: Register) =
   ## MLS rd, rn, rm, ra  =>  rd = ra - rn*rm. The remainder half of a division:
   ## ARMv7-M has no modulo instruction, so `a mod b` is `sdiv` then `mls`.

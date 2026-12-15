@@ -2371,6 +2371,67 @@ proc placeCmpOperand(g: var CodeGen; loc: Location; opC: Cursor; bridge: Reg) =
   if loc.kind == Imm: g.placeImmTyped(bridge, loc, g.getType(opC))
   else: g.place(loc, bridge)
 
+proc mulOperands(mulC: Cursor): (Cursor, Cursor) =
+  ## The two operands of a `(mul T A B)` node.
+  var a, b: Cursor
+  var mc = mulC
+  mc.into:
+    skip mc
+    a = mc; skip mc
+    b = mc
+    while mc.hasMore: skip mc
+  (a, b)
+
+proc isMaddLeaf(g: var CodeGen; c: Cursor): bool =
+  g.isFoldableLeaf(c) or g.isFoldableMemLeaf(c) or
+    (c.kind == Symbol and g.lookupSym(c.symId).cat == scGlobal)
+
+proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
+                 resTypeC: Cursor; dest: var Location): bool =
+  ## Fused integer multiply-add: `a*b + c`, `c - a*b` (A64/Thumb).
+  ## `a*b - c` has no fused form here: msub subtracts the product from its
+  ## addend, so it needs the addend first (the rhs-mul shape).
+  result = false
+  let mulLhs = lhsC.kind == TagLit and lhsC.exprKind == MulC
+  let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
+  let resSize = slotOf(g.prog, resTypeC).size
+  # Thumb's MLA/MLS are 32-bit; A64 covers the rest (W-form below 64 bits).
+  if g.md.arch in {Arm64, ThumbM} and (g.md.arch == Arm64 or resSize <= 4) and
+     ek in {AddC, SubC} and (mulRhs or (mulLhs and ek == AddC)):
+    let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
+    let (maC, mbC) = mulOperands(mulC)
+    # maC is evaluated first; mbC and otherC must be leaves so tA/tB
+    # survive their evaluation (a call would clobber the volatile temps).
+    if g.isMaddLeaf(mbC) and g.isMaddLeaf(otherC):
+      if dest.kind != InReg: dest = g.takeTmp(g.binResultSlot(resTypeC))
+      if dest.kind == InReg:
+        var tA = g.takeTmp(g.exprSlot(maC))
+        var tB = g.takeTmp(g.exprSlot(mbC))
+        if tA.kind == InReg and tB.kind == InReg:
+          var dD = dest
+          g.emitValue(maC, tA)
+          if tA.isTemp and not g.rb.isBoundTemp(tA.r): g.bindTemp(tA.r, tA.typ)
+          g.emitValue(mbC, tB)
+          if tB.isTemp and not g.rb.isBoundTemp(tB.r): g.bindTemp(tB.r, tB.typ)
+          g.emitValue(otherC, dD)
+          if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+          if g.md.arch == ThumbM:
+            g.ab.tree (if ek == SubC: MsubM else: MaddM):
+              g.emReg dest.r
+              g.emReg tA.r
+              g.emReg tB.r
+          else:
+            let w = resSize < 8
+            g.ab.tree (if ek == SubC: (if w: MsubwA64 else: MsubA64)
+                       else: (if w: MaddwA64 else: MaddA64)):
+              g.emReg dest.r
+              g.emReg tA.r
+              g.emReg tB.r
+          g.freeVal(tA)
+          g.freeVal(tB)
+          g.normalizeBinWidth(resTypeC, dest.r, AddA64)
+          result = true
+
 proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 binary-arith: the shared allocBin policy decided inline
   ## (Sethi–Ullman swap, dest passthrough, rhs recycling, aliasRhs), emitted
@@ -2406,6 +2467,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     if k > 0:
       g.emitDivPow2(c, resTypeC, lhsC, k, dest)
       return
+  if g.tryEmitMadd(lhsC, rhsC, ek, resTypeC, dest): return
   let lhsMem = g.isFoldableMemLeaf(lhsC)
   let swap = ek notin {ShlC, ShrC} and (commutativeExpr(ek) or ek == SubC) and
              (g.isFoldableLeaf(lhsC) or lhsMem) and
@@ -2608,6 +2670,52 @@ proc emitMod(g: var CodeGen; c: Cursor; dest: var Location) =
     g.storeReg(res, resStaging)
     g.dropBridge resStaging
   dest = res
+
+proc fmaLeaf(g: var CodeGen; c: Cursor): bool =
+  ## A float operand safe to evaluate while tA/tB are live: a literal, or a
+  ## value already in a register or slot (no call can clobber them).
+  c.kind == FloatLit or g.foldableFloatLeaf(c)
+
+proc tryEmitFma(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
+                fslot: AsmSlot; dest: var Location): bool =
+  ## Fused multiply-add: `a*b + c`, `a*b - c`, `c - a*b` in one rounding
+  ## (A64 only). False leaves the generic path to emit both ops.
+  result = false
+  let mulLhs = lhsC.kind == TagLit and lhsC.exprKind == MulC
+  let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
+  let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
+  if g.md.arch == Arm64 and ek in {AddC, SubC} and (mulLhs or mulRhs) and
+     slotOf(g.prog, g.getType(mulC)).size == fslot.size:
+    let tag =
+      if ek == AddC: FmaddA64
+      elif mulLhs: FnmsubA64          # a*b - c
+      else: FmsubA64                 # c - a*b
+    let (maC, mbC) = mulOperands(mulC)
+    # maC is evaluated first; mbC and the addend must be leaves so tA/tB
+    # survive their evaluation (a call would clobber the volatile temps).
+    if g.fmaLeaf(mbC) and g.fmaLeaf(otherC):
+      if dest.kind != InFReg: dest = g.takeFTmp(fslot)
+      if dest.kind == InFReg:
+        let fb = if fslot.size == 4: 32 else: 64
+        var tA = g.takeFTmp(fslot)
+        var tB = g.takeFTmp(fslot)
+        if tA.kind == InFReg and tB.kind == InFReg:
+          var dD = dest
+          dD.typ = fslot
+          g.emitFValue(maC, tA)
+          if tA.isTemp and not g.rb.isBoundFTmp(tA.f): g.bindFTmp(tA.f, fb)
+          g.emitFValue(mbC, tB)
+          if tB.isTemp and not g.rb.isBoundFTmp(tB.f): g.bindFTmp(tB.f, fb)
+          g.emitFValue(otherC, dD)
+          if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, fb)
+          g.ab.tree tag:
+            g.emFReg(dest.f, fb)
+            g.emFReg(tA.f, fb)
+            g.emFReg(tB.f, fb)
+          result = true
+        g.freeVal(tA)
+        g.freeVal(tB)
+
 proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 float binary-arith (allocFBin's policy inline).
   let op = fbinInst(c.exprKind)
@@ -2622,6 +2730,7 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       rhsC = cc; skip cc
       while cc.hasMore: skip cc
   let lHome = (if lhsC.kind == Symbol: g.plan.locationOfSym(lhsC.symId, cursorToPosition(g.buf[], lhsC)) else: noLoc)
+  if g.tryEmitFma(lhsC, rhsC, ek, fslot, dest): return
   let swap = ek in {AddC, MulC} and g.foldableFloatLeaf(lhsC) and
              not g.foldableFloatLeaf(rhsC) and
              not (dest.kind == InFReg and lHome.kind == InFReg and lHome.f == dest.f)

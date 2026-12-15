@@ -253,6 +253,17 @@ proc emitSubImm*(dest: var Bytes; rd, rn: Register; imm: uint16; w = false) =
   dest.addUint32(instr)
 
 # MUL instruction
+proc emitMadd*(dest: var Bytes; rd, ra, rn, rm: Register; sub = false; w = false) =
+  ## Emit MADD/MSUB Rd, Rn, Rm, Ra (Wd form when `w`).
+  var instr = 0x9B000000'u32 or
+              (encodeReg(rm) shl 16) or
+              (encodeReg(ra) shl 10) or
+              (encodeReg(rn) shl 5) or
+              encodeReg(rd)
+  if sub: instr = instr or 0x00008000'u32
+  if w: instr = instr and not SfBit
+  dest.addUint32(instr)
+
 proc emitMul*(dest: var Bytes; rd, rn, rm: Register; w = false) =
   ## Emit MUL instruction: MUL rd, rn, rm (alias for MADD rd, rn, rm, XZR)  (Wd form when `w`)
   # MADD Xd, Xn, Xm, XZR: 1001 1011 000m mmmm 0111 11nn nnnd dddd
@@ -876,6 +887,14 @@ proc emitFsub*(dest: var Bytes; rd, rn, rm: FloatRegister; single = false) =
 
 proc emitFmul*(dest: var Bytes; rd, rn, rm: FloatRegister; single = false) =
   dest.addUint32(fp2(0x1E600800'u32, single) or (encodeFReg(rm) shl 16) or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitFmadd*(dest: var Bytes; rd, ra, rn, rm: FloatRegister;
+                negProd = false; negAdd = false; single = false) =
+  var base = 0x1F400000'u32
+  if negAdd: base = base or 0x00200000'u32   # o1: negate addend
+  if negProd != negAdd: base = base or 0x00008000'u32   # o2: product sign is o1 xor o2
+  dest.addUint32(fp2(base, single) or (encodeFReg(rm) shl 16) or
+    (encodeFReg(ra) shl 10) or (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
 proc emitFdiv*(dest: var Bytes; rd, rn, rm: FloatRegister; single = false) =
   dest.addUint32(fp2(0x1E601800'u32, single) or (encodeFReg(rm) shl 16) or (encodeFReg(rn) shl 5) or encodeFReg(rd))

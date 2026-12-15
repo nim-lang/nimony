@@ -629,6 +629,20 @@ proc genInstM(n: var Cursor; ctx: var GenContext) =
     thumb2.emitMls(ctx.buf.data, regOfM(d, "destination", start),
                    regOfM(a, "operand A", start), regOfM(b, "operand B", start),
                    regOfM(c, "operand C", start))
+  of MaddM, MsubM:
+    # `(madd D A B)` fused, destructive: D = D + A*B (msub: D = D - A*B).
+    inc n
+    let d = parseDestM(n, ctx)
+    let a = parseOperandM(n, ctx)
+    let b = parseOperandM(n, ctx)
+    if instTag == MaddM:
+      thumb2.emitMla(ctx.buf.data, regOfM(d, "destination", start),
+                     regOfM(a, "operand A", start), regOfM(b, "operand B", start),
+                     regOfM(d, "destination", start))
+    else:
+      thumb2.emitMls(ctx.buf.data, regOfM(d, "destination", start),
+                     regOfM(a, "operand A", start), regOfM(b, "operand B", start),
+                     regOfM(d, "destination", start))
   of UmullM, SmullM:
     # `(umull L H A B)` → the 64-bit product into the register PAIR L (low) / H (high).
     inc n
