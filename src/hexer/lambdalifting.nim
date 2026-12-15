@@ -641,7 +641,11 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
         trIterDecl c, dest, n
       else:
         takeTree dest, n
-    of MacroS, TemplateS, EmitS, BreakS, ContinueS,
+    of EmitS:
+      # its operands are expressions: a captured local named there needs
+      # the same rewrite as anywhere else
+      trSons(c, dest, n)
+    of MacroS, TemplateS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,
       PragmasS, LabS, JmpS:
@@ -2211,7 +2215,11 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
         while n.hasMore: takeTree dest, n
       if typeSym != SymId(0):
         programs.publish(typeSym, dest, typeStart)
-    of MacroS, TemplateS, EmitS, BreakS, ContinueS,
+    of EmitS:
+      # its operands are expressions: a captured local named there needs
+      # the same rewrite as anywhere else
+      treSons(c, dest, n)
+    of MacroS, TemplateS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,
       PragmasS, LabS, JmpS:
