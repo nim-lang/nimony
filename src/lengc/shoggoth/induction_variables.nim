@@ -38,6 +38,7 @@ type
   Context = object
     scaledIndex: bool  ## the target addresses `a[i]` in one operand: keep the
                        ## index (count to zero) instead of walking pointers
+    intBits: int       ## the machine `int` width: what `(i -1)` means in a conv
     orig: ptr TokenBuf
     patchset: Patchset
     synth: seq[TokenBuf]
@@ -47,8 +48,8 @@ type
                        ## isolation, still do)
 
 func createContext(orig: ptr TokenBuf;
-                   m: ptr MainModule; scaledIndex: bool): Context =
-  Context(orig: orig, scaledIndex: scaledIndex,
+                   m: ptr MainModule; scaledIndex: bool; intBits: int): Context =
+  Context(orig: orig, scaledIndex: scaledIndex, intBits: intBits,
           patchset: initPatchset(orig),
           synth: @[],
           tempCounter: 0,
@@ -349,14 +350,36 @@ proc findIV(c: var Context; body: Cursor): tuple[ivSym: SymId, incPos: int, foun
 
 # ---- access collection ----------------------------------------------------
 
-proc isIv(n: Cursor; ivSym: SymId): bool {.inline.} =
-  n.kind == Symbol and symId(n) == ivSym
+proc intWidth(t: Cursor; intBits: int): int =
+  ## The bit width an integral type spells: `(i N)` / `(u N)` is N, and the
+  ## machine-width `-1` is `intBits`. -1 when it is not an integer type.
+  result = -1
+  if t.kind == TagLit and t.typeKind in {IT, UT}:
+    let x = t.childCursor
+    if x.hasMore and x.kind == IntLit:
+      let b = int(intVal(x))
+      result = if b < 0: intBits else: b
 
-proc splitIndex(idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
+proc isIv(c: var Context; n: Cursor; ivSym: SymId): bool =
+  ## Is `n` the counter, possibly through a value-preserving integer
+  ## conversion? `(conv (i -1) iv)` is the identity when both sides are the
+  ## machine width; a narrowing or widening conv is not peeled.
+  result = n.kind == Symbol and symId(n) == ivSym
+  if not result and c.m != nil and n.kind == TagLit and n.exprKind in {ConvC, CastC}:
+    var x = n.childCursor                  # the target type
+    let target = x
+    skip x
+    if x.hasMore:
+      let operand = x
+      let tw = intWidth(target, c.intBits)
+      let sw = intWidth(getNominalType(c.m[], operand), c.intBits)
+      result = tw > 0 and sw == tw and isIv(c, operand, ivSym)
+
+proc splitIndex(c: var Context; idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
   ## Is `idx` the counter, or `(add T iv inv)` / `(add T inv iv)`? Sets `inv`
   ## (nil for the bare counter). The invariance of `inv` is checked later.
   inv = default(Cursor)
-  if isIv(idx, ivSym):
+  if isIv(c, idx, ivSym):
     result = true
   elif idx.kind == TagLit and idx.exprKind == AddC:
     var x = idx.childCursor                  # the type
@@ -368,10 +391,10 @@ proc splitIndex(idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
       var after = y
       skip after
       if not after.hasMore:
-        if isIv(x, ivSym) and not isIv(y, ivSym):
+        if isIv(c, x, ivSym) and not isIv(c, y, ivSym):
           inv = y
           result = true
-        elif isIv(y, ivSym) and not isIv(x, ivSym):
+        elif isIv(c, y, ivSym) and not isIv(c, x, ivSym):
           inv = x
           result = true
   else:
@@ -394,7 +417,7 @@ proc collectAccesses(c: var Context; start: Cursor; ivSym: SymId;
       var idx = base
       skip idx
       var inv = default(Cursor)
-      if idx.hasMore and splitIndex(idx, ivSym, inv):
+      if idx.hasMore and splitIndex(c, idx, ivSym, inv):
         var key = ""
         treeKey(base, key)
         key.add '+'
@@ -725,7 +748,8 @@ proc tr(c: var Context; n: var Cursor) =
 # ---- public entry --------------------------------------------------------
 
 proc runInductionVariables*(buf: var TokenBuf; m: ptr MainModule;
-                            scaledIndex: bool; temps: var int): bool {.discardable.} =
+                            scaledIndex: bool; temps: var int;
+                            intBits = sizeof(int) * 8): bool {.discardable.} =
   ## Two-phase IV strength reduction: record rewrite patches, then rebuild
   ## `buf`. Without scaled-index addressing (`scaledIndex` false) every
   ## `(at arr iv)` becomes `(deref p)` for a pointer bumped next to the iv-inc;
@@ -734,7 +758,7 @@ proc runInductionVariables*(buf: var TokenBuf; m: ptr MainModule;
   ## `temps` is the body's `` `iv `` counter, kept across pipeline rounds.
   ## Returns whether it changed `buf`.
   result = false
-  var ctx = createContext(addr buf, m, scaledIndex)
+  var ctx = createContext(addr buf, m, scaledIndex, intBits)
   ctx.tempCounter = temps
   var n = beginRead(buf)
   tr(ctx, n)

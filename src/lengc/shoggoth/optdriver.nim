@@ -51,6 +51,7 @@ type
     scaledIndex*: bool        ## `base + index*size` is one addressing mode, so
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
+    intBits*: int             ## the machine `int` width, what `(i -1)` means
 
 func hasScaledIndex*(cpu: string): bool =
   ## x86 and ARM address `[base + index*size]` in one operand (Thumb-2 as
@@ -221,7 +222,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # `` `x = haddr (pat `iv.q `iv.j) `` is a binding copy propagation can
   # substitute into `(deref `x)` and the rewriter then folds — so the fixpoint
   # resumes when it changed anything.
-  if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv):
+  if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv, target.intBits):
     mutated(f)
     cleanupFixpoint(buf, f, st, summaries, m, params, eng)
   # `target.mem.mergeWordBytes` enables merging adjacent constant field
