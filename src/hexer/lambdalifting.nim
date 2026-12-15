@@ -1380,6 +1380,20 @@ proc treSons(c: var Context; dest: var TokenBuf; n: var Cursor) =
     while n.hasMore:
       tre(c, dest, n)
 
+proc treTypeParam(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## A param of a lowered routine type. A default value says nothing about the
+  ## type, and the symbols it names may not be in scope where the type is
+  ## written out (an env field's type, after the captured locals moved).
+  copyInto dest, n:
+    for i in 0..3: tre c, dest, n # name, export marker, pragmas, type
+    skip n
+    dest.addDotToken()
+
+proc treTypeParams(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  copyInto dest, n:
+    while n.hasMore:
+      treTypeParam c, dest, n
+
 proc openIterCell(c: var Context; dest: var TokenBuf; info: NifLineInfo): SymId =
   ## A `for` over a `.passive` iterator gets its `system.Join` here, as an
   ## ordinary local the destroyer sees: `Join`'s `=destroy` closes an
@@ -1493,10 +1507,12 @@ proc treProcType(c: var Context; dest: var TokenBuf; n: var Cursor) =
         # compact layout: nilability, params, retType, pragmas
         for i in 0..3:
           if not n.hasMore: break
-          tre c, dest, n
+          if i == 1: treTypeParams c, dest, n
+          else: tre c, dest, n
       else:
         for i in 0..<BodyPos:
-          tre c, dest, n
+          if i == ParamsPos: treTypeParams c, dest, n
+          else: tre c, dest, n
         if n.hasMore:
           dest.takeTree n # don't transform the potential proc body here
 
@@ -1903,7 +1919,7 @@ proc toProcType(c: var Context; dest: var TokenBuf; n: Cursor) =
         else:
           n.into:
             while n.hasMore:
-              tre c, dest, n # params
+              treTypeParam c, dest, n
         addClosureEnvParam dest, info, SymId(0)
       tre c, dest, n # return type
       # pragmas:
