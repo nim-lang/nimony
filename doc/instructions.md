@@ -144,6 +144,8 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(add3 D A B)`         | A64Inst, MInst, RvInst | 3-operand add (D = A + B) |
 | `(sub3 D A B)`         | A64Inst, MInst, RvInst | 3-operand subtract (D = A - B) |
 | `(mul3 D A B)`         | A64Inst, MInst, RvInst | 3-operand multiply (D = A * B) |
+| `(sltu D A B)`         | RvInst                 | set less than, unsigned: D = 1 if A < B, else 0 |
+| `(mulhu D A B)`        | RvInst                 | multiply high, unsigned: D = the top 32 bits of A * B |
 | `(and3 D A B)`         | A64Inst, MInst, RvInst | 3-operand bitwise and (D = A and B) |
 | `(orr3 D A B)`         | A64Inst, MInst, RvInst | 3-operand bitwise or (D = A or B) |
 | `(eor3 D A B)`         | A64Inst, MInst, RvInst | 3-operand bitwise xor (D = A xor B) |

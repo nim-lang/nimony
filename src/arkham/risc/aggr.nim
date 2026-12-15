@@ -367,14 +367,38 @@ proc wideCarryChain*(g: var CodeGen; loOp, hiOp: MInst; dst, a, b: WideRef) =
   ## `dst = a <op> b` for the two ops that carry between halves. The store of
   ## the low result and the load of the high operands sit BETWEEN the two
   ## flag-setting instructions; see the module header for why that is safe.
-  let t = g.takeWideRegs(1, "a 64-bit carry accumulator")[0]
-  g.wideLoad(t, a, 0)
-  g.ab.tree loOp: (g.emReg t; g.emReg t; g.emWideWord(b, 0))
-  g.wideStore(dst, 0, t)
-  g.wideLoad(t, a, 1)
-  g.ab.tree hiOp: (g.emReg t; g.emReg t; g.emWideWord(b, 1))
-  g.wideStore(dst, 1, t)
-  g.dropWideRegs(@[t])
+  if g.md.arch == Rv32:
+    # No flags: the carry/borrow is the low word's unsigned wrap, kept in a temp.
+    let rs = g.takeWideRegs(2, "a 64-bit carry chain")
+    let t = rs[0]
+    let cy = rs[1]
+    g.wideLoad(t, a, 0)
+    g.movReg(cy, t)
+    if loOp == Subs3M:
+      g.ab.tree Sub3A64: (g.emReg t; g.emReg t; g.emWideWord(b, 0))
+      g.wideStore(dst, 0, t)
+      g.ab.tree SltuRv: (g.emReg cy; g.emReg cy; g.emReg t)   # borrow: old < new
+      g.wideLoad(t, a, 1)
+      g.ab.tree Sub3A64: (g.emReg t; g.emReg t; g.emWideWord(b, 1))
+      g.ab.tree Sub3A64: (g.emReg t; g.emReg t; g.emReg cy)
+    else:
+      g.ab.tree Add3A64: (g.emReg t; g.emReg t; g.emWideWord(b, 0))
+      g.wideStore(dst, 0, t)
+      g.ab.tree SltuRv: (g.emReg cy; g.emReg t; g.emReg cy)   # carry: new < old
+      g.wideLoad(t, a, 1)
+      g.ab.tree Add3A64: (g.emReg t; g.emReg t; g.emWideWord(b, 1))
+      g.ab.tree Add3A64: (g.emReg t; g.emReg t; g.emReg cy)
+    g.wideStore(dst, 1, t)
+    g.dropWideRegs(rs)
+  else:
+    let t = g.takeWideRegs(1, "a 64-bit carry accumulator")[0]
+    g.wideLoad(t, a, 0)
+    g.ab.tree loOp: (g.emReg t; g.emReg t; g.emWideWord(b, 0))
+    g.wideStore(dst, 0, t)
+    g.wideLoad(t, a, 1)
+    g.ab.tree hiOp: (g.emReg t; g.emReg t; g.emWideWord(b, 1))
+    g.wideStore(dst, 1, t)
+    g.dropWideRegs(@[t])
 
 proc wideWordwise*(g: var CodeGen; op: RiscInst; dst, a, b: WideRef) =
   ## `dst = a <op> b` for the bitwise ops, which have no inter-half dependency.
@@ -387,15 +411,28 @@ proc wideWordwise*(g: var CodeGen; op: RiscInst; dst, a, b: WideRef) =
 
 proc wideNeg*(g: var CodeGen; dst, a: WideRef) =
   ## `dst = -a`, as `0 - a` through the borrow chain.
-  let rs = g.takeWideRegs(2, "a 64-bit negation")
-  g.movImm(rs[0], 0)
-  g.wideLoad(rs[1], a, 0)
-  g.ab.tree Subs3M: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
-  g.wideStore(dst, 0, rs[1])
-  g.wideLoad(rs[1], a, 1)
-  g.ab.tree Sbcs3M: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
-  g.wideStore(dst, 1, rs[1])
-  g.dropWideRegs(rs)
+  if g.md.arch == Rv32:
+    let rs = g.takeWideRegs(3, "a 64-bit negation")
+    g.movImm(rs[0], 0)
+    g.wideLoad(rs[1], a, 0)
+    g.ab.tree SltuRv: (g.emReg rs[2]; g.emReg rs[0]; g.emReg rs[1])  # borrow
+    g.ab.tree Sub3A64: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
+    g.wideStore(dst, 0, rs[1])
+    g.wideLoad(rs[1], a, 1)
+    g.ab.tree Sub3A64: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
+    g.ab.tree Sub3A64: (g.emReg rs[1]; g.emReg rs[1]; g.emReg rs[2])
+    g.wideStore(dst, 1, rs[1])
+    g.dropWideRegs(rs)
+  else:
+    let rs = g.takeWideRegs(2, "a 64-bit negation")
+    g.movImm(rs[0], 0)
+    g.wideLoad(rs[1], a, 0)
+    g.ab.tree Subs3M: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
+    g.wideStore(dst, 0, rs[1])
+    g.wideLoad(rs[1], a, 1)
+    g.ab.tree Sbcs3M: (g.emReg rs[1]; g.emReg rs[0]; g.emReg rs[1])
+    g.wideStore(dst, 1, rs[1])
+    g.dropWideRegs(rs)
 
 proc wideNot*(g: var CodeGen; dst, a: WideRef) =
   let t = g.takeWideRegs(1, "a 64-bit complement")[0]
@@ -414,15 +451,29 @@ proc wideMul*(g: var CodeGen; dst, a, b: WideRef) =
   let (t0, t1, t2, t3) = (rs[0], rs[1], rs[2], rs[3])
   g.wideLoad(t0, a, 0)
   g.wideLoad(t1, b, 0)
-  g.ab.tree UmullM: (g.emReg t2; g.emReg t3; g.emReg t0; g.emReg t1)
-  g.wideStore(dst, 0, t2)                     # the low word is final
-  g.wideLoad(t2, b, 1)
-  g.ab.tree Mul3A64: (g.emReg t2; g.emReg t0; g.emReg t2)      # aLo*bHi
-  g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t2)
-  g.wideLoad(t0, a, 1)
-  g.ab.tree Mul3A64: (g.emReg t0; g.emReg t0; g.emReg t1)      # aHi*bLo
-  g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t0)
-  g.wideStore(dst, 1, t3)
+  if g.md.arch == Rv32:
+    # No umull: the high word is mulhu(lo,lo) plus the low halves of the
+    # cross products, which is exact modulo 2^32.
+    g.ab.tree Mul3A64: (g.emReg t2; g.emReg t0; g.emReg t1)
+    g.wideStore(dst, 0, t2)                   # the low word is final
+    g.ab.tree MulhuRv: (g.emReg t3; g.emReg t0; g.emReg t1)
+    g.wideLoad(t2, b, 1)
+    g.ab.tree Mul3A64: (g.emReg t2; g.emReg t0; g.emReg t2)      # aLo*bHi
+    g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t2)
+    g.wideLoad(t0, a, 1)
+    g.ab.tree Mul3A64: (g.emReg t0; g.emReg t0; g.emReg t1)      # aHi*bLo
+    g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t0)
+    g.wideStore(dst, 1, t3)
+  else:
+    g.ab.tree UmullM: (g.emReg t2; g.emReg t3; g.emReg t0; g.emReg t1)
+    g.wideStore(dst, 0, t2)                   # the low word is final
+    g.wideLoad(t2, b, 1)
+    g.ab.tree Mul3A64: (g.emReg t2; g.emReg t0; g.emReg t2)      # aLo*bHi
+    g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t2)
+    g.wideLoad(t0, a, 1)
+    g.ab.tree Mul3A64: (g.emReg t0; g.emReg t0; g.emReg t1)      # aHi*bLo
+    g.ab.tree Add3A64: (g.emReg t3; g.emReg t3; g.emReg t0)
+    g.wideStore(dst, 1, t3)
   g.dropWideRegs(rs)
 
 proc wideArgToStack*(g: var CodeGen; slotName, paramNm: SymId) =

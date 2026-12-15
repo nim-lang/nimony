@@ -422,7 +422,7 @@ proc genCallMarkerRv(n: var Cursor; ctx: var GenContext) =
 
 type
   AluOp = enum
-    aAdd, aSub, aAnd, aOr, aXor, aShl, aShr, aSar, aMul, aDivS, aDivU
+    aAdd, aSub, aAnd, aOr, aXor, aShl, aShr, aSar, aMul, aDivS, aDivU, aSltu, aMulhu
 
 proc emitAluRv(ctx: var GenContext; op: AluOp; d, a: rv.Register;
                b: OperandRv; n: Cursor) =
@@ -451,7 +451,7 @@ proc emitAluRv(ctx: var GenContext; op: AluOp; d, a: rv.Register;
       if v >= 0 and v < 32: (rv.emitSrli(ctx.buf.data, d, a, int(v)); return)
     of aSar:
       if v >= 0 and v < 32: (rv.emitSrai(ctx.buf.data, d, a, int(v)); return)
-    of aMul, aDivS, aDivU: discard
+    of aMul, aDivS, aDivU, aSltu, aMulhu: discard
   let br = toRegRv(ctx, b, n)
   case op
   of aAdd:  rv.emitAdd(ctx.buf.data, d, a, br)
@@ -465,6 +465,8 @@ proc emitAluRv(ctx: var GenContext; op: AluOp; d, a: rv.Register;
   of aMul:  rv.emitMul(ctx.buf.data, d, a, br)
   of aDivS: rv.emitDiv(ctx.buf.data, d, a, br)
   of aDivU: rv.emitDivu(ctx.buf.data, d, a, br)
+  of aSltu: rv.emitSltu(ctx.buf.data, d, a, br)
+  of aMulhu: rv.emitMulhu(ctx.buf.data, d, a, br)
 
 proc alu2Rv(n: var Cursor; ctx: var GenContext; op: AluOp) =
   ## `(op D S)` — the destructive two-operand spelling: `D = D op S`.
@@ -910,6 +912,8 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
   of Add3Rv, Addw3Rv: alu3Rv(n, ctx, aAdd)
   of Sub3Rv, Subw3Rv: alu3Rv(n, ctx, aSub)
   of Mul3Rv, Mulw3Rv: alu3Rv(n, ctx, aMul)
+  of SltuRv: alu3Rv(n, ctx, aSltu)
+  of MulhuRv: alu3Rv(n, ctx, aMulhu)
   of And3Rv:          alu3Rv(n, ctx, aAnd)
   of Orr3Rv:          alu3Rv(n, ctx, aOr)
   of Eor3Rv:          alu3Rv(n, ctx, aXor)

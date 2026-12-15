@@ -291,6 +291,19 @@ proc emitSemihostRuntime*(g: var CodeGen; sp: SyscallProc) =
          "`exit` and `write` are provided; bind anything else to an MMIO routine " &
          "of your own (see doc/cortex_m.md)."
 
+proc subWordPair(g: var CodeGen; hi, lo, bLo, bHi, tmp: Reg) =
+  ## `hi:lo -= bHi:bLo` across the two words: flag-setting `subs3`/`sbcs3` where
+  ## the target has flags, an `sltu`-computed borrow on RV32 (which has none).
+  if g.md.arch == Rv32:
+    g.ab.tree MovA64: (g.ab.rawReg tmp; g.ab.rawReg lo)
+    g.ab.tree Sub3A64: (g.ab.rawReg lo; g.ab.rawReg lo; g.ab.rawReg bLo)
+    g.ab.tree SltuRv: (g.ab.rawReg tmp; g.ab.rawReg lo; g.ab.rawReg tmp)
+    g.ab.tree Sub3A64: (g.ab.rawReg hi; g.ab.rawReg hi; g.ab.rawReg bHi)
+    g.ab.tree Sub3A64: (g.ab.rawReg hi; g.ab.rawReg hi; g.ab.rawReg tmp)
+  else:
+    g.ab.tree Subs3M: (g.ab.rawReg lo; g.ab.rawReg lo; g.ab.rawReg bLo)
+    g.ab.tree Sbcs3M: (g.ab.rawReg hi; g.ab.rawReg hi; g.ab.rawReg bHi)
+
 proc emitUDivMod64*(g: var CodeGen) =
   ## The unsigned 64-bit divider.
   ##
@@ -345,15 +358,23 @@ proc emitUDivMod64*(g: var CodeGen) =
           g.ab.tree OrrA64:  (g.ab.rawReg g.argReg(1); g.ab.rawReg R7)
           g.ab.tree LslA64:  (g.ab.rawReg g.argReg(0); g.ab.intLit 1)
           # if R >= D
-          g.ab.tree CmpA64: (g.ab.rawReg R5; g.ab.rawReg g.argReg(3))
-          g.emBr(BloA64, lSkip)
-          g.emBr(BhiA64, lSub)
-          g.ab.tree CmpA64: (g.ab.rawReg R4; g.ab.rawReg g.argReg(2))
-          g.emBr(BhsA64, lSub)
+          if g.md.arch == Rv32:
+            # No flags: every branch re-establishes its own comparison.
+            g.ab.tree CmpA64: (g.ab.rawReg R5; g.ab.rawReg g.argReg(3))
+            g.emBr(BhiA64, lSub)
+            g.ab.tree CmpA64: (g.ab.rawReg R5; g.ab.rawReg g.argReg(3))
+            g.emBr(BloA64, lSkip)
+            g.ab.tree CmpA64: (g.ab.rawReg R4; g.ab.rawReg g.argReg(2))
+            g.emBr(BhsA64, lSub)
+          else:
+            g.ab.tree CmpA64: (g.ab.rawReg R5; g.ab.rawReg g.argReg(3))
+            g.emBr(BloA64, lSkip)
+            g.emBr(BhiA64, lSub)
+            g.ab.tree CmpA64: (g.ab.rawReg R4; g.ab.rawReg g.argReg(2))
+            g.emBr(BhsA64, lSub)
           g.emBr(BA64, lSkip)
           g.emLab(lSub)
-          g.ab.tree Subs3M: (g.ab.rawReg R4; g.ab.rawReg R4; g.ab.rawReg g.argReg(2))
-          g.ab.tree Sbcs3M: (g.ab.rawReg R5; g.ab.rawReg R5; g.ab.rawReg g.argReg(3))
+          g.subWordPair(R5, R4, g.argReg(2), g.argReg(3), R7)
           g.ab.tree OrrA64: (g.ab.rawReg g.argReg(0); g.ab.intLit 1)
           g.emLab(lSkip)
           g.ab.tree SubA64: (g.ab.rawReg R6; g.ab.intLit 1)
@@ -393,23 +414,20 @@ proc emitSDivMod64*(g: var CodeGen) =
       g.ab.tree MovA64:  (g.ab.rawReg R5; g.ab.rawReg R4)                   # remainder's sign
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(0); g.ab.rawReg R4)                   # N = |N|
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(1); g.ab.rawReg R4)
-      g.ab.tree Subs3M:  (g.ab.rawReg g.argReg(0); g.ab.rawReg g.argReg(0); g.ab.rawReg R4)
-      g.ab.tree Sbcs3M:  (g.ab.rawReg g.argReg(1); g.ab.rawReg g.argReg(1); g.ab.rawReg R4)
+      g.subWordPair(g.argReg(1), g.argReg(0), R4, R4, R6)
       g.ab.tree Asr3A64: (g.ab.rawReg R6; g.ab.rawReg g.argReg(3); g.ab.intLit 31)   # sign of D
       g.ab.tree EorA64:  (g.ab.rawReg R4; g.ab.rawReg R6)                   # quotient's sign
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(2); g.ab.rawReg R6)                   # D = |D|
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(3); g.ab.rawReg R6)
-      g.ab.tree Subs3M:  (g.ab.rawReg g.argReg(2); g.ab.rawReg g.argReg(2); g.ab.rawReg R6)
-      g.ab.tree Sbcs3M:  (g.ab.rawReg g.argReg(3); g.ab.rawReg g.argReg(3); g.ab.rawReg R6)
+      # ra is dead here on RV32: this proc's return address is on the stack.
+      g.subWordPair(g.argReg(3), g.argReg(2), R6, R6, g.md.linkReg)
       g.ab.tree BlA64: g.ab.sym g.uDivMod64Proc
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(0); g.ab.rawReg R4)
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(1); g.ab.rawReg R4)
-      g.ab.tree Subs3M:  (g.ab.rawReg g.argReg(0); g.ab.rawReg g.argReg(0); g.ab.rawReg R4)
-      g.ab.tree Sbcs3M:  (g.ab.rawReg g.argReg(1); g.ab.rawReg g.argReg(1); g.ab.rawReg R4)
+      g.subWordPair(g.argReg(1), g.argReg(0), R4, R4, R6)
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(2); g.ab.rawReg R5)
       g.ab.tree EorA64:  (g.ab.rawReg g.argReg(3); g.ab.rawReg R5)
-      g.ab.tree Subs3M:  (g.ab.rawReg g.argReg(2); g.ab.rawReg g.argReg(2); g.ab.rawReg R5)
-      g.ab.tree Sbcs3M:  (g.ab.rawReg g.argReg(3); g.ab.rawReg g.argReg(3); g.ab.rawReg R5)
+      g.subWordPair(g.argReg(3), g.argReg(2), R5, R5, R6)
       for i, r in [R4, R5, R6]:
         g.ab.tree LdrA64:
           g.ab.rawReg r
