@@ -90,6 +90,9 @@ type
     raisesRef: bool
       ## Can a `ret` leave the routine being translated with a `ref` error in
       ## flight? See `typeprops.raisesRef`.
+    refErrorRoutines: HashSet[SymId]
+      ## Routines that can leave with a `ref` error in flight although their
+      ## pragmas carry no `.raises` that says so.
     lifter: ref LiftingCtx
     flow: Tracker[SymId, bool]
       ## Path bookkeeping: **has control already left this statement list?**
@@ -308,7 +311,8 @@ proc trProcDecl(c: var Context; n: var Cursor) =
       swap c.flow, outerFlow
       registerSinkParameters(c, r.params)
       let outerRaisesRef = c.raisesRef
-      c.raisesRef = raisesRef(r.pragmas)
+      c.raisesRef = raisesRef(r.pragmas) or
+        (r.name.kind == SymbolDef and r.name.symId in c.refErrorRoutines)
       trScope c, r.body
       c.raisesRef = outerRaisesRef
       swap c.flow, outerFlow
@@ -582,9 +586,12 @@ proc tr(c: var Context; n: var Cursor) =
         c.dest.addSubtree n
         inc n
 
-proc injectDestructors*(pass: var Pass; lifter: ref LiftingCtx) =
+proc injectDestructors*(pass: var Pass; lifter: ref LiftingCtx;
+                        refErrorRoutines: HashSet[SymId]) =
+  ## `refErrorRoutines`: see `Context.refErrorRoutines`.
   var n = pass.n  # Extract cursor locally
   var c = Context(lifter: lifter, currentScope: createEntryScope(n.info),
+    refErrorRoutines: refErrorRoutines,
     anonBlock: pool.symId("`anonblock.0"),
     dest: move(pass.dest), flow: initTracker[SymId, bool]())
   assert n.stmtKind == StmtsS

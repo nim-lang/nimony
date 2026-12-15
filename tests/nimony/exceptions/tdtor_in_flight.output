@@ -8,5 +8,8 @@ dtor code ValueError
 dtor swallowed 6
 caught closure iterator 6
 dtor code ValueError
+dtor swallowed 7
+caught state proc 7
+dtor code ValueError
 dtor swallowed 5
 caught passive

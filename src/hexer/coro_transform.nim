@@ -189,6 +189,16 @@ type
       ## while it runs, every type this pass asks typenav about has to be
       ## nimsem's, and a field's type is read from its object's declaration.
     coroTypes*: TokenBuf
+    refErrorRoutines*: HashSet[SymId]
+      ## The state procs of a coroutine whose `ProcContext.raisesRef` is set:
+      ## a `ret` of theirs can leave with that `ref` error in flight in `exc`.
+      ## They cannot keep the coroutine's `.raises`: in the Final IR that
+      ## pragma says the routine's return value carries the error. lengc then
+      ## returns `(ErrorCode, T)` (`addLengReturnType`), and the duplifier's
+      ## out-of-memory check returns through it, but a state proc returns a
+      ## bare `Continuation`. The error waits in the frame's result slot and
+      ## in `exc` instead. That is why the consumer hands this set to the
+      ## destroyer, which moves `exc` aside around destructors at those `ret`s.
     hooks*: Hooks
     awaitingSuspendPark*: bool
       ## Set by `(delay0)`; consumed by the following `(suspend)` to
@@ -1067,6 +1077,7 @@ proc newLocalProc*(c: var Context; dest: var TokenBuf; state: int; sym: SymId) =
   let procBegin = dest.len
   dest.addParLe ProcS, info
   let name = stateToProcName(c, sym, state)
+  if c.currentProc.raisesRef: c.refErrorRoutines.incl name
   dest.addSymDef name, info
   for i in 0..<3:
     dest.addDotToken() # exported, pattern, typevars
@@ -2602,8 +2613,10 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
             setTagAt(dest, procStart, cast[TagId](ProcS))
           patchParamList c, dest, init, sym, paramsBegin, paramsEnd, origParams, n
       if isCoroutine and isConcrete:
-        # The state machine returns a `Continuation` and cannot fail; the
-        # error, if there is one, went into the frame's result slot.
+        # The state machine returns a bare `Continuation`, so it drops
+        # `.raises`, which would make its return value carry the error. The
+        # error, if there is one, goes into the frame's result slot. A `ref`
+        # one stays in `exc` (see `Context.refErrorRoutines`).
         addPragmasWithoutRaises(dest, n)
         skip n
         continue
@@ -2615,6 +2628,7 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
 
   if isConcrete and isCoroutine:
     c.shouldPublish.add (sym: sym, start: procStart)
+    if c.currentProc.raisesRef: c.refErrorRoutines.incl sym
     treIteratorBody(c, dest, init, iter, sym)
     skip n # we used the body from the control flow graph
     # Emit implicit final return: deallocFrame + return caller

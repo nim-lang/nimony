@@ -145,8 +145,9 @@ proc addLengReturnType*(dest: var TokenBuf; retType, pragmas: Cursor;
 
 proc addPragmasWithoutRaises*(dest: var TokenBuf; pragmas: Cursor) =
   ## Copy a pragma list minus `(raises)`. Used on the procs `cps` generates
-  ## for a coroutine, which return a `Continuation` and never fail: the error
-  ## travels through the result slot instead.
+  ## for a coroutine. They can fail, but they return a bare `Continuation`,
+  ## and `(raises)` would make `addLengReturnType` return `(ErrorCode, T)`.
+  ## The error travels through the frame's result slot instead.
   if pragmas.isDotToken or not pragmas.isTagLit:
     dest.addDotToken()
     return

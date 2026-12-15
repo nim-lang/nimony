@@ -52,6 +52,11 @@ iterator frameLocal(): int {.closure, raises: ref Exception.} =
   yield 1
   raise A(msg: "closure iterator " & $g.id)
 
+iterator stateLocal(): int {.closure, raises: ref Exception.} =
+  yield 1
+  var g = Guard(id: 7) # not live across a yield: a local of one state proc
+  raise A(msg: "state proc " & $g.id)
+
 proc main() =
   try: leavesRoutine()
   except A as e: echo "caught ", e.msg
@@ -60,6 +65,10 @@ proc main() =
   except: echo "lost"
   try:
     for x in frameLocal(): discard x
+  except A as e: echo "caught ", e.msg
+  except: echo "lost"
+  try:
+    for x in stateLocal(): discard x
   except A as e: echo "caught ", e.msg
   except: echo "lost"
 
