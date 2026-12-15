@@ -328,6 +328,11 @@ type
     # entry prologue that points FS at it (`arch_prctl`). Nim thread-locals have no
     # initializers, so the block is just zeroed `.bss`.
     tlsBlockSym*: Symbol          # the synthetic `arkham.tls.0` gvar (FS base block)
+    gpBaseSym*: Symbol            # AArch64 `(gpbase …)`: a zero-size gvar at `.bss`
+                                  # offset 0, so the gvar patcher points gp at the
+                                  # start of the data image
+    hasGp*: bool                  # a `(gpbase R)` is in force for the current proc
+    gpReg*: int                   # R's register number (valid when `hasGp`)
     efiArgsSym*: Symbol           # `arkham.efiargs.0`: the 16-byte `.bss` cell a UEFI
                                   # application's entry stub stores the firmware's
                                   # ImageHandle and SystemTable in; arkham lowers the

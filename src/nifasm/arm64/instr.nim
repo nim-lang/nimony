@@ -14,7 +14,7 @@
 
 import std / [tables, sets, assertions]
 import nifcore
-import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem, modules,
+import "../core" / [context, sem, gvarlayout, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
                     tagpool, stackslots, relocs, buffers]
 import encoder as arm64
@@ -27,6 +27,17 @@ proc a64NarrowInt(t: Type): bool =
   ## An integer type of 32 bits or fewer: the `w` form of an instruction whose
   ## width follows its destination (the flag-setting carry chain).
   t != nil and t.kind in {IntT, UIntT} and t.bits <= 32
+
+
+proc gpOffset(ctx: var GenContext; sym: Symbol): int =
+  ## `sym`'s byte offset from the `(gpbase …)` register, or -1 when no gp is in
+  ## force or the offset is not final yet (see `layoutGvarNow`). Range checks are
+  ## the caller's: they depend on the access.
+  if ctx.hasGp and sym.kind == skGvar and layoutGvarNow(ctx, sym): sym.size
+  else: -1
+
+proc gpRegister(ctx: GenContext): arm64.Register {.inline.} =
+  arm64.Register(ctx.gpReg)
 
 proc genInstA64(n: var Cursor; ctx: var GenContext)
 
@@ -875,12 +886,17 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         arm64.emitLdr(ctx.buf.data, arm64.X16, arm64.SP, 8'i32)
       arm64.emitAddImm(ctx.buf.data, arm64.SP, arm64.SP, 16'u16)
     elif op.gvarSym != nil:
-      # Global in __DATA/.bss: form its address with adrp+add (PC-relative adr
-      # can't reach __DATA). Emit placeholders; writeMachO patches the page /
-      # page-offset once the __DATA layout is known.
-      let pos = ctx.buf.data.getCurrentPosition()
-      arm64.emitAdrpAddGvar(ctx.buf.data, dest.reg)
-      ctx.gvarSites.add (pos, op.gvarSym)
+      let off = gpOffset(ctx, op.gvarSym)
+      if off >= 0 and off <= 4095:
+        # Under `(gpbase R)`: one `add dest, R, #off`.
+        arm64.emitAddImm(ctx.buf.data, dest.reg, gpRegister(ctx), uint16(off))
+      else:
+        # Global in __DATA/.bss: form its address with adrp+add (PC-relative adr
+        # can't reach __DATA). Emit placeholders; writeMachO patches the page /
+        # page-offset once the __DATA layout is known.
+        let pos = ctx.buf.data.getCurrentPosition()
+        arm64.emitAdrpAddGvar(ctx.buf.data, dest.reg)
+        ctx.gvarSites.add (pos, op.gvarSym)
     else:
       # Check if operand is a label: type should be UIntT and not immediate/memory
       if op.typ.kind != UIntT or op.kind == okImm or op.kind == okMem:
@@ -903,10 +919,32 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     if op.gvarSym == nil: error((if isLoad: "gload" else: "gstore") & " source must be a global", n)
     # Size the access from the global's own scalar type (byte/half/word/dword).
     let (size, opc) = memWidthOpc(op.gvarSym.typ, isLoad)
-    let pos = ctx.buf.data.getCurrentPosition()
-    arm64.emitAdrpGvarPage(ctx.buf.data, arm64.X17)          # adrp x17, S@PAGE (page patched)
-    ctx.gvarSites.add (pos, op.gvarSym)                      # pos+4 (the ldr/str) gets S@PAGEOFF
-    arm64.emitLoadStoreUImm(ctx.buf.data, dreg.reg, arm64.X17, 0'i32, size, opc)
+    let off = gpOffset(ctx, op.gvarSym)
+    if off >= 0 and (off and ((1 shl size) - 1)) == 0 and (off shr size) <= 4095:
+      # Under `(gpbase R)`: one `ldr/str D, [R, #off]`, nothing to patch.
+      arm64.emitLoadStoreUImm(ctx.buf.data, dreg.reg, gpRegister(ctx), int32(off), size, opc)
+    else:
+      let pos = ctx.buf.data.getCurrentPosition()
+      arm64.emitAdrpGvarPage(ctx.buf.data, arm64.X17)        # adrp x17, S@PAGE (page patched)
+      ctx.gvarSites.add (pos, op.gvarSym)                    # pos+4 (the ldr/str) gets S@PAGEOFF
+      arm64.emitLoadStoreUImm(ctx.buf.data, dreg.reg, arm64.X17, 0'i32, size, opc)
+
+  of GpbaseA64:
+    # `(gpbase R)`: R = start of the data image, for the rest of this proc. A
+    # relocatable object leaves the layout to the system linker, which may move
+    # our globals apart, so there it stays a no-op and every access keeps its
+    # own adrp.
+    inc n
+    let r = parseDestA64(n, ctx)
+    if r.kind != okReg: error("gpbase needs a register", n)
+    if not ctx.emitObj:
+      if ctx.gpBaseSym == nil:
+        ctx.gpBaseSym = Symbol(name: ctx.symIdOf("arkham.gpbase.0"), kind: skGvar, size: 0)
+      let pos = ctx.buf.data.getCurrentPosition()
+      arm64.emitAdrpAddGvar(ctx.buf.data, r.reg)
+      ctx.gvarSites.add (pos, ctx.gpBaseSym)
+      ctx.hasGp = true
+      ctx.gpReg = int(r.reg)
 
   of AddA64:
     inc n

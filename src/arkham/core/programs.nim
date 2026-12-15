@@ -185,6 +185,9 @@ type
                                             ## in another (C-style global linkage). The
                                             ## exporting module emits the slot; importc-only
                                             ## references resolve to it (no local slot).
+    importcGvars*: HashSet[SymId]           ## every gvar with an `importc` pragma: a C-side
+                                            ## constant (`__ATOMIC_RELAXED`, …) more often than
+                                            ## a variable — the intrinsics consume them as values
     importcOnlyGvars*: HashSet[SymId]       ## NIF symbols of importc gvars WITHOUT exportc:
                                             ## their slot is provided elsewhere, so genGlobal
                                             ## must not emit a (duplicate) definition.
@@ -1037,6 +1040,7 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # the slot is defined elsewhere — record it so genGlobal emits no slot.
           var gImportc, gExportc = ""
           parsePragmas(gc, gImportc, gExportc)
+          if gImportc.len > 0 and not isTvar: result.importcGvars.incl nm
           if not isTvar:                           # tvars use FS-segment access, not emGlobalAddr
             # Canonical C-linkage symbol: `<cName>.0`. A trailing numeric
             # disambiguator with NO module suffix is (a) a valid NIF Symbol token (a

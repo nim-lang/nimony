@@ -149,6 +149,9 @@ type
                                       ## single-point rewrite that every use sees — no scattered
                                       ## snapshots to reconcile.
     usedCallee*: set[Reg]             ## callee-saved GPRs to save in prologue
+    gpReg*: Reg                       ## AArch64 data-base register (`(gpbase …)`), or
+                                      ## NoReg: a callee-saved GPR the plan left over,
+                                      ## holding the start of the data image all proc
     usedCalleeF*: set[FReg]           ## callee-saved SIMD regs (v8–v15) to save in prologue
     hasStackVars*: bool               ## proc has nifasm-managed `(s)` aggregate vars
     hasStackParams*: bool             ## proc receives ≥1 parameter on the stack — the
@@ -368,6 +371,11 @@ proc takeReg(sealed: set[Reg]; pool: var set[Reg]; cands: set[Reg]): Reg =
       excl pool, r
       return r
   result = NoReg
+
+const GpMinUses = 3
+  ## `ProcAnalysis.globalUses` at which a proc gets a data-base register (a loop
+  ## access counts 4): below it the adrp+add and the save/restore cost what the
+  ## folded accesses save.
 
 const FloatScratchReserve = 5
   ## float scratch registers a borrowing local must leave to the emitter
@@ -1719,6 +1727,20 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
     planStmt(b, n)                                # body
   b.closeScope()
   if b.borrowedF.len > 0: b.settleFloatBorrows(procDecl)
+  # A data-base register for a proc that touches globals enough: one leftover
+  # callee-saved GPR, set once at body entry; nifasm then folds every global access
+  # into `[gp, #off]`. Costs a save/restore and an adrp+add, saves an instruction
+  # per access — hence the threshold. Leftover only: it never displaces a local.
+  b.plan.gpReg = NoReg
+  if b.md.arch == Arm64 and an.globalUses >= GpMinUses:
+    rebuildHomes(b.plan)                        # planned homes stay off-limits, freed or not
+    for i in countdown(b.md.intCalleeSaved.high, 0):
+      let r = b.md.intCalleeSaved[i]
+      if r in b.freeCallee and r notin b.plan.homeRegs and r notin b.plan.sealed:
+        b.freeCallee.excl r
+        b.plan.usedCallee.incl r
+        b.plan.gpReg = r
+        break
   result = ensureMove b.plan
 
 # ── lookup API (used by codegen) ────────────────────────────────────────────

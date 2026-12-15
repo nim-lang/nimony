@@ -117,6 +117,8 @@ type
 
   ProcAnalysis* = object
     vars*: Table[SymId, VarInfo]
+    globalUses*: int            ## gvar references, weighted by loop depth (0 in cold
+                                ## blocks): whether a data-base register pays off
     hasCall*: bool              ## a call exists — params cannot stay in clobbered arg
                                 ## regs; AllRegs / ArgResident consult this, and the
                                 ## fp/lr frame decision is this same question
@@ -211,6 +213,7 @@ type
                                ## statement — `ClobberSite.stmtStart` comes from here
     buf: ptr TokenBuf          ## for cursor → token-position mapping
     tvars: HashSet[SymId]      ## thread-local var symbols: a reference acts like a call
+    gvars: HashSet[SymId]      ## global var symbols: counted into `res.globalUses`
     cleanCallees: HashSet[SymId]   ## procs with a clean signature (all-scalar
                                ## GPR params, non-aggregate return). In a call to one, the
                                ## k-th argument lands in the k-th arg GPR — so a param passed
@@ -569,6 +572,8 @@ proc analyse(c: var Context; n: var Cursor) =
       c.callPositions.add posOf(c, n)
       if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
       inc c.completedCalls              # the thunk call clobbers the arg regs here and now
+    elif vn in c.gvars:
+      if c.inCold == 0: c.res.globalUses += useWeight(c.inLoops)
     inc n
   of IntLit, UIntLit, FloatLit, CharLit, StrLit, Ident, SymbolDef, DotToken:
     inc n
@@ -914,6 +919,7 @@ when defined(arkhamPeakLive):
 
 proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
                   tvars: HashSet[SymId] = initHashSet[SymId]();
+                  gvars: HashSet[SymId] = initHashSet[SymId]();
                   cleanCallees: HashSet[SymId] = initHashSet[SymId]();
                   procIsClean = false;
                   noReturnCallees: HashSet[SymId] = initHashSet[SymId]();
@@ -922,7 +928,7 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
   ## `procDecl` is at a `(proc name params rettype pragmas body)`. `tvars` names
   ## the module's thread-locals so their uses force a call-like analysis. `buf` is the
   ## buffer `procDecl` points into (for cursor → position mapping).
-  var c = Context(tvars: tvars, cleanCallees: cleanCallees,
+  var c = Context(tvars: tvars, gvars: gvars, cleanCallees: cleanCallees,
                   noReturnCallees: noReturnCallees, memCallees: memCallees,
                   procIsClean: procIsClean, buf: addr buf, facts: facts)
   var n = procDecl

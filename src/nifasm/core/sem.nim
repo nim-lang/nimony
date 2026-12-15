@@ -138,6 +138,8 @@ type
     dataConst*: bool  # skRodata only: this `const` blob has symbol-pointer fields
                       # (`(reloc ...)`), so it must live in writable __DATA and be
                       # rebased by dyld at load (Mach-O). Plain consts stay in __TEXT.
+    inZeroRegion*: bool  # skGvar only: laid out in the ELF zero region, so `size` is
+                         # region-relative until `placeZeroGvars` (see `gvarlayout`)
 
     # Control flow variable tracking
     used*: bool       # For cfvar: has it been used in an ite?

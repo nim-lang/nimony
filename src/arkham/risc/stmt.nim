@@ -732,6 +732,10 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   # has lowered it — so there they are emitted with the prologue instead.
   if g.md.frameStyle != BlockFrame:
     g.emitStackParamLoads(info.decl)          # via fp; the arg registers are free now
+  # The planner's data-base register: nifasm folds every later global access into
+  # `[gp, #off]` (see `Plan.gpReg`).
+  if g.md.arch == Arm64 and g.plan.gpReg != NoReg:
+    g.ab.tree GpbaseA64: g.emReg g.plan.gpReg
   g.retLabel2 = g.freshLabel()
   g.retLabelUsed2 = false
   var c = info.decl

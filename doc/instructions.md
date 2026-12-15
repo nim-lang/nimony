@@ -158,6 +158,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(mulw3 D A B)`        | A64Inst, MInst, RvInst | 32-bit 3-operand multiply (D = A * B, W-form) |
 | `(gload D S)`          | X64Inst, A64Inst, MInst | load scalar from global S with the address folded into the access: AArch64 `adrp` + folded `ldr` (drops the address `add`), x86-64 a RIP-relative `mov` (drops the `lea`). x86-64 folds only a 4- or 8-byte integer/pointer global, so that the instruction is exactly the 7 bytes the gvar patcher assumes |
 | `(gstore D S)`         | X64Inst, A64Inst, MInst | store scalar D to global S with the address folded into the access: AArch64 `adrp` + folded `str`, x86-64 a RIP-relative `mov`. Same 4-or-8-byte restriction as `(gload …)` |
+| `(gpbase R)`           | A64Inst                  | data-base register for the rest of the proc: `adrp`+`add` R = start of the global data image; every later `(gload …)`, `(gstore …)` and `(adr …)` of a global whose offset fits becomes ONE `[R, #off]` access. R must be callee-saved and untouched until the proc ends |
 | `(addsd D S)`          | X64Inst                  | add scalar double |
 | `(subsd D S)`          | X64Inst                  | subtract scalar double |
 | `(mulsd D S)`          | X64Inst                  | multiply scalar double |

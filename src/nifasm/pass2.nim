@@ -122,6 +122,7 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     let name = symName(n)
     ctx.procName = name
     setCurProc name
+    ctx.hasGp = false                      # `(gpbase …)` is per proc
 
     # Proc code must start 4-aligned: a lazily emitted rodata blob (arbitrary byte
     # length, e.g. a 2-byte string constant) may immediately precede this proc in
@@ -401,6 +402,7 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     ctx.unwind[^1].stop = ctx.buf.data.len
   ctx.inPrologue = false
   ctx.argBaseReg = NoArgBaseReg
+  ctx.hasGp = false
 
   ctx.scope = oldScope
 

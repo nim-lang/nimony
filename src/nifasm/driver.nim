@@ -24,7 +24,7 @@ import nifcore, nifcoreparse, nifmodules
 import "../../../nimony/src/lib" / [nifreader]
 import core / [context, sem, cursors, typesem, modules, 
                tags, model, tagconv, decls, tagpool, stackslots, relocs,
-               buffers]
+               buffers, gvarlayout]
 import x64/encoder as x86
 import arm64/encoder as arm64
 from image/elf32 as elf32 import nil
@@ -118,81 +118,7 @@ proc generateSymbol(ctx: var GenContext; sym: Symbol) =
                                         sym: tsym, size: asmWordSize())
             skip rc
   of skGvar:
-    if declTag == GvarD:
-      # Allocate space in .bss section
-      let size = stackslots.alignedSize(sym.typ)
-      let align = asmSizeOf(sym.typ)
-      # `takeLocal` bounds the decl and exposes the optional value via `hasVal`.
-      var dn = n
-      let lc = takeLocal(dn)
-      let labId = ctx.bssBuf.createLabel()
-      sym.offset = int(labId)
-      ctx.bssBuf.defineLabel(labId)
-      if ctx.sinkZeroGvars and
-          (not lc.hasVal or (lc.val.kind == IntLit and getInt(lc.val) == 0)):
-        # A zero global goes to the zero region, which `placeZeroGvars` puts
-        # above every initialized byte: the file then stops at the last
-        # initialized global and the loader zero-fills the rest (#277). Its
-        # `sym.size` is region-relative until then. The type's natural
-        # alignment, not its size: a 1 MiB arena must not 1 MiB-align the
-        # region; 16 for anything that large keeps SSE access aligned.
-        let zalign = if size >= 16: max(asmAlignOf(sym.typ), 16)
-                     else: asmAlignOf(sym.typ)
-        if zalign > 1:
-          ctx.bssZeroOffset = (ctx.bssZeroOffset + zalign - 1) and not (zalign - 1)
-        ctx.bssZeroAlign = max(ctx.bssZeroAlign, zalign)
-        sym.size = ctx.bssZeroOffset
-        ctx.bssZeroSyms.add sym
-        ctx.bssZeroOffset += size
-        return
-      if align > 1:
-        ctx.bssOffset = (ctx.bssOffset + align - 1) and not (align - 1)
-      sym.size = ctx.bssOffset      # byte offset within .bss (for arm64 adrp+add)
-      # A constant-scalar initializer (arkham emits its bits as the gvar's value
-      # in `(gvar :name type value?)`): record it so writeElf writes the value into
-      # the (writable) .bss image.
-      if lc.hasVal and lc.val.kind == IntLit:
-        ctx.bssInits.add (off: sym.size.int64, val: getInt(lc.val),
-                          size: asmSizeOf(sym.typ))
-      elif lc.hasVal and lc.val.kind == Symbol:
-        # Symbol-address initializer (a function-pointer hook, or a gvar pointing
-        # at another global). Resolve+mark the target (so its body/storage is
-        # generated) and record the slot for address baking in writeElf.
-        let initName = getSym(lc.val)
-        let initSym = lookupWithAutoImport(ctx, ctx.scope, initName, lc.val)
-        if initSym != nil:
-          ctx.bssSymInits.add (off: sym.size.int64, sym: initSym,
-                               size: asmSizeOf(sym.typ))
-      elif lc.hasVal and lc.val.kind == StrLit:
-        # An AGGREGATE constant initializer — an object/array constructor or a
-        # string, laid out by arkham's `constToBytes` as the raw little-endian
-        # bytes of the value. Fill the writable image byte-wise, exactly like a
-        # `dataConst` rodata blob; zero bytes are already zero in the image.
-        # Trailing `(reloc <off> <sym>)` children name the fields holding a
-        # symbol ADDRESS, which only the final layout knows — same treatment as
-        # the scalar symbol case above, one entry per field.
-        let s = getStr(lc.val)
-        for i, ch in s:
-          if ch != '\0':
-            ctx.bssInits.add (off: int64(sym.size + i), val: int64(ch), size: 1)
-        var rc = n                            # (gvar :name type "bytes" (reloc …)*)
-        into rc:
-          skip rc                             # name
-          skip rc                             # type
-          skip rc                             # the byte blob
-          while rc.hasMore:
-            var relc = rc
-            into relc:
-              let blobOff = getInt(relc); skip relc
-              let tsym = lookupWithAutoImport(ctx, ctx.scope, getSymId(relc), relc)
-              skip relc                       # past the target symbol
-              if tsym != nil:
-                # One WORD, matching the placeholder arkham reserved — the same
-                # rule as the rodata relocation above.
-                ctx.bssSymInits.add (off: int64(sym.size) + blobOff, sym: tsym,
-                                     size: asmWordSize())
-            skip rc
-      ctx.bssOffset += size
+    if declTag == GvarD: layoutGvar(ctx, sym, n, allowSink = true)
   of skTvar:
     if declTag == TvarD:
       let size = stackslots.alignedSize(sym.typ)
