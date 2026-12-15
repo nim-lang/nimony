@@ -629,29 +629,8 @@ proc instantiateRequests(c: var SemContext; dest: var TokenBuf) =
     c.pendingObjInits = createTokenBuf()
     if c.procRequests.len == 0: break
 
-proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
-  ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
-  ## which `dest` holds. It keeps the toplevel scope of the round before: its
-  ## input declares the module's symbols as `SymbolDef`s, which are not
-  ## entered into a scope again, and the instances built in this round look
-  ## the module's routines up there (nim-lang/nimony#3206).
-  if firstRound:
-    c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
-
-    assert n0.stmtKind == StmtsS
-    let path = getFile(n0.info) # gets current module path, maybe there is a better way
-    addSelfModuleSym(c, path)
-
-    if {SkipSystem, IsSystem} * c.moduleFlags == {}:
-      let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
-      importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
-
-    runPhases(c, dest, n0)
-  else:
-    var input = move dest
-    dest = createTokenBuf(input.len)
-    runPhases(c, dest, beginRead(input))
-
+proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
+  ## Post-processing after phase3: generics, contracts, derefs.
   if c.expanded.len > 0:
     dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
     dest.add c.expanded
@@ -687,6 +666,44 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
       lowerAndProve(c, dest)
   else:
     quit 1
+
+proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
+  ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
+  ## which `dest` holds. It keeps the toplevel scope of the round before: its
+  ## input declares the module's symbols as `SymbolDef`s, which are not
+  ## entered into a scope again, and the instances built in this round look
+  ## the module's routines up there (nim-lang/nimony#3206).
+  if firstRound:
+    c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
+
+    assert n0.stmtKind == StmtsS
+    let path = getFile(n0.info) # gets current module path, maybe there is a better way
+    addSelfModuleSym(c, path)
+
+    if {SkipSystem, IsSystem} * c.moduleFlags == {}:
+      let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
+      importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
+
+    runPhases(c, dest, n0)
+  else:
+    var input = move dest
+    dest = createTokenBuf(input.len)
+    runPhases(c, dest, beginRead(input))
+
+  semcheckPostProcess c, dest
+
+proc runPluginRounds(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
+  ## Runs the plugin rounds that follow a semchecked round until none is pending.
+  ## Terminates: a plugin is queued only when its path is not in `pluginBlacklist`
+  ## and `handleTypePlugins` adds it before running it, so every round that has
+  ## something pending grows the blacklist, which only finitely many paths can
+  ## do. A round that did not grow it is a bug and ends with an error.
+  while c.hasPendingPlugins:
+    let known = c.pluginBlacklist.len
+    handleTypePlugins c, dest
+    if c.pluginBlacklist.len == known:
+      quit "BUG: a plugin round ran no new plugin but plugins are pending"
+    semcheckCore c, dest, n0, false
 
 proc addIfAbsent[T](s: var seq[T]; x: T) =
   for y in s:
@@ -749,31 +766,6 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
   initConceptCache(result)
   for magic in ["typeof", "compiles", "defined", "declared"]:
     result.unoverloadableMagics.incl(pool.strings.getOrIncl(magic))
-
-proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
-  ## Post-processing after phase3: generics, contracts, derefs.
-  if c.expanded.len > 0:
-    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
-    dest.add c.expanded
-    dest.addParRi()
-
-  instantiateRequests c, dest
-  checkForwardDeclsImplemented c, dest
-  checkDestroysHaveWasMoved c, dest
-  dest.addParRi()
-
-  if reportErrors(dest) == 0:
-    var afterSem = move dest
-    if c.genericInnerProcs.len > 0:
-      reorderInnerGenericInstances(c, afterSem)
-    if c.hasPendingPlugins:
-      dest = move afterSem
-    else:
-      pruneMatchedForwardDecls(c, afterSem)
-      dest = derefsOf(c, move afterSem)
-      lowerAndProve(c, dest)
-  else:
-    quit 1
 
 proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
   ## Validate that `dest` conforms to the published subset of `doc/tags.md`:
@@ -875,6 +867,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
   # Post-processing and output for each module.
   for i in 0..<modules.len:
     semcheckPostProcess modules[i].c, modules[i].dest
+    runPluginRounds modules[i].c, modules[i].dest, modules[i].n0
     if reportErrors(modules[i].dest) == 0:
       maybeValidatePostSem modules[i].dest, modules[i].outfile
       writeOutput modules[i].c, modules[i].dest, modules[i].outfile
@@ -907,12 +900,8 @@ proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFla
 
   var dest = createTokenBuf()
 
-  var firstRound = true
-  while true:
-    semcheckCore c, dest, n0, firstRound
-    if not c.hasPendingPlugins: break
-    handleTypePlugins c, dest
-    firstRound = false
+  semcheckCore c, dest, n0, true
+  runPluginRounds c, dest, n0
 
   if reportErrors(dest) == 0:
     maybeValidatePostSem dest, outfile
