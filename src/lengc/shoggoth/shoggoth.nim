@@ -175,12 +175,20 @@ proc optimizeMain(args: seq[string]) =
   var outdir = ""
   var verify = false
   var stats = false
-  var target = Target(mem: MemOpts(intrinsics: true))
+  var target = Target(mem: MemOpts(intrinsics: true), intBits: sizeof(int) * 8)
   for a in args:
     if a.startsWith("--outdir:"): outdir = a["--outdir:".len .. ^1]
     elif a == "--verify": verify = true
     elif a == "--stats": stats = true
     elif a.startsWith("--cpu:"): target.scaledIndex = hasScaledIndex(a["--cpu:".len .. ^1])
+    elif a.startsWith("--bits:"):
+      # what `(i -1)` means: the machine int width
+      case a["--bits:".len .. ^1]
+      of "64": target.intBits = 64
+      of "32": target.intBits = 32
+      of "16": target.intBits = 16
+      else: quit "invalid value for --bits"
+
     elif a == "--vectorize": target.vecMode = vecNeon
     elif a == "--vectorize:sse": target.vecMode = vecSse
     elif a == "--no-mem-intrinsics": target.mem.intrinsics = false   # a back end without the zeroMemIns/copyMemIns rows
