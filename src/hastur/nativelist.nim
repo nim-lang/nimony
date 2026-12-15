@@ -174,9 +174,6 @@ const
     "tests/nimony/cps/tclosure_iter_bare_yield",
     # nifasm: "Operation 'cmp' requires a comparable type, got void".
     "tests/nimony/opt/topt_cstring_literal_index",
-    # nifasm: "lea requires an address expression" in a derived object's
-    # generated `=dup`.
-    "tests/nimony/object/tdup_derived",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
