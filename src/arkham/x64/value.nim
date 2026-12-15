@@ -3897,13 +3897,33 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
       g.rb.sealAccum amd.intArgRegs[0]
     fnptrLoc = needsReg(ScalarSlot)
     g.emitValue(targetCur, fnptrLoc)               # fn-ptr target → a held register
-    if fnptrLoc.kind == InReg:
-      fnptrReg = fnptrLoc.r
-    else:                                          # pool-dry etmp: staged reload
-      assert fnptrLoc.kind == NamedStack, "arkham x64n: indirect call target loc " & $fnptrLoc.kind
+    # The fn-ptr must outlive the marshalling below, and the marshalling treats
+    # whatever is bound to an argument register as dead (`releaseArgDest`): it
+    # kills the name and overwrites the register. Every other value there IS dead
+    # at a call, but the target is evaluated FIRST and read AT the call. With r10,
+    # r11 and rax taken, the value core hands out the next staging candidate —
+    # an argument register — and the target would be killed inside its own
+    # `(prepare …)`. So the HELD register is picked off them. Only that one: the
+    # evaluation's intermediates are dead before the marshalling starts, and
+    # sealing the argument registers for all of it leaves a `(mem …)` chain only
+    # the reserved bridge (the stress pass's bridge-budget assertion).
+    if fnptrLoc.kind != InReg or fnptrLoc.r in amd.intArgRegs:
+      var argSeals: set[Reg] = {}
+      for r in amd.intArgRegs:
+        if not g.rb.isAccum(r): argSeals.incl r
+      for r in argSeals: g.rb.sealAccum r
       stagedFnptr = g.pickStagingSealed("an indirect call target", AddrSlot)
-      g.emitLoadLoc(fnptrLoc, stagedFnptr)
+      g.rb.unsealAccums argSeals
+      if fnptrLoc.kind == InReg:                   # an argument register: move it off
+        g.movReg(stagedFnptr, fnptrLoc.r)
+        g.freeVal(fnptrLoc)
+        fnptrLoc = dontCare
+      else:                                        # pool-dry etmp: staged reload
+        assert fnptrLoc.kind == NamedStack, "arkham x64n: indirect call target loc " & $fnptrLoc.kind
+        g.emitLoadLoc(fnptrLoc, stagedFnptr)
       fnptrReg = stagedFnptr
+    else:
+      fnptrReg = fnptrLoc.r
     let foreignAbi = isForeignAbiProctype(g.prog, proctype)
     let foreignResult = isCConvProctype(g.prog, proctype)
     if targetCur.kind == Symbol and g.rb.boundName(fnptrReg) == targetCur.symId:

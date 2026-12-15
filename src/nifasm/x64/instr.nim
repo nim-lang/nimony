@@ -230,7 +230,7 @@ proc genCallMarkerX64(n: var Cursor; ctx: var GenContext) =
   if ctx.callContext.state == CallContextState.ExternalCall:
     error("Use (extcall) for external procs, not (call)", n)
 
-  let sym = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  let sym = lookupCallTarget(ctx, n)
 
   # Clobber registers
   ctx.clobbered.incl(ctx.callContext.typ.clobbers)
@@ -277,7 +277,7 @@ proc genTailcallMarkerX64(n: var Cursor; ctx: var GenContext) =
     error("Multiple call instructions in prepare block", n)
   if ctx.callContext.state == CallContextState.ExternalCall:
     error("(tailcall) cannot reach an external proc: the IAT/GOT call is indirect", n)
-  let sym = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  let sym = lookupCallTarget(ctx, n)
   if ctx.callContext.typ != nil:
     ctx.clobbered.incl(ctx.callContext.typ.clobbers)
   ctx.callContext.isTailcall = true

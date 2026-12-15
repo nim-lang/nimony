@@ -233,7 +233,7 @@ proc genCallMarkerM(n: var Cursor; ctx: var GenContext) =
     error("(call) can only be used inside a prepare block", n)
   if ctx.callContext.callEmitted:
     error("Multiple (call) instructions in prepare block", n)
-  let sym = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  let sym = lookupCallTarget(ctx, n)
   ctx.clobberedM.incl callClobbersM(ctx)
 
   if ctx.callContext.indirect:

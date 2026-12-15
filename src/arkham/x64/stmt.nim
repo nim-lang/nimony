@@ -200,7 +200,11 @@ proc tryEmitCmov(g: var CodeGen; c: Cursor): bool =
      subtreeHasCall(sd.b, g.prog.memIntrinsics): return false
   if g.readsReg(sd.a, sd.dst.r) or g.readsReg(sd.b, sd.dst.r): return false
   let rT = g.pickStagingSealed("a cmov then-value", g.selectStagingSlot(sd), avoid = sd.dst.r)
-  g.genStore(sd.thenRhs, regLoc(rT, sd.dst.typ))
+  # A TEMP destination: the store binds `rT` as a scratch, and a `(conv …)`/`(cast …)`
+  # THEN value would otherwise take that scratch for a named local and retype it
+  # with `rebindLocalAs`, clearing its temp bit — so `giveBack` would find nothing to
+  # kill and `rT` would stay bound, out of every pool, for the rest of the proc.
+  g.genStore(sd.thenRhs, regLoc(rT, sd.dst.typ, isTemp = true))
   g.genStore(sd.elseRhs, sd.dst)
   let ct = cmovTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   g.ab.tree ct: (g.emReg sd.dst.r; g.emReg rT)

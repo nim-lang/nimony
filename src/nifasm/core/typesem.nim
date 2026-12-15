@@ -60,6 +60,15 @@ proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: SymId;
 proc lookupWithAutoImport*(ctx: var GenContext; scope: sink Scope; name: string;
                            n: Cursor): Symbol
 
+proc lookupCallTarget*(ctx: var GenContext; n: Cursor): Symbol =
+  ## The symbol a `(call)`/`(tailcall)` marker invokes: the one its enclosing
+  ## `(prepare)` resolved. It can be gone by now only if a `(kill)` inside the
+  ## block ended it, which leaves the call without a target.
+  result = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  if result == nil:
+    error("call target is no longer in scope at the call marker: " &
+          ctx.nameOf(ctx.callContext.target), n)
+
 proc isRegTag(locTag: TagEnum): bool =
   ## Callers pass a RESOLVED tag (`n.tag`), which matters for AVR: its register
   ## tags are numbered past the 511 that fit NIF's 9-bit field, so `rawTag` would

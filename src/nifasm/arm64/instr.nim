@@ -184,7 +184,7 @@ proc genCallMarkerA64(n: var Cursor; ctx: var GenContext) =
   if ctx.callContext.state == CallContextState.ExternalCall:
     error("Use (extcall) for external procs, not (call)", n)
 
-  let sym = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  let sym = lookupCallTarget(ctx, n)
   ctx.clobberedA64.incl callClobbersA64(ctx)   # what the callee declares it destroys
 
   if ctx.callContext.indirect:
@@ -235,7 +235,7 @@ proc genTailcallMarkerA64(n: var Cursor; ctx: var GenContext) =
     error("(tailcall) can only be used inside a prepare block", n)
   if ctx.callContext.callEmitted:
     error("Multiple call instructions in prepare block", n)
-  let sym = lookupWithAutoImport(ctx, ctx.scope, ctx.callContext.target, n)
+  let sym = lookupCallTarget(ctx, n)
   ctx.clobberedA64.incl callClobbersA64(ctx)
   ctx.callContext.isTailcall = true
   if ctx.callContext.indirect:

@@ -1585,6 +1585,9 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/result_type_mismatch.nif", "
 execExpectFailure("nim c -r src/nifasm/nifasm tests/call_missing_argument.nif", "Missing argument: arg.1")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/call_a64_missing_arg.nif", "Missing argument: arg.1")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/call_duplicate_result_binding.nif", "Result already bound: ret.0")
+# A `(kill)` inside a `(prepare)` that ends the call's own target leaves `(call)` with
+# nothing to call: a diagnostic, not a nil dereference.
+execExpectFailure("nim c -r src/nifasm/nifasm tests/call_target_killed.nif", "call target is no longer in scope at the call marker: fn.0")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/module_missing.nif", "Foreign module file not found: no_such_mod")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/module_missing_symbol.nif", "Unknown type: Missing.0.mod_missing_symbol")
 # A foreign global is now bundled into the same image and accessed directly
@@ -2864,6 +2867,14 @@ const cortexMUnsupported: seq[string] = @[
   # read. That is a Cortex-M 64-bit addressing bug that was unreachable while the
   # fixture refused earlier, not a consequence of reaching it.
   "array2d",
+
+  # ── REFUSED: stack arguments of an indirect call ───────────────────────────
+  # Six `i64` arguments overflow r0–r3 here, and nifasm refuses the indirect call's
+  # outgoing stack argument: "(arg ...) in mem must denote a stack argument". The
+  # arkham of the old pin (before the fixture existed) gives the same refusal, so it
+  # is this target's indirect-call stack-argument path, not what the fixture tests:
+  # six arguments are there so the call claims r8/r9 on x86-64.
+  "indirect_target_argreg",
 
   # ── x86-64 assembly ─────────────────────────────────────────────────────────
   # An `{.assembler.}` proc whose register pins name x86-64 registers. Refused on
