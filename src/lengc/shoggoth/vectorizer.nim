@@ -135,13 +135,16 @@ type
                             ## for `subpd`/`subps` (see `doc/instructions.md`).
                             ## A loop that needs one is left to the scalar code
                             ## rather than failing to compile.
+    twoAddress: bool        ## the target's vector ISA is two-address (SSE):
+                            ## an op writes one of its sources, and there is
+                            ## no fused multiply-add. See `vecEval`.
     vectorized*: bool
 
 func createContext(orig: ptr TokenBuf; vecSuffix: string;
-                   allowSub: bool): Context =
+                   allowSub, twoAddress: bool): Context =
   Context(orig: orig, patchset: initPatchset(orig), synth: @[],
           tempCounter: 0, vecSuffix: vecSuffix,
-          allowSub: allowSub)
+          allowSub: allowSub, twoAddress: twoAddress)
 
 # ── small tree utilities ────────────────────────────────────────────────────
 
@@ -818,6 +821,7 @@ type
     valueVec: Table[SymId, string]  ## value local → its `(f 128)` local
     accNames: seq[array[2, string]] ## per reduction: partial sum per slot
     unrolled: bool
+    twoAddress: bool        ## copied from `Context.twoAddress`
 
 func freshName(e: var Emitter; kind: string): string =
   ## A broadcast or accumulator slot is a local of the loop being vectorized,
@@ -992,7 +996,17 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
           let aN = vecEval(e, ma, fA)
           let bN = vecEval(e, mb, fB)
           let accN = vecEval(e, accSide, fAcc)
-          if fAcc:
+          if fAcc and e.twoAddress and (fA or fB):
+            # No FMA on a two-address target: `vfmla` lowers to a multiply into
+            # a scratch copy of `a`, then the add. Multiplying into whichever
+            # factor is an iteration-fresh load instead needs no copy:
+            #   (asgn p (instr vfmul p q bits)) (asgn acc (instr vfadd acc p bits))
+            # Same two roundings, same value: IEEE multiplication commutes.
+            let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
+            e.accUpdate(pN, e.iVfmul, [qN])
+            e.accUpdate(accN, e.iVfadd, [pN])
+            result = accN
+          elif fAcc:
             # (asgn acc (instr vfmla acc a b bits)) — in place, no copy
             e.b.openTag tid(AsgnTagId)
             e.b.addSymUse accN
@@ -1070,8 +1084,13 @@ proc emitSlot(e: var Emitter; byteOff: int) =
       let aN = vecEval(e, ma, fA)
       let bN = vecEval(e, mb, fB)
       let acc = e.accNames[ri][slot]
-      let op = e.iVfmla
-      e.accUpdate(acc, op, [aN, bN])
+      if e.twoAddress and (fA or fB):
+        # see `vecEval`'s fused multiply-add: multiply into the fresh load
+        let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
+        e.accUpdate(pN, e.iVfmul, [qN])
+        e.accUpdate(acc, e.iVfadd, [pN])
+      else:
+        e.accUpdate(acc, e.iVfmla, [aN, bN])
     else:
       var fT = false
       let tN = vecEval(e, t, fT)
@@ -1146,7 +1165,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
           plan.values.setLen plan.values.len - 1
 
   var e = Emitter(plan: plan, vf: 128 div plan.elemBits, bits: plan.elemBits,
-                  tempCounter: c.tempCounter,
+                  tempCounter: c.tempCounter, twoAddress: c.twoAddress,
                   iFldrq: "fldrq." & c.vecSuffix, iFstrq: "fstrq." & c.vecSuffix,
                   iVfadd: "vfadd." & c.vecSuffix, iVfsub: "vfsub." & c.vecSuffix,
                   iVfmul: "vfmul." & c.vecSuffix, iVfmla: "vfmla." & c.vecSuffix,
@@ -1474,11 +1493,11 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string) =
     dest.closeTag()                           # proc
 
 proc runVectorizer*(buf: var TokenBuf; vecSuffix: string;
-                    allowSub = true): bool =
+                    allowSub = true; twoAddress = false): bool =
   ## Vectorize every matching innermost loop of one proc body. Returns true
   ## when something was vectorized — the caller then appends the intrinsic
   ## declarations once per module via `addVecIntrinsicDecls`.
-  var ctx = createContext(addr buf, vecSuffix, allowSub)
+  var ctx = createContext(addr buf, vecSuffix, allowSub, twoAddress)
   var n = beginRead(buf)
   tr(ctx, n)
   if not ctx.patchset.isEmpty:

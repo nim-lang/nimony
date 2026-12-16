@@ -212,7 +212,8 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
     # the vectorizer's "same access" test, so its runtime disjointness guard
     # would compare `c` against itself and never pass.
     if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
-    if runVectorizer(buf, "vec." & suffix):
+    if runVectorizer(buf, "vec." & suffix,
+                     twoAddress = target.vecMode == vecSse):
       inc st.vectorized
   var f = Fixpoint()
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
