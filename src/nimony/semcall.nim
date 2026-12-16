@@ -1548,25 +1548,6 @@ proc hasGenericRoutine(n: Cursor): bool =
           result = true
         skip n
 
-proc trackOverflowFlag(c: var SemContext; dest: var TokenBuf; cs: CallState) =
-  ## Inside a `keepOverflowFlag` block (`c.ovfCall` is set): a resolved call marks
-  ## the flag as unreliable, a signed `+`/`-`/`*` resets it, and reading it while
-  ## marked is an error. Source order only: branch joins and loop back edges are
-  ## not modelled.
-  let n = readonlyCursorAt(dest, cs.beforeCall)
-  case n.exprKind
-  of CallKinds:
-    c.ovfCall = if cs.fnName != StrId(0): pool.strings[cs.fnName] else: "<call>"
-  of AddX, SubX, MulX:
-    if n.childCursor.typeKind == IntT: c.ovfCall = OvfClean
-  of OvfX:
-    if c.ovfCall != OvfClean:
-      let callee = c.ovfCall
-      dest.shrink cs.beforeCall
-      buildErr c, dest, cs.callNodeInfo, "`overflowFlag()` may not be read after a call to '" &
-        callee & "': the callee may leave the overflow flag at its own verdict"
-  else: discard
-
 proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
               lhsOrig: Cursor = default(Cursor)) =
   var cs = CallState(
@@ -1723,6 +1704,4 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     untypedCall c, dest, it, cs
   else:
     resolveOverloads c, dest, it, cs
-    if c.ovfCall.len > 0 and dest.len > cs.beforeCall:
-      trackOverflowFlag c, dest, cs
   assert cs.argsScopeClosed

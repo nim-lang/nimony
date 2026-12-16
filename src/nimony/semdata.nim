@@ -54,7 +54,6 @@ func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const
-  OvfClean* = "<clean>" ## `SemContext.ovfCall` inside a block with no call since the last signed op
   MaxNestedTemplates* = 100
   MaxInstantiationDepth* = 25
     ## limit for nested generic routine instantiations; polymorphic recursion
@@ -301,9 +300,6 @@ type
     canSelfExec*: bool
     inWhen*: int
     inUncheckedAccess*: int
-    ovfCall*: string ## `overflowFlag()` tracking: "" outside a `keepOverflowFlag`
-                     ## block, `OvfClean` inside it, else the name of the last call
-                     ## since the last signed `+`/`-`/`*` (reading the flag is then an error)
     templateInstCounter*: int
     instDepth*: int ## `depth` of the generic routine instance being checked
     commandLineArgs*: string # for IC we make nimony `exec` itself. Thus it is important

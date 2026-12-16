@@ -22,6 +22,9 @@
 ## - `inits` — journaled definite-assignment set (add/remove + undo).
 ## - `facts` — the `inferle.Facts` engine (already journaled).
 ## - `borrows` — the journaled set of borrows that may be active.
+## - `ovf` — inside a `{.keepOverflowFlag.}` block, a call that may have run
+##   since the last signed `+`, `-` or `*` (doc/language.md: `overflowFlag()`
+##   may not be read then).
 ##
 ## Control flow maps to the same operations the generic tracker documented:
 ## `gotoLabel`/`gotoReturn`/`gotoRaise`/`gotoContinue` record the state at a
@@ -30,8 +33,8 @@
 ## `mergeBranches` drive an `ite`; `takeRaise`/`mapStates` serve `try`/`finally`.
 ## Facts are joined by intersection at every confluence (weakest common bound —
 ## `inferle.merge`), matching the init-set's intersection join. Borrows are the
-## one *may* component: a borrow held on any incoming path is held, so they are
-## joined by union.
+## *may* components: a borrow held on any incoming path is held, so they are
+## joined by union; so is `ovf`: a call on any incoming path may have run.
 
 import std/[tables, hashes, sets]
 include ".." / lib / nifprelude   # SymId (and its `==`/`hash`), like the rest of nimony/
@@ -206,6 +209,32 @@ func setBorrowsTo(x: var Borrows; cp: int; target: seq[BorrowInfo]) =
     else: inc i
   for b in target: x.incl b
 
+# --------------------------------------------------------------- overflow flag
+
+type
+  OvfFlag* = object
+    ## The callee of a call that may have run since the last signed `+`, `-`
+    ## or `*`, which may have left the overflow flag at its own verdict; ""
+    ## when none did. Journaled: `journal` holds the values it replaced.
+    callee: string
+    journal: seq[string]
+
+func callee*(x: OvfFlag): string {.inline.} = x.callee
+
+func set*(x: var OvfFlag; callee: string) =
+  if x.callee != callee:
+    x.journal.add x.callee
+    x.callee = callee
+
+func checkpoint*(x: OvfFlag): int {.inline.} = x.journal.len
+
+func rollbackTo*(x: var OvfFlag; cp: int) =
+  while x.journal.len > cp:
+    x.callee = x.journal.pop()
+
+func joinOvf(a, b: string): string {.inline.} =
+  if a.len > 0: a else: b
+
 # --------------------------------------------------------------- facts helper
 
 proc setFactsTo(f: var Facts; cp: int; target: Facts) =
@@ -237,11 +266,13 @@ type
     inits*: Inits
     facts*: Facts
     borrows*: Borrows
+    ovf*: OvfFlag
 
   FlowCp* = object
     initsCp: int
     factsCp: int
     borrowsCp: int
+    ovfCp: int
 
   FlowSnap* = object
     ## A materialized state, stashed at a pending exit or held while the other
@@ -250,6 +281,7 @@ type
     inits: HashSet[SymId]
     facts: Facts
     borrows: seq[BorrowInfo]
+    ovf: string
 
 func initFlowState*(): FlowState =
   result = FlowState(inits: initInits(), facts: createFacts())
@@ -259,18 +291,20 @@ func initFlowState*(): FlowState =
 
 func checkpoint*(fs: FlowState): FlowCp {.inline.} =
   FlowCp(initsCp: fs.inits.checkpoint, factsCp: fs.facts.checkpoint,
-         borrowsCp: fs.borrows.checkpoint)
+         borrowsCp: fs.borrows.checkpoint, ovfCp: fs.ovf.checkpoint)
 
 func rollbackTo*(fs: var FlowState; cp: FlowCp) {.inline.} =
   fs.inits.rollbackTo cp.initsCp
   fs.facts.rollbackTo cp.factsCp
   fs.borrows.rollbackTo cp.borrowsCp
+  fs.ovf.rollbackTo cp.ovfCp
 
 func snapshot*(fs: FlowState): FlowSnap =
   FlowSnap(inits: fs.inits.snapshot, facts: snapshotFacts(fs.facts),
-           borrows: fs.borrows.snapshot)
+           borrows: fs.borrows.snapshot, ovf: fs.ovf.callee)
 
 func borrowsOf*(snap: FlowSnap): seq[BorrowInfo] {.inline.} = snap.borrows
+func ovfOf*(snap: FlowSnap): string {.inline.} = snap.ovf
 
 func inclInits*(fs: var FlowState; snap: FlowSnap) =
   ## Add `snap`'s inits to `fs` (journaled).
@@ -300,7 +334,7 @@ proc joinSnap*(a, b: FlowSnap): FlowSnap =
     for x in b.inits:
       if x in a.inits: inits.incl x
   FlowSnap(inits: inits, facts: join(a.facts, b.facts),
-           borrows: union(a.borrows, b.borrows))
+           borrows: union(a.borrows, b.borrows), ovf: joinOvf(a.ovf, b.ovf))
 
 proc setTo*(fs: var FlowState; cp: FlowCp; snap: FlowSnap) =
   ## Journaled `fs := snap`, rolled back to `cp` first so the diff stays small.
@@ -313,6 +347,8 @@ proc setTo*(fs: var FlowState; cp: FlowCp; snap: FlowSnap) =
     fs.inits.incl k
   setFactsTo(fs.facts, cp.factsCp, snap.facts)
   setBorrowsTo(fs.borrows, cp.borrowsCp, snap.borrows)
+  fs.ovf.rollbackTo cp.ovfCp
+  fs.ovf.set snap.ovf
 
 # --------------------------------------------------------------- the tracker
 
@@ -336,6 +372,7 @@ type
     thenInits: HashSet[SymId]         ## the then-branch's init *delta*
     thenFacts: Facts                  ## the then-branch's facts (if it lives)
     thenBorrows: seq[BorrowInfo]      ## the then-branch's borrows (if it lives)
+    thenOvf: string                   ## the then-branch's `ovf` (if it lives)
     thenDelta: seq[ExitJEntry]        ## the then-branch's net exit contributions
 
 func initFlowTracker*(): FlowTracker =
@@ -452,6 +489,7 @@ func commitThen*(tr: var FlowTracker; fs: var FlowState; b: var Branch) =
     b.thenInits = fs.inits.addedSince(b.cp.initsCp)
     b.thenFacts = snapshotFacts(fs.facts)
     b.thenBorrows = fs.borrows.snapshot
+    b.thenOvf = fs.ovf.callee
   # distinct exit keys the then-branch touched, with their post-then values
   b.thenDelta = @[]
   var seen = initHashSet[ExitKey[SymId]]()
@@ -489,6 +527,9 @@ proc mergeBranches*(tr: var FlowTracker; fs: var FlowState; b: Branch) =
       if k in b.thenInits: fs.inits.incl k
     setFactsTo(fs.facts, b.cp.factsCp, mergedFacts)
     fs.inclBorrows b.thenBorrows   # `fs` holds the else-branch's borrows
+    let mergedOvf = joinOvf(b.thenOvf, fs.ovf.callee)
+    fs.ovf.rollbackTo b.cp.ovfCp
+    fs.ovf.set mergedOvf
     tr.live = true
   elif b.thenLive:
     # else left; the post-`if` state is the then-branch's.
@@ -496,6 +537,7 @@ proc mergeBranches*(tr: var FlowTracker; fs: var FlowState; b: Branch) =
     for k in b.thenInits: fs.inits.incl k
     setFactsTo(fs.facts, b.cp.factsCp, b.thenFacts)
     setBorrowsTo(fs.borrows, b.cp.borrowsCp, b.thenBorrows)
+    fs.ovf.set b.thenOvf
     tr.live = true
   else:
     tr.live = elseLive   # `fs` already holds the else-branch state
@@ -507,3 +549,10 @@ func backEdgeBorrows*(tr: FlowTracker): seq[BorrowInfo] =
   let key = ExitKey[SymId](kind: ekContinue)
   if key in tr.exits: result = getOrDefault(tr.exits, key).borrows
   else: result = @[]
+
+func backEdgeOvf*(tr: FlowTracker): string =
+  ## The `ovf` that reaches the loop's back-edge: what the next iteration
+  ## starts with, joined with the loop's entry.
+  let key = ExitKey[SymId](kind: ekContinue)
+  if key in tr.exits: result = getOrDefault(tr.exits, key).ovf
+  else: result = ""

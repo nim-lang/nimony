@@ -167,6 +167,11 @@ type
     tr: FlowTracker                    # control flow: fall-through liveness +
                                        # per-exit state accumulation (journaled).
     procCanRaise: bool
+    inKeepOvf: bool                    # inside a `{.keepOverflowFlag.}` block:
+                                       # `flow.ovf` is tracked (`noteOvfCall`)
+    ovfCalls: int                      # the calls `noteOvfCall` saw, and the
+    ovfLast: string                    # last one's callee: what a `try`
+                                       # handler may be entered after
     inHook: bool                       # inside a `=destroy`/`=wasMoved`/… body:
                                        # hooks operate on raw, possibly
                                        # moved-from memory, so a `notnil` field
@@ -4419,6 +4424,48 @@ proc readTemps(c: var FirContext; n: Cursor) =
       readTemps c, r
       skip r
 
+# --- `overflowFlag()` ---
+#
+# Inside a `{.keepOverflowFlag.}` block `overflowFlag()` reports the last
+# signed `+`, `-` or `*`; a call may leave it at the verdict of an operation of
+# its own, depending on whether the callee is inlined (doc/language.md). So a
+# read is an error where, on some path, a call may have run since the last such
+# operation. `flow.ovf` holds that call; it is joined like a borrow: a call on
+# any incoming path counts. A hook the backend runs counts as a call
+# to it: a `=destroy` where a local dies, a `=copy` or `=sink` where a value
+# with hooks is stored.
+
+proc noteOvfCall(c: var FirContext; callee: string) =
+  if c.p.inKeepOvf and c.p.tr.live:
+    c.p.flow.ovf.set callee
+    inc c.p.ovfCalls
+    c.p.ovfLast = callee
+
+proc ovfCalledSince(c: FirContext; mark: int): string {.inline.} =
+  ## The last call `noteOvfCall` saw since `ovfCalls` was `mark`, if any.
+  if c.p.ovfCalls > mark: c.p.ovfLast else: ""
+
+proc hasHooks(c: var FirContext; typ: Cursor): bool {.inline.} =
+  not cursorIsNil(typ) and not isTrivial(c.lifter[], typ)
+
+proc noteOvfStore(c: var FirContext; typ, value: Cursor; isInit: bool) =
+  ## A store of a value of type `typ`, which runs a `=copy` for a location
+  ## (the backend may turn it into a move, which it cannot know yet) and,
+  ## when it overwrites a value, a `=sink`.
+  if c.p.inKeepOvf and c.p.tr.live and hasHooks(c, typ):
+    let v = c.peelExpr(value)
+    if v.isSymbol or v.exprKind in {DotX, DdotX, ArratX, TupatX, DerefX, HderefX}:
+      noteOvfCall c, "=copy"
+    elif not isInit:
+      noteOvfCall c, "=sink"
+
+proc checkOvfRead(c: var FirContext; n: Cursor) =
+  if c.p.inKeepOvf and c.p.tr.live and not c.rereading:
+    let callee = c.p.flow.ovf.callee
+    if callee.len > 0:
+      buildErr c, n.info, "`overflowFlag()` may not be read after a call to '" &
+        callee & "': the callee may leave the overflow flag at its own verdict"
+
 proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
   let start = pc
   case pc.kind
@@ -4480,9 +4527,19 @@ proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
         if not isCast:
           checkRangeAssign c, convType, pc
         traverseExpr c, pc, call
-    of AddX, SubX, MulX, NegX:
+    of AddX, SubX, MulX:
+      let op = pc
       pc.loopInto:
         traverseExpr c, pc, call
+      # the operation sets the flag after its operands ran
+      if c.p.inKeepOvf and c.p.tr.live and arithType(op.childCursor).typeKind == IntT:
+        c.p.flow.ovf.set ""
+    of NegX:
+      pc.loopInto:
+        traverseExpr c, pc, call
+    of OvfX:
+      checkOvfRead c, pc
+      skip pc
     of SuccX, PredX:
       let op = pc
       pc.loopInto:
@@ -4858,7 +4915,9 @@ proc analyseCall(c: var FirContext; n: var Cursor; call: var CallContext) =
         skip pragmas # params
         skip pragmas # return type
         isNoReturn = hasPragma(pragmas, NoreturnP)
+    let fn = n
     analyseCallArgs(c, n, call)
+    if c.p.inKeepOvf: noteOvfCall c, asNimCode(fn)
   if barrier and not c.rereading: forgetShared(c, named)
   if isNoReturn:
     c.p.tr.live = false
@@ -5355,6 +5414,7 @@ proc traverseAsgn(c: var FirContext; n: var Cursor; call: var CallContext) =
   skip value
   let valueStart = value
   traverseExpr c, value, call
+  if c.p.inKeepOvf: noteOvfStore c, storeTargetType(c, n), valueStart, false
   let temps = c.p.lentTemps
   checkMovedOut c, valueStart, "moved", temps, false
   storeValue c, n, valueStart, normalizedArith(c, valueStart), valueStart, call
@@ -6007,7 +6067,14 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   var demoted = initHashSet[VarId]()
   var added: seq[VarId] = @[]   # this loop's own `assumedSteps`, undone after
   var cp = base
+  # A call before the back-edge may have run before the head too
+  # (`overflowFlag()`): found after a round, the round is analysed again with
+  # it in force from the head on. `flow.ovf` only grows, so this happens once.
+  var ovfAtHead = ""
   while true:
+    if ovfAtHead.len > 0 and c.p.flow.ovf.callee.len == 0:
+      c.p.flow.ovf.set ovfAtHead
+    let headOvf = c.p.flow.ovf.callee
     # Before the checkpoint, not after: the rollback below restores the state
     # the checkpoint captured, so an invalidation made after it would be undone
     # and the stale fact would be back in force *after* the loop — which is
@@ -6039,6 +6106,9 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
         demoted.incl v
         broken = true
     added.setLen 0
+    if c.p.inKeepOvf and headOvf.len == 0:
+      ovfAtHead = backEdgeOvf(c.p.tr)
+      if ovfAtHead.len > 0: broken = true
     if not broken: break
     # A step an assumption rests on may wrap: undo the round, try again.
     c.brokenSteps.clear()
@@ -6344,17 +6414,19 @@ proc scanWrites(c: var FirContext; n: Cursor; w: var LoopWrites) =
   for v in written: w.kinds[v] = ivUnknown
 
 proc enterAfterRaise(c: var FirContext; cp: FlowCp; live: bool; w: LoopWrites;
-                     borrows: seq[BorrowInfo]) =
+                     borrows: seq[BorrowInfo]; ovf: string) =
   ## The state a raise in a `try` hands its `except` or `fin`. A raise can
   ## leave at any point of the code before the handler, at a call to a
   ## `.raises` routine as much as at a `raise`, and no edge of the Final IR
   ## stands for the call. So what is known there is the pre-`try` state
   ## without what that code may change (`w`, its writes and barriers), the
   ## pre-`try` inits (the code only adds to them), and the borrows it may hold.
+  ## `ovf` is the last call that code made, if it made one (`noteOvfCall`).
   c.p.flow.rollbackTo cp
   c.p.tr.live = live
   forgetWrites(c, w)
   c.p.flow.inclBorrows borrows
+  if ovf.len > 0 and c.p.flow.ovf.callee.len == 0: c.p.flow.ovf.set ovf
 
 proc traverseTry(c: var FirContext; n: var Cursor) =
   ## `(try body (except ...)* (fin ...)?)`. A handler is entered as
@@ -6383,7 +6455,9 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
     scanWrites(c, fin, wFin)
     c.p.fins.add wFin
 
+  let ovfMark = c.p.ovfCalls
   traverseStmt c, n, call # try body
+  let bodyOvf = ovfCalledSince(c, ovfMark)
   # A handler may run after any point of the body, so it starts with what was
   # borrowed before the `try` or is borrowed where the body ended.
   var bodyBorrows: seq[BorrowInfo] = @[]
@@ -6408,7 +6482,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
           c.typeCache.registerLocal(local.name.symId, n.symKind, local.typ)
           boundExc = local.name.symId
         skip n
-      enterAfterRaise(c, cp, baseLive, w, bodyBorrows)
+      enterAfterRaise(c, cp, baseLive, w, bodyBorrows, bodyOvf)
       # The bound exception value is initialized *in the handler* — mark it after
       # resetting to the pre-try state, which would otherwise discard the init.
       if boundExc != NoSymId:
@@ -6435,7 +6509,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
       e[1] = snapshot(c.p.flow)
       c.p.flow.rollbackTo here
     restoreExits(c.p.tr, taken)
-    enterAfterRaise(c, cp, baseLive, wAll, bodyBorrows)
+    enterAfterRaise(c, cp, baseLive, wAll, bodyBorrows, ovfCalledSince(c, ovfMark))
     if haveEntry: c.p.flow.inclInits entry
     # An exit's borrows end with the scopes it leaves.
     if haveMerged: c.p.flow.inclBorrows borrowsOf(merged)
@@ -6543,6 +6617,8 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
   if not n.isDotToken:
     checkRangeAssign c, localType, n
   traverseExpr c, n, call
+  if not initStart.isDotToken and not isInline:
+    noteOvfStore c, localType, initStart, true
   if not initStart.isDotToken:
     let temps = c.p.lentTemps
     checkMovedOut c, initStart, "moved", temps, false
@@ -6764,11 +6840,19 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
 
 proc traversePragmaBlock(c: var FirContext; n: var Cursor; call: var CallContext) =
   let oldAssumeSync = c.assumeSync
+  let oldKeepOvf = c.p.inKeepOvf
   n.into:
     if hasCastAssumeSync(n): c.assumeSync = true
+    if not oldKeepOvf and hasPragma(n, KeepOverflowFlagP):
+      # no call before the block counts: no operation of it ran yet
+      c.p.inKeepOvf = true
+      c.p.flow.ovf.set ""
     skip n # pragmas
     while n.hasMore:
       traverseStmt c, n, call
+  if c.p.inKeepOvf and not oldKeepOvf:
+    c.p.flow.ovf.set ""
+  c.p.inKeepOvf = oldKeepOvf
   c.assumeSync = oldAssumeSync
 
 proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
@@ -6824,7 +6908,12 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
       var m = n
       while m.hasMore:
         let s = extractSymId(m)
-        if s != NoSymId: dying.add s
+        if s != NoSymId:
+          dying.add s
+          if c.p.inKeepOvf:
+            let li = getLocalInfo(c.typeCache, s)
+            if li.kind in {VarY, LetY} and hasHooks(c, li.typ):
+              noteOvfCall c, "=destroy"
         skip m
       var escaping: seq[BorrowInfo] = @[]
       for b in c.p.flow.borrows:

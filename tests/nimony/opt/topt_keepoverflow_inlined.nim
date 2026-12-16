@@ -51,4 +51,26 @@ proc callThenOp(big, k: int): int =
 
 echo callThenOp(0x4000_0000_0000_0000, 4)
 
+# The arm that calls leaves, or both arms operate after their calls; a loop
+# operates after its call before going round: every path to the read ends in
+# an operation.
+proc pathsEndInOp(big, k: int; c: bool): int =
+  {.keepOverflowFlag.}:
+    var a = big * k
+    if c:
+      return addChecked(a, 1)
+    if k > 2:
+      a = addChecked(a, 1) * k
+    else:
+      a = addChecked(1, 1) + k
+    result = 0
+    var i = 0
+    while i < 2:
+      if overflowFlag(): result += 1000
+      a = addChecked(i, 1) * k
+      inc i
+    if overflowFlag(): result += 1
+
+echo pathsEndInOp(0x4000_0000_0000_0000, 4, false)
+
 main()

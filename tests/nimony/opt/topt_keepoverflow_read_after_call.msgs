@@ -1,1 +1,6 @@
-tests/nimony/opt/topt_keepoverflow_read_after_call.nim(16, 20) Error: `overflowFlag()` may not be read after a call to 'addChk': the callee may leave the overflow flag at its own verdict
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(17, 20) Error: `overflowFlag()` may not be read after a call to 'addChk': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(26, 20) Error: `overflowFlag()` may not be read after a call to 'addChk': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(35, 22) Error: `overflowFlag()` may not be read after a call to 'addChk': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(47, 22) Error: `overflowFlag()` may not be read after a call to 'addChk': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(56, 20) Error: `overflowFlag()` may not be read after a call to '=destroy': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
+tests/nimony/opt/topt_keepoverflow_read_after_call.nim(64, 20) Error: `overflowFlag()` may not be read after a call to '=copy': the callee may leave the overflow flag at its own verdict [pass --verbose for the Final IR]
