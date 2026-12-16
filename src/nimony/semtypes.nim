@@ -624,13 +624,6 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   var paramCount = 0
   var argCount = 0
   var m = createMatch(addr c)
-  let usedTypevarsInitial = c.usedTypevars
-  # a generic type the enclosing generic's body declares (`H` of `H[int]`) is
-  # one per instance, as a typevar is (see `semTypeSym`). Checked here: a
-  # count started before the head would also take the typevars of a forward
-  # generic's declaration, checked while the head is resolved.
-  if ok and c.inGenericDefinition > 0 and isLocalDecl(c, headId):
-    inc c.usedTypevars
   let beforeArgs = dest.len
   var argErr = ""
   var argErrInfo = info
@@ -666,7 +659,9 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # a head without generic parameters gives its arguments no meaning:
       # checking them would only report errors in them, or instantiate
       skip n
-  let isConcrete = usedTypevarsInitial == c.usedTypevars # no generic params were used
+  # the head and the arguments as checked: built here only if no instance can
+  # give them another value
+  let isConcrete = not variesPerInstance(c, dest, headPos)
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n

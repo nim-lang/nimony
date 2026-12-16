@@ -295,7 +295,6 @@ type
     moduleFlags*: set[ModuleFlag]
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
-    usedTypevars*: int
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int

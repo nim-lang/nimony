@@ -663,6 +663,23 @@ proc fetchSym*(c: var SemContext; s: SymId): Sym =
   else:
     result = Sym(kind: NoSym, name: s, pos: InvalidPos)
 
+proc variesPerInstance(c: var SemContext; s: SymId): bool =
+  ## `s` is a typevar, or a type declared in a generic's body, which every
+  ## instance or template expansion declares its own copy of (`renameAhead`).
+  ## `T.Obj` of a `ref object` counts as `T`: only `T` is in a scope.
+  let s = c.refObjOwners.getOrDefault(s, s)
+  let kind = fetchSym(c, s).kind
+  result = isTypevarLike(kind) or
+    (kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s))
+
+proc variesPerInstance(c: var SemContext; buf: TokenBuf; first: int): bool =
+  ## A symbol of `buf` from `first` on varies per instance: a type built from
+  ## them must be built by the instance, not once for the generic.
+  for i in first ..< buf.len:
+    if buf[i].kind == Symbol and variesPerInstance(c, readonlyCursorAt(buf, i).symId):
+      return true
+  result = false
+
 func isTailStmt(n: Cursor): bool =
   ## `n` is the list's last son, or the first of the `(type ...)` statements
   ## that end it: a local type section is checked as a whole
@@ -1853,21 +1870,10 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
   if s.kind in {TypeY, TypevarY}:
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
-    if s.kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s.name):
-      # The typevar count below is not enough for a type the generic's body
-      # declares. An invocation (`seq[B]`, `semInvokeImpl`) counts only the
-      # lookups its own arguments make, and there `B` is a plain type symbol:
-      # the `T` of `B = object t: T` was looked up and counted earlier, while
-      # `B`'s type section was checked. And `B` may use no typevar at all
-      # (`E = enum ea, eb`; a checked template's body has none to use), yet
-      # every instance or expansion declares its own copy (`renameAhead`). So
-      # count `B` as a typevar use: the instance builds `seq[B]` from its own
-      # `B`, instead of a `seq[B]` built once here naming a `B` it lacks.
-      inc c.usedTypevars
     if s.kind == TypevarY:
-      # likely was not magic
-      # maybe substitution performed here?
-      inc c.usedTypevars
+      # likely was not magic; an invocation naming it is built per instance
+      # (`variesPerInstance`)
+      discard
     elif wasMagic:
       c.expanded.addSymUse s.name, info
       # was magic symbol, may be typeclass, otherwise nothing to do
@@ -2354,11 +2360,6 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
     it.typ = call.typ
     it.kind = call.kind
   else:
-    if s.kind == StaticTypevarY:
-      # a *value* generic parameter: it is an ordinary value whose type is the
-      # declared element type (the local-symbol path below), but its use marks
-      # the enclosing construct as generic, exactly like an ordinary typevar
-      inc c.usedTypevars
     let res = declToCursor(c, dest, s)
     if KeepMagics notin flags:
       # Released before `maybeInlineMagic` rewrites `dest`: a temporary cursor
