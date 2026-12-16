@@ -1212,17 +1212,10 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
   if plan.hasStore: countDerefs(e, plan.storeSrc)
   for r in plan.reductions: countDerefs(e, r.treeCur)
 
-  let okName = e.freshName("ok")
 
   e.b.openTag tid(StmtsTagId)
   let info = rawLineInfo(d.guard)
   if info.isValid: e.b.appendLineInfo info
-
-  # ── vecok = false ──
-  e.b.addVarDeclHead okName
-  e.b.addBoolType()
-  e.b.addBoolLit(false)
-  e.b.closeTag()                              # var
 
   # ── the versioning block ──
   # Everything inside lives in a `(scope …)`: the lo/hi/worst-case index
@@ -1235,59 +1228,45 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
   e.b.openTag tid(StmtsTagId)
   e.b.openTag tid(ScopeTagId)
 
-  # runtime disjointness of every loading access point vs the store's — a
-  # pure reduction has no store, so nothing to check (its accumulators live
-  # in registers; `accSafeLocal` proved memory cannot observe them)
-  var djNames: seq[string] = @[]
-  for k in 0 ..< e.ptrs.len:
-    if e.storePtr >= 0 and k != e.storePtr and e.ptrs[k].hasLoad:
-      # dj = &A[hi] <= &S[lo];  if not dj: dj = &S[hi] <= &A[lo] — the ranges
-      # are [inv+iv, inv+n); every address is an inlined expression.
-      let dj = e.freshName("dj")
-      djNames.add dj
-      let kIdx = e.ptrs[k].idx
-      let sIdx = e.ptrs[e.storePtr].idx
-      let kBase = e.ptrs[k].baseCur
-      let sBase = e.ptrs[e.storePtr].baseCur
-      e.b.addVarDeclHead dj
-      e.b.addBoolType()
-      e.b.addCmpAddrs(plan, kBase, kIdx, tailBound, sBase, sIdx, tailIv)
-      e.b.closeTag()                          # var
-      e.b.openTag tid(IfTagId)
-      e.b.openTag tid(ElifTagId)
-      e.b.openTag tid(NotTagId)
-      e.b.addSymUse dj
-      e.b.closeTag()
-      e.b.openTag tid(StmtsTagId)
-      e.b.openTag tid(AsgnTagId)
-      e.b.addSymUse dj
-      e.b.addCmpAddrs(plan, sBase, sIdx, tailBound, kBase, kIdx, tailIv)
-      e.b.closeTag()                          # asgn
-      e.b.closeTag()                          # stmts
-      e.b.closeTag()                          # elif
-      e.b.closeTag()                          # if
-
-  # the hoisted guards' worst-case conditions, one nested `if` per condition
+  # the hoisted guards' worst-case conditions, one nested `if` per condition,
+  # then the runtime disjointness of every loading access point vs the
+  # store's — a pure reduction has no store, so nothing to check (its
+  # accumulators live in registers; `accSafeLocal` proved memory cannot
+  # observe them)
   type CondSpec = object
     isDj: bool
     kind: GuardKind
-    gv: string              # dj bool name (isDj)
+    djPtr: int              # the loading access point (isDj)
     gidx: int               # guard's index slot (not isDj)
     lenCur: Cursor
   var conds: seq[CondSpec] = @[]
   for g in plan.guards:
     conds.add CondSpec(isDj: false, kind: g.kind, gidx: g.idx, lenCur: g.lenCur)
-  for dj in djNames:
-    conds.add CondSpec(isDj: true, gv: dj)
-
-  # the nested chain: if C1: if C2: … vecok = true. Every worst-case index is
-  # an inlined expression: `lt` guards peak at the last covered iteration
-  # (index = inv + (n-1)), `le 0` guards at the first (index = inv + iv).
+  for k in 0 ..< e.ptrs.len:
+    if e.storePtr >= 0 and k != e.storePtr and e.ptrs[k].hasLoad:
+      conds.add CondSpec(isDj: true, djPtr: k)
+  # The nested chain `if C1: if C2: … <vector code>`, entered only when every
+  # condition holds — no flag: a `bool` local per check (and one for the
+  # verdict) used to hold a register across the whole check, and in a deep
+  # nest (mmTiled64) they were spilled and reloaded on every entry. Every
+  # worst-case index is an inlined expression: `lt` guards peak at the last
+  # covered iteration (index = inv + (n-1)), `le 0` guards at the first
+  # (index = inv + iv).
   for spec in conds:
     e.b.openTag tid(IfTagId)
     e.b.openTag tid(ElifTagId)
     if spec.isDj:
-      e.b.addSymUse spec.gv
+      # &A[hi] <= &S[lo]  or  &S[hi] <= &A[lo] — the ranges are [inv+iv,
+      # inv+n); every address is an inlined expression.
+      let k = spec.djPtr
+      let kIdx = e.ptrs[k].idx
+      let sIdx = e.ptrs[e.storePtr].idx
+      let kBase = e.ptrs[k].baseCur
+      let sBase = e.ptrs[e.storePtr].baseCur
+      e.b.openTag tid(OrTagId)
+      e.b.addCmpAddrs(plan, kBase, kIdx, tailBound, sBase, sIdx, tailIv)
+      e.b.addCmpAddrs(plan, sBase, sIdx, tailBound, kBase, kIdx, tailIv)
+      e.b.closeTag()
     elif spec.kind == gLtLen:
       e.b.openTag tid(LtTagId)
       e.b.addIdxExpr(plan.indexes[spec.gidx], plan, tailBoundMinus1)
@@ -1299,25 +1278,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
       e.b.addIdxExpr(plan.indexes[spec.gidx], plan, tailIv)
       e.b.closeTag()
     e.b.openTag tid(StmtsTagId)
-  e.b.openTag tid(AsgnTagId)
-  e.b.addSymUse okName
-  e.b.addBoolLit(true)
-  e.b.closeTag()
-  for spec in conds:
-    e.b.closeTag()                            # stmts
-    e.b.closeTag()                            # elif
-    e.b.closeTag()                            # if
-
-  e.b.closeTag()                              # scope
-  e.b.closeTag()                              # stmts (versioning block)
-  e.b.closeTag()                              # elif
-  e.b.closeTag()                              # if (runnable check)
-
-  # ── if vecok: preamble + vector loop ──
-  e.b.openTag tid(IfTagId)
-  e.b.openTag tid(ElifTagId)
-  e.b.addSymUse okName
-  e.b.openTag tid(StmtsTagId)
+  # ── every check passed: preamble + vector loop ──
   e.b.openTag tid(ScopeTagId)
 
   # running pointers, their entry index inlined
@@ -1402,10 +1363,15 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
     e.b.addSymUse e.iVzeroupper
     e.b.closeTag()
 
+  e.b.closeTag()                              # scope (vector code)
+  for spec in conds:
+    e.b.closeTag()                            # stmts
+    e.b.closeTag()                            # elif
+    e.b.closeTag()                            # if
   e.b.closeTag()                              # scope
-  e.b.closeTag()                              # stmts (vecok branch)
+  e.b.closeTag()                              # stmts (versioning block)
   e.b.closeTag()                              # elif
-  e.b.closeTag()                              # if vecok
+  e.b.closeTag()                              # if (runnable check)
 
   # the original loop: remainder + fallback, untouched. It tests at its end,
   # so it is guarded again, by its own back-edge test: the original guard may
@@ -1593,7 +1559,7 @@ when isMainModule:
     doAssert s.count("(instr fldrq.vec.M") == 6, s
     doAssert s.count("(instr fstrq.vec.M") == 3, s
     # the disjointness check exists (b vs a ranges)
-    doAssert s.contains("vec.dj."), s
+    doAssert s.contains("(or"), s
 
   block axpy_avx2:
     # the same axpy on the 256-bit rows (`--cpu:x86v3`): 4 doubles a vector,
@@ -1642,7 +1608,7 @@ when isMainModule:
     doAssert runVectorizer(buf, "vec.M")
     let s = toString(buf)
     doAssert s.contains("(instr vfmla.vec.M"), s
-    doAssert s.contains("vec.dj."), s
+    doAssert s.contains("(or"), s
 
   block store_of_literal:
     # the zeroing loop: c[i] = 0.0
@@ -1683,7 +1649,7 @@ when isMainModule:
     doAssert s.contains("(instr vaddv.vec.M"), s
     doAssert s.contains("(instr vdup.vec.M"), "zero-lane start expected: " & s
     doAssert not s.contains("fstrq"), "no store expected: " & s
-    doAssert not s.contains("vec.dj."), "no disjointness check expected: " & s
+    doAssert not s.contains("(or"), "no disjointness check expected: " & s
     # 1 load per slot + 2 partial sums fits the pool → unrolled main loop +
     # single-width mid-remainder + the scalar original
     doAssert s.count("(while") == 2 and s.count("(loop") == 1, s
