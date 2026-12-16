@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 1498             )
+(.indexat 1459             )
 (stmts@,2,tests/nimony/nosystem/tforloop.nim
  (type@2,1 :int.0.
   (i 64).
@@ -69,8 +69,7 @@
    (let :mycounter.0 . .
     (i@C,~B 64).))
   (scope
-   (let :`x.0 . .
-    (i@C,~B 64)mycounter.0@6,1)
+   (stmts)
    (continue .)))
  (lab@4,F :´lx.0)
  (comment@G,4 int.0. int.0. int.0.~3 int.0.@,1 int.0.@,1 int.0.~3,1 int.0.@1,3 int.0.@1,3 bool.0.~3,3 int.0.@7,5 int.0.@7,5 int.0.~3,5))(.index@,2,tests/nimony/nosystem/tforloop.nim

@@ -159,10 +159,7 @@ proc isPureLocation(n: Cursor): bool =
   ## no effect. Binding it to a value temp would only make the duplifier copy
   ## the location and destroy the copy.
   var n = n
-  while true:
-    case n.exprKind
-    of HderefX, DotX, TupatX: inc n
-    else: break
+  while n.exprKind in {HderefX, DotX, TupatX}: inc n
   result = n.kind == Symbol
 
 proc trExprInto(c: var Context; dest: var TokenBuf; n: var Cursor; v: SymId) =
@@ -1415,8 +1412,8 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
         if tar.t.len > 0 and isPureLocation(beginRead(tar.t)):
           # e.g. the `(hderef tmp)` of a discarded `var T` call: its effects
           # are already emitted, and a `let` temp would be a full copy.
-          dest.copyIntoKind DiscardS, info:
-            dest.addTarget tar
+          dest.addParLe StmtsS, info
+          dest.addParRi()
         else:
           # we must bind the result to a temporary variable!
           let tmp = pool.symId(tempSymName(c))
