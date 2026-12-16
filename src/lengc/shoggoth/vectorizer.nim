@@ -1016,8 +1016,10 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
             #   (asgn p (instr vfmul p q bits)) (asgn acc (instr vfadd acc p bits))
             # Same two roundings, same value: IEEE multiplication commutes.
             let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
-            e.accUpdate(pN, e.iVfmul, [qN])
-            e.accUpdate(accN, e.iVfadd, [pN])
+            let iVfmulOp = e.iVfmul   # not `e.iVfmul` itself: it would alias `var e`
+            e.accUpdate(pN, iVfmulOp, [qN])
+            let iVfaddOp = e.iVfadd   # not `e.iVfadd` itself: it would alias `var e`
+            e.accUpdate(accN, iVfaddOp, [pN])
             result = accN
           elif fAcc:
             # (asgn acc (instr vfmla acc a b bits)) — in place, no copy
@@ -1100,10 +1102,13 @@ proc emitSlot(e: var Emitter; byteOff: int) =
       if e.twoAddress and (fA or fB):
         # see `vecEval`'s fused multiply-add: multiply into the fresh load
         let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
-        e.accUpdate(pN, e.iVfmul, [qN])
-        e.accUpdate(acc, e.iVfadd, [pN])
+        let iVfmulOp = e.iVfmul   # not `e.iVfmul` itself: it would alias `var e`
+        e.accUpdate(pN, iVfmulOp, [qN])
+        let iVfaddOp = e.iVfadd   # not `e.iVfadd` itself: it would alias `var e`
+        e.accUpdate(acc, iVfaddOp, [pN])
       else:
-        e.accUpdate(acc, e.iVfmla, [aN, bN])
+        let iVfmlaOp = e.iVfmla   # not `e.iVfmla` itself: it would alias `var e`
+        e.accUpdate(acc, iVfmlaOp, [aN, bN])
     else:
       var fT = false
       let tN = vecEval(e, t, fT)
