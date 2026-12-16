@@ -162,6 +162,19 @@ proc isPureLocation(n: Cursor): bool =
   while n.exprKind in {HderefX, DotX, TupatX}: inc n
   result = n.kind == Symbol
 
+proc discardsReference(c: var Context; n: Cursor; call: var Cursor): bool =
+  ## `n` is a path (`f(x)[]`, `f(x)[].f`) into the `var T`/`lent T` result of a
+  ## call: discarding it drops a reference, so only the call itself has to run.
+  ## Binding the call to a temp instead would leave a borrow of its arguments
+  ## that nothing ever reads, which the borrow checker keeps alive.
+  ## A raising call is left out: the eraiser only knows it as an operand and
+  ## leaves its value projection behind when it stands alone as a statement.
+  var r = n
+  while r.exprKind in {HderefX, DotX, TupatX}: inc r
+  result = r.exprKind in CallKinds and getType(c, r).typeKind in {MutT, LentT} and
+    not procHasPragma(getType(c.typeCache, r.childCursor, {SkipAliases}), RaisesP)
+  if result: call = r
+
 proc trExprInto(c: var Context; dest: var TokenBuf; n: var Cursor; v: SymId) =
   var tar = initTarget(IsEmpty)
   let typ = getType(c, n)
@@ -1404,25 +1417,32 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.copyIntoKind DiscardS, head.info:
           dest.takeTree n
       else:
-        let typ = getType(c, n)
-        var tar = initTarget(IsBound)
-        trExpr c, dest, n, tar
-        let info = n.endInfo # the discard operand is consumed: `n` is at
-                             # the (possibly elided) close
-        if tar.t.len > 0 and isPureLocation(beginRead(tar.t)):
-          # e.g. the `(hderef tmp)` of a discarded `var T` call: its effects
-          # are already emitted, and a `let` temp would be a full copy.
-          dest.addParLe StmtsS, info
-          dest.addParRi()
+        var call = n
+        if discardsReference(c, n, call):
+          # Dropping the reference a `var T`/`lent T` call returned: run the
+          # call for its effects. No temp owns or borrows anything afterwards.
+          trStmtCall c, dest, call
+          skip n
         else:
-          # we must bind the result to a temporary variable!
-          let tmp = pool.symId(tempSymName(c))
-          dest.addParLe LetS, info
-          dest.addSymDef tmp, info
-          dest.addEmpty2 info # no export marker, no pragmas
-          dest.copyTree typ
-          dest.addTarget tar
-          dest.addParRi()
+          let typ = getType(c, n)
+          var tar = initTarget(IsBound)
+          trExpr c, dest, n, tar
+          let info = n.endInfo # the discard operand is consumed: `n` is at
+                               # the (possibly elided) close
+          if tar.t.len > 0 and isPureLocation(beginRead(tar.t)):
+            # `discard x.f`: nothing to evaluate, and a `let` temp would be a
+            # full copy.
+            dest.addParLe StmtsS, info
+            dest.addParRi()
+          else:
+            # we must bind the result to a temporary variable!
+            let tmp = pool.symId(tempSymName(c))
+            dest.addParLe LetS, info
+            dest.addSymDef tmp, info
+            dest.addEmpty2 info # no export marker, no pragmas
+            dest.copyTree typ
+            dest.addTarget tar
+            dest.addParRi()
 
   of WhileS:
     trWhile c, dest, n
