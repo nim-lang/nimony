@@ -149,8 +149,13 @@ The following floating-point types are pre-defined:
 | `float64` | 64 bits | IEEE 754 double precision | `'f64` | 64-bit floating-point number |
 
 
-Automatic type conversion in expressions with different kinds of floating-point
-types is performed: See [Convertible relation] for further details. Arithmetic
+A `float32` value converts automatically to `float64`, but a `float64` value
+does not convert to `float32`, as that can lose precision: write `float32(x)`,
+or enable the `lenientFloats` feature (see [Feature pragma](#feature-pragma)).
+A float literal is the exception: it converts to `float32` when its value is
+within `float32`'s range, so `let x: float32 = 6.28` compiles while
+`let x: float32 = c` with a `float64` constant `c` does not. See
+[Convertible relation] for further details. Arithmetic
 performed on floating-point types follows the IEEE standard. Integer types are
 not converted to floating-point types automatically and vice versa.
 
@@ -1202,6 +1207,8 @@ algorithm returns true:
     if isIntLiteral(a):
       return b in {int8, int16, int32, int64, int, uint, uint8, uint16,
                    uint32, uint64, float32, float64}
+    if isFloatLiteral(a):
+      return b == float64 or (b == float32 and abs(a) <= high(float32))
     case a.kind
     of int:     result = b in {int32, int64}
     of int8:    result = b in {int16, int32, int64, int}
@@ -1212,7 +1219,7 @@ algorithm returns true:
     of uint16:  result = b in {uint32, uint64}
     of uint32:  result = b in {uint64}
     of float32: result = b in {float64}
-    of float64: result = b in {float32}
+    of float64: result = b == float32 and lenientFloats in features
     of seq:
       result = b == openArray and typeEquals(a.baseType, b.baseType)
     of array:
