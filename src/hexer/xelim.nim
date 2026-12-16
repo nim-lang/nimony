@@ -153,6 +153,18 @@ proc declareTempBool(c: var Context; dest: var TokenBuf; info: NifLineInfo): Sym
 proc addTarget(dest: var TokenBuf; tar: Target) =
   dest.copyTree tar.t
 
+proc isPureLocation(n: Cursor): bool =
+  ## A path into existing storage that cannot fail (`x`, `x.f`, `x[]` of a
+  ## `var` view): it neither creates nor owns a value and evaluating it has
+  ## no effect. Binding it to a value temp would only make the duplifier copy
+  ## the location and destroy the copy.
+  var n = n
+  while true:
+    case n.exprKind
+    of HderefX, DotX, TupatX: inc n
+    else: break
+  result = n.kind == Symbol
+
 proc trExprInto(c: var Context; dest: var TokenBuf; n: var Cursor; v: SymId) =
   var tar = initTarget(IsEmpty)
   let typ = getType(c, n)
@@ -1398,16 +1410,22 @@ proc trStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
         let typ = getType(c, n)
         var tar = initTarget(IsBound)
         trExpr c, dest, n, tar
-        # we must bind the result to a temporary variable!
-        let tmp = pool.symId(tempSymName(c))
         let info = n.endInfo # the discard operand is consumed: `n` is at
                              # the (possibly elided) close
-        dest.addParLe LetS, info
-        dest.addSymDef tmp, info
-        dest.addEmpty2 info # no export marker, no pragmas
-        dest.copyTree typ
-        dest.addTarget tar
-        dest.addParRi()
+        if tar.t.len > 0 and isPureLocation(beginRead(tar.t)):
+          # e.g. the `(hderef tmp)` of a discarded `var T` call: its effects
+          # are already emitted, and a `let` temp would be a full copy.
+          dest.copyIntoKind DiscardS, info:
+            dest.addTarget tar
+        else:
+          # we must bind the result to a temporary variable!
+          let tmp = pool.symId(tempSymName(c))
+          dest.addParLe LetS, info
+          dest.addSymDef tmp, info
+          dest.addEmpty2 info # no export marker, no pragmas
+          dest.copyTree typ
+          dest.addTarget tar
+          dest.addParRi()
 
   of WhileS:
     trWhile c, dest, n
