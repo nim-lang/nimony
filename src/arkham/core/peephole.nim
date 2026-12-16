@@ -221,6 +221,9 @@ proc matchArithZero(c: Cursor; dst: var Cursor; rhs: var Cursor;
   isSub = t == SubTagId
   var cmp = c
   skip cmp
+  # `skip` past the end of the sibling list lands on the parent's next node
+  # with `rem == 0`; the compare must be a real sibling, not that.
+  if not cmp.hasMore: return false
   cmpZero(cmp, dst.symId)
 
 type
@@ -288,6 +291,7 @@ proc foldSiblingFlags(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
   var br = c
   skip br                 # the compare
   skip br                 # the branch
+  if not br.hasMore: return false   # the compare was the list's last sibling
   var after = br
   skip after
   var fold = FlagFold(dst: c, rhs: c)
