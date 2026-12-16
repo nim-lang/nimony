@@ -897,6 +897,24 @@ proc arkhamPtrCmpTests() =
       inc checked
   echo checked, " / ", checked, " arkham pointer-compare signedness checks successful"
 
+proc arkhamFlagFuseTests() =
+  ## `tests/arkham/downcount.c.nif`: the loop's `(sub i 1) (cmp i 0) (bne)` must
+  ## come out as `(subs3 i i 1)` + `(bne)`. The run's exit code cannot tell the
+  ## two apart — both compute the same counter and branch on the same Z — so the
+  ## emitted asm is the oracle here.
+  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
+  let workDir = "tests" / "arkham" / "nimcache"
+  createDir workDir
+  let asmNif = workDir / "downcount_a64.asm.nif"
+  exec quoteShell(arkham) & " -a:linux_arm64 -o:" & quoteShell(asmNif) & " " &
+       quoteShell("tests" / "arkham" / "downcount.c.nif")
+  let text = readFile(asmNif)
+  if "(subs3" notin text:
+    quit "FAILURE downcount: the compare was not folded into the arithmetic\n" & text
+  if "(cmp" in text:
+    quit "FAILURE downcount: a compare is still emitted\n" & text
+  echo "1 / 1 arkham flag-fusion checks successful"
+
 proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
                  runner = ""; label = "") =
   ## Each `tests/arkham/*.c.nif` is hand-written Leng: arkham generates asm-NIF,
@@ -3085,6 +3103,9 @@ when (defined(linux) and defined(amd64)) or (defined(macosx) and defined(arm64))
 # message — so they need the target, not a host that runs it.
 when defined(linux):
   arkhamRejectionTests(("bin" / "arkham").addFileExt(ExeExt))
+  # Codegen-only like the rejections above: asserts the flag fold FIRED, which
+  # the downcount run's exit code cannot show.
+  arkhamFlagFuseTests()
 
 when defined(linux) and defined(amd64):
   # The debug-info check runs on the x86-64 host binaries `arkhamTests` just

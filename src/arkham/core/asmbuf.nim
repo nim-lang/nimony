@@ -228,5 +228,5 @@ proc render*(a: var AsmBuf; dottedSuffix = ""): string =
   ## emitters produce rather than the intentions behind them (see peephole.nim).
   ## `-d:arkhamNoPeephole` turns it off for a bisect.
   when not defined(arkhamNoPeephole):
-    discard peephole(a.buf, a.immAnyDest)
+    discard peephole(a.buf, Cfg(immAnyDest: a.immAnyDest, fuseFlags: a.arch == "a64"))
   toModuleString(a.buf, dottedSuffix)
