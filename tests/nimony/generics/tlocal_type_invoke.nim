@@ -17,6 +17,14 @@ proc seqField[T]() =
   var a = A(kids: @[B(v: 4)])
   echo a.kids[0].v
 
+proc neverInstantiated[T]() =
+  # a type without `T` is declared once, at module level, so the `seq[B]`
+  # built here names a `B` the backend sees
+  type
+    B = object
+    A = object
+      kids: seq[B]
+
 proc seqOfT[T](x: T) =
   type
     B = object

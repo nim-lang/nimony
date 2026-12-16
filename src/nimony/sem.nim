@@ -664,13 +664,9 @@ proc fetchSym*(c: var SemContext; s: SymId): Sym =
     result = Sym(kind: NoSym, name: s, pos: InvalidPos)
 
 proc variesPerInstance(c: var SemContext; s: SymId): bool =
-  ## `s` is a typevar, or a type declared in a generic's body, which every
-  ## instance or template expansion declares its own copy of (`renameAhead`).
-  ## `T.Obj` of a `ref object` counts as `T`: only `T` is in a scope.
-  let s = c.refObjOwners.getOrDefault(s, s)
-  let kind = fetchSym(c, s).kind
-  result = isTypevarLike(kind) or
-    (kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s))
+  ## `s` is a typevar, or a local type that uses one (`perInstanceTypes`):
+  ## every instance declares its own copy.
+  result = s in c.perInstanceTypes or isTypevarLike(fetchSym(c, s).kind)
 
 proc variesPerInstance(c: var SemContext; buf: TokenBuf; first: int): bool =
   ## A symbol of `buf` from `first` on varies per instance: a type built from
@@ -2002,6 +1998,70 @@ proc semExprMissingPhases(c: var SemContext; dest: var TokenBuf; it: var Item; f
       it.n = lastN
   else:
     semExpr c, dest, it
+
+proc usesPerInstance(c: var SemContext; n: Cursor): bool =
+  ## The declaration `n` names something every instance of the generic has
+  ## its own copy of: a typevar, a local type that uses one, or a local
+  ## value or routine of the body. Enum fields go with their enum.
+  case n.kind
+  of Symbol:
+    let s = n.symId
+    if s in c.perInstanceTypes: return true
+    let kind = fetchSym(c, s).kind
+    result = isTypevarLike(kind) or
+      (kind notin {TypeY, EfldY, NoSym} and isLocalDecl(c, s))
+  of TagLit:
+    var it = n
+    it.into:
+      while it.hasMore:
+        if usesPerInstance(c, it): return true
+        skip it
+    result = false
+  else:
+    result = false
+
+func inTemplateBody(c: SemContext): bool =
+  var r {.cursor.} = c.routine
+  while r != nil:
+    if r.kind == TemplateY: return true
+    r = r.parent
+  result = false
+
+proc splitPerInstance(c: var SemContext; dest: var TokenBuf; start: int) =
+  ## A local type declaration of a generic definition, emitted from `start`
+  ## on (a sum type's `anum` precedes its object). One that uses a typevar
+  ## stays in the body, so that every instance declares its own copy
+  ## (`renameAhead`). The others are declared once, at module level, and
+  ## every instance shares them; the body then has no declaration of them
+  ## for an instance to copy and rename. A template's expansion is no
+  ## instance: it declares a copy of every type its body declares, and has to
+  ## (`{.inject.}`), so they all stay.
+  if start >= dest.len: return
+  let info = dest[start].info
+  var section = createTokenBuf(dest.len - start + 2)
+  section.addParLe(StmtsS, info)
+  for i in start ..< dest.len: section.add dest[i]
+  section.addParRi()
+  dest.shrink start
+  let bodyStart = dest.len
+  let templ = inTemplateBody(c)
+  var r = beginRead(section)
+  r.into:
+    while r.hasMore:
+      if templ or usesPerInstance(c, r):
+        if r.stmtKind == TypeS:
+          var d = r
+          inc d
+          if d.kind == SymbolDef: c.perInstanceTypes.incl d.symId
+        dest.addSubtree r
+      else:
+        c.hoistedTypes.addSubtree r
+      skip r
+  endRead r
+  if dest.len == bodyStart:
+    # the statement still takes its place in the body, which an instance
+    # copies: a body may consist of it alone
+    dest.addParPair(StmtsS, info)
 
 proc semTypeSectionPhases(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   ## A type section that sem meets only in the body phase (in a routine or a
@@ -7123,6 +7183,10 @@ proc semExpr*(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Se
         if c.phase == SemcheckBodies and c.inGenericDefinition == 0 and
             it.n.childCursor.kind != SymbolDef:
           semTypeSectionPhases c, dest, it.n
+        elif c.phase == SemcheckBodies and c.inGenericDefinition > 0:
+          let start = dest.len
+          semTypeSection c, dest, it.n
+          splitPerInstance c, dest, start
         else:
           semTypeSection c, dest, it.n
         producesVoid c, dest, info, it.typ

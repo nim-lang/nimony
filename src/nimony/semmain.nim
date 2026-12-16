@@ -608,6 +608,8 @@ proc instantiateRequests(c: var SemContext; dest: var TokenBuf) =
         dest.copyTree res.decl
     dest.add c.pendingSumtypes
     c.pendingSumtypes = createTokenBuf()
+    dest.add c.hoistedTypes
+    c.hoistedTypes = createTokenBuf()
     dest.add c.pendingObjInits
     c.pendingObjInits = createTokenBuf()
     if c.procRequests.len == 0: break
@@ -710,6 +712,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     hostCommandLineArgs: hostCommandLineArgs,
     canSelfExec: canSelfExec,
     pendingSumtypes: initTokenBuf(),
+    hoistedTypes: initTokenBuf(),
     declSumtypes: initTokenBuf(),
     pendingObjInits: initTokenBuf(),
     toBuild: initTokenBuf(),
