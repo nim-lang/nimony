@@ -853,8 +853,12 @@ proc trExplicitCopy(c: var Context; n: var Cursor; op: AttachedOp) =
       # here — a double close; the balanced form is what was always intended)
       copyIntoKind c.dest, CallS, info:
         copyIntoSymUse c.dest, hookProc, info
+        tr c, n, DontCare
+        # `=copy`'s source is a non-sink `T`: a value built there
+        # (`W(s: f().s)`) is a temp that (nested-function-call) destroys.
+        let e2 = if op == attachedCopy: WantNonOwner else: DontCare
         while n.hasMore:
-          tr c, n, DontCare
+          tr c, n, e2
     else:
       c.dest.addParLe AsgnS, info
       if n.exprKind == HaddrX:

@@ -48,3 +48,24 @@ proc setViaPtr(p: ptr EmitObj): int =
   result = u + p.a
 var emitObj = EmitObj(a: 3, b: 4)
 assert setViaPtr(addr emitObj) == 12
+
+# An emit in a nested `.closure` proc names a captured local
+# (nimony-bugs-llms#627)
+proc captureEmit(n: int): int =
+  var x = n
+  proc inner() {.closure.} =
+    {.emit: [x, " = ", x, " + 100;"].}
+  let a = x
+  inner()
+  result = a + x
+assert captureEmit(1) == 102
+
+# ... and in a `.closure` iterator body, a local that lives in the frame
+iterator frameEmit(n: int): int {.closure.} =
+  var t = n
+  yield t
+  {.emit: [t, " = ", t, " + 100;"].}
+  yield t
+var emitSeen = 0
+for v in frameEmit(1): emitSeen += v
+assert emitSeen == 102
