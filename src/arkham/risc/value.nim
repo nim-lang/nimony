@@ -4946,6 +4946,11 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
                 "so `" & IntrinsicNames[tgt.op] & "` has nothing to answer with — " &
                 "add a `(noinit …)` row",
                 lengInfo(c)
+    # Returns before the general tail, so it owes the tail's result binding (see
+    # the volatile branch, #288). Cortex-M is the only target with these rows and
+    # its `emReg` check is vacuous (no pure-scratch pool), so a raw register here
+    # was silent: a slot-homed result went out as an untyped `(r4)`.
+    if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
     g.ab.tree MovA64:
       g.emReg res.r
       g.ab.keyword (case tgt.op

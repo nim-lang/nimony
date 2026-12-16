@@ -2622,6 +2622,35 @@ proc cortexMLayoutTests() =
                 "in it, so it is not RAM the image owns"
     of 0: discard
     else: quit "FAILURE cortex-m noinit: probe exited " & $ncode & "\n" & nout
+  # The four region rows with their results homed in stack slots (eight more
+  # values live across a call). A slot-homed result goes through a fresh temp,
+  # and the rows' lowering once skipped that temp's binding, emitting
+  # `(mov (r4) (heapsize))` — an untyped raw register nifasm cannot check. No
+  # assert catches it on this target (Cortex-M has no pure-scratch pool, so the
+  # `emReg` check is vacuous), hence the textual check on the emission (#288).
+  block:
+    let board = "tests" / "layout" / "mps2_noinit.nif"
+    let asmNif = workDir / "region_rows_spilled.asm.nif"
+    let elf = workDir / "region_rows_spilled.elf"
+    exec quoteShell(arkham) & " -a:cortex_m --layout:" & quoteShell(board) &
+         " -o:" & quoteShell(asmNif) & " " &
+         quoteShell("tests" / "layout" / "region_rows_spilled.c.nif")
+    let flat = readFile(asmNif).splitWhitespace.join(" ")
+    for kw in ["heapstart", "heapsize", "noinitstart", "noinitsize"]:
+      for r in 0 .. 12:
+        if ("(mov (r" & $r & ") (" & kw & "))") in flat:
+          quit "FAILURE cortex-m region rows: `(" & kw & ")` lands in a raw, " &
+               "unbound (r" & $r & ") — the row's result temp was never bound"
+    exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(asmNif)
+    var rargs: seq[string] = @[]
+    for a in cortexMArgs: rargs.add a
+    rargs.add elf
+    let (rout, rcode) = runProgram(qemu, rargs)
+    if rcode != 0:
+      quit "FAILURE cortex-m region rows: probe exited " & $rcode &
+           " (12 heap size, 13 noinit size, 14 noinit start, 15 heap start, " &
+           "16 the values live across the call)\n" & rout
+  inc passed
   # THE test that the reservation is real. 36K of noinit still passes arkham's
   # whole-file check (8K of stacks plus a 16K heap plus 36K fits in 64K), and it
   # is only at link time — where the globals and the slot-size rounding are known
@@ -2644,7 +2673,7 @@ proc cortexMLayoutTests() =
                     quoteShell("tests" / "layout" / "noinit_probe.c.nif"),
                     "keeps nothing back")
   inc passed
-  echo passed, " / 4 Cortex-M layout-file tests successful"
+  echo passed, " / 5 Cortex-M layout-file tests successful"
 
 
 proc cortexMMemMapTests() =

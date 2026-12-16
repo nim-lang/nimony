@@ -1,0 +1,119 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :heapStart.0
+  (params)
+  (u 32)
+  (pragmas
+   (intrinsic "HeapStart"))
+  (stmts .))
+ (proc :heapSize.0
+  (params)
+  (u 32)
+  (pragmas
+   (intrinsic "HeapSize"))
+  (stmts .))
+ (proc :noinitStart.0
+  (params)
+  (u 32)
+  (pragmas
+   (intrinsic "NoinitStart"))
+  (stmts .))
+ (proc :noinitSize.0
+  (params)
+  (u 32)
+  (pragmas
+   (intrinsic "NoinitSize"))
+  (stmts .))
+ (proc :id.0
+  (params
+   (param :x.0 .
+    (u 32)))
+  (u 32)
+  (pragmas)
+  (stmts
+   (ret x.0)))
+ (proc :touch.0
+  (params
+   (param :x.0 .
+    (u 32))).
+  (pragmas)
+  (stmts
+   (asgn sinkv.0 x.0)))
+ (gvar :sinkv.0 .
+  (u 32).)
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :hs.0 .
+    (u 32)
+    (instr heapStart.0))
+   (var :hz.0 .
+    (u 32)
+    (instr heapSize.0))
+   (var :ns.0 .
+    (u 32)
+    (instr noinitStart.0))
+   (var :nz.0 .
+    (u 32)
+    (instr noinitSize.0))
+   (var :a.0 .
+    (u 32)
+    (call id.0 1))
+   (var :b.0 .
+    (u 32)
+    (call id.0 2))
+   (var :c.0 .
+    (u 32)
+    (call id.0 3))
+   (var :d.0 .
+    (u 32)
+    (call id.0 4))
+   (var :e.0 .
+    (u 32)
+    (call id.0 5))
+   (var :f.0 .
+    (u 32)
+    (call id.0 6))
+   (var :g.0 .
+    (u 32)
+    (call id.0 7))
+   (var :h.0 .
+    (u 32)
+    (call id.0 8))
+   (call touch.0 a.0)
+   (if
+    (elif
+     (neq hz.0 16384)
+     (stmts
+      (call exit.0 12))))
+   (if
+    (elif
+     (neq nz.0 256)
+     (stmts
+      (call exit.0 13))))
+   (if
+    (elif
+     (neq ns.0 536936192)
+     (stmts
+      (call exit.0 14))))
+   (if
+    (elif
+     (or (lt hs.0 536870912) (le ns.0 hs.0))
+     (stmts
+      (call exit.0 15))))
+   (if
+    (elif
+     (neq (add (u 32) (add (u 32) (add (u 32) (add (u 32) (add (u 32) (add (u 32) (add (u 32) a.0 b.0) c.0) d.0) e.0) f.0) g.0) h.0) 36)
+     (stmts
+      (call exit.0 16))))
+   (call exit.0 0))))
