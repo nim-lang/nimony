@@ -5,12 +5,16 @@
 ##   medium (8 <= slen <= PayloadSize=14): all data inline in `bytes` + `more` (reinterpreted)
 ##   long   (slen == HeapSlen=255):   data on heap via `more: ptr LongString`
 ##   static (slen == StaticSlen=254): data in a static `LongString` (never freed)
+##   borrowed (slen == BorrowSlen=253): `borrowCStringUnsafe`'s view of a buffer it
+##     does not own. `more.data` is the buffer, the length is the rest of `bytes`
+##     (no prefix cache). Never freed and must never be written.
 ##
 ## `bytes` layout (LE): byte0=slen, bytes1..AlwaysAvail=inline chars, bytes for more ptr reused
 
 const
   HeapSlen   = 255  ## slen sentinel: heap-allocated long string
   StaticSlen = 254  ## slen sentinel: static/literal long string (capImpl=0, never freed)
+  BorrowSlen = 253  ## slen sentinel: borrowed view, length in `bytes` (never freed)
   AlwaysAvail = sizeof(uint) - 1          ## inline chars that fit alongside slen in `bytes`
   PayloadSize = AlwaysAvail + sizeof(pointer) - 1  ## total inline capacity (short+medium)
 
@@ -42,6 +46,11 @@ template ssLen(s: string): int =
   ## explode an inlined by-value copy `var tmp = s` into a `bytes` scalar;
   ## `ssLenOf` is then a register mask.
   ssLenOf(s.bytes)
+
+func borrowLenOf(bytes: uint): int {.inline.} =
+  ## The length of a borrowed string: `bytes` without its slen byte.
+  when defined(bigEndian): int(bytes and (not 0'u shr 8))
+  else: int(bytes shr 8)
 
 template setSSLen(s: var string; v: int) =
   ## Writes slen to byte 0 of `bytes`.
@@ -80,7 +89,7 @@ func len*(s: string): int {.alwaysInline, semantics: "string.len",
     ensures: (0 <= result and result <= MaxContainerLen).} =
   result = ssLen(s)
   if result > PayloadSize:
-    result = s.more.fullLen
+    result = if result == BorrowSlen: borrowLenOf(s.bytes) else: s.more.fullLen
   # A length is never negative: `ssLen` is one byte of the header, and `fullLen`
   # is only ever set from a non-negative length within the capacity. Nor is it
   # past `MaxContainerLen`: `allocLong` refuses such a capacity.
@@ -198,6 +207,11 @@ func hashStrLong(v: uint; sl: int; more: ptr LongString): uint {.noinline.} =
   if sl <= PayloadSize:
     mixAlwaysAvail(result, v)
     mixN(result, cast[uint](more), sl - AlwaysAvail)
+  elif sl == BorrowSlen:
+    # No prefix cache: `v` is the length.
+    let n = when defined(bigEndian): int(v shr 8) else: int(v)
+    let p = cast[ptr UncheckedArray[char]](cast[uint](more) + uint(LongStringDataOffset))
+    for i in 0 ..< n: result = hashMix(result, uint(p[i]))
   else:
     # Prefix cache is valid only up to `fullLen` — `shrink` leaves stale bytes
     # in `bytes` past the logical length.
@@ -830,6 +844,12 @@ func cmpStringPtrs(a, b: ptr string): int =
       result = cmpInlineBytes(tailPtrOf(a), tailPtrOf(b), minLen - AlwaysAvail)
     if result == 0: result = aslen - bslen
     return
+  if aslen == BorrowSlen or bslen == BorrowSlen:
+    let la = a[].len
+    let lb = b[].len
+    result = cmpMem(rawData(a[]), rawData(b[]), min(la, lb))
+    if result == 0: result = la - lb
+    return
   # At least one long. Hot prefix (bytes 1..AlwaysAvail) mirrors heap data,
   # but only for the first fullLen bytes — `shrink` leaves stale bytes in the
   # cache past fullLen. Cap pfxLen at the logical length so we don't compare
@@ -883,6 +903,9 @@ func equalStringsLong(a, b: string): bool {.noinline.} =
   ## order `==` never uses. The C backend keeps `cmpMem` (glibc SIMD).
   let aslen = ssLenOf(a.bytes)
   let bslen = ssLenOf(b.bytes)
+  if aslen == BorrowSlen or bslen == BorrowSlen:
+    let n = a.len
+    return n == b.len and cmpMem(rawData(a), rawData(b), n) == 0
   let la = if aslen > PayloadSize: a.more.fullLen else: aslen
   let lb = if bslen > PayloadSize: b.more.fullLen else: bslen
   if la != lb: return false
@@ -978,6 +1001,9 @@ func startsWithImpl*(s, prefix: string): bool =
   let pslen = ssLenOf(pbytes)
   let sbytes = s.bytes
   let sslen = ssLenOf(sbytes)
+  if pslen == BorrowSlen or sslen == BorrowSlen:
+    let n = prefix.len
+    return s.len >= n and cmpMem(rawData(s), rawData(prefix), n) == 0
 
   # Resolve actual lengths (register for short/medium; one load for heap/static).
   let pLen = if pslen > PayloadSize: prefix.more.fullLen else: pslen
@@ -1089,24 +1115,23 @@ func terminatingZero*(s: string): string {.inline.} =
 # ---- cstring conversions ----
 
 func borrowCStringUnsafe*(s: cstring; l: int): string =
-  ## Creates a Nim string from a cstring by copying up to `l` chars.
-  result = string(bytes: 0'u, more: nil)
-  if l <= 0: return
-  if l <= PayloadSize:
-    setSSLen(result, l)
-    copyMem(inlinePtrV(result), s, l)
-  else:
-    let p = allocLong(l)
-    if p != nil:
-      initLongString(p, l, l)
-      copyMem(addr p.data[0], s, l)
-      result.more = p
-      setSSLen(result, HeapSlen)
-      copyMem(inlinePtrV(result), addr p.data[0], AlwaysAvail)
-    else:
-      strOom result, LongStringDataOffset + l
+  ## A view of the `l` chars at `s`, which need not be NUL-terminated. Nothing
+  ## is copied or allocated.
+  ##
+  ## **Unsafe**: the result and its copies are valid only while the buffer at
+  ## `s` is alive and unchanged, and they are read-only: writing to one
+  ## (`[]=`, `add`, `setLen`, `shrink`, `toCString`, `prepareMutation`, ...) is
+  ## undefined behaviour. Use `fromCString` for a string of your own.
+  ## On 32-bit `l` must be below 16 MiB.
+  let w = when defined(bigEndian):
+            (uint(BorrowSlen) shl uint((sizeof(uint) - 1) * 8)) or uint(l)
+          else:
+            (uint(l) shl 8) or uint(BorrowSlen)
+  result = string(bytes: w,
+    more: cast[ptr LongString](cast[uint](s) - uint(LongStringDataOffset)))
 
 func borrowCStringUnsafe*(s: cstring): string {.exportc: "nimBorrowCStringUnsafe".} =
+  ## `borrowCStringUnsafe(s, len(s))`, with the same rules.
   borrowCStringUnsafe(s, len(s))
 
 func ensureTerminatingZero*(s: var string) =

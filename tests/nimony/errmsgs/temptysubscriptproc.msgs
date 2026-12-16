@@ -10,7 +10,7 @@ p[]
 [1] expected: ref T but got: proc (): int64 (declared in lib/std/system.nim(48, 1))
 [1] expected: seq[T] but got: proc (): int64 (declared in lib/std/system/seqimpl.nim(243, 1))
 [1] expected: seq[T] but got: proc (): int64 (declared in lib/std/system/seqimpl.nim(253, 1))
-[1] expected: string but got: proc (): int64 (declared in lib/std/system/stringimpl.nim(688, 1))
+[1] expected: string but got: proc (): int64 (declared in lib/std/system/stringimpl.nim(702, 1))
 [1] expected: openArray[T] but got: proc (): int64 (declared in lib/std/system/openarrays.nim(10, 1))
 [1] expected: seq[T] but got: proc (): int64 (declared in lib/std/system.nim(642, 1))
 [1] expected: openArray[T] but got: proc (): int64 (declared in lib/std/system.nim(645, 1))
