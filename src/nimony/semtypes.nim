@@ -715,6 +715,13 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       dest.shrink typeStart
       dest.addSymUse(cachedSym, info)
       sym.name = cachedSym
+    elif c.inTypeInst >= MaxInstantiationDepth:
+      # `Foo[N]` whose body mentions `Foo[N+1]` (or `Foo[seq[T]]`) would
+      # otherwise instantiate forever (#3473)
+      dest.shrink typeStart
+      c.buildErr dest, info, "generic instantiation too nested (limit is " &
+        $MaxInstantiationDepth & "): " & pool.symBasename(headId)
+      return
     else:
       var args = cursorAt(dest, beforeArgs)
       let instSuffix = instToSuffix(dest, typeStart)
