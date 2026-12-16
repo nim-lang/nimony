@@ -41,4 +41,14 @@ proc main =
   s[1] = 7
   echo s.len, " ", s[1]
 
+# A call before the operation is fine: the read sees the operation's verdict.
+proc callThenOp(big, k: int): int =
+  {.keepOverflowFlag.}:
+    let b = addChecked(1, k)
+    let a {.used.} = big * k
+    result = b
+    if overflowFlag(): result = 1000
+
+echo callThenOp(0x4000_0000_0000_0000, 4)
+
 main()

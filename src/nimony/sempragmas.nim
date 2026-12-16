@@ -1668,17 +1668,28 @@ proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     skip it.n
     return
   var hasUncheckedAccess = false
+  var hasKeepOvf = false
   copyInto dest, it.n: # (pragmax
     hasUncheckedAccess = hasCastUncheckedAccess(it.n)
+    let pragmasStart = dest.len
     copyInto dest, it.n: # (pragmas
       var loopHead = false
       while it.n.hasMore:
         semPragmaLine c, dest, it, true, loopHead
+    var ps = cursorAt(dest, pragmasStart)
+    ps.into:
+      while ps.hasMore:
+        if ps.pragmaKind == KeepOverflowFlagP: hasKeepOvf = true
+        skip ps
+    endRead ps
     if hasUncheckedAccess:
       inc c.inUncheckedAccess
     var list = createTokenBuf(0)
     var body = bodyAsList(it.n, list)
+    let oldOvfCall = c.ovfCall
+    if hasKeepOvf and c.inGenericDefinition == 0: c.ovfCall = OvfClean
     semStmt(c, dest, body, false)
+    c.ovfCall = oldOvfCall
     skip it.n
     if hasUncheckedAccess:
       dec c.inUncheckedAccess

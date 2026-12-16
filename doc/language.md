@@ -89,7 +89,9 @@ as it does for unsigned arithmetic. `if a >= 0 and b >= 0: s[a + b]` keeps its
 bounds check: `a + b` may be negative.
 
 Inside a `{.keepOverflowFlag.}` block `overflowFlag()` reports whether the
-last signed `+`, `-` or `*` overflowed:
+last signed `+`, `-` or `*` overflowed. A call in between may leave the flag at
+the verdict of an operation inside the callee (the callee may be inlined), so
+reading it after a call is a compile-time error:
 
   ```nim
   proc checkedAdd(a, b: int): (int, bool) =
