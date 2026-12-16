@@ -2432,6 +2432,55 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
           g.normalizeBinWidth(resTypeC, dest.r, AddA64)
           result = true
 
+proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
+                     resTypeC: Cursor; dest: var Location): bool =
+  ## `x * k` for a small positive constant k: `k = 1` is the operand itself,
+  ## `k = 2^n` an `lsl`, and `k = 2^n + 1` (n <= 3) one shifted `add` through
+  ## `lea`. False leaves the generic `mul` path. A64 only: the other targets
+  ## fold scaled indices into addressing or have no shifted-register add.
+  result = false
+  if g.md.arch != Arm64 or ek != MulC: return
+  let (kL, vL) = g.tryConstFold(lhsC)
+  let (kR, vR) = g.tryConstFold(rhsC)
+  var k = 0'i64
+  var xC: Cursor
+  if kR and not kL:
+    k = vR; xC = lhsC
+  elif kL and not kR:
+    k = vL; xC = rhsC
+  else:
+    return false
+  let u = uint64(k)
+  if k == 1:
+    g.emitValue(xC, dest)
+    result = true
+  elif k > 1 and (u and (u - 1)) == 0'u64:           # 2^n
+    var n = 0
+    while (1'u64 shl n) != u: inc n
+    if dest.kind != InReg: dest = g.takeTmp(g.exprSlot(xC))
+    if dest.kind == InReg:
+      g.emitValue(xC, dest)
+      if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+      g.ab.tree LslA64: (g.emReg dest.r; g.ab.intLit n)
+      g.normalizeBinWidth(resTypeC, dest.r, LslA64)
+      result = true
+  elif k > 1 and ((u - 1) and (u - 2)) == 0'u64:     # 2^n + 1
+    var n = 0
+    while (1'u64 shl n) != u - 1: inc n
+    if n <= 3:                                        # the mem shift is 0..3
+      if dest.kind != InReg: dest = g.takeTmp(g.exprSlot(xC))
+      if dest.kind == InReg:
+        g.emitValue(xC, dest)
+        if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+        g.ab.tree LeaA64:
+          g.emReg dest.r
+          g.ab.tree MemX:
+            g.emReg dest.r
+            g.emReg dest.r
+            g.ab.intLit n
+        g.normalizeBinWidth(resTypeC, dest.r, AddA64)
+        result = true
+
 proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 binary-arith: the shared allocBin policy decided inline
   ## (Sethi–Ullman swap, dest passthrough, rhs recycling, aliasRhs), emitted
@@ -2468,6 +2517,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.emitDivPow2(c, resTypeC, lhsC, k, dest)
       return
   if g.tryEmitMadd(lhsC, rhsC, ek, resTypeC, dest): return
+  if g.tryEmitMulConst(lhsC, rhsC, ek, resTypeC, dest): return
   let lhsMem = g.isFoldableMemLeaf(lhsC)
   let swap = ek notin {ShlC, ShrC} and (commutativeExpr(ek) or ek == SubC) and
              (g.isFoldableLeaf(lhsC) or lhsMem) and

@@ -431,7 +431,8 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
             if argOff.kind != okImm:
               error("(arg ...) in mem must denote a stack argument", n)
             offset = int32(argOff.immVal)
-          elif n.hasMore and (n.kind == IntLit or n.kind == Symbol):
+          elif n.hasMore and (n.kind == IntLit or n.kind == Symbol or
+                              (n.kind == TagLit and rawTagIsA64Reg(n.tag))):
             if n.kind == IntLit:
               offset = int32(getInt(n))
               inc n
@@ -451,6 +452,20 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
                     inc n
               else:
                 error("Expected index register or offset in mem", n)
+            elif n.kind == TagLit and rawTagIsA64Reg(n.tag):
+              # A raw register is an index too: `lea d, (mem x x n)` has no
+              # local to name it through.
+              hasIndex = true
+              indexReg = tagToRegisterA64(n.tag, n)
+              inc n
+              if n.hasMore and n.kind == IntLit:
+                shift = int(getInt(n))
+                if shift notin [0, 1, 2, 3]:
+                  error("mem shift must be 0, 1, 2, or 3", n)
+                inc n
+                if n.hasMore and n.kind == IntLit:
+                  offset = int32(getInt(n))
+                  inc n
           result.kind = okMem
           result.mem = arm64.MemoryOperand(
             base: memBase,
