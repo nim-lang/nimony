@@ -224,6 +224,13 @@ const HostNativeBackend =
   else:
     false
 
+func hostExeName*(path: string): string =
+  ## The file of a program built for and run on the host -- a macro plugin, a
+  ## compile-time evaluator -- whatever the target is. The `.exe` is appended,
+  ## not substituted, so a stem with dots (`x.p`) keeps them; nifasm's PE
+  ## writer, which forces `.exe`, then writes the same file.
+  when defined(windows): path & ".exe" else: path
+
 func nativeHostArgs*(): string =
   ## The extra `nimony` flags for a macro-plugin host compile. Plugins are
   ## host programs and do not need libc even when the outer target uses the C
@@ -1209,8 +1216,7 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     let nativeEval = c.g.config.isDefined("nimNativeBackend")
     if nativeEval:
       evalArgs.add " --native"
-    let exeName = c.g.config.executableName(splitFile(progfile).name,
-                                            nativeEval and not crossOS)
+    let exeName = hostExeName(splitFile(progfile).name)
     let (output, exitCode) = runProgram(progfile, evalCache,
                                         (if isStd: evalCache else: ""),
                                         c.g.config.stdcacheRoot, usedModules,
