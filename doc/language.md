@@ -322,11 +322,36 @@ The `&` operator concatenates strings.
 
 The `cstring` type meaning `compatible string` is the native representation
 of a string for the compilation backend. For the C backend the `cstring` type
-represents a pointer to a zero-terminated char array
-compatible with the type `char*` in ANSI C. Its primary purpose lies in easy
-interfacing with C. The index operation `s[i]` means the i-th *char* of
-`s`; however no bounds checking for `cstring` is performed making the
-index operation unsafe.
+represents a pointer to a zero-terminated char array; it is emitted as
+`unsigned char*` (Nimony's `char` is `unsigned char` in C), not as `char*`.
+Its primary purpose lies in easy interfacing with C. The index operation
+`s[i]` means the i-th *char* of `s`; however no bounds checking for `cstring`
+is performed making the index operation unsafe.
+
+Passing a `cstring` to an imported C function that takes `char*` or
+`const char*` works: the two pointer types differ only in signedness, which C
+compilers accept at a call. A function pointer type is different: C requires
+its parameter types to match, and GCC 14 and later reject the mismatch as an
+error. So a callback that C calls through a `char*` or `const char*`
+parameter cannot take a `cstring`. Declare the parameter with the exact C
+type instead and cast it to `cstring` inside the callback:
+
+  ```nim
+  # C: typedef void (*Cb)(char *s);
+  type Cb = proc (s: ptr cchar) {.cdecl.}
+
+  # C: typedef void (*CCb)(const char *s);
+  type
+    ConstChar {.importc: "const char*", nodecl.} = ptr object
+    CCb = proc (s: ConstChar) {.cdecl.}
+
+  proc onEvent(s: ptr cchar) {.cdecl.} =
+    let msg = cast[cstring](s)
+    ...
+  ```
+
+The same applies to a `char*` return type of a callback and to `char**`
+(use `ptr ptr cchar`).
 
 A `$` proc is defined for cstrings that returns a string. Thus, to get a nim
 string from a cstring:
