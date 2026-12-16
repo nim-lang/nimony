@@ -947,6 +947,8 @@ func matchPat(c: var SemContext; pat: PatKind; typ: Cursor;
     # meaning lives in the opcode. Never binds `W` — the lane width is the
     # trailing `ptLaneBits` literal, not a property of the value's type.
     result = floatBitsOf(typ) == 128
+  of ptVec256:
+    result = floatBitsOf(typ) == 256
   of ptFloatW:
     let bits = floatBitsOf(typ)
     if bits <= 0 or uint8(bits) notin widths:

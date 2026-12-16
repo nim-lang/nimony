@@ -153,6 +153,11 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
+    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
+                       ## may assume: 0 = baseline (SSE2), 3 = `--cpu:x86v3`
+                       ## (AVX2, FMA3, BMI1/2). Everything but the code
+                       ## generators sees plain `amd64`: `x86v3` is a spelling
+                       ## of `--cpu:amd64` that also unlocks wider vectors.
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -292,7 +297,13 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  result = platform.findCPU(symbol, config.targetCPU)
+  config.x86Level = 0
+  if cmpIgnoreStyle(symbol, "x86v3") == 0:
+    config.targetCPU = cpuAmd64
+    config.x86Level = 3
+    result = true
+  else:
+    result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
