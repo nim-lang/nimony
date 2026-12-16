@@ -763,7 +763,7 @@ const webUnsupported: seq[string] = @[
   "err_a64_adcs_no_carry", "err_a64_csel_after_loop", "err_a64_mem_arith",
   "err_a64_narrow_shl", "err_a64_adds_imm",
   "intrinsic_inplace", "intrinsics", "intrinsics_x64", "naked_stacktrace_x64",
-  "volatile_access",
+  "volatile_access", "volatile_load_spilled",
   # 2. Pointer arithmetic, refused by arkham's own rule (`checkArithResultType`).
   "err_aptr_arith", "err_ptr_arith",
   # 3. Not whole programs. The `mod_*` fixtures are foreign helper MODULES that

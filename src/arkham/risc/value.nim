@@ -4903,6 +4903,10 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
     # which nifasm reads as a plain machine word: the cast is what sizes the
     # access, and a sub-word cell without it is silently widened.
     if tgt.op == VolatileLoadOp:
+      # This branch returns before the general tail below, so it owes the tail's
+      # result binding itself: a slot-homed destination makes `res` a fresh
+      # `takeInstrReg` temp, and that pick does not bind (#288).
+      if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
       g.ab.tree MovA64:
         g.emReg res.r
         g.ab.tree MemX:

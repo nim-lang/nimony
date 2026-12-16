@@ -5233,6 +5233,10 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
                 "register the difference is what the device sees",
                 lengInfo(c)
     if tgt.op == VolatileLoadOp:
+      # This branch returns before the general tail below, so it owes the tail's
+      # result binding itself: a stack-homed destination makes `res` a fresh
+      # `takeInstrReg` temp (R10), and that pick does not bind (#288).
+      if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
       g.ab.tree MovX64: (g.emReg res.r; g.emMemAt(ops[0].r, cellTyp))
     else:
       g.ab.tree MovX64: (g.emMemAt(ops[0].r, cellTyp); g.emReg ops[1].r)
