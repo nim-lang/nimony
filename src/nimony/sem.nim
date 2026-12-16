@@ -1854,11 +1854,15 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
     if s.kind == TypeY and c.inGenericDefinition > 0 and isLocalDecl(c, s.name):
-      # The typevar check below sees only `T` itself, not a type the generic's
-      # body declares (`B` of `seq[B]`, even an enum without a `T`). Every
-      # instance declares its own copy of such a type (`renameAhead`), so it
-      # varies per instance as `T` does: count it too, so that an invocation
-      # naming it is built by the instance, not once here for the definition.
+      # The typevar count below is not enough for a type the generic's body
+      # declares. An invocation (`seq[B]`, `semInvokeImpl`) counts only the
+      # lookups its own arguments make, and there `B` is a plain type symbol:
+      # the `T` of `B = object t: T` was looked up and counted earlier, while
+      # `B`'s type section was checked. And `B` may use no typevar at all
+      # (`E = enum ea, eb`; a checked template's body has none to use), yet
+      # every instance or expansion declares its own copy (`renameAhead`). So
+      # count `B` as a typevar use: the instance builds `seq[B]` from its own
+      # `B`, instead of a `seq[B]` built once here naming a `B` it lacks.
       inc c.usedTypevars
     if s.kind == TypevarY:
       # likely was not magic
