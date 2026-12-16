@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import shellArgs, nativeHostArgs, stdcacheArg, writeFileIfChanged
+from semos import shellArgs, hostExeName, nativeHostArgs, stdcacheArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -289,9 +289,7 @@ proc macroFileStem(macroSym: SymId): string =
     result.add "_" & computeChecksum(name)
 
 proc getMacroPluginPath*(nifcachePath: string; macroSym: SymId): string =
-  result = nifcachePath / macroFileStem(macroSym)
-  when defined(windows):
-    result.add ".exe"
+  result = hostExeName(nifcachePath / macroFileStem(macroSym))
 
 proc findMacroPluginPath*(nifcachePath, stdcachePath: string;
                           macroSym: SymId): string =

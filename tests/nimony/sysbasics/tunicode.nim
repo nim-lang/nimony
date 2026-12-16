@@ -180,16 +180,16 @@ block stripTests:
   block:
     let stripTestRunes = ['b'.Rune, 'a'.Rune, 'r'.Rune]
     assert(strip("barfoofoofoobar", runes = toOpenArray(stripTestRunes, 0, stripTestRunes.len-1)) == "foofoofoo")
-    assert(strip("sfoofoofoos", leading = false, runes = toOpenArray(['s'.Rune], 0, 1)) == "sfoofoofoo")
-    assert(strip("sfoofoofoos", trailing = false, runes = toOpenArray(['s'.Rune], 0, 1)) == "foofoofoos")
+    assert(strip("sfoofoofoos", leading = false, runes = toOpenArray(['s'.Rune], 0, 0)) == "sfoofoofoo")
+    assert(strip("sfoofoofoos", trailing = false, runes = toOpenArray(['s'.Rune], 0, 0)) == "foofoofoos")
 
   block:
     let stripTestRunes = ["«".asRune, "»".asRune]
     assert(strip("«TEXT»", runes = toOpenArray(stripTestRunes, 0, len(stripTestRunes)-1)) == "TEXT")
-    assert(strip("copyright©", leading = false, runes = toOpenArray(["©".asRune], 0, 1)) == "copyright")
-    assert(strip("¿Question?", trailing = false, runes = toOpenArray(["¿".asRune], 0, 1)) == "Question?")
-    assert(strip("×text×", leading = false, runes = toOpenArray(["×".asRune], 0, 1)) == "×text")
-    assert(strip("×text×", trailing = false, runes = toOpenArray(["×".asRune], 0, 1)) == "text×")
+    assert(strip("copyright©", leading = false, runes = toOpenArray(["©".asRune], 0, 0)) == "copyright")
+    assert(strip("¿Question?", trailing = false, runes = toOpenArray(["¿".asRune], 0, 0)) == "Question?")
+    assert(strip("×text×", leading = false, runes = toOpenArray(["×".asRune], 0, 0)) == "×text")
+    assert(strip("×text×", trailing = false, runes = toOpenArray(["×".asRune], 0, 0)) == "text×")
 
 block repeatTests:
   assert repeat('c'.Rune, 5) == "ccccc"
