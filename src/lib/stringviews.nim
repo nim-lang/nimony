@@ -83,6 +83,6 @@ func toStringViewUnsafe*(s: string): StringView =
 
 func hash*(a: StringView): Hash {.inline.} =
   when defined(nimony):
-    hash borrowCStringUnsafe(cast[cstring](a.p), a.len)
+    hash fromCString(cast[cstring](a.p), a.len)
   else:
     hash toOpenArray(a.p, 0, a.len-1)
