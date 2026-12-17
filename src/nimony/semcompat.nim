@@ -235,3 +235,4 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
 
     if trailing.len > 0:
       m.args.add trailing
+    m.varargsCount = 1 # the slot now holds the bundle

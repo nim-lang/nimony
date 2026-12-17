@@ -17,11 +17,20 @@ template intTail(xs: varargs[int]; last: float) =
     echo "int ", x
   echo "last ", last
 
+# An empty `varargs` slot next to a defaulted parameter (llms#827).
+template defaultAfter(xs: varargs[int]; last = 5) =
+  echo "last ", last
+
+template defaultBefore(first = 6; xs: varargs[int]) =
+  echo "first ", first
+
 untypedTail(1, 2, 3)
 untypedTail(1, 2, last = 3)
 typedTail("a", 'b', 4)
 intTail(1, 2, 3.5)
 intTail(last = 0.5)
+defaultAfter()
+defaultBefore()
 
 # A `varargs[untyped]` parameter as a tuple element of a checked template (llms#400).
 template pairWith(xs: varargs[untyped]): untyped = (xs, 1)

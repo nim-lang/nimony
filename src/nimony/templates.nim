@@ -618,10 +618,12 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
         var param = f
         inc param
         assert param.isSymbolDef
-        e.formalParams[param.symId] = a
         if asLocal(f).typ.typeKind == VarargsT:
+          if varargsCount > 0: # an empty slot binds no argument
+            e.formalParams[param.symId] = a
           for _ in 0 ..< varargsCount: skip a # the slot's arguments
         else:
+          e.formalParams[param.symId] = a
           skip a
         skip f
       while f.hasMore: skip f  # mop-up if a ran out first

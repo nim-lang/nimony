@@ -723,7 +723,10 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     f = sub(f) # bound the param walk
     var arg = beginRead(m.args)
     var i = 0
+    var slotLeft = m.varargsCount # the arguments the varargs slot holds
     while arg.hasMore:
+      if slotLeft == 0 and asLocal(f).typ.typeKind == VarargsT:
+        skip f # the varargs slot holds no argument
       if m.insertedParam and arg.isDotToken and m.fn.sym == c.routine.sym and
           c.routine.returnType == default(Cursor):
         # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
@@ -865,8 +868,14 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
         arg = item.n
       else:
         takeTree dest, arg
-      skip f # should not be parri
+      if asLocal(f).typ.typeKind == VarargsT:
+        dec slotLeft
+        if slotLeft == 0: skip f
+      else:
+        skip f
       inc i
+    if slotLeft == 0 and f.hasMore and asLocal(f).typ.typeKind == VarargsT:
+      skip f # an empty varargs slot at the end
     assert not f.hasMore
 
 proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, arg: CallArg): bool =
