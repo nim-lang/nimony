@@ -1879,6 +1879,11 @@ proc tryRmwStore*(g: var CodeGen; lhs: Cursor): bool =
     of Imm: g.emImm(v)
     of InReg: g.emReg v.r
     else: raiseAssert "arkham x64n: rmw source " & $v.kind
+  # Both releases, as `genStore` does: `freeLvalTemps` gives back the computed
+  # index/pointer values, `unbindLvalTemps` the staging `prematLval` took — a
+  # transient global base among them. With only the first, every `H[k] += v` on
+  # a global array leaked one sealed register until the pool ran dry.
+  g.unbindLvalTemps(lhs)
   g.freeLvalTemps(lhs)
   if staging != NoReg: g.giveBack staging
   elif v.kind == InReg and v.isTemp: g.unbindTemp(v.r)
