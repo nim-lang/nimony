@@ -450,26 +450,58 @@ func finished*(c: Continuation): bool {.inline.} =
   ## `fn == nil` but a non-nil `env`.
   c.fn == nil and c.env == nil
 
+proc iterStop(coro: ptr CoroutineBase): Continuation {.nimcall.} =
+  ## Not a state: what a `.closure` iterator's resume slot (`caller.fn`) holds
+  ## once it has finished, and while it is being closed. Resumed, it is done.
+  result = Continuation(fn: nil, env: nil)
+
+func closureIterCancelled(coro: ptr CoroutineBase): bool {.inline.} =
+  ## Used by the compiler: right after a `.closure` iterator's `yield`, is the
+  ## iterator being closed (`closeClosureIter`)?
+  result = coro.caller.fn == ContinuationProc(iterStop)
+
+proc closeClosureIter(coro: ptr CoroutineBase) =
+  ## A `.closure` iterator nobody will resume any more. Parked at a `yield`, it
+  ## is resumed with `iterStop` in its resume slot: the check after the `yield`
+  ## returns, and the return destroys its locals like any other. A `yield` on
+  ## the way out parks it again. Not started or finished, there is nothing to
+  ## do. A wrapper-allocated frame is freed by that return, so `coro` is not
+  ## read once it is over.
+  var c = Continuation(fn: coro.caller.fn, env: coro)
+  while c.fn != nil:
+    c.env.caller.fn = iterStop
+    c = c.fn(c.env)
+
+type
+  ClosureIterBase* = object of CoroutineBase
+    ## The frame of a `.closure` iterator. The locals it holds belong to the
+    ## iterator's body, which destroys them on its way out; the frame of an
+    ## iterator value is closed when the last value naming it goes away.
+
+func `=wasMoved`(x: var ClosureIterBase) {.nodestroy, inline.} =
+  x.caller = Continuation(fn: nil, env: nil)
+
+proc `=destroy`(x: ClosureIterBase) =
+  closeClosureIter(cast[ptr CoroutineBase](addr x))
+
+proc iterCapturedEnv(): ptr (ref RootObj) =
+  ## Used by the compiler: where a capturing `.closure` iterator's frame holds
+  ## its environment. A placeholder until `cps` lays the frame out, which
+  ## replaces the call.
+  result = cast[ptr (ref RootObj)](nil)
+
 proc finalizeCoroutine*(c: var Continuation) =
-  ## Cancels and deallocates a coroutine frame that is still live (i.e.
-  ## the loop exited via `break`/`return`/exception before the iterator
-  ## completed, or the coroutine is parked). A no-op once the coroutine
-  ## has run to completion since its terminating state already freed the
-  ## frame. Called from the `finally` clause of the closure-iterator
-  ## trampoline.
-  ##
-  ## For iter-value-owned frames (the iter-value tuple's env slot owns
-  ## the frame as a `ref CoroType`), we run `cancel` but skip
-  ## `deallocFrame` — the ref's destructor frees the memory later when
-  ## the iter-value goes out of scope. The ownership marker is
-  ## `frame.caller.env`: nil ⇒ wrapper-allocated, non-nil ⇒ value-owned.
+  ## The end of a `for` loop over a `.closure` iterator, however it was left.
+  ## Called from the `finally` clause of the closure-iterator trampoline. A
+  ## frame the wrapper allocated is closed if the iterator is still parked,
+  ## which frees it. One that an iterator value owns stays as it is: the next
+  ## loop over the value resumes it, and the value closes it when it goes away.
+  ## The ownership marker is `frame.caller.env`: nil ⇒ wrapper-allocated,
+  ## non-nil ⇒ value-owned.
   if c.env != nil:
     cancel(c.env)
     if c.env.caller.env == nil:
-      # the iterator's locals are fields of its frame; `=destroy` dispatches
-      # to the frame type's hook, as for a value-owned frame's `ref`
-      `=destroy`(c.env[])
-      deallocFrame(c.env)
+      closeClosureIter(c.env)
     c.fn = nil
     c.env = nil
 

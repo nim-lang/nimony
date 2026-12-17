@@ -8,7 +8,9 @@
 #
 
 ##[
-Thin `.passive`-flavour adapter for the shared coroutine transform.
+Thin adapter for the shared coroutine transform. It runs after the
+destroyer and cuts every coroutine of the module, `.passive` routines and
+`.closure` iters alike, into state procs.
 
 The bulk of the CPS state-machine machinery moved into
 `src/hexer/coro_transform.nim`. This module:
@@ -103,6 +105,8 @@ proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
     dest.addSymUse contVar, info
 
 proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
+  if c.currentProc.isClosureIter:
+    refusePassiveInClosureIter n, "call a `.passive` routine"
   let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
   let retType = getType(c.typeCache, n)
   if not isVoidType(retType):
@@ -430,8 +434,8 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # Top-level pass + hook wiring.
 #
 # The coroutine decl dispatcher itself (`transformCoroutineDecl`) is in
-# coro_transform.nim — both `.passive` (here) and `.closure` iter
-# (lambdalifting.nim) consumers point their `trCoroutine` hook at it.
+# coro_transform.nim; it cuts `.passive` routines and `.closure` iters
+# alike, and the hook below points at it.
 # ---------------------------------------------------------------------
 
 func passiveHooks(): Hooks =

@@ -35,7 +35,7 @@ import std / assertions
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / nimony / [nimony_model, typenav, builtintypes]
+import ".." / nimony / [nimony_model, typenav, builtintypes, decls]
 include ".." / nimony / nif_annotations
 
 export BareRootObjName  # the env slot's type; declared with `RootObj` itself
@@ -44,6 +44,10 @@ const
   ClosureEnvParamName* = "`ep.0"
     ## The env param appended to a lowered closure signature. Distinct from
     ## the coroutine's own env param (`coro_transform.EnvParamName`).
+  ResultParamName* = "`result.0"
+    ## An iterator wrapper's result-slot param (`emitIterTupleType`).
+  CallerParamName* = "`caller.0"
+    ## An iterator wrapper's caller-continuation param.
 
 proc addRootRef*(dest: var TokenBuf; info: NifLineInfo)
   {.ensuresNif: addedType(dest).} =
@@ -96,6 +100,12 @@ proc isClosureProcType*(typ: Cursor): bool {.inline.} =
   ## one (`lengcgen`).
   typ.typeKind == ProctypeT and procHasPragma(typ, ClosureP)
 
+proc isClosureIterType*(typ: Cursor): bool {.inline.} =
+  ## A `.closure` itertype: its values are the iterator-value tuple
+  ## (`emitIterTupleType`). A `.passive` one lowers to a bare wrapper
+  ## proctype in cps instead.
+  typ.typeKind == ItertypeT and procHasPragma(typ, ClosureP)
+
 proc isClosureValueType*(typ: Cursor): bool =
   ## The (fn, env) pair in any of its spellings: the lowered `ClosureTupleT`, a
   ## `.closure` proctype whose decl has not been rewritten yet, or a `.closure`
@@ -105,13 +115,13 @@ proc isClosureValueType*(typ: Cursor): bool =
     (typ.typeKind == ItertypeT and not procHasPragma(typ, PassiveP))
 
 proc containsClosureProcType*(typ: Cursor): bool =
-  ## Is there an un-rewritten `.closure` proctype anywhere in `typ`'s
+  ## Is there an un-rewritten `.closure` proctype or itertype anywhere in `typ`'s
   ## structure — the type itself, a tuple/array element, a param? Symbols
   ## are not followed: a nominal type's layout is its own decl's business.
   ## An already lowered `(closureTuple …)` counts as done.
   var n = typ
   if n.isTagLit:
-    if isClosureProcType(n): return true
+    if isClosureProcType(n) or isClosureIterType(n): return true
     if isLiftedClosureTuple(n): return false
     n = sub(n) # throwaway copy; bounds the walk under vpr
     while n.hasMore:
@@ -124,6 +134,7 @@ proc containsClosureProcType*(typ: Cursor): bool =
 # ---------------------------------------------------------------------
 
 proc lowerClosureProcTypes(dest: var TokenBuf; n: var Cursor)
+proc emitIterTupleTypeFromParams*(dest: var TokenBuf; n: var Cursor; info: NifLineInfo)
 
 proc addClosureTuple(dest: var TokenBuf; n: var Cursor) =
   ## Consume the `.closure` proctype at `n`; emit the `(closureTuple
@@ -152,11 +163,14 @@ proc addClosureTuple(dest: var TokenBuf; n: var Cursor) =
 
 proc lowerClosureProcTypes(dest: var TokenBuf; n: var Cursor) =
   ## Copy the tree at `n`, replacing every un-rewritten `.closure` proctype
-  ## in it by its tuple. An already lowered `(closureTuple …)` is copied as
-  ## is: its fn slot keeps the `closure` pragma and must stay a bare proctype.
+  ## or itertype in it by its tuple. An already lowered `(closureTuple …)` is
+  ## copied as is: its fn slot keeps the `closure` pragma and must stay a bare
+  ## proctype.
   if n.isTagLit:
     if isClosureProcType(n):
       addClosureTuple(dest, n)
+    elif isClosureIterType(n):
+      emitIterTupleTypeFromParams(dest, n, n.info)
     elif isLiftedClosureTuple(n):
       dest.takeTree n
     else:
@@ -167,8 +181,8 @@ proc lowerClosureProcTypes(dest: var TokenBuf; n: var Cursor) =
     dest.takeTree n # an atom, with its line info
 
 proc loweredClosureType*(typ: Cursor): TokenBuf =
-  ## A copy of `typ` with every un-rewritten `.closure` proctype in it
-  ## replaced by the (fn, env) tuple it stands for — the same shape
+  ## A copy of `typ` with every un-rewritten `.closure` proctype or itertype
+  ## in it replaced by the (fn, env) tuple it stands for — the same shape
   ## lambdalifting gives the values of the type it does lower, so the
   ## structural keys (hook names, C type names) agree with them.
   result = createTokenBuf(32)
@@ -185,3 +199,95 @@ proc closureValueType*(typ: Cursor): Cursor =
     result = cursorAt(buf, 0)
   else:
     result = typ
+
+# ---------------------------------------------------------------------
+# The iterator-value tuple
+# ---------------------------------------------------------------------
+
+proc emitIterTupleType*(dest: var TokenBuf; params, retType, pragmas: Cursor;
+                       info: NifLineInfo) =
+  ## Emit
+  ##   `(closureTuple (proctype . (params <orig>... (param result ptr T) (param caller Continuation)) Continuation <pragmas>) (ref RootObj))`
+  ## for an iterator with these params and this return type. `params` is the
+  ## `(params ...)` tree or a dot token; all cursors are read-only peeks.
+  ## `pragmas` are the iterator's own (nil when there are none): a `.raises`
+  ## iterator's slot is its success tuple, the very mapping its init wrapper's
+  ## signature gets from `patchParamList`.
+  ##
+  ## Parameter and return types are lowered as `loweredClosureType` lowers
+  ## them, as `preLowerIter` has them: a `.closure` proctype or itertype
+  ## among them becomes its tuple too.
+  dest.copyIntoKind ClosureTupleT, info:
+    dest.copyIntoKind ProctypeT, info:
+      dest.addDotToken() # nilability tag
+      dest.copyIntoKind ParamsU, info:
+        if params.isTagLit:
+          var p = params
+          p = sub(p) # peek walk, never left
+          while p.hasMore:
+            assert isParamLike(p.substructureKind)
+            takeInto dest, p:     # param tag
+              dest.takeTree p       # name
+              dest.takeTree p       # exported
+              dest.takeTree p       # pragmas
+              dest.add loweredClosureType(p) # type, as `preLowerIter` has it
+              skip p
+              dest.takeTree p       # default value
+        # result becomes a ptr parameter (skipped when return type is void):
+        if not (retType.isDotToken or retType.typeKind == VoidT):
+          dest.copyIntoKind ParamU, info:
+            dest.addSymDef pool.symId(ResultParamName), info
+            dest.addDotToken() # export
+            dest.addDotToken() # pragmas
+            dest.copyIntoKind PtrT, info:
+              var ret = loweredClosureType(retType)
+              if cursorIsNil(pragmas):
+                dest.add ret
+              else:
+                addLengReturnType(dest, beginRead(ret), pragmas, info)
+            dest.addDotToken() # default value
+        # caller parameter is always last:
+        dest.copyIntoKind ParamU, info:
+          dest.addSymDef pool.symId(CallerParamName), info
+          dest.addDotToken() # export
+          dest.addDotToken() # pragmas
+          dest.addSymUse pool.symId(ContinuationName), info
+          dest.addDotToken() # default value
+      dest.addSymUse pool.symId(ContinuationName), info
+      # Pragmas: always emit `(pragmas (closure))` regardless of whether
+      # the source itertype was `.closure` or `.passive`. Two reasons:
+      #  (a) cps's `trProctype` re-walks types and treats ProctypeT with
+      #      `(pragmas (passive))` as an unlifted passive proctype — it
+      #      would wrap our already-lifted proctype in another result-ptr
+      #      + caller-Continuation param pair, corrupting the type sym.
+      #  (b) `(closure)` is the canonical "this is a closure-shaped fn
+      #      pointer" marker used by `isClosure`, cps's `HconvX` path,
+      #      etc. Both `.closure` and `.passive` iter values share the
+      #      same tuple ABI, so they share the same lifted-tuple shape.
+      dest.copyIntoKind PragmasU, info:
+        dest.copyIntoKind ClosureP, info: discard
+    addRootRef dest, info
+
+proc emitIterTupleTypeFromParams*(dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
+  ## `emitIterTupleType` for the `(itertype ...)` tree at `n`, which is
+  ## consumed: the cursor is left past its closing ParRi.
+  let leading = if n.typeKind == IteratorT: 4 else: 1 # a literal's declaration
+  assert n.typeKind in {ItertypeT, IteratorT}
+  var params = default(Cursor)
+  var retType = default(Cursor)
+  var pragmas = default(Cursor)
+  n.into: # past itertype tag
+    for _ in 1..leading:
+      if n.hasMore: skip n # past nilability tag (name .. generics)
+    assert n.hasMore, "itertype without params"
+    params = n
+    skip n
+    assert n.hasMore, "itertype without a return type"
+    retType = n
+    skip n
+    if n.hasMore:
+      pragmas = n
+    # the pragmas only decide the slot's type; drop them and anything else
+    # (effects/body slots)
+    while n.hasMore: skip n
+  emitIterTupleType(dest, params, retType, pragmas, info)

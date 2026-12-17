@@ -1,0 +1,26 @@
+  destroy d1.a
+directAtFirst done
+  destroy d2.b
+  destroy d2.a
+directAtSecond done
+valueDropped: loop left
+  destroy v1.a
+valueNeverStarted done
+  resumed at 2
+valueShared: copy gone
+  destroy v2.b
+  destroy v2.a
+valueShared done
+  finally
+closedWithFinally done
+  inner yields 8
+capturing done
+  destroy inner.c
+  destroy captured
+  destroy raising.r
+  destroy raising.r
+  raised
+closedRaising done
+  destroy nested.a
+  destroy outer.o
+nestedClosed done

@@ -31,6 +31,7 @@ type
       ## them in. Nothing lowers this pass's output again, so expansions
       ## use this instead of `(expr …)` and spell control flow as Final IR.
     inPassiveIter: bool
+    inClosureIter: bool
       ## inside a `.passive` iterator's body: a `yield` gets a cancel check
     lifter: ref LiftingCtx
       ## only asked whether a type has a `=destroy` (`delayWrapper`)
@@ -297,8 +298,11 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
   c.typeCache.openScope()
   let decl = n
   let wasPassiveIter = c.inPassiveIter
+  let wasClosureIter = c.inClosureIter
   c.inPassiveIter = decl.stmtKind == IteratorS and
                     hasPragma(asRoutine(decl).pragmas, PassiveP)
+  c.inClosureIter = decl.stmtKind == IteratorS and
+                    hasPragma(asRoutine(decl).pragmas, ClosureP)
   # xelim's temp names are unique within a routine only: another routine's
   # `x.N` is a different local, so its uses must not become `(aconstr T)`.
   var outerZeroArrays = initTable[SymId, Cursor]()
@@ -328,13 +332,16 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
       takeTree dest, n
   swap outerZeroArrays, c.zeroArrays
   c.inPassiveIter = wasPassiveIter
+  c.inClosureIter = wasClosureIter
   c.typeCache.closeScope()
 
 proc emitCancelCheck(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
-  ## After a `.passive` iterator's `yield`: `if iterCancelled(): return`. A
-  ## loop that is left early resumes its iterator this way (`=destroy(Join)`),
-  ## and the `return` destroys what the iterator still holds. `cps` passes the
-  ## frame to `iterCancelled`.
+  ## After a coroutine iterator's `yield`: `if iterCancelled(): return`. A
+  ## loop that is left early resumes a `.passive` iterator this way
+  ## (`=destroy(Join)`), and an abandoned `.closure` iterator is resumed so too
+  ## (`closeClosureIter`): the `return` destroys what the iterator still holds.
+  ## `cps` passes the frame to the check.
+  let check = if c.inClosureIter: "closureIterCancelled" else: "iterCancelled"
   let cancelled = pool.symId("`desugarC." & $c.counter)
   inc c.counter
   copyIntoKind dest, LetS, info:
@@ -343,7 +350,7 @@ proc emitCancelCheck(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
     dest.addDotToken() # pragmas
     dest.addParPair BoolT, info
     copyIntoKind dest, CallX, info:
-      dest.addSymUse pool.symId("iterCancelled.0." & SystemModuleSuffix), info
+      dest.addSymUse pool.symId(check & ".0." & SystemModuleSuffix), info
   copyIntoKind dest, IteV, info:
     dest.addSymUse cancelled, info
     copyIntoKind dest, StmtsS, info:
@@ -1747,7 +1754,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
       of YldS:
         let info = n.info
         trSons(c, dest, n)
-        if c.inPassiveIter: emitCancelCheck(c, dest, info)
+        if c.inPassiveIter or c.inClosureIter: emitCancelCheck(c, dest, info)
       of CallS, CmdS, BlockS, IfS, WhenS, WhileS, CoroforS, RetS,
           PragmaxS, ImportasS, ExportexceptS, DiscardS,
           TryS, RaiseS, UnpackdeclS, AssumeS, AssertS, InvariantS,
