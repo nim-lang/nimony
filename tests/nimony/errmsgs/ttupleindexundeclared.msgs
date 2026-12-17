@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/ttupleindexundeclared.nim(4, 28) Error: undeclared identifier: zz
