@@ -616,16 +616,14 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
       if publishIt:
         programs.publish(typeSym, dest, typeStart)
     of IteratorS:
-      # `.closure` iter decls are owned by lambdalifting (pass 2
-      # generates the state machine via coro_transform). Their bodies
-      # still have to be walked here, or a capture inside one is never
-      # discovered and pass 2 emits a body referring to a local of a proc
-      # that is not on the stack any more. `.passive` iters belong to cps
-      # and pass through untouched.
+      # Both kinds of iter decl are walked like a proc's, or a capture
+      # inside one is never discovered and pass 2 emits a body referring to
+      # a local of a proc that is not on the stack any more; nor are the
+      # loops over `.raises` iterators in it (`raisingLoopVars`).
       if isClosureIterDecl(n):
         trIterDecl c, dest, n
       else:
-        takeTree dest, n
+        trProc c, dest, n
     of EmitS:
       # its operands are expressions: a captured local named there needs
       # the same rewrite as anywhere else
@@ -1403,24 +1401,6 @@ proc trPassiveCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
       tre(c, dest, n)
   dest.addParRi() # close scope
 
-proc addIterCells(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  ## `trPassiveCoroFor` for the body of a `.passive` iterator, which this pass
-  ## otherwise copies verbatim.
-  if n.kind != TagLit:
-    dest.takeTree n
-  elif n.stmtKind == CoroforS:
-    let info = n.info
-    let cell = openIterCell(c, dest, info)
-    copyInto dest, n:
-      takeIterCall dest, n, cell, info
-      while n.hasMore:
-        addIterCells c, dest, n
-    dest.addParRi() # close scope
-  else:
-    copyInto dest, n:
-      while n.hasMore:
-        addIterCells c, dest, n
-
 proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## One statement, preceded by whatever `genCall` hoisted out of it. The
   ## enclosing statement's hoists are saved and restored around it.
@@ -2142,12 +2122,13 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
     of IteratorS:
       # A `.closure` iter decl is only pre-lowered here and stays an
       # iterator; cps cuts it into state procs after the destroyer
-      # (`transformClosureIter`). `.passive` iter decls pass through to cps
-      # as before.
+      # (`transformClosureIter`). A `.passive` iter decl is lifted like a
+      # proc, so its `for` loops get the same rewrite as anywhere else: a
+      # cell for a `.passive` iterator, a frame for a `.closure` one.
       if isClosureIterDecl(n):
         transformClosureIter c, dest, n
       else:
-        addIterCells c, dest, n
+        treProcLift c, dest, n
     of TypeS:
       # Rewrite closure proctypes inside type-declaration bodies to the
       # `(tuple <proctype> (ref RootObj))` shape: object fields
