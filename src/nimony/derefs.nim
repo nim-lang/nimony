@@ -1162,7 +1162,8 @@ proc callCanRaise(c: var Context; raisesValue: Cursor; info: NifLineInfo) =
   let t = c.raisesTypeOf(raisesValue)
   checkRaise c, RaisedType(family: raisesFamily(t), typ: t), info, true
 
-proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo) =
+proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo;
+                isInstr: bool) =
   var fnType = skipProcTypeToParams(fnType)
   assert fnType.isParamsTag
   fnType.into:
@@ -1185,6 +1186,15 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
         fnType = previousFormalParam
       if pk in {MutT, OutT} and checkPointerMutation(c, n):
         skip n
+      elif isInstr and e == WantVarT and getType(c.typeCache, n).typeKind in {MutT, OutT}:
+        # An intrinsic's `var` operand is the location, spelled `(haddr L)`; a
+        # location that is a pointer already (a `var` parameter, a call that
+        # returns `var T`) is dereferenced to get it.
+        c.dest.addParLe(HaddrX, n.info)
+        c.dest.addParLe(HderefX, n.info)
+        tr c, n, e, param.typ
+        c.dest.addParRi()
+        c.dest.addParRi()
       else:
         tr c, n, e, param.typ
     while fnType.hasMore: skip fnType
@@ -1271,17 +1281,18 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   let fnType = skipProcTypeToParams(tt)
   if not fnType.isParamsTag:
     bug "derefs trCall: callee type not params at " & infoToStr(n.info)
-  # Declared here (not up top) so its body can see `fnType`: Nimony resolves
-  # template-body identifiers eagerly, so a template referencing a
-  # later-declared local fails to self-host.
-  template finishCallArgs() =
-    trCallArgs(c, n, fnType, info)
-    c.dest.addParRi(n.endInfo)
-    n = callStart; skip n
   var retType = fnType
   skip retType
   var pragmas = retType
   skip pragmas
+  # Declared here (not up top) so its body can see `fnType` and `pragmas`:
+  # Nimony resolves template-body identifiers eagerly, so a template
+  # referencing a later-declared local fails to self-host.
+  template finishCallArgs() =
+    trCallArgs(c, n, fnType, info,
+      hasPragma(pragmas, IntrinsicP) or hasPragma(pragmas, InstructionP))
+    c.dest.addParRi(n.endInfo)
+    n = callStart; skip n
   if IsNoSideEffect in c.r.props:
     if calleeEffect(tt.skipModifier, pragmas) == HasSideEffect:
       swap c.dest, callBuf
