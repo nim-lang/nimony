@@ -24,3 +24,7 @@ proc show(o: MyObj) =
   {.cast(uncheckedAccess).}:
     echo o.a
 show(obj)
+
+# not only as the first pragma of the list:
+{.cast(noSideEffect), cast(uncheckedAccess).}:
+  echo obj.a
