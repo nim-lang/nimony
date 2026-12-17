@@ -1760,10 +1760,12 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
     swap(e.b, scratch)                        # scratch (and its decls) discarded
 
   # a partial-sum local is loop-live like a broadcast, one per slot in use
-  var anyIntSum = false
-  for r in plan.reductions: anyIntSum = anyIntSum or r.intSum
+  # a widened integer partial sum has no lane-merge op yet (its lanes are
+  # u32 and only `vadd64` exists); same-width integer sums merge with `vadd64`
+  var anyWidened = false
+  for r in plan.reductions: anyWidened = anyWidened or (r.intSum and r.widened)
   e.unrolled = 2 * perSlot + e.bcSyms.len + e.bcLits.len +
-               2 * plan.reductions.len <= 6 and not anyIntSum
+               2 * plan.reductions.len <= 6 and not anyWidened
   for ri in 0 ..< plan.reductions.len:
     # Copy the names out of `e` first: passing `e.accNames[…]` alongside a
     # mutable `e` aliases the two.
@@ -1781,6 +1783,11 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
   # `(asgn S (add (f W) S (instr vaddv acc bits)))`
   for ri in 0 ..< plan.reductions.len:
     let r = plan.reductions[ri]
+    if e.unrolled:
+      let acc0 = e.accNames[ri][0]
+      let acc1 = e.accNames[ri][1]
+      let op = if r.intSum: e.iVadd else: e.iVfadd
+      e.accUpdate(acc0, op, [acc1])
     if r.intSum:
       # `(asgn S (add (i W) S (conv (i W) (instr vaddv32 acc))))`; at 32 bits
       # the addv already has the accumulator's width and no conv is needed
@@ -1801,11 +1808,6 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
       e.b.closeTag()                          # add
       e.b.closeTag()                          # asgn
     else:
-      if e.unrolled:
-        let acc0 = e.accNames[ri][0]
-        let acc1 = e.accNames[ri][1]
-        let op = e.iVfadd
-        e.accUpdate(acc0, op, [acc1])
       e.b.openTag tid(AsgnTagId)
       e.b.addSymUse plan.reductions[ri].sym
       e.b.openTag tid(AddTagId)
