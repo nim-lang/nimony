@@ -1271,6 +1271,16 @@ proc semHook(c: var SemContext; dest: var TokenBuf; name: string; beforeParams: 
     result = params[0]
   else:
     bug "unreachable"
+  # The passes that inject hook calls (duplifier, destroyer, lifter) run after
+  # exception lowering, so an error a hook returns would be dropped.
+  if dest[beforeParams].kind != DotToken:
+    var pragmas = cursorAt(dest, beforeParams)
+    skip pragmas # params
+    skip pragmas # return type
+    let raises = hasPragma(pragmas, RaisesP)
+    endRead pragmas
+    if raises:
+      buildErr c, dest, info, "hook '" & name & "' cannot be .raises"
 
 func hookToKind(name: string): HookKind =
   case name
