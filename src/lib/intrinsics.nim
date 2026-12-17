@@ -125,6 +125,14 @@ type
     VdupOp       # vec = vdup(x: F; lanebits)         — broadcast x to every lane
     VaddvOp      # F = vaddv(v: vec; lanebits)        — horizontal fp add of every
                  # lane into a scalar (the reduction epilogue)
+    # ── the integer-sum rows (A64). Lanes are an opaque bag of bits, so the
+    #    widening is the opcode: `vpair8` halves u8 lanes into u16, `vpadal16`
+    #    accumulates u16 pairs into u32 lanes, `vaddv32` folds the four u32
+    #    lanes into a scalar, and `vzero` starts an accumulator.
+    VpairOp      # vec = vpair8(v: vec)             — pairwise u8 → u16 add
+    VpadalOp     # vec = vpadal16(acc, v: vec)      — u16 pairs accumulate in u32
+    Vaddv32Op    # u32 = vaddv32(v: vec)            — horizontal u32 add
+    VzeroOp      # vec = vzero()                    — every lane zero
     # ── the same vocabulary 256 bits wide: AVX2 + FMA3 (x86-64 only, behind
     #    `--cpu:x86v3`). The value type is the opaque `(f 256)` (`ptVec256`).
     #    VEX is three-address, so none of these needs the copies the SSE
@@ -540,6 +548,7 @@ const
     "CpuRelax",
     # The vector rows: the source name is the nifasm tag, as everywhere above.
     "fldrq", "fstrq", "vfadd", "vfsub", "vfmul", "vfmla", "vdup", "vaddv",
+    "vpair8", "vpadal16", "vaddv32", "vzero",
     "fldry", "fstry", "vfaddy", "vfsuby", "vfmuly", "vfmlay", "vdupy", "vaddvy",
     "vzeroupper",
     "StackPointer", "TraceTable", "TlsSize", "VgClientRequest",
@@ -603,6 +612,8 @@ const
     ## needs no extra pointer bumps.
   VecStore = [ptAnyPtr, ptAnyInt, ptVec128, ptNone, ptNone, ptNone]
   VecBin = [ptVec128, ptVec128, ptLaneBits, ptNone, ptNone, ptNone]
+  VecUn = [ptVec128, ptNone, ptNone, ptNone, ptNone, ptNone]    ## one vector
+  VecAcc = [ptVec128, ptVec128, ptNone, ptNone, ptNone, ptNone] ## acc + source
   VecFma = [ptVec128, ptVec128, ptVec128, ptLaneBits, ptNone, ptNone]
   VecDup = [ptFloatW, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
   VecHAdd = [ptVec128, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
@@ -1025,6 +1036,18 @@ const
     IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 2,           # vaddv
                  params: VecHAdd, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vpair8
+                 params: VecUn, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,                 # vpadal16
+                 params: VecAcc, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vaddv32
+                 params: VecUn, roles: AllIn, ret: ptUIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 0,                 # vzero
+                 params: NoOps, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:x86v3`) ───────────────
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # fldry
