@@ -121,6 +121,9 @@ type
     flags*: set[PragmaKind]
     raisesType*: TypeCursor  # Type from .raises pragma
     headerFileTok*: NifToken
+    typeBody*: Cursor ## a type decl's body: `packed` & co. are only for objects.
+                      ## Read here, not past the pragma's own cursor, which walks
+                      ## a user pragma's or a pushed pragma's buffer.
     defineKey*: string  ## `{.intdefine: "custom.key".}`: the command-line key to
                         ## read the constant's value from. Empty means the
                         ## constant's own name, which is the common case.

@@ -2067,7 +2067,8 @@ proc semProc(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind;
     semProcImpl c, dest, it, kind, pass
 
 proc semTypePragmas(c: var SemContext; dest: var TokenBuf; n: var Cursor; sym: SymId; beforeExportMarker: int): CrucialPragma =
-  result = CrucialPragma(sym: sym)
+  result = CrucialPragma(sym: sym, typeBody: n)
+  skip result.typeBody # the pragmas
   semPragmas c, dest, n, result, TypeY # 2
   if result.magic.len > 0:
     exportMarkerBecomesNifTag c, dest, beforeExportMarker, result

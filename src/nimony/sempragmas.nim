@@ -482,10 +482,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       buildErr c, dest, n.info, $pk & " pragma is only allowed on types"
       hasErr = true
     elif pk in {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
-      # peek across the pragmas' close at the type decl's body slot:
-      var n2 = n
-      while n2.hasMore: skip n2
-      n2 = peekPastEnd(n2)
+      var n2 = crucial.typeBody
       if n2.typeKind in {RefT, PtrT}:
         inc n2
       # Later passes replace the inline body of `ref object` / `ptr object`
