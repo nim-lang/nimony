@@ -2159,6 +2159,14 @@ proc resolveLvalVal*(g: var CodeGen; c: Cursor; dest: var Location) =
       # other computed base gets, which nifasm's type check rightly refuses to
       # receive a `(nil)` (measured: deref_nil_dead on x64 and Cortex-M).
       dest = needsReg(g.exprSlot(c))
+    elif dest.kind in {Undef, NeedsReg, RegOrImm}:
+      # A field of a register-pair home IS a register, like a symbol's home: a
+      # `seq` parameter's `data` as a `pat` base. Reserving a temp for it only
+      # copied the word over before every access through it.
+      let wr = g.pairFieldReg(c)
+      if wr != NoReg:
+        dest = regLoc(wr, g.exprSlot(c))
+        return
     g.forceRegDest(dest)                            # computed: reserve the result
 
 proc sealIndexClobbers*(g: var CodeGen; idx: Cursor): set[Reg] =

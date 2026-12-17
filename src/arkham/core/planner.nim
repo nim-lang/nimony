@@ -709,7 +709,10 @@ proc recordSym(b: var Builder; pos: int; name: SymId; loc: Location) =
   when defined(arkhamHomeTrace):
     let vi = b.an.vars.getOrDefault(name)
     stderr.writeLine "HOMETRACE home proc=" & gArkhamCurProc & " name=" & b.prog[].spelling(name) &
-      " loc=" & $loc.kind & "/" & (if loc.kind in {InReg, InFReg}: $loc.r else: "-") & " pos=" & $pos & " freeAfter=" & $vi.freeAfter &
+      " loc=" & $loc.kind & "/" & (case loc.kind
+                                        of InReg: $loc.r
+                                        of InFReg: $loc.f
+                                        else: "-") & " pos=" & $pos & " freeAfter=" & $vi.freeAfter &
       " lastUse=" & $vi.lastUsePos & " declLoopDepth=" & $vi.declLoopDepth
   b.plan.homesDirty = true
 
@@ -1276,12 +1279,11 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
             for k in 0 ..< pl.words:
               let arg = b.entryMd.gprAt(pl, k)
               if k in dead:
-                # Never read: the word stays where it arrived, and it is no home
-                # — the emitter may use the register for temps and staging. It
-                # stays OUT of the local pool, though: a whole-proc local there
-                # would take a register the emitter's staging relies on (only
-                # R11 is guaranteed; see `StagingCandidates`).
-                b.freeVol.excl arg
+                # Never read: the word stays where it arrived, it is no home, and
+                # its register goes to the pool like that of any parameter the
+                # proc does not have — a local may take it. (Keeping it out of the
+                # local pool left mmTiled64's loop counters on the stack while
+                # rsi and rcx sat idle.)
                 if k == 0: r0 = arg else: r1 = arg
                 continue
               let clobbered = (arg == b.md.divRemReg and b.an.clobbersDivReg) or
