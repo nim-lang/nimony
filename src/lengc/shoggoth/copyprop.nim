@@ -316,6 +316,10 @@ type
     asgnTargets: Table[SymId, int]     ## of those, the plain `(asgn sym …)` targets
     substCount: Table[SymId, int]      ## uses we rewrote away per sym
     substPos: HashSet[int]             ## positions of the reads rewritten away
+    nonFoldSplices: Table[SymId, seq[int]]  ## address binding -> the reads it was
+                                       ## spliced into WITHOUT a `deref` to fold
+                                       ## (`deleteDeadLocals` takes them back when
+                                       ## the binding survives)
     addedReads: Table[SymId, int]      ## reads a rewrite introduced: `y` → `x` adds one to `x`
     writeSites: Table[SymId, seq[int]] ## pure (leaf/symbol RHS) write positions
     names: Table[SymId, string]        ## sym -> its textual name (for synthesis)
@@ -348,6 +352,7 @@ proc createContext(orig: ptr TokenBuf; m: ptr MainModule = nil): Context =
           asgnTargets: initTable[SymId, int](),
           substCount: initTable[SymId, int](),
           substPos: initHashSet[int](),
+          nonFoldSplices: initTable[SymId, seq[int]](),
           addedReads: initTable[SymId, int](),
           writeSites: initTable[SymId, seq[int]](),
           names: initTable[SymId, string](),
@@ -659,6 +664,9 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
     substituteLit(c, n, lp - 1)
   elif ap != 0:
     if derefBase or c.loopDepth <= c.addrDepth.getOrDefault(ap - 1):
+      if not derefBase:
+        let holder = if c.addrOf[s] != 0: s else: root
+        c.nonFoldSplices.mgetOrPut(holder, @[]).add cursorToPosition(c.orig[], n)
       substituteLit(c, n, ap - 1)   # splices the whole `(haddr …)` subtree
     # Otherwise the use stays as it is. Falling through to the symbol copy
     # would rename it to the snapshot's own binding — a read `useCount` never
@@ -1512,6 +1520,20 @@ proc deleteDeadLocals(c: var Context) =
     for pos in sites:
       c.patchset.addDelete(pos)
       dropValueReads(c, pos, removed, work)
+  # A splice that does not fold re-evaluates the address where the binding
+  # was a register read. It pays only when it lets the binding go: one that
+  # survives keeps its register AND recomputes the address at every spliced
+  # read. The vectorizer's running pointers are such bindings — the overlap
+  # test reads them before the loop bumps them — and splicing there turned a
+  # pointer compare back into four address computations per loop entry.
+  # The reads of the address's own operands the splice added stay counted
+  # (`addedReads`), which can only keep a symbol alive that is now unread —
+  # never delete one that is read.
+  for holder, positions in c.nonFoldSplices.pairs:
+    if holder notin deleted:
+      for pos in positions:
+        c.patchset.dropSubst(pos)
+        c.substPos.excl pos
 
 proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
                   summaries: ptr FunctionSummaryTable = nil;
@@ -1856,16 +1878,13 @@ when isMainModule:
     # `induction_variables` hoists) is not spliced back into it — neither
     # directly nor through a copy, which must not be renamed to `p` either:
     # `p`'s decl is only deletable while its reads are all spliced away.
-    # (`y`'s initializer sits at `p`'s own depth and does get the address.)
-    chk(
+    # `y`'s initializer sits at `p`'s own depth, but `p` survives (the loop
+    # reads it), so splicing the address there would compute it twice: the
+    # splice is taken back and `y` stays a copy of `p`.
+    assertUnchanged(
       "(stmts (var :st.0.M . . (call f.0.M)) " &
       "(var :p.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
       "(var :y.0.M . (ptr (i 64)) p.0.M) " &
-      "(loop (stmts (call use.0.M y.0.M) (call use.0.M p.0.M)) " &
-      "(continue c.0.M)))",
-      "(stmts (var :st.0.M . . (call f.0.M)) " &
-      "(var :p.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
-      "(var :y.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
       "(loop (stmts (call use.0.M y.0.M) (call use.0.M p.0.M)) " &
       "(continue c.0.M)))")
 

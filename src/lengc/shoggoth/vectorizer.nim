@@ -785,21 +785,6 @@ proc addHaddrPatE(b: var TokenBuf; base: Cursor; ix: VecIndex; plan: LoopPlan;
   b.closeTag()
   b.closeTag()
 
-proc addCmpAddrs(b: var TokenBuf; plan: LoopPlan;
-                 baseX: Cursor; ixX: VecIndex; tailX: IdxTail;
-                 baseY: Cursor; ixY: VecIndex; tailY: IdxTail) =
-  ## `(le (cast (u 64) (haddr (pat X …))) (cast (u 64) (haddr (pat Y …))))`
-  b.openTag tid(LeTagId)
-  for which in 0 ..< 2:
-    b.openTag tid(CastTagId)
-    b.openTag tid(UTagId)
-    b.addIntLit 64
-    b.closeTag()
-    if which == 0: b.addHaddrPatE(baseX, ixX, plan, tailX)
-    else: b.addHaddrPatE(baseY, ixY, plan, tailY)
-    b.closeTag()
-  b.closeTag()
-
 type
   UniquePtr = object
     name: string            ## the running-pointer local of the vector loop
@@ -1126,14 +1111,39 @@ proc emitSlot(e: var Emitter; byteOff: int) =
     e.b.addSymUse srcName
     e.b.closeTag()
 
-proc emitVecLoop(e: var Emitter; unrollCount: int) =
-  ## `while iv + unroll*VF - 1 < n: <slots>; bump pointers; iv += unroll*VF`
-  let step = unrollCount * e.vf
-  e.b.openTag tid(WhileTagId)
-  e.b.addRunCond(e.plan, step)
-  e.b.openTag tid(StmtsTagId)
-  for u in 0 ..< unrollCount:
-    emitSlot(e, u * (e.vecBits div 8))
+proc emitRunningPtrs(e: var Emitter) =
+  ## The vector loop's running pointers, at the first covered iteration —
+  ## the entry index inlined as an expression.
+  for k in 0 ..< e.ptrs.len:
+    e.b.addVarDeclHead e.ptrs[k].name
+    e.b.openTag tid(PtrTagId)
+    e.b.addF(e.bits)
+    e.b.closeTag()
+    e.b.addHaddrPatE(e.ptrs[k].baseCur, e.ptrs[k].idx, e.plan, tailIv)
+    e.b.closeTag()                            # var
+
+proc addPtrsApart(e: var Emitter; lo, hi: string) =
+  ## `(le (addr (pat lo (sub n iv))) hi)`: the range starting at `lo`, with
+  ## the iterations still to come, ends at or below `hi`. Pointers compare
+  ## unsigned, and the end address is one `lea` off a register — no integer
+  ## casts, which would each copy the pointer out of its home first.
+  e.b.openTag tid(LeTagId)
+  e.b.openTag tid(AddrTagId)
+  e.b.openTag tid(PatTagId)
+  e.b.addSymUse lo
+  e.b.openTag tid(SubTagId)
+  e.b.addI64()
+  e.b.addBoundUse e.plan
+  e.b.addIvUse e.plan
+  e.b.closeTag()                              # sub
+  e.b.closeTag()                              # pat
+  e.b.closeTag()                              # addr
+  e.b.addSymUse hi
+  e.b.closeTag()                              # le
+
+proc addVecBumps(e: var Emitter; step: int) =
+  ## Advance every running pointer and the induction variable by `step`
+  ## elements.
   for k in 0 ..< e.ptrs.len:
     e.b.openTag tid(AsgnTagId)
     e.b.addSymUse e.ptrs[k].name
@@ -1152,8 +1162,67 @@ proc emitVecLoop(e: var Emitter; unrollCount: int) =
   e.b.addIntLit int64(step)
   e.b.closeTag()
   e.b.closeTag()
+
+proc emitVecLoop(e: var Emitter; unrollCount: int; once = false) =
+  ## `once`: the caller knows at most one iteration remains (the single-width
+  ## step after a 2x-unrolled loop), so the loop is a plain
+  ## `if iv + VF - 1 < n: <slot>; bump` — no limit local, no back edge.
+  ## Otherwise:
+  ## ```
+  ## var lim = n - (unroll*VF - 1)
+  ## if iv < lim:
+  ##   loop: <slots>; bump pointers; iv += unroll*VF; continue iv < lim
+  ## ```
+  ## Bottom-tested against a hoisted limit: the back edge is `add; cmp; jl`.
+  ## The `while` form tested at the top, recomputing `iv + unroll*VF - 1`
+  ## into a scratch register every iteration, and jumped back unconditionally:
+  ## five control instructions per iteration where this has three — a lot
+  ## next to a body of a few vector ops that, in a tiled kernel, runs only a
+  ## handful of iterations per entry.
+  let step = unrollCount * e.vf
+  if once:
+    e.b.openTag tid(IfTagId)
+    e.b.openTag tid(ElifTagId)
+    e.b.addRunCond(e.plan, step)
+    e.b.openTag tid(StmtsTagId)
+    for u in 0 ..< unrollCount:
+      emitSlot(e, u * (e.vecBits div 8))
+    e.addVecBumps(step)
+    e.b.closeTag()                            # stmts
+    e.b.closeTag()                            # elif
+    e.b.closeTag()                            # if
+    return
+  let lim = e.freshName("lim")
+  e.b.addVarDeclHead lim
+  e.b.addI64()
+  e.b.openTag tid(SubTagId)
+  e.b.addI64()
+  e.b.addBoundUse e.plan
+  e.b.addIntLit int64(step - 1)
+  e.b.closeTag()
+  e.b.closeTag()                              # var
+  template ivBelowLim() =
+    e.b.openTag tid(LtTagId)
+    e.b.addIvUse e.plan
+    e.b.addSymUse lim
+    e.b.closeTag()
+  e.b.openTag tid(IfTagId)
+  e.b.openTag tid(ElifTagId)
+  ivBelowLim()
+  e.b.openTag tid(StmtsTagId)
+  e.b.openTag tid(LoopTagId)
+  e.b.openTag tid(StmtsTagId)
+  for u in 0 ..< unrollCount:
+    emitSlot(e, u * (e.vecBits div 8))
+  e.addVecBumps(step)
+  e.b.openTag tid(ContinueTagId)
+  ivBelowLim()
+  e.b.closeTag()                              # continue
   e.b.closeTag()                              # stmts (vector body)
-  e.b.closeTag()                              # while
+  e.b.closeTag()                              # loop
+  e.b.closeTag()                              # stmts
+  e.b.closeTag()                              # elif
+  e.b.closeTag()                              # if
 
 proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf =
   ## Build the whole replacement `(stmts …)` tree for the guarded loop `d`.
@@ -1252,20 +1321,24 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
   # worst-case index is an inlined expression: `lt` guards peak at the last
   # covered iteration (index = inv + (n-1)), `le 0` guards at the first
   # (index = inv + iv).
+  var ptrsDeclared = false
   for spec in conds:
+    if spec.isDj and not ptrsDeclared:
+      e.emitRunningPtrs()
+      ptrsDeclared = true
     e.b.openTag tid(IfTagId)
     e.b.openTag tid(ElifTagId)
     if spec.isDj:
-      # &A[hi] <= &S[lo]  or  &S[hi] <= &A[lo] — the ranges are [inv+iv,
-      # inv+n); every address is an inlined expression.
-      let k = spec.djPtr
-      let kIdx = e.ptrs[k].idx
-      let sIdx = e.ptrs[e.storePtr].idx
-      let kBase = e.ptrs[k].baseCur
-      let sBase = e.ptrs[e.storePtr].baseCur
+      # A[lo..hi) and S[lo..hi) are disjoint: pA + span <= pS or
+      # pS + span <= pA, with the running pointers already at `lo` and
+      # span = (n - iv) * elemSize. Phrased on the pointers the vector loop
+      # needs anyway, the test costs two adds and two compares instead of
+      # recomputing four addresses from their bases and indexes.
+      let pk = e.ptrs[spec.djPtr].name
+      let ps = e.ptrs[e.storePtr].name
       e.b.openTag tid(OrTagId)
-      e.b.addCmpAddrs(plan, kBase, kIdx, tailBound, sBase, sIdx, tailIv)
-      e.b.addCmpAddrs(plan, sBase, sIdx, tailBound, kBase, kIdx, tailIv)
+      e.addPtrsApart(pk, ps)
+      e.addPtrsApart(ps, pk)
       e.b.closeTag()
     elif spec.kind == gLtLen:
       e.b.openTag tid(LtTagId)
@@ -1280,15 +1353,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
     e.b.openTag tid(StmtsTagId)
   # ── every check passed: preamble + vector loop ──
   e.b.openTag tid(ScopeTagId)
-
-  # running pointers, their entry index inlined
-  for k in 0 ..< e.ptrs.len:
-    e.b.addVarDeclHead e.ptrs[k].name
-    e.b.openTag tid(PtrTagId)
-    e.b.addF(e.bits)
-    e.b.closeTag()
-    e.b.addHaddrPatE(e.ptrs[k].baseCur, e.ptrs[k].idx, plan, tailIv)
-    e.b.closeTag()                            # var
+  if not ptrsDeclared: e.emitRunningPtrs()
 
   # broadcasts for the invariant scalar / literal leaves
   for v in plan.values: e.valueSet.incl v.sym
@@ -1331,7 +1396,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop): TokenBuf
     emitVecLoop(e, 2)
   # the single-width loop: the main loop when not unrolled, the ≤1-iteration
   # mid-remainder when unrolled
-  emitVecLoop(e, 1)
+  emitVecLoop(e, 1, once = e.unrolled)
 
   # fold each reduction's lanes into its scalar, once:
   # `(asgn S (add (f W) S (instr vaddv acc bits)))`
@@ -1553,7 +1618,7 @@ when isMainModule:
     doAssert s.contains("(instr vdup.vec.M"), s
     # 2 vec locals per slot + 1 broadcast fits the pool → 2x-unrolled main
     # loop + single-width mid-remainder + the scalar original
-    doAssert s.count("(while") == 2 and s.count("(loop") == 1,
+    doAssert s.count("(while") == 0 and s.count("(loop") == 2,
       "unrolled loop + single-width loop + scalar remainder expected: " & s
     # unrolled: 2 slots x 2 loads + mid-loop 2 loads = 6; slot 1 loads at +16
     doAssert s.count("(instr fldrq.vec.M") == 6, s
@@ -1628,7 +1693,7 @@ when isMainModule:
     doAssert not s.contains("fldrq"), "no loads expected: " & s
     # zero per-slot locals → unrolls: 2 stores in the main loop + 1 in the mid
     doAssert s.count("(instr fstrq.vec.M") == 3, s
-    doAssert s.count("(while") == 2 and s.count("(loop") == 1, s
+    doAssert s.count("(while") == 0 and s.count("(loop") == 2, s
 
   block sum_reduction:
     # s = s + b[i] — a loop-carried scalar accumulator, no store
@@ -1652,7 +1717,7 @@ when isMainModule:
     doAssert not s.contains("(or"), "no disjointness check expected: " & s
     # 1 load per slot + 2 partial sums fits the pool → unrolled main loop +
     # single-width mid-remainder + the scalar original
-    doAssert s.count("(while") == 2 and s.count("(loop") == 1, s
+    doAssert s.count("(while") == 0 and s.count("(loop") == 2, s
     doAssert s.count("(instr fldrq.vec.M") == 3, s
     # the lanes fold into the scalar exactly once
     doAssert s.count("(instr vaddv.vec.M") == 1, s
@@ -1682,7 +1747,7 @@ when isMainModule:
       "the mul must fold into the fmla: " & s
     doAssert s.count("(instr vaddv.vec.M") == 1, s
     # 2 loads per slot + 2 partial sums → still unrolls
-    doAssert s.count("(while") == 2 and s.count("(loop") == 1, s
+    doAssert s.count("(while") == 0 and s.count("(loop") == 2, s
     doAssert s.count("(instr fldrq.vec.M") == 6, s
     doAssert s.count("(instr vfmla.vec.M") == 3, s
 
