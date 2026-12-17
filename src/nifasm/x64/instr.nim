@@ -2297,6 +2297,65 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     inc n
     x86.emitShufps(ctx.buf.data, d, s, byte(imm))
 
+  of VmovupsX64:
+    # `(vmovups D S)`: 256-bit unaligned move, one side may be memory. The ymm
+    # register is spelled by its low half's xmm name (see doc/instructions.md).
+    inc n
+    if isXmmOperand(n, ctx):
+      let d = parseXmmOperand(n, ctx)
+      if isXmmOperand(n, ctx):
+        let s = parseXmmOperand(n, ctx)
+        x86.emitVmovupsY(ctx.buf.data, d, s)
+      else:
+        let s = parseOperand(n, ctx)
+        if s.kind != okMem: error("vmovups source must be a register or memory", n)
+        x86.emitVmovupsLoadY(ctx.buf.data, d, s.mem)
+    else:
+      let d = parseOperand(n, ctx)
+      if d.kind != okMem: error("vmovups destination must be a register or memory", n)
+      let s = parseXmmOperand(n, ctx)
+      x86.emitVmovupsStoreY(ctx.buf.data, d.mem, s)
+
+  of VaddpdX64, VsubpdX64, VmulpdX64, VaddpsX64, VsubpsX64, VmulpsX64,
+     Vfmadd231pdX64, Vfmadd231psX64:
+    # Three-register AVX ALU: `(op D A B)`. VEX is non-destructive: D = A op B
+    # (for the FMA, D = D + A*B).
+    let it = instTag
+    inc n
+    let d = parseXmmOperand(n, ctx)
+    let a = parseXmmOperand(n, ctx)
+    let b = parseXmmOperand(n, ctx)
+    case it
+    of VaddpdX64: x86.emitVPackedY(ctx.buf.data, 1, 0x58, d, a, b)
+    of VsubpdX64: x86.emitVPackedY(ctx.buf.data, 1, 0x5C, d, a, b)
+    of VmulpdX64: x86.emitVPackedY(ctx.buf.data, 1, 0x59, d, a, b)
+    of VaddpsX64: x86.emitVPackedY(ctx.buf.data, 0, 0x58, d, a, b)
+    of VsubpsX64: x86.emitVPackedY(ctx.buf.data, 0, 0x5C, d, a, b)
+    of VmulpsX64: x86.emitVPackedY(ctx.buf.data, 0, 0x59, d, a, b)
+    of Vfmadd231pdX64: x86.emitVfmadd231Y(ctx.buf.data, d, a, b, double = true)
+    else: x86.emitVfmadd231Y(ctx.buf.data, d, a, b, double = false)
+
+  of VbroadcastsdX64, VbroadcastssX64:
+    let double = instTag == VbroadcastsdX64
+    inc n
+    let d = parseXmmOperand(n, ctx)
+    let s = parseXmmOperand(n, ctx)
+    x86.emitVbroadcastY(ctx.buf.data, d, s, double)
+
+  of Vextractf128X64:
+    inc n
+    let d = parseXmmOperand(n, ctx)
+    let s = parseXmmOperand(n, ctx)
+    if n.kind != IntLit: error("vextractf128 needs an integer immediate", n)
+    let imm = getInt(n)
+    if imm < 0 or imm > 1: error("vextractf128 immediate must be 0 or 1", n)
+    inc n
+    x86.emitVextractf128(ctx.buf.data, d, s, byte(imm))
+
+  of VzeroupperX64:
+    inc n
+    x86.emitVzeroupper(ctx.buf.data)
+
   of RoundsdX64, RoundssX64:
     # `(roundsd (xmmD) (xmmS) N)`: D = S rounded to an integral value in mode N
     # (9 floor, 10 ceil, 11 trunc). Register source only.

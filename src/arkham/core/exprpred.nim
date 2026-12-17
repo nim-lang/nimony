@@ -58,7 +58,7 @@ proc exprReadsRegImpl(g: var CodeGen; n: var Cursor; reg: Reg): bool =
     inc n
     # A pair-homed aggregate (`InRegPair`) is read through BOTH of its words.
     return (h.kind == InReg and h.r == reg) or
-           (h.kind == InRegPair and (h.r0 == reg or h.r1 == reg))
+           (h.kind == InRegPair and reg in liveWordRegs(h))
   elif n.kind == TagLit:
     n.into:
       while n.hasMore:

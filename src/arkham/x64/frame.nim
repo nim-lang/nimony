@@ -357,6 +357,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
         # Relocate each incoming arg word to its home; no stack copy.
         g.varType[nm] = tn
         for k in 0 ..< pl.words:
+          if k in loc.deadWords: continue   # never read; its register is the pool's
           let home = pairWord(loc, k)
           let arg = g.entryMd.gprAt(pl, k)
           if home != arg: g.movReg(home, arg)

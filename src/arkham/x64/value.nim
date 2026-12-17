@@ -4836,9 +4836,12 @@ when declared(FldrqOp):
   # 128-bit register-register copy first. That copy is what `vecMove` is; the
   # a64 path deliberately has none.
   const VecOps = {FldrqOp, FstrqOp, VfaddOp, VfsubOp, VfmulOp, VfmlaOp, VdupOp,
-                  VaddvOp}
+                  VaddvOp,
+                  FldryOp, FstryOp, VfaddyOp, VfsubyOp, VfmulyOp, VfmlayOp,
+                  VdupyOp, VaddvyOp, VzeroupperOp}
 
   template Vec128Slot(): AsmSlot = AsmSlot(cls: AFloat, size: 16, align: 16)
+  template Vec256Slot(): AsmSlot = AsmSlot(cls: AFloat, size: 32, align: 32)
 
   proc vecHomeF(g: var CodeGen; a: Cursor): FReg =
     ## A 128-bit vector operand: the vectorizer spells every one as a plain local,
@@ -4899,6 +4902,39 @@ when declared(FldrqOp):
     g.emitValue(p, pd)
     result = pd.r
 
+  proc vecHsum128(g: var CodeGen; c: Cursor; dest: FReg; srcF: FReg; bits: int) =
+    ## Horizontal add of the 128-bit value in `srcF` into the scalar `dest`.
+    ## f64: dest = [v.hi, v.hi]; dest.lo += v.lo.
+    ## f32: fold [a b c d] -> [a+c b+d ..] -> (a+c)+(b+d), which needs one
+    ## scratch for the final lane-1 pick.
+    if bits == 64:
+      g.vecMove(dest, srcF)
+      # `shufps X, X, 0xEE` selects 32-bit lanes 2,3,2,3 — i.e. it duplicates
+      # the HIGH 8 bytes down into the low half, which is `punpckhqdq X, X`
+      # bit for bit. Spelled with `shufps` so the lowering needs one packed
+      # shuffle mnemonic rather than two; `punpckhqdq` would buy nothing.
+      g.vecShuf(dest, 0xEE)
+      g.ab.tree AddsdX64:
+        g.emFReg dest
+        g.emFReg srcF
+    else:
+      g.vecMove(dest, srcF)
+      g.vecShuf(dest, 0xEE)                      # [c d c d]
+      g.ab.tree AddpsX64:
+        g.emFReg dest
+        g.emFReg srcF                            # [a+c b+d ..]
+      var tmp = g.takeFTmp(Vec128Slot)
+      if tmp.kind == NamedStack:
+        lengError c, "out of SIMD registers for a vaddv result"
+      if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f)
+      g.vecMove(tmp.f, dest)
+      g.vecShuf(tmp.f, 0x55)                     # lane 1 -> lane 0
+      g.ab.tree AddssX64:
+        g.emFReg dest
+        g.emFReg tmp.f
+      if tmp.isTemp: g.unbindFTmp(tmp.f)
+      g.freeVal(tmp)
+
   proc emitVecInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp;
                     argCurs: seq[Cursor]; dest: var Location) =
     case op
@@ -4957,33 +4993,7 @@ when declared(FldrqOp):
       let bits = g.vecLaneBits(argCurs[1])
       let srcF = g.vecHomeF(argCurs[0])
       g.vecTakeDest(c, dest, AsmSlot(cls: AFloat, size: bits div 8, align: bits div 8))
-      if bits == 64:
-        g.vecMove(dest.f, srcF)
-        # `shufps X, X, 0xEE` selects 32-bit lanes 2,3,2,3 — i.e. it duplicates
-        # the HIGH 8 bytes down into the low half, which is `punpckhqdq X, X`
-        # bit for bit. Spelled with `shufps` so the lowering needs one packed
-        # shuffle mnemonic rather than two; `punpckhqdq` would buy nothing.
-        g.vecShuf(dest.f, 0xEE)
-        g.ab.tree AddsdX64:
-          g.emFReg dest.f
-          g.emFReg srcF
-      else:
-        g.vecMove(dest.f, srcF)
-        g.vecShuf(dest.f, 0xEE)                    # [c d c d]
-        g.ab.tree AddpsX64:
-          g.emFReg dest.f
-          g.emFReg srcF                            # [a+c b+d ..]
-        var tmp = g.takeFTmp(Vec128Slot)
-        if tmp.kind == NamedStack:
-          lengError c, "out of SIMD registers for a vaddv result"
-        if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f)
-        g.vecMove(tmp.f, dest.f)
-        g.vecShuf(tmp.f, 0x55)                     # lane 1 -> lane 0
-        g.ab.tree AddssX64:
-          g.emFReg dest.f
-          g.emFReg tmp.f
-        if tmp.isTemp: g.unbindFTmp(tmp.f)
-        g.freeVal(tmp)
+      g.vecHsum128(c, dest.f, srcF, bits)
     of VfmlaOp:
       # acc += a*b. SSE has no FMA (that is AVX2/FMA3), so this is a multiply
       # into a scratch followed by an add — TWO roundings where AArch64's `fmla`
@@ -5044,6 +5054,91 @@ when declared(FldrqOp):
         g.ab.tree tag:
           g.emFReg dest.f
           g.emFReg bF
+    # ── 256-bit rows: AVX2 + FMA3. VEX is three-address — no copies anywhere,
+    # and `vfmlay` is a real fused multiply-add. Register operands are spelled
+    # by their xmm names; the instruction tag carries the 256-bit width.
+    of FstryOp:
+      let off = g.vecByteOff(argCurs[1])
+      let vf = g.vecHomeF(argCurs[2])
+      var pd = dontCare
+      let base = g.vecAddrReg(argCurs[0], pd)
+      g.ab.tree VmovupsX64:
+        g.ab.tree MemX:
+          g.emReg base
+          if off != 0: g.ab.intLit off
+        g.emFReg vf
+      g.freeVal(pd)
+    of FldryOp:
+      let off = g.vecByteOff(argCurs[1])
+      var pd = dontCare
+      let base = g.vecAddrReg(argCurs[0], pd)
+      g.vecTakeDest(c, dest, Vec256Slot)
+      g.ab.tree VmovupsX64:
+        g.emFReg dest.f
+        g.ab.tree MemX:
+          g.emReg base
+          if off != 0: g.ab.intLit off
+      g.freeVal(pd)
+    of VfaddyOp, VfsubyOp, VfmulyOp:
+      let bits = g.vecLaneBits(argCurs[2])
+      let aF = g.vecHomeF(argCurs[0])
+      let bF = g.vecHomeF(argCurs[1])
+      g.vecTakeDest(c, dest, Vec256Slot)
+      let tag = case op
+                of VfaddyOp: (if bits == 32: VaddpsX64 else: VaddpdX64)
+                of VfsubyOp: (if bits == 32: VsubpsX64 else: VsubpdX64)
+                else: (if bits == 32: VmulpsX64 else: VmulpdX64)
+      g.ab.tree tag:
+        g.emFReg dest.f
+        g.emFReg aF
+        g.emFReg bF
+    of VfmlayOp:
+      let bits = g.vecLaneBits(argCurs[3])
+      let accF = g.vecHomeF(argCurs[0])
+      if dest.kind != InFReg or dest.f != accF:
+        lengError c, "vfmlay accumulates in place: spell it `acc = vfmlay(acc, a, b, bits)`"
+      let aF = g.vecHomeF(argCurs[1])
+      let bF = g.vecHomeF(argCurs[2])
+      g.ab.tree (if bits == 32: Vfmadd231psX64 else: Vfmadd231pdX64):
+        g.emFReg accF
+        g.emFReg aF
+        g.emFReg bF
+    of VdupyOp:
+      let bits = g.vecLaneBits(argCurs[1])
+      var fv = dontCare
+      g.emitFValue(argCurs[0], fv)
+      g.vecTakeDest(c, dest, Vec256Slot)
+      if fv.kind != InFReg:
+        lengError c, "a vdupy scalar operand must resolve to a SIMD register"
+      g.ab.tree (if bits == 32: VbroadcastssX64 else: VbroadcastsdX64):
+        g.emFReg dest.f
+        g.emFReg fv.f
+      if fv.isTemp and fv.f != dest.f: g.unbindFTmp(fv.f)
+    of VaddvyOp:
+      # Fold the upper 128 bits onto the lower (`vextractf128` + `addp*`), then
+      # the 128-bit horizontal add. The `addp*` is the legacy encoding on
+      # purpose: it reads only the low half of the source, which is exactly
+      # the half wanted.
+      let bits = g.vecLaneBits(argCurs[1])
+      let srcF = g.vecHomeF(argCurs[0])
+      var hi = g.takeFTmp(Vec128Slot)
+      if hi.kind == NamedStack:
+        lengError c, "out of SIMD registers for a vaddvy result"
+      if hi.isTemp and not g.rb.isBoundFTmp(hi.f): g.bindFTmp(hi.f)
+      g.ab.tree Vextractf128X64:
+        g.emFReg hi.f
+        g.emFReg srcF
+        g.ab.intLit 1
+      g.ab.tree (if bits == 32: AddpsX64 else: AddpdX64):
+        g.emFReg hi.f
+        g.emFReg srcF
+      g.vecTakeDest(c, dest, AsmSlot(cls: AFloat, size: bits div 8, align: bits div 8))
+      g.vecHsum128(c, dest.f, hi.f, bits)
+      if hi.isTemp: g.unbindFTmp(hi.f)
+      g.freeVal(hi)
+    of VzeroupperOp:
+      g.ab.tree VzeroupperX64:
+        discard
     else:
       lengError c, "not a vector row"
 

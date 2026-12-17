@@ -623,6 +623,19 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(subps D S)`         | X64Inst                     | packed single subtract, 4 lanes, `D = D - S` (xmm registers only) |
 | `(mulps D S)`         | X64Inst                     | packed single multiply, 4 lanes (xmm registers only) |
 | `(shufps D S N)`      | X64Inst                     | shuffle packed singles: each of D's 4 lanes picks a source lane by the 2-bit fields of immediate N (low two from D, high two from S); `(shufps X X 0)` broadcasts lane 0 to all 4 |
+| `(vmovups D S)`       | X64Inst                     | AVX: move 256 unaligned bits, ymm/mem either side (`vmovups ymm, m256` / `m256, ymm` / `ymm, ymm`). Every AVX row here addresses the full 256-bit ymm register and spells it by its low half's xmm name: the width is the instruction's, as `movdqu`'s 16 bytes are |
+| `(vaddpd D A B)`      | X64Inst                     | AVX: packed double add, 4 lanes, D = A + B (three ymm registers) |
+| `(vsubpd D A B)`      | X64Inst                     | AVX: packed double subtract, 4 lanes, D = A - B |
+| `(vmulpd D A B)`      | X64Inst                     | AVX: packed double multiply, 4 lanes, D = A * B |
+| `(vaddps D A B)`      | X64Inst                     | AVX: packed single add, 8 lanes, D = A + B |
+| `(vsubps D A B)`      | X64Inst                     | AVX: packed single subtract, 8 lanes, D = A - B |
+| `(vmulps D A B)`      | X64Inst                     | AVX: packed single multiply, 8 lanes, D = A * B |
+| `(vfmadd231pd D A B)` | X64Inst                     | FMA3: D = D + A * B, 4 double lanes, one rounding |
+| `(vfmadd231ps D A B)` | X64Inst                     | FMA3: D = D + A * B, 8 single lanes, one rounding |
+| `(vbroadcastsd D S)`  | X64Inst                     | AVX2: broadcast the low double of xmm S to all 4 lanes of ymm D |
+| `(vbroadcastss D S)`  | X64Inst                     | AVX2: broadcast the low single of xmm S to all 8 lanes of ymm D |
+| `(vextractf128 D S N)` | X64Inst                    | AVX: xmm D = 128-bit half N (0 low, 1 high) of ymm S |
+| `(vzeroupper)`        | X64Inst                     | AVX: zero the upper 128 bits of every ymm register (before legacy-SSE code) |
 | `(repstosb)`          | X64Inst                     | repeat store byte string: fills `rcx` bytes at `[rdi]` with `al`, advancing `rdi`; `rcx` ends 0 (DF=0 per SysV) |
 | `(repstosq)`          | X64Inst                     | repeat store qword string: fills `rcx` qwords at `[rdi]` with `rax`, advancing `rdi`; `rcx` ends 0 |
 | `(fldrq D S)`         | A64Inst                     | load a 128-bit q register from memory (`ldr Qt, [Xn, #imm]`, imm a multiple of 16). `D` is spelled as the register's d/s tag — the q width is the instruction's, exactly as `movdqu`'s 16-byte access is on x64 |

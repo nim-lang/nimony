@@ -332,8 +332,7 @@ proc rebuildHomes*(plan: var Plan) =
     case loc.kind
     of InReg: plan.homeRegs.incl loc.r
     of InRegPair:
-      plan.homeRegs.incl loc.r0
-      if loc.r1 != NoReg: plan.homeRegs.incl loc.r1
+      for r in liveWordRegs(loc): plan.homeRegs.incl r
     of InFReg: plan.homeFRegs.incl loc.f
     else: discard
   plan.homesDirty = false
@@ -459,8 +458,10 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
     if f != NoFReg:
       b.plan.usedCalleeF.incl f
       return fregLoc(f, slot)
-    if slot.size == 16 and AllRegs in props:
-      # A 128-bit VECTOR local — the loop vectorizer's `(f 128)` values. The
+    if slot.size in [16, 32] and AllRegs in props:
+      # A 128-bit VECTOR local — the loop vectorizer's `(f 128)` values, or
+      # their 256-bit `(f 256)` twins under `--cpu:x86v3` (a ymm register is
+      # an xmm register's full width: the same pool, the same rule). The
       # rule above would spill every one of them on x86-64, where the
       # callee-saved float pool is empty, and a spilled vector value has no
       # lowering at all: the SSE rows address registers, not memory. `AllRegs`
@@ -636,8 +637,7 @@ proc freeSym(b: var Builder; name: SymId) =
   case loc.kind
   of InReg: b.giveBack loc.r
   of InRegPair:
-    b.giveBack loc.r0
-    if loc.r1 != NoReg: b.giveBack loc.r1
+    for r in liveWordRegs(loc): b.giveBack r
   of InFReg: b.giveBackF loc.f
   else: discard
 
@@ -1173,8 +1173,52 @@ proc planStmt(b: var Builder; n: var Cursor) =
     else:
       inc n
 
+proc deadPairWords(b: var Builder; body: Cursor; name, typeSym: SymId;
+                   words: int): set[PairWord] =
+  ## The eightbytes of a pair-passed parameter `name` that `body` never reads.
+  ## Only `(dot name field …)` is a per-field read; any other mention of `name`
+  ## — a copy, a call argument, a return — reads the whole aggregate, and then
+  ## nothing is dead. A `-d:danger` body reads a `seq`'s `data` and never its
+  ## `len`: without this the `len` word pins an argument register for the whole
+  ## proc.
+  var usedFields: seq[SymId] = @[]
+  var whole = false
+  proc scan(c: var Cursor; name: SymId; usedFields: var seq[SymId]; whole: var bool) =
+    case c.kind
+    of Symbol:
+      if c.symId == name: whole = true
+      inc c
+    of TagLit:
+      if c.exprKind == DotC:
+        var probe = sub(c)
+        if probe.kind == Symbol and probe.symId == name:
+          inc probe
+          if probe.kind == Symbol: usedFields.add probe.symId
+          else: whole = true
+          skip c
+          return
+      c.loopInto:
+        scan(c, name, usedFields, whole)
+    else:
+      inc c
+  var c = body
+  scan(c, name, usedFields, whole)
+  result = {}
+  if whole: return
+  for k in 0 ..< words: result.incl PairWord(k)
+  for f in aggrLayout(b.prog[], typeSym):
+    if f.name in usedFields:
+      let first = f.off div 8
+      let last = (f.off + max(f.size, 1) - 1) div 8
+      for k in first .. min(last, 1): result.excl PairWord(k)
+
 proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
   if params.kind != TagLit: return
+  # The body, for `deadPairWords`: past the params, the return type and the pragmas.
+  var body = params
+  skip body
+  skip body
+  skip body
   # THE plan: every register/stack decision below reads it — no local counting.
   # On x86-64 a >16B by-ref aggregate return takes the first integer arg register
   # (rdi) as the hidden result pointer, so real params start at rsi — in lockstep
@@ -1226,9 +1270,20 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
                        canHomeInRegPair(b.prog[], typeSym)
           var r0 = NoReg
           var r1 = NoReg
+          let dead = if pairOk: deadPairWords(b, body, name, typeSym, pl.words)
+                     else: {}
           if pairOk:
             for k in 0 ..< pl.words:
               let arg = b.entryMd.gprAt(pl, k)
+              if k in dead:
+                # Never read: the word stays where it arrived, and it is no home
+                # — the emitter may use the register for temps and staging. It
+                # stays OUT of the local pool, though: a whole-proc local there
+                # would take a register the emitter's staging relies on (only
+                # R11 is guaranteed; see `StagingCandidates`).
+                b.freeVol.excl arg
+                if k == 0: r0 = arg else: r1 = arg
+                continue
               let clobbered = (arg == b.md.divRemReg and b.an.clobbersDivReg) or
                               (arg == b.md.shiftCountReg and b.an.clobbersShiftReg) or
                               (arg == b.md.intRetReg and b.an.arg0RetConflict)
@@ -1246,15 +1301,15 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
                 b.freeVol.excl arg
               if k == 0: r0 = r else: r1 = r
             if not pairOk:
-              if r0 != NoReg:
+              if r0 != NoReg and 0 notin dead:
                 b.giveBack r0
                 b.plan.usedCallee.excl r0
-              if r1 != NoReg:
+              if r1 != NoReg and 1 notin dead:
                 b.giveBack r1
                 b.plan.usedCallee.excl r1
               r0 = NoReg; r1 = NoReg
           if pairOk:
-            b.recordSym(pos, name, regPairLoc(r0, r1, slot))
+            b.recordSym(pos, name, regPairLoc(r0, r1, slot, dead))
           else:
             b.recordSym(pos, name, namedStackLoc(name, slot))
             b.plan.noteAggrSlot(slot)

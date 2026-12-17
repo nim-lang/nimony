@@ -391,6 +391,7 @@ when defined(nimony):
     result.add "}"
 
 type
+  PairWord* = range[0..1]  ## an eightbyte of an `InRegPair` home
   LocKind* = enum
     Undef          ## the dontCare target (fill me in), and the "produces no value"
                    ## marker for statement positions. NEVER the answer to a symbol
@@ -498,6 +499,9 @@ type
     of InRegPair:
       r0*: Reg            ## eightbyte 0 (offset 0)
       r1*: Reg            ## eightbyte 1 (offset 8); `NoReg` if the aggregate is 8 bytes
+      deadWords*: set[PairWord]  ## eightbytes the body never reads (`allocParams`):
+                             ## their register is NOT reserved — the pool may hand
+                             ## it to a local or a temp — so nothing may read them
     of InFReg: f*: FReg
     of NamedStack, Glob, Tvar: name*: SymId
     of StackPtr:
@@ -546,12 +550,19 @@ proc regOrImm*(typ: AsmSlot): Location {.inline.} =
 
 proc regLoc*(r: Reg; typ: AsmSlot; isTemp = false): Location {.inline.} =
   Location(kind: InReg, r: r, typ: typ, isTemp: isTemp)
-proc regPairLoc*(r0, r1: Reg; typ: AsmSlot): Location {.inline.} =
+proc regPairLoc*(r0, r1: Reg; typ: AsmSlot; deadWords: set[PairWord] = {}): Location {.inline.} =
   ## A ≤16B by-value aggregate whose eightbytes live in `r0` and (if 16B) `r1`.
-  Location(kind: InRegPair, r0: r0, r1: r1, typ: typ)
+  Location(kind: InRegPair, r0: r0, r1: r1, typ: typ, deadWords: deadWords)
 proc pairWord*(loc: Location; i: int): Reg {.inline.} =
   assert loc.kind == InRegPair
+  assert i notin loc.deadWords, "read of a dead parameter word"
   if i == 0: loc.r0 else: loc.r1
+proc liveWordRegs*(loc: Location): seq[Reg] =
+  ## The registers of a pair home's LIVE words — the ones it actually occupies.
+  assert loc.kind == InRegPair
+  result = @[]
+  if 0 notin loc.deadWords: result.add loc.r0
+  if loc.r1 != NoReg and 1 notin loc.deadWords: result.add loc.r1
 proc fregLoc*(f: FReg; typ: AsmSlot; isTemp = false): Location {.inline.} =
   Location(kind: InFReg, f: f, typ: typ, isTemp: isTemp)
 proc namedStackLoc*(name: SymId; typ: AsmSlot; spillTemp = false): Location {.inline.} =

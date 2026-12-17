@@ -638,8 +638,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
       case loc.kind
       of InReg: g.rawHomeRegs.incl loc.r
       of InRegPair:
-        g.rawHomeRegs.incl loc.r0
-        g.rawHomeRegs.incl loc.r1
+        for r in liveWordRegs(loc): g.rawHomeRegs.incl r
       else: discard
       if pl.onStack:
         # Loaded from the incoming argument area by `emitStackParamLoads`, which
@@ -670,6 +669,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
         # ≤16B by-value aggregate kept in GPRs (the ABI eightbytes ARE the fields).
         g.varType[nm] = tn
         for k in 0 ..< pl.words:
+          if k in loc.deadWords: continue   # never read; its register is the pool's
           let home = pairWord(loc, k)
           let arg = g.md.gprAt(pl, k)
           if home != arg: g.movReg(home, arg)

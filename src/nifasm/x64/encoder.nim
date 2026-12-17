@@ -1408,6 +1408,76 @@ proc emitMulpd*(dest: var Bytes; destReg, srcReg: XmmRegister) = emitSseRR(dest,
 proc emitAddps*(dest: var Bytes; destReg, srcReg: XmmRegister) = emitSseRR(dest, 0x00, 0x58, int(destReg), int(srcReg))
 proc emitSubps*(dest: var Bytes; destReg, srcReg: XmmRegister) = emitSseRR(dest, 0x00, 0x5C, int(destReg), int(srcReg))
 proc emitMulps*(dest: var Bytes; destReg, srcReg: XmmRegister) = emitSseRR(dest, 0x00, 0x59, int(destReg), int(srcReg))
+
+# ── VEX encoders (AVX, AVX2, FMA3) ───────────────────────────────────────────
+# VEX replaces the mandatory prefix, REX and the 0F escape with one 2- or 3-byte
+# prefix: `C4 [R̄ X̄ B̄ mmmmm] [W v̄v̄v̄v̄ L pp]` (or `C5 [R̄ v̄v̄v̄v̄ L pp]` when X, B
+# and W are clear and the map is 0F). R/X/B and vvvv are stored INVERTED.
+# `pp` is the implied prefix (0 none, 1 = 66, 2 = F3, 3 = F2), `m` the opcode map
+# (1 = 0F, 2 = 0F38, 3 = 0F3A), `L` the vector length (true = 256 bits), `vvvv`
+# the extra (second source) register — 0 when the instruction has none, which
+# encodes as the required 1111. A segment prefix still precedes VEX.
+
+proc emitVexPrefix(dest: var Bytes; pp, m: int; w, l, r, x, b: bool; vvvv: int) =
+  let tail = ((not vvvv) and 0xF) shl 3 or (if l: 4 else: 0) or pp
+  if not x and not b and not w and m == 1:
+    dest.add 0xC5'u8
+    dest.add byte((if r: 0 else: 0x80) or tail)
+  else:
+    dest.add 0xC4'u8
+    dest.add byte((if r: 0 else: 0x80) or (if x: 0 else: 0x40) or
+                  (if b: 0 else: 0x20) or m)
+    dest.add byte((if w: 0x80 else: 0) or tail)
+
+proc emitVexRR(dest: var Bytes; pp, m: int; w, l: bool; opcode: byte;
+               reg, vvvv, rm: int) =
+  ## Register-direct form: ModRM.reg = `reg`, ModRM.rm = `rm`.
+  emitVexPrefix(dest, pp, m, w, l, reg >= 8, false, rm >= 8, vvvv)
+  dest.add opcode
+  dest.add encodeModRM(amDirect, reg, rm)
+
+proc emitVexRM(dest: var Bytes; pp, m: int; w, l: bool; opcode: byte;
+               reg, vvvv: int; mem: MemoryOperand) =
+  ## Memory form: ModRM.reg = `reg`, the r/m side is `mem`.
+  emitSegPrefix(dest, mem)
+  emitVexPrefix(dest, pp, m, w, l, reg >= 8,
+                mem.hasIndex and needsRex(mem.index), needsRex(mem.base), vvvv)
+  dest.add opcode
+  dest.emitMem(reg, mem)
+
+proc emitVmovupsY*(dest: var Bytes; destReg, srcReg: XmmRegister) =
+  ## `vmovups ymm, ymm` — VEX.256.0F 10 /r, or the `11 /r` store form with the
+  ## operands swapped when only the source is ymm8..15: that one has its high
+  ## bit in VEX.R, which the 2-byte prefix can carry, where VEX.B cannot.
+  if int(srcReg) >= 8 and int(destReg) < 8:
+    emitVexRR(dest, 0, 1, false, true, 0x11, int(srcReg), 0, int(destReg))
+  else:
+    emitVexRR(dest, 0, 1, false, true, 0x10, int(destReg), 0, int(srcReg))
+proc emitVmovupsLoadY*(dest: var Bytes; destReg: XmmRegister; mem: MemoryOperand) =
+  ## `vmovups ymm, m256` — VEX.256.0F 10 /r
+  emitVexRM(dest, 0, 1, false, true, 0x10, int(destReg), 0, mem)
+proc emitVmovupsStoreY*(dest: var Bytes; mem: MemoryOperand; srcReg: XmmRegister) =
+  ## `vmovups m256, ymm` — VEX.256.0F 11 /r
+  emitVexRM(dest, 0, 1, false, true, 0x11, int(srcReg), 0, mem)
+proc emitVPackedY*(dest: var Bytes; pp: int; opcode: byte; d, a, b: XmmRegister) =
+  ## `v{add,sub,mul}p{s,d} ymmD, ymmA, ymmB` — VEX.256.{66|none}.0F op /r;
+  ## `pp` = 1 for the double forms, 0 for the single ones.
+  emitVexRR(dest, pp, 1, false, true, opcode, int(d), int(a), int(b))
+proc emitVfmadd231Y*(dest: var Bytes; d, a, b: XmmRegister; double: bool) =
+  ## `vfmadd231p{d,s} ymmD, ymmA, ymmB` (D = D + A*B) — VEX.256.66.0F38.W{1,0} B8 /r
+  emitVexRR(dest, 1, 2, double, true, 0xB8, int(d), int(a), int(b))
+proc emitVbroadcastY*(dest: var Bytes; d, s: XmmRegister; double: bool) =
+  ## `vbroadcasts{d,s} ymmD, xmmS` (AVX2) — VEX.256.66.0F38.W0 {19,18} /r
+  emitVexRR(dest, 1, 2, false, true, (if double: 0x19'u8 else: 0x18'u8),
+            int(d), 0, int(s))
+proc emitVextractf128*(dest: var Bytes; d, s: XmmRegister; imm: byte) =
+  ## `vextractf128 xmmD, ymmS, imm8` — VEX.256.66.0F3A.W0 19 /r ib; the ymm
+  ## source sits in ModRM.reg, the xmm destination in ModRM.rm.
+  emitVexRR(dest, 1, 3, false, true, 0x19, int(s), 0, int(d))
+  dest.add imm
+proc emitVzeroupper*(dest: var Bytes) =
+  ## `vzeroupper` — VEX.128.0F 77
+  dest.add 0xC5'u8; dest.add 0xF8'u8; dest.add 0x77'u8
 proc emitShufps*(dest: var Bytes; destReg, srcReg: XmmRegister; imm: byte) =
   emitSseRR(dest, 0x00, 0xC6, int(destReg), int(srcReg))
   dest.add(imm)
