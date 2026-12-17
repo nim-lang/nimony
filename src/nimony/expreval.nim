@@ -900,6 +900,16 @@ proc evalSetOp(c: var EvalContext; n: var Cursor; op: ExprKind): Cursor =
   of MulsetX:
     for i in 0 ..< setA.len:
       setRes[i] = setA[i] and setB[i]
+  of EqsetX, LesetX, LtsetX:
+    var isSubset = true
+    var isEqual = true
+    for i in 0 ..< setA.len:
+      if (setA[i] and not setB[i]) != 0'u8: isSubset = false
+      if setA[i] != setB[i]: isEqual = false
+    case op
+    of EqsetX: return boolValue(c, isEqual)
+    of LesetX: return boolValue(c, isSubset)
+    else: return boolValue(c, isSubset and not isEqual)
   else:
     assert false, "unexpected operation: " & $op
 
@@ -1517,7 +1527,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         else:
           result = intValue(c, value, n.info)
         skip n
-    of PlussetX, MinussetX, XorsetX, MulsetX:
+    of PlussetX, MinussetX, XorsetX, MulsetX, EqsetX, LesetX, LtsetX:
       result = evalSetOp(c, n, n.exprKind)
     of InsetX:
       result = evalInSet(c, n)
