@@ -124,8 +124,7 @@ proc semConstIntExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; phas
   n = it.n
   let t = skipModifier(it.typ)
   if classifyType(c, t) != IntT:
-    dest.shrink start
-    buildErr c, dest, it.n.info, "expected `int` but got: " & typeToString(t)
+    c.buildErrAt dest, start, "expected `int` but got: " & typeToString(t)
   var e = cursorAt(dest, start)
   var valueBuf = evalExpr(c, e)
   endRead e
@@ -133,6 +132,7 @@ proc semConstIntExpr*(c: var SemContext; dest: var TokenBuf; n: var Cursor; phas
   let value = cursorAt(valueBuf, 0)
   if not isConstIntValue(value):
     if value.isTagLit and value.cursorTagId == nifpools.ErrT:
+      dest.shrink start
       dest.add valueBuf
     else:
       dest.shrink start

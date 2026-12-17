@@ -1572,6 +1572,29 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         else:
           result = c.error("cannot evaluate expression at compile time: " &
             asNimCode(exprStart) & "\n\n" & errMsg, info)
+      elif n.stmtKind == IfS:
+        # `(if (elif cond branch)... (else branch)?)`: the branch of the first
+        # true condition. A branch not taken is not evaluated, but an error
+        # in it is the result.
+        let orig = n
+        var e = n
+        e.linearScan:
+          if e.cursorTagId == nifpools.ErrT:
+            return e
+        n.peekInto:
+          while n.hasMore and cursorIsNil(result):
+            if n.substructureKind == ElifU:
+              n.peekInto:
+                let cond = propagateError eval(c, n)
+                if cond.exprKind == TrueX:
+                  result = propagateError eval(c, n)
+                elif cond.exprKind != FalseX:
+                  cannotEval cond
+                  return
+            else:
+              n.peekInto:
+                result = propagateError eval(c, n)
+        if cursorIsNil(result): cannotEval orig
       elif n.stmtKind == BlockS:
         # `(block: 2 + 2 == 4)`: a label and a value expression; `(expr ...)`
         # above still refuses a body with statements or a runtime value.

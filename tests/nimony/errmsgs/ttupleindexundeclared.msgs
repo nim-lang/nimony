@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/ttupleindexundeclared.nim(5, 28) Error: undeclared identifier: zz
+tests/nimony/errmsgs/ttupleindexundeclared.nim(7, 27) Error: undeclared identifier: yy
