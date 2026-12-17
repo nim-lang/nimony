@@ -2548,6 +2548,13 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         c.typeCache.openScope()
         trSons c, n, WantT
         c.typeCache.closeScope()
+      of DiscardS:
+        # A discarded `var T`/`lent T` call result is a reference that is
+        # dropped, not a value that is read: dereferencing it would make later
+        # phases copy the referenced location.
+        takeInto c.dest, n:
+          while n.hasMore:
+            tr c, n, (if n.exprKind in CallKinds: WantTButSkipDeref else: WantT)
       of TypeS:
         trType c, n
       of PragmasS:

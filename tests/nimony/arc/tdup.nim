@@ -84,3 +84,72 @@ proc dupFdBox =
 
 dupFdBox()
 assert closedFds == @[103, 3, 104, 4]
+
+# discarding a `var T`/`lent T` result must not copy (`=dup`) the referenced
+# location, must not keep the argument borrowed, and must work for raising calls
+type
+  DiscObj = object
+    data: seq[int]
+    dups: ptr int
+  DiscData = ref object
+    x: int
+  DiscInput = object
+    s: string
+  DiscBuilder = object
+    n: int
+    data: DiscData
+    input: DiscInput
+    names: seq[string]
+  DiscError = ref object of Exception
+
+proc `=dup`(x: DiscObj): DiscObj =
+  inc x.dups[]
+  result = DiscObj(data: x.data, dups: x.dups)
+
+proc push(b: var DiscObj; x: int): var DiscObj {.discardable.} =
+  b.data.add x
+  b
+
+proc pushTwice(b: var DiscObj; x: int): var DiscObj {.discardable.} =
+  discard b.push(x)
+  b.push(x)
+  b
+
+proc beginNode(b: var DiscBuilder): var DiscBuilder {.discardable.} =
+  inc b.n
+  b
+
+proc maybeFail(b: var DiscBuilder; fail: bool): var DiscBuilder {.discardable, raises: DiscError.} =
+  if fail: raise DiscError()
+  inc b.n
+  b
+
+proc firstName(b: DiscBuilder): lent string =
+  b.names[0]
+
+proc discardVarResult =
+  var dups = 0
+  var o = DiscObj(data: @[], dups: addr dups)
+  discard o.push(1)
+  o.push(2)
+  o.pushTwice(3)
+  assert o.data.len == 4
+  assert dups == 0
+
+  var b = DiscBuilder(data: DiscData(x: 1), input: DiscInput(s: "a"), names: @["a"])
+  discard b.beginNode()
+  b.n = b.n + 10 # the discarded result does not keep `b` borrowed
+  discard b.beginNode()
+  try:
+    discard b.maybeFail(false)
+    discard b.maybeFail(true)
+  except:
+    inc b.n
+  discard b.firstName()
+  let d = b.data
+  let input = b.input
+  let names = b.names
+  assert b.n == 14
+  assert d.x == 1 and input.s == "a" and names.len == 1
+
+discardVarResult()
