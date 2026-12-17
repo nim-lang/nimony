@@ -4668,7 +4668,7 @@ type ArrayConstrContext = object
 
 proc staysUntyped(arrCtx: ArrayConstrContext; elemType: TypeCursor): bool =
   ## A key or element typed by a template parameter: checked at expansion.
-  arrCtx.firstKeyType.typeKind in {UntypedT, TypedT} or elemType.typeKind in {UntypedT, TypedT}
+  isMetaSlot(arrCtx.firstKeyType) or isMetaSlot(elemType)
 
 proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, it: Item, arrCtx: var ArrayConstrContext) =
   if elem.n.substructureKind == KvU:
@@ -4923,7 +4923,7 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
         # also do not expect it from subsequent elements
         removeModifier(elem.typ)
         freshElemType = false
-  let hasMeta = elem.typ.typeKind in {UntypedT, TypedT}
+  let hasMeta = isMetaSlot(elem.typ)
   if hasMeta or containsGenericParams(elem.typ):
     discard
   elif not isOrdinalType(elem.typ, allowEnumWithHoles = true):
