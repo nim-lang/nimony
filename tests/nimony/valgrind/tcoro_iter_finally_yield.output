@@ -1,0 +1,19 @@
+closure
+first a long heap string, not inline
+second a long heap string, not inline
+  finally
+from finally a long heap string, not inline
+  finally done
+passive
+first a long heap string, not inline
+second a long heap string, not inline
+  finally
+from finally a long heap string, not inline
+  finally done
+value
+first a long heap string, not inline
+second a long heap string, not inline
+  finally
+from finally a long heap string, not inline
+  finally done
+end

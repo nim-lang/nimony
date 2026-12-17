@@ -1,0 +1,3 @@
+an error escaped an iterator while it was being closed: ValueError
+1
+p1 finally

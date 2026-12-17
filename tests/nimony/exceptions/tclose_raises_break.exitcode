@@ -1,0 +1,3 @@
+an error escaped an iterator while it was being closed: from finally
+1
+r1 finally

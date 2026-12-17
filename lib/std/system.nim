@@ -421,9 +421,9 @@ proc `=destroy`(j: Join) =
     # the frame's `caller` is `j` itself, addressable unlike the parameter
     let jp = cast[ptr Join](j.resume.env.caller.env)
     jp.caller = Continuation(fn: nil, env: nil) # not the loop's next state
-    while jp.resume.env != nil: # a `yield` on the way out parks it again
-      jp.done = -1 # `joined` set it to 1 at that `yield`
-      run(jp)
+    jp.done = -1 # `joined` set it to 1 at the `yield`
+    # once: a `yield` on the way out ends the program (`iterCloseYielded`)
+    run(jp)
 
 func `=wasMoved`(j: var Join) {.nodestroy, inline.} =
   ## No parked iterator to finish: `=destroy` has nothing to resume.
@@ -464,13 +464,13 @@ proc closeClosureIter(coro: ptr CoroutineBase) =
   ## A `.closure` iterator nobody will resume any more. Parked at a `yield`, it
   ## is resumed with `iterStop` in its resume slot: the check after the `yield`
   ## returns, and the return destroys its locals like any other. A `yield` on
-  ## the way out parks it again. Not started or finished, there is nothing to
-  ## do. A wrapper-allocated frame is freed by that return, so `coro` is not
-  ## read once it is over.
-  var c = Continuation(fn: coro.caller.fn, env: coro)
-  while c.fn != nil:
-    c.env.caller.fn = iterStop
-    c = c.fn(c.env)
+  ## the way out ends the program (`iterCloseYielded`), so one resumption
+  ## finishes it. Not started or finished, there is nothing to do. A
+  ## wrapper-allocated frame is freed by that return, so `coro` is not read.
+  let fn = coro.caller.fn
+  if fn != nil:
+    coro.caller.fn = iterStop
+    discard fn(coro)
 
 type
   ClosureIterBase* = object of CoroutineBase
@@ -831,3 +831,20 @@ template uncheckedBorrow*(x: untyped): untyped =
   addr(x)[]
 
 include "system/dollars"
+
+proc iterCloseYielded() {.noinline, noreturn.} =
+  ## Used by the compiler: a `.closure` or `.passive` iterator reached a
+  ## `yield` while it was being closed. Nothing resumes it again, and the slot
+  ## for the value may belong to a loop that is gone: the program ends.
+  panic "an iterator yielded while it was being closed\n"
+
+proc iterCloseRaised(code: ErrorCode) {.noinline, noreturn.} =
+  ## Used by the compiler: an error escaped a `.closure` or `.passive` iterator
+  ## while it was being closed (a loop over it was left early, or the last
+  ## iterator value naming it went away), out of a `finally` the closing return
+  ## ran. Closing is a destructor's job, so nothing can take the error: the
+  ## program ends, reporting it.
+  if exc != nil:
+    panic "an error escaped an iterator while it was being closed: " & exc.msg & "\n"
+  else:
+    panic "an error escaped an iterator while it was being closed: " & $code & "\n"
