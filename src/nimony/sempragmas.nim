@@ -1072,6 +1072,8 @@ proc semCastInnerPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let pk = n.pragmaKind
   case pk
   of NoSideEffectP, UncheckedAssignP, UncheckedAccessP, AssumeSyncP:
+    if pk == UncheckedAccessP:
+      inc c.inUncheckedAccess # for the block's body; `semPragmaExpr` restores it
     dest.addParLe(pk, info)
     dest.addParRi()
     if n.isTagLit: skip n
@@ -1636,28 +1638,6 @@ proc semPragmasLine*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   var loopHead = false
   semPragmasLine c, dest, it, loopHead
 
-proc hasCastUncheckedAccess(n: Cursor): bool =
-  ## Scan the first pragma of the `(pragmas ...)` list at `n` to see if it
-  ## contains `{.cast(uncheckedAccess).}`.
-  result = false
-  var scan = n
-  scan = sub(scan) # into (pragmas; bound the walk, `scan` is a copy
-  if scan.hasMore and scan.isTagLit:
-    if scan.pragmaKind == UncheckedAccessP:
-      result = true
-    else:
-      # the pragma is an ident as parsed, `(cast . uncheckedAccess)`, and a
-      # tag once semchecked:
-      var arg = scan.childCursor
-      while scan.pragmaKind == CastP and arg.hasMore and not result:
-        result = arg.pragmaKind == UncheckedAccessP
-        skip arg
-      if not result:
-        scan.linearScan:
-          if scan.pragmaKind == UncheckedAccessP:
-            result = true
-            break
-
 proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
   if it.n.childCursor.stmtKind != PragmasS:
@@ -1665,19 +1645,15 @@ proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     buildErr c, dest, info, "invalid pragma on an expression: " & asNimCode(it.n.childCursor)
     skip it.n
     return
-  var hasUncheckedAccess = false
+  let oldUncheckedAccess = c.inUncheckedAccess
   copyInto dest, it.n: # (pragmax
-    hasUncheckedAccess = hasCastUncheckedAccess(it.n)
     copyInto dest, it.n: # (pragmas
       var loopHead = false
       while it.n.hasMore:
         semPragmaLine c, dest, it, true, loopHead
-    if hasUncheckedAccess:
-      inc c.inUncheckedAccess
     var list = createTokenBuf(0)
     var body = bodyAsList(it.n, list)
     semStmt(c, dest, body, false)
     skip it.n
-    if hasUncheckedAccess:
-      dec c.inUncheckedAccess
+  c.inUncheckedAccess = oldUncheckedAccess
   producesVoid c, dest, info, it.typ
