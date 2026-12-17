@@ -674,7 +674,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       toPragmaArgs()
       if hasParRi:
         while n.hasMore: skip n # skip optional pragma arguments
-      dest.addParRi()
   of KeepOverflowFlagP:
     dest.addParLe(pk, n.info)
     toPragmaArgs()
