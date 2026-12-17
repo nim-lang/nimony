@@ -250,6 +250,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     if bottom and not rotateDisabled:
       g.killAllMirrors()                             # the head is a merge point
       var tag = BA64
+      var zeroReg = NoReg
       g.ab.tree LoopA64:
         g.ab.tree StmtsA64:
           var cc = c.childCursor
@@ -257,12 +258,25 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
             while cc.hasMore:
               if cc.kind == TagLit and cc.stmtKind == ContinueS:
                 # the flags the back-edge reads
-                tag = (if isFloat: g.emitFloatCmp(a, b, ek, whenTrue)
-                       else: g.emitScalarCmp(a, b, ek, whenTrue))
+                zeroReg = NoReg
+                if not isFloat and ek in {EqC, NeqC} and a.kind == Symbol and
+                   b.kind == IntLit and b.intVal == 0:
+                  # `x == 0` / `x != 0`: the back edge can test the register
+                  # itself (`cbz`/`cbnz`), no compare and no flags involved.
+                  let h = g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a))
+                  if h.kind == InReg:
+                    zeroReg = h.r
+                    tag = (if (ek == NeqC) == whenTrue: CbnzA64 else: CbzA64)
+                if zeroReg == NoReg:
+                  tag = (if isFloat: g.emitFloatCmp(a, b, ek, whenTrue)
+                         else: g.emitScalarCmp(a, b, ek, whenTrue))
               else:
                 g.genStmt(cc)
               skip cc
-        g.ab.tree tag: discard
+        if zeroReg != NoReg:
+          g.ab.tree tag: g.emReg zeroReg
+        else:
+          g.ab.tree tag: discard
     else:
       g.emitLoop:
         var cc = c

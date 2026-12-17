@@ -363,6 +363,15 @@ proc genLoopA64(n: var Cursor; ctx: var GenContext) =
       of BlsA64: ctx.buf.emitBls(lStart)
       of BhiA64: ctx.buf.emitBhi(lStart)
       of BhsA64: ctx.buf.emitBhs(lStart)
+      of CbzA64, CbnzA64:
+        # `(loop (stmts …) (cbz x))`: the zero test IS the back edge, so no
+        # compare is needed and the register is the branch's one operand.
+        inc n
+        let op = parseOperandA64(n, ctx)
+        if op.kind != okReg: error("Expected register", n)
+        if cc == CbzA64: ctx.buf.emitCbz(op.reg, lStart)
+        else: ctx.buf.emitCbnz(op.reg, lStart)
+        return
       else: error("Unsupported loop back-edge condition", n)
       inc n
       return

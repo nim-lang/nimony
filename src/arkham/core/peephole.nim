@@ -50,29 +50,6 @@ type
 
   Occs = Table[SymId, seq[Occ]]
 
-  Cfg* = object
-    ## What the target can do, decided once by the caller.
-    immAnyDest*: bool ## the target carries an immediate into ANY `mov`
-                      ## destination
-    fuseFlags*: bool  ## the target has condition flags a compare can be
-                      ## folded into
-
-const
-  ZeroBranch = {BeqTagId, BneTagId}
-    ## Branches that read only Z. `adds3`/`subs3` set Z from the same result
-    ## word the `cmp 0` tested; every other condition also reads C/V/N, which
-    ## the flag-setting arithmetic sets differently.
-  FlagReader = {BeqTagId, BneTagId, BltTagId, BleTagId, BgtTagId, BgeTagId,
-                BloTagId, BlsTagId, BhiTagId, BhsTagId,
-                CseleqTagId, CselneTagId, CselleTagId, CselgtTagId, CselgeTagId,
-                CselloTagId, CsellsTagId, CselhiTagId, CselhsTagId, CselltTagId,
-                CseteqTagId, CsetneTagId, CsetltTagId, CsetleTagId, CsetgtTagId,
-                CsetgeTagId, CsetloTagId, CsetlsTagId, CsethiTagId, CsethsTagId,
-                IteTagId}
-    ## Everything that reads the condition flags on the targets the fold runs
-    ## on: a conditional branch, a condition-select/set, or an if-then-else on
-    ## a hardware condition.
-
 proc collectOccs(buf: var TokenBuf; c: var Cursor; parentIsKill: bool; occs: var Occs) =
   ## Every mention of every symbol, in token order, tagged with whether it is a
   ## READ. `(kill x)` and a definition are not reads, and they are what lets a
@@ -156,103 +133,11 @@ proc cmpZero(c: Cursor; d: SymId): bool =
   skip b
   not b.hasMore
 
-proc zBranch(c: Cursor): bool =
-  ## A branch on the zero flag. `adds`/`subs` set Z exactly like the `cmp 0`
-  ## they replace; the other conditions also read C/V/N, which differ.
-  c.kind == TagLit and c.tag in ZeroBranch
-
-type
-  FlagFate = enum
-    ffUnknown,  ## the scan ran out of instructions before deciding
-    ffDead,     ## a flag write or a merge point: the old flags are unreadable
-    ffRead      ## something reads the flags the fold would change
-
-const
-  FlagWriter = {CmpTagId, Adds3TagId, Adcs3TagId, Subs3TagId, Sbcs3TagId}
-    ## The AArch64 instructions that define NZCV.
-  FlagMerge = {LabTagId, LoopTagId, IteTagId, JtrueTagId, CasejmpTagId,
-               BTagId, BlTagId, BxTagId, BlxTagId, RetTagId, JmpTagId,
-               CallTagId, ExtcallTagId, TailcallTagId, SvcTagId}
-    ## Control flow after which the flags no longer follow from the code above:
-    ## a merge point, a jump, or a call (the AArch64 ABI does not preserve NZCV).
-
-proc scanFlags(c: Cursor): FlagFate =
-  ## What becomes of the flags along the instructions starting at `c`: read,
-  ## overwritten (or merged away), or the list ends first. Follows the token
-  ## order into nested nodes, which is the order the instructions run in.
-  var c = c
-  while c.hasMore:
-    if c.kind == TagLit:
-      let t = c.tag
-      if t in FlagReader: return ffRead
-      if t in FlagWriter or t in FlagMerge: return ffDead
-      var inner = c
-      var r = ffUnknown
-      inner.peekInto:
-        r = scanFlags(inner)
-      if r != ffUnknown: return r
-    skip c
-  ffUnknown
-
-proc as3Operand(c: Cursor): bool =
-  ## What `adds3`/`subs3` can take as their second source: a register, or an
-  ## immediate AArch64's 12-bit field encodes.
-  case c.kind
-  of Symbol: true
-  of IntLit: c.intVal in 0'i64 .. 4095
-  of UIntLit: uintVal(c) <= 4095'u64
-  else: false
-
-proc matchArithZero(c: Cursor; dst: var Cursor; rhs: var Cursor;
-                    isSub: var bool): bool =
-  ## Is `c` a destructive `(add d K)` / `(sub d K)` immediately followed by
-  ## `(cmp d 0)`? `dst`/`rhs` are left at the arithmetic's operands.
-  if c.kind != TagLit: return false
-  let t = c.tag
-  if t != AddTagId and t != SubTagId: return false
-  var b = sub(c)
-  if not b.hasMore or b.kind != Symbol: return false
-  dst = b
-  skip b
-  if not b.hasMore: return false
-  rhs = b
-  skip b
-  if b.hasMore or not as3Operand(rhs): return false
-  isSub = t == SubTagId
-  var cmp = c
-  skip cmp
-  # `skip` past the end of the sibling list lands on the parent's next node
-  # with `rem == 0`; the compare must be a real sibling, not that.
-  if not cmp.hasMore: return false
-  cmpZero(cmp, dst.symId)
-
-type
-  FlagFold = object
-    ## A matched `arith + cmp 0 + b<z>` window, ready to emit.
-    dst, rhs: Cursor
-    isSub: bool
-
-proc matchFlagFold(arith, branch, after: Cursor; fold: var FlagFold): bool =
-  ## Is `arith` `(add|sub d K)` followed by `(cmp d 0)`, `branch` a `b<z>`, and
-  ## nothing after it reads the flags? Z survives the rewrite exactly; C/V/N
-  ## are what a later reader could see differently.
-  matchArithZero(arith, fold.dst, fold.rhs, fold.isSub) and
-    zBranch(branch) and scanFlags(after) != ffRead
-
-proc emitFlagFold(dest: var TokenBuf; fold: FlagFold) =
-  ## `(adds3|subs3 d d K)` -- the flag-setting form of the arithmetic the
-  ## compare was testing.
-  dest.openTag(TagId(ord(if fold.isSub: Subs3TagId else: Adds3TagId)))
-  dest.addSubtree fold.dst
-  dest.addSubtree fold.dst
-  dest.addSubtree fold.rhs
-  dest.closeTag()
-
 proc trList(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; cfg: Cfg)
+            limit: int; folded: var int; immAnyDest: bool)
 
 proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; cfg: Cfg)
+            limit: int; folded: var int; immAnyDest: bool)
 
 proc foldMovImm(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
                 occs: Occs; limit: int; folded: var int): bool =
@@ -284,77 +169,8 @@ proc foldMovImm(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
   skip c                 # the consumer
   true
 
-proc foldSiblingFlags(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
-                      occs: Occs; limit: int; folded: var int;
-                      cfg: Cfg): bool =
-  ## `(add|sub d K) (cmp d 0) (b<z>)` -> `(adds3|subs3 d d K) (b<z>)`.
-  var br = c
-  skip br                 # the compare
-  skip br                 # the branch
-  if not br.hasMore: return false   # the compare was the list's last sibling
-  var after = br
-  skip after
-  var fold = FlagFold(dst: c, rhs: c)
-  if not matchFlagFold(c, br, after, fold): return false
-  emitFlagFold(dest, fold)
-  skip c                  # the arithmetic
-  skip c                  # the compare
-  trNode(buf, c, dest, occs, limit, folded, cfg)
-  inc folded
-  true
-
-proc foldLoopFlags(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
-                   occs: Occs; limit: int; folded: var int;
-                   cfg: Cfg): bool =
-  ## `(loop (stmts … (add|sub d K) (cmp d 0)) (b<z>))` -- the rotated loop,
-  ## whose back-edge branch reads the compare's flags. Same rewrite, same
-  ## argument as `foldSiblingFlags`.
-  if c.kind != TagLit or c.tag != LoopTagId: return false
-  var body = c
-  var branch = c
-  var n = 0
-  var it = c
-  it.loopInto:
-    if n == 0: body = it
-    elif n == 1: branch = it
-    inc n
-    skip it
-  if n != 2 or body.kind != TagLit or body.tag != StmtsTagId: return false
-  var prev = body
-  var last = body
-  var cnt = 0
-  var bw = body
-  bw.loopInto:
-    prev = last
-    last = bw
-    inc cnt
-    skip bw
-  if cnt < 2: return false
-  var after = c
-  skip after
-  var fold = FlagFold(dst: body, rhs: body)
-  if not matchFlagFold(prev, branch, after, fold): return false
-  # A reader at the top of the body sees the PREVIOUS iteration's flags.
-  if scanFlags(body) == ffRead: return false
-  dest.openTag c.cursorTagId
-  dest.openTag body.cursorTagId
-  var rem = cnt - 2
-  var emitBody = body
-  emitBody.into:
-    while rem > 0:
-      trList(buf, emitBody, dest, occs, limit, folded, cfg)
-      dec rem
-    while emitBody.hasMore: skip emitBody
-  emitFlagFold(dest, fold)
-  dest.closeTag()                            # the body
-  trNode(buf, branch, dest, occs, limit, folded, cfg)
-  dest.closeTag()                            # the loop
-  skip c                                     # the whole loop is consumed
-  inc folded
-  true
-
 proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; cfg: Cfg) =
+            limit: int; folded: var int; immAnyDest: bool) =
   if c.kind == TagLit:
     # A `(proc …)` head is where the scratch-name counter restarts, so it is
     # also where the liveness question has to stop looking: everything inside
@@ -365,25 +181,22 @@ proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
       else: limit
     dest.openTag c.cursorTagId
     c.loopInto:
-      trList(buf, c, dest, occs, inner, folded, cfg)
+      trList(buf, c, dest, occs, inner, folded, immAnyDest)
     dest.closeTag()
   else:
     dest.addSubtree c
     inc c
 
 proc trList(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; cfg: Cfg) =
+            limit: int; folded: var int; immAnyDest: bool) =
   ## One step of a sibling walk, with the lookahead the rules need.
-  if cfg.immAnyDest and foldMovImm(buf, c, dest, occs, limit, folded): return
-  if cfg.fuseFlags:
-    if foldLoopFlags(buf, c, dest, occs, limit, folded, cfg): return
-    if foldSiblingFlags(buf, c, dest, occs, limit, folded, cfg): return
-  trNode(buf, c, dest, occs, limit, folded, cfg)
+  if immAnyDest and foldMovImm(buf, c, dest, occs, limit, folded): return
+  trNode(buf, c, dest, occs, limit, folded, immAnyDest)
 
-proc peephole*(buf: var TokenBuf; cfg: Cfg): int =
+proc peephole*(buf: var TokenBuf; immAnyDest: bool): int =
   ## Rewrite `buf` in place; returns the number of instructions removed.
   ##
-  ## `cfg.immAnyDest` states that the target can carry an immediate into ANY
+  ## `immAnyDest` states that the target can carry an immediate into ANY
   ## `mov` destination. x86-64 can (`mov r/m, imm32`); AArch64 cannot — a store
   ## there is `str <reg>, [addr]` with no immediate form, so the constant has to
   ## reach a register regardless and folding would only move the work, not
@@ -401,7 +214,7 @@ proc peephole*(buf: var TokenBuf; cfg: Cfg): int =
   block:
     var c = beginRead(buf)
     while c.hasMore:
-      trList(buf, c, res, occs, buf.len, result, cfg)
+      trList(buf, c, res, occs, buf.len, result, immAnyDest)
     endRead c
   buf = ensureMove res
   when defined(arkhamPeepDbg):

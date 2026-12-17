@@ -899,9 +899,9 @@ proc arkhamPtrCmpTests() =
 
 proc arkhamFlagFuseTests() =
   ## `tests/arkham/downcount.c.nif`: the loop's `(sub i 1) (cmp i 0) (bne)` must
-  ## come out as `(subs3 i i 1)` + `(bne)`. The run's exit code cannot tell the
-  ## two apart — both compute the same counter and branch on the same Z — so the
-  ## emitted asm is the oracle here.
+  ## come out as `(sub i 1)` + `(cbnz i)` -- the zero test IS the back edge, no
+  ## compare and no flags. The run's exit code cannot tell the two apart (both
+  ## branch on the same Z), so the emitted asm is the oracle here.
   let arkham = ("bin" / "arkham").addFileExt(ExeExt)
   let workDir = "tests" / "arkham" / "nimcache"
   createDir workDir
@@ -909,11 +909,11 @@ proc arkhamFlagFuseTests() =
   exec quoteShell(arkham) & " -a:linux_arm64 -o:" & quoteShell(asmNif) & " " &
        quoteShell("tests" / "arkham" / "downcount.c.nif")
   let text = readFile(asmNif)
-  if "(subs3" notin text:
-    quit "FAILURE downcount: the compare was not folded into the arithmetic\n" & text
+  if "(cbnz" notin text:
+    quit "FAILURE downcount: the back edge does not test the register\n" & text
   if "(cmp" in text:
     quit "FAILURE downcount: a compare is still emitted\n" & text
-  echo "1 / 1 arkham flag-fusion checks successful"
+  echo "1 / 1 arkham zero-branch checks successful"
 
 proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
                  runner = ""; label = "") =
