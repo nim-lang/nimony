@@ -87,3 +87,11 @@ assert kind((a: 1)) == "tuple"
 assert Obj is object
 assert not (int is object)
 assert not ((a: 1, b: 2) is object)
+
+# a proc literal's type is the type of its declaration
+proc procLitIs() =
+  let cl = proc (x: int): int = x
+  assert typeof(cl) is typeof(cl)
+  assert typeof(cl) is proc (x: int): int {.nimcall.}
+  assert not (typeof(cl) is proc (x: int): string)
+procLitIs()

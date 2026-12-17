@@ -2154,7 +2154,12 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   dest.shrink beforeExpr
   var base = it.typ
   inc base
-  dest.addSubtree base
+  if base.typeKind in RoutineTypes - {ProctypeT, ItertypeT}:
+    # a proc literal's type is its declaration: write the type it stands for,
+    # as a type slot does, so checking the expression again sees a type
+    semLocalTypeImpl c, dest, base, InLocalDecl
+  else:
+    dest.addSubtree base
   #echo "CAME HERE! ", typeToString(t), " ", c.phase
   #writeStackTrace()
   skip it.n # skip mode
