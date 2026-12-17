@@ -157,27 +157,46 @@ type
 
 proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): CollectedPragmas
 
-proc applicationTag(n: Cursor): string =
-  ## `"call"` or `"instr"` for a call-shaped node. Whether something costs an
-  ## ABI call must be answerable downstream from the tag alone — with no symbol
-  ## resolution and no cross-module load — so the callee is resolved once, here,
-  ## and the answer is baked into the tag.
-  result = "call"
+proc instrParams(n: Cursor): Cursor =
+  ## The parameters of the instruction or intrinsic a call-shaped node calls,
+  ## or nil for an ordinary call. Whether something costs an ABI call must be
+  ## answerable downstream from the tag alone — with no symbol resolution and
+  ## no cross-module load — so the callee is resolved once, here, and the
+  ## answer is baked into the tag.
+  result = default(Cursor)
   if n.isTagLit:
     let callee = sub(n)
     if callee.kind == Symbol:
       let res = tryLoadSym(callee.symId)
       if res.status == LacksNothing and res.decl.symKind.isRoutine:
-        let pragmas = asRoutine(res.decl, SkipExclBody).pragmas
-        if hasPragma(pragmas, InstructionP) or hasPragma(pragmas, IntrinsicP):
-          result = "instr"
+        let r = asRoutine(res.decl, SkipExclBody)
+        if hasPragma(r.pragmas, InstructionP) or hasPragma(r.pragmas, IntrinsicP):
+          result = r.params
 
 proc trApplication(c: var EContext; dest: var TokenBuf; n: var Cursor) =
-  ## `(call …)` / `(instr …)`.
-  dest.addParLe(applicationTag(n), n.info)
+  ## `(call …)` / `(instr …)`. An instruction's `var` operand is the location,
+  ## spelled `(haddr L)`; one that is a pointer already (a `var` parameter, a
+  ## call that returns `var T`) stands for the location it points to.
+  var params = instrParams(n)
+  let isInstr = not cursorIsNil(params)
+  dest.addParLe((if isInstr: "instr" else: "call"), n.info)
   n.into:
+    trExpr c, dest, n # the callee
+    if isInstr and params.substructureKind == ParamsU:
+      params = sub(params)
+    else:
+      params = default(Cursor)
     while n.hasMore:
-      trExpr c, dest, n
+      if not cursorIsNil(params) and params.hasMore and
+          asLocal(params).typ.typeKind in {MutT, OutT} and n.exprKind != HaddrX:
+        dest.addParLe("haddr", n.info)
+        dest.addParLe("deref", n.info)
+        trExpr c, dest, n
+        dest.addParRi()
+        dest.addParRi()
+      else:
+        trExpr c, dest, n
+      if not cursorIsNil(params) and params.hasMore: skip params
     dest.addParRi(n.endInfo)
 
 func externKind(p: CollectedPragmas): string =
