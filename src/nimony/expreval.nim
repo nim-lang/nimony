@@ -984,17 +984,25 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
           if tb < 64 and (bits shr (tb - 1)) != 0'u64: bits = bits or not ((1'u64 shl tb) - 1'u64)
           result = intValue(c, cast[int64](bits), nOrig.info)
     else:
-      let x = getConstOrdinalValue(val)
+      var x = getConstOrdinalValue(val)
+      let isAddress = val.exprKind == CastX
+      if isAddress:
+        # a pointer constant `cast[ptr U](n)`: the address `n`, pointer-wide
+        var address = val.childCursor
+        skip address # pointer type
+        x = getConstOrdinalValue(address)
       if isNaN(x):
         cannotEval nOrig
       else:
-        let sb = operandBits(c, opnd)
+        let sb = if isAddress: c.bits else: operandBits(c, opnd)
         let tb = typeBits(targetType, c.bits)
-        if sb > 0 and sb <= tb:
-          # The source's bit pattern; a wider target's remaining bits are zeroed.
+        if sb > 0:
+          # The source's bit pattern; a wider target's remaining bits are
+          # zeroed, a narrower one keeps the low bytes.
           var err = false
           var bits = if x.isNegative: cast[uint64](asSigned(x, err)) else: asUnsigned(x, err)
           if sb < 64: bits = bits and ((1'u64 shl sb) - 1'u64)
+          if tb < 64: bits = bits and ((1'u64 shl tb) - 1'u64)
           if err: cannotEval nOrig
           elif dtk == UIntT: result = uintValue(c, bits, nOrig.info)
           else:
@@ -1042,6 +1050,15 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
       # to codegen. Lengc turns it into `(U*)&X`, which C accepts as a
       # constant initializer for a static.
       result = nOrig
+    elif dtk in {PointerT, PtrT} and (val.isIntLit or val.kind == UIntLit):
+      # `cast[ptr U](32512)`: an address given as a number, kept as a cast
+      # of the folded number
+      var buf = createTokenBuf(4)
+      buf.addParLe(CastX, nOrig.info)
+      buf.addSubtree typ
+      buf.addSubtree val
+      buf.addParRi()
+      result = cursorAt(buf, 0)
     else:
       cannotEval nOrig
   else:
