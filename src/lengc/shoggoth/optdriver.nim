@@ -46,7 +46,7 @@ type
   Target* = object
     ## What the passes may assume about the machine the module is built for.
     ## `shoggoth opt` fills it from its command line (`--cpu:`, `--vectorize`, ...).
-    vecMode*: VecMode         ## the 128-bit loop vectorizer's rows, or `vecOff`
+    vecMode*: VecMode         ## the loop vectorizer's rows (128- or 256-bit), or `vecOff`
     mem*: MemOpts             ## which memory idioms the back end lowers
     scaledIndex*: bool        ## `base + index*size` is one addressing mode, so
                               ## `a[i]` costs no more than `p[]` (see
@@ -213,7 +213,8 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
     # would compare `c` against itself and never pass.
     if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
     if runVectorizer(buf, "vec." & suffix,
-                     twoAddress = target.vecMode == vecSse):
+                     twoAddress = target.vecMode == vecSse,
+                     wide = target.vecMode == vecAvx2):
       inc st.vectorized
   var f = Fixpoint()
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
@@ -366,7 +367,8 @@ proc optimizeModule*(src: var TokenBuf; suffix: string; st: var Stats;
       while n.hasMore:
         rebuildTree(result, n, suffix, st, addr summaries, m, eng, target)
     if st.vectorized > 0:
-      addVecIntrinsicDecls(result, "vec." & suffix)
+      addVecIntrinsicDecls(result, "vec." & suffix,
+                           wide = target.vecMode == vecAvx2)
     if ZeroMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, ZeroMemOp)
     if CopyMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, CopyMemOp)
     result.closeTag()
@@ -426,7 +428,8 @@ proc processFile*(input, output: string; verify = false;
   # something used them (`optimizeModule`).
   var intrinsicDecls = createTokenBuf(256, src.pool, src.tags)
   if target.vecMode != vecOff:
-    addVecIntrinsicDecls(intrinsicDecls, "vec." & suffix)
+    addVecIntrinsicDecls(intrinsicDecls, "vec." & suffix,
+                         wide = target.vecMode == vecAvx2)
   if ZeroMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, ZeroMemOp)
   if CopyMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, CopyMemOp)
   var d = beginRead(intrinsicDecls)

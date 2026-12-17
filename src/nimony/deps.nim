@@ -1487,7 +1487,9 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
           var vecFlag = "--vectorize"
-          if cpuName == "amd64": vecFlag = "--vectorize:sse"
+          if cpuName == "amd64":
+            vecFlag = "--vectorize:sse"
+            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1564,6 +1566,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
+      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:

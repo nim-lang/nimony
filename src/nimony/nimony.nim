@@ -70,7 +70,8 @@ Options:
                             path selects a runtime of your own (e.g.
                             `--mm:rt/mygc`)
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
-  --cpu:SYMBOL              set the target processor (cross-compilation)
+  --cpu:SYMBOL              set the target processor (cross-compilation);
+                            `x86v3` is amd64 assuming AVX2+FMA (x86-64-v3)
   --os:SYMBOL|PATH          set the target operating system (cross-compilation);
                             a path selects a module that ports the runtime to
                             a kernel of your own (e.g. `--os:rt/mykernel.nim`)
