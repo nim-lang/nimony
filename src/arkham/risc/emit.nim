@@ -131,6 +131,11 @@ proc genTypeBody*(g: var CodeGen; c: var Cursor; packed = false)
 proc genUnionBody*(g: var CodeGen; c: var Cursor; packed = false)
 proc genFldDef*(g: var CodeGen; c: var Cursor)
 
+proc emRegOk*(g: CodeGen; r: Reg): bool {.inline.} =
+  ## Can `emReg` spell `r` as it is? Either it has a bound name, or it is one of
+  ## the structural raw registers (see `emReg`).
+  g.rb.boundName(r) != NoSymId or r notin g.md.intTempRegs or r in g.md.intArgRegs
+
 proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
   ## A value GPR operand: a register currently hosting a named local / param /
   ## `rebind`-bound scratch → its checked name (which nifasm type-checks and resolves
@@ -152,7 +157,7 @@ proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
     # bound". Cortex-M has four argument registers and no spare volatile at all,
     # so r1–r3 are BOTH — and their raw use as arguments is exactly the
     # "irreducible structural" case the list above exempts.
-    assert r notin g.md.intTempRegs or r in g.md.intArgRegs,
+    assert g.emRegOk(r),
       "arkham: unbound scratch-pool register reached emReg: " & g.ab.renderReg(r)
     g.ab.rawReg r
 

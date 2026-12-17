@@ -2432,6 +2432,14 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
           g.normalizeBinWidth(resTypeC, dest.r, AddA64)
           result = true
 
+proc directReg(g: var CodeGen; xC: Cursor): Reg =
+  ## `xC`'s register home when it can be named as an instruction operand
+  ## directly, else `NoReg`. `emRegOk` is the rule `emReg` enforces.
+  result = NoReg
+  if xC.kind == Symbol:
+    let home = g.plan.locationOfSym(xC.symId, cursorToPosition(g.buf[], xC))
+    if home.kind == InReg and g.emRegOk(home.r): result = home.r
+
 proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
                      resTypeC: Cursor; dest: var Location): bool =
   ## `x * k` for a small positive constant k: `k = 1` is the operand itself,
@@ -2459,9 +2467,13 @@ proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
     while (1'u64 shl n) != u: inc n
     if dest.kind != InReg: dest = g.takeTmp(g.exprSlot(xC))
     if dest.kind == InReg:
-      g.emitValue(xC, dest)
+      let srcR = g.directReg(xC)
+      if srcR == NoReg: g.emitValue(xC, dest)
       if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
-      g.ab.tree LslA64: (g.emReg dest.r; g.ab.intLit n)
+      if srcR != NoReg:
+        g.ab.tree Lsl3A64: (g.emReg dest.r; g.emReg srcR; g.ab.intLit n)
+      else:
+        g.ab.tree LslA64: (g.emReg dest.r; g.ab.intLit n)
       g.normalizeBinWidth(resTypeC, dest.r, LslA64)
       result = true
   elif k > 1 and ((u - 1) and (u - 2)) == 0'u64:     # 2^n + 1
@@ -2470,13 +2482,17 @@ proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
     if n <= 3:                                        # the mem shift is 0..3
       if dest.kind != InReg: dest = g.takeTmp(g.exprSlot(xC))
       if dest.kind == InReg:
-        g.emitValue(xC, dest)
+        # The shifted add takes base and index from any register, so a source
+        # already in one needs no copy through `dest`.
+        let srcR = g.directReg(xC)
+        if srcR == NoReg: g.emitValue(xC, dest)
+        let r = if srcR != NoReg: srcR else: dest.r
         if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
         g.ab.tree LeaA64:
           g.emReg dest.r
           g.ab.tree MemX:
-            g.emReg dest.r
-            g.emReg dest.r
+            g.emReg r
+            g.emReg r
             g.ab.intLit n
         g.normalizeBinWidth(resTypeC, dest.r, AddA64)
         result = true
