@@ -2066,9 +2066,49 @@ proc semProc(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind;
   else:
     semProcImpl c, dest, it, kind, pass
 
+proc isObjectOnlyPragmaMisplaced(p: Cursor; body: Cursor): bool =
+  ## `packed` & co. are only for object types. Later passes replace the inline
+  ## body of `ref object` / `ptr object` with a symbol that stands for the
+  ## synthesized inner object type; accept that form as valid — the first
+  ## pass has already validated the shape. A `distinct` view
+  ## (`distinct openArray[T]`) is a view, too (#3251).
+  let pk = pragmaKind(p)
+  if pk notin {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
+    return false
+  var b = body
+  if b.typeKind in {RefT, PtrT}:
+    inc b
+  result = b.kind != Symbol and b.typeKind != ObjectT and
+    not (pk in {ViewP, HasViewP} and b.typeKind == DistinctT)
+
+proc checkObjectOnlyPragmas(c: var SemContext; dest: var TokenBuf; pragmasStart: int; body: Cursor) =
+  ## Run on the written pragmas, so a user pragma or a pushed pragma that
+  ## names `packed` & co. is checked like a written one.
+  var found = false
+  var p = readonlyCursorAt(dest, pragmasStart)
+  if p.substructureKind == PragmasU:
+    p.loopInto:
+      if isObjectOnlyPragmaMisplaced(p, body): found = true
+      skip p
+  if not found: return
+  var buf = createTokenBuf()
+  p = readonlyCursorAt(dest, pragmasStart)
+  buf.addParLe(p.cursorTagId, p.info)
+  p.loopInto:
+    if isObjectOnlyPragmaMisplaced(p, body):
+      buildErr c, buf, p.info, $pragmaKind(p) & " pragma is only allowed on object types", p
+      skip p
+    else:
+      buf.takeTree p
+  buf.addParRi()
+  dest.shrink pragmasStart
+  dest.add buf
+
 proc semTypePragmas(c: var SemContext; dest: var TokenBuf; n: var Cursor; sym: SymId; beforeExportMarker: int): CrucialPragma =
   result = CrucialPragma(sym: sym)
+  let pragmasStart = dest.len
   semPragmas c, dest, n, result, TypeY # 2
+  checkObjectOnlyPragmas c, dest, pragmasStart, n
   if result.magic.len > 0:
     exportMarkerBecomesNifTag c, dest, beforeExportMarker, result
 
