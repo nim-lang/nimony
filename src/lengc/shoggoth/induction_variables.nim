@@ -555,11 +555,17 @@ proc addIndexInc(c: var Context; j: string; ivType: Cursor; info: NifLineInfo): 
   c.synth.add ensureMove(buf)
 
 proc addZeroCond(c: var Context; cond: Cursor; j: string): int =
-  ## The loop comparison `(op iv bound)` as `(op j 0)`, same `op`: `j` is
-  ## `iv - bound`, so `lt`/`le`/`eq`/`neq` all agree.
+  ## The loop comparison `(op iv bound)` as `(op j 0)`: `j` is `iv - bound`.
+  ## `lt` becomes `neq`: the rotated guard only enters while `j` is negative and
+  ## `j` steps by one, so the first value that is not negative is exactly 0 --
+  ## and the back end can test that zero directly (`cbnz`) instead of comparing
+  ## and branching on the flags.
   result = c.synth.len
   var buf = synthBuf(c, 6)
-  buf.openTag cond.cursorTagId
+  buf.openTag(if cond.kind == TagLit and cond.exprKind == LtC:
+                TagId(ord(NeqTagId))
+              else:
+                cond.cursorTagId)
   let info = rawLineInfo(cond)
   if info.isValid: buf.appendLineInfo info
   buf.addSymUse j
