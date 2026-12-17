@@ -463,7 +463,7 @@ func runeStrAtPos*(s: openArray[char], pos: Natural): string =
   ## * `fastRuneAt template <#fastRuneAt.t,string,int,untyped>`_
   let o = runeOffset(s, pos)
   if o < 0: return "" # `pos` is past the last code point
-  substr(s.toOpenArray(o, (o+runeLenAt(s, o)-1)))
+  substr(s.toOpenArray(o, min(o+runeLenAt(s, o), s.len)-1))
 
 func runeSubStr*(s: openArray[char], pos: int, len: int = int.high): string =
   ## Returns the UTF-8 substring starting at code point ``pos``
@@ -1357,7 +1357,7 @@ func runeStrAtPos*(s: string, pos: Natural): string {.inline.} =
   ## * `fastRuneAt template <#fastRuneAt.t,string,int,untyped>`_
   let o = runeOffset(s, pos)
   if o < 0: return "" # `pos` is past the last code point
-  substr(s.toOpenArray(o, (o+runeLenAt(s, o)-1)))
+  substr(s.toOpenArray(o, min(o+runeLenAt(s, o), s.len)-1))
 
 func runeSubStr*(s: string, pos: int, len: int = int.high): string {.inline.} =
   ## Returns the UTF-8 substring starting at code point ``pos``

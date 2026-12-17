@@ -223,3 +223,8 @@ block: # bug #17768
 
   assert s1.runeSubStr(0, -1) == "abcde"
   assert s2.runeSubStr(0, -1) == "abcdé"
+
+block: # a truncated multibyte sequence at the end is clamped, as in Nim 2
+  assert "ab\xE2\x82".runeStrAtPos(2) == "\xE2\x82"
+  let big = "ab\xE2\x82SECRET"
+  assert big.toOpenArray(0, 3).runeStrAtPos(2) == "\xE2\x82"
