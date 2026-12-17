@@ -11,11 +11,11 @@ assert cx == 123
 }
 """.}
 proc cstrFunc(): cstring {.importc: "strFunc", nodecl.}
-assert cstrFunc().borrowCStringUnsafe() == "Hello\\World\n"
+assert cstrFunc().fromCString() == "Hello\\World\n"
 
 {.emit: r"char* str = ""foo\\bar\nbaz"";".}
 var cstr {.importc: "str", nodecl.}: cstring
-assert cstr.borrowCStringUnsafe == "foo\\bar\nbaz"
+assert cstr.fromCString == "foo\\bar\nbaz"
 
 # An emit array in a generic body keeps every element at instantiation.
 proc addOne[T](x: T): T =
