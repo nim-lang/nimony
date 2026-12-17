@@ -161,6 +161,11 @@
    (cmp
     (rbx)15)
    (jne fail.0)
+   (mov (rcx) 2)
+   (imul (cast (u 32) (rbx)) (cast (u 32) (rcx)) 4294967295)
+   (mov (rdx) 4294967294)
+   (cmp (rbx) (rdx))
+   (jne fail.0)
    (mov
     (rdi)0)
    (jmp exit.0)

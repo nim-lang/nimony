@@ -78,6 +78,18 @@
    (cmp
     (rdx)66048)
    (jne fail.0)
+   (mov (cast (u 64) (mem (rsp) slot.0)) 0)
+   (mov (cast (u 32) (mem (rsp) slot.0)) 4294967295)
+   (mov (r8) (cast (u 64) (mem (rsp) slot.0)))
+   (mov (r9) 4294967295)
+   (cmp (r8) (r9))
+   (jne fail.0)
+   (cmp (cast (u 32) (mem (rsp) slot.0)) 4294967295)
+   (jne fail.0)
+   (add (cast (u 32) (mem (rsp) slot.0)) 2147483648)
+   (mov (r8) (cast (u 64) (mem (rsp) slot.0)))
+   (cmp (r8) 2147483647)
+   (jne fail.0)
    (mov
     (rdi)0)
    (jmp exit.0)

@@ -373,6 +373,15 @@ proc genIatX64(n: var Cursor; ctx: var GenContext) =
   # Emit indirect call through IAT using relocation system
   ctx.buf.emitIatCall(ctx.extProcs[ctx.useExtProc(sym)].gotSlot)
 
+proc imm32(v: int64; n: Cursor; bits = 64): int32 =
+  ## x86-64 ALU instructions take at most a sign-extended 32-bit immediate.
+  ## An operation of `bits` <= 32 sees only the field itself, so the unsigned
+  ## 32-bit range fits it too: `(cmp (cast (u 32) m) 4294967295)` is `-1`.
+  let hi = if bits <= 32: int64(high(uint32)) else: int64(high(int32))
+  if v < low(int32) or v > hi:
+    error("Immediate too large (must fit in 32 bits)", n)
+  result = cast[int32](uint32(v and 0xFFFFFFFF'i64))
+
 proc genMovX64(n: var Cursor; ctx: var GenContext) =
   let start = n
   inc n
@@ -389,11 +398,8 @@ proc genMovX64(n: var Cursor; ctx: var GenContext) =
     if op.kind == okImm:
       # `mov r/m, imm32` (C7 /0), sign-extended into a 64-bit destination and
       # SIZED like every other store here so a narrow field's neighbours survive.
-      if op.immVal >= low(int32) and op.immVal <= high(int32):
-        x86.emitMovImmToMem(ctx.buf.data, dest.mem, int32(op.immVal),
-                            intMemAccess(dest.typ).bits)
-      else:
-        error("Immediate too large for memory move (must fit in 32 bits)", n)
+      let bits = intMemAccess(dest.typ).bits
+      x86.emitMovImmToMem(ctx.buf.data, dest.mem, imm32(op.immVal, n, bits), bits)
     elif op.kind == okSsize:
       # Similar issue, ssize is immediate 0 (patched).
       error("Moving ssize to memory not supported", n)
@@ -792,12 +798,6 @@ proc genCasejmpX64(n: var Cursor; ctx: var GenContext) =
     ctx.buf.data[immPos + 3] = byte((nv shr 24) and 0xFF)
     ctx.buf.fixedRanges.add (slotsStart, slotsStart + bounds.len * slotSize)
 
-proc imm32(v: int64; n: Cursor): int32 =
-  ## x86-64 ALU instructions take at most a sign-extended 32-bit immediate.
-  if v < low(int32) or v > high(int32):
-    error("Immediate too large (must fit in 32 bits)", n)
-  result = int32(v)
-
 proc checkSubWidthImm(imm: int64; bits: int; n: Cursor) =
   ## The immediate must fit the operation width under EITHER signedness —
   ## only its low `bits` reach the hardware, so `(cmp (cast (u 8) r) 255)`
@@ -1012,7 +1012,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saAdd, start)
     elif dest.kind == okMem:
       if op.kind == okImm or op.kind == okCsize:
-        x86.emitAddImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)  # ADD m, imm (sized)
+        x86.emitAddImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)  # ADD m, imm (sized)
       elif op.kind == okSsize:
         error("Adding ssize to memory not supported", n)
       elif op.kind == okMem:
@@ -1048,7 +1048,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saSub, start)
     elif dest.kind == okMem:
       if op.kind == okImm or op.kind == okCsize:
-        x86.emitSubImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)  # SUB m, imm (sized)
+        x86.emitSubImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)  # SUB m, imm (sized)
       elif op.kind == okSsize:
         error("Subtracting ssize from memory not supported", n)
       elif op.kind == okMem:
@@ -1135,7 +1135,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       # (imul D S imm)
       if op.kind != okReg: error("3-operand imul source must be a register", n)
       let bits = if dest.castBits != 0: dest.castBits else: 64
-      x86.emitImulImm3(ctx.buf.data, dest.reg, op.reg, imm32(getInt(n), start), bits)
+      x86.emitImulImm3(ctx.buf.data, dest.reg, op.reg, imm32(getInt(n), start, bits), bits)
       inc n
     elif op.kind == okImm:
       x86.emitImulImm(ctx.buf.data, dest.reg, imm32(op.immVal, start))
@@ -1219,7 +1219,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saAnd, start)
     elif dest.kind == okMem:
       if op.kind == okImm or op.kind == okCsize:
-        x86.emitAndImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)  # AND m, imm (sized)
+        x86.emitAndImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)  # AND m, imm (sized)
       elif op.kind == okMem:
         error("Cannot AND memory to memory", n)
       else:
@@ -1244,7 +1244,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saOr, start)
     elif dest.kind == okMem:
       if op.kind == okImm or op.kind == okCsize:
-        x86.emitOrImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)   # OR m, imm (sized)
+        x86.emitOrImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)   # OR m, imm (sized)
       elif op.kind == okMem:
         error("Cannot OR memory to memory", n)
       else:
@@ -1269,7 +1269,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saXor, start)
     elif dest.kind == okMem:
       if op.kind == okImm or op.kind == okCsize:
-        x86.emitXorImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)  # XOR m, imm (sized)
+        x86.emitXorImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)  # XOR m, imm (sized)
       elif op.kind == okMem:
         error("Cannot XOR memory to memory", n)
       else:
@@ -1486,7 +1486,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       genAluSubWidth(ctx, dest, op, saCmp, start)
     elif dest.kind == okMem:
       if op.kind == okImm:
-        x86.emitCmpImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)  # CMP m, imm (sized)
+        x86.emitCmpImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)  # CMP m, imm (sized)
       elif op.kind == okMem:
         error("Cannot compare memory with memory", n)
       else:
@@ -1543,7 +1543,8 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     elif dest.kind == okMem:
       if op.kind == okImm:
         # TEST mem, imm — 0xF6/0xF7 /0, sized by the memory operand's type.
-        x86.emitTestImmSizedM(ctx.buf.data, dest.mem, imm32(op.immVal, start),
+        x86.emitTestImmSizedM(ctx.buf.data, dest.mem,
+                              imm32(op.immVal, start, intMemAccess(dest.typ).bits),
                               intMemAccess(dest.typ).bits)
       elif op.kind == okReg:
         # TEST mem, reg — sized by the memory operand's type (0x84/0x85 MR).
@@ -2490,7 +2491,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         # `lock <alu> [mem], imm` — the sized imm emitters already exist;
         # ARC refcounting compiles to exactly this shape (`lock add [r], 1`).
         x86.emitLock(ctx.buf.data)
-        x86.emitAddImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)
+        x86.emitAddImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)
         return
       x86.emitLock(ctx.buf.data)
       x86.emitAluSizedMR(ctx.buf.data, dest.mem, op.reg, 0x00, 0x01, intMemAccess(dest.typ).bits)
@@ -2507,7 +2508,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         # `lock <alu> [mem], imm` — the sized imm emitters already exist;
         # ARC refcounting compiles to exactly this shape (`lock add [r], 1`).
         x86.emitLock(ctx.buf.data)
-        x86.emitSubImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)
+        x86.emitSubImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)
         return
       x86.emitLock(ctx.buf.data)
       x86.emitAluSizedMR(ctx.buf.data, dest.mem, op.reg, 0x28, 0x29, intMemAccess(dest.typ).bits)
@@ -2524,7 +2525,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         # `lock <alu> [mem], imm` — the sized imm emitters already exist;
         # ARC refcounting compiles to exactly this shape (`lock add [r], 1`).
         x86.emitLock(ctx.buf.data)
-        x86.emitAndImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)
+        x86.emitAndImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)
         return
       x86.emitLock(ctx.buf.data)
       x86.emitAluSizedMR(ctx.buf.data, dest.mem, op.reg, 0x20, 0x21, intMemAccess(dest.typ).bits)
@@ -2541,7 +2542,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         # `lock <alu> [mem], imm` — the sized imm emitters already exist;
         # ARC refcounting compiles to exactly this shape (`lock add [r], 1`).
         x86.emitLock(ctx.buf.data)
-        x86.emitOrImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)
+        x86.emitOrImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)
         return
       x86.emitLock(ctx.buf.data)
       x86.emitAluSizedMR(ctx.buf.data, dest.mem, op.reg, 0x08, 0x09, intMemAccess(dest.typ).bits)
@@ -2558,7 +2559,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         # `lock <alu> [mem], imm` — the sized imm emitters already exist;
         # ARC refcounting compiles to exactly this shape (`lock add [r], 1`).
         x86.emitLock(ctx.buf.data)
-        x86.emitXorImm(ctx.buf.data, dest.mem, imm32(op.immVal, start), intMemAccess(dest.typ).bits)
+        x86.emitXorImm(ctx.buf.data, dest.mem, imm32(op.immVal, start, intMemAccess(dest.typ).bits), intMemAccess(dest.typ).bits)
         return
       x86.emitLock(ctx.buf.data)
       x86.emitAluSizedMR(ctx.buf.data, dest.mem, op.reg, 0x30, 0x31, intMemAccess(dest.typ).bits)
