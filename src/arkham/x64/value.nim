@@ -4887,6 +4887,18 @@ when declared(FldrqOp):
       g.emFReg d
       g.ab.intLit imm
 
+  proc vecAddrReg(g: var CodeGen; p: Cursor; pd: var Location): Reg =
+    ## The base register of a vector load/store. The vectorizer's pointer
+    ## operand is a local walked through the loop; when it lives in a register
+    ## that register IS the address, so address through it directly instead
+    ## of copying it into a scratch first (`pd` then stays unclaimed).
+    if p.kind == Symbol:
+      let home = g.plan.locationOfSym(p.symId, cursorToPosition(g.buf[], p))
+      if home.kind == InReg: return home.r
+    pd = g.takeInstrReg(g.exprSlot(p))
+    g.emitValue(p, pd)
+    result = pd.r
+
   proc emitVecInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp;
                     argCurs: seq[Cursor]; dest: var Location) =
     case op
@@ -4894,23 +4906,23 @@ when declared(FldrqOp):
       # (instr fstrq p off v) — statement position, no result.
       let off = g.vecByteOff(argCurs[1])
       let vf = g.vecHomeF(argCurs[2])
-      var pd = g.takeInstrReg(g.exprSlot(argCurs[0]))
-      g.emitValue(argCurs[0], pd)
+      var pd = dontCare
+      let base = g.vecAddrReg(argCurs[0], pd)
       g.ab.tree MovupsX64:
         g.ab.tree MemX:
-          g.emReg pd.r
+          g.emReg base
           if off != 0: g.ab.intLit off
         g.emFReg vf
       g.freeVal(pd)
     of FldrqOp:
       let off = g.vecByteOff(argCurs[1])
-      var pd = g.takeInstrReg(g.exprSlot(argCurs[0]))
-      g.emitValue(argCurs[0], pd)
+      var pd = dontCare
+      let base = g.vecAddrReg(argCurs[0], pd)
       g.vecTakeDest(c, dest, Vec128Slot)
       g.ab.tree MovupsX64:
         g.emFReg dest.f
         g.ab.tree MemX:
-          g.emReg pd.r
+          g.emReg base
           if off != 0: g.ab.intLit off
       g.freeVal(pd)
     of VdupOp:
