@@ -45,6 +45,12 @@ type
   ContextFlag = enum
     ReportLastUse, CanRaise
 
+  FrameDup = object
+    owner: SymId     ## the coroutine iterator
+    inferred: bool   ## `owner` is a generic instance, see `isInferred`
+    dup: SymId
+    info: NifLineInfo ## the parameter's
+
   Context = object
     dest: TokenBuf
     lifter: ref LiftingCtx
@@ -88,6 +94,12 @@ type
       ## brings the previous iteration's values. A path that never assigns
       ## still destroys the local at the scope's end, which is why its
       ## declaration keeps its `=wasMoved`.
+    frameDups: seq[FrameDup]
+      ## The `=dup` each coroutine iterator's frame takes of a by-value
+      ## parameter (`paramOwner`). cps emits those calls, after this pass;
+      ## `checkForMoveTypes` refuses one that is not available as it does the
+      ## calls this pass emits: where the iterator's frame needs it or, for a
+      ## generic instance, where the instance is used.
 
   Expects = enum
     DontCare,
@@ -1003,6 +1015,8 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
   else:
     raiseAssert "BUG: unexpected ParRi in duplifier.trOnlyEssentials"
 
+proc isInferred(r: Routine): bool
+
 proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   c.dest.addParLe(n.cursorTagId, n.info)
   let oldResultSym = c.resultSym
@@ -1022,6 +1036,16 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
     c.flags.incl ReportLastUse
   if hasPragma(r.pragmas, RaisesP):
     c.flags.incl CanRaise
+  if not isGeneric(r) and r.params.isTagLit:
+    var p = r.params
+    p = sub(p)  # throwaway copy; bounds the walk under vpr
+    while p.hasMore:
+      let param = takeLocal(p, SkipFinalParRi)
+      if paramOwner(r, param.typ) == poFrameCopy:
+        let dup = getHook(c.lifter[], attachedDup, param.typ, param.name.info)
+        if dup != NoSymId:
+          c.frameDups.add FrameDup(owner: symId, inferred: isInferred(r),
+                                   dup: dup, info: param.name.info)
   copyTree c.dest, r.name
   copyTree c.dest, r.exported
   copyTree c.dest, r.pattern
@@ -1924,6 +1948,12 @@ type
     r: Reporter
     inferred: seq[(SymId, Cursor)] ## generic instances and derived hooks
     errors: HashSet[SymId] ## the `inferred` routines that became `.error`
+    frameDups: seq[(SymId, SymId, SymId)]
+      ## (instance, wrapper, `=dup`): an `inferred` iterator's frame copies a
+      ## parameter with `=dup`, a call its body does not show. A `for` calls
+      ## the instance's `init` wrapper (`coroHelperName`), so the wrapper
+      ## becomes `.error` with it.
+    wrapped: Table[SymId, SymId] ## wrapper -> instance, for the report
 
 proc isErrorRoutine(s: ErrorScan; fn: SymId): bool =
   if fn in s.errors:
@@ -1973,10 +2003,16 @@ proc inferErrors(s: var ErrorScan) =
         if callsErrorRoutine(s, body):
           s.errors.incl fn
           changed = true
+    for (fn, wrapper, dup) in s.frameDups:
+      if fn notin s.errors and isErrorRoutine(s, dup):
+        s.errors.incl fn
+        s.errors.incl wrapper
+        changed = true
 
 proc checkForErrorRoutine(s: var ErrorScan; fn: SymId; info: NifLineInfo): int =
   result = 0
   if isErrorRoutine(s, fn):
+    let fn = s.wrapped.getOrDefault(fn, fn)
     let res = tryLoadSym(fn)
     let fnName = readableHookname(fn)
     var m = "'" & fnName & "' is not available"
@@ -2046,9 +2082,17 @@ proc checkForMoveTypes(c: var Context; n: Cursor): int =
   for i in 0 ..< c.lifter.dest.len: hooks.add c.lifter.dest[i]
   hooks.addParRi()
   collectInferred(s, beginRead(hooks))
+  for d in c.frameDups:
+    if d.inferred:
+      let wrapper = coroHelperName(d.owner, "init", c.moduleSuffix)
+      s.frameDups.add (d.owner, wrapper, d.dup)
+      s.wrapped[wrapper] = d.owner
   inferErrors(s)
   var n = n
   result = checkForMoveTypesImpl(n, s)
+  for d in c.frameDups:
+    if not d.inferred:
+      result += checkForErrorRoutine(s, d.dup, d.info)
 
 proc injectDups*(pass: var Pass; lifter: ref LiftingCtx) =
   var n = pass.n  # Extract cursor locally

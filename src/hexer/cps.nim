@@ -452,7 +452,8 @@ func passiveHooks(): Hooks =
 
 proc transformToCps*(pass: var Pass; lifter: ref LiftingCtx) =
   ## `lifter`: where the hooks of a frame's parameters (`paramOwner`)
-  ## are looked up. The destroyer requested them, so nothing is lifted here.
+  ## are looked up. The duplifier and the destroyer requested them, so nothing
+  ## is lifted here.
   var n = pass.n  # Extract cursor locally
   var c = Context(thisModuleSuffix: pass.moduleSuffix, lifter: lifter,
     typeCache: createTypeCache(pass.bits), coroTypes: createTokenBuf(10),

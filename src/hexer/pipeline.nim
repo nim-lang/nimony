@@ -131,7 +131,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
   pass.prepareForNext("cps")
   transformToCps(pass, c.liftingCtx)
   # cps only looks up the hooks of a frame's parameters (`paramOwner`);
-  # the destroyer requested them, so they were merged above.
+  # the duplifier and the destroyer requested them, so they were merged above.
   genMissingHooks c.liftingCtx[]
   assert c.liftingCtx[].dest.len == 0, "cps lifted a hook the destroyer did not request"
 

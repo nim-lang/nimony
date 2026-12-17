@@ -272,10 +272,6 @@ proc registerOwnedParameters(c: var Context; routine: Routine) =
   while p.hasMore:
     let r = takeLocal(p, SkipFinalParRi)
     let owner = paramOwner(routine, r.typ)
-    if owner == poFrameCopy:
-      # cps builds the frame with a `=dup` of it: requested here, so that it
-      # is lifted and merged with the destroyer's hooks.
-      discard getHook(c.lifter[], attachedDup, r.typ, p.endInfo)
     if owner != poCaller:
       let destructor = getDestructor(c.lifter[], ownedParamType(owner, r.typ), p.endInfo)
       if destructor != NoSymId:

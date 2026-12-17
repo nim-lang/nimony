@@ -35,6 +35,7 @@ import std / assertions
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
+import ".." / lib / symparser
 import ".." / nimony / [nimony_model, typenav, builtintypes, decls]
 include ".." / nimony / nif_annotations
 
@@ -291,3 +292,32 @@ proc emitIterTupleTypeFromParams*(dest: var TokenBuf; n: var Cursor; info: NifLi
     # (effects/body slots)
     while n.hasMore: skip n
   emitIterTupleType(dest, params, retType, pragmas, info)
+
+proc coroHelperName*(routineSym: SymId; tag, fallbackSuffix: string): SymId =
+  ## Mint the name of a coroutine helper (`coro` frame type, `init` wrapper,
+  ## `s<state>` state proc) derived from `routineSym`.
+  ##
+  ## The suffix is the DEFINING module's, never the transforming module's:
+  ## the helpers are generated once, by the module that declares the routine,
+  ## so a caller in another module has to arrive at the same name for the two
+  ## to link up. `fallbackSuffix` covers a bare symbol (no module segment),
+  ## which is what a symbol this pass minted itself looks like.
+  ##
+  ## `symWithoutModule` — not `symVersionedBasename` — because it
+  ## preserves an intermediate `I<hash>` segment: two instantiations of one
+  ## generic (`gen.12.Iaaaa.mod`, `gen.12.Ibbbb.mod`) would otherwise share
+  ## the stem `gen.12` and collide on every helper name.
+  ##
+  ## The `init` wrapper is the routine's address — what a proc value, a vtable
+  ## slot or a caller names — so for an instantiation it carries the
+  ## routine's key: every module that has the instance names the same
+  ## wrapper and DCE merges the copies, as it merges the routine itself.
+  let owning = pool.symModule(routineSym)
+  let module = if owning.len > 0: owning else: fallbackSuffix
+  if tag == "init" and pool.symIsInstantiation(routineSym):
+    let s = pool.sym(routineSym)
+    result = pool.symId(pool.strings[s.name] & "`" & tag, s.disamb, module,
+                        pool.strings[s.dedup])
+  else:
+    result = pool.symId(
+      derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
