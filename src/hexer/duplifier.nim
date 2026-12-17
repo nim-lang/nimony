@@ -537,32 +537,20 @@ proc evalLeftHandSide(c: var Context; le: var Cursor): TokenBuf =
 
 proc callDestroy(c: var Context; destroyProc: SymId; arg: TokenBuf; typ: Cursor) =
   let info = readonlyCursorAt(arg, 0).info
-  let staticCall = skipOwned(typ).typeKind notin {RefT, PtrT}
-  template emitArgs(dest: var TokenBuf) =
-    copyIntoSymUse dest, destroyProc, info
-    if isMutFirstParam(destroyProc):
-      copyIntoKind dest, HaddrX, info:
-        copyTree dest, arg
-    else:
-      copyTree dest, arg
-  if staticCall:
-    copyIntoKind c.dest, ProccallX, info: emitArgs(c.dest)
+  if skipOwned(typ).typeKind notin {RefT, PtrT}: # a static call
+    c.dest.addDestroyCall destroyProc, info, ProccallX:
+      c.dest.copyTree arg
   else:
-    copyIntoKind c.dest, CallS, info: emitArgs(c.dest)
+    c.dest.addDestroyCall destroyProc, info, CallS:
+      c.dest.copyTree arg
 
 proc callDestroy(c: var Context; destroyProc: SymId; arg: SymId; info: NifLineInfo; typ: Cursor) =
-  let staticCall = skipOwned(typ).typeKind notin {RefT, PtrT}
-  template emitArgs(dest: var TokenBuf) =
-    copyIntoSymUse dest, destroyProc, info
-    if isMutFirstParam(destroyProc):
-      copyIntoKind dest, HaddrX, info:
-        copyIntoSymUse dest, arg, info
-    else:
-      copyIntoSymUse dest, arg, info
-  if staticCall:
-    copyIntoKind c.dest, ProccallX, info: emitArgs(c.dest)
+  if skipOwned(typ).typeKind notin {RefT, PtrT}: # a static call
+    c.dest.addDestroyCall destroyProc, info, ProccallX:
+      c.dest.copyIntoSymUse arg, info
   else:
-    copyIntoKind c.dest, CallS, info: emitArgs(c.dest)
+    c.dest.addDestroyCall destroyProc, info, CallS:
+      c.dest.copyIntoSymUse arg, info
 
 proc tempOfTrArg(c: var Context; n: Cursor; typ: Cursor): SymId =
   var n = n
@@ -821,14 +809,8 @@ proc trExplicitDestroy(c: var Context; n: var Cursor) =
       c.dest.addEmpty info
       skip n, SkipFull
     else:
-      let needsAddr = isMutFirstParam(destructor)
-      copyIntoKind c.dest, CallS, info:
-        copyIntoSymUse c.dest, destructor, info
-        if needsAddr:
-          copyIntoKind c.dest, HaddrX, info:
-            tr c, n, DontCare
-        else:
-          tr c, n, DontCare
+      c.dest.addDestroyCall destructor, info, CallS:
+        tr c, n, DontCare
 
 proc trExplicitDup(c: var Context; n: var Cursor; e: Expects) =
   let typ = getHookType(c, n)

@@ -44,7 +44,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import ".." / nimony / [nimony_model, decls, programs, typenav, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters, typeprops]
 import ".." / finalir / finalir_model
-import passes, defaultvalues, constparams, duplifier, closuretypes
+import passes, defaultvalues, constparams, duplifier, closuretypes, lifter
 export closuretypes  # the lowered-closure shape, shared with the passes below
 include ".." / nimony / nif_annotations
 
@@ -194,6 +194,10 @@ type
       ## wrapper form. Published only once the whole module is translated:
       ## while it runs, every type this pass asks typenav about has to be
       ## nimsem's, and a field's type is read from its object's declaration.
+    lifter*: ref LiftingCtx
+      ## Looks up the `=dup` and `=destroy` of the parameters a frame copies or
+      ## re-delivers (`paramOwner`). The destroyer requested them, so nothing is
+      ## lifted here: the pipeline asserts that cps lifted none.
     coroTypes*: TokenBuf
     hooks*: Hooks
     awaitingSuspendPark*: bool
@@ -282,6 +286,11 @@ proc coroWrapperForExternIter*(iterSym: SymId): SymId =
 proc coroTypeForExternIter*(iterSym: SymId): SymId =
   ## Context-free spelling of `coroTypeForProc`; see above.
   coroHelperName(iterSym, "coro", "")
+
+proc coroFrameInitForExternIter*(iterSym: SymId): SymId =
+  ## The proc that lays out a new iterator value's frame (`generateFrameInit`),
+  ## spelled for lambdalifting like `coroWrapperForExternIter`.
+  coroHelperName(iterSym, "frame", "")
 
 proc coroEnvFieldForIter*(iterSym: SymId): SymId =
   ## The frame field holding a capturing `.closure` iter's env pointer.
@@ -374,6 +383,34 @@ proc publishWrapperSignature*(routineSym: SymId; moduleSuffix: string) =
   buf.addParRi() # close proc
   programs.publish(wrapperSym, buf, SemcheckSignatures)
 
+
+proc publishFrameInitSignature*(iterSym: SymId; moduleSuffix: string) =
+  ## Publish a placeholder signature of `generateFrameInit`'s proc, as
+  ## `publishWrapperSignature` does for the wrapper: lambdalifting names it
+  ## where it builds an iterator value, before cps has laid the frame out.
+  let sym = coroHelperName(iterSym, "frame", moduleSuffix)
+  if tryLoadSym(sym).status == LacksNothing:
+    return  # already published: an earlier call, or cps's own emission
+  const info = NoLineInfo
+  var buf = createTokenBuf(20)
+  buf.copyIntoKind ProcS, info:
+    buf.addSymDef sym, info
+    buf.addDotToken() # exported
+    buf.addDotToken() # pattern
+    buf.addDotToken() # typevars
+    buf.copyIntoKind ParamsU, info:
+      buf.copyIntoKind ParamU, info:
+        buf.addSymDef pool.symId(EnvParamName), info
+        buf.addDotToken() # export
+        buf.addDotToken() # pragmas
+        buf.copyIntoKind PtrT, info:
+          buf.addSymUse coroHelperName(iterSym, "coro", moduleSuffix), info
+        buf.addDotToken() # default value
+    buf.addDotToken() # return type
+    buf.addDotToken() # pragmas
+    buf.addDotToken() # effects
+    buf.addDotToken() # body — cps emits the real one
+  programs.publish(sym, buf, SemcheckSignatures)
 # ---------------------------------------------------------------------
 # Iter-value tuple-type emitters
 #
@@ -1969,6 +2006,8 @@ proc repairCrossStateJumps(c: var Context) =
 # coroutine routine
 # ---------------------------------------------------------------------
 
+proc emitFieldDefaults(c: var Context; init: var TokenBuf; all: bool)
+
 proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   ## Close the frame constructor `patchParamList` left open, defaulting
   ## every field it did not mention.
@@ -1988,6 +2027,13 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   ## fields at all. The two must agree exactly: a field the type has and
   ## the constructor lacks is the bug above, and a field the constructor
   ## has and the type lacks does not compile.
+  emitFieldDefaults(c, init, all = false)
+  init.addParRi() # object constructor
+  init.addParRi() # assignment
+
+proc emitFieldDefaults(c: var Context; init: var TokenBuf; all: bool) =
+  ## The `kv`s defaulting the frame's parameter, local and result fields:
+  ## those the constructor does not name already, or `all` of them.
   const info = NoLineInfo
   # `coroTr` takes `c` as `var`, so the table is moved out of `c` for the loop
   # rather than borrowed. `coroTr` looks every symbol up in it, but it only
@@ -1996,7 +2042,7 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   var localToEnv = move c.currentProc.localToEnv
   for key, value in localToEnv.pairs:
     if (value.def != value.use or key == c.currentProc.resultSym) and
-       value.field notin c.currentProc.constrFields:
+       (all or value.field notin c.currentProc.constrFields):
       # The default's type has to be the field's own, and the field got
       # its type from `coroTr` (`generateCoroutineType`) — which is not a
       # copy: it rewrites an iterator proctype into its wrapper's
@@ -2018,8 +2064,6 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
         else:
           addDefaultValue(init, fieldType, info, c.ptrSize)
   c.currentProc.localToEnv = move localToEnv
-  init.addParRi() # object constructor
-  init.addParRi() # assignment
 
 proc treIteratorBody*(c: var Context; dest: var TokenBuf; init: var TokenBuf; iter: Cursor; sym: SymId) =
   # The body is already in the Final IR (`doc/final_ir.md`), kept in
@@ -2165,6 +2209,128 @@ proc emitFreshFrameCall(c: var Context; d: var TokenBuf; sym: SymId; params: Cur
         d.addSymUse pool.symId(ResultParamName), info
       d.addSymUse pool.symId(CallerParamName), info
 
+proc emitFieldAccess(dest: var TokenBuf; thisLocal, field: SymId; info: NifLineInfo) =
+  dest.copyIntoKind DotX, info:
+    dest.copyIntoKind DerefX, info:
+      dest.addSymUse thisLocal, info
+    dest.addSymUse field, info
+    dest.addIntLit 0, info
+
+proc deliverParams(c: var Context; dest: var TokenBuf; thisLocal: SymId;
+                   routine: Routine; info: NifLineInfo) =
+  ## The reuse branch of a `.closure` iter's wrapper hands the frame the
+  ## call's arguments. A parameter the frame owns (`paramOwner`)
+  ## is replaced the way the duplifier spells an assignment: the old value is
+  ## destroyed, then the frame takes a `=dup` of a lent argument or the `sink`
+  ## argument itself. Unless the iter has finished (`iterStop` in its resume
+  ## slot): its body destroyed its parameters on its way out, so it takes
+  ## none, and a `sink` argument, which the wrapper owns, is destroyed here.
+  var delivered = createTokenBuf(16)
+  var dropped = createTokenBuf(4)
+  var p = routine.params
+  if p.isTagLit:
+    p = sub(p)  # throwaway copy; bounds the walk under vpr
+    while p.hasMore:
+      assert isParamLike(p.substructureKind)
+      p.into:
+        let paramSym = p.symId
+        let field = c.currentProc.localToEnv.getOrDefault(paramSym)
+        skip p, SkipName
+        skip p, SkipExport
+        skip p, SkipPragmas
+        let typ = p
+        if field.field != SymId(0):
+          let owner = paramOwner(routine, typ)
+          var destructor = NoSymId
+          var dupHook = NoSymId
+          if owner != poCaller:
+            destructor = getDestructor(c.lifter[], ownedParamType(owner, typ), info)
+          if owner == poSink and destructor != NoSymId:
+            dropped.addDestroyCall destructor, info, CallS:
+              dropped.addSymUse paramSym, info
+          if owner == poFrameCopy:
+            dupHook = getHook(c.lifter[], attachedDup, typ, info)
+          if destructor != NoSymId:
+            delivered.addDestroyCall destructor, info, CallS:
+              emitFieldAccess delivered, thisLocal, field.field, info
+          delivered.copyIntoKind AsgnS, info:
+            emitFieldAccess delivered, thisLocal, field.field, info
+            if dupHook != NoSymId:
+              delivered.copyIntoKind CallX, info:
+                delivered.addSymUse dupHook, info
+                delivered.addSymUse paramSym, info
+            else:
+              delivered.addSymUse paramSym, info
+        skip p, SkipType
+        skip p, SkipValue
+  if delivered.len == 0: return
+  # if closureIterCancelled(this): dropped else: delivered
+  dest.copyIntoKind IteV, info:
+    dest.copyIntoKind CallX, info:
+      dest.addSymUse sysCall("closureIterCancelled"), info
+      dest.copyIntoKind CastX, info:
+        dest.copyIntoKind PtrT, info:
+          dest.addSymUse pool.symId(RootObjName), info
+        dest.addSymUse thisLocal, info
+    dest.copyIntoKind StmtsS, info:
+      dest.add dropped
+    dest.copyIntoKind StmtsS, info:
+      dest.add delivered
+
+proc generateFrameInit(c: var Context; dest: var TokenBuf; sym: SymId) =
+  ## `proc it`frame(this: ptr it`coro)`: a total constructor for a new
+  ## iterator value's frame. Lambdalifting allocates that frame before cps
+  ## has laid it out, so the frame it builds names only what its placeholder
+  ## type has (`publishFramePlaceholder`); this names every field cps added,
+  ## defaulted, before the value takes its capture slot. Its first call then
+  ## finds parameters and locals defaulted, as a wrapper-allocated frame's
+  ## constructor leaves them.
+  const info = NoLineInfo
+  let name = coroHelperName(sym, "frame", c.thisModuleSuffix)
+  let coroSym = coroTypeForProc(c, sym)
+  let thisParam = pool.symId(EnvParamName)
+  let start = dest.len
+  dest.addParLe ProcS, info
+  dest.addSymDef name, info
+  for i in 0..<3:
+    dest.addDotToken() # exported, pattern, typevars
+  dest.copyIntoKind ParamsU, info:
+    dest.copyIntoKind ParamU, info:
+      dest.addSymDef thisParam, info
+      dest.addDotToken() # export
+      dest.addDotToken() # pragmas
+      dest.copyIntoKind PtrT, info:
+        dest.addSymUse coroSym, info
+      dest.addDotToken() # default value
+  dest.addDotToken() # return type
+  dest.addDotToken() # pragmas
+  dest.addDotToken() # effects
+  publishSignature dest, name, start
+  dest.copyIntoKind StmtsS, info:
+    dest.copyIntoKind AsgnS, info:
+      dest.copyIntoKind DerefX, info:
+        dest.addSymUse thisParam, info
+      dest.addParLe OconstrX, info
+      dest.addSymUse coroSym, info
+      dest.copyIntoKind KvU, info:
+        dest.addSymUse pool.symId(CallerFieldName), info
+        emitStopContinuation(dest, info)
+        dest.addIntLit c.baseDepth, info # field is in superclass
+      dest.copyIntoKind KvU, info:
+        dest.addSymUse pool.symId(CalleeFieldName), info
+        dest.copyIntoKind NilX, info:
+          dest.copyIntoKind PtrT, info:
+            dest.addSymUse pool.symId(RootObjName), info
+        dest.addIntLit c.baseDepth, info # field is in superclass
+      if c.currentProc.capturedEnvField != SymId(0):
+        dest.copyIntoKind KvU, info:
+          dest.addSymUse c.currentProc.capturedEnvField, info
+          dest.copyIntoKind NilX, info:
+            addRootRef dest, info
+      emitFieldDefaults(c, dest, all = true)
+      dest.addParRi() # oconstr
+  dest.addParRi() # proc
+
 proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; iter: Cursor) =
   let newSym = coroWrapperProc(c, sym)
   let info = iter.info
@@ -2266,27 +2432,12 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                 dest.addSymUse callerParam, info
                 dest.addSymUse envFld, info
                 dest.addIntLit 0, info
-          var p = params
-          if p.isTagLit:
-            p = sub(p)  # throwaway copy; bounds the walk under vpr
-            while p.hasMore:
-              assert isParamLike(p.substructureKind)
-              p.into:
-                let paramSym = p.symId
-                let field = c.currentProc.localToEnv.getOrDefault(paramSym)
-                if field.field != SymId(0):
-                  dest.copyIntoKind AsgnS, info:
-                    dest.copyIntoKind DotX, info:
-                      dest.copyIntoKind DerefX, info:
-                        dest.addSymUse thisLocal, info
-                      dest.addSymUse field.field, info
-                      dest.addIntLit 0, info
-                    dest.addSymUse paramSym, info
-                skip p, SkipName
-                skip p, SkipExport
-                skip p, SkipPragmas
-                skip p, SkipType
-                skip p, SkipValue
+          # The parameters are delivered again, Nim-style: the frame takes the
+          # new arguments. It owns its parameters (`paramOwner`),
+          # so a delivery replaces the old value through the hooks. A finished
+          # iter's body has destroyed them already and takes nothing: a `sink`
+          # argument is destroyed instead.
+          deliverParams(c, dest, thisLocal, asRoutine(iter), info)
           if hasResult:
             dest.copyIntoKind AsgnS, info:
               dest.copyIntoKind DotX, info:
@@ -2383,7 +2534,8 @@ proc registerParamsInTypecache*(c: var Context; sym: SymId; origParams: Cursor) 
         skip n, SkipValue # default value
 
 proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
-                     paramsBegin, paramsEnd: int; origParams, pragmas: Cursor) =
+                     paramsBegin, paramsEnd: int; origParams, pragmas: Cursor;
+                     routine: Routine) =
   let info = readonlyCursorAt(dest, paramsBegin).info
   var retType = createTokenBuf(4)
   # The signature is nimsem's, so the result slot holds the Leng return type:
@@ -2415,6 +2567,7 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
         assert isParamLike(n.substructureKind)
         var field = SymId(0)
         var paramSym = SymId(0)
+        var dupHook = NoSymId
         takeInto dest, n:
           paramSym = n.symId
           dest.takeTree n # name
@@ -2432,13 +2585,22 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
             def: -1,
             use: 0)
           c.typeCache.registerLocal(paramSym, ParamY, n)
+          if paramOwner(routine, n) == poFrameCopy:
+            dupHook = getHook(c.lifter[], attachedDup, n, info)
           c.hooks.trProctype(c, dest, n) # type
           dest.takeTree n # default value
 
         c.currentProc.constrFields.incl field
         init.copyIntoKind KvU, info:
           init.addSymUse field, info
-          init.addSymUse paramSym, info
+          # A parameter the caller lends: the frame takes its own copy, which
+          # the body destroys (`paramOwner`).
+          if dupHook != NoSymId:
+            init.copyIntoKind CallX, info:
+              init.addSymUse dupHook, info
+              init.addSymUse paramSym, info
+          else:
+            init.addSymUse paramSym, info
 
     dest.copyIntoKind ParamU, info:
       dest.addSymDef thisParam, info
@@ -2557,7 +2719,8 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
             # A method's state proc is never dispatched to — its `init`
             # wrapper is what the vtable slot holds — so it stops being one.
             setTagAt(dest, procStart, cast[TagId](ProcS))
-          patchParamList c, dest, init, sym, paramsBegin, paramsEnd, origParams, n
+          patchParamList c, dest, init, sym, paramsBegin, paramsEnd, origParams, n,
+                         asRoutine(iter)
       if isCoroutine and isConcrete:
         # The state machine returns a `Continuation` and cannot fail; the
         # error, if there is one, went into the frame's result slot.
@@ -2595,6 +2758,8 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
     generateCoroutineType(c, coroTypes, sym)
     c.coroTypes = move coroTypes
     generateCoroutineHelpers(c, dest, sym, iter)
+    if c.currentProc.isClosureIter:
+      generateFrameInit(c, dest, sym)
   swap(c.currentProc, currentProc)
 
 # ---------------------------------------------------------------------

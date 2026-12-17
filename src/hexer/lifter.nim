@@ -35,6 +35,52 @@ proc isMutFirstParam*(destroyProc: SymId): bool =
     if firstParam.typ.typeKind in {MutT, OutT}:
       result = true
 
+template addDestroyCall*(dest: var TokenBuf; destroyProc: SymId; info: NifLineInfo;
+                         tag, emitArg: untyped) =
+  ## `(tag destroyProc arg)`, with `arg` -- which `emitArg` adds to `dest` --
+  ## taken by address when the destructor's parameter is `var T`. `tag` is
+  ## `CallS`, or `ProccallX` for the duplifier's static calls.
+  dest.copyIntoKind tag, info:
+    dest.copyIntoSymUse destroyProc, info
+    if isMutFirstParam(destroyProc):
+      dest.copyIntoKind HaddrX, info:
+        emitArg
+    else:
+      emitArg
+
+type
+  ParamOwner* = enum
+    ## Who owns a parameter's value while the routine runs.
+    poCaller    ## the caller: the routine borrows it (by value, a view,
+                ## `var`, `out`, `lent`)
+    poSink      ## the routine: a `sink` argument is handed over
+    poFrameCopy ## the routine's frame: a `.closure` or `.passive` iterator
+                ## keeps its parameters while the caller runs on (the loop
+                ## body, other loops over an iterator value), so its frame
+                ## takes a `=dup` of a by-value argument (`cps`)
+
+proc paramOwner*(r: Routine; paramType: Cursor): ParamOwner =
+  ## The one place that decides it, for the destroyer (which destroys what the
+  ## routine owns on every way out) and for cps (which builds and refills the
+  ## frame).
+  if paramType.typeKind == SinkT:
+    poSink
+  elif r.kind == IteratorY and
+      (hasPragma(r.pragmas, ClosureP) or hasPragma(r.pragmas, PassiveP)) and
+      paramType.typeKind notin {MutT, OutT, LentT, VarargsT, TypedescT,
+                                StaticT, UntypedT, TypedT} and
+      not isViewType(paramType):
+    poFrameCopy
+  else:
+    poCaller
+
+proc ownedParamType*(owner: ParamOwner; paramType: Cursor): Cursor =
+  ## The type of the value the routine owns: what it destroys.
+  case owner
+  of poSink: paramType.childCursor
+  of poFrameCopy: paramType
+  of poCaller: default(Cursor)
+
 type
   TypeCursor = Cursor
 
@@ -609,6 +655,10 @@ proc genCallHook(c: var LiftingCtx; s: SymId; paramA, paramB: TokenBuf; forceSta
   # forceStatic=true generates (proccall fn args...) for static dispatch;
   # otherwise generates (call fn args...)
   let callKind = if forceStatic: ProccallX else: CallX
+  if c.op == attachedDestroy:
+    c.dest.addDestroyCall s, c.info, callKind:
+      copyTree c.dest, paramA
+    return
   copyIntoKind c.dest, callKind, c.info:
     copyIntoSymUse c.dest, s, c.info
     case c.op
@@ -620,11 +670,7 @@ proc genCallHook(c: var LiftingCtx; s: SymId; paramA, paramB: TokenBuf; forceSta
         copyIntoKind c.dest, HaddrX, c.info:
           copyTree c.dest, paramA
     of attachedDestroy:
-      if isMutFirstParam(s):
-        copyIntoKind c.dest, HaddrX, c.info:
-          copyTree c.dest, paramA
-      else:
-        copyTree c.dest, paramA
+      discard "handled above"
     of attachedDup:
       copyTree c.dest, paramB
     of attachedTrace:

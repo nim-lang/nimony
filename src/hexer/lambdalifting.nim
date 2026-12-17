@@ -834,41 +834,46 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
     # environment. Loud beats a nil env at run time.
     bug "lambdalifting: no environment for the iterator " &
         pool.symString(iterSym) & " at " & infoToStr(info)
-  var frameSym = SymId(0)
-  # The frame setup goes in front of the current statement (`treStmt`).
-  if captures:
-    frameSym = pool.symId("`iterFrame." & $c.counter & "." & c.thisModuleSuffix)
-    inc c.counter
-    var setup = createTokenBuf(16)
-    setup.copyIntoKind VarS, info:
-      setup.addSymDef frameSym, info
-      setup.addDotToken() # no export marker
-      setup.addDotToken() # no pragmas
+  # The frame setup goes in front of the current statement (`treStmt`). The
+  # frame's type is cps's to lay out, after this pass and the destroyer: the
+  # `newobj` builds it as its placeholder type has it, and cps's `it`frame`
+  # (`generateFrameInit`) defaults every field cps adds before the capture
+  # slot is filled in.
+  coro_transform.publishFrameInitSignature(iterSym, c.thisModuleSuffix)
+  let frameSym = pool.symId("`iterFrame." & $c.counter & "." & c.thisModuleSuffix)
+  inc c.counter
+  let coroType = coro_transform.coroTypeForExternIter(iterSym)
+  var setup = createTokenBuf(16)
+  setup.copyIntoKind VarS, info:
+    setup.addSymDef frameSym, info
+    setup.addDotToken() # no export marker
+    setup.addDotToken() # no pragmas
+    setup.copyIntoKind RefT, info:
+      setup.addSymUse coroType, info
+    setup.copyIntoKind NewobjX, info:
       setup.copyIntoKind RefT, info:
-        setup.addSymUse coro_transform.coroTypeForExternIter(iterSym), info
-      setup.copyIntoKind NewobjX, info:
-        setup.copyIntoKind RefT, info:
-          setup.addSymUse coro_transform.coroTypeForExternIter(iterSym), info
-    c.typeCache.registerLocal(frameSym, VarY, default(Cursor))
+        setup.addSymUse coroType, info
+  c.typeCache.registerLocal(frameSym, VarY, default(Cursor))
+  setup.copyIntoKind CallS, info:
+    setup.addSymUse coro_transform.coroFrameInitForExternIter(iterSym), info
+    setup.copyIntoKind AddrX, info:
+      setup.copyIntoKind DerefX, info:
+        setup.addSymUse frameSym, info
+  if captures:
     setup.copyIntoKind AsgnS, info:
       setup.copyIntoKind DotX, info:
         setup.copyIntoKind DerefX, info:
           setup.addSymUse frameSym, info
         setup.addSymUse coro_transform.coroEnvFieldForIter(iterSym), info
       emitEnvArg c, setup, iterSym, info
-    c.hoisted.add setup
+  c.hoisted.add setup
   dest.copyIntoKind TupconstrX, info:
     emitIterTupleTypeFromSym(dest, iterSym, info)
     dest.addSymUse coro_transform.coroWrapperForExternIter(iterSym), info
     dest.copyIntoKind CastX, info:
       dest.copyIntoKind RefT, info:
         dest.addSymUse pool.symId(BareRootObjName), info
-      if captures:
-        dest.addSymUse frameSym, info
-      else:
-        dest.copyIntoKind NewobjX, info:
-          dest.copyIntoKind RefT, info:
-            dest.addSymUse coro_transform.coroTypeForExternIter(iterSym), info
+      dest.addSymUse frameSym, info
 
 proc genEnvLocal(c: var Context; dest: var TokenBuf; owner: SymId; needsHeap: bool;
                  name = pool.symId(EnvLocalName)) =

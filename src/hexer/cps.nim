@@ -69,7 +69,7 @@ include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, builtintypes, typeprops]
 import passes
 include ".." / nimony / nif_annotations
-import coro_transform
+import coro_transform, lifter
 
 # ---------------------------------------------------------------------
 # `.passive`-specific predicates
@@ -450,9 +450,11 @@ func passiveHooks(): Hooks =
     trCoroutine: transformCoroutineDecl
   )
 
-proc transformToCps*(pass: var Pass) =
+proc transformToCps*(pass: var Pass; lifter: ref LiftingCtx) =
+  ## `lifter`: where the hooks of a frame's parameters (`paramOwner`)
+  ## are looked up. The destroyer requested them, so nothing is lifted here.
   var n = pass.n  # Extract cursor locally
-  var c = Context(thisModuleSuffix: pass.moduleSuffix,
+  var c = Context(thisModuleSuffix: pass.moduleSuffix, lifter: lifter,
     typeCache: createTypeCache(pass.bits), coroTypes: createTokenBuf(10),
     continuationProcImpl: generateContinuationProcImpl(),
     hooks: passiveHooks(), nextTemp: pass.nextTemp,
@@ -506,4 +508,4 @@ when isMainModule:
   # A standalone debug driver: no target, so the host's width is stated.
   var pass = Pass(n: beginRead(buf), dest: createTokenBuf(10),
                   moduleSuffix: "slaldpees1", bits: sizeof(int)*8)
-  transformToCps(pass)
+  transformToCps(pass, createLiftingCtx("slaldpees1", sizeof(int)*8))
