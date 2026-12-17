@@ -7068,7 +7068,8 @@ proc copyWithVerdicts(dest: var TokenBuf; n: var Cursor; v: Verdicts;
 proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   ## The routine as written, named `bodyOfRequires` and with its `.requires`
   ## turned into `(assume …)` so `desugar` emits no guard. Always a plain
-  ## `proc`, never `exportc`: C knows the routine by the wrapper's name.
+  ## `proc`, never `exportc`: C knows the routine by the wrapper's name. Not
+  ## exported either: no user can name it, a proven call names its symbol.
   var ren = initTable[SymId, SymId]()
   var n = decl
   let kind = if n.stmtKind == ConverterS: ProcS else: n.stmtKind
@@ -7082,7 +7083,10 @@ proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   inc n
   var i = 1
   while n.hasMore:
-    if i == ProcPragmasPos and n.substructureKind == PragmasU:
+    if i == 1:
+      dest.addDotToken() # export marker
+      skip n
+    elif i == ProcPragmasPos and n.substructureKind == PragmasU:
       dest.addParLe(n.cursorTagId, n.info)
       n.into:
         while n.hasMore:
