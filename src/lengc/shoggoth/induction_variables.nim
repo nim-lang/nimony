@@ -709,6 +709,7 @@ proc transformLoop(c: var Context; n: var Cursor) =
         # `eq`, which holds for a wrapped `iv - bound` too.
         let d = detectLoop(n)
         if d.kind in {CountUp, CountUpExclusive, CountUpUntil} and
+           d.isUnitStep and
            d.counterSym == ivInfo.ivSym and d.typ.kind == TagLit and
            d.typ.typeKind == IT and operandIsInvariant(c, d.stop, facts):
           let u = countUsages(c, beginRead(c.orig[]), ivInfo.ivSym, ivInfo.incPos)
