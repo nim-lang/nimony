@@ -475,10 +475,6 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.b.endTree()
 
   of nkFormalParams:
-    # A proc type can sit inside another section (a field's type, a `var`'s
-    # type): restore that section's tag, or the declarations after this one
-    # are written as `(param ...)`.
-    let oldSection = c.section
     c.section = ParamL
     c.b.addTree(ParamsL)
     relLineInfo(n, parent, c)
@@ -487,7 +483,6 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     c.b.endTree()
     # put return type outside of `(params)`:
     toNif(n[0], n, c, allowEmpty = true)
-    c.section = oldSection
   of nkGenericParams:
     c.section = TypevarL
     c.b.addTree(TypevarsL)
@@ -499,9 +494,12 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
   of nkIdentDefs, nkConstDef:
     # multiple ident defs are annoying so we remove them here:
     assert c.section != NiflerKind.None
+    # A type or value can hold a declaration of its own (a `var` in a block, a
+    # generic proc literal): keep this section's tag for the names after it.
+    let section = c.section
     let last = n.len-1
     for i in 0..last - 2:
-      c.b.addTree(c.section)
+      c.b.addTree(section)
       relLineInfo(n[i], parent, c)
       # Doc-comment lives on the outer ident-def, not the inner name node.
       attachDocComment(n, c)
@@ -526,6 +524,7 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
 
       toNif(n[last], n[i], c, allowEmpty = true) # value
       c.b.endTree()
+    c.section = section
   of nkDo:
     c.b.addTree(DoL)
     relLineInfo(n, parent, c)
@@ -707,9 +706,11 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
       c.b.endTree()
 
   of nkVarTuple:
+    let section = c.section # see nkIdentDefs
     c.b.addTree(UnpackdeclL)
     relLineInfo(n, parent, c)
     toNif(n[n.len-1], n, c, allowEmpty = true)
+    c.section = section
 
     c.b.addTree(UnpacktupL)
     for i in 0..<n.len-2:
@@ -736,6 +737,7 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
     if n[n.len-2].kind != nkEmpty:
       toNif(n[n.len-2], n, c) # `let (a, b): T = x`
     c.b.endTree()
+    c.section = section
 
   of nkForStmt:
     c.b.addTree(ForL)

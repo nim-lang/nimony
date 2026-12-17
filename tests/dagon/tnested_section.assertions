@@ -1,0 +1,9 @@
+# the module documents at all (`p`'s `y` and `O`'s `e`, `w` keep their tags)
+tnested_section.html: <span class="kw">proc</span> <span class="name">p</span>
+tnested_section.html: <span class="kw">type</span> <span class="name">O</span>
+# a `var` after a `const` in a block stays a `var`
+tnested_section.html: <span class="kw">var</span> <span class="name">b</span>
+# a tuple unpacking, its nested tuple and the next declaration stay `let`
+tnested_section.html: <span class="kw">let</span> <span class="name">t2</span>
+tnested_section.html: <span class="kw">let</span> <span class="name">c</span>
+tnested_section.html: <span class="kw">let</span> <span class="name">f</span>
