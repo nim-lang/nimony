@@ -986,6 +986,35 @@ proc incrementalTests*() =
         runNames("names-dir-nested", "dir", nested, "namesmain"):
       discard runNames("names-dir-other", "dir", namesRoot, "namesother")
 
+  # Phase 20: a rebuilt tool is an input of every node that runs it, so a
+  # reused nimcache is redone with the new binary (llms#882). `touch` stands
+  # in for the rebuild; shoggoth is hexer's, lengc is `.c`'s, and the plugin's
+  # `nimsem plugin` build is a node of its own. The tools touched are a private
+  # copy of the toolchain: other tests are running the shared `bin/`.
+  block:
+    inc phases
+    let pluginSrc = "tests" / "nimony" / "plugins" / "tplugin1.nim"
+    let toolCache = "nimcache" / "incremental-tools"
+    removeDir toolCache
+    let toolchain = toolCache / "toolchain"
+    for d in ["lib", "src", "doc"]: copyDir(d, toolchain / d)
+    createDir toolchain / "bin"
+    for f in walkFiles("bin" / "*"): copyFileWithPermissions(f, toolchain / "bin" / f.extractFilename)
+    let tcNimony = toolchain / "bin" / "nimony".addFileExt(ExeExt)
+    let sampleCmd = baseCmd.replace(cache.quoteShell, (toolCache / "sample").quoteShell)
+                           .replace(nimony.quoteShell, tcNimony.quoteShell)
+    let pluginCmd = tcNimony.quoteShell & " c -r --silentMake --report --nimcache:" &
+                    (toolCache / "plugin").quoteShell & " " & pluginSrc.quoteShell
+    discard run("tools-cold", sampleCmd)
+    discard run("tools-cold-plugin", pluginCmd)
+    for (tool, cmd, node, report) in [("shoggoth", sampleCmd, "hexer", 1), ("lengc", sampleCmd, "lengc", 1),
+                                      ("nimsem", pluginCmd, "pluginbuild", 0)]:
+      sleep 1100
+      setLastModificationTime(toolchain / "bin" / tool.addFileExt(ExeExt), getTime())
+      let r = run("touch-" & tool, cmd)
+      if r.len == 2:
+        expect reportField(r[report], node) >= 1, "touch-" & tool & ": " & node & " did not run again"
+
   let dt = epochTime() - t0
   if failures.len > 0:
     for f in failures: stderr.writeLine "incremental: " & f

@@ -239,8 +239,11 @@ proc genField(c: var GeneratedCode; fld: Cursor; objBody: Cursor; objTypeIsImpor
           else:
             discard
           skip p
-    if objTypeIsImported:
-      c.add c.m.pool.symBasename(s)
+    # A field the hexer adds (the vtable `vt.00`) has no identifier to take
+    # from an imported type: spell it as its declaration does.
+    let base = if objTypeIsImported: c.m.pool.symBasename(s) else: ""
+    if base.len > 0:
+      c.add base
     else:
       c.add mangleToC(c.m.pool.symString(s))
   else:

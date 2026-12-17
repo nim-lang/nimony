@@ -2703,7 +2703,11 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         var decl = createTokenBuf(dest.len - typeStart + 1)
         for i in typeStart..<dest.len: decl.add dest[i]
         c.loweredTypeDecls.add (sym: typeSym, decl: ensureMove decl)
-    of MacroS, TemplateS, EmitS, BreakS, ContinueS,
+    of EmitS:
+      # operands are expressions: a body local that lives in the frame
+      # is named through it
+      coroTrSons(c, dest, n)
+    of MacroS, TemplateS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,
       PragmasS:

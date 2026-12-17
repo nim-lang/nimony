@@ -60,3 +60,16 @@ proc noLeak =
   assert getOccupiedMem() - before < 1024
 
 noLeak()
+
+# llms#812: the call temp inside an owned constructor passed as the source of an
+# explicit `=copy` is destroyed
+proc mkG(): G = G(v: "payload-long-enough-for-heap-" & $7)
+
+proc copyCtor =
+  var g = G(v: "a" & $1)
+  let before = getOccupiedMem()
+  for i in 0..<10000:
+    `=copy`(g, G(v: mkG().v))
+  assert getOccupiedMem() - before < 1024
+
+copyCtor()

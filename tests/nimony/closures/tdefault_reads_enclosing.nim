@@ -11,3 +11,16 @@ proc outer(n: int) =
   echo g()
 
 outer(2)
+
+# a closure literal whose default reads a captured local, and a sibling that
+# mentions it: the literal becomes a field of the env (nimony-bugs-llms#461)
+proc literalDefault() =
+  var own = 1
+  let f = proc (y = own): int {.closure.} = y
+  let g = proc (): int {.closure.} = f()
+  echo g()
+  let h = proc (y = own): int = y # nimcall form
+  let k = proc (): int {.closure.} = own + h(2)
+  echo k()
+
+literalDefault()
