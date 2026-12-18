@@ -1581,21 +1581,23 @@ when usesRegionHandles:
     ## the allocation paths take it in lazily (a size class's cells when its
     ## chunk runs dry, `MaxSteps` big chunks per big allocation), and until
     ## then those bytes still count as occupied. Every queued cell is a cell of
-    ## one of `a`'s own chunks, so each takes the owner's path.
+    ## one of `a`'s own chunks, so each takes the owner's path. A region
+    ## already handed back (`releaseMemRegion`) has nothing to drain.
     let handle = a.regionHandle
-    for s in 0 .. high(SharedFreeLists):
-      if atomicLoadN(addr handle.sharedFreeLists[s], ATOMIC_RELAXED) != nil:
-        var it = atomicExchangeN(addr handle.sharedFreeLists[s], nil, ATOMIC_ACQUIRE)
-        while it != nil:
-          var next: ptr FreeCell = nil
-          withFreeCell(it):
-            next = it.next
-          deallocOwnedCell(a, cast[PSmallChunk](pageAddr(it)), it)
-          it = next
-    while true:
-      let c = takeFromSharedFreeListBigChunks(a)
-      if c == nil: break
-      deallocBigChunk(a, c)
+    if handle != nil:
+      for s in 0 .. high(SharedFreeLists):
+        if atomicLoadN(addr handle.sharedFreeLists[s], ATOMIC_RELAXED) != nil:
+          var it = atomicExchangeN(addr handle.sharedFreeLists[s], nil, ATOMIC_ACQUIRE)
+          while it != nil:
+            var next: ptr FreeCell = nil
+            withFreeCell(it):
+              next = it.next
+            deallocOwnedCell(a, cast[PSmallChunk](pageAddr(it)), it)
+            it = next
+      while true:
+        let c = takeFromSharedFreeListBigChunks(a)
+        if c == nil: break
+        deallocBigChunk(a, c)
 
   proc collectRegion(a: var MemRegion; epoch: int) =
     ## Brings `a` up to `epoch`. Only whoever may mutate `a` calls it: its
