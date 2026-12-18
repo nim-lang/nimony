@@ -1217,8 +1217,7 @@ proc trDivMod(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## trailing `.`, `contracts_fir.analyseDivMod`, which goes no further than
   ## here) it goes through `nimCheckDiv`, in place, so the dividend is still
   ## evaluated first.
-  var d = n
-  inc d
+  var d = sub(n) # bounded: `hasMore` then asks about the prover's `.` only
   let typ = d
   skip d
   skip d
