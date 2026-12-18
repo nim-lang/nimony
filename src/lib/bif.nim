@@ -868,6 +868,7 @@ proc loadFromFileInto*(f: File; pool: Pool; tags: TagPool): BifModule =
 # ── self-test ───────────────────────────────────────────────────────────────
 
 when isMainModule:
+  import std / os
   when defined(nimony):
     # Nimony's `system` has `assert` but not `doAssert`; the self-test wants an
     # always-on check, so provide the two arities it uses.
@@ -937,7 +938,7 @@ when isMainModule:
         src.addFloatLit 3.14
         src.addIdent "ident_name"
 
-    let tmp = "/tmp/bif_selftest.bif"
+    let tmp = getTempDir() / "bif_selftest.bif"
     store(src, tmp)
     var m = load(tmp)
     doAssert sameTokens(src, m.buf), "token streams differ after round-trip"
@@ -982,7 +983,7 @@ when isMainModule:
         src.addSymDef "loc.0"
         src.addIdent "x"
 
-    let tmp = "/tmp/bif_index_selftest.bif"
+    let tmp = getTempDir() / "bif_index_selftest.bif"
     store(src, tmp, dottedSuffix = ".mymod")
     var m = load(tmp)
     doAssert m.index.len == 2, "expected 2 global syms, got " & $m.index.len
@@ -1043,7 +1044,7 @@ when isMainModule:
 
   block remap_into_shared_pools:
     var src = buildModule("foo.3.mymod", "shared.1.othermod", "some/where.nim")
-    let tmp = "/tmp/bif_remap_selftest.bif"
+    let tmp = getTempDir() / "bif_remap_selftest.bif"
     store(src, tmp, dottedSuffix = ".mymod")
 
     # Pools that are already busy, so no id can line up by accident. The 200
@@ -1088,7 +1089,7 @@ when isMainModule:
     # A second module translated into the same pools must agree on the symbol
     # they share — the relation the whole translation exists for.
     var src2 = buildModule("bar.7.other", "shared.1.othermod", "else/where.nim")
-    let tmp2 = "/tmp/bif_remap_selftest2.bif"
+    let tmp2 = getTempDir() / "bif_remap_selftest2.bif"
     store(src2, tmp2, dottedSuffix = ".other")
     var m2 = loadInto(tmp2, pool, tags)
     proc firstSymUse(mo: var BifModule): SymId =
@@ -1117,7 +1118,7 @@ when isMainModule:
   block remap_identity_and_file_reader:
     # Empty target pools: the file's ids are reproduced exactly, so the token
     # stream is handed over untouched (and the mmap block is borrowed).
-    let tmp = "/tmp/bif_remap_selftest.bif"
+    let tmp = getTempDir() / "bif_remap_selftest.bif"
     let pool = newPool()
     let tags = newTagPool()
     var m = loadInto(tmp, pool, tags)
