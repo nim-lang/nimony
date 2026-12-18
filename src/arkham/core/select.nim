@@ -32,6 +32,39 @@ type
     thenAsgn*, elseAsgn*: Cursor  # the two `(asgn …)` nodes (for their positions)
     thenRhs*, elseRhs*: Cursor    # the assigned values (A, B)
 
+const MaxSelectArmOps = 1
+  ## How many arithmetic operations a select arm may carry. Branchless code
+  ## computes every arm value unconditionally: measured, a one-op arm is 2-3x
+  ## faster that way, while several-op arms are within noise or worse.
+
+proc armOpCount(g: var CodeGen; n: Cursor): int =
+  ## The arithmetic operations in an arm value, or -1 when some node is not
+  ## flag-free (so it cannot sit between the compare and the select).
+  var v = n
+  while v.kind == TagLit and v.exprKind in {SufC, ParC, CastC, ConvC}:
+    if v.exprKind in {CastC, ConvC}:
+      inc v                # past the tag and the target type
+      skip v
+    else:
+      inc v                # descend to the wrapped value
+  case v.kind
+  of IntLit, UIntLit, CharLit: result = 0
+  of Symbol:
+    result = if g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, NamedStack}: 0 else: -1
+  of TagLit:
+    result = -1
+    if g.md.arch == Arm64 and
+       v.exprKind in {AddC, SubC, MulC, BitandC, BitorC, BitxorC, ShlC, ShrC, NegC}:
+      var c = sub(v)
+      if c.kind == TagLit and c.typeKind != NoType: skip c   # the op's type child
+      result = 1
+      while result >= 0 and c.hasMore:
+        let k = g.armOpCount(c)
+        if k < 0: result = -1
+        else: result += k
+        skip c
+  else: result = -1
+
 proc simpleSelectValue(g: var CodeGen; rhs: Cursor): bool =
   ## A side-effect-free scalar RHS that materialises with plain `mov`/`ldr`/`lea`
   ## only — never touching the condition flags, so it may sit between the compare and
@@ -46,6 +79,9 @@ proc simpleSelectValue(g: var CodeGen; rhs: Cursor): bool =
   case v.kind
   of IntLit, UIntLit, CharLit: true
   of Symbol: g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, NamedStack}
+  of TagLit:
+    let ops = g.armOpCount(v)
+    ops >= 0 and ops <= MaxSelectArmOps
   else: false
 
 proc selectAsgnDstRhs(asgn: Cursor; dstName: var SymId; rhs: var Cursor): bool =
