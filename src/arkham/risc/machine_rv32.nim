@@ -89,7 +89,7 @@ const
     ##
     ## The cost is stated rather than hidden: with two bridges, `ARKHAM_STRESS=1`
     ## describes a machine below what the emitter claims (`rv32StressLevel` in
-    ## `tests/tester.nim` is 2 for that reason).
+    ## `tests/native/tester.nim` is 2 for that reason).
 
   IndirectResultReg* = R9
     ## Where a caller leaves `&result` for a callee returning an aggregate too

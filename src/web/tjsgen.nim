@@ -12,12 +12,12 @@
 ## native backend records.
 ##
 ## This is the coverage ladder for M3+. It is not the shipping test (that is
-## `jorogumoTests` in `tests/tester.nim`, M9); it is the tool that turns "keep
+## `jorogumoTests` in `tests/native/tester.nim`, M9); it is the tool that turns "keep
 ## implementing ops" into a number that only goes up.
 ##
 ## Run: `nim c -r tjsgen.nim`. `--only:STEM` narrows to one fixture.
 
-import std / [os, osproc, strutils, tables]
+import std / [syncio, os, osproc, strutils, tables]
 import nifcore, nifcoreparse
 import "../arkham/core" / lengdecl
 import codegen
@@ -27,7 +27,7 @@ proc onlyFilter: string =
     if a.startsWith("--only:"): return a.substr("--only:".len)
 
 proc corpusDir: string =
-  for d in ["../../tests/arkham", "tests/arkham", getAppDir() / "../../tests/arkham"]:
+  for d in ["../../tests/native/arkham", "tests/native/arkham", getAppDir() / "../tests/native/arkham"]:
     if dirExists(d): return d
   quit "tjsgen: the arkham corpus was not found"
 
@@ -111,7 +111,7 @@ for file in walkFiles(dir / "*.c.nif"):
   # The generator runs as a PROCESS: a refusal may come from arkham's own
   # assertions, and those are fatal in this build — an in-process harness would
   # die on the first fixture that steps outside what typenav can type. Exit
-  # status is the answer, exactly as `tests/tester.nim` treats it.
+  # status is the answer, exactly as `tests/native/tester.nim` treats it.
   let gen = execCmdEx(quoteShell(jorogumo) & " j -m:4194304 -o:" & quoteShell(jsPath) &
                       " " & quoteShell(file))
   if gen.exitCode != 0 or not fileExists(jsPath):

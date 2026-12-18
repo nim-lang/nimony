@@ -17,7 +17,7 @@ Status: **M0, M1, M2a/b complete; M2c in progress.**
 ### What M2c has
 
 The instruction selector (`genInstM` in `nifasm/thumb/instr.nim`) works end to end:
-`tests/hello_cortex_m.nif` and `tests/cortex_m_alu.nif` are assembled by nifasm
+`tests/native/hello_cortex_m.nif` and `tests/native/cortex_m_alu.nif` are assembled by nifasm
 into firmware images that run under QEMU and exit with a value they computed.
 
 Implemented: the typed operand model (`parseOperandM` / `parseDestM`) over the
@@ -31,7 +31,7 @@ sign-extending ones, `ite`/`loop`/`jtrue`, `b`/`bl`/`bx`/`blx`/`cbz`/`cbnz`,
 Frames and calls are in too: `(proc …)` with AAPCS32 register and stack
 parameters, `(ssize)`-sized frames, `(prepare …)`/`(call)`, `(arg …)`/`(res …)`
 marshalling, `(csize)`, and indirect calls through a register-held function
-pointer. Four fixtures run under QEMU in `tests/tester`.
+pointer. Four fixtures run under QEMU in `tests/native/tester`.
 
 The frame follows AArch64's shape rather than x86-64's: the return address
 arrives in LR, the caller leaves SP at the first stack argument, and the
@@ -108,7 +108,7 @@ Verified host behaviour (M0):
 |---|---|
 | Exit status | `SYS_EXIT_EXTENDED` status becomes QEMU's process exit status, exactly, for 0 / 1 / 42 / 255 |
 | Guest stdout | byte-exact on stdout with the chardev routing; nothing else is mixed in |
-| Infinite loop | runs until killed — the runner's own timeout must bound it, as `tests/tester.nim` already does for the qemu-aarch64 pass |
+| Infinite loop | runs until killed — the runner's own timeout must bound it, as `tests/native/tester.nim` already does for the qemu-aarch64 pass |
 | Fault (e.g. `UDF #0`) | QEMU aborts with status **134** and dumps the CPU state to stderr. A miscompile therefore fails fast and loudly instead of hanging, and 134 collides with no fixture's expected code. |
 
 ## Boot protocol
@@ -184,7 +184,7 @@ stdout and stderr are the same stream.
   branches; note Thumb's PC is `insn_addr + 4` and `B.W`/`BL` use the split
   J1/J2 encoding, so `calculateRelocDistance` needs its own arm.
 * **M3 — the arkham backend.** Done for 32-bit scalars, pointers, control flow,
-  calls, globals and small aggregates: `tests/arkham_m/` holds 80 Leng fixtures
+  calls, globals and small aggregates: `tests/native/arkham_m/` holds 80 Leng fixtures
   that compile, assemble and run under QEMU with the right exit code.
 
   There is NO separate Cortex-M emitter. `arkham/arm/` serves both targets, driven by
@@ -205,7 +205,7 @@ stdout and stderr are the same stream.
   wrong value are inapplicable rather than unsupported — `memcpy_tail` stores
   2^32 into a slot conversion made 32-bit, and `stack_array_align` asserts a
   16-byte stack alignment AAPCS32 does not promise; both are named in
-  `tests/arkham_m/README.md`.
+  `tests/native/arkham_m/README.md`.
 
   The Cortex-M `intTempRegs` pool is deliberately EMPTY. Emitter scratch is
   drawn while a call's arguments are being staged, and on this target the only
@@ -213,7 +213,7 @@ stdout and stderr are the same stream.
   a temp while r1 holds staged argument word 1. Temporaries come from the
   callee-saved homes instead. The narrower fix is to teach the scratch picker
   which argument registers are currently staged.
-* **M4 — 64-bit integers.** DONE. `tests/arkham/` — the full 64-bit corpus — is
+* **M4 — 64-bit integers.** DONE. `tests/native/arkham/` — the full 64-bit corpus — is
   compiled for Cortex-M and run under QEMU by `arkhamCortexM64Tests`, with a
   named skip list (`cortexMUnsupported`) that states why each remaining fixture
   cannot be served. 165 of 220 pass today, and the ONLY one that computes a
@@ -222,10 +222,10 @@ stdout and stderr are the same stream.
 
   Read that corpus for what it is. Nimony maps `int` to the target's width, so
   under `--cpu:arm32` it is 32 bits and 64-bit lowering is off the path of
-  ordinary integer code entirely. `tests/arkham/` was authored for x86-64 and
+  ordinary integer code entirely. `tests/native/arkham/` was authored for x86-64 and
   AArch64, where `int` WAS 64 bits, so nearly every integer in it reaches the
   Cortex-M backend as `(i 64)` — a deliberate stress test, and a poor model of a
-  firmware image. `tests/arkham_m/` is the corpus with a 32-bit `int`.
+  firmware image. `tests/native/arkham_m/` is the corpus with a 32-bit `int`.
 
   **Not** register pairs. A 64-bit value here is EIGHT BYTES AT AN ADDRESS, and
   the ops read and write it a word at a time (`arkham/arm/value.nim` for the half
@@ -275,9 +275,9 @@ stdout and stderr are the same stream.
   than at the top of the body, and why they may only use the staging bridges:
   the prologue is written after `computeFrame` has frozen `usedCallee`, so a
   callee-saved register taken there would be used without being saved.
-* **M5 — floating point.** DONE for `float32`. `tests/arkham_m/fp32_*` cover
+* **M5 — floating point.** DONE for `float32`. `tests/native/arkham_m/fp32_*` cover
   arithmetic, comparison, calls and returns, globals, arrays, object fields, and
-  spilling past the callee-saved registers; `tests/thumb2_selftest.nim` checks
+  spilling past the callee-saved registers; `tests/native/thumb2_selftest.nim` checks
   all seventeen VFP encoders by RUNNING them.
 
   Cortex-M4F's FPU is FPv4-SP: single precision, s0–s31, and **no `.f64`
@@ -386,7 +386,7 @@ stdout and stderr are the same stream.
   image with NO handler still carries two words, so every existing fixture's
   layout is untouched.
 
-  `tests/arkham_m/interrupt_pendsv` is the end-to-end gate: it pends PendSV by
+  `tests/native/arkham_m/interrupt_pendsv` is the end-to-end gate: it pends PendSV by
   writing ICSR and exits with what the handler wrote into a global. That runs the
   table, the Thumb bit on the entry, and the handler's return — not just the
   emission.
@@ -410,7 +410,7 @@ stdout and stderr are the same stream.
   after all flags are read rather than as each arrives.
 
   What must be run rather than inspected is that the map reaches the IMAGE, and
-  the test does run it: `tests/tester.nim`'s `cortexMMemMapTests` relocates RAM to
+  the test does run it: `tests/native/tester.nim`'s `cortexMMemMapTests` relocates RAM to
   0x20001000 — still inside QEMU's SSRAM — and executes the fixture there. If the
   globals' `movw/movt` sites, the `(datavma)` the startup copy writes to, or the
   interrupt table's initial-MSP word had kept a compiled-in constant, it reads a
@@ -450,7 +450,7 @@ stdout and stderr are the same stream.
   `-kernel` placed the initialized globals itself, so a copy loop that did
   nothing would have passed every fixture in both corpora. It does not any more —
   `gvar_fnptr_init` calls through a global function pointer that is zero without
-  the copy, and the fault is immediate. `tests/arkham_m/global_data_init` pins
+  the copy, and the fault is immediate. `tests/native/arkham_m/global_data_init` pins
   down the split's arithmetic specifically.
 
   The ZERO loop remains unobserved by the corpus: QEMU hands the guest zeroed
@@ -513,13 +513,13 @@ stdout and stderr are the same stream.
   a branch, a loop boundary and every other instruction invalidate it. x86-64
   needs no such rule, and does not have one.
 
-  `tests/arkham_m/assembler_m` covers the positive path end to end under QEMU
+  `tests/native/arkham_m/assembler_m` covers the positive path end to end under QEMU
   (flag branch, `(s)` slot, callee-saved pin, `while true`/`break`, a `{.naked.}`
   proc that emits exactly one instruction, `addr` of a global);
-  `tests/arkham_m/semihost_writec` prints through a `bkpt` SYS_WRITEC written in
+  `tests/native/arkham_m/semihost_writec` prints through a `bkpt` SYS_WRITEC written in
   an `.assembler` body and checks both the exit code and the output;
-  `tests/arkham_m/err_asm_*` covers the five rejections. The AArch64 twin is
-  `tests/arkham/assembler_a64`.
+  `tests/native/arkham_m/err_asm_*` covers the five rejections. The AArch64 twin is
+  `tests/native/arkham/assembler_a64`.
 
 * **M8 — one console, and it is not the back end's.** DONE. The `writesTo`
   mechanism is gone: the `--writesTo` flag, the `(writesTo …)` layout row and its
@@ -613,10 +613,10 @@ stdout and stderr are the same stream.
   than a wrong value) — checked in `thumb2.emitStrex` and again in nifasm's
   operand parser, because a typed assembler is where an encoding rule belongs.
 
-  Tests: `tests/thumb2_selftest` gained seven checks that RUN the new encodings —
+  Tests: `tests/native/thumb2_selftest` gained seven checks that RUN the new encodings —
   a claim taken and honoured, a claim taken and abandoned by `clrex` (the next
   `strex` must then report failure), and the byte and halfword forms touching
-  exactly one byte and one halfword of a word. `tests/arkham_m/atomics` covers
+  exactly one byte and one halfword of a word. `tests/native/arkham_m/atomics` covers
   every lowered row at 32 bits plus an 8-bit fetch-add with wraparound, and
   checks the C11 semantics that are easy to get backwards: which forms return the
   value BEFORE the update, and that a FAILING compare-exchange publishes what the

@@ -15,7 +15,7 @@
 ## reported, so a run on a machine with no node is not silently thinner than
 ## it looks.
 
-import std / [os, osproc, strutils]
+import std / [syncio, os, osproc, strutils]
 import nifcore
 import webnif, jsrender
 

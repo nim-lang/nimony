@@ -50,7 +50,7 @@ const StagingCandidates* = [R11, RAX, RDI, RSI, RDX, RCX, R8, R9]
   ## a load through a materialized global base, an `(at …)` stride fold, an aggregate
   ## copy word between computed ends, a `casejmp` base, an atomic row that claims R11
   ## as its own `work` register, a chain of spilled pointer loads at ANY depth
-  ## (`tests/arkham/addr_chain_depth`). No step in the corpus wants three.
+  ## (`tests/native/arkham/addr_chain_depth`). No step in the corpus wants three.
   ##
   ## So the second one is luck — an ABI volatile that happens to be free, or the
   ## callee-saved backstop below. Closing that gap needs a register taken from the

@@ -499,7 +499,7 @@ type
 const
   DefaultTarget* = Target(cpu: Amd64, os: Linux, format: Elf)
     ## What an assembly without an `(arch …)` header is for (the hand-written
-    ## x86-64 fixtures in `tests/`).
+    ## x86-64 fixtures in `tests/native/`).
 
 proc targetOfArchName*(name: string; t: var Target): bool =
   ## The `(arch NAME)` spellings arkham emits, each mapped to its three axes.

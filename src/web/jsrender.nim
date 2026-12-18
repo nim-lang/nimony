@@ -30,7 +30,7 @@
 ## through expressions as well as statements: an `arrow` body is a statement list
 ## inside an expression and must line up with the statement that holds it.
 
-import std / [strutils, base64, assertions]
+import std / [strutils, base64, assertions, formatfloat]
 import nifcore
 import webnif
 

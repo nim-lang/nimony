@@ -16,7 +16,7 @@
 
 import std / [assertions, tables, sets, os, strutils]
 import nifcore, nifmodules
-import "../../../../nimony/src/lib" / symparser
+import "../../lib" / symparser
 import context, diagnostics, cursors, sem
 
 const

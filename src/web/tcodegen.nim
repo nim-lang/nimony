@@ -15,7 +15,7 @@
 ## Run: `nim c -r tcodegen.nim`. Without `node` the engine check is skipped and
 ## the skip is reported.
 
-import std / [os, osproc, strutils, tables]
+import std / [syncio, os, osproc, strutils, tables]
 import nifcore, nifcoreparse
 import "../arkham/core" / lengdecl
 import webnif, codegen, jsrender

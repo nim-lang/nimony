@@ -2,12 +2,12 @@ import std/[os, osproc, streams, strutils]
 # The SHARED intrinsic table arkham itself compiles against — imported for
 # `declared(intrinsics.FldrqOp)` alone, to stage the vector fixtures (see
 # `arkhamStagedVec`) in lock-step with the risc backend's staged AdvSIMD block.
-from "../../nimony/src/lib/intrinsics" import nil
+from "../../src/lib/intrinsics" import nil
 # The AArch64 encoders, for the byte-level checks below. Importing the module is
 # what lets a test assert an ENCODING rather than a program's output — the only
 # way to check a sequence whose whole point is that running it changes nothing.
-import "../src/nifasm/arm64/encoder"
-import "../src/nifasm/core/buffers"
+import "../../src/nifasm/arm64/encoder"
+import "../../src/nifasm/core/buffers"
 
 const
   runTimeoutMs = 30_000
@@ -291,13 +291,13 @@ proc arkhamRejectionTests(arkham: string) =
   var passed = 0
   for (name, expected) in arkhamRejections:
     execExpectFailure(quoteShell(arkham) & " -a:x64 -o:" &
-                      quoteShell("tests" / "arkham" / "nimcache" / (name & ".rej.nif")) &
-                      " " & quoteShell("tests" / "arkham" / (name & ".c.nif")), expected)
+                      quoteShell("tests" / "native" / "arkham" / "nimcache" / (name & ".rej.nif")) &
+                      " " & quoteShell("tests" / "native" / "arkham" / (name & ".c.nif")), expected)
     inc passed
   for (name, expected) in arkhamA64Rejections:
     execExpectFailure(quoteShell(arkham) & " -a:linux_arm64 -o:" &
-                      quoteShell("tests" / "arkham" / "nimcache" / (name & ".rej.nif")) &
-                      " " & quoteShell("tests" / "arkham" / (name & ".c.nif")), expected)
+                      quoteShell("tests" / "native" / "arkham" / "nimcache" / (name & ".rej.nif")) &
+                      " " & quoteShell("tests" / "native" / "arkham" / (name & ".c.nif")), expected)
     inc passed
   echo passed, " / ", arkhamRejections.len + arkhamA64Rejections.len,
        " arkham rejection tests successful"
@@ -305,16 +305,16 @@ proc arkhamRejectionTests(arkham: string) =
   # sample passes an `i64` to an `(i 32)` parameter — accepted by default, as
   # lengc's C accepts it, and refused under `--strict`. Then every fixture here
   # must stay well-typed, so the switch keeps meaning something.
-  let sample = "tests" / "arkham" / "strict_implicit_conv.c.nif"
-  let sampleOut = quoteShell("tests" / "arkham" / "nimcache" / "strict_implicit_conv.asm.nif")
+  let sample = "tests" / "native" / "arkham" / "strict_implicit_conv.c.nif"
+  let sampleOut = quoteShell("tests" / "native" / "arkham" / "nimcache" / "strict_implicit_conv.asm.nif")
   exec quoteShell(arkham) & " -a:x64 -o:" & sampleOut & " " & quoteShell(sample)
   execExpectFailure(quoteShell(arkham) & " --strict -a:x64 -o:" & sampleOut & " " &
                     quoteShell(sample), "ill-typed Leng: `arg` wants a `i32` operand, got a `i64`")
   var swept = 0
-  for f in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for f in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     if f.extractFilename == "strict_implicit_conv.c.nif": continue
     let (s, _) = execCmdEx(quoteShell(arkham) & " --strict -a:x64 -o:" &
-                           quoteShell("tests" / "arkham" / "nimcache" / "strict.asm.nif") &
+                           quoteShell("tests" / "native" / "arkham" / "nimcache" / "strict.asm.nif") &
                            " " & quoteShell(f))
     if s.contains("ill-typed Leng"):
       quit "FAILURE --strict: " & f & " is ill-typed Leng\n" & s
@@ -336,7 +336,7 @@ proc arkhamDebugInfoTests() =
   if findExe("gdb").len == 0:
     echo "0 / 0 arkham debug-info tests (gdb not installed)"
     return
-  let exe = "tests" / "arkham" / "nimcache" / "debuginfo_chain.out"
+  let exe = "tests" / "native" / "arkham" / "nimcache" / "debuginfo_chain.out"
   if not fileExists(exe):
     quit "FAILURE arkham debug-info: " & exe & " was not built"
   let (s, _) = execCmdEx("gdb -batch -ex \"break leaf.0\" -ex run -ex bt " &
@@ -356,7 +356,7 @@ proc arkhamWinUnwindTests() =
   ## The Win64 half of the same story: `.pdata` + `.xdata`, checked by the ONLY
   ## authority that matters — the operating system's own unwinder.
   ##
-  ## `tests/win_stacktrace.c.nif` calls `RtlCaptureStackBackTrace` from four
+  ## `tests/native/win_stacktrace.c.nif` calls `RtlCaptureStackBackTrace` from four
   ## frames down and exits with the number of frames the OS could walk. Wine
   ## implements that through `RtlVirtualUnwind`, which reads the exception
   ## directory, so the exit code IS the answer to "does our unwind info work".
@@ -366,14 +366,14 @@ proc arkhamWinUnwindTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 unwind tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   let asmNif = workDir / "win_stacktrace.asm.nif"
   let exe = workDir / "win_stacktrace.exe"
   let bare = workDir / "win_stacktrace_nodbg.exe"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "win_stacktrace.c.nif")
+       quoteShell("tests" / "native" / "win_stacktrace.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
   exec quoteShell(nifasm) & " --no-debug-info -o:" & quoteShell(bare) & " " &
        quoteShell(asmNif)
@@ -397,7 +397,7 @@ proc arkhamWinTraceTableTests() =
   ## layout still has the right magic and the right count — it just names the
   ## wrong procs — so only running the walk catches it.
   ##
-  ## `tests/win_tracetable.c.nif` is the ELF fixture `naked_stacktrace_x64` with
+  ## `tests/native/win_tracetable.c.nif` is the ELF fixture `naked_stacktrace_x64` with
   ## `ExitProcess` in place of `exit`: a `{.naked.}` proc hands back its caller's
   ## frame, and the program exits with 1|2|4 for the three things that must hold
   ## — the table's magic, the return address lying below the table, and lying
@@ -405,13 +405,13 @@ proc arkhamWinTraceTableTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 trace-table tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   let asmNif = workDir / "win_tracetable.asm.nif"
   let exe = workDir / "win_tracetable.exe"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "win_tracetable.c.nif")
+       quoteShell("tests" / "native" / "win_tracetable.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
   let (_, code) = execCmdEx("wine " & quoteShell(exe) & " 2>/dev/null")
   if code != 7:
@@ -427,7 +427,7 @@ proc arkhamWinStdcallTests() =
   ## from rdi while Windows had put it in rcx. Nothing diagnosed it — a proc
   ## definition and a proctype are different nodes, and only the latter was asked.
   ##
-  ## `tests/win_stdcall_callback.c.nif` scores the two ways such a proc is reached
+  ## `tests/native/win_stdcall_callback.c.nif` scores the two ways such a proc is reached
   ## and exits with the sum:
   ##   1 — called through a `stdcall` function POINTER from inside the image (the
   ##       call site already marshalled Win64; this half only says the two agree);
@@ -438,13 +438,13 @@ proc arkhamWinStdcallTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 stdcall-callback tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   let asmNif = workDir / "win_stdcall_callback.asm.nif"
   let exe = workDir / "win_stdcall_callback.exe"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "win_stdcall_callback.c.nif")
+       quoteShell("tests" / "native" / "win_stdcall_callback.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
   let (_, code) = execCmdEx("wine " & quoteShell(exe) & " 2>/dev/null")
   if code != 3:
@@ -458,16 +458,16 @@ proc arkhamBssZeroTailTests() =
   ## zero arena BEFORE an initialized global; nifasm lays the zero globals out
   ## above the initialized ones and writes only up to the last initialized byte,
   ## so the image stays small on both ELF targets.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   var passed = 0
   for arch in ["x64", "linux_arm64"]:
     let asmNif = workDir / ("bss_zero_tail." & arch & ".asm.nif")
     let exe = workDir / ("bss_zero_tail." & arch & ".out")
     exec quoteShell(arkham) & " -a:" & arch & " -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / "arkham" / "bss_zero_tail" / "bss_zero_tail.c.nif")
+         quoteShell("tests" / "native" / "arkham" / "bss_zero_tail" / "bss_zero_tail.c.nif")
     exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
     let size = getFileSize(exe)
     if size > 64 * 1024:
@@ -490,11 +490,11 @@ proc arkhamFreestandingTests() =
   ## loaded at `--image-base:` 1 TiB, far from Linux's usual 0x400000 — and
   ## its exit code, a thread-local's value, says FS was set. An `importc` is
   ## refused: there is no libc to bind it to.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
-  let dir = "tests" / "arkham" / "freestanding"
+  let dir = "tests" / "native" / "arkham" / "freestanding"
   let asmNif = workDir / "freestanding_entry.asm.nif"
   let exe = workDir / "freestanding_entry.out"
   exec quoteShell(arkham) & " -a:elf_x64 -o:" & quoteShell(asmNif) & " " &
@@ -529,7 +529,7 @@ proc arkhamWinTlsTests() =
   ## current exception, and `system/memory.allocator` — one unlocked heap region
   ## for all threads.
   ##
-  ## `tests/win_tls.c.nif` scores three things and exits with the sum:
+  ## `tests/native/win_tls.c.nif` scores three things and exits with the sum:
   ##   1,2 — each of two threads writes its own value, spins long enough that the
   ##         other has certainly written too, and reads it back;
   ##   4   — the MAIN thread's value still stands after both have run. This one is
@@ -538,13 +538,13 @@ proc arkhamWinTlsTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 thread-local tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   let asmNif = workDir / "win_tls.asm.nif"
   let exe = workDir / "win_tls.exe"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "win_tls.c.nif")
+       quoteShell("tests" / "native" / "win_tls.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
   let (_, code) = execCmdEx("wine " & quoteShell(exe) & " 2>/dev/null")
   if code != 7:
@@ -573,9 +573,9 @@ proc arkhamWinAbiTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 ABI tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   # A crashed image would otherwise wait in winedbg until the timeout.
   putEnv("WINEDLLOVERRIDES", "winedbg.exe=d")
@@ -585,7 +585,7 @@ proc arkhamWinAbiTests() =
     let asmNif = workDir / (name & ".asm.nif")
     let exe = workDir / (name & ".exe")
     exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / (name & ".c.nif"))
+         quoteShell("tests" / "native" / (name & ".c.nif"))
     exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
     let (_, code) = runProgram(findExe("wine"), [exe])
     if code != want:
@@ -600,7 +600,7 @@ proc arkhamWinAbiTests() =
          "(install: sudo apt-get install gcc-mingw-w64-x86-64)"
   else:
     exec quoteShell(mingw) & " -O1 -shared -o " & quoteShell(workDir / "win_abitest.dll") &
-         " " & quoteShell("tests" / "win_abitest.c")
+         " " & quoteShell("tests" / "native" / "win_abitest.c")
     run("win_c_abi", 255, total, passed)
     run("win_va", 27, total, passed)
   delEnv("WINEDLLOVERRIDES")
@@ -617,7 +617,7 @@ proc arkhamWinTvarFieldTests() =
   ## declared `(i 64)`, and nifasm — which type-checks operands — refused the first use
   ## that cared:
   ##     (cmp `tmp3.0 (nil))   Operation 'cmp' requires compatible types, got (i 64) and nil
-  ## `tests/win_tvar_field.c.nif` is that shape at its smallest: a thread-local
+  ## `tests/native/win_tvar_field.c.nif` is that shape at its smallest: a thread-local
   ## `{data: ptr, len: int}`, its `data` read into a local, compared against `nil`, and
   ## dereferenced. It exits 41 (the pointee) when the binding survives the walk, and does
   ## not ASSEMBLE at all when it does not — which is how the real one presented, in
@@ -626,13 +626,13 @@ proc arkhamWinTvarFieldTests() =
   if findExe("wine").len == 0:
     echo "0 / 0 arkham win64 thread-local field tests (wine not installed)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   let asmNif = workDir / "win_tvar_field.asm.nif"
   let exe = workDir / "win_tvar_field.exe"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "win_tvar_field.c.nif")
+       quoteShell("tests" / "native" / "win_tvar_field.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(exe) & " " & quoteShell(asmNif)
   let (_, code) = execCmdEx("wine " & quoteShell(exe) & " 2>/dev/null")
   if code != 41:
@@ -643,11 +643,11 @@ proc arkhamWinTvarFieldTests() =
 proc crtTests(label, arch, linker, linkFlags, runner: string;
               fixtures: openArray[(string, int)]) =
   ## `arkham --crt`, `nifasm --emit-obj`, then `linker` as the system linker;
-  ## each `tests/<name>.c.nif` must exit with its code. `runner` prefixes the
+  ## each `tests/native/<name>.c.nif` must exit with its code. `runner` prefixes the
   ## executable (`wine` for win_x64 off Windows).
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   var total, passed = 0
   for (name, want) in fixtures:
@@ -656,7 +656,7 @@ proc crtTests(label, arch, linker, linkFlags, runner: string;
     let obj = workDir / (name & ".crt.o")
     let exe = workDir / (name & ".crt.exe")
     exec quoteShell(arkham) & " -a:" & arch & " --crt -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / (name & ".c.nif"))
+         quoteShell("tests" / "native" / (name & ".c.nif"))
     exec quoteShell(nifasm) & " --emit-obj -o:" & quoteShell(obj) & " " & quoteShell(asmNif)
     exec quoteShell(linker) & linkFlags & " -o " & quoteShell(exe) & " " & quoteShell(obj)
     let (_, code) = if runner.len > 0: runProgram(runner, [exe]) else: runProgram(exe)
@@ -671,7 +671,7 @@ proc arkhamWinCrtTests() =
   ## object), then MinGW's gcc as the system linker — the Windows twin of Linux's
   ## `nimony n -d:useLibc`.
   ##
-  ## `tests/win_crt.c.nif` calls libc with NO `dynlib` (a direct call the linker
+  ## `tests/native/win_crt.c.nif` calls libc with NO `dynlib` (a direct call the linker
   ## binds through msvcrt's import library, `snprintf` variadic with a double),
   ## reads argc/argv as the crt passes them to `main` (the Win64 → arkham stub),
   ## and writes a thread-local that lives in the crt's TLS template. It returns
@@ -703,8 +703,8 @@ proc buildToolchain() =
   ## It never showed in a developer's tree, where both binaries are always lying
   ## around from the last manual build. That is exactly the class of thing CI is
   ## for, and the fix is to stop having a build be a side effect of a test.
-  exec "nim c --hints:off src/arkham/arkham.nim"   # `--outdir: bin` in its nim.cfg
-  exec "nim c --hints:off -o:bin/nifasm src/nifasm/nifasm.nim"
+  exec "nim c --hints:off -o:tests/native/bin/arkham src/arkham/arkham.nim"
+  exec "nim c --hints:off -o:tests/native/bin/nifasm src/nifasm/nifasm.nim"
   # `bin/jorogumo` — the web back end, both renderers in one tool — for the
   # same reason, and for one more: `src/web` compiles against arkham's `core/`
   # program model without living under it, so a rename or a signature change in
@@ -712,15 +712,15 @@ proc buildToolchain() =
   # hypothetical — it is how the wasm backend arrived: a merge left
   # `typeToSlot` calls passing an argument its callee no longer took, and the
   # backend simply did not compile.
-  exec "nim c --hints:off src/jorogumo/jorogumo.nim"
-  exec "nim c --hints:off -o:bin/ghast src/ghast/ghast.nim"
+  exec "nim c --hints:off -o:tests/native/bin/jorogumo src/jorogumo/jorogumo.nim"
+  exec "nim c --hints:off -o:tests/native/bin/ghast src/ghast/ghast.nim"
 
 proc ghastTests() =
   ## ghast (Leng -> SPIR-V): a proc with a parameter and a local, and a kernel
   ## with a buffer parameter.
-  let spv = "bin" / "ghast_param.spv"
-  exec quoteShell(("bin" / "ghast").addFileExt(ExeExt)) & " " &
-       quoteShell("tests" / "ghast_param.c.nif") & " " & quoteShell(spv)
+  let spv = "tests" / "native" / "bin" / "ghast_param.spv"
+  exec quoteShell(("tests" / "native" / "bin" / "ghast").addFileExt(ExeExt)) & " " &
+       quoteShell("tests" / "native" / "ghast_param.c.nif") & " " & quoteShell(spv)
   let text = readFile(spv)
   doAssert "%x = OpFunctionParameter %int32" in text
   doAssert "%buf = OpVariable" in text
@@ -805,18 +805,18 @@ proc webTests() =
   exec("nim c -r --hints:off src/web/tjsrender.nim", showProgress = true)
   exec("nim c -r --hints:off src/web/tcodegen.nim", showProgress = true)
 
-  let jorogumo = ("bin" / "jorogumo").addFileExt(ExeExt)
+  let jorogumo = ("tests" / "native" / "bin" / "jorogumo").addFileExt(ExeExt)
   let tools = [("wasm", quoteShell(jorogumo) & " w"),
                ("js", quoteShell(jorogumo) & " j")]
   let runner = "src" / "web" / "run_wasm.js"
-  let workDir = "tests" / "arkham" / "nimcache"
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   const WasmMagic = "\x00asm\x01\x00\x00\x00"
   var emitted = 0
   var ran = 0
   var refused = 0
   var total = 0
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let stem = file.extractFilename.changeFileExt("").changeFileExt("")
     inc total
     for (target, tool) in tools:
@@ -865,21 +865,21 @@ proc webTests() =
        refused, " refused as expected); ", ran, " of them ran and matched the oracle"
 
 proc arkhamPtrCmpTests() =
-  ## `tests/arkham/ptr_cmp_unsigned.c.nif`: an ordered comparison of two
+  ## `tests/native/arkham/ptr_cmp_unsigned.c.nif`: an ordered comparison of two
   ## pointers must branch on the UNSIGNED condition codes. `isSignedType` calls
   ## every type but `(u N)`/`(c N)` signed, so `(lt p q)` used to come out as
   ## `jge`/`bge`, which is wrong for addresses with the top bit set and is what
   ## shoggoth's pointer loop test `(lt p pend)` (induction variables) relies on.
   ## The run (exit 9) cannot tell: user-space addresses never have that bit.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   var checked = 0
   for (arch, signed) in [("x64", @["(jl", "(jge", "(jle", "(jg"]),
                          ("linux_arm64", @["(blt", "(bge", "(ble", "(bgt"])]:
     let asmNif = workDir / ("ptr_cmp_unsigned_" & arch & ".asm.nif")
     exec quoteShell(arkham) & " -a:" & arch & " -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / "arkham" / "ptr_cmp_unsigned.c.nif")
+         quoteShell("tests" / "native" / "arkham" / "ptr_cmp_unsigned.c.nif")
     let text = readFile(asmNif)
     for name in ["below.0", "belowEq.0"]:
       # one proc's text: from its header to the next proc, in whatever order
@@ -898,16 +898,16 @@ proc arkhamPtrCmpTests() =
   echo checked, " / ", checked, " arkham pointer-compare signedness checks successful"
 
 proc arkhamFlagFuseTests() =
-  ## `tests/arkham/downcount.c.nif`: the loop's `(sub i 1) (cmp i 0) (bne)` must
+  ## `tests/native/arkham/downcount.c.nif`: the loop's `(sub i 1) (cmp i 0) (bne)` must
   ## come out as `(sub i 1)` + `(cbnz i)` -- the zero test IS the back edge, no
   ## compare and no flags. The run's exit code cannot tell the two apart (both
   ## branch on the same Z), so the emitted asm is the oracle here.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   let asmNif = workDir / "downcount_a64.asm.nif"
   exec quoteShell(arkham) & " -a:linux_arm64 -o:" & quoteShell(asmNif) & " " &
-       quoteShell("tests" / "arkham" / "downcount.c.nif")
+       quoteShell("tests" / "native" / "arkham" / "downcount.c.nif")
   let text = readFile(asmNif)
   if "(cbnz" notin text:
     quit "FAILURE downcount: the back edge does not test the register\n" & text
@@ -917,7 +917,7 @@ proc arkhamFlagFuseTests() =
 
 proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
                  runner = ""; label = "") =
-  ## Each `tests/arkham/*.c.nif` is hand-written Leng: arkham generates asm-NIF,
+  ## Each `tests/native/arkham/*.c.nif` is hand-written Leng: arkham generates asm-NIF,
   ## nifasm assembles+links it to a native executable, and we check the run's exit
   ## code (`<stem>.exitcode`, default 0) and stdout (`<stem>.output`, default
   ## empty). The target arch defaults to the host's so the binaries run here:
@@ -927,19 +927,19 @@ proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
   ## one — that is what lets an AArch64 Linux host emit `x64` and run it under
   ## `qemu-x86_64`. Without it such a host runs NO x86-64 arkham tests at all, and
   ## the x86-64 register allocator is the half of arkham it cannot otherwise touch.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   # Foreign helper modules (`mod_*.c.nif`) are not standalone tests: compile each
   # to `<workDir>/<name>.asm.nif` so nifasm can auto-import it when a cross-module
   # test references its symbols (e.g. `Foo.0.mod_xlib` → loads `mod_xlib.asm.nif`).
-  for file in walkFiles("tests" / "arkham" / "mod_*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let name = extractFilename(file)[0 ..< extractFilename(file).len - ".c.nif".len]
     exec quoteShell(arkham) & " -a:" & arch & " -o:" &
          quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file)
   var total, passed, skipped = 0
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_"): continue   # foreign helper, not standalone
     if base.startsWith("err_"): continue   # must NOT compile — see arkhamRejectionTests
@@ -995,9 +995,9 @@ proc arkhamPlatfactsTests(arch = (when defined(macosx): "arm64" else: "x64")) =
   ## test, and one without an `else`. The never-taken first arm calls a proc
   ## that does not exist, so the fixture only compiles if dead arms are never
   ## looked at.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let dir = "tests" / "arkham_platfacts"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let dir = "tests" / "native" / "arkham_platfacts"
   let workDir = dir / "nimcache"
   createDir workDir
   const cases = [
@@ -1135,22 +1135,22 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
   ## (`ARKHAM_STRESS_PARK`), the tier no register shortage can reach.
   ## `moves = "late"` sends every call-argument move through the parallel-move
   ## resolver in phase 2 (`ARKHAM_STRESS_MOVES`) — no early placement at all.
-  exec "nim c --hints:off -d:arkhamStress -o:bin/arkham_stress src/arkham/arkham.nim"
-  let arkham = ("bin" / "arkham_stress").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  exec "nim c --hints:off -d:arkhamStress -o:tests/native/bin/arkham_stress src/arkham/arkham.nim"
+  let arkham = ("tests" / "native" / "bin" / "arkham_stress").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
   # Inherited by the arkham children.
   putEnv("ARKHAM_STRESS", if level > 0: $level else: "")
   putEnv("ARKHAM_STRESS_PARK", park)
   putEnv("ARKHAM_STRESS_MOVES", moves)
-  for file in walkFiles("tests" / "arkham" / "mod_*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let name = extractFilename(file)[0 ..< extractFilename(file).len - ".c.nif".len]
     exec quoteShell(arkham) & " -a:" & arch & " -o:" &
          quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file)
   var total, passed, expectedFail = 0
   var newFailures: seq[string] = @[]
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_") or base.startsWith("err_"): continue
     let name = base[0 ..< base.len - ".c.nif".len]
@@ -1206,7 +1206,7 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
     quit "FAILURE arkham register-pressure stress (" & arch &
          ") found NEW breakage:\n  " & newFailures.join("\n  ")
 
-# Most `tests/arkham/*.c.nif` run end-to-end under the static Linux/ELF
+# Most `tests/native/arkham/*.c.nif` run end-to-end under the static Linux/ELF
 # `linux_arm64` qemu path — the arm64 backend reached x86-64 feature parity for
 # function-pointer calls, `(pat …)` pointer indexing, and thread-locals. List a
 # test's stem here only when it fails under THIS pass alone (static ELF, svc
@@ -1237,7 +1237,7 @@ const arkhamLinuxA64Unsupported: seq[string] = @[
 
 
 proc arkhamQemuTests() =
-  ## Cross-validate the AArch64 backend on Linux: emit each `tests/arkham/*.c.nif`
+  ## Cross-validate the AArch64 backend on Linux: emit each `tests/native/arkham/*.c.nif`
   ## as `linux_arm64` (static ELF, svc syscalls), assemble with nifasm, and run it
   ## under `qemu-aarch64`, checking exit code + stdout against the same fixtures the
   ## native pass uses. This lets the arm64 path be exercised end-to-end on an x86-64
@@ -1248,16 +1248,16 @@ proc arkhamQemuTests() =
     echo "qemu-aarch64 not found — skipping linux_arm64 run tests " &
          "(install: sudo apt-get install qemu-user)"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
   createDir workDir
-  for file in walkFiles("tests" / "arkham" / "mod_*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let name = extractFilename(file)[0 ..< extractFilename(file).len - ".c.nif".len]
     exec quoteShell(arkham) & " -a:linux_arm64 -o:" &
          quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file)
   var total, passed, skipped = 0
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_"): continue
     if base.startsWith("err_"): continue   # must NOT compile — see arkhamRejectionTests
@@ -1310,15 +1310,15 @@ proc deadImportTests() =
   ## `Sleep` from kernel32 and an uncalled `MessageBoxA` from a `user32.dll` nothing
   ## else uses, so its image must be byte-identical to hello's. Code generation
   ## and assembling only, so it runs on every host.
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "nimcache"
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "nimcache"
   createDir workDir
   let withDead = workDir / "dead_imports_win64"
   let plain = workDir / "dead_imports_plain"
   exec quoteShell(nifasm) & " -o:" & quoteShell(withDead) & " " &
-       quoteShell("tests" / "dead_imports_win64.nif")
+       quoteShell("tests" / "native" / "dead_imports_win64.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(plain) & " " &
-       quoteShell("tests" / "hello_win64.nif")
+       quoteShell("tests" / "native" / "hello_win64.nif")
   let image = readFile(withDead & ".exe")
   for dead in ["user32.dll", "MessageBoxA", "Sleep"]:
     if dead in image:
@@ -1329,164 +1329,164 @@ proc deadImportTests() =
   # The same rule one stage earlier: arkham must not reject a Windows extern
   # without a `dynlib` for being DECLARED — only for being called. Both fixtures
   # declare libc's `getpid` with no library; only the second calls it.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   let deadAsm = workDir / "win_dead_extern.asm.nif"
   let deadImg = workDir / "win_dead_extern"
   exec quoteShell(arkham) & " -a:win_x64 -o:" & quoteShell(deadAsm) & " " &
-       quoteShell("tests" / "win_dead_extern.c.nif")
+       quoteShell("tests" / "native" / "win_dead_extern.c.nif")
   exec quoteShell(nifasm) & " -o:" & quoteShell(deadImg) & " " & quoteShell(deadAsm)
   if "getpid" in readFile(deadImg & ".exe"):
     quit "FAILURE dead imports: the image imports the uncalled `getpid`"
   execExpectFailure(quoteShell(arkham) & " -a:win_x64 -o:" &
                     quoteShell(workDir / "win_called_extern.asm.nif") & " " &
-                    quoteShell("tests" / "win_called_extern.c.nif"),
+                    quoteShell("tests" / "native" / "win_called_extern.c.nif"),
                     "the Windows extern `getpid` names no import library")
   echo "3 / 3 dead import tests successful"
 
 deadImportTests()
 
 when defined(macosx):
-  exec "nim c -r src/nifasm/nifasm tests/hello_darwin.nif"
-  exec "tests/hello_darwin"
+  exec "nim c -r src/nifasm/nifasm tests/native/hello_darwin.nif"
+  exec "tests/native/hello_darwin"
   # Declarative call ABI on AArch64 (macOS arm64). Each test exits with
   # (computed - 42), i.e. 0 on success, so plain `exec` validates it.
-  exec "nim c -r src/nifasm/nifasm tests/call_a64_reg_args.nif"
-  exec "tests/call_a64_reg_args"
-  exec "nim c -r src/nifasm/nifasm tests/call_a64_stack_args.nif"
-  exec "tests/call_a64_stack_args"
+  exec "nim c -r src/nifasm/nifasm tests/native/call_a64_reg_args.nif"
+  exec "tests/native/call_a64_reg_args"
+  exec "nim c -r src/nifasm/nifasm tests/native/call_a64_stack_args.nif"
+  exec "tests/native/call_a64_stack_args"
   # AArch64 conditional select/set (csel*/cset*): branch-free min/max and bool
   # materialization from the NZCV flags. Exits 0 only if every result is correct.
-  exec "nim c -r src/nifasm/nifasm tests/a64_csel.nif"
-  exec "tests/a64_csel"
+  exec "nim c -r src/nifasm/nifasm tests/native/a64_csel.nif"
+  exec "tests/native/a64_csel"
   when false:
     # AdvSIMD/NEON q-register forms (fldrq/fstrq/vfadd/vfsub/vfmul/vfmla/vdup/veor),
     # both arrangements (.2d via d-spelled regs, .4s via s-spelled). Exits 0 only if
     # every lane computes correctly.
-    exec "nim c -r src/nifasm/nifasm tests/a64_neon.nif"
-    exec "tests/a64_neon"
+    exec "nim c -r src/nifasm/nifasm tests/native/a64_neon.nif"
+    exec "tests/native/a64_neon"
 elif defined(windows):
-  exec "nim c -r src/nifasm/nifasm tests/hello_win64.nif"
-  execRun("tests" / "hello_win64.exe")
+  exec "nim c -r src/nifasm/nifasm tests/native/hello_win64.nif"
+  execRun("tests" / "native" / "hello_win64.exe")
 
-exec "nim c -r src/nifasm/nifasm tests/hello.nif"
-exec "nim c -r src/nifasm/nifasm tests/thread_local_tls.nif"
-exec "nim c -r src/nifasm/nifasm tests/thread_local_switch.nif"
-exec "nim c -r src/nifasm/nifasm tests/atomic_ops.nif"
-exec "nim c -r src/nifasm/nifasm tests/cmpxchg8b.nif"
-exec "nim c -r src/nifasm/nifasm tests/bitops_rotate_scan.nif"
-exec "nim c -r src/nifasm/nifasm tests/bitops_bittest.nif"
-exec "nim c -r src/nifasm/nifasm tests/unique_bind.nif"
-exec "nim c -r src/nifasm/nifasm tests/kill_reuse.nif"
-exec "nim c -r src/nifasm/nifasm tests/kill_reuse_multi.nif"
-exec "nim c -r src/nifasm/nifasm tests/kill_reuse_types.nif"
-exec "nim c -r src/nifasm/nifasm tests/dot_at_access.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/hello.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/thread_local_tls.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/thread_local_switch.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/atomic_ops.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/cmpxchg8b.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/bitops_rotate_scan.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/bitops_bittest.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/unique_bind.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/kill_reuse.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/kill_reuse_multi.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/kill_reuse_types.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/dot_at_access.nif"
 # The BASE-FREE slot spellings — `(mem slot)`, `(mem slot off)`, `(dot slot field)`,
 # `(at slot idx)`, `(lea D slot)`. Every target spells a slot access this way now; the
 # frame base is the slot's own and is never written out. `dot_at_access` above pins the
 # older explicit-`(rsp)` forms, which stay accepted on x86-64.
-exec "nim c -r src/nifasm/nifasm tests/slot_base_free.nif"
-exec "nim c -r src/nifasm/nifasm tests/nested_dot_at.nif"
-exec "nim c -r src/nifasm/nifasm tests/pointer_dot_store.nif"
-exec "nim c -r src/nifasm/nifasm tests/array_i64_register_index.nif"
-exec "nim c -r src/nifasm/nifasm tests/mem_reg_index.nif"
-exec "nim c -r src/nifasm/nifasm tests/jcc_sign.nif"
-exec "nim c -r src/nifasm/nifasm tests/ite_multi_stmt.nif"
-exec "nim c -r src/nifasm/nifasm tests/alu_subwidth.nif"
-exec "nim c -r src/nifasm/nifasm tests/alu_memreg.nif"
-exec "nim c -r src/nifasm/nifasm tests/lock_subwidth.nif"
-exec "nim c -r src/nifasm/nifasm tests/x64_clflush_mem.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/slot_base_free.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/nested_dot_at.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/pointer_dot_store.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/array_i64_register_index.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/mem_reg_index.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/jcc_sign.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/ite_multi_stmt.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/alu_subwidth.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/alu_memreg.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/lock_subwidth.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/x64_clflush_mem.nif"
 # x86-64 system instructions (cli … wrgs): every tag once, with the REX corner
 # cases (r9 base, cr8 via REX.R, r12 with cr3, r9d into ss). Ring 0 only, so the
 # program exits through `syscall` BEFORE reaching them: running it pins that the
 # image is well-formed, the encodings were checked against objdump when added.
-exec "nim c -r src/nifasm/nifasm tests/x64_sysinstr.nif"
-exec "nim c -r src/nifasm/nifasm tests/lenient_port.nif"
-exec "nim c -r src/nifasm/nifasm tests/lenient_xmm.nif"
-exec "nim c -r src/nifasm/nifasm tests/lea_scaled.nif"
-exec "nim c -r src/nifasm/nifasm tests/packed_sse.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/x64_sysinstr.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/lenient_port.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/lenient_xmm.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/lea_scaled.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/packed_sse.nif"
 # A float parameter `(xmm0)`, a float result `(xmm0)` and a zero-register `(regs)`
 # parameter in a typed signature: `(movsd (arg p0.0) …)` assigns the argument,
 # `(movsd (xmm0) (res ret.0))` binds the result (elided: same register).
-exec "nim c -r src/nifasm/nifasm tests/x64_float_sig.nif"
-exec "nim c -r src/nifasm/nifasm tests/pointer_field_at.nif"
-exec "nim c -r src/nifasm/nifasm tests/pointer_roundtrip.nif"
-exec "nim c -r src/nifasm/nifasm tests/string_pointer_field.nif"
-exec "nim c -r src/nifasm/nifasm tests/message_inline_array.nif"
-exec "nim c -r src/nifasm/nifasm tests/rep_movs_copy.nif"
-exec "nim c -r src/nifasm/nifasm tests/call_hello_chain.nif"
-exec "nim c -r src/nifasm/nifasm tests/call_multi_result.nif"
-exec "nim c -r src/nifasm/nifasm tests/call_result_binding.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/x64_float_sig.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/pointer_field_at.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/pointer_roundtrip.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/string_pointer_field.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/message_inline_array.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/rep_movs_copy.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/call_hello_chain.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/call_multi_result.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/call_result_binding.nif"
 
 # Module system tests
-exec "nim c -r src/nifasm/nifasm tests/module_chain.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_chain_three.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_selectany.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_foreign.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_type_import.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_dedup.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_dedup_nested.nif"
-exec "nim c -r src/nifasm/nifasm tests/module_no_dedup.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_chain.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_chain_three.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_selectany.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_foreign.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_type_import.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_dedup.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_dedup_nested.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_no_dedup.nif"
 
 
 when defined(linux) and defined(amd64):
   # binaries have been built for linux only:
-  exec "tests/hello"
-  exec "tests/atomic_ops"
+  exec "tests/native/hello"
+  exec "tests/native/atomic_ops"
   # cmpxchg8b without REX.W (which would make it cmpxchg16b): EDX:EAX matches the
   # qword, so ZF is set; exits 0 only then.
-  execRun "tests/cmpxchg8b"
+  execRun "tests/native/cmpxchg8b"
   # The new x86-64 bit instructions (rol/ror/rcl/rcr/bsf/bsr/bt/bts/btr/btc):
   # both binaries compute their checks and exit 0 only when every result matches.
-  execRun "tests/bitops_rotate_scan"
-  execRun "tests/bitops_bittest"
-  execRun "tests/dot_at_access"
-  execRun "tests/slot_base_free"
-  execRun "tests/nested_dot_at"
-  execRun "tests/pointer_dot_store"
-  execRun "tests/array_i64_register_index"
+  execRun "tests/native/bitops_rotate_scan"
+  execRun "tests/native/bitops_bittest"
+  execRun "tests/native/dot_at_access"
+  execRun "tests/native/slot_base_free"
+  execRun "tests/native/nested_dot_at"
+  execRun "tests/native/pointer_dot_store"
+  execRun "tests/native/array_i64_register_index"
   # `(mem base index scale [disp])` with a RAW register index (the general SIB
   # form, what distilled gcc bodies spell) + a sub-width cast load over it.
-  execRun "tests/mem_reg_index"
+  execRun "tests/native/mem_reg_index"
   # js/jns: sign-flag conditional jumps; exits 0 only when both are taken.
-  execRun "tests/jcc_sign"
-  execRun "tests/x64_sysinstr"
+  execRun "tests/native/jcc_sign"
+  execRun "tests/native/x64_sysinstr"
   # A flag `ite` whose arms hold several statements (#206): the whole then-arm
   # runs on the taken path and nothing of it leaks into the else-arm.
-  execRun "tests/ite_multi_stmt"
+  execRun "tests/native/ite_multi_stmt"
   # Sub-width register ALU via explicit `(cast (u N) (reg))`: 32-bit ops
   # zero-extend, 8/16-bit ops preserve the upper bits, flags at the operation
   # width, shift counts masked to it, REX-sensitive byte registers (sil/r14b).
   # First: a `u` literal immediate is its 64-bit pattern.
-  execRun "tests/alu_subwidth"
+  execRun "tests/native/alu_subwidth"
   # Sized mem±reg ALU (32/8-bit add/or into a cast-typed slot; reg += mem32)
   # and rotate-by-CL.
-  execRun "tests/alu_memreg"
+  execRun "tests/native/alu_memreg"
   # `(lock …)` RMW on a cast-sized memory operand touches only that width.
-  execRun "tests/lock_subwidth"
+  execRun "tests/native/lock_subwidth"
   # `(clflush (mem …))` is CLFLUSH m8 (the register form does not exist).
-  execRun "tests/x64_clflush_mem"
+  execRun "tests/native/x64_clflush_mem"
   # `(lenient)` proc pragma: backward jump, raw r11, bare (call P), tail (jmp P)
   # inside one ported proc, called normally from a strict main.
-  execRun "tests/lenient_port"
+  execRun "tests/native/lenient_port"
   # The xmm splice-glue shapes inside a lenient proc: raw rsp arithmetic for a
   # spill area, movdqu save/restore through (mem (rsp) N), movfq gpr→xmm and
   # punpcklqdq packing two quadwords for one 16-byte store.
-  execRun "tests/lenient_xmm"
+  execRun "tests/native/lenient_xmm"
   # lea over the general mem forms with NAMED locals: base+index (`[a+a]`,
   # `[a+b*4-3]`) and the no-base scaled form `(mem 0 a 8)` = `[a*8]`.
-  execRun "tests/lea_scaled"
+  execRun "tests/native/lea_scaled"
   # The packed-SSE vocabulary for the axpy vectorization plan: movupd/movups
   # loads+stores, mulpd/addpd on 2 f64 lanes, mulps/addps on 4 f32 lanes,
   # punpcklqdq f64 broadcast and shufps f32 broadcast; checks both lane sums.
-  execRun "tests/packed_sse"
-  execRun "tests/x64_float_sig"
-  execRun "tests/pointer_field_at"
-  execRun "tests/pointer_roundtrip"
-  execExpectOutput("tests/string_pointer_field", "Hello\n")
-  execExpectOutput("tests/message_inline_array", "Ping\n")
-  execExpectOutput("tests/rep_movs_copy", "Rep!\n")
-  execExpectOutput("tests/call_hello_chain", "Hello through calls\n")
-  execRun "tests/call_multi_result"
+  execRun "tests/native/packed_sse"
+  execRun "tests/native/x64_float_sig"
+  execRun "tests/native/pointer_field_at"
+  execRun "tests/native/pointer_roundtrip"
+  execExpectOutput("tests/native/string_pointer_field", "Hello\n")
+  execExpectOutput("tests/native/message_inline_array", "Ping\n")
+  execExpectOutput("tests/native/rep_movs_copy", "Rep!\n")
+  execExpectOutput("tests/native/call_hello_chain", "Hello through calls\n")
+  execRun "tests/native/call_multi_result"
 
 # Failing tests are not platform specific!
 # Binding a register EVICTS its prior tenant — `(var …)` and `(rebind …)` share that
@@ -1495,57 +1495,57 @@ when defined(linux) and defined(amd64):
 # silent clobber. (They used to expect a "kill it first before reusing" refusal at the
 # second `(var …)`, which forced every producer to emit a `(kill …)` it could decide
 # nothing useful about — see `genInstX64`'s VarD arm.)
-execExpectFailure("nim c -r src/nifasm/nifasm tests/double_bind.nif", "Unknown variable as destination: 'x.0'")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/triple_bind.nif", "Unknown variable as destination: 'x.0'")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/quadruple_bind.nif", "Unknown variable as destination: 'x.0'")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/kill_use_after_kill.nif", "Unknown variable as destination: 'x.0'")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/double_bind.nif", "Unknown variable as destination: 'x.0'")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/triple_bind.nif", "Unknown variable as destination: 'x.0'")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/quadruple_bind.nif", "Unknown variable as destination: 'x.0'")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/kill_use_after_kill.nif", "Unknown variable as destination: 'x.0'")
 # x64 SSE/float register binding: a raw `(xmmN)` use of an xmm register bound to a
 # float variable (via `rebind`/`withreg`) must be rejected — the SIMD twin of the
 # GPR `(reg)` bound-use guard, closing the float silent-clobber hole.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_xmm_raw_bound.nif", "Register XMM8 is bound to variable 'f.0', use the variable name instead")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_xmm_raw_bound.nif", "Register XMM8 is bound to variable 'f.0', use the variable name instead")
 # A float parameter is checked for assignment like a GPR one.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_float_sig_missing.nif", "Missing argument: p0.0")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_float_sig_missing.nif", "Missing argument: p0.0")
 # A gpr<->xmm convert or move takes a REGISTER on its gpr side, and a prefetch a
 # MEMORY operand: the other kind is refused, not encoded against rax / as a nop.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_cvtsi2sd_mem.nif", "cvtsi2sd/cvtsi2ss source must be a register")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_cvttsd2si_mem.nif", "cvttsd2si/cvttss2si destination must be a register")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_movfq_mem_load.nif", "movfq/movfd source must be a register")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_movfq_mem_store.nif", "movfq/movfd destination must be a register")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_prefetch_reg.nif", "prefetch operand must be a memory operand")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_clflush_reg.nif", "clflush operand must be a memory operand")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_cvtsi2sd_mem.nif", "cvtsi2sd/cvtsi2ss source must be a register")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_cvttsd2si_mem.nif", "cvttsd2si/cvttss2si destination must be a register")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_movfq_mem_load.nif", "movfq/movfd source must be a register")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_movfq_mem_store.nif", "movfq/movfd destination must be a register")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_prefetch_reg.nif", "prefetch operand must be a memory operand")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_clflush_reg.nif", "clflush operand must be a memory operand")
 # x86-64 ALU instructions have no 64-bit immediate form.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/x64_alu_imm64.nif", "Immediate too large (must fit in 32 bits)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/x64_alu_imm64.nif", "Immediate too large (must fit in 32 bits)")
 # AArch64 register-binding checks (mirror the x64 binding guards above): a second
 # `(var)` on a still-bound x-register EVICTS the first — so its name is gone — and a
 # raw `(xN)` use of a bound register is rejected.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_double_bind.nif", "Unknown variable as destination: 'x.0'")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_raw_bound.nif", "Register X19 is bound to variable 'x.0', use the variable name instead")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_double_bind.nif", "Unknown variable as destination: 'x.0'")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_raw_bound.nif", "Register X19 is bound to variable 'x.0', use the variable name instead")
 # AArch64 SSE/float register binding: a raw `(dN)`/`(sN)` use of a v-register bound to
 # a float variable must be rejected — the SIMD twin of the x64 xmm guard above.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_raw_fbound.nif", "Register D8 is bound to variable 'f.0', use the variable name instead")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_raw_fbound.nif", "Register D8 is bound to variable 'f.0', use the variable name instead")
 # Call-safety: a value living in a caller-saved register (x9) is destroyed by a
 # `(call)`; reading it afterward must be rejected (a callee-saved x19 home would survive).
 # The callee's own `(clobber …)` is what says so — see the accepting twin below.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_clobber_after_call.nif", "in register X9 which was clobbered by a call")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_clobber_after_call.nif", "in register X9 which was clobbered by a call")
 # ...and the same code with an EMPTY `(clobber)` must ASSEMBLE: arkham emits that for a
 # `(attr "noreturn")` callee, which returns to nobody, so no caller can observe what it
 # destroyed. Taking the empty list at face value is what lets a value stay in a
 # caller-saved register across a cold guard instead of paying a callee-saved home.
-exec "nim c -r src/nifasm/nifasm tests/a64_noreturn_clobber.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/a64_noreturn_clobber.nif"
 # The AArch64 twin of `slot_base_free`: the base-free slot spellings, including the
 # `(mem <slot> <off>)` form that reads one word of a stack aggregate with NO address
 # register. It targets `linux_arm64`, so unlike the Darwin a64 fixtures it produces an
 # ELF this host can run under qemu (see the guarded `execRun` further down).
-exec "nim c -r src/nifasm/nifasm tests/a64_slot_base_free.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/a64_slot_base_free.nif"
 # The AArch64 twin of `x64_float_sig`: a float parameter `(d0)`, a float result
 # `(d0)` and an empty `(regs)` parameter in a typed signature, assigned with
 # `(fmov (arg p0.0) …)` and bound with `(fmov (d0) (res ret.0))`. Run under qemu below.
-exec "nim c -r src/nifasm/nifasm tests/a64_float_sig.nif"
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_float_sig_missing.nif", "Missing argument: p0.0")
+exec "nim c -r src/nifasm/nifasm tests/native/a64_float_sig.nif"
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_float_sig_missing.nif", "Missing argument: p0.0")
 # The `rep movs` family names none of its operands in the tree, yet destroys rdi/rsi/rcx.
 # Reading a local homed in one of them afterwards must be rejected here — otherwise the
 # only symptom is a silently wrong value at run time.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/repmovs_clobber.nif", "in register RSI which was clobbered")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/repmovs_clobber.nif", "in register RSI which was clobbered")
 # `(at)` operand disjointness: an arkham register-allocation bug can hand the same
 # physical register for two operands of one address computation, producing a silently
 # wrong address (the "Bug J" class — caught before only as an ASLR-only runtime SEGV).
@@ -1553,10 +1553,10 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/repmovs_clobber.nif", "in re
 #   * 3-operand `(at base index scratch)` where scratch == base: the `mov scratch,index`
 #     clobbers the base before the address is formed (scratch == index stays legal).
 #   * folded `(at base index)` SIB where base == index: two distinct live values aliased.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/at_scratch_base_collision.nif", "stride scratch aliases the base register (R14)")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_at_scratch_base_collision.nif", "stride scratch aliases the base register (X14)")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/at_base_index_collision.nif", "array base and index occupy the same register (R14)")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_at_base_index_collision.nif", "array base and index occupy the same register (X14)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/at_scratch_base_collision.nif", "stride scratch aliases the base register (R14)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_at_scratch_base_collision.nif", "stride scratch aliases the base register (X14)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/at_base_index_collision.nif", "array base and index occupy the same register (R14)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_at_base_index_collision.nif", "array base and index occupy the same register (X14)")
 # `(mem <base> <stackvar> <disp>)` addresses a word INSIDE a named slot with no address
 # register. A named slot knows its size, so an out-of-range offset is a hard error — the
 # one safety the `(cast (aptr T) <reg>)` form can never offer, and the reason the copy
@@ -1568,49 +1568,49 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_at_base_index_collision.
 # the bad value reached an instruction with its own type rule. The fixture's preceding
 # `(mov p.0 0)` must still pass — nulling a pointer is legal, and `cmp ptr, -1`
 # (MAP_FAILED) stays legal too, because a COMPARE cannot corrupt a binding.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/ptr_store_nonzero.nif", "cannot store the non-zero integer 32 into the pointer-typed destination")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/mem_slot_offset_range.nif", "offset 16 is outside stack slot 'buf.0' (16 bytes)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/ptr_store_nonzero.nif", "cannot store the non-zero integer 32 into the pointer-typed destination")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mem_slot_offset_range.nif", "offset 16 is outside stack slot 'buf.0' (16 bytes)")
 # The same check over the BASE-FREE spelling `(mem <slot> <off>)` — and on all three
 # targets, because all three now accept it. The bounds check is the whole reason the
 # named form is preferable to `(cast (aptr T) <reg>)`, so it must not be reachable
 # only through x86-64's older explicit-`(rsp)` spelling.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/mem_slot_offset_range_basefree.nif", "offset 16 is outside stack slot 'p.0' (16 bytes)")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/a64_mem_slot_offset_range.nif", "offset 16 is outside stack slot 'p.0' (16 bytes)")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/cortex_m_mem_slot_offset_range.nif", "offset 8 is outside stack slot 'p.0' (8 bytes)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mem_slot_offset_range_basefree.nif", "offset 16 is outside stack slot 'p.0' (16 bytes)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_mem_slot_offset_range.nif", "offset 16 is outside stack slot 'p.0' (16 bytes)")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/cortex_m_mem_slot_offset_range.nif", "offset 8 is outside stack slot 'p.0' (8 bytes)")
 # The RV32 compare fusion's invariant, which is what makes it sound rather than
 # merely convenient: a `(cmp …)` emits nothing, so the branch that reads it must
 # still see the registers it named. Both halves are checked — that a compare is
 # there at all, and that nothing emitted code in between.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/riscv32_cmp_not_adjacent.nif",
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/riscv32_cmp_not_adjacent.nif",
                   "instructions were emitted between `(cmp")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/riscv32_cmp_missing.nif",
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/riscv32_cmp_missing.nif",
                   "this ISA has no condition flags")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/cast_dest_reg.nif", "Expected memory destination")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/cast_dest_reg.nif", "Expected memory destination")
 # The sub-width width-cast destination is an ALU-only exception: `mov` keeps the
 # strict rule, so the pointer-store protection cannot be casted away.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/mov_cast_dest_subwidth.nif", "Expected memory destination")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_cast_dest_subwidth.nif", "Expected memory destination")
 # The same backward-jump shape WITHOUT the (lenient) pragma must stay rejected.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/lenient_missing.nif", "backward jump to an already-defined label")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/missing_result_binding.nif", "Missing result binding: ret.0")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/lenient_missing.nif", "backward jump to an already-defined label")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/missing_result_binding.nif", "Missing result binding: ret.0")
 # `(mov <stack slot> (res ret.0))` — a call result stored straight into its stack home.
 # This USED to be an expected failure, but only by accident: x86-64's mov check did not
 # unwrap `(stackoff …)` while AArch64's did, so the same program was a type error on one
 # target and a plain sized store on the other. It is an ordinary spill of a call result;
 # both arches accept it now (one shared `movTypeOk`), and `intMemAccess`/`memWidthOpc`
 # size the store by what the slot holds.
-exec "nim c -r src/nifasm/nifasm tests/stack_result_binding.nif"
-execExpectFailure("nim c -r src/nifasm/nifasm tests/result_type_mismatch.nif", "Type mismatch:")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/call_missing_argument.nif", "Missing argument: arg.1")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/call_a64_missing_arg.nif", "Missing argument: arg.1")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/call_duplicate_result_binding.nif", "Result already bound: ret.0")
+exec "nim c -r src/nifasm/nifasm tests/native/stack_result_binding.nif"
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/result_type_mismatch.nif", "Type mismatch:")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/call_missing_argument.nif", "Missing argument: arg.1")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/call_a64_missing_arg.nif", "Missing argument: arg.1")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/call_duplicate_result_binding.nif", "Result already bound: ret.0")
 # A `(kill)` inside a `(prepare)` that ends the call's own target leaves `(call)` with
 # nothing to call: a diagnostic, not a nil dereference.
-execExpectFailure("nim c -r src/nifasm/nifasm tests/call_target_killed.nif", "call target is no longer in scope at the call marker: fn.0")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/module_missing.nif", "Foreign module file not found: no_such_mod")
-execExpectFailure("nim c -r src/nifasm/nifasm tests/module_missing_symbol.nif", "Unknown type: Missing.0.mod_missing_symbol")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/call_target_killed.nif", "call target is no longer in scope at the call marker: fn.0")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/module_missing.nif", "Foreign module file not found: no_such_mod")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/module_missing_symbol.nif", "Unknown type: Missing.0.mod_missing_symbol")
 # A foreign global is now bundled into the same image and accessed directly
 # (nifasm links the whole program in one invocation), so this succeeds.
-exec "nim c -r src/nifasm/nifasm tests/module_gvar_access.nif"
+exec "nim c -r src/nifasm/nifasm tests/native/module_gvar_access.nif"
 
 proc vgClientRequestEncodingTests() =
   ## The valgrind client request, checked as BYTES.
@@ -1704,9 +1704,9 @@ proc thumb2SelfTest() =
     echo cortexMQemu, " not found - skipping Thumb-2 encoder self-test " &
          "(install: sudo apt-get install qemu-system-arm)"
     return
-  let gen = ("bin" / "thumb2_selftest").addFileExt(ExeExt)
-  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/thumb2_selftest.nim"
-  let elf = "tests" / "thumb2_selftest.elf"
+  let gen = ("tests" / "native" / "bin" / "thumb2_selftest").addFileExt(ExeExt)
+  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/native/thumb2_selftest.nim"
+  let elf = "tests" / "native" / "thumb2_selftest.elf"
   exec quoteShell(gen) & " " & quoteShell(elf)
   var args: seq[string] = @[]
   for a in cortexMArgs: args.add a
@@ -1722,7 +1722,7 @@ proc thumb2SelfTest() =
   echo "Thumb-2 encoder self-test successful (all checks passed)"
 
 
-const avrSim = "bin" / "avrtest"
+const avrSim = "tests" / "native" / "bin" / "avrtest"
 
 proc avrSelfTest() =
   ## Build the AVR encoder's self-checking image and run it. The image computes
@@ -1740,9 +1740,9 @@ proc avrSelfTest() =
     echo avrSim, " not found - skipping AVR encoder self-test ",
          "(build it: see doc/internals/avr.md)"
     return
-  let gen = ("bin" / "avr_selftest").addFileExt(ExeExt)
-  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/avr_selftest.nim"
-  let elf = "tests" / "avr_selftest.elf"
+  let gen = ("tests" / "native" / "bin" / "avr_selftest").addFileExt(ExeExt)
+  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/native/avr_selftest.nim"
+  let elf = "tests" / "native" / "avr_selftest.elf"
 
   proc runImage(): (string, int) =
     var args = @["-q", "-mmcu=avr5", "-s", "32k", elf]
@@ -1784,7 +1784,7 @@ proc avrAsmTests() =
   if not fileExists(avrSim):
     echo avrSim, " not found - skipping AVR assembler tests"
     return
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   const fixtures = [("hello_avr", 0, "Hello AVR\n"),
                     ("avr_alu", 158, ""),
                     ("avr_branch", 42, ""),
@@ -1793,8 +1793,8 @@ proc avrAsmTests() =
                     ("avr_call", 42, "")]
   var passed = 0
   for (stem, wantCode, wantOut) in fixtures:
-    let src = "tests" / (stem & ".nif")
-    let elf = "tests" / (stem & ".elf")
+    let src = "tests" / "native" / (stem & ".nif")
+    let elf = "tests" / "native" / (stem & ".elf")
     exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(src)
     let (output, code) = runProgram(avrSim,
       @["-q", "-mmcu=avr5", "-s", "32k", elf])
@@ -1839,9 +1839,9 @@ proc rv32SelfTest() =
     echo rv32Qemu, " not found - skipping RV32 encoder self-test " &
          "(install: sudo apt-get install qemu-system-misc)"
     return
-  let gen = ("bin" / "rv32_selftest").addFileExt(ExeExt)
-  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/rv32_selftest.nim"
-  let elf = "tests" / "rv32_selftest.elf"
+  let gen = ("tests" / "native" / "bin" / "rv32_selftest").addFileExt(ExeExt)
+  exec "nim c --hints:off --warnings:off -o:" & gen & " tests/native/rv32_selftest.nim"
+  let elf = "tests" / "native" / "rv32_selftest.elf"
   exec quoteShell(gen) & " " & quoteShell(elf)
   var args: seq[string] = @[]
   for a in rv32Args: args.add a
@@ -1876,7 +1876,7 @@ proc rv32AsmTests() =
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping RV32 assembler tests"
     return
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   const fixtures = ["riscv32_alu", "riscv32_call", "riscv32_stackargs",
                     "riscv32_global", "riscv32_branch", "riscv32_float",
                     # a float param `(s10)`, a float result `(s10)` and an empty
@@ -1885,8 +1885,8 @@ proc rv32AsmTests() =
                     "riscv32_float_sig"]
   var passed = 0
   for name in fixtures:
-    let src = "tests" / (name & ".nif")
-    let elf = "tests" / (name & ".elf")
+    let src = "tests" / "native" / (name & ".nif")
+    let elf = "tests" / "native" / (name & ".elf")
     let (ao, ac) = execCmdEx(quoteShell(nifasmExe) & " -o:" & quoteShell(elf) &
                              " " & quoteShell(src))
     if ac != 0:
@@ -1917,14 +1917,14 @@ const rv32Quarantine = [
   ## `interrupt_msip`, `atomics_rv32`. Every one of the four is a test whose
   ## content IS the machine — a register name, a breakpoint encoding, a trap
   ## model, an access width — so a shared fixture could only ever have tested one
-  ## of the two targets. Argued in tests/arkham_rv32/README.md.
+  ## of the two targets. Argued in tests/native/arkham_rv32/README.md.
 
 const rv32Rejections: seq[(string, string)] = @[
-  # The `err_*` fixtures of `tests/arkham_m/`, judged by what RV32 says rather
+  # The `err_*` fixtures of `tests/native/arkham_m/`, judged by what RV32 says rather
   # than by what Cortex-M says. Four of the eight give an answer that is about
   # this target; the other four pin Cortex-M register NAMES and so are refused
   # here for the wrong reason ("`r0` is not a RV32 register"), which tests
-  # nothing. Those want RV32-native fixtures — see `tests/arkham_rv32/README.md`.
+  # nothing. Those want RV32-native fixtures — see `tests/native/arkham_rv32/README.md`.
 
   # A volatile access wider than one machine access. Identical reasoning and
   # identical wording to Cortex-M's: the rule is the ROW's, not the target's, and
@@ -1939,8 +1939,8 @@ const rv32Rejections: seq[(string, string)] = @[
 ]
 
 const rv32OwnRejections: seq[(string, string)] = @[
-  # RV32-NATIVE fixtures, in `tests/arkham_rv32/`. The four `err_asm_*` of
-  # `tests/arkham_m/` that these replace pin Cortex-M register NAMES, so on this
+  # RV32-NATIVE fixtures, in `tests/native/arkham_rv32/`. The four `err_asm_*` of
+  # `tests/native/arkham_m/` that these replace pin Cortex-M register NAMES, so on this
   # target they are refused by the first arm of the cascade ("`r0` is not a RV32
   # general-purpose register") and never reach the rule they exist to test. A
   # fixture that fails for the wrong reason is worse than no fixture: it reports
@@ -1979,16 +1979,16 @@ proc rv32RejectionTests() =
   ## What RV32 turns away, checked BY MESSAGE. A refusal is behaviour: a
   ## diagnostic that silently changes wording is a diagnostic nobody is testing,
   ## and one that starts pointing at the wrong thing is worse than none.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   for (name, expected) in rv32Rejections:
     execExpectFailure(quoteShell(arkham) & " --os:embedded --cpu:riscv32 -o:" &
-                      quoteShell("tests" / "arkham_rv32" / (name & ".rej.nif")) &
-                      " " & quoteShell("tests" / "arkham_m" / (name & ".c.nif")),
+                      quoteShell("tests" / "native" / "arkham_rv32" / (name & ".rej.nif")) &
+                      " " & quoteShell("tests" / "native" / "arkham_m" / (name & ".c.nif")),
                       expected)
   for (name, expected) in rv32OwnRejections:
     execExpectFailure(quoteShell(arkham) & " --os:embedded --cpu:riscv32 -o:" &
-                      quoteShell("tests" / "arkham_rv32" / (name & ".rej.nif")) &
-                      " " & quoteShell("tests" / "arkham_rv32" / (name & ".c.nif")),
+                      quoteShell("tests" / "native" / "arkham_rv32" / (name & ".rej.nif")) &
+                      " " & quoteShell("tests" / "native" / "arkham_rv32" / (name & ".c.nif")),
                       expected)
   echo rv32Rejections.len + rv32OwnRejections.len, " / ",
        rv32Rejections.len + rv32OwnRejections.len,
@@ -1998,26 +1998,26 @@ proc rv32RejectionTests() =
 proc rv32CodegenTests() =
   ## The RV32 back end end to end: Leng in, exit code out.
   ##
-  ## Run against `tests/arkham_m/` rather than a corpus of its own. The two
+  ## Run against `tests/native/arkham_m/` rather than a corpus of its own. The two
   ## targets are the same SHAPE — 32-bit word, `BlockFrame`, bare metal,
   ## semihosting exit — so a second copy of 138 fixtures would drift from the
   ## first rather than test anything it does not. Same argument the `linux_arm64`
-  ## pass makes for reusing `tests/arkham`.
+  ## pass makes for reusing `tests/native/arkham`.
   let qemu = requiredExe(rv32Qemu, "the RV32 suites")
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping RV32 codegen tests"
     return
-  let arkhamExe = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let arkhamExe = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   var passed = 0
   var total = 0
-  for file in walkFiles("tests/arkham_m/*.c.nif"):
+  for file in walkFiles("tests/native/arkham_m/*.c.nif"):
     let base = file.extractFilename.changeFileExt("").changeFileExt("")
     if base.startsWith("err_"): continue   # must NOT compile; see rv32RejectionTests
     if base in rv32Quarantine: continue
     inc total
-    let asmNif = "tests" / "arkham_rv32" / (base & ".asm.nif")
-    let elf = "tests" / "arkham_rv32" / (base & ".elf")
+    let asmNif = "tests" / "native" / "arkham_rv32" / (base & ".asm.nif")
+    let elf = "tests" / "native" / "arkham_rv32" / (base & ".elf")
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32 -o:" & quoteShell(asmNif) & " " & quoteShell(file))
     if ac != 0:
@@ -2030,7 +2030,7 @@ proc rv32CodegenTests() =
     for a in rv32Args: args.add a
     args.add elf
     let (output, code) = runProgram(qemu, args)
-    let want = try: parseInt(readFile("tests/arkham_m" / (base & ".exitcode")).strip())
+    let want = try: parseInt(readFile("tests/native/arkham_m" / (base & ".exitcode")).strip())
                except CatchableError: 0
     if code == timeoutExitCode:
       quit "FAILURE (TIMEOUT) RV32 codegen " & base & "\n" & output &
@@ -2044,17 +2044,17 @@ proc rv32CodegenTests() =
     inc passed
   # RV32-NATIVE positive fixtures, alongside the shared corpus. These are the ones
   # that cannot be shared because their content IS the machine: a `{.assembler.}`
-  # body naming registers, a semihosting sequence. `tests/arkham_m`'s equivalents
+  # body naming registers, a semihosting sequence. `tests/native/arkham_m`'s equivalents
   # stay quarantined rather than deleted — they are Cortex-M's versions of the same
   # tests, and both targets should keep theirs.
   var native = 0
-  for file in walkFiles("tests/arkham_rv32/*.c.nif"):
+  for file in walkFiles("tests/native/arkham_rv32/*.c.nif"):
     let base = file.extractFilename.changeFileExt("").changeFileExt("")
     if base.startsWith("err_"): continue          # rejection fixtures; see below
     if base == "popcount_intrinsic" and not popcountRv32: continue
     inc native
-    let asmNif = "tests" / "arkham_rv32" / (base & ".asm.nif")
-    let elf = "tests" / "arkham_rv32" / (base & ".elf")
+    let asmNif = "tests" / "native" / "arkham_rv32" / (base & ".asm.nif")
+    let elf = "tests" / "native" / "arkham_rv32" / (base & ".elf")
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32 -o:" & quoteShell(asmNif) & " " & quoteShell(file))
     if ac != 0: quit "FAILURE (RV32 native codegen) " & base & "\n" & ao
@@ -2065,21 +2065,21 @@ proc rv32CodegenTests() =
     for a in rv32Args: args.add a
     args.add elf
     let (output, code) = runProgram(qemu, args)
-    let want = try: parseInt(readFile("tests/arkham_rv32" / (base & ".exitcode")).strip())
+    let want = try: parseInt(readFile("tests/native/arkham_rv32" / (base & ".exitcode")).strip())
                except CatchableError: 0
     if code == timeoutExitCode:
       quit "FAILURE (TIMEOUT) RV32 native " & base & "\n" & output
     if code != want:
       quit "FAILURE (RV32 native) " & base & ": exit code " & $code &
            ", expected " & $want & "\n" & output
-    let outFile = "tests" / "arkham_rv32" / (base & ".output")
+    let outFile = "tests" / "native" / "arkham_rv32" / (base & ".output")
     if fileExists(outFile) and output != readFile(outFile):
       quit "FAILURE (RV32 native output) " & base & "\ngot:\n" & output &
            "want:\n" & readFile(outFile)
     removeFile asmNif
     removeFile elf
   echo passed, " / ", total, " RV32 codegen tests successful (",
-       rv32Quarantine.len, " quarantined — see tests/arkham_rv32/README.md), plus ",
+       rv32Quarantine.len, " quarantined — see tests/native/arkham_rv32/README.md), plus ",
        native, " RV32-native"
 
 
@@ -2093,17 +2093,17 @@ proc rv32ZbbTests() =
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping the RV32 bit-builtin tests"
     return
-  let arkhamExe = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let arkhamExe = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   for zbb in [false, true]:
     let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "arkham_rv32" / ("popcount_" & label)
+    let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
     let feature = if zbb: " --feature:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "arkham" / "popcount_builtins.c.nif"))
+      " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
     if ac != 0:
       quit "FAILURE (RV32 " & label & " codegen)\n" & ao
     let hasCpop = "(cpop" in readFile(asmNif)
@@ -2129,13 +2129,13 @@ proc rv32ZbbTests() =
     removeFile elf
   for zbb in [false, true]:
     let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "arkham_rv32" / ("clz_" & label)
+    let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
     let feature = if zbb: " --feature:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "arkham" / "clz_builtins.c.nif"))
+      " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
     if ac != 0:
       quit "FAILURE (RV32 " & label & " clz codegen)\n" & ao
     let hasClz = "(clz" in readFile(asmNif)
@@ -2161,13 +2161,13 @@ proc rv32ZbbTests() =
     removeFile elf
   for zbb in [false, true]:
     let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "arkham_rv32" / ("ctz_" & label)
+    let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
     let feature = if zbb: " --feature:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "arkham" / "ctz_builtins.c.nif"))
+      " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))
     if ac != 0:
       quit "FAILURE (RV32 " & label & " ctz codegen)\n" & ao
     let hasClz = "(clz" in readFile(asmNif)
@@ -2232,20 +2232,20 @@ proc rv32StressTests(moves = "") =
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping RV32 stress tests"
     return
-  exec "nim c --hints:off -d:arkhamStress -o:bin/arkham_stress src/arkham/arkham.nim"
-  let arkhamExe = ("bin" / "arkham_stress").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  exec "nim c --hints:off -d:arkhamStress -o:tests/native/bin/arkham_stress src/arkham/arkham.nim"
+  let arkhamExe = ("tests" / "native" / "bin" / "arkham_stress").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   putEnv("ARKHAM_STRESS", $rv32StressLevel)
   putEnv("ARKHAM_STRESS_MOVES", moves)
   var passed = 0
   var total = 0
-  for file in walkFiles("tests/arkham_m/*.c.nif"):
+  for file in walkFiles("tests/native/arkham_m/*.c.nif"):
     let base = file.extractFilename.changeFileExt("").changeFileExt("")
     if base.startsWith("err_"): continue   # must NOT compile
     if base in rv32Quarantine: continue
     inc total
-    let asmNif = "tests" / "arkham_rv32" / (base & ".stress.nif")
-    let elf = "tests" / "arkham_rv32" / (base & ".stress.elf")
+    let asmNif = "tests" / "native" / "arkham_rv32" / (base & ".stress.nif")
+    let elf = "tests" / "native" / "arkham_rv32" / (base & ".stress.elf")
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32 -o:" & quoteShell(asmNif) & " " & quoteShell(file))
     if ac != 0:
@@ -2258,7 +2258,7 @@ proc rv32StressTests(moves = "") =
     for a in rv32Args: args.add a
     args.add elf
     let (output, code) = runProgram(qemu, args)
-    let want = try: parseInt(readFile("tests/arkham_m" / (base & ".exitcode")).strip())
+    let want = try: parseInt(readFile("tests/native/arkham_m" / (base & ".exitcode")).strip())
                except CatchableError: 0
     if code == timeoutExitCode:
       quit "FAILURE (TIMEOUT) RV32 stress " & base & "\n" & output
@@ -2283,22 +2283,22 @@ proc arkhamAvrTests() =
   if not fileExists(avrSim):
     echo avrSim, " not found - skipping arkham AVR tests"
     return
-  let arkhamExe = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let arkhamExe = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   var passed = 0
   var total = 0
-  for file in walkFiles("tests/arkham_avr/*.c.nif"):
+  for file in walkFiles("tests/native/arkham_avr/*.c.nif"):
     inc total
     let stem = file.extractFilename.changeFileExt("").changeFileExt("")
-    let asmFile = "tests" / "arkham_avr" / (stem & ".asm.nif")
-    let elf = "tests" / "arkham_avr" / (stem & ".elf")
+    let asmFile = "tests" / "native" / "arkham_avr" / (stem & ".asm.nif")
+    let elf = "tests" / "native" / "arkham_avr" / (stem & ".elf")
     exec quoteShell(arkhamExe) & " -a:avr -o:" & quoteShell(asmFile) & " " &
          quoteShell(file)
     exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(asmFile)
     let (output, code) = runProgram(avrSim, @["-q", "-mmcu=avr5", "-s", "32k", elf])
     if code == timeoutExitCode:
       quit "FAILURE (TIMEOUT) arkham avr " & stem & "\n"
-    let want = parseInt(readFile("tests" / "arkham_avr" / (stem & ".exitcode")).strip)
+    let want = parseInt(readFile("tests" / "native" / "arkham_avr" / (stem & ".exitcode")).strip)
     if code != want:
       quit "FAILURE arkham avr " & stem & ": exit " & $code & ", want " & $want &
            "\n" & output
@@ -2313,32 +2313,32 @@ proc arkhamAvrRejections() =
   ## than a wrong answer, and this backend's gap is wide. So the diagnostics are
   ## what these pin: each input names a construct the emitter does not implement,
   ## and the refusal has to say which one and where to look.
-  let arkhamExe = ("bin" / "arkham").addFileExt(ExeExt)
+  let arkhamExe = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   const cases = [
     # A 32-bit value. The failure a user is most likely to hit, because the
     # frontend's default `int` is wider than this machine's word — and the one
     # that must never be silently truncated, since every load and store the
     # emitter writes moves exactly two bytes.
-    ("tests/arkham_m/leafret.c.nif", "32 bits wide"),
+    ("tests/native/arkham_m/leafret.c.nif", "32 bits wide"),
     # A 32-bit result, in its own file rather than borrowed from another
     # corpus — the width refusal is the one a user meets first and it should not
     # depend on what some other target's fixtures happen to contain.
-    ("tests/arkham_avr_reject/wide.c.nif", "32 bits wide"),
+    ("tests/native/arkham_avr_reject/wide.c.nif", "32 bits wide"),
     # A shift by a value rather than a constant. Refused for what the MACHINE is
     # — there is no variable-shift instruction — not for a missing feature.
-    ("tests/arkham_avr_reject/varshift.c.nif", "variable-shift"),
+    ("tests/native/arkham_avr_reject/varshift.c.nif", "variable-shift"),
     # A syscall. Refused for what it IS rather than as an unimplemented feature:
     # a firmware image has no OS underneath it, on this target or any other.
-    ("tests/arkham/hello.c.nif", "no OS to call into"),
+    ("tests/native/arkham/hello.c.nif", "no OS to call into"),
     # An AGGREGATE global. Refused because its initial IMAGE would have to ship
     # in flash and be copied into SRAM at startup — a scalar's initial value is
     # a store the entry proc emits, and an array's would be hundreds of them.
-    ("tests/arkham_avr_reject/gvar_aggr.c.nif", "is an aggregate"),
+    ("tests/native/arkham_avr_reject/gvar_aggr.c.nif", "is an aggregate"),
     # An aggregate parameter passed by REFERENCE whose pointer the allocator put
     # in an ordinary pair. Refused for what the MACHINE is: only X, Y and Z
     # address memory here, and the staging would have to happen inside a memory
     # operand — which is not a place instructions can be emitted.
-    ("tests/arkham_avr_reject/aggr_byref_pair.c.nif", "only X, Y and Z")]
+    ("tests/native/arkham_avr_reject/aggr_byref_pair.c.nif", "only X, Y and Z")]
   var passed = 0
   for (file, want) in cases:
     let (output, code) = runProgram(arkhamExe,
@@ -2365,7 +2365,7 @@ proc cortexMAsmTests() =
   if qemu.len == 0:
     echo cortexMQemu, " not found - skipping Cortex-M assembler tests"
     return
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   const fixtures = [("hello_cortex_m", 0, "Hello Cortex-M\n"),
                     ("cortex_m_alu", 42, ""),
                     ("cortex_m_call", 42, ""),
@@ -2376,8 +2376,8 @@ proc cortexMAsmTests() =
                     ("cortex_m_float_sig", 42, "")]
   var passed = 0
   for (stem, wantCode, wantOut) in fixtures:
-    let src = "tests" / (stem & ".nif")
-    let elf = "tests" / (stem & ".elf")
+    let src = "tests" / "native" / (stem & ".nif")
+    let elf = "tests" / "native" / (stem & ".elf")
     exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(src)
     var args: seq[string] = @[]
     for a in cortexMArgs: args.add a
@@ -2435,15 +2435,15 @@ const cortexMRejections: seq[(string, string)] = @[
 
 proc cortexMInterruptTests() =
   ## The two ways to name an interrupt handler wrong. The POSITIVE path is
-  ## `tests/arkham_m/interrupt_pendsv`, which pends PendSV through ICSR and exits
+  ## `tests/native/arkham_m/interrupt_pendsv`, which pends PendSV through ICSR and exits
   ## with what the handler wrote — so it runs the table, the Thumb bit and the
   ## handler's return, not just the emission.
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   var passed = 0
   for (name, expected) in cortexMRejections:
     execExpectFailure(quoteShell(arkham) & " -a:cortex_m -o:" &
-                      quoteShell("tests" / "arkham_m" / (name & ".rej.nif")) &
-                      " " & quoteShell("tests" / "arkham_m" / (name & ".c.nif")),
+                      quoteShell("tests" / "native" / "arkham_m" / (name & ".rej.nif")) &
+                      " " & quoteShell("tests" / "native" / "arkham_m" / (name & ".c.nif")),
                       expected)
     inc passed
   echo passed, " / ", cortexMRejections.len, " Cortex-M interrupt/volatile rejection tests successful"
@@ -2463,11 +2463,11 @@ proc cortexMLayoutTests() =
   if qemu.len == 0:
     echo cortexMQemu, " not found - skipping Cortex-M layout tests"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham_m" / "nimcache_m"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham_m" / "nimcache_m"
   createDir workDir
-  let src = "tests" / "arkham_m" / "global_data_init.c.nif"
+  let src = "tests" / "native" / "arkham_m" / "global_data_init.c.nif"
   var passed = 0
 
   proc u32At(img: string; off: int): uint32 =
@@ -2482,7 +2482,7 @@ proc cortexMLayoutTests() =
     result = elf
 
   # ── 1. the MPS2 board: placed from the file, and RUNS ──
-  let mpsElf = build("tests" / "layout" / "mps2.nif", "layout_mps2")
+  let mpsElf = build("tests" / "native" / "layout" / "mps2.nif", "layout_mps2")
   var args: seq[string] = @[]
   for a in cortexMArgs: args.add a
   args.add mpsElf
@@ -2503,7 +2503,7 @@ proc cortexMLayoutTests() =
   # ── 2. a DIFFERENT board moves everything ──
   # An STM32F407: flash at 0x08000000, 128K of SRAM, a 32K heap and a 512-byte
   # reservation. Nothing here can come from a compiled-in default.
-  let stmElf = build("tests" / "layout" / "stm32f407.nif", "layout_stm32")
+  let stmElf = build("tests" / "native" / "layout" / "stm32f407.nif", "layout_stm32")
   block:
     let img = readFile(stmElf)
     let flashV = u32At(img, 52 + 8)
@@ -2541,8 +2541,8 @@ proc cortexMLayoutTests() =
     let asmNif = workDir / "heap_probe.asm.nif"
     let elf = workDir / "heap_probe.elf"
     exec quoteShell(arkham) & " -a:cortex_m --layout:" &
-         quoteShell("tests" / "layout" / "mps2.nif") & " -o:" & quoteShell(asmNif) &
-         " " & quoteShell("tests" / "layout" / "heap_probe.c.nif")
+         quoteShell("tests" / "native" / "layout" / "mps2.nif") & " -o:" & quoteShell(asmNif) &
+         " " & quoteShell("tests" / "native" / "layout" / "heap_probe.c.nif")
     exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(asmNif)
     var hargs: seq[string] = @[]
     for a in cortexMArgs: hargs.add a
@@ -2557,7 +2557,7 @@ proc cortexMLayoutTests() =
   # answering with a compiled-in default.
   execExpectFailure(quoteShell(arkham) & " -a:cortex_m -o:" &
                     quoteShell(workDir / "x.asm.nif") & " " &
-                    quoteShell("tests" / "layout" / "heap_probe.c.nif"),
+                    quoteShell("tests" / "native" / "layout" / "heap_probe.c.nif"),
                     "needs a board layout")
   inc passed
 
@@ -2566,7 +2566,7 @@ proc cortexMLayoutTests() =
   # thread reaches its own slot by masking SP with the slot size.
   let bad = workDir / "bad_layout.nif"
   proc reject(edit: (string, string); expected: string) =
-    var t = readFile("tests" / "layout" / "mps2.nif")
+    var t = readFile("tests" / "native" / "layout" / "mps2.nif")
     t = t.replace(edit[0], edit[1])
     writeFile(bad, t)
     execExpectFailure(quoteShell(arkham) & " -a:cortex_m --layout:" & quoteShell(bad) &
@@ -2584,7 +2584,7 @@ proc cortexMLayoutTests() =
   # A heap that does not fit is a LINK-time fact — arkham cannot know how many
   # bytes of globals the module has — so this one is nifasm's to refuse.
   block:
-    var t = readFile("tests" / "layout" / "mps2.nif")
+    var t = readFile("tests" / "native" / "layout" / "mps2.nif")
     t = t.replace("(kilobytes 16)", "(kilobytes 512)")
     writeFile(bad, t)
     let asmNif = workDir / "toobig.asm.nif"
@@ -2603,12 +2603,12 @@ proc cortexMLayoutTests() =
   # in section 2 against the ELF, and the RESERVATION is proved by the rejection
   # below rather than by anything a passing run shows.
   block:
-    let board = "tests" / "layout" / "mps2_noinit.nif"
+    let board = "tests" / "native" / "layout" / "mps2_noinit.nif"
     let asmNif = workDir / "noinit_probe.asm.nif"
     let elf = workDir / "noinit_probe.elf"
     exec quoteShell(arkham) & " -a:cortex_m --layout:" & quoteShell(board) &
          " -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / "layout" / "noinit_probe.c.nif")
+         quoteShell("tests" / "native" / "layout" / "noinit_probe.c.nif")
     exec quoteShell(nifasmExe) & " -o:" & quoteShell(elf) & " " & quoteShell(asmNif)
     var nargs: seq[string] = @[]
     for a in cortexMArgs: nargs.add a
@@ -2629,12 +2629,12 @@ proc cortexMLayoutTests() =
   # assert catches it on this target (Cortex-M has no pure-scratch pool, so the
   # `emReg` check is vacuous), hence the textual check on the emission (#288).
   block:
-    let board = "tests" / "layout" / "mps2_noinit.nif"
+    let board = "tests" / "native" / "layout" / "mps2_noinit.nif"
     let asmNif = workDir / "region_rows_spilled.asm.nif"
     let elf = workDir / "region_rows_spilled.elf"
     exec quoteShell(arkham) & " -a:cortex_m --layout:" & quoteShell(board) &
          " -o:" & quoteShell(asmNif) & " " &
-         quoteShell("tests" / "layout" / "region_rows_spilled.c.nif")
+         quoteShell("tests" / "native" / "layout" / "region_rows_spilled.c.nif")
     let flat = readFile(asmNif).splitWhitespace.join(" ")
     for kw in ["heapstart", "heapsize", "noinitstart", "noinitsize"]:
       for r in 0 .. 12:
@@ -2657,7 +2657,7 @@ proc cortexMLayoutTests() =
   # — that the stacks are seen to run into it. Were the region merely declared and
   # not reserved, this would assemble.
   block:
-    var t = readFile("tests" / "layout" / "mps2_noinit.nif")
+    var t = readFile("tests" / "native" / "layout" / "mps2_noinit.nif")
     t = t.replace("(noinit (bytes 256))", "(noinit (kilobytes 36))")
     writeFile(bad, t)
     let asmNif = workDir / "noinit_toobig.asm.nif"
@@ -2668,9 +2668,9 @@ proc cortexMLayoutTests() =
   # And naming the region when the file keeps nothing back is a question with no
   # answer, not a zero.
   execExpectFailure(quoteShell(arkham) & " -a:cortex_m --layout:" &
-                    quoteShell("tests" / "layout" / "mps2.nif") & " -o:" &
+                    quoteShell("tests" / "native" / "layout" / "mps2.nif") & " -o:" &
                     quoteShell(workDir / "x.asm.nif") & " " &
-                    quoteShell("tests" / "layout" / "noinit_probe.c.nif"),
+                    quoteShell("tests" / "native" / "layout" / "noinit_probe.c.nif"),
                     "keeps nothing back")
   inc passed
   echo passed, " / 5 Cortex-M layout-file tests successful"
@@ -2694,11 +2694,11 @@ proc cortexMMemMapTests() =
   if qemu.len == 0:
     echo cortexMQemu, " not found - skipping Cortex-M memory-map tests"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham_m" / "nimcache_m"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham_m" / "nimcache_m"
   createDir workDir
-  let src = "tests" / "arkham_m" / "global_data_init.c.nif"
+  let src = "tests" / "native" / "arkham_m" / "global_data_init.c.nif"
   let asmNif = workDir / "memmap.asm.nif"
   exec quoteShell(arkham) & " -a:cortex_m -o:" & quoteShell(asmNif) & " " &
        quoteShell(src)
@@ -2805,7 +2805,7 @@ proc cortexMMemMapTests() =
 
 
 const cortexMUnsupported: seq[string] = @[
-  # `tests/arkham/` — the FULL 64-bit corpus — is run against Cortex-M as well.
+  # `tests/native/arkham/` — the FULL 64-bit corpus — is run against Cortex-M as well.
   # These are the fixtures it cannot serve, each parked under the reason, so that
   # any OTHER failure is fatal and a fixture that starts working is reported.
   # Every one of them refuses BY NAME (a compile-time error from arkham or
@@ -2813,14 +2813,14 @@ const cortexMUnsupported: seq[string] = @[
 
   # ── memory size ─────────────────────────────────────────────────────────────
   # 2.4 MB arrays: nifasm refuses globals that reach the stack top of the
-  # mps2's 64 KB SRAM. `tests/arkham_m/emptyaconstr_{big,data}` are their
+  # mps2's 64 KB SRAM. `tests/native/arkham_m/emptyaconstr_{big,data}` are their
   # scaled-down twins, and run here.
   "emptyaconstr_big", "emptyaconstr_data",
 
   # ── float64 ─────────────────────────────────────────────────────────────────
   # Missing HARDWARE, not a missing feature: Cortex-M4F's FPv4-SP is single
   # precision and has no `.f64` instruction at all. `float32` works (M5) — see
-  # `tests/arkham_m/fp32_*` — and a double is refused rather than lowered through
+  # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
   # a softfloat library nobody asked for.
   "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
@@ -2829,7 +2829,7 @@ const cortexMUnsupported: seq[string] = @[
   "global_init_float", "noreturn_float_arg_cycle", "spill_produce_float",
   "store_forward", "uint_literal_to_float", "f32_literal_rounded",
   "div_dividend_staging",
-  # The stack-passed-float fixtures are double precision; `tests/arkham_m/p32_*`
+  # The stack-passed-float fixtures are double precision; `tests/native/arkham_m/p32_*`
   # are their single-precision, 32-bit-int twins, and run here.
   "float_stack_args", "float_stack_forward", "float_stack_indirect",
   "float_stack_mixed", "float_stack_param_addr", "stack_aggr_odd",
@@ -2875,7 +2875,7 @@ const cortexMUnsupported: seq[string] = @[
   # two exclusive pairs over the halves would be two claims rather than one atom,
   # so a 64-bit cell is refused BY NAME. The 8/16/32-bit atomics are lowered
   # (`ldrex`/`strex` bracketed by `dmb`): `atomic_subword_cas` runs here, and
-  # `tests/arkham_m/atomics` covers every row at 32 bits. The overflow-checked
+  # `tests/native/arkham_m/atomics` covers every row at 32 bits. The overflow-checked
   # 64-bit multiply wants `smulh`, which does not exist here.
   "atomic", "atomic2", "atomic_cas", "atomic_cas_regpressure",
   "intrinsic_inplace", "intrinsics", "intrinsics_x64",
@@ -2931,7 +2931,7 @@ const cortexMUnsupported: seq[string] = @[
 
   # The AArch64 `.assembler` fixture, for the same reason in the other
   # direction: its pins are `x0`/`x9`/`x19`, which this target does not have.
-  # The Cortex-M half of that mode is `tests/arkham_m/assembler_m`, whose pins
+  # The Cortex-M half of that mode is `tests/native/arkham_m/assembler_m`, whose pins
   # are `r0`..`r7` and which runs in the 32-bit corpus.
   "assembler_a64",
 
@@ -2951,9 +2951,9 @@ const cortexMUnsupported: seq[string] = @[
 ] & (if popcountThumbM: @[] else: @["popcount_intrinsic"])
 
 proc arkhamCortexM64Tests() =
-  ## The FULL `tests/arkham/` corpus — the 64-bit one — compiled for Cortex-M and
+  ## The FULL `tests/native/arkham/` corpus — the 64-bit one — compiled for Cortex-M and
   ## run under QEMU. This is what M4 (64-bit integers on a 32-bit target) is
-  ## measured by; `tests/arkham_m/` stays as the 32-bit-specific corpus.
+  ## measured by; `tests/native/arkham_m/` stays as the 32-bit-specific corpus.
   ##
   ## A fixture in `cortexMUnsupported` may fail; anything else may not, and a
   ## parked fixture that starts passing is reported so the list shrinks with the
@@ -2962,17 +2962,17 @@ proc arkhamCortexM64Tests() =
   if qemu.len == 0:
     echo cortexMQemu, " not found - skipping the arkham cortex-m 64-bit corpus"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
-  let workDir = "tests" / "arkham" / "nimcache_m"
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache_m"
   createDir workDir
   # Foreign helper modules first, so a cross-module fixture can auto-import them.
-  for file in walkFiles("tests" / "arkham" / "mod_*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let name = extractFilename(file)[0 ..< extractFilename(file).len - ".c.nif".len]
     discard execCmdEx(quoteShell(arkham) & " -a:cortex_m -o:" &
                       quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file))
   var total, passed, skipped = 0
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_"): continue        # foreign helper, not standalone
     if base.startsWith("err_"): continue        # must NOT compile
@@ -3017,8 +3017,8 @@ proc arkhamCortexMTests() =
   ## The Cortex-M end-to-end pass: Leng `.c.nif` → arkham → nifasm → firmware →
   ## QEMU, checking each fixture's exit code.
   ##
-  ## `tests/arkham_m/` is its OWN corpus, mechanically derived from
-  ## `tests/arkham/` with the 64-bit scalars rewritten to 32-bit. It has to be
+  ## `tests/native/arkham_m/` is its OWN corpus, mechanically derived from
+  ## `tests/native/arkham/` with the 64-bit scalars rewritten to 32-bit. It has to be
   ## separate: 206 of the 236 originals declare `(i 64)`, which on a 32-bit
   ## target needs the register-pair lowering that is milestone M4. The corpus
   ## grows as features land rather than carrying a skip list the size of itself.
@@ -3026,17 +3026,17 @@ proc arkhamCortexMTests() =
   if qemu.len == 0:
     echo cortexMQemu, " not found - skipping arkham Cortex-M tests"
     return
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasmExe = ("bin" / "nifasm").addFileExt(ExeExt)
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   var total = 0
   var passed = 0
-  for file in walkFiles("tests/arkham_m/*.c.nif"):
+  for file in walkFiles("tests/native/arkham_m/*.c.nif"):
     let stem = file.extractFilename.replace(".c.nif", "")
     if stem.startsWith("err_"): continue   # must NOT compile; see cortexMInterruptTests
-    let expectedCode = parseInt(readFile("tests" / "arkham_m" / (stem & ".exitcode")).strip())
+    let expectedCode = parseInt(readFile("tests" / "native" / "arkham_m" / (stem & ".exitcode")).strip())
     inc total
-    let asmFile = "tests" / "arkham_m" / (stem & ".asm.nif")
-    let exe = "tests" / "arkham_m" / (stem & ".elf")
+    let asmFile = "tests" / "native" / "arkham_m" / (stem & ".asm.nif")
+    let exe = "tests" / "native" / "arkham_m" / (stem & ".elf")
     let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:cortex_m -o:" &
                              quoteShell(asmFile) & " " & quoteShell(file))
     if ac != 0: quit "FAILURE arkham (cortex_m codegen) " & file & "\n" & ao
@@ -3058,7 +3058,7 @@ proc arkhamCortexMTests() =
     # number to report — but a fixture whose whole point is that something reached
     # the console (`semihost_writec` writes through `bkpt`) has nothing else to be
     # judged on. Optional, so the other 128 fixtures need no empty file.
-    let outFile = "tests" / "arkham_m" / (stem & ".output")
+    let outFile = "tests" / "native" / "arkham_m" / (stem & ".output")
     if fileExists(outFile):
       let expectedOut = readFile(outFile).strip
       if po.strip != expectedOut:
@@ -3131,7 +3131,7 @@ when (defined(linux) and defined(amd64)) or (defined(macosx) and defined(arm64))
 # arkham is told `-a:x64` or `-a:linux_arm64` and the expectation is an error
 # message — so they need the target, not a host that runs it.
 when defined(linux):
-  arkhamRejectionTests(("bin" / "arkham").addFileExt(ExeExt))
+  arkhamRejectionTests(("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt))
   # Codegen-only like the rejections above: asserts the flag fold FIRED, which
   # the downcount run's exit code cannot show.
   arkhamFlagFuseTests()
@@ -3188,20 +3188,20 @@ const arkhamDarwinAssembleKnown: seq[string] = @[
   "eh_onerr", "bintrin",
 ] & (if popcountA64: @[] else: @["popcount_intrinsic"])
 proc arkhamDarwinAssembleTests() =
-  let arkham = ("bin" / "arkham").addFileExt(ExeExt)
-  let nifasm = ("bin" / "nifasm").addFileExt(ExeExt)
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
   # Its own nimcache: the cross-module fixtures auto-import `mod_*.asm.nif` from
   # here, and the other passes leave theirs built for other targets.
-  let workDir = "tests" / "arkham" / "nimcache_darwin"
+  let workDir = "tests" / "native" / "arkham" / "nimcache_darwin"
   createDir workDir
-  for file in walkFiles("tests" / "arkham" / "mod_*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let base = extractFilename(file)
     let name = base[0 ..< base.len - ".c.nif".len]
     exec quoteShell(arkham) & " -a:arm64 -o:" &
          quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file)
   var total, passed, expectedFail = 0
   var newFailures: seq[string] = @[]
-  for file in walkFiles("tests" / "arkham" / "*.c.nif"):
+  for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_") or base.startsWith("err_"): continue
     let name = base[0 ..< base.len - ".c.nif".len]
@@ -3267,11 +3267,11 @@ when defined(linux) and defined(arm64):
 when defined(linux):
   if requiredExe("qemu-aarch64", "the a64 stress and slot-base-free passes").len > 0:
     let (sbfOut, sbfCode) = runProgram(findExe("qemu-aarch64"),
-                                       ["tests" / "a64_slot_base_free"])
+                                       ["tests" / "native" / "a64_slot_base_free"])
     if sbfCode != 0:
       quit "FAILURE a64_slot_base_free: exit " & $sbfCode & "\n" & sbfOut
     echo "1 / 1 a64 base-free slot addressing tests successful"
-    let (fsOut, fsCode) = runProgram(findExe("qemu-aarch64"), ["tests" / "a64_float_sig"])
+    let (fsOut, fsCode) = runProgram(findExe("qemu-aarch64"), ["tests" / "native" / "a64_float_sig"])
     if fsCode != 0:
       quit "FAILURE a64_float_sig: exit " & $fsCode & "\n" & fsOut
     echo "1 / 1 a64 float-signature tests successful"

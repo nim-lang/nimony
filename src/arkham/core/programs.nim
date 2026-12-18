@@ -21,7 +21,7 @@
 import std / [tables, assertions, sets, syncio]
 import nifcore, nifcdecl, nifcoreparse
 import asmslots, nifmodules
-import "../../../../nimony/src/lib" / [symparser, nifreader, intrinsics]
+import "../../lib" / [symparser, nifreader, intrinsics]
 export intrinsics
 
 include compat2   # getOrQuit on host Nim

@@ -16,7 +16,7 @@
 ## looks. CI installs node, and the tester turns its absence into a failure
 ## there (see `webTests`).
 
-import std / [os, osproc, strutils, sequtils]
+import std / [syncio, assertions, os, osproc, strutils, sequtils]
 import wasmenc
 
 proc uleb(x: uint32): seq[byte] =

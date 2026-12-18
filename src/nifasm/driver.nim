@@ -21,7 +21,7 @@
 
 import std / [tables, sets, os, syncio]
 import nifcore, nifcoreparse, nifmodules
-import "../../../nimony/src/lib" / [nifreader]
+import "../lib" / [nifreader]
 import core / [context, sem, cursors, typesem, modules, 
                tags, model, tagconv, decls, tagpool, stackslots, relocs,
                buffers, gvarlayout]

@@ -33,7 +33,7 @@ import std / [tables, sets, strutils, assertions, algorithm]
 import nifcore, nifcdecl, symparser
 import webnif, diag
 import "../arkham/core" / [asmslots, programs, typenav, typeutil, constdata]
-from "../../../nimony/src/nimony" / builtintypes import StringName
+from "../nimony" / builtintypes import StringName
 
 include compat2   # getOrQuit on host Nim
 

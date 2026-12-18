@@ -5078,7 +5078,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
 ## 32-bit type (`nifconfig.nim` takes `bits` from the CPU table). NOTHING here
 ## is on the path of ordinary integer code: this file serves values declared
 ## explicitly 64-bit, which is why `isWideSlot` asks about a SIZE and never
-## about a type's name. The `tests/arkham/` corpus is misleading on the point —
+## about a type's name. The `tests/native/arkham/` corpus is misleading on the point —
 ## it was authored for x86-64 and AArch64, where `int` WAS 64 bits, so every
 ## `int` in it arrives here as `(i 64)`. That makes it a good stress test and a
 ## bad model of a firmware image.

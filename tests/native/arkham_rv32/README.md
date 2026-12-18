@@ -1,6 +1,6 @@
 # The RV32 codegen pass
 
-The POSITIVE fixtures live in **`tests/arkham_m/`** — the Cortex-M corpus — because
+The POSITIVE fixtures live in **`tests/native/arkham_m/`** — the Cortex-M corpus — because
 the two targets are the same shape (32-bit word, `BlockFrame`, bare metal,
 semihosting exit) and a second copy of 130 fixtures would drift from the first
 rather than test anything the first does not.
@@ -132,14 +132,14 @@ which is exactly this fixture and nothing in the corpus before it.
 
 ## Rejections, checked by message
 
-`rv32RejectionTests` runs eleven. Four are `tests/arkham_m/err_*` fixtures judged
+`rv32RejectionTests` runs eleven. Four are `tests/native/arkham_m/err_*` fixtures judged
 by what RV32 says: the volatile-width rule (identical wording to Cortex-M's — the
 rule is the ROW's, not the target's), a foreign register spelling, and the two
 interrupt fixtures, which on this target cover `rejectForRv32` rather than what
 they cover on Cortex-M.
 
 The other seven are RV32-native, in this directory. They exist because the four
-`err_asm_*` fixtures of `tests/arkham_m/` pin Cortex-M register NAMES, so on RV32
+`err_asm_*` fixtures of `tests/native/arkham_m/` pin Cortex-M register NAMES, so on RV32
 they are refused by the first arm of the cascade — "`r0` is not a RV32
 general-purpose register" — and never reach the rule they were written to test. A
 fixture that fails for the wrong reason is worse than no fixture: it reports green.

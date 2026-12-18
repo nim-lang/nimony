@@ -156,7 +156,7 @@ template forEachVolatileTempCand(g: var CodeGen; r, body: untyped) {.untyped.} =
     # R11, the staging bridge, is NOT here — TRIED AND REVERTED. Adding it last (only
     # where the alternative is a callee-saved push and pop) looks free, because
     # `pickStagingScratch` has a callee-saved totality backstop of its own. It is not:
-    # `tests/arkham/addr_chain_depth` then dies with "no staging register available
+    # `tests/native/arkham/addr_chain_depth` then dies with "no staging register available
     # for a late memory-load address in proc chain.0", because that backstop asks
     # `regFreeForTemp`, which refuses every callee-saved register via `regHoldsHome`.
     # So the union blocks the temp pool AND the staging fallback; R11 only becomes

@@ -287,10 +287,10 @@ genuinely *are* three independent programs, gets the full `x64/ arm64/ thumb/`.
 | what | change |
 |---|---|
 | `src/nifasm/nim.cfg` | unchanged — Nim reads the config beside the *project file* (`src/nifasm/nifasm.nim`), so it still covers every module under it |
-| `tests/nim.cfg` | unchanged |
-| `tests/tester.nim:9` | `import "../src/nifasm/arm64"` → `.../arm64/encoder` |
-| `tests/tester.nim:10` | `import "../src/nifasm/buffers"` → `.../core/buffers` |
-| `tests/thumb2_selftest.nim:12-15` | `thumb2` → `thumb/encoder`; `buffers`, `relocs` → `core/…`; `elf32` → `image/elf32` |
+| `tests/native/nim.cfg` | unchanged |
+| `tests/native/tester.nim:9` | `import "../src/nifasm/arm64"` → `.../arm64/encoder` |
+| `tests/native/tester.nim:10` | `import "../src/nifasm/buffers"` → `.../core/buffers` |
+| `tests/native/thumb2_selftest.nim:12-15` | `thumb2` → `thumb/encoder`; `buffers`, `relocs` → `core/…`; `elf32` → `image/elf32` |
 | `tools/gen_instructions.nim:208-210` | writes `src/nifasm/tags.nim` / `model.nim` → `src/nifasm/core/…` |
 | `src/arkham/core/layout.nim` | `import "../nifasm" / [model, tagconv, tagpool, tags]` → `import "../../nifasm/core" / [model, tagconv, tagpool, tags]` |
 | `src/arkham/core/asmbuf.nim` | `import model`, `import tagpool` → `import "../../nifasm/core" / [model, tagpool]` |
@@ -307,19 +307,19 @@ that, and it comes **before** the first move:
 
 `tools/refactor_gate.sh`
 1. builds `bin/arkham` and `bin/nifasm`;
-2. runs every `tests/*.nif` fixture and every arkham corpus input through the
+2. runs every `tests/native/*.nif` fixture and every arkham corpus input through the
    full pipeline;
 3. writes `sha256` of every produced `.asm.nif` and every produced image to
    `refgate.sums`, sorted.
 
 `refgate.sums` is captured once on `master` and compared after every stage.
 Any difference fails the stage — a pure code move has no licence to produce a
-different byte. `tests/tester` (including the `-d:arkhamStress` pass) runs on
+different byte. `tests/native/tester` (including the `-d:arkhamStress` pass) runs on
 top of that, unchanged.
 
 ## 10. Stages
 
-Each stage is: move, build, `refactor_gate.sh` clean, `tests/tester` green,
+Each stage is: move, build, `refactor_gate.sh` clean, `tests/native/tester` green,
 commit. Never more than one file's worth of motion per commit.
 
 | # | stage | leaves behind |
@@ -425,7 +425,7 @@ compared clean against the S0 baseline before it was committed.
 
 Every stage was gated by `tools/refactor_gate.sh`: 2457 artifacts (2052 image
 hashes + 405 diagnostics) and 740 `--listing` files, byte-identical to the
-pre-refactor build at every single commit. `tests/tester` was green at each
+pre-refactor build at every single commit. `tests/native/tester` was green at each
 stage that changed enough to be worth a full run.
 
 ```

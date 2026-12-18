@@ -458,7 +458,7 @@ proc elfImage(code: seq[byte]; entry: int): seq[byte] =
 proc main =
   if paramCount() < 1:
     quit "usage: avr_probe <out.elf> [exit-code]\n" &
-         "  then: bin/avrtest -q -mmcu=avr5 -s 32k <out.elf>"
+         "  then: tests/native/bin/avrtest -q -mmcu=avr5 -s 32k <out.elf>"
   let outFile = paramStr(1)
   let exitCode = if paramCount() >= 2: parseInt(paramStr(2)) else: 42
   let (code, checks) = buildImage(exitCode)

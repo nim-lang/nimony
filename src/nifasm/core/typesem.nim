@@ -22,8 +22,8 @@ when defined(nimony):
 
 import std / [tables, sets, assertions]
 import nifcore, nifmodules
-import "../../../../nimony/src/lib" / foreignmodules   # `hasDecl` on a lazily-opened module
-import "../../../../nimony/src/lib" / symparser
+import "../../lib" / foreignmodules   # `hasDecl` on a lazily-opened module
+import "../../lib" / symparser
 import sem, context, diagnostics, cursors, modules
 import tags, model, tagconv, tagpool, decls, stackslots
 from "../image/tracetable" import TlsSelfSlotBytes  # the reserved slot 0

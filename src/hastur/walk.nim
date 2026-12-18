@@ -27,7 +27,7 @@ const CoveredByBuildAll = ["nimony", "nifler", "nifler2", "lengc",
                            "shoggoth", "niflink", "nifmake", "validator",
                            "dagon", "pnak"]
   ## `build <x>` targets that `build all` always builds (arkham and nifasm only
-  ## when `../nativenif` is there, so they are not listed).
+  ## on a 64-bit host, so they are not listed).
 
 proc runSetupHastur*(dir: string) =
   ## Prep step for a built-in-runner directory: run each line of

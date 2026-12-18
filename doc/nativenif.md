@@ -3,7 +3,7 @@
 `nativenif` is a toolchain to translate NIF code directly to machine code. No external tools are required, the system ships with an assembler and linker. Much complexity is avoided as the system is not based on ELF and DWARF but instead exploits NIF's many benefits.
 
 The input language is **Leng**, the mid-level NIF dialect nimony compiles to
-(nimony's [doc/leng-spec.md](https://github.com/nim-lang/nimony/blob/master/doc/leng-spec.md)).
+([doc/internals/leng-spec.md](internals/leng-spec.md)).
 
 ## The two stages
 

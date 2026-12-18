@@ -21,7 +21,7 @@
 when defined(nimony):
   {.feature: "assumeSync".}  # single-threaded tool state
 
-import std / [syncio]
+import std / [syncio, formatfloat]
 import nifcore, nifcoreparse   # `toString`: the offending subtree, rendered
 import sem
 

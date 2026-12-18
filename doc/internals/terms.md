@@ -286,7 +286,7 @@ address, read and written a word at a time. There are no register pairs.
 
 ## Testing
 
-**corpus** — `tests/arkham/*.c.nif` and `tests/arkham_m/*.c.nif`, each with an
+**corpus** — `tests/native/arkham/*.c.nif` and `tests/native/arkham_m/*.c.nif`, each with an
 expected exit code and output.
 
 **gate** — `tools/refactor_gate.sh`. Drives the whole corpus through both tools

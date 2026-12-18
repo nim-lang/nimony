@@ -27,7 +27,7 @@ Status: **M0–M4d complete.**
 pairs or frame slots, 16-bit arithmetic and logic, the multiply, shifts by a
 constant, comparisons both as values and as branches, `if`/`while`/`break`,
 calls with up to four register arguments, and recursion. Eight fixtures in
-`tests/arkham_avr`, checked by `.exitcode` like every other corpus, including one
+`tests/native/arkham_avr`, checked by `.exitcode` like every other corpus, including one
 with twelve live locals — more than the seven callee-saved pairs, so the
 allocator spills and every access goes through `Y+q`.
 
@@ -80,7 +80,7 @@ allocator.
 
 The spine: the program walk, the proc signature, the ABI clobber list emitted at
 the signature, and the entry proc's exit path. A proc whose body is `ret <const>`
-compiles, assembles and runs — `tests/arkham_avr`, two fixtures with `.exitcode`
+compiles, assembles and runs — `tests/native/arkham_avr`, two fixtures with `.exitcode`
 files, driven exactly like every other target's corpus.
 
 Everything else is refused BY NAME with the milestone that covers it, and
@@ -97,7 +97,7 @@ status.
 
 `src/nifasm/avr/` — `regs.nim`, `operands.nim`, `instr.nim` — assembles
 hand-written AVR asm-NIF into a firmware image that runs under AVRtest and exits
-with a value it computed. Six fixtures in `tests/tester`: the ALU, an `ite`, a
+with a value it computed. Six fixtures in `tests/native/tester`: the ALU, an `ite`, a
 `loop` closed by a forward `beq`, a frame with a slot addressed through Y, a
 proc call with register arguments, and a `hello` that prints.
 
@@ -406,12 +406,12 @@ target's signature hazard, and their reach is short enough to matter:
 | `rkAvrJmp` / `rkAvrCall` | two words, absolute | all of flash |
 | `rkAvrLdiAddr` | an `ldi` pair carrying a data address | none |
 
-`tests/avr_selftest.nim` builds one image that computes 59 expressions and exits
+`tests/native/avr_selftest.nim` builds one image that computes 59 expressions and exits
 with the index of the first wrong one. It then rebuilds that image 59 more times
 with one check's *expected* value corrupted each time, and requires every one of
 those runs to fail with exactly that index — so a check whose emitter writes no
 bytes, or which compares against a value the harness itself left in the pair,
-cannot pass quietly. `tests/tester` runs the whole sweep.
+cannot pass quietly. `tests/native/tester` runs the whole sweep.
 
 It has already earned its keep. `ld rd, Z` was encoded on the 0x9000 opcode,
 where the plain `ld` exists only for X; on Y and Z it is the `q = 0` case of

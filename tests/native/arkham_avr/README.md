@@ -1,4 +1,4 @@
-# `tests/arkham_avr` — the AVR Leng corpus
+# `tests/native/arkham_avr` — the AVR Leng corpus
 
 Each fixture compiles with `arkham -a:avr`, assembles with `nifasm`, and runs
 under AVRtest with the exit code in its `.exitcode` file.

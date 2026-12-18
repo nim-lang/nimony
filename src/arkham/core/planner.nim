@@ -88,7 +88,7 @@ let copyInheritDisabled = existsEnv("ARKHAM_NO_COPYINHERIT")
   ## measurement toggle: `ARKHAM_NO_COPYINHERIT=1` disables same-width cast/copy home
   ## inheritance (`allocVarDecl`), so the eliminated reg→reg moves can be A/B compared.
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
-import "../../../../nimony/src/lib" / intrinsics
+import "../../lib" / intrinsics
 import abi
 from stress import envInt
 export abi         # CallPlan / planCall / ParamPlace: the one ABI classifier the
@@ -547,7 +547,7 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
       # What it does change is which pool is left over for the EMITTER's scratch: a
       # call-free local now sits in x9–x13, where `pickTempReg` looks first, instead of
       # in x19+, which it reaches only as a fallback. Under `k=3` stress that is enough
-      # to turn `tests/arkham/atomic_cas_regpressure` from "one local spilled, the CAS
+      # to turn `tests/native/arkham/atomic_cas_regpressure` from "one local spilled, the CAS
       # got its third operand register" into the emitter's documented out-of-registers
       # assert — a totality gap (see `arkhamStressA64Known`), never a wrong answer.
       r = takeReg(b.plan.sealed, b.freeVol, b.md.intLocalTempRegs)

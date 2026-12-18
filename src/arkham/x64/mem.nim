@@ -315,7 +315,7 @@ proc emTvarAddr*(g: var CodeGen; dest: Reg; name: SymId) =
     #     (cmp `tmp88.0 (nil))               ← "requires compatible types"
     # which is the shape `std/cmdline.paramStr` has on Windows (`ownArgv
     # {.threadvar.}: seq[string]`) — so every `nimony n -d:release` build that
-    # reached it died, `tests/boot` included.
+    # reached it died, `tests/native/boot` included.
     #
     # All three rebinds are naming directives: zero machine code.
     let heldTemp = g.rb.isBoundTemp(dest)

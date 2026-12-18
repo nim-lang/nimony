@@ -30,6 +30,6 @@ kernel-specific is the OS module's, in Nimony:
 * **No externs.** An `importc` proc is refused by arkham: there is no libc and
   no dynamic linker to bind it to.
 
-The tester's fixture (`tests/arkham/freestanding/`) is its own OS module for
+The tester's fixture (`tests/native/arkham/freestanding/`) is its own OS module for
 Linux — `arch_prctl` and `exit_group` — so the image runs on the host, at
 1 TiB, and its exit code is a thread-local's value.

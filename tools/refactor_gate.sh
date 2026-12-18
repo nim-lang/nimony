@@ -25,12 +25,12 @@ cd "$root"
 
 out=${1:-refgate.sums}
 work=nimcache/refgate
-arkham=bin/arkham
-nifasm=bin/nifasm
+arkham=tests/native/bin/arkham
+nifasm=tests/native/bin/nifasm
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  nim c --hints:off src/arkham/arkham.nim >/dev/null || exit 1
-  nim c --hints:off -o:bin/nifasm src/nifasm/nifasm.nim >/dev/null || exit 1
+  nim c --hints:off -o:tests/native/bin/arkham src/arkham/arkham.nim >/dev/null || exit 1
+  nim c --hints:off -o:tests/native/bin/nifasm src/nifasm/nifasm.nim >/dev/null || exit 1
 fi
 
 rm -rf "$work"
@@ -86,19 +86,19 @@ run_corpus() { # <srcdir> <arch> [extra arkham flags]
   rm -f "$log"
 }
 
-run_corpus tests/arkham x64
-run_corpus tests/arkham win_x64
-run_corpus tests/arkham arm64
-run_corpus tests/arkham linux_arm64
-run_corpus tests/arkham cortex_m
-run_corpus tests/arkham_m cortex_m
+run_corpus tests/native/arkham x64
+run_corpus tests/native/arkham win_x64
+run_corpus tests/native/arkham arm64
+run_corpus tests/native/arkham linux_arm64
+run_corpus tests/native/arkham cortex_m
+run_corpus tests/native/arkham_m cortex_m
 
 # The hand-written asm-NIF fixtures go straight through nifasm. They live beside
-# each other in `tests/`, which is also where their cross-module imports resolve,
+# each other in `tests/native/`, which is also where their cross-module imports resolve,
 # so they are assembled in place with the output parked under $work.
 mkdir -p "$work/asmnif"
 log=$(mktemp)
-for f in tests/*.nif; do
+for f in tests/native/*.nif; do
   name=$(basename "$f" .nif)
   img="$work/asmnif/$name.img"
   "$nifasm" -o:"$img" "$f" > "$log" 2>&1
@@ -106,7 +106,7 @@ for f in tests/*.nif; do
 done
 rm -f "$log"
 
-for f in tests/*.nif; do
+for f in tests/native/*.nif; do
   name=$(basename "$f" .nif)
   "$nifasm" --listing:"$work/asmnif/$name.lst" -o:"$work/asmnif/$name.limg" "$f" \
       > /dev/null 2>&1 && [ -f "$work/asmnif/$name.lst" ] && \

@@ -1,6 +1,6 @@
-# `tests/arkham_m` — the Cortex-M Leng corpus
+# `tests/native/arkham_m` — the Cortex-M Leng corpus
 
-Mechanically derived from `tests/arkham/` by rewriting `(i 64)`/`(u 64)` to
+Mechanically derived from `tests/native/arkham/` by rewriting `(i 64)`/`(u 64)` to
 32-bit, then filtered to what actually passes. Each fixture compiles with
 `arkham -a:cortex_m`, assembles with `nifasm`, and runs under QEMU with the
 exit code in its `.exitcode` file.

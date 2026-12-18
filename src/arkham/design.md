@@ -147,7 +147,7 @@ straight into the result register, so it is taken only when the address HAS a
 computed part (`lvalHasComputedPart`). Applied unconditionally it made a plain
 `(dot <global> f)` load — which has no recursion to protect — want two registers
 where one suffices, and that was a measured out-of-registers failure, not a
-hypothetical. `tests/arkham/addr_chain_depth` is the fixture; it passes at
+hypothetical. `tests/native/arkham/addr_chain_depth` is the fixture; it passes at
 `ARKHAM_STRESS=2` at chain depth 5 and at depth 10.
 
 **On x86-64, only one of the two is guaranteed.** R11 is reserved; the second is
@@ -166,7 +166,7 @@ not a decision to take from the register file's shape.
 **The measurement is now made, and it says do not buy it.** `core/bridges` runs on
 x86-64 too, so every step declares its demand here as well, and
 `tightCompositions` counts the ones that declare more than the single guaranteed
-register. Over `tests/arkham`, unstressed:
+register. Over `tests/native/arkham`, unstressed:
 
 | | x86-64 | AArch64 |
 |---|---|---|
@@ -273,7 +273,7 @@ three a bound is the reason it does not move:
 > under.
 
 That is testable, and it holds. `-d:arkhamBridgeDbg` reports the peak count of
-DISTINCT bound bridges per proc. Over `tests/arkham_m` the peak is exactly 3 on
+DISTINCT bound bridges per proc. Over `tests/native/arkham_m` the peak is exactly 3 on
 all three RISC targets, and it does not move between `ARKHAM_STRESS=1` and
 unstressed — starving the allocator from eight registers to one changes how OFTEN
 a bridge is taken (129 procs need none unstressed, 116 at k=1) and never how many
@@ -387,7 +387,7 @@ and **worst case** (the full declaration free, a COUNT: `tightCompositions`).
 
 That count is the work queue for I3, and declaring the demands shrank it from "we
 have not found an input that breaks it" to a single named place: over
-`tests/arkham` × `tests/arkham_m` × `ARKHAM_STRESS=1..8` on all three RISC targets,
+`tests/native/arkham` × `tests/native/arkham_m` × `ARKHAM_STRESS=1..8` on all three RISC targets,
 it was reached **four times, in one proc — `chain.0` of `addr_chain_depth`, on
 AArch64, only under stress**. Peak live there stayed 2, so the second bridge was
 never actually wanted; the composition was unproven rather than broken. That
@@ -484,7 +484,7 @@ describes a machine below what the emitter claims: one temp in the pool and one
 step that may hold two. `array2d` reaches it. That is a demand statement, not a
 finding — the same thing `StagingFloor` says about `k=1` on x86-64 — and the floor
 is now named: the pools must offer at least `EmitterBridgeDemand` registers, so
-`rv32StressLevel` (`tests/tester.nim`) is 2. Verified at k=2,3,4,6,8 and unstressed, 122/122 at every one.
+`rv32StressLevel` (`tests/native/tester.nim`) is 2. Verified at k=2,3,4,6,8 and unstressed, 122/122 at every one.
 
 **Not spendable on either Arm target — and the reasons are different.** The guess
 was that Cortex-M's `r8` would go the same way as RV32's `t3`, and it would matter
@@ -603,7 +603,7 @@ expression evaluator:
 ## Testing the pool-dry arms
 
 Everything above has a *pool-dry* arm — produce-into-memory, the staging chain,
-survivor parking, `mintSpillName` — and the `tests/arkham` fixtures are too small
+survivor parking, `mintSpillName` — and the `tests/native/arkham` fixtures are too small
 to take any of them. `-d:arkhamStress` reaches that regime without bigger
 fixtures: `ARKHAM_STRESS=k` keeps only the first `k` registers of each allocatable
 pool (`src/arkham/stress.nim`), so the *same* corpus runs against a starved

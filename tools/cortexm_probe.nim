@@ -20,7 +20,7 @@
 ##     and SYS_EXIT_EXTENDED carrying an exit STATUS (plain SYS_EXIT cannot —
 ##     on 32-bit its r1 is the reason code itself, not a pointer to a block)
 ##   * that QEMU forwards that status as its own process exit status, which is
-##     what lets `tests/arkham/*.exitcode` fixtures work unchanged
+##     what lets `tests/native/arkham/*.exitcode` fixtures work unchanged
 ##
 ## Build & run:
 ##   nim c -o:bin/cortexm_probe tools/cortexm_probe.nim

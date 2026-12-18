@@ -31,7 +31,7 @@ import nifcore
 import nifcdecl
 import asmslots
 import programs                          # the block-memory rows' operand helpers
-import "../../../../nimony/src/lib" / intrinsics
+import "../../lib" / intrinsics
 
 include compat2   # getOrQuit on host Nim
 

@@ -143,7 +143,7 @@ side, re-check the other.
 ### Why the bug slipped through validation (2026-09-10)
 
 The census was run with a `-d:arkhamPartialDbg`-style hook in the four call sites,
-over the 495-file `tests/arkham` corpus and 3,325 `.c.nif` files from every nimony
+over the 495-file `tests/native/arkham` corpus and 3,325 `.c.nif` files from every nimony
 `nimcache*`:
 
 - The **test corpus** hit the partial-from-address path in **zero** files before
@@ -239,7 +239,7 @@ it should:
 | `noAvoid` | a pool park may sit in a register the call claims | `SourcesIntact` — an early move lands on it |
 | `noBound` | a pool park ignores what a register holds | `SourcesIntact` |
 | `noLaterClob` | an early move ignores later arguments' clobbers | `LoadedIntact` |
-| `noReads` | an early move ignores other arguments' reads — the diverging-call clobber (`tests/arkham/noreturn_arg_clobber`, `noreturn_pair_arg_clobber`) | `SourcesIntact` |
+| `noReads` | an early move ignores other arguments' reads — the diverging-call clobber (`tests/native/arkham/noreturn_arg_clobber`, `noreturn_pair_arg_clobber`) | `SourcesIntact` |
 | `noExposure` | a source a later argument destroys is not parked | `SourcesIntact` |
 | `noOrder` | the resolver loads a move another remaining move still reads | `SourcesIntact` |
 | `stashBound` | a stash ignores what a register holds | `SourcesIntact` |

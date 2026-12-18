@@ -19,10 +19,10 @@
 ## make calls.
 
 import std / [os, strutils]
-import "../src/nifasm/rv32/encoder"
-import "../src/nifasm/core/buffers"
-import "../src/nifasm/core/relocs"
-import "../src/nifasm/image/elf32"
+import "../../src/nifasm/rv32/encoder"
+import "../../src/nifasm/core/buffers"
+import "../../src/nifasm/core/relocs"
+import "../../src/nifasm/image/elf32"
 
 type Check = object
   name: string

@@ -17,7 +17,7 @@ import std / [tables, sets, assertions, algorithm]
 
 import nifcore, nifcdecl
 import asmslots, machinedesc, analyser, planner, programs, abi
-import "../../../../nimony/src/lib" / intrinsics
+import "../../lib" / intrinsics
 import regbind, context
 
 

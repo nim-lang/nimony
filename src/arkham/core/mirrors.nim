@@ -127,7 +127,7 @@ proc takeForwarded*(g: var CodeGen; home: Location): Location =
   ## a way worth naming, because it looks right: the consumer holds the location,
   ## evaluates the OTHER operand, that evaluation legitimately takes the (free!)
   ## mirror register, and the held location now names a different value.
-  ## `tests/arkham/float_special_values` compared a constant with itself.
+  ## `tests/native/arkham/float_special_values` compared a constant with itself.
   result = home
   if home.kind != NamedStack or forwardingOff: return
   if g.plan.callerSaveActive.len > 0: return

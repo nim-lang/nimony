@@ -18,7 +18,7 @@ The fixtures still run as ordinary tests in `hastur all` (unchecked output, but 
 compile and a clean exit), which is free stdlib coverage on the C backend.
 
 The directory is named after `ithaqua`, the wasm code generator this corpus was
-written against. That tool is gone: `../nativenif/src/web` is now one code
+written against. That tool is gone: `src/web` is now one code
 generator with two renderers, and `jorogumo w` is what `nimony w` runs. The
 corpus is unchanged — it never named the tool, only the pipeline.
 

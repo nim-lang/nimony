@@ -18,10 +18,10 @@
 ##   bin/avrtest -q -mmcu=avr5 -s 32k tests/avr_selftest.elf ; echo $?
 
 import std / [os, strutils]
-import "../src/nifasm/avr/encoder"
-import "../src/nifasm/core/buffers"
-import "../src/nifasm/core/relocs"
-import "../src/nifasm/image/elf32"
+import "../../src/nifasm/avr/encoder"
+import "../../src/nifasm/core/buffers"
+import "../../src/nifasm/core/relocs"
+import "../../src/nifasm/image/elf32"
 
 const
   RamEnd = 0x08FF     ## last SRAM byte on an ATmega328P-class part
@@ -413,7 +413,7 @@ when isMainModule:
   # a run must then fail with exactly N. Without it a check that silently
   # computes nothing — an emitter that writes no bytes, a comparison against a
   # value the harness itself happened to leave in the pair — passes and says so.
-  # `tests/tester` sweeps all of them.
+  # `tests/native/tester` sweeps all of them.
   if paramCount() >= 2 and paramStr(2).startsWith("--mutate:"):
     let m = parseInt(paramStr(2)[9 .. ^1])
     if m < 1 or m > checks.len:
