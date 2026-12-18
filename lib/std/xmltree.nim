@@ -963,9 +963,8 @@ macro `<>`*(x: untyped): untyped =
       else:
         elements.add(x[i])
       inc i
-    var args = @[newStrLitNode(x[0].strVal), elements]
+    result = newCall("newXmlTree", newStrLitNode(x[0].strVal), elements)
     if attrs.len > 0:
-      args.add(newCall("toXmlAttributes", [attrs]))
-    result = newCall("newXmlTree", args)
+      result.add(newCall("toXmlAttributes", attrs))
   else:
-    result = newCall("newXmlTree", [newStrLitNode(x.strVal)])
+    result = newCall("newXmlTree", newStrLitNode(x.strVal))

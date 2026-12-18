@@ -3005,15 +3005,13 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
-    # `[]` or `@[]` the converter retry turned into an `openArray`
-    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
-    if wholeSlot or emptyArray:
+    if wholeSlot:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      if wholeSlot: linearMatch m, fElem, aElem
+      linearMatch m, fElem, aElem
       if not m.err:
         if not slotIsEmpty(m):
           m.error(InvalidMatch, f, arg.typ)
@@ -3031,8 +3029,8 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
     elif not m.err and m.slotLastArg and slotIsEmpty(m) and
         isArrayOrSeqType(argTyp, aElem):
       # the slot's only argument, an array or seq of its element type, is no
-      # element even of a generic `varargs[T]`: it fills the slot as the
-      # `openArray` the converter retry in `resolveOverloads` makes of it
+      # element even of a generic `varargs[T]`; converters do not apply to a
+      # `varargs` slot, so it is a mismatch (`toOpenArray` passes it whole)
       var fElem = elem
       let argsSave = m.args.len
       linearMatch m, fElem, aElem
