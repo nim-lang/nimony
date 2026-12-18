@@ -309,10 +309,28 @@ const trampolineSteps {.intdefine.} = 64
 
 var idleSleepUs {.threadvar.}: int
 
+proc napMicros(us: int) =
+  ## Sleeps for about `us` microseconds (Windows: whole milliseconds, at least
+  ## one). The heap is offline meanwhile, so a collection need not wait for us.
+  when declared(heapOffline):
+    heapOffline()
+  when defined(windows):
+    sleep(max(1, us div 1000).uint32)
+  else:
+    var ts = Timespec(tv_sec: Time(us div 1_000_000),
+                       tv_nsec: clong((us mod 1_000_000) * 1_000))
+    var rem = Timespec()
+    discard nanosleep(ts, rem)
+  when declared(heapOnline):
+    heapOnline()
+
 proc workCycle(stripe: int): bool =
   ## One turn of a worker: run the queued tasks, drive this thread's I/O lane,
   ## and nap when neither had anything. Answers whether tasks ran.
   if idleSleepUs == 0: idleSleepUs = 1
+  # 0. Collect this thread's heap if a collection asked for it (`collectHeaps`).
+  when declared(heapSafepoint):
+    heapSafepoint()
   # 1. Bulk-drain tasks: probe the stripes from this one, for locality.
   #    Trampolines each continuation, re-submitting any that yield more work.
   result = drainOnce(stripe)
@@ -331,13 +349,7 @@ proc workCycle(stripe: int): bool =
     # one; a flat 1ms sleep makes the worker miss that batch and the merge pays
     # the whole millisecond. The doubling means a genuinely idle pool still
     # reaches the 1ms nap after a handful of short waits.
-    when defined(windows):
-      sleep(max(1, idleSleepUs div 1000).uint32)
-    else:
-      var ts = Timespec(tv_sec: Time(idleSleepUs div 1_000_000),
-                         tv_nsec: clong((idleSleepUs mod 1_000_000) * 1_000))
-      var rem = Timespec()
-      discard nanosleep(ts, rem)
+    napMicros(idleSleepUs)
     idleSleepUs = min(idleSleepUs * 2, 1000)
   else:
     idleSleepUs = 1
@@ -371,6 +383,28 @@ proc workerLoop(arg: pointer) {.nimcall.} =
         idleTicks = 0
         sinceCollect = 0
         miCollect(true)
+
+# --- Heap collection ---
+
+when declared(requestHeapCollect):
+  proc collectHeaps*(timeoutMs = 1000): bool =
+    ## Makes every thread's heap take in the blocks other threads freed into
+    ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
+    ## process's live heap and `getOccupiedMem` on any thread is exact.
+    ##
+    ## Pool workers collect their own heaps between tasks; idle ones, exited
+    ## threads and threads waiting in `join` have theirs collected by the
+    ## caller. Any
+    ## other running thread must pass a `heapSafepoint`. Answers false if
+    ## some heap was still not collected after `timeoutMs` (negative: no
+    ## limit), which is what a thread that never does stalls.
+    let ticket = requestHeapCollect()
+    var waitedUs = 0
+    result = heapCollectDone(ticket)
+    while not result and (timeoutMs < 0 or waitedUs < timeoutMs * 1000):
+      napMicros(50)
+      inc waitedUs, 50
+      result = heapCollectDone(ticket)
 
 # --- Lifecycle ---
 
