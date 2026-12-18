@@ -2826,8 +2826,9 @@ const cortexMUnsupported: seq[string] = @[
   # Missing HARDWARE, not a missing feature: Cortex-M4F's FPv4-SP is single
   # precision and has no `.f64` instruction at all. `float32` works (M5) — see
   # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
-  # a softfloat library nobody asked for.
-  "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
+  # a softfloat library nobody asked for. `a64_fcsel_select` additionally names
+  # `fcsel`, which is A64-only.
+  "a64_fcsel_select", "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
   "fparith", "fparith2", "fparray", "fpasgn", "fpasgn2", "fpcall", "fpcmp", "fmadd",
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",

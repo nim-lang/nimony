@@ -92,10 +92,23 @@ proc cselTagFor(branchTag: RiscInst): RiscInst =
   of BhsA64: CselhsA64
   else: raiseAssert "arkham a64n: no csel for " & $branchTag
 
+proc fcselTagFor(branchTag: RiscInst): RiscInst =
+  ## The `fcsel<cc>` whose condition matches float branch tag `branchTag`.
+  ## `emitFloatCmp` answers in the unsigned vocabulary (`lo` = lt, `ls` = le),
+  ## which is exactly how `fcmp` orders: unordered is C=1 V=1 Z=0 N=0, so both
+  ## read false for it (see `a64CondOf`).
+  case branchTag
+  of BeqA64: FcseleqA64
+  of BneA64: FcselneA64
+  of BloA64: FcselltA64
+  of BlsA64: FcselleA64
+  else: raiseAssert "arkham a64n: no fcsel for " & $branchTag
+
 proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
   ## Lower a select diamond (see `matchSelectDiamond`) branchlessly to
-  ## `cmp; csel<cc> DST, A, B` — no forward jumps, no label. Returns false for
-  ## anything that does not fit; the caller then falls back to branch lowering.
+  ## `cmp; csel<cc> DST, A, B` (or `fcmp; fcsel<cc>` for floats) — no forward
+  ## jumps, no label. Returns false for anything that does not fit; the caller
+  ## then falls back to branch lowering.
   var sd = default(SelectDiamond)
   if not g.matchSelectDiamond(c, sd): return false
   # ── emit: cmp (sets NZCV) → THEN→bridge → ELSE→DST → csel DST, bridge, DST ──
@@ -103,6 +116,15 @@ proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
   # written). THEN is captured into a fresh bridge before ELSE overwrites DST, so
   # `if c: x = x …` style self-reads stay correct; both stores are mov/ldr-only, so
   # the flags survive to the csel.
+  if g.isFloatExpr(sd.a):
+    let bits = g.selectStagingSlot(sd).size * 8
+    let ct = fcselTagFor(g.emitFloatCmp(sd.a, sd.b, sd.ek, whenTrue = true))
+    let fT = g.takeFBridge(bits)
+    g.genStore(sd.thenRhs, fregLoc(fT, sd.dst.typ))
+    g.genStore(sd.elseRhs, sd.dst)
+    g.ab.tree ct: (g.emFReg(sd.dst.f, bits); g.emFReg(fT, bits); g.emFReg(sd.dst.f, bits))
+    g.dropFBridge()
+    return true
   let ct = cselTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   let rT = g.takeBridge(g.selectStagingSlot(sd))
   g.genStore(sd.thenRhs, regLoc(rT, sd.dst.typ))
