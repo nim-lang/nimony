@@ -210,6 +210,7 @@ type
     state: int                # RegionOnline/RegionOffline/RegionCollecting
     seenEpoch: int
     occSnapshot: int
+    participant: bool         # its thread promised safepoints (`regionParticipate`)
 
 template withFreeCell(f, body: untyped) {.untyped.} =
   ## Run `body` with the `FreeCell` header of `f` temporarily visible to valgrind.
@@ -694,6 +695,9 @@ when usesRegionHandles:
     let handle = a.regionHandle
     moveMemRegion(addr handle.region, addr a)
     handle.live = addr handle.region
+    # The promise was the thread's; the next thread to check it out makes its
+    # own.
+    atomicStoreN(addr handle.participant, false, ATOMIC_RELAXED)
     # From here on a waiter may collect it, in the pool or out of it.
     atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
 
@@ -1633,6 +1637,15 @@ when usesRegionHandles:
         if expected == RegionOnline: break
         expected = RegionOffline
 
+  proc regionParticipate(a: var MemRegion) =
+    ## The owner's promise to pass a safepoint or be offline every so often:
+    ## from now on collections wait for `a` while its thread runs. Without it
+    ## a running thread's region is skipped, so a thread that never thinks of
+    ## collections cannot stall them.
+    let handle = a.regionHandle
+    if handle != nil:
+      atomicStoreN(addr handle.participant, true, ATOMIC_RELEASE)
+
   proc requestCollect(): int =
     ## Starts a collection and answers its ticket for `collectStep`.
     result = atomicAddFetch(addr gCollectEpoch, 1, ATOMIC_SEQ_CST)
@@ -1640,8 +1653,9 @@ when usesRegionHandles:
   proc collectStep(self: var MemRegion; ticket: int): bool =
     ## One pass over all regions on behalf of the calling thread, whose region
     ## is `self`: collects its own and every offline one that has not caught up
-    ## with `ticket`. Answers whether all of them have; online regions of other
-    ## threads catch up at their next safepoint.
+    ## with `ticket`. Answers whether all of them have, the running regions of
+    ## threads that do not participate aside: those are skipped, while those of
+    ## participants catch up at their next safepoint.
     result = true
     var h = atomicLoadN(addr allRegions, ATOMIC_ACQUIRE)
     while h != nil:
@@ -1655,7 +1669,9 @@ when usesRegionHandles:
               RegionCollecting, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
             collectRegion(h.live[], e)
             atomicStoreN(addr h.state, RegionOffline, ATOMIC_RELEASE)
-          else:
+          elif expected == RegionCollecting or
+              atomicLoadN(addr h.participant, ATOMIC_ACQUIRE):
+            # Another waiter is finishing it, or its thread will.
             result = false
       h = h.allNext
 

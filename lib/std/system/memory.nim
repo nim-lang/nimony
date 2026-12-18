@@ -261,14 +261,16 @@ else:
       ## Answers whether every heap has been collected for `ticket`, doing the
       ## part of the work the calling thread can do: its own heap, and the
       ## heaps of threads that are offline (`heapOffline`) or have exited.
-      ## A heap whose thread is running is collected by that thread, at its
-      ## next `heapSafepoint`. Call it again until it answers true.
+      ## A running thread's heap is collected by that thread at its next
+      ## `heapSafepoint` if it participates (`heapParticipate`), and skipped
+      ## if it does not. Call it again until it answers true.
       result = collectStep(allocator, ticket)
 
     proc heapSafepoint*() {.inline.} =
       ## A point where the calling thread collects its heap if a collection
-      ## was asked for. Costs one atomic load when none was. A thread that
-      ## never passes one, and is never offline, stalls every collection.
+      ## was asked for. Costs one atomic load when none was. A participant
+      ## (`heapParticipate`) that never passes one, and is never offline,
+      ## stalls every collection.
       regionSafepoint(allocator)
 
     proc heapOffline*() {.inline.} =
@@ -282,10 +284,21 @@ else:
       ## right now.
       regionOnline(allocator)
 
+    proc heapParticipate*() =
+      ## The calling thread promises to call `heapSafepoint`, or be offline,
+      ## every so often for the rest of its life; collections wait for its heap
+      ## from now on. Pool workers do (`std/threadpool`). A running thread that
+      ## has not promised is skipped: its heap is collected only while it is
+      ## offline or after it has exited, and `collectedOccupiedMem` has what
+      ## its heap held then.
+      regionParticipate(allocator)
+
     proc collectedOccupiedMem*(): int =
       ## The bytes in use in all threads' heaps, each as of its last
       ## collection: after `heapCollectDone` answered true, the process-wide
-      ## counterpart of `getOccupiedMem`.
+      ## counterpart of `getOccupiedMem`. Exact only for heaps collected by
+      ## that collection: a running thread that does not participate
+      ## contributes what its heap held at its last one.
       result = sumRegionOccupied()
 
   func getFreeMem*(): int =

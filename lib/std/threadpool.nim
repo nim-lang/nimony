@@ -365,6 +365,10 @@ proc passiveWait() {.nimcall.} =
 proc workerLoop(arg: pointer) {.nimcall.} =
   threadIdx = cast[int](arg)
   isWorker = true
+  # `workCycle` passes a safepoint every turn and naps offline: a collection
+  # may wait for this worker's heap.
+  when declared(heapParticipate):
+    heapParticipate()
   var idleTicks {.used.} = 0
   dequeTicks = 0
   var sinceCollect {.used.} = 0
@@ -390,14 +394,16 @@ when declared(requestHeapCollect):
   proc collectHeaps*(timeoutMs = 1000): bool =
     ## Makes every thread's heap take in the blocks other threads freed into
     ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
-    ## process's live heap and `getOccupiedMem` on any thread is exact.
+    ## process's live heap and `getOccupiedMem` on any thread is exact, the
+    ## heaps of running threads that do not participate aside.
     ##
-    ## Pool workers collect their own heaps between tasks; idle ones, exited
-    ## threads and threads waiting in `join` have theirs collected by the
-    ## caller. Any
-    ## other running thread must pass a `heapSafepoint`. Answers false if
-    ## some heap was still not collected after `timeoutMs` (negative: no
-    ## limit), which is what a thread that never does stalls.
+    ## Pool workers participate (`heapParticipate`) and collect their own
+    ## heaps between tasks; idle ones, exited threads and threads waiting in
+    ## `join` have theirs collected by the caller. Other running threads are
+    ## skipped unless they participate, and then they must pass a
+    ## `heapSafepoint`. Answers false if some heap was still not collected
+    ## after `timeoutMs` (negative: no limit), which only a participant that
+    ## broke its promise causes.
     let ticket = requestHeapCollect()
     var waitedUs = 0
     result = heapCollectDone(ticket)
