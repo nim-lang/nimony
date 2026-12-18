@@ -174,6 +174,10 @@ Options:
                         passes `--skip:tests/boot` while a second job runs
                         `hastur tests/boot`. Unlike `hastur.mode = skip` this
                         does not change what a plain local run covers.
+  --shard:I/N           run only shard I (1-based) of N of the tree walk. Every
+                        shard walks the same tree and splits it the same way,
+                        so N runners with I = 1..N cover it exactly once. For
+                        splitting the slowest CI row across runners.
   --native-debug        build arkham + nifasm unoptimized (they default to
                         -d:release); for `-d:arkhamDbgSym` / gdb toolchain work
   --boot-backend:auto|c|native
@@ -274,6 +278,14 @@ proc handleCmdLine =
       of "skip":
         if val.len == 0: writeHelp()
         skipDirs.add normalizeDirKey(val)
+      of "shard":
+        let parts = val.split('/')
+        if parts.len != 2: writeHelp()
+        try:
+          shardIndex = parseInt(parts[0])
+          shardCount = parseInt(parts[1])
+        except ValueError: writeHelp()
+        if shardCount < 1 or shardIndex < 1 or shardIndex > shardCount: writeHelp()
       of "joined":
         # `--joined:off` gives every test its own process again. The joined
         # runner already falls back to that per group on failure; this is for
