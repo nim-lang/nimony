@@ -203,6 +203,17 @@ type
     # owning thread is retired.
     region: MemRegion
     next: ptr RegionHandle
+    # Collection epochs (`requestCollect`): who may work on the region right
+    # now, the last epoch it was collected for, and what it held then.
+    live: ptr MemRegion       # the thread's `allocator`, or `region` when pooled
+    allNext: ptr RegionHandle # `allRegions`; handles are never freed
+    state: int                # RegionOnline..RegionOnlineParticipant
+    seenEpoch: int
+    occSnapshot: int
+    participant: bool
+      # The owner's own record of its promise (`regionParticipate`), so that
+      # `regionOnline` knows which online state to go back to. Only the owner
+      # reads it: collectors learn of the promise from `state` alone.
 
 template withFreeCell(f, body: untyped) {.untyped.} =
   ## Run `body` with the `FreeCell` header of `f` temporarily visible to valgrind.
@@ -618,6 +629,38 @@ when usesRegionHandles:
     copyMem(dest, source, sizeof(MemRegion))
     zeroMem(source, sizeof(MemRegion))
 
+  # --- collection epochs ---------------------------------------------------
+  # Only the owner of a region mutates it, so what other threads freed into it
+  # waits on its handle's queues until the owner gets to them. A caller that
+  # needs every region to have done that (an exact process-wide
+  # `getOccupiedMem`, handing free pages back to the OS) bumps `gCollectEpoch`
+  # and waits until every handle's `seenEpoch` has caught up.
+  #
+  # A region catches up in one of two ways. Its thread passes a safepoint
+  # (`regionSafepoint`) and collects itself. Or its thread is offline, blocked
+  # in a call that does not touch the heap, and then the waiter collects the
+  # region on its behalf: it moves `state` from RegionOffline to
+  # RegionCollecting, which the owner cannot leave offline through until the
+  # waiter is done. A pooled region (its thread has exited) is offline for good.
+  #
+  # Whether a running thread promised safepoints is part of `state` too, not a
+  # word of its own: a collector whose CAS failed decides from the `expected`
+  # it got back, and nothing can change between that and a second load.
+  # (With a separate flag, a participant could exit and its region be checked
+  # out by a thread that made no promise in between, and the collector skipped
+  # a region it had to wait for.)
+  const
+    RegionOnline = 0     # its thread may use it; only that thread collects it
+    RegionOffline = 1    # nobody uses it; a waiter may take it to collect it
+    RegionCollecting = 2 # a waiter is collecting it
+    RegionOnlineParticipant = 3
+      # RegionOnline, and its thread promised safepoints: collections wait
+
+  var
+    gCollectEpoch: int
+    allRegions: ptr RegionHandle
+      # Every handle ever made; written under `regionPoolLock`, read without.
+
   proc acquireMemRegion(a: var MemRegion) =
     if a.regionHandle != nil:
       return
@@ -635,8 +678,21 @@ when usesRegionHandles:
       let newHandle = cast[ptr RegionHandle](osAllocPages(handleSize))
       zeroMem(newHandle, sizeof(RegionHandle))
       a.regionHandle = newHandle
+      # Nothing to collect yet: it starts out caught up.
+      newHandle.seenEpoch = atomicLoadN(addr gCollectEpoch, ATOMIC_ACQUIRE)
+      newHandle.live = addr a
+      lockRegionPool()
+      newHandle.allNext = allRegions
+      atomicStoreN(addr allRegions, newHandle, ATOMIC_RELEASE)
+      unlockRegionPool()
     else:
+      # A waiter may be collecting the pooled region: wait for it to finish.
+      var expected = RegionOffline
+      while not atomicCompareExchangeN(addr handle.state, addr expected,
+          RegionOnline, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
+        expected = RegionOffline
       moveMemRegion(addr a, addr handle.region)
+      handle.live = addr a
 
   proc releaseMemRegion(a: var MemRegion) =
     # Zeroing `a` also clears `a.regionHandle`, which is what keeps a late
@@ -650,6 +706,12 @@ when usesRegionHandles:
       return
     let handle = a.regionHandle
     moveMemRegion(addr handle.region, addr a)
+    handle.live = addr handle.region
+    # The promise was the thread's; the next thread to check it out makes its
+    # own. The Offline store below drops it from `state` as well.
+    handle.participant = false
+    # From here on a waiter may collect it, in the pool or out of it.
+    atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
 
     lockRegionPool()
     handle.next = regionPool
@@ -1233,6 +1295,74 @@ proc rawAlloc0(a: var MemRegion, requestedSize: int): pointer =
   result = rawAlloc(a, requestedSize)
   if result != nil: zeroMem(result, requestedSize)
 
+proc deallocOwnedCell(a: var MemRegion; c: PSmallChunk; f: ptr FreeCell) {.inline.} =
+  ## The owner's half of freeing a small cell: `c` is `f`'s chunk and `a`
+  ## owns it. `rawDealloc` comes here for its own cells, and so does
+  ## `drainForeignFrees` for the cells other threads queued for it.
+  let s = c.size
+  {.assume: 0 <= s and s < SmallChunkSize.}
+  # We own the block, there is no foreign thread involved.
+  dec a.occ, s
+  untrackSize(s)
+  sysAssert a.occ >= 0, "rawDealloc: negative occupied memory (case A)"
+  sysAssert(((cast[int](f) and PageMask) - smallChunkOverhead() - c.chunkAlignOff) %%
+            s == 0, "rawDealloc 3")
+  when not UseDestructors:
+    #echo("setting to nil: ", $cast[int](addr(f.zeroField)))
+    withFreeCell(f):
+      sysAssert(f.zeroField != 0, "rawDealloc 1")
+      f.zeroField = 0
+  when overwriteFree:
+    # set to 0xff to check for usage after free bugs:
+    nimSetMem(cast[pointer](cast[int](f) +% sizeof(FreeCell)), -1'i32,
+            s -% sizeof(FreeCell))
+  let activeChunk = a.freeSmallChunks[s shr MemAlignShift]
+  if activeChunk != nil and c != activeChunk and
+      activeChunk.chunkAlignOff == c.chunkAlignOff:
+    # This pointer is not part of the active chunk, lend it out
+    #  and do not adjust the current chunk (same logic as compensateCounters.)
+    # Put the cell into the active chunk,
+    #  may prevent a queue of available chunks from forming in a.freeSmallChunks[s shr MemAlignShift].
+    #  This queue would otherwise waste memory in the form of free cells until we return to those chunks.
+    withFreeCell(f):
+      f.next = activeChunk.freeList
+    activeChunk.freeList = f # lend the cell
+    activeChunk.free = activeChunk.free + int32(s) # By not adjusting the current chunk's capacity it is prevented from being freed
+    activeChunk.foreignCells = activeChunk.foreignCells + 1'i32 # The cell is now considered foreign from the perspective of the active chunk
+  else:
+    withFreeCell(f):
+      f.next = c.freeList
+    c.freeList = f
+    if c.free < s:
+      # The chunk could not have been active as it didn't have enough space to give
+      listAdd(a.freeSmallChunks[s shr MemAlignShift], c)
+      c.free = c.free + int32(s)
+    else:
+      c.free = c.free + int32(s)
+      # FIX: Don't free small chunks to avoid race condition with sharedFreeLists.
+      #
+      # Race condition: Between checking foreignCells==0 and calling freeBigChunk,
+      # another thread may read chunk.owner and decide to add a cell to our
+      # sharedFreeLists. If we free the chunk, that cell becomes orphaned.
+      #
+      # SOLUTION: Never free small chunks. They remain in freeSmallChunks[s] and
+      # are reused on next allocation. This maintains the invariant that chunks
+      # in freeSmallChunks[s] have c.free >= s (completely free chunks satisfy this).
+      # If a chunk becomes exhausted (c.free < s), it's removed by line 949.
+      #
+      # TRADEOFF: Memory not returned to OS. Bounded by peak concurrent allocation
+      # per size class (~4KB per active size class per thread, typically <1MB total).
+      #
+      # VERIFIED: TLA+ formal proof shows no race - see VERIFICATION_RESULTS.md
+      #
+      # Original code (removed to fix race):
+      sysAssert(c.free >= s, "Invariant violated: chunk in freeSmallChunks has insufficient space")
+      when false:
+        if c.free == SmallChunkSize-smallChunkOverhead() and c.foreignCells == 0:
+          listRemove(a.freeSmallChunks[s shr MemAlignShift], c)
+          c.size = SmallChunkSize
+          freeBigChunk(a, cast[PBigChunk](c))
+
 proc rawDealloc(a: var MemRegion, p: pointer) =
   when defined(allocStats):
     statDel(p)
@@ -1260,67 +1390,7 @@ proc rawDealloc(a: var MemRegion, p: pointer) =
     var f = cast[ptr FreeCell](p)
     let owner = c.owner
     if owner == regionOwner(a):
-      # We own the block, there is no foreign thread involved.
-      dec a.occ, s
-      untrackSize(s)
-      sysAssert a.occ >= 0, "rawDealloc: negative occupied memory (case A)"
-      sysAssert(((cast[int](p) and PageMask) - smallChunkOverhead() - c.chunkAlignOff) %%
-                s == 0, "rawDealloc 3")
-      when not UseDestructors:
-        #echo("setting to nil: ", $cast[int](addr(f.zeroField)))
-        withFreeCell(f):
-          sysAssert(f.zeroField != 0, "rawDealloc 1")
-          f.zeroField = 0
-      when overwriteFree:
-        # set to 0xff to check for usage after free bugs:
-        nimSetMem(cast[pointer](cast[int](p) +% sizeof(FreeCell)), -1'i32,
-                s -% sizeof(FreeCell))
-      let activeChunk = a.freeSmallChunks[s shr MemAlignShift]
-      if activeChunk != nil and c != activeChunk and
-          activeChunk.chunkAlignOff == c.chunkAlignOff:
-        # This pointer is not part of the active chunk, lend it out
-        #  and do not adjust the current chunk (same logic as compensateCounters.)
-        # Put the cell into the active chunk,
-        #  may prevent a queue of available chunks from forming in a.freeSmallChunks[s shr MemAlignShift].
-        #  This queue would otherwise waste memory in the form of free cells until we return to those chunks.
-        withFreeCell(f):
-          f.next = activeChunk.freeList
-        activeChunk.freeList = f # lend the cell
-        activeChunk.free = activeChunk.free + int32(s) # By not adjusting the current chunk's capacity it is prevented from being freed
-        activeChunk.foreignCells = activeChunk.foreignCells + 1'i32 # The cell is now considered foreign from the perspective of the active chunk
-      else:
-        withFreeCell(f):
-          f.next = c.freeList
-        c.freeList = f
-        if c.free < s:
-          # The chunk could not have been active as it didn't have enough space to give
-          listAdd(a.freeSmallChunks[s shr MemAlignShift], c)
-          c.free = c.free + int32(s)
-        else:
-          c.free = c.free + int32(s)
-          # FIX: Don't free small chunks to avoid race condition with sharedFreeLists.
-          #
-          # Race condition: Between checking foreignCells==0 and calling freeBigChunk,
-          # another thread may read chunk.owner and decide to add a cell to our
-          # sharedFreeLists. If we free the chunk, that cell becomes orphaned.
-          #
-          # SOLUTION: Never free small chunks. They remain in freeSmallChunks[s] and
-          # are reused on next allocation. This maintains the invariant that chunks
-          # in freeSmallChunks[s] have c.free >= s (completely free chunks satisfy this).
-          # If a chunk becomes exhausted (c.free < s), it's removed by line 949.
-          #
-          # TRADEOFF: Memory not returned to OS. Bounded by peak concurrent allocation
-          # per size class (~4KB per active size class per thread, typically <1MB total).
-          #
-          # VERIFIED: TLA+ formal proof shows no race - see VERIFICATION_RESULTS.md
-          #
-          # Original code (removed to fix race):
-          sysAssert(c.free >= s, "Invariant violated: chunk in freeSmallChunks has insufficient space")
-          when false:
-            if c.free == SmallChunkSize-smallChunkOverhead() and c.foreignCells == 0:
-              listRemove(a.freeSmallChunks[s shr MemAlignShift], c)
-              c.size = SmallChunkSize
-              freeBigChunk(a, cast[PBigChunk](c))
+      deallocOwnedCell(a, c, f)
     else:
       when logAlloc: cprintf("dealloc(pointer_%p) # SMALL FROM %p CALLER %p\n", p, c.owner, addr(a))
 
@@ -1520,6 +1590,117 @@ func getTotalMem(a: MemRegion): int {.inline.} = result = a.currMem
 func getOccupiedMem(a: MemRegion): int {.inline.} =
   result = a.occ
   # a.currMem - a.freeMem
+
+when usesRegionHandles:
+  proc drainForeignFrees(a: var MemRegion) =
+    ## Takes in everything other threads freed into `a` so far, all of it:
+    ## the allocation paths take it in lazily (a size class's cells when its
+    ## chunk runs dry, `MaxSteps` big chunks per big allocation), and until
+    ## then those bytes still count as occupied. Every queued cell is a cell of
+    ## one of `a`'s own chunks, so each takes the owner's path. A region
+    ## already handed back (`releaseMemRegion`) has nothing to drain.
+    let handle = a.regionHandle
+    if handle != nil:
+      for s in 0 .. high(SharedFreeLists):
+        if atomicLoadN(addr handle.sharedFreeLists[s], ATOMIC_RELAXED) != nil:
+          var it = atomicExchangeN(addr handle.sharedFreeLists[s], nil, ATOMIC_ACQUIRE)
+          while it != nil:
+            var next: ptr FreeCell = nil
+            withFreeCell(it):
+              next = it.next
+            deallocOwnedCell(a, cast[PSmallChunk](pageAddr(it)), it)
+            it = next
+      while true:
+        let c = takeFromSharedFreeListBigChunks(a)
+        if c == nil: break
+        deallocBigChunk(a, c)
+
+  proc collectRegion(a: var MemRegion; epoch: int) =
+    ## Brings `a` up to `epoch`. Only whoever may mutate `a` calls it: its
+    ## online thread, or a waiter that took it offline-to-collecting.
+    drainForeignFrees(a)
+    let handle = a.regionHandle
+    atomicStoreN(addr handle.occSnapshot, a.occ, ATOMIC_RELAXED)
+    atomicStoreN(addr handle.seenEpoch, epoch, ATOMIC_RELEASE)
+
+  proc regionSafepoint(a: var MemRegion) {.inline.} =
+    ## The owner's check: one load when no collection was requested.
+    let handle = a.regionHandle
+    if handle != nil:
+      let e = atomicLoadN(addr gCollectEpoch, ATOMIC_ACQUIRE)
+      if e != atomicLoadN(addr handle.seenEpoch, ATOMIC_RELAXED):
+        collectRegion(a, e)
+
+  proc regionOffline(a: var MemRegion) {.inline.} =
+    ## The owner will not touch `a` until `regionOnline`: a waiter may collect
+    ## it meanwhile. For blocking calls that never allocate or free.
+    let handle = a.regionHandle
+    if handle != nil:
+      atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
+
+  proc regionOnline(a: var MemRegion) =
+    ## Takes `a` back, waiting out a waiter that is collecting it. Online
+    ## already (a nested offline window has ended) is fine.
+    let handle = a.regionHandle
+    if handle != nil:
+      let online = if handle.participant: RegionOnlineParticipant
+                   else: RegionOnline
+      var expected = RegionOffline
+      while not atomicCompareExchangeN(addr handle.state, addr expected,
+          online, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
+        if expected == RegionOnline or expected == RegionOnlineParticipant:
+          break
+        expected = RegionOffline
+
+  proc regionParticipate(a: var MemRegion) =
+    ## The owner's promise to pass a safepoint or be offline every so often:
+    ## from now on collections wait for `a` while its thread runs. Without it
+    ## a running thread's region is skipped, so a thread that never thinks of
+    ## collections cannot stall them.
+    let handle = a.regionHandle
+    if handle != nil:
+      handle.participant = true
+      # Offline right now: `regionOnline` comes back as a participant.
+      var expected = RegionOnline
+      discard atomicCompareExchangeN(addr handle.state, addr expected,
+          RegionOnlineParticipant, false, ATOMIC_RELEASE, ATOMIC_RELAXED)
+
+  proc requestCollect(): int =
+    ## Starts a collection and answers its ticket for `collectStep`.
+    result = atomicAddFetch(addr gCollectEpoch, 1, ATOMIC_SEQ_CST)
+
+  proc collectStep(self: var MemRegion; ticket: int): bool =
+    ## One pass over all regions on behalf of the calling thread, whose region
+    ## is `self`: collects its own and every offline one that has not caught up
+    ## with `ticket`. Answers whether all of them have, the running regions of
+    ## threads that do not participate aside: those are skipped, while those of
+    ## participants catch up at their next safepoint.
+    result = true
+    var h = atomicLoadN(addr allRegions, ATOMIC_ACQUIRE)
+    while h != nil:
+      if atomicLoadN(addr h.seenEpoch, ATOMIC_ACQUIRE) < ticket:
+        let e = atomicLoadN(addr gCollectEpoch, ATOMIC_ACQUIRE)
+        if h == self.regionHandle:
+          collectRegion(self, e)
+        else:
+          var expected = RegionOffline
+          if atomicCompareExchangeN(addr h.state, addr expected,
+              RegionCollecting, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
+            collectRegion(h.live[], e)
+            atomicStoreN(addr h.state, RegionOffline, ATOMIC_RELEASE)
+          elif expected == RegionCollecting or
+              expected == RegionOnlineParticipant:
+            # Another waiter is finishing it, or its thread will.
+            result = false
+      h = h.allNext
+
+  proc sumRegionOccupied(): int =
+    ## The sum of every region's occupied bytes as of its last collection.
+    result = 0
+    var h = atomicLoadN(addr allRegions, ATOMIC_ACQUIRE)
+    while h != nil:
+      inc result, atomicLoadN(addr h.occSnapshot, ATOMIC_RELAXED)
+      h = h.allNext
 
 when defined(nimTypeNames):
   func getMemCounters(a: MemRegion): (int, int) {.inline.} =
