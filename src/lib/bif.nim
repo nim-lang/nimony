@@ -256,6 +256,14 @@ proc readU64(f: File): uint64 =
 # Everything else is a varint. `varintLen` recovers a varint's total byte length
 # from its first byte (mirrors `readVu64`'s `int(z[0]-246)` length check), so a
 # file reader can pull the first byte, then the remaining `n-1`, then decode.
+func reverseBytes(x: uint64): uint64 =
+  ## Byte order reversed, for a stdlib without the intrinsic (host Nim).
+  result = ((x and 0x00FF00FF00FF00FF'u64) shl 8) or
+           ((x shr 8) and 0x00FF00FF00FF00FF'u64)
+  result = ((result and 0x0000FFFF0000FFFF'u64) shl 16) or
+           ((result shr 16) and 0x0000FFFF0000FFFF'u64)
+  result = (result shl 32) or (result shr 32)
+
 func varintLen(b0: byte): int =
   if b0 <= 240: 1
   elif b0 <= 248: 2
@@ -531,18 +539,37 @@ func rU64(r: var BifReader): uint64 =
   r.pos += 8
 
 func rVarint(r: var BifReader): uint64 =
+  ## Decoded straight out of the mapping. The long forms carry their payload
+  ## big-endian, so one little-endian word load (when the file has eight bytes
+  ## left to over-read) plus a byte swap and a shift replaces the per-byte
+  ## branch chain; a byte-copy into a stack array first is half the decode
+  ## cost on the native backend, and clang nearly elides that copy.
   assert r.pos + 1 <= r.size, "bif: truncated varint"
-  let b0 = cast[ptr byte](r.base + uint(r.pos))[]
-  let n = varintLen(b0)
+  let p = cast[ptr UncheckedArray[byte]](r.base + uint(r.pos))
+  let b0 = p[0]
+  if b0 <= 240:
+    r.pos += 1
+    return uint64 b0
+  if b0 <= 248:
+    assert r.pos + 2 <= r.size, "bif: truncated varint"
+    r.pos += 2
+    return (uint64(p[0]) - 241) * 256 + uint64(p[1]) + 240
+  let n = int(b0) - 246          # total bytes, 3..9
   assert r.pos + n <= r.size, "bif: truncated varint"
-  var buf = default(array[maxVarIntLen, byte])
-  var i = 0
-  while i < n:
-    buf[i] = cast[ptr byte](r.base + uint(r.pos + i))[]
-    inc i
+  if r.pos + 9 <= r.size:
+    let x = cast[ptr uint64](cast[uint](p) + 1)[]
+    # the n-1 payload bytes are the most significant ones of the big-endian word
+    let be = when declared(byteSwap): byteSwap(x) else: reverseBytes(x)
+    result = (be shr ((9 - n) * 8)) + (if n == 3: 2288'u64 else: 0'u64)
+  else:
+    var buf = default(array[maxVarIntLen, byte])
+    var i = 0
+    while i < n:
+      buf[i] = p[i]
+      inc i
+    result = 0'u64
+    discard readVu64(buf, result)
   r.pos += n
-  result = 0'u64
-  discard readVu64(buf, result)
 
 func rCount(r: var BifReader; elemSize = 1): int =
   ## A count or length from the file, checked against the bytes that are left:
@@ -841,6 +868,7 @@ proc loadFromFileInto*(f: File; pool: Pool; tags: TagPool): BifModule =
 # ── self-test ───────────────────────────────────────────────────────────────
 
 when isMainModule:
+  import std / os
   when defined(nimony):
     # Nimony's `system` has `assert` but not `doAssert`; the self-test wants an
     # always-on check, so provide the two arities it uses.
@@ -910,7 +938,7 @@ when isMainModule:
         src.addFloatLit 3.14
         src.addIdent "ident_name"
 
-    let tmp = "/tmp/bif_selftest.bif"
+    let tmp = getTempDir() / "bif_selftest.bif"
     store(src, tmp)
     var m = load(tmp)
     doAssert sameTokens(src, m.buf), "token streams differ after round-trip"
@@ -955,7 +983,7 @@ when isMainModule:
         src.addSymDef "loc.0"
         src.addIdent "x"
 
-    let tmp = "/tmp/bif_index_selftest.bif"
+    let tmp = getTempDir() / "bif_index_selftest.bif"
     store(src, tmp, dottedSuffix = ".mymod")
     var m = load(tmp)
     doAssert m.index.len == 2, "expected 2 global syms, got " & $m.index.len
@@ -1016,7 +1044,7 @@ when isMainModule:
 
   block remap_into_shared_pools:
     var src = buildModule("foo.3.mymod", "shared.1.othermod", "some/where.nim")
-    let tmp = "/tmp/bif_remap_selftest.bif"
+    let tmp = getTempDir() / "bif_remap_selftest.bif"
     store(src, tmp, dottedSuffix = ".mymod")
 
     # Pools that are already busy, so no id can line up by accident. The 200
@@ -1061,7 +1089,7 @@ when isMainModule:
     # A second module translated into the same pools must agree on the symbol
     # they share — the relation the whole translation exists for.
     var src2 = buildModule("bar.7.other", "shared.1.othermod", "else/where.nim")
-    let tmp2 = "/tmp/bif_remap_selftest2.bif"
+    let tmp2 = getTempDir() / "bif_remap_selftest2.bif"
     store(src2, tmp2, dottedSuffix = ".other")
     var m2 = loadInto(tmp2, pool, tags)
     proc firstSymUse(mo: var BifModule): SymId =
@@ -1090,7 +1118,7 @@ when isMainModule:
   block remap_identity_and_file_reader:
     # Empty target pools: the file's ids are reproduced exactly, so the token
     # stream is handed over untouched (and the mmap block is borrowed).
-    let tmp = "/tmp/bif_remap_selftest.bif"
+    let tmp = getTempDir() / "bif_remap_selftest.bif"
     let pool = newPool()
     let tags = newTagPool()
     var m = loadInto(tmp, pool, tags)
