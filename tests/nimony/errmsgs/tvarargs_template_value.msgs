@@ -1,0 +1,18 @@
+tests/nimony/errmsgs/tvarargs_template_value.nim(10, 44) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(3, 41) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(21, 5) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(5, 12) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(22, 13) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(6, 49) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(23, 14) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(7, 50) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(24, 12) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(8, 48) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(25, 11) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(9, 46) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(27, 6) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(11, 61) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(28, 7) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(13, 19) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`
+tests/nimony/errmsgs/tvarargs_template_value.nim(29, 14) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(15, 52) Error: the varargs parameter 'xs' of a template can only be used through `for x in unpack()`

@@ -27,6 +27,7 @@ type
     formalParams, typevars: Table[SymId, Cursor]
     firstVarargMatch: Cursor
     varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
+    varargsParam: SymId ## the `varargs` parameter: its arguments are reached only through `unpack()`
     inferred: ptr Table[SymId, Cursor]
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
@@ -52,7 +53,10 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
   of Symbol:
     let s = body.symId
     let arg = e.formalParams.getOrDefault(s)
-    if arg != default(Cursor):
+    if s == e.varargsParam:
+      c.buildErr dest, body.info, "the varargs parameter '" & pool.symBasename(s) &
+        "' of a template can only be used through `for x in unpack()`"
+    elif arg != default(Cursor):
       dest.addSubtree arg
     else:
       let nv = e.newVars.getOrDefault(s)
@@ -618,13 +622,17 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
         var param = f
         inc param
         assert param.isSymbolDef
-        e.formalParams[param.symId] = a
         if asLocal(f).typ.typeKind == VarargsT:
+          e.varargsParam = param.symId
           for _ in 0 ..< varargsCount: skip a # the slot's arguments
         else:
+          e.formalParams[param.symId] = a
           skip a
         skip f
-      while f.hasMore: skip f  # mop-up if a ran out first
+      while f.hasMore:  # mop-up if a ran out first
+        if asLocal(f).typ.typeKind == VarargsT:
+          e.varargsParam = asLocal(f).name.symId # an empty slot after the last argument
+        skip f
 
   if templ.body.isDotToken:
     c.buildErr dest, info, "cannot expand template from prototype; possibly a recursive template call"
