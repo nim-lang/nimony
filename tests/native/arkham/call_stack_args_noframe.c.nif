@@ -1,0 +1,25 @@
+(.nif27)
+(stmts
+ (proc :exit.0 (params (param :code.0 . (i 32))). (pragmas (importc "exit")) (stmts .))
+ (proc :sum9.0
+  (params
+   (param :a.0 . (i 64)) (param :b.0 . (i 64)) (param :c.0 . (i 64))
+   (param :d.0 . (i 64)) (param :e.0 . (i 64)) (param :f.0 . (i 64))
+   (param :g.0 . (i 64)) (param :h.0 . (i 64)) (param :i.0 . (i 64)))
+  (i 64).
+  (stmts
+   (ret (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64)
+     (add (i 64) (add (i 64) a.0 b.0) c.0) d.0) e.0) f.0) g.0) h.0) i.0))))
+ (proc :helper.0
+  (params (param :x.0 . (i 64)) (param :y.0 . (i 64)))
+  (i 64).
+  (stmts
+   (ret (add (i 64) (call sum9.0 1 2 3 4 5 6 7 8 x.0) y.0))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas (exportc "main"))
+  (stmts
+   (var :a.0 . (i 64) (call helper.0 9 100))
+   (var :b.0 . (i 64) (call helper.0 9 100))
+   (call exit.0 (conv (i 32) (add (i 64) (sub (i 64) a.0 b.0) (sub (i 64) a.0 145)))))))

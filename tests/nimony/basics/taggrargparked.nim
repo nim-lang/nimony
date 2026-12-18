@@ -15,7 +15,7 @@
 # It now falls through to a pool temp and then to memory (`takeParked`). Found
 # by `tests/boot`, from a proc in `contracts_fir.nim` that had to be split in
 # two to work around it. The reduced Leng twin, with the same oracle, is
-# `nativenif/tests/arkham/aggr_arg_parked_exhausted.c.nif`.
+# `tests/native/arkham/aggr_arg_parked_exhausted.c.nif`.
 import std/syncio
 
 type

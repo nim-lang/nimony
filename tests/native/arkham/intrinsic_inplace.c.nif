@@ -1,0 +1,154 @@
+(.nif27)
+(stmts
+ (proc :bswap64.0
+  (params
+   (param :x.0 .
+    (u 64)))
+  (u 64)
+  (pragmas
+   (intrinsic "Bswap"))
+  (stmts .))
+ (proc :bswap32.0
+  (params
+   (param :x.0 .
+    (u 32)))
+  (u 32)
+  (pragmas
+   (intrinsic "Bswap"))
+  (stmts .))
+ (proc :bswap16.0
+  (params
+   (param :x.0 .
+    (u 16)))
+  (u 16)
+  (pragmas
+   (intrinsic "Bswap"))
+  (stmts .))
+ (proc :pc64.0
+  (params
+   (param :x.0 .
+    (u 64)))
+  (i 32)
+  (pragmas
+   (intrinsic "Popcount"))
+  (stmts .))
+ (proc :swap64.0
+  (params
+   (param :x.1 .
+    (u 64)))
+  (u 64)
+  (pragmas)
+  (stmts
+   (asgn x.1
+    (instr bswap64.0 x.1))
+   (ret x.1)))
+ (proc :swap32.0
+  (params
+   (param :x.2 .
+    (u 32)))
+  (u 32)
+  (pragmas)
+  (stmts
+   (asgn x.2
+    (instr bswap32.0 x.2))
+   (ret x.2)))
+ (proc :swap16.0
+  (params
+   (param :x.3 .
+    (u 16)))
+  (u 16)
+  (pragmas)
+  (stmts
+   (asgn x.3
+    (instr bswap16.0 x.3))
+   (ret x.3)))
+ (proc :swapInc.0
+  (params
+   (param :x.4 .
+    (u 64)))
+  (u 64)
+  (pragmas)
+  (stmts
+   (ret
+    (instr bswap64.0
+     (add
+      (u 64)x.4
+      (suf 1 "u64"))))))
+ (proc :swapKeep.0
+  (params
+   (param :x.5 .
+    (u 64)))
+  (u 64)
+  (pragmas)
+  (stmts
+   (var :y.5 .
+    (u 64)
+    (instr bswap64.0 x.5))
+   (ret
+    (bitxor
+     (u 64)y.5 x.5))))
+ (proc :count.0
+  (params
+   (param :x.6 .
+    (u 64)))
+  (i 32)
+  (pragmas)
+  (stmts
+   (ret
+    (instr pc64.0 x.6))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :rc.0 .
+    (i 32)0)
+   (if
+    (elif
+     (neq
+      (call swap64.0
+       (suf 72623859790382856 "u64"))
+      (suf 578437695752307201 "u64"))
+     (stmts
+      (asgn rc.0 1))))
+   (if
+    (elif
+     (neq
+      (call swap32.0
+       (suf 287454020 "u32"))
+      (suf 1144201745 "u32"))
+     (stmts
+      (asgn rc.0 2))))
+   (if
+    (elif
+     (neq
+      (call swap16.0
+       (suf 4660 "u16"))
+      (suf 13330 "u16"))
+     (stmts
+      (asgn rc.0 3))))
+   (if
+    (elif
+     (neq
+      (call swapInc.0
+       (suf 72623859790382855 "u64"))
+      (suf 578437695752307201 "u64"))
+     (stmts
+      (asgn rc.0 4))))
+   (if
+    (elif
+     (neq
+      (call swapKeep.0
+       (suf 72623859790382856 "u64"))
+      (suf 649931223095117065 "u64"))
+     (stmts
+      (asgn rc.0 5))))
+   (if
+    (elif
+     (neq
+      (call count.0
+       (suf 71777214294589695 "u64"))32)
+     (stmts
+      (asgn rc.0 6))))
+   (ret rc.0))))

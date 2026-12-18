@@ -18,7 +18,7 @@ when defined(windows):
   import context
 
 # ── native-backend regression set ────────────────────────────────────────────
-# The C-free native path (`nimony n` → arkham + nifasm, sibling `../nativenif`) is
+# The C-free native path (`nimony n` → arkham + nifasm) is
 # still incomplete, so we can't run the whole suite through it. Instead this is an
 # explicit whitelist of what is known to run correctly natively — a regression
 # guard: a native miscompile that diverges from the (spec-pinned) result is caught.
@@ -524,9 +524,9 @@ proc walkUsesNative*(file: string; cat: Category): bool =
     result = false
   else:
     if not walkNative or cat != Normal: return false
-    # A plain clone of this repo has no `../nativenif`, so `build all` skips
-    # arkham and nifasm and says so rather than failing; the walk has to make
-    # the same allowance or every whitelisted test would die on a missing tool.
+    # A 32-bit host has no arkham and nifasm (`build all` skips them and says
+    # so); the walk has to make the same allowance or every whitelisted test
+    # would die on a missing tool.
     # Safe to ask here: `tests/setup.hastur` builds the toolchain on the way
     # down, before any leaf directory is planned.
     if not (fileExists(toolExe("arkham")) and fileExists(toolExe("nifasm"))):

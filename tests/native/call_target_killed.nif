@@ -1,0 +1,48 @@
+(.nif27)
+(stmts
+ (proc :callee.0
+  (params
+   (param :p0.0
+    (rdi)
+    (i 64)))
+  (result
+   (:ret.0
+    (rax)
+    (i 64)))
+  (clobber
+   (rax))
+  (stmts
+   (mov
+    (rax)p0.0)
+   (ret)))
+ (proc :main.0
+  (params)
+  (result)
+  (clobber
+   (rax)
+   (rdi))
+  (stmts
+   (rebind :fn.0
+    (proctype
+     (params
+      (param :p0.0
+       (rdi)
+       (i 64)))
+     (result :ret.0
+      (rax)
+      (i 64))
+     (clobber
+      (rax)))
+    (rdi))
+   (prepare fn.0
+    (kill fn.0)
+    (mov
+     (rdi)1)
+    (mov
+     (arg p0.0)
+     (rdi))
+    (call)
+    (mov
+     (rax)
+     (res ret.0)))
+   (ret))))

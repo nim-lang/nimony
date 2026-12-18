@@ -1,0 +1,37 @@
+(.nif27)
+(stmts
+ (type :Outer.0 .
+  (object .
+   (fld :a.0 . (bool))
+   (union
+    (of (ranges (true))
+     (object .
+      (fld :b.0 . (bool))
+      (union
+       (of (ranges (true))
+        (object .
+         (fld :inner.0 . (i 64))))
+       (of (ranges (false))
+        (object .)))))
+    (of (ranges (false))
+     (object .
+      (fld :other.0 . (i 64)))))))
+ (gvar :o.0 . Outer.0
+  (oconstr Outer.0
+   (kv a.0 (true))
+   (kv b.0 (true))
+   (kv inner.0 42)))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call exit.0 (conv (i 32) (dot o.0 inner.0 0))))))

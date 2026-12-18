@@ -1,0 +1,45 @@
+(.nif27)
+(stmts
+ (type :Arr53.0 . (array (u 64) 53))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (gvar :garr.0 . Arr53.0 .)
+ (proc :productBit.0
+  (params
+   (param :a.0 . (ptr Arr53.0))
+   (param :bit.0 . (i 64)))
+  (u 64)
+  (pragmas (noinline))
+  (stmts
+   (ret
+    (bitand
+     (u 64)
+     (shr
+      (u 64)
+      (at (deref a.0)
+       (div
+        (i 64)bit.0 24))
+      (mod
+       (i 64)bit.0 24))
+     (suf 1u "u64")))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (asgn (at garr.0 1) (shl (u 64) (suf 1u "u64") 5))
+   (asgn (at garr.0 0) (shl (u 64) (suf 1u "u64") 3))
+   (var :b0.0 . (u 64) (call productBit.0 (addr garr.0) 29))
+   (var :b1.0 . (u 64) (call productBit.0 (addr garr.0) 30))
+   (var :b2.0 . (u 64) (call productBit.0 (addr garr.0) 3))
+   (var :b3.0 . (u 64) (call productBit.0 (addr garr.0) 4))
+   (call exit.0 (conv (i 32)
+    (add (u 64) (shl (u 64) b0.0 6)
+     (add (u 64) (shl (u 64) b1.0 4)
+      (add (u 64) (shl (u 64) b2.0 3) b3.0))))))))

@@ -1,0 +1,74 @@
+(.nif27)
+(.indexat 438              )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :n.0 .
+    (i 64)7)
+   (var :d.0 .
+    (f 64)
+    (conv
+     (f 64)n.0))
+   (var :h.0 .
+    (f 64)
+    (div
+     (f 64)d.0 2.0))
+   (var :r.0 .
+    (i 64)
+    (conv
+     (i 64)h.0))
+   (var :z.0 .
+    (bool)
+    (conv
+     (bool)
+     (div
+      (f 64)d.0 14.0)))
+   (if
+    (elif
+     (neq
+      (conv
+       (i 64)z.0)1)
+     (stmts
+      (call exit.0 11))))
+   (if
+    (elif
+     (not
+      (conv
+       (bool)
+       (div
+        (f 64)d.0 28.0)))
+     (stmts
+      (call exit.0 12))))
+   (var :q.0 .
+    (f 32)
+    (conv
+     (f 32)
+     (div
+      (f 64)d.0 14.0)))
+   (if
+    (elif
+     (not
+      (conv
+       (bool)q.0))
+     (stmts
+      (call exit.0 13))))
+   (if
+    (elif
+     (conv
+      (bool)
+      (mul
+       (f 64)d.0 -0.0))
+     (stmts
+      (call exit.0 14))))
+   (call exit.0 (conv (i 32) r.0)))))(.index)

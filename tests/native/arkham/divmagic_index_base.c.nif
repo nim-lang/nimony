@@ -1,0 +1,100 @@
+(.nif27)
+(stmts
+ (type :Pair.0 .
+  (object .
+   (fld :a.0 .
+    (i 64))
+   (fld :b.0 .
+    (i 64))))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (const :LUT.0 .
+  (array Pair.0 10)
+  (aconstr
+   (array Pair.0 10)
+   (oconstr Pair.0
+    (kv a.0 0)
+    (kv b.0 0))
+   (oconstr Pair.0
+    (kv a.0 1)
+    (kv b.0 2))
+   (oconstr Pair.0
+    (kv a.0 2)
+    (kv b.0 4))
+   (oconstr Pair.0
+    (kv a.0 3)
+    (kv b.0 6))
+   (oconstr Pair.0
+    (kv a.0 4)
+    (kv b.0 8))
+   (oconstr Pair.0
+    (kv a.0 5)
+    (kv b.0 10))
+   (oconstr Pair.0
+    (kv a.0 6)
+    (kv b.0 12))
+   (oconstr Pair.0
+    (kv a.0 7)
+    (kv b.0 14))
+   (oconstr Pair.0
+    (kv a.0 8)
+    (kv b.0 16))
+   (oconstr Pair.0
+    (kv a.0 9)
+    (kv b.0 18))))
+ (proc :use.0
+  (params
+   (param :w.0 .
+    (i 64))
+   (param :p.0 . Pair.0))
+  (i 64)
+  (pragmas)
+  (stmts
+   (ret
+    (add
+     (i 64)w.0
+     (sub
+      (i 64)
+      (dot p.0 b.0 0)
+      (dot p.0 a.0 0))))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :i.0 .
+    (i 64)0)
+   (var :s.0 .
+    (i 64)0)
+   (while
+    (lt i.0 25)
+    (stmts
+     (asgn s.0
+      (call use.0 s.0
+       (at LUT.0
+        (mod
+         (i 64)i.0 10))))
+     (asgn i.0
+      (add
+       (i 64)i.0 1))))
+   (var :n.0 .
+    (i 64)-27)
+   (var :q.0 .
+    (i 64)
+    (div
+     (i 64)n.0 10))
+   (var :r.0 .
+    (i 64)
+    (mod
+     (i 64)n.0 10))
+   (call exit.0 (conv (i 32)
+    (sub
+     (i 64)
+     (add
+      (i 64)s.0 r.0)q.0))))))
