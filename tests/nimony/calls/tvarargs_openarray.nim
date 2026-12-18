@@ -54,10 +54,10 @@ proc total(items: varargs[int]): int =
   result = 0
   for item in items: result += item
 
-# an array or seq of the element type fills the whole slot (llms#464)
-assert total(@[1, 2, 3]) == 6
-assert total([1, 2, 3]) == 6
-assert total([]) == 0
+# converters do not apply to a `varargs` slot: an array or seq fills the
+# whole slot through an explicit `toOpenArray`
+assert total(toOpenArray(@[1, 2, 3])) == 6
+assert total(toOpenArray([1, 2, 3])) == 6
 
 func lenOf(items: openArray[int]): int = items.len
 func forwardToOpenArray(items: varargs[int]): int = lenOf(items)
@@ -77,19 +77,20 @@ type Named = object
 converter toNamed(s: string): Named = Named(name: s)
 proc countNamed[T](n: Named; items: varargs[T]): int = items.len
 
-# the only argument of a generic slot, an array or seq, fills it too (llms#708)
-assert count(@[1, 2, 3]) == 3
-assert count([1, 2]) == 2
-assert countNamed("n", @[1, 2, 3]) == 3
+# so does it for a generic slot; a converter still applies to the
+# parameters outside the slot
+assert count(toOpenArray(@[1, 2, 3])) == 3
+assert count(toOpenArray([1, 2])) == 2
+assert countNamed("n", toOpenArray(@[1, 2, 3])) == 3
 # with more arguments for the slot, each one is an element
 assert count(@[1, 2], @[3]) == 2
 
-# the converter retry leaves the slot for the parameters after it (llms#825)
+# the converter retry leaves the slot for the parameters after it
 proc countTail[T](items: varargs[T]; tail: int): int = items.len * 10 + tail
 proc countNamedTail(items: varargs[int]; n: Named): int = items.len * 100 + n.name.len
 proc lenTail(items: varargs[string, `$`]; tail: int): int = items.len * 100 + tail
 
-assert countTail(@[1, 2, 3], 4) == 34
+assert countTail(toOpenArray(@[1, 2, 3]), 4) == 34
 assert countTail(@[1, 2], @[3], 4) == 24
 assert countNamedTail(1, 2, "abc") == 203
 assert lenTail(1, 2.5, 7) == 207

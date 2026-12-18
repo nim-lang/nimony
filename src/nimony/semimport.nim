@@ -58,6 +58,9 @@ proc semInclude*(c: var SemContext; dest: var TokenBuf; it: var Item) =
         # and `parseFile` would otherwise fail on a file no source mentions.
         fatal "cannot find the runtime selected by `--mm:" & c.g.config.mm &
               "`, expected it at: " & f2
+      if not semos.fileExists(f2):
+        c.buildErr dest, info, "cannot open file: " & f1.path
+        continue
       c.meta.includedFiles.add f2
       # check for recursive include files:
       var isRecursive = false
@@ -107,7 +110,7 @@ proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilena
   result = SymId(0)
   let f2 = resolveFile(c.g.config.paths, origin, f1.path)
   if not fileExists(f2):
-    c.buildErr dest, info, "file not found: " & f2
+    c.buildErr dest, info, "cannot open file: " & f1.path
     return
   let suffix = moduleSuffix(f2, c.g.config)
   let effectiveName =
@@ -203,7 +206,7 @@ proc cyclicImport(c: var SemContext; dest: var TokenBuf; x: var Cursor) =
         for f1 in files:
           let f2 = resolveFile(c.g.config.paths, origin, f1.path)
           if not semos.fileExists(f2):
-            c.buildErr dest, info, "file not found: " & f2
+            c.buildErr dest, info, "cannot open file: " & f1.path
             continue
           let suffix = moduleSuffix(f2, c.g.config)
           if suffix in c.cycleGroup:

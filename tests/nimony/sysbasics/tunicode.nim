@@ -180,16 +180,16 @@ block stripTests:
   block:
     let stripTestRunes = ['b'.Rune, 'a'.Rune, 'r'.Rune]
     assert(strip("barfoofoofoobar", runes = toOpenArray(stripTestRunes, 0, stripTestRunes.len-1)) == "foofoofoo")
-    assert(strip("sfoofoofoos", leading = false, runes = toOpenArray(['s'.Rune], 0, 1)) == "sfoofoofoo")
-    assert(strip("sfoofoofoos", trailing = false, runes = toOpenArray(['s'.Rune], 0, 1)) == "foofoofoos")
+    assert(strip("sfoofoofoos", leading = false, runes = toOpenArray(['s'.Rune], 0, 0)) == "sfoofoofoo")
+    assert(strip("sfoofoofoos", trailing = false, runes = toOpenArray(['s'.Rune], 0, 0)) == "foofoofoos")
 
   block:
     let stripTestRunes = ["«".asRune, "»".asRune]
     assert(strip("«TEXT»", runes = toOpenArray(stripTestRunes, 0, len(stripTestRunes)-1)) == "TEXT")
-    assert(strip("copyright©", leading = false, runes = toOpenArray(["©".asRune], 0, 1)) == "copyright")
-    assert(strip("¿Question?", trailing = false, runes = toOpenArray(["¿".asRune], 0, 1)) == "Question?")
-    assert(strip("×text×", leading = false, runes = toOpenArray(["×".asRune], 0, 1)) == "×text")
-    assert(strip("×text×", trailing = false, runes = toOpenArray(["×".asRune], 0, 1)) == "text×")
+    assert(strip("copyright©", leading = false, runes = toOpenArray(["©".asRune], 0, 0)) == "copyright")
+    assert(strip("¿Question?", trailing = false, runes = toOpenArray(["¿".asRune], 0, 0)) == "Question?")
+    assert(strip("×text×", leading = false, runes = toOpenArray(["×".asRune], 0, 0)) == "×text")
+    assert(strip("×text×", trailing = false, runes = toOpenArray(["×".asRune], 0, 0)) == "text×")
 
 block repeatTests:
   assert repeat('c'.Rune, 5) == "ccccc"
@@ -223,3 +223,8 @@ block: # bug #17768
 
   assert s1.runeSubStr(0, -1) == "abcde"
   assert s2.runeSubStr(0, -1) == "abcdé"
+
+block: # a truncated multibyte sequence at the end is clamped, as in Nim 2
+  assert "ab\xE2\x82".runeStrAtPos(2) == "\xE2\x82"
+  let big = "ab\xE2\x82SECRET"
+  assert big.toOpenArray(0, 3).runeStrAtPos(2) == "\xE2\x82"

@@ -32,10 +32,8 @@ Commands:
                        `nifbench` is the NIF micro-benchmark suite (bench/),
                        built with host Nim so it can be compared against the same
                        source built by `nimony c` and `nimony n`.
-                       `all` builds arkham + nifasm too when the sibling
-                       `../nativenif` is checked out, and says so when it is not;
-                       `native` (arkham + nifasm + shoggoth) asks for them by
-                       name and errors out instead.
+                       `all` builds arkham + nifasm too on a 64-bit host;
+                       `native` (arkham + nifasm + shoggoth) rebuilds only them.
   tiers [native]       compile every module on the bootstrap list with nimony.
                        `native` uses `nimony n` (arkham + nifasm) instead of
                        `nimony c`: the list is a walk of the bootstrap DAG from
@@ -53,8 +51,8 @@ Commands:
                        fixed number of self-compile passes and leaves the
                        results in place — nothing is installed back to
                        `bin/`. Extra args are forwarded to every
-                       `nimony c` invocation. With `../nativenif` checked
-                       out, every stage also compiles its tools (jorogumo,
+                       `nimony c` invocation. On a 64-bit host every stage
+                       also compiles the back-end tools (jorogumo,
                        arkham, nifasm, ghast) into `binN/nativenif/` so they
                        keep building with Nimony; they join the stage
                        comparison from stage 1.
@@ -85,8 +83,7 @@ Commands:
                        truthfully rather than plausibly. Linux/AArch64 for now,
                        which is where `VgClientRequest` has a lowering.
   native [files]       run the native-backend regression set through
-                       `nimony n` (arkham + nifasm, from the sibling
-                       `../nativenif` checkout), in parallel (`--jobs`, default
+                       `nimony n` (arkham + nifasm), in parallel (`--jobs`, default
                        every core). On Linux amd64 that is every plain test
                        minus the C-pinned ones and `NativeBlacklistLinuxX64`;
                        elsewhere the `NativeTestDirs`/`Files` whitelist. With
@@ -94,8 +91,7 @@ Commands:
   wasmdiff             differential harness: run every `tests/ithaqua/*.nim`
                        through BOTH the native backend (arkham, the oracle)
                        and the wasm backend (`jorogumo w`) and require matching
-                       stdout + exit code. Needs the sibling `../nativenif`
-                       and `node` on PATH.
+                       stdout + exit code. Needs `node` on PATH.
   lengc                 run Leng tests.
   test <file>/<dir>    run a single test <file>, or a flat <dir> of tests.
   joined <dir>         run <dir>'s joinable tests as ONE program (see
@@ -106,15 +102,6 @@ Commands:
                        If no file is provided `bug.nim` is used.
   rep                  repeat the last failing tool command from the session.
   record <file> <tout> track the results to make it part of the test suite.
-  update deps          re-pin `src/nativenif.commit` — the sibling nativenif
-                       commit arkham and nifasm are built from — to whatever
-                       `../nativenif` currently has checked out. Every other
-                       command PUTS nativenif on that commit before building
-                       it, and FAILS when it cannot (uncommitted changes,
-                       a branch checked out, an unfetchable or malformed
-                       pin). Outside CI, a clean nativenif `master` is
-                       accepted in place of the pin. The file is read at run time; an empty or
-                       absent one means "build whatever is checked out".
   update parser        re-pin `src/nifler/nimparser/upstream.commit` — Nim's
                        own `compiler/parser.nim`, which nifler parses `.nim`
                        source with — to the tip of nim-lang/Nim `devel`, and
@@ -187,6 +174,10 @@ Options:
                         passes `--skip:tests/boot` while a second job runs
                         `hastur tests/boot`. Unlike `hastur.mode = skip` this
                         does not change what a plain local run covers.
+  --shard:I/N           run only shard I (1-based) of N of the tree walk. Every
+                        shard walks the same tree and splits it the same way,
+                        so N runners with I = 1..N cover it exactly once. For
+                        splitting the slowest CI row across runners.
   --native-debug        build arkham + nifasm unoptimized (they default to
                         -d:release); for `-d:arkhamDbgSym` / gdb toolchain work
   --boot-backend:auto|c|native
@@ -287,6 +278,14 @@ proc handleCmdLine =
       of "skip":
         if val.len == 0: writeHelp()
         skipDirs.add normalizeDirKey(val)
+      of "shard":
+        let parts = val.split('/')
+        if parts.len != 2: writeHelp()
+        try:
+          shardIndex = parseInt(parts[0])
+          shardCount = parseInt(parts[1])
+        except ValueError: writeHelp()
+        if shardCount < 1 or shardIndex < 1 or shardIndex > shardCount: writeHelp()
       of "joined":
         # `--joined:off` gives every test its own process again. The joined
         # runner already falls back to that per group on failure; this is for
@@ -451,11 +450,10 @@ proc handleCmdLine =
       # `nimony w` run the same `bin/jorogumo`.
       buildJorogumo(showProgress)
     of "native":
-      # The C-free native toolchain used by `nimony n`: arkham + nifasm (from
-      # the sibling `../nativenif`) plus shoggoth (hexer and the opt-gated Leng
-      # optimizer, both of which feed the native path). `all` builds these three too; this
-      # spelling is the one that rebuilds only them, and errors out rather than
-      # skip when the sibling checkout is missing.
+      # The C-free native toolchain used by `nimony n`: arkham + nifasm plus
+      # shoggoth (hexer and the opt-gated Leng optimizer, both of which feed the
+      # native path). `all` builds these three too; this spelling is the one
+      # that rebuilds only them.
       buildArkham(showProgress)
       buildNifasm(showProgress)
       buildShoggoth(showProgress)
@@ -475,8 +473,8 @@ proc handleCmdLine =
 
   of "native":
     # Run the curated native-backend regression set through `nimony n`. Build the
-    # front end and the C-free native toolchain (arkham + nifasm + shoggoth live in
-    # the sibling `../nativenif`; nifmake drives the `n` pipeline).
+    # front end and the C-free native toolchain (arkham + nifasm + shoggoth;
+    # nifmake drives the `n` pipeline).
     #
     # The front end is rebuilt here and not left to whatever `bin/` happens to
     # hold. The shared host-Nim artifact cache is restored through a
@@ -569,13 +567,9 @@ proc handleCmdLine =
         for f in walkDirRec(root):
           if isGeneratedTestFile(f) and f.endsWith(".nim"): removeFile f
   of "update":
-    # `update <what>` rather than a bare `update`: there is more than one pin,
-    # and they do not move together. `deps` is the sibling nativenif checkout;
-    # `parser` is Nim's own `compiler/parser.nim` that nifler is built with,
-    # whose bump can break the build on an older host install and so is never
-    # something to inherit from a nativenif re-pin.
-    if args.len == 1 and args[0] == "deps": updateDepsCmd()
-    elif args.len == 1 and args[0] == "parser": updateParserCmd()
+    # `update <what>` rather than a bare `update`: `parser` is Nim's own
+    # `compiler/parser.nim` that nifler is built with.
+    if args.len == 1 and args[0] == "parser": updateParserCmd()
     else: writeHelp()
   of "install":
     runInstall(args)

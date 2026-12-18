@@ -1,0 +1,13 @@
+(.nif27)
+(stmts
+ (proc :add1.0
+  (params
+   (param :x.0 . (i 32)))
+  (i 32) .
+  (stmts
+   (var :result.0 . (i 32) .)
+   (asgn result.0 (add (i 32) x.0 (conv (i 32) 1)))
+   (ret result.0)))
+ (proc :kern.0 (params (param :i.0 . (i 32)) (param :buf.0 . (ptr (i 32)))) . .
+  (stmts
+   (asgn (at buf.0 i.0) (add (i 32) (at buf.0 i.0) 1)))))

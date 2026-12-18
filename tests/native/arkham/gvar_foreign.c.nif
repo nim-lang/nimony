@@ -1,0 +1,19 @@
+(.nif27)
+(.indexat 299              )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call exit.0
+    (conv (i 32) (add
+     (i 64)counter.0.mod_glib tag.0.mod_glib))))))(.index)

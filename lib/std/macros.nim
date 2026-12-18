@@ -295,10 +295,10 @@ proc newCall*(fn: string; args: varargs[NimNode]): NimNode =
     result.add a
 
 proc newDotExpr*(a, b: NimNode): NimNode =
-  newTree(nnkDotExpr, [a, b])
+  newTree(nnkDotExpr, a, b)
 
 proc newColonExpr*(a, b: NimNode): NimNode =
-  newTree(nnkExprColonExpr, [a, b])
+  newTree(nnkExprColonExpr, a, b)
 
 proc newStmtList*(stmts: varargs[NimNode]): NimNode =
   result = newNimNode(nnkStmtList)
@@ -306,27 +306,27 @@ proc newStmtList*(stmts: varargs[NimNode]): NimNode =
     result.add s
 
 proc newBlockStmt*(label: NimNode; body: NimNode): NimNode =
-  newTree(nnkBlockStmt, [label, body])
+  newTree(nnkBlockStmt, label, body)
 
 proc newBlockStmt*(body: NimNode): NimNode =
-  newTree(nnkBlockStmt, [newEmptyNode(), body])
+  newTree(nnkBlockStmt, newEmptyNode(), body)
 
 proc newVarStmt*(name, value: NimNode): NimNode =
-  newTree(nnkVarSection, [newTree(nnkIdentDefs, [name, newEmptyNode(), value])])
+  newTree(nnkVarSection, newTree(nnkIdentDefs, name, newEmptyNode(), value))
 
 proc newLetStmt*(name, value: NimNode): NimNode =
-  newTree(nnkLetSection, [newTree(nnkIdentDefs, [name, newEmptyNode(), value])])
+  newTree(nnkLetSection, newTree(nnkIdentDefs, name, newEmptyNode(), value))
 
 proc newConstStmt*(name, value: NimNode): NimNode =
-  newTree(nnkConstSection, [newTree(nnkIdentDefs, [name, newEmptyNode(), value])])
+  newTree(nnkConstSection, newTree(nnkIdentDefs, name, newEmptyNode(), value))
 
 proc newAssignment*(lhs, rhs: NimNode): NimNode =
-  newTree(nnkAsgn, [lhs, rhs])
+  newTree(nnkAsgn, lhs, rhs)
 
 proc newIfStmt*(cond, body: NimNode): NimNode =
   ## Construct a single-branch if statement. Add more branches with `add`.
   result = newNimNode(nnkIfStmt)
-  result.add newTree(nnkElifBranch, [cond, body])
+  result.add newTree(nnkElifBranch, cond, body)
 
 proc `$`*(n: NimNode): string =
   ## Basic tree repr for debugging
@@ -412,7 +412,7 @@ proc parseNim(code: string; asExpr: bool): NimNode =
   var tree = parseSnippet(code, asExpr, pool, globalTags, err)
   if err.len > 0:
     # an `(err . "msg")` in the output is reported at the macro call
-    result = newTree(nnkError, [newEmptyNode(), newStrLitNode(err)])
+    result = newTree(nnkError, newEmptyNode(), newStrLitNode(err))
   else:
     var r = openFromBuffer(toString(tree, false), "")
     result = fromNif(r)

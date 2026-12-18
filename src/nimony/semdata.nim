@@ -393,6 +393,12 @@ type
       ## happens), so `writeOutput` strips them before serialising the
       ## module so they do not leak into the export index. See
       ## tests/nimony/lookups/tforward_decl_export.nim.
+    hasStartupCode*: bool
+      ## Whether the module has code for its init proc to run, besides calls
+      ## of other init procs (`semmain.initProcSections`). Set where sem
+      ## produces it: an executable toplevel statement (`semStmt`), a global
+      ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
+      ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
     deferredCyclicImports*: seq[(string, SymId)] # (module suffix, module sym) for cyclic imports to resolve after phase1
     cycleGroup*: HashSet[string]
       ## Module suffixes of this `{.cyclic.}` group, including this module.

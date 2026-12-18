@@ -114,3 +114,11 @@ proc iterParamInstances() =
   for _ in b(2): discard
   echo fs[0](), " ", fs[1]()
 iterParamInstances()
+
+iterator withNested(k: int): int {.closure.} =
+  # routines declared inside a `.closure` iterator (nimony-bugs-llms#429)
+  let lit = proc (x: int): int {.nimcall, noSideEffect.} = x + 1
+  proc named(x: int): int {.noSideEffect.} = x * 2
+  yield lit(k)
+  yield named(k)
+for g in withNested(5): echo g

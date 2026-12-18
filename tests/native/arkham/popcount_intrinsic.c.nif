@@ -1,0 +1,39 @@
+(.nif27)
+(stmts
+ (proc :pc32.0
+  (params
+   (param :x.0 .
+    (u 32)))
+  (i 32)
+  (pragmas
+   (intrinsic "Popcount"))
+  (stmts .))
+ (proc :pc64.0
+  (params
+   (param :x.0 .
+    (u 64)))
+  (i 32)
+  (pragmas
+   (intrinsic "Popcount"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (ret
+    (add
+     (i 32)
+     (add
+      (i 32)
+      (instr pc32.0
+       (suf 4294967295 "u32"))
+      (instr pc32.0
+       (suf 2147483649 "u32")))
+     (add
+      (i 32)
+      (instr pc64.0
+       (suf 9223372036854775807 "u64"))
+      (instr pc64.0
+       (suf 4611686018427387905 "u64"))))))))

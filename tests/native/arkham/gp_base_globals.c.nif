@@ -1,0 +1,90 @@
+(.nif27)
+(stmts
+ (gvar :gb.0 .
+  (u 8)3)
+ (gvar :gh.0 .
+  (i 16)0)
+ (gvar :gw.0 .
+  (i 32)0)
+ (gvar :gd.0 .
+  (i 64)0)
+ (gvar :gf.0 .
+  (f 32)0.5)
+ (gvar :garr.0 .
+  (array
+   (i 64)8))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :bump.0
+  (params
+   (param :p.0 .
+    (ptr
+     (i 64)))).
+  (pragmas)
+  (stmts
+   (asgn
+    (deref p.0)
+    (add
+     (i 64)
+     (deref p.0)1))
+   (asgn gw.0
+    (add
+     (i 32)gw.0 2))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :i.0 .
+    (i 64)0)
+   (while
+    (lt i.0 8)
+    (stmts
+     (asgn gd.0
+      (add
+       (i 64)gd.0
+       (conv
+        (i 64)gb.0)))
+     (asgn gh.0
+      (add
+       (i 16)gh.0
+       (conv
+        (i 16)1)))
+     (asgn gf.0
+      (add
+       (f 32)gf.0 1.0))
+     (asgn
+      (at garr.0 i.0)gd.0)
+     (call bump.0
+      (addr gd.0))
+     (asgn i.0
+      (add
+       (i 64)i.0 1))))
+   (var :fsum.0 .
+    (i 32)
+    (conv
+     (i 32)gf.0))
+   (call exit.0
+    (conv
+     (i 32)
+     (add
+      (i 64)
+      (add
+       (i 64)
+       (add
+        (i 64)gd.0
+        (conv
+         (i 64)gh.0))
+       (conv
+        (i 64)gw.0))
+      (add
+       (i 64)
+       (conv
+        (i 64)fsum.0)
+       (at garr.0 7)))))))))

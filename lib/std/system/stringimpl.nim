@@ -1088,8 +1088,9 @@ func terminatingZero*(s: string): string {.inline.} =
 
 # ---- cstring conversions ----
 
-func borrowCStringUnsafe*(s: cstring; l: int): string =
-  ## Creates a Nim string from a cstring by copying up to `l` chars.
+func fromCString*(s: cstring; l: int): string =
+  ## Creates a Nim string from the first `l` chars of `s` by copying them;
+  ## `s` need not be zero-terminated.
   result = string(bytes: 0'u, more: nil)
   if l <= 0: return
   if l <= PayloadSize:
@@ -1106,8 +1107,9 @@ func borrowCStringUnsafe*(s: cstring; l: int): string =
     else:
       strOom result, LongStringDataOffset + l
 
-func borrowCStringUnsafe*(s: cstring): string {.exportc: "nimBorrowCStringUnsafe".} =
-  borrowCStringUnsafe(s, len(s))
+func fromCString*(s: cstring): string =
+  ## Creates a Nim string from a `cstring` by copying the underlying storage.
+  fromCString(s, len(s))
 
 func ensureTerminatingZero*(s: var string) =
   ## Appends '\0' at position s.len then shrinks back, so the null sits just
@@ -1121,25 +1123,6 @@ func toCString*(s: var string): cstring not nil =
   ## Returns a null-terminated cstring pointer.
   ensureTerminatingZero(s)
   result = cast[cstring not nil](rawData(s))
-
-func fromCString*(s: cstring): string =
-  ## Creates a Nim string from a `cstring` by copying the underlying storage.
-  result = string(bytes: 0'u, more: nil)
-  let l = len(s)
-  if l == 0: return
-  if l <= PayloadSize:
-    setSSLen(result, l)
-    copyMem(inlinePtrV(result), s, l)
-  else:
-    let p = allocLong(l)
-    if p != nil:
-      initLongString(p, l, l)
-      copyMem(addr p.data[0], s, l)
-      result.more = p
-      setSSLen(result, HeapSlen)
-      copyMem(inlinePtrV(result), addr p.data[0], AlwaysAvail)
-    else:
-      strOom result, LongStringDataOffset + l
 
 iterator items*(a: cstring): char {.inline.} =
   ## Walks `a`'s chars up to its NUL terminator; a `nil` `a` has none.

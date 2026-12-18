@@ -121,6 +121,9 @@ type
     varargsElem*: Cursor ## the element type of the typed varargs slot the
                          ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
+    typeClassArg: bool ## a type class formal (`typedesc`, `A | B`) took an
+                       ## argument: a generic match, though no typevar is
+                       ## inferred
     resolvedChoice: SymId  ## the formal parameter narrowed this argument's
                            ## symbol choice down to this symbol; `useArg`
                            ## emits it in place of the choice
@@ -2813,14 +2816,18 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           m.err = errSave
           m.opened = openedSave
           skip branches
-        if not matched:
+        if matched:
+          m.typeClassArg = true
+        else:
           m.error InvalidMatch, f, arg.typ
         skip f
     of TypekindT:
       # The meta type `typedesc` (nim-lang/nimony#2625): like `typed`, but it
       # only takes a type. Declarations admit no other bare type class here.
       let fOrig = f
-      if not matchTypeConstraint(m, f, arg.typ):
+      if matchTypeConstraint(m, f, arg.typ):
+        m.typeClassArg = true
+      else:
         m.error InvalidMatch, fOrig, arg.typ
         f = fOrig
         skip f
@@ -2998,15 +3005,13 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
-    # `[]` or `@[]` the converter retry turned into an `openArray`
-    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
-    if wholeSlot or emptyArray:
+    if wholeSlot:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      if wholeSlot: linearMatch m, fElem, aElem
+      linearMatch m, fElem, aElem
       if not m.err:
         if not slotIsEmpty(m):
           m.error(InvalidMatch, f, arg.typ)
@@ -3024,8 +3029,8 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
     elif not m.err and m.slotLastArg and slotIsEmpty(m) and
         isArrayOrSeqType(argTyp, aElem):
       # the slot's only argument, an array or seq of its element type, is no
-      # element even of a generic `varargs[T]`: it fills the slot as the
-      # `openArray` the converter retry in `resolveOverloads` makes of it
+      # element even of a generic `varargs[T]`; converters do not apply to a
+      # `varargs` slot, so it is a mismatch (`toOpenArray` passes it whole)
       var fElem = elem
       let argsSave = m.args.len
       linearMatch m, fElem, aElem
@@ -3139,7 +3144,7 @@ func classifyMatch*(m: Match): TypeRelation {.inline.} =
     return IntLitMatch
   if m.inheritanceCosts != 0:
     return SubtypeMatch
-  if m.inferred.len != 0:
+  if m.inferred.len != 0 or m.typeClassArg:
     # maybe a better way to track this
     return GenericMatch
   result = EqualMatch

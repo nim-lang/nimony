@@ -53,7 +53,13 @@ const
   MaxUnswitchSpan = 600   ## max tokens of a `while` we are willing to duplicate
   MaxRounds = 16
   MaxSubstDepth = 8       ## how deep the loop-local temp chase goes
-  SingleTestMinCost = 3   ## what a condition tested once must cost to qualify
+  SingleTestMinCost = 2   ## what a condition tested once must cost to qualify:
+                          ## a comparison over arithmetic (`jj + 3 < jMax`,
+                          ## the vectorizer's run test), not a bare flag or
+                          ## `a < b`. At 2 the tiled matmul kernels hoist the
+                          ## vector-path test out of their k loop (-4% Ir);
+                          ## nifbench is unchanged (+18 of 1.8G Ir) and native
+                          ## nimsem grows 0.09%.
 
   ControlStmts = {IfS, CaseS, WhileS, TryS, IteS, LoopS, OnerrS}
     ## statements a definition can hide inside: a def under one of these does

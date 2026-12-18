@@ -10,8 +10,8 @@ pipeline is split into tools and phases:
   `src/hexer/`) and produces Leng, the **Arkham IR**. It also does dead code
   elimination and runs the optional Leng optimizer (`shoggoth opt`, passes in
   `src/lengc/shoggoth/`, run only for `--opt:speed`/`--opt:size`).
-- Lengc: C/C++ backend based on NIF. arkham + nifasm (sibling `nativenif`
-  repo) are the native backend.
+- Lengc: C/C++ backend based on NIF. arkham + nifasm (`src/arkham`,
+  `src/nifasm`; formerly the `nativenif` repo) are the native backend.
 
 Both IRs share one control-flow model, the **multi-join IR**
 (`doc/internals/multi_join_ir.md`), which the code still calls "Final IR"

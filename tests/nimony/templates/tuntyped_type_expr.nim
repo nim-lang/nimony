@@ -9,3 +9,12 @@ template declare(n: untyped) {.untyped.} =
 
 declare(foo)
 echo makefoo().x
+
+# A `(ref E)(...)` constructor in an `{.untyped.}` template or generic (llms#264).
+type E = object
+  x: int
+
+template mk(v: int): untyped {.untyped.} = (ref E)(x: v)
+proc mkg[T](v: T): ref E {.untyped.} = (ref E)(x: v)
+echo mk(3).x
+echo mkg(4).x

@@ -26,3 +26,6 @@ proc exportedAs() {.exportc: 12.} = discard
 # `varargs` is for procs, proc types and templates, not iterators
 iterator varargsIter(x: int): int {.varargs.} = yield x
 type VarargsIterType = iterator (x: int): int {.closure, varargs.}
+
+# a line pragma on a declaration
+proc emitOnProc() {.emit: "x".} = discard

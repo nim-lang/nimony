@@ -98,6 +98,9 @@ type
     atomic*: bool
       ## `(atomic)`: the command writes to temporary files that replace the
       ## outputs only once it succeeded, see `runDag`
+    depfile*: string
+      ## `(depfile "x.d")`: an output listing (make syntax) what the command
+      ## read; inputs too, so `--rerun` spares the node
 
   Dag* = object
     nodes*: seq[Node]
@@ -225,7 +228,8 @@ proc registerCommand(dag: var Dag; cmdName: string; ext: string): int =
 
 proc addNode(dag: var Dag; cmdName: string;
              inputs, outputs, args: sink seq[string]; ext: string;
-             inputsOf: sink seq[InputsOf] = @[]; atomic = false): int =
+             inputsOf: sink seq[InputsOf] = @[]; atomic = false;
+             depfile = ""): int =
   ## Add a build node to the DAG and return its ID
   result = dag.nodes.len
   let cmdIdx = registerCommand(dag, cmdName, ext)
@@ -238,7 +242,8 @@ proc addNode(dag: var Dag; cmdName: string;
     inputsOf: inputsOf,
     state: nsUnvisited,
     depth: 0,
-    atomic: atomic
+    atomic: atomic,
+    depfile: depfile
   )
   dag.nodes.add(node)
 
@@ -378,6 +383,32 @@ proc forget(sc: var StatCache; dag: Dag; node: Node) =
       sc.entries.del f
     sc.phases[phaseId].known = false
 
+proc depfileEntries(path: string): seq[string] =
+  ## The prerequisites in a gcc/clang depfile (`-MD -MF`); `@[""]` (a
+  ## missing file) if it cannot be read.
+  let s = try: vfsRead(path) except IOError, OSError: return @[""]
+  var i = 0
+  while i < s.len and not (s[i] == ':' and (i+1 == s.len or s[i+1] in Whitespace)): inc i
+  result = @[]
+  var cur = ""
+  inc i
+  while i <= s.len:
+    if i < s.len - 1 and s[i] == '\\' and s[i+1] in {' ', '#'}: inc i; cur.add s[i]
+    elif i < s.len - 1 and s[i] == '$' and s[i+1] == '$': inc i; cur.add '$'
+    elif i == s.len or s[i] in Whitespace or (s[i] == '\\' and i+1 < s.len and s[i+1] in Newlines):
+      if cur.len > 0: result.add cur
+      cur = ""
+    else: cur.add s[i]
+    inc i
+
+proc absolutizeDepfile(path: string) =
+  ## Relative to the compiler's cwd, which a later build need not share.
+  if not vfsExists(path): return
+  var s = "deps:"
+  for e in depfileEntries(path):
+    s.add " " & absolutePath(e).multiReplace(("$", "$$"), ("#", "\\#"), (" ", "\\ "))
+  vfsWrite(path, s & "\n")
+
 type
   Staleness = enum
     UpToDate
@@ -398,6 +429,7 @@ proc staleness(sc: var StatCache; dag: Dag; node: Node): Staleness =
   if node.outputs.len == 0:
     return Stale
   var freshestOutput = low(int64)
+  var oldestOutput = high(int64)
   for output in node.outputs:
     let o = sc.stat(output)
     # A missing output is the one unconditional reason to run.
@@ -405,6 +437,14 @@ proc staleness(sc: var StatCache; dag: Dag; node: Node): Staleness =
       return Stale
     if o.mtime > freshestOutput:
       freshestOutput = o.mtime
+    oldestOutput = min(oldestOutput, o.mtime)
+  if node.depfile.len > 0:
+    # against the oldest output: the rewritten depfile must not hide a header
+    let deps = depfileEntries(node.depfile)
+    if deps.len == 0: return Stale  # a real one lists the source at least
+    for dep in deps:
+      let d = sc.stat(dep)
+      if not d.exists or d.mtime > oldestOutput: return Stale
 
   result = UpToDate
   for input in node.inputs:
@@ -602,7 +642,8 @@ proc countToBuild(dag: var Dag; sortedNodes: seq[int]; opt: set[CliOption];
   for nodeId in sortedNodes:
     let node = addr dag.nodes[nodeId]
     var w = not node.barrier and
-            (Force in opt or Rerun in opt or needsRebuild(sc, dag, node[]))
+            (Force in opt or (Rerun in opt and node.depfile.len == 0) or
+             needsRebuild(sc, dag, node[]))
     if not w:
       for depId in node.deps:
         if willBuild[depId]: w = true; break
@@ -972,7 +1013,7 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
   var busy: seq[int] = @[]  # stale nodes another build holds the lock of
   template judge(node: Node): Staleness =
     if node.barrier: UpToDate
-    elif Force in opt or Rerun in opt: Stale
+    elif Force in opt or (Rerun in opt and node.depfile.len == 0): Stale
     else: staleness(sc, dag, node)
   while sched.done < sortedNodes.len:
     # Dispatch everything that fits.
@@ -1074,10 +1115,13 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
                           peakKiB)
     inc prog.done
     prog.draw job.label
+    let node = addr dag.nodes[job.nodeId]
+    if exitCode == 0 and node.depfile.len > 0:
+      absolutizeDepfile(if job.tmpOutputs.len > 0: job.tmpOutputs[node.outputs.find(node.depfile)]
+                        else: node.depfile)
     if job.tmpOutputs.len > 0:
       commitAtomic(dag.nodes[job.nodeId], job.tmpOutputs, exitCode == 0)
     if exitCode == 0:
-      let node = addr dag.nodes[job.nodeId]
       sc.invalidate node[]
       if Force in opt: touchOutputs(node[], opt)
       elif node.outputs.len > 0 and outputMtimes(sc, node[]) == job.before:
@@ -1216,6 +1260,7 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
   var args: seq[string] = @[]
   var inputsOf: seq[InputsOf] = @[]
   var atomic = false
+  var depfile = ""
 
   # Parse imports and results
   while n.hasMore:
@@ -1237,6 +1282,11 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
             inc n
         elif tag == "atomic":
           atomic = true
+        elif tag == "depfile":
+          if n.hasMore and n.kind == StrLit:
+            depfile = n.strVal
+            outputs.add depfile
+            inc n
         elif tag == "inputsof":
           # "every output of every node running <cmd>" — the whole-program
           # dependency a codegen node has on a phase that precedes it, written
@@ -1262,7 +1312,7 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
     else:
       quit "expected `input` or `output` in `do` definition, but found: " & $n.kind
 
-  discard addNode(dag, cmdName, inputs, outputs, args, ".args", inputsOf, atomic)
+  discard addNode(dag, cmdName, inputs, outputs, args, ".args", inputsOf, atomic, depfile)
 
 proc parseNifFile(filename: string; baseDir: sink string): Dag =
   ## Parse a .nif file and build the DAG
@@ -1323,7 +1373,8 @@ Options:
                         that comes out unchanged still spares its dependents.
                         For a caller that knows the results are stale for a
                         reason no input mtime can express — e.g. nimony when
-                        the compilation options changed.
+                        the compilation options changed. Not `(depfile)`
+                        nodes: their outputs must be named by their command.
   --verbose             Show verbose output
   --lock:<file>         Guard every stale node by an OS lock on a byte of
                         <file>, so concurrent builds sharing outputs build

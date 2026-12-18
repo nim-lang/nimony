@@ -926,7 +926,8 @@ proc incrementalTests*() =
     writeFile nested / "bind" / "b.nim", "import std/syncio, ../lib/a\nproc use*(r: R): int = r.n\n" &
       "const data* = slurp(\"data.txt\")\n{.compile: \"cimpl.c\".}\n"
     writeFile nested / "bind" / "data.txt", "data"
-    writeFile nested / "bind" / "cimpl.c", "int cimpl(void) { return 1; }\n"
+    writeFile nested / "bind" / "cimpl.h", "#define CIMPL 1\n"
+    writeFile nested / "bind" / "cimpl.c", "#include \"cimpl.h\"\nint cimpl(void) { return CIMPL; }\n"
     for main in ["namesmain", "namesother"]:
       writeFile namesRoot / main & ".nim",
         "import std/syncio\nimport long/deeply/nested/lib/a\nimport b\n" &
@@ -948,9 +949,30 @@ proc incrementalTests*() =
         runNames("names-paths-more", "paths", namesRoot, "namesmain", rootPath):
       discard runNames("names-paths-other", "paths", namesRoot, "namesother")
     # another search path, then the same program (it did not link)
+    # `cimpl.c`'s object is shared by every nimcache (`deps.sharedObjFile`)
+    # and compiled again only when what it is made of changed: not for a fresh
+    # nimcache, but for its header or the compiler (llms#902).
+    proc cimplObjs(): seq[(string, Time)] =
+      for f in walkFiles(getCacheDir("nimony") / "nimcache_static" / "cimpl_*.o"):
+        result.add (f, getLastModificationTime(f))
+    let objs = cimplObjs()
     if runNames("names-link", "link", namesRoot, "namesmain") and
         runNames("names-link-more", "link", namesRoot, "namesmain", rootPath):
       discard runNames("names-link-again", "link", namesRoot, "namesmain")
+    let linked = cimplObjs()
+    expect objs.len > 0 and linked == objs, "names-link: the shared cimpl object was compiled again"
+    writeFile nested / "bind" / "cimpl.h", "#define CIMPL 2\n"
+    if runNames("names-link-header", "link", namesRoot, "namesmain"):
+      expect cimplObjs() != linked, "names-link-header: a changed cimpl.h did not rebuild cimpl's object"
+    when defined(posix):
+      let mycc = namesRoot / "mycc"
+      writeFile mycc, "#!/bin/sh\nexec gcc \"$@\"\n"
+      setFilePermissions(mycc, {fpUserRead, fpUserWrite, fpUserExec})
+      if runNames("names-cc", "link", namesRoot, "namesmain", " --cc:" & mycc.quoteShell):
+        let n = cimplObjs().len
+        writeFile mycc, "#!/bin/sh\n# upgraded in place\nexec gcc \"$@\"\n"
+        if runNames("names-cc-upgraded", "link", namesRoot, "namesmain", " --cc:" & mycc.quoteShell):
+          expect cimplObjs().len > n, "names-cc-upgraded: the upgraded --cc did not compile cimpl again"
     # the same search path spelled otherwise semchecks nothing again (llms#542)
     if runNames("names-spelling", "spelling", namesRoot, "namesmain"):
       for p in [nested / "bind/", "long/deeply/nested/bind", "./long/deeply/nested/bind/"]:
@@ -963,6 +985,76 @@ proc incrementalTests*() =
     if runNames("names-dir", "dir", namesRoot, "namesmain") and
         runNames("names-dir-nested", "dir", nested, "namesmain"):
       discard runNames("names-dir-other", "dir", namesRoot, "namesother")
+
+  # Phase 20: a rebuilt tool is an input of every node that runs it, so a
+  # reused nimcache is redone with the new binary (llms#882). `touch` stands
+  # in for the rebuild; shoggoth is hexer's, lengc is `.c`'s, and the plugin's
+  # `nimsem plugin` build is a node of its own. The tools touched are a private
+  # copy of the toolchain: other tests are running the shared `bin/`.
+  block:
+    inc phases
+    let pluginSrc = "tests" / "nimony" / "plugins" / "tplugin1.nim"
+    let toolCache = "nimcache" / "incremental-tools"
+    removeDir toolCache
+    let toolchain = toolCache / "toolchain"
+    for d in ["lib", "src", "doc"]: copyDir(d, toolchain / d)
+    createDir toolchain / "bin"
+    for f in walkFiles("bin" / "*"): copyFileWithPermissions(f, toolchain / "bin" / f.extractFilename)
+    let tcNimony = toolchain / "bin" / "nimony".addFileExt(ExeExt)
+    let sampleCmd = baseCmd.replace(cache.quoteShell, (toolCache / "sample").quoteShell)
+                           .replace(nimony.quoteShell, tcNimony.quoteShell)
+    let pluginCmd = tcNimony.quoteShell & " c -r --silentMake --report --nimcache:" &
+                    (toolCache / "plugin").quoteShell & " " & pluginSrc.quoteShell
+    discard run("tools-cold", sampleCmd)
+    discard run("tools-cold-plugin", pluginCmd)
+    for (tool, cmd, node, report) in [("shoggoth", sampleCmd, "hexer", 1), ("lengc", sampleCmd, "lengc", 1),
+                                      ("nimsem", pluginCmd, "pluginbuild", 0)]:
+      sleep 1100
+      setLastModificationTime(toolchain / "bin" / tool.addFileExt(ExeExt), getTime())
+      let r = run("touch-" & tool, cmd)
+      if r.len == 2:
+        expect reportField(r[report], node) >= 1, "touch-" & tool & ": " & node & " did not run again"
+
+  # Phase 21: a module without startup code has no init proc; its importers
+  # call the init procs it would have called (#3540). That is in its index,
+  # so a module that gains or loses startup code must reach every importer:
+  # `initmain` imports `inittop`, which has none, and `inittop` imports
+  # `initmid`, which is edited.
+  block:
+    inc phases
+    let initRoot = "nimcache" / "incremental-init"
+    removeDir initRoot
+    createDir initRoot
+    writeFile initRoot / "initleaf.nim", "import std/syncio\necho \"leaf\"\n"
+    writeFile initRoot / "inittop.nim", "import initmid\nproc initTopProc*(): int = initMidProc()\n"
+    writeFile initRoot / "initmain.nim",
+      "import std/syncio\nimport inittop\necho \"main \", initTopProc()\n"
+    let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
+    let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
+                  (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
+    proc hexedOf(procName: string): string =
+      result = ""
+      for f in filesBySuffix(initRoot / "cache", ".x.nif"):
+        let content = readFile(f)
+        if content.contains(":" & procName & "."): return content
+    proc runInit(label, mid, expected: string; midHasInit: bool) =
+      writeFile initRoot / "initmid.nim", mid
+      let (output, ec) = execCmdEx(initCmd)
+      if ec != 0:
+        failures.add "init-" & label & ": compile failed: " & output.strip.splitLines[^1]
+        return
+      expect output.strip.endsWith(expected),
+             "init-" & label & ": expected '" & expected & "', got: " & output.strip
+      expect not hexedOf("initTopProc").contains("iniGuard"),
+             "init-" & label & ": inittop has an init proc"
+      expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
+             "init-" & label & ": initmid's init proc " &
+             (if midHasInit: "is missing" else: "is there")
+    runInit("cold", midCode, "leaf\nmain 3", false)
+    sleep 1100
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3", true)
+    sleep 1100
+    runInit("lose", midCode, "leaf\nmain 3", false)
 
   let dt = epochTime() - t0
   if failures.len > 0:

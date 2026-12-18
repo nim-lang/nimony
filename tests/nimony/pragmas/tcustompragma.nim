@@ -12,3 +12,13 @@ type O {.tp.} = object
   a: int
 
 discard O(a: 1)
+
+# A user pragma naming a pragma only an object type takes.
+import std/assertions
+{.pragma: tq, packed.}
+
+type P {.tq.} = object
+  a: int8
+  b: int32
+
+assert sizeof(P) == 5

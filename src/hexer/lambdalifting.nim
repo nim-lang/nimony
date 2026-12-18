@@ -641,7 +641,11 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
         trIterDecl c, dest, n
       else:
         takeTree dest, n
-    of MacroS, TemplateS, EmitS, BreakS, ContinueS,
+    of EmitS:
+      # its operands are expressions: a captured local named there needs
+      # the same rewrite as anywhere else
+      trSons(c, dest, n)
+    of MacroS, TemplateS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,
       PragmasS, LabS, JmpS:
@@ -1092,7 +1096,12 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
     # frame by the env slot that `emitIterValue` fills in and `preLowerIter`
     # reads back.
     c.coroCtx.pendingCapturedEnvField = coro_transform.coroEnvFieldForIter(iterSym)
+  # Routines nested in the body are lifted into `c.dest`, which is the output
+  # buffer only while a routine is being lifted (`treProcLift`).
+  let outermost = c.procStack.len == c.liftDepth
+  if outermost: swap c.dest, dest
   var lowered = preLowerIter(c, n, iterSym, captures)   # consumes `n`
+  if outermost: swap c.dest, dest
   # Exceptions are lowered before the cut into state procs, in the order a
   # `.passive` iterator gets them (eraiser, then cps): afterwards a raise
   # would sit in a state proc, whose return value is the `Continuation`.
@@ -1315,7 +1324,10 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         for i in 0 ..< realArgCount:
           tre c, dest, w   # ordinary code: captures, raising loop variables
         var addrW = lastArgPos
-        dest.takeTree addrW
+        if raisingLoopVar != NoSymId:
+          dest.takeTree addrW # the whole success tuple, not its value half
+        else:
+          tre c, dest, addrW  # the loop variable may live in the environment
         if upstreamEnvArg or valSymForEnv != SymId(0):
           # iter-value call: caller = `Continuation(fn: nil, env: addr(envSlot[]))`.
           # A bare `(cast (ptr CoroutineBase) ref)` would be a raw
@@ -1379,6 +1391,20 @@ proc treSons(c: var Context; dest: var TokenBuf; n: var Cursor) =
   copyInto dest, n:
     while n.hasMore:
       tre(c, dest, n)
+
+proc treTypeParam(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## A param of a lowered routine type. A default value says nothing about the
+  ## type, and the symbols it names may not be in scope where the type is
+  ## written out (an env field's type, after the captured locals moved).
+  copyInto dest, n:
+    for i in 0..3: tre c, dest, n # name, export marker, pragmas, type
+    skip n
+    dest.addDotToken()
+
+proc treTypeParams(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  copyInto dest, n:
+    while n.hasMore:
+      treTypeParam c, dest, n
 
 proc openIterCell(c: var Context; dest: var TokenBuf; info: NifLineInfo): SymId =
   ## A `for` over a `.passive` iterator gets its `system.Join` here, as an
@@ -1493,10 +1519,12 @@ proc treProcType(c: var Context; dest: var TokenBuf; n: var Cursor) =
         # compact layout: nilability, params, retType, pragmas
         for i in 0..3:
           if not n.hasMore: break
-          tre c, dest, n
+          if i == 1: treTypeParams c, dest, n
+          else: tre c, dest, n
       else:
         for i in 0..<BodyPos:
-          tre c, dest, n
+          if i == ParamsPos: treTypeParams c, dest, n
+          else: tre c, dest, n
         if n.hasMore:
           dest.takeTree n # don't transform the potential proc body here
 
@@ -1903,7 +1931,7 @@ proc toProcType(c: var Context; dest: var TokenBuf; n: Cursor) =
         else:
           n.into:
             while n.hasMore:
-              tre c, dest, n # params
+              treTypeParam c, dest, n
         addClosureEnvParam dest, info, SymId(0)
       tre c, dest, n # return type
       # pragmas:
@@ -2195,7 +2223,11 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
         while n.hasMore: takeTree dest, n
       if typeSym != SymId(0):
         programs.publish(typeSym, dest, typeStart)
-    of MacroS, TemplateS, EmitS, BreakS, ContinueS,
+    of EmitS:
+      # its operands are expressions: a captured local named there needs
+      # the same rewrite as anywhere else
+      treSons(c, dest, n)
+    of MacroS, TemplateS, BreakS, ContinueS,
       ForS, IncludeS, ImportS, FromimportS, ImportexceptS,
       ExportS, CommentS,
       PragmasS, LabS, JmpS:

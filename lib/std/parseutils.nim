@@ -349,8 +349,9 @@ func captureBetween*(s: openArray[char], first: char,
   ## up to `second` (if `second` is '\0', then `first` is used).
   let i = skipUntil(s, first) + 1
   result = ""
-  discard parseUntil(s.toOpenArray(i, s.high), result,
-                     if second == '\0': first else: second)
+  if i <= s.len:  # `first` is absent: `i` is `s.len + 1`, past the end
+    discard parseUntil(s.toOpenArray(i, s.high), result,
+                       if second == '\0': first else: second)
 
 func captureBetween*(s: string, first: char, second = '\0',
     start = 0): string =

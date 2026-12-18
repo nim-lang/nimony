@@ -562,7 +562,7 @@ handler wants so its own frame does not head the trace.
 
 How it works — nifasm lays a per-proc table (code range, frame size, name)
 at the end of `.text`, and the walk is a binary search per frame. See
-`nativenif/doc/tracetable.md`.
+`doc/tracetable.md`.
 
 ## streamio
 

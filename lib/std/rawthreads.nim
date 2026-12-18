@@ -481,8 +481,7 @@ proc create*(t {.noinit.}: out RawThread; fn: proc (arg: pointer) {.nimcall.}; a
         cpusetIncl(pinnedToCpu.cint, s)
         setAffinity(t.sys, csize_t(sizeof(s)), s)
 
-proc join*(t: var RawThread) =
-  ## Waits for the thread `t` to finish.
+proc joinOs(t: var RawThread) =
   when defined(windows):
     discard waitForSingleObject(t.sys, -1'i32)
   elif defined(genode):
@@ -517,6 +516,16 @@ proc join*(t: var RawThread) =
       t.stackBytes = 0
   else:
     discard pthread_join(t.sys, nil)
+
+proc join*(t: var RawThread) =
+  ## Waits for the thread `t` to finish.
+  # The wait touches no heap: a heap collection (`std/threadpool`'s
+  # `collectHeaps`) may collect ours meanwhile.
+  when declared(heapOffline):
+    heapOffline()
+  joinOs(t)
+  when declared(heapOnline):
+    heapOnline()
 
 
 ## ------------- Thread ID retrieval ----------------------------

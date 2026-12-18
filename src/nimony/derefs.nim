@@ -310,7 +310,17 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
     case n.exprKind
     of DotX, AtX, ArratX, TupatX, ParX:
       inc n
-    of HderefX, HaddrX, DerefX, AddrX, DdotX, PatX:
+    of DerefX, DdotX, PatX:
+      inc n
+      let t = getType(c.typeCache, n, {SkipAliases})
+      if t.typeKind in {PtrT, RefT, PointerT}:
+        # The location is reached through a `ptr`/`ref`: we cannot tell where
+        # it lives, so the rule that it derives from the first parameter is
+        # not enforced. Returning such a location that does not derive from
+        # it is not officially supported (spec, "Var return type"; #3482).
+        return true
+      someIndirection = true
+    of HderefX, HaddrX, AddrX:
       inc n
       someIndirection = true
     of DconvX, ConvX, CastX:
@@ -326,6 +336,10 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
+      if callIsReadonlyView(c, n):
+        # a `.readonlyView` result, such as a `string` as an `openArray`,
+        # never allows a write: a `var T` cannot be derived from it (#2924).
+        break
       n = sub(n)
       let fn = n
       skip n # skip the `fn`
@@ -2534,6 +2548,13 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         c.typeCache.openScope()
         trSons c, n, WantT
         c.typeCache.closeScope()
+      of DiscardS:
+        # A discarded `var T`/`lent T` call result is a reference that is
+        # dropped, not a value that is read: dereferencing it would make later
+        # phases copy the referenced location.
+        takeInto c.dest, n:
+          while n.hasMore:
+            tr c, n, (if n.exprKind in CallKinds: WantTButSkipDeref else: WantT)
       of TypeS:
         trType c, n
       of PragmasS:

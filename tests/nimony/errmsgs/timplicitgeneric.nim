@@ -18,3 +18,7 @@ using
   v: var SomeInteger
 proc s(u) = discard
 proc s2(v) = discard
+
+# an erroneous `using` entry is still reported
+using
+  w: Undeclared

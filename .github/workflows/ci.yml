@@ -141,17 +141,31 @@ jobs:
           # times. Measured on run 35283728131: the tree walk's parallel phase
           # was 1593s of a 2003s step, and macros+plugins alone owned the
           # t=404..1216s stretch of it.
+          #
+          # Even so it is the run's critical path (24 min tester step against
+          # 17 min on linux/macos), so its tree walk is split across two
+          # runners: `shard` is HASTUR_SHARD, and `hastur --shard:I/N` divides
+          # the walk deterministically so the two rows cover it exactly once.
           - os: windows
             cpu: amd64
             nim_branch: devel
             builder: windows-2025
+            shard: 1/2
+            skip: >-
+              tests/boot;tests/nimony/macros;tests/nimony/plugins;tests/nimony/valgrind;tests/ithaqua;tests/importjs;bench;tests/nimony/opt
+          - os: windows
+            cpu: amd64
+            nim_branch: devel
+            builder: windows-2025
+            shard: 2/2
             skip: >-
               tests/boot;tests/nimony/macros;tests/nimony/plugins;tests/nimony/valgrind;tests/ithaqua;tests/importjs;bench;tests/nimony/opt
 
-    name: '${{ matrix.target.os }}-${{ matrix.target.cpu }}-nim-${{ matrix.target.nim_branch }} (${{ matrix.branch }})'
-    # The windows row only; `boot` stays hosted, since the one self-hosted
-    # runner takes one job at a time. See `pick`.
-    runs-on: ${{ matrix.target.os == 'windows' && fromJSON(needs.pick.outputs.windows) || matrix.target.builder }}
+    name: "${{ matrix.target.os }}-${{ matrix.target.cpu }}-nim-${{ matrix.target.nim_branch }}${{ matrix.target.shard && format(' shard {0}', matrix.target.shard) || '' }} (${{ matrix.branch }})"
+    # The first windows shard only; `boot` and the second shard stay hosted,
+    # since the one self-hosted runner takes one job at a time — two rows
+    # picking it would run one after the other. See `pick`.
+    runs-on: ${{ matrix.target.os == 'windows' && matrix.target.shard == '1/2' && fromJSON(needs.pick.outputs.windows) || matrix.target.builder }}
     env:
       NIM_DIR: nim-${{ matrix.target.nim_branch }}-${{ matrix.target.cpu }}
       NIM_BRANCH: ${{ matrix.target.nim_branch }}
@@ -199,9 +213,98 @@ jobs:
         # tree, bootstrap included.
         env:
           HASTUR_SKIP: ${{ matrix.target.skip }}
+          HASTUR_SHARD: ${{ matrix.target.shard }}
         run: |
           cd nimony
           nim c -r tools/tester.nim
+
+  # The native and web back ends' own suite (`tests/native`, formerly
+  # nativenif's CI): arkham, nifasm, jorogumo and ghast against ~1000 fixtures on
+  # every target arkham has — x64, AArch64, Cortex-M, AVR, RV32, wasm/JS. The
+  # same three hosts nativenif ran it on; the cross targets run under qemu on
+  # linux-amd64 only (repeating emulated images on the other two hosts would be
+  # the same coverage three times).
+  native:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        branch: [master]
+        target:
+          - os: linux
+            cpu: amd64
+            nim_branch: devel
+            builder: ubuntu-26.04
+          - os: macos
+            cpu: arm64
+            nim_branch: devel
+            builder: macos-15
+          - os: windows
+            cpu: amd64
+            nim_branch: devel
+            builder: windows-2025
+
+    name: 'native ${{ matrix.target.os }}-${{ matrix.target.cpu }}-nim-${{ matrix.target.nim_branch }} (${{ matrix.branch }})'
+    runs-on: ${{ matrix.target.builder }}
+    env:
+      NIM_DIR: nim-${{ matrix.target.nim_branch }}-${{ matrix.target.cpu }}
+      NIM_BRANCH: ${{ matrix.target.nim_branch }}
+      NIM_ARCH: ${{ matrix.target.cpu }}
+    steps:
+      # See the `build` job for why the actions are fetched on their own first.
+      - uses: actions/checkout@v7
+        with:
+          path: ci-actions
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+
+      - uses: ./ci-actions/.github/actions/setup
+        with:
+          cpu: ${{ matrix.target.cpu }}
+          nim_branch: ${{ matrix.target.nim_branch }}
+
+      - name: Install the cross emulators (Linux amd64)
+        if: runner.os == 'Linux' && matrix.target.cpu == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # THREE emulators, because three of arkham's four back ends have no host
+          # here to execute on. Without one the matching suites SKIP and the run
+          # reports success, which is the failure mode this whole step exists to
+          # avoid — see `NIFASM_REQUIRE_QEMU` below.
+          #
+          #   qemu-system-arm   the Cortex-M firmware images
+          #   qemu-user         `qemu-aarch64`, for the linux_arm64 corpus, the
+          #                     a64 stress pass and `a64_slot_base_free`
+          #   (riscv system)    the RV32 firmware images
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install \
+            --no-install-recommends -yq qemu-system-arm qemu-user
+          # `qemu-system-riscv32` ships in `qemu-system-misc` up to Ubuntu 24.04
+          # and in `qemu-system-riscv` from Debian trixie / Ubuntu 25.04 onward.
+          # Ask for whichever this runner packages rather than pinning a name that
+          # was already renamed once — the binary did not move, only the package.
+          if apt-cache show qemu-system-riscv >/dev/null 2>&1; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -yq qemu-system-riscv
+          else
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -yq qemu-system-misc
+          fi
+
+      - name: Run the native back-end tester
+        env:
+          # Turn every "emulator not found — skipping" into a failure. The tester
+          # skips by design so a developer without a cross-emulator can still run
+          # what their machine can; in CI that same skip is silent coverage loss,
+          # and it has already happened — before this variable existed the
+          # workflow installed `qemu-system-arm` alone, so all four RV32 suites,
+          # all 219 linux_arm64 run tests and the a64 stress pass skipped on every
+          # push and the run was green.
+          #
+          # Set on the runner that installs the emulators, and only there.
+          NIFASM_REQUIRE_QEMU: ${{ (runner.os == 'Linux' && matrix.target.cpu == 'amd64') && '1' || '' }}
+        run: |
+          cd nimony
+          nim c -r tests/native/tester.nim
 
   boot:
     strategy:
@@ -257,9 +360,8 @@ jobs:
         # named suite does not run `tests/setup.hastur` (which is what builds it
         # during a tree walk) — so the build is its own command here.
         #
-        # `build all` includes arkham + nifasm (from the sibling `../nativenif`
-        # checked out by the setup action), which is what a native boot needs in
-        # `bin/`. WHICH backend the bootstrap then takes is `useNativeBoot`'s
+        # `build all` includes arkham + nifasm, which is what a native boot
+        # needs in `bin/`. WHICH backend the bootstrap then takes is `useNativeBoot`'s
         # call, in Nim, per host — nothing here selects it. It matters that this
         # step runs at all, though: the artifact cache is restored through a
         # `restore-keys:` prefix, so a commit touching `src/**` gets the PREVIOUS
@@ -270,9 +372,9 @@ jobs:
 
       - name: Run tiers (Linux amd64)
         # `hastur tiers` compiles every module on the bootstrap list with
-        # nimony, arkham, nifasm and ghast (from the pinned `../nativenif`)
-        # included. `tests/boot` compiles the nativenif tools too, at every
-        # stage; this step names the smallest module that stops compiling.
+        # nimony, arkham, nifasm and ghast included. `tests/boot` compiles the
+        # nativenif tools too, at every stage; this step names the smallest
+        # module that stops compiling.
         # One host is enough: the check is nimsem's.
         if: runner.os == 'Linux' && matrix.target.cpu == 'amd64'
         run: |

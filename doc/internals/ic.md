@@ -72,6 +72,12 @@ The other modules depend on the interface, never on the main output.
   in the importer, so a changed `N.g` (a dropped `.requires`, say) must
   re-sem it. A changed body of a non-inline, non-generic proc leaves it
   alone, so no importer is re-semmed.
+  The index also says how `M` is initialized (`nifindexes.InitProcInfo`):
+  `(initcalls S*)` when `M` has an init proc, which calls the init procs of
+  `S*`; `(initforwards S*)` when `M` has no startup code and so no init proc,
+  and whoever would call it calls those of `S*` instead (#3540). A module's
+  importers read it there, so a module that gains or loses startup code
+  re-sems them.
 * `M.live.nif` is the module's share of the whole-program DCE result.
   `dceLive` reads every module's `.x.nif` and runs whenever one of them
   changed; the live files it writes change only for the modules whose live

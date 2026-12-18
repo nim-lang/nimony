@@ -44,3 +44,59 @@ proc main =
   echo n
 
 main()
+
+# A guard that skips the rest of the loop body without leaving the loop (`continue`,
+# `break` of an inner block, a raise caught inside the loop) is a jump to a label
+# inside the loop. The load after it must not be hoisted to the pre-header.
+type Obj = object
+  f: int
+
+proc skipContinue(p: ptr Obj; n: int): int {.noinline.} =
+  result = 0
+  var i = 0
+  while i < n:
+    i = i + 1
+    if p == nil: continue
+    result = result + p.f
+
+proc skipBlock(p: ptr Obj; n: int): int {.noinline.} =
+  result = 0
+  var i = 0
+  while i < n:
+    i = i + 1
+    block b:
+      if p == nil: break b
+      result = result + p.f
+
+proc skipRaise(p: ptr Obj; n: int): int {.noinline, raises.} =
+  result = 0
+  var i = 0
+  while i < n:
+    i = i + 1
+    try:
+      if p == nil: raise ValueError
+      result = result + p.f
+    except:
+      result = result + 1
+
+# the load after the label runs every iteration: still correct
+proc afterLabel(p: ptr Obj; n: int): int {.noinline.} =
+  result = 0
+  var i = 0
+  while i < n:
+    i = i + 1
+    block b:
+      if i == 2: break b
+      result = result + 1
+    result = result + p.f
+
+proc guarded =
+  let none = cast[ptr Obj](0)
+  var o = Obj(f: 5)
+  var r = -1
+  try: r = skipRaise(none, 3)
+  except: discard
+  echo skipContinue(none, 3), " ", skipBlock(none, 3), " ", r
+  echo skipContinue(addr o, 3), " ", afterLabel(addr o, 3)
+
+guarded()
