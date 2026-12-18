@@ -5757,6 +5757,10 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if r.hasMore: buf.addSubtree r
     else: buf.addIntLit(1, start.info)
     buf.addParRi()
+    # the destination and the step are evaluated before the store: a call in
+    # either writes what a call statement does
+    var ops = dest
+    while ops.hasMore: scanLoopWrites(c, ops, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
     noteWriteTo(c, w, dest, cursorAt(buf, 0))
@@ -5768,11 +5772,15 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     r = sub(r)
     let dest = r
     skip r
+    let value = r
+    # the destination and the value are evaluated before the store: a call in
+    # either writes what a call statement does
+    n.into:
+      while n.hasMore: scanLoopWrites(c, n, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
-    noteWriteTo(c, w, dest, r)
+    noteWriteTo(c, w, dest, value)
     w.pendingStep = InvalidVarId
-    skip n
     return
   if n.finalIrKind == UnknownV:
     var r = n

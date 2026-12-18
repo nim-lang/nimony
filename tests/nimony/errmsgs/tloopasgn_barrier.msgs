@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tloopasgn_barrier.nim(19, 17) Error: cannot prove 'g' is in range 0..5 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tloopasgn_barrier.nim(29, 17) Error: cannot prove 'g' is in range 0..5 [pass --verbose for the Final IR]
