@@ -543,6 +543,28 @@ proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: Type
   if kind notin {ResultY, PatternvarY} and result.typeKind != ErrT:
     checkLocalTypeAllowed c, dest, result, typeStart, info, kind
 
+proc hasStaticInit(n: Cursor): bool =
+  ## Whether the global declared at `n` starts out as static data and needs no
+  ## code at startup. A conservative subset of `lengcgen.isStaticInitValue`: a
+  ## scalar literal, or no value for a type of the backend's own, which has no
+  ## hooks (one that has them gets a `=wasMoved` call).
+  var n = n
+  inc n    # the tag
+  skip n   # name
+  skip n   # export marker
+  skip n   # pragmas
+  let typ = n
+  skip n   # type
+  case n.kind
+  of IntLit, UIntLit, FloatLit, CharLit:
+    result = true
+  of DotToken:
+    result = typ.typeKind in {IT, UT, FT, CT, BoolT, PtrT, PointerT, CstringT}
+  of TagLit:
+    result = n.exprKind in {TrueX, FalseX}
+  else:
+    result = false
+
 proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
   var kind = kind
   if kind == TypevarY:
@@ -781,6 +803,12 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     setTagAt(dest, declStart, TagId(StaticTypevarY))
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS} and
+      not hasStaticInit(readonlyCursorAt(dest, declStart)):
+    # hexer moves the initializer into the init proc, of a routine's
+    # `.global` too (xelim hoists it to module scope)
+    c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 

@@ -1015,6 +1015,47 @@ proc incrementalTests*() =
       if r.len == 2:
         expect reportField(r[report], node) >= 1, "touch-" & tool & ": " & node & " did not run again"
 
+  # Phase 21: a module without startup code has no init proc; its importers
+  # call the init procs it would have called (#3540). That is in its index,
+  # so a module that gains or loses startup code must reach every importer:
+  # `initmain` imports `inittop`, which has none, and `inittop` imports
+  # `initmid`, which is edited.
+  block:
+    inc phases
+    let initRoot = "nimcache" / "incremental-init"
+    removeDir initRoot
+    createDir initRoot
+    writeFile initRoot / "initleaf.nim", "import std/syncio\necho \"leaf\"\n"
+    writeFile initRoot / "inittop.nim", "import initmid\nproc initTopProc*(): int = initMidProc()\n"
+    writeFile initRoot / "initmain.nim",
+      "import std/syncio\nimport inittop\necho \"main \", initTopProc()\n"
+    let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
+    let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
+                  (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
+    proc hexedOf(procName: string): string =
+      result = ""
+      for f in filesBySuffix(initRoot / "cache", ".x.nif"):
+        let content = readFile(f)
+        if content.contains(":" & procName & "."): return content
+    proc runInit(label, mid, expected: string; midHasInit: bool) =
+      writeFile initRoot / "initmid.nim", mid
+      let (output, ec) = execCmdEx(initCmd)
+      if ec != 0:
+        failures.add "init-" & label & ": compile failed: " & output.strip.splitLines[^1]
+        return
+      expect output.strip.endsWith(expected),
+             "init-" & label & ": expected '" & expected & "', got: " & output.strip
+      expect not hexedOf("initTopProc").contains("iniGuard"),
+             "init-" & label & ": inittop has an init proc"
+      expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
+             "init-" & label & ": initmid's init proc " &
+             (if midHasInit: "is missing" else: "is there")
+    runInit("cold", midCode, "leaf\nmain 3", false)
+    sleep 1100
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3", true)
+    sleep 1100
+    runInit("lose", midCode, "leaf\nmain 3", false)
+
   let dt = epochTime() - t0
   if failures.len > 0:
     for f in failures: stderr.writeLine "incremental: " & f
