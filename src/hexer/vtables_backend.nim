@@ -910,13 +910,15 @@ proc emitVTables(c: var Context; dest: var TokenBuf) =
         dest.addParLe KvU, NoLineInfo
         dest.addSymUse pool.symId(DisplayField), NoLineInfo
         if displayName != SymId(0):
-          #dest.copyIntoKind AddrX, NoLineInfo:
-          # cast to pointer type to remove `const` modifier in C
+          # The display's ADDRESS, spelled out: a bare symbol means its value, and
+          # no backend may decay an array to a pointer. The cast turns the
+          # pointer-to-array into the field's `ptr u32` and, in C, drops `const`.
           copyIntoKind dest, CastX, NoLineInfo:
             copyIntoKind dest, PtrT, NoLineInfo:
               copyIntoKind dest, UT, NoLineInfo:
                 dest.addIntLit 32, NoLineInfo
-            dest.addSymUse displayName, NoLineInfo
+            copyIntoKind dest, AddrX, NoLineInfo:
+              dest.addSymUse displayName, NoLineInfo
         else:
           dest.addParPair NilX, NoLineInfo
         dest.addParRi() # KvU
