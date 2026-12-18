@@ -141,17 +141,31 @@ jobs:
           # times. Measured on run 35283728131: the tree walk's parallel phase
           # was 1593s of a 2003s step, and macros+plugins alone owned the
           # t=404..1216s stretch of it.
+          #
+          # Even so it is the run's critical path (24 min tester step against
+          # 17 min on linux/macos), so its tree walk is split across two
+          # runners: `shard` is HASTUR_SHARD, and `hastur --shard:I/N` divides
+          # the walk deterministically so the two rows cover it exactly once.
           - os: windows
             cpu: amd64
             nim_branch: devel
             builder: windows-2025
+            shard: 1/2
+            skip: >-
+              tests/boot;tests/nimony/macros;tests/nimony/plugins;tests/nimony/valgrind;tests/ithaqua;tests/importjs;bench;tests/nimony/opt
+          - os: windows
+            cpu: amd64
+            nim_branch: devel
+            builder: windows-2025
+            shard: 2/2
             skip: >-
               tests/boot;tests/nimony/macros;tests/nimony/plugins;tests/nimony/valgrind;tests/ithaqua;tests/importjs;bench;tests/nimony/opt
 
-    name: '${{ matrix.target.os }}-${{ matrix.target.cpu }}-nim-${{ matrix.target.nim_branch }} (${{ matrix.branch }})'
-    # The windows row only; `boot` stays hosted, since the one self-hosted
-    # runner takes one job at a time. See `pick`.
-    runs-on: ${{ matrix.target.os == 'windows' && fromJSON(needs.pick.outputs.windows) || matrix.target.builder }}
+    name: "${{ matrix.target.os }}-${{ matrix.target.cpu }}-nim-${{ matrix.target.nim_branch }}${{ matrix.target.shard && format(' shard {0}', matrix.target.shard) || '' }} (${{ matrix.branch }})"
+    # The first windows shard only; `boot` and the second shard stay hosted,
+    # since the one self-hosted runner takes one job at a time — two rows
+    # picking it would run one after the other. See `pick`.
+    runs-on: ${{ matrix.target.os == 'windows' && matrix.target.shard == '1/2' && fromJSON(needs.pick.outputs.windows) || matrix.target.builder }}
     env:
       NIM_DIR: nim-${{ matrix.target.nim_branch }}-${{ matrix.target.cpu }}
       NIM_BRANCH: ${{ matrix.target.nim_branch }}
@@ -199,6 +213,7 @@ jobs:
         # tree, bootstrap included.
         env:
           HASTUR_SKIP: ${{ matrix.target.skip }}
+          HASTUR_SHARD: ${{ matrix.target.shard }}
         run: |
           cd nimony
           nim c -r tools/tester.nim
