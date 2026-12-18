@@ -2365,9 +2365,11 @@ proc genObjectTypes(c: var Context; dest: var TokenBuf) =
           programs.publish(link.field, dest, beforeField)
     programs.publish(objType, dest, beforeType)
 
-proc elimLambdas*(pass: var Pass; raisesLowered: var HashSet[SymId]) =
+proc elimLambdas*(pass: var Pass; raisesLowered, refErrorRoutines: var HashSet[SymId]) =
   ## `raisesLowered` receives the routines whose exceptions this pass has
-  ## already lowered, see `transformClosureIter`.
+  ## already lowered, see `transformClosureIter`. `refErrorRoutines` receives
+  ## the state procs a `ret` of which can leave with a `ref` error in flight,
+  ## see `coro_transform.Context.refErrorRoutines`.
   var n = pass.n  # Extract cursor locally
   var c = Context(counter: 0, dest: initTokenBuf(),
                   typeCache: createTypeCache(pass.bits), thisModuleSuffix: pass.moduleSuffix,
@@ -2427,5 +2429,6 @@ proc elimLambdas*(pass: var Pass; raisesLowered: var HashSet[SymId]) =
     pass.nextTemp = c.coroCtx.nextTemp
     c.typeCache.closeScope()
   raisesLowered = move c.raisesLowered
+  refErrorRoutines = move c.coroCtx.refErrorRoutines
 
   #echo "PRODUCED ", toString(pass.dest, false)

@@ -62,7 +62,8 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
   # Pass 3: Lambda Lifting
   pass.prepareForNext("lambdalift")
   var raisesLowered = initHashSet[SymId]()
-  elimLambdas(pass, raisesLowered)
+  var refErrorRoutines = initHashSet[SymId]()
+  elimLambdas(pass, raisesLowered, refErrorRoutines)
 
   # Pass 5: Exception Handling — all of it. A raising call becomes a temp plus
   # a check, and the success tuple lands in the same pass: signatures, the
@@ -91,7 +92,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
 
   # Pass 6: Inject Destructors (RAII/Cleanup)
   pass.prepareForNext("destroyer")
-  injectDestructors(pass, c.liftingCtx)
+  injectDestructors(pass, c.liftingCtx, refErrorRoutines)
 
   # Special handling: Merge generated hooks. The destroyer left the root
   # `(stmts` open for us; append the hooks, then close it.

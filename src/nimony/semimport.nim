@@ -105,7 +105,7 @@ proc deferCyclicModule(c: var SemContext; suffix, path, name: string;
   c.deferredCyclicImports.add (suffix, moduleSym)
 
 proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilename; origin: string;
-                      mode: ImportFilter; exports: var seq[(string, ImportFilter)];
+                      mode: ImportFilter; exports: var seq[ExportEntry];
                       info: NifLineInfo): SymId =
   result = SymId(0)
   let f2 = resolveFile(c.g.config.paths, origin, f1.path)
@@ -158,7 +158,7 @@ proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilena
 proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilename; origin: string;
                       filter: ImportFilter;
                       info: NifLineInfo) =
-  var exports: seq[(string, ImportFilter)] = @[] # ignored
+  var exports: seq[ExportEntry] = @[] # ignored
   discard importSingleFile(c, dest, f1, origin, filter, exports, info)
 
 proc importPluginImports*(c: var SemContext) =
@@ -175,18 +175,20 @@ proc importPluginImports*(c: var SemContext) =
   c.pluginSources = move sources
 
 proc importSingleFileConsiderExports(c: var SemContext; dest: var TokenBuf; f1: ImportedFilename; origin: string; filter: ImportFilter; info: NifLineInfo) =
-  var exports: seq[(string, ImportFilter)] = @[]
-  let source = importSingleFile(c, dest, f1, origin, filter, exports, info)
+  var exports: seq[ExportEntry] = @[]
+  discard importSingleFile(c, dest, f1, origin, filter, exports, info)
   while exports.len != 0:
-    var newExports: seq[(string, ImportFilter)] = @[]
+    var newExports: seq[ExportEntry] = @[]
     for ex in exports:
-      let file = ImportedFilename(path: ex[0], name: "")
-      let forward = importSingleFile(c, dest, file, origin, ex[1], newExports, info)
-      let modEntry = addr c.importedModules.getOrQuit(source)
+      let file = ImportedFilename(path: ex.path, name: "")
+      let forward = importSingleFile(c, dest, file, origin, ex.filter, newExports, info)
+      # qualified lookup (`outer.hello`) finds a forwarded module through the
+      # module that exports it:
+      let modEntry = addr c.importedModules.getOrQuit(ex.module)
       if modEntry[].exports.hasKey(forward):
-        unionFilter(modEntry[].exports.getOrQuit(forward), ex[1])
+        unionFilter(modEntry[].exports.getOrQuit(forward), ex.filter)
       else:
-        modEntry[].exports[forward] = ex[1]
+        modEntry[].exports[forward] = ex.filter
     exports = newExports
 
 proc cyclicImport(c: var SemContext; dest: var TokenBuf; x: var Cursor) =
