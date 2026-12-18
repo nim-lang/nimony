@@ -1877,7 +1877,13 @@ proc trExpr(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         # without materialising a pointer needs to know which it is looking at.
         dest.addParLe((if n.exprKind == HaddrX: "haddr" else: "addr"), n.info)
         n.into:
-          trExpr(c, dest, n)
+          if n.kind == Symbol:
+            # A `const` names its storage here: inlining its literal value,
+            # as a plain use does, would leave `addr <literal>` behind.
+            dest.addSymUse n.symId, n.info
+            inc n
+          else:
+            trExpr(c, dest, n)
           dest.addParRi(n.endInfo)
     of HderefX, DerefX:
       dest.addParLe("deref", n.info)
