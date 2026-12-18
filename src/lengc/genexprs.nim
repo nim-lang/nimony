@@ -25,6 +25,20 @@ proc typedBinOp(c: var GeneratedCode; n: var Cursor; opr: string) =
     c.add ParRi
     while n.hasMore: skip n
 
+proc literalDivisor(n: Cursor; bits: int; val: var int64): bool =
+  ## Is `n` an integer literal (bare, `(suf N "...")` or `(conv T N)`) whose
+  ## value a `bits`-bit signed integer holds unchanged? Its value in `val`.
+  ## `(conv (i 8) 255)` is -1, so a literal that does not fit is not one.
+  var v = n
+  if v.kind == TagLit and v.exprKind in {SufC, ConvC}:
+    let isConv = v.exprKind == ConvC
+    inc v
+    if isConv: skip v # the target type
+  if v.kind != IntLit: return false
+  val = intVal(v)
+  result = bits == 64 or
+      (val >= -(1'i64 shl (bits - 1)) and val < (1'i64 shl (bits - 1)))
+
 proc divModOp(c: var GeneratedCode; n: var Cursor; opr, helper: string) =
   ## A signed `div`/`mod` is total: `low(T) div -1` is `low(T)` and
   ## `low(T) mod -1` is 0. C's `/` and `%` are undefined there, so the
@@ -32,6 +46,9 @@ proc divModOp(c: var GeneratedCode; n: var Cursor; opr, helper: string) =
   ## unless the divisor is a literal other than -1.
   var t = n
   inc t # the type
+  if t.typeKind in {UT, FT, CT, BoolT}:
+    typedBinOp c, n, opr
+    return
   var bits = 0
   if t.typeKind == IT:
     var b = t
@@ -39,10 +56,13 @@ proc divModOp(c: var GeneratedCode; n: var Cursor; opr, helper: string) =
     if b.kind == IntLit:
       bits = int(intVal(b))
       if bits == -1: bits = c.bits
+  if bits notin [8, 16, 32, 64]:
+    error c.m, "expected a signed integer type of 8, 16, 32 or 64 bits for `div`/`mod` but got: ", t
   var rhs = t
   skip rhs # the type
   skip rhs # the dividend
-  if bits notin [8, 16, 32, 64] or (rhs.kind == IntLit and intVal(rhs) != -1):
+  var dval = 0'i64
+  if literalDivisor(rhs, bits, dval) and dval != -1:
     typedBinOp c, n, opr
     return
   n.into:
