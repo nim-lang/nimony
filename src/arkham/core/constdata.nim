@@ -13,7 +13,7 @@
 ## inside a blob names a symbol whose address is a layout fact, so it is emitted
 ## as a relocation for nifasm to bake in.
 
-import std / [assertions]
+import std / [assertions, tables]
 
 import nifcore, nifcdecl
 import asmslots, programs
@@ -121,56 +121,113 @@ proc isConstScalarInit*(c: Cursor): bool =
   of TagLit: v.exprKind in {TrueC, FalseC, NilC, InfC, NeginfC, NanC}
   else: false
 
-proc peelAggrConv(c: Cursor): Cursor =
+# ── what a symbol in static data means ──────────────────────────────────────
+#
+# A symbol means its VALUE, in static data exactly as in code. Two kinds of
+# symbol have a value that is known before anything runs:
+#
+#  * a proc: its value is its code address, a link-time constant (a reloc);
+#  * a `const`: its value is its own initializer, laid out in place.
+#
+# Anything else (a gvar, a tvar) has a value only at run time, so it is not
+# static data. An ADDRESS is always spelled `(addr sym)`: there is no "a symbol in
+# a pointer-typed slot means its address" rule, because an array never decays to
+# a pointer in Leng.
+
+proc constValue(p: var Program; s: SymId): Cursor =
+  ## The initializer of `s` if it names a module-level `const` with a value — this
+  ## module's or a foreign one; else a nil cursor.
+  result = default(Cursor)
+  var d = default(Cursor)
+  if p.globals.hasKey(s):
+    d = p.globals.getOrQuit(s)
+  elif p.tvars.hasKey(s) or p.callTarget.hasKey(s):
+    return
+  else:
+    var found = false
+    d = lookupForeignDecl(p, s, found)
+    if not found: return
+  if d.kind != TagLit or d.stmtKind != ConstS: return
+  inc d; skip d; skip d; skip d                      # const: tag, name, pragmas, type
+  if d.kind != ParRi and d.kind != DotToken: result = d
+
+proc isProcSym(p: var Program; s: SymId): bool =
+  ## Does `s` name a proc (this module's, an importc one, or a foreign one)?
+  if p.callTarget.hasKey(s): return not p.callTarget.getOrQuit(s).indirect
+  if p.globals.hasKey(s) or p.tvars.hasKey(s): return false
+  var found = false
+  let d = lookupForeignDecl(p, s, found)
+  result = found and d.stmtKind == ProcS
+
+proc peelWrappers(c: Cursor): Cursor =
+  ## Past `suf`/`par`, and past `cast`/`conv` to the operand: none of them
+  ## changes what a symbol denotes.
+  result = c
+  while result.kind == TagLit and result.exprKind in {SufC, ParC, CastC, ConvC}:
+    if result.exprKind in {CastC, ConvC}: (inc result; skip result)
+    else: inc result
+
+proc resolveConsts(p: var Program; c: Cursor): Cursor =
+  ## `c`, with a `const` symbol (under `suf`/`par`) replaced by the const's own
+  ## initializer, repeatedly.
+  result = c
+  while true:
+    var v = result
+    while v.kind == TagLit and v.exprKind in {SufC, ParC}: inc v
+    if v.kind != Symbol: return
+    let cv = constValue(p, v.symId)
+    if cursorIsNil(cv): return
+    result = cv
+
+proc peelAggrConv(p: var Program; c: Cursor): Cursor =
   ## An aggregate constant under a `(conv T …)`: sem wraps a constructor in the
   ## conversion to its own (instantiated) type — `let b = some(10)` for a
   ## generic sum type. A conversion between object types moves no bytes, so
-  ## the constant is the constructor inside.
-  result = c
+  ## the constant is the constructor inside. A `const` symbol is its value here
+  ## as everywhere (`resolveConsts`).
+  result = resolveConsts(p, c)
   while result.kind == TagLit and result.exprKind == ConvC:
     var v = result
     inc v; skip v                              # past the tag + target type
+    v = resolveConsts(p, v)
     if v.kind == TagLit and v.exprKind in {AconstrC, OconstrC, ConvC}: result = v
     else: break
 
-proc constAddrSym(c: Cursor): SymId =
-  ## If `c` is a static-ADDRESS initializer — a bare symbol naming a proc or
-  ## global (a link-time constant address), possibly wrapped in the same
-  ## conv/cast/par peels as `isConstScalarInit` — return that symbol; else
-  ## `NoSymId`. A function-pointer hook (`var gExitFlush = nimNoopFlush`) is the canonical
-  ## case. The backend `genGlobal` emits it as the gvar's value and nifasm bakes
-  ## the resolved address into the `.bss` slot (see nifasm `bssSymInits`), so it is
+proc staticAddrSym(p: var Program; c: Cursor): SymId =
+  ## The symbol whose link-time address IS the value of `c`, or `NoSymId`:
+  ## `(addr sym)` (of a global, const or proc — `(addr strlit.0)` is the
+  ## canonical case), a proc symbol, or a const whose own value is one of those.
+  ## A function-pointer hook (`var gExitFlush = nimNoopFlush`) is the canonical
+  ## proc case. Either way nifasm bakes the resolved address into the slot, so it is
   ## correct even for a FOREIGN module's gvar in a bundle whose entry-time
-  ## initializer code never runs — unlike the runtime `(asgn)` path.
+  ## initializer code never runs.
   result = NoSymId
-  var v = c
-  while v.kind == TagLit and v.exprKind in {SufC, ParC, CastC, ConvC}:
-    if v.exprKind in {CastC, ConvC}: (inc v; skip v)
-    else: inc v
-  # An explicit address-of a global/const/proc symbol — `(addr strlit.0)` is the
-  # canonical case (a string literal's `more` field points at the data const). The
-  # symbol's address is a link-time constant, so it bakes as a reloc exactly like a
-  # bare symbol. Peel the `(addr …)` then any further conv/cast/par wrappers.
+  var v = peelWrappers(c)
   if v.kind == TagLit and v.exprKind in AddrKinds:
     inc v                                              # past the (addr tag
-    while v.kind == TagLit and v.exprKind in {SufC, ParC, CastC, ConvC}:
-      if v.exprKind in {CastC, ConvC}: (inc v; skip v)
-      else: inc v
-  if v.kind == Symbol: result = v.symId
+    v = peelWrappers(v)
+    if v.kind == Symbol: result = v.symId
+  elif v.kind == Symbol:
+    if isProcSym(p, v.symId): result = v.symId
+    else:
+      let cv = constValue(p, v.symId)
+      if not cursorIsNil(cv): result = staticAddrSym(p, cv)
 
-proc isStaticConstInit(c: Cursor): bool =
+proc isStaticConstInit(p: var Program; c: Cursor): bool =
   ## Whether an initializer is a compile-time constant that `constToBytes` can lay
-  ## out as raw bytes: a scalar literal, a static address, a string, or an
-  ## `(aconstr …)`/`(oconstr …)` built recursively out of those.
+  ## out as raw bytes: a scalar literal, a static address, a string, a `const`
+  ## whose value is one of these, or an `(aconstr …)`/`(oconstr …)` built
+  ## recursively out of those.
   ##
   ## This is the IR CONTRACT for a `gvar`'s value. Anything else is code, and code
   ## is not arkham's to schedule: hexer lowers a runtime initializer to an `(asgn …)`
   ## in the module's init proc (`lengcgen`'s `trToplevel`), which reaches arkham as
   ## an ordinary statement. `genGlobal` rejects a violation rather than guessing.
-  if c.kind == StrLit: return true
-  if isConstScalarInit(c): return true
-  if constAddrSym(c) != NoSymId: return true
-  let c = peelAggrConv(c)
+  let v = resolveConsts(p, c)
+  if v.kind == StrLit: return true
+  if isConstScalarInit(v): return true
+  if staticAddrSym(p, v) != NoSymId: return true
+  let c = peelAggrConv(p, v)
   if c.kind == TagLit and c.exprKind in {AconstrC, OconstrC}:
     result = true
     var vc = c
@@ -181,9 +238,9 @@ proc isStaticConstInit(c: Cursor): bool =
           var kv = vc
           kv.into:
             inc kv                             # field name
-            if kv.hasMore and not isStaticConstInit(kv): result = false
+            if kv.hasMore and not isStaticConstInit(p, kv): result = false
             while kv.hasMore: skip kv
-        elif not isStaticConstInit(vc):
+        elif not isStaticConstInit(p, vc):
           result = false
         skip vc
   else:
@@ -206,21 +263,33 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
                    relocs: var seq[(int, SymId)]) =
   ## Append the in-memory bytes of constant `val` (of Leng type `typ`) to `buf`.
   ## A pointer/proc field whose value is a *symbol address* (e.g. a vtable/RTTI
-  ## const pointing at another const or a proc — `(cast (ptr …) Foo.0.vt)`) cannot
-  ## be baked at compile time; record `(blob-offset, symbol)` in `relocs` and
+  ## const pointing at another const or a proc — `(addr Foo.0.vt)`, or a method's
+  ## proc symbol) cannot be baked at compile time; record `(blob-offset, symbol)` in `relocs` and
   ## reserve one WORD of placeholder bytes. The backend emits these as `(reloc off sym)`
   ## children of the `(rodata …)` blob and nifasm bakes the resolved address into
   ## `.text` in `writeElf`. `relocs` offsets are relative to the blob start, so the
   ## top-level caller must pass a `buf` that begins empty (the blob).
   let rt = resolveType(p, typ)
   if rt.kind != TagLit: raiseAssert "arkham const: unresolved type"
-  let val = peelAggrConv(val)
+  let val = peelAggrConv(p, val)
+  let core = peelWrappers(val)
+  if core.kind == Symbol and not isProcSym(p, core.symId):
+    let name = symString(p.pool, core.symId)
+    if cursorIsNil(constValue(p, core.symId)):
+      lengError core, "`" & name & "` is a variable: its value is not known before " &
+        "the program runs, so it cannot be static data. For its address write `(addr " &
+        name & ")`"
+    elif staticAddrSym(p, val) == NoSymId:
+      # `resolveConsts` already replaced a bare const by its value, so this one sits
+      # under a cast/conv of a scalar — which hexer folds (it inlines scalar consts).
+      lengError core, "a `cast`/`conv` of the const `" & name & "` in static data is " &
+        "not folded here; write the value, or `(addr " & name & ")` for its address"
   case rt.typeKind
   of IT, UT, CT, BoolT, FT, EnumT:
     let (sz, _) = typeSizeAlign(p, rt)
     appendLE(buf, constScalarBits(p, rt, val), sz)
   of PtrT, AptrT, ProctypeT:
-    let addrSym = constAddrSym(val)
+    let addrSym = staticAddrSym(p, val)
     if addrSym != NoSymId:
       relocs.add (buf.len, addrSym)          # link-time address (baked by nifasm)
       for i in 0 ..< wordSize(): buf.add '\0'  # placeholder for the address
@@ -350,15 +419,15 @@ proc genGlobalInitValue*(g: var CodeGen; name: SymId; typ, val: Cursor; hasValue
   ## module's init proc (`lengcgen`'s `trToplevel`), so it reaches arkham as an
   ## ordinary statement and never as a gvar value. Say so rather than guess.
   if not hasValue: return
-  if (let z = peelAggrConv(val); z.kind == TagLit and z.exprKind in {AconstrC, OconstrC} and isZeroConst(z)):
+  if (let z = peelAggrConv(g.prog, val); z.kind == TagLit and z.exprKind in {AconstrC, OconstrC} and isZeroConst(z)):
     return                                   # all zero (an empty aconstr): stays `.bss`
   if isConstScalarInit(val):
     g.ab.intLit cast[int64](constScalarBits(g.prog, typ, val))
   else:
-    let addrSym = constAddrSym(val)
+    let addrSym = staticAddrSym(g.prog, val)
     if addrSym != NoSymId:
       g.ab.sym addrSym
-    elif isStaticConstInit(val):
+    elif isStaticConstInit(g.prog, val):
       var bytes = ""
       var relocs: seq[(int, SymId)] = @[]
       constToBytes(g.prog, typ, val, bytes, relocs)

@@ -25,7 +25,7 @@
  (gvar :hook.0 . Hook.0 twice.0)
  (gvar :alias.0 .
   (ptr
-   (i 64))counter.0)
+   (i 64))(addr counter.0))
  (gvar :counter.0 .
   (i 64)7)
  (proc :main.0

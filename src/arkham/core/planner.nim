@@ -335,6 +335,9 @@ proc rebuildHomes*(plan: var Plan) =
       for r in liveWordRegs(loc): plan.homeRegs.incl r
     of InFReg: plan.homeFRegs.incl loc.f
     else: discard
+  # The data-base register holds the data image's address for the WHOLE body: it is
+  # a home in every sense the temp pickers ask about, so it joins the union.
+  if plan.gpReg != NoReg: plan.homeRegs.incl plan.gpReg
   plan.homesDirty = false
 
 proc posOf(b: Builder; c: Cursor): int {.inline.} =
@@ -1696,7 +1699,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
   let procEnd = cursorToPosition(buf, procEndCur)
   b.plan = Plan(locs: initLocSpan(procStart, procEnd - procStart),
                   aux: initTable[int, ExprAux](),
-                  symPos: initTable[SymId, int]())
+                  symPos: initTable[SymId, int](), gpReg: NoReg)
   b.plan.sealed = presealed
   b.plan.nrvoSym = nrvo.sym
   b.plan.nrvoReg = nrvo.reg
@@ -1797,6 +1800,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
         b.freeCallee.excl r
         b.plan.usedCallee.incl r
         b.plan.gpReg = r
+        b.plan.homeRegs.incl r                  # reserved for the body (see `rebuildHomes`)
         break
   result = ensureMove b.plan
 

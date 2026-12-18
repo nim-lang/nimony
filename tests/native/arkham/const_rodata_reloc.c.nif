@@ -1,5 +1,4 @@
 (.nif27)
-(.indexat 365              )
 (stmts
  (const :cval.0 .
   (i 32)42)
@@ -8,7 +7,7 @@
    (i 32))
   (cast
    (ptr
-    (i 32))cval.0))
+    (i 32))(addr cval.0)))
  (proc :exit.0
   (params
    (param :code.0 .
@@ -23,4 +22,4 @@
    (exportc "main"))
   (stmts
    (call exit.0
-    (deref cptr.0)))))(.index)
+    (deref cptr.0)))))

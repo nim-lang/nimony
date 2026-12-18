@@ -748,8 +748,12 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
     g.emitStackParamLoads(info.decl)          # via fp; the arg registers are free now
   # The planner's data-base register: nifasm folds every later global access into
   # `[gp, #off]` (see `Plan.gpReg`).
+  # It is live for the whole body, so no emit-time picker may hand it out: the
+  # `regHoldsHome` union carries it (`rebuildHomes`), and `rawHomeRegs` covers the
+  # last-resort pickers that judge by live bindings (`takeHeld`, `pickUnboundReg`).
   if g.md.arch == Arm64 and g.plan.gpReg != NoReg:
     g.ab.tree GpbaseA64: g.emReg g.plan.gpReg
+    g.rawHomeRegs.incl g.plan.gpReg
   g.retLabel2 = g.freshLabel()
   g.retLabelUsed2 = false
   var c = info.decl

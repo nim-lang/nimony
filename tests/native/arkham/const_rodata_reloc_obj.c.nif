@@ -1,5 +1,4 @@
 (.nif27)
-(.indexat 560              )
 (stmts
  (type :Tab.0 .
   (object .
@@ -16,7 +15,7 @@
    (kv p.0
     (cast
      (ptr
-      (i 32))cval.0))))
+      (i 32))(addr cval.0)))))
  (proc :exit.0
   (params
    (param :code.0 .
@@ -35,4 +34,4 @@
      (i 32)
      (deref
       (dot tab.0 p.0 0))
-     (dot tab.0 a.0 0))))))(.index)
+     (dot tab.0 a.0 0))))))

@@ -269,6 +269,9 @@ const arkhamRejections: seq[(string, string)] = @[
   ("err_asm_call_result", "a call's result arrives in rax"),
   ("err_asm_rsp_framed", "only a `{.naked.}` proc, which has no frame, may name it"),
   ("err_syscall_not_naked", "must be `{.assembler, naked.}`"),
+  # A symbol means its VALUE in static data too: a global's address is written
+  # `(addr g)`, never a bare `g` in a pointer-typed slot (no array decay).
+  ("err_gvar_symbol_init", "the initializer of the global `p.0` is not a compile-time constant"),
 ]
 
 const arkhamA64Rejections: seq[(string, string)] = @[
@@ -766,6 +769,8 @@ const webUnsupported: seq[string] = @[
   "volatile_access", "volatile_load_spilled",
   # 2. Pointer arithmetic, refused by arkham's own rule (`checkArithResultType`).
   "err_aptr_arith", "err_ptr_arith",
+  # 2b. A bare variable as a global's initializer: its value is not static data.
+  "err_gvar_symbol_init",
   # 3. Not whole programs. The `mod_*` fixtures are foreign helper MODULES that
   #    other fixtures import; they declare no `exportc "main"`, and the back end
   #    is whole-program — it starts from an entry proc or has nothing to do.
