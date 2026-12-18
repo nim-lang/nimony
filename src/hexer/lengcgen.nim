@@ -3171,7 +3171,10 @@ proc isStaticInitValue(c: var EContext; n: var Cursor): bool =
     result = true
     inc n
   of Symbol:
-    # A proc (or another compile-time constant) is a link-time address. A runtime
+    # A symbol means its VALUE, as everywhere else. A proc's value is its address,
+    # fixed at link time; a `const`'s value is its own (static) initializer, which
+    # the backend lays out in place. An ADDRESS of anything else is written
+    # `(addr sym)` — never a bare symbol in a pointer-typed slot. A runtime
     # variable would have to be read, which only code can do.
     result = c.typeCache.fetchSymKind(n.symId) notin RuntimeVarKinds
     inc n
