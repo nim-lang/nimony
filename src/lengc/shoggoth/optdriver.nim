@@ -17,7 +17,7 @@
 ## per-body passes (`induction_variables`, …) are still being ported and plug
 ## into `optimizeBody`, which is currently an identity stage.
 
-import std / [os, assertions, strutils, syncio, sets, envvars]
+import std / [os, assertions, strutils, syncio, sets, envvars, tables]
 import ".." / ".." / "lib" / nifcoreparse   # parse/serialize; re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # createLengTagPool, stmtKind, takeProcDecl
 import ".." / ".." / "lib" / lengiface       # writeLengInterface (`.oc.idx.nif`)
@@ -212,7 +212,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
     # the vectorizer's "same access" test, so its runtime disjointness guard
     # would compare `c` against itself and never pass.
     if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
-    if runVectorizer(buf, "vec." & suffix,
+    if runVectorizer(buf, "vec." & suffix, m,
                      twoAddress = target.vecMode == vecSse,
                      wide = target.vecMode == vecAvx2):
       inc st.vectorized
@@ -504,4 +504,50 @@ when isMainModule:
                  Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
     let got = toString(b)
     doAssert st.vectorized == 1, "loop not vectorized: " & got
+  block vectorizer_typed_fills_and_ptr_stores:
+    # `dst[i] = value` needs the parameter's type from typenav, and an inlined
+    # `[]=` stores through a bound pointer temp. Both shapes must reach the
+    # vectorizer when `optimizeModule` runs with a type context.
+    var b = parseFromBuffer(
+      "(stmts " &
+      "(proc :fill.0 " &
+      "(params (param :a.0 . (ptr (f 64))) " &
+      "(param :v.0 . (f 64)) " &
+      "(param :n.0 . (i 64))) " &
+      ". . (stmts (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts " &
+      "(asgn (pat a.0 i.0) v.0) " &
+      "(asgn i.0 (add (i 64) i.0 1)) " &
+      "(continue (lt i.0 n.0))))) .))) " &
+      "(proc :store.0 " &
+      "(params (param :a.0 . (ptr (f 64))) " &
+      "(param :b.0 . (ptr (f 64))) " &
+      "(param :n.0 . (i 64))) " &
+      ". . (stmts (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts " &
+      "(var :ld.0 . (ptr (f 64)) .) " &
+      "(asgn ld.0 (haddr (pat b.0 i.0))) " &
+      "(var :st.0 . (ptr (f 64)) .) " &
+      "(asgn st.0 (haddr (pat a.0 i.0))) " &
+      "(var :e.0 . (f 64) (add (f 64) (deref ld.0) 1.0)) " &
+      "(asgn (deref st.0) e.0) " &
+      "(asgn i.0 (add (i 64) i.0 1)) " &
+      "(continue (lt i.0 n.0))))) .))))",
+      "t", 500, sharedTags = createLengTagPool())
+    var st = Stats()
+    var m = MainModule(pool: b.pool, tags: b.tags,
+                       builtinTypes: initTable[string, Cursor](),
+                       current: TypeScope(locals: initTable[SymId, Cursor]()))
+    var intrinsics = createTokenBuf(256, b.pool, b.tags)
+    addVecIntrinsicDecls(intrinsics, "vec.t")
+    var di = beginRead(intrinsics)
+    while di.hasMore:
+      m.registerProcDecl(di)
+      skip di
+    var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                   Target(vecMode: vecSse,
+                                          mem: MemOpts(intrinsics: true)))
+    doAssert st.vectorized == 2,
+      "expected both loops vectorized, got " & $st.vectorized & ": " &
+      toString(optimized)
   echo "optdriver self-tests passed"
