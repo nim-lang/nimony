@@ -471,6 +471,34 @@ proc getTx(r: Resolver; id: uint16; tx: var Sender[Message]): bool =
     if result:
       tx = r.pending.getOrDefault(id).tx
 
+const
+  IdCandidates = 16
+    ## Random ids a query draws before it takes `pendingLock`. One is almost
+    ## always free; the rest keep a busy table from forcing a CSPRNG call per
+    ## retry while the lock is held.
+
+proc claimId(r: Resolver; candidates: openArray[byte]; tx: Sender[Message];
+             id: var uint16): bool =
+  ## Registers `tx` under an id no query in flight holds, so a reply is
+  ## routed to exactly one waiter and no query's `del` removes another's
+  ## entry (#3131). The first free random candidate wins; only when every
+  ## candidate is taken does it probe linearly from the first one. `false`
+  ## when all 65536 ids are in flight.
+  result = false
+  withLock(r.pendingLock):
+    if r.pending.len < 65536:
+      var i = 0
+      while i + 1 < candidates.len and not result:
+        id = uint16(candidates[i]) shl 8 or uint16(candidates[i + 1])
+        result = not r.pending.hasKey(id)
+        i += 2
+      if not result:
+        id = uint16(candidates[0]) shl 8 or uint16(candidates[1])
+        while r.pending.hasKey(id):
+          id = id + 1'u16   # wraps: uint16 arithmetic is modular
+        result = true
+      r.pending[id] = PendingQuery(tx: tx)
+
 proc receiverLoop(r: Resolver) {.passive.} =
   ## The long-lived half of a resolver: one socket, every waiter, routed by
   ## the DNS id the query drew. A datagram nobody waits for is dropped, which
@@ -515,7 +543,8 @@ proc query*(r: var Resolver; host: string; serverIdx: int; port: uint16;
   ## caller can aim a question at an in-process server on an ephemeral port.
   ## Parsed but uninterpreted — the caller applies `resolve`'s rules.
   ## Raises `TimeoutError` when `dl` arrives before a reply to this question,
-  ## `NameNotFound` for NXDOMAIN, `IOError` when no random id can be drawn.
+  ## `NameNotFound` for NXDOMAIN, `IOError` when no random id can be drawn,
+  ## `BusyError` when all 65536 ids are held by queries still in flight.
   ##
   ## The id is drawn from the OS CSPRNG, and a reply counts only if it echoes
   ## the id *and* the question: with a clock-derived id and nothing else
@@ -526,15 +555,14 @@ proc query*(r: var Resolver; host: string; serverIdx: int; port: uint16;
   ##
   ## The socket is the resolver's, opened on the first query and shared by
   ## every query that follows; a background task reads it and routes each
-  ## reply to the waiter that drew its id.
-  var id = default(array[2, byte])
-  if not urandom(id): raise IOError
+  ## reply to the waiter that drew its id. Two queries in flight never share
+  ## an id: a drawn id that is taken is replaced by a free one.
+  var ids = default(array[2 * IdCandidates, byte])
+  if not urandom(ids): raise IOError
   let question = Question(name: canon(host), rtype: RTypeA, rclass: 1'u16)
   var wire: seq[char] = @[]
-  var q = Message(id: uint16(id[0]) shl 8 or uint16(id[1]),
-                  flags: 0x0100'u16)   # RD
+  var q = Message(id: 0'u16, flags: 0x0100'u16)   # RD
   q.questions.add question
-  encodeMessage(q, wire)
   # `openUdp` suspends on ring ops, so it must not run under `sockLock`: a
   # second task on another worker would block that worker's thread on the
   # mutex while the holder is parked, and the pool can run out of threads to
@@ -557,8 +585,8 @@ proc query*(r: var Resolver; host: string; serverIdx: int; port: uint16;
     else:
       close(s)
   let (rx, tx) = channel[Message](1)
-  withLock(r.pendingLock):
-    r.pending[q.id] = PendingQuery(tx: tx)
+  if not claimId(r, ids, tx, q.id): raise BusyError
+  encodeMessage(q, wire)
   try:
     sendTo(r.sock, wire, r.servers[serverIdx], port, dl)
   except ErrorCode:
