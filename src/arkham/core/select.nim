@@ -32,11 +32,6 @@ type
     thenAsgn*, elseAsgn*: Cursor  # the two `(asgn …)` nodes (for their positions)
     thenRhs*, elseRhs*: Cursor    # the assigned values (A, B)
 
-const MaxSelectArmOps = 1
-  ## How many arithmetic operations a select arm may carry. Branchless code
-  ## computes every arm value unconditionally: measured, a one-op arm is 2-3x
-  ## faster that way, while several-op arms are within noise or worse.
-
 proc armOpCount(g: var CodeGen; n: Cursor): int =
   ## The arithmetic operations in an arm value, or -1 when some node is not
   ## flag-free (so it cannot sit between the compare and the select).
@@ -81,7 +76,7 @@ proc simpleSelectValue(g: var CodeGen; rhs: Cursor): bool =
   of Symbol: g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, NamedStack}
   of TagLit:
     let ops = g.armOpCount(v)
-    ops >= 0 and ops <= MaxSelectArmOps
+    ops == 0 or ops == 1
   else: false
 
 proc selectAsgnDstRhs(asgn: Cursor; dstName: var SymId; rhs: var Cursor): bool =
