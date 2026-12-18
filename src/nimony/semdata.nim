@@ -225,6 +225,12 @@ type
     pendingSumtypes*: TokenBuf
       ## synthesized oneof type declarations to emit at module end: those of
       ## generic instances and of early checked types (`tryTypeObjectEarly`)
+    hoistedTypes*: TokenBuf
+      ## the local types of generic routines that use no typevar: declared
+      ## once, at module level, and shared by every instance
+    perInstanceTypes*: HashSet[SymId]
+      ## the local types of generic routines that use a typevar, and of
+      ## templates: every instance or expansion declares its own copy
     declSumtypes*: TokenBuf
       ## the oneof types synthesized for the type declaration being checked;
       ## `semTypeSection` emits them right after it, so that they share its
@@ -295,7 +301,6 @@ type
     moduleFlags*: set[ModuleFlag]
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
-    usedTypevars*: int
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int

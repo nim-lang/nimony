@@ -625,7 +625,6 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   var paramCount = 0
   var argCount = 0
   var m = createMatch(addr c)
-  let usedTypevarsInitial = c.usedTypevars
   let beforeArgs = dest.len
   var argErr = ""
   var argErrInfo = info
@@ -661,7 +660,9 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # a head without generic parameters gives its arguments no meaning:
       # checking them would only report errors in them, or instantiate
       skip n
-  let isConcrete = usedTypevarsInitial == c.usedTypevars # no generic params were used
+  # the head and the arguments as checked: built here only if no instance can
+  # give them another value
+  let isConcrete = not variesPerInstance(c, dest, headPos)
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n
