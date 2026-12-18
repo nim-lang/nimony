@@ -26,7 +26,7 @@ import ".." / models / nifindex_tags
 import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptcache,
   reporters, nifconfig, xints, semdata, sembasics,
   semos, langmodes, derefs, vtables_frontend,
-  contracts_fir, exprexec, semimport, module_plugins, sem, templates
+  contracts_fir, exprexec, semimport, module_plugins, sem, templates, typeprops
 import ".." / finalir / finalir
 when not defined(nimony):
   import ".." / validator / phase_validator
@@ -172,6 +172,15 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
   endRead(n)
   dest = ensureMove res
 
+proc valuelessGlobalIsStartupCode(c: var SemContext): bool =
+  ## Whether a global of `c.valuelessGlobals` gets a `=wasMoved` call. Asked
+  ## when the module is checked: every hook of its types is registered by now.
+  result = false
+  var walk = HookWalk(kind: WasMovedHooks)
+  for sym in c.valuelessGlobals:
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or walk.needsHooks(c, asLocal(res.decl).typ): return true
+
 proc initProcSections(c: var SemContext; sections: var IndexSections) =
   ## The module's init proc entry of its index (`InitProcInfo`). The init procs
   ## to call are those of the imports, in import order, except that an import
@@ -194,8 +203,10 @@ proc initProcSections(c: var SemContext; sections: var IndexSections) =
       if not forwards and not seen.containsOrIncl(suffix):
         sections.initCalls.add suffix
   sections.initInfo =
-    if cyclic.len > 0 or c.hasStartupCode: InitOwnProc
-    else: InitForwards
+    if cyclic.len > 0 or c.hasStartupCode or valuelessGlobalIsStartupCode(c):
+      InitOwnProc
+    else:
+      InitForwards
 
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c

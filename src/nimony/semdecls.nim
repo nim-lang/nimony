@@ -544,22 +544,12 @@ proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: Type
     checkLocalTypeAllowed c, dest, result, typeStart, info, kind
 
 proc hasStaticInit(n: Cursor): bool =
-  ## Whether the global declared at `n` starts out as static data and needs no
-  ## code at startup. A conservative subset of `lengcgen.isStaticInitValue`: a
-  ## scalar literal, or no value for a type of the backend's own, which has no
-  ## hooks (one that has them gets a `=wasMoved` call).
-  var n = n
-  inc n    # the tag
-  skip n   # name
-  skip n   # export marker
-  skip n   # pragmas
-  let typ = n
-  skip n   # type
+  ## Whether a global with the initializer `n` starts out as static data and
+  ## needs no code at startup. A conservative subset of
+  ## `lengcgen.isStaticInitValue`: a scalar literal.
   case n.kind
   of IntLit, UIntLit, FloatLit, CharLit:
     result = true
-  of DotToken:
-    result = typ.typeKind in {IT, UT, FT, CT, BoolT, PtrT, PointerT, CstringT}
   of TagLit:
     result = n.exprKind in {TrueX, FalseX}
   else:
@@ -804,11 +794,17 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
   if c.phase == SemcheckBodies and not c.hasStartupCode and
-      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS} and
-      not hasStaticInit(readonlyCursorAt(dest, declStart)):
-    # hexer moves the initializer into the init proc, of a routine's
-    # `.global` too (xelim hoists it to module scope)
-    c.hasStartupCode = true
+      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS}:
+    let value = asLocal(readonlyCursorAt(dest, declStart)).val
+    if value.kind == DotToken:
+      # static data, unless its type gets a `=wasMoved` call. That is asked
+      # when the module is checked (`semmain.initProcSections`): the hooks
+      # of the type can still be registered after this declaration.
+      c.valuelessGlobals.add delayed.s.name
+    elif not hasStaticInit(value):
+      # hexer moves the initializer into the init proc, of a routine's
+      # `.global` too (xelim hoists it to module scope)
+      c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 

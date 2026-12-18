@@ -1019,16 +1019,40 @@ proc incrementalTests*() =
   # call the init procs it would have called (#3540). That is in its index,
   # so a module that gains or loses startup code must reach every importer:
   # `initmain` imports `inittop`, which has none, and `inittop` imports
-  # `initmid`, which is edited.
+  # `initmid`, which is edited. A global without a value is startup code only
+  # when its type has a `=wasMoved` to call (#3555): `initplain` has none,
+  # `inithooked` has it for an object with RTTI that is held in an array.
+  # `initmany` has two globals of one deep graph of plain types. A type that
+  # is nested deeper than nimsem follows it keeps the init proc, whatever was
+  # declared before it: `initdeep`.
   block:
     inc phases
     let initRoot = "nimcache" / "incremental-init"
     removeDir initRoot
     createDir initRoot
     writeFile initRoot / "initleaf.nim", "import std/syncio\necho \"leaf\"\n"
-    writeFile initRoot / "inittop.nim", "import initmid\nproc initTopProc*(): int = initMidProc()\n"
+    writeFile initRoot / "inittop.nim",
+      "import initmid, initmany, initdeep\n" &
+      "proc initTopProc*(): int = initMidProc() + initManyProc() + initDeepProc()\n"
+    copyFile "tests" / "incremental" / "deps" / "initplain.nim", initRoot / "initplain.nim"
+    var shapes = "type Shape0* = object\n  value*: char\n"
+    for level in 1..30:
+      let fields = if level <= 8: "left*, right*" else: "left*"
+      shapes.add "type Shape" & $level & "* = object\n  " & fields & ": Shape" & $(level - 1) & "\n"
+    writeFile initRoot / "initshapes.nim", shapes
+    writeFile initRoot / "initmany.nim",
+      "import initshapes\nvar first, second: Shape20\n" &
+      "proc initManyProc*(): int = sizeof(first) - sizeof(second)\n"
+    writeFile initRoot / "initdeep.nim",
+      "import initshapes\nvar shared: Shape8\nvar deep: Shape30\n" &
+      "proc initDeepProc*(): int = sizeof(deep) - sizeof(shared)\n"
+    writeFile initRoot / "inithooked.nim",
+      "type\n  Shape {.inheritable.} = object\n  Holder = object\n    shape: Shape\n" &
+      "var held: array[2, Holder]\n" &
+      "proc initHookedProc*(): bool =\n  {.cast(assumeSync).}: result = held[1].shape of Shape\n"
     writeFile initRoot / "initmain.nim",
-      "import std/syncio\nimport inittop\necho \"main \", initTopProc()\n"
+      "import std/syncio\nimport inittop, initplain, inithooked\n" &
+      "echo \"main \", initTopProc() + initPlainProc(), \" \", initHookedProc()\n"
     let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
     let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
                   (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
@@ -1037,6 +1061,7 @@ proc incrementalTests*() =
       for f in filesBySuffix(initRoot / "cache", ".x.nif"):
         let content = readFile(f)
         if content.contains(":" & procName & "."): return content
+      failures.add "init: missing .x.nif containing " & procName
     proc runInit(label, mid, expected: string; midHasInit: bool) =
       writeFile initRoot / "initmid.nim", mid
       let (output, ec) = execCmdEx(initCmd)
@@ -1047,14 +1072,22 @@ proc incrementalTests*() =
              "init-" & label & ": expected '" & expected & "', got: " & output.strip
       expect not hexedOf("initTopProc").contains("iniGuard"),
              "init-" & label & ": inittop has an init proc"
+      expect not hexedOf("initPlainProc").contains("iniGuard"),
+             "init-" & label & ": initplain has an init proc"
+      expect not hexedOf("initManyProc").contains("iniGuard"),
+             "init-" & label & ": globals with shared plain types have an init proc"
+      expect hexedOf("initDeepProc").contains("iniGuard"),
+             "init-" & label & ": initdeep's init proc is missing"
+      expect hexedOf("initHookedProc").contains("iniGuard"),
+             "init-" & label & ": inithooked's init proc is missing"
       expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
              "init-" & label & ": initmid's init proc " &
              (if midHasInit: "is missing" else: "is there")
-    runInit("cold", midCode, "leaf\nmain 3", false)
+    runInit("cold", midCode, "leaf\nmain 3 true", false)
     sleep 1100
-    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3", true)
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true", true)
     sleep 1100
-    runInit("lose", midCode, "leaf\nmain 3", false)
+    runInit("lose", midCode, "leaf\nmain 3 true", false)
 
   let dt = epochTime() - t0
   if failures.len > 0:

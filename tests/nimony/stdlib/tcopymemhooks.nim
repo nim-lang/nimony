@@ -32,3 +32,14 @@ echo "supportsCopyMem=", supportsCopyMem(WithCopy)
 echo "copies=", copies
 assert dst.x == 42
 echo supportsCopyMem(WithDup), " ", supportsCopyMem(HoldsCopy)
+
+# `object of ptr Base` embeds Base, with the string Base holds
+type
+  Named {.pure, inheritable.} = object
+    name: string
+  Counted {.pure, inheritable.} = object
+    count: int
+  NamedLeaf = object of ptr Named
+  CountedLeaf = object of ptr Counted
+
+echo supportsCopyMem(NamedLeaf), " ", supportsCopyMem(CountedLeaf)
