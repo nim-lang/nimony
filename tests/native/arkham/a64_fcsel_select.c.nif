@@ -1,0 +1,164 @@
+(.nif27)
+(.indexat 1)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :x.0 .
+    (f 64)1.0)
+   (var :y.0 .
+    (f 64)3.0)
+   (var :z.0 .
+    (f 64)0.0)
+   (asgn z.0
+    (div
+     (f 64)0.0 0.0))
+   (var :r.0 .
+    (f 64)0.0)
+   (var :acc.0 .
+    (i 64)0)
+   (if
+    (elif
+     (lt x.0 y.0)
+     (stmts
+      (asgn r.0 x.0)))
+    (else
+     (stmts
+      (asgn r.0 y.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (if
+    (elif
+     (lt y.0 x.0)
+     (stmts
+      (asgn r.0 y.0)))
+    (else
+     (stmts
+      (asgn r.0 x.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (if
+    (elif
+     (lt z.0 x.0)
+     (stmts
+      (asgn r.0 0.0)))
+    (else
+     (stmts
+      (asgn r.0 x.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (if
+    (elif
+     (le z.0 x.0)
+     (stmts
+      (asgn r.0 0.0)))
+    (else
+     (stmts
+      (asgn r.0 x.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (if
+    (elif
+     (eq z.0 z.0)
+     (stmts
+      (asgn r.0 1.0)))
+    (else
+     (stmts
+      (asgn r.0 2.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (if
+    (elif
+     (neq z.0 z.0)
+     (stmts
+      (asgn r.0 3.0)))
+    (else
+     (stmts
+      (asgn r.0 4.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (var :u.0 .
+    (f 32)5.0)
+   (var :w.0 .
+    (f 32)2.0)
+   (var :r32.0 .
+    (f 32)0.0)
+   (var :z32.0 .
+    (f 32)0.0)
+   (asgn z32.0
+    (div
+     (f 32)0.0 0.0))
+   (if
+    (elif
+     (lt u.0 w.0)
+     (stmts
+      (asgn r32.0 u.0)))
+    (else
+     (stmts
+      (asgn r32.0 w.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r32.0)))
+   (if
+    (elif
+     (le z32.0 u.0)
+     (stmts
+      (asgn r32.0 0.0)))
+    (else
+     (stmts
+      (asgn r32.0 u.0))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r32.0)))
+   (if
+    (elif
+     (lt x.0 y.0)
+     (stmts
+      (asgn r.0
+       (add
+        (f 64)x.0 y.0))))
+    (else
+     (stmts
+      (asgn r.0
+       (sub
+        (f 64)x.0 y.0)))))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (conv
+      (i 64)r.0)))
+   (call exit.0
+    (conv
+     (i 32)acc.0)))))(.index)

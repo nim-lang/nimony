@@ -327,6 +327,10 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(cselne D S1 S2)`     | A64Inst                  | conditional select: D = if not equal then S1 else S2 |
 | `(csellt D S1 S2)`     | A64Inst, MInst | conditional select: D = if less than (signed) then S1 else S2 |
 | `(cselle D S1 S2)`     | A64Inst                  | conditional select: D = if less or equal (signed) then S1 else S2 |
+| `(fcseleq D S1 S2)`    | A64Inst                  | fp conditional select: D = if equal (from `fcmp`) then S1 else S2 (`fcsel Dd, S1n, S2m, eq`) |
+| `(fcselne D S1 S2)`    | A64Inst                  | fp conditional select: D = if not equal then S1 else S2 |
+| `(fcsellt D S1 S2)`    | A64Inst                  | fp conditional select: D = if less than then S1 else S2 |
+| `(fcselle D S1 S2)`    | A64Inst                  | fp conditional select: D = if less or equal then S1 else S2 |
 | `(cselgt D S1 S2)`     | A64Inst                  | conditional select: D = if greater than (signed) then S1 else S2 |
 | `(cselge D S1 S2)`     | A64Inst                  | conditional select: D = if greater or equal (signed) then S1 else S2 |
 | `(csello D S1 S2)`     | A64Inst                  | conditional select: D = if lower (unsigned <) then S1 else S2 |
