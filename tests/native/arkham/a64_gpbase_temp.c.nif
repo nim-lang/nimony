@@ -1,0 +1,27 @@
+(.nif27)
+(stmts
+ (gvar :g1.0 . (i 64) 3)
+ (gvar :g2.0 . (i 64) 5)
+ (gvar :g3.0 . (i 64) 7)
+ (gvar :ga.0 . (array (i 64) 40)
+  (aconstr (array (i 64) 40) 1 4 7 10 13 16 19 22 25 28 31 34 37 40 43 46 49 52 55 58 61 64 67 70 73 76 79 82 85 88 91 94 97 100 103 106 109 112 115 118))
+ (proc :exit.0
+  (params (param :code.0 . (i 32))) .
+  (pragmas (importc "exit"))
+  (stmts .))
+ (proc :work.0
+  (params)
+  (i 64)
+  (pragmas (noinline))
+  (stmts
+   (var :r.0 . (i 64) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 19) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 18) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 17) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 16) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 15) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 14) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 13) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 12) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 11) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 10) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 9) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 8) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 7) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 6) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 5) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 4) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 3) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 2) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 1) g2.0) (mul (i 64) (add (i 64) (mul (i 64) (at ga.0 0) g2.0) (mul (i 64) g1.0 (bitxor (i 64) g1.0 (at ga.0 1)))) (bitxor (i 64) g1.0 (at ga.0 2)))) (bitxor (i 64) g1.0 (at ga.0 3)))) (bitxor (i 64) g1.0 (at ga.0 4)))) (bitxor (i 64) g1.0 (at ga.0 5)))) (bitxor (i 64) g1.0 (at ga.0 6)))) (bitxor (i 64) g1.0 (at ga.0 7)))) (bitxor (i 64) g1.0 (at ga.0 8)))) (bitxor (i 64) g1.0 (at ga.0 9)))) (bitxor (i 64) g1.0 (at ga.0 10)))) (bitxor (i 64) g1.0 (at ga.0 11)))) (bitxor (i 64) g1.0 (at ga.0 12)))) (bitxor (i 64) g1.0 (at ga.0 13)))) (bitxor (i 64) g1.0 (at ga.0 14)))) (bitxor (i 64) g1.0 (at ga.0 15)))) (bitxor (i 64) g1.0 (at ga.0 16)))) (bitxor (i 64) g1.0 (at ga.0 17)))) (bitxor (i 64) g1.0 (at ga.0 18)))) (bitxor (i 64) g1.0 (at ga.0 19)))) (bitxor (i 64) g1.0 (at ga.0 20)))) (bitxor (i 64) g1.0 (at ga.0 21))))
+   (asgn g3.0 (bitand (i 64) r.0 1023))
+   (ret r.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas (exportc "main"))
+  (stmts
+   (var :r.0 . (i 64) (call work.0))
+   (call exit.0
+    (conv (i 32) (bitand (i 64) (add (i 64) (shr (i 64) r.0 13) g3.0) 255))))))

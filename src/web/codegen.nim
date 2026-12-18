@@ -494,19 +494,31 @@ proc putLE(bytes: var string; off: int; v: uint64; width: int) =
     bytes[off + i] = char(x and 0xFF)
     x = x shr 8
 
-proc isAggregateGlobal(g: var WebGen; nm: SymId): bool =
-  ## True when `nm` names a gvar/tvar/const whose DECLARED type is an
-  ## aggregate (skMem) — the case where a C cast of the bare symbol means
-  ## array decay to its address rather than a value read.
+proc constValue(g: var WebGen; nm: SymId): Cursor =
+  ## The initializer of `nm` if it names a `const` with a value; else a nil
+  ## cursor. A symbol in static data means its VALUE, exactly as in code: a
+  ## proc's value is its address (its function-table slot), a const's is this
+  ## initializer, and a variable's is known only at run time. An address is
+  ## always spelled `(addr sym)` — no array ever decays to a pointer.
+  result = default(Cursor)
   let si = lookupSym(typeCtx(g), nm)
-  if si.cat notin {scGlobal, scTvar}: return false
+  if si.cat != scGlobal: return
   var d = si.decl
-  result = false
-  d.into:
-    inc d                                      # name
-    skip d                                     # pragmas
-    result = scalOf(g, d).kind == skMem
-    while d.hasMore: skip d
+  if d.kind != TagLit or d.stmtKind != ConstS: return
+  inc d; skip d; skip d; skip d                # const: tag, name, pragmas, type
+  if d.kind != ParRi and d.kind != DotToken: result = d
+
+proc resolveConsts(g: var WebGen; v: Cursor): Cursor =
+  ## `v`, with a `const` symbol (under `suf`/`par`) replaced by the const's own
+  ## initializer, repeatedly.
+  result = v
+  while true:
+    var t = result
+    while t.kind == TagLit and t.exprKind in {SufC, ParC}: inc t
+    if t.kind != Symbol: return
+    let cv = constValue(g, t.symId)
+    if cursorIsNil(cv): return
+    result = cv
 
 proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
   ## The bit pattern of a compile-time scalar. Addresses resolve to absolute
@@ -525,8 +537,12 @@ proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
     case si.cat
     of scProc: result = uint64(procValue(g, symId(v)))
     of scGlobal, scTvar, scNone:
-      ok = false                               # a VALUE copy is a runtime init
-      result = 0
+      let cv = constValue(g, nm)
+      if cursorIsNil(cv):
+        ok = false                             # a variable: known only at run time
+        result = 0
+      else:
+        result = constScalarBits(g, cv, ok)    # a const: its value
   of TagLit:
     case v.exprKind
     of TrueC: result = 1
@@ -542,10 +558,6 @@ proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
       var t = v
       t.into:
         let floatTarget = t.kind == TagLit and t.typeKind == FT
-        # A pointer TARGET makes the operand's ADDRESS the value: `(cast (ptr T)
-        # sym)` is what nifler emits for a reference to a const scalar, where
-        # array decay does it implicitly for an aggregate.
-        let ptrTarget = t.kind != DotToken and isPtrType(g, t)
         skip t                                 # the conv target type
         if floatTarget:
           # A float TARGET: still compile-time when the operand is a literal —
@@ -559,17 +571,10 @@ proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
           else:
             ok = false                         # a runtime value has no bits here
             result = 0
-        elif t.kind == Symbol and lookupSym(typeCtx(g), t.symId).cat == scProc:
-          # A PROC's address as a static value — an RTTI method-table entry, a
-          # function pointer in a const — is its function-table slot, not a
-          # memory address. The wasm renderer stores the funcref slot the same way.
-          result = uint64(procValue(g, symId(t)))
-        elif t.kind == Symbol and (ptrTarget or isAggregateGlobal(g, t.symId)):
-          # The ADDRESS of a global is a layout-time constant here, since
-          # the generator owns the layout. A conv of a scalar global to a NON-pointer
-          # type stays a runtime value copy.
-          result = uint64(globalAddrOf(g, t.symId))
         else:
+          # The operand's bits: a proc's value is its function-table slot (an
+          # RTTI method-table entry), the address of a global is written
+          # `(addr g)`, and a const is its value.
           result = constScalarBits(g, t, ok)
         while t.hasMore: skip t
     of AddrC, HaddrC:
@@ -609,12 +614,13 @@ proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
   ## `bytes`; offsets mirror the runtime layout queries, so a constant and a
   ## load of the same field agree by construction.
   let rt = resolveType(g.prog, typ)
-  var v = v
+  var v = resolveConsts(g, v)
   while v.kind == TagLit and v.exprKind == ConvC:
     # An aggregate constant converted to its own type (`let b = some(10)` of a
     # generic sum type): a conversion between object types moves no bytes.
     var inner = v
     inc inner; skip inner                      # past the tag + target type
+    inner = resolveConsts(g, inner)
     if inner.kind == TagLit and inner.exprKind in {OconstrC, AconstrC, ConvC}: v = inner
     else: break
   if v.kind == TagLit and v.exprKind == OconstrC:
@@ -669,13 +675,6 @@ proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
         inc idx
   elif v.kind == TagLit and v.exprKind == NilC:
     putLE(bytes, base, 0, WebPtrSize)
-  elif v.kind == Symbol and isPtrType(g, rt) and
-      lookupSym(typeCtx(g), v.symId).cat in {scGlobal, scTvar}:
-    # Object-file semantics: a symbol written into POINTER-typed data denotes
-    # its ADDRESS — what arkham's data section relocates to, and what makes
-    # `(gvar p (ptr T) g)` point at `g`. A symbol in non-pointer data is a
-    # VALUE copy, a runtime init the `ini` chain owns.
-    putLE(bytes, base, uint64(globalAddrOf(g, v.symId)), WebPtrSize)
   else:
     let sc = scalOf(g, rt)
     if sc.kind == skMem:
@@ -689,9 +688,14 @@ proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
 
 proc staticInit(g: var WebGen; decl: Cursor; typ, initv: var Cursor;
                 hasInit: var bool): bool =
-  ## The initializer of a global DECL, but only when it is genuinely STATIC.
-  ## Zero inits need no segment (the buffer starts zeroed) and runtime inits
-  ## are the `ini` chain's job — skipping them here must not be an error.
+  ## The initializer of a global DECL, when it needs a data segment: zero inits
+  ## need none (the buffer starts zeroed).
+  ##
+  ## Everything else IS static data, by hexer's contract (`isStaticInitValue`):
+  ## a runtime initializer reaches us as an `(asgn …)` in the module's init proc,
+  ## never on the declaration. So there is no "the ini chain will do it" case to
+  ## skip — skipping is what left `var K = K0` zero. `serializeConstInto` lays the
+  ## value out and rejects anything that is not compile-time.
   hasInit = false
   result = false
   var d = decl
@@ -706,39 +710,7 @@ proc staticInit(g: var WebGen; decl: Cursor; typ, initv: var Cursor;
     while d.hasMore: skip d
   if not hasInit: return
   if initv.kind == TagLit and initv.exprKind in {FalseC, NilC}: return
-  if initv.kind == Symbol:
-    let ic = lookupSym(typeCtx(g), initv.symId).cat
-    if ic == scProc: discard                   # the function-table slot
-    elif ic in {scGlobal, scTvar} and isPtrType(g, typ): discard
-                                             # a POINTER-typed symbol init is an
-                                             # address fixup, static by nature
-    else: return                               # a value copy from another global
-  if initv.kind == TagLit and initv.exprKind in {ConvC, CastC}:
-    # Static only when the operand is itself compile-time; a conv of a
-    # global's value is the ini chain's job.
-    var t = initv
-    var staticInner = false
-    t.into:
-      let ptrTarget = t.kind != DotToken and isPtrType(g, t)
-      skip t                                   # the conv target type
-      staticInner = t.kind in {IntLit, UIntLit, CharLit, FloatLit, StrLit} or
-        (t.kind == TagLit and t.exprKind in {TrueC, FalseC, SufC, NegC,
-                                             InfC, NeginfC, NanC}) or
-        # an aggregate constructor converted to its own type
-        (not ptrTarget and t.kind == TagLit and t.exprKind in {OconstrC, AconstrC}) or
-        # a cast to a pointer holds an ADDRESS, which the layout already knows;
-        # a cast of a PROC holds its function-table slot, also a static value
-        (ptrTarget and t.kind == Symbol and
-         lookupSym(typeCtx(g), t.symId).cat in {scGlobal, scTvar}) or
-        (t.kind == Symbol and lookupSym(typeCtx(g), t.symId).cat == scProc)
-      while t.hasMore: skip t
-    result = staticInner
-  elif initv.kind == TagLit and
-      initv.exprKind notin {OconstrC, AconstrC, TrueC, SufC, ParC, AddrC, HaddrC, NegC,
-                            InfC, NeginfC, NanC}:
-    result = false                             # runtime-computed init
-  else:
-    result = true
+  result = true
 
 proc serializeStatics(g: var WebGen) =
   ## Turn every addressed global's static initializer into image segments.

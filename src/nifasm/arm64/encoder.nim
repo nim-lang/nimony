@@ -1017,6 +1017,34 @@ proc emitVAddv*(dest: var Bytes; rd, rn: FloatRegister; single = false) =
   else:
     dest.addUint32(0x7E70D800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
+proc emitVPair8*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## UADDLP Vd.8H, Vn.16B: adjacent u8 pairs of Vn widen and sum into Vd's u16
+  ## lanes.
+  dest.addUint32(0x6E202800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitVPadal16*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## UADALP Vd.4S, Vn.8H: adjacent u16 pairs of Vn widen and accumulate into
+  ## Vd's u32 lanes.
+  dest.addUint32(0x6E606800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitVAddvU32*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## ADDV Sd, Vn.4S: horizontal sum of Vn's four u32 lanes into the scalar Sd.
+  dest.addUint32(0x4EB1B800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitVAdd64*(dest: var Bytes; rd, rn, rm: FloatRegister) =
+  ## ADD Vd.2D, Vn.2D, Vm.2D: 64-bit integer lane add.
+  dest.addUint32(0x4EE08400'u32 or (encodeFReg(rm) shl 16) or
+                 (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitVHAdd64*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## ADDP Dd, Vn.2D: horizontal 64-bit integer add of Vn's two lanes into the
+  ## scalar Dd.
+  dest.addUint32(0x5EF1B800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
+proc emitVDupGpr*(dest: var Bytes; rd: FloatRegister; rn: Register) =
+  ## DUP Vd.2D, Xn: broadcast a GPR to every 64-bit lane.
+  dest.addUint32(0x4E080C00'u32 or (encodeReg(rn) shl 5) or encodeFReg(rd))
+
 proc emitVPopcnt*(dest: var Bytes; rd, rn: FloatRegister) =
   ## Population count over all 16 bytes of Vn, reduced to the scalar low byte of
   ## Vd: `cnt Vd.16B, Vn.16B` + `addv Bd, Vd.16B`. The destination is also the
