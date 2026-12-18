@@ -1025,6 +1025,8 @@ proc incrementalTests*() =
   # `initmany` has two globals of one deep graph of plain types. A type that
   # is nested deeper than nimsem follows it keeps the init proc, whatever was
   # declared before it: `initdeep`.
+  # The `.global` of a generic routine is startup code of the module that
+  # instantiates the routine, not of `initgeneric`, which defines it.
   block:
     inc phases
     let initRoot = "nimcache" / "incremental-init"
@@ -1050,9 +1052,13 @@ proc incrementalTests*() =
       "type\n  Shape {.inheritable.} = object\n  Holder = object\n    shape: Shape\n" &
       "var held: array[2, Holder]\n" &
       "proc initHookedProc*(): bool =\n  {.cast(assumeSync).}: result = held[1].shape of Shape\n"
+    writeFile initRoot / "initgeneric.nim",
+      "proc initGenericProc*(): int = 5\nproc initGenericTally*[T](x: T): int =\n" &
+      "  var seen {.global.} = initGenericProc()\n" &
+      "  {.cast(assumeSync).}:\n    inc seen\n    result = seen\n"
     writeFile initRoot / "initmain.nim",
-      "import std/syncio\nimport inittop, initplain, inithooked\n" &
-      "echo \"main \", initTopProc() + initPlainProc(), \" \", initHookedProc()\n"
+      "import std/syncio\nimport inittop, initplain, inithooked, initgeneric\n" &
+      "echo \"main \", initTopProc() + initPlainProc(), \" \", initHookedProc(), \" \", initGenericTally('c')\n"
     let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
     let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
                   (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
@@ -1080,14 +1086,16 @@ proc incrementalTests*() =
              "init-" & label & ": initdeep's init proc is missing"
       expect hexedOf("initHookedProc").contains("iniGuard"),
              "init-" & label & ": inithooked's init proc is missing"
+      expect not hexedOf("initGenericProc").contains("iniGuard"),
+             "init-" & label & ": initgeneric has an init proc"
       expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
              "init-" & label & ": initmid's init proc " &
              (if midHasInit: "is missing" else: "is there")
-    runInit("cold", midCode, "leaf\nmain 3 true", false)
+    runInit("cold", midCode, "leaf\nmain 3 true 6", false)
     sleep 1100
-    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true", true)
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true 6", true)
     sleep 1100
-    runInit("lose", midCode, "leaf\nmain 3 true", false)
+    runInit("lose", midCode, "leaf\nmain 3 true 6", false)
 
   let dt = epochTime() - t0
   if failures.len > 0:

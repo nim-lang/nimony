@@ -794,7 +794,10 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
   if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.inGenericDefinition == 0 and
       readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS}:
+    # The `.global` of a generic routine or a template belongs to the module
+    # that instantiates it, and this check runs again there for the instance.
     let value = asLocal(readonlyCursorAt(dest, declStart)).val
     if value.kind == DotToken:
       # static data, unless its type gets a `=wasMoved` call. That is asked
