@@ -200,6 +200,11 @@ type
                                       ## slot, every read of it must come FROM that slot, because
                                       ## marshalling is about to overwrite the register. This is
                                       ## the rule that removes the parallel-copy hazard.
+    lastUse*: Table[SymId, int]       ## local/param → the token position of its textually
+                                      ## LAST occurrence (`VarInfo.lastUsePos`), loop back-edge
+                                      ## extension included. Copied from the analyser so the
+                                      ## emitter can ask `diesAt`: a value read at its last use
+                                      ## may be re-represented in its own home register.
     divRegClobbered*: bool            ## body contains a div/mod (rdx) / a variable shift (rcx).
     shiftRegClobbered*: bool          ## Copied from the analyser so the EMITTER can decide whether
                                       ## the fixed-role volatiles are usable as expression temps —
@@ -1710,6 +1715,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
   # once here rather than re-derived per query (see `Plan.aliasable`).
   for name, vi in an.vars:
     if AddrTaken in vi.props: b.plan.aliasable.incl name
+    b.plan.lastUse[name] = vi.lastUsePos
   b.scopeVars = @[]; b.pendingFree = @[]; b.freedSyms = initHashSet[SymId]()
   b.seedPools()
   var n = procDecl
@@ -1833,6 +1839,12 @@ proc homeOfSym*(plan: Plan; name: SymId): Location {.inline.} =
     if act.kind != NoLoc: return act
   let p = plan.symPos.getOrDefault(name, -1)
   if p >= 0: plan.planned(p) else: noLoc      # the name is an alias for that position
+
+proc diesAt*(plan: Plan; name: SymId; pos: int): bool {.inline.} =
+  ## True if the occurrence of `name` at token position `pos` is its last one: no
+  ## path reads or writes the local after it. A use inside a loop the local is
+  ## declared outside of never qualifies — its `lastUsePos` reaches the loop's end.
+  plan.lastUse.getOrDefault(name, -1) == pos
 
 proc locationOfSym*(plan: Plan; name: SymId; pos: int): Location {.inline.} =
   ## Where the VALUE of `name` is at token position `pos`.
