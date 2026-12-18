@@ -298,6 +298,7 @@ func addUnique*[T: Equatable](s: var seq[T]; x: sink T) =
 
 func shrink*[T](s: var seq[T]; newLen: int) =
   ## Drops trailing elements so length becomes `newLen`, destroying removed slots.
+  if newLen < 0: return
   let fenced = seqFenceEnter[T]()
   var i = s.len-1
   while i >= newLen:
