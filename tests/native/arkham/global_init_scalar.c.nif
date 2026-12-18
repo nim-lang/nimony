@@ -1,0 +1,26 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (gvar :g.0 .
+  (i 64).)
+ (proc :`ini.0.
+  (params).
+  (pragmas)
+  (stmts
+   (asgn g.0
+    (add
+     (i 64)40 2))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call `ini.0.)
+   (call exit.0 (conv (i 32) g.0)))))

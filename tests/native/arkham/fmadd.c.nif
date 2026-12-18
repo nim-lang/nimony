@@ -1,0 +1,65 @@
+(.nif27)
+(.indexat 0                )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :a.0 .
+    (f 64)3.0)
+   (var :b.0 .
+    (f 64)4.0)
+   (var :c.0 .
+    (f 64)5.0)
+   (var :t1.0 .
+    (f 64)
+    (add
+     (f 64)
+     (mul
+      (f 64)a.0 b.0)c.0))
+   (var :t2.0 .
+    (f 64)
+    (sub
+     (f 64)
+     (mul
+      (f 64)a.0 b.0)c.0))
+   (var :t3.0 .
+    (f 64)
+    (sub
+     (f 64)c.0
+     (mul
+      (f 64)a.0 b.0)))
+   (var :r1.0 .
+    (i 64)
+    (conv
+     (i 64)t1.0))
+   (var :r2.0 .
+    (i 64)
+    (conv
+     (i 64)t2.0))
+   (var :r3.0 .
+    (i 64)
+    (conv
+     (i 64)t3.0))
+   (var :acc.0 .
+    (i 64)
+    (add
+     (i 64)r1.0
+     (add
+      (i 64)
+      (mul
+       (i 64)r2.0 3)
+      (mul
+       (i 64)r3.0 5))))
+   (call exit.0
+    (conv
+     (i 32)acc.0)))))(.index)

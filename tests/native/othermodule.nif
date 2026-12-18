@@ -1,0 +1,19 @@
+(.nif27)
+(.indexat 212              )
+(stmts
+ (proc :foo.0.
+  (params
+   (param :arg.0
+    (rdi)
+    (i 64)))
+  (ret :ret.0
+   (rax)
+   (i 64))
+  (body
+   (mov
+    (rax)
+    (rdi))
+   (add
+    (rax)1)
+   (ret))))(.index
+ (x foo.0. 44))
