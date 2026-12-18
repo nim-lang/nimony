@@ -1086,6 +1086,9 @@ const arkhamStressKnown: seq[string] = @[
   # computed index is produced into a spill; at k=2 that composition trips the
   # I1 budget check first, before any division is emitted.
   "div_dividend_staging",
+  # Its signed twin (the `low(int64) div -1` guard on a divisor in a stack slot)
+  # trips the same check at the same step, with or without that guard.
+  "div_min_neg1_slot",
 ]
 
 const arkhamStressA64Known: seq[string] = @[
@@ -2833,7 +2836,7 @@ const cortexMUnsupported: seq[string] = @[
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",
   "global_init_float", "noreturn_float_arg_cycle", "spill_produce_float",
   "store_forward", "uint_literal_to_float", "f32_literal_rounded",
-  "div_dividend_staging",
+  "div_dividend_staging", "div_min_neg1_slot",
   # The stack-passed-float fixtures are double precision; `tests/native/arkham_m/p32_*`
   # are their single-precision, 32-bit-int twins, and run here.
   "float_stack_args", "float_stack_forward", "float_stack_indirect",

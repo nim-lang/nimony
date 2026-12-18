@@ -261,6 +261,9 @@ const
     # `div`/`mod` in a `{.keepOverflowFlag.}` block are plain operations, so
     # a sub-64-bit one needs no narrow `keepovf`.
     "tests/nimony/basicarith/toverflowflag_divmod",
+    # `low(T) div -1` / `low(T) mod -1` at every signed width: x64 `idiv` traps
+    # there, and the A64 `sdiv` quotient of a narrow type left its range.
+    "tests/nimony/basicarith/tdivmod_min",
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.

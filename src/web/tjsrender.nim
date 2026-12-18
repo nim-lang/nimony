@@ -93,7 +93,8 @@ block div_forms:
         b2.width wI64
         b2.bigIntLit "10"
         b2.bigIntLit "3"
-  expect "i64 div goes through the trap helper", render(b2), "(x = (idiv64(10n, 3n)));"
+  expect "i64 div goes through the trap helper and wraps", render(b2),
+         "(x = BigInt.asIntN(64, idiv64(10n, 3n)));"
 
   var b3 = createTop()
   b3.tree ExprStmt:

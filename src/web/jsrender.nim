@@ -898,7 +898,9 @@ proc exprText(c: Cursor; s: var RenderState): string =
         # Integer division by zero TRAPS natively; the preamble helper throws
         # the same named error at both widths instead of Infinity->0 (Number)
         # or a foreign RangeError (BigInt).
-        if is64: "(idiv64(" & ops[0] & ", " & ops[1] & "))"  # BigInt division truncates
+        # BigInt division truncates, but is exact: `low(int64) div -1` is 2^63
+        # until the wrap brings it back to `low(int64)`.
+        if is64: wrap "idiv64(" & ops[0] & ", " & ops[1] & ")"
         elif w in {wF32, wF64}:
           wrap "(" & ops[0] & " / " & ops[1] & ")"  # fp division: truncating the
                                                    # quotient would be an integer

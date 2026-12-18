@@ -2861,6 +2861,28 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
   # case in hand, which is every `Date:` header a server writes.
   g.dropStaleBinding(g.md.intRetReg)
   g.dropStaleBinding(g.md.divRemReg)
+  # A signed divisor of -1 skips `idiv`: `low(T) div -1` raises #DE there, like a
+  # zero divisor, but is `low(T)` (the negation wraps at `T`'s width), and
+  # `low(T) mod -1` is 0. Every other divisor's quotient fits `T`.
+  var lDone = NoSymId
+  if signed and not (dvsIsConst and dval != -1):
+    let lDiv = g.freshLabel()
+    lDone = g.freshLabel()
+    g.ab.tree CmpX64:
+      if dvsInSlot:
+        g.ab.tree CastX:
+          g.ab.intType(dvsLoc.typ.size * 8)
+          g.emStackMem(dvsLoc.name)
+      else: g.emReg dvsLoc.r
+      g.ab.intLit -1
+    g.emJcc(JneX64, lDiv)
+    if wantRem:
+      g.ab.tree XorX64: (g.ab.rawReg g.md.divRemReg; g.ab.rawReg g.md.divRemReg)
+    else:
+      g.ab.tree NegX64: g.ab.rawReg acc
+      g.extendTo(acc, intTypeWidth(resolveType(g.prog, tc)), signed = true)
+    g.emJmp(lDone)
+    g.emLab(lDiv)
   let op = if signed: IdivX64 else: DivX64
   g.ab.tree op:
     g.ab.rawReg g.md.divRemReg                             # (rdx): high half / remainder
@@ -2870,6 +2892,7 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
         g.ab.uintType(dvsLoc.typ.size * 8)
         g.emStackMem(dvsLoc.name)
     else: g.emReg dvsLoc.r                              # divisor, by its bound name
+  if lDone != NoSymId: g.emLab(lDone)
   if dvsStaging != NoReg: g.giveBack dvsStaging
   else: g.freeVal(dD)
   g.settleResultReg(dest, if wantRem: g.md.divRemReg else: g.md.intRetReg)

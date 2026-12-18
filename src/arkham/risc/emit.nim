@@ -1807,8 +1807,9 @@ proc normalizeBinWidth*(g: var CodeGen; resTypeC: Cursor; rD: Reg; op: RiscInst)
   ## Re-normalize the result to restore the invariant. tinyhashes' `!&`/`!$` are the
   ## canonical case: `x shl 10'u32` overflowed past bit 31 and the next `shr 6'u32`
   ## pulled the leaked bits back down. (`and`/`orr`/`eor`/`lsr` of already-normalized
-  ## operands stay normalized, so they need no fixup.)
-  if op notin {AddA64, SubA64, MulA64, LslA64}: return
+  ## operands stay normalized, so they need no fixup.) A signed `sdiv` does too,
+  ## once: `low(int32) div -1` is 2^31 in the register, which is not an `int32`.
+  if op notin {AddA64, SubA64, MulA64, LslA64, SdivA64}: return
   let slot = typeToSlot(resTypeC)
   if slot.kind in {AInt, AUInt} and slot.size > 0 and slot.size < 8:
     g.extendTo(rD, slot.size * 8, signed = slot.kind == AInt)
