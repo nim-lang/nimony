@@ -321,6 +321,9 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             # undocumented command line option, by design
             c.isChild = true
             forwardArg = false
+          of "noargsfile":
+            # undocumented, by design: see `skipsArgsFile`
+            forwardArg = false
           of "native":
             # Select the libc-free native backend (arkham + nifasm) for this build,
             # without using the `n` *command*. Used by macro-plugin compilation (the
@@ -510,10 +513,23 @@ proc compileProgram(c: var CmdOptions) =
       c.commandLineArgs, c.commandLineArgsLengc, c.moduleFlags, (if c.doRun: DoRun else: DoCompile),
       c.passC, c.passL, c.executableArgs
 
+proc skipsArgsFile(): bool =
+  ## `--noargsfile`: this is the build of a host program -- a compile-time
+  ## evaluator, a macro plugin, a `{.plugin.}` -- started by another build.
+  ## Its source lives in the project (or its nimcache), so `nimony.args` would
+  ## be found again, and with it the project's target: the host program was
+  ## then built for an OS the host cannot run (nim-lang/nimony#3481). The
+  ## options it needs from that file are on its command line already, minus
+  ## the target.
+  result = false
+  for i in 1..paramCount():
+    if normalize(paramStr(i)) == "--noargsfile":
+      result = true
+
 when isMainModule:
   var c = createCmdOptions(determineBaseDir())
 
-  if c.config.baseDir.len > 0:
+  if c.config.baseDir.len > 0 and not skipsArgsFile():
     let argsFile = findArgs(c.config.baseDir, "nimony.args")
     var args: seq[string] = @[]
     processArgsFile argsFile, args
