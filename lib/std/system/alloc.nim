@@ -207,10 +207,13 @@ type
     # now, the last epoch it was collected for, and what it held then.
     live: ptr MemRegion       # the thread's `allocator`, or `region` when pooled
     allNext: ptr RegionHandle # `allRegions`; handles are never freed
-    state: int                # RegionOnline/RegionOffline/RegionCollecting
+    state: int                # RegionOnline..RegionOnlineParticipant
     seenEpoch: int
     occSnapshot: int
-    participant: bool         # its thread promised safepoints (`regionParticipate`)
+    participant: bool
+      # The owner's own record of its promise (`regionParticipate`), so that
+      # `regionOnline` knows which online state to go back to. Only the owner
+      # reads it: collectors learn of the promise from `state` alone.
 
 template withFreeCell(f, body: untyped) {.untyped.} =
   ## Run `body` with the `FreeCell` header of `f` temporarily visible to valgrind.
@@ -639,10 +642,19 @@ when usesRegionHandles:
   # region on its behalf: it moves `state` from RegionOffline to
   # RegionCollecting, which the owner cannot leave offline through until the
   # waiter is done. A pooled region (its thread has exited) is offline for good.
+  #
+  # Whether a running thread promised safepoints is part of `state` too, not a
+  # word of its own: a collector whose CAS failed decides from the `expected`
+  # it got back, and nothing can change between that and a second load.
+  # (With a separate flag, a participant could exit and its region be checked
+  # out by a thread that made no promise in between, and the collector skipped
+  # a region it had to wait for.)
   const
     RegionOnline = 0     # its thread may use it; only that thread collects it
     RegionOffline = 1    # nobody uses it; a waiter may take it to collect it
     RegionCollecting = 2 # a waiter is collecting it
+    RegionOnlineParticipant = 3
+      # RegionOnline, and its thread promised safepoints: collections wait
 
   var
     gCollectEpoch: int
@@ -696,8 +708,8 @@ when usesRegionHandles:
     moveMemRegion(addr handle.region, addr a)
     handle.live = addr handle.region
     # The promise was the thread's; the next thread to check it out makes its
-    # own.
-    atomicStoreN(addr handle.participant, false, ATOMIC_RELAXED)
+    # own. The Offline store below drops it from `state` as well.
+    handle.participant = false
     # From here on a waiter may collect it, in the pool or out of it.
     atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
 
@@ -1631,10 +1643,13 @@ when usesRegionHandles:
     ## already (a nested offline window has ended) is fine.
     let handle = a.regionHandle
     if handle != nil:
+      let online = if handle.participant: RegionOnlineParticipant
+                   else: RegionOnline
       var expected = RegionOffline
       while not atomicCompareExchangeN(addr handle.state, addr expected,
-          RegionOnline, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
-        if expected == RegionOnline: break
+          online, false, ATOMIC_ACQUIRE, ATOMIC_RELAXED):
+        if expected == RegionOnline or expected == RegionOnlineParticipant:
+          break
         expected = RegionOffline
 
   proc regionParticipate(a: var MemRegion) =
@@ -1644,7 +1659,11 @@ when usesRegionHandles:
     ## collections cannot stall them.
     let handle = a.regionHandle
     if handle != nil:
-      atomicStoreN(addr handle.participant, true, ATOMIC_RELEASE)
+      handle.participant = true
+      # Offline right now: `regionOnline` comes back as a participant.
+      var expected = RegionOnline
+      discard atomicCompareExchangeN(addr handle.state, addr expected,
+          RegionOnlineParticipant, false, ATOMIC_RELEASE, ATOMIC_RELAXED)
 
   proc requestCollect(): int =
     ## Starts a collection and answers its ticket for `collectStep`.
@@ -1670,7 +1689,7 @@ when usesRegionHandles:
             collectRegion(h.live[], e)
             atomicStoreN(addr h.state, RegionOffline, ATOMIC_RELEASE)
           elif expected == RegionCollecting or
-              atomicLoadN(addr h.participant, ATOMIC_ACQUIRE):
+              expected == RegionOnlineParticipant:
             # Another waiter is finishing it, or its thread will.
             result = false
       h = h.allNext
