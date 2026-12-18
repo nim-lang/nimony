@@ -4526,6 +4526,8 @@ implicit converter chaining is not supported: If there is a converter from
 type A to type B and from type B to type C, the implicit conversion from A to C
 is not provided.
 
+Converters do not apply to the arguments of a `varargs` parameter.
+
 
 ## Error handling
 

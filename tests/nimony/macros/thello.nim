@@ -4,7 +4,7 @@
 import std / [syncio, macros]
 
 macro hello(): untyped =
-  result = newCall("echo", [newStrLitNode("hello from macro!")])
+  result = newCall("echo", newStrLitNode("hello from macro!"))
 
 hello()
 
