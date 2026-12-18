@@ -1521,6 +1521,45 @@ func getOccupiedMem(a: MemRegion): int {.inline.} =
   result = a.occ
   # a.currMem - a.freeMem
 
+proc releaseFreePages(a: var MemRegion): int =
+  ## Gives the interior pages of every free big chunk of `a` back to the OS,
+  ## keeping them mapped (`osReleasePages`); answers the bytes handed back.
+  ##
+  ## Called explicitly, never from alloc/dealloc. What it relies on:
+  ## - a free chunk in the matrix holds nothing past its header (`BigChunk`,
+  ##   which fits in its first page): with `overwriteFree` off nothing is
+  ##   written there, and a later split or `getSmallChunk` writes every header
+  ##   field it reads back (`splitChunk2`, `rawAlloc`);
+  ## - coalescing reads only the headers at chunk starts (`chunkStarts`), and
+  ##   an interior page of a free chunk is never one: a merge `excl`s the
+  ##   absorbed header, a split `incl`s the new one;
+  ## - small chunks are never returned to the matrix (see `rawDealloc`), so
+  ##   their cells cannot be touched; the cells parked on `sharedFreeLists`
+  ##   are left for the next allocation of their size to adopt, since adopting
+  ##   them here could not free a page anyway.
+  ## `osReleasePages` clips each range to whole OS pages, which may be larger
+  ## than `PageSize`; a chunk smaller than an OS page releases nothing.
+  ## Huge chunks (`HugeChunkSize`, ~1008 MiB and up) are never in the matrix.
+  ## Already-released chunks are advised again: the matrix keeps no record of
+  ## it, and a second advice on absent pages is a page-table walk.
+  when UseDestructors:
+    # Big chunks freed by other threads wait here until the owner next makes a
+    # big allocation (`freeDeferredObjects`); take them all now, so they
+    # coalesce with their neighbours before the walk.
+    while true:
+      let c = takeFromSharedFreeListBigChunks(a)
+      if c == nil: break
+      deallocBigChunk(a, c)
+  result = 0
+  for fl in 0 ..< RealFli:
+    if (a.flBitmap and (1'u32 shl fl)) != 0:
+      for sl in 0 ..< MaxSli:
+        var c = a.matrix[fl][sl]
+        while c != nil:
+          if c.size > PageSize:
+            inc result, osReleasePages(cast[pointer](c) +! PageSize, c.size - PageSize)
+          c = c.next
+
 when defined(nimTypeNames):
   func getMemCounters(a: MemRegion): (int, int) {.inline.} =
     (a.allocCounter, a.deallocCounter)
