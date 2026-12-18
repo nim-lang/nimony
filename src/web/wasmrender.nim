@@ -315,6 +315,37 @@ proc binOp(r: var WasmRender; tag: WebTag; w: WidthCode) =
     else: r.err "`" & $tag & "` has no wasm instruction for " & $w
   else: discard
 
+proc signedDiv(r: var WasmRender; it: var Cursor; w: WidthCode; t: VT) =
+  ## `(div w a b)`, signed. `i32.div_s`/`i64.div_s` trap on `low(T) div -1`,
+  ## which is `low(T)`: a divisor of -1 divides by 1 and takes `0 - a` (which
+  ## wraps) instead. `rem_s` needs nothing: wasm defines `low(T) rem_s -1` as 0.
+  let is64 = t == vtI64
+  let la = newLocal(r, t)
+  let lb = newLocal(r, t)
+  genExpr(r, it, t)
+  skip it
+  r.localSet la
+  genExpr(r, it, t)
+  r.localSet lb
+  template k(v: int) =
+    if is64: r.constI64 int64(v) else: r.constI32 int32(v)
+  template isNegOne() =
+    r.localGet lb
+    k(-1)
+    r.op(if is64: OpI64Eq else: OpI32Eq)
+  k(0)
+  r.localGet la
+  r.op(if is64: OpI64Sub else: OpI32Sub)                 # 0 - a
+  r.localGet la
+  k(1)
+  r.localGet lb
+  isNegOne()
+  r.op OpSelect                                          # b == -1 ? 1 : b
+  r.op(if is64: OpI64DivS else: OpI32DivS)
+  isNegOne()
+  r.op OpSelect                                          # b == -1 ? 0 - a : quotient
+  r.canon w
+
 proc cmpOp(r: var WasmRender; tag: WebTag; w: WidthCode) =
   let s = w.isSigned
   case vtOf(w)
@@ -627,10 +658,13 @@ proc genExpr(r: var WasmRender; c: Cursor; want: VT) =
     let w = widthAt(it)
     skip it
     let t = vtOf(w)
-    genExpr(r, it, t)
-    skip it
-    genExpr(r, it, t)
-    binOp(r, tag, w)
+    if tag == Div and w.isSigned and t in {vtI32, vtI64}:
+      signedDiv(r, it, w, t)
+    else:
+      genExpr(r, it, t)
+      skip it
+      genExpr(r, it, t)
+      binOp(r, tag, w)
     adapt(r, t, want, c)
   of Neg, BNot:
     var it = c.sub()

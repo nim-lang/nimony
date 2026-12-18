@@ -25,6 +25,40 @@ proc typedBinOp(c: var GeneratedCode; n: var Cursor; opr: string) =
     c.add ParRi
     while n.hasMore: skip n
 
+proc divModOp(c: var GeneratedCode; n: var Cursor; opr, helper: string) =
+  ## A signed `div`/`mod` is total: `low(T) div -1` is `low(T)` and
+  ## `low(T) mod -1` is 0. C's `/` and `%` are undefined there, so the
+  ## division goes through the prelude's `_Qlengc_sdiv<bits>`/`_Qlengc_smod<bits>`
+  ## unless the divisor is a literal other than -1.
+  var t = n
+  inc t # the type
+  var bits = 0
+  if t.typeKind == IT:
+    var b = t
+    inc b
+    if b.kind == IntLit:
+      bits = int(intVal(b))
+      if bits == -1: bits = c.bits
+  var rhs = t
+  skip rhs # the type
+  skip rhs # the dividend
+  if bits notin [8, 16, 32, 64] or (rhs.kind == IntLit and intVal(rhs) != -1):
+    typedBinOp c, n, opr
+    return
+  n.into:
+    c.add ParLe
+    c.add ParLe
+    genType c, n
+    c.add ParRi
+    c.add helper & $bits
+    c.add ParLe
+    genx c, n
+    c.add Comma
+    genx c, n
+    c.add ParRi
+    c.add ParRi
+    while n.hasMore: skip n
+
 proc cmpOp(c: var GeneratedCode; n: var Cursor; opr: string) =
   n.into:
     c.add ParLe
@@ -601,8 +635,8 @@ proc genx(c: var GeneratedCode; n: var Cursor) =
   of AddC: typedBinOp c, n, " + "
   of SubC: typedBinOp c, n, " - "
   of MulC: typedBinOp c, n, " * "
-  of DivC: typedBinOp c, n, " / "
-  of ModC: typedBinOp c, n, " % "
+  of DivC: divModOp c, n, " / ", "_Qlengc_sdiv"
+  of ModC: divModOp c, n, " % ", "_Qlengc_smod"
   of ShlC: typedBinOp c, n, " << "
   of ShrC: typedBinOp c, n, " >> "
   of BitandC: typedBinOp c, n, " & "
