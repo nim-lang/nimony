@@ -172,6 +172,98 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
   endRead(n)
   dest = ensureMove res
 
+const
+  GlobalDeclKinds = {GvarS, GletS, TvarS, TletS}
+  StartupFreeKinds = {ProcS, FuncS, ConverterS, MethodS, TypeS,
+    IncludeS, ImportS, FromimportS, ImportexceptS, ExportS,
+    ImportasS, ExportexceptS, CommentS, IteratorS, TemplateS, MacroS,
+    BindS, MixinS, UsingS, StaticstmtS, ConstS, PragmasS, EmitS}
+    ## The statements hexer keeps at module scope (`lengcgen.isTopLevelDecl`,
+    ## plus the compile-time-only ones it drops): none of them runs at startup.
+
+proc hasStaticInit(n: Cursor): bool =
+  ## Whether the global declared at `n` starts out as static data and needs no
+  ## code at startup. A conservative subset of `lengcgen.isStaticInitValue`: a
+  ## scalar literal, or no value for a type of the backend's own, which has no
+  ## hooks (one that has them gets a `=wasMoved` call).
+  var n = n
+  inc n    # the tag
+  skip n   # name
+  skip n   # export marker
+  skip n   # pragmas
+  let typ = n
+  skip n   # type
+  case n.kind
+  of IntLit, UIntLit, FloatLit, CharLit:
+    result = true
+  of DotToken:
+    result = typ.typeKind in {IT, UT, FT, CT, BoolT, PtrT, PointerT, CstringT}
+  of TagLit:
+    result = n.exprKind in {TrueX, FalseX}
+  else:
+    result = false
+
+proc runsAtStartup(n: Cursor): bool =
+  ## Whether the subtree at `n` puts code into the module's init proc: a global
+  ## with a computed initializer (xelim hoists a routine's `.global` ones to
+  ## module scope, where hexer moves the initializer into the init proc) or a
+  ## `dynlib` import, which the init proc resolves.
+  if not n.isTagLit: return false
+  if n.stmtKind in GlobalDeclKinds and not hasStaticInit(n): return true
+  if n.pragmaKind == DynlibP: return true
+  var n = n
+  n.into:
+    while n.hasMore:
+      if runsAtStartup(n): return true
+      skip n
+  result = false
+
+proc hasStartupCode(n: Cursor): bool =
+  ## Whether the module `(stmts …)` at `n` has anything for its init proc to do
+  ## besides calling other init procs. Errs on the side of yes: hexer then only
+  ## emits an init proc that has little to do, while a wrong no is a `bug`
+  ## there (`lengcgen.genInitProc`).
+  var n = n
+  n.into:
+    while n.hasMore:
+      if n.kind == DotToken:
+        inc n
+        continue
+      let sk = n.stmtKind
+      if sk == StmtsS:
+        if hasStartupCode(n): return true
+      elif sk in StartupFreeKinds or sk in GlobalDeclKinds:
+        if runsAtStartup(n): return true
+      else:
+        return true
+      skip n
+  result = false
+
+proc initProcSections(c: var SemContext; dest: TokenBuf; sections: var IndexSections) =
+  ## The module's init proc entry of its index (`InitProcInfo`). The init procs
+  ## to call are those of the imports, in import order, except that an import
+  ## without one stands for the list its own index forwards to. Every module of
+  ## a `{.cyclic.}` group keeps its init proc and is called directly: the
+  ## indexes of the other members do not exist yet when this one is written.
+  var cyclic = c.cycleGroup
+  for (suffix, _) in c.deferredCyclicImports: cyclic.incl suffix
+  var seen = initHashSet[string]()
+  for _, i in c.importedModules:
+    if i.fromPlugin.len == 0:
+      let suffix = moduleSuffix(i.path.toAbsolutePath, c.g.config)
+      var forwards = false
+      if suffix notin cyclic:
+        let idx = load(suffix).index
+        if idx.initInfo == InitForwards:
+          forwards = true
+          for target in idx.initCalls:
+            if not seen.containsOrIncl(target): sections.initCalls.add target
+      if not forwards and not seen.containsOrIncl(suffix):
+        sections.initCalls.add suffix
+  sections.initInfo =
+    if cyclic.len > 0 or hasStartupCode(readonlyCursorAt(dest, 0)): InitOwnProc
+    else: InitForwards
+
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
   # Insert `(import (kv suffix "path") …)` at the beginning of the (stmts ...)
@@ -206,11 +298,12 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
     widenSealed dest, 0, importBuf.len
   onRaiseQuit writeFile(dest, outfile)
   let root = readonlyCursorAt(dest, 0).info
-  onRaiseQuit createIndex(outfile, root, true,
-    IndexSections(
-      converters: move c.converterIndexMap,
-      exportBuf: buildIndexExports(c),
-      importedChecksums: importedChecksums(c)))
+  var sections = IndexSections(
+    converters: move c.converterIndexMap,
+    exportBuf: buildIndexExports(c),
+    importedChecksums: importedChecksums(c))
+  initProcSections(c, dest, sections)
+  onRaiseQuit createIndex(outfile, root, true, sections)
   writeNewDepsFile c, outfile
 
 proc phaseX(c: var SemContext; dest: var TokenBuf; n: Cursor; x: SemPhase) =

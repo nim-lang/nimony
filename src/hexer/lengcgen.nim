@@ -15,7 +15,7 @@ else:
   {.pragma: untyped.}
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / lib / [symparser, intrinsics]
+import ".." / lib / [symparser, intrinsics, nifindexes]
 import ".." / models / tags
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig]
@@ -2826,11 +2826,14 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
 func initProcName(moduleSuffix: string): string =
   "`ini.0." & moduleSuffix
 
-proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; importedSuffixes: seq[string]) =
+proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; initCalls: seq[string]) =
   ## Generate an explicit init proc for this module that:
   ## 1. Guards against double-initialization
-  ## 2. Calls imported modules' init procs in order
+  ## 2. Calls the init procs `initCalls` in order
   ## 3. Contains this module's top-level executable code (via a call from NIFC's init section)
+  ## It is `.noinline`: it runs once, so a copy of it in its importers' init
+  ## procs saves no time and only adds code, which with the copies of its own
+  ## imports' init procs grows with every level of the import graph (#3540).
   let initSym = pool.symId(initProcName(c.main))
   let guardSym = pool.symId("`iniGuard.0." & c.main)
 
@@ -2851,8 +2854,10 @@ proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; imp
   dest.addParRi()
   # return type: void
   dest.addDotToken()
-  # pragmas:
-  dest.addDotToken()
+  dest.addParLe("pragmas", rootInfo)
+  dest.addParLe("noinline", rootInfo)
+  dest.addParRi()
+  dest.addParRi()
   # body:
   dest.addParLe("stmts", rootInfo)
 
@@ -2875,8 +2880,7 @@ proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; imp
   dest.addParRi() # true
   dest.addParRi() # asgn
 
-  # Call each imported module's init proc:
-  for suffix in importedSuffixes:
+  for suffix in initCalls:
     let importInitSym = pool.symId(initProcName(suffix))
     dest.addParLe("call", rootInfo)
     dest.addSymUse(importInitSym, rootInfo)
@@ -3340,13 +3344,29 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   cdest.add toplevels
   cdest.add c.pending
 
-  # Generate the init proc after all other code so NIFC places it last
-  # in the C file, after all function definitions it may call.
-  let importedSuffixes = c.importedModuleSuffixes
-  genInitProc(c, cdest, rootInfo, importedSuffixes)
-  cdest.add dynlibInit
-  cdest.add c.initBody
-  genInitProcEnd(c, cdest, rootInfo)
+  # The init proc and the init procs it calls are nimsem's decision, recorded
+  # in this module's index (`InitProcInfo`): the importers' nimsem read it
+  # there, to call either this init proc or the ones it forwards to.
+  let index = load(c.main).index
+  var hasInitProc = true
+  var initCalls: seq[string]
+  case index.initInfo
+  of InitUnknown:
+    initCalls = c.importedModuleSuffixes
+  of InitOwnProc:
+    initCalls = index.initCalls
+  of InitForwards:
+    initCalls = index.initCalls
+    if dynlibInit.len > 0 or c.initBody.len > 0:
+      bug "nimsem found no startup code in module " & c.main & ", but hexer did: " & toString(c.initBody) & toString(dynlibInit)
+    hasInitProc = isMain
+  if hasInitProc:
+    # Generate the init proc after all other code so NIFC places it last
+    # in the C file, after all function definitions it may call.
+    genInitProc(c, cdest, rootInfo, initCalls)
+    cdest.add dynlibInit
+    cdest.add c.initBody
+    genInitProcEnd(c, cdest, rootInfo)
 
   if isMain:
     case appType
