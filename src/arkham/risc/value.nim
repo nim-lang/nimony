@@ -4531,8 +4531,17 @@ when declared(FldrqOp):
   # nothing below is reachable. Compiling it anyway is what broke the build: this
   # repo must build against the intrinsic table as it stands today. The guard flips
   # the whole path on by itself the moment the rows land — no edit here.
-  const VecOps = {FldrqOp, FstrqOp, VfaddOp, VfsubOp, VfmulOp, VfmlaOp, VdupOp,
-                  VaddvOp}
+  const FloatVecOps = {FldrqOp, FstrqOp, VfaddOp, VfsubOp, VfmulOp, VfmlaOp,
+                       VdupOp, VaddvOp}
+  # The integer-sum rows are newer than the float rows, so they are staged the
+  # same way: inert until the shared table carries them.
+  const IntSumOps: set[IntrinsicOp] =
+    when declared(VpairOp): {VpairOp, VpadalOp, Vaddv32Op, VzeroOp}
+    else: {}
+  const Sum64Ops: set[IntrinsicOp] =
+    when declared(Vadd64Op): {Vadd64Op, Vhadd64Op, VdupiOp}
+    else: {}
+  const VecOps = FloatVecOps + IntSumOps + Sum64Ops
 
   template Vec128Slot(): AsmSlot = AsmSlot(cls: AFloat, size: 16, align: 16)
 
@@ -4668,7 +4677,111 @@ when declared(FldrqOp):
         g.emFReg(bF, 64)
         g.ab.intLit bits
     else:
-      raiseAssert "arkham a64n: not a vector op: " & IntrinsicNames[op]
+      when declared(VpairOp):
+        case op
+        of VzeroOp:
+          # all-zero lanes: `(veor D D D)` is the zeroing idiom nifasm already has,
+          # so this needs no tag of its own
+          if dest.kind != InFReg:
+            dest = g.takeFTmp(Vec128Slot)
+            if dest.kind == NamedStack:
+              lengError c, "out of SIMD registers for a 128-bit vector value"
+          if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
+          g.ab.tree VeorA64:
+            g.emFReg(dest.f, 64)
+            g.emFReg(dest.f, 64)
+            g.emFReg(dest.f, 64)
+        of VpairOp:
+          # pairwise u8 -> u16 widening add
+          let aF = g.vecHomeF(argCurs[0])
+          if dest.kind != InFReg:
+            dest = g.takeFTmp(Vec128Slot)
+            if dest.kind == NamedStack:
+              lengError c, "out of SIMD registers for a 128-bit vector value"
+          if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
+          g.ab.tree Vpair8A64:
+            g.emFReg(dest.f, 64)
+            g.emFReg(aF, 64)
+        of VpadalOp:
+          # u16 pairs accumulate into the u32 lanes of `acc`, in place (tie 0)
+          let accF = g.vecHomeF(argCurs[0])
+          if dest.kind != InFReg or dest.f != accF:
+            lengError c, "vpadal16 accumulates in place: spell it `acc = vpadal16(acc, x)`"
+          let bF = g.vecHomeF(argCurs[1])
+          g.ab.tree Vpadal16A64:
+            g.emFReg(accF, 64)
+            g.emFReg(bF, 64)
+        of Vaddv32Op:
+          # ADDV writes an S register, so the u32 result reaches the GPR through
+          # `fmov`; the vector source is left untouched
+          let srcF = g.vecHomeF(argCurs[0])
+          if dest.kind != InReg:
+            dest = g.takeInstrReg(g.exprSlot(c), false)
+          if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+          var tmp = g.takeFTmp(AsmSlot(cls: AFloat, size: 4, align: 4))
+          if tmp.kind != InFReg:
+            lengError c, "out of SIMD registers for a vaddv32 result"
+          if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f, 32)
+          g.ab.tree Vaddv32A64:
+            g.emFReg(tmp.f, 32)
+            g.emFReg(srcF, 64)
+          g.ab.tree FmovA64:
+            g.emReg(dest.r)
+            g.emFReg(tmp.f, 32)
+          g.freeVal(tmp)
+        else:
+          when declared(Vadd64Op):
+            case op
+              of Vadd64Op:
+                # 64-bit integer lane add
+                let aF = g.vecHomeF(argCurs[0])
+                let bF = g.vecHomeF(argCurs[1])
+                if dest.kind != InFReg:
+                  dest = g.takeFTmp(Vec128Slot)
+                  if dest.kind == NamedStack:
+                    lengError c, "out of SIMD registers for a 128-bit vector value"
+                if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
+                g.ab.tree Vadd64A64:
+                  g.emFReg(dest.f, 64)
+                  g.emFReg(aF, 64)
+                  g.emFReg(bF, 64)
+              of VdupiOp:
+                # broadcast a GPR scalar to every 64-bit lane
+                var src = g.takeInstrReg(g.exprSlot(argCurs[0]), false)
+                g.emitValue(argCurs[0], src)
+                if dest.kind != InFReg:
+                  dest = g.takeFTmp(Vec128Slot)
+                  if dest.kind == NamedStack:
+                    lengError c, "out of SIMD registers for a 128-bit vector value"
+                if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
+                g.ab.tree VdupiA64:
+                  g.emFReg(dest.f, 64)
+                  g.emReg src.r
+                g.freeVal(src)
+              of Vhadd64Op:
+                # horizontal 64-bit add, folded out of the vector into a GPR
+                let srcF = g.vecHomeF(argCurs[0])
+                if dest.kind != InReg:
+                  dest = g.takeInstrReg(g.exprSlot(c), false)
+                if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+                var tmp = g.takeFTmp(AsmSlot(cls: AFloat, size: 8, align: 8))
+                if tmp.kind != InFReg:
+                  lengError c, "out of SIMD registers for a vhadd64 result"
+                if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f, 64)
+                g.ab.tree Vhadd64A64:
+                  g.emFReg(tmp.f, 64)
+                  g.emFReg(srcF, 64)
+                g.ab.tree FmovA64:
+                  g.emReg(dest.r)
+                  g.emFReg(tmp.f, 64)
+                g.freeVal(tmp)
+
+              else:
+                raiseAssert "arkham a64n: not a vector op: " & IntrinsicNames[op]
+          else:
+            raiseAssert "arkham a64n: not a vector op: " & IntrinsicNames[op]
+      else:
+        raiseAssert "arkham a64n: not a vector op: " & IntrinsicNames[op]
 
 proc emitFloatInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Location) =
   ## A float-valued `(instr SYM x)`: an FP-to-FP row (`fsqrt d, d`, `frintm d, d`).

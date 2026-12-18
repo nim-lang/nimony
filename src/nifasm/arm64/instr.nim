@@ -1829,6 +1829,50 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
       inc n
     arm64.emitVAddv(ctx.buf.data, rd, rn, single)
 
+  of Vpair8A64:
+    # (vpair8 D S) — adjacent u8 pairs of S widen into D's u16 lanes.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseFloatOperandA64(n, ctx)
+    arm64.emitVPair8(ctx.buf.data, rd, rn)
+
+  of Vpadal16A64:
+    # (vpadal16 D S) — adjacent u16 pairs of S widen and accumulate into D's
+    # u32 lanes; D is both accumulator and result.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseFloatOperandA64(n, ctx)
+    arm64.emitVPadal16(ctx.buf.data, rd, rn)
+
+  of Vaddv32A64:
+    # (vaddv32 D S) — horizontal u32 add of S's four lanes into the scalar D.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseFloatOperandA64(n, ctx)
+    arm64.emitVAddvU32(ctx.buf.data, rd, rn)
+
+  of Vadd64A64:
+    # (vadd64 D A B) — 64-bit integer lane add.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let ra = parseFloatOperandA64(n, ctx)
+    let rb = parseFloatOperandA64(n, ctx)
+    arm64.emitVAdd64(ctx.buf.data, rd, ra, rb)
+
+  of Vhadd64A64:
+    # (vhadd64 D S) — horizontal 64-bit add of S's two lanes into the scalar D.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseFloatOperandA64(n, ctx)
+    arm64.emitVHAdd64(ctx.buf.data, rd, rn)
+
+  of VdupiA64:
+    # (vdupi D S) — broadcast the GPR S to every 64-bit lane.
+    inc n
+    let rd = parseFloatOperandA64(n, ctx)
+    let rn = parseGprA64(n, ctx)
+    arm64.emitVDupGpr(ctx.buf.data, rd, rn)
+
   of VpopcntA64:
     # (vpopcnt D S) — AdvSIMD count of S's 16 bytes, reduced into D's low byte.
     # The d/s spelling picks the register object, not a lane arrangement: the

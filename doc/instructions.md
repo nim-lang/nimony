@@ -650,6 +650,12 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(vdup D S)`          | A64Inst                     | broadcast lane 0 of S to every lane of D (`dup Vd.2d, Vn.d[0]` when d-spelled, `.4s/.s[0]` when s-spelled) |
 | `(veor D A B)`        | A64Inst                     | vector bitwise xor over all 16 bytes (`eor Vd.16b`); `(veor X X X)` zeroes X |
 | `(vaddv D S)`         | A64Inst                     | horizontal fp add of S's lanes into the scalar D (`faddp Dd, Vn.2d` when d-spelled; `faddp Vd.4s, Vn.4s, Vn.4s` + `faddp Sd, Vd.2s` when s-spelled) |
+| `(vpair8 D S)`       | A64Inst                     | pairwise widening add: D's u16 lanes become the sums of adjacent pairs of S's u8 lanes (`uaddlp Vd.8h, Vn.16b`) |
+| `(vpadal16 D S)`     | A64Inst                     | pairwise widening add-accumulate: D's u32 lanes += the adjacent pairs of S's u16 lanes (`uadalp Vd.4s, Vn.8h`); D is both accumulator and result |
+| `(vaddv32 D S)`      | A64Inst                     | horizontal u32 add of S's 4 lanes into the scalar D (`addv Sd, Vn.4s`) |
+| `(vadd64 D A B)`     | A64Inst                     | 64-bit integer lane add: D = A + B (`add Vd.2d, Vn.2d, Vm.2d`) |
+| `(vhadd64 D S)`      | A64Inst                     | horizontal 64-bit integer add of S's two lanes into the scalar D (`addp Dd, Vn.2d`) |
+| `(vdupi D S)`        | A64Inst                     | broadcast the GPR S to every lane of D (`dup Vd.2d, Xn`) |
 | `(vgreq D S)`         | A64Inst                     | valgrind client request: `S` holds the address of the 6-word request block (`request, arg1 .. arg5`), `D` receives valgrind's answer — 0 when nothing intercepted the request, which is what a program NOT running under valgrind always sees. Expands to the fixed instruction sequence valgrind's JIT recognizes (four `ror x12` totalling a full 64-bit rotation, then the `orr x10, x10, x10` marker — architecturally a no-op, hence the zero cost when unobserved), wrapped in the moves that stage x3/x4 around it and stage the answer back out |
 | `(bkpt N)`           | MInst, AvrInst | breakpoint / semihosting call; `(bkpt 171)` is `bkpt #0xAB`, the ARM semihosting entry on M-profile (operation in r0, parameter block in r1, result back in r0) |
 | `(bx D)`             | MInst                       | branch and exchange to the address in D; `(bx (lr))` is the ordinary Thumb return |
