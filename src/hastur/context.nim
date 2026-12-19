@@ -139,6 +139,12 @@ var skipDirs*: seq[string] = @[]
   ## on the job that tests, `hastur tests/boot` on the job that boots) without
   ## changing what a plain local `hastur all` covers.
 
+var shardIndex* = 1
+var shardCount* = 1
+  ## `--shard:I/N`: this run is shard I (1-based) of N. The walk collects the
+  ## whole tree as usual and keeps only its share of the work items, so N
+  ## runners started with I = 1..N cover the tree exactly once between them.
+
 let hasValgrind* = findExe("valgrind").len > 0
   ## Whether the `valgrind` binary (and, by extension, its dev headers) is
   ## available. mimalloc no longer hard-depends on valgrind, so the suite must

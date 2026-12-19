@@ -153,6 +153,11 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
+    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
+                       ## may assume: 0 = baseline (SSE2), 3 = `--cpu:x86v3`
+                       ## (AVX2, FMA3, BMI1/2). Everything but the code
+                       ## generators sees plain `amd64`: `x86v3` is a spelling
+                       ## of `--cpu:amd64` that also unlocks wider vectors.
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -292,7 +297,13 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  result = platform.findCPU(symbol, config.targetCPU)
+  config.x86Level = 0
+  if cmpIgnoreStyle(symbol, "x86v3") == 0:
+    config.targetCPU = cpuAmd64
+    config.x86Level = 3
+    result = true
+  else:
+    result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
@@ -365,13 +376,47 @@ proc parseConfig(c: Cursor; result: var NifConfig) =
           parseConfig(c, result)
           skip c
 
+proc findNimLibDir(c: Cursor; result: var string) =
+  ## The `(dirs (lib "…"))` entry of a nifler `config` file: Nim's own stdlib.
+  var c = c
+  if c.isTagLit:
+    let isLib = globalTags.tags[c.cursorTagId] == "lib"
+    c.into:
+      while c.hasMore:
+        if isLib and c.isStringLit: result = pool.strings[c.strId]
+        else: findNimLibDir(c, result)
+        skip c
+
+proc isUnder(path, dir: string): bool =
+  var p = path
+  var d = dir
+  try:
+    p = normalizedPath(absolutePath(path))
+    d = normalizedPath(absolutePath(dir))
+  except:
+    discard
+  result = p == d or (p.len > d.len and p.startsWith(d) and p[d.len] in {DirSep, AltSep})
+
 proc parseNifConfig*(configFile: string; result: var NifConfig) =
+  ## Nim's search paths include its own stdlib's directories. Those are
+  ## dropped: nimony has a stdlib of its own, and a Nim stdlib module that
+  ## shadows one of nimony's gets the same module name as it (#3530).
   var r = nifreader.open(configFile)
   var buf = createTokenBuf()
   nifcoreparse.parse(r, buf)   # reads directives + the tree into `buf`
   nifreader.close(r)
+  let oldLen = result.paths.len
   var c = beginRead(buf)
   parseConfig(c, result)
+  var nimLib = ""
+  findNimLibDir(beginRead(buf), nimLib)
+  if nimLib.len > 0:
+    var kept: seq[string] = @[]
+    for i in 0 ..< result.paths.len:
+      if i < oldLen or not isUnder(result.paths[i], nimLib):
+        kept.add result.paths[i]
+    result.paths = kept
+
 func expandMM*(config: NifConfig; path: string): string =
   ## Expands the `$MM` placeholder in an `include` path to the module implementing
   ## the selected memory management strategy: `"$MM"` -> `"system/atomicarc"` for

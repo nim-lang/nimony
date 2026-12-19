@@ -359,6 +359,8 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     dest.addParRi()
   of ImportcP, ImportcppP, ImportjsP, ExportcP, HeaderP, DynlibP:
     crucial.flags.incl pk
+    if pk == DynlibP:
+      c.hasStartupCode = true # the init proc binds the symbol
     let info = n.info
     dest.addParLe(pk, info)
     toPragmaArgs()
@@ -481,21 +483,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     if kind != TypeY:
       buildErr c, dest, n.info, $pk & " pragma is only allowed on types"
       hasErr = true
-    elif pk in {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
-      # peek across the pragmas' close at the type decl's body slot:
-      var n2 = n
-      while n2.hasMore: skip n2
-      n2 = peekPastEnd(n2)
-      if n2.typeKind in {RefT, PtrT}:
-        inc n2
-      # Later passes replace the inline body of `ref object` / `ptr object`
-      # with a symbol that stands for the synthesized inner object type; accept
-      # that form as valid — the first pass has already validated the shape.
-      # A `distinct` view (`distinct openArray[T]`) is a view, too (#3251).
-      if n2.kind != Symbol and n2.typeKind != ObjectT and
-          not (pk in {ViewP, HasViewP} and n2.typeKind == DistinctT):
-        buildErr c, dest, n.info, $pk & " pragma is only allowed on object types", n
-        hasErr = true
     if not hasErr:
       dest.addParLe(pk, n.info)
       dest.addParRi()
@@ -674,7 +661,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       toPragmaArgs()
       if hasParRi:
         while n.hasMore: skip n # skip optional pragma arguments
-      dest.addParRi()
   of KeepOverflowFlagP:
     dest.addParLe(pk, n.info)
     toPragmaArgs()
@@ -947,6 +933,8 @@ func matchPat(c: var SemContext; pat: PatKind; typ: Cursor;
     # meaning lives in the opcode. Never binds `W` — the lane width is the
     # trailing `ptLaneBits` literal, not a property of the value's type.
     result = floatBitsOf(typ) == 128
+  of ptVec256:
+    result = floatBitsOf(typ) == 256
   of ptFloatW:
     let bits = floatBitsOf(typ)
     if bits <= 0 or uint8(bits) notin widths:
@@ -1074,6 +1062,8 @@ proc semCastInnerPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   let pk = n.pragmaKind
   case pk
   of NoSideEffectP, UncheckedAssignP, UncheckedAccessP, AssumeSyncP:
+    if pk == UncheckedAccessP:
+      inc c.inUncheckedAccess # for the block's body; `semPragmaExpr` restores it
     dest.addParLe(pk, info)
     dest.addParRi()
     if n.isTagLit: skip n
@@ -1638,28 +1628,6 @@ proc semPragmasLine*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   var loopHead = false
   semPragmasLine c, dest, it, loopHead
 
-proc hasCastUncheckedAccess(n: Cursor): bool =
-  ## Scan the first pragma of the `(pragmas ...)` list at `n` to see if it
-  ## contains `{.cast(uncheckedAccess).}`.
-  result = false
-  var scan = n
-  scan = sub(scan) # into (pragmas; bound the walk, `scan` is a copy
-  if scan.hasMore and scan.isTagLit:
-    if scan.pragmaKind == UncheckedAccessP:
-      result = true
-    else:
-      # the pragma is an ident as parsed, `(cast . uncheckedAccess)`, and a
-      # tag once semchecked:
-      var arg = scan.childCursor
-      while scan.pragmaKind == CastP and arg.hasMore and not result:
-        result = arg.pragmaKind == UncheckedAccessP
-        skip arg
-      if not result:
-        scan.linearScan:
-          if scan.pragmaKind == UncheckedAccessP:
-            result = true
-            break
-
 proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
   if it.n.childCursor.stmtKind != PragmasS:
@@ -1667,19 +1635,15 @@ proc semPragmaExpr*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     buildErr c, dest, info, "invalid pragma on an expression: " & asNimCode(it.n.childCursor)
     skip it.n
     return
-  var hasUncheckedAccess = false
+  let oldUncheckedAccess = c.inUncheckedAccess
   copyInto dest, it.n: # (pragmax
-    hasUncheckedAccess = hasCastUncheckedAccess(it.n)
     copyInto dest, it.n: # (pragmas
       var loopHead = false
       while it.n.hasMore:
         semPragmaLine c, dest, it, true, loopHead
-    if hasUncheckedAccess:
-      inc c.inUncheckedAccess
     var list = createTokenBuf(0)
     var body = bodyAsList(it.n, list)
     semStmt(c, dest, body, false)
     skip it.n
-    if hasUncheckedAccess:
-      dec c.inUncheckedAccess
+  c.inUncheckedAccess = oldUncheckedAccess
   producesVoid c, dest, info, it.typ

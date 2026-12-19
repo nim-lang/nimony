@@ -1250,33 +1250,23 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           continue
         var arg = cs.args[ai]
         var convMatch = createMatch(addr c)
-        # an array or seq of the element type fills a `varargs` slot as an
-        # `openArray`, as it would fill an `openArray[T]` parameter; for a
-        # generic element only as the slot's only argument (`varargsMatch`)
-        var target = f
-        var wholeSlot = createTokenBuf(4)
-        let elem = if isVarargs: compatVarargsElem(f) else: default(Cursor)
-        var argElem = default(Cursor)
-        if not cursorIsNil(elem) and (not containsGenericParams(elem) or
-            slotStart == ai and ai == slotEnd - 1 and
-            isArrayOrSeqType(skipModifier(arg.typ), argElem)):
-          wholeSlot.addParLe(InvokeT, arg.n.info)
-          wholeSlot.addSymUse(pool.symId(OpenArrayHeadName), arg.n.info)
-          wholeSlot.addSubtree elem
-          wholeSlot.addParRi()
-          target = beginRead(wholeSlot)
-        if isVarargs and varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
-          inc converted
-          # match already built call, just use it
-          let bufPos = newArgBufs.len
-          newArgBufs.add ensureMove(convMatch.args)
-          var baseType = f
-          inc baseType
-          if convMatch.genericConverter:
-            # can just instantiate here
-            baseType = instantiateType(c, baseType, convMatch.inferred)
-          newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
-        elif tryConverterMatch(c, convMatch, target, arg):
+        if isVarargs:
+          # Converters do not apply to a `varargs` slot's arguments: only the
+          # slot's own `varargs[T, conv]` conversion does.
+          if varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
+            inc converted
+            # match already built call, just use it
+            let bufPos = newArgBufs.len
+            newArgBufs.add ensureMove(convMatch.args)
+            var baseType = f
+            inc baseType
+            if convMatch.genericConverter:
+              # can just instantiate here
+              baseType = instantiateType(c, baseType, convMatch.inferred)
+            newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
+          else:
+            newArgs.add arg
+        elif tryConverterMatch(c, convMatch, f, arg):
           inc converted
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)

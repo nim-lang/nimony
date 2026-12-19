@@ -209,10 +209,12 @@ func shellArgs*(args: string): string =
 
 ## Whether a macro-plugin host program can be built by arkham + nifasm. Kept
 ## to the targets arkham implements; other hosts fall back to the C backend
-## rather than failing to find the native toolchain.
+## rather than failing to find the native toolchain. Arkham has no Android
+## target, and Android's loader does not run what it builds for Linux
+## (nim-lang/nimony#3237), so an Android host takes the C backend too.
 const HostNativeBackend =
   when defined(android):
-    defined(amd64) or defined(arm64)
+    false
   elif defined(linux):
     defined(amd64) or defined(arm64)
   elif defined(windows):
@@ -231,16 +233,20 @@ func hostExeName*(path: string): string =
   ## writer, which forces `.exe`, then writes the same file.
   when defined(windows): path & ".exe" else: path
 
-func nativeHostArgs*(): string =
-  ## The extra `nimony` flags for a macro-plugin host compile. Plugins are
-  ## host programs and do not need libc even when the outer target uses the C
-  ## backend, so build them with the native backend where it is available.
-  ## Arkham has no Android target; Termux is a Linux userland, and its static
-  ## syscall binary is what the host runs.
+const HostBuildArg = " --noargsfile"
+  ## Every build of a host program -- a compile-time evaluator, a macro
+  ## plugin, a `{.plugin.}` -- passes this: the nested `nimony` must not read
+  ## the project's `nimony.args` again, which names the target
+  ## (nim-lang/nimony#3481). What it needs from that file is on its command
+  ## line already, minus the target.
+
+func hostBuildArgs*(): string =
+  ## The extra `nimony` flags for a macro-plugin host compile: `HostBuildArg`,
+  ## and the native backend where the host has one. Plugins are host programs
+  ## and do not need libc even when the outer target uses the C backend.
+  result = HostBuildArg
   when HostNativeBackend:
-    result = " --native"
-    when defined(android):
-      result.add " --os:linux"
+    result.add " --native"
 
 func renderCmd(exe: string; args: openArray[string]): string =
   ## Diagnostics only. `execArgs` never hands this string to a shell.
@@ -714,7 +720,9 @@ proc pluginCompileCmd(config: NifConfig; cacheDir: string): string =
   # same module identities for user modules. Internal Nimony library paths are
   # supplied below and deliberately not forwarded from the caller's path file.
   # Do not forward the raw command line: it can contain `--base`, which would
-  # make plugin child compiles read caller-local nimony.paths files.
+  # make plugin child compiles read caller-local nimony.paths files. For the
+  # same reason the child reads no `nimony.args` (`HostBuildArg`): one found
+  # above the plugin's source names the project's target.
   #
   # `--silentmake`: the sub-compile shares the outer build's terminal, and its
   # own progress bar would be drawn over the outer one.
@@ -727,7 +735,7 @@ proc pluginCompileCmd(config: NifConfig; cacheDir: string): string =
   let nimonyExe = findTool("nimony")
   let pluginDir = pluginLibDir()
   let srcLibPath = nimonyDir() / "src" / "lib"
-  result = quoteShell(nimonyExe) &
+  result = quoteShell(nimonyExe) & HostBuildArg &
     " --nimcache:" & quoteShell(cacheDir) &
     " --silentmake" &
     " -d:nimonyPlugin" &
@@ -1109,7 +1117,9 @@ proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; 
   #
   # Helper binaries always live under nimcache, never under the user's
   # `--outdir`. Nested `nimony` reads `nimony.args` and would otherwise link
-  # here (same fix as `buildPluginInto`'s `-o:` and macro plugins).
+  # here (same fix as `buildPluginInto`'s `-o:` and macro plugins). It reads
+  # no `nimony.args` at all (`HostBuildArg`): `commandLineArgs` carries what
+  # the file said, and for a cross-OS target the file's target would win.
   let modname = extractModuleSuffix(file)
   let backendDir = if native: BackendDirNative else: BackendDirC
   let exe = nimcachePath / backendDir / modname / exeName
@@ -1119,7 +1129,7 @@ proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; 
   except:
     return (output: "failed to resolve exe path: " & exe, exitCode: -1)
   let nimonyExe = findTool("nimony")
-  var compileCmd = quoteShell(nimonyExe) & shellArgs(commandLineArgs) &
+  var compileCmd = quoteShell(nimonyExe) & HostBuildArg & shellArgs(commandLineArgs) &
     " --nimcache:" & quoteShell(nimcachePath)
   if stdcachePath.len > 0:
     compileCmd.add " --stdcachedir:" & quoteShell(stdcachePath)

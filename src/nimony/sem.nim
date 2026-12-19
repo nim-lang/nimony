@@ -718,6 +718,16 @@ proc discardCallExplicitly(dest: var TokenBuf; exPos: int; info: NifLineInfo) =
     endRead vc
     dest.addParRi()
 
+const
+  StartupFreeKinds = {StmtsS, GvarS, GletS, TvarS, TletS, # see `semLocal`
+    ProcS, FuncS, ConverterS, MethodS, TypeS,
+    IncludeS, ImportS, FromimportS, ImportexceptS, ExportS,
+    ImportasS, ExportexceptS, CommentS, IteratorS, TemplateS, MacroS,
+    BindS, MixinS, UsingS, StaticstmtS, ConstS, PragmasS, EmitS}
+    ## The toplevel statements that put no code into the module's init proc:
+    ## those hexer keeps at module scope (`lengcgen.isTopLevelDecl`) or drops.
+    ## A `(stmts)` is none, its statements are checked one by one.
+
 proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: bool) =
   let info = n.info
   # A construct that can also be an expression is a statement here: it must
@@ -729,6 +739,10 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.currentScope.kind == ToplevelScope and dest.len > exPos and
+      readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
+    c.hasStartupCode = true
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -4668,7 +4682,7 @@ type ArrayConstrContext = object
 
 proc staysUntyped(arrCtx: ArrayConstrContext; elemType: TypeCursor): bool =
   ## A key or element typed by a template parameter: checked at expansion.
-  arrCtx.firstKeyType.typeKind in {UntypedT, TypedT} or elemType.typeKind in {UntypedT, TypedT}
+  isMetaSlot(arrCtx.firstKeyType) or isMetaSlot(elemType)
 
 proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, it: Item, arrCtx: var ArrayConstrContext) =
   if elem.n.substructureKind == KvU:
@@ -4923,7 +4937,7 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
         # also do not expect it from subsequent elements
         removeModifier(elem.typ)
         freshElemType = false
-  let hasMeta = elem.typ.typeKind in {UntypedT, TypedT}
+  let hasMeta = isMetaSlot(elem.typ)
   if hasMeta or containsGenericParams(elem.typ):
     discard
   elif not isOrdinalType(elem.typ, allowEnumWithHoles = true):
@@ -6389,8 +6403,7 @@ proc semTupAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.n = idx
   let zero = createXint(0'i64)
   if idxValue.isNaN or idxValue < zero:
-    shrink dest, idxStart
-    c.buildErr dest, idxInfo, "must be a constant expression >= 0"
+    c.buildErrAt dest, idxStart, "must be a constant expression >= 0"
     dest.addParRi(it.n.endInfo)
     it.n = tupatStart; skip it.n
   else:

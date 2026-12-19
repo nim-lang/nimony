@@ -45,6 +45,17 @@ assert cast[int](cast[float](rx)) == crt
 const np = cast[nil ptr int](nil)
 assert np == nil
 
+# An integer cast to a pointer is a pointer constant, and a cast of it back
+# to an integer folds to the address, truncated to a narrower type.
+const cp = cast[ptr uint16](32513)
+const cpi = cast[int](cp)
+const cp8 = cast[int8](cp)
+assert cast[int](cp) == 32513
+assert cpi == 32513
+assert cp8 == 1'i8
+const x8 = int(cast[int8](32513))
+assert x8 == 1
+
 # A compile-time cast keeps the bit pattern and zeroes the remaining memory
 # too (planetis-m/nimony-bugs-llms#226).
 const ck = cast[int16](-2'i8)

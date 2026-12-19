@@ -236,8 +236,70 @@ else:
 
   func getOccupiedMem*(): int =
     ## Bytes owned by the current thread's heap that currently hold data.
+    ## What other threads freed into it is taken in first, so a block this
+    ## thread allocated and another one freed no longer counts. Blocks other
+    ## threads allocated never count here, whoever holds them: for the whole
+    ## process see `collectedOccupiedMem`.
     {.cast(noSideEffect).}:
+      when usesRegionHandles:
+        drainForeignFrees(allocator)
       result = getOccupiedMem(allocator)
+
+  when usesRegionHandles:
+    # --- collections across all threads' heaps ------------------------------
+    # Each thread's heap takes in what other threads freed into it only when
+    # its own thread gets to it. A collection makes every heap do that, and
+    # reports when all have. `std/threadpool` drives it (`collectHeaps`); the
+    # procs below are what a thread runtime needs to take part.
+
+    proc requestHeapCollect*(): int =
+      ## Asks every thread's heap to take in what other threads freed into it,
+      ## and answers the ticket to pass to `heapCollectDone`.
+      result = requestCollect()
+
+    proc heapCollectDone*(ticket: int): bool =
+      ## Answers whether every heap has been collected for `ticket`, doing the
+      ## part of the work the calling thread can do: its own heap, and the
+      ## heaps of threads that are offline (`heapOffline`) or have exited.
+      ## A running thread's heap is collected by that thread at its next
+      ## `heapSafepoint` if it participates (`heapParticipate`), and skipped
+      ## if it does not. Call it again until it answers true.
+      result = collectStep(allocator, ticket)
+
+    proc heapSafepoint*() {.inline.} =
+      ## A point where the calling thread collects its heap if a collection
+      ## was asked for. Costs one atomic load when none was. A participant
+      ## (`heapParticipate`) that never passes one, and is never offline,
+      ## stalls every collection.
+      regionSafepoint(allocator)
+
+    proc heapOffline*() {.inline.} =
+      ## The calling thread is about to block and will neither allocate nor
+      ## free until `heapOnline`: a collection may do the work on its heap
+      ## meanwhile instead of waiting for it.
+      regionOffline(allocator)
+
+    proc heapOnline*() {.inline.} =
+      ## Ends `heapOffline`, waiting if a collection is working on the heap
+      ## right now.
+      regionOnline(allocator)
+
+    proc heapParticipate*() =
+      ## The calling thread promises to call `heapSafepoint`, or be offline,
+      ## every so often for the rest of its life; collections wait for its heap
+      ## from now on. Pool workers do (`std/threadpool`). A running thread that
+      ## has not promised is skipped: its heap is collected only while it is
+      ## offline or after it has exited, and `collectedOccupiedMem` has what
+      ## its heap held then.
+      regionParticipate(allocator)
+
+    proc collectedOccupiedMem*(): int =
+      ## The bytes in use in all threads' heaps, each as of its last
+      ## collection: after `heapCollectDone` answered true, the process-wide
+      ## counterpart of `getOccupiedMem`. Exact only for heaps collected by
+      ## that collection: a running thread that does not participate
+      ## contributes what its heap held at its last one.
+      result = sumRegionOccupied()
 
   func getFreeMem*(): int =
     ## Bytes owned by the current thread's heap that are free for reuse.

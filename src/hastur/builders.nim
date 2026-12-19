@@ -75,15 +75,13 @@ proc buildTool(name, source: string; showProgress: bool; extraFlags = "") =
 
 proc nativeToolCmd(tool: string): string =
   nativeToolPrefix() & hostNimcache(tool, nativeToolsDebug) &
-    "--outdir:" & binDir() & " " & NativenifDir &
-    "/src/" & tool & "/" & tool & ".nim"
+    "--outdir:" & binDir() & " " & "src" / tool / tool & ".nim"
 
 proc buildNifler*(showProgress = false) =
   ## Nifler parses `.nim` with Nim's own `compiler/parser.nim`, which this repo
-  ## does not carry: `syncNimParser` checks it out at the pinned commit first,
-  ## the same assume-nothing arrangement `buildArkham` has with the sibling
-  ## nativenif checkout. It is a no-op once the file is on the pin, so this
-  ## costs a `fileExists` on every build but the first.
+  ## does not carry: `syncNimParser` checks it out at the pinned commit first.
+  ## It is a no-op once the file is on the pin, so this costs a `fileExists` on
+  ## every build but the first.
   syncNimParser()
   buildTool("nifler", "src/nifler/nifler.nim", showProgress)
 
@@ -163,35 +161,27 @@ proc buildNiflink*(showProgress = false) =
   buildTool("niflink", "src/niflink/niflink.nim", showProgress)
 
 proc buildArkham*(showProgress = false) =
-  ## `arkham` (Leng -> typed asm-NIF native codegen) lives in the sibling
-  ## `../nativenif` repo and reuses nimony's NIF libraries via its committed
-  ## sibling-relative `nim.cfg`. `syncNativenif` clones the checkout if it is
-  ## missing and puts it on the `src/nativenif.commit` pin, so asking for arkham
-  ## by name is enough. arkham's own `nim.cfg` already sets `--outdir:bin`; we
-  ## pass it explicitly so the result is deterministic regardless of the current
-  ## directory.
-  syncNativenif()
+  ## `arkham` (Leng -> typed asm-NIF native codegen). arkham's own `nim.cfg`
+  ## already sets `--outdir:bin`; we pass it explicitly so the result is
+  ## deterministic regardless of the current directory.
   createDir binDir()
   exec nativeToolCmd("arkham"), showProgress
 
 proc buildNifasm*(showProgress = false) =
   ## `nifasm` (asm-NIF -> static, libc-free ELF/Mach-O/PE executable; also the
-  ## linker) — sibling repo, same assume-exists arrangement as `buildArkham`.
-  syncNativenif()
+  ## linker).
   createDir binDir()
   exec nativeToolCmd("nifasm"), showProgress
 
 proc buildJorogumo*(showProgress = false) =
   ## `jorogumo` — the whole web back end in a single binary: `jorogumo j` renders a
   ## Leng program as a self-contained `.js` file, `jorogumo w` as a
-  ## whole-program `.wasm` module. Sibling repo, same assume-exists arrangement
-  ## as `buildArkham`.
+  ## whole-program `.wasm` module.
   ##
   ## There is no separate wasm tool to build any more (`ithaqua` was folded into
-  ## `../nativenif/src/web` — one code generator, two renderers), so this single
-  ## proc is what `nimony j`, `nimony w` and `hastur wasmdiff` all ask for. It
-  ## stays off the default build the way arkham/nifasm once did.
-  syncNativenif()
+  ## `src/web` — one code generator, two renderers), so this single proc is
+  ## what `nimony j`, `nimony w` and `hastur wasmdiff` all ask for. It stays
+  ## off the default build the way arkham/nifasm once did.
   createDir binDir()
   exec nativeToolCmd("jorogumo"), showProgress
 
@@ -202,19 +192,10 @@ proc hostGetsNativeTools(): bool =
   ## remember (CI did not, and the Windows bootstrap of #2325 quietly kept
   ## using the C backend for it).
   ##
-  ## Two hosts do not get them, and both say so instead of failing the build:
-  ## there is no native target for a 32-bit host, and the sibling checkout is
-  ## something a plain `git clone` of this repo does not bring. Asking for them
-  ## by name (`build native`, `build arkham`, `hastur native`) still goes
-  ## straight at `buildArkham`, whose `syncNativenif` CLONES the sibling when
-  ## it is missing — an explicit request earns a ~100 MB fetch, a blanket
-  ## `all` does not, which is why the `dirExists` guard stays here rather than
-  ## moving down into `syncNativenif`.
+  ## A 32-bit host does not get them, and says so instead of failing the
+  ## build: there is no native target for it.
   when defined(cpu64):
-    result = dirExists(NativenifDir)
-    if not result:
-      echo "[build] ", NativenifDir, " not found — skipping arkham + nifasm; ",
-           "`nimony n` and a native boot need it (clone nim-lang/nativenif next to this repo)"
+    result = true
   else:
     echo "[build] no native backend target for this host — skipping arkham + nifasm"
     result = false
@@ -272,7 +253,6 @@ proc buildAll*() =
     toolCmd("dagon", "src/dagon/dagon.nim"),
     toolCmd("pnak", "src/pnak/pnak.nim")]
   if hostGetsNativeTools():
-    syncNativenif()
     cmds.add nativeToolCmd("arkham")
     cmds.add nativeToolCmd("nifasm")
   createDir binDir()

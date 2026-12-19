@@ -46,6 +46,15 @@ func addInsert*(p: var Patchset; pos: int; src: Cursor) =
 func addSubst*(p: var Patchset; pos: int; src: Cursor) =
   p.patches.mgetOrPut(pos, @[]).add Patch(kind: pkSubst, src: src)
 
+func dropSubst*(p: var Patchset; pos: int) =
+  ## Withdraw the substitutions recorded at `pos`: the token there is kept.
+  if pos in p.patches:
+    var rest: seq[Patch] = @[]
+    for patch in p.patches.getOrDefault(pos):
+      if patch.kind != pkSubst: rest.add patch
+    if rest.len == 0: p.patches.del pos
+    else: p.patches[pos] = rest
+
 func addDelete*(p: var Patchset; pos: int) =
   ## Remove the statement at `pos` (see the module doc for the one exception).
   p.patches.mgetOrPut(pos, @[]).add Patch(kind: pkDelete)

@@ -5757,6 +5757,10 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if r.hasMore: buf.addSubtree r
     else: buf.addIntLit(1, start.info)
     buf.addParRi()
+    # the destination and the step are evaluated before the store: a call in
+    # either writes what a call statement does
+    var ops = dest
+    while ops.hasMore: scanLoopWrites(c, ops, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
     noteWriteTo(c, w, dest, cursorAt(buf, 0))
@@ -5768,11 +5772,15 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     r = sub(r)
     let dest = r
     skip r
+    let value = r
+    # the destination and the value are evaluated before the store: a call in
+    # either writes what a call statement does
+    n.into:
+      while n.hasMore: scanLoopWrites(c, n, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
-    noteWriteTo(c, w, dest, r)
+    noteWriteTo(c, w, dest, value)
     w.pendingStep = InvalidVarId
-    skip n
     return
   if n.finalIrKind == UnknownV:
     var r = n
@@ -7068,7 +7076,8 @@ proc copyWithVerdicts(dest: var TokenBuf; n: var Cursor; v: Verdicts;
 proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   ## The routine as written, named `bodyOfRequires` and with its `.requires`
   ## turned into `(assume …)` so `desugar` emits no guard. Always a plain
-  ## `proc`, never `exportc`: C knows the routine by the wrapper's name.
+  ## `proc`, never `exportc`: C knows the routine by the wrapper's name. Not
+  ## exported either: no user can name it, a proven call names its symbol.
   var ren = initTable[SymId, SymId]()
   var n = decl
   let kind = if n.stmtKind == ConverterS: ProcS else: n.stmtKind
@@ -7082,7 +7091,10 @@ proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   inc n
   var i = 1
   while n.hasMore:
-    if i == ProcPragmasPos and n.substructureKind == PragmasU:
+    if i == 1:
+      dest.addDotToken() # export marker
+      skip n
+    elif i == ProcPragmasPos and n.substructureKind == PragmasU:
       dest.addParLe(n.cursorTagId, n.info)
       n.into:
         while n.hasMore:

@@ -543,6 +543,28 @@ proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: Type
   if kind notin {ResultY, PatternvarY} and result.typeKind != ErrT:
     checkLocalTypeAllowed c, dest, result, typeStart, info, kind
 
+proc hasStaticInit(n: Cursor): bool =
+  ## Whether the global declared at `n` starts out as static data and needs no
+  ## code at startup. A conservative subset of `lengcgen.isStaticInitValue`: a
+  ## scalar literal, or no value for a type of the backend's own, which has no
+  ## hooks (one that has them gets a `=wasMoved` call).
+  var n = n
+  inc n    # the tag
+  skip n   # name
+  skip n   # export marker
+  skip n   # pragmas
+  let typ = n
+  skip n   # type
+  case n.kind
+  of IntLit, UIntLit, FloatLit, CharLit:
+    result = true
+  of DotToken:
+    result = typ.typeKind in {IT, UT, FT, CT, BoolT, PtrT, PointerT, CstringT}
+  of TagLit:
+    result = n.exprKind in {TrueX, FalseX}
+  else:
+    result = false
+
 proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
   var kind = kind
   if kind == TypevarY:
@@ -781,6 +803,12 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     setTagAt(dest, declStart, TagId(StaticTypevarY))
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS} and
+      not hasStaticInit(readonlyCursorAt(dest, declStart)):
+    # hexer moves the initializer into the init proc, of a routine's
+    # `.global` too (xelim hoists it to module scope)
+    c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 
@@ -1271,6 +1299,16 @@ proc semHook(c: var SemContext; dest: var TokenBuf; name: string; beforeParams: 
     result = params[0]
   else:
     bug "unreachable"
+  # The passes that inject hook calls (duplifier, destroyer, lifter) run after
+  # exception lowering, so an error a hook returns would be dropped.
+  if dest[beforeParams].kind != DotToken:
+    var pragmas = cursorAt(dest, beforeParams)
+    skip pragmas # params
+    skip pragmas # return type
+    let raises = hasPragma(pragmas, RaisesP)
+    endRead pragmas
+    if raises:
+      buildErr c, dest, info, "hook '" & name & "' cannot be .raises"
 
 func hookToKind(name: string): HookKind =
   case name
@@ -2056,9 +2094,49 @@ proc semProc(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind;
   else:
     semProcImpl c, dest, it, kind, pass
 
+proc isObjectOnlyPragmaMisplaced(p: Cursor; body: Cursor): bool =
+  ## `packed` & co. are only for object types. Later passes replace the inline
+  ## body of `ref object` / `ptr object` with a symbol that stands for the
+  ## synthesized inner object type; accept that form as valid — the first
+  ## pass has already validated the shape. A `distinct` view
+  ## (`distinct openArray[T]`) is a view, too (#3251).
+  let pk = pragmaKind(p)
+  if pk notin {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
+    return false
+  var b = body
+  if b.typeKind in {RefT, PtrT}:
+    inc b
+  result = b.kind != Symbol and b.typeKind != ObjectT and
+    not (pk in {ViewP, HasViewP} and b.typeKind == DistinctT)
+
+proc checkObjectOnlyPragmas(c: var SemContext; dest: var TokenBuf; pragmasStart: int; body: Cursor) =
+  ## Run on the written pragmas, so a user pragma or a pushed pragma that
+  ## names `packed` & co. is checked like a written one.
+  var found = false
+  var p = readonlyCursorAt(dest, pragmasStart)
+  if p.substructureKind == PragmasU:
+    p.loopInto:
+      if isObjectOnlyPragmaMisplaced(p, body): found = true
+      skip p
+  if not found: return
+  var buf = createTokenBuf()
+  p = readonlyCursorAt(dest, pragmasStart)
+  buf.addParLe(p.cursorTagId, p.info)
+  p.loopInto:
+    if isObjectOnlyPragmaMisplaced(p, body):
+      buildErr c, buf, p.info, $pragmaKind(p) & " pragma is only allowed on object types", p
+      skip p
+    else:
+      buf.takeTree p
+  buf.addParRi()
+  dest.shrink pragmasStart
+  dest.add buf
+
 proc semTypePragmas(c: var SemContext; dest: var TokenBuf; n: var Cursor; sym: SymId; beforeExportMarker: int): CrucialPragma =
   result = CrucialPragma(sym: sym)
+  let pragmasStart = dest.len
   semPragmas c, dest, n, result, TypeY # 2
+  checkObjectOnlyPragmas c, dest, pragmasStart, n
   if result.magic.len > 0:
     exportMarkerBecomesNifTag c, dest, beforeExportMarker, result
 

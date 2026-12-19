@@ -172,6 +172,31 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
   endRead(n)
   dest = ensureMove res
 
+proc initProcSections(c: var SemContext; sections: var IndexSections) =
+  ## The module's init proc entry of its index (`InitProcInfo`). The init procs
+  ## to call are those of the imports, in import order, except that an import
+  ## without one stands for the list its own index forwards to. Every module of
+  ## a `{.cyclic.}` group keeps its init proc and is called directly: the
+  ## indexes of the other members do not exist yet when this one is written.
+  var cyclic = c.cycleGroup
+  for (suffix, _) in c.deferredCyclicImports: cyclic.incl suffix
+  var seen = initHashSet[string]()
+  for _, i in c.importedModules:
+    if i.fromPlugin.len == 0:
+      let suffix = moduleSuffix(i.path.toAbsolutePath, c.g.config)
+      var forwards = false
+      if suffix notin cyclic:
+        let idx = load(suffix).index
+        if idx.initInfo == InitForwards:
+          forwards = true
+          for target in idx.initCalls:
+            if not seen.containsOrIncl(target): sections.initCalls.add target
+      if not forwards and not seen.containsOrIncl(suffix):
+        sections.initCalls.add suffix
+  sections.initInfo =
+    if cyclic.len > 0 or c.hasStartupCode: InitOwnProc
+    else: InitForwards
+
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
   # Insert `(import (kv suffix "path") …)` at the beginning of the (stmts ...)
@@ -206,11 +231,12 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
     widenSealed dest, 0, importBuf.len
   onRaiseQuit writeFile(dest, outfile)
   let root = readonlyCursorAt(dest, 0).info
-  onRaiseQuit createIndex(outfile, root, true,
-    IndexSections(
-      converters: move c.converterIndexMap,
-      exportBuf: buildIndexExports(c),
-      importedChecksums: importedChecksums(c)))
+  var sections = IndexSections(
+    converters: move c.converterIndexMap,
+    exportBuf: buildIndexExports(c),
+    importedChecksums: importedChecksums(c))
+  initProcSections(c, sections)
+  onRaiseQuit createIndex(outfile, root, true, sections)
   writeNewDepsFile c, outfile
 
 proc phaseX(c: var SemContext; dest: var TokenBuf; n: Cursor; x: SemPhase) =

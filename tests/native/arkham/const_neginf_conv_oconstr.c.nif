@@ -1,0 +1,32 @@
+(.nif27)
+(stmts
+ (type :P.0 .
+  (object .
+   (fld :k.0 . (i 64))
+   (fld :v.0 . (i 64))))
+ (gvar :ninf.0 . (f 32) (neginf))
+ (gvar :pv.0 . P.0
+  (conv P.0
+   (oconstr P.0
+    (kv k.0 40)
+    (kv v.0 2))))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :r.0 . (i 64) (add (i 64) (dot pv.0 k.0 0) (dot pv.0 v.0 0)))
+   (if
+    (elif (lt ninf.0 -1.0e30)
+     (stmts .))
+    (else
+     (stmts (asgn r.0 0))))
+   (call exit.0 (conv (i 32) r.0)))))

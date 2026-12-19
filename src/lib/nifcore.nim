@@ -2091,13 +2091,6 @@ func unsafeDec*(c: var Cursor) {.inline.} =
   c.p = cast[ptr NifToken](cast[uint](c.p) - sizeof(NifToken).uint)
   inc c.rem
 
-func peekPastEnd*(n: Cursor): Cursor =
-  ## A loosely-bounded cursor at the token following the fully-consumed bounded
-  ## scope `n` (`rem == 0`; the close is implicit). Read-only peek at a sibling
-  ## the caller knows exists.
-  result = n
-  result.rem = high(int)
-
 # Deliberately a proc: under `-d:nimonyPlugin` it compares against the
 # module-level fallback pools when the cursor carries none.
 proc sharesPools*(c: Cursor; p: Pool; t: TagPool): bool {.inline.} =

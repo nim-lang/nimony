@@ -323,7 +323,7 @@ The `&` operator concatenates strings.
 The `cstring` type meaning `compatible string` is the native representation
 of a string for the compilation backend. For the C backend the `cstring` type
 represents a pointer to a zero-terminated char array
-compatible with the type `char*` in ANSI C. Its primary purpose lies in easy
+compatible with the type `unsigned char*` in ANSI C. Its primary purpose lies in easy
 interfacing with C. The index operation `s[i]` means the i-th *char* of
 `s`; however no bounds checking for `cstring` is performed making the
 index operation unsafe.
@@ -4525,6 +4525,8 @@ A converter can also be explicitly invoked for improved readability. Note that
 implicit converter chaining is not supported: If there is a converter from
 type A to type B and from type B to type C, the implicit conversion from A to C
 is not provided.
+
+Converters do not apply to the arguments of a `varargs` parameter.
 
 
 ## Error handling

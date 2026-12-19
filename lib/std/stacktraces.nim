@@ -2,10 +2,10 @@
 ##
 ## The walk itself is four lines, because arkham's frames are regular: the
 ## prologue lowers SP **once** and SP is constant until the epilogue
-## (`nativenif/src/arkham/design.md`). So "where is my return address" is a
+## (`src/arkham/design.md`). So "where is my return address" is a
 ## per-proc constant, and nifasm writes those constants — with each proc's code
 ## range and name — into a table at the end of `.text`
-## (`nativenif/src/nifasm/tracetable.nim`). Given that table, unwinding is
+## (`src/nifasm/image/tracetable.nim`). Given that table, unwinding is
 ## repeated address lookup; no DWARF interpreter, no frame pointer, and nothing
 ## that allocates before it has something to say.
 ##

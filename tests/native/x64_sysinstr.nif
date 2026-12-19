@@ -1,0 +1,20 @@
+(.nif27)
+(stmts
+ (arch x64)
+ (proc :_start
+  (params)
+  (result)
+  (clobber (rax) (rbx) (rcx) (rdx) (rsi) (rdi) (r8) (r9) (r10) (r11))
+  (stmts
+   (mov (rax) 60)
+   (mov (rdi) 0)
+   (syscall)
+   (cli) (sti) (hlt) (int3) (ud2) (cld) (swapgs) (iretq) (lretq) (pushfq) (popfq)
+   (cpuid) (rdtsc) (rdmsr) (wrmsr) (xgetbv) (xsetbv)
+   (in8) (in16) (in32) (out8) (out16) (out32)
+   (lgdt (mem (rdi))) (lidt (mem (r9) 8)) (invlpg (mem (rax)))
+   (ltr (rax)) (ltr (r10))
+   (rdcr0 (rax)) (rdcr2 (rbx)) (rdcr3 (r12)) (rdcr4 (rcx)) (rdcr8 (r8))
+   (wrcr0 (rax)) (wrcr3 (r12)) (wrcr4 (rcx)) (wrcr8 (rdx))
+   (wrds (rax)) (wres (rax)) (wrss (r9)) (wrfs (rax)) (wrgs (rax))
+   (ret))))

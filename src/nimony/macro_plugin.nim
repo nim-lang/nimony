@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import shellArgs, hostExeName, nativeHostArgs, stdcacheArg, writeFileIfChanged
+from semos import shellArgs, hostExeName, hostBuildArgs, stdcacheArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -360,7 +360,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # the native backend wherever the host supports it: that skips the C compiler
   # round-trip and makes it libc-free even when the outer target is not.
   # Its stdlib goes under `--stdcache`'s root, in its options' directory.
-  let backendArgs = nativeHostArgs() & stdcacheArg(stdcacheRoot)
+  let backendArgs = hostBuildArgs() & stdcacheArg(stdcacheRoot)
 
   # Pre-populate the isolated plugin cache with a host-bits stdlib. `nimony s`
   # only reads its imports' `.s.nif` — it does not build them — so in a fresh

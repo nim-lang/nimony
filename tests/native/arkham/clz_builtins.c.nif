@@ -1,0 +1,48 @@
+(.nif27)
+(stmts
+ (proc :clz32.0
+  (params
+   (param :x.0 .
+    (u 32)))
+  (i 32)
+  (pragmas
+   (importc "__builtin_clz"))
+  (stmts .))
+ (proc :clz64.0
+  (params
+   (param :x.0 .
+    (u 64)))
+  (i 32)
+  (pragmas
+   (importc "__builtin_clzll"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :nested.0 .
+    (i 32)
+    (add
+     (i 32)
+     (call clz32.0
+      (suf 2147483648 "u32"))
+     (call clz64.0
+      (suf 1 "u64"))))
+   (var :local32.0 .
+    (i 32)
+    (call clz32.0
+     (suf 65536 "u32")))
+   (var :local64.0 .
+    (i 32)
+    (call clz64.0
+     (suf 72057594037927936 "u64")))
+   (ret
+    (add
+     (i 32)
+     (add
+      (i 32)
+      nested.0
+      local32.0)
+     local64.0)))))

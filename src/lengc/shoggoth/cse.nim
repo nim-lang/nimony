@@ -1638,7 +1638,17 @@ proc handleCandidate(c: var Context; n: Cursor; isAddrOf = false): bool =
     # dominates a short-circuited operand. Reusing an already dominating temp from
     # inside a guard stays fine, which is why this only rejects the first.
     if c.guardDepth > 0: return false
-    let invHoist = licmHoistPos(c, lvalueCur)
+    var invHoist = licmHoistPos(c, lvalueCur)
+    if invHoist >= 0 and lvalueCur.kind == TagLit and lvalueCur.exprKind == DotC:
+      # A field of a by-value PARAMETER is not a load worth hoisting: arkham
+      # passes a <=16-byte aggregate in registers and reads its fields straight
+      # from them (`pairFieldReg`), and a bigger one is one load off a pointer
+      # that is already in a register. A pre-header temp only adds a value that
+      # must stay live across the whole loop — in matmul's kernels it lost the
+      # register race and was reloaded from the stack every iteration instead
+      # of read from the argument register it already sat in.
+      let base = child0(lvalueCur)
+      if base.kind == Symbol and base.symId in c.paramSyms: invHoist = -1
     if invHoist < 0:
       if c.curStmt < 0: return false         # no enclosing statement → nowhere to hoist
       let stmtPos = c.currentStmtPos

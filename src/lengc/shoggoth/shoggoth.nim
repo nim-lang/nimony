@@ -51,7 +51,7 @@ Command:
   dl file1.x.nif ...        compute the global live set (one .live.nif per module)
   de file.x.nif file.live.nif
                             emit one module's live code as .c.nif
-  opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] [--vectorize[:sse]] in.nif [out.nif]
+  opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] [--vectorize[:sse|:avx2]] in.nif [out.nif]
                             optimize NIFC modules (in place without out.nif)
   pat [--from:NIF] [--keep] [--shoggoth] file.nim [substr]
                             compile a .nim file and print its NIFC procs
@@ -191,6 +191,7 @@ proc optimizeMain(args: seq[string]) =
 
     elif a == "--vectorize": target.vecMode = vecNeon
     elif a == "--vectorize:sse": target.vecMode = vecSse
+    elif a == "--vectorize:avx2": target.vecMode = vecAvx2
     elif a == "--no-mem-intrinsics": target.mem.intrinsics = false   # a back end without the zeroMemIns/copyMemIns rows
     elif a.startsWith("--merge-stores:"):
       # adjacent constant field stores -> one wider store; the value is the

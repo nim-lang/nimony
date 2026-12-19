@@ -14,8 +14,8 @@
 ## `../../doc/version.md` is unchanged from the copies it replaces.
 ##
 ## `doc/version.md` holds the version number, then whitespace, then the ISO
-## date that number was set on — the same shape as `src/nativenif.commit`, and
-## for the same reason: a diff bumping the version should say *when* without
+## date that number was set on — the same shape as the pin files hastur reads,
+## and for the same reason: a diff bumping the version should say *when* without
 ## anyone running `git log`. The date is for readability only. Nothing reads it
 ## back, only the first field is ever used, and the split doubles as the
 ## trailing-newline guard the old whole-file `slurp` never had (it worked only
