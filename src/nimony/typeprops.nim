@@ -660,10 +660,10 @@ proc needsHooks*(walk: var HookWalk; c: SemContext; typ: TypeCursor; depth = 0):
       result = walk.needsHooks(c, typ.childCursor, depth + 1)
     of ObjectT:
       var fields = sub(typ)
-      # the base: `of ptr Base` embeds Base. So does `of ref Base`, which
-      # keeps counting as the ref it is spelled with.
-      if not fields.isDotToken and (fields.typeKind == RefT or
-          walk.needsHooks(c, inheritedObjectType(fields), depth + 1)): return true
+      if not fields.isDotToken:
+        # Only supportsCopyMem counts a ref-spelled base as a ref.
+        if walk.kind == CopyMemHooks and fields.typeKind == RefT: return true
+        if walk.needsHooks(c, inheritedObjectType(fields), depth + 1): return true
       skip fields
       var iter = initObjFieldIter()
       result = false

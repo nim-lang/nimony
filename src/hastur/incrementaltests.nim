@@ -1105,12 +1105,19 @@ proc incrementalTests*() =
     createDir root
     writeFile root / "templateowner.nim",
       "import model\ntemplate stored*(dest: var int) =\n" &
-      "  var data {.global.}: array[2, Data]\n  dest = data[1].value\n"
+      "  var data {.global.}: array[2, Data]\n  dest = data[1].marker.value\n"
     writeFile root / "holder.nim",
       "import templateowner\nproc getValue*(): int =\n  {.cast(assumeSync).}: stored(result)\n"
     writeFile root / "app.nim", "import std/syncio, holder\necho getValue()\n"
-    let model = "type Data* = object\n  value*: int\n"
-    let hook = "proc `=wasMoved`(data: var Data) = data.value = 23\n"
+    let model = """type
+  Marker = object
+    value*: int
+  Base {.pure, inheritable.} = object
+    marker*: Marker
+  BaseRef = ref Base
+  Data* = object of BaseRef
+"""
+    let hook = "proc `=wasMoved`(marker: var Marker) = marker.value = 23\n"
     let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache app.nim"
     for (label, definition, value, holderInit) in [
         ("hook-cold", model, 0, InitForwards),

@@ -41,5 +41,8 @@ type
     count: int
   NamedLeaf = object of ptr Named
   CountedLeaf = object of ptr Counted
+  CountedRef = ref Counted
+  CountedRefLeaf = object of CountedRef
 
 echo supportsCopyMem(NamedLeaf), " ", supportsCopyMem(CountedLeaf)
+assert not supportsCopyMem(CountedRefLeaf)
