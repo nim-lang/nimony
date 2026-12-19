@@ -4523,7 +4523,9 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
           g.extendTo(g.md.intRetReg, resSlot.size * 8, signed = resSlot.kind == AInt)
   g.rb.unsealAccums(sealedArgs)
   for f in sealedFArgs: g.rb.unsealF f
-  if fnTargetName != NoSymId:
+  if fnTargetName != NoSymId and g.rb.boundName(fnptrReg) == fnTargetName:
+    # Unless the call already released it: a target held in the result register
+    # (a dying local's home, #3558) loses its name there with the call's clobber.
     g.ab.tree KillA64: g.ab.sym fnTargetName
     discard g.rb.takeBinding(fnptrReg)
   g.freeVal(fnptrLoc)

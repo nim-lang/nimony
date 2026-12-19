@@ -4596,7 +4596,9 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
   g.rb.unsealAccums(sealedArgs)
   for f in sealedFArgs: g.rb.unsealF f
   if hiddenPtr: g.rb.unsealAccums {amd.intArgRegs[0]}     # the early seal (indirect target)
-  if fnTargetName != NoSymId:
+  if fnTargetName != NoSymId and g.rb.boundName(fnptrReg) == fnTargetName:
+    # Unless the call already released it: a target held in the result register
+    # (a dying local's home, #3558) loses its name there with the call's clobber.
     g.ab.tree KillX64: g.ab.sym fnTargetName
     discard g.rb.takeBinding(fnptrReg)
   if stagedFnptr != NoReg: g.giveBack stagedFnptr
