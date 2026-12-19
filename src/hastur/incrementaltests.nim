@@ -5,6 +5,7 @@ import std / [syncio, os, osproc, strutils, times, algorithm, sequtils]
 
 import context
 import ".." / gear2 / modnames
+from ".." / lib / nifindexes import readIndex, InitOwnProc, InitForwards
 
 # ---- Incremental-build regression test ------------------------------------
 # `nifmake --report` prints a machine-readable summary of which commands
@@ -1096,6 +1097,39 @@ proc incrementalTests*() =
     runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true 6", true)
     sleep 1100
     runInit("lose", midCode, "leaf\nmain 3 true 6", false)
+
+  block:
+    inc phases
+    let root = absolutePath("nimcache" / "incremental-init-hook")
+    removeDir root
+    createDir root
+    writeFile root / "templateowner.nim",
+      "import model\ntemplate stored*(dest: var int) =\n" &
+      "  var data {.global.}: array[2, Data]\n  dest = data[1].value\n"
+    writeFile root / "holder.nim",
+      "import templateowner\nproc getValue*(): int =\n  {.cast(assumeSync).}: stored(result)\n"
+    writeFile root / "app.nim", "import std/syncio, holder\necho getValue()\n"
+    let model = "type Data* = object\n  value*: int\n"
+    let hook = "proc `=wasMoved`(data: var Data) = data.value = 23\n"
+    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache app.nim"
+    for (label, definition, value, holderInit) in [
+        ("hook-cold", model, 0, InitForwards),
+        ("hook-add", model & hook, 23, InitOwnProc),
+        ("hook-remove", model, 0, InitForwards)]:
+      if label != "hook-cold": sleep 1100
+      writeFile root / "model.nim", definition
+      let (output, ec) = execCmdEx(cmd, workingDir = root)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip
+        break
+      expect output.strip == $value, label & ": expected " & $value & ", got: " & output.strip
+      for (name, expected) in [("holder", holderInit), ("templateowner", InitForwards)]:
+        let index = root / "cache" / (moduleSuffix(root / (name & ".nim"), [root]) & ".s.idx.nif")
+        if fileExists(index):
+          let actual = readIndex(index).initInfo
+          expect actual == expected, label & ": " & name & " has " & $actual & ", expected " & $expected
+        else:
+          failures.add label & ": missing index: " & index
 
   let dt = epochTime() - t0
   if failures.len > 0:
