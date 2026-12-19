@@ -8,7 +8,9 @@
 #
 
 ##[
-Thin `.passive`-flavour adapter for the shared coroutine transform.
+Thin adapter for the shared coroutine transform. It runs after the
+destroyer and cuts every coroutine of the module, `.passive` routines and
+`.closure` iters alike, into state procs.
 
 The bulk of the CPS state-machine machinery moved into
 `src/hexer/coro_transform.nim`. This module:
@@ -67,7 +69,7 @@ include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, builtintypes, typeprops]
 import passes
 include ".." / nimony / nif_annotations
-import coro_transform
+import coro_transform, lifter
 
 # ---------------------------------------------------------------------
 # `.passive`-specific predicates
@@ -103,6 +105,8 @@ proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
     dest.addSymUse contVar, info
 
 proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
+  if c.currentProc.isClosureIter:
+    refusePassiveInClosureIter n, "call a `.passive` routine"
   let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
   let retType = getType(c.typeCache, n)
   if not isVoidType(retType):
@@ -430,8 +434,8 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # Top-level pass + hook wiring.
 #
 # The coroutine decl dispatcher itself (`transformCoroutineDecl`) is in
-# coro_transform.nim — both `.passive` (here) and `.closure` iter
-# (lambdalifting.nim) consumers point their `trCoroutine` hook at it.
+# coro_transform.nim; it cuts `.passive` routines and `.closure` iters
+# alike, and the hook below points at it.
 # ---------------------------------------------------------------------
 
 func passiveHooks(): Hooks =
@@ -446,9 +450,12 @@ func passiveHooks(): Hooks =
     trCoroutine: transformCoroutineDecl
   )
 
-proc transformToCps*(pass: var Pass) =
+proc transformToCps*(pass: var Pass; lifter: ref LiftingCtx) =
+  ## `lifter`: where the hooks of a frame's parameters (`paramOwner`)
+  ## are looked up. The duplifier and the destroyer requested them, so nothing
+  ## is lifted here.
   var n = pass.n  # Extract cursor locally
-  var c = Context(thisModuleSuffix: pass.moduleSuffix,
+  var c = Context(thisModuleSuffix: pass.moduleSuffix, lifter: lifter,
     typeCache: createTypeCache(pass.bits), coroTypes: createTokenBuf(10),
     continuationProcImpl: generateContinuationProcImpl(),
     hooks: passiveHooks(), nextTemp: pass.nextTemp,
@@ -502,4 +509,4 @@ when isMainModule:
   # A standalone debug driver: no target, so the host's width is stated.
   var pass = Pass(n: beginRead(buf), dest: createTokenBuf(10),
                   moduleSuffix: "slaldpees1", bits: sizeof(int)*8)
-  transformToCps(pass)
+  transformToCps(pass, createLiftingCtx("slaldpees1", sizeof(int)*8))

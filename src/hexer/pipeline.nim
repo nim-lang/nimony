@@ -61,8 +61,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
 
   # Pass 3: Lambda Lifting
   pass.prepareForNext("lambdalift")
-  var raisesLowered = initHashSet[SymId]()
-  elimLambdas(pass, raisesLowered)
+  elimLambdas(pass)
 
   # Pass 5: Exception Handling — all of it. A raising call becomes a temp plus
   # a check, and the success tuple lands in the same pass: signatures, the
@@ -81,7 +80,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
   # needs to signal an error emits the finished form (the duplifier's
   # out-of-memory check, via `builtintypes.addRaisedCode`).
   pass.prepareForNext("eraiser")
-  injectRaisingCalls(pass, c.bits div 8, raisesLowered)
+  injectRaisingCalls(pass, c.bits div 8)
 
   # Pass 6: Inject Duplication Points. Like the eraiser it emits its owning
   # temps as statements (`bindToTemp` → `c.hoisted`), which is what removed the
@@ -101,6 +100,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
     var hooks = createTokenBuf(c.liftingCtx[].dest.len + 2)
     hooks.addParLe StmtsS, NoLineInfo
     hooks.add move(c.liftingCtx[].dest)
+    c.liftingCtx[].dest = initTokenBuf() # cps must leave it empty, see below
     hooks.addParRi()
     var hookPass = initPass(ensureMove hooks, moduleSuffix, "finalir_hooks", bits,
                             pass.nextTemp)
@@ -129,7 +129,11 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
 
   # Pass 7: CPS transform (coroutines)
   pass.prepareForNext("cps")
-  transformToCps(pass)
+  transformToCps(pass, c.liftingCtx)
+  # cps only looks up the hooks of a frame's parameters (`paramOwner`);
+  # the duplifier and the destroyer requested them, so they were merged above.
+  genMissingHooks c.liftingCtx[]
+  assert c.liftingCtx[].dest.len == 0, "cps lifted a hook the destroyer did not request"
 
   # Pass 9: Transform VTables (Virtual Table Backend)
   var needsXelimAgain = false

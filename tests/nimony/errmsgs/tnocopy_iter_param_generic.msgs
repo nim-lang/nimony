@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tnocopy_iter_param_generic.nim(14, 12) Error: 'gi' is not available for type <U>
+tests/nimony/errmsgs/tnocopy_iter_param_generic.nim(16, 12) Error: 'gi' is not available for type <U>

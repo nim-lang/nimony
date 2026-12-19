@@ -1,0 +1,1 @@
+[Error] tests/nimony/errmsgs/tpassive_in_closure_iter_loop.nim(6, 12) a `.closure` iterator cannot loop over a `.passive` iterator, which would suspend it while its loop cannot wait: phelper
