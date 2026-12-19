@@ -399,6 +399,12 @@ type
       ## produces it: an executable toplevel statement (`semStmt`), a global
       ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
       ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
+    valuelessGlobals*: seq[SymId]
+      ## The globals declared without a value, collected while `hasStartupCode`
+      ## is unset. One of them is startup code if its type gets a `=wasMoved`
+      ## call. `semmain.initProcSections` asks that when the module is checked
+      ## and not `semLocal` at the declaration: a hook can be registered after
+      ## the global, by a template that expands to it.
     deferredCyclicImports*: seq[(string, SymId)] # (module suffix, module sym) for cyclic imports to resolve after phase1
     cycleGroup*: HashSet[string]
       ## Module suffixes of this `{.cyclic.}` group, including this module.
