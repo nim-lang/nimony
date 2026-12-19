@@ -1507,6 +1507,18 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         typeError(dest.typ, src.typ, start)
     arm64.emitCsel(ctx.buf.data, dest.reg, s1.reg, s2.reg, a64CondOf(instTag))
 
+  of FcseleqA64, FcselneA64, FcselltA64, FcselleA64:
+    # (fcsel<cc> D S1 S2): D = S1 if <cc> else S2, reading the NZCV flags of the
+    # preceding `fcmp`. Same shape as the integer `csel` above, but the operands
+    # are float registers; the baked condition is the IEEE-ordered one (mi for
+    # less, ls for less-or-equal) because `fcmp` reports unordered as C=1 V=1.
+    inc n
+    let single = isA64FpSingle(n, ctx)
+    let rd = parseFloatOperandA64(n, ctx)
+    let s1 = parseFloatOperandA64(n, ctx)
+    let s2 = parseFloatOperandA64(n, ctx)
+    arm64.emitFcsel(ctx.buf.data, rd, s1, s2, a64CondOf(instTag), single)
+
   of CseteqA64, CsetneA64, CsetltA64, CsetleA64, CsetgtA64, CsetgeA64,
      CsetloA64, CsetlsA64, CsethiA64, CsethsA64:
     # (cset<cc> D): D = 1 if <cc> else 0 — materializes the NZCV flags of the

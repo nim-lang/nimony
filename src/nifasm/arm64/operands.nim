@@ -879,4 +879,11 @@ proc a64CondOf*(inst: A64Inst): arm64.Condition =
   of CsellsA64, CsetlsA64: arm64.CondLS
   of CselhiA64, CsethiA64: arm64.CondHI
   of CselhsA64, CsethsA64: arm64.CondHS
+  # Float selects read `fcmp`'s flags, where an unordered pair is C=1 V=1 N=0
+  # Z=0: ordered less is MI (not LT, which is N!=V and also fires on
+  # unordered) and ordered less-or-equal is LS (not LE, same reason).
+  of FcseleqA64: arm64.CondEQ
+  of FcselneA64: arm64.CondNE
+  of FcselltA64: arm64.CondMI
+  of FcselleA64: arm64.CondLS
   else: raiseAssert("not a conditional-select mnemonic: " & $inst)
