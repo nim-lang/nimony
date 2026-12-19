@@ -140,6 +140,10 @@ type
     tvars*: Table[SymId, Cursor]             ## thread-local var symbol → its decl cursor (macOS TLV)
     tvarNames*: HashSet[SymId]               ## tvar symbols, for the per-proc analyser
     gvarNames*: HashSet[SymId]               ## gvar symbols, for the analyser's `globalUses`
+    donateDone*: HashSet[int]                ## the `Plan.donateOthers` positions READ so far in
+                                             ## the current statement: inside a node whose
+                                             ## `emitValue` returned with its value computed
+                                             ## (`markDonateDone`). Cleared by `genStmt`.
     freeTmp*: set[Reg]                       ## volatile temps free for scratch
     freeFTmp*: set[FReg]                     ## volatile SIMD/FP temps free for scratch
     retIsFloat*: bool                        ## current proc returns a float (in v0)

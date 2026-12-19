@@ -115,6 +115,21 @@ type
                   ## birth-point exemption in `analyseProc`
     icOther       ## anything else (binop, load, …)
 
+  DyingRead* = object
+    ## A mention of `sym` in the statement holding its last use. Its read may hand the
+    ## register to the consuming expression (`Plan.donates`) once every one of
+    ## `others` — the variable's other mentions in that statement — has been READ.
+    ## Textual order cannot say which read that is: the emitter reads a leaf operand
+    ## lazily, so in `(sub x (shr x 3))` the lhs `x` is read after the rhs, and in a
+    ## set test `(bitand (at S (shr x 3)) (shl 1 (bitand x 7)))` the `shr` runs last.
+    ## The emitter answers it as it goes (`donateDone`). Statements are emitted one
+    ## after another, so no read crosses one.
+    sym*: SymId
+    hasCall*: bool              ## the statement contains a call or an `(instr …)`
+    hasDiv*: bool               ## … a div/mod (x86: takes rdx by name)
+    hasVarShift*: bool          ## … a shift by a variable count (x86: takes rcx by name)
+    others*: seq[int]
+
   ProcAnalysis* = object
     vars*: Table[SymId, VarInfo]
     globalUses*: int            ## gvar references, weighted by loop depth (0 in cold
@@ -146,6 +161,12 @@ type
                                 ## reads the param FIRST and is safe (the common getter); only
                                 ## off-spine reads set this. Consumed by `allocParams` (gated
                                 ## on `arg == intRetReg`, so a no-op on x86-64 where ret≠arg0).
+    dyingReads*: Table[int, DyingRead]
+                                ## token position of a mention of a variable in the
+                                ## statement that holds its LAST use (not carried across a
+                                ## loop back-edge: then `lastUsePos` is the loop's end, no
+                                ## mention). Whichever of those mentions the emitter reads
+                                ## LAST may give the register away — see `DyingRead`.
 
   LoopFrame = object
     ## An enclosing `WhileS`, treated as `loop: (if cond: body else break)`: the
@@ -813,6 +834,88 @@ proc analyse(c: var Context; n: var Cursor) =
   else:
     inc n
 
+proc dyingScan(c: var Context; n: Cursor; seen: var Table[SymId, seq[int]];
+               d: var DyingRead) =
+  case n.kind
+  of Symbol:
+    let s = n.symId
+    if c.res.vars.hasKey(s): seen.mgetOrPut(s, @[]).add posOf(c, n)
+  of TagLit:
+    if n.stmtKind in {CallS, InstrS}: d.hasCall = true
+    case n.exprKind
+    of InstrC: d.hasCall = true
+    of DivC, ModC: d.hasDiv = true
+    of ShlC, ShrC:
+      var probe = n
+      probe.into:
+        skip probe                                # result type
+        skip probe                                # value
+        if not isConstShiftCount(probe): d.hasVarShift = true
+        while probe.hasMore: skip probe
+    else: discard
+    var it = n
+    it.into:
+      while it.hasMore:
+        dyingScan(c, it, seen, d)
+        skip it
+  else: discard
+
+const MaxDyingMentions = 4      ## more mentions in one statement: not worth tracking
+
+proc dyingUnit(c: var Context; unit: Cursor) =
+  ## One statement (or one loop/branch condition): every mention of a variable whose
+  ## last use is here. See `DyingRead`.
+  var seen = initTable[SymId, seq[int]]()
+  var facts = DyingRead()
+  dyingScan(c, unit, seen, facts)
+  for s, ps in seen:
+    if ps.len <= MaxDyingMentions and c.res.vars.getOrQuit(s).lastUsePos in ps:
+      for p in ps:
+        var d = DyingRead(sym: s, hasCall: facts.hasCall, hasDiv: facts.hasDiv,
+                          hasVarShift: facts.hasVarShift)
+        for q in ps:
+          if q != p: d.others.add q
+        c.res.dyingReads[p] = d
+
+proc collectDyingReads(c: var Context; n: Cursor) =
+  ## Split the body into the units `dyingReads` is stated over: every statement
+  ## that is not a container, and the conditions of `ite`/`while`. A construct this
+  ## walk does not open is ONE unit, which only ever finds more mentions — fewer
+  ## dying reads, never a wrong one.
+  if n.kind == TagLit and n.stmtKind in {ScopeS, StmtsS, IteS, WhileS, LoopS}:
+    var it = n
+    it.into:
+      while it.hasMore:
+        collectDyingReads(c, it)
+        skip it
+  elif n.kind == TagLit and n.stmtKind in {IfS, CaseS}:
+    # `(if (elif C B)* (else B)?)`, `(case S (of (ranges …) B)* (else B)?)`: each
+    # condition and the selector is a unit of its own, each body a statement list.
+    var it = n
+    it.into:
+      if n.stmtKind == CaseS:
+        dyingUnit(c, it); skip it                 # the selector
+      while it.hasMore:
+        var br = it
+        case it.substructureKind
+        of ElifU:
+          br.into:
+            dyingUnit(c, br); skip br             # the condition
+            while br.hasMore: (collectDyingReads(c, br); skip br)
+        of OfU:
+          br.into:
+            skip br                               # the ranges: constants
+            while br.hasMore: (collectDyingReads(c, br); skip br)
+        of ElseU:
+          br.into:
+            while br.hasMore: (collectDyingReads(c, br); skip br)
+        else: dyingUnit(c, br)
+        skip it
+  elif n.kind == TagLit and n.stmtKind in {ProcS, TypeS}:
+    discard
+  else:
+    dyingUnit(c, n)
+
 proc analyseParams(c: var Context; params: var Cursor) =
   ## `(params (param :name pragmas type) …)` or a DotToken.
   if params.kind != TagLit: return
@@ -938,14 +1041,17 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
     var endCur = procDecl; skip endCur
     let procEndPos = posOf(c, endCur)
   var pname = NoSymId
+  var bodyCur = default(Cursor)
   n.into:
     (if n.kind == SymbolDef: pname = n.symId)
     inc n                               # name (SymbolDef)
     analyseParams(c, n)                 # params
     skip n                              # return type
     skip n                              # pragmas
+    bodyCur = n
     scopeFrame(c):                      # the proc-body scope frame (its `stmts`
       iterStmts(c, n): analyse(c, n)    # shares it rather than pushing its own)
+  collectDyingReads(c, bodyCur)
   c.res.hasCall = c.callPositions.len > 0 or c.sawNoReturnCall
   c.res.callPositions = c.callPositions
   # Grant `AllRegs` (volatile/caller-saved eligible) to every local whose live
