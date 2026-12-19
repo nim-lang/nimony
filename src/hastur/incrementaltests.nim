@@ -1098,6 +1098,13 @@ proc incrementalTests*() =
     sleep 1100
     runInit("lose", midCode, "leaf\nmain 3 true 6", false)
 
+  # Phase 22: a `=wasMoved` that an imported module gains or loses changes
+  # which modules have startup code, without an edit of theirs (#3555).
+  # `model` gets the hook for the type of a field and loses it again. The
+  # field is inherited through a `ref` alias, which embeds the base object.
+  # `holder` expands a template with a `.global` of that type: it has an init
+  # proc only while the hook is there. `templateowner`, which only defines the
+  # template, never has one.
   block:
     inc phases
     let root = absolutePath("nimcache" / "incremental-init-hook")
