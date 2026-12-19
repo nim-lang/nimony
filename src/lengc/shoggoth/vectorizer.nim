@@ -155,7 +155,8 @@ type
                             ## an op writes one of its sources, and there is
                             ## no fused multiply-add. See `vecEval`.
     wide: bool              ## emit the 256-bit rows (`vecAvx2`)
-    m: ptr MainModule       ## typenav context; nil in isolated self-tests
+    m: ptr MainModule       ## typenav context: this pass's scope is open,
+                            ## the proc's params are in the enclosing one
     vectorized*: bool
 
 proc noteFloatBits(bits: var int; conflict: var bool; value: int) =
@@ -174,19 +175,11 @@ proc floatBitsOfType(t: Cursor): int =
       let v = int(intVal(b))
       if v == 32 or v == 64: result = v
 
-proc rootResolvable(m: ptr MainModule; n: Cursor): bool =
-  ## Can typenav resolve the symbol at the root of `n`? Checked before
-  ## `getType` so an unregistered self-test symbol or an unavailable foreign
-  ## module is a miss, not a failed lazy load.
-  let s = rootOf(n)
-  if s == SymId(0): return false
-  if m[].current.locals.hasKey(s): return true
-  result = m[].canLoadForeign(s)
-
 proc typedLeafBits(m: ptr MainModule; n: Cursor): int =
-  ## Float width of a leaf/access expression via typenav. Handles nominal
-  ## aliases, params, body locals registered by `tr`, and globals.
-  if m == nil or not rootResolvable(m, n): return 0
+  ## Float width of a leaf/access expression via typenav: params, body locals
+  ## registered by `tr`, globals and nominal aliases. A local typenav does not
+  ## know (a loop-local, or an optimizer temp declared without a type) is
+  ## typed `(err)`, which implies no width.
   result = floatBitsOfType(m[].getType(n))
 
 proc createContext(orig: ptr TokenBuf; vecSuffix: string; m: ptr MainModule;
@@ -471,10 +464,10 @@ proc pureLaneTree(m: var Matcher; n: Cursor): bool =
           result = not c.hasMore
       of PatC:
         var acc = VecAccess(kind: akDirectPat)
-        if matchPatLval(m, n, acc):
+        result = matchPatLval(m, n, acc)
+        if result:
           acc.patKey = toUniqueId(n)
           m.plan.accesses.add acc
-          result = true
       of AddC, SubC, MulC:
         var c = sub(n)
         skipOptType c
@@ -492,7 +485,7 @@ proc scanLitBits(m: ptr MainModule; n: Cursor; bits: var int;
                  conflict: var bool) =
   ## Unify `bits` with the element width every literal, typed arithmetic node,
   ## typed leaf/access, or direct pat load of `n` implies. Leaf and access
-  ## widths come from typenav (`m`); self-tests pass a local MainModule.
+  ## widths come from typenav (`m`).
   let lb = floatLeafBits(n)
   if lb != 0:
     noteFloatBits(bits, conflict, lb)
@@ -705,6 +698,7 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
                                   invLit: 0)
 
       var ok = true
+      var storeLval = default(Cursor)
       var si = 0
       while ok and si < stmts.len:
         let n = stmts[si]
@@ -725,6 +719,7 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
             elif a.kind == TagLit and a.exprKind in {PatC, DerefC}:
               ok = not m.sawStore and matchStore(m, a)
               m.sawStore = ok
+              storeLval = a
             elif a.kind == Symbol and m.roleOf(symId(a)) == lkNone:
               # an outer scalar: only a sum accumulation is admitted
               let s = symId(a)
@@ -753,6 +748,9 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
       for v in m.plan.values:
         scanLitBits(c.m, v.rhsCur, m.plan.elemBits, litConflict)
       if m.sawStore:
+        # the stored element's own type: `dst[i] = v` has no other width
+        noteFloatBits(m.plan.elemBits, litConflict,
+                      typedLeafBits(c.m, storeLval))
         scanLitBits(c.m, m.plan.storeSrc, m.plan.elemBits, litConflict)
       for r in m.plan.reductions:
         scanLitBits(c.m, r.treeCur, m.plan.elemBits, litConflict)
@@ -935,13 +933,13 @@ proc scanLoads(e: var Emitter; n: Cursor) =
       if x.hasMore and x.kind == Symbol:
         let s = symId(x)
         if s in e.ptrOfAccess:
-          let k = e.ptrOfAccess[s]
+          let k = e.ptrOfAccess.getOrQuit(s)
           e.ptrs[k].hasLoad = true
           inc e.ptrs[k].derefCount
     elif n.exprKind == PatC:
       let key = toUniqueId(n)
       if key in e.patPtr:
-        let k = e.patPtr[key]
+        let k = e.patPtr.getOrQuit(key)
         e.ptrs[k].hasLoad = true
         inc e.ptrs[k].derefCount
     else:
@@ -1588,7 +1586,6 @@ proc registerDecl(c: var Context; n: Cursor) =
   ## Record a body-local declaration in typenav's proc scope so symbols the
   ## vectorizer needs for width inference (`v` in `dst[i] = v`) resolve there.
   ## Body symbol ids are unique, so a flat registration needs no nested scopes.
-  if c.m == nil: return
   var probe = n.childCursor
   let name = probe
   skip probe                                 # name
@@ -1701,20 +1698,21 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
     dest.addDotToken()
     dest.closeTag()
 
-proc runVectorizer*(buf: var TokenBuf; vecSuffix: string;
-                    m: ptr MainModule = nil;
+proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
                     allowSub = true; twoAddress = false; wide = false): bool =
   ## Vectorize every matching innermost loop of one proc body. Returns true
   ## when something was vectorized — the caller then appends the intrinsic
   ## declarations once per module via `addVecIntrinsicDecls`.
   ##
   ## `m` is the typenav context; the caller's current scope must already hold
-  ## the proc's params, and this pass registers body locals as it walks. A nil
-  ## `m` is for isolated self-tests: widths then come only from explicit type
-  ## nodes, loop-local declarations and float literals.
-  var ctx = createContext(addr buf, vecSuffix, m, allowSub, twoAddress, wide)
+  ## the proc's params. The body locals this pass registers point into `buf`,
+  ## so they live in a scope of its own that is closed before `buf` is replaced.
+  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress, wide)
+  m.openScope()
   var n = beginRead(buf)
   tr(ctx, n)
+  endRead n
+  m.closeScope()
   if not ctx.patchset.isEmpty:
     var newBuf = ctx.patchset.apply()
     buf = ensureMove(newBuf)
@@ -1729,13 +1727,12 @@ when isMainModule:
     parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
 
   proc runSelfTest(buf: var TokenBuf; wide = false): bool =
-    ## The pass's public `m` is the module type context; a standalone test
-    ## has only the body buffer, so give it a minimal context in the same
-    ## pools and let `tr` register the body locals as usual.
+    ## A standalone test has only the body buffer: give it an empty type
+    ## context in the same pools; `tr` registers the body locals as usual.
     var m = MainModule(pool: buf.pool, tags: buf.tags,
                        builtinTypes: initTable[string, Cursor](),
                        current: TypeScope(locals: initTable[SymId, Cursor]()))
-    result = runVectorizer(buf, "vec.M", addr m, wide = wide)
+    result = runVectorizer(buf, "vec.M", m, wide = wide)
 
   block simple_axpy:
     # a[i] = a[i] + s * b[i] — the mmIkj inner-loop shape, distilled
