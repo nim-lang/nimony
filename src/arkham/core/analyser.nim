@@ -77,6 +77,9 @@ type
                                ## `freeAfter` crosses the range.
     lastUsePos*: int           ## PRECISE last-use position, tracked for ALL vars incl.
                                ## params (whose `freeAfter` is pinned to `high`).
+    lastUnit*: int             ## start of the statement (`Unit`) of the latest mention
+    unitMentions*: seq[int]    ## every mention in that statement, in walk order — once the
+                               ## walk is over, the statement holding the LAST use
     deathCallPos*: int         ## token position of the CALL NODE that textually encloses the
                                ## variable's LAST occurrence — the call that consumes the
                                ## value — or 0 when the last use is not inside a call, or the
@@ -194,6 +197,13 @@ type
     pos: int
     stmtStart: int
 
+  Unit = object
+    ## A statement — or a condition, which the emitter evaluates on its own — as
+    ## `DyingRead` counts it: what in it may clobber a register a donated temp sits
+    ## in between its read and its consumer.
+    start: int
+    hasCall, hasDiv, hasVarShift: bool
+
   Context = object
     inLoops, inAddr, inAsgnTarget, inArrayIndex: int
     facts: seq[string]         ## platform facts: an `(ite (defined ...) T E)` is
@@ -228,6 +238,8 @@ type
     loopStack: seq[LoopFrame]  ## the enclosing loops (`WhileS`), innermost last — so a var
                                ## declared/used in a loop can record its loop's extent, and a
                                ## loop's back-edge liveness is resolved when its frame is popped
+    units: seq[Unit]           ## the statements being walked, innermost last (`unit`)
+    unitFacts: Table[int, Unit]  ## each walked statement by its start, once closed
     stmtEnd: seq[int]          ## per open scope frame: end position of the
                                ## statement it is currently processing
     stmtStart: seq[int]        ## per open scope frame: START position of that same
@@ -295,6 +307,13 @@ proc addWeight(w: var int; x: int) {.inline.} =
 proc posOf(c: Context; cur: Cursor): int {.inline.} =
   cursorToPosition(c.buf[], cur)
 
+template unit(c: var Context; startPos: int; body: untyped) =
+  ## Walk one `Unit`: `body` records its mentions and clobbers into `units[^1]`.
+  c.units.add Unit(start: startPos)
+  body
+  let u = c.units.pop()
+  c.unitFacts[u.start] = u
+
 template iterStmts(c: var Context; n: var Cursor; body: untyped) =
   ## Walk a statement list, recording each child statement's end position in the
   ## *current* scope frame (`stmtEnd[^1]`) — the granularity of a local's coarse
@@ -308,7 +327,8 @@ template iterStmts(c: var Context; n: var Cursor; body: untyped) =
       var e = n; skip e                   # end position of this child statement
       c.stmtStart[c.stmtStart.len - 1] = posOf(c, n)
       c.stmtEnd[c.stmtEnd.len - 1] = posOf(c, e)
-      body
+      unit(c, posOf(c, n)):
+        body
 
 template scopeFrame(c: var Context; body: untyped) =
   ## Push the `stmtEnd` frame for a variable scope (a `scope`, or the proc body) —
@@ -318,6 +338,9 @@ template scopeFrame(c: var Context; body: untyped) =
   body
   discard c.stmtEnd.pop()
   discard c.stmtStart.pop()
+
+proc noteCall(c: var Context) {.inline.} =
+  if c.units.len > 0: c.units[^1].hasCall = true
 
 proc analyse(c: var Context; n: var Cursor)
 
@@ -577,6 +600,12 @@ proc analyse(c: var Context; n: var Cursor) =
         e.deathCallPos = if not loopExtended and c.openCalls.len > 0: c.openCalls[0] else: 0
       e.freeAfter = max(e.freeAfter, hi)
       e.lastUsePos = max(e.lastUsePos, hi)   # tracked even for params (freeAfter pinned to high)
+      if c.units.len > 0:                    # the mentions in the statement of the last one
+        let u = c.units[^1].start
+        if e.lastUnit != u or e.unitMentions.len == 0:
+          e.lastUnit = u
+          e.unitMentions.setLen 0
+        e.unitMentions.add posOf(c, n)
       if c.completedCalls > 0: e.usedAfterCall = true  # used after a call returned → must survive it
       # Record a PARAM read against every enclosing loop: if that loop turns out to
       # contain a call, the back-edge makes this a use-after-call (resolved at pop),
@@ -592,6 +621,7 @@ proc analyse(c: var Context; n: var Cursor) =
       # argument registers.
       c.callPositions.add posOf(c, n)
       if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
+      c.noteCall()
       inc c.completedCalls              # the thunk call clobbers the arg regs here and now
     elif vn in c.gvars:
       if c.inCold == 0: c.res.globalUses += useWeight(c.inLoops)
@@ -602,6 +632,7 @@ proc analyse(c: var Context; n: var Cursor) =
     case n.stmtKind
     of InstrS:                          # a two-address row: a statement, not a value
       c.res.clobbersBridgeReg = true    # see the expression case below
+      c.noteCall()
       if isMemInstr(n, c.memCallees): analyseMemInstr(c, n)
       else: analyseInstr(c, n)
     of NoStmt:
@@ -671,6 +702,7 @@ proc analyse(c: var Context; n: var Cursor) =
           # standard static-profile guess) was built here too and MEASURED NEGATIVE:
           # nifbench −0.013 % (noise), nimsem **+0.56 %**. Do not re-add it.
           let cold = endsDiverging(c, n)
+          let isElif = n.substructureKind == ElifU
           when defined(arkhamColdDbg):
             if cold: stderr.writeLine "COLDBLOCK"
           n.into:
@@ -682,7 +714,11 @@ proc analyse(c: var Context; n: var Cursor) =
             while n.hasMore:
               let isBody = idx == last - 1
               if isBody and cold: inc c.inCold
-              analyse(c, n)
+              if isElif and not isBody:
+                unit(c, posOf(c, n)):           # an `elif` condition runs on its own
+                  analyse(c, n)
+              else:
+                analyse(c, n)
               if isBody and cold: dec c.inCold
               inc idx
         of KvU: analyseChildren(c, n)
@@ -692,10 +728,12 @@ proc analyse(c: var Context; n: var Cursor) =
         # all the allocator needs to know is that some row in this body may take the
         # bridge, so the one client allowed to draw it must not here.
         c.res.clobbersBridgeReg = true
+        c.noteCall()
         if isMemInstr(n, c.memCallees): analyseMemInstr(c, n)
         else: analyseInstr(c, n)
       of DivC, ModC:
         c.res.clobbersDivReg = true     # idiv/div clobbers rdx
+        if c.units.len > 0: c.units[^1].hasDiv = true
         c.divPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
         analyseChildren(c, n)
       of ShlC, ShrC:
@@ -706,6 +744,7 @@ proc analyse(c: var Context; n: var Cursor) =
           skip probe                    # value
           if not isConstShiftCount(probe):
             c.res.clobbersShiftReg = true
+            if c.units.len > 0: c.units[^1].hasVarShift = true
             c.shiftPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
           while probe.hasMore: skip probe
         analyseChildren(c, n)
@@ -739,6 +778,7 @@ proc analyse(c: var Context; n: var Cursor) =
         let probe = sub(n)
         if probe.hasMore and probe.kind == Symbol:
           noReturnCall = probe.symId in c.noReturnCallees
+      c.noteCall()                      # diverging or not: it marshals arguments
       if noReturnCall:
         c.sawNoReturnCall = true
         c.noReturnPositions.add posOf(c, n)
@@ -834,87 +874,21 @@ proc analyse(c: var Context; n: var Cursor) =
   else:
     inc n
 
-proc dyingScan(c: var Context; n: Cursor; seen: var Table[SymId, seq[int]];
-               d: var DyingRead) =
-  case n.kind
-  of Symbol:
-    let s = n.symId
-    if c.res.vars.hasKey(s): seen.mgetOrPut(s, @[]).add posOf(c, n)
-  of TagLit:
-    if n.stmtKind in {CallS, InstrS}: d.hasCall = true
-    case n.exprKind
-    of InstrC: d.hasCall = true
-    of DivC, ModC: d.hasDiv = true
-    of ShlC, ShrC:
-      var probe = n
-      probe.into:
-        skip probe                                # result type
-        skip probe                                # value
-        if not isConstShiftCount(probe): d.hasVarShift = true
-        while probe.hasMore: skip probe
-    else: discard
-    var it = n
-    it.into:
-      while it.hasMore:
-        dyingScan(c, it, seen, d)
-        skip it
-  else: discard
-
 const MaxDyingMentions = 4      ## more mentions in one statement: not worth tracking
 
-proc dyingUnit(c: var Context; unit: Cursor) =
-  ## One statement (or one loop/branch condition): every mention of a variable whose
-  ## last use is here. See `DyingRead`.
-  var seen = initTable[SymId, seq[int]]()
-  var facts = DyingRead()
-  dyingScan(c, unit, seen, facts)
-  for s, ps in seen:
-    if ps.len <= MaxDyingMentions and c.res.vars.getOrQuit(s).lastUsePos in ps:
-      for p in ps:
-        var d = DyingRead(sym: s, hasCall: facts.hasCall, hasDiv: facts.hasDiv,
-                          hasVarShift: facts.hasVarShift)
-        for q in ps:
-          if q != p: d.others.add q
-        c.res.dyingReads[p] = d
-
-proc collectDyingReads(c: var Context; n: Cursor) =
-  ## Split the body into the units `dyingReads` is stated over: every statement
-  ## that is not a container, and the conditions of `ite`/`while`. A construct this
-  ## walk does not open is ONE unit, which only ever finds more mentions — fewer
-  ## dying reads, never a wrong one.
-  if n.kind == TagLit and n.stmtKind in {ScopeS, StmtsS, IteS, WhileS, LoopS}:
-    var it = n
-    it.into:
-      while it.hasMore:
-        collectDyingReads(c, it)
-        skip it
-  elif n.kind == TagLit and n.stmtKind in {IfS, CaseS}:
-    # `(if (elif C B)* (else B)?)`, `(case S (of (ranges …) B)* (else B)?)`: each
-    # condition and the selector is a unit of its own, each body a statement list.
-    var it = n
-    it.into:
-      if n.stmtKind == CaseS:
-        dyingUnit(c, it); skip it                 # the selector
-      while it.hasMore:
-        var br = it
-        case it.substructureKind
-        of ElifU:
-          br.into:
-            dyingUnit(c, br); skip br             # the condition
-            while br.hasMore: (collectDyingReads(c, br); skip br)
-        of OfU:
-          br.into:
-            skip br                               # the ranges: constants
-            while br.hasMore: (collectDyingReads(c, br); skip br)
-        of ElseU:
-          br.into:
-            while br.hasMore: (collectDyingReads(c, br); skip br)
-        else: dyingUnit(c, br)
-        skip it
-  elif n.kind == TagLit and n.stmtKind in {ProcS, TypeS}:
-    discard
-  else:
-    dyingUnit(c, n)
+proc collectDyingReads(c: var Context) =
+  ## Every variable whose last use is a mention (not a loop back-edge's extension)
+  ## yields its mentions in that statement as `dyingReads`.
+  for s, vi in c.res.vars:
+    let ps = vi.unitMentions
+    if ps.len == 0 or ps.len > MaxDyingMentions or vi.lastUsePos notin ps: continue
+    let u = c.unitFacts.getOrDefault(vi.lastUnit)
+    for p in ps:
+      var d = DyingRead(sym: s, hasCall: u.hasCall, hasDiv: u.hasDiv,
+                        hasVarShift: u.hasVarShift)
+      for q in ps:
+        if q != p: d.others.add q
+      c.res.dyingReads[p] = d
 
 proc analyseParams(c: var Context; params: var Cursor) =
   ## `(params (param :name pragmas type) …)` or a DotToken.
@@ -1041,17 +1015,15 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
     var endCur = procDecl; skip endCur
     let procEndPos = posOf(c, endCur)
   var pname = NoSymId
-  var bodyCur = default(Cursor)
   n.into:
     (if n.kind == SymbolDef: pname = n.symId)
     inc n                               # name (SymbolDef)
     analyseParams(c, n)                 # params
     skip n                              # return type
     skip n                              # pragmas
-    bodyCur = n
     scopeFrame(c):                      # the proc-body scope frame (its `stmts`
       iterStmts(c, n): analyse(c, n)    # shares it rather than pushing its own)
-  collectDyingReads(c, bodyCur)
+  collectDyingReads(c)
   c.res.hasCall = c.callPositions.len > 0 or c.sawNoReturnCall
   c.res.callPositions = c.callPositions
   # Grant `AllRegs` (volatile/caller-saved eligible) to every local whose live
