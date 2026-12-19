@@ -102,6 +102,7 @@ type
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
     convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
                         ## arguments filling a `varargs` slot; last tiebreaker
+    inferredFromExpected*: bool ## expected type bound a parameter left by the arguments
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -3375,11 +3376,13 @@ proc inferTypevarsFromExpected(m: var Match) =
   var rt = m.returnType
   typematch(rtMatch, rt, Item(n: emptyNode(m.context[]), typ: m.expected))
   if not rtMatch.err and classifyMatch(rtMatch) in {EqualMatch, GenericMatch}:
+    let unbound = m.unboundTvars
     # `bindTypevar` rather than assigning `inferred` wholesale: it is what keeps
     # `unboundTvars` — the count the caller is about to test — honest.
     for v, inf in rtMatch.inferred:
       if not m.inferred.hasKey(v):
         bindTypevar m, v, inf
+    m.inferredFromExpected = m.unboundTvars < unbound
 
 func anArgIsStillUntyped(args: openArray[CallArg]): bool =
   ## `auto` on an argument is not a type, it is "not decided yet": an empty
@@ -3545,9 +3548,13 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
         if result == FirstWins: return NobodyWins
         result = SecondWins
 
-proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
+proc cmpMatches*(a, b: Match; preferIterators = false;
+                 preferConvertersInferredFromInput = false): DisambiguationResult =
   assert not a.err
   assert not b.err
+  # Only use this fallback when selecting a converter for one destination.
+  if preferConvertersInferredFromInput and a.inferredFromExpected != b.inferredFromExpected:
+    return (if a.inferredFromExpected: SecondWins else: FirstWins)
   if a.fn.typ.typeKind == IteratorT and b.fn.typ.typeKind != IteratorT:
     if preferIterators:
       result = FirstWins

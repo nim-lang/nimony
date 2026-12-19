@@ -19,7 +19,8 @@ proc fetchCallableType(c: var SemContext; dest: var TokenBuf; n: Cursor; s: Sym)
       c.buildErr dest, n.info, "could not load symbol: " & pool.symString(s.name) & "; errorCode: " & $res.status
       result = c.types.autoType
 
-proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] = {}): int =
+proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] = {};
+                   preferConvertersInferredFromInput = false): int =
   result = -1
   var other = -1
   for i in 0..<m.len:
@@ -27,7 +28,8 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
       if result < 0:
         result = i
       else:
-        case cmpMatches(m[result], m[i], preferIterators = PreferIterators in flags)
+        case cmpMatches(m[result], m[i], preferIterators = PreferIterators in flags,
+                        preferConvertersInferredFromInput = preferConvertersInferredFromInput)
         of NobodyWins:
           other = i
           #echo "ambiguous ", pool.symString(m[result].fn.sym), " vs ", pool.symString(m[i].fn.sym)
@@ -967,7 +969,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
         inputMatch.genericConverter = true
       convMatches.add inputMatch
   dec c.converterDepth
-  let idx = pickBestMatch(c, convMatches)
+  let idx = pickBestMatch(c, convMatches, preferConvertersInferredFromInput = true)
   if idx >= 0:
     result = true
     # Move out of the seq instead of copying. Match's auto-derived `=dup`
@@ -1249,6 +1251,14 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           skip param # the slot is done; the parameters after it follow
           continue
         var arg = cs.args[ai]
+        if not isVarargs and arg.typ.typeKind notin {AutoT, ErrT} and not containsGenericParams(f):
+          # A converter needed by a different argument must not wrap this one.
+          var direct = createMatch(addr c)
+          typematch(direct, f, Item(n: arg.n, typ: arg.typ))
+          if not direct.err:
+            newArgs.add arg
+            inc ai
+            continue
         var convMatch = createMatch(addr c)
         if isVarargs:
           # Converters do not apply to a `varargs` slot's arguments: only the
