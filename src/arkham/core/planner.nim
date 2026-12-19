@@ -207,14 +207,14 @@ type
     shiftRegClobbered*: bool          ## Copied from the analyser so the EMITTER can decide whether
                                       ## the fixed-role volatiles are usable as expression temps —
                                       ## `pickTempReg` has no `ProcAnalysis` of its own.
-    donates*: Table[int, seq[int]]    ## position of a symbol read → the variable's other
-                                      ## mentions in its statement (`DyingRead`): once those
-                                      ## are read, this read is the last, and its register
-                                      ## becomes the consuming expression's TEMP — homed
-                                      ## where a temp may live until the consumer runs. The
-                                      ## emitter's read door hands it over (`takeDying`), and
-                                      ## every "reuse a dead temp" choice downstream then
-                                      ## applies to the local as well.
+    donates*: Table[int, int]         ## position of a symbol read → the variable's other
+                                      ## mention in its statement (`firstInUnit`), or -1:
+                                      ## once that one is read, this read is the last, and
+                                      ## its register becomes the consuming expression's
+                                      ## TEMP — homed where a temp may live until the
+                                      ## consumer runs. The emitter's read door hands it over
+                                      ## (`takeDying`), and every "reuse a dead temp" choice
+                                      ## downstream then applies to the local as well.
     donateOthers*: seq[int]           ## every position some `donates` entry waits on, sorted
     homeRegs*: set[Reg]               ## cache: every GPR some `symPos` entry is homed in.
     homeFRegs*: set[FReg]             ## Homes are immutable once emission starts, but the
@@ -1678,9 +1678,10 @@ proc settleFloatBorrows(b: var Builder; procDecl: Cursor) =
     dec i
 
 proc planDonations(b: var Builder; an: ProcAnalysis) =
-  ## Which of the analyser's `dyingReads` may give their register away (`donates`).
-  ## The temp outlives the read by one consumer, so the register must be one a temp
-  ## may occupy for that long:
+  ## Which reads give their register away (`donates`): the one or two mentions of a
+  ## variable in the statement holding its last use (`VarInfo.firstInUnit` and
+  ## `lastUsePos`), each waiting on the other. The temp outlives the read by one consumer, so the register must be one
+  ## a temp may occupy for that long:
   ##   * a CALLEE-saved home always is: nothing in the statement clobbers it;
   ##   * a call-free volatile home (`intLocalTempRegs`, the argument registers) only
   ##     in a statement without a call or `(instr …)`: those marshal into, or claim,
@@ -1695,22 +1696,32 @@ proc planDonations(b: var Builder; an: ProcAnalysis) =
   ## an aliased cast or a register takeover still reads the register after the
   ## source's last use; the NRVO local's register is the result buffer.
   if b.plan.aliasedCasts.len > 0: return
-  for p, d in an.dyingReads:
-    if p in b.inheritReads or d.sym == b.plan.nrvoSym or
-       b.plan.callerSaveHomes.hasKey(d.sym):
+  for name, vi in an.vars:
+    if vi.firstInUnit <= 0 or name == b.plan.nrvoSym or
+       b.plan.callerSaveHomes.hasKey(name):
       continue
-    let h = b.plan.locationOfSym(d.sym, p)
-    if h.kind != InReg or h.typ.isFloat: continue
-    let ok =
-      if h.r in b.md.intCalleeSaved: true
-      elif d.hasCall: false
-      elif h.r in b.md.intLocalTempRegs: true
-      elif h.r == b.md.divRemReg: not d.hasDiv
-      elif h.r == b.md.shiftCountReg: not d.hasVarShift
-      else: false
-    if ok:
-      b.plan.donates[p] = d.others
-      for q in d.others: b.plan.donateOthers.add q
+    let u = vi.lastUnitClobbers
+    let first = vi.firstInUnit
+    let last = vi.lastUsePos
+    for p in [first, last]:
+      if p in b.inheritReads: continue
+      let h = b.plan.locationOfSym(name, p)
+      if h.kind != InReg or h.typ.isFloat: continue
+      let ok =
+        if h.r in b.md.intCalleeSaved: true
+        elif ucCall in u: false
+        elif h.r in b.md.intLocalTempRegs: true
+        elif h.r == b.md.divRemReg: ucDiv notin u
+        elif h.r == b.md.shiftCountReg: ucVarShift notin u
+        else: false
+      if not ok: continue
+      let other = if p == first: last else: first
+      if other == p:
+        b.plan.donates[p] = -1
+      else:
+        b.plan.donates[p] = other
+        b.plan.donateOthers.add other
+      if first == last: break
   if b.plan.donateOthers.len > 1: sort b.plan.donateOthers
 
 proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;

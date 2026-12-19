@@ -728,8 +728,8 @@ proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location 
   ## applies to the local without knowing about it. Anything else returns `home`.
   result = home
   if g.plan.callerSaveActive.len > 0 or not g.plan.donates.hasKey(pos): return
-  for q in g.plan.donates.getOrQuit(pos):
-    if q notin g.donateDone: return               # another mention is still to be read
+  let other = g.plan.donates.getOrQuit(pos)
+  if other >= 0 and other notin g.donateDone: return  # the other mention is still to be read
   let r = home.r
   if r in g.pickedRegs or g.plan.isSealed(r) or g.rb.isBoundTemp(r): return
   if not g.rb.takeBindingIf(r, name) and g.rb.isBound(r):
