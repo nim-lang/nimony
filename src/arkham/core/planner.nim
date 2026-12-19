@@ -1501,6 +1501,38 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
   for p in spillableRegParams:
     b.scopeVars[^1].add p.name
 
+proc castRoot*(c: Cursor): Cursor =
+  ## The operand under a chain of `(cast|conv T …)` nodes.
+  result = c
+  while result.kind == TagLit and result.exprKind in {CastC, ConvC}:
+    inc result; skip result                  # past tag + target type
+
+proc planDyingCasts(b: var Builder; n: var Cursor) =
+  ## The expression twin of `allocVarDecl`'s cast/copy home inheritance. A
+  ## `(cast|conv T …)` chain over a register-homed local whose LAST occurrence is
+  ## this one produces its value in that local's own register: nothing reads the
+  ## local after it, so the re-representation (an extend, a retype) may happen
+  ## there instead of in a copy (#3558). Recorded at the conversion's position
+  ## for the emitter (`emitCast`); any other conversion stays `Undef`.
+  ##
+  ## Runs after allocation, over FINAL homes — a steal or demotion during the
+  ## walk would otherwise leave a stale register here.
+  if n.kind != TagLit:
+    inc n
+  elif n.stmtKind in {ProcS, TypeS}:
+    skip n                                   # nested decls allocate separately
+  else:
+    if n.exprKind in {CastC, ConvC}:
+      let root = castRoot(n)
+      if root.kind == Symbol and root.symId notin b.plan.aliasedCasts and
+         b.an.vars.hasKey(root.symId) and
+         b.an.vars.getOrQuit(root.symId).lastUsePos == b.posOf(root):
+        let h = b.homeOf(root.symId)
+        if h.kind == InReg:
+          b.recordValue(b.posOf(n), regLoc(h.r, b.tc.exprSlot(n)))
+    n.into:
+      while n.hasMore: planDyingCasts(b, n)
+
 proc seedPools(b: var Builder) =
   ## Fill the four register pools to their full target capacity. As locals are
   ## declared and params placed, their registers leave the pool; temps draw from
@@ -1802,6 +1834,10 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
         b.plan.gpReg = r
         b.plan.homeRegs.incl r                  # reserved for the body (see `rebuildHomes`)
         break
+  block:
+    var body = procDecl
+    body.into:
+      while body.hasMore: planDyingCasts(b, body)
   result = ensureMove b.plan
 
 # ── lookup API (used by codegen) ────────────────────────────────────────────
@@ -1859,6 +1895,25 @@ proc locationOfSym*(plan: Plan; name: SymId; pos: int): Location {.inline.} =
       if s[i].fromPos <= pos: return s[i].loc
   let p = plan.symPos.getOrDefault(name, -1)
   if p >= 0: plan.planned(p) else: noLoc      # the name is an alias for that position
+
+proc castInOperandHome*(plan: Plan; buf: TokenBuf; c: Cursor): bool =
+  ## Did the planner place the conversion `c` in its operand's own home register
+  ## (`planDyingCasts`)? The operand — the root of a cast chain — dies at `c`, so
+  ## the emitter may extend or retype that register in place instead of copying
+  ## it first (#3558). Only while the root's value really IS in that register: a
+  ## caller-saved home inside an open call window reads from its save slot.
+  let pl = plan.planned(cursorToPosition(buf, c))
+  if pl.kind == InReg:
+    var inner = c
+    inc inner; skip inner                    # past tag + target type
+    let root = castRoot(inner)
+    if root.kind == Symbol:
+      let rl = plan.locationOfSym(root.symId, cursorToPosition(buf, root))
+      result = rl.kind == InReg and rl.r == pl.r
+    else:
+      result = false
+  else:
+    result = false
 
 # ── sealing (driven by codegen during ABI call marshalling) ─────────────────
 # Before codegen places an argument in `xN` (or `x8` for an indirect result),

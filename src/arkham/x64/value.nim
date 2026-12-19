@@ -3610,8 +3610,11 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
   # forces a fresh temp (copy-then-narrow, source intact).
+  # Planned into the dying operand's own register: none of the guards below
+  # applies, as nothing reads the local at its declared type afterwards.
+  let inPlace = g.plan.castInOperandHome(g.buf[], c)
   block:
-    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and
+    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and not inPlace and
        dest.kind in {Undef, NeedsReg, RegOrImm}:
       # A cast CHAIN over a register-homed local (`int64(cast[int32](u))`): the
       # inner relabel threads the local's own home register up as its value,
@@ -3625,7 +3628,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       if root.kind == Symbol and
          g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)).kind == InReg:
         g.forceRegDest(dest)
-    if inner.kind == Symbol and dest.kind in {Undef, NeedsReg, RegOrImm}:
+    if inner.kind == Symbol and not inPlace and dest.kind in {Undef, NeedsReg, RegOrImm}:
       # The same hazard one level down: `cast[int32](u)` over a register-homed
       # `u: uint32` keeps the width but changes the EXTENSION, and the tail
       # re-extends whatever register the value is in — `u`'s own. Only a pure
@@ -3641,7 +3644,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       var tgc = targetCur
       if sh.kind in {InReg, NamedStack} and slotOf(g.prog, tgc).size < sh.typ.size:
         g.forceRegDest(dest)
-      elif sh.kind == InReg and dest.kind in {Undef, NeedsReg, RegOrImm} and
+      elif sh.kind == InReg and not inPlace and dest.kind in {Undef, NeedsReg, RegOrImm} and
            (isPtrType(tc) or (not cursorIsNil(sh.typ.typ) and
                               isPtrType(resolveType(g.prog, sh.typ.typ)))):
         # A pointer-ness change over a register-homed local, with no destination
@@ -4590,7 +4593,9 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
   g.rb.unsealAccums(sealedArgs)
   for f in sealedFArgs: g.rb.unsealF f
   if hiddenPtr: g.rb.unsealAccums {amd.intArgRegs[0]}     # the early seal (indirect target)
-  if fnTargetName != NoSymId:
+  if fnTargetName != NoSymId and g.rb.boundName(fnptrReg) == fnTargetName:
+    # Unless the call already released it: a target held in the result register
+    # (a dying local's home, #3558) loses its name there with the call's clobber.
     g.ab.tree KillX64: g.ab.sym fnTargetName
     discard g.rb.takeBinding(fnptrReg)
   if stagedFnptr != NoReg: g.giveBack stagedFnptr
