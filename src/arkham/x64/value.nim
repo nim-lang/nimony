@@ -720,49 +720,23 @@ proc lhsMayDonate(g: CodeGen; c: Cursor): bool =
   result = cc.kind == Symbol and g.plan.donates.hasKey(cursorToPosition(g.buf[], cc))
 
 proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location =
-  ## The DONATION door: a read the plan marks as its variable's last (`donates`)
-  ## hands the home register to the consumer as its own temp. The name dies here
-  ## (a `(rebind)`, no machine code) and the consumer's `freeVal` releases
-  ## the register like any temp's, so every "the operand is a dead temp, compute in
-  ## place" choice downstream — the two-operand RMW, the in-place conversion —
-  ## applies to the local without knowing about it. Anything else returns `home`.
+  ## The DONATION door (`mayDonate`): hand `name`'s home register to the consumer as
+  ## its own temp. The name dies here (a `(rebind)`, no machine code) and the
+  ## consumer's `freeVal` releases the register like any temp's, so every "the
+  ## operand is a dead temp, compute in place" choice downstream — the two-operand
+  ## RMW, the in-place conversion — applies to the local without knowing about it.
+  ## Anything else returns `home`.
   result = home
-  if g.plan.callerSaveActive.len > 0 or not g.plan.donates.hasKey(pos): return
-  let other = g.plan.donates.getOrQuit(pos)
-  if other >= 0 and other notin g.donateDone: return  # the other mention is still to be read
-  let r = home.r
-  if r in g.pickedRegs or g.plan.isSealed(r) or g.rb.isBoundTemp(r): return
-  if not g.rb.takeBindingIf(r, name) and g.rb.isBound(r):
-    return                                        # someone else's name: leave it be
+  if not g.mayDonate(name, home, pos): return
+  discard g.rb.takeBindingIf(home.r, name)
   # No `(kill name)`: the `(rebind …)` ends `name` in nifasm as well, and an explicit
   # kill would tell the peephole that the VALUE dies here (`deadAfter`). It does
   # not — it lives on under the temp's name — and the peephole then folded the
   # local's `(mov x 7)` into its first read and dropped the store this register
   # still needed (tests/nimony/sets/tsetbitops).
-  g.bindTemp(r, home.typ)
-  g.pickedRegs.incl r
-  result = regLoc(r, home.typ, isTemp = true)
-
-proc markDonateDone(g: var CodeGen; c: Cursor; dest: Location; pinned: bool) =
-  ## `emitValue(c)` returned. If the value is now COMPUTED — in a temp, in the
-  ## register the caller pinned, an immediate, a spill slot it was produced into —
-  ## every symbol under `c` has been read: nothing is left to read lazily later.
-  ## (A bare home, or a memory location, could still be read through.) Record the
-  ## mentions `donates` waits on that lie under `c`.
-  let done = case dest.kind
-             of InReg, InFReg: dest.isTemp or pinned
-             of Imm: true
-             of NamedStack: dest.spillTemp
-             else: false
-  if not done: return
-  let lo = cursorToPosition(g.buf[], c)
-  var i = lowerBound(g.plan.donateOthers, lo)
-  if i >= g.plan.donateOthers.len: return
-  var e = c; skip e
-  let hi = cursorToPosition(g.buf[], e)
-  while i < g.plan.donateOthers.len and g.plan.donateOthers[i] < hi:
-    g.donateDone.incl g.plan.donateOthers[i]
-    inc i
+  g.bindTemp(home.r, home.typ)
+  g.pickedRegs.incl home.r
+  result = regLoc(home.r, home.typ, isTemp = true)
 
 proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
 
@@ -3681,8 +3655,20 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
   # forces a fresh temp (copy-then-narrow, source intact).
+  # A conversion over a local read at its LAST use (`Plan.donates`) takes the
+  # local's register as its own temp (`takeDying`, at the read below) and
+  # re-represents the value there: nothing reads the local at its declared type
+  # afterwards, so none of the copy guards below applies (#3558). Only the
+  # narrowing one stays.
+  var root = inner
+  while root.kind == TagLit and root.exprKind in {CastC, ConvC}:
+    inc root; skip root                                  # past tag + target type
+  let rootDies = root.kind == Symbol and dest.kind in {Undef, NeedsReg, RegOrImm} and
+                 g.mayDonate(root.symId,
+                             g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)),
+                             cursorToPosition(g.buf[], root))
   block:
-    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and
+    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and not rootDies and
        dest.kind in {Undef, NeedsReg, RegOrImm}:
       # A cast CHAIN over a register-homed local (`int64(cast[int32](u))`): the
       # inner relabel threads the local's own home register up as its value,
@@ -3690,13 +3676,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       # operand cannot hit this — a home is normalized for its declared type,
       # so it `arrivesNormalized` — but a relabel changes the type without
       # changing the register. Re-represent in a temp.
-      var root = inner
-      while root.kind == TagLit and root.exprKind in {CastC, ConvC}:
-        inc root; skip root                              # past tag + target type
       if root.kind == Symbol and
          g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)).kind == InReg:
         g.forceRegDest(dest)
-    if inner.kind == Symbol and dest.kind in {Undef, NeedsReg, RegOrImm}:
+    if inner.kind == Symbol and not rootDies and dest.kind in {Undef, NeedsReg, RegOrImm}:
       # The same hazard one level down: `cast[int32](u)` over a register-homed
       # `u: uint32` keeps the width but changes the EXTENSION, and the tail
       # re-extends whatever register the value is in — `u`'s own. Only a pure
@@ -3712,7 +3695,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       var tgc = targetCur
       if sh.kind in {InReg, NamedStack} and slotOf(g.prog, tgc).size < sh.typ.size:
         g.forceRegDest(dest)
-      elif sh.kind == InReg and dest.kind in {Undef, NeedsReg, RegOrImm} and
+      elif sh.kind == InReg and not rootDies and dest.kind in {Undef, NeedsReg, RegOrImm} and
            (isPtrType(tc) or (not cursorIsNil(sh.typ.typ) and
                               isPtrType(resolveType(g.prog, sh.typ.typ)))):
         # A pointer-ness change over a register-homed local, with no destination
