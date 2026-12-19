@@ -19,7 +19,7 @@
 
 import std / envvars
 import std / syncio
-import std / [assertions, tables, sets, os, strutils, sequtils]
+import std / [assertions, tables, sets, os, strutils, sequtils, algorithm]
 import nifcore, nifcdecl, lengaa
 import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     stress, context, diag, typeutil, constdata,
@@ -710,7 +710,69 @@ proc emitLeafImm*(g: var CodeGen; dest: var Location; natural: Location) =
     g.emitStoreLoc(dest, s)
     g.giveBack s
 
+proc lhsMayDonate(g: CodeGen; c: Cursor): bool =
+  ## Is `c` a binary operation whose left operand is a symbol read that `donates`
+  ## lists? (Only a hint: `takeDying` decides at the read.)
+  if c.kind != TagLit or not binArithOp(c)[1]: return false
+  var cc = c
+  inc cc                                          # past the tag
+  skip cc                                         # the result type
+  result = cc.kind == Symbol and g.plan.donates.hasKey(cursorToPosition(g.buf[], cc))
+
+proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location =
+  ## The DONATION door: a read the plan marks as its variable's last (`donates`)
+  ## hands the home register to the consumer as its own temp. The name dies here
+  ## (a `(rebind)`, no machine code) and the consumer's `freeVal` releases
+  ## the register like any temp's, so every "the operand is a dead temp, compute in
+  ## place" choice downstream — the two-operand RMW, the in-place conversion —
+  ## applies to the local without knowing about it. Anything else returns `home`.
+  result = home
+  if g.plan.callerSaveActive.len > 0 or not g.plan.donates.hasKey(pos): return
+  let other = g.plan.donates.getOrQuit(pos)
+  if other >= 0 and other notin g.donateDone: return  # the other mention is still to be read
+  let r = home.r
+  if r in g.pickedRegs or g.plan.isSealed(r) or g.rb.isBoundTemp(r): return
+  if not g.rb.takeBindingIf(r, name) and g.rb.isBound(r):
+    return                                        # someone else's name: leave it be
+  # No `(kill name)`: the `(rebind …)` ends `name` in nifasm as well, and an explicit
+  # kill would tell the peephole that the VALUE dies here (`deadAfter`). It does
+  # not — it lives on under the temp's name — and the peephole then folded the
+  # local's `(mov x 7)` into its first read and dropped the store this register
+  # still needed (tests/nimony/sets/tsetbitops).
+  g.bindTemp(r, home.typ)
+  g.pickedRegs.incl r
+  result = regLoc(r, home.typ, isTemp = true)
+
+proc markDonateDone(g: var CodeGen; c: Cursor; dest: Location; pinned: bool) =
+  ## `emitValue(c)` returned. If the value is now COMPUTED — in a temp, in the
+  ## register the caller pinned, an immediate, a spill slot it was produced into —
+  ## every symbol under `c` has been read: nothing is left to read lazily later.
+  ## (A bare home, or a memory location, could still be read through.) Record the
+  ## mentions `donates` waits on that lie under `c`.
+  let done = case dest.kind
+             of InReg, InFReg: dest.isTemp or pinned
+             of Imm: true
+             of NamedStack: dest.spillTemp
+             else: false
+  if not done: return
+  let lo = cursorToPosition(g.buf[], c)
+  var i = lowerBound(g.plan.donateOthers, lo)
+  if i >= g.plan.donateOthers.len: return
+  var e = c; skip e
+  let hi = cursorToPosition(g.buf[], e)
+  while i < g.plan.donateOthers.len and g.plan.donateOthers[i] < hi:
+    g.donateDone.incl g.plan.donateOthers[i]
+    inc i
+
+proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
+
 proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
+  let pinned = dest.kind in {InReg, InFReg}
+  g.emitValueImpl(c, dest)
+  if c.kind == TagLit and g.plan.donateOthers.len > 0:
+    g.markDonateDone(c, dest, pinned)
+
+proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED decide-and-emit (vmgen dest threading): resolve `dest` — a
   ## constraint (dontCare / needsReg / regOrImm) or a fixed location — against
   ## `c`, emit the code that materializes the value there, and return the
@@ -748,9 +810,10 @@ proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     # caller's `freeVal` like any temp). A FIXED destination is served by the
     # very next instruction, so the cheaper unowned read is enough — and it
     # leaves the mirror alive for the reads after this one.
-    let symHome = g.plan.locationOfSym(c.symId, cursorToPosition(g.buf[], c))
-    let home = (if dest.kind in {Undef, NeedsReg, RegOrImm}: g.takeForwarded(symHome)
-                else: g.forwardOf(symHome))
+    let symHome = g.plan.locationOfSym(c.symId, pos)
+    let home = (if dest.kind notin {Undef, NeedsReg, RegOrImm}: g.forwardOf(symHome)
+                elif symHome.kind == InReg: g.takeDying(c.symId, symHome, pos)
+                else: g.takeForwarded(symHome))
     if home.kind != NoLoc:                        # a function-local: its (frozen) home
       g.resolveDest(dest, home)
       if dest.kind == NamedStack and dest.spillTemp:
@@ -915,6 +978,14 @@ proc prematAddrVal*(g: var CodeGen; c: Cursor) =
   ## `emitLvalue` (`resolveLvalVal`) and parked in the memo; thread it.
   let pos = cursorToPosition(g.buf[], c)
   var d = g.plan.planned(pos)
+  if d.kind == InReg and d.isTemp and not g.rb.isBoundTemp(d.r) and g.lhsMayDonate(c):
+    # The register reserved for a computed index is only a reservation: nothing is
+    # in it yet, and the consumer reads whatever `planAtEmitTime` records below.
+    # When the computation's left operand may donate its register (the byte index
+    # `(shr x 3)` of a set test), pinning the result to the reservation would cost
+    # the very copy donation saves — let the computation choose.
+    g.freeVal(d)
+    d = needsReg(d.typ)
   g.emitValue(c, d)
   g.plan.planAtEmitTime(pos, d)
   g.reloadMemBase(pos)

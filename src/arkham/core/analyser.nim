@@ -77,6 +77,14 @@ type
                                ## `freeAfter` crosses the range.
     lastUsePos*: int           ## PRECISE last-use position, tracked for ALL vars incl.
                                ## params (whose `freeAfter` is pinned to `high`).
+    lastUnit*: int             ## start of the statement of the latest mention (`stmtStart`)
+    lastUnitClobbers*: set[UnitClobber]  ## what that statement does to fixed registers
+    firstInUnit*: int          ## the FIRST mention in that statement; the last is
+                               ## `lastUsePos`. -1 when there are more than two, or the
+                               ## last use is a loop back-edge's extension. Otherwise
+                               ## whichever of the (one or two) the emitter reads LAST may
+                               ## give the register away (`Plan.donates`): textual order
+                               ## cannot say which, since leaf operands are read lazily.
     deathCallPos*: int         ## token position of the CALL NODE that textually encloses the
                                ## variable's LAST occurrence — the call that consumes the
                                ## value — or 0 when the last use is not inside a call, or the
@@ -98,6 +106,12 @@ type
                                ## the initializer (e.g. `let x = f(…)`) precedes the
                                ## birth, so it cannot clobber the value; 0 when no
                                ## initializer
+
+  UnitClobber* = enum
+    ## In the statement of a variable's last use, between a read and its consumer:
+    ucCall,       ## a returning call (`callPositions`): the volatile registers
+    ucDiv,        ## a div/mod: rdx (x86)
+    ucVarShift    ## a shift by a variable count: rcx (x86)
 
   InitClass* = enum
     ## What a local's DECL initializer is, after peeling value-preserving wrappers
@@ -195,7 +209,7 @@ type
                                ## outermost first. A use recorded while this is non-empty is a
                                ## use INSIDE a call — `openCalls[0]` is that call's position,
                                ## which is what `deathCallPos` records.
-    callPositions: seq[int]    ## token position of every call point (incl. tvar thunk
+    callPositions: seq[ClobberSite] ## every call point (incl. tvar thunk
                                ## accesses) — the points where caller-saved regs die. A
                                ## local may use `AllRegs` iff none of these fall in its
                                ## live interval. Recorded in source order; scanned linearly.
@@ -282,12 +296,18 @@ template iterStmts(c: var Context; n: var Cursor; body: untyped) =
   ## what keeps `freeAfter` measured at the variable's *scope* level: a use after a
   ## sibling `(stmts)` has closed is legal (a `stmts` does not bound lifetime) and
   ## is handled correctly, instead of indexing a popped frame.
+  let oldStart = c.stmtStart[c.stmtStart.len - 1]
+  let oldEnd = c.stmtEnd[c.stmtEnd.len - 1]
   n.into:
     while n.hasMore:
       var e = n; skip e                   # end position of this child statement
       c.stmtStart[c.stmtStart.len - 1] = posOf(c, n)
       c.stmtEnd[c.stmtEnd.len - 1] = posOf(c, e)
       body
+  # A nested list (an arm, a loop body) is over: what follows it — an `elif`
+  # condition, an `else` that is not a list — belongs to the ENCLOSING statement.
+  c.stmtStart[c.stmtStart.len - 1] = oldStart
+  c.stmtEnd[c.stmtEnd.len - 1] = oldEnd
 
 template scopeFrame(c: var Context; body: untyped) =
   ## Push the `stmtEnd` frame for a variable scope (a `scope`, or the proc body) —
@@ -493,7 +513,7 @@ proc analyseMemInstr(c: var Context; n: var Cursor) =
   ## address-taken.
   let op = c.memCallees.getOrDefault(sub(n).symId, NoIntrinsicOp)
   let nLoc = memLocOperands(op)
-  c.callPositions.add posOf(c, n)
+  c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
   if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
   var probe = n
   probe.into:
@@ -555,6 +575,13 @@ proc analyse(c: var Context; n: var Cursor) =
       if hi >= e.freeAfter:
         e.deathCallPos = if not loopExtended and c.openCalls.len > 0: c.openCalls[0] else: 0
       e.freeAfter = max(e.freeAfter, hi)
+      if c.stmtStart.len > 0:                # the mentions in the statement of the last one
+        let u = c.stmtStart[^1]
+        if e.lastUnit != u:
+          e.lastUnit = u
+          e.firstInUnit = if loopExtended: -1 else: posOf(c, n)
+        elif loopExtended or e.lastUsePos != e.firstInUnit:
+          e.firstInUnit = -1                 # a third mention, or carried by a loop
       e.lastUsePos = max(e.lastUsePos, hi)   # tracked even for params (freeAfter pinned to high)
       if c.completedCalls > 0: e.usedAfterCall = true  # used after a call returned → must survive it
       # Record a PARAM read against every enclosing loop: if that loop turns out to
@@ -569,7 +596,7 @@ proc analyse(c: var Context; n: var Cursor) =
       # A thread-local access lowers to the TLV thunk call (clobbers x0/lr), so
       # treat it like a call point: locals live across it must avoid the volatile
       # argument registers.
-      c.callPositions.add posOf(c, n)
+      c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
       if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
       inc c.completedCalls              # the thunk call clobbers the arg regs here and now
     elif vn in c.gvars:
@@ -722,7 +749,7 @@ proc analyse(c: var Context; n: var Cursor) =
         c.sawNoReturnCall = true
         c.noReturnPositions.add posOf(c, n)
       else:
-        c.callPositions.add posOf(c, n)
+        c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
         if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
       # ArgResident safety walk (peek only; the real accounting is analyseChildren below).
       # A param P may stay in its arg register across its consuming call only if that call
@@ -909,7 +936,8 @@ when defined(arkhamPeakLive):
     # <= 5, splitting removes EVERY spill (each var uses a volatile between calls, only the
     # <=5 spanning any one call need callee-saved). This is the number the fix must beat.
     var acrossPeak = 0; var acrossCall = 0
-    for cp in c.callPositions:
+    for site in c.callPositions:
+      let cp = site.pos
       var cnt = 0
       for iv in ivs:
         if iv.lo < cp and cp < iv.hi: inc cnt    # strictly spans the call → live across it
@@ -946,8 +974,15 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
     skip n                              # pragmas
     scopeFrame(c):                      # the proc-body scope frame (its `stmts`
       iterStmts(c, n): analyse(c, n)    # shares it rather than pushing its own)
+  block:                                # `lastUnitClobbers`, from the clobber sites
+    var byStmt = initTable[int, set[UnitClobber]]()
+    for s in c.callPositions: byStmt.mgetOrPut(s.stmtStart, {}).incl ucCall
+    for s in c.divPositions: byStmt.mgetOrPut(s.stmtStart, {}).incl ucDiv
+    for s in c.shiftPositions: byStmt.mgetOrPut(s.stmtStart, {}).incl ucVarShift
+    for name, vi in mpairs c.res.vars:
+      if vi.firstInUnit > 0: vi.lastUnitClobbers = byStmt.getOrDefault(vi.lastUnit)
   c.res.hasCall = c.callPositions.len > 0 or c.sawNoReturnCall
-  c.res.callPositions = c.callPositions
+  for s in c.callPositions: c.res.callPositions.add s.pos
   # Grant `AllRegs` (volatile/caller-saved eligible) to every local whose live
   # interval `(liveStart, freeAfter]` contains no call point. Loop-body locals
   # need no special span: their lifetime is per-iteration, and an OUTSIDE-
@@ -1009,7 +1044,8 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
     # nifbench itself: -0.69 % instructions retired on `walk`, -0.55 % over the whole
     # suite, checksum unchanged. x86-64 emission is byte-identical — see `getSym`.
     var onlyDeathCall = vi.deathCallPos > 0 and not deathPointOff
-    for p in c.callPositions:
+    for site in c.callPositions:
+      let p = site.pos
       if p > lo and p <= hi:
         crossesCall = true
         if p != vi.deathCallPos:
@@ -1130,7 +1166,8 @@ proc analyseProc*(buf: var TokenBuf; procDecl: Cursor;
       inc nLocals
       if AllRegs notin vi.props and vi.initEndPos > 0:
         var crosses = false
-        for p in c.callPositions:
+        for site in c.callPositions:
+          let p = site.pos
           if p >= vi.initEndPos and p <= vi.freeAfter: (crosses = true; break)
         if not crosses: inc nBirthFlip
       if vi.defs == 1:
