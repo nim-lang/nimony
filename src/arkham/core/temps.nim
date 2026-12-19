@@ -43,9 +43,13 @@ proc regHoldsHome*(g: var CodeGen; r: Reg): bool =
   r in g.plan.homeRegs
 
 proc fregHoldsHome(g: var CodeGen; f: FReg): bool =
-  ## The SIMD twin of `regHoldsHome`.
-  if g.plan.homesDirty: rebuildHomes(g.plan)
-  f in g.plan.homeFRegs
+  ## Is a named float/vector local LIVE in `f` at the current statement? Unlike
+  ## the GPR side's whole-proc `homeFRegs` union, this asks the plan's interval
+  ## table: a register that homed a local whose `freeAfter` has passed is free
+  ## scratch again. The emitter binds a register local for its whole lexical
+  ## scope, so `rb` alone would keep every dead vector temp blocked until the
+  ## enclosing scope closes; the plan's `freeAfter` is the authority on death.
+  g.plan.fregHoldsLiveHome(f, g.curStmtPos)
 
 when not defined(arkhamNoNarrowHomes):
   let nhRegs = getEnv("ARKHAM_NH_REGS", "*")
@@ -250,11 +254,16 @@ proc tempPoolDry*(g: var CodeGen): bool =
 
 proc pickFTempReg*(g: var CodeGen): FReg =
   ## The SIMD twin of `pickTempReg`: volatile float pool first, then the
-  ## callee-saved float pool (empty on x86-64 SysV).
+  ## callee-saved float pool (empty on x86-64 SysV). A named local's lexical
+  ## `rb` binding may still be present after its `freeAfter` has passed (the
+  ## emitter only kills scope locals at scope exit), so the live-home question
+  ## is `fregHoldsHome`'s interval lookup, not `boundFName == NoSymId`. Taking a
+  ## dead owner's register is safe: its consumer binds it as a temp (`bindFTmp`
+  ## emits a rebind, which ends the old binding) and the plan proves no later use
+  ## of the dead local exists.
   for i in 0 ..< g.md.floatTempRegs.len:
     let f = g.md.floatTempRegs[i]
     if f notin g.pickedFRegs and not g.rb.isSealedF(f) and
-       (g.rb.boundFName(f) == NoSymId or g.rb.isFMirror(f)) and
        not g.rb.isBoundFTmp(f) and not g.fregHoldsHome(f):
       if f in g.md.floatCalleeSavedSet: g.plan.usedCalleeF.incl f
       return f

@@ -1,0 +1,40 @@
+(.nif27)
+(.indexat 0                )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :vdupy.vec.
+  (params
+   (param :x.0 .
+    (f 64))
+   (param :bits.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vdupy")).)
+ (proc :vaddvy.vec.
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :bits.0 .
+    (i 64)))
+  (f 64)
+  (pragmas
+   (instruction "vaddvy")).)
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :v.0 .
+    (f 256)
+    (instr vdupy.vec. 1.0 32))
+   (asgn v.0 (instr vaddvy.vec. v.0 32))
+   (call exit.0 (conv (i 32) 0)))))
+(.index)

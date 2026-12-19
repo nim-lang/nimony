@@ -180,6 +180,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   let nrvoSym = if g.retIndirect and g.retAggrSym != NoTypeSym and
                    not nrvoDisabled: nrvoLocal(info.decl)
                 else: NoSymId
+  g.curStmtPos = 0
   g.plan = allocateProc(g.buf[], info.decl, an, g.prog, x64MachineA, g.entryMd,
                         g.typeCtx, preseal, nrvo = (nrvoSym, RBX))
   g.curProcName = g.spelling(info.asmName)

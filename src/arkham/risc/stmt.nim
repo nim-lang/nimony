@@ -146,6 +146,7 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return
+  withStmtPos(g, c)
   # Tail position, as the x64 twin tracks it. `TailStmt` is "falls THROUGH to the
   # epilogue" and travels only to the last child of a straight-line `stmts`/`scope`;
   # `TailPos` is the weaker "control LEAVES the proc after this" and travels through
@@ -257,19 +258,25 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           cc.into:
             while cc.hasMore:
               if cc.kind == TagLit and cc.stmtKind == ContinueS:
-                # the flags the back-edge reads
-                zeroReg = NoReg
-                if not isFloat and ek in {EqC, NeqC} and a.kind == Symbol and
-                   b.kind == IntLit and b.intVal == 0:
-                  # `x == 0` / `x != 0`: the back edge can test the register
-                  # itself (`cbz`/`cbnz`), no compare and no flags involved.
-                  let h = g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a))
-                  if h.kind == InReg:
-                    zeroReg = h.r
-                    tag = (if (ek == NeqC) == whenTrue: CbnzA64 else: CbzA64)
-                if zeroReg == NoReg:
-                  tag = (if isFloat: g.emitFloatCmp(a, b, ek, whenTrue)
-                         else: g.emitScalarCmp(a, b, ek, whenTrue))
+                # The condition's operands are emitted here rather than through
+                # `genStmt`, so update the statement position ourselves. Locals
+                # declared in the loop body are live here and must stay protected
+                # from SIMD temp reuse (`fregHoldsLiveHome`).
+                block:
+                  withStmtPos(g, cc)
+                  # the flags the back-edge reads
+                  zeroReg = NoReg
+                  if not isFloat and ek in {EqC, NeqC} and a.kind == Symbol and
+                     b.kind == IntLit and b.intVal == 0:
+                    # `x == 0` / `x != 0`: the back edge can test the register
+                    # itself (`cbz`/`cbnz`), no compare and no flags involved.
+                    let h = g.plan.locationOfSym(a.symId, cursorToPosition(g.buf[], a))
+                    if h.kind == InReg:
+                      zeroReg = h.r
+                      tag = (if (ek == NeqC) == whenTrue: CbnzA64 else: CbzA64)
+                  if zeroReg == NoReg:
+                    tag = (if isFloat: g.emitFloatCmp(a, b, ek, whenTrue)
+                           else: g.emitScalarCmp(a, b, ek, whenTrue))
               else:
                 g.genStmt(cc)
               skip cc

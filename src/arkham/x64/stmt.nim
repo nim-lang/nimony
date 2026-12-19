@@ -308,6 +308,7 @@ let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return                 # an empty statement (e.g. `(stmts .)`)
+  withStmtPos(g, c)
   # `flags` is OUR tail position; children get whatever `listFlags`/`armFlags` says
   # travels to them, which for every nested compound is nothing at all — so a
   # mid-body `ret` still jumps.
@@ -479,12 +480,18 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           cc.into:
             while cc.hasMore:
               if cc.kind == TagLit and cc.stmtKind == ContinueS:
-                # the flags the back-edge reads
-                if isFloat:
-                  var exitUsed = false
-                  tag = g.emitFloatCmp(a, b, ek, whenTrue, lEnd, exitUsed)
-                else:
-                  tag = g.emitScalarCmp(a, b, ek, whenTrue)
+                # The condition's operands are emitted here rather than through
+                # `genStmt`, so update the statement position ourselves. Locals
+                # declared in the loop body are live here and must stay protected
+                # from SIMD temp reuse (`fregHoldsLiveHome`).
+                block:
+                  withStmtPos(g, cc)
+                  # the flags the back-edge reads
+                  if isFloat:
+                    var exitUsed = false
+                    tag = g.emitFloatCmp(a, b, ek, whenTrue, lEnd, exitUsed)
+                  else:
+                    tag = g.emitScalarCmp(a, b, ek, whenTrue)
               else:
                 g.genStmt(cc)
               skip cc

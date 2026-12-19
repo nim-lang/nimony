@@ -142,6 +142,18 @@ type
                                       ## per local, so `locationOfSym` falls through to
                                       ## `symPos`/`locs` below and answers the same
                                       ## everywhere. The split-range allocator fills this.
+    liveRanges*: Table[SymId, tuple[lo, hi: int]]
+                                      ## local/param → its coarse [liveStart, freeAfter]
+                                      ## interval in token positions, copied from the
+                                      ## analyser. Phase B asks this instead of treating a
+                                      ## register homed ANYWHERE in the proc as occupied
+                                      ## forever: a register home is only unavailable while
+                                      ## its owner's interval contains the current statement.
+    fRegHomes*: Table[FReg, seq[SymId]]
+                                      ## SIMD register → symbols whose settled home is in it
+                                      ## (built once after planning). Narrows the liveness
+                                      ## query in `fregHoldsLiveHome` to the owners of one
+                                      ## register instead of scanning every local.
     symPos*: Table[SymId, int]        ## local/param symbol → its def position. This IS the
                                       ## local→cursor-pos mapping: every local read resolves
                                       ## through `locs[symPos[name]]` (the emitter late-binds via
@@ -343,6 +355,21 @@ proc rebuildHomes*(plan: var Plan) =
 proc posOf(b: Builder; c: Cursor): int {.inline.} =
   cursorToPosition(b.buf[], c)
 
+proc fregHoldsLiveHome*(plan: Plan; f: FReg; pos: int): bool =
+  ## Is SIMD register `f` the home of a named local/param that is live at the
+  ## current statement position `pos`? `liveRanges` is the allocator's coarse
+  ## interval (lo = declaration, hi = `freeAfter`, loop-extended for outside
+  ## declarations; params span the whole proc). A register whose only owners have
+  ## already died is free for an expression temp even though `homeFRegs` (the
+  ## whole-proc union) still contains it.
+  if plan.fRegHomes.len == 0: return false
+  let homes = plan.fRegHomes.getOrDefault(f)
+  for name in homes:
+    let lr = plan.liveRanges.getOrDefault(name, (lo: 0, hi: high(int)))
+    if lr.lo <= pos and pos <= lr.hi:
+      return true
+  result = false
+
 proc homeOf(b: Builder; name: SymId): Location {.inline.} =
   ## The planner-side twin of `homeOfSym`: resolve a name to its position, then ask
   ## the plan. Not "look up a name in a name table" — the name table holds POSITIONS
@@ -472,9 +499,10 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
       # which a caller-saved register is safe to hand to a local — so the
       # volatile pool can be lent out here and only here. It is NOT recorded in
       # `usedCalleeF`: a caller-saved register needs no prologue save. The
-      # emitter's own float scratch shrinks by one per vector local; when it
-      # runs dry the vector rows fail loudly ("out of SIMD registers") rather
-      # than miscompiling.
+      # emitter's own float scratch shrinks by one per LIVE vector local; once
+      # its interval ends the emitter may reuse the register (`fregHoldsHome`
+      # asks the plan's live ranges), and while all are live an exhausted pool
+      # fails loudly ("out of SIMD registers") rather than miscompiling.
       f = takeFReg(b.freeVolF, b.md.floatTempRegs)
       if f != NoFReg: return fregLoc(f, slot)
     if AllRegs in props and slot.size <= 8:
@@ -489,8 +517,8 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
       # The scratch pool is seven wide on SysV and an expression peaks at two
       # or three; a float-heavy leaf (a ray-sphere test) otherwise spilled its
       # seventh local to the stack and reloaded it on every use while half the
-      # pool sat idle. `pickFTempReg` already skips a register that homes a
-      # local (`fregHoldsHome`), so lending one out needs no emitter change.
+      # pool sat idle. `pickFTempReg` already skips a register while it homes a
+      # live local (`fregHoldsHome`), so lending one out needs no emitter change.
       # Only where there is no callee-saved float pool to take first (SysV x64):
       # the RISC emitter stages every spilled float result through its one
       # bridge (v31), which is not re-entrant, so a scratch pool shrunk by
@@ -1641,8 +1669,10 @@ proc floatRegsNeeded(b: Builder; n: Cursor): int =
 proc floatStagingCapacity(b: var Builder): int =
   ## The float registers a nest can occupy at once: the scratch pool and the
   ## argument registers the emitter may stage through, minus every register that
-  ## homes a local ANYWHERE in the proc (both picks are flow-insensitive, see
-  ## `fregHoldsHome` and `regHoldsLiveFLoc`), plus the reserved staging bridge.
+  ## homes a local ANYWHERE in the proc, plus the reserved staging bridge. This
+  ## stays the conservative whole-proc count for settling borrowed locals: the
+  ## emitter's temp pick is liveness-aware, but float staging still reserves a
+  ## register homed anywhere (`regHoldsLiveFLoc`).
   rebuildHomes(b.plan)
   result = 1
   for f in b.md.floatTempRegs:
@@ -1699,7 +1729,11 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
   let procEnd = cursorToPosition(buf, procEndCur)
   b.plan = Plan(locs: initLocSpan(procStart, procEnd - procStart),
                   aux: initTable[int, ExprAux](),
+                  liveRanges: initTable[SymId, tuple[lo, hi: int]](),
+                  fRegHomes: initTable[FReg, seq[SymId]](),
                   symPos: initTable[SymId, int](), gpReg: NoReg)
+  for name, vi in an.vars:
+    b.plan.liveRanges[name] = (lo: vi.liveStart, hi: vi.freeAfter)
   b.plan.sealed = presealed
   b.plan.nrvoSym = nrvo.sym
   b.plan.nrvoReg = nrvo.reg
@@ -1803,6 +1837,13 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
         b.plan.homeRegs.incl r                  # reserved for the body (see `rebuildHomes`)
         break
   result = ensureMove b.plan
+  # Index the settled SIMD homes by register once, after every demote/settle has
+  # run. Phase B's `fregHoldsLiveHome` then tests only the owners of the register
+  # it is considering instead of walking all locals on every temp pick.
+  for name, spos in result.symPos:
+    let loc = result.planned(spos)
+    if loc.kind == InFReg:
+      result.fRegHomes.mgetOrPut(loc.f, @[]).add name
 
 # ── lookup API (used by codegen) ────────────────────────────────────────────
 #

@@ -920,6 +920,25 @@ proc arkhamFlagFuseTests() =
     quit "FAILURE downcount: a compare is still emitted\n" & text
   echo "1 / 1 arkham zero-branch checks successful"
 
+proc arkhamVecAliasTest() =
+  ## `tests/native/arkham_vec/vaddvy_alias.c.nif`: a 256-bit `vaddvy` whose scalar
+  ## destination is also its ymm source must preserve both 128-bit halves before
+  ## `vextractf128`; a 128-bit copy would silently reduce only the low half.
+  ## Codegen-only: the emitted AVX2 program is not run on every host.
+  let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
+  createDir workDir
+  let asmNif = workDir / "vaddvy_alias.asm.nif"
+  exec quoteShell(arkham) & " -a:x64 -o:" & quoteShell(asmNif) & " " &
+       quoteShell("tests" / "native" / "arkham_vec" / "vaddvy_alias.c.nif")
+  let text = readFile(asmNif)
+  let extractAt = text.find("(vextractf128")
+  if extractAt < 0:
+    quit "FAILURE vaddvy alias: no vextractf128 emitted\n" & text
+  if "(vmovups " notin text[0 ..< extractAt]:
+    quit "FAILURE vaddvy alias: source overwrite did not preserve 256 bits\n" & text
+  echo "1 / 1 arkham vector alias-lowering checks successful"
+
 proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
                  runner = ""; label = "") =
   ## Each `tests/native/arkham/*.c.nif` is hand-written Leng: arkham generates asm-NIF,
@@ -1046,6 +1065,12 @@ const arkhamStressKnown: seq[string] = @[
   # goes away when a vector local can spill (which needs memory-operand forms of
   # the SSE rows) or when the pool is not artificially squeezed.
   "a64_vec_instr",
+  # A 128-bit vector local declared in a rotated loop body and reduced in the
+  # trailing `continue` condition: k=2 leaves too few float temp registers for
+  # the live local plus the comparison's temporaries. Fails loudly, never
+  # miscompiles; unstressed the fixture checks the statement-position liveness
+  # fix.
+  "loop_continue_live",
   # (`aggr_arg_parked` and `aggr_arg_parked_manual` sat here for "`takeHeld`
   # with `canSpill = false` asserts instead of evicting a live local". A call
   # argument's park is now `takeParked` — callee-saved, pool temp outside the
@@ -3140,6 +3165,7 @@ when defined(linux):
   # Codegen-only like the rejections above: asserts the flag fold FIRED, which
   # the downcount run's exit code cannot show.
   arkhamFlagFuseTests()
+  arkhamVecAliasTest()
 
 when defined(linux) and defined(amd64):
   # The debug-info check runs on the x86-64 host binaries `arkhamTests` just

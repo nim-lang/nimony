@@ -388,6 +388,11 @@ type
                                              ## or typing assert names nothing actionable; this
                                              ## pins it to one routine (same reason nifasm's
                                              ## `error` reports `in proc …`).
+    curStmtPos*: int                         ## token position of the statement currently being
+                                             ## emitted (genStmt updates/restores it around
+                                             ## children). Phase B asks `Plan.fregHoldsLiveHome`
+                                             ## with this to tell a live local home from a dead
+                                             ## one whose register is scratchable again.
     rawHomeRegs*: set[Reg]                   ## x64: the registers hosting a home that the
                                              ## `rb` binding table CANNOT see — a param whose
                                              ## home is written as a RAW `(reg)` and read back
@@ -518,6 +523,15 @@ type
                                               ## is what makes reading them anywhere else an error
                                               ## instead of a value that depends on which registers
                                               ## the body happened to pin.
+
+template withStmtPos*(g: var CodeGen; c: Cursor) =
+  ## Emit the rest of the enclosing scope with `g.curStmtPos` set to `c`'s
+  ## token position, restoring the previous position when that scope exits
+  ## (including early returns). Like `bridgeStep`, the template deliberately has
+  ## no body: callers place it at the top of the scope it should cover.
+  let savedStmtPos = g.curStmtPos
+  g.curStmtPos = cursorToPosition(g.buf[], c)
+  defer: g.curStmtPos = savedStmtPos
 
 proc resetPlan*(cf: var CondFusion) {.inline.} =
   ## Drop the previous proc's fusion PLAN, ahead of `scanCondFusions` deciding this

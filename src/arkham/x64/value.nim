@@ -5121,26 +5121,55 @@ when declared(FldrqOp):
       if fv.isTemp and fv.f != dest.f: g.unbindFTmp(fv.f)
     of VaddvyOp:
       # Fold the upper 128 bits onto the lower (`vextractf128` + `addp*`), then
-      # the 128-bit horizontal add. The `addp*` is the legacy encoding on
-      # purpose: it reads only the low half of the source, which is exactly
-      # the half wanted.
+      # the 128-bit horizontal add. Extract straight into the destination
+      # (write-only until the scalar sum is ready) so only the final lane sum
+      # needs a scratch xmm.
       let bits = g.vecLaneBits(argCurs[1])
       let srcF = g.vecHomeF(argCurs[0])
-      var hi = g.takeFTmp(Vec128Slot)
-      if hi.kind == NamedStack:
-        lengError c, "out of SIMD registers for a vaddvy result"
-      if hi.isTemp and not g.rb.isBoundFTmp(hi.f): g.bindFTmp(hi.f)
+      g.vecTakeDest(c, dest, AsmSlot(cls: AFloat, size: bits div 8, align: bits div 8))
+      var workSrc = srcF
+      var tmp = dontCare
+      if dest.f == srcF:
+        # Preserve the full 256-bit source through the extract; the same temp
+        # is reused for the horizontal add below. A 128-bit vecMove would lose
+        # the upper half before `vextractf128`.
+        tmp = g.takeFTmp(Vec256Slot)
+        if tmp.kind == NamedStack:
+          lengError c, "out of SIMD registers for a vaddvy result"
+        if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f)
+        g.ab.tree VmovupsX64:
+          g.emFReg tmp.f
+          g.emFReg srcF
+        workSrc = tmp.f
       g.ab.tree Vextractf128X64:
-        g.emFReg hi.f
-        g.emFReg srcF
+        g.emFReg dest.f
+        g.emFReg workSrc
         g.ab.intLit 1
       g.ab.tree (if bits == 32: AddpsX64 else: AddpdX64):
-        g.emFReg hi.f
-        g.emFReg srcF
-      g.vecTakeDest(c, dest, AsmSlot(cls: AFloat, size: bits div 8, align: bits div 8))
-      g.vecHsum128(c, dest.f, hi.f, bits)
-      if hi.isTemp: g.unbindFTmp(hi.f)
-      g.freeVal(hi)
+        g.emFReg dest.f
+        g.emFReg workSrc
+      if tmp.kind == Undef:
+        tmp = g.takeFTmp(Vec128Slot)
+        if tmp.kind == NamedStack:
+          lengError c, "out of SIMD registers for a vaddvy result"
+        if tmp.isTemp and not g.rb.isBoundFTmp(tmp.f): g.bindFTmp(tmp.f)
+      g.vecMove(tmp.f, dest.f)
+      g.vecShuf(tmp.f, 0xEE)
+      if bits == 64:
+        g.ab.tree AddsdX64:
+          g.emFReg dest.f
+          g.emFReg tmp.f
+      else:
+        g.ab.tree AddpsX64:
+          g.emFReg tmp.f
+          g.emFReg dest.f
+        g.vecMove(dest.f, tmp.f)
+        g.vecShuf(tmp.f, 0x55)
+        g.ab.tree AddssX64:
+          g.emFReg dest.f
+          g.emFReg tmp.f
+      if tmp.isTemp: g.unbindFTmp(tmp.f)
+      g.freeVal(tmp)
     of VzeroupperOp:
       g.ab.tree VzeroupperX64:
         discard

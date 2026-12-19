@@ -1,0 +1,53 @@
+(.nif27)
+(.indexat 0                )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :vdup.vec.
+  (params
+   (param :x.0 .
+    (f 64))
+   (param :bits.0 .
+    (i 64)))
+  (f 128)
+  (pragmas
+   (instruction "vdup")).)
+ (proc :vaddv.vec.
+  (params
+   (param :a.0 .
+    (f 128))
+   (param :bits.0 .
+    (i 64)))
+  (f 64)
+  (pragmas
+   (instruction "vaddv")).)
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :i.0 .
+    (i 64)3)
+   (var :sum.0 .
+    (f 64)0.0)
+   (loop
+    (stmts
+     (var :v.0 .
+      (f 128)
+      (instr vdup.vec. (conv (f 64)i.0) 64))
+     (asgn sum.0
+      (add (f 64)sum.0
+       (instr vaddv.vec. v.0 64)))
+     (asgn i.0
+      (sub (i 64)i.0 1))
+     (continue
+      (lt 0.0 (instr vaddv.vec. v.0 64)))))
+   (call exit.0
+    (conv (i 32)sum.0)))))
+(.index)
