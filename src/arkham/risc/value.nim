@@ -3381,24 +3381,21 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
   # forces a fresh temp (copy-then-narrow, source intact).
+  # Planned into the dying operand's own register: none of the guards below
+  # applies, as nothing reads the local at its declared type afterwards.
+  let inPlace = g.plan.castInOperandHome(g.buf[], c)
   block:
-    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and
+    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and not inPlace and
        dest.kind in {Undef, NeedsReg, RegOrImm}:
       # A cast CHAIN over a register-homed local: see the x64 twin. The inner
       # relabel threads the local's home up, and the extend would rewrite it.
       var root = inner
       while root.kind == TagLit and root.exprKind in {CastC, ConvC}:
         inc root; skip root                              # past tag + target type
-      if root.kind == Symbol and not g.plan.diesAt(root.symId, cursorToPosition(g.buf[], root)) and
+      if root.kind == Symbol and
          g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)).kind == InReg:
         g.forceRegDest(dest)
-    # Every guard here protects a LATER read of the local at its declared type.
-    # At the local's last use there is none: its home register is as free as a
-    # temp's, so the re-representation may happen in it (`int(c)` for a dying
-    # `c: char` relabels `c`'s register instead of copying it — #3558).
-    let innerDies = inner.kind == Symbol and
-                    g.plan.diesAt(inner.symId, cursorToPosition(g.buf[], inner))
-    if inner.kind == Symbol and not innerDies and dest.kind in {Undef, NeedsReg, RegOrImm}:
+    if inner.kind == Symbol and not inPlace and dest.kind in {Undef, NeedsReg, RegOrImm}:
       # The same hazard one level down: `cast[int32](u)` over a register-homed
       # `u: uint32` keeps the width but changes the EXTENSION, and the tail
       # re-extends whatever register the value is in — `u`'s own. Only a pure
@@ -3414,7 +3411,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       var tgc = targetCur
       if sh.kind in {InReg, NamedStack} and slotOf(g.prog, tgc).size < sh.typ.size:
         g.forceRegDest(dest)
-      elif sh.kind == InReg and not innerDies and dest.kind in {Undef, NeedsReg, RegOrImm} and
+      elif sh.kind == InReg and not inPlace and dest.kind in {Undef, NeedsReg, RegOrImm} and
            (isPtrType(tc) or g.slotIsPointer(sh.typ)):
         # A pointer-ness change over a register-homed local, with no destination
         # of our own: without a temp the value would be threaded up in the
