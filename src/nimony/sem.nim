@@ -1840,7 +1840,13 @@ proc semTypeExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: 
       var buf = createTokenBuf(4)
       buf.addSubtree typeValueExpr(emitted)
       dest.replace cursorAt(buf, 0), start
-  exprToType c, dest, it.typ, start, context, info
+  # A plugin can fail while producing the expression used as a type. In that
+  # case semExpr has already emitted its `(err ...)` node, but the fallback
+  # expression type may still be `auto`; converting that type would replace
+  # the plugin's diagnostic with the misleading "not a type".
+  let emitted = cursorAt(dest, start)
+  if not (emitted.isTagLit and emitted.cursorTagId == nifpools.ErrT):
+    exprToType c, dest, it.typ, start, context, info
   swap c.phase, phase
 
 proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo; start: int; context: TypeDeclContext) =
