@@ -732,10 +732,15 @@ proc pluginCompileCmd(config: NifConfig; cacheDir: string): string =
   # a leaf of the build graph. Without this, a plugin whose source imports the
   # module declaring it (`lib/std/deps/smartcli.nim` imports `std/smartcli`)
   # would need itself built first, and the nested builds never bottom out.
+  #
+  # `hostBuildArgs`: a plugin is a host program, built with the native backend
+  # where the host has one, as a macro plugin is. Every plugin build generates
+  # code for the stdlib modules it uses again; the C backend's `cc` made that
+  # 3-4s of CPU a plugin, arkham makes it under one.
   let nimonyExe = findTool("nimony")
   let pluginDir = pluginLibDir()
   let srcLibPath = nimonyDir() / "src" / "lib"
-  result = quoteShell(nimonyExe) & HostBuildArg &
+  result = quoteShell(nimonyExe) & hostBuildArgs() &
     " --nimcache:" & quoteShell(cacheDir) &
     " --silentmake" &
     " -d:nimonyPlugin" &
