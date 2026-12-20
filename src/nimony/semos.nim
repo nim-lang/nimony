@@ -22,7 +22,7 @@ from ".." / lib / nifcoreparse import parse
 from ".." / lib / nifcore import nil
 from ".." / lib / bif import storeToString, isBifFile, UnusedNameTag, DependencyTag
 
-import nimony_model, symtabs, builtintypes, decls, asthelpers,
+import nimony_model, symtabs, builtintypes, decls, asthelpers, pluginserver,
   programs, sigmatch, magics, reporters, nifconfig,
   semdata
 
@@ -1044,12 +1044,18 @@ proc memoIsStale(outputFile: string; deps: seq[string]): bool =
     if not vfsExists(d) or vfsMtime(d) > written:
       result = true
 
-proc execPlugin(pluginExe, inputFile, outputFile, inputFileB: string) =
+proc execPlugin(c: var SemContext; pluginExe, inputFile, outputFile, inputFileB: string) =
+  ## Through the plugin's fork server when it has one, else a process per call.
+  ## Either way a failure reads as the command line that would rerun it.
   var cmd = quoteShell(pluginExe) & " " & quoteShell(inputFile) & " " & quoteShell(outputFile)
   if inputFileB.len > 0:
     cmd &= " "
     cmd &= quoteShell(inputFileB)
-  exec cmd
+  var code = 0
+  if serve(c.g.pluginServers, pluginExe, inputFile, outputFile, inputFileB, code):
+    if code != 0: quit("FAILURE: " & cmd)
+  else:
+    exec cmd
 
 proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
                 pluginName: string; input: var TokenBuf;
@@ -1090,10 +1096,10 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
 
   let typesFile = if pluginAdditionalInput.len > 0: inputFileB else: ""
   if needsRecompile(pluginExe, outputFile):
-    execPlugin pluginExe, inputFile, outputFile, typesFile
+    execPlugin c, pluginExe, inputFile, outputFile, typesFile
   var output = loadPluginOutput(outputFile, info)
   if memoIsStale(outputFile, output.deps):
-    execPlugin pluginExe, inputFile, outputFile, typesFile
+    execPlugin c, pluginExe, inputFile, outputFile, typesFile
     output = loadPluginOutput(outputFile, info)
   for d in output.deps:
     recordFileDep c, d

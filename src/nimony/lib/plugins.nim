@@ -12,6 +12,8 @@
 {.feature: "assumeSync".}  # compiler-internal globals; single threaded
 
 import std / [assertions, hashes, syncio, cmdline, os]
+when defined(posix):
+  import std / posix / posix
 import ".." / ".." / "lib" / nifcore except symId, `$`, addSymUse, addSymDef
 import ".." / ".." / "lib" / nifcoreparse except symId, `$`, addSymUse, addSymDef
 from ".." / ".." / "lib" / bif import isBifFile, load, store, UnusedNameTag, DependencyTag
@@ -1028,6 +1030,85 @@ template peek*(t: var Replacer; body: untyped) =
 
 # ── Entry points ──────────────────────────────────────────────────────────
 
+# ── Fork server ──────────────────────────────────────────────────────────
+#
+# `<plugin> --serve` is how the compiler runs a plugin many times for the
+# price of one launch (`src/nimony/pluginserver.nim` has the protocol). The
+# server stops in this module's initialization and forks a child per request;
+# the child returns from it with `servedArgs` set and runs the plugin body as
+# a fresh process would, against the request's files instead of `paramStr`.
+
+var servedArgs: seq[string] = @[] ## a served child's `<in> <out> [<types>]`
+
+proc pluginArg(i: int): string =
+  ## `paramStr(i)` of the plugin protocol, served or exec'd.
+  if servedArgs.len == 0:
+    result = paramStr(i)
+  elif i >= 1 and i <= servedArgs.len:
+    result = servedArgs[i-1]
+  else:
+    result = ""
+
+when defined(posix):
+  const
+    ServeFlag = "--serve"
+    ServerReplyFd = cint 3
+
+  proc writeAllFd(fd: cint; s: string) =
+    var s = s
+    let bytes = cast[ptr UncheckedArray[char]](s.toCString)
+    var i = 0
+    while i < s.len:
+      let n = write(fd, addr bytes[i], s.len - i)
+      if n <= 0: exitnow(1) # the compiler is gone
+      i += n
+
+  proc readLineFd(fd: cint; line: var string): bool =
+    line.setLen 0
+    var ch = '\0'
+    result = false
+    var done = false
+    while not done:
+      if read(fd, addr ch, 1) != 1:
+        done = true
+      elif ch == '\n':
+        result = true
+        done = true
+      else:
+        line.add ch
+
+  proc splitTabs(line: string): seq[string] =
+    result = @[""]
+    for ch in line:
+      if ch == '\t': result.add ""
+      else: result[^1].add ch
+
+  proc serveRequests() =
+    ## Returns only in a forked child, with `servedArgs` set. The server
+    ## itself exits when the compiler closes its stdin.
+    writeAllFd(ServerReplyFd, "ready\n")
+    var line = ""
+    var serving = true
+    while serving:
+      if not readLineFd(0, line): exitnow(0)
+      let pid = fork()
+      if pid == Pid(0):
+        discard close(0)
+        discard close(ServerReplyFd)
+        servedArgs = splitTabs(line)
+        serving = false
+      else:
+        var code = 127
+        if pid.int > 0:
+          var status = cint(0)
+          if waitpid(pid, status, 0).int == pid.int:
+            if (status and 0x7f) == 0: code = int((status shr 8) and 0xff)
+            else: code = 128 + int(status and 0x7f)
+        writeAllFd(ServerReplyFd, $code & "\n")
+
+  if paramCount() == 1 and paramStr(1) == ServeFlag:
+    serveRequests()
+
 proc loadPluginTree(filename: string): NifBuilder =
   var hint = ""
   if isBifFile(filename):
@@ -1095,19 +1176,19 @@ proc writePluginTree(tree: var NifBuilder; filename: string) =
     c.endRead()
   bif.store(buf, filename)
 
-proc loadReplacer*(inputFile = paramStr(1)): Replacer =
+proc loadReplacer*(inputFile = pluginArg(1)): Replacer =
   ## Loads the input NIF file and returns a `Replacer` ready for
   ## transformation. The cursor is positioned at the root of the input tree.
   var tree = loadPluginTree(inputFile)
   result = Replacer(dest: createTree(), src: snapshot(tree))
 
-proc saveReplacer*(t: var Replacer; filename = paramStr(2)) =
+proc saveReplacer*(t: var Replacer; filename = pluginArg(2)) =
   ## Writes the Replacer's output to `filename` (default: `paramStr(2)`).
   writePluginTree(t.dest, filename)
 
 # ── Plugin input helpers ───────────────────────────────────────────────────
 
-proc loadPluginInput*(filename = paramStr(1)): NifCursor =
+proc loadPluginInput*(filename = pluginArg(1)): NifCursor =
   ## Loads a NIF file and returns a root `NifCursor` for reading it.
   ##
   ## For type plugins, use `loadTypeDefinitions()` to read the second input
@@ -1130,7 +1211,7 @@ proc loadTypeDefinitions*(): NifCursor =
   ##   A generic instance's `<typevars>` slot holds `(at <head> <args>...)`,
   ##   which is where `genericHead` and `genericParams` come from.
   ##   See `lib/std/deps/typetraits.nim`.
-  loadPluginInput(paramStr(3))
+  loadPluginInput(pluginArg(3))
 
 proc pluginName*(n: NifCursor): string =
   ## Returns the name of the symbol that triggered this plugin run.
@@ -1227,7 +1308,7 @@ proc saveTree*(tree: sink NifBuilder) =
   ## semanticked NIF (resolved symbols, typed expressions) because it
   ## directly replaces the module body.
   var output = ensureMove(tree)
-  writePluginTree(output, paramStr(2))
+  writePluginTree(output, pluginArg(2))
 
 proc renderNode*(n: NifCursor): string =
   ## Renders the current token or subtree as raw NIF text for debugging.

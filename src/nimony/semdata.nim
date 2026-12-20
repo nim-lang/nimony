@@ -16,7 +16,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / [symparser, nifindexes, intrinsics]
 import nimony_model, symtabs, builtintypes, decls, programs, magics, reporters, nifconfig, xints,
-  langmodes, features
+  langmodes, features, pluginserver
 
 import ".." / gear2 / modnames
 
@@ -157,6 +157,8 @@ type
 
   ProgramContext* = ref object # shared for every `SemContext`
     config*: NifConfig
+    pluginServers*: Table[string, PluginServer]
+      ## plugin executable -> its fork server (`pluginserver.nim`)
 
   ObjField* = object
     sym*: SymId
