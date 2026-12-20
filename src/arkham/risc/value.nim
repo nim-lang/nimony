@@ -2586,6 +2586,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.emNeg(rD)                       # rD := -rhs
     g.foldRhs(foldOp, rD, lLoc, lhsC)                    # bridges serve Imm/slot/Mem lhs
     if lhsMem: g.freeLvalTemps(lhsC)
+    else: g.freeVal(lLoc)                                # a donated or forwarded-mirror temp
     g.normalizeBinWidth(resTypeC, rD, op)
     dest = acc
     return
