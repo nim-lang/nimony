@@ -627,6 +627,53 @@ proc incrementalTests*() =
                    "generic-readd: expected 'generic true' after restoring the `.requires`"
     writeFile(genDep, originalGenDep)
 
+  # Phase 14c: a declaration a plugin reads from a module it names. `foreignuser`
+  # imports `foreigndep`, and its plugin calls `loadForeignModule` for the
+  # module that defines `foreignLog`: the pragmas it prints appear nowhere in
+  # the plugin's input, which only has the call. The plugin's output is
+  # memoized on that input, so the read file has to be what brings the
+  # plugin back (`plugins.dependsOn`, which `loadForeignModule` calls). An
+  # edit of the module the plugin read must re-sem the user once and no more.
+  let forDep = "tests/incremental/foreigndep.nim"
+  let forUser = "tests/incremental/foreignuser.nim"
+  let forCache = "nimcache" / "incremental-foreign"
+  if fileExists(forDep) and fileExists(forUser):
+    inc phases
+    let originalForDep = readFile(forDep)
+    removeDir forCache
+    var forOutput = ""
+    proc runFor(label: string): seq[seq[ReportEntry]] =
+      let (output, ec) = execCmdEx(nimony.quoteShell &
+        " c -r --silentMake --report --nimcache:" & forCache.quoteShell & " " &
+        forUser.quoteShell)
+      forOutput = output
+      result = @[]
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip.splitLines[^1]
+      else:
+        result = parseNifmakeReports(output)
+    block:
+      discard runFor("foreign-cold")
+      expect forOutput.contains("foreign tagged"),
+             "foreign-cold: expected 'foreign tagged'"
+      var r = runFor("foreign-noop")
+      if r.len == 2:
+        expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
+               "foreign-noop: re-ran " &
+               $(reportField(r[0], "total") + reportField(r[1], "total")) & " commands"
+      let plain = originalForDep.replace(" {.tags: [LogEffect].}", "")
+      expect plain != originalForDep, "foreign-edit: the edit no longer applies to " & forDep
+      writeFile(forDep, plain)
+      r = runFor("foreign-edit")
+      expect forOutput.contains("foreign plain"),
+             "foreign-edit: ran a stale plugin expansion; expected 'foreign plain'"
+      r = runFor("foreign-settle")
+      if r.len == 2:
+        expect reportField(r[0], "total") == 0,
+               "foreign-settle: frontend re-ran " & $reportField(r[0], "total") &
+               " commands; reading a module must force ONE re-sem, not a loop"
+    writeFile(forDep, originalForDep)
+
   # Phase 15: options of a module that the build in between did not import.
   # `optionuser` is built with a define, then `optionother`, which does not
   # import `optiondep`, without it, then `optionuser` again without it. The
