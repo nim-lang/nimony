@@ -1003,6 +1003,43 @@ type
     inferable: HashSet[SymId]
     fixed: HashSet[SymId] ## the checked type's own typevars, see `Match.inferable`
 
+proc reexpandDeferredTypeTree(m: var Match; typ: Cursor; dest: var TokenBuf): bool =
+  ## Re-expand every parked type-plugin call inside a type tree after its
+  ## surrounding generic binding has been substituted. This
+  ## is needed before concept candidate matching because a plugin may sit
+  ## inside a proc parameter type, several levels below the argument root.
+  result = true
+  if typ.kind == TagLit and typ.typeKind == PluginCallT:
+    var substituted = createTokenBuf(16)
+    substituteTypevars(substituted, typ, m.inferred)
+    let parked = cursorAt(substituted, 0)
+    if m.context == nil or m.context.inGenericDefinition > 0 or
+        m.context.reexpandDeferredType == nil:
+      dest.addSubtree parked
+    else:
+      var expanded = createTokenBuf(16)
+      m.context.reexpandDeferredType(m.context[], parked, expanded)
+      let output = cursorAt(expanded, 0)
+      if output.typeKind == ErrT:
+        result = false
+      elif output.typeKind == PluginCallT:
+        # The plugin still needs a generic input. It has explicitly asked to
+        # defer again, so retain the parked call without retrying recursively.
+        dest.addSubtree output
+      else:
+        result = reexpandDeferredTypeTree(m, output, dest)
+  elif typ.kind == TagLit:
+    dest.addParLe(typ.cursorTagId, typ.info)
+    var child = typ
+    child.into:
+      while child.hasMore:
+        if not reexpandDeferredTypeTree(m, child, dest):
+          result = false
+        skip child
+      dest.addParRi(typ.endInfo)
+  else:
+    dest.addSubtree typ
+
 proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
                              req: ConceptProbe; args: openArray[CallArg]): bool =
   ## Simulated overload resolution: does `candDecl` accept the call `req.args`
@@ -1014,8 +1051,16 @@ proc conceptCandidateMatches(m: var Match; candSym: SymId; candDecl: Cursor;
   let cand = asRoutine(candDecl)
   var probe = createMatch(m.context)
   probe.inferable = req.inferable
+  var expandedArgTypes: seq[TokenBuf] = @[]
+  var expandedArgs = @args
+  for i in 0 ..< expandedArgs.len:
+    var typBuf = createTokenBuf(24)
+    if not reexpandDeferredTypeTree(m, expandedArgs[i].typ, typBuf):
+      return false
+    expandedArgs[i].typ = cursorAt(typBuf, 0)
+    expandedArgTypes.add move typBuf
   sigmatch(probe, FnCandidate(kind: candDecl.symKind, sym: candSym, typ: cand.params),
-           args, emptyNode(m.context[]))
+           expandedArgs, emptyNode(m.context[]))
   if probe.err:
     return false
   var adopted: seq[SymId] = @[]
@@ -1640,6 +1685,26 @@ proc linearMatchTree(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor;
           matchArrayType m, f, a, flags
           if not m.err:
             a = aStart; skip a
+      of PluginCallT:
+        var expanded = createTokenBuf(16)
+        substituteTypevars(expanded, f, m.inferred)
+        var deferred = cursorAt(expanded, 0)
+        if m.context != nil and m.context.inGenericDefinition == 0 and
+            m.context.reexpandDeferredType != nil:
+          var resultBuf = createTokenBuf(16)
+          m.context.reexpandDeferredType(m.context[], deferred, resultBuf)
+          var produced = cursorAt(resultBuf, 0)
+          if produced.typeKind == ErrT:
+            m.error InvalidMatch, produced, aOrig
+          elif produced.typeKind == PluginCallT:
+            matchChildren m, f, a, fOrig, aOrig, flags
+          else:
+            var actual = a
+            linearMatch m, produced, actual, flags
+            skip f
+            skip a
+        else:
+          matchChildren m, f, a, fOrig, aOrig, flags
       else:
         matchChildren m, f, a, fOrig, aOrig, flags
     else:
@@ -2625,13 +2690,30 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
     of ArrayT:
       var a = skipModifier(arg.typ)
       matchArrayType m, f, a
-    of SetT, UarrayT, PluginCallT:
-      # `PluginCallT`: a formal whose type is a still-deferred plugin call, e.g.
-      # `proc f[T](x: distinctBase(T))`. Nothing is known about it until the
-      # plugin runs, so it matches structurally, exactly as the shared `(at …)`
-      # tag used to.
+    of SetT, UarrayT:
       var a = skipModifier(arg.typ)
       linearMatch m, f, a
+    of PluginCallT:
+      var expanded = createTokenBuf(16)
+      substituteTypevars(expanded, f, m.inferred)
+      var deferred = cursorAt(expanded, 0)
+      if m.context == nil or m.context.inGenericDefinition > 0 or
+          m.context.reexpandDeferredType == nil:
+        var a = skipModifier(arg.typ)
+        linearMatch m, f, a
+      else:
+        var resultBuf = createTokenBuf(16)
+        m.context.reexpandDeferredType(m.context[], deferred, resultBuf)
+        var produced = cursorAt(resultBuf, 0)
+        if produced.typeKind == ErrT:
+          m.error InvalidMatch, produced, arg.typ
+        elif produced.typeKind == PluginCallT:
+          var a = skipModifier(arg.typ)
+          linearMatch m, f, a
+        else:
+          var a = skipModifier(arg.typ)
+          linearMatch m, produced, a
+          skip f
     of CstringT:
       var a = skipModifier(arg.typ)
       if a.typeKind == NiltT:

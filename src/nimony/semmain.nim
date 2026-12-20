@@ -735,6 +735,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     importSnippets: initTokenBuf(),
     expanded: initTokenBuf(),
     executeExpr: exprexec.executeExpr,
+    reexpandDeferredType: reexpandDeferredType,
     semStmtCallback: semStmtCallback,
     semGetSize: semGetSize,
     forceInstantiate: forceInstantiateCallback,

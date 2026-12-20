@@ -187,6 +187,7 @@ type
     info*: NifLineInfo
 
   SemExpressionExecutor* = proc (c: var SemContext; expr: Cursor; expectedType: TypeCursor; result: var TokenBuf; info: NifLineInfo): string {.nimcall.}
+  SemDeferredTypeExecutor* = proc (c: var SemContext; parked: Cursor; result: var TokenBuf) {.nimcall.}
   SemStmtCallback* = proc (c: var SemContext; dest: var TokenBuf; n: Cursor) {.nimcall.}
   SemGetSize* = proc(c: var SemContext; n: Cursor; strict=false): xint {.nimcall.}
   ForceInstantiate* = proc (c: var SemContext; dest: var TokenBuf) {.nimcall.}
@@ -343,6 +344,7 @@ type
     usingStmtMap*: Table[StrId, TypeCursor] # mapping of identifiers to types declared in using statements
     pragmaStack*: seq[TokenBuf] # used to implement {.push.} and {.pop.}
     executeExpr*: SemExpressionExecutor
+    reexpandDeferredType*: SemDeferredTypeExecutor
     semStmtCallback*: SemStmtCallback
     semGetSize*: SemGetSize
     forceInstantiate*: ForceInstantiate
