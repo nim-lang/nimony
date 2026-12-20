@@ -495,7 +495,17 @@ proc genType(c: var GeneratedCode; n: var Cursor; name = ""; isConst = false) =
   of ParamsT, UnionT, ObjectT, EnumT, ArrayT:
     error c.m, "nominal type not allowed here: ", n
 
-proc mangleField(c: var GeneratedCode; s: SymId; pragmas: Cursor; skipDecl: var bool): string =
+proc fieldName(c: var GeneratedCode; s: SymId; ownerIsImported: bool): string =
+  ## The C name of field `s` when it has no `importc`/`exportc` of its own.
+  ## A field of an imported type keeps its Nim name (as in Nim 2), whether a
+  ## header declares the struct or Nimony writes it. A field the hexer adds
+  ## (the vtable `vt.00`) has no Nim name and is mangled like any other.
+  result = if ownerIsImported: c.m.pool.symBasename(s) else: ""
+  if result.len == 0:
+    result = mangleToC(c.m.pool.symString(s))
+
+proc mangleField(c: var GeneratedCode; s: SymId; pragmas: Cursor; skipDecl: var bool;
+                 ownerIsImported = false): string =
   if pragmas.kind == TagLit:
     var p = pragmas
     result = ""
@@ -514,16 +524,19 @@ proc mangleField(c: var GeneratedCode; s: SymId; pragmas: Cursor; skipDecl: var 
           discard
         skip p
     if result.len > 0: return result
-  result = mangleToC(c.m.pool.symString(s))
+  result = fieldName(c, s, ownerIsImported)
 
-proc mangleDecl(c: var GeneratedCode; n, pragmas: Cursor; skipDecl: var bool): string =
+proc mangleDecl(c: var GeneratedCode; n, pragmas: Cursor; skipDecl: var bool;
+                ownerIsImported = false): string =
   if n.kind == SymbolDef:
-    result = mangleField(c, n.symId, pragmas, skipDecl)
+    result = mangleField(c, n.symId, pragmas, skipDecl, ownerIsImported)
   else:
     result = "InvalidFieldName"
     error c.m, "declaration must have a SymbolDef, but got: ", n
 
-proc genObjectOrUnionBody(c: var GeneratedCode; n: var Cursor) =
+proc genObjectOrUnionBody(c: var GeneratedCode; n: var Cursor; isImported: bool) =
+  ## `isImported`: the body is that of an `importc`/`importcpp` type, so its
+  ## fields keep their Nim names (see `fieldName`).
   let kind = n.typeKind
   n.into:
     if kind == ObjectT:
@@ -541,7 +554,7 @@ proc genObjectOrUnionBody(c: var GeneratedCode; n: var Cursor) =
         if n.substructureKind == FldU:
           var decl = takeFieldDecl(n)
           var skipDecl = false
-          let f = mangleDecl(c, decl.name, decl.pragmas, skipDecl)
+          let f = mangleDecl(c, decl.name, decl.pragmas, skipDecl, isImported)
           if not skipDecl:
             var bits = 0'i64
             genFieldPragmas c, decl.pragmas, bits
@@ -553,13 +566,13 @@ proc genObjectOrUnionBody(c: var GeneratedCode; n: var Cursor) =
         elif n.typeKind == ObjectT:
           c.add AnonStruct
           c.add CurlyLe
-          genObjectOrUnionBody(c, n)  # recurse; consumes the anon scope
+          genObjectOrUnionBody(c, n, isImported)  # recurse; consumes the anon scope
           c.add CurlyRi
           c.add Semicolon
         elif n.typeKind == UnionT:
           c.add AnonUnion
           c.add CurlyLe
-          genObjectOrUnionBody(c, n)
+          genObjectOrUnionBody(c, n, isImported)
           c.add CurlyRi
           c.add Semicolon
         elif isUnionBranch(n):
@@ -572,7 +585,7 @@ proc genObjectOrUnionBody(c: var GeneratedCode; n: var Cursor) =
             var body = b.body
             c.add AnonStruct
             c.add CurlyLe
-            genObjectOrUnionBody(c, body)
+            genObjectOrUnionBody(c, body, isImported)
             c.add CurlyRi
             c.add Semicolon
           skip n
@@ -715,7 +728,7 @@ proc generateTypes(c: var GeneratedCode; o: TypeOrder) =
         c.add s
         c.add CurlyLe
         # XXX generate attributes and pragmas here
-        c.genObjectOrUnionBody decl.body
+        c.genObjectOrUnionBody decl.body, {ImportcP, ImportcppP} * prag != {}
         c.add CurlyRi
         c.add s
         c.add Semicolon
