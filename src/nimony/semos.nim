@@ -817,7 +817,13 @@ proc buildPluginInto(config: NifConfig; nf, exefile, scratch: string; depFile = 
   runValidatorOnPlugin(config, nf, scratch & "_v")
   let cacheDir = scratch & "_d"
   makePluginCache cacheDir
-  let staging = atomicTempPath(exefile)
+  var staging = atomicTempPath(exefile)
+  when defined(windows):
+    # nifasm's PE writer names its output `.exe` whatever `-o:` says
+    # (`nifconfig.executableName`): `x.exe.tmp.N.M` would come out as
+    # `x.exe.tmp.N.exe`. A staging path that already ends in `.exe` is
+    # written as given by every backend.
+    staging.add ".exe"
   var cmd = pluginCompileCmd(config, cacheDir)
   if depFile.len > 0:
     cmd.add " --depfile:"
