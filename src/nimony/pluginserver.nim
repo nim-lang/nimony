@@ -93,7 +93,7 @@ when defined(posix):
       var exeC = exe
       var flag = ServeFlag
       when defined(nimony):
-        var argv = [exeC.toCString, flag.toCString, cstring(nil)]
+        var argv: array[3, nil cstring] = [exeC.toCString, flag.toCString, nil]
       else:
         var argv = [cstring(exeC), cstring(flag), cstring(nil)]
       let pid = fork()
@@ -103,7 +103,10 @@ when defined(posix):
         discard dup2(rep[1], ServerReplyFd)
         for fd in [req[0], req[1], rep[0], rep[1]]:
           if fd != 0 and fd != ServerReplyFd: discard close(fd)
-        discard execv(argv[0], cast[ptr UncheckedArray[cstring]](addr argv[0]))
+        when defined(nimony):
+          discard execv(exeC.toCString, cast[ptr UncheckedArray[cstring]](addr argv[0]))
+        else:
+          discard execv(argv[0], cast[cstringArray](addr argv[0]))
         exitnow(127)
       discard close(req[0])
       discard close(rep[1])
@@ -163,7 +166,8 @@ proc serve*(servers: var Table[string, PluginServer];
         servable(typesFile):
       if not servers.hasKey(exe):
         servers[exe] = launch(exe)
-      let s = addr servers[exe]
+      let s = addr servers.mgetOrPut(exe, PluginServer(pid: -1, toServer: -1,
+                                                       fromServer: -1, usable: false))
       if s.usable:
         var line = ""
         if writeAll(s.toServer, requestLine(inputFile, outputFile, typesFile)) and
