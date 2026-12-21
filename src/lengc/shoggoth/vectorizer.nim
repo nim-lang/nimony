@@ -1289,65 +1289,65 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
           let iVaddOp = e.iVadd   # not `e.iVadd` itself: it would alias `var e`
           result = vecBin(e, iVaddOp, lN, rN)
         else:
-            let kind = n.exprKind
-            var cc = sub(n)
-            skipOptType cc
-            let lhs = cc
-            skip cc
-            let rhs = cc
-            fresh = true
-            if kind == AddC and (isMulTree(lhs) or isMulTree(rhs)):
-              # fused multiply-add: acc + a*b, when acc is iteration-fresh
-              let mulSide = if isMulTree(rhs): rhs else: lhs
-              let accSide = if isMulTree(rhs): lhs else: rhs
-              var mc = sub(mulSide)
-              skipOptType mc
-              let ma = mc
-              skip mc
-              let mb = mc
-              var fA, fB, fAcc = false
-              let aN = vecEval(e, ma, fA)
-              let bN = vecEval(e, mb, fB)
-              let accN = vecEval(e, accSide, fAcc)
-              if fAcc and e.twoAddress and (fA or fB):
-                # No FMA on a two-address target: `vfmla` lowers to a multiply into
-                # a scratch copy of `a`, then the add. Multiplying into whichever
-                # factor is an iteration-fresh load instead needs no copy:
-                #   (asgn p (instr vfmul p q bits)) (asgn acc (instr vfadd acc p bits))
-                # Same two roundings, same value: IEEE multiplication commutes.
-                let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
-                let iVfmulOp = e.iVfmul   # not `e.iVfmul` itself: it would alias `var e`
-                e.accUpdate(pN, iVfmulOp, [qN])
-                let iVfaddOp = e.iVfadd   # not `e.iVfadd` itself: it would alias `var e`
-                e.accUpdate(accN, iVfaddOp, [pN])
-                result = accN
-              elif fAcc:
-                # (asgn acc (instr vfmla acc a b bits)) — in place, no copy
-                e.b.openTag tid(AsgnTagId)
-                e.b.addSymUse accN
-                e.b.openTag tid(InstrTagId)
-                e.b.addSymUse e.iVfmla
-                e.b.addSymUse accN
-                e.b.addSymUse aN
-                e.b.addSymUse bN
-                e.b.addIntLit int64(e.bits)
-                e.b.closeTag()
-                e.b.closeTag()
-                result = accN
-              else:
-                let mulOp = e.iVfmul
-                let mN = vecBin(e, mulOp, aN, bN)
-                let addOp = e.iVfadd
-                result = vecBin(e, addOp, mN, accN)
+          let kind = n.exprKind
+          var cc = sub(n)
+          skipOptType cc
+          let lhs = cc
+          skip cc
+          let rhs = cc
+          fresh = true
+          if kind == AddC and (isMulTree(lhs) or isMulTree(rhs)):
+            # fused multiply-add: acc + a*b, when acc is iteration-fresh
+            let mulSide = if isMulTree(rhs): rhs else: lhs
+            let accSide = if isMulTree(rhs): lhs else: rhs
+            var mc = sub(mulSide)
+            skipOptType mc
+            let ma = mc
+            skip mc
+            let mb = mc
+            var fA, fB, fAcc = false
+            let aN = vecEval(e, ma, fA)
+            let bN = vecEval(e, mb, fB)
+            let accN = vecEval(e, accSide, fAcc)
+            if fAcc and e.twoAddress and (fA or fB):
+              # No FMA on a two-address target: `vfmla` lowers to a multiply into
+              # a scratch copy of `a`, then the add. Multiplying into whichever
+              # factor is an iteration-fresh load instead needs no copy:
+              #   (asgn p (instr vfmul p q bits)) (asgn acc (instr vfadd acc p bits))
+              # Same two roundings, same value: IEEE multiplication commutes.
+              let (pN, qN) = if fB: (bN, aN) else: (aN, bN)
+              let iVfmulOp = e.iVfmul   # not `e.iVfmul` itself: it would alias `var e`
+              e.accUpdate(pN, iVfmulOp, [qN])
+              let iVfaddOp = e.iVfadd   # not `e.iVfadd` itself: it would alias `var e`
+              e.accUpdate(accN, iVfaddOp, [pN])
+              result = accN
+            elif fAcc:
+              # (asgn acc (instr vfmla acc a b bits)) — in place, no copy
+              e.b.openTag tid(AsgnTagId)
+              e.b.addSymUse accN
+              e.b.openTag tid(InstrTagId)
+              e.b.addSymUse e.iVfmla
+              e.b.addSymUse accN
+              e.b.addSymUse aN
+              e.b.addSymUse bN
+              e.b.addIntLit int64(e.bits)
+              e.b.closeTag()
+              e.b.closeTag()
+              result = accN
             else:
-              var fL, fR = false
-              let lN = vecEval(e, lhs, fL)
-              let rN = vecEval(e, rhs, fR)
-              let op = case kind
-                       of AddC: e.iVfadd
-                       of SubC: e.iVfsub
-                       else: e.iVfmul
-              result = vecBin(e, op, lN, rN)
+              let mulOp = e.iVfmul
+              let mN = vecBin(e, mulOp, aN, bN)
+              let addOp = e.iVfadd
+              result = vecBin(e, addOp, mN, accN)
+          else:
+            var fL, fR = false
+            let lN = vecEval(e, lhs, fL)
+            let rN = vecEval(e, rhs, fR)
+            let op = case kind
+                     of AddC: e.iVfadd
+                     of SubC: e.iVfsub
+                     else: e.iVfmul
+            result = vecBin(e, op, lN, rN)
       else:
         raiseAssert "vectorizer: unexpected lane tree"
   else:
