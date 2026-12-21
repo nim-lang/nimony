@@ -47,3 +47,22 @@ proc size[T](b: Bag[T]): int = b.items.len
 
 assert Single is Sized
 assert size(Single(item: 3)) == 1
+
+# a `var` parameter needs a location: a converter's value result is none,
+# its `var T` result is one
+type
+  Resettable = concept
+    proc reset(x: var Self)
+  Counter = object
+    n: int
+  Snapshot = object
+    n: int
+  Holder = object
+    c: Counter
+
+converter toCounter(s: Snapshot): Counter = Counter(n: s.n)
+converter counterOf(h: var Holder): var Counter = h.c
+proc reset(x: var Counter) = x.n = 0
+
+assert not (Snapshot is Resettable)
+assert Holder is Resettable
