@@ -825,6 +825,11 @@ proc staticValueToBind(m: var Match; elemType: Cursor; a: Cursor): Cursor =
       # an enum field is already the canonical typed value of its enum type;
       # bind it verbatim (folding to the bare ordinal would lose the type)
       result = a
+    elif (let vt = staticValueType(a); not cursorIsNil(vt) and isObjectType(vt) and
+        isObjectType(elemType) and not staticValueTypeMatches(elemType, vt)):
+      # a `const` of another object type is not a value of this one, even
+      # with the same fields: folding would retype its constructor (#3585)
+      discard
     else:
       # a `const` (or other foldable symbol): resolve it through the shared
       # expreval engine and bind the value it aliases, exactly as if that value
