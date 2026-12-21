@@ -1344,22 +1344,27 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     inc n
     let op = parseDest(n, ctx) # Dest/Src same
     checkIntegerArithmetic(op.typ, "inc", start)
-    if op.kind == okMem: error("INC memory not supported yet", n)
-    x86.emitInc(ctx.buf.data, op.reg)
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xFE, 0xFF, 0, intMemAccess(op.typ).bits)
+    else:
+      x86.emitInc(ctx.buf.data, op.reg)
 
   of DecX64:
     inc n
     let op = parseDest(n, ctx)
     checkIntegerArithmetic(op.typ, "dec", start)
-    if op.kind == okMem: error("DEC memory not supported yet", n)
-    x86.emitDec(ctx.buf.data, op.reg)
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xFE, 0xFF, 1, intMemAccess(op.typ).bits)
+    else:
+      x86.emitDec(ctx.buf.data, op.reg)
 
   of NegX64:
     inc n
     let op = parseDest(n, ctx, allowWidthCast = true)
     checkIntegerArithmetic(op.typ, "neg", start)
-    if op.kind == okMem: error("NEG memory not supported yet", n)
-    if op.castBits != 0:
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xF6, 0xF7, 3, intMemAccess(op.typ).bits)
+    elif op.castBits != 0:
       x86.emitUnarySizedR(ctx.buf.data, op.reg, 3, op.castBits)   # NEG = /3
     else:
       x86.emitNeg(ctx.buf.data, op.reg)
@@ -1368,8 +1373,9 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     inc n
     let op = parseDest(n, ctx, allowWidthCast = true)
     checkBitwiseType(op.typ, "not", start)
-    if op.kind == okMem: error("NOT memory not supported yet", n)
-    if op.castBits != 0:
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xF6, 0xF7, 2, intMemAccess(op.typ).bits)
+    elif op.castBits != 0:
       x86.emitUnarySizedR(ctx.buf.data, op.reg, 2, op.castBits)   # NOT = /2
     else:
       x86.emitNot(ctx.buf.data, op.reg)
