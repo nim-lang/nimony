@@ -1341,10 +1341,9 @@ proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
   ## it is rejected at the end of the routine, wherever it is.
   if isPlainView(expected):
     if le.kind == SymbolDef or le.isSymbol:
-      var root = ri
-      while root.exprKind in {HconvX, ConvX, DconvX}:
-        root = sub(root)
-        skip root # the type
+      # the walk sees through conversions, field accesses and a template's
+      # `(expr ...)`, as a write does (#3576)
+      let root = skipToRoot(c, ri)
       if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
           (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
             (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
