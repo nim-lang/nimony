@@ -320,6 +320,7 @@ type
     locals: Table[SymId, LocalInfo]
     pendingPtrs: int  ## how many locals are still lkPtrPending
     sawStore: bool
+    sawMul: bool      ## a lane tree had a non-add interior (mul/sub)
 
 func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
@@ -491,6 +492,7 @@ proc pureLaneTree(m: var Matcher; n: Cursor): bool =
           acc.patKey = toUniqueId(n)
           m.plan.accesses.add acc
       of AddC, SubC, MulC:
+        if n.exprKind != AddC: m.sawMul = true
         var c = sub(n)
         skipOptType c
         var arity = 0
@@ -903,9 +905,12 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
       let bitsOk =
         if m.plan.elemKind == ekFloat: m.plan.elemBits == 32 or m.plan.elemBits == 64
         else: isLaneWidth(m.plan.elemBits)
+      # integer lanes carry add only (AdvSIMD has no 64-bit lane multiply),
+      # so a mul/sub tree is rejected here instead of asserting in the emitter
+      let laneOpsOk = m.plan.elemKind != ekInt or not m.sawMul
       result = ok and not litConflict and
                (m.sawStore or m.plan.reductions.len > 0) and
-               bitsOk and
+               bitsOk and laneOpsOk and
                m.pendingPtrs == 0
       # every accumulator must still be an outer scalar (no later `(var :S …)`
       # in the body claimed it a role) and provably register-private
