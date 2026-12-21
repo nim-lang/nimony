@@ -387,6 +387,8 @@ proc genMovX64(n: var Cursor; ctx: var GenContext) =
   inc n
   let dest = parseDest(n, ctx)
   let op = parseOperand(n, ctx)
+  if op.kind == okLabel:
+    error("mov cannot read a label or symbol address; use lea", start)
 
   # Type checking against THE shared rule (`movTypeOk`), the same one the a64 `mov`
   # applies — see it for what each admitted pairing rests on.

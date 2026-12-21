@@ -1597,6 +1597,10 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/native/cast_dest_reg.nif", "
 # The sub-width width-cast destination is an ALU-only exception: `mov` keeps the
 # strict rule, so the pointer-store protection cannot be casted away.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_cast_dest_subwidth.nif", "Expected memory destination")
+# A label is an address, not a value: `mov` from one (bare or `(lab L)`) is refused
+# instead of reading whatever register the operand record defaults to.
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_label_source.nif", "use lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_lab_source.nif", "use lea")
 # The same backward-jump shape WITHOUT the (lenient) pragma must stay rejected.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/lenient_missing.nif", "backward jump to an already-defined label")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/missing_result_binding.nif", "Missing result binding: ret.0")
