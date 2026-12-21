@@ -1683,15 +1683,20 @@ proc planDonations(b: var Builder; an: ProcAnalysis) =
   ## `lastUsePos`), each waiting on the other. The temp outlives the read by one consumer, so the register must be one
   ## a temp may occupy for that long:
   ##   * a CALLEE-saved home always is: nothing in the statement clobbers it;
-  ##   * a call-free volatile home (`intLocalTempRegs`, the argument registers) only
-  ##     in a statement without a call or `(instr …)`: those marshal into, or claim,
+  ##   * a call-free volatile home (`intLocalTempRegs`) only in a statement without a
+  ##     call (a block-memory row counts as one): calls marshal into, or clobber,
   ##     exactly these registers, and the temp would no longer be visible as a live
-  ##     local to them (design.md, "How this deals with the ABI");
-  ##   * rdx / rcx (`DivRegOk` / `ShiftRegOk` homes) only in a statement without a
-  ##     call, a div/mod (rdx) or a variable shift (rcx): those take the register by
-  ##     name, and the home is proved free of them only up to its LAST USE, not up to
-  ##     its consumer;
+  ##     local to them (design.md, "How this deals with the ABI"). An atomic
+  ##     `(instr …)` row claims only registers no local is homed in (x86-64
+  ##     `atomicRegClaims`: rax, r11; AArch64: the x14–x16 bridges);
+  ##   * x86-64's rdx / rcx (`DivRegOk` / `ShiftRegOk` homes) only in a statement
+  ##     without a call, a div/mod (rdx) or a variable shift (rcx): those take the
+  ##     register by name, and the home is proved free of them only up to its LAST
+  ##     USE, not up to its consumer. (The analyser already keeps such homes out of
+  ##     a statement with that instruction; the check is a margin. On RISC targets
+  ##     both registers are `NoReg`.)
   ##   * no other register.
+  ## MODEL: proofs/donation_emit.tla (`Accept`).
   ## A caller-saved rescue home is bracketed only across the calls in its own range;
   ## an aliased cast or a register takeover still reads the register after the
   ## source's last use; the NRVO local's register is the result buffer.
@@ -1864,7 +1869,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
         b.plan.gpReg = r
         b.plan.homeRegs.incl r                  # reserved for the body (see `rebuildHomes`)
         break
-  if b.md.arch == X86 and not donateDisabled: planDonations(b, an)
+  if not donateDisabled: planDonations(b, an)
   result = ensureMove b.plan
 
 # ── lookup API (used by codegen) ────────────────────────────────────────────

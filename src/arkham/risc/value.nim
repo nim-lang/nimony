@@ -2108,7 +2108,26 @@ proc produceIntoFMem*(g: var CodeGen; c: Cursor; dst: Location) =
   g.emFloatScalarStore(dst.name, fs, bits)
   g.unbindFTmp(fs)
 
+proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location =
+  ## The DONATION door (`mayDonate`): hand `name`'s home register to the consumer as
+  ## its own temp, released by the consumer's `freeVal`. See the x64 twin, including
+  ## why there is no `(kill name)`. Anything else returns `home`.
+  result = home
+  if not g.mayDonate(name, home, pos): return
+  discard g.rb.takeBindingIf(home.r, name)
+  g.bindTemp(home.r, home.typ)
+  g.pickedRegs.incl home.r
+  result = regLoc(home.r, home.typ, isTemp = true)
+
+proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
+
 proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
+  let pinned = dest.kind in {InReg, InFReg}
+  g.emitValueImpl(c, dest)
+  if c.kind == TagLit and g.plan.donateOthers.len > 0:
+    g.markDonateDone(c, dest, pinned)
+
+proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED decide-and-emit (a64): resolve `dest` against `c`, emit, return the
   ## resolved location. Callers route float-typed values to `emitFValue`.
   g.bridgeStep("`emitValue`")                           # I1 + I2
@@ -2135,8 +2154,9 @@ proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     # destination is served by the very next instruction, where the cheaper
     # unowned read is enough and leaves the mirror alive for later reads.
     let symHome = g.plan.locationOfSym(c.symId, cursorToPosition(g.buf[], c))
-    let home = (if dest.kind in {Undef, NeedsReg, RegOrImm}: g.takeForwarded(symHome)
-                else: g.forwardOf(symHome))
+    let home = (if dest.kind notin {Undef, NeedsReg, RegOrImm}: g.forwardOf(symHome)
+                elif symHome.kind == InReg: g.takeDying(c.symId, symHome, pos)
+                else: g.takeForwarded(symHome))
     if home.kind != NoLoc:
       g.resolveDest(dest, home)
       if dest.kind == NamedStack and dest.spillTemp:
@@ -2566,6 +2586,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.emNeg(rD)                       # rD := -rhs
     g.foldRhs(foldOp, rD, lLoc, lhsC)                    # bridges serve Imm/slot/Mem lhs
     if lhsMem: g.freeLvalTemps(lhsC)
+    else: g.freeVal(lLoc)                                # a donated or forwarded-mirror temp
     g.normalizeBinWidth(resTypeC, rD, op)
     dest = acc
     return
@@ -3381,18 +3402,27 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
   # forces a fresh temp (copy-then-narrow, source intact).
+  # A conversion over a local read at its LAST use (`Plan.donates`) takes the
+  # local's register as its own temp (`takeDying`, at the read below) and
+  # re-represents the value there: nothing reads the local at its declared type
+  # afterwards, so none of the copy guards below applies (#3558). Only the
+  # narrowing one stays.
+  var root = inner
+  while root.kind == TagLit and root.exprKind in {CastC, ConvC}:
+    inc root; skip root                                  # past tag + target type
+  let rootDies = root.kind == Symbol and dest.kind in {Undef, NeedsReg, RegOrImm} and
+                 g.mayDonate(root.symId,
+                             g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)),
+                             cursorToPosition(g.buf[], root))
   block:
-    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and
+    if inner.kind == TagLit and inner.exprKind in {CastC, ConvC} and not rootDies and
        dest.kind in {Undef, NeedsReg, RegOrImm}:
       # A cast CHAIN over a register-homed local: see the x64 twin. The inner
       # relabel threads the local's home up, and the extend would rewrite it.
-      var root = inner
-      while root.kind == TagLit and root.exprKind in {CastC, ConvC}:
-        inc root; skip root                              # past tag + target type
       if root.kind == Symbol and
          g.plan.locationOfSym(root.symId, cursorToPosition(g.buf[], root)).kind == InReg:
         g.forceRegDest(dest)
-    if inner.kind == Symbol and dest.kind in {Undef, NeedsReg, RegOrImm}:
+    if inner.kind == Symbol and not rootDies and dest.kind in {Undef, NeedsReg, RegOrImm}:
       # The same hazard one level down: `cast[int32](u)` over a register-homed
       # `u: uint32` keeps the width but changes the EXTENSION, and the tail
       # re-extends whatever register the value is in — `u`'s own. Only a pure
@@ -3408,7 +3438,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       var tgc = targetCur
       if sh.kind in {InReg, NamedStack} and slotOf(g.prog, tgc).size < sh.typ.size:
         g.forceRegDest(dest)
-      elif sh.kind == InReg and dest.kind in {Undef, NeedsReg, RegOrImm} and
+      elif sh.kind == InReg and not rootDies and dest.kind in {Undef, NeedsReg, RegOrImm} and
            (isPtrType(tc) or g.slotIsPointer(sh.typ)):
         # A pointer-ness change over a register-homed local, with no destination
         # of our own: without a temp the value would be threaded up in the

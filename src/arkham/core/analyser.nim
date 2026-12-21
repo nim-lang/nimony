@@ -296,6 +296,7 @@ template iterStmts(c: var Context; n: var Cursor; body: untyped) =
   ## what keeps `freeAfter` measured at the variable's *scope* level: a use after a
   ## sibling `(stmts)` has closed is legal (a `stmts` does not bound lifetime) and
   ## is handled correctly, instead of indexing a popped frame.
+  ## MODEL: proofs/donation_walk.tla (`AnnList`).
   let oldStart = c.stmtStart[c.stmtStart.len - 1]
   let oldEnd = c.stmtEnd[c.stmtEnd.len - 1]
   n.into:
@@ -575,6 +576,7 @@ proc analyse(c: var Context; n: var Cursor) =
       if hi >= e.freeAfter:
         e.deathCallPos = if not loopExtended and c.openCalls.len > 0: c.openCalls[0] else: 0
       e.freeAfter = max(e.freeAfter, hi)
+      # MODEL: proofs/donation_walk.tla (`Fold`).
       if c.stmtStart.len > 0:                # the mentions in the statement of the last one
         let u = c.stmtStart[^1]
         if e.lastUnit != u:
