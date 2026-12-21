@@ -43,9 +43,9 @@ proc armOpCount(g: var CodeGen; n: Cursor): int =
     else:
       inc v                # descend to the wrapped value
   case v.kind
-  of IntLit, UIntLit, CharLit: result = 0
+  of IntLit, UIntLit, CharLit, FloatLit: result = 0
   of Symbol:
-    result = if g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, NamedStack}: 0 else: -1
+    result = if g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, InFReg, NamedStack}: 0 else: -1
   of TagLit:
     result = -1
     if g.md.arch == Arm64 and
@@ -63,7 +63,8 @@ proc armOpCount(g: var CodeGen; n: Cursor): int =
 proc simpleSelectValue(g: var CodeGen; rhs: Cursor): bool =
   ## A side-effect-free scalar RHS that materialises with plain `mov`/`ldr`/`lea`
   ## only — never touching the condition flags, so it may sit between the compare and
-  ## the `csel`/`cmov`: an integer immediate, or a register-/stack-homed local.
+  ## the `csel`/`cmov`/`fcsel`: an integer or float immediate, or a register-/
+  ## stack-homed local.
   ## Peels `(suf …)` / `(par …)` / identity `(cast …)` / `(conv …)` wrappers that
   ## xelim / typed lowering leave around literals and symbols (e.g. `max(16, alignment)`
   ## after hexer), matching the peels used elsewhere in this module.
@@ -72,8 +73,8 @@ proc simpleSelectValue(g: var CodeGen; rhs: Cursor): bool =
     if v.exprKind in {CastC, ConvC}: (inc v; skip v)   # past tag + target type
     else: inc v                                        # descend to the wrapped value
   case v.kind
-  of IntLit, UIntLit, CharLit: true
-  of Symbol: g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, NamedStack}
+  of IntLit, UIntLit, CharLit, FloatLit: true
+  of Symbol: g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, InFReg, NamedStack}
   of TagLit:
     let ops = g.armOpCount(v)
     ops == 0 or ops == 1
@@ -108,10 +109,11 @@ proc singleAsgnOf(stmt: Cursor; asgn: var Cursor): bool =
 proc matchSelectDiamond*(g: var CodeGen; c: Cursor; sd: var SelectDiamond): bool =
   ## Recognise `(if (elif COND (asgn DST A)) (else (asgn DST B)))` — exactly one
   ## elif and one else, each arm a single assignment to the SAME register-homed
-  ## scalar DST from a side-effect-free simple value, with COND a plain integer
-  ## relation (eq/ne/lt/le). Fills `sd` and returns true; false (→ the caller's
-  ## branch lowering) for anything that does not fit. Arch-independent: the a64
-  ## backend lowers a match to `csel`, the x64 backend to `cmov`.
+  ## scalar DST from a side-effect-free simple value, with COND a plain relation
+  ## (eq/ne/lt/le). Fills `sd` and returns true; false (→ the caller's branch
+  ## lowering) for anything that does not fit. The a64 backend lowers an integer
+  ## match to `csel` and a float one to `fcsel`; the x64 backend lowers to `cmov`
+  ## and has no float form, so a float COND is rejected there.
   var condC = default(Cursor)
   var thenAsgn = default(Cursor)
   var elseAsgn = default(Cursor)
@@ -126,7 +128,8 @@ proc matchSelectDiamond*(g: var CodeGen; c: Cursor; sd: var SelectDiamond): bool
     var pc = sub(condC)
     aC = pc; skip pc
     bC = pc
-  if g.isFloatExpr(aC): return false
+  let isFloat = g.isFloatExpr(aC)
+  if isFloat and g.md.arch != Arm64: return false
   var thenDst = NoSymId
   var elseDst = NoSymId
   var thenRhs = default(Cursor)
@@ -135,7 +138,7 @@ proc matchSelectDiamond*(g: var CodeGen; c: Cursor; sd: var SelectDiamond): bool
   if not selectAsgnDstRhs(elseBody, elseDst, elseRhs): return false
   if thenDst != elseDst: return false
   let dst = g.plan.homeOfSym(thenDst)
-  if dst.kind != InReg: return false
+  if dst.kind != (if isFloat: InFReg else: InReg): return false
   if not g.simpleSelectValue(thenRhs) or not g.simpleSelectValue(elseRhs): return false
   sd = SelectDiamond(ek: condC.exprKind, a: aC, b: bC, dst: dst,
                      thenAsgn: thenBody, elseAsgn: elseBody,
