@@ -116,3 +116,34 @@ proc viewsOfByValueParams =
   assert y[0] == 'y' and y[1] == 'z'
 
 viewsOfByValueParams()
+
+# `toOpenArray(a, first, last)` on an array takes indices of the array's index
+# type, as `a[i]` does (ported from Nim 2's tests/system/tsystem_misc.nim and
+# tests/vm/topenarrays.nim).
+proc echoAll(a: openArray[int]) =
+  for x in a: echo x
+  echo "--"
+
+block:
+  var arr: array[8..12, int] = [11, 12, 13, 14, 15]
+  echoAll(toOpenArray(arr, 8, 12))
+  echoAll(toOpenArray(arr, 9, 8))
+  echoAll(toOpenArray(arr, 0, -1))
+  echoAll(toOpenArray(arr, 1, 0))
+  var arrNeg: array[-3 .. -1, int] = [1, 2, 3]
+  echoAll(toOpenArray(arrNeg, -3, -1))
+  echoAll(toOpenArray(arrNeg, 0, -1))
+  echoAll(toOpenArray(arrNeg, -3, -4))
+  var a34: array[3..4, int] = [1, 2]
+  assert a34.toOpenArray(3, 4) == [1, 2]
+  assert a34.toOpenArray(3, 4).len == 2
+  assert a34.toOpenArray(3, 3).high == 0
+  assert a34.toOpenArray(3, 4).toOpenArray(0, 0) == [1]
+
+# with an enum or char index type, `first` and `last` may be of that type
+block:
+  type Color = enum red, green, blue
+  var e: array[Color, int] = [1, 2, 4]
+  echoAll(toOpenArray(e, green, blue))
+  var c: array['a'..'c', int] = [1, 2, 4]
+  echoAll(toOpenArray(c, 'b', 'c'))

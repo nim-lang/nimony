@@ -120,6 +120,15 @@ func toOpenArray*[T](x: openArray[T]; first, last: int): openArray[T] {.establis
         raiseViewIndexError(first, last, x.len)
   openArray[T](a: cast[ptr UncheckedArray[T]](cast[uint](x.a) + uint(first * sizeof(T))), len: viewLen(first, last))
 
+# `first` and `last` are indices of `I`, as in `x[i]`, not positions from 0.
+func toOpenArray*[I, T](x {.byref.}: array[I, T]; first, last: int): openArray[T] {.inline,
+    establishesBorrow.} =
+  toOpenArray(toOpenArray(x), first - int(low(x)), last - int(low(x)))
+
+func toOpenArray*[I: enum|char, T](x {.byref.}: array[I, T]; first, last: I): openArray[T] {.inline,
+    establishesBorrow.} =
+  toOpenArray(toOpenArray(x), ord(first) - ord(low(x)), ord(last) - ord(low(x)))
+
 func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =
   ## Turns an *openArray* into a sequence.
   ##
