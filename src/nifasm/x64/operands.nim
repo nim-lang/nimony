@@ -43,7 +43,9 @@ type
                               # holds `index*stride` and nothing else), so a nested
                               # access may fold `base+index` into it with one `lea`
 
-proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
+proc parseOperand*(n: var Cursor; ctx: var GenContext; takesAddress = false): Operand =
+  ## Only a `takesAddress` slot (lea, jumps, gload/gstore, movsd/movss) accepts an address.
+  let at = n
   result = default(Operand)
   if n.kind == TagLit:
     let t = n.tag
@@ -425,7 +427,7 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
       inc n
       let castType = parseType(n, ctx.scope, ctx)
       # Cast allows us to opt-out of type system, so we don't check against expectedType here
-      var op = parseOperand(n, ctx)
+      var op = parseOperand(n, ctx, takesAddress)
       op.typ = castType
       # An explicit sub-width int cast over a REGISTER is a width annotation:
       # the ALU family operates on the low `castBits` of the register (32-bit
@@ -845,6 +847,8 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
       error("Unknown or invalid symbol: " & name, n)
   else:
     error("Unexpected operand kind", n)
+  if result.kind == okLabel and not takesAddress:
+    error("an address (label or symbol) is not a value operand here; take it with lea", at)
 
 proc parseDest*(n: var Cursor; ctx: var GenContext;
                allowWidthCast = false): Operand =

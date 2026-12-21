@@ -1,0 +1,10 @@
+(.nif27)
+(stmts
+ (proc :main.0
+  (params)
+  (result)
+  (clobber)
+  (stmts
+   (cmp (rbx) L.0)
+   (lab :L.0)
+   (ret))))
