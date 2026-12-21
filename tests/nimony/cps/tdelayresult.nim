@@ -10,3 +10,13 @@ proc driver() =
   complete(c)
 
 driver()
+
+# the same through a variable of the routine's type
+type Calc = proc (x: int): int {.passive, nimcall.}
+
+proc viaVar() =
+  let pv: Calc = calc
+  let c = delay(pv(3))
+  complete(c)
+
+viaVar()
