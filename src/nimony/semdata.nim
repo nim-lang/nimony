@@ -480,9 +480,9 @@ proc typeToCanonAux(result: var string; c: var Cursor) =
     elif c.isCharLit:
       result.add " c"; result.addInt c.uoperand.int
     elif c.isIntLit:
-      result.add " i"; result.addInt c.intVal.int
+      result.add " i"; result.addInt c.intVal
     elif c.isUIntLit:
-      result.add " u"; result.addInt c.uintVal.int
+      result.add " u"; result.addInt c.uintVal
     skip c
 
 proc typeToCanon*(buf: TokenBuf; start: int): string =
