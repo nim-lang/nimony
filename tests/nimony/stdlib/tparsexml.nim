@@ -48,6 +48,12 @@ proc main() {.raises.} =
       @["start:root", "text:<", "text:>", "text:&", "text:'", "text:\"",
         "text:A", "text:B", "entity:unknown", "end:root"]
 
+  block: # a `&` that no name follows stays text, as in Nim 2
+    assert events("<p>Fish & Chips</p>") ==
+      @["start:p", "text:Fish ", "text:&", "error"]
+    assert events("""<p t="A & B"/>""") == @["open:p", "attr:t=A & B", "error"]
+    assert events("<p t='A & B'/>") == @["open:p", "attr:t=A & B", "error"]
+
   block: # invalid numeric references become U+FFFD instead of overflowing
     assert events("<root>&#x110000;</root>") ==
       @["start:root", "text:\xEF\xBF\xBD", "end:root"]
