@@ -49,6 +49,14 @@ func perm*(a, b: seq[int]): bool {.lean: "Nimony.Perm".} =
     if ca != cb: result = false
     inc i
 
+func swapped*(s: seq[int]; i, j: int): seq[int] {.lean: "Nimony.swapped".} =
+  ## `s` with the elements at `i` and `j` exchanged (when both are in range).
+  result = s
+  if i >= 0 and i < s.len and j >= 0 and j < s.len:
+    let tmp = result[i]
+    result[i] = result[j]
+    result[j] = tmp
+
 template verifyWithLean*() =
   ## Routes the module through the Lean backend. The module is verified when
   ## it is compiled; a contract Lean cannot prove fails the build.

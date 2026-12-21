@@ -69,6 +69,13 @@ theorem Perm.swap {s t : Seq} {i j : Int} (h : Perm s t)
   exact List.set_set_perm (by simpa using hi) (by simpa using hj)
 grind_pattern Perm.swap => Perm (set (set s i (get s j)) j (get s i)) t
 
+/-- `s` with the elements at `i` and `j` exchanged: the two stores a swap
+through a temporary produces. -/
+def swapped (s : Seq) (i j : Int) : Seq := set (set s i (get s j)) j (get s i)
+theorem swapped_eq (s : Seq) (i j : Int) :
+    swapped s i j = set (set s i (get s j)) j (get s i) := rfl
+attribute [grind =] swapped_eq
+
 /-- Discharges one verification condition: split the conjunction, unfold the
 spec predicates in the goal only (hypotheses stay folded and are used through
 their `elim` lemmas), then `grind`. -/

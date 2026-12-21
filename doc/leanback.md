@@ -18,7 +18,8 @@ proc isort(s: var seq[int]) {.ensures: sortedRange(s, 0, s.len) and perm(s, old(
 ```
 
 `src/leanback/examples/isort.nim` is a complete example: insertion sort,
-proven to sort and to permute its input.
+proven to sort and to permute its input. `isort_swap.nim` is the same with the
+swap in a helper routine.
 
 Lean must be installed: `lean` on the `PATH`, in `~/.elan/bin`, or named by
 `$LEAN`. The generated file is `<module>.s.nif.leanback.out.nif.lean` in the
@@ -37,12 +38,20 @@ aside):
 
 A routine's own `requires` is assumed.
 
+A call is verified modularly: only the callee's contract counts, never its
+body. Its precondition is a VC. Every argument passed to a `var` parameter
+gets a fresh value, and so does the result, and the callee's `ensures` is
+assumed of them, with `old(p)` meaning the argument before the call. So a
+callee's `ensures` has to state everything its callers rely on. Recursion
+needs nothing special, but what is proven is *partial* correctness: nothing
+shows that a loop or a recursion ends.
+
 ## The spec module, `std/leanspec`
 
 - `verifyWithLean()` routes the module through the backend.
 - `old(x)`, in an `ensures` or an invariant: the value `x` had on entry.
-- Spec functions: `sortedRange(s, lo, hi)`, `leRanges(s, lo1, hi1, lo2, hi2)`
-  and `perm(a, b)`. Each one has a Nim body, so it can also be called at run
+- Spec functions: `sortedRange(s, lo, hi)`, `leRanges(s, lo1, hi1, lo2, hi2)`,
+  `perm(a, b)` and `swapped(s, i, j)`. Each one has a Nim body, so it can also be called at run
   time, but the prover only sees the Lean definition its `lean` pragma names.
   A spec function of your own is a `func` with `{.lean: "Name".}`, and a Lean
   definition `Name` has to exist.
@@ -73,9 +82,10 @@ explicit triggers: given an unfolded local `∀`, it picks no useful trigger.
 ## Limits
 
 The supported fragment is small on purpose: `int` and `bool` locals,
-`seq[int]` with `len`, `[]` and `[]=`, element views, `if`/`while`/`return`,
-and calls to spec functions. Anything else is an error, never silently
-skipped. In particular there are no calls to the module's own routines yet,
-no generics, objects, `ref`/`ptr`, globals or exceptions. The elements of a
+`seq[int]` with `len`, `[]`, `[]=` and `==`, element views,
+`if`/`while`/`return`, and calls to routines over these types. A contract
+may call spec functions only. Anything else is an error, never silently
+skipped. In particular there are no generics, objects, `ref`/`ptr`, globals,
+exceptions or routine values. The elements of a
 `seq` are not yet known to fit an `int`, so arithmetic on them cannot be
 proven not to overflow.

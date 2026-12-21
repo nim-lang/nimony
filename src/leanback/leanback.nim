@@ -266,8 +266,15 @@ proc bindParams(c: var Ctx; st: var State; decl: Cursor; args: seq[string]): Tab
   for i in 0 ..< min(ps.len, args.len):
     result[ps[i][0]] = Val(kind: vkTerm, term: args[i])
 
-proc preconditionVcs(c: var Ctx; st: var State; decl: Cursor; args: seq[string]; n: Cursor) =
-  ## The callee's precondition, its parameters bound to the arguments, is a VC.
+proc routineName(decl: Cursor): string =
+  ## A routine's name as written: a routine with a `requires` is split into a
+  ## checking wrapper `f` and its body `f\`body`, which share the contract.
+  result = baseName(asRoutine(decl).name.symId)
+  let i = result.find('`')
+  if i >= 0: result.setLen i
+
+proc preconditionVcsEnv(c: var Ctx; st: var State; decl: Cursor; env: Table[SymId, Val]; n: Cursor) =
+  ## The callee's precondition, its parameters bound by `env`, is a VC.
   ## nimsem publishes a precondition as `requires` or, once every call site is
   ## judged, as `assume`; both are what the callee relies on.
   let pr = pragmasOf(decl)
@@ -276,10 +283,13 @@ proc preconditionVcs(c: var Ctx; st: var State; decl: Cursor; args: seq[string];
   while p.hasMore:
     if p.pragmaKind in {RequiresP, AssumeP}:
       var inner = st
-      inner.env = bindParams(c, st, decl, args)
+      inner.env = env
       let goal = tr(c, inner, sub(p), true)
-      c.vc(st, goal, "precondition of `" & baseName(asRoutine(decl).name.symId) & "` in " & snippet(n), n)
+      c.vc(st, goal, "precondition of `" & routineName(decl) & "` in " & snippet(n), n)
     skip p
+
+proc preconditionVcs(c: var Ctx; st: var State; decl: Cursor; args: seq[string]; n: Cursor) =
+  preconditionVcsEnv(c, st, decl, bindParams(c, st, decl, args), n)
 
 proc callArgs(n: Cursor): seq[Cursor] =
   ## The arguments of a call, without the callee.
@@ -296,6 +306,8 @@ proc argBase(a: Cursor): SymId =
   if a.exprKind in {HderefX, HaddrX}: a = sub(a)
   result = if a.isSymbol: a.symId else: SymId(0)
 
+proc modularCall(c: var Ctx; st: var State; n, decl: Cursor): string
+
 proc trCall(c: var Ctx; st: var State; n: Cursor; spec: bool): string =
   var h = sub(n)
   if not h.isSymbol: fail "unsupported indirect call", n
@@ -309,15 +321,24 @@ proc trCall(c: var Ctx; st: var State; n: Cursor; spec: bool): string =
     var entry = st
     entry.env = c.entry
     return tr(c, entry, args[0], true)
+  let ln = leanName(pr)
+  let origin = genericOrigin(c, decl)
+  if ln.len == 0 and origin notin ["len", "[]", "=="]:
+    # an ordinary routine: replaced by its contract. A contract only states
+    # facts, so it calls spec functions and nothing else.
+    if spec: fail "a contract may only call spec functions: " & pool.symString(callee), n
+    return modularCall(c, st, n, decl)
   var terms: seq[string] = @[]
   for a in args: terms.add tr(c, st, a, spec)
-  let ln = leanName(pr)
   if ln.len > 0:
     result = "(" & ln
     for t in terms: result.add " " & t
     result.add ")"
     return
-  case genericOrigin(c, decl)
+  case origin
+  of "==":
+    # the system's `==` for `seq`: equal length and elements
+    result = "(" & terms[0] & " = " & terms[1] & ")"
   of "len":
     result = "(Nimony.len " & terms[0] & ")"
   of "[]":
@@ -405,7 +426,7 @@ proc tr(c: var Ctx; st: var State; n: Cursor; spec: bool): string =
       result = "(Nimony.len " & obj & ")"
     else:
       fail "unsupported field access", n
-  of CallX:
+  of CallX, InfixX, PrefixX, CmdX:
     result = trCall(c, st, n, spec)
   else:
     fail "unsupported expression: " & toString(n, false), n
@@ -425,6 +446,58 @@ proc writeElem(c: var Ctx; st: var State; s: SymId; idx, val: string) =
 proc assign(c: var Ctx; st: var State; s: SymId; term: string) =
   if c.tys.getOrDefault(s)[0] == ltSeq: writeSeq(c, st, s, term)
   else: st.env[s] = Val(kind: vkTerm, term: term)
+
+proc modularCall(c: var Ctx; st: var State; n, decl: Cursor): string =
+  ## A call to a routine that is not part of the prelude: only its contract
+  ## counts. The precondition is a VC, every `var` argument gets a fresh value,
+  ## the result is a fresh variable, and the postcondition is assumed with
+  ## `old(p)` meaning `p` before the call. The result term is returned ("" for
+  ## no result).
+  let ps = paramList(decl)
+  let args = callArgs(n)
+  if ps.len != args.len: fail "unsupported call: varargs or default arguments", n
+  if hasPragma(pragmasOf(decl), RaisesP):
+    # exceptions are lowered after the Shoggoth IR: here the call looks like
+    # one that always returns, and the path that raises would be missed
+    fail "unsupported call of a routine that raises: " & routineName(decl), n
+  var pre = initTable[SymId, Val]()
+  var outs: seq[(int, SymId)] = @[]
+  for i in 0 ..< ps.len:
+    if isMutType(ps[i][1]):
+      let b = argBase(args[i])
+      if b == SymId(0) or not st.env.hasKey(b): fail "unsupported `var` argument", args[i]
+      var a = args[i]
+      if a.exprKind in {HderefX, HaddrX}: a = sub(a)
+      pre[ps[i][0]] = Val(kind: vkTerm, term: readSym(c, st, a))
+      outs.add (i, b)
+    else:
+      pre[ps[i][0]] = Val(kind: vkTerm, term: tr(c, st, args[i], false))
+  preconditionVcsEnv(c, st, decl, pre, n)
+  var post = pre
+  for (i, b) in outs:
+    let v = fresh(c, st, baseName(b), leanTy(c, ps[i][1]))
+    post[ps[i][0]] = Val(kind: vkTerm, term: v)
+    let cur = st.env.getOrDefault(b)
+    if cur.kind == vkView: writeElem(c, st, cur.base, cur.idx, v)
+    else: st.env[b] = Val(kind: vkTerm, term: v)
+  let r = asRoutine(decl)
+  result = ""
+  if r.retType.kind != DotToken and r.retType.typeKind != VoidT:
+    result = fresh(c, st, routineName(decl), leanTy(c, r.retType))
+  let savedEntry = c.entry
+  let savedResult = c.curResult
+  c.entry = pre
+  c.curResult = result
+  if r.pragmas.substructureKind == PragmasU:
+    var p = sub(r.pragmas)
+    while p.hasMore:
+      if p.pragmaKind == EnsuresP:
+        var inner = st
+        inner.env = post
+        st.hyps.add tr(c, inner, sub(p), true)
+      skip p
+  c.entry = savedEntry
+  c.curResult = savedResult
 
 proc ensuresVcs(c: var Ctx; st: var State; n: Cursor) =
   for e in c.ensures:
@@ -456,7 +529,8 @@ proc collectWrites(c: Ctx; n: Cursor; views: var Table[SymId, SymId]; w: var Has
   of IncS, DecS:
     var a = sub(n)
     skip a
-    if a.isSymbol: w.incl a.symId
+    let b = argBase(a)
+    if b != SymId(0): w.incl views.getOrDefault(b, b)
   of VarS, LetS, CursorS:
     let l = asLocal(n)
     if isMutType(l.typ) and l.val.exprKind == CallX:
@@ -524,14 +598,18 @@ proc execIncDec(c: var Ctx; st: var State; n: Cursor) =
   var a = sub(n)
   let t = leanTy(c, a)
   skip a
-  if not a.isSymbol: fail "unsupported inc/dec target", n
-  let s = a.symId
-  let x = readSym(c, st, a)
+  # `inc x`, or through a `var int` parameter or an element view `inc s[i]`
+  let target = if a.exprKind == HderefX: sub(a) else: a
+  if not target.isSymbol: fail "unsupported inc/dec target", n
+  let s = target.symId
+  let x = readSym(c, st, target)
   skip a
   let amount = if a.hasMore: tr(c, st, a, false) else: "1"
   let term = "(" & x & (if n.stmtKind == IncS: " + " else: " - ") & amount & ")"
   rangeVc(c, st, term, t, n)
-  st.env[s] = Val(kind: vkTerm, term: term)
+  let cur = st.env.getOrDefault(s)
+  if cur.kind == vkView: writeElem(c, st, cur.base, cur.idx, term)
+  else: st.env[s] = Val(kind: vkTerm, term: term)
 
 proc execCallStmt(c: var Ctx; st: var State; n: Cursor) =
   var h = sub(n)
@@ -547,8 +625,10 @@ proc execCallStmt(c: var Ctx; st: var State; n: Cursor) =
     let v = tr(c, st, args[2], false)
     preconditionVcs(c, st, decl, @[sterm, idx, v], n)
     writeElem(c, st, b, idx, v)
+  elif leanName(pragmasOf(decl)).len > 0 or semanticsOf(pragmasOf(decl)).len > 0:
+    fail "a spec function called as a statement: " & pool.symString(h.symId), n
   else:
-    fail "unsupported call statement: " & pool.symString(h.symId), n
+    discard modularCall(c, st, n, decl)
 
 proc execLoop(c: var Ctx; st: var State; n: Cursor) =
   let body = sub(n)
@@ -711,7 +791,7 @@ proc verifyRoutine(c: var Ctx; decl: Cursor) =
     var p = sub(r.pragmas)
     while p.hasMore:
       case p.pragmaKind
-      of RequiresP: st.hyps.add tr(c, st, sub(p), true)
+      of RequiresP, AssumeP: st.hyps.add tr(c, st, sub(p), true)
       of EnsuresP: c.ensures.add sub(p)
       else: discard
       skip p
