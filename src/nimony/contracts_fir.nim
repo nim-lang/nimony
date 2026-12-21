@@ -4052,7 +4052,8 @@ proc verifyEnsures(c: var FirContext; resultVar: VarId; info: NifLineInfo;
       # callee carries, nothing checks a postcondition at run time: every
       # caller simply assumes it. Undecided is therefore an error whatever the
       # module's contract features, exactly as for `{.assert}`.
-      buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
 
 proc assumeOwnContract(c: var FirContext; n: Cursor) =
   assumeCond(c, n, plainReading())
@@ -5426,7 +5427,8 @@ proc judgeInvariant(c: var FirContext; inv: Cursor; where: string) =
     of Disproven:
       buildErr c, inv.info, "loop invariant violated " & where & ": " & asNimCode(cond)
     of Unprovable:
-      buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
 
 proc assumeInvariants(c: var FirContext) =
   ## The induction hypothesis: at the head of the loop every invariant holds,
@@ -6640,7 +6642,8 @@ proc traverseAssert(c: var FirContext; n: var Cursor) =
         of Disproven:
           buildErr c, info, "assertion violated: " & asNimCode(cond)
         of Unprovable:
-          buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
+          if ExternalProofsFeature notin c.features:
+            buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
         assumeCond(c, cond, rd)
 
 proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =

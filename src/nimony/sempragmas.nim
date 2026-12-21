@@ -1110,8 +1110,8 @@ proc addBuildTarget(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
       c.toBuild.addStrLit objName, info
 
 proc addBackendTool(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
-                    builder, rawTool, rawArgs, rawLinkFlags: string) =
-  ## Record a `{.build(builder, tool[, args[, linkflags]]).}` custom-backend entry:
+                    builder, rawTool, rawArgs, rawLinkFlags, stage: string) =
+  ## Record a `{.build(builder, tool[, args[, linkflags[, stage]]]).}` custom-backend entry:
   ## the module carrying this pragma has its Leng IR (`.c.nif`) piped through
   ## `tool` — a standalone program compiled on demand by the generic `builder`
   ## command (e.g. `"nimony c"`, `"nim c"`, `"nimony c --path:…"`; the first
@@ -1128,6 +1128,12 @@ proc addBackendTool(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
   ## single C/ObjC/Cpp language token. The tool is a *backend*, not a *plugin*:
   ## built like a plugin (compiled on demand) but scheduled like a tool (an
   ## external process that is a node in the build DAG).
+  ## `stage` picks the IR the tool reads: `"leng"` (the default, `.c.nif`) or
+  ## `"shoggoth"` (the published `.s.nif`, which still carries the contracts
+  ## and custom pragmas — what a verifier such as `src/leanback` needs).
+  if stage notin ["leng", "shoggoth"]:
+    buildErr c, dest, info, "build: the stage must be \"leng\" or \"shoggoth\", got: " & stage
+    return
   let curWorkDir = onRaiseQuit os.getCurrentDir()
   let currentDir = absoluteParentDir(info.getFile)
   var tool = replaceSubs(rawTool, currentDir, c.g.config).toAbsolutePath(currentDir)
@@ -1143,6 +1149,7 @@ proc addBackendTool(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
     c.toBuild.addStrLit tool, info
     c.toBuild.addStrLit customArgs, info
     c.toBuild.addStrLit linkFlags, info
+    c.toBuild.addStrLit stage, info
 
 proc addBundle(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
                builder, rawTool, rawArgs: string) =
@@ -1319,12 +1326,16 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
       dest.takeTree it.n
     dest.addParRi()
     return
-  if c.inGenericDefinition > 0 and not isPragmaBlock and it.n.pragmaKind == ErrorP:
+  if c.inGenericDefinition > 0 and not isPragmaBlock and
+      (it.n.pragmaKind == ErrorP or
+       (c.routine.kind == TemplateY and it.n.pragmaKind in {BuildP, BundleP})):
     # A generic's `when not supportsCopyMem(T): {.error.}`: the branch is
     # checked at definition time, but whether it is taken is only known for a
     # concrete `T`. Re-emit the line for the instantiation to decide, its
     # names bound as in an untyped generic body: a template expansion replaces
-    # its formals by symbol.
+    # its formals by symbol. Likewise a template's `.build`/`.bundle`: they
+    # attach a backend to the module the template expands in
+    # (`std/leanspec.verifyWithLean`), not to the one that defines it.
     dest.addParLe PragmasS, it.n.info
     if hasScope:
       dest.addParLe start.cursorTagId, start.info
@@ -1347,15 +1358,16 @@ proc semPragmaLine*(c: var SemContext; dest: var TokenBuf; it: var Item; isPragm
     toPragmaArgs()
     let args = readPragmaStrings(c, dest, it)
     closePragmaLine()
-    if args.len < 2 or args.len > 4:
-      buildErr c, dest, info, "build expected 2 to 4 parameters: (builder, tool[, args[, linkflags]])"
+    if args.len < 2 or args.len > 5:
+      buildErr c, dest, info, "build expected 2 to 5 parameters: (builder, tool[, args[, linkflags[, stage]]])"
     elif args[0].len == 0:
       buildErr c, dest, info,
         "build: the builder command (e.g. \"nimony c\" or \"nim c\") must not be empty"
     else:
       addBackendTool c, dest, info, args[0], args[1],
         (if args.len >= 3: args[2] else: ""),
-        (if args.len >= 4: args[3] else: "")
+        (if args.len >= 4: args[3] else: ""),
+        (if args.len >= 5: args[4] else: "leng")
   of BundleP:
     # `{.bundle(builder, tool[, args]).}` overrides the final link step with a
     # custom link driver `tool` (built by `builder`). Distinct from `.build`,

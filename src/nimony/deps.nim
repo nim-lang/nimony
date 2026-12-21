@@ -277,6 +277,8 @@ type
     modFile: FilePair  ## the module whose `.c.nif` is routed through the tool
     linkFlags: string  ## optional per-file link flags scoped to this module's
                        ## object in the link manifest ("" = none)
+    semInput: string   ## stage "shoggoth": the module's `.s.nif`, routed
+                       ## instead of its `.c.nif`; "" = stage "leng"
 
   Bundle = object
     ## A `{.bundle(builder, tool[, args]).}` custom-linker entry: when any module
@@ -677,6 +679,10 @@ proc processBuild(c: var DepContext; it: var Cursor; current: Node) =
         if x.isStringLit:
           linkFlags = pool.strings[x.strId]
           inc x
+        var stage = "leng"        # optional 5th field (`.build` IR stage)
+        if x.isStringLit:
+          stage = pool.strings[x.strId]
+          inc x
         while x.hasMore: skip x
         if typ in ["C", "ObjC", "Cpp", "ObjCpp"]:
           # `.compile` foreign source -> object file, linked into the program.
@@ -695,7 +701,14 @@ proc processBuild(c: var DepContext; it: var Cursor; current: Node) =
           # language token above.
           c.backendTools.add BackendTool(builder: typ, toolSrc: path,
             toolName: splitFile(path).name, args: args, modFile: current.files[0],
-            linkFlags: linkFlags)
+            linkFlags: linkFlags,
+            semInput: (if stage == "shoggoth": c.config.semmedFile(current.files[0], current.plugin)
+                       else: ""))
+
+func toolInput(config: NifConfig; bt: BackendTool; backend: string): string =
+  ## The IR file a `.build` module routes through its tool: the Leng IR, or
+  ## for stage "shoggoth" the module's published `.s.nif`.
+  if bt.semInput.len > 0: bt.semInput else: config.lengcFile(bt.modFile, backend)
 
 proc processBundle(c: var DepContext; it: var Cursor) =
   ## Read a `(bundle (tup builder tool args)…)` node (`.bundle` pragma): a custom
@@ -1777,11 +1790,15 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           b.withTree "output":
             b.addStrLit backendToolExe.getOrDefault(toolName)
       for bt in c.backendTools:
-        let lengcInput = c.config.lengcFile(bt.modFile, backend)
+        let lengcInput = toolInput(c.config, bt, backend)
         let artifact = lengcInput & "." & bt.toolName & ".out.nif"
         b.withTree "do":
           b.addIdent bt.toolName
           b.withTree "args":
+            if bt.semInput.len > 0:
+              # a Shoggoth-IR tool resolves imported symbols (`programs.load`),
+              # and the stdlib's `.s.nif` are in their own cache
+              b.addStrLit "--stdcachedir:" & c.config.stdcachePath
             for flag in splitWhitespace(bt.args):
               b.addStrLit flag
           b.withTree "input":
@@ -1850,7 +1867,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             if not seenObjs.containsOrIncl(f): objs.add f
         var artifacts: seq[string] = @[]
         for bt in c.backendTools:
-          artifacts.add c.config.lengcFile(bt.modFile, backend) & "." & bt.toolName & ".out.nif"
+          artifacts.add toolInput(c.config, bt, backend) & "." & bt.toolName & ".out.nif"
         # Manifest entries: each object plus, for a `.build` module, its 4th-slot
         # per-file link flags scoped to that object; routed backend outputs follow
         # as `artifact` entries (ignored by a plain C linker, embeddable by a

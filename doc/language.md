@@ -3447,6 +3447,13 @@ Two module pragmas move the default:
 * `{.feature: "runtimeContracts".}` — no call site in this module is judged at
   all, and the run-time guard is the only check. It wins if both are given.
 
+A third one is for modules proven by an external verifier,
+[the Lean backend](leanback.md):
+
+* `{.feature: "externalProofs".}` — an `ensures`, `{.invariant.}` or
+  `{.assert.}` that the compiler leaves undecided is no error, but an
+  obligation for the verifier. A violated one is still an error.
+
 A postcondition, stated with `ensures`, is judged in the routine itself, at
 every exit, and a caller takes it without looking. No run-time check backs it,
 so an `ensures` the compiler cannot prove is an error in every mode, like an
@@ -5676,7 +5683,7 @@ compiler itself.
   {.build("nimony c", "deps/mybackend.nim").}
   ```
 
-The pragma takes two to four string arguments:
+The pragma takes two to five string arguments:
 
 1. the **builder** — the command used to build the tool from its source, for
    example `"nim c"` or `"nimony c"`. It is a plain command string, not a fixed
@@ -5698,6 +5705,13 @@ The pragma takes two to four string arguments:
    (for example a GPU module that declares `"-lvulkan"` here). They do *not*
    change the link step itself — overriding the linker is the job of the separate
    `.bundle` pragma below.
+5. an optional **stage**: which IR the tool reads. `"leng"`, the default, is
+   the module's Leng IR (`.c.nif`), the input of a code generator. `"shoggoth"`
+   is the module's Shoggoth IR (`.s.nif`), as nimsem publishes it: contracts,
+   loop invariants, assertions and custom pragmas are still there, so this is
+   the stage for a verifier. An example is the Lean backend, `src/leanback`.
+   Such a tool is passed `--stdcachedir:DIR` first, the directory of the
+   stdlib's `.s.nif` files, so that it can load the symbols a module imports.
 
 ### Bundle pragma
 
