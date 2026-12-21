@@ -275,7 +275,9 @@ proc genDeref(c: var GeneratedCode; n: var Cursor) =
       skip n
     while n.hasMore: skip n
 
-proc genField(c: var GeneratedCode; fld: Cursor; objBody: Cursor; objTypeIsImported: bool) =
+proc genField(c: var GeneratedCode; fld: Cursor; objBody: Cursor; ownerIsImported: bool) =
+  ## `ownerIsImported`: the type that declares the field (not a type that
+  ## inherits it) is `importc`/`importcpp`; must agree with `genObjectOrUnionBody`.
   if fld.kind == Symbol:
     let s = fld.symId
     var t = objBody
@@ -293,13 +295,7 @@ proc genField(c: var GeneratedCode; fld: Cursor; objBody: Cursor; objTypeIsImpor
           else:
             discard
           skip p
-    # A field the hexer adds (the vtable `vt.00`) has no identifier to take
-    # from an imported type: spell it as its declaration does.
-    let base = if objTypeIsImported: c.m.pool.symBasename(s) else: ""
-    if base.len > 0:
-      c.add base
-    else:
-      c.add mangleToC(c.m.pool.symString(s))
+    c.add fieldName(c, s, ownerIsImported)
   else:
     error c.m, "expected field name but got: ", fld
 
@@ -347,14 +343,14 @@ proc genLvalue(c: var GeneratedCode; n: var Cursor) =
       genx c, n
       var fld = n
       skip n
+      var depth = 0
       if n.hasMore and n.kind == IntLit:
-        var inh = intVal(n)
+        depth = int(intVal(n))
         inc n
-        while inh > 0:
+        for _ in 0 ..< depth:
           c.add ".Q"
-          dec inh
       c.add Dot
-      genField c, fld, objBody, c.m.isImportC(objType)
+      genField c, fld, objBody, c.m.isImportC(inheritedType(c.m, objType, depth))
       while n.hasMore: skip n
   of BaseobjC:
     n.into:
@@ -584,15 +580,16 @@ proc genx(c: var GeneratedCode; n: var Cursor) =
             var depth = n
             skip depth
             skip depth
+            var d = 0
             if depth.hasMore and depth.hasMore:
               # inheritance depth
               assert depth.kind == IntLit
-              let d = intVal(depth)
+              d = int(intVal(depth))
               for _ in 0 ..< d:
                 c.add "Q"
                 c.add Dot
             let fldSym = if n.kind == Symbol: n.symId else: SymId(0)
-            c.genField n, objBody, c.m.isImportC(objType)
+            c.genField n, objBody, c.m.isImportC(inheritedType(c.m, objType, d))
             inc n
             c.add AsgnOpr
             # For flexible array member fields, suppress the (NC8*) cast on string literals
