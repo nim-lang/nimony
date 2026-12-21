@@ -2484,7 +2484,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkIntegerArithmetic(dest.typ, "lock add", start)
       checkArithOperand(op.typ, "lock add", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock add", start)
+      checkArithCompatible(dest.typ, op.typ, "lock add", start)
       if dest.kind != okMem: error("Atomic ADD requires memory destination", n)
       if op.kind == okMem: error("Atomic ADD memory source not supported", n)
       if op.kind == okImm:
@@ -2501,7 +2501,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkIntegerArithmetic(dest.typ, "lock sub", start)
       checkArithOperand(op.typ, "lock sub", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock sub", start)
+      checkArithCompatible(dest.typ, op.typ, "lock sub", start)
       if dest.kind != okMem: error("Atomic SUB requires memory destination", n)
       if op.kind == okMem: error("Atomic SUB memory source not supported", n)
       if op.kind == okImm:
@@ -2518,7 +2518,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock and", start)
       checkBitwiseType(op.typ, "lock and", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock and", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock and", start)
       if dest.kind != okMem: error("Atomic AND requires memory destination", n)
       if op.kind == okMem: error("Atomic AND memory source not supported", n)
       if op.kind == okImm:
@@ -2535,7 +2535,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock or", start)
       checkBitwiseType(op.typ, "lock or", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock or", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock or", start)
       if dest.kind != okMem: error("Atomic OR requires memory destination", n)
       if op.kind == okMem: error("Atomic OR memory source not supported", n)
       if op.kind == okImm:
@@ -2552,7 +2552,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock xor", start)
       checkBitwiseType(op.typ, "lock xor", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock xor", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock xor", start)
       if dest.kind != okMem: error("Atomic XOR requires memory destination", n)
       if op.kind == okMem: error("Atomic XOR memory source not supported", n)
       if op.kind == okImm:
