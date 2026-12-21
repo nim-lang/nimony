@@ -4499,7 +4499,7 @@ proc semTypedUnaryArithmetic(c: var SemContext; dest: var TokenBuf; it: var Item
     semExpr c, dest, it
   commonType c, dest, it, beforeExpr, typ
 
-proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Local =
+proc escapingDelayParam(fnType: TypeCursor): Local =
   ## `delay(f(...))` builds a continuation this chain does not run. It is handed
   ## to a scheduler, may resume on another thread, and in the spawn shape
   ## (`submit(delay(f(x)), h)`) outlives the frame that built it outright. A
@@ -4509,10 +4509,9 @@ proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Loca
   ##
   ## Answers the first such parameter of `f`, or a `Local` whose `name` is nil.
   result = default(Local)
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status != LacksNothing or not isRoutine(res.decl.symKind): return
-  var params = asRoutine(res.decl, SkipExclBody).params
+  var params = fnType
+  if params.typeKind notin RoutineTypes or isChildless(params): return
+  skipToParams params
   if params.substructureKind != ParamsU: return
   params = sub(params) # bounded probe: sealed decl bufs elide the ParRi, so a
                        # raw `inc` would read past an empty (params)
@@ -4581,7 +4580,7 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     # delay(call): the call is delay's sole child, the shape before flattening.
     let fn = childCursor(it.n)
     let fnType = delayCalleeType(c, fn)
-    let escaping = escapingDelayParam(c, dest, fn)
+    let escaping = escapingDelayParam(fnType)
     let unreceived = undelayableResult(fnType)
     if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
@@ -4616,7 +4615,7 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     var semmed = cursorAt(callDest, 0)
     let fn = childCursor(semmed)
     let fnType = delayCalleeType(c, fn)
-    let escaping = escapingDelayParam(c, dest, fn)
+    let escaping = escapingDelayParam(fnType)
     let unreceived = undelayableResult(fnType)
     if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
