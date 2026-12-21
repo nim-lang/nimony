@@ -1115,7 +1115,8 @@ proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cu
         typematch(direct, ff, Item(n: args[i].n, typ: args[i].typ))
         if direct.err:
           let t = hook(m.context[], f, args[i].n, args[i].typ)
-          if cursorIsNil(t):
+          # only a `var T` result is a location for a `var`/`out` parameter
+          if cursorIsNil(t) or (f.typeKind in {MutT, OutT} and t.typeKind != MutT):
             viable = false
           else:
             args[i].typ = t
