@@ -368,3 +368,10 @@ func twoWayParts*(c: Cursor; cond, thenArm, elseArm: var Cursor): bool =
 func hasArm*(arm: Cursor): bool {.inline.} =
   ## Is `arm` (from `twoWayParts`) a real branch, not a missing or `.` else?
   not cursorIsNil(arm) and arm.hasMore and arm.kind != DotToken
+
+func plainLit*(n: Cursor): Cursor {.inline.} =
+  ## `(suf LIT "suffix")` / `(par X)` seen through to the literal: what a
+  ## typed or parenthesized literal really is. Anything else is returned as is.
+  result = n
+  while result.kind == TagLit and result.exprKind in {SufC, ParC}:
+    result = result.childCursor
