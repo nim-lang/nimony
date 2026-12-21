@@ -416,6 +416,7 @@ proc parseOperand*(n: var Cursor; ctx: var GenContext): Operand =
       if sym == ctx.traceSym: ctx.traceUsed = true   # emit the table (appendTraceTable)
       if sym == ctx.tlsSizeSym: ctx.tlsSizeUsed = true   # emit the cell (appendTlsSize)
       inc n
+      result.kind = okLabel
       result.reg = RAX
       result.label = LabelId(sym.offset)
       # Label address type is pointer to code?

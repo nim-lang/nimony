@@ -19,6 +19,9 @@
    (jns pos.0)
    (jmp fail.0)
    (lab :pos.0)
+   (jmp (lab labop.0))
+   (jmp fail.0)
+   (lab :labop.0)
    (mov
     (rdi)0)
    (jmp exit.0)
