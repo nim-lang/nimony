@@ -69,6 +69,18 @@ assert cu == 254'u16
 assert cneg
 assert cnot == 254'i16
 
+# A `char`, enum or `range` operand has the bits of its base type: a narrower
+# target keeps their low bytes (planetis-m/nimony-bugs-llms#972).
+type
+  E200 = enum ez0, ez200 = 200
+  R300 = range[-300..300]
+const kch = int(cast[int8]('\xFF'))
+const ken = int(cast[int8](ez200))
+const krn = int(cast[int8](R300(-300)))
+assert kch == -1
+assert ken == -56
+assert krn == -44
+
 # A cast to a larger type zeroes the remaining memory: a signed source is not
 # sign-extended (planetis-m/nimony-bugs-llms#203).
 type Neg = enum
