@@ -29,3 +29,8 @@ type
 var vs = ns1
 var vw = nw1
 echo ord(vs), " ", ord(vw), " ", vs < ns2, " ", ns1 in {ns1, ns2}
+
+# `bool` of a 1-byte enum is a conversion between two same-size types the
+# native back end must still bind apart
+proc nonZero(e: SmallEnum): bool {.noinline.} = bool(e)
+echo nonZero(r), " ", nonZero(p)
