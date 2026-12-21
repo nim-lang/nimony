@@ -922,8 +922,9 @@ proc typeBits(typ: Cursor; bits: int): int =
   ## the platform-width `-1`.
   result = -1
   var typ = typ
-  while typ.typeKind == DistinctT: typ = toTypeImpl(typ.childCursor)
-  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT}:
+  while typ.typeKind in {DistinctT, RangetypeT, EnumT, HoleyEnumT, AnumT}:
+    typ = toTypeImpl(typ.childCursor) # the base type holds the bits
+  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT, CharT}:
     var b = typ
     inc b
     if b.kind == IntLit:
@@ -937,7 +938,7 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
   if n.kind == Symbol:
     result = -1
     let res = tryLoadSym(n.symId)
-    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY}:
+    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY, EfldY}:
       result = typeBits(toTypeImpl(asLocal(res.decl).typ), c.bits)
   else:
     var types = createTypeCache(c.bits)
