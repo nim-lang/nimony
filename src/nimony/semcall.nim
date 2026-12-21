@@ -724,8 +724,8 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken and m.fn.sym == c.routine.sym and
-          c.routine.returnType == default(Cursor):
+      if m.insertedParam and arg.isDotToken and m.fn.sym != SymId(0) and
+          m.fn.sym == c.routine.sym and c.routine.returnType == default(Cursor):
         # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
         c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
         inc arg
