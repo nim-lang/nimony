@@ -937,7 +937,9 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
                     g.exitScope()
               # only what both arms leave defined is defined after the `if`
               g.asmFlags = g.asmFlags * afterThen
-              if g.asmCfBy != cfAfterThen: g.asmCfBy = NoIntrinsicOp
+              # and CF is a carry after it when it is one on both paths (`adc`
+              # asks no more); otherwise name the arm whose CF is not
+              if cfAfterThen notin CarryProducers: g.asmCfBy = cfAfterThen
         of ElseU:
           discard                                # emitted inside the `elif` above
         else:
