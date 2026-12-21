@@ -110,15 +110,31 @@ func viewLen(first, last: int): int =
 func toOpenArray*[T](x: ptr UncheckedArray[T]; first, last: int): openArray[T] =
   openArray[T](a: cast[ptr UncheckedArray[T]](cast[uint](x) + uint(first * sizeof(T))), len: viewLen(first, last))
 
-func toOpenArray*[T](x: openArray[T]; first, last: int): openArray[T] {.establishesBorrow.} =
+func viewOf[T](x: openArray[T]; first, last, lo: int): openArray[T] {.establishesBorrow.} =
+  ## The view of the positions `first .. last` of `x`. `lo` is the index of the
+  ## first element, which only the error message needs.
   # Nim 2's check: any view but the empty `first == last + 1` must lie within `x`
   # (the difference is taken as `uint`, where `last - first` could overflow).
   when not defined(danger):
     if uint(last) - uint(first) != high(uint) and
         (first < 0 or first >= x.len or last < 0 or last >= x.len):
       {.cast(noSideEffect).}:
-        raiseViewIndexError(first, last, x.len)
+        raiseViewIndexError(first + lo, last + lo, lo, x.len - 1 + lo)
   openArray[T](a: cast[ptr UncheckedArray[T]](cast[uint](x.a) + uint(first * sizeof(T))), len: viewLen(first, last))
+
+func toOpenArray*[T](x: openArray[T]; first, last: int): openArray[T] {.inline, establishesBorrow.} =
+  viewOf(x, first, last, 0)
+
+# `first` and `last` are indices of `I`, as in `x[i]`, not positions from 0.
+func toOpenArray*[I, T](x {.byref.}: array[I, T]; first, last: int): openArray[T] {.inline,
+    establishesBorrow.} =
+  let lo = int(low(x))
+  viewOf(toOpenArray(x), first - lo, last - lo, lo)
+
+func toOpenArray*[I: enum|char|bool, T](x {.byref.}: array[I, T]; first, last: I): openArray[T] {.inline,
+    establishesBorrow.} =
+  let lo = ord(low(x))
+  viewOf(toOpenArray(x), ord(first) - lo, ord(last) - lo, lo)
 
 func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =
   ## Turns an *openArray* into a sequence.
