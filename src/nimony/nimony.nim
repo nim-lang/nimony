@@ -204,6 +204,7 @@ type
     fullRebuild: bool
     buildFlags: set[BuildFlag]  ## ForceRebuild, SilentMake, Profile, Report
     doRun: bool
+    cpuExplicit: bool
     isChild: bool
     forwardArgsToExecutable: bool
     moduleFlags: set[ModuleFlag]
@@ -286,7 +287,7 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             c.checkModes = {}
         elif parseCommonOption(key, val, c.config, c.moduleFlags, forwardArg, forwardArgLengc,
                               forwardArgHost, helpMsg = Usage, versionMsg = Version & " " & HostPlatform & "\n"):
-          discard "handled by common CLI parser"
+          if keyNorm == "cpu": c.cpuExplicit = true
         else:
           # Handle nimony-specific options
           case keyNorm
@@ -388,6 +389,12 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
     of cmdEnd: assert false, "cannot happen"
 
 proc compileProgram(c: var CmdOptions) =
+  # A width-only request on x86-64 Linux selects the 32-bit x86 ABI. Pass
+  # the same CPU to nimsem (and its evaluator builds) as to the C driver.
+  if not c.cpuExplicit and c.config.backend in {backendC, backendLLVM} and
+      c.config.targetOS == osLinux and c.config.targetCPU == cpuAmd64 and c.config.bits == 32:
+    discard c.config.setTargetCPU("i386")
+    c.commandLineArgs.add " --cpu:i386"
   if c.config.backend == backendNative and c.config.appType notin {appConsole, appGui}:
     quit "the native backend supports executables only (no --app:lib/staticlib)"
   if c.config.backend == backendLLVM:

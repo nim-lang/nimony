@@ -21,6 +21,8 @@ type
   EvalContext* = object
     c: ptr SemContext
     trueValue, falseValue: Cursor
+    letSym: SymId            # single immutable binding in tryFoldLetBlock
+    letValue: Cursor
     expectedType*: TypeCursor # used as the result type when forwarding
                              # complex const initialisers (e.g. `block:`)
                              # to `executeExpr`. Default-constructed when
@@ -388,6 +390,15 @@ proc evalCall(c: var EvalContext; n: Cursor): Cursor =
   args.peekInto:
     skip args # the callee
     case op
+    of "integer.$":
+      var probe = c
+      probe.noExecute = true
+      var operand = args
+      let a = eval(probe, operand)
+      if a.kind in {IntLit, UIntLit} and not operand.hasMore:
+        result = stringValue(c, $getConstOrdinalValue(a), n.info)
+      else:
+        result = forwardToExecute(c, n, routine, args)
     of "string.&":
       let a = eval(c, args)
       let b = eval(c, args)
@@ -1093,6 +1104,28 @@ proc eval*(c: var EvalContext; n: var Cursor): Cursor =
   of NanX: result = floatValue(c, NaN, result.info)
   else: discard
 
+proc tryFoldLetBlock(c: var EvalContext; n: Cursor): Cursor =
+  # A template formatting instantiationInfo() binds the tuple once and
+  # returns a string. Avoid a whole compiler invocation per expansion.
+  # Only try a single tuple binding followed by a string expression. On
+  # failure leave the whole block to executeExpr, including any user calls.
+  var body = n.childCursor
+  if not body.isDotToken: return
+  inc body
+  while body.exprKind == ExprX and isLastSon(body):
+    inc body
+  if body.stmtKind != LetS: return
+  var binding = takeLocal(body, SkipFinalParRi)
+  if binding.name.kind != SymbolDef or binding.val.exprKind != TupconstrX or
+      not body.hasMore or not isLastSon(body): return
+  var probe = initEvalContext(c.c, noExecute = true)
+  let value = eval(probe, binding.val)
+  if value.exprKind != TupconstrX: return
+  probe.letSym = binding.name.symId
+  probe.letValue = value
+  let folded = eval(probe, body)
+  if folded.kind == StrLit: result = folded
+
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
   result = default(Cursor)
   template propagateError(r: Cursor): Cursor =
@@ -1107,6 +1140,8 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
     inc n
   of Symbol:
     let symId = n.symId
+    if symId == c.letSym and not cursorIsNil(c.letValue):
+      return c.letValue
     let info = n.info
     let symCursor = n
     inc n
@@ -1557,6 +1592,9 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
       elif n.stmtKind in {BlockS, StmtsS, IfS, CaseS, TryS} and
            not cursorIsNil(c.expectedType) and c.c != nil and
            c.c.executeExpr != nil and not c.noExecute:
+        if n.stmtKind == BlockS:
+          let folded = tryFoldLetBlock(c, n)
+          if not cursorIsNil(folded): return folded
         # Const initialisers such as
         #   `const x: T = block: ...; var ...; for ...; expr`
         # cannot be folded by the in-process evaluator. Forward the whole

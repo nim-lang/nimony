@@ -9,12 +9,12 @@ func `$`*(x: cstring): string =
   ## Copies the NUL-terminated C string `x` into a Nim `string`.
   result = fromCString(x)
 
-func `$`*[T: SomeSignedInt](x: T): string =
+func `$`*[T: SomeSignedInt](x: T): string {.semantics: "integer.$".} =
   ## Returns the decimal text of `x`.
   result = ""
   result.addInt int64(x)
 
-func `$`*[T: SomeUnsignedInt](x: T): string =
+func `$`*[T: SomeUnsignedInt](x: T): string {.semantics: "integer.$".} =
   ## Returns the decimal text of `x`.
   result = ""
   result.addInt uint64(x)

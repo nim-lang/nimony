@@ -229,12 +229,14 @@ func executableName*(config: NifConfig; name: string; native: bool): string =
     name.addFileExt(ExeExt)
 
 func targetDriverFlags*(config: NifConfig): seq[string] =
-  # On SunOS-drived platforms on x86, compilers default to 32-bit output on
-  # 64-bit systems. This function adds the necessary compiler flags for this
-  # (and potentially other) platforms in the future.
+  # The compiler and linker must agree on the target ABI, including for
+  # programs built to evaluate constants during semantic checking.
   result = @[]
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
+    # On x86 these platforms default to 32-bit output even on 64-bit systems.
     result.add "-m64"
+  elif config.targetOS == osLinux and config.targetCPU == cpuI386 and config.bits == 32:
+    result.add "-m32"
 
 func defineKey*(d: string): string =
   ## The name half of a `-d:` entry: `maxMem` for both `maxMem` and `maxMem=10`.
