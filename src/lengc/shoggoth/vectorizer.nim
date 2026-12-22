@@ -100,6 +100,7 @@ type
     baseCur: Cursor         ## the invariant BASE lvalue path
     idx: int                ## index into `indexes`
     patKey: int             ## akDirectPat: `toUniqueId` of the access node
+    isAt: bool              ## indexed with `at` (an array lvalue), not `pat`
 
   GuardKind = enum
     gLtLen                  ## `(lt I len)` — worst case at the last iteration
@@ -325,10 +326,19 @@ type
 func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
 
+proc stripConvs(n: Cursor): Cursor =
+  ## `(conv T x)` → `x`, repeatedly; anything else is returned as is.
+  result = n
+  while result.kind == TagLit and result.exprKind == ConvC:
+    var c = sub(result)
+    if c.kind == TagLit and c.typeKind != NoType: skip c
+    if not c.hasMore: break
+    result = c
+
 proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
   ## `iv` | `(add T inv iv)` | `(add T iv inv)` — inv an invariant symbol or
   ## an int literal.
-  var e = e0
+  let e = stripConvs(e0)   # the array index is converted to the platform int
   if e.kind == Symbol and symId(e) == m.plan.ivSym:
     ix.invSym = SymId(0)
     ix.invLit = 0
@@ -401,9 +411,11 @@ proc indexSlot(m: var Matcher; n: Cursor): int =
       result = -1
 
 proc matchPatLval(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
-  ## `(pat BASE I)` with invariant BASE and a known index I (`indexSlot`).
+  ## `(pat BASE I)` or `(at BASE I)` with invariant BASE and a known index I
+  ## (`indexSlot`).
   result = false
-  if n.kind == TagLit and n.exprKind == PatC:
+  if n.kind == TagLit and n.exprKind in {PatC, AtC}:
+    acc.isAt = n.exprKind == AtC
     var pc = sub(n)
     if pc.hasMore:
       acc.baseCur = pc
@@ -485,7 +497,7 @@ proc pureLaneTree(m: var Matcher; n: Cursor): bool =
         if result:
           skip c
           result = not c.hasMore
-      of PatC:
+      of PatC, AtC:
         var acc = VecAccess(kind: akDirectPat)
         result = matchPatLval(m, n, acc)
         if result:
@@ -516,7 +528,7 @@ proc scanLitBits(m: ptr MainModule; n: Cursor; bits: var int;
   elif n.kind == Symbol:
     let b = typedLeafBits(m, n)
     if b != 0: noteFloatBits(bits, conflict, b)
-  elif n.kind == TagLit and n.exprKind in {PatC, DerefC}:
+  elif n.kind == TagLit and n.exprKind in {PatC, AtC, DerefC}:
     let b = typedLeafBits(m, n)
     if b != 0: noteFloatBits(bits, conflict, b)
   elif n.kind == TagLit and n.exprKind in {AddC, SubC, MulC}:
@@ -648,7 +660,7 @@ proc matchStore(m: var Matcher; a0: Cursor): bool =
   var a = a0
   var acc = VecAccess(kind: akDirectPat)
   var matchedLval = false
-  if a.kind == TagLit and a.exprKind == PatC:
+  if a.kind == TagLit and a.exprKind in {PatC, AtC}:
     matchedLval = matchPatLval(m, a, acc)
   elif a.kind == TagLit and a.exprKind == DerefC:
     var dc = sub(a)
@@ -682,21 +694,12 @@ proc matchLoad(m: var Matcher; a: var Cursor): bool =
   if vi >= 0 and m.plan.values[vi].patKey < 0 and
      m.plan.values[vi].rhsCur.kind == DotToken:
     skip a
-    var acc = VecAccess(ptrSym: SymId(0))
+    var acc = VecAccess(kind: akDirectPat)
     if matchPatLval(m, a, acc):
       acc.patKey = toUniqueId(a)
       m.plan.accesses.add acc
       m.plan.values[vi].patKey = acc.patKey
       result = true
-
-proc stripConvs(n: Cursor): Cursor =
-  ## `(conv T x)` → `x`, repeatedly; anything else is returned as is.
-  result = n
-  while result.kind == TagLit and result.exprKind == ConvC:
-    var c = sub(result)
-    if c.kind == TagLit and c.typeKind != NoType: skip c
-    if not c.hasMore: break
-    result = c
 
 proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
   ## The rhs of `(asgn S rhs)` for an outer scalar S: `(add [T] S tree)` or
@@ -861,7 +864,7 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
               let p = symId(a)
               skip a
               ok = matchPtrBind(m, a, p)
-            elif a.kind == TagLit and a.exprKind in {PatC, DerefC}:
+            elif a.kind == TagLit and a.exprKind in {PatC, AtC, DerefC}:
               ok = not m.sawStore and matchStore(m, a)
               m.sawStore = ok
               storeLval = a
@@ -1044,12 +1047,13 @@ proc addRunCond(b: var TokenBuf; plan: LoopPlan; vf: int) =
   b.closeTag()
 
 proc addHaddrPatE(b: var TokenBuf; base: Cursor; ix: VecIndex; plan: LoopPlan;
-                  tail: IdxTail) =
-  ## `(haddr (pat BASE inv+<tail>))` — the index inlined as an expression,
-  ## so no one-shot index local claims a register home (mmTiled64's six-deep
-  ## nest ran the allocator dry on those).
+                  tail: IdxTail; isAt = false) =
+  ## `(haddr (pat BASE inv+<tail>))` (or `at` for an array base) — the index
+  ## inlined as an expression, so no one-shot index local claims a register
+  ## home (mmTiled64's six-deep nest ran the allocator dry on those).
   b.openTag tid(HaddrTagId)
-  b.openTag tid(PatTagId)
+  if isAt: b.openTag tid(AtTagId)
+  else: b.openTag tid(PatTagId)
   b.addSubtree base
   b.addIdxExpr(ix, plan, tail)
   b.closeTag()
@@ -1060,6 +1064,7 @@ type
     name: string            ## the running-pointer local of the vector loop
     baseCur: Cursor
     idx: VecIndex
+    isAt: bool              ## the access was `(at BASE I)`, not `(pat …)`
     hasLoad: bool
     loadName: string        ## the per-iteration `(f 128)` load local
     derefCount: int         ## total load occurrences over all trees
@@ -1106,11 +1111,12 @@ proc uniquePtr(e: var Emitter; acc: VecAccess): int =
   result = 0
   while result < e.ptrs.len and
         not (sameTree(e.ptrs[result].baseCur, acc.baseCur) and
+             e.ptrs[result].isAt == acc.isAt and
              sameIndexInfo(e.ptrs[result].idx, e.plan.indexes[acc.idx])):
     inc result
   if result == e.ptrs.len:
     e.ptrs.add UniquePtr(name: e.freshName("p"), baseCur: acc.baseCur,
-                         idx: e.plan.indexes[acc.idx])
+                         idx: e.plan.indexes[acc.idx], isAt: acc.isAt)
 
 proc scanLoads(e: var Emitter; n: Cursor) =
   ## Mark every access point actually read as a load and count its occurrences
@@ -1125,7 +1131,7 @@ proc scanLoads(e: var Emitter; n: Cursor) =
           let k = e.ptrOfAccess.getOrQuit(s)
           e.ptrs[k].hasLoad = true
           inc e.ptrs[k].derefCount
-    elif n.exprKind == PatC:
+    elif n.exprKind in {PatC, AtC}:
       let key = toUniqueId(n)
       if key in e.patPtr:
         let k = e.patPtr.getOrQuit(key)
@@ -1269,7 +1275,7 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
         let k = e.ptrOfAccess.getOrQuit(symId(cc))
         fresh = e.ptrs[k].derefCount == 1
         result = e.ptrs[k].loadName
-      of PatC:
+      of PatC, AtC:
         let k = e.patPtr.getOrQuit(toUniqueId(n))
         fresh = e.ptrs[k].derefCount == 1
         result = e.ptrs[k].loadName
@@ -1462,7 +1468,8 @@ proc emitRunningPtrs(e: var Emitter) =
     e.b.openTag tid(PtrTagId)
     e.b.addElemType e.plan
     e.b.closeTag()
-    e.b.addHaddrPatE(e.ptrs[k].baseCur, e.ptrs[k].idx, e.plan, tailIv)
+    e.b.addHaddrPatE(e.ptrs[k].baseCur, e.ptrs[k].idx, e.plan, tailIv,
+                     e.ptrs[k].isAt)
     e.b.closeTag()                            # var
 
 proc addPtrsApart(e: var Emitter; lo, hi: string) =
@@ -2092,6 +2099,28 @@ when isMainModule:
     doAssert s.count("(instr fstrq.vec.M") == 3, s
     # the disjointness check exists (b vs a ranges)
     doAssert s.contains("(or"), s
+
+  block array_at_access:
+    # `a[i]` on an array lvalue is `(at (deref a) (conv (i -1) i))` - an `at`
+    # access over an invariant base, with the index converted to the platform
+    # int. A copy loop through it, as a whole-array assignment leaves it.
+    var buf = parse("""
+(stmts
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (var :e.0 . (f 64) (at (deref a.0) (conv (i -1) i.0)))
+   (asgn (at (deref b.0) (conv (i -1) i.0)) e.0)
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))""")
+    doAssert runSelfTest(buf)
+    let s = toString(buf)
+    doAssert s.contains("(instr fldrq.vec.M"), s
+    doAssert s.contains("(instr fstrq.vec.M"), s
+    # the running pointers keep the array tag (`at`, not a synthesized `pat`)
+    # and the index drops its conversion to the platform int
+    let flat = s.replace(" ", "").replace("\n", "")
+    doAssert flat.contains("(haddr(at(derefa.0)i.0))"), s
+    doAssert flat.contains("(haddr(at(derefb.0)i.0))"), s
 
   block axpy_avx2:
     # the same axpy on the 256-bit rows (`--cpu:x86v3`): 4 doubles a vector,
