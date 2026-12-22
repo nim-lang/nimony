@@ -146,6 +146,23 @@ assert cast[uint32](cf16) == 0xFFFF'u32
 assert cast[uint64](cdf) == 0xFFFF_FFFF'u64
 assert cdu == 0xFFFF_FFFF'u64
 
+# A compile-time cast to a `distinct` type gives the value of a cast to its
+# base type.
+type
+  DU8 = distinct uint8
+  DE3 = distinct E3
+  DDU8 = distinct DU8
+const kdi = cast[DI32](5)
+const kdf = cast[DF](0x3FF0_0000_0000_0000'i64)
+const kdu8 = cast[DU8](257)
+const kde = cast[DE3](2)
+const kddu8 = cast[DDU8](258)
+assert int32(kdi) == 5
+assert float(kdf) == 1.0
+assert uint8(kdu8) == 1
+assert E3(kde) == e2
+assert uint8(DU8(kddu8)) == 2
+
 # The width comes from the operand's type, whatever its form; a narrower
 # integer target keeps the float's low bytes.
 func minusOne(): int32 = -1
