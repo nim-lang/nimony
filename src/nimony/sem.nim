@@ -298,9 +298,16 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
           dest.addSymUse(convMatch.fn.sym, info)
           dest.add convMatch.typeArgs
           dest.addParRi()
-      # ignore refineArgType case, probably environment is generic
       dest.add convMatch.args
       dest.addParRi()
+      if convMatch.refineArgType:
+        # an empty literal: semcheck the call to instantiate the converter and
+        # `@`, as `addArgsInstConverters` does
+        var callBuf = createTokenBuf(16)
+        callBuf.addSubtree cursorAt(dest, argBegin)
+        dest.shrink argBegin
+        var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
+        semCall c, dest, call, {}
       it.typ = expected
     else:
       endRead arg.n
