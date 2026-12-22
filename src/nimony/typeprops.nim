@@ -231,6 +231,10 @@ proc containsGenericParamsAux(n: var TypeCursor): bool =
       else: discard
     inc n
   of TagLit:
+    # `semInstantiationInfo` leaves this node only in a template's own body.
+    # Its value is the call site, so like a type parameter's it is not known
+    # before the expansion, which checks the body again.
+    if n.exprKind == InstantiationinfoX: return true
     n.loopInto:
       if containsGenericParamsAux(n): return true
   else:
