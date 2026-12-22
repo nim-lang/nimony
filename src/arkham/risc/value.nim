@@ -4643,7 +4643,10 @@ when declared(FldrqOp):
       g.freeVal(pd)
     of VdupOp:
       let bits = g.vecLaneBits(argCurs[1])
-      var fv = dontCare
+      # Seeded with the LANE's slot: `emitFValue` sizes a float literal by its
+      # destination, and an unseeded one is a double.
+      var fv = Location(kind: Undef, typ: AsmSlot(cls: AFloat, size: bits div 8,
+                                                  align: bits div 8))
       g.emitFValue(argCurs[0], fv)
       if dest.kind != InFReg:
         dest = g.takeFTmp(Vec128Slot)
