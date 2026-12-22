@@ -107,19 +107,21 @@ SysV has no callee-saved xmm register, so a float or vector local that lives
 across a call is a stack slot, and every other one competes for volatiles. The
 rules are the GPR ones:
 
-* A call-free local takes an argument register (xmm2–xmm7), then borrows from the
-  far end of the emitter's scratch pool (xmm8–xmm14). Borrowing stops while
-  `VectorScratchReserve` (scalars: `FloatScratchReserve`) registers are free, so
-  the near end of the pool **never homes a local**. Phase B therefore needs no
-  liveness query to find a scratch: which registers are free is settled by phase A
-  for the whole proc.
-* A local that finds none evicts a strictly colder one (`tryStealF`) or spills. A
-  vector is no exception. Every vector row reads an operand from its slot, loading
-  it into the result register or into one of at most two scratches
-  (`proofs/vector_rows.tla`).
+* A call-free scalar takes an argument register (xmm2–xmm7), then borrows from the
+  far end of the emitter's scratch pool (xmm8–xmm14), leaving `FloatScratchReserve`
+  of it. A call-free vector takes a scratch-pool register, down to the last one.
+  This is optimistic: most vector rows compute in place and need no scratch.
+* A vector that finds none evicts a strictly colder float or vector (`tryStealF`) or
+  spills. Every vector row reads an operand from its slot, loading it into the
+  result register or into one of at most two scratches (`proofs/vector_rows.tla`).
+* At the end of the proc `settleFloatBorrows` gives borrowed registers back until the
+  most demanding expression fits, and `VectorScratchReserve` of them if a vector
+  overflowed. Phase B then needs no liveness query to find a scratch.
 
-What failed before was the second rule: vectors could not spill, so they took the
-scratch pool down to its last register and the rows then had none to compute in.
+**A proc whose vectors fit pays nothing for the ones that don't.** Only a vector
+steals, and only when it found no register, which used to be a compile error. So
+code that compiled before keeps the homes it had.
+
 The AdvSIMD rows still cannot read a spilled operand. AArch64 has eight more
 callee-saved registers and a wider pool, so it only reaches that with more than
 twenty vectors live, and then it fails loudly.

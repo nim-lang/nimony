@@ -244,6 +244,7 @@ type
     freeVol, freeCallee: set[Reg]
     freeVolF: set[FReg]               ## caller-saved SIMD/FP scratch pool (v16–v31)
     freeCalleeF: set[FReg]            ## callee-saved SIMD pool (v8–v15)
+    vectorOverflow: bool              ## a call-free vector found no register
     borrowedF: seq[SymId]             ## float locals homed in the emitter's scratch
                                       ## pool (`settleFloatBorrows` may take them back)
     scopeVars: seq[seq[SymId]]        ## register-eligible locals per open scope
@@ -396,11 +397,9 @@ const GpMinUses = 3
 const FloatScratchReserve = 5
   ## float scratch registers a borrowing scalar must leave to the emitter
 const VectorScratchReserve = 2
-  ## The same for a borrowing vector. A vector row needs its result register and
-  ## at most two more (`VecTemps` in proofs/vector_rows.tla), and a vector-valued
-  ## row is always the root of a store, so no enclosing expression holds any: two
-  ## pool registers and the reserved bridge (xmm15) cover it. A deeper scalar nest
-  ## takes registers back (`settleFloatBorrows`).
+  ## Scratch-pool registers the emitter gets back in a proc where a vector found no
+  ## register: beside its result a row on spilled operands needs at most this many
+  ## (`VecTemps` in proofs/vector_rows.tla).
 
 proc countFree(pool: set[FReg]; cands: openArray[FReg]): int =
   result = 0
@@ -477,37 +476,41 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
     if f != NoFReg:
       b.plan.usedCalleeF.incl f
       return fregLoc(f, slot)
+    if AllRegs in props and slot.size > 8:
+      # A vector: `(f 128)`, or `(f 256)` in the same register at its full width.
+      # No call in its interval, so a caller-saved register is safe, and it needs
+      # no prologue save. OPTIMISTIC, as for every local: it may take the
+      # emitter's scratch down to the last register, because most rows compute in
+      # place and need none. A proc that does need some gets them back at the end
+      # (`settleFloatBorrows`), so one that fits pays nothing for one that doesn't.
+      f = takeFReg(b.freeVolF, b.md.floatTempRegs)
+      if f != NoFReg:
+        if b.md.floatCalleeSaved.len == 0: b.borrowedF.add name
+        return fregLoc(f, slot)
     if AllRegs in props:
       # The float twin of the `intLocalTempRegs` grant below: no call in this
       # local's interval, so a volatile ARGUMENT register keeps it. These are
       # outside the emitter's float scratch (`floatTempRegs`), so lending one out
-      # starves nothing. It holds a scalar or a vector alike: `(f 128)` and
-      # `(f 256)` are the same register at another width.
+      # starves nothing.
       f = takeFReg(b.freeVolF, b.md.floatLocalTempRegs)
       if f != NoFReg: return fregLoc(f, slot)
-      # Out of argument registers: borrow from the emitter's float scratch, from
-      # its far end, and only while more than `reserve` of it is free. So its
-      # first `reserve` registers never home a local, and phase B finds them
-      # whatever the pressure: a vector row's demand is met by CONSTRUCTION, not
-      # by asking which homes happen to be dead. A local that finds nothing here
-      # spills or evicts a colder one (`tryStealF`).
-      #
-      # Scalars borrow only where there is no callee-saved float pool to take
-      # first (SysV x64): the RISC emitter stages every spilled float result
-      # through its one bridge (v31), which is not re-entrant, so a scratch pool
-      # shrunk by borrowing turns a deep nest into a clobbered bridge there. Its
-      # vector locals do borrow, down to the last register, because the AdvSIMD
-      # rows have no lowering for a spilled operand: they fail loudly instead.
-      let isVector = slot.size > 8
-      let reserve =
-        if b.md.floatCalleeSaved.len == 0:
-          (if isVector: VectorScratchReserve else: FloatScratchReserve)
-        elif isVector: 0
-        else: high(int)
-      if countFree(b.freeVolF, b.md.floatTempRegs) > reserve:
+    if AllRegs in props and slot.size <= 8:
+      # Out of argument registers: borrow from the emitter's float scratch, as
+      # a vector local does, but leave `FloatScratchReserve` of it untouched.
+      # The scratch pool is seven wide on SysV and an expression peaks at two
+      # or three; a float-heavy leaf (a ray-sphere test) otherwise spilled its
+      # seventh local to the stack and reloaded it on every use while half the
+      # pool sat idle. `pickFTempReg` already skips a register that homes a
+      # local (`fregHoldsHome`), so lending one out needs no emitter change.
+      # Only where there is no callee-saved float pool to take first (SysV x64):
+      # the RISC emitter stages every spilled float result through its one
+      # bridge (v31), which is not re-entrant, so a scratch pool shrunk by
+      # borrowing turns a deep nest into a clobbered bridge there.
+      if b.md.floatCalleeSaved.len == 0 and
+         countFree(b.freeVolF, b.md.floatTempRegs) > FloatScratchReserve:
         f = takeFRegFromTop(b.freeVolF, b.md.floatTempRegs)
         if f != NoFReg:
-          if b.md.floatCalleeSaved.len == 0: b.borrowedF.add name
+          b.borrowedF.add name
           return fregLoc(f, slot)
     return b.spillTo(name, slot)
   if AddrTaken in props or not slot.inRegClass:
@@ -841,18 +844,21 @@ proc trySteal(b: var Builder; curName: SymId; curSlot: AsmSlot;
 
 proc tryStealF(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps;
                fallback: Location): Location =
-  ## The SIMD twin of `trySteal`: `name` found no register, so a strictly colder
+  ## The SIMD twin of `trySteal`: a vector found no register, so a strictly colder
   ## float or vector local moves to the stack and hands over its own. Without it
   ## registers go to whoever is declared first, and the scalars set up before a
   ## vectorized loop keep them while the loop's vectors reload every iteration.
   ##
   ## x86-64 only. All its xmm registers are volatile, so a value that lives across
   ## a call cannot use the register of any victim; and only its vector rows can
-  ## read an evicted vector back.
-  if b.md.arch != X86 or AllRegs notin props: return fallback
+  ## read an evicted vector back. And only a VECTOR steals: scalar code keeps the
+  ## homes it always had, whether or not a vector in the proc had to spill.
+  if b.md.arch != X86 or AllRegs notin props or slot.size <= 8: return fallback
   let victim = b.coldestVictim(b.weightOf(name), b.rangeLen(name),
                                b.an.vars.getOrDefault(name).declLoopDepth,
                                calleeOnly = false, wantFloat = true)
+  if victim == NoSymId or b.homeOf(victim).typ.size > 8:
+    b.vectorOverflow = true
   if victim == NoSymId: return fallback
   let f = b.homeOf(victim).f
   b.demoteToStack victim
@@ -1635,6 +1641,81 @@ proc readsFHome(b: Builder; n: Cursor; f: FReg): bool =
       skip c
   result = false
 
+proc isSpilledF(b: Builder; c: Cursor): bool =
+  ## A local whose value is in a stack slot.
+  c.kind == Symbol and b.plan.symPos.hasKey(c.symId) and
+    b.plan.locationOfSym(c.symId, cursorToPosition(b.buf[], c)).kind == NamedStack
+
+proc floatRegsNeeded(b: Builder; n: Cursor): int
+
+proc instrFloatRegs(b: Builder; n: Cursor; dest: FReg): int =
+  ## The float registers an `(instr …)` holds at once, its result included: the
+  ## scratches x86-64's `emitVecInstr` takes for operands where the plan put them.
+  ## `dest` is the home the result is computed into, or `NoFReg`.
+  ## MODEL: proofs/vector_rows.tla (`TempBudget`).
+  var args: seq[Cursor] = @[]
+  var c = n
+  var op = NoIntrinsicOp
+  c.into:
+    op = instrTargetOf(b.prog[], c.symId).op; skip c
+    while c.hasMore: (args.add c; skip c)
+  template spilled(i: int): int = ord(b.isSpilledF(args[i]))
+  case op
+  of FstrqOp, FstryOp: result = spilled(2)
+  of VaddvyOp: result = 2
+  of VaddvOp:
+    let narrow = args[1].kind == IntLit and intVal(args[1]) == 32
+    result = 1 + (if narrow: 1 else: spilled(0))
+  of VfmlaOp: result = 2 + spilled(2)
+  of VfmlayOp: result = 1 + spilled(1) + spilled(2)
+  of VfaddOp, VfsubOp, VfmulOp, VfaddyOp, VfsubyOp, VfmulyOp:
+    let destIsB = dest != NoFReg and b.floatHome(args[1]) == dest
+    result = 1 + (if destIsB: max(spilled(0), ord(op == VfsubOp)) else: spilled(1))
+  else:
+    result = 1
+    for a in args: result = max(result, b.floatRegsNeeded(a))
+
+proc isVectorRow(b: Builder; n: Cursor): bool =
+  ## An `(instr …)` whose operands are all locals. The rest (`vdup`) evaluate a
+  ## scalar nest first, and one that reads the target cannot use it as a scratch.
+  if n.exprKind != InstrC: return false
+  var c = n
+  c.into:
+    result = instrTargetOf(b.prog[], c.symId).op notin {VdupOp, VdupyOp}
+    while c.hasMore: skip c
+
+proc isFloatValue(b: Builder; c: Cursor): bool =
+  ## Whether `c`, an operand of a comparison, is computed in a float register.
+  case c.kind
+  of FloatLit: result = true
+  of Symbol:
+    result = b.plan.symPos.hasKey(c.symId) and
+      b.plan.locationOfSym(c.symId, cursorToPosition(b.buf[], c)).typ.isFloat
+  else: result = b.floatRegsNeeded(c) > 0
+
+proc clobbersFHome(b: Builder; n: Cursor; f: FReg): bool =
+  ## Does computing `n` in `f`, which homes a local, take one more register after all?
+  ## Mirrors `emitFBin`, which then takes a register of its own: the accumulator
+  ## runs down the left spine, so only a right operand reads too late, and not
+  ## even that when the left one IS the local.
+  if n.kind != TagLit: return false
+  var c = n
+  if c.exprKind notin {AddC, SubC, MulC, DivC}: return b.readsFHome(n, f)
+  let ek = c.exprKind
+  c.into:
+    skip c
+    let lhs = c
+    skip c
+    let rhs = c
+    while c.hasMore: skip c
+    if ek in {AddC, MulC} and b.foldableFloatLeaf(lhs) and not b.foldableFloatLeaf(rhs):
+      # Computed right operand first, except into the left one's own home: that
+      # accumulates in place, and the right operand needs a register beside it.
+      result = b.floatHome(lhs) == f or b.clobbersFHome(rhs, f)
+    elif b.floatHome(lhs) == f: result = false
+    else:
+      result = b.readsFHome(rhs, f) or b.clobbersFHome(lhs, f)
+
 proc floatRegsNeeded(b: Builder; n: Cursor): int =
   ## How many float registers evaluating `n` holds at once, following
   ## `emitFBin`: `(op T a b)` computes `a` into the result register and `b` into
@@ -1661,13 +1742,30 @@ proc floatRegsNeeded(b: Builder; n: Cursor): int =
         result = ra
       else:
         result = max(ra, 1 + rb)
+    elif ek in {EqC, NeqC, LtC, LeC}:
+      # `emitFloatCmp` holds both operands; a register-homed local is read in place.
+      let lhs = c
+      skip c
+      let rhs = c
+      while c.hasMore: skip c
+      result = max(b.floatRegsNeeded(lhs), b.floatRegsNeeded(rhs))
+      if b.isFloatValue(lhs):
+        let ra = if b.floatInReg(lhs): 0 else: max(1, b.floatRegsNeeded(lhs))
+        let rb = if b.floatInReg(rhs): 0 else: max(1, b.floatRegsNeeded(rhs))
+        result = max(ra, ord(ra > 0) + rb)
+    elif ek in {ConvC, CastC} and c.kind == TagLit and c.typeKind == FT:
+      # From an integer that is itself converted from a float: `emitCast` holds the
+      # result register across the inner nest.
+      skip c
+      result = b.floatRegsNeeded(c)
+      if result > 0 and c.exprKind in {ConvC, CastC}:
+        var inner = c
+        inc inner
+        if inner.kind != TagLit or inner.typeKind != FT: inc result
+      while c.hasMore: skip c
     elif ek == InstrC:
-      # A row computes into the result register and may need one more beside it
-      # (the horizontal adds).
-      result = 2
-      while c.hasMore:
-        result = max(result, b.floatRegsNeeded(c))
-        skip c
+      result = b.instrFloatRegs(n, NoFReg)
+      while c.hasMore: skip c
     elif n.stmtKind in {VarS, AsgnS}:
       # A value stored into a float register home is computed straight into that
       # home, which the capacity does not count, unless it reads the home itself.
@@ -1677,9 +1775,17 @@ proc floatRegsNeeded(b: Builder; n: Cursor): int =
       skip c                             # → value
       let h = b.floatHome(target)
       while c.hasMore:
-        let v = b.floatRegsNeeded(c)
-        result = max(result, if h != NoFReg and not b.readsFHome(c, h): v - 1 else: v)
+        let isRow = b.isVectorRow(c)             # may read its home: it works in place
+        let v = if isRow: b.instrFloatRegs(c, h) else: b.floatRegsNeeded(c)
+        result = max(result, if h != NoFReg and (isRow or not b.readsFHome(c, h)): v - 1 else: v)
         skip c
+    elif n.stmtKind == RetS and c.hasMore:
+      # Computed in the return register, which the capacity leaves out when it
+      # homes a parameter.
+      result = b.floatRegsNeeded(c)
+      let ret = b.md.floatArgRegs[0]
+      if result > 0 and ret in b.plan.homeFRegs and not b.clobbersFHome(c, ret): dec result
+      while c.hasMore: skip c
     else:
       while c.hasMore:
         result = max(result, b.floatRegsNeeded(c))
@@ -1700,14 +1806,47 @@ proc floatStagingCapacity(b: var Builder): int =
 proc settleFloatBorrows(b: var Builder; procDecl: Cursor) =
   ## A borrowed scratch register is one fewer for the emitter, and when the
   ## argument registers are homes too a deep float nest has nowhere left to stage
-  ## (`pickFStagingSealed`). Give borrowed registers back, latest first, until the
-  ## most demanding expression fits.
-  let need = b.floatRegsNeeded(procDecl)
+  ## (`pickFStagingSealed`). Give borrowed registers back until the most demanding
+  ## expression fits, and, once vectors overflowed the registers and their rows
+  ## load operands from slots, until `VectorScratchReserve` are free for that. The
+  ## register given back is the one whose locals weigh least together: the emitter
+  ## can use it only when NO local is homed there, so all of them move out.
+  ##
+  ## Scalars go first, latest first: a reload folds into scalar arithmetic. A
+  ## vector home is given up only when that was not enough.
+  let wantFree = if b.vectorOverflow: VectorScratchReserve else: 0
   var i = b.borrowedF.len - 1
-  while i >= 0 and need > b.floatStagingCapacity():
+  while i >= 0 and b.floatStagingCapacity() < b.floatRegsNeeded(procDecl):
     let name = b.borrowedF[i]
-    if name notin b.inheritedHomes: b.demoteToStack name
+    let h = b.homeOf(name)
+    if h.kind == InFReg and h.typ.size <= 8 and name notin b.inheritedHomes:
+      b.demoteToStack name
     dec i
+  while true:
+    # asked anew each time: a demoted vector operand costs its row a load
+    if b.floatStagingCapacity() >= b.floatRegsNeeded(procDecl):
+      var free = 0
+      for f in b.md.floatTempRegs:
+        if f notin b.plan.homeFRegs: inc free
+      if free >= min(wantFree, b.md.floatTempRegs.len): break
+    var best = NoFReg
+    var bestW = high(int)
+    for f in b.md.floatTempRegs:
+      if f notin b.plan.homeFRegs: continue
+      var w = 0
+      for name in b.borrowedF:
+        let h = b.homeOf(name)
+        if h.kind == InFReg and h.f == f: w = min(w + b.weightOf(name), high(int) shr 1)
+      if w < bestW: (bestW = w; best = f)
+    when defined(arkhamFDbg):
+      stderr.writeLine "FDBG vector demotion need=" & $b.floatRegsNeeded(procDecl) & " cap=" & $b.floatStagingCapacity() & " ovf=" & $b.vectorOverflow
+    if best == NoFReg:                       # nothing left to give back
+      when defined(arkhamFDbg): stderr.writeLine "FDBG unsatisfiable"
+      break
+    for i in 0 ..< b.borrowedF.len:          # by index: demoting mutates `b`
+      let name = b.borrowedF[i]
+      let h = b.homeOf(name)
+      if h.kind == InFReg and h.f == best: b.demoteToStack name
 
 proc planDonations(b: var Builder; an: ProcAnalysis) =
   ## Which reads give their register away (`donates`): the one or two mentions of a
