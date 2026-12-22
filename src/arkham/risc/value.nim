@@ -2189,7 +2189,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
+    let nm = g.lengSym(synth("msg") & $g.rodata.len & ".0." & g.prog.thisModuleSuffix)
     # NUL-terminated: a literal's address alone does not say whether the callee reads
     # it as a `cstring` or as a length-carrying `string` payload. See the x86-64 twin.
     g.rodata.add (nm, strVal(c) & '\0')
