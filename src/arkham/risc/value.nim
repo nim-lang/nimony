@@ -391,7 +391,7 @@ proc prematLval*(g: var CodeGen; c: Cursor) =
       # exactly what happens for a run of accesses to the same global, since a
       # mirror leaves its register allocatable — the materialization is already
       # done and costs NOTHING. Otherwise `emGlobalAddr` still turns the `adrp`+`add`
-      # into a `mov` off the mirroring register.
+      # into a `lea` off the mirroring register.
       let already = g.lookupSym(c.symId).cat == scGlobal and
                     g.rb.addrMirror(g.prog.gvarRefName(c.symId)) == loc.r
       if loc.isTemp and not g.rb.isBoundTemp(loc.r): g.bindTemp(loc.r, ScalarSlot)
@@ -2189,7 +2189,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
+    let nm = g.lengSym(synth("msg") & $g.rodata.len & ".0." & g.prog.thisModuleSuffix)
     # NUL-terminated: a literal's address alone does not say whether the callee reads
     # it as a `cstring` or as a length-carrying `string` payload. See the x86-64 twin.
     g.rodata.add (nm, strVal(c) & '\0')
@@ -2333,12 +2333,14 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   var ldst = acc
   g.emitValue(lhsC, ldst)
   if acc.isTemp and not g.rb.isBoundTemp(rD): g.bindTemp(rD, acc.typ)
-  g.retypeBinDest(rD, resTypeC, inheritedOperand = false)
+  # Even a temp the caller bound at 64 bits gets the result's type, so that the
+  # two `csellt` sources agree.
+  g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
   let mask = (1'i64 shl k) - 1
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
   elif g.md.arch == Arm64:
-    let t = g.takeBridge(avoid = rD)
+    let t = g.takeBridge(g.binResultSlot(resTypeC), avoid = rD)
     g.movReg(t, rD)                                      # t := x
     g.emNeg(t)                                           # t := -x
     g.binImm(AndA64, t, mask)                            # t := (-x) & mask
@@ -3495,7 +3497,9 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     let nm = g.rb.boundName(dest.r)
     var st = g.getType(inner)
     if nm != NoSymId and bindTypeDiffers(g.prog, st, targetCur):
-      g.rebindLocalAs(nm, dest.r, st)
+      # A bound scratch must stay one, or the next `takeBridge` hands it out again.
+      if g.rb.isBoundTemp(dest.r): g.rebindTempAs(dest.r, st)
+      else: g.rebindLocalAs(nm, dest.r, st)
       preRetyped = nm
   var iv = dest                                 # identity: thread dest down
   if iv.kind == Undef:
@@ -4639,7 +4643,10 @@ when declared(FldrqOp):
       g.freeVal(pd)
     of VdupOp:
       let bits = g.vecLaneBits(argCurs[1])
-      var fv = dontCare
+      # Seeded with the LANE's slot: `emitFValue` sizes a float literal by its
+      # destination, and an unseeded one is a double.
+      var fv = Location(kind: Undef, typ: AsmSlot(cls: AFloat, size: bits div 8,
+                                                  align: bits div 8))
       g.emitFValue(argCurs[0], fv)
       if dest.kind != InFReg:
         dest = g.takeFTmp(Vec128Slot)

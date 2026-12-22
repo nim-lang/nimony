@@ -802,13 +802,18 @@ proc emGlobalAddr*(g: var CodeGen; dest: Reg; name: SymId) =
   ##
   ## THE read side of the ADDRESS mirrors: when a register in this straight-line
   ## region still holds `&name`, the two-instruction materialization collapses to
-  ## one `mov`. This is the whole reason address mirrors exist on AArch64 and not
+  ## one `lea`. This is the whole reason address mirrors exist on AArch64 and not
   ## on x86-64, where the address is a single RIP-relative `lea` and copying one
   ## register to another would save nothing.
   let asmName = g.prog.gvarRefName(name)
   g.killMirror(dest)                            # `dest` is written either way
   let m = g.rb.addrMirror(asmName)
-  if m != NoReg and m != dest: g.movReg(dest, m)
+  if m != NoReg and m != dest:
+    # `lea`, not `mov`: a load donates its own destination here, bound at the type
+    # of the VALUE, and nifasm refuses to `mov` an address into a narrow name.
+    g.ab.tree LeaA64:
+      g.emReg dest
+      g.ab.tree MemX: g.emReg m
   else: g.emAdr(dest, asmName)
 
 proc rebindLocalAs*(g: var CodeGen; name: SymId; r: Reg; typeCur: Cursor) =
@@ -2080,7 +2085,7 @@ proc freeLvalTemps*(g: var CodeGen; c: Cursor; addrIntact = false) =
   ## `addrIntact` says the consuming instruction only READ this address — a
   ## STORE through it, where the `(mem …)` is the destination operand. Then the
   ## global-base register still holds `&g` and is kept as an address mirror
-  ## instead of being killed, so the next access to the same global is a `mov`
+  ## instead of being killed, so the next access to the same global is a `lea`
   ## rather than another `adrp`+`add`. A LOAD must never pass it: `mov base,
   ## [base]` reuses the base register as its destination.
   case c.kind

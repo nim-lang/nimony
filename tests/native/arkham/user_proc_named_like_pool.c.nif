@@ -1,0 +1,12 @@
+(.nif27)
+(stmts
+ (proc :exit.0 (params (param :code.0 . (i 32))) . (pragmas (importc "exit")) (stmts .))
+ (proc :len.0 (params (param :s.0 . (ptr (c 8)))) (i 64) . (stmts (ret (conv (i 64) (pat s.0 1)))))
+ (proc :msg.0. (params (param :a.0 . (i 32))) (i 32) . (stmts (ret (add (i 32) a.0 20))))
+ (proc :fc.0. (params (param :a.0 . (i 32))) (i 32) . (stmts (ret (add (i 32) a.0 20))))
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
+  (stmts
+   (if (elif (neq (call len.0 "abc") 98) (stmts (call exit.0 1))))
+   (var :x.0 . (f 32) (suf 0.5 "f32"))
+   (if (elif (neq x.0 (suf 0.5 "f32")) (stmts (call exit.0 1))))
+   (call exit.0 (call msg.0. (call fc.0. 2))))))

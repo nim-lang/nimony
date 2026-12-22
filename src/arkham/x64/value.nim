@@ -830,7 +830,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
+    let nm = g.lengSym(synth("msg") & $g.rodata.len & ".0." & g.prog.thisModuleSuffix)
     # The blob is NUL-TERMINATED. A Leng string literal reaches a call as a bare
     # address, and nothing downstream says whether the callee reads it as a `cstring`
     # (`nimGetProcAddr("WriteFile")`, `nimLoadLibrary("kernel32")`) or as the payload of
@@ -5047,10 +5047,13 @@ when declared(FldrqOp):
       # Scalar into lane 0, then splat. `punpcklqdq X, X` = [X.lo, X.lo] for
       # doubles; `shufps X, X, 0` picks lane 0 four times for singles.
       let bits = g.vecLaneBits(argCurs[1])
-      var fv = dontCare
+      # Seeded with the LANE's slot: `emitFValue` sizes a float literal by its
+      # destination, and an unseeded one is a double.
+      var fv = Location(kind: Undef, typ: AsmSlot(cls: AFloat, size: bits div 8,
+                                                  align: bits div 8))
       g.emitFValue(argCurs[0], fv)
       g.vecTakeDest(c, dest, Vec128Slot)
-      # `dontCare` always resolves to an xmm on this target (the x64 float path
+      # An `Undef` seed always resolves to an xmm on this target (the x64 float path
       # has no eftmp fallback the way AArch64's does), so there is no bridge.
       if fv.kind != InFReg:
         lengError c, "a vdup scalar operand must resolve to a SIMD register"
@@ -5187,7 +5190,8 @@ when declared(FldrqOp):
         g.emFReg bF
     of VdupyOp:
       let bits = g.vecLaneBits(argCurs[1])
-      var fv = dontCare
+      var fv = Location(kind: Undef, typ: AsmSlot(cls: AFloat, size: bits div 8,
+                                                  align: bits div 8))
       g.emitFValue(argCurs[0], fv)
       g.vecTakeDest(c, dest, Vec256Slot)
       if fv.kind != InFReg:
@@ -5475,7 +5479,7 @@ proc floatConst*(g: var CodeGen; pattern: int64; bits: int): SymId =
   let key = (bits, pattern)
   result = g.floatPool.getOrDefault(key, SymId(0))
   if result == SymId(0):
-    result = g.lengSym("fc." & $g.floatPool.len & "." & g.prog.thisModuleSuffix)
+    result = g.lengSym(synth("fc") & $g.floatPool.len & ".0." & g.prog.thisModuleSuffix)
     var bytes = newString(bits div 8)
     for i in 0 ..< bits div 8:
       bytes[i] = char((cast[uint64](pattern) shr (8*i)) and 0xFF)
