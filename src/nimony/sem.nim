@@ -718,6 +718,16 @@ proc discardCallExplicitly(dest: var TokenBuf; exPos: int; info: NifLineInfo) =
     endRead vc
     dest.addParRi()
 
+const
+  StartupFreeKinds = {StmtsS, GvarS, GletS, TvarS, TletS, # see `semLocal`
+    ProcS, FuncS, ConverterS, MethodS, TypeS,
+    IncludeS, ImportS, FromimportS, ImportexceptS, ExportS,
+    ImportasS, ExportexceptS, CommentS, IteratorS, TemplateS, MacroS,
+    BindS, MixinS, UsingS, StaticstmtS, ConstS, PragmasS, EmitS}
+    ## The toplevel statements that put no code into the module's init proc:
+    ## those hexer keeps at module scope (`lengcgen.isTopLevelDecl`) or drops.
+    ## A `(stmts)` is none, its statements are checked one by one.
+
 proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: bool) =
   let info = n.info
   # A construct that can also be an expression is a statement here: it must
@@ -729,6 +739,10 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.currentScope.kind == ToplevelScope and dest.len > exPos and
+      readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
+    c.hasStartupCode = true
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -4485,7 +4499,7 @@ proc semTypedUnaryArithmetic(c: var SemContext; dest: var TokenBuf; it: var Item
     semExpr c, dest, it
   commonType c, dest, it, beforeExpr, typ
 
-proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Local =
+proc escapingDelayParam(fnType: TypeCursor): Local =
   ## `delay(f(...))` builds a continuation this chain does not run. It is handed
   ## to a scheduler, may resume on another thread, and in the spawn shape
   ## (`submit(delay(f(x)), h)`) outlives the frame that built it outright. A
@@ -4495,10 +4509,9 @@ proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Loca
   ##
   ## Answers the first such parameter of `f`, or a `Local` whose `name` is nil.
   result = default(Local)
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status != LacksNothing or not isRoutine(res.decl.symKind): return
-  var params = asRoutine(res.decl, SkipExclBody).params
+  var params = fnType
+  if params.typeKind notin RoutineTypes or isChildless(params): return
+  skipToParams params
   if params.substructureKind != ParamsU: return
   params = sub(params) # bounded probe: sealed decl bufs elide the ParRi, so a
                        # raw `inc` would read past an empty (params)
@@ -4508,29 +4521,29 @@ proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Loca
       return p
     skip params
 
-proc undelayableResult(c: var SemContext; dest: var TokenBuf; fn: Cursor): string =
+proc undelayableResult(fnType: TypeCursor): string =
   ## What `f` hands back that a delayed call has nowhere to put: the
   ## continuation runs later, often on a worker, after the expression that
   ## built it is gone. A result or an error must be handled inside the task.
   ## Answers "" when there is none.
   result = ""
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status != LacksNothing or not isRoutine(res.decl.symKind): return
-  let r = asRoutine(res.decl, SkipExclBody)
-  if not isVoidType(r.retType):
-    result = "returns `" & typeToString(r.retType) & "`, but nothing can receive the value"
-  elif hasPragma(r.pragmas, RaisesP):
+  var t = fnType
+  if t.typeKind notin RoutineTypes or isChildless(t): return
+  skipToReturnType t
+  let retType = t
+  skip t # pragmas follow
+  if not isVoidType(retType):
+    result = "returns `" & typeToString(retType) & "`, but nothing can receive the value"
+  elif hasPragma(t, RaisesP):
     result = "is `.raises`, but nothing can receive the error"
 
-proc isPassiveCallee(c: var SemContext; fn: Cursor): bool =
-  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` callee
-  ## has one: its type says so, for a routine and a proc variable alike.
-  if not fn.isSymbol: return true
+proc delayCalleeType(c: var SemContext; fn: Cursor): TypeCursor =
+  ## `delay` builds the coroutine frame of `fn`: its type says what that frame
+  ## can do, for a routine and a proc variable alike.
   var buf = createTokenBuf(16)
   var callee = Item(n: fn, typ: c.types.autoType)
-  semExpr c, buf, callee
-  result = procHasPragma(callee.typ, PassiveP)
+  if fn.isSymbol: semExpr c, buf, callee
+  result = callee.typ
 
 proc delayNonPassiveErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; fn: Cursor) =
   buildErr c, dest, info,
@@ -4566,9 +4579,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
   elif it.n.exprKind in CallKinds and (var probe = it.n; skip probe; not probe.hasMore):
     # delay(call): the call is delay's sole child, the shape before flattening.
     let fn = childCursor(it.n)
-    let escaping = escapingDelayParam(c, dest, fn)
-    let unreceived = undelayableResult(c, dest, fn)
-    if not isPassiveCallee(c, fn):
+    let fnType = delayCalleeType(c, fn)
+    let escaping = escapingDelayParam(fnType)
+    let unreceived = undelayableResult(fnType)
+    if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
       it.n = delayStart; skip it.n
     elif not cursorIsNil(escaping.name):
@@ -4600,9 +4614,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     semExpr c, callDest, call          # instantiates a generic callee
     var semmed = cursorAt(callDest, 0)
     let fn = childCursor(semmed)
-    let escaping = escapingDelayParam(c, dest, fn)
-    let unreceived = undelayableResult(c, dest, fn)
-    if not isPassiveCallee(c, fn):
+    let fnType = delayCalleeType(c, fn)
+    let escaping = escapingDelayParam(fnType)
+    let unreceived = undelayableResult(fnType)
+    if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
     elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping

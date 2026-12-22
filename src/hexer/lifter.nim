@@ -484,9 +484,7 @@ proc isTrivialObjectBody(c: var LiftingCtx; body: Cursor): bool =
     inc n
   n = sub(n) # skip `(object` token; bound the walk, `n` is a copy
 
-  var baseType = n
-  if baseType.typeKind in {RefT, PtrT}:
-    inc baseType
+  let baseType = inheritedObjectType(n)
   skip n # skip basetype
   if n.hasMore and n.kind != DotToken:
     result = isTrivialForFields(c, n)
@@ -979,11 +977,8 @@ proc unravelObj(c: var LiftingCtx; n: Cursor; paramA, paramB: TokenBuf; depth: i
   assert n.typeKind == ObjectT
   inc n
   # recurse for the inherited object type, if any:
-  var parent = n
-  var hasParent = n.kind != DotToken
-  if hasParent:
-    if parent.typeKind in {RefT, PtrT}:
-      inc parent
+  let parent = inheritedObjectType(n)
+  let hasParent = n.kind != DotToken
 
   if hasParent and c.op != attachedDestroy:
     let fn = if c.op == attachedWasMoved: NoSymId else: lift(c, parent)

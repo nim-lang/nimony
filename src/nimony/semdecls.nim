@@ -543,6 +543,18 @@ proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: Type
   if kind notin {ResultY, PatternvarY} and result.typeKind != ErrT:
     checkLocalTypeAllowed c, dest, result, typeStart, info, kind
 
+proc hasStaticInit(n: Cursor): bool =
+  ## Whether a global with the initializer `n` starts out as static data and
+  ## needs no code at startup. A conservative subset of
+  ## `lengcgen.isStaticInitValue`: a scalar literal.
+  case n.kind
+  of IntLit, UIntLit, FloatLit, CharLit:
+    result = true
+  of TagLit:
+    result = n.exprKind in {TrueX, FalseX}
+  else:
+    result = false
+
 proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
   var kind = kind
   if kind == TypevarY:
@@ -781,6 +793,21 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     setTagAt(dest, declStart, TagId(StaticTypevarY))
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.inGenericDefinition == 0 and
+      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS}:
+    # The `.global` of a generic routine or a template belongs to the module
+    # that instantiates it, and this check runs again there for the instance.
+    let value = asLocal(readonlyCursorAt(dest, declStart)).val
+    if value.kind == DotToken:
+      # static data, unless its type gets a `=wasMoved` call. That is asked
+      # when the module is checked (`semmain.initProcSections`): the hooks
+      # of the type can still be registered after this declaration.
+      c.valuelessGlobals.add delayed.s.name
+    elif not hasStaticInit(value):
+      # hexer moves the initializer into the init proc, of a routine's
+      # `.global` too (xelim hoists it to module scope)
+      c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 

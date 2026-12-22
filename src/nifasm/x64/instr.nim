@@ -1344,22 +1344,27 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     inc n
     let op = parseDest(n, ctx) # Dest/Src same
     checkIntegerArithmetic(op.typ, "inc", start)
-    if op.kind == okMem: error("INC memory not supported yet", n)
-    x86.emitInc(ctx.buf.data, op.reg)
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xFE, 0xFF, 0, intMemAccess(op.typ).bits)
+    else:
+      x86.emitInc(ctx.buf.data, op.reg)
 
   of DecX64:
     inc n
     let op = parseDest(n, ctx)
     checkIntegerArithmetic(op.typ, "dec", start)
-    if op.kind == okMem: error("DEC memory not supported yet", n)
-    x86.emitDec(ctx.buf.data, op.reg)
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xFE, 0xFF, 1, intMemAccess(op.typ).bits)
+    else:
+      x86.emitDec(ctx.buf.data, op.reg)
 
   of NegX64:
     inc n
     let op = parseDest(n, ctx, allowWidthCast = true)
     checkIntegerArithmetic(op.typ, "neg", start)
-    if op.kind == okMem: error("NEG memory not supported yet", n)
-    if op.castBits != 0:
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xF6, 0xF7, 3, intMemAccess(op.typ).bits)
+    elif op.castBits != 0:
       x86.emitUnarySizedR(ctx.buf.data, op.reg, 3, op.castBits)   # NEG = /3
     else:
       x86.emitNeg(ctx.buf.data, op.reg)
@@ -1368,8 +1373,9 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     inc n
     let op = parseDest(n, ctx, allowWidthCast = true)
     checkBitwiseType(op.typ, "not", start)
-    if op.kind == okMem: error("NOT memory not supported yet", n)
-    if op.castBits != 0:
+    if op.kind == okMem:
+      x86.emitUnarySizedM(ctx.buf.data, op.mem, 0xF6, 0xF7, 2, intMemAccess(op.typ).bits)
+    elif op.castBits != 0:
       x86.emitUnarySizedR(ctx.buf.data, op.reg, 2, op.castBits)   # NOT = /2
     else:
       x86.emitNot(ctx.buf.data, op.reg)
@@ -1895,7 +1901,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       # materializes as an address (matching the AArch64 backend, whose `lea`
       # accepts the same forms). This is how arkham takes the address of an array
       # element or aggregate field on x86-64.
-      let op = parseOperand(n, ctx)
+      let op = parseOperand(n, ctx, takesAddress = true)
       if op.gvarSym != nil:
         # Global in .bss (a different segment): emit a placeholder RIP-relative lea
         # and record the site; writeElf patches the disp32 against the .bss vaddr.
@@ -1939,7 +1945,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let v = parseOperand(n, ctx)
       if v.kind != okReg: error(what & " source must be a register", n)
       vreg = v.reg; vtyp = v.typ
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.gvarSym == nil: error(what & " target must be a global variable", n)
     let gtyp = op.gvarSym.typ
     if isLoad:
@@ -1976,7 +1982,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
           labId = LabelId(tsym.offset)
         ctx.buf.emitJmp(labId)
         return
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.kind == okMem:
       error("JMP memory not supported yet", n)
     elif op.label != LabelId(0) or op.typ.kind == UIntT: # Label check
@@ -1990,85 +1996,85 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       x86.emitJmpReg(ctx.buf.data, op.reg) # Default to reg jump if not label?
   of JeX64, JzX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJe(ctx.buf, op.label)
   of JneX64, JnzX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJne(ctx.buf, op.label)
   of JgX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJg(ctx.buf, op.label)
   of JgeX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJge(ctx.buf, op.label)
   of JlX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJl(ctx.buf, op.label)
   of JleX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJle(ctx.buf, op.label)
   of JaX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJa(ctx.buf, op.label)
   of JaeX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJae(ctx.buf, op.label)
   of JbX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJb(ctx.buf, op.label)
   of JbeX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJbe(ctx.buf, op.label)
   of JoX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJo(ctx.buf, op.label)
   of JnoX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJno(ctx.buf, op.label)
   of JsX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJs(ctx.buf, op.label)
   of JnsX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJns(ctx.buf, op.label)
@@ -2077,31 +2083,31 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     # NaN), which is how a float comparison tells "equal" from "either is NaN" —
     # ZF alone cannot, since unordered sets ZF too.
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJp(ctx.buf, op.label)
   of JngX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJle(ctx.buf, op.label)
   of JngeX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJl(ctx.buf, op.label)
   of JnaX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJbe(ctx.buf, op.label)
   of JnaeX64:
     inc n
-    let op = parseOperand(n, ctx)
+    let op = parseOperand(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Jump target must be label", n)
     checkForwardJump(ctx, op.label, n)
     x86.emitJb(ctx.buf, op.label)
@@ -2203,7 +2209,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
           if isD: x86.emitMovsd(ctx.buf.data, d, s)
           else:   x86.emitMovss(ctx.buf.data, d, s)
       else:
-        let s = parseOperand(n, ctx)
+        let s = parseOperand(n, ctx, takesAddress = true)
         if s.kind == okLabel and s.gvarSym == nil:
           # `(movsd (xmmD) C)` with `C` a `(rodata …)` blob: a pooled float
           # constant, loaded RIP-relative in one instruction.
@@ -2484,7 +2490,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkIntegerArithmetic(dest.typ, "lock add", start)
       checkArithOperand(op.typ, "lock add", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock add", start)
+      checkArithCompatible(dest.typ, op.typ, "lock add", start)
       if dest.kind != okMem: error("Atomic ADD requires memory destination", n)
       if op.kind == okMem: error("Atomic ADD memory source not supported", n)
       if op.kind == okImm:
@@ -2501,7 +2507,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkIntegerArithmetic(dest.typ, "lock sub", start)
       checkArithOperand(op.typ, "lock sub", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock sub", start)
+      checkArithCompatible(dest.typ, op.typ, "lock sub", start)
       if dest.kind != okMem: error("Atomic SUB requires memory destination", n)
       if op.kind == okMem: error("Atomic SUB memory source not supported", n)
       if op.kind == okImm:
@@ -2518,7 +2524,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock and", start)
       checkBitwiseType(op.typ, "lock and", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock and", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock and", start)
       if dest.kind != okMem: error("Atomic AND requires memory destination", n)
       if op.kind == okMem: error("Atomic AND memory source not supported", n)
       if op.kind == okImm:
@@ -2535,7 +2541,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock or", start)
       checkBitwiseType(op.typ, "lock or", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock or", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock or", start)
       if dest.kind != okMem: error("Atomic OR requires memory destination", n)
       if op.kind == okMem: error("Atomic OR memory source not supported", n)
       if op.kind == okImm:
@@ -2552,7 +2558,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       let op = parseOperand(n, ctx)
       checkBitwiseType(dest.typ, "lock xor", start)
       checkBitwiseType(op.typ, "lock xor", start)
-      checkCompatibleTypes(dest.typ, op.typ, "lock xor", start)
+      checkBitwiseCompatible(dest.typ, op.typ, "lock xor", start)
       if dest.kind != okMem: error("Atomic XOR requires memory destination", n)
       if op.kind == okMem: error("Atomic XOR memory source not supported", n)
       if op.kind == okImm:

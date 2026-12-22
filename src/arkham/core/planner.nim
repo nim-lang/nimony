@@ -80,13 +80,16 @@ when defined(nimony):
 
 import std / envvars
 import std / syncio
-import std / [tables, sets, assertions, os, strutils]
+import std / [tables, sets, assertions, os, strutils, algorithm]
 
 include compat2   # getOrQuit on host Nim
 
 let copyInheritDisabled = existsEnv("ARKHAM_NO_COPYINHERIT")
   ## measurement toggle: `ARKHAM_NO_COPYINHERIT=1` disables same-width cast/copy home
   ## inheritance (`allocVarDecl`), so the eliminated reg→reg moves can be A/B compared.
+let donateDisabled = existsEnv("ARKHAM_NO_DONATE")
+  ## measurement toggle: `ARKHAM_NO_DONATE=1` disables last-use register donation
+  ## (`planDonations`).
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
 import "../../lib" / intrinsics
 import abi
@@ -216,6 +219,15 @@ type
     shiftRegClobbered*: bool          ## Copied from the analyser so the EMITTER can decide whether
                                       ## the fixed-role volatiles are usable as expression temps —
                                       ## `pickTempReg` has no `ProcAnalysis` of its own.
+    donates*: Table[int, int]         ## position of a symbol read → the variable's other
+                                      ## mention in its statement (`firstInUnit`), or -1:
+                                      ## once that one is read, this read is the last, and
+                                      ## its register becomes the consuming expression's
+                                      ## TEMP — homed where a temp may live until the
+                                      ## consumer runs. The emitter's read door hands it over
+                                      ## (`takeDying`), and every "reuse a dead temp" choice
+                                      ## downstream then applies to the local as well.
+    donateOthers*: seq[int]           ## every position some `donates` entry waits on, sorted
     homeRegs*: set[Reg]               ## cache: every GPR some `symPos` entry is homed in.
     homeFRegs*: set[FReg]             ## Homes are immutable once emission starts, but the
     homesDirty*: bool                 ## pre-pass mutates them (record/demote/alias) — each
@@ -258,6 +270,8 @@ type
                                       ## already in the register — so their home must STAY
                                       ## `InReg` or the emitter would emit a store whose rhs
                                       ## has no recorded location. Hence: never a steal victim.
+    inheritReads: HashSet[int]        ## the source reads of those takeovers: their value
+                                      ## lands in place, so they never donate (`donates`)
     retFloatBits: int                 ## value-core rewrite: 0 = the proc returns int/void;
                                       ## 32/64 = a float return (the value goes to xmm0)
     retIndirect: bool                 ## the proc returns a >16B aggregate via a hidden
@@ -1067,6 +1081,7 @@ proc allocVarDecl(b: var Builder; n: var Cursor) =
              (sh.r in b.md.intCalleeSavedSet or AllRegs in props) and
              b.fixedRoleOk(sh.r, props):
             inheritSrc = srcName
+            b.inheritReads.incl b.posOf(srcSym)
       # NOTE: identity-cast value ALIASING (the c1-LIVE case) was reverted — it produced
       # nifasm-rejected `cmp (ptr object) (ptr object)` on the allocator (a value use of an
       # aliased cast lost its precise pointer type). Only the c1-DEAD transfer below remains.
@@ -1692,6 +1707,58 @@ proc settleFloatBorrows(b: var Builder; procDecl: Cursor) =
     if name notin b.inheritedHomes: b.demoteToStack name
     dec i
 
+proc planDonations(b: var Builder; an: ProcAnalysis) =
+  ## Which reads give their register away (`donates`): the one or two mentions of a
+  ## variable in the statement holding its last use (`VarInfo.firstInUnit` and
+  ## `lastUsePos`), each waiting on the other. The temp outlives the read by one consumer, so the register must be one
+  ## a temp may occupy for that long:
+  ##   * a CALLEE-saved home always is: nothing in the statement clobbers it;
+  ##   * a call-free volatile home (`intLocalTempRegs`) only in a statement without a
+  ##     call (a block-memory row counts as one): calls marshal into, or clobber,
+  ##     exactly these registers, and the temp would no longer be visible as a live
+  ##     local to them (design.md, "How this deals with the ABI"). An atomic
+  ##     `(instr …)` row claims only registers no local is homed in (x86-64
+  ##     `atomicRegClaims`: rax, r11; AArch64: the x14–x16 bridges);
+  ##   * x86-64's rdx / rcx (`DivRegOk` / `ShiftRegOk` homes) only in a statement
+  ##     without a call, a div/mod (rdx) or a variable shift (rcx): those take the
+  ##     register by name, and the home is proved free of them only up to its LAST
+  ##     USE, not up to its consumer. (The analyser already keeps such homes out of
+  ##     a statement with that instruction; the check is a margin. On RISC targets
+  ##     both registers are `NoReg`.)
+  ##   * no other register.
+  ## MODEL: proofs/donation_emit.tla (`Accept`).
+  ## A caller-saved rescue home is bracketed only across the calls in its own range;
+  ## an aliased cast or a register takeover still reads the register after the
+  ## source's last use; the NRVO local's register is the result buffer.
+  if b.plan.aliasedCasts.len > 0: return
+  for name, vi in an.vars:
+    if vi.firstInUnit <= 0 or name == b.plan.nrvoSym or
+       b.plan.callerSaveHomes.hasKey(name):
+      continue
+    let u = vi.lastUnitClobbers
+    let first = vi.firstInUnit
+    let last = vi.lastUsePos
+    for p in [first, last]:
+      if p in b.inheritReads: continue
+      let h = b.plan.locationOfSym(name, p)
+      if h.kind != InReg or h.typ.isFloat: continue
+      let ok =
+        if h.r in b.md.intCalleeSaved: true
+        elif ucCall in u: false
+        elif h.r in b.md.intLocalTempRegs: true
+        elif h.r == b.md.divRemReg: ucDiv notin u
+        elif h.r == b.md.shiftCountReg: ucVarShift notin u
+        else: false
+      if not ok: continue
+      let other = if p == first: last else: first
+      if other == p:
+        b.plan.donates[p] = -1
+      else:
+        b.plan.donates[p] = other
+        b.plan.donateOthers.add other
+      if first == last: break
+  if b.plan.donateOthers.len > 1: sort b.plan.donateOthers
+
 proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
                    prog: var Program; md, entryMd: MachineDesc; tc: TypeCtx;
                    presealed: set[Reg] = {};
@@ -1836,6 +1903,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
         b.plan.gpReg = r
         b.plan.homeRegs.incl r                  # reserved for the body (see `rebuildHomes`)
         break
+  if not donateDisabled: planDonations(b, an)
   result = ensureMove b.plan
   # Index the settled SIMD homes by register once, after every demote/settle has
   # run. Phase B's `fregHoldsLiveHome` then tests only the owners of the register

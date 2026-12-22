@@ -170,6 +170,15 @@ block splitTests:
   # assert s.split(' '.Rune, maxsplit = 1) == @["", "this is an example  "]
   # assert s3.split("×".runeAt(0)) == @[":this", "is", "an:example", "", ""]
 
+block: # splitWhitespace skips whitespace runs and the ends, as in Nim 2
+  assert splitWhitespace("  foo \t bar  baz  ") == @["foo", "bar", "baz"]
+  assert splitWhitespace("añyóng\u3000\u2003hÃllo") == @["añyóng", "hÃllo"]
+  assert splitWhitespace("") == newSeq[string]()
+  assert splitWhitespace(" \t\u3000") == newSeq[string]()
+  assert splitWhitespace("one") == @["one"]
+  # a truncated sequence at the end is kept, not read past
+  assert splitWhitespace("a \xE2") == @["a", "\xE2"]
+
 block stripTests:
   assert(strip("") == "")
   assert(strip(" ") == "")

@@ -1111,6 +1111,9 @@ const arkhamStressKnown: seq[string] = @[
   # computed index is produced into a spill; at k=2 that composition trips the
   # I1 budget check first, before any division is emitted.
   "div_dividend_staging",
+  # Its signed twin (the `low(int64) div -1` guard on a divisor in a stack slot)
+  # trips the same check at the same step, with or without that guard.
+  "div_min_neg1_slot",
 ]
 
 const arkhamStressA64Known: seq[string] = @[
@@ -1619,6 +1622,18 @@ execExpectFailure("nim c -r src/nifasm/nifasm tests/native/cast_dest_reg.nif", "
 # The sub-width width-cast destination is an ALU-only exception: `mov` keeps the
 # strict rule, so the pointer-store protection cannot be casted away.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_cast_dest_subwidth.nif", "Expected memory destination")
+# A label or symbol is an address, not a value: outside the slots that take one
+# (lea/adr, gload/gstore, jump targets, movsd/movss) it is refused instead of reading
+# whatever register the operand record defaults to (rax / x0).
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_label_source.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/mov_lab_source.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/label_alu_source.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/label_cmp_source.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/label_push_source.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/label_mem_base.nif", "take it with lea")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_mov_label_source.nif", "take it with adr")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_label_alu_source.nif", "take it with adr")
+execExpectFailure("nim c -r src/nifasm/nifasm tests/native/a64_gvar_value_source.nif", "take it with adr")
 # The same backward-jump shape WITHOUT the (lenient) pragma must stay rejected.
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/lenient_missing.nif", "backward jump to an already-defined label")
 execExpectFailure("nim c -r src/nifasm/nifasm tests/native/missing_result_binding.nif", "Missing result binding: ret.0")
@@ -2851,14 +2866,15 @@ const cortexMUnsupported: seq[string] = @[
   # Missing HARDWARE, not a missing feature: Cortex-M4F's FPv4-SP is single
   # precision and has no `.f64` instruction at all. `float32` works (M5) — see
   # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
-  # a softfloat library nobody asked for.
-  "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
+  # a softfloat library nobody asked for. `a64_fcsel_select` additionally names
+  # `fcsel`, which is A64-only.
+  "a64_fcsel_select", "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
   "fparith", "fparith2", "fparray", "fpasgn", "fpasgn2", "fpcall", "fpcmp", "fmadd",
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",
   "global_init_float", "noreturn_float_arg_cycle", "spill_produce_float",
   "store_forward", "uint_literal_to_float", "f32_literal_rounded",
-  "div_dividend_staging",
+  "div_dividend_staging", "div_min_neg1_slot",
   # The stack-passed-float fixtures are double precision; `tests/native/arkham_m/p32_*`
   # are their single-precision, 32-bit-int twins, and run here.
   "float_stack_args", "float_stack_forward", "float_stack_indirect",

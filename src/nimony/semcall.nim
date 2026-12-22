@@ -711,6 +711,15 @@ proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; a
       m.add createMatch(addr c, expected)
       sigmatchNamedArgs(m[^1], candidate, args, genericArgs, hasNamedArgs)
 
+proc signatureInProgress(c: var SemContext; fn: SymId): bool =
+  ## `fn` is a routine whose signature is being checked, here or around the
+  ## proc literal being checked
+  result = false
+  var r = c.routine
+  while r != nil and not result:
+    result = fn != SymId(0) and r.sym == fn and r.returnType == default(Cursor)
+    r = r.parent
+
 proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg]) =
   if not (m.genericConverter or m.refineArgType or m.insertedParam):
     dest.add m.args
@@ -724,8 +733,7 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken and m.fn.sym == c.routine.sym and
-          c.routine.returnType == default(Cursor):
+      if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
         # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
         c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
         inc arg

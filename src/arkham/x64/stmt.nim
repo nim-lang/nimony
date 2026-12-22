@@ -309,6 +309,7 @@ let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return                 # an empty statement (e.g. `(stmts .)`)
   withStmtPos(g, c)
+  if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # `flags` is OUR tail position; children get whatever `listFlags`/`armFlags` says
   # travels to them, which for every nested compound is nothing at all — so a
   # mid-body `ret` still jumps.

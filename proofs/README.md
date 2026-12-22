@@ -1,6 +1,6 @@
 # Arkham models
 
-Three TLA+ models of the arkham backend. The first two exist in two dialects:
+Four TLA+ models of the arkham backend. The first two exist in two dialects:
 classic TLA+ for TLC (`.tla` + `.cfg`) and the NIF dialect for
 [tlanif](../../tlanif) (`.nif`); both checkers must agree on the distinct-state
 count, and `run_tlanif.sh` asserts it. `call_marshal` is TLC-only so far.
@@ -10,11 +10,13 @@ count, and `run_tlanif.sh` asserts it. `call_marshal` is TLC-only so far.
 | `arkham_bindings` | the register-binding protocol: locals, bound temps, steals, raw staging, fixed-register clobbers, plan/emit replay | `run_arkham_bindings_tlc.sh` | `run_tlanif.sh` |
 | `aggr_marshal` | by-value aggregate marshalling: the trailing partial word, four strategies, two storage kinds | `run_aggr_marshal_tlc.sh` | `run_tlanif.sh` |
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
+| `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s
 ./proofs/run_aggr_marshal_tlc.sh      # 8 configurations, expected verdicts asserted
 ./proofs/run_call_marshal_tlc.sh      # 14 rows: x64 + RISC + 8 injections + 4 probes, ~4 min
+./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
 ```
 
@@ -280,6 +282,90 @@ arguments in their own register. The procs carry `MODEL:` back-pointers.
 - The port found a tlanif bug: the compiled (`--jobs`) `unchanged` captured the
   loop variable of its slot readers by a shared cell, so `(unchanged phase logIdx)`
   copied `phase` into `logIdx`. Fixed in `tlanif/src/compile.nim` (`slotReader`).
+
+## 4. `donation_walk` / `donation_emit` — last-use register donation
+
+A local read at its last use hands its register to the expression consuming it
+(`takeDying`), which may then compute in it: `(shr x 3)` in place instead of
+`(mov t x) (shr t 3)`, an `int(c)` extended in `c`'s own register. Two facts make
+that sound, and each model checks one.
+
+### `donation_walk`: which reads may donate
+
+The analyser's walk keeps, per local, the statement of its latest mention
+(`lastUnit`), the first mention in it (`firstInUnit`) and the last use
+(`lastUsePos`); a third mention, or one a loop carries, clears `firstInUnit`. The
+survivors — one or two mentions — are the DONATION SET. The emitter needs: on
+every path, the x-read that follows a member, before x is declared anew, is the
+OTHER member, either in the same expression tree or textually later
+(`SafeOrder`).
+
+Programs are statement lists of expression statements, `if c1: body elif c2` and
+`while c: body`, two deep, with x declared outside or inside a loop around them;
+a tree is its number of x mentions. Control flow is not unrolled: the model
+computes the FOLLOW relation of the language of x-reads (which read can come
+directly after which), so loops iterate any number of times. 39,352 programs.
+
+| `Bug` | injected | result |
+|---|---|---|
+| `noThird` | a third mention in the statement keeps `firstInUnit` | **FAIL** `SafeOrder` (`x + x + x`) |
+| `noLoopExt` | the walk ignores the loop back-edge (`loopExtended`) | **FAIL** `SafeOrder` (a read re-reached by the back-edge) |
+| `noRestore` | `iterStmts` does not restore `stmtStart` after a nested list | pass |
+
+`noRestore` passing is a margin, not an oversight: an `elif` condition then
+shares a unit with the arm's last statement, and the two are on exclusive paths.
+The restore keeps units equal to real statements, which the clobber sets
+(`lastUnitClobbers`) are keyed by. The `loopExtended` clause in `firstInUnit` is
+likewise redundant with `lastUsePos` carrying the loop's end (a partner that is
+no mention never gets read), but removing the extension altogether fails.
+
+### `donation_emit`: when a read donates
+
+Every expression tree of up to 6 nodes (7 checked once: 377,600 states, 6.5 min)
+over a mention of x, an immediate, another local, `op`, a constant or variable
+shift, `div`, a call, a no-op conversion and a memory leaf `a[i]` (its index in
+place or dont-care), with one or two mentions of x, against x's homes:
+callee-saved, an argument register, rdx, rcx. The emitter is `emitBin`'s two
+orders (leaf op computed: the rhs first; otherwise lhs location, evacuation off a
+fixed register the rhs clobbers, rhs location, then the result in the lhs temp,
+the rhs temp or a fresh one), `emitDivMod` (divisor, dividend into rax, rdx
+asserted temp-free) and a call that clobbers the volatile registers. Values are
+identities: every read checks its register still holds what the emitter
+believes.
+
+The claim is RELATIVE: where a tree compiles correctly without donation and x's
+home obeys the analyser (`AllRegs` positional, `DivRegOk`/`ShiftRegOk`
+statement-aware), it compiles correctly with it (`ReadsIntact`, `NotStuck`).
+49,172 states at 6 nodes.
+
+| `Bug` | injected | result |
+|---|---|---|
+| `noWait` | donate without waiting for the other mention (`donateDone`) | **FAIL** `ReadsIntact`: `(x shl f()) shl x` |
+| `markAny` | `donateDone` also after a bare home | **FAIL** `ReadsIntact`: `conv(x) shl (x shl 3)` |
+| `callOk` | an argument-register home donates across a call | **FAIL** `ReadsIntact`: `(x shl 3) shl f()` |
+| `divOk` / `shiftOk` | rdx / rcx donate with a div / variable shift in the statement | pass with the analyser's homes; **FAIL** `NotStuck` with any home the baseline compiles |
+
+So the planner's rdx/rcx checks are a margin given `DivRegOk`/`ShiftRegOk`,
+which already keep x out of those registers in such a statement; they would be
+load-bearing for a home assigned any other way. The x64 emitter turns that case
+into an assertion (`div/mod while the remainder register holds a live value`),
+not a miscompile.
+
+`AnalyserSound` (an information row, expected to FAIL) says the analyser's homes
+compile correctly without donation; the model refutes it with a call nested in
+an operand, `(x shl f()) shl 3` with x in rdi: `AllRegs` is positional, the
+call textually follows x, and the shift's lazy lhs is read after the call. Leng
+does not reach arkham in that shape — calls are hoisted into their own
+statements (`let tmp = f()`) before it — which is also why `callOk`'s
+counterexample needs a nested call. The model's calls are more general than the
+IR's; nothing in arkham itself relies on the hoisting.
+
+RISC targets plan donation with the same rule, which degenerates there (no
+fixed-role registers: a callee-saved home always, a call-free local's home
+without a call). The model's emitter is x86-64's; the RISC emitter is checked by
+the test suite only. Not modelled: pinned destinations at the root, the
+same-symbol `x - x` / `x and x` shortcut (no reads), the call marshaller's
+argument moves (that is `call_marshal`), floats (never donated).
 
 ## Candidates for further models
 

@@ -132,7 +132,9 @@ proc parseFloatOperandA64*(n: var Cursor; ctx: var GenContext): arm64.FloatRegis
   else:
     error("Expected fp register (dN/sN) or float variable", n)
 
-proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
+proc parseOperandA64*(n: var Cursor; ctx: var GenContext; takesAddress = false): OperandA64 =
+  ## Only a `takesAddress` slot (adr, gload/gstore, branches) accepts an address.
+  let at = n
   result = default(OperandA64)
   if n.kind == TagLit:
     let t = n.tag
@@ -365,12 +367,13 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       if sym == ctx.traceSym: ctx.traceUsed = true   # emit the table (appendTraceTable)
       inc n
       result.reg = arm64.X0
+      result.kind = okLabel
       result.label = LabelId(sym.offset)
       result.typ = Type(kind: UIntT, bits: 64)
     elif t == CastTagId:
       inc n
       let castType = parseType(n, ctx.scope, ctx)
-      var op = parseOperandA64(n, ctx)
+      var op = parseOperandA64(n, ctx, takesAddress)
       op.typ = castType
       result = op
     elif t == MemTagId:
@@ -597,6 +600,7 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       inc n
     elif sym != nil and sym.kind == skLabel:
       result.reg = arm64.X0
+      result.kind = okLabel
       result.label = LabelId(sym.offset)
       result.typ = Type(kind: UIntT, bits: 64)
       inc n
@@ -616,6 +620,7 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       else:
         result.label = LabelId(sym.offset)
       result.reg = arm64.X0
+      result.kind = okLabel
       result.typ = Type(kind: UIntT, bits: 64)
       inc n
     elif sym != nil and sym.kind == skGvar:
@@ -626,6 +631,7 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       # final .bss offset (`sym.size`) is read after all symbols are processed.
       result.gvarSym = sym
       result.reg = arm64.X0
+      result.kind = okLabel
       result.typ = Type(kind: UIntT, bits: 64)
       inc n
     elif sym != nil and sym.kind == skTvar:
@@ -654,6 +660,8 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext): OperandA64 =
       error("Unknown or invalid symbol: " & name, n)
   else:
     error("Unexpected operand kind", n)
+  if result.kind == okLabel and not takesAddress:
+    error("an address (label or symbol) is not a value operand here; take it with adr", at)
 
 proc parseGprA64*(n: var Cursor; ctx: var GenContext): arm64.Register =
   ## Resolve a GPR operand that may be a raw `(xN)` tag OR a register-bound variable
@@ -879,4 +887,11 @@ proc a64CondOf*(inst: A64Inst): arm64.Condition =
   of CsellsA64, CsetlsA64: arm64.CondLS
   of CselhiA64, CsethiA64: arm64.CondHI
   of CselhsA64, CsethsA64: arm64.CondHS
+  # Float selects read `fcmp`'s flags, where an unordered pair is C=1 V=1 N=0
+  # Z=0: ordered less is MI (not LT, which is N!=V and also fires on
+  # unordered) and ordered less-or-equal is LS (not LE, same reason).
+  of FcseleqA64: arm64.CondEQ
+  of FcselneA64: arm64.CondNE
+  of FcselltA64: arm64.CondMI
+  of FcselleA64: arm64.CondLS
   else: raiseAssert("not a conditional-select mnemonic: " & $inst)

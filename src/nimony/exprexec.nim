@@ -453,13 +453,9 @@ proc indexVarLowerThanArrayLen(c: var SynthesizeSerializerCtx; indexVar: SymId; 
     copyIntoSymUse c.dest, indexVar, c.info
     var err = false
     let alen = asSigned(arrayLen, err)
-    if not err:
-      c.dest.addIntLit(alen, c.info)
-    else:
-      err = false
-      let ualen = asUnsigned(arrayLen, err)
-      if err: c.errorMsg = "unsupported type for compile-time evaluation" # a set of `int64`, say
-      c.dest.addUIntLit(ualen, c.info)
+    # the index is an `int`: no `int` holds the bound of a set of `int64`, say
+    if err: c.errorMsg = "unsupported type for compile-time evaluation"
+    c.dest.addIntLit(alen, c.info)
 
 proc addIntType(c: var SynthesizeSerializerCtx) =
   copyIntoKind c.dest, IntT, c.info:
@@ -565,15 +561,16 @@ proc unravelPtrUarrayField(c: var SynthesizeSerializerCtx;
 proc unravelSet(c: var SynthesizeSerializerCtx; orig: TypeCursor; param: TokenBuf) =
   assert orig.typeKind == SetT
   let baseType = orig.childCursor
-  # the values whose bits the set has: `offset ..< offset + 8 * size`
-  let offset = bitsetOffset(baseType)
-  let maxValue = offset + bitsetSizeInBytes(baseType) * createXint(8'i64)
+  # the base type's values `first .. last`: the bitset's other bits are
+  # never set and are no values of the base type
+  let first = firstOrd(c.semCtx[], baseType)
+  let maxValue = lastOrd(c.semCtx[], baseType) + createXint(1'i64)
   genStringCall(c, "writeNifParLe", "setconstr")
   genTypeCall(c, orig)
 
   let indexVar = newIndexVar(c)
   var err = false
-  declareIndexVar c, indexVar, asSigned(offset, err)
+  declareIndexVar c, indexVar, asSigned(first, err)
   # the element is our int indexVar, converted back to the set's base type
   var indexVarAsBuf = createTokenBuf(4)
   copyIntoKind indexVarAsBuf, ConvX, c.info:
