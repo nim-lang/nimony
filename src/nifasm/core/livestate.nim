@@ -33,6 +33,9 @@ const
   LiveDataBase* = LiveTextBase + LiveTextSize
     ## Ditto for the globals later generations add.
   LiveDataSize* = 0x1000_0000'u64
+  LiveTlsReserve* = 4096
+    ## Room in every thread's block for the thread-locals of later generations:
+    ## the blocks of running threads cannot grow.
   LiveEntryNop* = [0x0F'u8, 0x1F'u8, 0x44'u8, 0x00'u8, 0x00'u8]
     ## Every proc of a live image starts with this ONE 5-byte instruction, which
     ## is what a patch overwrites with `jmp rel32`. No instruction boundary, no
@@ -54,7 +57,7 @@ type
     path*: string
     bssVaddr*: uint64
     tlsBlockOff*: int
-    tlsOffset*: int
+    tlsUsed*, tlsEnd*: int    ## the thread-local block: taken so far, and its size
     textNext*: uint64         ## where the next generation's code goes
     dataNext*: int            ## next free offset for a new global
     gvars*, tvars*: OrderedTable[string, LiveVar]
@@ -167,7 +170,7 @@ proc save*(s: LiveState; path: string) =
   defer: f.close()
   f.writeLine "live\t1"
   f.writeLine "bss\t" & $s.bssVaddr
-  f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsOffset
+  f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
   for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
@@ -193,7 +196,8 @@ proc load*(path: string): LiveState =
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
       result.tlsBlockOff = number(c[1])
-      result.tlsOffset = number(c[2])
+      result.tlsUsed = number(c[2])
+      result.tlsEnd = number(c[3])
     of "next":
       result.textNext = uint64(number(c[1]))
       result.dataNext = number(c[2])

@@ -71,7 +71,8 @@ proc collectEnums(a: GenContext; res: var LiveState) =
 proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
   ## Everything named that this run placed.
   result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
-                     tlsBlockOff: a.tlsBlockSym.size, tlsOffset: a.tlsOffset)
+                     tlsBlockOff: a.tlsBlockSym.size,
+                     tlsUsed: a.live.tlsUsed, tlsEnd: a.tlsOffset)
   var sizes = initTable[string, int]()
   for p in a.unwind: sizes[liveName(p.name)] = p.stop - p.start
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
@@ -117,7 +118,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   ## Exits with 3 when the change cannot be applied to a running program. Nothing
   ## is written then, so the program and its record stay as they were.
   let old = move a.live
-  a.live = LiveState(enabled: true, path: old.path, bssVaddr: old.bssVaddr)
+  a.live = LiveState(enabled: true, path: old.path, bssVaddr: old.bssVaddr,
+                     tlsUsed: old.tlsUsed)
   var new = collectLive(a, labelPos, codeVaddr)
   var problems = old.problems
   compareVars("global variable", old.gvars, new.gvars, problems)

@@ -33,5 +33,7 @@ for the program itself.
   returns therefore never changes; keep it small and have it call procs. `reload`
   names the changed procs that still execute an old version. The same goes for a
   proc that was inlined into such a loop, which `--opt:none` prevents.
+- There are 4 KB for new thread-local variables. An initial value other than zero
+  is only seen by the main thread, as in any native program.
 - A proc that changed its signature is only called by new code.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.

@@ -264,14 +264,15 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
   # thread-locals carrying no block at all.
   # (AArch64 has `tpidr_el0` + an `add` pair, so it reserves nothing.)
   if ctx.live.patching:
-    # The running threads' blocks are laid out and allocated: an old variable
-    # keeps its slot, and there is no room for a new one.
+    # The running threads' blocks are laid out: an old variable keeps its slot, a
+    # new one has to fit into what `LiveTlsReserve` left.
     let name = liveName(ctx.nameOf(sym.name))
     if ctx.live.tvars.hasKey(name):
       sym.offset = ctx.live.tvars.getOrQuit(name).off
-    else:
-      ctx.live.problems.add "new thread-local variable `" & name & "`"
-    return
+      return
+    if ctx.tlsOffset + stackslots.alignedSize(sym.typ) > ctx.live.tlsEnd:
+      ctx.live.problems.add "no room for the new thread-local variable `" & name & "`"
+      return
   if ctx.tlsOffset == 0 and ctx.target.cpu == Cpu.Amd64: ctx.tlsOffset = TlsSelfSlotBytes
   sym.offset = ctx.tlsOffset
   ctx.tlsOffset += stackslots.alignedSize(sym.typ)

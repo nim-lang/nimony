@@ -299,7 +299,13 @@ proc setupTls(ctx: var GenContext) =
   const SysarchNr = 165         # FreeBSD syscall number for sysarch
   if ctx.target.cpu != Cpu.Amd64 or ctx.target.os notin {TargetOS.Linux, TargetOS.FreeBSD} or
      ctx.tlsOffset == 0: return
-  if ctx.live.patching: return    # the block exists and FS points at it
+  if ctx.live.patching:
+    # The block exists and FS points at it. As below, an initializer reaches the
+    # main thread only.
+    for it in ctx.tlsInits:
+      ctx.bssInits.add (off: int64(ctx.tlsBlockSym.size) + it.off, val: it.val,
+                        size: it.size)
+    return
   if ctx.tlsBlockSym == nil or ctx.entrySym == nil: return
   # Reserve the per-thread block in .bss (16-byte aligned); its address is the FS
   # base, and every tvar lives at `FS:[its offset]` within it.
@@ -723,7 +729,7 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
       ctx.live = load(liveState)
       ctx.target.imageBase = ctx.live.textNext
       ctx.bssOffset = ctx.live.dataNext
-      ctx.tlsOffset = ctx.live.tlsOffset
+      ctx.tlsOffset = ctx.live.tlsUsed
       ctx.tlsBlockSym.size = ctx.live.tlsBlockOff
     else:
       ctx.live = LiveState(enabled: true, path: liveState)
@@ -776,6 +782,10 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   # Now that every bundled tvar has an FS offset, reserve the unified TLS block and
   # synthesize the per-target entry stub: the FS base (x86-64), zeroed arguments
   # (Windows), the kernel's argument block (AArch64/Linux). At most one applies.
+  if ctx.live.enabled:
+    ctx.live.tlsUsed = max(ctx.tlsOffset, TlsSelfSlotBytes)
+    ctx.tlsOffset = if ctx.live.patching: ctx.live.tlsEnd
+                    else: ((ctx.live.tlsUsed + 15) and not 15) + LiveTlsReserve
   appendTraceTable(ctx)
   appendTlsSize(ctx)
   if not ctx.emitObj:

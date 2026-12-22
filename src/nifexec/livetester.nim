@@ -207,6 +207,32 @@ except: quit 8
     x.expect(src(v), 0, v & " worker-" & v & " ", "changed: step.0.", "changed: work.0.")
   x.stop
 
+proc tThreadLocals() =
+  # `seen` is what the worker finds in its own copy: how often it was called.
+  proc src(v, decls, body, show: string): string =
+    program("echo \"" & v & " \", " & show & ", \" \", n", "var seen = 0\n" & decls & """
+proc work() {.noinline.} =
+  {.cast(assumeSync).}:
+""" & (body & "\ndiscard").indent(4) & "\n" & """
+proc worker(p: pointer) {.nimcall.} =
+  while true:
+    work()
+    sleep 1
+var w {.noinit.}: RawThread
+try: create w, worker, nil
+except: quit 8
+""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+  const one = "var a {.threadvar.}: int\n"
+  const two = "var b {.threadvar.}: int\nvar a {.threadvar.}: int\n"
+  let x = start("threadlocals", src("v1", "", "", "0"))      # it has none at first
+  x.expect(src("v2", one, "a += 1; seen = a", "a, seen > 0"), 0, "v2 0true ")
+  x.expect(src("v3", two, "b += 1; seen = b; if a < 3: seen = -1000", "a + b, seen > 0"), 0, "v3 0true ")
+  x.expect(src("v4", "var big {.threadvar.}: array[1000, int]\n", "big[999] = 1", "0"), 3, "v3 0true ",
+           "refused: no room for the new thread-local variable `big.0.")
+  x.expect(src("v5", "var a {.threadvar.}: float\n", "a += 1.0", "0"), 3, "v3 0true ",
+           "refused: thread-local variable `a.0.")
+  x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -222,6 +248,7 @@ tEnums()
 tWaiting()
 tInlined()
 tThreads()
+tThreadLocals()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"
