@@ -80,7 +80,7 @@ proc r8borrowed(v: var int): int =  # R8: a write to a borrowed parameter
 type
   Holder = object
     a: array[4, Obj]
-    n: int
+    n, m: int
   Overlap {.union.} = object
     x, y: Holder
     t: tuple[h: Holder]
@@ -154,3 +154,35 @@ proc elemVarArg(): int =                  # the callee writes the sibling
     for i in 0..1:
       result = arr[h.n]
       clobberBoth(h.a[0].n, p)
+
+# In a loop, a `proc` handed a part of a shared variable may write the rest of
+# it, so a fact from before the loop does not reach the next iteration.
+proc loopVarField(): int =
+  var h = Holder(n: 1, m: 1)
+  let p = addr h
+  result = 0
+  if h.n >= 0 and h.n < 10:
+    for i in 0..1:
+      result = arr[h.n]
+      clobberBoth(h.m, p)
+
+proc clobberElem(x: var Obj; p: ptr Holder) =
+  x.n = 1
+  p.n = 1000000000
+
+proc loopVarElem(): int =
+  var h = Holder(n: 1)
+  let p = addr h
+  result = 0
+  if h.n >= 0 and h.n < 10:
+    for i in 0..1:
+      result = arr[h.n]
+      clobberElem(h.a[0], p)
+
+var objs = @[Obj(n: 1), Obj(n: 2)]
+proc dropObjs(x: var Obj) =
+  x.n = 1
+  objs = @[]
+
+proc loopSeqElem() =                      # the bound of a slice is read once
+  for i in 0 ..< objs.len: dropObjs(objs[i])

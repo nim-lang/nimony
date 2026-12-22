@@ -5820,9 +5820,8 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     return
   if n.exprKind in CallKinds:
     w.preserved.setLen 0
-    block:
-      var named: seq[SymId] = @[]
-      if isBarrierCall(c.typeCache, n, c.p.aliasInits, named): noteBarrier(w, named)
+    var named: seq[SymId] = @[]
+    if isBarrierCall(c.typeCache, n, c.p.aliasInits, named): noteBarrier(w, named)
     var stepLoc = InvalidVarId
     var delta = createNaN()
     var mayWrap = false
@@ -5874,6 +5873,11 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
           noteWrite(w, getVarId(c, sym), ivUnknown)
           noteDerivedOf(c, w, sym, InvalidVarId)
       skip r
+    # A callee that is a barrier can write the rest of a shared variable it is
+    # handed a part of, and the barrier spares the variable.
+    if isBarrierCallee(c.typeCache, fnOf):
+      for s in named:
+        if isShared(c, s): noteDerivedOf(c, w, s, InvalidVarId)
   elif isLocal(n.symKind):
     # A local declared inside the body is rebound every iteration.
     w.preserved.setLen 0
