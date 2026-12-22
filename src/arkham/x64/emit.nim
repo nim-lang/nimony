@@ -1566,6 +1566,12 @@ proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
   of WrmsrOp: g.ab.keyword WrmsrX64
   of XgetbvOp: g.ab.keyword XgetbvX64
   of XsetbvOp: g.ab.keyword XsetbvX64
+  of VmrunOp: g.ab.keyword VmrunX64
+  of VmloadOp: g.ab.keyword VmloadX64
+  of VmsaveOp: g.ab.keyword VmsaveX64
+  of ClgiOp: g.ab.keyword ClgiX64
+  of StgiOp: g.ab.keyword StgiX64
+  of InvlpgaOp: g.ab.keyword InvlpgaX64
   of In8Op: g.ab.keyword In8X64
   of In16Op: g.ab.keyword In16X64
   of In32Op: g.ab.keyword In32X64

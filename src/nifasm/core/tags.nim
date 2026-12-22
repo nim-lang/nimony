@@ -740,6 +740,12 @@ type
     WrgsTagId
     VpopcntTagId
     CpopTagId
+    VmrunTagId
+    VmloadTagId
+    VmsaveTagId
+    ClgiTagId
+    StgiTagId
+    InvlpgaTagId
 const
   TagData*: array[TagEnum, (string, int)] = [
     ("InvalidTagId", 0),
@@ -1479,5 +1485,11 @@ const
     ("wrfs", 734),
     ("wrgs", 735),
     ("vpopcnt", 736),
-    ("cpop", 737)
+    ("cpop", 737),
+    ("vmrun", 738),
+    ("vmload", 739),
+    ("vmsave", 740),
+    ("clgi", 741),
+    ("stgi", 742),
+    ("invlpga", 743)
   ]
