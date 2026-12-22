@@ -493,6 +493,15 @@ proc semIsMainModule*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = c.types.boolType
   commonType c, dest, it, beforeExpr, expected
 
+proc inTemplateBody(c: SemContext): bool =
+  ## Whether a template's own body is being checked, also when the code sits in
+  ## a routine that the template declares.
+  result = false
+  var r = c.routine
+  while r != nil:
+    if r.kind == TemplateY: return true
+    r = r.parent
+
 proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   ## `(instantiationinfo)` folds to a named tuple literal. Inside a template
   ## expansion it is the innermost template's call site (`semTemplateCall`
@@ -521,7 +530,7 @@ proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) 
   buf.addIntLit(int64(info.col), info)
   buf.addParRi()
   buf.addParRi()
-  if c.routine.kind == TemplateY:
+  if inTemplateBody(c):
     # Semchecking a template's own body: the call site is not known yet, so
     # keep the magic in the body (typed as the tuple it will become) and
     # fold it when the expansion is semchecked.
