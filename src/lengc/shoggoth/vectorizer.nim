@@ -100,6 +100,8 @@ type
     baseCur: Cursor         ## the invariant BASE lvalue path
     idx: int                ## index into `indexes`
     patKey: int             ## akDirectPat: `toUniqueId` of the access node
+    isInt: bool             ## the element is not a float (set for direct accesses
+                            ## and the store)
 
   GuardKind = enum
     gLtLen                  ## `(lt I len)` — worst case at the last iteration
@@ -118,6 +120,7 @@ type
     sym: SymId              ## the scalar value local
     rhsCur: Cursor          ## its pure defining tree
     patKey: int             ## the load access's node key when it defines it
+    isInt: bool             ## integer lanes
 
   VecReduction = object
     sym: SymId              ## the loop-carried scalar accumulator
@@ -320,10 +323,18 @@ type
     locals: Table[SymId, LocalInfo]
     pendingPtrs: int  ## how many locals are still lkPtrPending
     sawStore: bool
-    sawMul: bool      ## a lane tree had a non-add interior (mul/sub)
+    types: ptr MainModule  ## typenav context
+    patBits: int      ## element width of the direct `(pat …)` accesses
+    int64Rows: bool   ## the target has `vadd64`/`vdupi`: integer lanes compute at
+                      ## 64 bits only, other integer trees can only be copied
 
 func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
+
+proc isIntBroadcastOk(m: Matcher; n: Cursor; bits: int): bool =
+  ## An integer lane tree that is only an invariant scalar needs `vdupi`.
+  n.kind != Symbol or m.roleOf(symId(n)) == lkValue or
+    (m.int64Rows and bits == 64)
 
 proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
   ## `iv` | `(add T inv iv)` | `(add T iv inv)` — inv an invariant symbol or
@@ -414,6 +425,19 @@ proc matchPatLval(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
           skip pc
           result = acc.idx >= 0 and not pc.hasMore
 
+proc matchDirectPat(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
+  ## An access with no pointer temp to declare its element type: the element
+  ## must be a scalar, as wide as that of every other direct access.
+  result = false
+  if matchPatLval(m, n, acc):
+    let t = m.types[].getType(n)
+    var tk = t.typeKind
+    # the vector targets are 64-bit
+    let bits = if tk in {PtrT, AptrT, ProctypeT}: 64 else: scalarBitsOfType(t, tk)
+    acc.isInt = tk != FT
+    if m.patBits == 0: m.patBits = bits
+    result = bits != 0 and bits == m.patBits
+
 proc matchGuardCmp(m: var Matcher; nc: Cursor; g: var VecGuard): bool =
   ## `(lt I len)` (len an invariant path) or `(le 0 I)` over a known index I
   ## (`indexSlot`).
@@ -487,16 +511,17 @@ proc pureLaneTree(m: var Matcher; n: Cursor): bool =
           result = not c.hasMore
       of PatC:
         var acc = VecAccess(kind: akDirectPat)
-        result = matchPatLval(m, n, acc)
+        result = matchDirectPat(m, n, acc)
         if result:
           acc.patKey = toUniqueId(n)
           m.plan.accesses.add acc
       of AddC, SubC, MulC:
-        if n.exprKind != AddC: m.sawMul = true
         var c = sub(n)
+        var tk = FT
+        let bits = scalarBitsOfType(c, tk)
         skipOptType c
         var arity = 0
-        result = true
+        result = tk == FT or (m.int64Rows and bits == 64 and n.exprKind == AddC)
         while c.hasMore:
           inc arity
           if not pureLaneTree(m, c): result = false
@@ -556,8 +581,9 @@ proc matchValueVar(m: var Matcher; nm: SymId; initC: Cursor; bits: int;
   ## fills it) or a pure lane tree.
   result = false
   if unifyElem(m.plan, bits, tk) and
-     (not initC.hasMore or initC.kind == DotToken or pureLaneTree(m, initC)):
-    m.plan.values.add VecValue(sym: nm, rhsCur: initC, patKey: -1)
+     (not initC.hasMore or initC.kind == DotToken or
+      (isIntBroadcastOk(m, initC, bits) and pureLaneTree(m, initC))):
+    m.plan.values.add VecValue(sym: nm, rhsCur: initC, patKey: -1, isInt: true)
     m.locals[nm] = LocalInfo(kind: lkValue, bits: bits)
     result = true
 
@@ -648,8 +674,10 @@ proc matchStore(m: var Matcher; a0: Cursor): bool =
   var a = a0
   var acc = VecAccess(kind: akDirectPat)
   var matchedLval = false
+  var bits = 0
   if a.kind == TagLit and a.exprKind == PatC:
-    matchedLval = matchPatLval(m, a, acc)
+    matchedLval = matchDirectPat(m, a, acc)
+    bits = m.patBits
   elif a.kind == TagLit and a.exprKind == DerefC:
     var dc = sub(a)
     if dc.hasMore and dc.kind == Symbol:
@@ -660,11 +688,14 @@ proc matchStore(m: var Matcher; a0: Cursor): bool =
           if m.plan.accesses[i].kind == akPtrTemp and
              m.plan.accesses[i].ptrSym == p:
             acc = m.plan.accesses[i]
+            acc.isInt = m.locals.getOrQuit(p).tk != FT
+            bits = m.locals.getOrQuit(p).bits
             matchedLval = true
             break
   if matchedLval:
     skip a                                    # past the lvalue
-    if a.hasMore and pureLaneTree(m, a):
+    if a.hasMore and (not acc.isInt or isIntBroadcastOk(m, a, bits)) and
+       pureLaneTree(m, a):
       m.plan.store = acc
       m.plan.storeSrc = a
       skip a
@@ -761,7 +792,7 @@ proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
                                                   srcBits: srcBits,
                                                   accBits: accBits)
                 result = true
-              elif pureLaneTree(m, tree) and
+              elif accBits == 64 and pureLaneTree(m, tree) and
                    (m.plan.elemBits == 0 or m.plan.elemBits == accBits):
                 # same-width integer tree: every lane op is at the
                 # accumulator's width, so the lanes are 64-bit integer
@@ -828,7 +859,7 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
   ## vectorizes.
   when defined(vecDbg): echo "vectorizer: trying a loop"
   result = false
-  var m = Matcher()
+  var m = Matcher(types: c.m, int64Rows: not (c.wide or c.twoAddress))
   if d.kind == CountUpExclusive and d.isUnitStep and isI64(d.typ) and
      isBoundExpr(d.stop):
     m.plan.ivSym = d.counterSym
@@ -905,12 +936,9 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
       let bitsOk =
         if m.plan.elemKind == ekFloat: m.plan.elemBits == 32 or m.plan.elemBits == 64
         else: isLaneWidth(m.plan.elemBits)
-      # integer lanes carry add only (AdvSIMD has no 64-bit lane multiply),
-      # so a mul/sub tree is rejected here instead of asserting in the emitter
-      let laneOpsOk = m.plan.elemKind != ekInt or not m.sawMul
       result = ok and not litConflict and
                (m.sawStore or m.plan.reductions.len > 0) and
-               bitsOk and laneOpsOk and
+               bitsOk and (m.patBits == 0 or m.patBits == m.plan.elemBits) and
                m.pendingPtrs == 0
       # every accumulator must still be an outer scalar (no later `(var :S …)`
       # in the body claimed it a role) and provably register-private
@@ -1080,7 +1108,7 @@ type
     iFldrq, iFstrq, iVfadd, iVfsub, iVfmul, iVfmla, iVdup, iVaddv: string
     iVpair, iVpadal, iVaddv32, iVzero: string
     iVadd, iVhadd, iVdupi: string
-    intLanes: bool          ## the lane ops are integer (64-bit, add-only)
+    intLanes: bool          ## the current lane tree is integer (64-bit, add-only)
     ptrs: seq[UniquePtr]    ## unique access points (loads + store)
     ptrOfAccess: Table[SymId, int]  ## ptr temp → ptrs index
     patPtr: Table[int, int] ## direct (pat …) load node key → ptrs index
@@ -1384,6 +1412,7 @@ proc emitSlot(e: var Emitter; byteOff: int) =
       e.valueVec[v.sym] = e.ptrs[e.patPtr.getOrQuit(v.patKey)].loadName
     else:
       var fresh = false
+      e.intLanes = v.isInt
       let nm = vecEval(e, v.rhsCur, fresh)
       e.valueVec[v.sym] = nm
   # the accumulator updates: each slot owns its own partial-sum local, so the
@@ -1392,6 +1421,7 @@ proc emitSlot(e: var Emitter; byteOff: int) =
   for ri in 0 ..< e.plan.reductions.len:
     let r = e.plan.reductions[ri]
     let t = r.treeCur
+    e.intLanes = r.intSum
     if r.intSum and not r.widened:
       # acc += tree: the lanes are already the accumulator's width
       var fT = false
@@ -1446,6 +1476,7 @@ proc emitSlot(e: var Emitter; byteOff: int) =
   if e.plan.hasStore:
     var srcFresh = false
     let storeSrc = e.plan.storeSrc
+    e.intLanes = e.plan.store.isInt
     let srcName = vecEval(e, storeSrc, srcFresh)
     e.b.openTag tid(InstrTagId)
     e.b.addSymUse e.iFstrq
@@ -1613,7 +1644,6 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
                   iVaddv32: row("vaddv32"), iVzero: row("vzero"),
                   iVadd: row("vadd64"), iVhadd: row("vhadd64"),
                   iVdupi: row("vdupi"),
-                  intLanes: plan.reductions.len > 0 and plan.reductions[0].intSum,
                   storePtr: -1,
                   ptrOfAccess: initTable[SymId, int](),
                   patPtr: initTable[int, int](),
@@ -1739,9 +1769,13 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
   # broadcasts for the invariant scalar / literal leaves
   for v in plan.values: e.valueSet.incl v.sym
   for v in plan.values:
+    e.intLanes = v.isInt
     if v.patKey < 0: collectBroadcasts(e, v.rhsCur)
+  e.intLanes = plan.store.isInt
   if plan.hasStore: collectBroadcasts(e, plan.storeSrc)
-  for r in plan.reductions: collectBroadcasts(e, r.treeCur)
+  for r in plan.reductions:
+    e.intLanes = r.intSum
+    collectBroadcasts(e, r.treeCur)
 
   # partial-sum names up front — the dry-run slot below references slot 0's
   for ri in 0 ..< plan.reductions.len:
