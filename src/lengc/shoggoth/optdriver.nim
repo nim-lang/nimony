@@ -206,6 +206,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # loop it leaves behind like any other loop.
   # It types the element width of a store such as `dst[i] = v` through
   # typenav, so it runs only with a type context, like `memidioms`.
+  var f = Fixpoint()
   if m != nil and target.vecMode != vecOff and passOn("vectorize"):
     # The inliner's by-address residue is folded first. A `var seq` read
     # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
@@ -218,8 +219,19 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
                      twoAddress = target.vecMode == vecSse,
                      wide = target.vecMode == vecAvx2):
       inc st.vectorized
-  var f = Fixpoint()
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
+  # A second look, arms only: unswitch has hoisted a loop-invariant `if` out
+  # of a loop and duplicated it, so each copy's loop is one addressable load
+  # instead of a select between two. Plain guarded loops are left alone - the
+  # first run already saw them, and its remainder loop must not be matched
+  # again.
+  if f.us > 0 and m != nil and target.vecMode != vecOff and passOn("vectorize") and
+     runVectorizer(buf, "vec." & suffix, m[],
+                   twoAddress = target.vecMode == vecSse,
+                   wide = target.vecMode == vecAvx2, armsOnly = true):
+    inc st.vectorized
+    mutated(f)
+    cleanupFixpoint(buf, f, st, summaries, m, params, eng)
   # Strength reduction is a lowering, not a cleanup: it is not idempotent (a
   # second run reduces its own pointer IVs again), so it runs exactly once, on
   # the cleaned-up loops. What it leaves behind is cleanup work again —
