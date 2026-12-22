@@ -182,6 +182,7 @@ proc serialize*(i: LLInstr; result: var string) =
     resultPrefix(i, result)
     result.add "load"
     if i.loadAtomic: result.add " atomic"
+    if i.loadVolatile: result.add " volatile"
     result.add " "
     serialize(i.result.typ, result)
     result.add ", ptr "
@@ -192,6 +193,7 @@ proc serialize*(i: LLInstr; result: var string) =
   of llStore:
     result.add "store"
     if i.storeAtomic: result.add " atomic"
+    if i.storeVolatile: result.add " volatile"
     result.add " "
     operand(i.storeValue, result)
     result.add ", ptr "
