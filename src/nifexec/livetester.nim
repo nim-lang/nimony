@@ -180,6 +180,33 @@ proc tInlined() =
   check y.nextLine.startsWith("v2 "), "the new version is not called"
   y.stop
 
+proc tThreads() =
+  # One worker that loops forever and one short-lived thread per step, so that
+  # reloads meet threads that are just being born or dying.
+  proc src(v: string): string =
+    program("var t {.noinit.}: RawThread\ntry: create t, brief, nil\nexcept: quit 9\nt.join()\n" &
+            "echo \"" & v & " \", theirs, \" \", n", """
+var theirs = ""
+var ticks = 0
+proc brief(p: pointer) {.nimcall.} = sleep 1
+proc work() {.noinline.} =
+  {.cast(assumeSync).}:
+    ticks += 1
+    theirs = "worker-""" & v & """"
+proc worker(p: pointer) {.nimcall.} =
+  while true:
+    work()
+    sleep 1
+var w {.noinit.}: RawThread
+try: create w, worker, nil
+except: quit 8
+""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+  let x = start("threads", src("v0"))
+  for i in 1 .. 25:
+    let v = "v" & $i
+    x.expect(src(v), 0, v & " worker-" & v & " ", "changed: step.0.", "changed: work.0.")
+  x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -194,6 +221,7 @@ tTypes()
 tEnums()
 tWaiting()
 tInlined()
+tThreads()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

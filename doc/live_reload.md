@@ -18,7 +18,7 @@ The passes up to the `.asm.nif` files know nothing about this. `nifasm
 --live-state` links an ordinary executable in which every proc starts with one
 5-byte nop, and records where everything is. For a reload `nifasm --live-patch`
 links the whole program again: at a new address, with the old globals in place.
-`nifexec` stops the program, copies the new code in and turns the nop at the start
+`nifexec` stops the program with all its threads, copies the new code in and turns the nop at the start
 of every old proc into a jump to the new version. Code pages are never writable
 for the program itself.
 

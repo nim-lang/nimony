@@ -25,7 +25,7 @@
 when not defined(linux) or not defined(amd64):
   {.error: "nifexec is implemented for Linux x86-64 only".}
 
-import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio]
+import std / [tables, sets, os, osproc, posix, strutils, monotimes, times, syncio]
 import "../nifasm/core" / livestate
 
 type
@@ -40,12 +40,16 @@ var
   PTRACE_SETREGS {.importc, header: "<sys/ptrace.h>".}: cint
   PTRACE_SETOPTIONS {.importc, header: "<sys/ptrace.h>".}: cint
   PTRACE_O_EXITKILL {.importc, header: "<sys/ptrace.h>".}: clong
+  PTRACE_O_TRACECLONE {.importc, header: "<sys/ptrace.h>".}: clong
+  WALL {.importc: "__WALL", header: "<sys/wait.h>".}: cint
   MAP_FIXED_NOREPLACE {.importc, header: "<sys/mman.h>".}: cint
   MAP_NORESERVE {.importc, header: "<sys/mman.h>".}: cint
 
 proc ptrace(req: cint; pid: Pid; a, data: clong): clong {.importc, header: "<sys/ptrace.h>".}
 proc ptraceRegs(req: cint; pid: Pid; a: clong; regs: var UserRegs): clong {.
   importc: "ptrace", header: "<sys/ptrace.h>".}
+
+proc tgkill(process, thread: Pid; sig: cint): cint {.importc, header: "<signal.h>".}
 
 proc die(msg: string) {.noreturn.} = quit "nifexec: " & msg
 
@@ -56,6 +60,12 @@ type
   Child = object
     pid: Pid
     mem: cint                 ## `/proc/PID/mem`
+    threads: HashSet[Pid]     ## the ones that have reported in
+    stopping: bool            ## a stopped thread is to stay so
+    stopped: HashSet[Pid]
+    held: seq[(Pid, cint)]    ## signals to deliver when the program goes on
+    helper: Pid               ## the build command, while there is one
+    helperExit: int
   OldCode = object
     ## A superseded version of a proc.
     start, stop: uint64
@@ -124,44 +134,127 @@ proc start(exe: string; args: seq[string]): Child =
     if ptrace(PTRACE_TRACEME, 0, 0, 0) != -1: discard execv(cstring(exe), argv)
     exitnow 127
   deallocCStringArray argv
-  result = Child(pid: pid, mem: -1)
+  result = Child(pid: pid, mem: -1, threads: toHashSet([pid]))
   discard waitStop(result, "starting " & exe)            # the exec itself
-  check ptrace(PTRACE_SETOPTIONS, pid, 0, PTRACE_O_EXITKILL), "PTRACE_SETOPTIONS"
+  check ptrace(PTRACE_SETOPTIONS, pid, 0, PTRACE_O_EXITKILL or PTRACE_O_TRACECLONE), "PTRACE_SETOPTIONS"
   result.mem = open(cstring("/proc/" & $pid & "/mem"), O_RDWR or O_CLOEXEC)
   if result.mem < 0: die "cannot open the program's memory: " & osErrorMsg(osLastError())
   reserve result, LiveTextBase, LiveTextSize, PROT_READ or PROT_EXEC
   reserve result, LiveDataBase, LiveDataSize, PROT_READ or PROT_WRITE
   check ptrace(PTRACE_CONT, pid, 0, 0), "PTRACE_CONT"
 
-proc threadCount(c: Child): int =
-  result = 0
-  for _ in walkDir("/proc/" & $c.pid & "/task"): inc result
+proc respond(s: Session; answer: string) =
+  writeFile s.response & ".tmp", answer
+  removeFile s.request
+  moveFile s.response & ".tmp", s.response
+
+proc ended(s: Session; code: int) {.noreturn.} =
+  if fileExists(s.request): respond s, "1\nthe program ended\n"
+  quit code
+
+proc serve(c: var Child; s: Session): bool =
+  ## Deal with one thing that happened to the program, if there is any. This has
+  ## to go on during a build: a thread that has something to report waits for us.
+  var status: cint = 0
+  let pid = waitpid(Pid(-1), status, WNOHANG or WALL)
+  if pid < 0: die "waitpid: " & osErrorMsg(osLastError())
+  if pid == 0: return false
+  result = true
+  if WIFSTOPPED(status):
+    let sig = WSTOPSIG(status)
+    let isEvent = (status shr 16) != 0             # it has started a thread
+    var deliver = 0.cint
+    if not c.threads.containsOrIncl(pid):
+      # A new thread is born stopped.
+      if c.stopping:
+        c.stopped.incl pid
+        return
+    elif isEvent: discard
+    elif c.stopping and sig == SIGSTOP:
+      c.stopped.incl pid
+      return
+    elif c.stopping: c.held.add (pid, sig)
+    else: deliver = sig                            # the program's own business
+    check ptrace(PTRACE_CONT, pid, 0, clong(deliver)), "PTRACE_CONT"
+  else:
+    let code = if WIFEXITED(status): int(WEXITSTATUS(status)) else: 128 + int(WTERMSIG(status))
+    if pid == c.helper:
+      c.helper = 0
+      c.helperExit = code
+    elif pid == c.pid:
+      if WIFSIGNALED(status):
+        stderr.writeLine "nifexec: the program was killed by signal " & $WTERMSIG(status)
+      ended s, code
+    else:
+      c.threads.excl pid
+
+proc exec(c: var Child; s: Session; cmd: string): (string, int) =
+  ## Run a shell command while the program keeps running.
+  let log = s.response & ".log"
+  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
+                       options = {poParentStreams})
+  c.helper = Pid(p.processID)
+  while c.helper != 0:
+    if not serve(c, s): sleep 1
+  result = (readFile(log), c.helperExit)
+  removeFile log
+
+proc liveThreads(c: Child): seq[Pid] =
+  ## Without the ones that have ended and only wait for the rest of the process.
+  result = @[]
+  for _, dir in walkDir("/proc/" & $c.pid & "/task"):
+    var stat = ""
+    try: stat = readFile(dir / "stat")
+    except IOError: continue                       # gone in the meantime
+    # `tid (name) state …`, and the name may contain anything
+    if stat.substr(stat.rfind(')') + 2, stat.rfind(')') + 2) notin ["Z", "X"]:
+      result.add Pid(parseInt(dir.extractFilename))
+
+proc stopAll(c: var Child; s: Session) =
+  c.stopping = true
+  c.stopped.clear
+  # One that has not reported in yet is stopped already, or about to be born so.
+  for t in c.threads: discard tgkill(c.pid, t, SIGSTOP)
+  while true:
+    while serve(c, s): discard
+    var all = true
+    for t in liveThreads(c):
+      if t notin c.stopped: all = false
+    if all: break
+    sleep 0
+
+proc resumeAll(c: var Child) =
+  c.stopping = false
+  for t in c.stopped: check ptrace(PTRACE_CONT, t, 0, 0), "PTRACE_CONT"
+  for (t, sig) in c.held: discard tgkill(c.pid, t, sig)
+  c.held.setLen 0
 
 proc stillRunning(c: Child; s: Session): seq[string] =
-  ## The procs the stopped child executes in a version that differs from the
-  ## newest one. A new version is
-  ## reached by CALLING it, so a loop that never returns goes on as it was; the
-  ## user has to hear about that instead of a plain "applied". Every word of the
-  ## stack that points into old code counts as a return address: a stale one can
-  ## cause a needless note, never hide a needed one.
+  ## The procs a stopped thread executes in a version that differs from the
+  ## newest one. A new version is reached by CALLING it, so a loop that never
+  ## returns goes on as it was; the user has to hear about that instead of a
+  ## plain "applied". Every word of a stack that points into old code counts as a
+  ## return address: a stale one can cause a needless note, never hide a needed
+  ## one.
   result = @[]
-  var regs = default(UserRegs)
-  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
-  let sp = uint64(regs.rsp)
-  var stackEnd = sp
+  var maps: seq[(uint64, uint64)] = @[]
   for line in lines("/proc/" & $c.pid & "/maps"):
     let r = line.split(' ', 1)[0].split('-')
-    let first = uint64(parseHexInt(r[0]))
-    let last = uint64(parseHexInt(r[1]))
-    if first <= sp and sp < last: stackEnd = last
-  var words = @[uint64(regs.rip)]
-  if stackEnd > sp:
-    var stack = newSeq[byte](int(stackEnd - sp))
-    readMem c, sp, stack
-    for i in countup(0, stack.len - 8, 8):
-      var w = 0'u64
-      for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
-      words.add w
+    maps.add (uint64(parseHexInt(r[0])), uint64(parseHexInt(r[1])))
+  var words: seq[uint64] = @[]
+  for t in c.stopped:
+    var regs = default(UserRegs)
+    check ptraceRegs(PTRACE_GETREGS, t, 0, regs), "PTRACE_GETREGS"
+    words.add uint64(regs.rip)
+    let sp = uint64(regs.rsp)
+    for (first, last) in maps:
+      if first <= sp and sp < last:
+        var stack = newSeq[byte](int(last - sp))
+        readMem c, sp, stack
+        for i in countup(0, stack.len - 8, 8):
+          var w = 0'u64
+          for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
+          words.add w
   for o in s.old:
     if o.digest != s.current[o.name] and o.name notin result:
       for w in words:
@@ -197,32 +290,22 @@ proc apply(c: Child; s: var Session): tuple[changed, waiting, notes: seq[string]
 
 proc ms(a, b: MonoTime): string = formatFloat((b - a).inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
-proc handle(c: Child; s: var Session; pending: var seq[cint]): string =
+proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
   if s.build.len > 0:
-    let (o, code) = execCmdEx(s.build)
+    let (o, code) = exec(c, s, s.build)
     if code != 0: return "1\nthe build failed, the program runs on unchanged\n" & o
   let t1 = getMonoTime()
-  let (o, code) = execCmdEx(quoteShellCommand([nifasm(), "--live-state:" & s.state, "--live-patch",
-                                               "-o:" & s.patch, s.mainNif]))
+  let (o, code) = exec(c, s, quoteShellCommand([nifasm(), "--live-state:" & s.state, "--live-patch",
+                                                "-o:" & s.patch, s.mainNif]))
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
-  if threadCount(c) != 1:
-    return "3\nrefused: the program has more than one thread, which is not supported yet\n"
   let t2 = getMonoTime()
-  if kill(c.pid, SIGSTOP) != 0: die "cannot stop the program: " & osErrorMsg(osLastError())
-  while true:
-    let sig = waitStop(c, "stopping the program")
-    if sig == SIGSTOP: break
-    # Something else arrived first; it is delivered when the program goes on.
-    pending.add sig
-    check ptrace(PTRACE_CONT, c.pid, 0, 0), "PTRACE_CONT"
+  stopAll c, s
   let r = apply(c, s)
   moveFile s.state & ".new", s.state
-  check ptrace(PTRACE_CONT, c.pid, 0, 0), "PTRACE_CONT"
-  for sig in pending: discard kill(c.pid, sig)
-  pending.setLen 0
+  resumeAll c
   let t3 = getMonoTime()
   result = "0\napplied in " & ms(t0, t3) & " (build " & ms(t0, t1) &
            ", link " & ms(t1, t2) & ", program stopped " & ms(t2, t3) & ")\n"
@@ -238,28 +321,11 @@ proc run(s: var Session; args: seq[string]) =
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
   removeFile s.response
-  let c = start(s.exe, args)
-  var pending: seq[cint] = @[]
+  var c = start(s.exe, args)
   while true:
-    var status: cint = 0
-    let r = waitpid(c.pid, status, WNOHANG)
-    if r == c.pid:
-      if WIFEXITED(status): quit int(WEXITSTATUS(status))
-      if WIFSIGNALED(status):
-        stderr.writeLine "nifexec: the program was killed by signal " & $WTERMSIG(status)
-        quit 128 + int(WTERMSIG(status))
-      # A signal of the program's own business: pass it on.
-      check ptrace(PTRACE_CONT, c.pid, 0, clong(WSTOPSIG(status))), "PTRACE_CONT"
-    elif r == 0:
-      if fileExists(s.request):
-        let answer = handle(c, s, pending)
-        writeFile s.response & ".tmp", answer
-        removeFile s.request
-        moveFile s.response & ".tmp", s.response
-      else:
-        sleep 2
-    else:
-      die "waitpid: " & osErrorMsg(osLastError())
+    if serve(c, s): discard
+    elif fileExists(s.request): respond s, handle(c, s)
+    else: sleep 2
 
 proc reload(s: Session) =
   if not fileExists(s.state): die "not running: " & s.mainNif
