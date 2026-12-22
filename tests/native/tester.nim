@@ -2871,7 +2871,10 @@ const cortexMUnsupported: seq[string] = @[
   # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
   # a softfloat library nobody asked for. `a64_fcsel_select` additionally names
   # `fcsel`, which is A64-only.
-  "a64_fcsel_select", "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
+  # `loop_continue_live` uses an f64 128-bit vector reduced by `vaddv`, which this
+  # core has neither the precision nor the vector rows for.
+  "a64_fcsel_select", "a64_vec_instr", "loop_continue_live",
+  "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
   "fparith", "fparith2", "fparray", "fpasgn", "fpasgn2", "fpcall", "fpcmp", "fmadd",
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",
