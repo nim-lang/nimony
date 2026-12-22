@@ -23,3 +23,22 @@ template pick[T](x: T): string = "template"
 proc pick[T](x: T): string = "proc"
 let t = pick[int]
 echo t(5)
+
+# the type of an explicit instance has the instance of a generic type applied
+# to the type parameter
+type
+  Box[T] = object
+    x: T
+  Node[T] = ref object of RootObj
+    x: T
+proc unbox[T](b: Box[T]; s: seq[T]): Box[T] = Box[T](x: s[0])
+method size[T](n: Node[T]): int {.base.} = sizeof(T)
+proc applyBox(f: proc (b: Box[int]; s: seq[int]): Box[int]): int =
+  f(Box[int](x: 1), @[2]).x
+echo applyBox(unbox[int])
+let nodeSize = size[int32]
+echo nodeSize(Node[int32]())
+# it has a default value, as before
+var picked: typeof(pick[int])
+picked = pick[int]
+echo picked(5)

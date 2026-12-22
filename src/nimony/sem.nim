@@ -779,6 +779,20 @@ proc sameIdent(a, b: SymId): bool =
   # not used yet
   result = pool.symNameId(a) == pool.symNameId(b)
 
+proc semInstParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## The substituted parameters with their types instantiated: `(at seq (i 64))`
+  ## is no type a reader of the signature knows. The default values are only
+  ## substituted: a call that uses one checks it (`addArgsInstConverters`).
+  if n.isDotToken:
+    takeTree dest, n
+  else:
+    takeInto dest, n:
+      while n.hasMore:
+        takeInto dest, n:
+          for _ in 0 ..< LocalTypePos: takeTree dest, n
+          semLocalTypeImpl c, dest, n, InLocalDecl
+          takeTree dest, n # default value
+
 proc requestRoutineInstance*(c: var SemContext; origin: SymId;
                             typeArgs: TokenBuf;
                             inferred: Table[SymId, Cursor];
@@ -823,15 +837,19 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
         signature.addSymUse(origin, info)
         signature.add typeArgs
       var sc = SubsContext(params: addr inferred)
-      subs(c, signature, sc, decl.params)
+      var types = createTokenBuf(30)
+      subs(c, types, sc, decl.params)
+      subs(c, types, sc, decl.retType)
+      var typ = beginRead(types)
+      semInstParams(c, signature, typ)
       let beforeRetType = signature.len
-      subs(c, signature, sc, decl.retType)
+      semLocalTypeImpl c, signature, typ, InReturnTypeDecl
       subs(c, signature, sc, decl.pragmas)
       subs(c, signature, sc, decl.effects)
       addFreshSyms(c, sc)
       signature.addDotToken() # no body
 
-    result = ProcInstance(targetSym: targetSym, procType: cursorAt(signature, 0),
+    result = ProcInstance(targetSym: targetSym,
       returnType: cursorAt(signature, beforeRetType))
 
     # rebuild inferred as cursors to params in signature invocation
@@ -867,7 +885,7 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
     assert res.status == LacksNothing
     var n = res.decl
     skipToReturnType n
-    result = ProcInstance(targetSym: targetSym, procType: res.decl,
+    result = ProcInstance(targetSym: targetSym,
       returnType: n)
   assert result.returnType.kind != UnknownToken
 
@@ -6510,8 +6528,8 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
     dest.shrink exprStart
     let inst = c.requestRoutineInstance(addrMatch.fn.sym, addrMatch.typeArgs, addrMatch.inferred, info)
     dest.addSymUse(inst.targetSym, info)
-    it.typ = inst.procType
-    it.kind = addrMatch.fn.kind
+    it.typ = c.types.autoType
+    semExprSym c, dest, it, fetchSym(c, inst.targetSym), exprStart, {}
     it.n = argRead
     result = true
   elif c.inGenericDefinition == 0:

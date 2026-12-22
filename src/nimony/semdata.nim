@@ -152,7 +152,6 @@ type
 
   ProcInstance* = object
     targetSym*: SymId
-    procType*: TypeCursor
     returnType*: TypeCursor
 
   ProgramContext* = ref object # shared for every `SemContext`
