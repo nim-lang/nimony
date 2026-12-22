@@ -11,7 +11,7 @@ for targetOS in TSystemOS:
     let flags = targetDriverFlags(config)
     if targetOS in {osSolaris, osIllumos} and targetCPU == cpuAmd64:
       assert flags == @["-m64"]
-    elif targetOS == osLinux and targetCPU == cpuI386 and config.bits == 32:
+    elif targetOS == osLinux and targetCPU == cpuI386:
       assert flags == @["-m32"]
     else:
       assert flags.len == 0

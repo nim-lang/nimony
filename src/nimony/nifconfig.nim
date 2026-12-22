@@ -235,7 +235,8 @@ func targetDriverFlags*(config: NifConfig): seq[string] =
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
     # On x86 these platforms default to 32-bit output even on 64-bit systems.
     result.add "-m64"
-  elif config.targetOS == osLinux and config.targetCPU == cpuI386 and config.bits == 32:
+  elif config.targetOS == osLinux and config.targetCPU == cpuI386:
+    # An x86-64 host's driver produces 64-bit output unless told otherwise.
     result.add "-m32"
 
 func defineKey*(d: string): string =

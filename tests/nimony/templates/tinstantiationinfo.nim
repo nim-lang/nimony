@@ -32,3 +32,23 @@ template reportLine() =
 
 reportLine()
 reportLine()
+
+# A constant that uses such a constant waits as well.
+template reportNext() =
+  const pos = instantiationInfo()
+  const next = pos.line + 1
+  echo next
+
+reportNext()
+reportNext()
+
+# A routine declared by a template reports the template's call site.
+template declare(name: untyped) =
+  proc name() =
+    const pos = instantiationInfo()
+    let run = instantiationInfo()
+    echo pos.line, " ", run.line
+  name()
+
+declare(first)
+declare(second)
