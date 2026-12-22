@@ -505,7 +505,8 @@ proc reReprCast*(g: var CodeGen; res: var Location; inner, targetCur, tc: Cursor
   # name the pre-retype above widened. `kindChange` already did it.
   if not kindChange:
     if preRetyped != NoSymId:
-      g.rebindLocalAs(preRetyped, res.r, targetCur)
+      if g.rb.isBoundTemp(res.r): g.rebindTempAs(res.r, targetCur)
+      else: g.rebindLocalAs(preRetyped, res.r, targetCur)
     elif res.isTemp:
       if g.rb.isBoundTemp(res.r): g.rebindTempAs(res.r, targetCur)
       else: g.bindTemp(res.r, slotOf(g.prog, targetCur))
