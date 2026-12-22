@@ -1,5 +1,4 @@
 (.nif27)
-(.indexat 499              )
 (stmts
  (proc :exit.0
   (params
@@ -8,12 +7,88 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (gvar :n.0 .
+  (i 64)100)
+ (gvar :d.0 .
+  (i 64)7)
+ (gvar :un.0 .
+  (u 64)18446744073709551615u)
+ (gvar :ud.0 .
+  (u 64)9223372036854775809u)
  (proc :main.0
   (params)
   (i 32)
   (pragmas
    (exportc "main"))
   (stmts
+   (if
+    (elif
+     (not
+      (eq
+       (div
+        (i 64)n.0 d.0)14))
+     (stmts
+      (call exit.0 1))))
+   (if
+    (elif
+     (not
+      (eq
+       (mod
+        (i 64)n.0 d.0)2))
+     (stmts
+      (call exit.0 2))))
+   (asgn n.0 -17)
+   (asgn d.0 5)
+   (if
+    (elif
+     (not
+      (eq
+       (div
+        (i 64)n.0 d.0)-3))
+     (stmts
+      (call exit.0 3))))
+   (if
+    (elif
+     (not
+      (eq
+       (mod
+        (i 64)n.0 d.0)-2))
+     (stmts
+      (call exit.0 4))))
+   (asgn n.0 1000000000000)
+   (asgn d.0 3)
+   (if
+    (elif
+     (not
+      (eq
+       (div
+        (i 64)n.0 d.0)333333333333))
+     (stmts
+      (call exit.0 5))))
+   (if
+    (elif
+     (not
+      (eq
+       (mod
+        (i 64)n.0 d.0)1))
+     (stmts
+      (call exit.0 6))))
+   (if
+    (elif
+     (not
+      (eq
+       (div
+        (u 64)un.0 ud.0)1u))
+     (stmts
+      (call exit.0 7))))
+   (if
+    (elif
+     (not
+      (eq
+       (mod
+        (u 64)un.0 ud.0)9223372036854775806u))
+     (stmts
+      (call exit.0 8))))
    (var :a.0 .
     (i 64)17)
    (var :b.0 .
@@ -32,4 +107,4 @@
      (i 64)
      (mul
       (i 64)q.0 10)r.0))
-   (call exit.0 (conv (i 32) x.0)))))(.index)
+   (call exit.0 (conv (i 32) x.0)))))
