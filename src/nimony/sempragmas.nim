@@ -96,17 +96,6 @@ proc resolveCustomPragma(c: SemContext; n: Cursor): SymId =
     let name = getIdent(n)
     result = if name != StrId(0): c.customPragmaSym(name) else: NoSymId
 
-proc isPreservedCustomPragma(n: Cursor): bool =
-  ## True when `n` is a previously-preserved custom-pragma attachment
-  ## `(pragma <sym>)` (the `pragma` tag with a symbol child), as opposed to the
-  ## bare `(pragma)` marker on a custom-pragma template declaration.
-  if n.isTagLit and n.pragmaKind == PragmaP:
-    var probe = n
-    probe = sub(probe) # bound the peek; `probe` is a copy
-    result = probe.hasMore and probe.isSymbol
-  else:
-    result = false
-
 proc semProposition*(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: PragmaKind) =
   let prevPhase = c.phase
   if prevPhase != SemcheckBodies:
@@ -158,13 +147,17 @@ const
   UsedCheckedKinds = {LetY, VarY, ConstY, CursorY}
     ## the declarations that carry a `(used)` pragma past sem
 
-proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma; kind: SymKind) =
+proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: var CrucialPragma;
+                kind: SymKind; checked: var CheckedPragmas) =
   let pragmaStart = n
   var hasParRi = n.isTagLit # if false, has no arguments
   var start = default(Cursor)
   if n.substructureKind == KvU or n.exprKind == CallX:
     # `name: arg` and `name(args)` are the same pragma
     start = n; n = sub(n)
+  template skipPragma() =
+    n = pragmaStart
+    skip n
   template toPragmaArgs() =
     # step past the pragma name: enter a tag-form pragma's scope, or skip
     # the name ident inside an already entered `(kv ...)` wrapper
@@ -179,6 +172,9 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     # downstream case branches still emit the canonical form into `dest`, so
     # the lowering pipeline never sees the user-written spelling.
     pk = pragmaKindByStyle(n.strId)
+    if pk != NoPragma and checked.isNameChecked(n.strId):
+      skipPragma()
+      return
   case pk
   of NoPragma:
     if kind.isRoutine and (let cc = callConvKind(n); cc != NoCallConv):
@@ -190,14 +186,18 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       hasParRi = false
     else:
       let name = getIdent(n)
-      if name != StrId(0) and c.userPragmas.hasKey(name) and not hasParRi:
-        # custom pragma, cannot have arguments
+      let isAlias = not hasParRi and name != StrId(0) and c.userPragmas.hasKey(name)
+      let psym = if isAlias: NoSymId else: c.resolveCustomPragma(n)
+      if checked.isNameChecked(name, psym):
+        skipPragma()
+        return
+      if isAlias:
         inc n
         let pragBuf = addr c.userPragmas.getOrQuit(name)
         var read = beginRead(pragBuf[])
         while read.hasMore:
-          semPragma c, dest, read, crucial, kind
-      elif (let psym = c.resolveCustomPragma(n); psym != NoSymId):
+          semPragma c, dest, read, crucial, kind, checked
+      elif psym != NoSymId:
         # Pragma that resolves to a `template X {.pragma.}` declaration. Unlike
         # Nim (which drops `sfCustomPragma`), preserve it as
         # `(pragma <sym> <args>)` so it survives into the serialized decl and
@@ -620,18 +620,10 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     else:
       buildErr c, dest, n.info, "`callConv` pragma takes a calling convention identifier"
   of EmitP, BuildP, BundleP, CompileP, LinkP, StringP, AssumeP, AssertP, InvariantP, PragmaP, PushP, PopP, PassLP, PassCP:
-    if pk == PragmaP and kind == TemplateY and crucial.sym != SymId(0) and
-        not isPreservedCustomPragma(n):
-      # `template X(args) {.pragma.}` declares `X` as a custom pragma. The
-      # `isPreservedCustomPragma` guard keeps a custom pragma *attached to* a
-      # template out of this branch: re-sem sees the attachment as `(pragma
-      # <sym>)`, which is shaped like a declaration marker with an argument,
-      # and this branch would reject it as "`pragma` takes no arguments". Only
-      # the bare `(pragma)` marker declares one.
-      # body is not expanded at attachment sites — the annotation is
-      # recorded as a known custom-pragma name that will be silently
-      # accepted (and dropped) wherever it is later attached. Mirrors Nim's
-      # `sfCustomPragma`.
+    let isAttachment = preservedPragmaSym(n) != NoSymId
+    if pk == PragmaP and kind == TemplateY and crucial.sym != NoSymId and not isAttachment:
+      # Only the bare `(pragma)` declares a custom pragma. An attachment on a
+      # template must survive rechecking without triggering the arity error.
       let info = n.info
       toPragmaArgs()
       if hasParRi and n.hasMore:
@@ -643,7 +635,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
         c.customPragmaTemplates.incl pool.strings.getOrIncl(basename)
         dest.addParLe(PragmaP, info)
         dest.addParRi()
-    elif pk == PragmaP and isPreservedCustomPragma(n):
+    elif isAttachment:
       # An already-preserved custom-pragma attachment `(pragma <sym>)`, seen
       # again when a decl's pragmas are re-sem'd across phases / instantiation.
       # Re-emit it so it stays introspectable and idempotent. Consume only the
@@ -755,7 +747,7 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
             if checkedPragmas.isChecked(n, kind):
               skip n
             else:
-              semPragma c, dest, n, crucial, kind
+              semPragma c, dest, n, crucial, kind, checkedPragmas
     # A routine's own variable is not a declaration of the section: the
     # foreign-symbol pragmas are not for it (nimony-bugs-llms#900).
     let routineLocal = kind in {VarY, LetY} and c.currentScope.kind != ToplevelScope and
@@ -776,7 +768,7 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
           if not pragmaOpen:
             dest.addParLe PragmasU, info
             pragmaOpen = true
-          semPragma c, dest, n2, crucial, kind
+          semPragma c, dest, n2, crucial, kind, checkedPragmas
     # `{.feature: "untyped".}` applies only within the current module, but the
     # relaxed semcheck it enables is needed at every instantiation site. Stamp
     # `UntypedP` onto generics/templates here so the flag travels with the
