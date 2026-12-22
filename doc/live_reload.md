@@ -26,6 +26,7 @@ for the program itself.
 
 - A type that changed is refused, be it a variable's own or a named one: there may
   be values of it anywhere on the heap, and nothing can find and convert them.
+- An enum may get new values, but the ones it had must keep their ordinals.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which.
 - A call in progress finishes in the code it was started in. A loop that never

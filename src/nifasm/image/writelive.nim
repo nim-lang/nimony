@@ -21,9 +21,9 @@
 ##                         progress runs on in the `size` bytes at `old`
 ##   n  text               worth telling the user, no reason to refuse
 
-import std / [tables, sets, syncio]
+import std / [tables, sets, os, syncio]
 import nifcore, nifcoreparse
-import "../core" / [context, sem, livestate, gvarlayout]
+import "../core" / [context, sem, livestate, gvarlayout, cursors]
 import dwarf
 
 include compat2   # canRaise, getOrQuit
@@ -32,6 +32,41 @@ type
   LiveBytes* = object
     vaddr*: uint64
     data*: seq[byte]
+
+proc tagIs(n: Cursor; name: string): bool =
+  n.kind == TagLit and n.tags.tagName(n.cursorTagId) == name
+
+proc collectEnums(a: GenContext; res: var LiveState) =
+  ## An enum is a plain integer in asm-NIF, yet a value stored by the running
+  ## program changes its meaning when the enum is reordered. The names are still
+  ## in the Leng files arkham read, which lie next to its output.
+  for modname in a.modules.keys:
+    let path = a.baseDir / (if modname == MainModuleName: a.thisModule else: modname) & ".c.nif"
+    if not fileExists(path):
+      quit "nifasm: --live-state needs " & path & " to know the program's enums"
+    var buf = parseFromFile(path)
+    var n = beginRead(buf)
+    if not n.tagIs("stmts"): quit "nifasm: " & path & ": expected (stmts)"
+    n.into:
+      while n.hasMore:
+        if n.tagIs("type"):
+          var t = n.childCursor
+          let name = liveName(symName(t))
+          skip t                                # name
+          skip t                                # pragmas
+          if t.tagIs("enum"):
+            var values = initOrderedTable[string, int64]()
+            t.into:
+              skip t                            # base type
+              while t.hasMore:
+                if t.tagIs("efld"):
+                  var f = t.childCursor
+                  let value = symName(f)
+                  skip f
+                  if f.kind == IntLit: values[value] = getInt(f)
+                skip t
+            res.enums[name] = values
+        skip n
 
 proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
   ## Everything named that this run placed.
@@ -60,6 +95,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                                       sig: rendered(sym.typ))
     else: discard
   a.rootScope.syms = move syms
+  collectEnums(a, result)
 
 proc pageUp(x: uint64): uint64 {.inline.} = (x + 0xFFF'u64) and not 0xFFF'u64
 
@@ -91,6 +127,15 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     # and nothing here can find and convert them all.
     if old.types.hasKey(name) and old.types.getOrQuit(name) != t:
       problems.add "type `" & name & "` changed: was " & old.types.getOrQuit(name) & ", now " & t
+  for name, values in new.enums:
+    # More values are fine; the ones that may be stored have to stay what they are.
+    if old.enums.hasKey(name):
+      for value, ord in old.enums.getOrQuit(name):
+        if not values.hasKey(value):
+          problems.add "enum `" & name & "` no longer has the value `" & value & "`"
+        elif values.getOrQuit(value) != ord:
+          problems.add "enum `" & name & "` changed: `" & value & "` was " & $ord &
+                       ", now " & $values.getOrQuit(value)
 
   var notes: seq[string] = @[]
   var jumps: seq[(uint64, uint64, string)] = @[]
@@ -137,6 +182,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if not new.procs.hasKey(name): new.procs[name] = v
   for name, v in old.types:
     if not new.types.hasKey(name): new.types[name] = v
+  for name, v in old.enums:
+    if not new.enums.hasKey(name): new.enums[name] = v
 
   const Hex = "0123456789abcdef"
   var f = open(outfile, fmWrite)

@@ -60,6 +60,8 @@ type
     gvars*, tvars*: OrderedTable[string, LiveVar]
     procs*: OrderedTable[string, LiveProc]
     types*: OrderedTable[string, string]
+    enums*: OrderedTable[string, OrderedTable[string, int64]]
+                              ## enum -> value name -> ordinal
     problems*: seq[string]    ## why this patch must not be applied
     unset*: seq[string]       ## new globals without a constant initial value
 
@@ -172,6 +174,8 @@ proc save*(s: LiveState; path: string) =
   for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
                                    v.body & "\t" & v.sig
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
+  for k, values in s.enums:
+    for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
 
 proc number(s: string): int =
   try: result = parseInt(s)
@@ -198,5 +202,6 @@ proc load*(path: string): LiveState =
     of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
                                                 size: number(c[3]), body: c[4], sig: c[5])
     of "y": result.types[c[1]] = c[2]
+    of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     else: quit "nifasm: " & path & ": malformed live state: " & line
   if not versionSeen: quit "nifasm: " & path & ": not a live state"

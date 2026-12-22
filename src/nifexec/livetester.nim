@@ -139,6 +139,20 @@ proc tTypes() =
   x.expect(program("""echo "v3 ", node.val, " ", n""", decl, a), 0, "v3 3 ")
   x.stop
 
+proc tEnums() =
+  proc mode(values: string): string = "type Mode = enum " & values & "\n"
+  const decl = "var mode = walk\n"
+  proc src(v, values: string; print = "mode"): string =
+    program("echo \"" & v & " \", " & print & ", \" \", n", decl, mode(values))
+  let x = start("enums", src("v1", "idle, walk, run"))
+  x.expect(src("v2", "walk, idle, run"), 3, "v1 walk ", "refused: enum `Mode.0.",
+           "`walk.0.", "was 1, now 0")
+  x.expect(src("v3", "idle, walk"), 3, "v1 walk ", "no longer has the value `run.0.")
+  x.expect(src("v4", "idle, walk, run, jump"), 0, "v4 walk ")
+  x.expect(src("v5", "idle, walk, jump, run"), 3, "v4 walk ", "refused: enum `Mode.0.")
+  x.expect(src("v6", "idle, walk, run, jump, swim", "swim"), 0, "v6 swim ")
+  x.stop
+
 proc tWaiting() =
   const waiting = "NOT in effect yet: `main.0."
   let x = start("waiting", program("""echo "v1 ", n"""))
@@ -165,6 +179,7 @@ tCode()
 tBroken()
 tGlobals()
 tTypes()
+tEnums()
 tWaiting()
 tExit()
 if failures > 0: quit $failures & " failures"
