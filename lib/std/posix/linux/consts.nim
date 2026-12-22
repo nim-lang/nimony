@@ -139,6 +139,7 @@ const
   SOCK_SEQPACKET* = cint(5)
   SOL_SOCKET* = cint(1)
   SO_REUSEADDR* = cint(2)
+  SO_PEERCRED* = cint(17)
   IPPROTO_IP* = cint(0)
   IPPROTO_ICMP* = cint(1)
   IPPROTO_TCP* = cint(6)
