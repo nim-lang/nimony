@@ -1936,6 +1936,10 @@ const VecIntrinsics* = [
   ("vpair8", 1), ("vpadal16", 2), ("vaddv32", 1), ("vzero", 0),
   ("vadd64", 2), ("vhadd64", 1), ("vdupi", 1)]
 
+func hasWideRow(base: string): bool =
+  ## The integer sums exist on A64 only, so they have no 256-bit twin.
+  base notin ["vpair8", "vpadal16", "vaddv32", "vzero", "vadd64", "vhadd64", "vdupi"]
+
 proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) =
   ## The `{.instruction.}` declarations the emitted `(instr …)` applications
   ## name: declaration-only (body `.`), appended once per module that
@@ -1943,6 +1947,7 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
   ## is the tag, which is what actually selects the row.
   let vbits = if wide: 256 else: 128
   for (base, arity) in VecIntrinsics:
+    if wide and not hasWideRow(base): continue
     let tag = vecTag(base, wide)
     dest.openTag tid(ProcTagId)
     dest.addSymDef tag & "." & vecSuffix
@@ -2113,6 +2118,12 @@ when isMainModule:
     doAssert s.contains("fldry.vec.M vec.p.") and s.contains(" 32)"), s
     doAssert s.count("(instr vzeroupper.vec.M)") == 1, s
     doAssert not s.contains("fldrq") and not s.contains("vfmla.vec"), s
+    # every declared row exists: an unknown `{.instruction.}` is a proc without
+    # a body to the backend
+    var decls = createTokenBuf(64, buf.pool, buf.tags)
+    addVecIntrinsicDecls(decls, "vec.M", wide = true)
+    let ds = toString(decls)
+    doAssert ds.contains("vaddvy.vec.M") and not ds.contains("vpair8"), ds
     # iv + (4-1) < n gates the single-width loop: VF is 4 doubles now
     doAssert s.contains("(add (i 64) i.0 3)") or s.contains("(add\n"), s
 
@@ -2201,7 +2212,7 @@ when isMainModule:
      (asgn s.0 (add (i 64) s.0 (conv (i 64) v.0))))
     (asgn i.0 (add (i 64) i.0 1)))
    (continue (lt i.0 n.0))))) .))""")
-    doAssert runVectorizer(buf, "vec.M")
+    doAssert runSelfTest(buf)
     let s = toString(buf)
     doAssert s.contains("(instr vpair8.vec.M"), s
     doAssert s.contains("(instr vpadal16.vec.M"), s
@@ -2305,7 +2316,7 @@ when isMainModule:
    (asgn s.0 (add (i 64) s.0 (add (i 64) (pat (dot a.0 data.0 0) i.0) k.0)))
    (asgn i.0 (add (i 64) i.0 1))
    (continue (lt i.0 n.0))))) .))""")
-    doAssert runVectorizer(buf, "vec.M")
+    doAssert runSelfTest(buf)
     let s = toString(buf)
     doAssert s.contains("(instr vadd64.vec.M"), s
     doAssert s.contains("(instr vhadd64.vec.M"), s
