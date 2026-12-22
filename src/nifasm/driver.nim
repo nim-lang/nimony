@@ -24,7 +24,7 @@ import nifcore, nifcoreparse, nifmodules
 import "../lib" / [nifreader]
 import core / [context, sem, cursors, typesem, modules, 
                tags, model, tagconv, decls, tagpool, stackslots, relocs,
-               buffers, gvarlayout]
+               buffers, gvarlayout, livestate]
 import x64/encoder as x86
 import arm64/encoder as arm64
 from image/elf32 as elf32 import nil
@@ -299,6 +299,7 @@ proc setupTls(ctx: var GenContext) =
   const SysarchNr = 165         # FreeBSD syscall number for sysarch
   if ctx.target.cpu != Cpu.Amd64 or ctx.target.os notin {TargetOS.Linux, TargetOS.FreeBSD} or
      ctx.tlsOffset == 0: return
+  if ctx.live.patching: return    # the block exists and FS points at it
   if ctx.tlsBlockSym == nil or ctx.entrySym == nil: return
   # Reserve the per-thread block in .bss (16-byte aligned); its address is the FS
   # base, and every tvar lives at `FS:[its offset]` within it.
@@ -608,7 +609,8 @@ proc writeFirmware(ctx: var GenContext; outfile: string; memMap: elf32.MemoryMap
 
 proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
                listing = ""; debugInfo = true;
-               memMap = elf32.defaultMemoryMap(); imageBase = 0'u64) =
+               memMap = elf32.defaultMemoryMap(); imageBase = 0'u64;
+               liveState = ""; livePatch = false) =
   var buf = parseFromFile(filename, sharedTags = asmTags)
   # The main module's pool is shared with every foreign module (getDecl is passed
   # `ctx.pool`), so a `SymId` from ANY cursor is a valid key in the one scope table.
@@ -714,6 +716,20 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
       quit "nifasm: --image-base applies to an ELF executable only"
     ctx.target.imageBase = imageBase
 
+  if liveState.len > 0:
+    if ctx.target.cpu != Cpu.Amd64 or ctx.target.os != TargetOS.Linux or ctx.emitObj:
+      quit "nifasm: --live-state is only supported for a Linux x86-64 executable"
+    if livePatch:
+      ctx.live = load(liveState)
+      ctx.target.imageBase = ctx.live.textNext
+      ctx.bssOffset = ctx.live.dataNext
+      ctx.tlsOffset = ctx.live.tlsOffset
+      ctx.tlsBlockSym.size = ctx.live.tlsBlockOff
+    else:
+      ctx.live = LiveState(enabled: true, path: liveState)
+  elif livePatch:
+    quit "nifasm: --live-patch needs the --live-state of the running program"
+
   # x86-64: a thread-local is read/written as `FS:[sym.offset]` with the
   # displacement baked at the *reference* site (no relocation), so every tvar's
   # offset must be fixed before any code is generated — otherwise a reference
@@ -736,7 +752,8 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
 
   # Only an ELF executable relocates its globals at write time from `sym.size`
   # alone, so only it can lay the zero globals out last (see `placeZeroGvars`).
-  ctx.sinkZeroGvars = ctx.target.format == ImageFormat.Elf and not ctx.emitObj
+  ctx.sinkZeroGvars = ctx.target.format == ImageFormat.Elf and not ctx.emitObj and
+                      not ctx.live.patching
 
   # Update ctx with proper buffers for pass2
   ctx.buf = initBuffer()

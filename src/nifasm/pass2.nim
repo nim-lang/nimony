@@ -21,7 +21,7 @@ import std / [tables, sets, algorithm, syncio]
 import nifcore
 import core / [context, sem, cursors, diagnostics, typesem, 
                emit, tags, model, tagconv, decls, stackslots, relocs,
-               buffers]
+               buffers, livestate]
 import image/dwarf                    # ProcUnwind: the per-proc CFI record
 import x64/encoder as x86
 import arm64/encoder as arm64
@@ -155,6 +155,9 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     # on AArch64 it is still in the link register (CFA = SP).
     ctx.unwind.add ProcUnwind(name: ctx.nameOf(getSymId(n)),
                               start: ctx.buf.data.len, stop: -1)
+    if ctx.live.enabled:
+      # The one instruction a later patch replaces with a `jmp rel32`.
+      for b in LiveEntryNop: ctx.buf.data.add b
     ctx.inPrologue = true
     ctx.argBaseReg = NoArgBaseReg
     # CFA at entry: on x86-64 the `call` pushed the return address (SP+8); on

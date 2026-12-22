@@ -1,0 +1,163 @@
+#
+#           nifasm — the NIF assembler
+#        (c) Copyright 2026 Andreas Rumpf
+#
+#    See the file "license.txt", included in this distribution.
+#
+
+## What one assembly run has to know about the program that is already RUNNING
+## when it produces code for it: the optional "execute" step.
+##
+## The first run (`--live-state:FILE`) writes the ordinary executable and, next
+## to it, this record: where every global and thread-local lives, where every
+## proc starts, and what the named types looked like. A later run with
+## `--live-patch` reads it back, keeps every global at its address, and places
+## the program's code — all of it, there is no partial link — in fresh memory.
+## The entry of each old proc then becomes a jump to the new one.
+##
+## The record names things by their qualified NIF names. It is private to nifasm
+## and the runner, so it is plain tab-separated text.
+
+import std / [tables, strutils, syncio]
+import "../../lib" / symparser
+import sem
+
+const
+  LiveTextBase* = 0x2000_0000'u64
+    ## Where the runner reserves memory for the code of later generations. Within
+    ## reach of a rel32 from the image at 0x400000, and above its `brk` heap.
+  LiveTextSize* = 0x4000_0000'u64
+    ## Address space only: a page costs memory once a generation is written to it.
+    ## Nothing is ever given back, as a closure or a waiting frame may still hold
+    ## an address in any generation.
+  LiveDataBase* = LiveTextBase + LiveTextSize
+    ## Ditto for the globals later generations add.
+  LiveDataSize* = 0x1000_0000'u64
+  LiveEntryNop* = [0x0F'u8, 0x1F'u8, 0x44'u8, 0x00'u8, 0x00'u8]
+    ## Every proc of a live image starts with this ONE 5-byte instruction, which
+    ## is what a patch overwrites with `jmp rel32`. No instruction boundary, no
+    ## loop head and no return address can lie inside it, and a proc is never too
+    ## short for the jump.
+
+type
+  LiveVar* = object
+    off*: int                 ## globals: relative to `bssVaddr`; tvars: to FS
+    typ*: string
+  LiveProc* = object
+    vaddr*: uint64
+    sig*: string
+  LiveState* = object
+    enabled*: bool            ## record the state (and emit the entry nops)
+    patching*: bool           ## the tables describe a running program
+    path*: string
+    bssVaddr*: uint64
+    tlsBlockOff*: int
+    tlsOffset*: int
+    textNext*: uint64         ## where the next generation's code goes
+    dataNext*: int            ## next free offset for a new global
+    gvars*, tvars*: OrderedTable[string, LiveVar]
+    procs*: OrderedTable[string, LiveProc]
+    types*: OrderedTable[string, string]
+    problems*: seq[string]    ## why this patch must not be applied
+    unset*: seq[string]       ## new globals without a constant initial value
+
+proc liveName*(name: string): string =
+  ## What a symbol is called across generations. Every module that needs a
+  ## generic instantiation has a copy and the first one reached is linked, so
+  ## its module suffix can differ from one run to the next.
+  if isInstantiation(name): name.substr(0, name.rfind('.') - 1) else: name
+
+proc render*(t: Type; res: var string) =
+  ## `t` as text, structurally, stopping at NAMED pointees: those are compared
+  ## on their own (`LiveState.types`), which also ends every recursion.
+  if t == nil:
+    res.add "?"
+    return
+  case t.kind
+  of ErrorT: res.add "error"
+  of VoidT: res.add "void"
+  of BoolT: res.add "bool"
+  of NilT: res.add "nil"
+  of IntT: res.add "i" & $t.bits
+  of UIntT: res.add "u" & $t.bits
+  of FloatT: res.add "f" & $t.bits
+  of IntLitT: res.add "lit"
+  of PtrT, AptrT:
+    res.add(if t.kind == PtrT: "ptr " else: "aptr ")
+    if t.baseName.len > 0: res.add liveName(t.baseName)
+    else: render(t.base, res)
+  of ArrayT:
+    res.add "array[" & $t.len & ", "
+    render(t.elem, res)
+    res.add "]"
+  of ObjectT, UnionT:
+    res.add(if t.kind == ObjectT: "object{" else: "union{")
+    for i in 0 ..< t.fields.len:
+      if i > 0: res.add "; "
+      res.add t.fields[i][0] & "@" & $t.fields[i][2] & ": "
+      render(t.fields[i][1], res)
+    res.add "}"
+  of RegisterT: res.add "reg" & $t.regBits
+  of StackOffT:
+    res.add "stack "
+    render(t.offType, res)
+  of ProcT:
+    template list(title: string; xs: seq[Param]) =
+      res.add title & "("
+      for i in 0 ..< xs.len:
+        if i > 0: res.add "; "
+        if xs[i].regs.len == 0: res.add "r" & $ord(xs[i].reg) & " "
+        for k in 0 ..< xs[i].regs.len: res.add "r" & $ord(xs[i].regs[k]) & " "
+        render(xs[i].typ, res)
+      res.add ")"
+    list "proc", t.params
+    list " result", t.results
+    # What a call destroys is part of the contract too: the old callers were
+    # compiled against the old list.
+    res.add " clobber(" & $t.hasClobberDecl
+    let clobbers = t.clobbers
+    for r in clobbers: res.add " " & $ord(r)
+    res.add ")"
+
+proc rendered*(t: Type): string =
+  result = ""
+  render(t, result)
+
+proc save*(s: LiveState; path: string) =
+  var f = open(path, fmWrite)
+  defer: f.close()
+  f.writeLine "live\t1"
+  f.writeLine "bss\t" & $s.bssVaddr
+  f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsOffset
+  f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
+  for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
+  for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
+  for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & v.sig
+  for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
+
+proc number(s: string): int =
+  try: result = parseInt(s)
+  except: quit "nifasm: malformed number in the live state: " & s
+
+proc load*(path: string): LiveState =
+  result = LiveState(enabled: true, patching: true, path: path)
+  var versionSeen = false
+  for line in lines(path):
+    let c = line.split('\t')
+    case c[0]
+    of "live":
+      if c[1] != "1": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      versionSeen = true
+    of "bss": result.bssVaddr = uint64(number(c[1]))
+    of "tls":
+      result.tlsBlockOff = number(c[1])
+      result.tlsOffset = number(c[2])
+    of "next":
+      result.textNext = uint64(number(c[1]))
+      result.dataNext = number(c[2])
+    of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
+    of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
+    of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])), sig: c[3])
+    of "y": result.types[c[1]] = c[2]
+    else: quit "nifasm: " & path & ": malformed live state: " & line
+  if not versionSeen: quit "nifasm: " & path & ": not a live state"

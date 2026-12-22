@@ -12,7 +12,7 @@
 
 import std / [tables, sets]
 import nifcore, nifmodules
-import context, sem, typesem, modules, decls, tagpool, stackslots, cursors, relocs
+import context, sem, typesem, modules, decls, tagpool, stackslots, cursors, relocs, livestate
 
 include compat2   # getOrQuit on host Nim
 
@@ -47,6 +47,14 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
   let labId = ctx.bssBuf.createLabel()
   sym.offset = int(labId)
   ctx.bssBuf.defineLabel(labId)
+  if ctx.live.patching:
+    let name = liveName(ctx.nameOf(sym.name))
+    if ctx.live.gvars.hasKey(name):
+      # Alive in the running program: same address, and its initializer has long
+      # been applied.
+      sym.size = ctx.live.gvars.getOrQuit(name).off
+      return
+    if not lc.hasVal: ctx.live.unset.add name
   if allowSink and ctx.sinkZeroGvars and isZeroInit(lc):
     # A zero global goes to the zero region, which `placeZeroGvars` puts
     # above every initialized byte: the file then stops at the last

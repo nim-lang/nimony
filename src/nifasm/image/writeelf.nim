@@ -18,7 +18,7 @@ import std / [streams, os, tables, algorithm, strutils, syncio]
 import nifcore
 import "../core" / [context, sem, relocs, buffers, listing]
 import "../x64/relax"                 # the rel32 -> rel8 shrink and the 16-byte pad
-import elf, dwarf, writecommon
+import elf, dwarf, writecommon, writelive
 
 const ElfHeadersSize = 64 + 56 * 3
   ## ELF header + the three program headers; `.text` byte 0 follows them, so a
@@ -178,7 +178,8 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
 
   placeZeroGvars(a)
   # .bss section comes after .text in memory
-  let bssVaddr = textVaddr + textMemSize
+  let bssVaddr = if a.live.patching: a.live.bssVaddr   # the running program's
+                 else: textVaddr + textMemSize
   let bssSize = a.bssOffset.uint64
 
   # Patch each global's address into the placeholder instruction(s) now that both
@@ -228,23 +229,40 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   # rodata label; write the resolved target vaddr into `code` at `label + blobOff`.
   # Same target-vaddr arithmetic as `bssSymInits`: a proc/rodata label sits at
   # `baseAddr + headers + labelPos`, a gvar at `bssVaddr + its .bss off`.
+  var labelPos = initTable[int, int]()
+  for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
+  template symVaddr(sym: Symbol): uint64 =
+    case sym.kind
+    of skProc, skRodata:
+      if labelPos.hasKey(sym.offset):
+        baseAddr + headersSize.uint64 + labelPos.getOrQuit(sym.offset).uint64
+      else: 0'u64
+    of skGvar: bssVaddr + sym.size.uint64
+    else: 0'u64
   if a.rodataSymInits.len > 0:
-    var labelPos = initTable[int, int]()
-    for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
     for it in a.rodataSymInits:
       if not labelPos.hasKey(it.labelId): continue
       let sitePos = labelPos[it.labelId] + it.blobOff
-      var targetVaddr = 0'u64
-      case it.sym.kind
-      of skProc, skRodata:
-        if labelPos.hasKey(it.sym.offset):
-          targetVaddr = baseAddr + headersSize.uint64 + labelPos[it.sym.offset].uint64
-      of skGvar:
-        targetVaddr = bssVaddr + it.sym.size.uint64
-      else: discard
+      let targetVaddr = symVaddr(it.sym)
       for i in 0 ..< it.size:
         if sitePos + i < code.len:
           code[sitePos + i] = byte((targetVaddr shr (8 * i)) and 0xFF)
+  if a.live.patching:
+    # Not an image but the difference to a running one: the code, and the initial
+    # bytes of the globals it does not have yet (the old ones record none).
+    var writes = @[LiveBytes(vaddr: baseAddr + headersSize.uint64, data: newSeq[byte](code.len))]
+    for i in 0 ..< code.len: writes[0].data[i] = code[i]
+    template addInit(off, val: int64; size: int) =
+      let v = val
+      var data = newSeq[byte](size)
+      for i in 0 ..< size: data[i] = byte((v shr (8 * i)) and 0xFF)
+      writes.add LiveBytes(vaddr: bssVaddr + uint64(off), data: data)
+    for it in a.bssInits: addInit(it.off, it.val, it.size)
+    for it in a.bssSymInits: addInit(it.off, int64(symVaddr(it.sym)), it.size)
+    writeLivePatch(a, outfile, labelPos, baseAddr + headersSize.uint64, writes)
+    return
+  if a.live.enabled:
+    recordLive(a, labelPos, baseAddr + headersSize.uint64, bssVaddr)
   let bssAlignedSize = if bssSize > 0: ((bssSize + pageSize - 1) and not (pageSize - 1)) else: 0.uint64
 
   let machine = case a.target.cpu
@@ -317,17 +335,8 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
     # absolute vaddr is known now that `.text` is finalized: a proc/rodata label
     # sits at `baseAddr + headers + labelPos`; a gvar at `bssVaddr + its .bss off`.
     if a.bssSymInits.len > 0:
-      var labelPos = initTable[int, int]()
-      for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
       for it in a.bssSymInits:
-        var targetVaddr = 0'u64
-        case it.sym.kind
-        of skProc, skRodata:
-          if labelPos.hasKey(it.sym.offset):
-            targetVaddr = baseAddr + headersSize.uint64 + labelPos[it.sym.offset].uint64
-        of skGvar:
-          targetVaddr = bssVaddr + it.sym.size.uint64
-        else: discard
+        let targetVaddr = symVaddr(it.sym)
         for i in 0 ..< it.size:
           if it.off.int + i < bssImage.len:
             bssImage[it.off.int + i] = byte((targetVaddr shr (8 * i)) and 0xFF)

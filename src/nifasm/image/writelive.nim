@@ -1,0 +1,141 @@
+#
+#           nifasm — the NIF assembler
+#        (c) Copyright 2026 Andreas Rumpf
+#
+#    See the file "license.txt", included in this distribution.
+#
+
+## The "execute" step's two outputs: the record of a program that is about to
+## run (`recordLive`) and the patch that replaces its code while it runs
+## (`writeLivePatch`). See `core/livestate`.
+##
+## Both are called by `writeElf` once every address is known, so a patch is laid
+## out, relocated and relaxed by exactly the code that lays out an executable.
+##
+## A patch is a text file of tab-separated lines:
+##
+##   w  vaddr  hex         write these bytes
+##   j  old  new  name     make the proc at `old` jump to `new`
+##   n  text               worth telling the user, no reason to refuse
+
+import std / [tables, sets, syncio]
+import nifcore
+import "../core" / [context, sem, livestate]
+
+include compat2   # canRaise, getOrQuit
+
+type
+  LiveBytes* = object
+    vaddr*: uint64
+    data*: seq[byte]
+
+proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
+  ## Everything named that this run placed.
+  result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
+                     tlsBlockOff: a.tlsBlockSym.size, tlsOffset: a.tlsOffset)
+  var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
+  for id, sym in syms:
+    let name = liveName(a.nameOf(id))
+    case sym.kind
+    of skType:
+      result.types[name] = rendered(sym.typ)
+    of skGvar:
+      # The synthetic ones (`arkham.tls.0`, …) carry no label.
+      if id in a.generatedSymbols and sym.offset != -1:
+        result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ))
+    of skTvar:
+      if id in a.generatedSymbols and not sym.gsFixedSlot and sym != a.tlsSelfSym:
+        result.tvars[name] = LiveVar(off: sym.offset, typ: rendered(sym.typ))
+    of skProc:
+      if labelPos.hasKey(sym.offset):
+        result.procs[name] = LiveProc(vaddr: codeVaddr + uint64(labelPos.getOrQuit(sym.offset)),
+                                      sig: rendered(sym.typ))
+    else: discard
+  a.rootScope.syms = move syms
+
+proc pageUp(x: uint64): uint64 {.inline.} = (x + 0xFFF'u64) and not 0xFFF'u64
+
+proc recordLive*(a: var GenContext; labelPos: Table[int, int]; codeVaddr, bssVaddr: uint64) {.canRaise.} =
+  a.live.bssVaddr = bssVaddr
+  var s = collectLive(a, labelPos, codeVaddr)
+  s.textNext = LiveTextBase
+  s.dataNext = int(LiveDataBase - bssVaddr)
+  save(s, a.live.path)
+
+proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; problems: var seq[string]) =
+  for name, v in new:
+    if old.hasKey(name) and old.getOrQuit(name).typ != v.typ:
+      problems.add what & " `" & name & "` changed its type: was " & old.getOrQuit(name).typ &
+                   ", now " & v.typ
+
+proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, int];
+                     codeVaddr: uint64; writes: seq[LiveBytes]) {.canRaise.} =
+  ## Exits with 3 when the change cannot be applied to a running program. Nothing
+  ## is written then, so the program and its record stay as they were.
+  let old = move a.live
+  a.live = LiveState(enabled: true, path: old.path, bssVaddr: old.bssVaddr)
+  var new = collectLive(a, labelPos, codeVaddr)
+  var problems = old.problems
+  compareVars("global variable", old.gvars, new.gvars, problems)
+  compareVars("thread-local variable", old.tvars, new.tvars, problems)
+  for name, t in new.types:
+    # Any value of the type may be alive — on the heap or in a waiting frame —
+    # and nothing here can find and convert them all.
+    if old.types.hasKey(name) and old.types.getOrQuit(name) != t:
+      problems.add "type `" & name & "` changed: was " & old.types.getOrQuit(name) & ", now " & t
+
+  var notes: seq[string] = @[]
+  var jumps: seq[(uint64, uint64, string)] = @[]
+  for name, p in new.procs:
+    if old.procs.hasKey(name):
+      let was = old.procs.getOrQuit(name)
+      if was.sig == p.sig:
+        jumps.add (was.vaddr, p.vaddr, name)
+      else:
+        notes.add "proc `" & name & "` changed its signature: code that is already " &
+                  "running keeps calling the old one"
+  for name, v in new.gvars:
+    if not old.gvars.hasKey(name):
+      if name in old.unset:
+        notes.add "new global variable `" & name & "` starts zeroed: it has no constant " &
+                  "initial value, and module-level code does not run again"
+      else:
+        notes.add "new global variable `" & name & "` starts at its initial value"
+
+  var textEnd = codeVaddr
+  for w in writes:
+    if w.vaddr >= codeVaddr and w.vaddr < LiveTextBase + LiveTextSize:
+      textEnd = max(textEnd, w.vaddr + uint64(w.data.len))
+  new.textNext = pageUp(textEnd)
+  new.dataNext = (a.bssOffset + 15) and not 15
+  if new.textNext > LiveTextBase + LiveTextSize or
+     old.bssVaddr + uint64(new.dataNext) > LiveDataBase + LiveDataSize:
+    problems.add "the memory reserved for new code and globals is used up; restart the program"
+
+  if problems.len > 0:
+    for p in problems: stderr.writeLine "refused: " & p
+    quit 3
+
+  # What this generation no longer mentions is still there: the variable at its
+  # address, the old proc for whoever is executing it.
+  for name, v in old.gvars:
+    if not new.gvars.hasKey(name): new.gvars[name] = v
+  for name, v in old.tvars:
+    if not new.tvars.hasKey(name): new.tvars[name] = v
+  for name, v in old.procs:
+    if not new.procs.hasKey(name): new.procs[name] = v
+  for name, v in old.types:
+    if not new.types.hasKey(name): new.types[name] = v
+
+  const Hex = "0123456789abcdef"
+  var f = open(outfile, fmWrite)
+  defer: f.close()
+  for w in writes:
+    var hex = newStringOfCap(w.data.len * 2)
+    for b in w.data:
+      hex.add Hex[int(b shr 4)]
+      hex.add Hex[int(b and 15)]
+    f.writeLine "w\t" & $w.vaddr & "\t" & hex
+  for j in jumps: f.writeLine "j\t" & $j[0] & "\t" & $j[1] & "\t" & j[2]
+  for n in notes: f.writeLine "n\t" & n
+  save(new, old.path & ".new")

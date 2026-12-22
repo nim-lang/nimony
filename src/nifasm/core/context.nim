@@ -21,7 +21,7 @@
 
 import std / [tables, sets]
 import nifcore, nifmodules
-import sem, stackslots, relocs
+import sem, stackslots, relocs, livestate
 import "../image/dwarf"                 # ProcUnwind: the per-proc CFI the writers emit
 import "../x64/encoder" as x86
 import "../arm64/encoder" as arm64
@@ -380,6 +380,8 @@ type
                                   # the fixed TEB field `gs:0x58`, spelled as a tvar
                                   # so the existing segment-operand path encodes it
                                   # (`Symbol.gsFixedSlot`).
+    live*: LiveState              # the "execute" step: the running program this
+                                  # assembly is for (inert unless `--live-state`)
     entrySym*: Symbol             # the entry proc (`_start`/`main.0`) — prologue jumps here
     entryStubOffset*: int          # .text offset of the synthesized ELF entry stub, or -1.
                                   # x86-64: the FS-setup prologue (setupTls); AArch64:
