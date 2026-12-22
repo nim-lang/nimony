@@ -28,10 +28,11 @@ proc check(cond: bool; msg: string) =
 
 proc bin(tool: string): string = quoteShell(getAppDir() / tool)
 
-proc program(step: string; decls = ""; types = ""; main = "step()"): string =
+proc program(step: string; decls = ""; types = ""; main = "step()";
+             pragma = " {.noinline.}"): string =
   ## `step` is the body of a proc called forever; `n` is the global counter.
   "import std / [syncio, os]\n" & types & "\nvar n = 0\n" & decls & "\n" &
-  "proc step() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n" &
+  "proc step()" & pragma & " =\n  {.cast(assumeSync).}:\n    n += 1\n" &
   step.indent(4) & "\n    flushFile stdout\n" &
   "proc main() =\n  while true:\n" & main.indent(4) & "\n    sleep 5\nmain()\n"
 
@@ -168,6 +169,17 @@ proc tWaiting() =
   check "changed: main.0." in b and waiting notin b, b
   x.stop
 
+proc tInlined() =
+  proc src(v: string): string = program("echo \"" & v & " \", n", pragma = "")
+  let x = start("inlined", src("v1"))
+  x.expect(src("v2"), 0, "v1 ", "NOT in effect yet: `main.0.")
+  x.stop
+  let y = start("optnone", src("v1"), "--opt:none")
+  let (_, a) = y.reload(src("v2"))
+  check "changed: step.0." in a and "NOT in effect" notin a, a
+  check y.nextLine.startsWith("v2 "), "the new version is not called"
+  y.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -181,6 +193,7 @@ tGlobals()
 tTypes()
 tEnums()
 tWaiting()
+tInlined()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

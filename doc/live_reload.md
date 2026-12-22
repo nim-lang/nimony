@@ -4,8 +4,8 @@
 on request, brings the running program up to date with its changed source: the
 globals and the heap stay as they are, the code is replaced.
 
-    nimony n prog.nim
-    nifexec run --build:"nimony n prog.nim" nimcache/n/MOD/MOD.asm.nif
+    nimony n --opt:none prog.nim
+    nifexec run --build:"nimony n --opt:none prog.nim" nimcache/n/MOD/MOD.asm.nif
     nifexec reload nimcache/n/MOD/MOD.asm.nif      # from another terminal
 
 `reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
@@ -31,6 +31,7 @@ for the program itself.
   value, or zeroed if it has none; `reload` says which.
 - A call in progress finishes in the code it was started in. A loop that never
   returns therefore never changes; keep it small and have it call procs. `reload`
-  names the changed procs that still execute an old version.
+  names the changed procs that still execute an old version. The same goes for a
+  proc that was inlined into such a loop, which `--opt:none` prevents.
 - A proc that changed its signature is only called by new code.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.
