@@ -648,6 +648,12 @@ template `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T =
 template `[]`*(s: string; i: BackwardsIndex): var char =
   s[s.len - int(i)]
 
+template `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: T) =
+  s[s.len - int(i)] = x
+
+template `[]=`*(s: var string; i: BackwardsIndex; x: char) =
+  s[s.len - int(i)] = x
+
 template `..^`*(a, b: untyped): untyped =
   ## A shortcut for `a .. ^b`. Note that `a .. ^b` would be tokenized as
   ## `a` `..^` `b` anyway, so this operator must exist for that to parse.
