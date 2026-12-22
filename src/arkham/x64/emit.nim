@@ -1093,7 +1093,8 @@ proc releaseRetRegs*(g: var CodeGen) =
   ##
   ## Dead by construction on both sides: a call destroys rax/rdx (anything live there
   ## was parked by the caller-save window first), and at a `ret` nothing outlives the
-  ## return. Same treatment `dropStaleBinding(RDI)` gives the hidden result pointer and
+  ## return — on the returning path, that is: `genStmt`'s `RetS` re-establishes the
+  ## names for the statements after a mid-body `ret`. Same treatment `dropStaleBinding(RDI)` gives the hidden result pointer and
   ## `releaseStaleName(divRemReg)` gives rdx at a div — this was the third fixed-role
   ## use of a register that had not got it.
   for r in x64RetRegs: g.releaseStaleName(r)
