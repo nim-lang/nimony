@@ -192,6 +192,19 @@ proc submitTimeout*(deadline: Deadline;
     cont: cont, res: cast[int](resPtr), deadline: deadline)
   enqueueOp(op)
 
+proc sleepAsync*(dl: Deadline) {.passive.} =
+  ## Park the calling `.passive` proc until `dl`. The argument is a deadline,
+  ## not milliseconds: `sleepAsync(afterMs(200))` sleeps for 200 ms. The worker
+  ## runs other tasks meanwhile, where `os.sleep` would block it.
+  ##
+  ## A deadline that has already passed returns on the next poll; `never` does
+  ## not return. When there is no memory left for the timer's slot
+  ## (`IoNoMemory`), the sleep ends early.
+  var res = 0
+  let c = delay()
+  discard submitTimeout(dl, c, addr res)
+  suspend()
+
 proc submitRead*(fd: cint; buf: pointer; len: int; deadline: Deadline;
                  cont = Continuation(fn: nil, env: nil);
                  resPtr: nil ptr int = nil): SeqNum =

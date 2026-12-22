@@ -5,3 +5,4 @@ ordered: 1 2 3
 fd-less ops nops=1 timers=2
 connect ok res=0
 connect refused neg=true
+sleepAsync done=8 early=0
