@@ -156,13 +156,8 @@ func createEntryScope(info: NifLineInfo): Scope =
 
 proc callDestroy(c: var Context; destroyProc: SymId; arg: SymId) =
   let info = c.currentScope.info
-  copyIntoKind c.dest, CallS, info:
-    copyIntoSymUse c.dest, destroyProc, info
-    if isMutFirstParam(destroyProc):
-      copyIntoKind c.dest, HaddrX, info:
-        copyIntoSymUse c.dest, arg, info
-    else:
-      copyIntoSymUse c.dest, arg, info
+  c.dest.addDestroyCall destroyProc, info, CallS:
+    c.dest.copyIntoSymUse arg, info
 
 when not defined(nimony):
   proc tr(c: var Context; n: var Cursor)
@@ -267,14 +262,18 @@ proc trScope(c: var Context; body: var Cursor) =
     if not c.terminates:
       leaveScope(c, addr(c.currentScope))
 
-proc registerSinkParameters(c: var Context; params: Cursor) =
+proc registerOwnedParameters(c: var Context; routine: Routine) =
+  ## The parameters the routine owns (`paramOwner`): its `sink` ones, and those
+  ## its frame keeps a copy of.
+  let params = routine.params
   if not params.isTagLit: return
   var p = params
   p = sub(p)  # throwaway copy; bounds the walk under vpr
   while p.hasMore:
     let r = takeLocal(p, SkipFinalParRi)
-    if r.typ.typeKind == SinkT:
-      let destructor = getDestructor(c.lifter[], r.typ.childCursor, p.endInfo)
+    let owner = paramOwner(routine, r.typ)
+    if owner != poCaller:
+      let destructor = getDestructor(c.lifter[], ownedParamType(owner, r.typ), p.endInfo)
       if destructor != NoSymId:
         c.currentScope.destroyOps.add DestructorOp(destroyProc: destructor, arg: r.name.symId)
 
@@ -306,7 +305,7 @@ proc trProcDecl(c: var Context; n: var Cursor) =
       # leak into the enclosing statement list.
       var outerFlow = initTracker[SymId, bool]()
       swap c.flow, outerFlow
-      registerSinkParameters(c, r.params)
+      registerOwnedParameters(c, r)
       let outerRaisesRef = c.raisesRef
       c.raisesRef = raisesRef(r.pragmas)
       trScope c, r.body

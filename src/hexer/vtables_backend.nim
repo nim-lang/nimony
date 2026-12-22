@@ -22,7 +22,7 @@ import passes, closuretypes
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, decls, programs, typenav, renderer, builtintypes, typeprops, typekeys, vtables_frontend]
 from duplifier import constructsValue
-from coro_transform import coroHelperName, publishWrapperSignature
+from coro_transform import publishWrapperSignature
 
 type
   VTableState = enum

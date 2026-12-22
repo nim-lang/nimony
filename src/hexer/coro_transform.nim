@@ -17,15 +17,19 @@ share it:
 
   - `.passive` procs / `.passive` iters (driven from `complete`,
     factory-allocated frame, owned by the trampoline).
-  - `.closure` iters (Nim-compatible resumable iter values; eager
-    value-owned frame is planned for a follow-up).
+  - `.closure` iters (Nim-compatible resumable iter values, with a frame
+    the wrapper allocates for a direct call and an iter value owns
+    otherwise).
+
+Both run after the destroyer, in `cps`: the body has its destructors in place
+and owns its locals. An abandoned iterator is resumed so that it returns from
+its `yield` (`desugar`'s cancellation check) and destroys them on the way.
 
 The flavour-specific bits — recognising a `.passive` call, emitting the
 call itself, lowering `delay`/`delay0`/`suspend`, the
 proctype-to-wrapper-signature rewrite, the top-level coroutine
 entrypoint — live behind a `Hooks` proc-field record on `Context`.
-Consumers (cps.nim for `.passive`, eventually lambdalifting.nim for
-`.closure` iters) install their own hooks before invoking `tr`.
+The consumer, cps.nim, installs its hooks before invoking `tr`.
 
 Default hook implementations behave as "no `.passive` in scope". A
 consumer can install only the hooks it actually needs; defaults answer
@@ -40,7 +44,7 @@ include ".." / lib / compat2
 import ".." / lib / symparser
 import ".." / nimony / [nimony_model, decls, programs, typenav, sizeof, expreval, xints, builtintypes, langmodes, renderer, reporters, typeprops]
 import ".." / finalir / finalir_model
-import passes, defaultvalues, constparams, duplifier, closuretypes
+import passes, defaultvalues, constparams, duplifier, closuretypes, lifter
 export closuretypes  # the lowered-closure shape, shared with the passes below
 include ".." / nimony / nif_annotations
 
@@ -68,10 +72,15 @@ const
   EnvFieldName* = "env.0"
   CallerFieldName* = "caller.0"
   CalleeFieldName* = "callee.0"
-  ResultParamName* = "`result.0"
   ResultFieldName* = "`result.0"
-  CallerParamName* = "`caller.0"
   AllocFrameProcName* = "allocFrame.0." & SystemModuleSuffix
+  ClosureIterBaseName* = "ClosureIterBase.0." & SystemModuleSuffix
+    ## The base of a `.closure` iter's frame: its `=destroy` closes an iter
+    ## that an iterator value abandoned.
+  IterCapturedEnvName* = "iterCapturedEnv.0." & SystemModuleSuffix
+    ## Lambdalifting's placeholder for the frame's capture slot, see
+    ## `trIterCapturedEnv`.
+  IterStopName = "iterStop.0." & SystemModuleSuffix
   DeallocFrameProcName* = "deallocFrame.0." & SystemModuleSuffix
 
 type
@@ -122,9 +131,6 @@ type
       ## True for `.closure` iters specifically. Drives the resume-slot
       ## writeback at yield sites and the two-branch wrapper body.
       ## `.passive` iters use the factory model and don't set this.
-    raisesRef*: bool
-      ## A return from the routine can leave with a `ref` error in flight
-      ## in `exc` (`typeprops.raisesRef`).
     capturedEnvField*: SymId
       ## Set for a `.closure` iter whose body captures locals of the
       ## enclosing proc: the coro frame grows one extra field holding the
@@ -188,16 +194,16 @@ type
       ## wrapper form. Published only once the whole module is translated:
       ## while it runs, every type this pass asks typenav about has to be
       ## nimsem's, and a field's type is read from its object's declaration.
+    lifter*: ref LiftingCtx
+      ## Looks up the `=dup` and `=destroy` of the parameters a frame copies or
+      ## re-delivers (`paramOwner`). The duplifier and the destroyer requested
+      ## them, so nothing is lifted here: the pipeline asserts that cps lifted
+      ## none.
     coroTypes*: TokenBuf
     hooks*: Hooks
     awaitingSuspendPark*: bool
       ## Set by `(delay0)`; consumed by the following `(suspend)` to
       ## decide between real parking and a synchronous state transition.
-    pendingCapturedEnvField*: SymId
-      ## Inbox for the next `transformCoroutineDecl` call: the consumer
-      ## (lambdalifting) knows whether the iter it is about to hand us
-      ## captures, we don't. Moved into `currentProc` on entry and
-      ## cleared, so a following non-capturing iter can't inherit it.
 
 proc generateContinuationProcImpl*(): Cursor =
   ## Load the `ContinuationProc` typedef body from system, returned as
@@ -224,35 +230,6 @@ proc coroTrSons*(c: var Context; dest: var TokenBuf; n: var Cursor)
 # ---------------------------------------------------------------------
 # Naming helpers
 # ---------------------------------------------------------------------
-
-proc coroHelperName*(routineSym: SymId; tag, fallbackSuffix: string): SymId =
-  ## Mint the name of a coroutine helper (`coro` frame type, `init` wrapper,
-  ## `s<state>` state proc) derived from `routineSym`.
-  ##
-  ## The suffix is the DEFINING module's, never the transforming module's:
-  ## the helpers are generated once, by the module that declares the routine,
-  ## so a caller in another module has to arrive at the same name for the two
-  ## to link up. `fallbackSuffix` covers a bare symbol (no module segment),
-  ## which is what a symbol this pass minted itself looks like.
-  ##
-  ## `symWithoutModule` — not `symVersionedBasename` — because it
-  ## preserves an intermediate `I<hash>` segment: two instantiations of one
-  ## generic (`gen.12.Iaaaa.mod`, `gen.12.Ibbbb.mod`) would otherwise share
-  ## the stem `gen.12` and collide on every helper name.
-  ##
-  ## The `init` wrapper is the routine's address — what a proc value, a vtable
-  ## slot or a caller names — so for an instantiation it carries the
-  ## routine's key: every module that has the instance names the same
-  ## wrapper and DCE merges the copies, as it merges the routine itself.
-  let owning = pool.symModule(routineSym)
-  let module = if owning.len > 0: owning else: fallbackSuffix
-  if tag == "init" and pool.symIsInstantiation(routineSym):
-    let s = pool.sym(routineSym)
-    result = pool.symId(pool.strings[s.name] & "`" & tag, s.disamb, module,
-                        pool.strings[s.dedup])
-  else:
-    result = pool.symId(
-      derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
 
 proc coroTypeForProc*(c: Context; procId: SymId): SymId =
   coroHelperName(procId, "coro", c.thisModuleSuffix)
@@ -281,6 +258,11 @@ proc coroWrapperForExternIter*(iterSym: SymId): SymId =
 proc coroTypeForExternIter*(iterSym: SymId): SymId =
   ## Context-free spelling of `coroTypeForProc`; see above.
   coroHelperName(iterSym, "coro", "")
+
+proc coroFrameInitForExternIter*(iterSym: SymId): SymId =
+  ## The proc that lays out a new iterator value's frame (`generateFrameInit`),
+  ## spelled for lambdalifting like `coroWrapperForExternIter`.
+  coroHelperName(iterSym, "frame", "")
 
 proc coroEnvFieldForIter*(iterSym: SymId): SymId =
   ## The frame field holding a capturing `.closure` iter's env pointer.
@@ -373,6 +355,34 @@ proc publishWrapperSignature*(routineSym: SymId; moduleSuffix: string) =
   buf.addParRi() # close proc
   programs.publish(wrapperSym, buf, SemcheckSignatures)
 
+
+proc publishFrameInitSignature*(iterSym: SymId; moduleSuffix: string) =
+  ## Publish a placeholder signature of `generateFrameInit`'s proc, as
+  ## `publishWrapperSignature` does for the wrapper: lambdalifting names it
+  ## where it builds an iterator value, before cps has laid the frame out.
+  let sym = coroHelperName(iterSym, "frame", moduleSuffix)
+  if tryLoadSym(sym).status == LacksNothing:
+    return  # already published: an earlier call, or cps's own emission
+  const info = NoLineInfo
+  var buf = createTokenBuf(20)
+  buf.copyIntoKind ProcS, info:
+    buf.addSymDef sym, info
+    buf.addDotToken() # exported
+    buf.addDotToken() # pattern
+    buf.addDotToken() # typevars
+    buf.copyIntoKind ParamsU, info:
+      buf.copyIntoKind ParamU, info:
+        buf.addSymDef pool.symId(EnvParamName), info
+        buf.addDotToken() # export
+        buf.addDotToken() # pragmas
+        buf.copyIntoKind PtrT, info:
+          buf.addSymUse coroHelperName(iterSym, "coro", moduleSuffix), info
+        buf.addDotToken() # default value
+    buf.addDotToken() # return type
+    buf.addDotToken() # pragmas
+    buf.addDotToken() # effects
+    buf.addDotToken() # body — cps emits the real one
+  programs.publish(sym, buf, SemcheckSignatures)
 # ---------------------------------------------------------------------
 # Iter-value tuple-type emitters
 #
@@ -386,94 +396,6 @@ proc publishWrapperSignature*(routineSym: SymId; moduleSuffix: string) =
 # Lambdalifting and cps both call these to keep the wrapper-signature
 # shape in lock-step with `generateCoroutineHelpers`.
 # ---------------------------------------------------------------------
-
-proc emitIterTupleType(dest: var TokenBuf; params, retType, pragmas: Cursor;
-                       info: NifLineInfo) =
-  ## Emit
-  ##   `(closureTuple (proctype . (params <orig>... (param result ptr T) (param caller Continuation)) Continuation <pragmas>) (ref RootObj))`
-  ## for an iterator with these params and this return type. `params` is the
-  ## `(params ...)` tree or a dot token; all cursors are read-only peeks.
-  ## `pragmas` are the iterator's own (nil when there are none): a `.raises`
-  ## iterator's slot is its success tuple, the very mapping its init wrapper's
-  ## signature gets from `patchParamList`.
-  ##
-  ## Note: parameter types only get their `.closure` proctypes lowered,
-  ## as in `preLowerIter`; a nested itertype in a param position stays
-  ## as written.
-  dest.copyIntoKind ClosureTupleT, info:
-    dest.copyIntoKind ProctypeT, info:
-      dest.addDotToken() # nilability tag
-      dest.copyIntoKind ParamsU, info:
-        if params.isTagLit:
-          var p = params
-          p = sub(p) # peek walk, never left
-          while p.hasMore:
-            assert isParamLike(p.substructureKind)
-            takeInto dest, p:     # param tag
-              dest.takeTree p       # name
-              dest.takeTree p       # exported
-              dest.takeTree p       # pragmas
-              dest.add loweredClosureType(p) # type, as `preLowerIter` has it
-              skip p
-              dest.takeTree p       # default value
-        # result becomes a ptr parameter (skipped when return type is void):
-        if not isVoidType(retType):
-          dest.copyIntoKind ParamU, info:
-            dest.addSymDef pool.symId(ResultParamName), info
-            dest.addDotToken() # export
-            dest.addDotToken() # pragmas
-            dest.copyIntoKind PtrT, info:
-              var ret = loweredClosureType(retType)
-              if cursorIsNil(pragmas):
-                dest.add ret
-              else:
-                addLengReturnType(dest, beginRead(ret), pragmas, info)
-            dest.addDotToken() # default value
-        # caller parameter is always last:
-        dest.copyIntoKind ParamU, info:
-          dest.addSymDef pool.symId(CallerParamName), info
-          dest.addDotToken() # export
-          dest.addDotToken() # pragmas
-          dest.addSymUse pool.symId(ContinuationName), info
-          dest.addDotToken() # default value
-      dest.addSymUse pool.symId(ContinuationName), info
-      # Pragmas: always emit `(pragmas (closure))` regardless of whether
-      # the source itertype was `.closure` or `.passive`. Two reasons:
-      #  (a) cps's `trProctype` re-walks types and treats ProctypeT with
-      #      `(pragmas (passive))` as an unlifted passive proctype — it
-      #      would wrap our already-lifted proctype in another result-ptr
-      #      + caller-Continuation param pair, corrupting the type sym.
-      #  (b) `(closure)` is the canonical "this is a closure-shaped fn
-      #      pointer" marker used by `isClosure`, cps's `HconvX` path,
-      #      etc. Both `.closure` and `.passive` iter values share the
-      #      same tuple ABI, so they share the same lifted-tuple shape.
-      dest.copyIntoKind PragmasU, info:
-        dest.copyIntoKind ClosureP, info: discard
-    addRootRef dest, info
-
-proc emitIterTupleTypeFromParams*(dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
-  ## `emitIterTupleType` for the `(itertype ...)` tree at `n`, which is
-  ## consumed: the cursor is left past its closing ParRi.
-  let leading = if n.typeKind == IteratorT: 4 else: 1 # a literal's declaration
-  assert n.typeKind in {ItertypeT, IteratorT}
-  var params = default(Cursor)
-  var retType = default(Cursor)
-  var pragmas = default(Cursor)
-  n.into: # past itertype tag
-    for _ in 1..leading:
-      if n.hasMore: skip n # past nilability tag (name .. generics)
-    assert n.hasMore, "itertype without params"
-    params = n
-    skip n
-    assert n.hasMore, "itertype without a return type"
-    retType = n
-    skip n
-    if n.hasMore:
-      pragmas = n
-    # the pragmas only decide the slot's type; drop them and anything else
-    # (effects/body slots)
-    while n.hasMore: skip n
-  emitIterTupleType(dest, params, retType, pragmas, info)
 
 proc emitIterTupleTypeFromSym*(dest: var TokenBuf; iterSym: SymId; info: NifLineInfo) =
   ## `emitIterTupleType` for an iterator sym's decl. Used at
@@ -563,15 +485,20 @@ proc contNextState*(c: var Context; dest: var TokenBuf; state: int; info: NifLin
           dest.addSymUse pool.symId(RootObjName), info
         dest.addSymUse pool.symId(EnvParamName), info
 
+proc baseDepth(c: Context): int =
+  ## How far up the frame type `CoroutineBase` and its `caller`/`callee` are:
+  ## a `.closure` iter's frame inherits it by way of `ClosureIterBase`.
+  if c.currentProc.isClosureIter: 2 else: 1
+
 proc stashResumeFn*(c: var Context; dest: var TokenBuf; state: int; info: NifLineInfo) =
   ## For `.closure` iters: emit
   ##   `this.caller.fn = cast[ContinuationProc](next_state)`
   ## so the wrapper, on a subsequent iter-value call, reads this slot
-  ## to find where to resume. `caller.env` doubles as the ownership
-  ## marker:
+  ## to find where to resume; `iterStop` once it has finished (`state < 0`).
+  ## `caller.env` doubles as the ownership marker:
   ##   - nil   → wrapper-allocated, frame deallocated at final state.
   ##   - !nil  → iter-value-owned, final state just returns (nil, nil);
-  ##     the ref destructor handles dealloc via finalizeCoroutine.
+  ##     the `ref` frees the frame when the last iter value goes.
   if not c.currentProc.isClosureIter: return
   if cursorIsNil(c.continuationProcImpl):
     bug "could not load system.ContinuationProc"
@@ -581,11 +508,13 @@ proc stashResumeFn*(c: var Context; dest: var TokenBuf; state: int; info: NifLin
         dest.copyIntoKind DerefX, info:
           dest.addSymUse pool.symId(EnvParamName), info
         dest.addSymUse pool.symId(CallerFieldName), info
-        dest.addIntLit 1, info # CallerFieldName lives on the CoroutineBase super
+        dest.addIntLit c.baseDepth, info # CallerFieldName lives on the CoroutineBase super
       dest.addSymUse pool.symId(FnFieldName), info
       dest.addIntLit 0, info # FnFieldName is a direct field of Continuation
     if state < 0:
-      dest.addParPair NilX, info
+      dest.copyIntoKind CastX, info:
+        dest.copyTree c.continuationProcImpl
+        dest.addSymUse pool.symId(IterStopName), info
     else:
       dest.copyIntoKind CastX, info:
         dest.copyTree c.continuationProcImpl
@@ -632,17 +561,21 @@ proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
   ## `.closure` iters: `caller.fn` is the *resume slot* (overwritten at
   ## every yield), so we cannot read it back for the final return — it
   ## points at the last-yielded state proc, not at Stop. Instead emit a
-  ## literal `Continuation(fn: nil, env: nil)` directly. `caller.env`
-  ## is the ownership marker:
+  ## literal `Continuation(fn: nil, env: nil)` directly, after setting the
+  ## resume slot to `iterStop`: finished. `caller.env` is the ownership
+  ## marker:
   ##   - `caller.env == nil`  → wrapper-allocated frame; deallocFrame
   ##     here.
-  ##   - `caller.env != nil`  → iter-value-owned; the ref destructor
-  ##     deallocs via `finalizeCoroutine`, so we just return Stop
-  ##     without freeing.
+  ##   - `caller.env != nil`  → iter-value-owned; the `ref` frees it when
+  ##     the last iter value goes, so we just return Stop.
+  ## Either way the body has destroyed its locals by now.
   if c.currentProc.isClosureIter:
     let envSym = pool.symId(EnvParamName)
     let callerFld = pool.symId(CallerFieldName)
     let envFld = pool.symId(EnvFieldName)
+    # Finished: the resume slot gets `iterStop`, so resuming the iter again
+    # ends at once and `closeClosureIter` has nothing left to do.
+    stashResumeFn(c, dest, -1, info)
     # if (*this).caller.env == nil: deallocFrame
     dest.copyIntoKind IteV, info:
       dest.copyIntoKind EqX, info:
@@ -652,25 +585,13 @@ proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
             dest.copyIntoKind DerefX, info:
               dest.addSymUse envSym, info
             dest.addSymUse callerFld, info
-            dest.addIntLit 1, info # CallerFieldName lives on the super
+            dest.addIntLit c.baseDepth, info # CallerFieldName lives on the super
           dest.addSymUse envFld, info
           dest.addIntLit 0, info # EnvFieldName is direct field of Continuation
         dest.addParPair NilX, info
       dest.copyIntoKind StmtsS, info:
-        # The body's locals live in the frame since lambdalifting, before
-        # the destroyer ran: nothing in it destroys them, so this does. Like
-        # the destroyer's scope exits, with a `ref` error in flight moved
-        # out of `exc` while their destructors run.
-        var saved = NoSymId
-        if c.currentProc.raisesRef:
-          saved = pool.symId("`frameExc." & $c.currentProc.counter)
-          inc c.currentProc.counter
-          addExcMoveOut dest, saved, info
-        dest.copyIntoKind DestroyX, info:
-          dest.copyIntoKind DerefX, info:
-            dest.addSymUse envSym, info
-        if saved != NoSymId:
-          addExcMoveBack dest, saved, info
+        # The body destroyed its locals on its way here, the frame holds
+        # nothing more.
         emitDeallocFrame(c, dest, info)
       dest.addDotToken()
     dest.copyIntoKind RetS, info:
@@ -934,10 +855,26 @@ proc trIterCancelled(c: var Context; dest: var TokenBuf; n: var Cursor) =
       dest.addSymUse pool.symId(EnvParamName), info
   skip n, SkipFull # the argument-less call, replaced
 
+proc trIterCapturedEnv(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## Lambdalifting's placeholder for the address of a capturing `.closure`
+  ## iter's capture slot: the frame is laid out from here on.
+  let info = n.info
+  dest.copyIntoKind HaddrX, info:
+    dest.copyIntoKind DotX, info:
+      dest.copyIntoKind DerefX, info:
+        dest.addSymUse pool.symId(EnvParamName), info
+      dest.addSymUse c.currentProc.capturedEnvField, info
+      dest.addIntLit 0, info
+  skip n, SkipFull # the argument-less call, replaced
+
 proc trCall*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let fn = n.childCursor
-  if fn.kind == Symbol and fn.symId == sysCall("iterCancelled"):
+  if fn.kind == Symbol and
+      fn.symId in [sysCall("iterCancelled"), sysCall("closureIterCancelled")]:
     trIterCancelled c, dest, n
+    return
+  if fn.kind == Symbol and fn.symId == pool.symId(IterCapturedEnvName):
+    trIterCapturedEnv c, dest, n
     return
   let typ = c.typeCache.getType(fn, {SkipAliases})
   if procHasPragma(typ, PassiveP):
@@ -1859,10 +1796,9 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           # proc and opens the next one, so it can only live at the top level
           # of the body: a label emitted inside a nested list would close that
           # list's parens instead of the proc's. A `(scope ...)` with no
-          # suspension point gets no state label and stays: the destroyer,
-          # which runs after this pass, destroys its locals at its end. Once
-          # flattened they would be destroyed at the end of the state proc,
-          # even where a `jmp` skipped their declaration.
+          # suspension point gets no state label and stays whole: its locals
+          # and the destructors the destroyer put at its end stay in one
+          # block.
           if n.stmtKind == ScopeS and not containsSuspensionPoint(c, n):
             trGotoScoped c, dest, n
           else:
@@ -1871,6 +1807,27 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
                 trGoto c, dest, n
       else:
         dest.takeTree n
+
+proc refusePassiveInClosureIter*(call: Cursor; what: string) {.noreturn.} =
+  ## A `.closure` iterator is resumed by a plain loop that cannot wait, so it
+  ## has nowhere to park a `.passive` call or step that suspends. Reports
+  ## `call` by the name of the routine it calls, or for a closure value
+  ## (`(tupat f 0)`) by the first name in it.
+  var fn = call.childCursor
+  var nested = 0
+  while fn.kind != Symbol and (fn.kind == TagLit or nested > 0):
+    if fn.kind == TagLit: inc nested
+    elif fn.kind == ParRi: dec nested
+    inc fn
+  var name = createTokenBuf(1)
+  if fn.kind == Symbol:
+    var s = pool.syms[fn.symId]
+    extractBasename s
+    name.addIdent(s, call.info)
+  else:
+    name.addIdent("<expression>", call.info)
+  error "a `.closure` iterator cannot " & what &
+    ", which would suspend it while its loop cannot wait: ", beginRead(name)
 
 proc lowerPassiveFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## A `for` loop over a `.passive` iterator inside a coroutine. Advancing the
@@ -1891,6 +1848,8 @@ proc lowerPassiveFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
   inc c.currentProc.counter
   var buf = createTokenBuf(64)
   n.into:
+    if c.currentProc.isClosureIter:
+      refusePassiveInClosureIter n, "loop over a `.passive` iterator"
     var arg = sub(n)
     var lastArg = arg
     while arg.hasMore:
@@ -2019,6 +1978,8 @@ proc repairCrossStateJumps(c: var Context) =
 # coroutine routine
 # ---------------------------------------------------------------------
 
+proc emitFieldDefaults(c: var Context; init: var TokenBuf; all: bool)
+
 proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   ## Close the frame constructor `patchParamList` left open, defaulting
   ## every field it did not mention.
@@ -2038,6 +1999,13 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   ## fields at all. The two must agree exactly: a field the type has and
   ## the constructor lacks is the bug above, and a field the constructor
   ## has and the type lacks does not compile.
+  emitFieldDefaults(c, init, all = false)
+  init.addParRi() # object constructor
+  init.addParRi() # assignment
+
+proc emitFieldDefaults(c: var Context; init: var TokenBuf; all: bool) =
+  ## The `kv`s defaulting the frame's parameter, local and result fields:
+  ## those the constructor does not name already, or `all` of them.
   const info = NoLineInfo
   # `coroTr` takes `c` as `var`, so the table is moved out of `c` for the loop
   # rather than borrowed. `coroTr` looks every symbol up in it, but it only
@@ -2046,7 +2014,7 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
   var localToEnv = move c.currentProc.localToEnv
   for key, value in localToEnv.pairs:
     if (value.def != value.use or key == c.currentProc.resultSym) and
-       value.field notin c.currentProc.constrFields:
+       (all or value.field notin c.currentProc.constrFields):
       # The default's type has to be the field's own, and the field got
       # its type from `coroTr` (`generateCoroutineType`) — which is not a
       # copy: it rewrites an iterator proctype into its wrapper's
@@ -2068,8 +2036,6 @@ proc completeFrameConstr(c: var Context; init: var TokenBuf) =
         else:
           addDefaultValue(init, fieldType, info, c.ptrSize)
   c.currentProc.localToEnv = move localToEnv
-  init.addParRi() # object constructor
-  init.addParRi() # assignment
 
 proc treIteratorBody*(c: var Context; dest: var TokenBuf; init: var TokenBuf; iter: Cursor; sym: SymId) =
   # The body is already in the Final IR (`doc/final_ir.md`), kept in
@@ -2128,8 +2094,12 @@ proc generateCoroutineType*(c: var Context; dest: var TokenBuf; sym: SymId) =
     dest.addDotToken() # typevars
     dest.addDotToken() # pragmas
     copyIntoKind dest, ObjectT, info:
-      # we inherit from CoroutineBase:
-      dest.addSymUse pool.symId(RootObjName), info
+      # we inherit from CoroutineBase, a `.closure` iter by way of
+      # ClosureIterBase:
+      if c.currentProc.isClosureIter:
+        dest.addSymUse pool.symId(ClosureIterBaseName), info
+      else:
+        dest.addSymUse pool.symId(RootObjName), info
       # Moved out for the loop, as in the constructor above.
       var localToEnv = move c.currentProc.localToEnv
       for key, value in localToEnv.pairs:
@@ -2210,6 +2180,128 @@ proc emitFreshFrameCall(c: var Context; d: var TokenBuf; sym: SymId; params: Cur
       if hasResult:
         d.addSymUse pool.symId(ResultParamName), info
       d.addSymUse pool.symId(CallerParamName), info
+
+proc emitFieldAccess(dest: var TokenBuf; thisLocal, field: SymId; info: NifLineInfo) =
+  dest.copyIntoKind DotX, info:
+    dest.copyIntoKind DerefX, info:
+      dest.addSymUse thisLocal, info
+    dest.addSymUse field, info
+    dest.addIntLit 0, info
+
+proc deliverParams(c: var Context; dest: var TokenBuf; thisLocal: SymId;
+                   routine: Routine; info: NifLineInfo) =
+  ## The reuse branch of a `.closure` iter's wrapper hands the frame the
+  ## call's arguments. A parameter the frame owns (`paramOwner`)
+  ## is replaced the way the duplifier spells an assignment: the old value is
+  ## destroyed, then the frame takes a `=dup` of a lent argument or the `sink`
+  ## argument itself. Unless the iter has finished (`iterStop` in its resume
+  ## slot): its body destroyed its parameters on its way out, so it takes
+  ## none, and a `sink` argument, which the wrapper owns, is destroyed here.
+  var delivered = createTokenBuf(16)
+  var dropped = createTokenBuf(4)
+  var p = routine.params
+  if p.isTagLit:
+    p = sub(p)  # throwaway copy; bounds the walk under vpr
+    while p.hasMore:
+      assert isParamLike(p.substructureKind)
+      p.into:
+        let paramSym = p.symId
+        let field = c.currentProc.localToEnv.getOrDefault(paramSym)
+        skip p, SkipName
+        skip p, SkipExport
+        skip p, SkipPragmas
+        let typ = p
+        if field.field != SymId(0):
+          let owner = paramOwner(routine, typ)
+          var destructor = NoSymId
+          var dupHook = NoSymId
+          if owner != poCaller:
+            destructor = getDestructor(c.lifter[], ownedParamType(owner, typ), info)
+          if owner == poSink and destructor != NoSymId:
+            dropped.addDestroyCall destructor, info, CallS:
+              dropped.addSymUse paramSym, info
+          if owner == poFrameCopy:
+            dupHook = getHook(c.lifter[], attachedDup, typ, info)
+          if destructor != NoSymId:
+            delivered.addDestroyCall destructor, info, CallS:
+              emitFieldAccess delivered, thisLocal, field.field, info
+          delivered.copyIntoKind AsgnS, info:
+            emitFieldAccess delivered, thisLocal, field.field, info
+            if dupHook != NoSymId:
+              delivered.copyIntoKind CallX, info:
+                delivered.addSymUse dupHook, info
+                delivered.addSymUse paramSym, info
+            else:
+              delivered.addSymUse paramSym, info
+        skip p, SkipType
+        skip p, SkipValue
+  if delivered.len == 0: return
+  # if closureIterCancelled(this): dropped else: delivered
+  dest.copyIntoKind IteV, info:
+    dest.copyIntoKind CallX, info:
+      dest.addSymUse sysCall("closureIterCancelled"), info
+      dest.copyIntoKind CastX, info:
+        dest.copyIntoKind PtrT, info:
+          dest.addSymUse pool.symId(RootObjName), info
+        dest.addSymUse thisLocal, info
+    dest.copyIntoKind StmtsS, info:
+      dest.add dropped
+    dest.copyIntoKind StmtsS, info:
+      dest.add delivered
+
+proc generateFrameInit(c: var Context; dest: var TokenBuf; sym: SymId) =
+  ## `proc it`frame(this: ptr it`coro)`: a total constructor for a new
+  ## iterator value's frame. Lambdalifting allocates that frame before cps
+  ## has laid it out, so the frame it builds names only what its placeholder
+  ## type has (`publishFramePlaceholder`); this names every field cps added,
+  ## defaulted, before the value takes its capture slot. Its first call then
+  ## finds parameters and locals defaulted, as a wrapper-allocated frame's
+  ## constructor leaves them.
+  const info = NoLineInfo
+  let name = coroHelperName(sym, "frame", c.thisModuleSuffix)
+  let coroSym = coroTypeForProc(c, sym)
+  let thisParam = pool.symId(EnvParamName)
+  let start = dest.len
+  dest.addParLe ProcS, info
+  dest.addSymDef name, info
+  for i in 0..<3:
+    dest.addDotToken() # exported, pattern, typevars
+  dest.copyIntoKind ParamsU, info:
+    dest.copyIntoKind ParamU, info:
+      dest.addSymDef thisParam, info
+      dest.addDotToken() # export
+      dest.addDotToken() # pragmas
+      dest.copyIntoKind PtrT, info:
+        dest.addSymUse coroSym, info
+      dest.addDotToken() # default value
+  dest.addDotToken() # return type
+  dest.addDotToken() # pragmas
+  dest.addDotToken() # effects
+  publishSignature dest, name, start
+  dest.copyIntoKind StmtsS, info:
+    dest.copyIntoKind AsgnS, info:
+      dest.copyIntoKind DerefX, info:
+        dest.addSymUse thisParam, info
+      dest.addParLe OconstrX, info
+      dest.addSymUse coroSym, info
+      dest.copyIntoKind KvU, info:
+        dest.addSymUse pool.symId(CallerFieldName), info
+        emitStopContinuation(dest, info)
+        dest.addIntLit c.baseDepth, info # field is in superclass
+      dest.copyIntoKind KvU, info:
+        dest.addSymUse pool.symId(CalleeFieldName), info
+        dest.copyIntoKind NilX, info:
+          dest.copyIntoKind PtrT, info:
+            dest.addSymUse pool.symId(RootObjName), info
+        dest.addIntLit c.baseDepth, info # field is in superclass
+      if c.currentProc.capturedEnvField != SymId(0):
+        dest.copyIntoKind KvU, info:
+          dest.addSymUse c.currentProc.capturedEnvField, info
+          dest.copyIntoKind NilX, info:
+            addRootRef dest, info
+      emitFieldDefaults(c, dest, all = true)
+      dest.addParRi() # oconstr
+  dest.addParRi() # proc
 
 proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; iter: Cursor) =
   let newSym = coroWrapperProc(c, sym)
@@ -2312,27 +2404,12 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                 dest.addSymUse callerParam, info
                 dest.addSymUse envFld, info
                 dest.addIntLit 0, info
-          var p = params
-          if p.isTagLit:
-            p = sub(p)  # throwaway copy; bounds the walk under vpr
-            while p.hasMore:
-              assert isParamLike(p.substructureKind)
-              p.into:
-                let paramSym = p.symId
-                let field = c.currentProc.localToEnv.getOrDefault(paramSym)
-                if field.field != SymId(0):
-                  dest.copyIntoKind AsgnS, info:
-                    dest.copyIntoKind DotX, info:
-                      dest.copyIntoKind DerefX, info:
-                        dest.addSymUse thisLocal, info
-                      dest.addSymUse field.field, info
-                      dest.addIntLit 0, info
-                    dest.addSymUse paramSym, info
-                skip p, SkipName
-                skip p, SkipExport
-                skip p, SkipPragmas
-                skip p, SkipType
-                skip p, SkipValue
+          # The parameters are delivered again, Nim-style: the frame takes the
+          # new arguments. It owns its parameters (`paramOwner`),
+          # so a delivery replaces the old value through the hooks. A finished
+          # iter's body has destroyed them already and takes nothing: a `sink`
+          # argument is destroyed instead.
+          deliverParams(c, dest, thisLocal, asRoutine(iter), info)
           if hasResult:
             dest.copyIntoKind AsgnS, info:
               dest.copyIntoKind DotX, info:
@@ -2349,7 +2426,7 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                 dest.copyIntoKind DerefX, info:
                   dest.addSymUse thisLocal, info
                 dest.addSymUse calleeFld, info
-                dest.addIntLit 1, info # super
+                dest.addIntLit c.baseDepth, info # super
               dest.addParPair NilX, info
             dest.copyIntoKind StmtsS, info:
               dest.copyIntoKind AsgnS, info:
@@ -2357,7 +2434,7 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                   dest.copyIntoKind DerefX, info:
                     dest.addSymUse thisLocal, info
                   dest.addSymUse calleeFld, info
-                  dest.addIntLit 1, info
+                  dest.addIntLit c.baseDepth, info
                 dest.copyIntoKind CastX, info:
                   dest.copyIntoKind PtrT, info:
                     dest.addSymUse pool.symId(RootObjName), info
@@ -2368,7 +2445,7 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                     dest.copyIntoKind DerefX, info:
                       dest.addSymUse thisLocal, info
                     dest.addSymUse callerFld, info
-                    dest.addIntLit 1, info
+                    dest.addIntLit c.baseDepth, info
                   dest.addSymUse envFld, info
                   dest.addIntLit 0, info
                 dest.copyIntoKind CastX, info:
@@ -2400,7 +2477,7 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
                     dest.copyIntoKind DerefX, info:
                       dest.addSymUse thisLocal, info
                     dest.addSymUse callerFld, info
-                    dest.addIntLit 1, info # super
+                    dest.addIntLit c.baseDepth, info # super
                   dest.addSymUse fnFld, info
                   dest.addIntLit 0, info
               dest.copyIntoKind KvU, info:
@@ -2429,7 +2506,8 @@ proc registerParamsInTypecache*(c: var Context; sym: SymId; origParams: Cursor) 
         skip n, SkipValue # default value
 
 proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
-                     paramsBegin, paramsEnd: int; origParams, pragmas: Cursor) =
+                     paramsBegin, paramsEnd: int; origParams, pragmas: Cursor;
+                     routine: Routine) =
   let info = readonlyCursorAt(dest, paramsBegin).info
   var retType = createTokenBuf(4)
   # The signature is nimsem's, so the result slot holds the Leng return type:
@@ -2461,6 +2539,7 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
         assert isParamLike(n.substructureKind)
         var field = SymId(0)
         var paramSym = SymId(0)
+        var dupHook = NoSymId
         takeInto dest, n:
           paramSym = n.symId
           dest.takeTree n # name
@@ -2478,13 +2557,22 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
             def: -1,
             use: 0)
           c.typeCache.registerLocal(paramSym, ParamY, n)
+          if paramOwner(routine, n) == poFrameCopy:
+            dupHook = getHook(c.lifter[], attachedDup, n, info)
           c.hooks.trProctype(c, dest, n) # type
           dest.takeTree n # default value
 
         c.currentProc.constrFields.incl field
         init.copyIntoKind KvU, info:
           init.addSymUse field, info
-          init.addSymUse paramSym, info
+          # A parameter the caller lends: the frame takes its own copy, which
+          # the body destroys (`paramOwner`).
+          if dupHook != NoSymId:
+            init.copyIntoKind CallX, info:
+              init.addSymUse dupHook, info
+              init.addSymUse paramSym, info
+          else:
+            init.addSymUse paramSym, info
 
     dest.copyIntoKind ParamU, info:
       dest.addSymDef thisParam, info
@@ -2516,14 +2604,14 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
     init.copyIntoKind KvU, info:
       init.addSymUse pool.symId(CallerFieldName), info
       init.addSymUse pool.symId(CallerParamName), info
-      init.addIntLit 1, info # field is in superclass
+      init.addIntLit c.baseDepth, info # field is in superclass
     init.copyIntoKind KvU, info:
       init.addSymUse pool.symId(CalleeFieldName), info
       init.copyIntoKind CastX, info:
         init.copyIntoKind PtrT, info:
           init.addSymUse pool.symId(RootObjName), info
         init.addSymUse thisParam, info
-      init.addIntLit 1, info # field is in superclass
+      init.addIntLit c.baseDepth, info # field is in superclass
 
   # The `oconstr` and the `asgn` around it stay open: the frame's local
   # fields are not known yet — `escapingLocals` discovers them while the
@@ -2546,10 +2634,17 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
 #
 # Otherwise: passes through unchanged.
 #
-# Both `cps.nim` (for `.passive`) and `lambdalifting.nim` (for
-# `.closure` iters) drive this proc — installed on `Hooks.trCoroutine`,
-# or called directly with the appropriate hooks.
+# `cps.nim` drives this proc for both flavours, installed on
+# `Hooks.trCoroutine`.
 # ---------------------------------------------------------------------
+
+proc usesCapturedEnv(decl: Cursor): bool =
+  ## Does this `.closure` iter read its captures through the frame's capture
+  ## slot? Lambdalifting publishes that slot with the placeholder frame type
+  ## (`publishFramePlaceholder`) exactly when the iter captures.
+  result = false
+  if decl.stmtKind != IteratorS: return
+  result = tryLoadSym(coroEnvFieldForIter(decl.childCursor.symId)).status == LacksNothing
 
 proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let kind =
@@ -2558,11 +2653,8 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
   var currentProc = ProcContext(kind: IsNormal, cf: initTokenBuf(),
                                 resultSlotType: initTokenBuf())
   swap(c.currentProc, currentProc)
-  # Take delivery of the capture slot our consumer announced for exactly
-  # this decl and clear the inbox — a following non-capturing coroutine
-  # must not inherit it.
-  c.currentProc.capturedEnvField = c.pendingCapturedEnvField
-  c.pendingCapturedEnvField = SymId(0)
+  if usesCapturedEnv(n):
+    c.currentProc.capturedEnvField = coroEnvFieldForIter(n.childCursor.symId)
   var init = createTokenBuf(20)
   let iter = n
   var paramsEnd = -1
@@ -2589,7 +2681,6 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
         isCoroutine = true
         c.currentProc.kind = (if kind == IteratorY: IsIterator else: IsPassive)
         c.currentProc.isClosureIter = kind == IteratorY and hasPragma(n, ClosureP)
-        c.currentProc.raisesRef = raisesRef(n)
         # Only concrete coroutines get lowered: their signature gets
         # the state-machine wrapper params and their tag becomes
         # `proc`. Generic templates pass through unchanged — only
@@ -2600,7 +2691,8 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
             # A method's state proc is never dispatched to — its `init`
             # wrapper is what the vtable slot holds — so it stops being one.
             setTagAt(dest, procStart, cast[TagId](ProcS))
-          patchParamList c, dest, init, sym, paramsBegin, paramsEnd, origParams, n
+          patchParamList c, dest, init, sym, paramsBegin, paramsEnd, origParams, n,
+                         asRoutine(iter)
       if isCoroutine and isConcrete:
         # The state machine returns a `Continuation` and cannot fail; the
         # error, if there is one, went into the frame's result slot.
@@ -2638,6 +2730,8 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
     generateCoroutineType(c, coroTypes, sym)
     c.coroTypes = move coroTypes
     generateCoroutineHelpers(c, dest, sym, iter)
+    if c.currentProc.isClosureIter:
+      generateFrameInit(c, dest, sym)
   swap(c.currentProc, currentProc)
 
 # ---------------------------------------------------------------------

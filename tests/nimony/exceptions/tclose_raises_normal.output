@@ -1,0 +1,17 @@
+1
+  direct finally
+caught direct from finally
+1
+  value finally
+caught value from finally
+1
+  passive finally
+caught passive from finally
+1
+  body finally
+caught from the body
+1
+caught code ValueError
+1
+  quiet finally
+caught from the loop body

@@ -1,0 +1,1 @@
+[Error] tests/nimony/errmsgs/tpassive_in_closure_iter_method.nim(6, 11) a `.closure` iterator cannot call a `.passive` routine, which would suspend it while its loop cannot wait: m

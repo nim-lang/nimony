@@ -1,0 +1,23 @@
+2
+22
+2
+22
+direct
+1
+  resumed t1' 32
+  destroy t1'
+direct, left early
+  destroy t1'
+value
+  block left
+  destroy t2
+  destroy t2'
+  resumed t3' 6
+  destroy t3'
+  destroy t3
+finished value called again
+  destroy t4
+copies done
+  destroy t1
+  resumed a long heap string, not inline 4
+sinkRedelivered done
