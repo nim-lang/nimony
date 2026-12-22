@@ -75,6 +75,7 @@ import std/intsets
 import std/ioring
 import std/json
 import std/jsonfmt
+import std/leanspec
 import std/lenientops
 import std/lexbase
 import std/locks

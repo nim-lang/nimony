@@ -3447,6 +3447,14 @@ Two module pragmas move the default:
 * `{.feature: "runtimeContracts".}` — no call site in this module is judged at
   all, and the run-time guard is the only check. It wins if both are given.
 
+A third one is for modules proven by an external verifier, which reads the
+module's Shoggoth IR (`.s.nif`) and proves every contract itself; `std/leanspec`
+provides specification functions for it:
+
+* `{.feature: "externalProofs".}` — an `ensures`, `{.invariant.}` or
+  `{.assert.}` that the compiler leaves undecided is no error, but an
+  obligation for the verifier. A violated one is still an error.
+
 A postcondition, stated with `ensures`, is judged in the routine itself, at
 every exit, and a caller takes it without looking. No run-time check backs it,
 so an `ensures` the compiler cannot prove is an error in every mode, like an
