@@ -57,6 +57,9 @@ const
 proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
   ## The OS this compiler runs on, the default target OS.
 
+proc hostCPUKind*(): TSystemCPU = platform.nameToCPU(hostCPU)
+  ## The CPU this compiler runs on, the default target CPU.
+
 const
   DefaultCC* = when defined(freebsd): "clang" else: "gcc"
     ## The compiler family selected when `--cc` is not given. The matching
