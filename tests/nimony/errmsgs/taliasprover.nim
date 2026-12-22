@@ -74,3 +74,52 @@ proc r8borrowed(v: var int): int =  # R8: a write to a borrowed parameter
   if g >= 0 and g < 10:
     v = 1000000000
     result = arr[g]
+
+# Fields that share their storage: a write to one, or to a part of it, is a
+# write to the others.
+type
+  Holder = object
+    a: array[4, Obj]
+    n: int
+  Overlap {.union.} = object
+    x, y: Holder
+    t: tuple[h: Holder]
+  Variant = object of RootObj
+    case c: bool
+    of true: m: int
+    of false: n: int
+  Derived = object of Variant
+
+proc unionPart(u: var Overlap): int =     # a part of a union's field
+  result = 0
+  if u.y.n >= 0 and u.y.n < 10:
+    u.x.n = 1000000000
+    result = arr[u.y.n]
+
+proc unionTuple(u: var Overlap): int =    # ... with a tuple in between
+  result = 0
+  if u.y.n >= 0 and u.y.n < 10:
+    u.t.h.n = 1000000000
+    result = arr[u.y.n]
+
+proc unionLoop(u: var Overlap): int =
+  result = 0
+  if u.y.n >= 0 and u.y.n < 10:
+    for i in 0..1:
+      result = arr[u.y.n]
+      u.x.n = 1000000000
+
+proc inheritedCase(d: var Derived): int = # the `case` of a base object
+  result = 0
+  if d.n >= 0 and d.n < 10:
+    d.c = true
+    d.m = 1000000000
+    d.c = false
+    result = arr[d.n]
+
+proc inheritedCaseLoop(d: var Derived): int =
+  result = 0
+  if d.n >= 0 and d.n < 10:
+    for i in 0..1:
+      result = arr[d.n]
+      d.m = 1000000000

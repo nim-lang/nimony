@@ -6,3 +6,8 @@ tests/nimony/errmsgs/taliasprover.nim(52, 18) Error: cannot prove 'v' is in rang
 tests/nimony/errmsgs/taliasprover.nim(64, 18) Error: cannot prove 'g' is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(70, 18) Error: cannot prove 'g' is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(76, 18) Error: cannot prove 'g' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(97, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(103, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(109, 23) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(118, 19) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(124, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
