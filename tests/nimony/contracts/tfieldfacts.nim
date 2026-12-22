@@ -78,6 +78,18 @@ proc storeInSink(o: sink Outer): int =    # ... nor does a part of a `sink` para
     o.inner.thing = 7
     result = things[o.n]
 
+# A store to a part of an array element leaves the array's siblings alone, so the
+# bound held by the `range` field `n` is still known at the store and after it.
+type
+  Counted = object
+    a: array[4, Hit]
+    n: range[0..4]
+
+proc storePart(s: var Counted; i: int) =
+  if i >= 0 and i < s.n:
+    s.a[i].thing = 1
+    inc s.a[i].thing
+
 let h = viaLocal(1.0)
 if h.thing != -1:
   echo use(h)
@@ -87,3 +99,7 @@ let o = Outer(inner: Hit(thing: 2, dist: 0.0), n: 4)
 echo copyParam(o).n, " ", keepsN(o, 7).n, " ", keepsN(o, 7).inner.thing
 var tagged = Tagged(n: 1, flag: true, a: 5)
 echo storeBesideCase(tagged), " ", storeInSink(Outer(n: 2))
+var counted = Counted(n: 3)
+storePart(counted, 2)
+storePart(counted, 3)
+echo counted.a[2].thing, " ", counted.a[3].thing

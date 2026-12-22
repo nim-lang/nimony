@@ -11,3 +11,6 @@ tests/nimony/errmsgs/taliasprover.nim(103, 21) Error: cannot prove value is in r
 tests/nimony/errmsgs/taliasprover.nim(109, 23) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(118, 19) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(124, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(137, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(143, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(155, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]

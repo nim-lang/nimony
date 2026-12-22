@@ -123,3 +123,34 @@ proc inheritedCaseLoop(d: var Derived): int =
     for i in 0..1:
       result = arr[d.n]
       d.m = 1000000000
+
+# A store to a part of an array element is a write to the array: what shares
+# storage with the array or is computed from it is lost.
+func total(h: Holder): int =
+  result = 0
+  for i in 0..3: result = result + h.a[i].n
+
+proc elemOpaque(h: var Holder): int =     # a value computed from the elements
+  result = 0
+  if total(h) >= 0 and total(h) < 10:
+    h.a[0].n = 1000000000
+    result = arr[total(h)]
+
+proc elemUnion(u: var Overlap): int =     # a union above the array
+  result = 0
+  if u.y.n >= 0 and u.y.n < 10:
+    u.t.h.a[0].n = 1000000000
+    result = arr[u.y.n]
+
+proc clobberBoth(x: var int; p: ptr Holder) =
+  x = 1
+  p.n = 1000000000
+
+proc elemVarArg(): int =                  # the callee writes the sibling
+  var h = Holder(n: 1)
+  let p = addr h
+  result = 0
+  if h.n >= 0 and h.n < 10:
+    for i in 0..1:
+      result = arr[h.n]
+      clobberBoth(h.a[0].n, p)

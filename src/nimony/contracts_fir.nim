@@ -1413,13 +1413,16 @@ proc sharesStorage(c: var FirContext; objType: Cursor; field: SymId): bool =
 
 proc storedLocation(c: var FirContext; dest: Cursor): Cursor =
   ## The smallest location that holds everything a store to `dest` can change:
-  ## for a field that shares its storage, the object it is a field of.
+  ## for a field that shares its storage, the object it is a field of. No
+  ## location is keyed through an element, so for a part of one, `s.a[i].v`, it
+  ## is the array `s.a`.
   result = dest
   var r = dest
-  while r.exprKind in {DotX, TupatX}:
+  while r.exprKind in {DotX, TupatX, ArratX, AtX}:
     let part = r
     r = sub(r)
-    if part.exprKind == DotX:
+    if part.exprKind in {ArratX, AtX}: result = r
+    elif part.exprKind == DotX:
       var field = r
       skip field
       if sharesStorage(c, getType(c.typeCache, r), field.symId): result = r
