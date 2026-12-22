@@ -354,12 +354,13 @@ proc workCycle(stripe: int): bool =
   else:
     idleSleepUs = 1
 
-proc passiveWait() {.nimcall.} =
+proc passiveWait*() {.nimcall.} =
   ## `system.setPassiveWaitHook`: a thread waiting for a parked `.passive` call
   ## to finish does a worker's turn. It must: a non-worker's I/O ops sit on a
   ## lane that only its own poll drains (`ioLane`), so the op its callee parked
   ## on completes nowhere else — and a worker that waited idly could be the one
   ## the pool needed to resume the callee.
+  ## `parfor.parWait` uses it too, for a join that takes long.
   discard workCycle(if isWorker: threadIdx else: 0)
 
 proc workerLoop(arg: pointer) {.nimcall.} =
