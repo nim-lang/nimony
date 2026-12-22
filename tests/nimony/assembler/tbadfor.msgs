@@ -1,0 +1,4 @@
+tests/nimony/assembler/tbadfor.nim(18, 7) Error: an `.assembler` proc cannot contain a `for` loop; use `while true` and `break`
+tests/nimony/assembler/tbadfor.nim(26, 7) Error: an `.assembler` proc cannot contain a `for` loop; use `while true` and `break`
+tests/nimony/assembler/tbadfor.nim(33, 7) Error: an `.assembler` proc cannot contain a `for` loop; use `while true` and `break`
+tests/nimony/assembler/tbadfor.nim(40, 7) Error: an `.assembler` proc cannot contain a `for` loop; use `while true` and `break`

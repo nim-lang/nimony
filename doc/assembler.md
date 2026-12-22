@@ -66,6 +66,9 @@ proc feAdd(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
 | `while true: … break` | a loop |
 | `return x` | `mov` to the return register, epilogue |
 
+`while true` is the only loop: a `for`, which is whatever its iterator expands
+to, is an error.
+
 Memory is reached only through a pointer that is already in a register:
 `p[i]` with `p: ptr UncheckedArray[T]` and `i` a literal or an `int` register
 (the element size must be a legal scale, 1/2/4/8, for a register index),
