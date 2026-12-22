@@ -101,6 +101,29 @@ on such a register, which is the only thing marshalling would trip over. When th
 callee-saved pool is exhausted, `reserveHeldScratch`/the steal logic demotes the
 coldest register-homed local to a stack slot and reuses its register.
 
+### SIMD registers on x86-64
+
+SysV has no callee-saved xmm register, so a float or vector local that lives
+across a call is a stack slot, and every other one competes for volatiles. The
+rules are the GPR ones:
+
+* A call-free local takes an argument register (xmm2–xmm7), then borrows from the
+  far end of the emitter's scratch pool (xmm8–xmm14). Borrowing stops while
+  `VectorScratchReserve` (scalars: `FloatScratchReserve`) registers are free, so
+  the near end of the pool **never homes a local**. Phase B therefore needs no
+  liveness query to find a scratch: which registers are free is settled by phase A
+  for the whole proc.
+* A local that finds none evicts a strictly colder one (`tryStealF`) or spills. A
+  vector is no exception. Every vector row reads an operand from its slot, loading
+  it into the result register or into one of at most two scratches
+  (`proofs/vector_rows.tla`).
+
+What failed before was the second rule: vectors could not spill, so they took the
+scratch pool down to its last register and the rows then had none to compute in.
+The AdvSIMD rows still cannot read a spilled operand. AArch64 has eight more
+callee-saved registers and a wider pool, so it only reaches that with more than
+twenty vectors live, and then it fails loudly.
+
 ### How many registers the emitter actually needs
 
 The budget above is a claim about *values*. The steps that overrun it are the ones

@@ -206,9 +206,23 @@ proc unbindFTmp*(g: var CodeGen; f: FReg) =
   if dead != NoSymId:
     g.ab.tree KillX64: g.ab.sym dead
 
-proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # movss/movsd d, s
+proc fmovInst*(bits: int): X64Inst {.inline.} =
+  ## The SIMD move of a `bits` wide value, register or memory on either side. The
+  ## vector ones are the unaligned forms: a spill slot is only 8-aligned.
+  case bits
+  of 32: MovssX64
+  of 128: MovupsX64
+  of 256: VmovupsX64
+  else: MovsdX64
+
+proc fmovBits*(typ: AsmSlot): int {.inline.} =
+  ## The width to move a value of slot `typ` at. A slot with no float width of its
+  ## own (a dont-care placeholder) is a double.
+  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
+
+proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # d ← s
   if d == s: return
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc fbin*(g: var CodeGen; op32, op64: X64Inst; d, s: FReg; bits: int) =  # d = d op s
@@ -221,13 +235,13 @@ proc emFcvt*(g: var CodeGen; d, s: FReg; dstBits, srcBits: int) =   # precision 
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc emFloatScalarLoad*(g: var CodeGen; dest: FReg; name: SymId; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.emFReg dest
     g.ab.tree MemX: g.ab.sym name
 
 proc emFloatScalarStore*(g: var CodeGen; name: SymId; src: FReg; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.ab.tree MemX: g.ab.sym name
     g.emFReg src

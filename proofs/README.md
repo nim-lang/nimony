@@ -1,9 +1,9 @@
 # Arkham models
 
-Four TLA+ models of the arkham backend. The first two exist in two dialects:
+TLA+ models of the arkham backend. The first two exist in two dialects:
 classic TLA+ for TLC (`.tla` + `.cfg`) and the NIF dialect for
 [tlanif](../../tlanif) (`.nif`); both checkers must agree on the distinct-state
-count, and `run_tlanif.sh` asserts it. `call_marshal` is TLC-only so far.
+count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 
 | model | what it abstracts | TLC | tlanif |
 |---|---|---|---|
@@ -11,12 +11,14 @@ count, and `run_tlanif.sh` asserts it. `call_marshal` is TLC-only so far.
 | `aggr_marshal` | by-value aggregate marshalling: the trailing partial word, four strategies, two storage kinds | `run_aggr_marshal_tlc.sh` | `run_tlanif.sh` |
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
 | `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
+| `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the planner's `VectorScratchReserve` relies on | `run_vector_rows_tlc.sh` | — |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s
 ./proofs/run_aggr_marshal_tlc.sh      # 8 configurations, expected verdicts asserted
 ./proofs/run_call_marshal_tlc.sh      # 14 rows: x64 + RISC + 8 injections + 4 probes, ~4 min
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
+./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
 ```
 
