@@ -10,6 +10,6 @@ var b = Box(value: 0.1'f32)
 echo b.value == x
 
 var pos = Inf
-var neg = -Inf
+var neg = NegInf
 var nanVal = NaN
 echo pos > 0.0, ":", neg < 0.0, ":", nanVal != nanVal
