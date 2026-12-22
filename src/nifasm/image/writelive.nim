@@ -16,11 +16,15 @@
 ##
 ##   w  vaddr  hex         write these bytes
 ##   j  old  new  name     make the proc at `old` jump to `new`
+##   v  old  size  digest  newdigest  name
+##                         the version of a proc this patch supersedes; a call in
+##                         progress runs on in the `size` bytes at `old`
 ##   n  text               worth telling the user, no reason to refuse
 
 import std / [tables, sets, syncio]
-import nifcore
-import "../core" / [context, sem, livestate]
+import nifcore, nifcoreparse
+import "../core" / [context, sem, livestate, gvarlayout]
+import dwarf
 
 include compat2   # canRaise, getOrQuit
 
@@ -33,6 +37,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
   ## Everything named that this run placed.
   result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
                      tlsBlockOff: a.tlsBlockSym.size, tlsOffset: a.tlsOffset)
+  var sizes = initTable[string, int]()
+  for p in a.unwind: sizes[liveName(p.name)] = p.stop - p.start
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
   for id, sym in syms:
     let name = liveName(a.nameOf(id))
@@ -49,6 +55,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     of skProc:
       if labelPos.hasKey(sym.offset):
         result.procs[name] = LiveProc(vaddr: codeVaddr + uint64(labelPos.getOrQuit(sym.offset)),
+                                      size: sizes.getOrDefault(name),
+                                      body: bodyDigest(toString(symDecl(a, sym), 0, false)),
                                       sig: rendered(sym.typ))
     else: discard
   a.rootScope.syms = move syms
@@ -86,9 +94,12 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
 
   var notes: seq[string] = @[]
   var jumps: seq[(uint64, uint64, string)] = @[]
+  var versions: seq[string] = @[]
   for name, p in new.procs:
     if old.procs.hasKey(name):
       let was = old.procs.getOrQuit(name)
+      versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t" &
+                   p.body & "\t" & name
       if was.sig == p.sig:
         jumps.add (was.vaddr, p.vaddr, name)
       else:
@@ -137,5 +148,6 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       hex.add Hex[int(b and 15)]
     f.writeLine "w\t" & $w.vaddr & "\t" & hex
   for j in jumps: f.writeLine "j\t" & $j[0] & "\t" & $j[1] & "\t" & j[2]
+  for v in versions: f.writeLine v
   for n in notes: f.writeLine "n\t" & n
   save(new, old.path & ".new")

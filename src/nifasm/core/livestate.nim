@@ -18,7 +18,7 @@
 ## The record names things by their qualified NIF names. It is private to nifasm
 ## and the runner, so it is plain tab-separated text.
 
-import std / [tables, strutils, syncio]
+import std / [tables, strutils, hashes, syncio]
 import "../../lib" / symparser
 import sem
 
@@ -45,6 +45,8 @@ type
     typ*: string
   LiveProc* = object
     vaddr*: uint64
+    size*: int
+    body*: string             ## digest of its asm-NIF, to tell which procs changed
     sig*: string
   LiveState* = object
     enabled*: bool            ## record the state (and emit the entry nops)
@@ -123,6 +125,41 @@ proc rendered*(t: Type): string =
   result = ""
   render(t, result)
 
+proc bodyDigest*(decl: string): string =
+  ## A digest of a proc's asm-NIF text that is the same for the same code.
+  ## Temporaries and labels are numbered module-wide, so an edit elsewhere in the
+  ## module renumbers them: a proc's own names (one dot; a global's has two) are
+  ## replaced by the order they first appear in. For instantiations (three dots)
+  ## see `liveName`.
+  var own = initTable[string, int]()
+  var h: Hash = 0
+  var i = 0
+  while i < decl.len:
+    let start = i
+    if decl[i] == '"':
+      inc i
+      while i < decl.len and decl[i] != '"': inc i
+      inc i
+    elif decl[i] in {'(', ')', ' ', '\n', ':'}:
+      inc i
+    else:
+      var dots = 0
+      var lastDot = i
+      while i < decl.len and decl[i] notin {'(', ')', ' ', '\n', '"'}:
+        if decl[i] == '.':
+          inc dots
+          lastDot = i
+        inc i
+      if dots == 1 and decl[start] notin {'0'..'9', '-', '+', '.'}:
+        let next = own.len
+        h = h !& hash(own.mgetOrPut(decl.substr(start, i-1), next))
+        continue
+      if dots == 3:
+        h = h !& hash(decl.substr(start, lastDot - 1))
+        continue
+    h = h !& hash(decl.substr(start, i-1))
+  result = $(!$h)
+
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
@@ -132,7 +169,8 @@ proc save*(s: LiveState; path: string) =
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
   for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
-  for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & v.sig
+  for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
+                                   v.body & "\t" & v.sig
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
 
 proc number(s: string): int =
@@ -157,7 +195,8 @@ proc load*(path: string): LiveState =
       result.dataNext = number(c[2])
     of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
-    of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])), sig: c[3])
+    of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
+                                                size: number(c[3]), body: c[4], sig: c[5])
     of "y": result.types[c[1]] = c[2]
     else: quit "nifasm: " & path & ": malformed live state: " & line
   if not versionSeen: quit "nifasm: " & path & ": not a live state"

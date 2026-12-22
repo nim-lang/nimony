@@ -139,6 +139,21 @@ proc tTypes() =
   x.expect(program("""echo "v3 ", node.val, " ", n""", decl, a), 0, "v3 3 ")
   x.stop
 
+proc tWaiting() =
+  const waiting = "NOT in effect yet: `main.0."
+  let x = start("waiting", program("""echo "v1 ", n"""))
+  let (_, a) = x.reload(program("""echo "v2 ", n"""))
+  check "changed: step.0." in a and "main.0." notin a and waiting notin a, a
+  x.expect(program("""echo "v2 ", n""", main = "step()\nif n < 0: quit 1"), 0, "v2 ",
+           "changed: main.0.", waiting)
+  # an older generation than the last one
+  x.expect(program("""echo "v3 ", n""", main = "step()\nif n < 0: quit 1"), 0, "v3 ",
+           "changed: step.0.", waiting)
+  # back to what it executes
+  let (_, b) = x.reload(program("""echo "v3 ", n"""))
+  check "changed: main.0." in b and waiting notin b, b
+  x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -150,6 +165,7 @@ tCode()
 tBroken()
 tGlobals()
 tTypes()
+tWaiting()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

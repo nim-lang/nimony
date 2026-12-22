@@ -25,12 +25,12 @@
 when not defined(linux) or not defined(amd64):
   {.error: "nifexec is implemented for Linux x86-64 only".}
 
-import std / [os, osproc, posix, strutils, monotimes, times, syncio]
+import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio]
 import "../nifasm/core" / livestate
 
 type
   UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
-    rax, rdi, rsi, rdx, r10, r8, r9, rip, orig_rax: culonglong
+    rax, rdi, rsi, rdx, r10, r8, r9, rip, rsp, orig_rax: culonglong
 
 var
   PTRACE_TRACEME {.importc, header: "<sys/ptrace.h>".}: cint
@@ -56,8 +56,14 @@ type
   Child = object
     pid: Pid
     mem: cint                 ## `/proc/PID/mem`
+  OldCode = object
+    ## A superseded version of a proc.
+    start, stop: uint64
+    digest, name: string
   Session = object
     mainNif, exe, state, patch, request, response, build: string
+    old: seq[OldCode]
+    current: Table[string, string]   ## proc -> digest of its newest version
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
@@ -131,10 +137,41 @@ proc threadCount(c: Child): int =
   result = 0
   for _ in walkDir("/proc/" & $c.pid & "/task"): inc result
 
-proc apply(c: Child; s: Session): seq[string] =
-  ## The child is stopped. All new code and data first, the jumps to it last.
-  ## Returns what the user should know.
+proc stillRunning(c: Child; s: Session): seq[string] =
+  ## The procs the stopped child executes in a version that differs from the
+  ## newest one. A new version is
+  ## reached by CALLING it, so a loop that never returns goes on as it was; the
+  ## user has to hear about that instead of a plain "applied". Every word of the
+  ## stack that points into old code counts as a return address: a stale one can
+  ## cause a needless note, never hide a needed one.
   result = @[]
+  var regs = default(UserRegs)
+  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  let sp = uint64(regs.rsp)
+  var stackEnd = sp
+  for line in lines("/proc/" & $c.pid & "/maps"):
+    let r = line.split(' ', 1)[0].split('-')
+    let first = uint64(parseHexInt(r[0]))
+    let last = uint64(parseHexInt(r[1]))
+    if first <= sp and sp < last: stackEnd = last
+  var words = @[uint64(regs.rip)]
+  if stackEnd > sp:
+    var stack = newSeq[byte](int(stackEnd - sp))
+    readMem c, sp, stack
+    for i in countup(0, stack.len - 8, 8):
+      var w = 0'u64
+      for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
+      words.add w
+  for o in s.old:
+    if o.digest != s.current[o.name] and o.name notin result:
+      for w in words:
+        if w >= o.start and w < o.stop:
+          result.add o.name
+          break
+
+proc apply(c: Child; s: var Session): tuple[changed, waiting, notes: seq[string]] =
+  ## The child is stopped. All new code and data first, the jumps to it last.
+  result = (@[], @[], @[])
   var jumps: seq[(uint64, uint64)] = @[]
   for line in lines(s.patch):
     let f = line.split('\t')
@@ -144,17 +181,23 @@ proc apply(c: Child; s: Session): seq[string] =
       for i in 0 ..< data.len: data[i] = byte(parseHexInt(f[2][2*i .. 2*i+1]))
       writeMem c, uint64(parseBiggestUInt(f[1])), data
     of "j": jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
-    of "n": result.add f[1]
+    of "v":
+      let start = uint64(parseBiggestUInt(f[1]))
+      s.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3], name: f[5])
+      s.current[f[5]] = f[4]
+      if f[3] != f[4]: result.changed.add f[5]
+    of "n": result.notes.add f[1]
     else: die s.patch & ": malformed patch: " & line
   for (old, new) in jumps:
     let disp = int64(new) - int64(old + uint64(LiveEntryNop.len))
     var jmp = [0xE9'u8, 0, 0, 0, 0]
     for i in 0 ..< 4: jmp[i + 1] = byte((disp shr (8 * i)) and 0xFF)
     writeMem c, old, jmp
+  result.waiting = stillRunning(c, s)
 
 proc ms(a, b: MonoTime): string = formatFloat((b - a).inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
-proc handle(c: Child; s: Session; pending: var seq[cint]): string =
+proc handle(c: Child; s: var Session; pending: var seq[cint]): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
   if s.build.len > 0:
@@ -175,7 +218,7 @@ proc handle(c: Child; s: Session; pending: var seq[cint]): string =
     # Something else arrived first; it is delivered when the program goes on.
     pending.add sig
     check ptrace(PTRACE_CONT, c.pid, 0, 0), "PTRACE_CONT"
-  let notes = apply(c, s)
+  let r = apply(c, s)
   moveFile s.state & ".new", s.state
   check ptrace(PTRACE_CONT, c.pid, 0, 0), "PTRACE_CONT"
   for sig in pending: discard kill(c.pid, sig)
@@ -183,9 +226,14 @@ proc handle(c: Child; s: Session; pending: var seq[cint]): string =
   let t3 = getMonoTime()
   result = "0\napplied in " & ms(t0, t3) & " (build " & ms(t0, t1) &
            ", link " & ms(t1, t2) & ", program stopped " & ms(t2, t3) & ")\n"
-  for n in notes: result.add "note: " & n & "\n"
+  if r.changed.len == 0: result.add "no code changed\n"
+  for n in r.changed: result.add "changed: " & n & "\n"
+  for n in r.waiting:
+    result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
+               "runs when it is called again\n"
+  for n in r.notes: result.add "note: " & n & "\n"
 
-proc run(s: Session; args: seq[string]) =
+proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
@@ -240,7 +288,7 @@ proc main() =
     else: die "unexpected argument: " & p
   if mainNif.len == 0 or cmd notin ["run", "reload"]:
     quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
-  let s = session(absolutePath(mainNif), build)
+  var s = session(absolutePath(mainNif), build)
   if cmd == "run": run(s, args) else: reload(s)
 
 main()

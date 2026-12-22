@@ -16,8 +16,8 @@ import context, sem, typesem, modules, decls, tagpool, stackslots, cursors, relo
 
 include compat2   # getOrQuit on host Nim
 
-proc gvarDecl*(ctx: var GenContext; sym: Symbol): Cursor =
-  ## `sym`'s `(gvar …)` node, in its own module or a foreign one.
+proc symDecl*(ctx: var GenContext; sym: Symbol): Cursor =
+  ## `sym`'s declaration node, in its own module or a foreign one.
   let m = ctx.modules.getOrQuit(sym.moduleName)
   let fm = m.foreign
   if sym.isForeign and fm != nil:
@@ -127,7 +127,7 @@ proc layoutGvarNow*(ctx: var GenContext; sym: Symbol): bool =
   ## (region-relative until the image is written) or one this module cannot read.
   if sym.name notin ctx.generatedSymbols:
     if sym.moduleName notin ctx.modules: return false
-    let n = gvarDecl(ctx, sym)
+    let n = symDecl(ctx, sym)
     if stackslots.alignedSize(sym.typ) > EagerMaxBytes and ctx.sinkZeroGvars:
       var dn = n
       if isZeroInit(takeLocal(dn)): return false   # the worklist sinks it

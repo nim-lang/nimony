@@ -28,5 +28,8 @@ for the program itself.
   be values of it anywhere on the heap, and nothing can find and convert them.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which.
+- A call in progress finishes in the code it was started in. A loop that never
+  returns therefore never changes; keep it small and have it call procs. `reload`
+  names the changed procs that still execute an old version.
 - A proc that changed its signature is only called by new code.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.
