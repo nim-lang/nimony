@@ -212,3 +212,15 @@ proc wholeElemLoop(h: var Holder): int =
     for i in 0..1:
       result = arr[total(h)]
       h.a[0] = Obj(n: 1000000000)
+
+iterator parts(h: var Holder): var int =
+  yield h.n
+  yield h.m
+
+proc loopVarIter(): int =                 # an iterator is handed the variable
+  var h = Holder(n: 1, m: 1)
+  result = 0
+  if h.n >= 0 and h.n < 10:
+    for i in 0..1:
+      result = arr[h.n]
+      for x in parts(h): x = 1000000000

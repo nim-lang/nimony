@@ -5833,10 +5833,12 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     fnOf = sub(fnOf)
     var params = default(Cursor)
     let fnSym = extractSymId(fnOf)
+    var isIter = false
     if fnSym != NoSymId:
       let routine = tryLoadSym(fnSym)
       if routine.status == LacksNothing and isRoutine(routine.decl.symKind):
         params = asRoutine(routine.decl).params
+        isIter = routine.decl.symKind == IteratorY
     # A `var`/`out` argument that is already a location takes no `(haddr …)`
     # and so gets no `(unknown …)` — see `analyseCallArgs`. Judged by the
     # formal parameter where the callee is known: a `var openArray` passed on
@@ -5869,6 +5871,9 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
         if not cursorIsNil(info.typ) and info.typ.typeKind in {MutT, OutT}:
           noteWrite(w, getVarId(c, sym), ivUnknown)
           noteDerivedOf(c, w, sym, InvalidVarId)
+      if isIter and r.exprKind == HaddrX:
+        # no `(unknown …)` follows the call of a `for`
+        noteWriteTo(c, w, r.childCursor, default(Cursor))
       skip r
     # A callee that is a barrier can write the rest of a shared variable it is
     # handed a part of, and the barrier spares the variable.

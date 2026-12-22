@@ -21,3 +21,4 @@ tests/nimony/errmsgs/taliasprover.nim(194, 14) Error: cannot prove contract: i <
 tests/nimony/errmsgs/taliasprover.nim(201, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(207, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
 tests/nimony/errmsgs/taliasprover.nim(213, 20) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/taliasprover.nim(225, 21) Error: cannot prove value is in range 0..9 [pass --verbose for the Final IR]
