@@ -110,7 +110,7 @@ The privileged x86-64 instructions are `{.instruction.}` rows (`doc/instructions
 `cli` `sti` `hlt` `int3` `ud2` `cld` `swapgs` `iretq` `lretq` `pushfq` `popfq`
 `push` `pop` `cpuid` `rdtsc` `rdmsr` `wrmsr` `xgetbv` `xsetbv` `in8/16/32`
 `out8/16/32` `lgdt` `lidt` `ltr` `invlpg` `rdcr0/2/3/4/8` `wrcr0/3/4/8`
-`wrds` `wres` `wrss` `wrfs` `wrgs`. Those that read or write registers no
+`wrds` `wres` `wrss` `wrfs` `wrgs`, and AMD SVM's `vmrun` `vmload` `vmsave` `clgi` `stgi` `invlpga`. Those that read or write registers no
 operand names (`cpuid`, `rdmsr`, the port I/O, `push`/`pop`, `iretq`, …) carry
 `efFixedRegs` and are legal only in an `{.assembler.}` body, where the pinned
 locals are what name those registers.

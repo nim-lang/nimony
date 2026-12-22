@@ -807,3 +807,9 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(wrgs S)`             | X64Inst | x86-64: `mov gs, S`. Same caveat as `(wrfs)` |
 | `(vpopcnt D S)`        | A64Inst | AdvSIMD population count of S's 16 bytes, reduced to a scalar in D's low byte (`cnt Vd.16b, Vn.16b` + `addv Bd, Vd.16b`). Bytes above a staged 32/64-bit value are zero, so the result is that value's popcount |
 | `(cpop D S)`           | RvInst | Zbb population count of S into D. Not part of the baseline RV32IMAFD target; Arkham emits it only when `--feature:zbb` is given |
+| `(vmrun)`              | X64Inst | x86-64 (AMD SVM): run the guest whose VMCB is at the physical address in RAX, until a #VMEXIT. Ring 0 only. The host's RAX, RSP and RIP come back from the host save area; every other register is whatever the guest left, so it is written in an `.assembler` body that saves them |
+| `(vmload)`             | X64Inst | x86-64 (AMD SVM): load FS, GS, TR, LDTR, KernelGsBase and the syscall/sysenter MSRs from the VMCB at the physical address in RAX. Ring 0 only |
+| `(vmsave)`             | X64Inst | x86-64 (AMD SVM): store the state `(vmload)` loads into the VMCB at the physical address in RAX. Ring 0 only |
+| `(clgi)`               | X64Inst | x86-64 (AMD SVM): clear the global interrupt flag: no interrupt, NMI or SMI is taken until `(stgi)`. Ring 0 only |
+| `(stgi)`               | X64Inst | x86-64 (AMD SVM): set the global interrupt flag again |
+| `(invlpga)`            | X64Inst | x86-64 (AMD SVM): invalidate the TLB entry for the guest-virtual address in RAX under the ASID in ECX. Ring 0 only |
