@@ -2333,12 +2333,14 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   var ldst = acc
   g.emitValue(lhsC, ldst)
   if acc.isTemp and not g.rb.isBoundTemp(rD): g.bindTemp(rD, acc.typ)
-  g.retypeBinDest(rD, resTypeC, inheritedOperand = false)
+  # Even a temp the caller bound at 64 bits gets the result's type, so that the
+  # two `csellt` sources agree.
+  g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
   let mask = (1'i64 shl k) - 1
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
   elif g.md.arch == Arm64:
-    let t = g.takeBridge(avoid = rD)
+    let t = g.takeBridge(g.binResultSlot(resTypeC), avoid = rD)
     g.movReg(t, rD)                                      # t := x
     g.emNeg(t)                                           # t := -x
     g.binImm(AndA64, t, mask)                            # t := (-x) & mask

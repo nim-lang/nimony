@@ -58,6 +58,38 @@
    (ret
     (div
      (i 64)x.0 16))))
+ (proc :narrow.0
+  (params
+   (param :x.0 .
+    (i 8))
+   (param :y.0 .
+    (i 16))
+   (param :z.0 .
+    (i 32)))
+  (i 64)
+  (pragmas)
+  (stmts
+   (var :a.0 .
+    (i 64)
+    (conv
+     (i 64)
+     (mod
+      (i 8)x.0 8)))
+   (var :b.0 .
+    (i 64)
+    (conv
+     (i 64)
+     (mod
+      (i 16)y.0 4)))
+   (ret
+    (add
+     (i 64)
+     (mul
+      (i 64)
+      (conv
+       (i 64)
+       (mod
+        (i 32)z.0 8))a.0)b.0))))
  (proc :chk.0
   (params
    (param :got.0 .
@@ -122,6 +154,13 @@
     (call chk.0
      (call mod16.0
       (suf -9223372036854775808 "i64"))0 128 acc.0))
+   (asgn acc.0
+    (call chk.0
+     (call narrow.0
+      (suf -14 "i8")
+      (suf -7 "i16")
+      (suf -13 "i32"))27
+     (suf -100 "i64")acc.0))
    (call exit.0
     (conv
      (i 32)acc.0)))))
