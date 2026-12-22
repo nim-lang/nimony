@@ -63,7 +63,7 @@ proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
     # arg; rsp/rbp are the frame/segment bases; rbx/r12–r15 are callee-saved param
     # homes. (The fixed rcx/rdx/rsi/r8 scratch *inside* the self-contained mem* /
     # byte-copy loops is nonetheless bound there, for extra checker coverage.)
-    assert r notin g.md.intTempRegs and r != R11,
+    assert g.ranDry or (r notin g.md.intTempRegs and r != R11),
       "arkham x64: unbound scratch/bridge register reached emReg: " & x64RegName(r) &
       " in " & gArkhamCurProc &
       " — every value/address-carrying R10/R11 use must be a typed binding (pickStagingSealed/bindTemp)"
@@ -71,19 +71,11 @@ proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
 
 proc pickStagingSealed*(g: var CodeGen; what: string; slot: AsmSlot; avoid: Reg = NoReg): Reg =
   ## A transient caller-saved staging register, sealed so a nested pick cannot
-  ## reuse it until `giveBack` releases it; fails loudly when none is free (the
-  ## reserved R11 bridge makes that near-impossible). `avoid` keeps the pick off a
+  ## reuse it until `giveBack` releases it. `avoid` keeps the pick off a
   ## register the caller still needs live (e.g. an accumulator that is not a bound
   ## temp, so `pickStagingScratch`'s own filters would not otherwise exclude it).
-  when BridgeCheck:
-    if not g.bridgeTakeAllowed(): bridgeOverDeclared(g)
   result = g.pickStagingScratch(avoid)
-  if result == NoReg:
-    # Genuinely out of registers: every candidate is `avoid`, sealed, a live local
-    # home, or a live temp. The fix is to need fewer live values here, not to
-    # invent a register — see design.md on why the emitter has no spiller.
-    raiseAssert "arkham x64n: no staging register for " & what &
-                " in proc " & g.curProcName & g.stagingCensus(avoid)
+  if result == NoReg: result = g.outOfRegs(what, avoid)
   g.plan.seal result
   g.bindTemp(result, slot)
   g.stagingNote(result, what)
@@ -914,6 +906,15 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
       # `(lea …)` operand positions, so it must never write two siblings.
       g.ab.sym nm
   of TagLit:
+    let cpos = cursorToPosition(g.buf[], c)
+    if g.lvalAddrSlot.hasKey(cpos):                     # its address came from a slot
+      var t = g.getType(c)
+      g.ab.tree CastX:
+        g.ab.ptrType:
+          if t.kind == Symbol: g.ab.sym t.symId
+          else: g.genTypeBody(t)
+        g.emReg g.lvalGlobBase.getOrQuit(cpos)
+      return
     case c.exprKind
     of DotC:
       g.ab.tree DotX:
@@ -1039,11 +1040,8 @@ proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
     g.lvalStride[atPos] = hint
     g.lvalStrideBorrowed.incl atPos
     return
-  let s = g.pickStagingScratch()
-  if s == NoReg:
-    raiseAssert "arkham x64: no staging register for an (at) stride scratch in proc " &
-                g.curProcName & " (asBase=" & $asBase & ", hint=" & $hint & ")" &
-                g.stagingCensus(NoReg)
+  var s = g.pickStagingScratch()
+  if s == NoReg: s = g.outOfRegs("an (at) stride scratch")
   g.plan.seal s
   g.bindTemp(s, AsmSlot(cls: AInt, size: 8, align: 8))
   g.lvalStride[atPos] = s
@@ -1053,12 +1051,10 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
   ## stack-homed pointer reloaded for a `deref`/`pat`), AFTER the consuming
   ## (mem …)/(lea …) instruction. A reg-homed base sits in its own home (not a temp)
   ## ⇒ no-op. The load/store RESULT temp is separate (the consumer unbinds it).
-  if c.kind == Symbol:
-    let pos = cursorToPosition(g.buf[], c)
+  let pos = cursorToPosition(g.buf[], c)
+  if c.kind == Symbol or g.lvalAddrSlot.hasKey(pos):
     if g.lvalGlobBase.hasKey(pos):                    # transient global-base staging reg
-      let s = g.lvalGlobBase.getOrQuit(pos)
-      g.unbindTemp(s)
-      g.plan.unseal s
+      g.giveBack g.lvalGlobBase.getOrQuit(pos)
       g.lvalGlobBase.del pos
     return
   if c.kind == TagLit:
@@ -1389,4 +1385,9 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")
   var n = c
-  g.emitLvalWalk(n, globBase, isStore)
+  # A global's address may not wait in a register that computing the index overwrites,
+  # nor in the unreserved destination while `evalLvalParts` computes the parts.
+  let base = if globBase.kind == InReg and not isStore and
+                (g.plan.withheld != {} or globBase.r in g.fixedRegsClobberedBy(c)): dontCare
+             else: globBase
+  g.emitLvalWalk(n, base, isStore)

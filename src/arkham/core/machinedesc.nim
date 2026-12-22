@@ -327,6 +327,10 @@ type
                                      ## Empty on x86-64, which reserves a single
                                      ## `stagingBridgeReg` instead.
     floatBridgeReg*: FReg            ## the SIMD/FP twin of `produceBridge`.
+    floatReserve*: array[2, FReg]    ## RISC: volatile pool registers a proc that ran out
+                                     ## gives up on top of it (`Plan.withheldF`): a
+                                     ## destination and two operands is all one float
+                                     ## instruction can want
     memIntrinScratch*: array[3, Reg] ## three volatiles the inline `memcpy`/`memset`
                                      ## lowering uses for its loop counter and its
                                      ## two byte temporaries, on top of the three

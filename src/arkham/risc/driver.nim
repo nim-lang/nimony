@@ -35,7 +35,10 @@ from a64 import nil
 from cortexm import nil
 from rv32 import nil
 
-proc genProc(g: var CodeGen; info: ProcInfo) =
+const WithheldBound = 4
+
+proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
+  ## `genProc` with `reserve` callee-saved registers withheld from the locals.
   when defined(arkhamTraceProcs):
     stderr.writeLine "arkham genProc: " & g.spelling(info.asmName)
   if info.isAsm:
@@ -63,6 +66,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.varType.clear()
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
+  g.retIsWide = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
   g.rb.resetProc(); g.aliasToDecl.clear()
@@ -82,6 +86,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     elif rc.kind == TagLit and rc.typeKind == FT:
       g.retIsFloat = true
       g.retFloatBits = if slotOf(g.prog, rc).size == 4: 32 else: 64
+    elif not g.retIsVoid:
+      g.retIsWide = g.isWideSlot(slotOf(g.prog, rc))
   # The register reserved for a hidden result POINTER. AArch64 parks it in x19,
   # the first callee-saved; Cortex-M's first callee-saved is r4. Reading it off
   # `g.md` rather than naming a constant is what keeps the two in step.
@@ -105,13 +111,15 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   # idx scratch)` stride scratch is a pick-time reservation inside the fused
   # lvalue walk (emitLvalWalk → ra.aux memo).
   g.pickedRegs = {}
+  g.producing = {}
   g.pickedFRegs = {}
   g.rawHomeRegs = {}
   g.emitTmpSpills = 0
   # `g.md`, not a constant: this emitter serves AArch64 AND Cortex-M, and handing
   # the allocator the wrong register file is not a compile error — it silently
   # assigns registers the target does not have.
-  g.plan = allocateProc(g.buf[], info.decl, an, g.prog, g.md, g.md, g.typeCtx, preseal)
+  g.plan = allocateProc(g.buf[], info.decl, an, g.prog, g.md, g.md, g.typeCtx, preseal,
+                        reserve)
   if g.retIndirect:
     g.indirectReg = indirectHome
     g.plan.usedCallee.incl indirectHome
@@ -124,6 +132,9 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   # table (regLocal/boundTemps + the ra.locs snapshot) must be reset here or
   # RegisterBindingsMatchLoc breaks.
   g.rb.resetProc(); g.aliasToDecl.clear(); g.savedHomes.clear()
+  g.lvalGlobBase.clear(); g.lvalPartsDone.clear(); g.lvalAddrSlot.clear()
+  g.lvalStrideOnBridge.clear(); g.lateBaseBorrowedAt.clear()
+  g.lateBaseSpare = NoReg; g.ovfBridges.setLen 0
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)            # names the proc in this backend's diagnostics
   # Can an address into THIS frame exist at all? Only a stack-homed symbol has one, and
@@ -140,13 +151,25 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     dbgPeakBridges = 0
     dbgPeakHeldAtRecursion = 0
     tightCompositions = 0
-    lastResortTakes = 0
   g.emitProcBody(info, frameHasCall = an.hasCall)
   when defined(arkhamBridgeDbg):
     stderr.writeLine "BRIDGE peak=" & $dbgPeakBridges & " heldAtRecursion=" &
                      $dbgPeakHeldAtRecursion & " tight=" & $tightCompositions &
-                     " lastResort=" & $lastResortTakes &
                      " " & g.curProcName
+
+proc genProc(g: var CodeGen; info: ProcInfo) =
+  ## Emit a proc, however many of its values are live at once: see the x86-64 twin.
+  let rodataLen = g.rodata.len
+  var reserve = 0
+  while true:
+    g.ranDry = false
+    g.canReplan = reserve < (when StressEnabled: WithheldBound else: g.md.intCalleeSaved.len)
+    g.genProcReserving(info, reserve)
+    if not g.ranDry: break
+    g.rodata.setLen rodataLen
+    inc reserve
+    when defined(arkhamReplanDbg):
+      stderr.writeLine "REPLAN reserve=" & $reserve & " " & g.curProcName
 
 proc genType*(g: var CodeGen; name: SymId; decl: Cursor) =
   ## Emit `(type :name <translated body>)` — a top-level type definition that

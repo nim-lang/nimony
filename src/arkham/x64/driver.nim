@@ -18,7 +18,7 @@ import std / [tables, sets]
 import std / envvars
 import nifcore, nifcdecl, lengaa
 import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
-                    context, diag, typeutil, constdata,
+                    stress, context, diag, typeutil, constdata,
                     regbind]
 import machine as machine_x64
 import emit, value, frame, stmt, asmproc
@@ -102,7 +102,14 @@ proc setInterrupt(g: var CodeGen; info: ProcInfo) =
               "`{.assembler.}` must be `{.naked.}`: its body saves what it uses " &
               "and ends in `iretq` itself", lengInfo(info.decl)
 
-proc genProc(g: var CodeGen; info: ProcInfo) =
+const WithheldBound = 3
+  ## The registers a step without a fallback can need besides r10 and r11, for any proc:
+  ## with r11 and r10 that is an address (base, index, stride scratch), the value that
+  ## goes through it and one the enclosing step holds. A callee-saved file of six covers
+  ## it next to the hidden result pointer, the stack-argument base and the survivor.
+
+proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
+  ## `genProc` with `reserve` callee-saved registers withheld from the locals.
   g.setEntryAbi(info.decl, info.isNaked)
   g.setInterrupt(info)
   if info.isAsm:
@@ -181,7 +188,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
                    not nrvoDisabled: nrvoLocal(info.decl)
                 else: NoSymId
   g.plan = allocateProc(g.buf[], info.decl, an, g.prog, x64MachineA, g.entryMd,
-                        g.typeCtx, preseal, nrvo = (nrvoSym, RBX))
+                        g.typeCtx, preseal, reserve, nrvo = (nrvoSym, RBX))
   g.curProcName = g.spelling(info.asmName)
   # Can an address into THIS frame exist at all? Only a stack-homed symbol has one —
   # a spilled scalar, an aggregate, an address-taken local (`AddrTaken` spills by
@@ -250,7 +257,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.rb.resetProc(); g.aliasToDecl.clear()
   g.argResidentParams.setLen 0; g.argResidentFlushed = false
   g.postDivergeBinds.setLen 0; g.nameBindTyp.clear()
-  g.savedHomes.clear()
+  g.savedHomes.clear(); g.lvalGlobBase.clear(); g.lvalPartsDone.clear(); g.lvalAddrSlot.clear(); g.stagingHeld = {}
   g.lvalStride.clear(); g.lvalStrideBorrowed.clear()
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)
@@ -260,17 +267,40 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
       stderr.writeLine "DBG emit proc " & g.spelling(pc.symId)
   when defined(arkhamBridgeDbg):
     tightCompositions = 0
-    lastResortTakes = 0
   g.emitProcBody(info, an.hasCall)
   when defined(arkhamBridgeDbg):
-    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " lastResort=" &
-                     $lastResortTakes & " " & g.spelling(info.asmName)
+    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " " & g.spelling(info.asmName)
   when defined(arkhamStagingDbg):
     stderr.writeLine "STAGING proc=" & g.spelling(info.asmName) & " peak=" & $g.stagingPeak &
       " leaked=" & $g.stagingLive.len & " at=" & g.stagingPeakWhat
     g.stagingPeak = 0
     g.stagingPeakWhat = ""
     g.stagingLive.setLen 0
+
+proc genProc(g: var CodeGen; info: ProcInfo) =
+  ## Emit a proc, however many of its values are live at once.
+  ##
+  ## A step that needs a register and finds none calls `outOfRegs`. The body so far
+  ## sits in a side buffer, so it is dropped and the ALLOCATOR runs again with one
+  ## more register withheld from the locals: it spills the coldest one, by the rules
+  ## it always spills by. A proc that does not run out is planned once, exactly as if
+  ## none of this existed.
+  ##
+  ## It ends because a step's demand depends on its shape, not on how many locals there
+  ## are nor on how deep the expression is (design.md, "Running out of registers"). Under
+  ## stress that is checked: needing more than `WithheldBound` is a failure even though
+  ## there would be more.
+  var reserve = 0
+  while true:
+    g.ranDry = false
+    g.canReplan = reserve < (when StressEnabled: WithheldBound else: g.md.intCalleeSaved.len)
+    g.genProcReserving(info, reserve)
+    if not g.ranDry: break
+    # `g.rodata` keeps what this attempt added: `floatPool` hands those constants out
+    # again, and nifasm drops a blob nothing refers to.
+    inc reserve
+    when defined(arkhamReplanDbg):
+      stderr.writeLine "REPLAN reserve=" & $reserve & " " & g.curProcName
 
 proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
   ## `(gvar :name <type>)` — a zero-initialized `.bss` global (also `const`); any

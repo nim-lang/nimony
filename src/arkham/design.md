@@ -211,69 +211,72 @@ counter, not a register taken from the allocator in the 27 % of procs that would
 never have used it.
 
 So the asymmetry with the Arm targets stays, and is now quantified rather than
-merely admitted. `stagingCapacity` mirrors all three of `pickStagingScratch`'s
-loops so the progress check knows the backstop exists — counting only
-`StagingCandidates` reported `addr_chain_depth` as having nowhere to go at
-`ARKHAM_STRESS=2` when a take there would have succeeded.
-
-Landing the budget on x86-64 immediately found six under-declared steps that no
-RISC target has (`copyNestedAggrTemp`, `fcvtU2F`, `emitCallInner`,
-`genAggrCopyStore`, `produceIntoMem`, `aggrSrcEnd`), all now declared. And at
-`arkhamStressLevel` — k=2, the level the x86-64 stress pass actually runs — the
-check flags exactly one fixture, `addr_chain_depth`, which is already in
-`arkhamStressKnown`. It agrees with the existing list and names the composition
-instead of the unlucky taker.
+merely admitted. The guarantee comes from the allocator instead, for the procs that
+need it: see "Running out of registers" below.
 
 Note what that costs on x86-64: those same volatiles are the emitter's
 `StagingCandidates`, so every call-free local homed there is one fewer register the
 emitter can transiently borrow. Under `-d:danger` (SROA + inlining) a hot leaf can
 home a local in *all* of rdi/rsi/r8/r9 — and rcx/rdx too, via the `ShiftRegOk`/
-`DivRegOk` extensions — leaving the emitter only r10/r11. Any emitter step that needs
-a third register is then non-total. Keeping each step's demand inside that budget is
-still the *first* answer — see the copy tiering below — because it costs nothing at
-run time. But it cannot be the whole answer: the demand of a `(mem …)` address chain,
-and of a right-nested spilled expression that holds its partial in the bridge while it
-evaluates the other side, grows with nesting depth, and no fixed reservation covers an
-unbounded demand.
+`DivRegOk` extensions — leaving the emitter only r10/r11. A step that needs
+a third register then finds none. Keeping each step's demand inside that budget is
+still the *first* answer, because it costs nothing at run time, but it cannot be the
+whole answer.
 
-### Out of registers is an ERROR, not a second allocator
+### Running out of registers
 
-The obvious answer to that unbounded demand — give the emitter a last resort — was
-built and then **removed**, and the reason it went is worth more than the mechanism
-was. It had two halves:
+A pick with no fallback that finds nothing calls `outOfRegs`. That does not fail. It
+marks the proc, the statement is emitted to its end with a placeholder register, and
+`genProc` throws the body away (it sits in a side buffer until it is complete) and has
+the ALLOCATOR plan the proc again with one more callee-saved register withheld from
+the locals (`Plan.withheld`). A proc that never runs out is planned once and emitted
+as if this did not exist.
 
-- `intEmergencyRegs` (rbp on x86-64): a private reserve the emitter drew from once the
-  real pools ran dry, invisible to the allocator that is supposed to own register
-  assignment.
-- `borrowEmergency`/`restoreEmergency`: freeing a register by picking a victim,
-  spilling it to a minted frame slot, killing and re-creating its binding, and
-  reloading on `giveBack`.
+An earlier version gave the emitter a last resort of its own: a private register, and
+a `borrowEmergency` that spilled somebody's value and reloaded it afterwards. It was
+removed because it was a second allocator with its own rules about who may be
+displaced. Planning again has none of that. The coldest local is spilled, by the code
+that always spills it.
 
-That second one **is spilling** — the allocator's job, done a second time in a second
-place with a second set of rules about who may be displaced (not sealed, not a named
-local, not an accumulator, only at statement position…). Two allocators disagreeing
-about who owns a register is a worse failure mode than running out of them, so
-`pickStaging`/`pickStagingSealed` are deliberately **not total**: out of registers
-fails loudly, and the fix belongs upstream in the allocator or in the demand of the
-step that asked.
+It would only move the problem if a big enough expression could still use up whatever
+is withheld. Three rules make the demand a constant:
 
-Removing the relief immediately exposed a real bug it had been masking, which is the
-usual shape of this argument: the `cmp` emitter gave its LEFT operand a precise slot
-when pointer-typed and never did the same for the RIGHT, so a pointer RHS that went
-pool-dry landed in an `etmp` DECLARED `(i 64)` and nifasm rejected the comparison. It
-only ever bit `nifreader`'s `while p < sentinel`, and only once the borrow stopped
-supplying a register. `dontCare` now carries an optional slot that `forceRegDest`
-honours, so the register/immediate/memory folds are untouched and only the spilled
-temp is typed.
+ 1. **A withheld register is only for a step with no other answer.** An expression
+    temp can live in a slot, so `takeTmp` never draws one (`pickTempReg`), and an
+    intrinsic's result does not stay in one.
+ 2. **Once registers are withheld, nothing is held across a nested evaluation.** The
+    computed parts of an lvalue (`evalLvalParts`) and the operands of an intrinsic row
+    (`emitInstr`) are evaluated first, into slots. Normally they are not: holding them
+    is faster, and right as long as registers are there.
+ 3. **An address is built one dimension at a time.** `a[i][j][k][l]` as one operand
+    takes an index and a stride scratch per dimension, nine registers for one `mov`.
+    With registers withheld the inner address is computed into a slot first
+    (`evalLvalAddr`).
 
-The cost, measured and accepted: one register fewer. nifbench does not regress —
-the pool was a last resort, not a hot-path home — and the compiler builds itself to a
-byte-identical fixpoint with no emergency relief anywhere.
+What is left is one step: base, index, stride scratch, the value passing through, and
+one value of the enclosing step. That is five on x86-64: r10, r11 and three withheld
+(`WithheldBound`), whatever the nesting. The RISC targets have two or three bridges and
+no volatile the emitter may count on, and withhold up to four.
 
-What remains non-total is the step that wants a third register while holding two
-*sealed* addresses — `genAggrCopyStore`'s per-word transfer register. It has no
-eligible victim by construction; making it total means giving that step a way to
-release one of its two ends, not a bigger pool.
+The RISC targets do this for floats as well. The first time a proc is planned again it
+gives up `md.floatReserve`, two FP registers that then belong to the emitter
+(`Plan.withheldF`). x86-64 has its fixed SIMD scratch registers instead.
+
+Registers the assembler uses behind arkham's back would break all of this, so it has
+exactly one per target: x17 on AArch64 (every addressing, stride and `casejmp` veneer),
+r12 on Cortex-M, x31 on RV32. x16 is arkham's third bridge; nifasm touches it only for
+an indirect call and the macOS TLV thunk.
+
+A call the emitter makes on its own must be known to the allocator. On a 32-bit target
+a 64-bit `div` or `mod` is a `bl` to the module's divider (`analyser.callsDivider`).
+
+This is checked, not proved. `ARKHAM_STRESS_HOSTILE=1` confines the emitter to the
+registers it was promised, so a step that lives on an idle register fails in the
+smallest fixture, and under stress a proc that wants more than `WithheldBound` fails
+even though there are more. The tester runs the corpus that way on every target and it
+has no known failures. Shrinking the pools (`ARKHAM_STRESS`) cannot show this: a
+register withheld from the locals is one the emitter then finds idle. Random programs
+up to 40 levels deep stay within the bound as well.
 
 ### Making the reservation a bound instead of a measurement
 
@@ -305,172 +308,31 @@ a bridge is taken (129 procs need none unstressed, 116 at k=1) and never how man
 one step wants. Nor does it move with input size: a synthetic `oconstr` nested 1,
 2, 4, 8 and 16 deep peaks at 3 every time.
 
-That last one is not luck. It is the invariant to hold onto:
+That last one is not luck, but it is not a proof either. It bounds what one step
+wants, and says nothing about what the steps around it already hold.
 
-**I1 — the bridge budget is checked where a step is ENTERED, not where it runs
-out.** `bridgeScopePush` in `core/bridges.nim`, reached through `bridgeStep` /
-`withBridges` in each emitter, asserting that `need` reserved bridges are still
-free, at two kinds of site:
+**A step declares its demand** (`BridgeDemand`, through `bridgeStep` / `withBridges` /
+`bridgeRaise` in `core/bridges.nim`). `EmitterBridgeDemand` is `ord(high(BridgeDemand))`,
+so a step that comes to want one more register makes `machinedesc.checkMachine` ask
+every machine model for it. The declaration belongs to the step that HOLDS the
+registers, not to the one that takes the last of them.
 
- * `need = 1` at every recursive emit entry — `emitValue`, `genStore`,
-   `emitLvalue`. A step entered with every bridge already held cannot make
-   progress whatever it turns out to be, so this is the weakest condition that
-   still guarantees one.
- * `need = <the step's own demand>` at any step that takes more than one, above
-   its first take. `genNestedAggrField` declares 3. A failure then names the step
-   and its budget, instead of blaming whichever of the three happened to be the
-   take that found nothing left.
+**The declaration is not a limit.** It used to be: a take past it failed, and so did
+entering a step with every bridge held. Random programs compose steps the corpus does
+not, and both checks refused programs that had registers to spare. A step that finds
+no register now has the proc planned again ("Running out of registers"). A step entered
+with less than it declares is only counted (`tightCompositions`).
 
-It is compiled in under `-d:arkhamStress` and in debug builds and out of a shipped
-release (`BridgeCheck`), which puts it exactly where the margin is thin — the
-pool-dry pass — and nowhere it would cost a three-register walk per recursive call
-for a property that pass has already established over the whole corpus.
+**What is still checked is that a step gives back what it took.** A leaked bridge is
+not a crash: the register stays bound, and every later step has one fewer. The check
+is in debug and `-d:arkhamStress` builds (`BridgeCheck`). It exempts a register the
+step hands to its caller, as its result or as the register the caller asked for.
 
-**The first statement of I1 here was "no bridge is held across a recursive emit
-call", and implementing it is what showed that to be wrong.** `produceIntoMem`
-holds the produce bridge across `emitValue` of a whole node BY CONTRACT — the
-bridge IS the destination the value is produced into — so "zero held" would delete
-the mechanism rather than fix it. What can be enforced is not that nothing is
-held, but that what is held always leaves the next step enough.
-
-**And the earlier count was optimistic.** `produceIntoMem` threads its bridge
-into the recursion deliberately UNBOUND (a leaf may produce raw into it, and only
-then is it bound for the store), holding it with `pickedRegs` alone — so a count
-that asks `isBoundTemp` misses precisely the site whose invariant this is.
-`liveBridges` counts reserved-or-bound, and on that honest count the peak held
-across a recursion is **2**, not 1, reached at `ARKHAM_STRESS=1` on all three RISC
-targets by one composition: an `(at …)` stride scratch that fell back to a staging
-bridge, live across the index premat, while `produceIntoMem` holds the produce
-bridge for a nested node. Two held out of three reserved leaves the step entered
-there exactly ONE — and several enumerated steps want two.
-
-That is the whole case for checking it rather than measuring it. The margin is one
-register, the corpus never spends it, and nothing but this assertion would say so
-if an input did.
-
-Measured after wiring it up: **zero failures over 4 target configs × 7 stress
-levels (unstressed and `ARKHAM_STRESS=1..8`)**, plus synthetic `oconstr` nesting
-to depth 16 and `a[a[a[…i…]]]` indexing to depth 12 under starvation. Emitted
-asm-NIF is byte-identical with the check compiled in and compiled out, which is
-what says it observes and never steers.
-
-`genNestedAggrField` remains the model for how a holder gets fixed when this does
-fire: it builds its value into a frame slot BEFORE taking any bridge, so its
-recursion runs with none held ("Computing the field pointer AFTER the recursive
-build keeps only two bridges live at once ... so nesting is not depth-bounded by
-the bridge count"). The depth-16 measurement is that comment being true.
-
-**I2 — a step declares its demand, and the declaration is what is checked.**
-`takeBridge` used to fail at the moment the N+1st register was *asked for*, which
-names the unlucky caller rather than the step that was over budget. Now every step
-carries a `BridgeDemand` — `bdTransient` and `bdTwoInRegs`, whose
-ORDINAL is the count — declared with `emit.bridgeStep` (the whole proc, via
-`defer`) or `emit.withBridges` (a region), and three things follow from it.
-
-**`EmitterBridgeDemand` is derived, not maintained.** It is `ord(high(BridgeDemand))`.
-Adding a member immediately makes `machinedesc.checkMachine` demand another bridge
-of every target, so a step cannot quietly come to want a fourth register — the
-cost lands on the machine models, where it is a decision rather than a default.
-
-**A take past the declaration fails at the declaration.** `tryTakeBridge` — the one
-choke point every bridge take goes through — refuses BEFORE searching, so an
-over-budget step is caught even on a machine roomy enough to have satisfied it.
-That is precisely the bug a fixed reservation hides until some unrelated target or
-stress level runs out, which is how RV32 met it.
-
-**A scope also checks that the step gave its bridges back.** A leak is not a crash
-and never would be: the register stays bound and the next step silently runs with
-one fewer, until something far away asserts. `bridgeScopePop` is the only place
-that difference is visible — though it must stay quiet while an exception is
-already unwinding, or it replaces the real diagnostic with a derived one. It did
-exactly that on first use, reporting an under-declared `genAconstr` as a leak in
-`genStore` three frames out.
-
-Two things the declarations had to get right, and both are lessons about *where* a
-demand lives rather than what it is:
-
- * **The declaration belongs to the HOLDER, not the taker.** `loadAggrTail` takes
-   the second bridge, but it is `aggrWordsToFromRegs` — holding the aggregate's
-   base address across the call — that needs two. Declaring it on the taker made
-   every unrelated caller of the tail loads look like a two-bridge step.
- * **A demand discovered mid-step raises the step's declaration** (`bridgeRaise`)
-   rather than opening a scope of its own. Whether an lvalue address chain needs a
-   second bridge depends on whether its base or index turned out to be SPILLED,
-   which the walk that planned the lvalue could not say; and the registers are
-   taken by `prematLval` but released by the consumer's `freeLvalTemps`, a
-   lifetime that deliberately spans several procs. A scope cannot bracket that. The
-   enclosing step's declaration can grow to cover it, and reverts when that step
-   ends.
-
-**What the declarations then revealed, which is the point of making them.** A
-declaration is static; demand is not, so a step that declares two is not obliged to
-take two on a given path. Being ENTERED with only one free is therefore not yet
-wrong — it is *unproven*. Made an error it would reject compositions that provably
-never bite; ignored it would hide the ones that eventually will. So the two
-conditions are kept apart: **progress** (one bridge free, an error — that is I1)
-and **worst case** (the full declaration free, a COUNT: `tightCompositions`).
-
-That count is the work queue for I3, and declaring the demands shrank it from "we
-have not found an input that breaks it" to a single named place: over
-`tests/native/arkham` × `tests/native/arkham_m` × `ARKHAM_STRESS=1..8` on all three RISC targets,
-it was reached **four times, in one proc — `chain.0` of `addr_chain_depth`, on
-AArch64, only under stress**. Peak live there stayed 2, so the second bridge was
-never actually wanted; the composition was unproven rather than broken. That
-fixture is already the one this section names for depth-independence, which was
-some evidence the queue pointed at the right thing. I3 below drives it to zero.
-
-Measured after wiring it up: **0 over-declarations, 0 leaks, 0 I1 failures** over 4
-target configs × 7 stress levels, with emitted asm-NIF byte-identical whether the
-checks are compiled in or out. Both arms were shown non-vacuous by lowering a real
-declaration and by deleting a real `dropBridge`.
-
-**I3 — the residual step stops needing the register.** With I1 and I2 the residual
-set is no longer an enumeration to trust but a COUNT to drive to zero:
-`tightCompositions` names every place a declared worst case exceeded what was free
-on entry. It started at four, in one proc, and it is now **zero** — over both
-corpora × 4 target configs × `ARKHAM_STRESS` unstressed and 1..8. Two changes got
-it there, and neither is the spill-to-a-frame-slot this section used to propose.
-
-**The three-bridge step no longer exists.** `flatCopyToPtr`'s source is a NAMED
-stack slot, and it was being `lea`'d into the produce bridge before every copy —
-which is what made the destination address, the source address and the transfer
-word live together, and therefore the only reason the reservation had to be three.
-`AggrEnd` (ported from x86-64, where the identical change is what stopped the
-staging pool running dry under `-d:danger`) addresses a named end as
-`(mem name off)`, folding the offset into the slot's own frame displacement. That
-costs **no** register, emits **one instruction fewer** per copy, and lets nifasm
-bounds-check the offset against the slot, which the register form cannot. Measured
-peak bridge demand fell from 3 to 2 on all three RISC targets at every stress
-level, and `BridgeDemand` lost its `= 3` member — so `EmitterBridgeDemand`, being
-`ord(high(BridgeDemand))`, fell with it.
-
-This is what "degrades through memory" turned out to mean in practice, and it is
-better than the two-register copy loop sketched earlier: no extra load per word, no
-minted slot, strictly less code. The earlier sketch assumed both ends were computed
-addresses. One of them never was.
-
-**The lvalue address chain stopped over-declaring.** `prematLval` raised every
-enclosing step to two, but an `(at …)`/`(pat …)` chain needs a second bridge only
-when a computed index meets a base that must be reloaded into one. A LATE base
-costs no bridge here at all — by the time it is materialised,
-`emLvalGlobalBase`'s cascade has a staging-pool register, a freed bridge, or the
-caller's `lateBaseSpare` (the load destination the consumer is about to overwrite
-anyway) to put it in. `raiseForIndexedBase` states that condition. Under-stating it
-would not be silent: `tryTakeBridge` refuses a take past the declaration, so a
-chain that wanted two where one was declared fails at the declaration.
-
-`lateSpilledBase` extends `lateGlobalBase`'s argument to a base the allocator
-SPILLED — reloading it is one `ldr` from a fixed frame offset, no inputs, so
-materialising it before the index it must then survive buys nothing — and gives
-`PatC` the late arm it never had. Restricted to a spill TEMP rather than any stack
-home: moving a load later is sound only if nothing in between can write the slot,
-and a minted temp is unnameable, where a named local's home would need
-`Plan.aliasable` and the address-taken case is exactly what arkham has no points-to
-analysis to bound.
-
-**Where that leaves totality.** Max declared demand 2, max held across a recursion
-1 — so every step is entered with its full declaration free and `tryTakeBridge`
-cannot fail. That is checked on every emission under `-d:arkhamStress`, not argued.
+**The best answer to a tight step is still to need fewer registers.** `flatCopyToPtr`
+used to `lea` its source, a named slot, into a bridge. `AggrEnd` addresses it as
+`(mem name off)`, which takes no register and one instruction less, and brought the
+peak from three bridges to two. `lateSpilledBase` and `lateGlobalBase` do the same for
+an address: the base is loaded after the index, so it does not have to survive it.
 
 ### Spending the third bridge
 
@@ -635,7 +497,8 @@ pool (`src/arkham/stress.nim`), so the *same* corpus runs against a starved
 register file.
 
 The ABI and the reserved emitter bridges (r11/xmm15, x14/x15/v31) are not shrunk —
-they are the guarantee the emitters are written against.
+they are the guarantee the emitters are written against. `ARKHAM_STRESS_HOSTILE=1`
+keeps the pools and takes away everything the emitter was not promised.
 
 Each fixture's own `.exitcode`/`.output` stays the oracle, which is the point:
 fewer registers may cost performance, or hit a documented out-of-registers assert,

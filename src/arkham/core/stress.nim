@@ -92,6 +92,17 @@ when StressEnabled:
 else:
   const stressLateMoves* = false
 
+when StressEnabled:
+  let stressHostile* = getEnv("ARKHAM_STRESS_HOSTILE").strip == "1"
+    ## `ARKHAM_STRESS_HOSTILE=1`: the emitter gets only the registers that are its
+    ## own however many values are live: the bridges (r10 and r11 on x86-64), what the
+    ## planner reserved for it, and on x86-64 xmm8, xmm9, xmm15. Shrinking the pools does
+    ## not do that: a register withheld from the LOCALS is one the emitter then finds
+    ## idle, so a step that needs a third one passes in every small fixture and dies
+    ## in the first program with twelve values live.
+else:
+  const stressHostile* = false
+
 proc stressActive(): bool {.inline.} =
   when StressEnabled: stressKeep > 0
   else: false

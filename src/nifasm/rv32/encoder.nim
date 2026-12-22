@@ -441,6 +441,12 @@ proc emitSemihostCall*(dest: var Bytes) =
   ##
   ## Operation number in `a0`, parameter block pointer in `a1`, result back in
   ## `a0` — the same protocol, and the same `SYS_*` numbers, as ARM semihosting.
+  ##
+  ## The triple must lie within ONE page: QEMU reads the neighbours of the `ebreak`
+  ## only from its own page and otherwise takes it for a plain breakpoint, which
+  ## traps into nothing and hangs. The image loads page-aligned and RV32 code never
+  ## moves once emitted, so the position in the buffer decides it.
+  while (dest.len and 4095) > 4096 - 12: dest.emitNop()
   dest.emitSlli(X0, X0, 0x1F)
   dest.emitEbreak()
   dest.emitSrai(X0, X0, 7)
