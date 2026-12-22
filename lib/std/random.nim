@@ -72,11 +72,13 @@ func initRand*(seed: int64): Rand =
 # default shared generator
 var state = initRand(0x69B4C98C'i64)
 
-func rand*(r: var Rand; max: Natural): int =
+func rand*(r: var Rand; max: Natural): int {.ensures: 0 <= result and result <= max.} =
   ## Random integer in `0 .. max` (inclusive) using `r`.
-  int(randUint64(r, uint64(max)))
+  result = int(randUint64(r, uint64(max)))
+  # `x mod (max + 1)`, with `max` at most `high(int)`
+  {.assume: 0 <= result and result <= max.}
 
-proc rand*(max: Natural): int =
+proc rand*(max: Natural): int {.ensures: 0 <= result and result <= max.} =
   ## Random integer in `0 .. max` using the default generator.
   rand(state, max)
 
@@ -106,7 +108,8 @@ proc rand*(x: HSlice[float, float]): float =
 
 proc sample*[T](r: var Rand; a: openArray[T]): T =
   ## Returns a random element of `a` using `r`.
-  a[rand(r, 0 .. a.len - 1)]
+  if a.len == 0: panic "sample: `a` is empty\n"
+  a[rand(r, a.len - 1)]
 
 proc sample*[T](a: openArray[T]): T =
   ## Returns a random element of `a` using the default generator.
@@ -116,7 +119,7 @@ proc shuffle*[T](r: var Rand; x: var openArray[T]) =
   ## Fisher-Yates shuffle of `x` in place using `r`.
   var i = x.len - 1
   while i >= 1:
-    let j = rand(r, 0 .. i)
+    let j = rand(r, i)
     swap(x[i], x[j])
     dec i
 
