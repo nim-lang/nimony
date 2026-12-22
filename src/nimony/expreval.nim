@@ -2001,8 +2001,14 @@ proc annotateConstantType*(buf: var TokenBuf; typ, n: Cursor) =
         buf.addParRi()
       else: err = true
     of OconstrX:
-      if typ.typeKind == ObjectT and not cursorIsNil(symType):
-        # expect object sym type for object constructor.
+      var slot = n
+      inc slot # the constructor's own type
+      if typ.typeKind == ObjectT and not cursorIsNil(symType) and
+          (not slot.isSymbol or pool.symSameEntity(slot.symId, symType.symId)):
+        # expect object sym type for object constructor. A constructor that
+        # names its type already must name this one: matching fields by name
+        # would turn an `Other` into a `Mask` with the same layout (#3585).
+        # Only a placeholder, such as `seqValue`'s `(at seq T)`, is retyped.
         # The field's declared type is read from the object body via
         # `findObjectField` because field syms are nested inside their
         # owning type and not loadable through `tryLoadSym`.
