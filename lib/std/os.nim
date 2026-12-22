@@ -308,6 +308,7 @@ elif defined(windows):
 proc sleep*(milsecs: int) {.tags: [TimeEffect], sideEffect.} =
   ## Sleeps `milsecs` milliseconds.
   ## A negative `milsecs` causes sleep to return immediately.
+  ## Inside a `.passive` proc it blocks the pool worker; `ioring.sleepAsync` does not.
   when not supportedSystem:
     {.error: "sleep is not available on a freestanding target".}
   elif defined(windows):
