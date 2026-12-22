@@ -192,3 +192,23 @@ proc seqElem(i: int): int =               # ... and outside of a loop
   if i >= 0 and i < objs.len:
     dropObjs(objs[i])
     result = objs[i].n
+
+# A store to a whole element is a write to the array as well.
+proc wholeElemOpaque(h: var Holder): int =
+  result = 0
+  if total(h) >= 0 and total(h) < 10:
+    h.a[0] = Obj(n: 1000000000)
+    result = arr[total(h)]
+
+proc wholeElemUnion(u: var Overlap): int =
+  result = 0
+  if u.y.n >= 0 and u.y.n < 10:
+    u.t.h.a[0] = Obj(n: 1000000000)
+    result = arr[u.y.n]
+
+proc wholeElemLoop(h: var Holder): int =
+  result = 0
+  if total(h) >= 0 and total(h) < 10:
+    for i in 0..1:
+      result = arr[total(h)]
+      h.a[0] = Obj(n: 1000000000)

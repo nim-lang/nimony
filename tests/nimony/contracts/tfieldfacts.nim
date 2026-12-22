@@ -90,6 +90,12 @@ proc storePart(s: var Counted; i: int) =
     s.a[i].thing = 1
     inc s.a[i].thing
 
+proc storeInLoop(s: var Counted) =        # ... also on the next iteration
+  if s.n > 0:
+    for j in 0..1:
+      s.a[s.n - 1] = Hit(thing: j)
+      s.a[s.n - 1].thing = j + 5
+
 # A `func` writes nothing but what it is handed: in a loop, the other fields of
 # the variable keep their facts.
 func setTo(x: var int; y: int) = x = y
@@ -123,5 +129,7 @@ var counted = Counted(n: 3)
 storePart(counted, 2)
 storePart(counted, 3)
 echo counted.a[2].thing, " ", counted.a[3].thing
+storeInLoop(counted)
+echo counted.a[2].thing
 var looped = Outer(n: 1)
 echo loopFuncArg(looped), " ", loopOwnedSeq()

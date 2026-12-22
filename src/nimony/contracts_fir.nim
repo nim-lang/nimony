@@ -1331,9 +1331,8 @@ proc invalidateDerivedFrom(c: var FirContext; root: SymId) =
       projectOut(c.facts, VarId(FirstDerivedVarId - i))
 
 func isElementWrite(n: Cursor): bool {.inline.} =
-  ## A write to one element of an array or of a pointer's target: it changes
-  ## that element and nothing else. No derived location is keyed through an
-  ## element, so none can be its target.
+  ## A write to one element of an array or of a pointer's target. No derived
+  ## location is keyed through an element, so none can be its target.
   n.exprKind in {ArratX, PatX, AtX}
 
 func keyUnder(derived, written: string): bool =
@@ -1727,22 +1726,28 @@ proc locationKey(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor];
   else:
     result = false
 
-proc invalidateWrittenPath(c: var FirContext; dest: Cursor; root: SymId) =
-  ## A write to the location `dest`, rooted at `root`: what lies under it goes
-  ## stale, its siblings do not — `a.trunc = true` says nothing about `a.nd`.
+proc staleAfter(c: var FirContext; dest: Cursor; root: SymId): seq[VarId] =
+  ## The derived locations a write to the location `dest`, rooted at `root`,
+  ## may change: what lies under it, not its siblings — `a.trunc = true` says
+  ## nothing about `a.nd`.
   var r = NoSymId
   var key = ""
   var steps = 0
   let noSubst = initTable[SymId, Cursor]()
-  if locationKey(c, storedLocation(c, dest), noSubst, r, key, steps, 0) and
-      r == root and steps > 0:
-    for i in 0 ..< c.derivedRoots.len:
-      if c.derivedRoots[i] == root and keyUnder(c.derivedKeys[i], key):
-        # projected, not dropped: `let L = s.len - 1; s.len = L` must still
-        # relate `L` to what `s.len` was
-        projectOut(c.facts, VarId(FirstDerivedVarId - i))
-  else:
-    invalidateDerivedFrom(c, root)
+  # A loop's pre-scan runs before the body's locals are registered: the type of
+  # a path rooted at one of them cannot be asked for yet.
+  let precise = localInfoOf(c, root).kind != NoSym and
+    locationKey(c, storedLocation(c, dest), noSubst, r, key, steps, 0) and
+    r == root and steps > 0
+  result = @[]
+  for i in 0 ..< c.derivedRoots.len:
+    if c.derivedRoots[i] == root and (not precise or keyUnder(c.derivedKeys[i], key)):
+      result.add VarId(FirstDerivedVarId - i)
+
+proc invalidateWrittenPath(c: var FirContext; dest: Cursor; root: SymId) =
+  # projected, not dropped: `let L = s.len - 1; s.len = L` must still
+  # relate `L` to what `s.len` was
+  for v in staleAfter(c, dest, root): projectOut(c.facts, v)
 
 proc noteDeclaredRange(c: var FirContext; v: VarId; typ: Cursor) =
   if v == InvalidVarId or v == VarId(0) or c.declaredRange.hasKey(v): return
@@ -5225,12 +5230,10 @@ proc invalidateStoreTo(c: var FirContext; n: Cursor) =
   if viaResult != NoSymId:
     invalidateFactsAbout(c.facts, getVarId(c, viaResult))
     invalidateDerivedFrom(c, viaResult)
-  elif isElementWrite(n):
-    discard
   elif destRoot != NoSymId:
     invalidateFactsAbout(c.facts, getVarId(c, destRoot))
     invalidateWrittenPath(c, n, destRoot)
-  else:
+  elif not isElementWrite(n):
     invalidateAllDerived(c)
 
 proc checkLetStore(c: var FirContext; symId: SymId; info: NifLineInfo) =
@@ -5720,27 +5723,13 @@ proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Curs
       noteWriteTo(c, w, e, default(Cursor))
       skip e
     return
-  if isElementWrite(dest): return
   let root = writtenRoot(c, dest)
   if root == NoSymId:
-    w.opaque = true
+    if not isElementWrite(dest): w.opaque = true
     return
   let loc = plainLocationVarId(c, dest)
-  # The pre-scan runs before the body's locals are registered: the type of a
-  # path rooted at one of them cannot be asked for yet, so such a write stays
-  # coarse.
-  if loc != InvalidVarId and dest.exprKind == DotX and
-     getLocalInfo(c.typeCache, root).kind != NoSym and
-     storedLocation(c, dest) == dest:
-    # the `invalidateWrittenPath` rule: what lies under the field, not its siblings
-    let destKey = c.derivedKeys[FirstDerivedVarId - int(loc)]
-    for i in 0 ..< c.derivedRoots.len:
-      let v = VarId(FirstDerivedVarId - i)
-      if c.derivedRoots[i] == root and v != loc and v notin w.preserved and
-         keyUnder(c.derivedKeys[i], destKey):
-        noteWrite(w, v, ivUnknown)
-  else:
-    noteDerivedOf(c, w, root, loc)
+  for v in staleAfter(c, dest, root):
+    if v != loc and v notin w.preserved: noteWrite(w, v, ivUnknown)
   if loc == InvalidVarId:
     noteWrite(w, getVarId(c, root), ivUnknown)
     return
