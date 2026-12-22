@@ -132,7 +132,9 @@ proc isTransientMoveError(code: int32): bool =
   ## `rename` has no transient failure here (the temp is a sibling, so no
   ## `EXDEV` either), so nothing retries there.
   when defined(windows):
-    result = code in {5'i32, 32, 33}
+    # An array, not a set: a `set[int32]` is rejected when this file is
+    # recompiled for a Windows target.
+    result = code in [5'i32, 32, 33]
   else:
     result = false
 
@@ -147,6 +149,7 @@ proc moveWithRetry(src, dst: string; attempt: MoveAttempt): bool =
   var
     delayMs = 10'u32
     tries = 0
+  result = false
   while true:
     if attempt(src, dst):
       result = true
