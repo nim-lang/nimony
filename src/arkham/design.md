@@ -103,24 +103,24 @@ coldest register-homed local to a stack slot and reuses its register.
 
 ### SIMD registers on x86-64
 
-SysV has no callee-saved xmm register, so a float or vector local that lives
-across a call is a stack slot, and every other one competes for volatiles. The
-rules are the GPR ones:
+SysV has no callee-saved xmm register, so a float or vector local that lives across
+a call is a stack slot, and every other one competes for volatiles. The split is the
+one the GPRs have:
 
-* A call-free scalar takes an argument register (xmm2–xmm7), then borrows from the
-  far end of the emitter's scratch pool (xmm8–xmm14), leaving `FloatScratchReserve`
-  of it. A call-free vector takes a scratch-pool register, down to the last one.
-  This is optimistic: most vector rows compute in place and need no scratch.
-* A vector that finds none evicts a strictly colder float or vector (`tryStealF`) or
-  spills. Every vector row reads an operand from its slot, loading it into the
-  result register or into one of at most two scratches (`proofs/vector_rows.tla`).
-* At the end of the proc `settleFloatBorrows` gives borrowed registers back until the
-  most demanding expression fits, and `VectorScratchReserve` of them if a vector
-  overflowed. Phase B then needs no liveness query to find a scratch.
+* xmm8, xmm9 and the bridge xmm15 are the emitter's and **never home a local**, like
+  r10 and r11. A vector row needs at most two scratches beside its result
+  (`proofs/vector_rows.tla`), so it always finds them.
+* xmm2–xmm7 and xmm10–xmm14 home call-free locals, scalars from the front of the list
+  and vectors from the back. One of xmm10–xmm14 that homes nothing in the proc serves
+  as an expression temp too (`pickFTempReg`).
+* A vector that finds no register evicts a strictly colder float or vector
+  (`tryStealF`) or spills; every vector row can read its operands from slots.
 
-**A proc whose vectors fit pays nothing for the ones that don't.** Only a vector
-steals, and only when it found no register, which used to be a compile error. So
-code that compiled before keeps the homes it had.
+A float expression runs in however few registers are left: when none is free for a
+right operand, the left one waits in a slot while its register computes the right one
+(`emitFBinSpilled`). So the planner need not predict what an expression will use. The
+price is a store and a reload per level in a right-nested expression that is
+evaluated while all eleven homes are taken.
 
 The AdvSIMD rows still cannot read a spilled operand. AArch64 has eight more
 callee-saved registers and a wider pool, so it only reaches that with more than

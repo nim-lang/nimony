@@ -13,9 +13,9 @@
 \*   Correct        the destination ends up with the row's value
 \*   OperandsIntact no operand other than the destination changed
 \*   TempBudget     at most VecTemps scratch registers beside the destination.
-\*                  This is the number the planner's `VectorScratchReserve` relies on:
-\*                  that many pool registers, less the reserved bridge, plus one for
-\*                  a destination that is itself a scratch, never home a local.
+\*                  The two `floatTempRegs` of x86-64 and the reserved bridge never
+\*                  home a local: that many, plus a destination that is itself a
+\*                  scratch.
 \*
 \* Bug injection (`Bug`, proofs/run_vector_rows_tlc.sh):
 \*   "clobberB"  copy A into the destination although it holds B       -> Correct

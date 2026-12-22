@@ -11,7 +11,7 @@ count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 | `aggr_marshal` | by-value aggregate marshalling: the trailing partial word, four strategies, two storage kinds | `run_aggr_marshal_tlc.sh` | `run_tlanif.sh` |
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
 | `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
-| `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the planner's `VectorScratchReserve` relies on | `run_vector_rows_tlc.sh` | — |
+| `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the never-homed `floatTempRegs` are sized for | `run_vector_rows_tlc.sh` | — |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s

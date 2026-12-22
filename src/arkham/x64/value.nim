@@ -3444,20 +3444,73 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   g.freeLvalTemps(lv)
   dest = res
 
+type
+  HeldFReg = object
+    ## A scratch xmm obtained when the pool is dry (`holdFScratch`).
+    f: FReg
+    saved: SymId                 ## slot keeping the value `f` had, or `NoSymId`
+    wasBound: bool               ## `f` already carried a temp name
+
+const NoHeldF = HeldFReg(f: NoFReg, saved: NoSymId, wasBound: false)
+
+proc holdFScratch(g: var CodeGen; avoid = NoFReg): HeldFReg =
+  ## A scratch register, whatever is in use: a staging register, else one an
+  ## enclosing expression is holding, whose value waits in a slot meanwhile. Only
+  ## scalars are ever held across a nested evaluation. End with `dropFScratch`.
+  result = HeldFReg(f: g.pickFStaging(avoid), saved: NoSymId, wasBound: false)
+  if result.f != NoFReg:
+    g.rb.sealF result.f
+    return
+  result.f = (if avoid != FloatStagingBridge: FloatStagingBridge else: g.md.floatTempRegs[0])
+  result.wasBound = g.rb.isBoundFTmp(result.f)
+  if not result.wasBound: g.bindFTmp(result.f)
+  let slot = AsmSlot(cls: AFloat, size: 8, align: 8)
+  result.saved = g.mintSpillName("eftmp")
+  g.declSpillSlot(result.saved, slot, isFloat = true)
+  g.emFloatScalarStore(result.saved, result.f, 64)
+
+proc dropFScratch(g: var CodeGen; h: HeldFReg) =
+  if h.saved == NoSymId:
+    g.unbindFTmp h.f
+    g.rb.unsealF h.f
+  else:
+    g.emFloatScalarLoad(h.f, h.saved, 64)
+    if not h.wasBound:
+      let picked = h.f in g.pickedFRegs
+      g.unbindFTmp h.f
+      if picked: g.pickedFRegs.incl h.f
+
 proc produceIntoFMem*(g: var CodeGen; c: Cursor; dst: Location) =
   ## FUSED SIMD produce-into: `dst` is an `(s)(f N)` `eftmp` slot. Materialize
-  ## into a staging xmm (the reserved bridge first) and store. The staging xmm
-  ## IS sealed across the recursion (destructive SSE writes the accumulator
-  ## before the rhs — see the legacy twin's staging-depth note).
+  ## into a scratch xmm and store. Total at any depth (`holdFScratch`).
   when defined(arkhamDbgSpill):
     stderr.writeLine "DBG produceIntoFMem slot=" & g.spelling(dst.name)
-  let bits = dst.typ.size * 8
-  let fs = g.pickFStagingSealed("a spilled float result (deep float nest > staging pool)")
-  var d = fregLoc(fs, dst.typ, isTemp = true)
+  let h = g.holdFScratch()
+  var d = fregLoc(h.f, dst.typ, isTemp = true)
   g.emitFValue(c, d)
-  g.emitStoreFLoc(dst, fs, bits)
-  g.unbindFTmp(fs)                       # release the staging name (the recursion bound it)
-  g.rb.unsealF fs
+  g.emitStoreFLoc(dst, h.f, dst.typ.size * 8)
+  g.dropFScratch h
+
+proc emitFBinSpilled(g: var CodeGen; c, rhsC: Cursor; res: Location; fslot: AsmSlot) =
+  ## The right operand of the binary `c` when no register is left for it: the left
+  ## one, computed in `res`, waits in a slot while `res` computes the right one. So
+  ## a nest of any depth runs in the registers its outermost level has.
+  let (op32, op64) = fbinOps(c.exprKind)
+  let bits = if fslot.size == 4: 32 else: 64
+  let lhs = g.mintSpillName("eftmp")
+  g.declSpillSlot(lhs, fslot, isFloat = true)
+  g.emFloatScalarStore(lhs, res.f, bits)
+  var rD = res
+  rD.typ = fslot
+  g.emitFValue(rhsC, rD)
+  if c.exprKind in {AddC, MulC}:
+    g.fbinMem(op32, op64, res.f, lhs, bits)
+  else:
+    let rhs = g.mintSpillName("eftmp")
+    g.declSpillSlot(rhs, fslot, isFloat = true)
+    g.emFloatScalarStore(rhs, res.f, bits)
+    g.emFloatScalarLoad(res.f, lhs, bits)
+    g.fbinMem(op32, op64, res.f, rhs, bits)
 
 proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED float binary-arith (allocFBin's policy inline): destructive SSE —
@@ -3491,13 +3544,8 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     if acc.isTemp and not g.rb.isBoundFTmp(acc.f): g.bindFTmp(acc.f)
     if lHome.kind == InFReg:
       g.fbin(op32, op64, acc.f, lHome.f, bits)
-    else:                                                # spilled float local: staged load
-      let lt = g.pickFStagingSealed("a spilled float operand", avoid = acc.f)
-      g.bindFTmp(lt)
-      g.emFloatScalarLoad(lt, lHome.name, bits)
-      g.fbin(op32, op64, acc.f, lt, bits)
-      g.unbindFTmp(lt)
-      g.rb.unsealF lt
+    else:                                                # spilled float local
+      g.fbinMem(op32, op64, acc.f, lHome.name, bits)
     dest = acc
     return
   if dest.kind != InFReg: dest = g.takeFTmp(fslot)
@@ -3532,28 +3580,28 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   lD.typ = fslot
   g.emitFValue(lhsC, lD)                                 # a → the result xmm
   if res.isTemp and not g.rb.isBoundFTmp(res.f): g.bindFTmp(res.f)
-  if rhsC.kind == Symbol and g.plan.locationOfSym(rhsC.symId, cursorToPosition(g.buf[], rhsC)).kind == InFReg:
-    let rHome = g.plan.locationOfSym(rhsC.symId, cursorToPosition(g.buf[], rhsC))
+  let rHome = (if rhsC.kind == Symbol: g.plan.locationOfSym(rhsC.symId, cursorToPosition(g.buf[], rhsC)) else: noLoc)
+  if rHome.kind == InFReg:
     if rHome.f == res.f and
        not (lhsC.kind == Symbol and lhsC.symId == rhsC.symId):
       raiseAssert "arkham: float operand fold aliases the destination register"
     g.fbin(op32, op64, res.f, rHome.f, bits)             # in-place local fold
+  elif rHome.kind == NamedStack:                         # spilled float local
+    g.fbinMem(op32, op64, res.f, rHome.name, bits)
   else:
     # An accumulator the caller pinned (xmm0 of a `ret`, an argument register) is
-    # no temp, so a dry pool would let the rhs stage through it.
+    # no temp, so the right operand could otherwise stage through it.
     let pin = not res.isTemp and not g.rb.isSealedF(res.f)
     if pin: g.rb.sealF res.f
-    var rD = g.takeFTmp(fslot)
-    g.emitFValue(rhsC, rD)
-    if pin: g.rb.unsealF res.f
-    if rD.kind == InFReg:
+    if g.pickFTempReg() == NoFReg:
+      g.emitFBinSpilled(c, rhsC, res, fslot)
+    else:
+      var rD = g.takeFTmp(fslot)
+      g.emitFValue(rhsC, rD)
+      assert rD.kind == InFReg, "arkham x64n: float operand " & $rD.kind
       g.fbin(op32, op64, res.f, rD.f, bits)
       g.freeVal(rD)
-    else:                                                # eftmp-spilled rhs: staged fold
-      let fs2 = g.pickFStagingSealed("a spilled float operand", avoid = res.f)
-      g.emFloatScalarLoad(fs2, rD.name, bits)
-      g.fbin(op32, op64, res.f, fs2, bits)
-      g.rb.unsealF fs2
+    if pin: g.rb.unsealF res.f
   dest = res
 
 
@@ -4944,7 +4992,7 @@ when declared(FldrqOp):
   # or in a stack slot, and every row takes its operands from either. A spilled
   # operand is loaded into the result register where the row lets it be, else
   # into a scratch; no row needs more than two of those beside its result, which
-  # is what the planner's `VectorScratchReserve` counts on. The packed SSE
+  # is what the never-homed `floatTempRegs` are sized for. The packed SSE
   # instructions could fold a slot only at 16-byte alignment, which one does not
   # have.
   # MODEL: proofs/vector_rows.tla — each row over every placement of its operands.
@@ -4965,32 +5013,32 @@ when declared(FldrqOp):
     if result.kind notin {InFReg, NamedStack}:
       lengError a, "vector operand `" & g.spelling(a.symId) & "` is not a local"
 
-  proc takeVecTmp(g: var CodeGen; dest = NoFReg): FReg =
-    ## One scratch register for a vector row: the pool, then the staging registers,
-    ## never the row's own `dest`. Bound, and given back with `dropVecTmp`.
-    result = g.pickFTempReg()
-    if result == NoFReg: result = g.pickFStagingSealed("a vector row's scratch", avoid = dest)
-    else: g.pickedFRegs.incl result
-    g.bindFTmp result
+  proc takeVecTmp(g: var CodeGen; dest = NoFReg): HeldFReg =
+    ## One scratch register for a vector row, never the row's own `dest`. Bound, and
+    ## given back with `dropVecTmp`.
+    let f = g.pickFTempReg()
+    if f == NoFReg: result = g.holdFScratch(avoid = dest)
+    else:
+      g.pickedFRegs.incl f
+      result = HeldFReg(f: f, saved: NoSymId, wasBound: false)
+    if not g.rb.isBoundFTmp(result.f): g.bindFTmp result.f
 
-  proc dropVecTmp(g: var CodeGen; f: FReg) =
-    if f != NoFReg:
-      g.unbindFTmp f
-      g.rb.unsealF f
+  proc dropVecTmp(g: var CodeGen; h: HeldFReg) =
+    if h.f != NoFReg: g.dropFScratch h
 
   proc vecInto(g: var CodeGen; dst: FReg; a: Location; bits: int) =
     ## `dst ← a`, wherever `a` is; nothing when it is `dst` already.
     if a.kind == InFReg: g.fmovF(dst, a.f, bits)
     else: g.emFloatScalarLoad(dst, a.name, bits)
 
-  proc vecReg(g: var CodeGen; a: Location; bits: int; tmp: var FReg;
+  proc vecReg(g: var CodeGen; a: Location; bits: int; tmp: var HeldFReg;
               dest = NoFReg): FReg =
     ## A register holding `a`: its home, or the scratch `tmp` it is loaded into.
-    tmp = NoFReg
+    tmp = NoHeldF
     if a.kind == InFReg: return a.f
     tmp = g.takeVecTmp(dest)
-    g.vecInto(tmp, a, bits)
-    result = tmp
+    g.vecInto(tmp.f, a, bits)
+    result = tmp.f
 
   proc vecLaneBits(g: var CodeGen; a: Cursor): int =
     ## The trailing lane-width knob: an int LITERAL, read here and folded into the
@@ -5038,27 +5086,27 @@ when declared(FldrqOp):
     # bit for bit. Spelled with `shufps` so the lowering needs one packed
     # shuffle mnemonic rather than two; `punpckhqdq` would buy nothing.
     let add = if bits == 32: AddpsX64 else: AddsdX64
-    var tmp = NoFReg
+    var tmp = NoHeldF
     if dest != src:
       g.fmovF(dest, src, 128)
       g.vecShuf(dest, 0xEE)
       g.vecOp(add, dest, src)
     else:
       tmp = g.takeVecTmp(dest)
-      g.fmovF(tmp, dest, 128)
-      g.vecShuf(tmp, 0xEE)
-      g.vecOp(add, dest, tmp)
+      g.fmovF(tmp.f, dest, 128)
+      g.vecShuf(tmp.f, 0xEE)
+      g.vecOp(add, dest, tmp.f)
     if bits == 32:
-      if tmp == NoFReg: tmp = g.takeVecTmp(dest)
-      g.fmovF(tmp, dest, 128)
-      g.vecShuf(tmp, 0x55)                       # lane 1 -> lane 0
-      g.vecOp(AddssX64, dest, tmp)
+      if tmp.f == NoFReg: tmp = g.takeVecTmp(dest)
+      g.fmovF(tmp.f, dest, 128)
+      g.vecShuf(tmp.f, 0x55)                       # lane 1 -> lane 0
+      g.vecOp(AddssX64, dest, tmp.f)
     g.dropVecTmp tmp
 
   proc vecStore(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
     ## `(instr fstrq p off v)` — statement position, no result.
     let off = g.vecByteOff(argCurs[1])
-    var t = NoFReg
+    var t = NoHeldF
     let vf = g.vecReg(g.vecHome(argCurs[2]), bits, t)
     var pd = dontCare
     let base = g.vecAddrReg(argCurs[0], pd)
@@ -5145,13 +5193,13 @@ when declared(FldrqOp):
       let bits = g.vecLaneBits(argCurs[3])
       let acc = g.vecAccum(c, argCurs[0], dest)
       let prod = g.takeVecTmp(dest.f)
-      g.vecInto(prod, g.vecHome(argCurs[1]), 128)
-      var t = NoFReg
+      g.vecInto(prod.f, g.vecHome(argCurs[1]), 128)
+      var t = NoHeldF
       let bF = g.vecReg(g.vecHome(argCurs[2]), 128, t, dest.f)
-      g.vecOp((if bits == 32: MulpsX64 else: MulpdX64), prod, bF)
+      g.vecOp((if bits == 32: MulpsX64 else: MulpdX64), prod.f, bF)
       g.dropVecTmp t
       g.vecInto(dest.f, acc, 128)
-      g.vecOp((if bits == 32: AddpsX64 else: AddpdX64), dest.f, prod)
+      g.vecOp((if bits == 32: AddpsX64 else: AddpdX64), dest.f, prod.f)
       g.dropVecTmp prod
     of VfaddOp, VfsubOp, VfmulOp:
       let bits = g.vecLaneBits(argCurs[2])
@@ -5163,7 +5211,7 @@ when declared(FldrqOp):
                 else: (if bits == 32: MulpsX64 else: MulpdX64)
       let destIsA = a.kind == InFReg and a.f == dest.f
       let destIsB = b.kind == InFReg and b.f == dest.f
-      var t = NoFReg
+      var t = NoHeldF
       if not destIsB or destIsA:
         g.vecInto(dest.f, a, 128)
         g.vecOp(tag, dest.f, g.vecReg(b, 128, t, dest.f))
@@ -5176,9 +5224,9 @@ when declared(FldrqOp):
         # cannot absorb the operation: compute `A - B` in a scratch and move
         # it over.
         t = g.takeVecTmp(dest.f)
-        g.vecInto(t, a, 128)
-        g.vecOp(tag, t, dest.f)
-        g.fmovF(dest.f, t, 128)
+        g.vecInto(t.f, a, 128)
+        g.vecOp(tag, t.f, dest.f)
+        g.fmovF(dest.f, t.f, 128)
       g.dropVecTmp t
     # ── 256-bit rows: AVX2 + FMA3. VEX is three-address — no copies anywhere,
     # and `vfmlay` is a real fused multiply-add. Register operands are spelled
@@ -5193,7 +5241,7 @@ when declared(FldrqOp):
                 of VfaddyOp: (if bits == 32: VaddpsX64 else: VaddpdX64)
                 of VfsubyOp: (if bits == 32: VsubpsX64 else: VsubpdX64)
                 else: (if bits == 32: VmulpsX64 else: VmulpdX64)
-      var ta, tb = NoFReg
+      var ta, tb = NoHeldF
       var aF = dest.f
       if a.kind == NamedStack and not (b.kind == InFReg and b.f == dest.f):
         g.vecInto(dest.f, a, 256)                 # the result register is still free
@@ -5209,7 +5257,7 @@ when declared(FldrqOp):
     of VfmlayOp:
       let bits = g.vecLaneBits(argCurs[3])
       let acc = g.vecAccum(c, argCurs[0], dest)
-      var ta, tb = NoFReg
+      var ta, tb = NoHeldF
       g.vecInto(dest.f, acc, 256)
       let aF = g.vecReg(g.vecHome(argCurs[1]), 256, ta, dest.f)
       let bF = g.vecReg(g.vecHome(argCurs[2]), 256, tb, dest.f)
@@ -5233,15 +5281,15 @@ when declared(FldrqOp):
       let src = g.vecHome(argCurs[0])
       if src.kind == NamedStack: g.vecInto(dest.f, src, 256)
       let srcF = if src.kind == InFReg: src.f else: dest.f
-      var t = NoFReg
+      var t = NoHeldF
       if srcF == dest.f: t = g.takeVecTmp(dest.f)
-      let hi = if t != NoFReg: t else: dest.f
+      let hi = if t.f != NoFReg: t.f else: dest.f
       g.ab.tree Vextractf128X64:
         g.emFReg hi
         g.emFReg srcF
         g.ab.intLit 1
       g.vecOp((if bits == 32: AddpsX64 else: AddpdX64), dest.f,
-              (if t != NoFReg: t else: srcF))
+              (if t.f != NoFReg: t.f else: srcF))
       g.dropVecTmp t
       g.vecHsum128(dest.f, dest.f, bits)
     of VzeroupperOp:
