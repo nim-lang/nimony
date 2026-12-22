@@ -5094,7 +5094,7 @@ proc emitAtomicTight(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         g.freeVal(ops[i])
       ops[i] = d
     g.plan.planAtEmitTime(g.posOf(argCurs[i]), ops[i])
-  for r in g.md.atomicScratch: g.releaseStaleName(r)
+  for i in 0 ..< g.md.atomicScratch.len: g.releaseStaleName(g.md.atomicScratch[i])
   # Written by its raw name: until the last instruction it holds something else.
   g.emitAtomicInstr(c, op, argCurs,
                     if row.isVoidResult: Location(kind: Undef)
