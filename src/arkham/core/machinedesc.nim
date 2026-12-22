@@ -327,6 +327,10 @@ type
                                      ## Empty on x86-64, which reserves a single
                                      ## `stagingBridgeReg` instead.
     floatBridgeReg*: FReg            ## the SIMD/FP twin of `produceBridge`.
+    withheldBound*: int              ## how many callee-saved registers a proc that ran out
+                                     ## has to keep from its locals at most, whatever it
+                                     ## computes (design.md, "Running out of registers").
+                                     ## The stress builds fail a step that wants more
     floatReserve*: array[2, FReg]    ## RISC: volatile pool registers a proc that ran out
                                      ## gives up on top of it (`Plan.withheldF`): a
                                      ## destination and two operands is all one float
@@ -770,6 +774,13 @@ proc checkMachine*(md: MachineDesc) =
                r in md.intLocalTempRegs or r in md.intCalleeSaved,
         "machine " & md.targetName & " names " & $r & " as memcpy scratch, which is " &
         "not a register its allocator hands out"
+  # The most that is taken before a register can be withheld: the hidden result pointer
+  # and the base of the stack arguments. (The survivor scratch is the emitter's too.)
+  # A stress build has shrunk the file on purpose.
+  when not defined(arkhamStress):
+    assert md.intCalleeSaved.len - 2 >= md.withheldBound,
+      "machine " & md.targetName & " has too few callee-saved registers for the " &
+      $md.withheldBound & " it promises a proc that ran out"
   if md.bridgeRegs.len == 0:
     # x86-64 reserves a single `stagingBridgeReg` instead of a bridge list.
     assert md.stagingBridgeReg != NoReg,

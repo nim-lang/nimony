@@ -184,8 +184,9 @@ type
                                              ## register, so what is being emitted for this
                                              ## proc is thrown away and the proc is planned
                                              ## again with one more register withheld from the
-                                             ## locals (`driver.genProc`)
+                                             ## locals (`replan.next`)
     canReplan*: bool                         ## there is still a register to withhold
+    abandonAfter*: int                       ## `ARKHAM_STRESS_REPLAN` (`stress.nim`)
     producing*: set[Reg]                     ## RISC: bridges a `produceIntoMem` on the stack
                                              ## names as the destination of a value that is not
                                              ## there yet, so free to use until it is

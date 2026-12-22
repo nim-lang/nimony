@@ -26,7 +26,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     regbind, 
                     layout, stress]
 import machine_a64 as machine
-import "../core" / lengcheck
+import "../core" / [lengcheck, replan]
 from machine_cortexm import nil
 from machine_rv32 import nil
 import emit, value, frame, stmt, asmproc
@@ -34,8 +34,6 @@ import runtime
 from a64 import nil
 from cortexm import nil
 from rv32 import nil
-
-const WithheldBound = 4
 
 proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   ## `genProc` with `reserve` callee-saved registers withheld from the locals.
@@ -158,18 +156,10 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
                      " " & g.curProcName
 
 proc genProc(g: var CodeGen; info: ProcInfo) =
-  ## Emit a proc, however many of its values are live at once: see the x86-64 twin.
-  let rodataLen = g.rodata.len
-  var reserve = 0
-  while true:
-    g.ranDry = false
-    g.canReplan = reserve < (when StressEnabled: WithheldBound else: g.md.intCalleeSaved.len)
-    g.genProcReserving(info, reserve)
-    if not g.ranDry: break
-    g.rodata.setLen rodataLen
-    inc reserve
-    when defined(arkhamReplanDbg):
-      stderr.writeLine "REPLAN reserve=" & $reserve & " " & g.curProcName
+  ## Emit a proc, however many of its values are live at once.
+  var attempts = initAttempts(g)
+  while g.next(attempts):
+    g.genProcReserving(info, attempts.reserve)
 
 proc genType*(g: var CodeGen; name: SymId; decl: Cursor) =
   ## Emit `(type :name <translated body>)` — a top-level type definition that

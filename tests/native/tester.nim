@@ -1064,7 +1064,7 @@ const arkhamStressKnown: seq[string] = @[
   # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
   # callee-saved register and under `k=2` stress there was nothing left to go to.
   # Widening it to the idle volatiles fixed them outright.
-  # Several procs that need the three registers `x64/driver.WithheldBound` promises
+  # Several procs that need the three registers `MachineDesc.withheldBound` promises
   # a step. At `k=2` there are only two callee-saved registers in all, so this is a
   # smaller machine than x86-64; the `hostile` pass runs the fixture on the real one.
   "regs_run_out",
@@ -2186,6 +2186,37 @@ proc rv32ZbbTests() =
     removeFile elf
   echo "6 / 6 RV32 bit-builtin tests successful"
 
+proc arkhamReplanTests() =
+  ## An abandoned attempt at a proc must leave no trace (`core/replan.nim`).
+  ## `ARKHAM_STRESS_REPLAN=N` abandons the first attempt at EVERY proc, after `N`
+  ## statements or at its end (0), and the second has to produce the output of a run
+  ## that never did, byte for byte. Nothing is assembled or run.
+  exec "nim c --hints:off -d:arkhamStress -o:tests/native/bin/arkham_stress src/arkham/arkham.nim"
+  let arkham = ("tests" / "native" / "bin" / "arkham_stress").addFileExt(ExeExt)
+  let workDir = "tests" / "native" / "arkham" / "nimcache"
+  createDir workDir
+  let plain = workDir / "replan0.nif"
+  let again = workDir / "replan1.nif"
+  var compared = 0
+  for arch, dirs in [("x64", @["arkham"]), ("linux_arm64", @["arkham"]),
+                     ("riscv32", @["arkham", "arkham_m"]),
+                     ("cortex_m", @["arkham", "arkham_m"])].items:
+    for dir in dirs:
+      for file in walkFiles("tests" / "native" / dir / "*.c.nif"):
+        let cmd = quoteShell(arkham) & " -a:" & arch & " " & quoteShell(file) & " -o:"
+        if execCmdEx(cmd & quoteShell(plain)).exitCode != 0: continue   # not for this target
+        for statements in ["0", "3"]:
+          putEnv("ARKHAM_STRESS_REPLAN", statements)
+          let code = execCmdEx(cmd & quoteShell(again)).exitCode
+          delEnv("ARKHAM_STRESS_REPLAN")
+          if code != 0 or readFile(again) != readFile(plain):
+            quit "FAILURE (" & arch & " replan) " & file &
+                 ": an attempt abandoned after " & statements & " statements shows"
+          inc compared
+  removeFile plain
+  removeFile again
+  echo compared, " arkham replan tests successful"
+
 const rv32StressLevel = 2
   ## `ARKHAM_STRESS=k` for the RV32 pass below. TWO, and the number is
   ## `EmitterBridgeDemand` — the same relation `StagingFloor` states for x86-64.
@@ -3079,6 +3110,7 @@ rv32AsmTests()
 rv32CodegenTests()
 rv32ZbbTests()
 rv32RejectionTests()
+arkhamReplanTests()
 arkham32StressTests()
 arkham32StressTests(moves = "late")
 arkham32StressTests(hostile = true)

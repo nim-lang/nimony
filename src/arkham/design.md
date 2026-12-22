@@ -254,9 +254,38 @@ is withheld. Three rules make the demand a constant:
     (`evalLvalAddr`).
 
 What is left is one step: base, index, stride scratch, the value passing through, and
-one value of the enclosing step. That is five on x86-64: r10, r11 and three withheld
-(`WithheldBound`), whatever the nesting. The RISC targets have two or three bridges and
-no volatile the emitter may count on, and withhold up to four.
+one value of the enclosing step. That is five registers, whatever the nesting. The
+bridges are some of them, and the rest is what a proc may have to withhold,
+`MachineDesc.withheldBound`:
+
+| target | bridges | callee-saved | `withheldBound` |
+|---|---|---|---|
+| x86-64 | 2 (r10, r11) | 6 | 3 |
+| AArch64 | 3 | 10 | 2 |
+| RV32 | 2 | 10 | 3 |
+| Cortex-M | 3 | 4 | 2 |
+
+The hidden result pointer and the base of the stack arguments can take two callee-saved
+registers before any is withheld. `checkMachine` asserts that the bound still fits, and
+on Cortex-M it does exactly.
+
+An atomic is the one step that is counted differently. Its load/store-exclusive loop
+uses all three `atomicScratch` registers, so its operands cannot be in a bridge. In a
+proc that ran out it wants two registers besides (`emitAtomicTight`): the result is
+written last, into a scratch register, and the pointer to `expected` waits in a slot.
+With a register for each, a compare-exchange needs four, which Cortex-M does not have.
+
+**It terminates.** Each attempt withholds one register more than the last, and there
+are at most as many attempts as callee-saved registers, plus one. In the last one
+`canReplan` is false, and `outOfRegs` fails and names the step instead of asking for
+another attempt. The loop is in one place for all targets, `core/replan.nim`.
+
+**An abandoned attempt leaves no trace.** Its code was in a side buffer. What a proc
+adds to the module besides (rodata, the pool of float constants that names it, extern
+declarations, the label counter) is set back by `replan.rollback`, so the next attempt
+emits what it would have emitted as the first. Module-level state that emitting a proc
+can change has to be added there. `ARKHAM_STRESS_REPLAN` abandons the first attempt at
+every proc and the tester compares the output byte for byte.
 
 The RISC targets do this for floats as well. The first time a proc is planned again it
 gives up `md.floatReserve`, two FP registers that then belong to the emitter
@@ -270,13 +299,18 @@ an indirect call and the macOS TLV thunk.
 A call the emitter makes on its own must be known to the allocator. On a 32-bit target
 a 64-bit `div` or `mod` is a `bl` to the module's divider (`analyser.callsDivider`).
 
-This is checked, not proved. `ARKHAM_STRESS_HOSTILE=1` confines the emitter to the
-registers it was promised, so a step that lives on an idle register fails in the
-smallest fixture, and under stress a proc that wants more than `WithheldBound` fails
-even though there are more. The tester runs the corpus that way on every target and it
-has no known failures. Shrinking the pools (`ARKHAM_STRESS`) cannot show this: a
-register withheld from the locals is one the emitter then finds idle. Random programs
-up to 40 levels deep stay within the bound as well.
+**What is proved and what is tested.** `proofs/replan.tla` models the attempts: with the
+numbers of the table no proc is refused at any nesting depth it explores, every proc is
+finished after finitely many attempts, and no trace is left; with one register less, or
+without one of the rules above, it finds the failure. The demand of each step is an
+input to that model. That a step wants no more than that is tested:
+`ARKHAM_STRESS_HOSTILE=1` confines the emitter to the registers it was promised, so a
+step that lives on an idle register fails in the smallest fixture, and a stress build
+fails a proc that wants more than `withheldBound` although there may be more. The tester
+runs the corpus that way on every target and it has no known failures. Shrinking the
+pools (`ARKHAM_STRESS`) cannot show this: a register withheld from the locals is one the
+emitter then finds idle. A new lowering that needs many registers at once needs a
+fixture for that reason.
 
 ### Making the reservation a bound instead of a measurement
 

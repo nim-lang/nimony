@@ -206,6 +206,7 @@ let
     bridgeRegs: @BridgeRegs,
     atomicScratch: [R10, R11, ProduceBridge],
     floatBridgeReg: F31,                   # `machine.FloatBridgeReg`; s31 here
+    withheldBound: 2,
     floatReserve: [F14, F15],
     memIntrinScratch: [R3, R4, R5],
     caps: {SubwordExtend, Freestanding, AllFlagBranches, BitScanOps},

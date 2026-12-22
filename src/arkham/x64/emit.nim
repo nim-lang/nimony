@@ -774,6 +774,7 @@ proc outOfRegs*(g: var CodeGen; what: string; avoid = NoReg): Reg =
   ## locals in registers, and only the allocator can change that: `genProc` drops
   ## what was emitted and plans the proc again with one more register withheld. The
   ## result is a placeholder that carries the current statement to its end.
+  ## MODEL: the `Retry` and `Refuse` actions of proofs/replan.tla.
   if not g.canReplan:
     raiseAssert "arkham x64: no register for " & what & " in proc " &
                 g.curProcName & g.stagingCensus(avoid)

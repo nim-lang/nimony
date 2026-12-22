@@ -2423,7 +2423,10 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
   elif g.md.arch == Arm64:
-    let t = g.takeBridge(avoid = rD)
+    # Both of the result's type: the select wants its operands to agree, and a temp
+    # can still have the type of what was loaded into it.
+    g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
+    let t = g.takeBridge(typeToSlot(resolveType(g.prog, resTypeC)), avoid = rD)
     g.movReg(t, rD)                                      # t := x
     g.emNeg(t)                                           # t := -x
     g.binImm(AndA64, t, mask)                            # t := (-x) & mask
@@ -5048,6 +5051,70 @@ proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
   g.dropWideRegs(scratch)
   dest = res
 
+proc emitAtomicTight(g: var CodeGen; c: Cursor; op: IntrinsicOp;
+                     argCurs: seq[Cursor]; dest: var Location) =
+  ## An atomic row in a proc that ran out of registers. Its sequence has the three
+  ## `atomicScratch` registers to itself, so an operand cannot be in a bridge; what is
+  ## left to choose is how many registers it wants BESIDES them, and here that is two:
+  ## the cell's address and the new value.
+  ##
+  ## * The result is in the third scratch register, which every sequence writes last,
+  ##   and gets a register of its own when the operands have given theirs back.
+  ## * `expected` is needed before the loop and after it, not in it. It waits in a slot.
+  let row = IntrinsicRows[op]
+  let n = min(argCurs.len, row.evaluatedOperands)
+  let scratch = g.md.atomicScratch[2]
+  if dest.typ.size == 0 and not row.isVoidResult: dest.typ = g.exprSlot(c)
+  # The values first, so that no register of the row is held across an evaluation.
+  var ops: seq[Location] = @[]
+  for i in 0 ..< n:
+    let a = argCurs[i]
+    var d = default(Location)
+    if i == 1 and op == AtomicCompareExchangeOp:
+      if a.kind == Symbol: d = g.plan.locationOfSym(a.symId, g.posOf(a))
+      if d.kind notin {InReg, NamedStack}:
+        let nm = g.mintSpillName("etmp")
+        let slot = g.exprSlot(a)
+        g.declSpillSlot(nm, slot, isFloat = false)
+        d = namedStackLoc(nm, slot, spillTemp = true)
+        g.produceIntoMem(a, d)
+    elif not g.isFoldableLeaf(a) and not g.isWideExpr(a):
+      d = needsReg(g.exprSlot(a))
+      g.emitValue(a, d)
+    ops.add d
+  for i in 0 ..< n:
+    if not (i == 1 and op == AtomicCompareExchangeOp) and
+       not (ops[i].kind == InReg and ops[i].isTemp and
+            ops[i].r notin g.md.atomicScratch and ops[i].r notin g.md.bridgeRegs):
+      var d = g.takeInstrReg(g.exprSlot(argCurs[i]), atomic = true)
+      if ops[i].kind == Undef: g.emitValue(argCurs[i], d)
+      else:
+        if not g.rb.isBoundTemp(d.r): g.bindTemp(d.r, ops[i].typ)
+        g.place(ops[i], d.r)
+        g.freeVal(ops[i])
+      ops[i] = d
+    g.plan.planAtEmitTime(g.posOf(argCurs[i]), ops[i])
+  for r in g.md.atomicScratch: g.releaseStaleName(r)
+  # Written by its raw name: until the last instruction it holds something else.
+  g.emitAtomicInstr(c, op, argCurs,
+                    if row.isVoidResult: Location(kind: Undef)
+                    else: regLoc(scratch, dest.typ))
+  for d in ops: g.freeVal(d)
+  if row.isVoidResult: return
+  g.forceRegDest(dest)
+  case dest.kind
+  of InReg:
+    if dest.r != scratch:
+      if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
+      g.movReg(dest.r, scratch)
+  of NamedStack:
+    var slot = dest.typ
+    if slot.cls in {ABool, AInt, AUInt} and slot.size < 8: slot = ScalarSlot
+    g.bindTemp(scratch, slot)
+    g.storeReg(dest, scratch)
+    g.unbindTemp(scratch)
+  else: raiseAssert "arkham: no place for the result of an atomic"
+
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 `(instr SYM X*)`: operand placement inline (pool → survivor,
   ## never a bridge — the atomics own x14/x15/x16); resolved operand Locations
@@ -5159,6 +5226,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       raiseAssert "arkham arm: no lowering for the nullary intrinsic `" &
                   IntrinsicNames[tgt.op] & "`"
     dest = Location(kind: Undef)
+    return
+  if g.plan.withheld != {} and tgt.op.isAtomic and row.evaluatedOperands > 0:
+    g.emitAtomicTight(c, tgt.op, argCurs, dest)
     return
   # In a proc that ran out no register of the row is held while an operand is evaluated,
   # nor does the result stay in one that was for this row only (see the x86-64 twin).

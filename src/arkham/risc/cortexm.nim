@@ -90,7 +90,7 @@ proc emitAtomicRmw(g: var CodeGen; dst, p, v: Reg; opTag: RiscInst;
   # the cell holds.
   g.movReg(dst, if returnNew: neu else: old)
 
-proc emitAtomicCas(g: var CodeGen; ret, p, ep, d: Reg; bits: int) =
+proc emitAtomicCas(g: var CodeGen; ret, p: Reg; ep: Location; d: Reg; bits: int) =
   ## Compare-and-swap. The FAILURE path is the whole protocol: it publishes what
   ## the cell actually held through `ep`, so the caller retries against the value
   ## it now holds — and it must `clrex` first, because it leaves the pair without
@@ -101,7 +101,10 @@ proc emitAtomicCas(g: var CodeGen; ret, p, ep, d: Reg; bits: int) =
   let lSucc = g.freshLabel()
   let lFail = g.freshLabel()
   let lDone = g.freshLabel()
-  g.emAtomicLoad(exp, ep, bits)
+  if ep.kind == InReg: g.emAtomicLoad(exp, ep.r, bits)
+  else:
+    g.emScalarLoad(exp, ep.name)
+    g.emAtomicLoad(exp, exp, bits)
   g.emitLoop:
     g.ab.tree LdrexM: (g.emReg old; g.emReg p; g.ab.intLit bits)
     g.ab.tree CmpA64: (g.emReg old; g.emReg exp)
@@ -114,7 +117,10 @@ proc emitAtomicCas(g: var CodeGen; ret, p, ep, d: Reg; bits: int) =
   g.emBr(BA64, lDone)
   g.emLab(lFail)
   g.ab.keyword ClrexM
-  g.emAtomicStore(ep, old, bits)
+  if ep.kind == InReg: g.emAtomicStore(ep.r, old, bits)
+  else:
+    g.emScalarLoad(st, ep.name)
+    g.emAtomicStore(st, old, bits)
   g.movImm(ret, 0)
   g.emLab(lDone)
 
@@ -162,7 +168,7 @@ proc emitAtomic*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
   of AtomicSubFetchOp:
     g.emitAtomicRmw(res.r, p, g.instrOperandReg(argCurs[1]), SubA64, false, true, bits)
   of AtomicCompareExchangeOp:
-    g.emitAtomicCas(res.r, p, g.instrOperandReg(argCurs[1]),
+    g.emitAtomicCas(res.r, p, g.instrOperandLoc(argCurs[1]),
                     g.instrOperandReg(argCurs[2]), bits)
   else:
     # `AtomicTestAndSet` / `AtomicClear`: the rows exist and their `targets` is

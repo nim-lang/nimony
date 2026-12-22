@@ -19,6 +19,7 @@ import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     mirrors, select, casejmp]
 import machine_a64 as machine
 from machine_cortexm import nil
+import "../core/replan"
 import emit, mem, aggr, value, frame
 import runtime
 from cortexm import nil
@@ -171,6 +172,7 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return
+  g.abandonStep()
   if g.ranDry: return                           # the proc is planned again (`outOfRegs`)
   if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # Tail position, as the x64 twin tracks it. `TailStmt` is "falls THROUGH to the
@@ -807,6 +809,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
       g.movImm(R8, LinuxA64ExitNr.int64)
       g.ab.tree SvcA64: g.ab.intLit 0
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
+  g.abandonBody()
   if g.ranDry: return                     # nothing reached the main buffer
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.

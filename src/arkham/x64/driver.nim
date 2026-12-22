@@ -21,6 +21,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     stress, context, diag, typeutil, constdata,
                     regbind]
 import machine as machine_x64
+import "../core/replan"
 import emit, value, frame, stmt, asmproc
 import "../core" / lengcheck
 import asmproc
@@ -102,12 +103,6 @@ proc setInterrupt(g: var CodeGen; info: ProcInfo) =
               "`{.assembler.}` must be `{.naked.}`: its body saves what it uses " &
               "and ends in `iretq` itself", lengInfo(info.decl)
 
-const WithheldBound = 3
-  ## The registers a step without a fallback can need besides r10 and r11, for any proc:
-  ## with r11 and r10 that is an address (base, index, stride scratch), the value that
-  ## goes through it and one the enclosing step holds. A callee-saved file of six covers
-  ## it next to the hidden result pointer, the stack-argument base and the survivor.
-
 proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   ## `genProc` with `reserve` callee-saved registers withheld from the locals.
   g.setEntryAbi(info.decl, info.isNaked)
@@ -137,6 +132,7 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
                        noReturnCallees = g.noReturnProcs,
                        memCallees = g.prog.memIntrinsics,
                        facts = g.prog.facts)
+  g.stackSlots.clear()
   g.varType.clear()                           # reuse the backing storage across procs
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
@@ -279,28 +275,9 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
 
 proc genProc(g: var CodeGen; info: ProcInfo) =
   ## Emit a proc, however many of its values are live at once.
-  ##
-  ## A step that needs a register and finds none calls `outOfRegs`. The body so far
-  ## sits in a side buffer, so it is dropped and the ALLOCATOR runs again with one
-  ## more register withheld from the locals: it spills the coldest one, by the rules
-  ## it always spills by. A proc that does not run out is planned once, exactly as if
-  ## none of this existed.
-  ##
-  ## It ends because a step's demand depends on its shape, not on how many locals there
-  ## are nor on how deep the expression is (design.md, "Running out of registers"). Under
-  ## stress that is checked: needing more than `WithheldBound` is a failure even though
-  ## there would be more.
-  var reserve = 0
-  while true:
-    g.ranDry = false
-    g.canReplan = reserve < (when StressEnabled: WithheldBound else: g.md.intCalleeSaved.len)
-    g.genProcReserving(info, reserve)
-    if not g.ranDry: break
-    # `g.rodata` keeps what this attempt added: `floatPool` hands those constants out
-    # again, and nifasm drops a blob nothing refers to.
-    inc reserve
-    when defined(arkhamReplanDbg):
-      stderr.writeLine "REPLAN reserve=" & $reserve & " " & g.curProcName
+  var attempts = initAttempts(g)
+  while g.next(attempts):
+    g.genProcReserving(info, attempts.reserve)
 
 proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
   ## `(gvar :name <type>)` — a zero-initialized `.bss` global (also `const`); any

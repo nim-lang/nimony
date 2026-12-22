@@ -184,6 +184,7 @@ let
       # `gp`/`tp` either — this image establishes neither, but a proc that
       # clobbered one would break any object linked in that does.
     floatBridgeReg: FloatBridgeReg,
+    withheldBound: 3,
     floatReserve: [F6, F7],
     memIntrinScratch: [R13, R14, R15],
     caps: {Float64, Freestanding, AcqRelExclusives, TwoAddrForms},

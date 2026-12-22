@@ -1283,6 +1283,7 @@ proc outOfRegs*(g: var CodeGen; what: string; avoid = NoReg): Reg =
   ## No register is left for a step that cannot do without: the x86-64 twin's contract
   ## (`genProc` plans the proc again with one more register withheld from the locals).
   ## The result is a placeholder that carries the current statement to its end.
+  ## MODEL: the `Retry` and `Refuse` actions of proofs/replan.tla.
   if not g.canReplan:
     raiseAssert "arkham " & g.md.targetName & ": no register for " & what &
                 " in proc " & g.curProcName & " (bridges held: " & g.heldBridgeNames() &
@@ -1881,6 +1882,12 @@ proc instrOperandReg*(g: CodeGen; cur: Cursor): Reg =
   if l.kind != InReg:
     raiseAssert "arkham a64n: intrinsic operand is not in a register"
   l.r
+
+proc instrOperandLoc*(g: CodeGen; cur: Cursor): Location =
+  ## Where the EXPECTED pointer of a compare-exchange is: a register, or in a proc that
+  ## ran out the slot it waits in (`value.emitAtomicTight`).
+  result = g.plan.planned(cursorToPosition(g.buf[], cur))
+  assert result.kind in {InReg, NamedStack}, "arkham: `expected` has no home"
 
 proc releaseStaleName*(g: var CodeGen; r: Reg) =
   ## A register about to be used as RAW scratch must carry no stale named-local

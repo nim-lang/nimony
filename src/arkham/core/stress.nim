@@ -103,6 +103,20 @@ when StressEnabled:
 else:
   const stressHostile* = false
 
+when StressEnabled:
+  proc readAbandon(): int =
+    let s = getEnv("ARKHAM_STRESS_REPLAN").strip
+    result = if s.len == 0: -1 else: parseInt(s)
+
+  let stressAbandon* = readAbandon()
+    ## `ARKHAM_STRESS_REPLAN=N`: every proc is emitted twice. The first attempt is
+    ## abandoned after `N` statements (0: at its end), as if it had run out, and the
+    ## second withholds nothing. The output has to be the same as without the switch,
+    ## byte for byte, so whatever an abandoned attempt leaves behind shows up in the
+    ## whole corpus and not only in the few procs that run out.
+else:
+  const stressAbandon* = -1
+
 proc stressActive(): bool {.inline.} =
   when StressEnabled: stressKeep > 0
   else: false
