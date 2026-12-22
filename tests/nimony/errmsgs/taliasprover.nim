@@ -186,3 +186,9 @@ proc dropObjs(x: var Obj) =
 
 proc loopSeqElem() =                      # the bound of a slice is read once
   for i in 0 ..< objs.len: dropObjs(objs[i])
+
+proc seqElem(i: int): int =               # ... and outside of a loop
+  result = 0
+  if i >= 0 and i < objs.len:
+    dropObjs(objs[i])
+    result = objs[i].n

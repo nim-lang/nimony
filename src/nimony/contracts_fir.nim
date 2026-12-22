@@ -4672,7 +4672,9 @@ proc checkMovedOut(c: var FirContext; value: Cursor; action: string;
     if not isTrivial(c.lifter[], typ): # a bitwise copy moves nothing
       checkBorrowConflict(c, value, value.info, action, temps, held)
 
-proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
+proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
+                     named: openArray[SymId]) =
+  ## `named`: the variables the call writes by name (`isBarrierCall`).
   let callCursor = n
   let tt = getType(c.typeCache, n)
   var fnType = skipProcTypeToParams(tt)
@@ -4851,6 +4853,12 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
       invalidateDerivedFrom(c, root)
   if mutatesUnknown:
     invalidateAllDerived(c)
+  # An argument that is an inline temp is a root of its own above, but the
+  # callee can write the rest of the shared variable it lies in, as in
+  # `scanLoopWrites`.
+  if not c.rereading and isBarrierCallee(c.typeCache, callCursor):
+    for s in named:
+      if s notin viewRoots and isShared(c, s): invalidateDerivedFrom(c, s)
   for root in viewRoots:
     invalidateViewElements(c, root)
   for root in viewRoots: call.views.add root
@@ -4883,7 +4891,7 @@ proc analyseCall(c: var FirContext; n: var Cursor; call: var CallContext) =
         skip pragmas # params
         skip pragmas # return type
         isNoReturn = hasPragma(pragmas, NoreturnP)
-    analyseCallArgs(c, n, call)
+    analyseCallArgs(c, n, call, named)
   if barrier and not c.rereading: forgetShared(c, named)
   if isNoReturn:
     c.p.tr.live = false
