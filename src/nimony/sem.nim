@@ -2145,10 +2145,7 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   assert dest.len > beforeMode
   let modeTok = dest[beforeMode]
   if modeTok.isTagLit and modeTok.tagId == nifpools.ErrT:
-    dest.insert it.n, beforeMode
-    skip it.n
-    skip it.n
-    dest.addParRi(it.n.endInfo)
+    # the mode's error takes the place of the whole `typeof`
     it.n = typeofStart; skip it.n
     return
   assert modeTok.isSymbol
