@@ -713,16 +713,11 @@ proc commitAtomic(node: Node; tmpOutputs: seq[string]; success: bool) =
   for i in 0 ..< tmpOutputs.len:
     let tmp = tmpOutputs[i]
     if success and fileExists(tmp):
-      if not vfsMoveInto(tmp, node.outputs[i]):
-        # Windows refuses to replace a file that is open, e.g. while another
-        # build links it (`vfsMoveInto` retries the transient cases). That
-        # build produced the same output the same way, so it is as good as
-        # ours; no output in place at all is a real failure, so quote the
-        # OS error.
-        if not fileExists(node.outputs[i]):
-          quit "nifmake: cannot move " & tmp & " to " & node.outputs[i] &
-               " (error " & $vfsLastMoveError & " (source present: " &
-               $fileExists(tmp) & "))"
+      # Another build's identical output in place is as good as ours; no
+      # output in place at all is a real failure.
+      if not vfsMoveInto(tmp, node.outputs[i]) and
+          not fileExists(node.outputs[i]):
+        quit "nifmake: cannot move " & tmp & " to " & node.outputs[i]
     if fileExists(tmp):
       try: removeFile(tmp)
       except OSError: discard

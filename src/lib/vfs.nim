@@ -118,12 +118,6 @@ else:
   from std / os import sleep
   proc vfsSleepMs*(ms: uint32) = sleep(int(ms))
 
-var vfsLastMoveError*: int32 = 0
-  ## The OS error code of the last failed `vfsMoveInto` attempt (0 when the
-  ## last move succeeded): the difference between "locked by a concurrent
-  ## build" and a real path bug, so a caller that quits on a failed move
-  ## quotes it.
-
 proc isTransientMoveError(code: int32): bool =
   ## Windows refuses `MoveFileEx(REPLACE_EXISTING)` while either file is open
   ## without `FILE_SHARE_DELETE`: 5 (access denied, e.g. a running
@@ -138,33 +132,12 @@ proc isTransientMoveError(code: int32): bool =
   else:
     result = false
 
-type
-  MoveAttempt = proc (src, dst: string): bool {.nimcall.}
-    ## One move attempt: true when it landed, and on failure it sets
-    ## `vfsLastMoveError`.
-
-proc moveWithRetry(src, dst: string; attempt: MoveAttempt): bool =
-  ## Retries `attempt` while its failure is transient, with a doubling
-  ## backoff (~1.7s over 13 attempts), then gives up.
-  var
-    delayMs = 10'u32
-    tries = 0
-  result = false
-  while true:
-    if attempt(src, dst):
-      result = true
-      break
-    inc tries
-    if tries > 12 or not isTransientMoveError(vfsLastMoveError):
-      result = false
-      break
-    vfsSleepMs(delayMs)
-    delayMs = min(delayMs * 2, 200'u32)
-
 when defined(nimony):
   import std / [os, dirs, paths]
   import std / private / oscommons
-  from std / oserrors import OSErrorCode, osLastError
+  when defined(windows):
+    import std / windows / winlean
+    import std / widestrs
   # Nimony's stdlib procs are `.raises`. Wrap them so vfs.nim stays
   # non-raising (the rest of the compiler is wired that way).
   proc unixModTime(p: string): int64 =
@@ -176,18 +149,38 @@ when defined(nimony):
     except: 0'i64
   proc rmPath(p: string) =
     try: removeFile(path(p)) except: discard
-  proc tryMoveOnce(src, dst: string): bool =
-    vfsLastMoveError = 0
-    try:
-      result = tryMoveFSObject(src, dst, false)
-    except:
-      result = false
-    if not result:
-      # `tryMoveFSObject` already read the code to raise with; the mapping
-      # to an `ErrorCode` is pure Nim, so the last error is still the move's.
-      vfsLastMoveError = int32(osLastError())
   proc moveIntoImpl(src, dst: string): bool =
-    result = moveWithRetry(src, dst, tryMoveOnce)
+    # Retry while the failure may clear on its own (see
+    # `isTransientMoveError`); POSIX `rename` cannot fail transiently here.
+    # Windows moves directly instead of via `tryMoveFSObject`: its
+    # `ErrorCode` mapping has no entry for 32, so the exact code is read
+    # from `getLastError` instead.
+    result = false
+    var delayMs = 10'u32
+    for attempt in 1 .. 13:
+      var code = 0'i32
+      when defined(windows):
+        var source = src
+        var dest = dst
+        let s = newWideCString(source)
+        let d = newWideCString(dest)
+        if (int32 moveFileExW(s.toWideCString, d.toWideCString,
+                              MOVEFILE_COPY_ALLOWED or
+                              MOVEFILE_REPLACE_EXISTING)) != 0'i32:
+          result = true
+        else:
+          code = int32(getLastError())
+      else:
+        try:
+          result = tryMoveFSObject(src, dst, false)
+        except:
+          result = false
+      if result:
+        break
+      if attempt == 13 or not isTransientMoveError(code):
+        break
+      vfsSleepMs(delayMs)
+      delayMs = min(delayMs * 2, 200'u32)
   proc removeTreeImpl(d: string) =
     try:
       for it in walkDir(path(d)):
@@ -204,7 +197,6 @@ when defined(nimony):
 
   proc writeBytes(p, c: string) =
     let tmp = atomicTempPath(p)
-    vfsLastMoveError = 0
     var ok = false
     try:
       writeFile(tmp, c)
@@ -213,7 +205,7 @@ when defined(nimony):
       ok = false
     if not ok:
       try: removeFile(path(tmp)) except: discard   # no `.tmp.NNN` litter
-      quit "vfs: write failed: " & p & " (error " & $vfsLastMoveError & ")"
+      quit "vfs: write failed: " & p
 
   proc fileMaybeExists(p: string): bool =
     try: fileExists(p) except: false
@@ -228,18 +220,23 @@ else:
     let t = getTime()
     toUnix(t) * nanosPerSec + int64(t.nanosecond)
   proc rmPath(path: string) = removeFile(path)
-  proc tryMoveOnce(src, dst: string): bool =
-    vfsLastMoveError = 0
-    try:
-      moveFile(src, dst)
-      result = true
-    except OSError:
-      vfsLastMoveError = int32(osLastError())
-      result = false
-    except CatchableError:
-      result = false
   proc moveIntoImpl(src, dst: string): bool =
-    result = moveWithRetry(src, dst, tryMoveOnce)
+    # Retry while the failure may clear on its own (see
+    # `isTransientMoveError`); POSIX `rename` cannot fail transiently here.
+    result = false
+    var delayMs = 10'u32
+    for attempt in 1 .. 13:
+      try:
+        moveFile(src, dst)
+        result = true
+        break
+      except OSError as e:
+        if attempt == 13 or not isTransientMoveError(e.errorCode):
+          break
+      except CatchableError:
+        break
+      vfsSleepMs(delayMs)
+      delayMs = min(delayMs * 2, 200'u32)
   proc removeTreeImpl(d: string) =
     try: removeDir(d) except CatchableError: discard
   proc readBytes(p: string): string = readFile(p)
@@ -251,9 +248,7 @@ else:
     let tmp = atomicTempPath(p)
     try:
       writeFile(tmp, c)
-      if not moveIntoImpl(tmp, p):
-        raise newException(IOError, "move failed: " & p &
-                                     " (error " & $vfsLastMoveError & ")")
+      if not moveIntoImpl(tmp, p): raise newException(IOError, "move failed: " & p)
     except CatchableError:
       try: removeFile(tmp) except CatchableError: discard   # no `.tmp.NNN` litter
       raise
@@ -302,9 +297,8 @@ proc vfsMoveInto*(src, dst: string): bool =
   ## writing one that somebody else is executing.
   ##
   ## A Windows sharing violation clears on its own (the fresh temp being
-  ## scanned, say), so a transient failure is retried here with backoff;
-  ## `vfsLastMoveError` holds the last code when it gives up. Whether an
-  ## already-published `dst` may stand in for ours is the caller's policy.
+  ## scanned, say), so a transient failure is retried here with backoff.
+  ## Whether an already-published `dst` may stand in for ours is the caller's policy.
   moveIntoImpl(src, dst)
 
 proc vfsTryLock*(lock: string): bool =
