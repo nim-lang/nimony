@@ -647,15 +647,20 @@ func wrapInt(x: uint64; bits: int; unsigned: bool): uint64 =
     if unsigned or ((x shr (bits - 1)) and 1'u64) == 0'u64: result = x and mask
     else: result = x or not mask
 
-func foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
-                  destTyp: LLType; destUnsigned: bool): LLValue =
-  ## The decimal integer constant `text` of a `srcBits` wide type, converted to
-  ## `destTyp` as `trunc`, `zext` or `sext` would convert it.
+func intLiteralBits(text: string): uint64 =
+  ## Canonical integer text as a 64-bit bit pattern, including negative values.
   let neg = text.len > 0 and text[0] == '-'
   var x = 0'u64
   for i in (if neg: 1 else: 0) ..< text.len:
     x = x * 10'u64 + uint64(ord(text[i]) - ord('0'))
   if neg: x = 0'u64 - x
+  result = x
+
+func foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
+                  destTyp: LLType; destUnsigned: bool): LLValue =
+  ## The decimal integer constant `text` of a `srcBits` wide type, converted to
+  ## `destTyp` as `trunc`, `zext` or `sext` would convert it.
+  var x = intLiteralBits(text)
   x = wrapInt(wrapInt(x, srcBits, srcUnsigned), destTyp.intBits, destUnsigned)
   result = llIntTextC(if destUnsigned: $x else: $cast[int64](x), destTyp)
 
