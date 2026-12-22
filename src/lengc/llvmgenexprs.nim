@@ -1073,18 +1073,9 @@ proc genExprBodyLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   of NilC:
     skip n
     result = llNull(c.prim.ptrT)
-  of InfC:
+  of InfC, NeginfC, NanC:
+    result = specialFloat(n.exprKind, c.prim.f64)
     skip n
-    result = LLValue(kind: llvFloat, floatText: "0x7FF0000000000000",
-        typ: c.prim.f64)
-  of NeginfC:
-    skip n
-    result = LLValue(kind: llvFloat, floatText: "0xFFF0000000000000",
-        typ: c.prim.f64)
-  of NanC:
-    skip n
-    result = LLValue(kind: llvFloat, floatText: "0x7FF8000000000000",
-        typ: c.prim.f64)
   of AddC: signedBinOp(c, n, "add", result)
   of SubC: signedBinOp(c, n, "sub", result)
   of MulC: signedBinOp(c, n, "mul", result)

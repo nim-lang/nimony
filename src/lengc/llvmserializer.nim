@@ -54,12 +54,14 @@ proc serialize*(typ: LLType; result: var string) =
     if typ.name.len > 0:
       result.add "%" & typ.name
     else:
+      if typ.structPacked: result.add "<"
       result.add "{ "
       for i in 0 ..< typ.structFields.len:
         let f = typ.structFields[i]
         if i > 0: result.add ", "
         serialize(f.typ, result)
       result.add " }"
+      if typ.structPacked: result.add ">"
   of llUnion: serialize(typ.repType, result)
   of llFunc: result.add "ptr"
 
