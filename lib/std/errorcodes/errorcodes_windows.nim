@@ -3,7 +3,7 @@
 when not defined(nimony):
   import errorcodes
 
-proc windowsToErrorCode*(err: int32): ErrorCode =
+func windowsToErrorCode*(err: int32): ErrorCode =
   if err == 0'i32:
     Success
   elif err == 534'i32:
@@ -97,7 +97,7 @@ proc windowsToErrorCode*(err: int32): ErrorCode =
   else:
     Failure
 
-proc errorCodeToWindows*(err: ErrorCode): int32 =
+func errorCodeToWindows*(err: ErrorCode): int32 =
   case err
   of Success: 0'i32
   of OverflowError: 534'i32

@@ -1020,16 +1020,14 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
             if err: cannotEval nOrig
             else: result = uintValue(c, u, nOrig.info)
   elif dtk == CharT:
-    let x = getConstOrdinalValue(val)
-    if isNaN(x):
-      cannotEval nOrig
-    else:
-      var err = false
-      let ch = asUnsigned(x, err)
-      if err or ch >= 256u:
-        cannotEval nOrig
-      else:
-        result = charValue(c, char(ch), nOrig.info)
+    # the low byte, as a cast to `uint8` keeps it
+    var byteType = createTokenBuf(3)
+    byteType.addParLe(UT, nOrig.info)
+    byteType.addIntLit(8, nOrig.info)
+    byteType.addParRi()
+    result = evalCast(c, cursorAt(byteType, 0), val, opnd, nOrig)
+    if result.kind == UIntLit:
+      result = charValue(c, char(result.uintVal and 0xff'u64), nOrig.info)
   elif dtk == BoolT:
     let x = getConstOrdinalValue(val)
     if isNaN(x):

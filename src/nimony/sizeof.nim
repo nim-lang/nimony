@@ -175,18 +175,24 @@ proc getSize(c: var SizeofValue; cache: var Table[SymId, SizeofValue]; n: Cursor
   of SinkT, OwnedT, DistinctT:
     getSize c, cache, n.childCursor, ptrSize
   of EnumT, HoleyEnumT, AnumT:
-    let b = enumBounds(n)
-    if b.lo < 0:
-      update c, 4, 4 # always int32
+    let base = n.childCursor
+    if not base.isDotToken:
+      # sem chose it from the `size` pragma or the field values
+      getSize c, cache, base, ptrSize
     else:
-      if b.hi < (1 shl 8):
-        update c, 1, 1
-      elif b.hi < (1 shl 16):
-        update c, 2, 2
-      elif b.hi < (1'i64 shl 32):
-        update c, 4, 4
+      # an enum declared later in the type section: not checked yet
+      let b = enumBounds(n)
+      if b.lo < 0:
+        update c, 4, 4 # always int32
       else:
-        update c, 8, 8
+        if b.hi < (1 shl 8):
+          update c, 1, 1
+        elif b.hi < (1 shl 16):
+          update c, 2, 2
+        elif b.hi < (1'i64 shl 32):
+          update c, 4, 4
+        else:
+          update c, 8, 8
   of ObjectT:
     if c.strict or (IncompleteStructP in pragmas.pragmas):
       # mark as invalid as we pretend to not to know the alignment the backend ends up using etc.
