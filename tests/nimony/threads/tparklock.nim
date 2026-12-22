@@ -33,6 +33,16 @@ proc work(id: int) {.passive.} =
       atomicDec(inside)
   atomicInc(done)
 
+var got = 0
+
+proc hog() {.passive.} =
+  ## Takes the lock again right after each release and never parks by itself.
+  while atomicLoad(got) == 0:
+    withLock L: cpuRelax()
+
+proc patient() {.passive.} =
+  withLock L: atomicInc(got)
+
 proc main() =
   initPool(4)
   for i in 0 ..< Tasks:
@@ -45,6 +55,13 @@ proc main() =
   while atomicLoad(done) < Tasks: cpuRelax()
   {.cast(assumeSync).}:
     echo "counter ", counter, " overlaps ", overlaps
+  # A task that keeps retaking the lock must not starve a parked one.
+  acquire L
+  submit(delay(patient()))
+  submit(delay(hog()))
+  release L
+  while atomicLoad(got) == 0: cpuRelax()
+  echo "waiter got the lock"
   echo "tryAcquire free ", tryAcquire(L)
   echo "tryAcquire held ", tryAcquire(L)
   release L
