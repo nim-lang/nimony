@@ -1,0 +1,32 @@
+# Replacing the code of a running program
+
+`nifexec` is an optional last step of the native backend. It runs a program and,
+on request, brings the running program up to date with its changed source: the
+globals and the heap stay as they are, the code is replaced.
+
+    nimony n prog.nim
+    nifexec run --build:"nimony n prog.nim" nimcache/n/MOD/MOD.asm.nif
+    nifexec reload nimcache/n/MOD/MOD.asm.nif      # from another terminal
+
+`reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
+build failed). In the last two cases the program runs on, unchanged. Linux x86-64
+only.
+
+## How it works
+
+The passes up to the `.asm.nif` files know nothing about this. `nifasm
+--live-state` links an ordinary executable in which every proc starts with one
+5-byte nop, and records where everything is. For a reload `nifasm --live-patch`
+links the whole program again: at a new address, with the old globals in place.
+`nifexec` stops the program, copies the new code in and turns the nop at the start
+of every old proc into a jump to the new version. Code pages are never writable
+for the program itself.
+
+## What a reload does not do
+
+- A type that changed is refused, be it a variable's own or a named one: there may
+  be values of it anywhere on the heap, and nothing can find and convert them.
+- Module-level code does not run again. A new global starts at its constant initial
+  value, or zeroed if it has none; `reload` says which.
+- A proc that changed its signature is only called by new code.
+- Superseded code stays in memory, as closures and waiting calls may refer to it.

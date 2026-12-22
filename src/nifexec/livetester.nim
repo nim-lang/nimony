@@ -1,0 +1,155 @@
+#
+#           nifexec — the "execute" step of the native backend
+#        (c) Copyright 2026 Andreas Rumpf
+#
+#    See the file "license.txt", included in this distribution.
+#
+
+## The tests of `nifexec` (`hastur live`): each starts a program, edits its source
+## and reloads it while it runs. The programs print one line per step, which holds
+## a counter kept in a global; it must never skip or repeat a number, whatever
+## happened in between.
+
+import std / [os, osproc, strutils, syncio]
+
+type
+  Live = object
+    dir, nif, opts: string
+    p: Process
+
+var
+  failures = 0
+  testName = ""
+
+proc check(cond: bool; msg: string) =
+  if not cond:
+    inc failures
+    echo "FAILURE ", testName, ": ", msg
+
+proc bin(tool: string): string = quoteShell(getAppDir() / tool)
+
+proc program(step: string; decls = ""; types = ""; main = "step()"): string =
+  ## `step` is the body of a proc called forever; `n` is the global counter.
+  "import std / [syncio, os]\n" & types & "\nvar n = 0\n" & decls & "\n" &
+  "proc step() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n" &
+  step.indent(4) & "\n    flushFile stdout\n" &
+  "proc main() =\n  while true:\n" & main.indent(4) & "\n    sleep 5\nmain()\n"
+
+proc source(x: Live): string = x.dir / "prog.nim"
+
+proc buildCmd(x: Live): string =
+  bin("nimony") & " n " & x.opts & " --nimcache:" & quoteShell(x.dir / "nimcache") & " " &
+    quoteShell(x.source)
+
+proc output(x: Live): seq[string] =
+  ## The complete lines so far.
+  let s = readFile(x.dir / "out.txt")
+  result = s.substr(0, s.rfind('\n')).splitLines
+  if result.len > 0 and result[^1].len == 0: result.setLen result.len - 1
+
+proc nextLine(x: Live): string =
+  ## A line that was started after this call.
+  let have = x.output.len
+  for _ in 0 ..< 1000:
+    let now = x.output
+    if now.len >= have + 2: return now[^1]
+    sleep 5
+  result = "<the program does not print any more>"
+
+proc start(name, src: string; opts = ""): Live =
+  testName = name
+  let dir = getCurrentDir() / "nimcache_live" / name
+  removeDir dir
+  createDir dir
+  result = Live(dir: dir, opts: opts)
+  writeFile result.source, src
+  let (o, code) = execCmdEx(result.buildCmd)
+  if code != 0: quit "FAILURE " & name & ": cannot build:\n" & o
+  for f in walkFiles(dir / "nimcache" / "n" / "*" / "*.asm.nif"):
+    if f.extractFilename == f.parentDir.extractFilename & ".asm.nif": result.nif = f
+  result.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run --build:" &
+    quoteShell(result.buildCmd) & " " & quoteShell(result.nif) & " >" &
+    quoteShell(dir / "out.txt") & " 2>" & quoteShell(dir / "err.txt")])
+  while not fileExists(dir / "out.txt") or result.output.len == 0:
+    if result.p.peekExitCode != -1: break
+    sleep 5
+
+proc reload(x: Live; src: string): (int, string) =
+  writeFile x.source, src
+  let (o, code) = execCmdEx(bin("nifexec") & " reload " & quoteShell(x.nif))
+  result = (code, o)
+
+proc expect(x: Live; src: string; code: int; line: string; answers: varargs[string]) =
+  ## Reload to `src`: the answer, and what the program prints from then on.
+  let (gotCode, answer) = x.reload(src)
+  check gotCode == code, "exit code " & $gotCode & " instead of " & $code & "\n" & answer
+  for a in answers: check a in answer, "expected in the answer: " & a & "\ngot: " & answer
+  let got = x.nextLine
+  check got.startsWith(line), "expected: " & line & "\ngot: " & got
+
+proc stop(x: Live) =
+  check x.p.peekExitCode == -1, "the program ended by itself: " & readFile(x.dir / "err.txt")
+  x.p.terminate
+  discard x.p.waitForExit
+  x.p.close
+  var last = 0
+  for line in x.output:
+    let n = parseInt(line.substr(line.rfind(' ') + 1))
+    check n == last + 1, "the counter went from " & $last & " to " & $n
+    last = n
+
+proc tCode() =
+  let x = start("code", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", n"""), 0, "v2 ", "applied")
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ", "applied")
+  # a new proc, and the allocator in both directions
+  x.expect(program("""echo greet("v4"), n""",
+                   "proc greet(s: string): string {.noinline.} = s & \" is long enough for the heap \"\n"),
+           0, "v4 is long enough for the heap ", "applied")
+  x.expect(program("""echo "v5 ", n"""), 0, "v5 ", "applied")
+  x.stop
+
+proc tBroken() =
+  let x = start("broken", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", undeclared"""), 1, "v1 ", "undeclared identifier")
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
+  x.stop
+
+proc tGlobals() =
+  const keep = "var keep = 7\n"
+  let x = start("globals", program("""keep += 1; echo "v1 ", keep > 7, " ", n""", keep))
+  x.expect(program("""keep += 1; echo "v2 ", keep, " ", n""", "var keep = 7.0\n"), 3, "v1 true ",
+           "refused: global variable `keep.0.", "was i64, now f64")
+  x.expect(program("""keep += 1; echo "v3 ", keep > 8, " ", extra, " ", n""", keep & "var extra = 40\n"),
+           0, "v3 true 40 ", "new global variable `extra.0.", "starts at its initial value")
+  x.expect(program("""keep += 1; echo "v4 ", keep > 9, " ", extra, " ", late, " ", n""",
+                   keep & "var extra = 41\nproc f(): int = 5\nvar late = f()\n"),
+           0, "v4 true 40 0 ", "new global variable `late.0.", "starts zeroed")
+  # out of use and back: still the same variable
+  x.expect(program("""echo "v5 ", n"""), 0, "v5 ")
+  x.expect(program("""echo "v6 ", keep > 9, " ", n""", keep), 0, "v6 true ")
+  x.stop
+
+proc tTypes() =
+  const a = "type Node = ref object\n  val: int\n"
+  const b = "type Node = ref object\n  extra: int\n  val: int\n"
+  const decl = "var node = Node(val: 3)\n"
+  let x = start("types", program("""echo "v1 ", node.val, " ", n""", decl, a))
+  x.expect(program("""echo "v2 ", node.val, " ", n""", decl, b), 3, "v1 3 ", "refused: type `")
+  x.expect(program("""echo "v3 ", node.val, " ", n""", decl, a), 0, "v3 3 ")
+  x.stop
+
+proc tExit() =
+  let x = start("exit", program("""
+echo "v1 ", n
+if n == 20: quit 7"""))
+  check x.p.waitForExit == 7, "the program's exit code was lost"
+  x.p.close
+
+tCode()
+tBroken()
+tGlobals()
+tTypes()
+tExit()
+if failures > 0: quit $failures & " failures"
+echo "live reload tests successful"

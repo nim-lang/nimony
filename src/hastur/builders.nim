@@ -173,6 +173,12 @@ proc buildNifasm*(showProgress = false) =
   createDir binDir()
   exec nativeToolCmd("nifasm"), showProgress
 
+proc buildNifexec*(showProgress = false) =
+  ## `nifexec` — runs a native program and replaces its code while it runs — and
+  ## its test program. Linux x86-64 only, hence not part of `build all`.
+  buildTool("nifexec", "src/nifexec/nifexec.nim", showProgress)
+  buildTool("livetester", "src/nifexec/livetester.nim", showProgress)
+
 proc buildJorogumo*(showProgress = false) =
   ## `jorogumo` — the whole web back end in a single binary: `jorogumo j` renders a
   ## Leng program as a self-contained `.js` file, `jorogumo w` as a
