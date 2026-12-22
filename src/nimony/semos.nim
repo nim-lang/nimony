@@ -563,11 +563,18 @@ proc lastModTimeOrStale(path: string): int64 =
 
 proc publishShared*(src, dst: string) =
   ## Move `src` into place as `dst`, a file concurrent builds publish with the
-  ## same content. Windows refuses to replace a file that is open: then
-  ## another build published this very file, which is as good as ours.
+  ## same content. `vfsMoveInto` retries the transient sharing violations
+  ## Windows raises while another process holds a file open; if it still
+  ## fails with `dst` in place, another build published this very file,
+  ## which is as good as ours. No `dst` in place at all is a real failure,
+  ## so quote the OS error.
   if not vfsMoveInto(src, dst):
-    vfsRemove src
-    if not vfsExists(dst): quit "FAILURE: cannot move " & src & " to " & dst
+    if vfsExists(dst):
+      vfsRemove src
+    else:
+      quit "FAILURE: cannot move " & src & " to " & dst &
+           " (error " & $vfsLastMoveError & ", source present: " &
+           $vfsExists(src) & ")"
 
 proc runParser*(nifler: string; flags: openArray[string]; nimFile, output: string) =
   ## `nifler <flags> parse nimFile output`, which also writes the `.deps.nif`
@@ -833,7 +840,13 @@ proc buildPluginInto(config: NifConfig; nf, exefile, scratch: string; depFile = 
   exec cmd
   if not vfsMoveInto(staging, exefile):
     vfsRemove staging   # no `.tmp.NNN` litter
-    quit "FAILURE: cannot install plugin executable " & exefile
+    if vfsExists(exefile) and not needsRecompile(nf, exefile):
+      discard "a peer build installed this plugin, or it is currently " &
+              "running and cannot be replaced on Windows; either way the " &
+              "executable in place is the one this source builds"
+    else:
+      quit "FAILURE: cannot install plugin executable " & exefile &
+           " (error " & $vfsLastMoveError & ")"
 
 proc buildPlugin*(config: NifConfig; nf, exefile: string) =
   ## `nimsem plugin <nf> <exefile>`: the build-graph way to get a plugin.
