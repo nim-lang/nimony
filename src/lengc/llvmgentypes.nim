@@ -476,8 +476,7 @@ proc searchFieldIdx(c: var LLVMCode; body: var Cursor; fldSym: SymId;
         let unionIdx = access.index
         var unionBody = body
         skip unionBody
-        var search = body
-        inc search
+        var search = sub(body)
         while search.hasMore:
           if search.substructureKind == FldU:
             let fdecl = takeFieldDecl(search)

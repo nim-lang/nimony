@@ -815,6 +815,25 @@ proc emitBaseGEP(c: var LLVMCode; objType: LLType; baseValue: LLValue;
       curBody = navigateToObjectBody(c.m, baseTypeCursor)
   nifBody = curBody
 
+func isAddressableExpr(n: Cursor): bool {.inline.} =
+  ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
+  ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
+  case n.exprKind
+  of NoExpr: result = n.kind == Symbol
+  of DerefC, AtC, PatC, DotC, ErrvC, OvfC, BaseobjC: result = true
+  else: result = false
+
+proc genAggregateBase(c: var LLVMCode; n: var Cursor; result: var LLValue) =
+  if isAddressableExpr(n):
+    genLvalueLLVM(c, n, result)
+  else:
+    # Evaluate an rvalue exactly once and give it an address for the GEP.
+    var val = LLValue()
+    genExprLLVM(c, n, val)
+    result = llReg(c.nextTemp(), c.prim.ptrT)
+    c.emitAlloca(result.regName, val.typ)
+    c.emitStore(val, result)
+
 proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var objType: Cursor
   var obj = LLValue()
@@ -822,7 +841,7 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var inhDepth = 0
   n.into:
     objType = getNominalType(c.m, n)
-    genLvalueLLVM(c, n, obj)
+    genAggregateBase(c, n, obj)
     fldSym = n.symId
     skip n
     # A `dot` only carries an inheritance depth when it has one. After the
@@ -848,14 +867,6 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
       gepType = genTypeLLVMReadOnly(c, curType)
   result = genFieldPtrLLVM(c, curBody, fldSym, gepType, gepTarget).withType(c.prim.ptrT)
 
-func isAddressableExpr(n: Cursor): bool {.inline.} =
-  ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
-  ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
-  case n.exprKind
-  of NoExpr: result = n.kind == Symbol
-  of DerefC, AtC, PatC, DotC, ErrvC, OvfC, BaseobjC: result = true
-  else: result = false
-
 proc genIndexLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   ## C's integer promotion (`byte` 200 must not become -56).
   ## Other backends also do it, but integer promotion might be incorrect.
@@ -874,17 +885,7 @@ proc genAtLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var idx = LLValue()
   n.into:
     arrType = getType(c.m, n)
-    if isAddressableExpr(n):
-      genLvalueLLVM(c, n, arr)
-    else:
-      # Rvalue base has no address (only an SSA value) — alloca + store to give
-      # it a home, then address that.
-      var val = LLValue(); genExprLLVM(c, n, val)
-      let typ = genTypeLLVMReadOnly(c, arrType)
-      let tmp = c.nextTemp()
-      c.emitAlloca(tmp, typ)
-      c.emitStore(val, llReg(tmp, c.prim.ptrT))
-      arr = llReg(tmp, c.prim.ptrT)
+    genAggregateBase(c, n, arr)
     genIndexLLVM(c, n, idx)
     while n.hasMore: skip n
   let arrTypeName = genTypeLLVMReadOnly(c, arrType)
