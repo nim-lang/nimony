@@ -8,6 +8,43 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :stackarm.0
+  (params
+   (param :a.0 .
+    (f 64))
+   (param :b.0 .
+    (f 64))
+   (param :c.0 .
+    (f 64)))
+  (i 64)
+  (pragmas)
+  (stmts
+   (var :s.0 .
+    (f 64)c.0)
+   (var :p.0 .
+    (ptr
+     (f 64))
+    (addr s.0))
+   (asgn
+    (deref p.0)
+    (add
+     (f 64)
+     (deref p.0)1.0))
+   (var :r.0 .
+    (f 64).)
+   (if
+    (elif
+     (lt a.0 10.0)
+     (stmts
+      (asgn r.0 b.0)))
+    (else
+     (stmts
+      (asgn r.0
+       (mul
+        (f 64)s.0 10.5)))))
+   (ret
+    (conv
+     (i 64)r.0))))
  (proc :main.0
   (params)
   (i 32)
@@ -159,6 +196,10 @@
      (i 64)acc.0
      (conv
       (i 64)r.0)))
+   (asgn acc.0
+    (add
+     (i 64)acc.0
+     (call stackarm.0 3.0 7.0 2.0)))
    (call exit.0
     (conv
      (i 32)acc.0)))))(.index)

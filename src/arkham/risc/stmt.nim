@@ -111,22 +111,26 @@ proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
   ## then falls back to branch lowering.
   var sd = default(SelectDiamond)
   if not g.matchSelectDiamond(c, sd): return false
-  # ── emit: cmp (sets NZCV) → THEN→bridge → ELSE→DST → csel DST, bridge, DST ──
+  # ── emit: cmp (sets NZCV) → THEN→scratch → ELSE→DST → csel DST, scratch, DST ──
   # The cmp reads the condition operands at their ORIGINAL values (DST not yet
-  # written). THEN is captured into a fresh bridge before ELSE overwrites DST, so
+  # written). THEN is captured into a scratch register (a bridge for an integer, a pool
+  # temp for a float) before ELSE overwrites DST, so
   # `if c: x = x …` style self-reads stay correct; both stores are mov/ldr-only, so
   # the flags survive to the csel.
   if g.isFloatExpr(sd.a):
-    let bits = g.selectStagingSlot(sd).size * 8
+    # Not the float bridge: there is only one, and the ELSE arm loads a stack
+    # operand through it.
+    let fT = g.takeFTmp(g.selectStagingSlot(sd))
+    if fT.kind != InFReg: return false
+    let bits = fT.typ.size * 8
     let ct = fcselTagFor(g.emitFloatCmp(sd.a, sd.b, sd.ek, whenTrue = true))
-    let fT = g.takeFBridge(bits)
-    g.genStore(sd.thenRhs, fregLoc(fT, sd.dst.typ))
+    g.genStore(sd.thenRhs, fT)
     g.genStore(sd.elseRhs, sd.dst)
     g.ab.tree ct:
       g.emFReg(sd.dst.f, bits)
-      g.emFReg(fT, bits)
+      g.emFReg(fT.f, bits)
       g.emFReg(sd.dst.f, bits)
-    g.dropFBridge()
+    g.freeVal(fT)
     return true
   let ct = cselTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   let rT = g.takeBridge(g.selectStagingSlot(sd))
