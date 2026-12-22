@@ -244,7 +244,7 @@ type
     intCalleeSaved*: seq[Reg]        ## callee-saved (locals live across a call)
     floatTempRegs*: seq[FReg]        ## caller-saved FP scratch
     floatLocalTempRegs*: seq[FReg]   ## the float twin of `intLocalTempRegs`: volatile
-                                     ## ARGUMENT registers a call-free (`AllRegs`) float
+                                     ## registers a call-free (`AllRegs`) float
                                      ## local may be homed in. Disjoint from
                                      ## `floatTempRegs` (the emitter's scratch) and from
                                      ## the float return registers. Empty where the

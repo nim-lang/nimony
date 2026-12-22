@@ -89,21 +89,19 @@ let
                                      # a genuine 6th callee-saved home — but only reached
                                      # under full pressure, so the 5 ABI-conventional homes
                                      # keep their familiar assignments.
-    floatTempRegs: @[F8, F9, F10, F11, F12, F13, F14],   # F15 RESERVED as the float
-                                                         # staging bridge (FloatStagingBridge)
-                                                         # — the SIMD twin of R11.
-                                                         # Not shrinkable for more local
-                                                         # homes: `produceIntoFMem` holds
-                                                         # one staging xmm per nesting
-                                                         # level, drawn from the bridge and
-                                                         # the arg registers no local homes.
-    floatLocalTempRegs: @[F2, F3, F4, F5, F6, F7],
+    floatTempRegs: @[F8, F9],        # Never a local's home, like r10: with the bridge F15
+                                     # (FloatStagingBridge, the SIMD twin of r11) a vector
+                                     # row always finds a result and two scratches.
+    floatLocalTempRegs: @[F2, F3, F4, F5, F6, F7, F14, F13, F12, F11, F10],
                                      # SysV has NO callee-saved xmm, so without these
                                      # every float local is a stack slot. A call-free
                                      # local may live in an argument register exactly as
                                      # `intLocalTempRegs` allows for GPRs; xmm0/xmm1 stay
                                      # out because they are the (pair) RETURN registers,
-                                     # the role rax/rdx have on the integer side.
+                                     # the role rax/rdx have on the integer side. Scalars
+                                     # are homed from the front, vectors from the back;
+                                     # one past the argument registers that homes nothing
+                                     # serves as a temp too (`pickFTempReg`).
     floatCalleeSaved: @[],
     intCalleeSavedSet: {RBX, R12, R13, R14, R15, RBP},
     floatCalleeSavedSet: {},
@@ -179,8 +177,9 @@ let
     stagingBridgeReg: R11,
     intLocalTempRegs: @[RDI, RSI, R8, R9],
     intCalleeSaved: @[RBX, R12, R13, R14, R15, RBP],
-    floatTempRegs: @[F8, F9, F10, F11, F12, F13, F14],
-    floatLocalTempRegs: @[F2, F3, F4, F5],   # Win64: xmm0-3 args, xmm4-5 volatile
+    floatTempRegs: @[F8, F9],
+    floatLocalTempRegs: @[F2, F3, F4, F5, F14, F13, F12, F11, F10],
+                                     # Win64: xmm0-3 args, xmm4-5 volatile
     floatCalleeSaved: @[],
     intCalleeSavedSet: {RBX, R12, R13, R14, R15, RBP},
     floatCalleeSavedSet: {},

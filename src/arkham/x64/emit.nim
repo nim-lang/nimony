@@ -206,14 +206,35 @@ proc unbindFTmp*(g: var CodeGen; f: FReg) =
   if dead != NoSymId:
     g.ab.tree KillX64: g.ab.sym dead
 
-proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # movss/movsd d, s
+proc fmovInst*(bits: int): X64Inst {.inline.} =
+  ## The SIMD move of a `bits` wide value, register or memory on either side. The
+  ## vector ones are the unaligned forms: a spill slot is only 8-aligned.
+  case bits
+  of 32: MovssX64
+  of 128: MovupsX64
+  of 256: VmovupsX64
+  else: MovsdX64
+
+proc fmovBits*(typ: AsmSlot): int {.inline.} =
+  ## The width to move a value of slot `typ` at. A slot with no float width of its
+  ## own (a dont-care placeholder) is a double.
+  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
+
+proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # d ← s
   if d == s: return
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc fbin*(g: var CodeGen; op32, op64: X64Inst; d, s: FReg; bits: int) =  # d = d op s
   let op = if bits == 32: op32 else: op64
   g.ab.tree op: g.emFReg d; g.emFReg s
+
+proc fbinMem*(g: var CodeGen; op32, op64: X64Inst; d: FReg; slot: SymId; bits: int) =
+  ## `d = d op [slot]`, which needs no register for the right operand.
+  let op = if bits == 32: op32 else: op64
+  g.ab.tree op:
+    g.emFReg d
+    g.ab.tree MemX: g.ab.sym slot
 
 proc emFcvt*(g: var CodeGen; d, s: FReg; dstBits, srcBits: int) =   # precision convert
   if dstBits == srcBits: (g.fmovF(d, s, dstBits); return)
@@ -221,13 +242,13 @@ proc emFcvt*(g: var CodeGen; d, s: FReg; dstBits, srcBits: int) =   # precision 
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc emFloatScalarLoad*(g: var CodeGen; dest: FReg; name: SymId; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.emFReg dest
     g.ab.tree MemX: g.ab.sym name
 
 proc emFloatScalarStore*(g: var CodeGen; name: SymId; src: FReg; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.ab.tree MemX: g.ab.sym name
     g.emFReg src
@@ -792,16 +813,15 @@ proc regHoldsLiveFLoc(g: var CodeGen; f: FReg): bool =
     let loc = g.plan.planned(pos)
     if loc.kind == InFReg and loc.f == f: return true
 
-proc pickFStaging(g: var CodeGen; avoid: FReg = NoFReg): FReg =
+proc pickFStaging*(g: var CodeGen; avoid: FReg = NoFReg): FReg =
   ## The float analogue of `pickStagingScratch`: the first SIMD arg register
   ## (xmm0–7) that is not the scratch pool (xmm8–15, exhausted by the time we get
   ## here), not an in-flight float arg / held staging reg (`sealedF`), not a live
   ## float local/param home, and not `avoid`. Clobbering it transiently is then safe.
   ## `FloatStagingBridge` (xmm15) is tried FIRST and is the RESERVED float bridge:
   ## it is kept out of the allocator's float temp pool (`floatTempRegs`), so it is
-  ## never a live float local/temp home — always pickable. That guarantees
-  ## `pickFStaging` never fails, making `produceIntoFMem` total (every spilled float
-  ## value position has a staging xmm). The arg registers follow for nested staging.
+  ## never a live float local/temp home. The arg registers follow for nested staging;
+  ## `NoFReg` when those are taken too (`holdFScratch` copes).
   if FloatStagingBridge != avoid and not g.rb.isSealedF(FloatStagingBridge):
     return FloatStagingBridge
   for i in 0 ..< g.md.floatArgRegs.len:

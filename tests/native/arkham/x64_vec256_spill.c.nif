@@ -1,0 +1,246 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit")
+   (attr "noreturn"))
+  (stmts .))
+ (proc :fldry.0
+  (params
+   (param :a.0 .
+    (ptr
+     (f 64)))
+   (param :b.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "fldry")).)
+ (proc :fstry.0
+  (params
+   (param :a.0 .
+    (ptr
+     (f 64)))
+   (param :b.0 .
+    (i 64))
+   (param :c.0 .
+    (f 256))).
+  (pragmas
+   (instruction "fstry")).)
+ (proc :vfaddy.0
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :b.0 .
+    (f 256))
+   (param :c.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vfaddy")).)
+ (proc :vfsuby.0
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :b.0 .
+    (f 256))
+   (param :c.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vfsuby")).)
+ (proc :vfmuly.0
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :b.0 .
+    (f 256))
+   (param :c.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vfmuly")).)
+ (proc :vfmlay.0
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :b.0 .
+    (f 256))
+   (param :c.0 .
+    (f 256))
+   (param :d.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vfmlay")).)
+ (proc :vdupy.0
+  (params
+   (param :a.0 .
+    (f 64))
+   (param :b.0 .
+    (i 64)))
+  (f 256)
+  (pragmas
+   (instruction "vdupy")).)
+ (proc :vaddvy.0
+  (params
+   (param :a.0 .
+    (f 256))
+   (param :b.0 .
+    (i 64)))
+  (f 64)
+  (pragmas
+   (instruction "vaddvy")).)
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :src.0 .
+    (array
+     (f 64)4).)
+   (var :res.0 .
+    (array
+     (f 64)4).)
+   (asgn
+    (at src.0 0)1.0)
+   (asgn
+    (at src.0 1)2.0)
+   (asgn
+    (at src.0 2)3.0)
+   (asgn
+    (at src.0 3)4.0)
+   (var :p.0 .
+    (ptr
+     (f 64))
+    (addr
+     (at src.0 0)))
+   (var :q.0 .
+    (ptr
+     (f 64))
+    (addr
+     (at res.0 0)))
+   (var :v0.0 .
+    (f 256)
+    (instr fldry.0 p.0 0))
+   (var :v1.0 .
+    (f 256)
+    (instr vdupy.0 1.0 64))
+   (var :v2.0 .
+    (f 256)
+    (instr vdupy.0 2.0 64))
+   (var :v3.0 .
+    (f 256)
+    (instr vdupy.0 3.0 64))
+   (var :v4.0 .
+    (f 256)
+    (instr vdupy.0 4.0 64))
+   (var :v5.0 .
+    (f 256)
+    (instr vdupy.0 5.0 64))
+   (var :v6.0 .
+    (f 256)
+    (instr vdupy.0 6.0 64))
+   (var :v7.0 .
+    (f 256)
+    (instr vdupy.0 7.0 64))
+   (var :v8.0 .
+    (f 256)
+    (instr vdupy.0 8.0 64))
+   (var :v9.0 .
+    (f 256)
+    (instr vdupy.0 9.0 64))
+   (var :v10.0 .
+    (f 256)
+    (instr vdupy.0 10.0 64))
+   (var :v11.0 .
+    (f 256)
+    (instr vdupy.0 11.0 64))
+   (var :v12.0 .
+    (f 256)
+    (instr vdupy.0 12.0 64))
+   (var :v13.0 .
+    (f 256)
+    (instr vdupy.0 13.0 64))
+   (asgn v1.0
+    (instr vfaddy.0 v0.0 v1.0 64))
+   (asgn v2.0
+    (instr vfsuby.0 v0.0 v2.0 64))
+   (asgn v3.0
+    (instr vfsuby.0 v3.0 v0.0 64))
+   (asgn v4.0
+    (instr vfmuly.0 v5.0 v0.0 64))
+   (asgn v13.0
+    (instr vfsuby.0 v0.0 v13.0 64))
+   (asgn v12.0
+    (instr vfsuby.0 v12.0 v11.0 64))
+   (asgn v6.0
+    (instr vfmlay.0 v6.0 v0.0 v7.0 64))
+   (asgn v11.0
+    (instr vfmlay.0 v11.0 v12.0 v0.0 64))
+   (asgn v10.0 v0.0)
+   (asgn v0.0 v13.0)
+   (asgn v9.0
+    (instr vdupy.0 (instr vaddvy.0 v9.0 64) 64))
+   (var :sum.0 .
+    (f 64)
+    (add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)(add
+     (f 64)0.0
+     (mul
+      (f 64)(instr vaddvy.0 v0.0 64) 1.0))
+     (mul
+      (f 64)(instr vaddvy.0 v1.0 64) 2.0))
+     (mul
+      (f 64)(instr vaddvy.0 v2.0 64) 3.0))
+     (mul
+      (f 64)(instr vaddvy.0 v3.0 64) 4.0))
+     (mul
+      (f 64)(instr vaddvy.0 v4.0 64) 5.0))
+     (mul
+      (f 64)(instr vaddvy.0 v5.0 64) 6.0))
+     (mul
+      (f 64)(instr vaddvy.0 v6.0 64) 7.0))
+     (mul
+      (f 64)(instr vaddvy.0 v7.0 64) 8.0))
+     (mul
+      (f 64)(instr vaddvy.0 v8.0 64) 9.0))
+     (mul
+      (f 64)(instr vaddvy.0 v9.0 64) 10.0))
+     (mul
+      (f 64)(instr vaddvy.0 v10.0 64) 11.0))
+     (mul
+      (f 64)(instr vaddvy.0 v11.0 64) 12.0))
+     (mul
+      (f 64)(instr vaddvy.0 v12.0 64) 13.0))
+     (mul
+      (f 64)(instr vaddvy.0 v13.0 64) 14.0)))
+   (instr fstry.0 q.0 0 v10.0)
+   (var :hi.0 .
+    (f 64)
+    (at res.0 3))
+   (if
+    (elif
+     (neq sum.0 3202.0)
+     (stmts
+      (call exit.0 1))))
+   (call exit.0
+    (conv
+     (i 32)
+     (add
+      (f 64)hi.0 40.0))))))

@@ -101,6 +101,31 @@ on such a register, which is the only thing marshalling would trip over. When th
 callee-saved pool is exhausted, `reserveHeldScratch`/the steal logic demotes the
 coldest register-homed local to a stack slot and reuses its register.
 
+### SIMD registers on x86-64
+
+SysV has no callee-saved xmm register, so a float or vector local that lives across
+a call is a stack slot, and every other one competes for volatiles. The split is the
+one the GPRs have:
+
+* xmm8, xmm9 and the bridge xmm15 are the emitter's and **never home a local**, like
+  r10 and r11. A vector row needs at most two scratches beside its result
+  (`proofs/vector_rows.tla`), so it always finds them.
+* xmm2–xmm7 and xmm10–xmm14 home call-free locals, scalars from the front of the list
+  and vectors from the back. One of xmm10–xmm14 that homes nothing in the proc serves
+  as an expression temp too (`pickFTempReg`).
+* A vector that finds no register evicts a strictly colder float or vector
+  (`tryStealF`) or spills; every vector row can read its operands from slots.
+
+A float expression runs in however few registers are left: when none is free for a
+right operand, the left one waits in a slot while its register computes the right one
+(`emitFBinSpilled`). So the planner need not predict what an expression will use. The
+price is a store and a reload per level in a right-nested expression that is
+evaluated while all eleven homes are taken.
+
+The AdvSIMD rows still cannot read a spilled operand. AArch64 has eight more
+callee-saved registers and a wider pool, so it only reaches that with more than
+twenty vectors live, and then it fails loudly.
+
 ### How many registers the emitter actually needs
 
 The budget above is a claim about *values*. The steps that overrun it are the ones
