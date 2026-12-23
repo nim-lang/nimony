@@ -3289,7 +3289,7 @@ proc trToplevel(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         swap dest, c.initBody
 
 proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; isMain: bool; outdir: string; appType = appConsole; native = false; isWindows = defined(windows); crt = false;
-             cycles = false) =
+             cycles = false; inlining = true) =
   let mp = splitModulePath(infile)
   let dir =
     if outdir.len > 0: outdir
@@ -3377,7 +3377,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   let destfileName = c.dir / c.main & ".x.nif"
 
   var outputBuf = makeOutput(c, cdest, rootInfo)
-  optimizeLengOutput(outputBuf, c.main, c.bits)
+  optimizeLengOutput(outputBuf, c.main, c.bits, inlining)
   # The DCE analysis goes in as the module's first statement, computed from the
   # buffer we are about to write — after the optimizer, whose splices decide
   # which calls survive to be counted. `dceLive` reads that one subtree back

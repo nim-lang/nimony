@@ -123,7 +123,7 @@ Options:
                             set the application type (default: console)
   --opt:speed|size|none     C compiler optimization level
                             (default: -O1, opt:speed -> -O3, opt:size -> -Os,
-                             opt:none -> -O0)
+                             opt:none -> -O0, and no inlining by Nimony either)
   --inlineframes:on|off     record which template an expansion came from, so a
                             debug build shows template calls as inlined frames
                             (default: off)
