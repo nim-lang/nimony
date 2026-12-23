@@ -186,3 +186,9 @@ func procToFloat(p: IntProc): float = cast[float](p)
 func floatToProc(x: float): IntProc = cast[IntProc](x)
 assert cast[int](floatToBits(denorm)) == 2
 assert floatToProc(procToFloat(twice))(21) == 42
+
+# The remaining memory is zero, not that of the target type's default value.
+type NegWide {.size: 8.} = enum
+  nwMinus = -1, nwZero, nwFive = 5
+func floatToEnum(x: float32): NegWide = cast[NegWide](x)
+assert floatToEnum(cast[float32](5'u32)) == nwFive
