@@ -2199,7 +2199,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
     # them through `semCaseOfValueImpl` would try to convert `int -> E` and
     # fail with a spurious type mismatch whose info points back into the
     # imported enum's declaration. Take the ordinals directly, emit them as
-    # case labels into `dest`, and track them in `seen`.
+    # case labels into `dest`, and track them in `seen`. Only a set that a
+    # sub-compile returned still spells its elements as fields or conversions.
     inc value # skip (setconstr
     skip value # skip element type
     while value.hasMore:
@@ -2207,8 +2208,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
         let rInfo = value.info
         var r = value
         inc r
-        let a = getConstOrdinalValue(r); skip r
-        let b = getConstOrdinalValue(r); skip r
+        let a = evalOrdinal(c, r); skip r
+        let b = evalOrdinal(c, r); skip r
         if a.isNaN or b.isNaN:
           buildErr c, dest, rInfo, "expected constant ordinal value"
           skip value   # the error path must still consume the element
@@ -2217,7 +2218,7 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
             buildErr c, dest, rInfo, "overlapping values"
           dest.takeTree value
       else:
-        let x = getConstOrdinalValue(value)
+        let x = evalOrdinal(c, value)
         let vInfo = value.info
         if x.isNaN:
           buildErr c, dest, vInfo, "expected constant ordinal value"
