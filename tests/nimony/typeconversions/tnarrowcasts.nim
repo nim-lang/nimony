@@ -18,3 +18,11 @@ block: # `bool(e)` of a one-byte value: normalized, and `e` keeps its value
   let e = pairE(ec)
   echo ord(u[0]), " ", u[1], " ", ord(e[0]), " ", e[1]
   echo letU(2), " ", letE(ec), " ", letU(0), " ", letE(ea)
+
+block: # a pointer cast to a narrower integer
+  proc show(v: uint32) {.noinline.} = echo v
+  proc narrow(p: pointer) {.noinline.} =
+    show cast[uint32](p)
+    echo cast[uint8](p), " ", cast[int8](p), " ", cast[uint16](p), " ", cast[int16](p),
+      " ", int64(cast[int32](p)), " ", cast[uint32](p) == 0x9ABC_DEF0'u32
+  narrow cast[pointer](0x1_9ABC_DEF0'u64)

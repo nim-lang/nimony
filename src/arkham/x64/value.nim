@@ -4103,6 +4103,8 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     if ptrTarget and not srcPtr and srcW < 64 and
        not g.arrivesNormalized(inner, srcW, signed = false):
       g.extendTo(res2.r, srcW, signed = false)
+    elif not ptrTarget:                                  # an address cut to a narrower integer
+      g.extendTo(res2.r, intTypeWidth(tc), isSignedType(tc))
   else:
     let targetW = intTypeWidth(tc)
     let srcSgn = (not isCast) and srcSigned

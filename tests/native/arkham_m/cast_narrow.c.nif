@@ -4,7 +4,11 @@
  (gvar :gb.0 . (bool) .)
  (gvar :gc.0 . (u 8) .)
  (proc :live.0 (params (param :a.0 . (u 8))) (i 32) . (stmts (asgn gb.0 (conv (bool) a.0)) (asgn gc.0 a.0) (ret (add (i 32) (mul (i 32) (conv (i 32) gb.0) 100) (conv (i 32) gc.0)))))
+ (proc :pu8.0 (params (param :a.0 . (ptr (i 32)))) (i 32) . (stmts (ret (conv (i 32) (cast (u 8) a.0)))))
+ (proc :pi16.0 (params (param :a.0 . (ptr (i 32)))) (i 32) . (stmts (ret (conv (i 32) (cast (i 16) a.0)))))
  (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
   (stmts
    (if (elif (neq (call live.0 2u) 102) (stmts (call exit.0 1))))
+   (if (elif (neq (call pu8.0 (cast (ptr (i 32)) 305419896)) 120) (stmts (call exit.0 2))))
+   (if (elif (neq (call pi16.0 (cast (ptr (i 32)) 39612)) -25924) (stmts (call exit.0 3))))
    (call exit.0 42))))
