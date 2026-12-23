@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tstaticfloatmismatch.nim(5, 5) Error: Type mismatch at [position]
+half(d)
+[1] expected: Scale[0.5] but got: Scale[2.5] (declared in tests/nimony/errmsgs/tstaticfloatmismatch.nim(3, 1))
