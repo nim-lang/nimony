@@ -34,6 +34,12 @@ when defined(posix):
     FileHandle* = cint
     SocketHandle* = cint
     Pid* = cint  ## pid_t
+    Uid* = cuint  ## uid_t
+    Gid* = cuint  ## gid_t
+    PollFd* {.pure.} = object ## struct pollfd
+      fd*: cint
+      events*: cshort
+      revents*: cshort
 
   # Private includes preserve the public namespace and type identity.
   # Order: foundations, OS constants/layouts, shared helpers, OS operations.
@@ -235,6 +241,39 @@ when defined(posix):
       wait4(pid, status, options, nil)
   proc kill*(pid: Pid; sig: cint): cint {.importc: "kill", sideEffect.}
   proc setpgid*(pid, pgid: Pid): cint {.importc: "setpgid", sideEffect.}
+  proc getuid*(): Uid {.importc: "getuid", sideEffect.}
+  proc geteuid*(): Uid {.importc: "geteuid", sideEffect.}
+  const
+    F_OK* = cint(0)
+    R_OK* = cint(4)
+    W_OK* = cint(2)
+    X_OK* = cint(1)
+  when not linuxA64Raw:
+    proc access*(path: cstring; mode: cint): cint {.importc: "access", sideEffect.}
+  # On linuxA64Raw, `access` is the `faccessat` wrapper in linux/arm64/raw.
+  proc getgid*(): Gid {.importc: "getgid", sideEffect.}
+  proc getegid*(): Gid {.importc: "getegid", sideEffect.}
+  const
+    LOCK_SH* = cint(1)
+    LOCK_EX* = cint(2)
+    LOCK_NB* = cint(4)
+    LOCK_UN* = cint(8)
+  proc flock*(fd: cint; operation: cint): cint {.importc: "flock", sideEffect.}
+  proc getsockopt*(a1: SocketHandle; a2, a3: cint; a4: pointer;
+                   a5: ptr SockLen): cint {.importc: "getsockopt", sideEffect.}
+  proc setsockopt*(a1: SocketHandle; a2, a3: cint; a4: pointer;
+                   a5: SockLen): cint {.importc: "setsockopt", sideEffect.}
+  const
+    POLLIN* = cshort(0x0001)
+    POLLPRI* = cshort(0x0002)
+    POLLOUT* = cshort(0x0004)
+    POLLERR* = cshort(0x0008)
+    POLLHUP* = cshort(0x0010)
+    POLLNVAL* = cshort(0x0020)
+  when not linuxA64Raw:
+    proc poll*(fds: ptr PollFd; nfds: cuint; timeout: cint): cint {.
+      importc: "poll", sideEffect.}
+  # On linuxA64Raw, `poll` is the `ppoll` wrapper in linux/arm64/raw.
   proc exitnow*(status: cint) {.importc: "_exit", noreturn.}
   proc read*(fildes: cint; buf: pointer; nbyte: int): int {.importc: "read", sideEffect.}
   proc write*(fildes: cint; buf: pointer; nbyte: int): int {.importc: "write", sideEffect.}

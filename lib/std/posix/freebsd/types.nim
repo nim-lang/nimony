@@ -44,8 +44,8 @@ type
     st_nlink: uint64          # 16
     st_mode*: Mode            # 24
     st_bsdflags: int16        # 26
-    st_uid: uint32            # 28
-    st_gid: uint32            # 32
+    st_uid*: Uid              # 28
+    st_gid*: Gid              # 32
     st_padding1: int32        # 36
     st_rdev: Dev              # 40
     st_atim: Timespec         # 48

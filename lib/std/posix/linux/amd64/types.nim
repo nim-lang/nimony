@@ -14,8 +14,8 @@ type
     st_ino*: Ino              # 8
     st_nlink: uint            # 16
     st_mode*: Mode            # 24
-    st_uid: uint32            # 28
-    st_gid: uint32            # 32
+    st_uid*: Uid              # 28
+    st_gid*: Gid              # 32
     pad0: int32               # 36
     st_rdev: Dev              # 40
     st_size*: Off             # 48
