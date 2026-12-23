@@ -2131,10 +2131,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
           if arg.n.exprKind == OchoiceX:
             let matchedSym = tryMatchEnumChoice(arg.n, fs)
             if matchedSym != SymId(0):
-              m.refineArgType = true
-              m.args.addParLe HconvX, m.argInfo
-              m.args.addSubtree f
-              inc m.opened
+              m.resolvedChoice = matchedSym
               return
           m.error InvalidMatch, f, a
         else:
