@@ -177,14 +177,22 @@ proc importPluginImports*(c: var SemContext) =
 proc importSingleFileConsiderExports(c: var SemContext; dest: var TokenBuf; f1: ImportedFilename; origin: string; filter: ImportFilter; info: NifLineInfo) =
   var exports: seq[ExportEntry] = @[]
   discard importSingleFile(c, dest, f1, origin, filter, exports, info)
+  # cyclic modules can export each other; a filter only narrows along a chain,
+  # so the pairs run out:
+  var followed: seq[(string, ImportFilter)] = @[]
   while exports.len != 0:
     var newExports: seq[ExportEntry] = @[]
     for ex in exports:
       let file = ImportedFilename(path: ex.path, name: "")
-      let forward = importSingleFile(c, dest, file, origin, ex.filter, newExports, info)
+      var found: seq[ExportEntry] = @[]
+      let forward = importSingleFile(c, dest, file, origin, ex.filter, found, info)
       # qualified lookup (`outer.hello`) finds a forwarded module through the
       # module that exports it, whatever the `import` filters:
       c.importedModules.getOrQuit(ex.module).exports[forward] = ex.offered
+      let step = (ex.path, ex.filter)
+      if step notin followed:
+        followed.add step
+        for f in found: newExports.add f
     exports = newExports
 
 proc cyclicImport(c: var SemContext; dest: var TokenBuf; x: var Cursor) =
