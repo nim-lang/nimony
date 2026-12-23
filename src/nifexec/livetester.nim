@@ -140,6 +140,34 @@ proc tTypes() =
   x.expect(program("""echo "v3 ", node.val, " ", n""", decl, a), 0, "v3 3 ")
   x.stop
 
+proc tAliases() =
+  # `State` is a name for the current version of the type. The variable of the
+  # older version stays; a variable or a pointer that really changes its type
+  # through the alias is still refused.
+  proc src(v, now, decl, show: string): string =
+    program("echo \"" & v & " \", " & show & ", \" \", n", decl, """
+type
+  V1 = object
+    a: int
+  V2 = object
+    b: float
+    a: int
+  State = """ & now & "\n")
+  const one = "var first = V1(a: 3)\n"
+  let x = start("aliases", src("v1", "V1", one, "first.a"))
+  x.expect(src("v2", "V2", one & "var second = State(a: 0)\n", "first.a + second.a"), 0, "v2 3 ", "applied")
+  x.expect(src("v3", "V2", "var first = State(a: 4)\n", "first.a"), 3, "v2 3 ",
+           "refused: global variable `first.0.")
+  x.stop
+  const list = "type Node = ref object\n  state: nil ptr State\nvar node = Node(state: nil)\n"
+  let y = start("aliasptr", src("v1", "V1", list, "node.state == nil"))
+  y.expect(src("v2", "V2", list, "node.state == nil"), 3, "v1 true ", "refused: ", "ptr V1.0.", "ptr V2.0.")
+  y.stop
+  const wrapped = "type Secret = distinct State\nvar secret = Secret(State(a: 5))\n"
+  let z = start("aliasdistinct", src("v1", "V1", wrapped, "State(secret).a"))
+  z.expect(src("v2", "V2", wrapped, "State(secret).a"), 3, "v1 5 ", "refused: global variable `secret.0.")
+  z.stop
+
 proc tEnums() =
   proc mode(values: string): string = "type Mode = enum " & values & "\n"
   const decl = "var mode = walk\n"
@@ -301,6 +329,7 @@ tCode()
 tBroken()
 tGlobals()
 tTypes()
+tAliases()
 tEnums()
 tWaiting()
 tInlined()

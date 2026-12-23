@@ -26,6 +26,8 @@ for the program itself.
 
 - A type that changed is refused, be it a variable's own or a named one: there may
   be values of it anywhere on the heap, and nothing can find and convert them.
+  An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
+  no variable, field or pointer changes its type with it.
 - An enum may get new values, but the ones it had must keep their ordinals.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which.

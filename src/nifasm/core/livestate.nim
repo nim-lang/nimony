@@ -85,7 +85,9 @@ proc isCoroState*(procName: string): bool =
 
 proc render*(t: Type; res: var string) =
   ## `t` as text, structurally, stopping at NAMED pointees: those are compared
-  ## on their own (`LiveState.types`), which also ends every recursion.
+  ## on their own (`LiveState.types`), which also ends every recursion. No
+  ## pointee is an alias or a `distinct`: nimony has replaced those by the type
+  ## they stand for.
   if t == nil:
     res.add "?"
     return

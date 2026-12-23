@@ -36,7 +36,10 @@ type
 proc tagIs(n: Cursor; name: string): bool =
   n.kind == TagLit and n.tags.tagName(n.cursorTagId) == name
 
-proc collectEnums(a: GenContext; res: var LiveState) =
+proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string]) =
+  ## What asm-NIF no longer tells about the types: the values of the enums, and
+  ## which names are only another name of a type (an alias or a `distinct`).
+  ##
   ## An enum is a plain integer in asm-NIF, yet a value stored by the running
   ## program changes its meaning when the enum is reordered. The names are still
   ## in the Leng files arkham read, which lie next to its output.
@@ -66,6 +69,8 @@ proc collectEnums(a: GenContext; res: var LiveState) =
                   if f.kind == IntLit: values[value] = getInt(f)
                 skip t
             res.enums[name] = values
+          elif t.kind == Symbol:
+            aliases.incl name
         skip n
 
 proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
@@ -73,6 +78,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
   result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
                      tlsBlockOff: a.tlsBlockSym.size,
                      tlsUsed: a.live.tlsUsed, tlsEnd: a.tlsOffset)
+  var aliases = initHashSet[string]()
+  collectDecls(a, result, aliases)
   var sizes = initTable[string, int]()
   for p in a.unwind: sizes[liveName(p.name)] = p.stop - p.start
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
@@ -80,7 +87,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     let name = liveName(a.nameOf(id))
     case sym.kind
     of skType:
-      result.types[name] = rendered(sym.typ)
+      if name notin aliases: result.types[name] = rendered(sym.typ)
     of skGvar:
       # The synthetic ones (`arkham.tls.0`, …) carry no label.
       if id in a.generatedSymbols and sym.offset != -1:
@@ -96,7 +103,6 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                                       sig: rendered(sym.typ))
     else: discard
   a.rootScope.syms = move syms
-  collectEnums(a, result)
 
 proc pageUp(x: uint64): uint64 {.inline.} = (x + 0xFFF'u64) and not 0xFFF'u64
 
