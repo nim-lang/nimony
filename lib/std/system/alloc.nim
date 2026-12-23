@@ -1636,7 +1636,12 @@ when usesRegionHandles:
     ## it meanwhile. For blocking calls that never allocate or free.
     let handle = a.regionHandle
     if handle != nil:
-      atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
+      # Offline already (a nested window): a waiter may be collecting it, and
+      # storing Offline would let `regionOnline` take it back meanwhile. Only
+      # the owner leaves an online state, so nothing changes after the load.
+      let state = atomicLoadN(addr handle.state, ATOMIC_RELAXED)
+      if state == RegionOnline or state == RegionOnlineParticipant:
+        atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
 
   proc regionOnline(a: var MemRegion) =
     ## Takes `a` back, waiting out a waiter that is collecting it. Online
