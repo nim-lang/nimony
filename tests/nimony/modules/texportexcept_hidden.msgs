@@ -1,0 +1,4 @@
+tests/nimony/modules/texportexcept_hidden.nim(4, 30) Error: undeclared identifier in module: 'xone'
+tests/nimony/modules/texportexcept_hidden.nim(5, 28) Error: undeclared identifier in module: 'xone'
+tests/nimony/modules/texportexcept_hidden.nim(6, 28) Error: undeclared identifier in module: 'xthree'
+tests/nimony/modules/texportexcept_hidden.nim(7, 9) Error: undeclared identifier: 'xone'

@@ -1,0 +1,3 @@
+import mexportexcept_outer
+export mexportexcept_outer.xtwo
+export mexportexcept_outer except xone
