@@ -814,8 +814,8 @@ proc dropDeadHookLoop(c: var Context; n: var Cursor): bool =
   result = isDeadHookLoop(c.lifter[], c.typeCache, n, c.routine)
   if result:
     c.dest.addEmpty n.info
-    skip n # loop
-    skip n # label
+    skip n, SkipFull # loop
+    skip n, SkipFull # label
 
 proc trExplicitDestroy(c: var Context; n: var Cursor) =
   let typ = getHookType(c, n)
