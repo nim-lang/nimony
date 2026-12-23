@@ -1495,6 +1495,25 @@ proc sameScalar(c: var EContext; a, b: Cursor): bool =
     a.typeKind in {IntT, UIntT, FloatT, CharT, BoolT} and
     getSize(a, c.bits div 8, c.sizeofCache) == getSize(b, c.bits div 8, c.sizeofCache)
 
+proc sameLengType(c: var EContext; a, b: Cursor): bool =
+  var a = a
+  var b = b
+  var bufs = [createTokenBuf(4), createTokenBuf(4)]
+  trType c, bufs[0], a
+  trType c, bufs[1], b
+  result = sameTrees(beginRead(bufs[0]), beginRead(bufs[1]))
+
+proc sameAggregate(c: var EContext; a, b: Cursor): bool =
+  ## Do the aggregates or sets `a` and `b` have the same representation? Then
+  ## a conversion between them does nothing and its value is its operand's
+  ## location. An `importc` distinct type never matches its base: C may know it
+  ## with another layout, and `trType` keeps its name.
+  const Aggregates = {ObjectT, TupleT, ClosureTupleT, ArrayT, SetT}
+  var isDistinct = false
+  result = toTypeImpl(skipDistinct(a, isDistinct)).typeKind in Aggregates and
+    toTypeImpl(skipDistinct(b, isDistinct)).typeKind in Aggregates and
+    sameLengType(c, a, b)
+
 proc trCast(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   ## A `cast` between types that are the same scalar modulo `distinct` and
   ## `enum` is no pun at all: distinct is erased, so it vanishes, and an enum
@@ -1511,7 +1530,8 @@ proc trCast(c: var EContext; dest: var TokenBuf; n: var Cursor) =
     var srcIsEnum = false
     let destBase = castScalar(destType, destIsEnum)
     let srcBase = castScalar(srcType, srcIsEnum)
-    let same = sameScalar(c, destBase, srcBase)
+    let same = sameScalar(c, destBase, srcBase) or
+      sameAggregate(c, destType, skipModifier(srcType))
     let conv = destIsEnum or (same and srcIsEnum)
     if conv:
       dest.addParLe("conv", info)
@@ -1566,6 +1586,10 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         dest.addIntLit(0, info)
         dest.addParRi()
         takeParRi dest, n, convStart
+  elif sameAggregate(c, destType, skipModifier(srcType)):
+    dest.shrink beforeConv
+    trExpr(c, dest, n)
+    n = convStart; skip n
   else:
     trExpr(c, dest, n)
     takeParRi dest, n, convStart
