@@ -3,6 +3,7 @@ import std/[os, assertions, syncio]
 when defined(posix):
   assert quoteShellPosix("ls") == "ls"
   assert execShellCmd("ls") == 0
+  assert getEnv("PATH").len > 0   # `std/os` re-exports `std/envvars`
 
 proc main =
   let tmpFile = getTempDir() / "nimony_getfilesize_test.tmp"
