@@ -76,7 +76,8 @@ type
   ExportEntry* = object
     ## One `export m` of a loaded module.
     path*: string          ## path of the re-exported module
-    filter*: ImportFilter  ## which of its symbols are re-exported
+    offered*: ImportFilter ## which of its symbols are re-exported
+    filter*: ImportFilter  ## `offered`, narrowed by the filter of the import
     module*: SymId         ## the module that exports it
 
 var
@@ -363,8 +364,9 @@ proc loadInterface*(suffix: string; iface: var Iface;
     var exportFilter = ImportFilter(kind: filterKind)
     for s in names:
       exportFilter.list.incl(s)
+    let offered = exportFilter
     mergeFilter(exportFilter, filter)
-    exports.add ExportEntry(path: path, filter: ensureMove exportFilter, module: module)
+    exports.add ExportEntry(path: path, offered: offered, filter: ensureMove exportFilter, module: module)
 
 type
   LoadStatus* = enum

@@ -183,12 +183,8 @@ proc importSingleFileConsiderExports(c: var SemContext; dest: var TokenBuf; f1: 
       let file = ImportedFilename(path: ex.path, name: "")
       let forward = importSingleFile(c, dest, file, origin, ex.filter, newExports, info)
       # qualified lookup (`outer.hello`) finds a forwarded module through the
-      # module that exports it:
-      let modEntry = addr c.importedModules.getOrQuit(ex.module)
-      if modEntry[].exports.hasKey(forward):
-        unionFilter(modEntry[].exports.getOrQuit(forward), ex.filter)
-      else:
-        modEntry[].exports[forward] = ex.filter
+      # module that exports it, whatever the `import` filters:
+      c.importedModules.getOrQuit(ex.module).exports[forward] = ex.offered
     exports = newExports
 
 proc cyclicImport(c: var SemContext; dest: var TokenBuf; x: var Cursor) =
