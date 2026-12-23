@@ -1,0 +1,8 @@
+field 255 true true
+array field 255 true true
+nested field 255 true true
+pointer field 255 true true
+cstring field 255 true true
+union 255 true true
+result 255 true true
+global 255 true true
