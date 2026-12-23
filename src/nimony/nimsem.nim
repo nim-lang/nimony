@@ -61,7 +61,7 @@ type
     None, SingleModule, GenerateIdx, Execute, Idetools, BuildPlugin
 
 proc processModules(infiles: seq[string]; config: sink NifConfig;
-                    moduleFlags: set[ModuleFlag]; commandLineArgs, hostCommandLineArgs: string) =
+                    moduleFlags: set[ModuleFlag]; commandLineArgs, hostCommandLineArgs: seq[string]) =
   for infile in infiles:
     if not semos.fileExists(infile):
       quit "cannot find " & infile
@@ -107,8 +107,8 @@ proc handleCmdLine() =
   var forceRebuild = false
   var moduleFlags: set[ModuleFlag] = {}
   var config = initNifConfig("")
-  var commandLineArgs = ""
-  var hostCommandLineArgs = ""
+  var commandLineArgs: seq[string] = @[]
+  var hostCommandLineArgs: seq[string] = @[]
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -151,8 +151,7 @@ proc handleCmdLine() =
           forwardArg = false
         else: writeHelp()
       if forwardArg:
-        # quoted, see nimony.nim
-        let opt = " " & quoteShell(if val.len > 0: "--" & key & ":" & val else: "--" & key)
+        let opt = if val.len > 0: "--" & key & ":" & val else: "--" & key
         commandLineArgs.add opt
         if forwardArgHost:
           hostCommandLineArgs.add opt

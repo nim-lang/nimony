@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import hostExeName, hostBuildArgs, stdcacheArg, writeFileIfChanged
+from semos import shellArgs, hostExeName, hostBuildArgs, stdcacheArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -306,7 +306,7 @@ proc findMacroPluginPath*(nifcachePath, stdcachePath: string;
 
 proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymId;
                          info: NifLineInfo;
-                         hostCommandLineArgs, stdcacheRoot: string): string =
+                         hostCommandLineArgs: seq[string]; stdcacheRoot: string): string =
   ## Build the plugin module straight from NIF (no Nim text round-trip), write
   ## it as a `.p.nif`, and have Nimony compile it through `s` (the NIF-input
   ## entry point — same one CTFE uses in `semos.runEval`).
@@ -375,7 +375,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   except:
     echo "Macro plugin: failed to write ", setupFile
     return ""
-  let setupCmd = quoteShell(nimonyExe) & hostCommandLineArgs &
+  let setupCmd = quoteShell(nimonyExe) & shellArgs(hostCommandLineArgs) &
                  backendArgs &
                  " --path:" & quoteShell(srcLibPath) &
                  " --nimcache:" & quoteShell(pluginCache) &
@@ -398,7 +398,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # and tries to overwrite it — which on Windows fails because the outer
   # nimsem (currently paused waiting on this exec) still has it mmap'd.
   # Same rationale as `semos.runProgram`.
-  let cmd = quoteShell(nimonyExe) & hostCommandLineArgs &
+  let cmd = quoteShell(nimonyExe) & shellArgs(hostCommandLineArgs) &
             backendArgs &
             " --path:" & quoteShell(srcLibPath) &
             " --nimcache:" & quoteShell(pluginCache) &
