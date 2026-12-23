@@ -256,9 +256,9 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
         m.returnType
       else:
         instantiateType(c, m.returnType, m.inferred)
-    if returnType.typeKind == UntypedT:
-      # An `untyped` expansion stands where the call was written, so it is
-      # checked against what the call site expects, as written code would be.
+    if returnType.typeKind in {UntypedT, TypedT}:
+      # An `untyped` or `typed` expansion stands where the call was written, so
+      # it is checked against what the call site expects, as written code would be.
       a.typ = it.typ
     elif returnType.typeKind == VoidT:
       # The expansion of a template that returns nothing is a statement, as the
@@ -290,8 +290,8 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
       semExpr c, dest, a, flags
     discard c.templCallInfos.pop()
     case returnType.typeKind
-    of UntypedT:
-      # untyped return type ignored, maybe could be handled in commonType
+    of UntypedT, TypedT:
+      # meta return type ignored, maybe could be handled in commonType
       discard
     of VoidT:
       typecheck(c, dest, aInfo, a.typ, returnType)

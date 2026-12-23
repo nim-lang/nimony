@@ -76,3 +76,41 @@ template arrKeyed(v: untyped): untyped = [3: v, 4: v]
 let ak = arrFrom(5)
 let av = arrKeyed('v')
 echo ak.len, low(ak), ak[6], " ", low(av), av[4]
+
+# A `typed` parameter is a statement where the template uses it as one: its
+# type is not known before the expansion, so the discard rule waits for it.
+
+proc keep(x: int): string {.discardable.} =
+  echo "keep ", x
+  result = "k"
+
+template between(body: typed) =
+  echo "before"
+  body
+  echo "after"
+
+template onlyIf(c: bool; body: typed) =
+  if c: body
+
+template onlyCase(s: string; body: typed): untyped =
+  case s
+  of "a": body
+
+template twice(body: typed): typed =
+  for i in 0..1: body
+
+proc typedInGeneric[T](x: T): T =
+  result = x
+  between: keep 1
+  onlyIf(true, echo "generic")
+
+between:
+  echo "in 1"
+  echo "in 2"
+onlyIf(true, keep 2)
+onlyIf(false, echo "no")
+onlyCase("a", echo "case")
+onlyCase("b", echo "no")
+twice(echo "twice")
+echo typedInGeneric(3)
+echo typedInGeneric("s")

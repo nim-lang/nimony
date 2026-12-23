@@ -744,7 +744,7 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
       readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
     c.hasStartupCode = true
   if it.typ.kind != Symbol and
-      classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
+      classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT, TypedT}:
     discard "ok"
   else:
     # analyze the expression that was just produced:
