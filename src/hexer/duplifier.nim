@@ -811,7 +811,7 @@ proc getHookType(c: var Context; n: Cursor): Cursor =
 proc dropDeadHookLoop(c: var Context; n: var Cursor): bool =
   ## A loop that only runs trivial hooks is dropped together with its exit
   ## label, see `hookloops`.
-  result = isDeadHookLoop(c.lifter, c.typeCache, n, c.routine)
+  result = isDeadHookLoop(c.lifter[], c.typeCache, n, c.routine)
   if result:
     c.dest.addEmpty n.info
     skip n # loop

@@ -49,7 +49,6 @@ import ".." / nimony / [nimony_model, programs, decls, typenav, typeprops]
 
 type
   HookLoopMatcher = object
-    lifter: ref LiftingCtx
     counters: seq[SymId]
     hooks: int
 
@@ -92,14 +91,15 @@ proc isPure(n: Cursor): bool =
   else:
     result = false
 
-proc matchTrivialHook(m: var HookLoopMatcher; typeCache: var TypeCache; n: Cursor): bool =
+proc matchTrivialHook(m: var HookLoopMatcher; lifter: var LiftingCtx; typeCache: var TypeCache;
+                      n: Cursor): bool =
   let op =
     case n.exprKind
     of DestroyX: attachedDestroy
     of WasmovedX: attachedWasMoved
     of TraceX: attachedTrace
     else: return false
-  result = getHook(m.lifter[], op, hookOperandType(typeCache, n), n.info) == NoSymId
+  result = getHook(lifter, op, hookOperandType(typeCache, n), n.info) == NoSymId
   if result: inc m.hooks
 
 proc matchCounterStep(m: var HookLoopMatcher; typeCache: var TypeCache; n: Cursor): bool =
@@ -119,13 +119,14 @@ proc matchCounterStep(m: var HookLoopMatcher; typeCache: var TypeCache; n: Curso
             m.counters.add dest.symId
             result = true
 
-proc matchBody(m: var HookLoopMatcher; typeCache: var TypeCache; n: Cursor): bool =
+proc matchBody(m: var HookLoopMatcher; lifter: var LiftingCtx; typeCache: var TypeCache;
+               n: Cursor): bool =
   result = n.stmtKind == ScopeS
   if result:
     var n = n
     n.loopInto:
       if result:
-        result = matchTrivialHook(m, typeCache, n) or matchCounterStep(m, typeCache, n)
+        result = matchTrivialHook(m, lifter, typeCache, n) or matchCounterStep(m, typeCache, n)
       skip n
 
 proc matchExit(n: Cursor; label: SymId): bool =
@@ -139,7 +140,8 @@ proc matchExit(n: Cursor; label: SymId): bool =
       inc i
       skip n
 
-proc matchGuard(m: var HookLoopMatcher; typeCache: var TypeCache; n: Cursor; label: SymId): bool =
+proc matchGuard(m: var HookLoopMatcher; lifter: var LiftingCtx; typeCache: var TypeCache;
+                n: Cursor; label: SymId): bool =
   ## `(ite cond body exit)`
   result = false
   if n.finalIrKind == IteV:
@@ -148,7 +150,7 @@ proc matchGuard(m: var HookLoopMatcher; typeCache: var TypeCache; n: Cursor; lab
     skip body
     var exit = body
     skip exit
-    if isPure(cond) and matchBody(m, typeCache, body) and matchExit(exit, label):
+    if isPure(cond) and matchBody(m, lifter, typeCache, body) and matchExit(exit, label):
       for counter in m.counters:
         if mentions(cond, counter) > 0: result = true
 
@@ -157,7 +159,7 @@ proc countersAreDead(m: HookLoopMatcher; loop, routine: Cursor): bool =
   for counter in m.counters:
     if mentions(routine, counter) != mentions(loop, counter): result = false
 
-proc isDeadHookLoop*(lifter: ref LiftingCtx; typeCache: var TypeCache;
+proc isDeadHookLoop*(lifter: var LiftingCtx; typeCache: var TypeCache;
                      n, routine: Cursor): bool =
   ## Whether the statement `n` is a loop that only runs trivial hooks. If so its
   ## exit label is the next statement and the loop is the only one to jump to it.
@@ -169,12 +171,12 @@ proc isDeadHookLoop*(lifter: ref LiftingCtx; typeCache: var TypeCache;
     let scope = n.childCursor
     if lab.hasMore and lab.stmtKind == LabS and scope.stmtKind == ScopeS:
       let label = lab.childCursor.symId
-      var m = HookLoopMatcher(lifter: lifter)
+      var m = HookLoopMatcher(counters: @[], hooks: 0)
       var stmts = scope
       var i = 0
       stmts.loopInto:
         case i
-        of 0: result = matchGuard(m, typeCache, stmts, label)
+        of 0: result = matchGuard(m, lifter, typeCache, stmts, label)
         of 1: result = result and stmts.stmtKind == ContinueS
         else: result = false
         inc i
