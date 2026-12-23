@@ -2423,7 +2423,12 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
         n = beginRead(procTypeBuf)
       elif s.kind == ModuleY:
         if AllowModuleSym notin flags:
-          c.buildErr dest, readonlyCursorAt(dest, start).info, "module symbol '" & pool.symString(s.name) & "' not allowed in this context"
+          # A module is not a value: the error takes the place of the symbol.
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          c.buildErr dest, info, "module symbol '" & pool.symBasename(s.name) & "' not allowed in this context"
+          it.typ = c.types.autoType
+          return
       else:
         assert false, "not implemented"
       it.typ = n
@@ -2520,7 +2525,7 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
   let dotLhsOrig = dot.n
   var dotLhsBuf = createTokenBuf(4)
   var dotLhs = Item(n: dot.n, typ: c.types.autoType)
-  semExpr c, dotLhsBuf, dotLhs, {KeepMagics}
+  semExpr c, dotLhsBuf, dotLhs, {KeepMagics, AllowModuleSym}
   dot.n = dotLhs.n
   dotLhs.n = cursorAt(dotLhsBuf, 0)
   let fieldName = takeIdent(dot.n)
@@ -2547,6 +2552,10 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
     dest.addParRi(it.n.endInfo)
     it.n = asgnStart; skip it.n
     producesVoid c, dest, info, it.typ
+  elif dotLhsModuleSym(dotLhs) != SymId(0):
+    c.buildErr dest, dotInfo, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
+    it.n = asgnStart; skip it.n
+    it.typ = c.types.autoType
   else:
     # generate call to `field=`:
     var callBuf = createTokenBuf(16)

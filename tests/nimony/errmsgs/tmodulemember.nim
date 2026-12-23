@@ -9,3 +9,4 @@ proc localOnly(): int = 42
 discard mm.nosuchproc()
 discard mm.nosuchvalue
 discard mm.localOnly()
+mm.nosuchvar = 1
