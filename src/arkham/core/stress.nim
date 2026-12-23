@@ -92,31 +92,6 @@ when StressEnabled:
 else:
   const stressLateMoves* = false
 
-when StressEnabled:
-  let stressHostile* = getEnv("ARKHAM_STRESS_HOSTILE").strip == "1"
-    ## `ARKHAM_STRESS_HOSTILE=1`: the emitter gets only the registers that are its
-    ## own however many values are live: the bridges (r10 and r11 on x86-64), what the
-    ## planner reserved for it, and on x86-64 xmm8, xmm9, xmm15. Shrinking the pools does
-    ## not do that: a register withheld from the LOCALS is one the emitter then finds
-    ## idle, so a step that needs a third one passes in every small fixture and dies
-    ## in the first program with twelve values live.
-else:
-  const stressHostile* = false
-
-when StressEnabled:
-  proc readAbandon(): int =
-    let s = getEnv("ARKHAM_STRESS_REPLAN").strip
-    result = if s.len == 0: -1 else: parseInt(s)
-
-  let stressAbandon* = readAbandon()
-    ## `ARKHAM_STRESS_REPLAN=N`: every proc is emitted twice. The first attempt is
-    ## abandoned after `N` statements (0: at its end), as if it had run out, and the
-    ## second withholds nothing. The output has to be the same as without the switch,
-    ## byte for byte, so whatever an abandoned attempt leaves behind shows up in the
-    ## whole corpus and not only in the few procs that run out.
-else:
-  const stressAbandon* = -1
-
 proc stressActive(): bool {.inline.} =
   when StressEnabled: stressKeep > 0
   else: false

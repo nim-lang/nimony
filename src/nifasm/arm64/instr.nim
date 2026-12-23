@@ -547,9 +547,9 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
   ## `(stmts …)` child is slot k's branch body; the bodies are emitted
   ## back-to-back and NOP-padded to the measured uniform slot size N:
   ##     adr  T, slots
-  ##     movz X17, #N
-  ##     mul  X17, S, X17
-  ##     add  T, T, X17
+  ##     movz X16, #N
+  ##     mul  X16, S, X16
+  ##     add  T, T, X16
   ##     br   T
   ## so the dispatch is pure arithmetic, no lookup table and no memory load.
   ## Every body must end in a terminating jump (arkham emits `b lEnd`), so the
@@ -569,9 +569,9 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
     let slotsLab = ctx.buf.createLabel()
     arm64.emitAdr(ctx.buf, baseOp.reg, slotsLab)
     let movzAt = ctx.buf.data.len
-    arm64.emitMovz(ctx.buf.data, arm64.X17, 0)         # N patched below
-    arm64.emitMul(ctx.buf.data, arm64.X17, selOp.reg, arm64.X17)
-    arm64.emitAdd(ctx.buf.data, baseOp.reg, baseOp.reg, arm64.X17)
+    arm64.emitMovz(ctx.buf.data, arm64.X16, 0)         # N patched below
+    arm64.emitMul(ctx.buf.data, arm64.X16, selOp.reg, arm64.X16)
+    arm64.emitAdd(ctx.buf.data, baseOp.reg, baseOp.reg, arm64.X16)
     arm64.emitBr(ctx.buf.data, baseOp.reg)
     ctx.clobberedA64.excl(selOp.reg)                   # both are freshly written here
     ctx.clobberedA64.excl(baseOp.reg)
@@ -607,7 +607,7 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
     # rebased ──
     ctx.padSlotsUniform(bounds, slotSize, 0xD503201F'u32)   # NOP
     # patch the measured slot size into the movz (movzAt precedes the region)
-    arm64.patchMovz(ctx.buf.data, movzAt, arm64.X17, uint16(slotSize))
+    arm64.patchMovz(ctx.buf.data, movzAt, arm64.X16, uint16(slotSize))
     ctx.buf.fixedRanges.add (slotsStart, slotsStart + bounds.len * slotSize)
 
 proc genInstA64(n: var Cursor; ctx: var GenContext) =
@@ -772,8 +772,8 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         else:
           var base = m.base
           if m.offset != 0:
-            emitAddOffsetA64(ctx, arm64.X17, base, m.offset, arm64.X17)
-            base = arm64.X17
+            emitAddOffsetA64(ctx, arm64.X16, base, m.offset, arm64.X16)
+            base = arm64.X16
           arm64.emitLoadStoreReg(ctx.buf.data, op.reg, base, m.index, size, opc, m.shift)
       else:
         let (size, opc) = memWidthOpc(dest.typ, isLoad = false)
@@ -797,8 +797,8 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         else:
           var base = m.base
           if m.offset != 0:
-            emitAddOffsetA64(ctx, arm64.X17, base, m.offset, arm64.X17)
-            base = arm64.X17
+            emitAddOffsetA64(ctx, arm64.X16, base, m.offset, arm64.X16)
+            base = arm64.X16
           arm64.emitLoadStoreReg(ctx.buf.data, dest.reg, base, m.index, size, opc, m.shift)
       elif op.kind == okMem:
         let (size, opc) = memWidthOpc(op.typ, isLoad = true)

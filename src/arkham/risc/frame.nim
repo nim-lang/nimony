@@ -481,7 +481,7 @@ proc emitStackParamLoads*(g: var CodeGen; decl: Cursor) =
         else:
           raiseAssert "arkham risc: stack-passed float parameter home " & $loc.kind &
                       ": " & g.spelling(nm)
-        g.dropFBridge(f)
+        g.dropFBridge()
         continue
       if g.isWideType(typeCur):
         # A stack-passed 64-bit parameter: eight bytes of the incoming area into

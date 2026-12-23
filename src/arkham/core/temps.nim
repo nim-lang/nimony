@@ -24,7 +24,6 @@ import std / tables   # `-d:arkhamHomeAudit` walks `plan.symPos`; the rest of th
 import nifcore
 import asmslots, machinedesc, planner
 import regbind, context
-from stress import stressHostile
 
 
 # ── emit-time temp allocation (step-3 merged value core) ─────────────────────
@@ -61,14 +60,6 @@ when not defined(arkhamNoNarrowHomes):
     false
 else:
   proc nhRegAllowed*(r: Reg; isHome: bool): bool {.inline.} = not isHome
-
-proc guaranteedReg*(g: CodeGen; r: Reg): bool {.inline.} =
-  ## Is `r` the emitter's however many values are live? Always answers yes outside
-  ## the hostile stress mode, which confines the emitter to these.
-  not stressHostile or r in g.plan.survivors or r in g.plan.withheld or
-    r == g.md.stagingBridgeReg or r in g.md.bridgeRegs or
-    # r10. A RISC target homes locals in its temp pool, so there is no promise there.
-    (g.md.arch == X86 and r in g.md.intTempRegs)
 
 proc regFreeForTemp*(g: var CodeGen; r: Reg): bool =
   ## May the merged emitter hand `r` out as an expression temp right now? Not
@@ -221,13 +212,11 @@ proc pickTempReg*(g: var CodeGen; avoid: set[Reg] = {}): Reg =
   ## the backend's produce-into path), keeping temp allocation total exactly
   ## like the old `reserveTmp` fallback.
   ##
-  ## Because of that fallback it never draws `plan.withheld`.
-  ##
   ## `avoid`: registers the caller knows are spoken for although nothing is bound
   ## to them yet — a call's argument registers while its arguments are still being
   ## marshalled (`takeParked`). MODEL: `ParkRegs` in proofs/call_marshal.tla (`Bug = "noAvoid"`).
   forEachVolatileTempCand(g, r):
-    if r notin avoid and g.guaranteedReg(r) and regFreeForTemp(g, r):
+    if r notin avoid and regFreeForTemp(g, r):
       when defined(arkhamTempDbg): inc tempVolatileHits
       return r
   when defined(arkhamTempDbg):
@@ -242,8 +231,7 @@ proc pickTempReg*(g: var CodeGen; avoid: set[Reg] = {}): Reg =
       elif g.regHoldsHome(r): inc tempRefusals[4]
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if r notin avoid and r notin g.plan.withheld and g.guaranteedReg(r) and
-       regFreeForTemp(g, r):
+    if r notin avoid and regFreeForTemp(g, r):
       g.plan.usedCallee.incl r
       return r
   NoReg
@@ -254,10 +242,10 @@ proc tempPoolDry*(g: var CodeGen): bool =
   ## a register we then decline to take). For callers that can serve a value from
   ## its existing home and only want a temp when one is genuinely free.
   forEachVolatileTempCand(g, r):
-    if g.guaranteedReg(r) and regFreeForTemp(g, r): return false
+    if regFreeForTemp(g, r): return false
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if r notin g.plan.withheld and g.guaranteedReg(r) and regFreeForTemp(g, r): return false
+    if regFreeForTemp(g, r): return false
   true
 
 proc fregFreeForTemp(g: var CodeGen; f: FReg): bool =
@@ -271,28 +259,25 @@ proc pickFTempReg*(g: var CodeGen): FReg =
   ## callee-saved float pool (empty on x86-64 SysV).
   for i in 0 ..< g.md.floatTempRegs.len:
     let f = g.md.floatTempRegs[i]
-    if f notin g.plan.withheldF and not (stressHostile and g.md.arch != X86) and
-       g.fregFreeForTemp(f):
+    if g.fregFreeForTemp(f):
       if f in g.md.floatCalleeSavedSet: g.plan.usedCalleeF.incl f
       return f
   # A local's register that homes none in this proc. Not an argument register: a
   # call in flight marshals into those.
   for i in countdown(g.md.floatLocalTempRegs.len - 1, 0):
     let f = g.md.floatLocalTempRegs[i]
-    if f notin g.md.floatArgRegs and not stressHostile and g.fregFreeForTemp(f): return f
+    if f notin g.md.floatArgRegs and g.fregFreeForTemp(f): return f
   NoFReg
 
-proc pickHeldReg*(g: var CodeGen; canSpill = false): Reg =
+proc pickHeldReg*(g: var CodeGen): Reg =
   ## A SURVIVOR scratch: must outlive a call, so callee-saved only. `NoReg`
   ## when the callee-saved file is fully live — the caller either spills the
   ## (re-derivable) value to a `heldN.0` slot or fails loudly; demoting a local
   ## mid-emission is impossible in the merged core (its uses are already
-  ## emitted), and the corpus needed that demotion exactly once. `canSpill`: the
-  ## caller has that slot to fall back to, so `plan.withheld` is not for it.
+  ## emitted), and the corpus needed that demotion exactly once.
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if (not canSpill or r notin g.plan.withheld) and g.guaranteedReg(r) and
-       regFreeForTemp(g, r):
+    if regFreeForTemp(g, r):
       g.plan.usedCallee.incl r
       return r
   NoReg

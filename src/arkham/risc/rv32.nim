@@ -66,7 +66,7 @@ proc emitAtomicRmw(g: var CodeGen; dst, p, v: Reg; opTag: RiscInst;
   g.emLab(lDone)
   g.movReg(dst, if returnNew: neu else: old)
 
-proc emitAtomicCas(g: var CodeGen; ret, p: Reg; ep: Location; d: Reg) =
+proc emitAtomicCas(g: var CodeGen; ret, p, ep, d: Reg) =
   ## Compare-and-exchange. `ep` points at the EXPECTED value and the failure path
   ## must publish what was actually there — that is the protocol, not a detail:
   ## the caller retries against the value it now holds.
@@ -81,10 +81,9 @@ proc emitAtomicCas(g: var CodeGen; ret, p: Reg; ep: Location; d: Reg) =
   let lSucc = g.freshLabel()
   let lFail = g.freshLabel()
   let lDone = g.freshLabel()
-  if ep.kind != InReg: g.emScalarLoad(exp, ep.name)
   g.ab.tree MovA64:
     g.emReg exp
-    g.ab.tree MemX: (g.emReg(if ep.kind == InReg: ep.r else: exp); g.ab.intLit 0)
+    g.ab.tree MemX: (g.emReg ep; g.ab.intLit 0)
   g.emitLoop:
     g.ab.tree LrwRv: (g.emReg old; g.emReg p)
     g.ab.tree CmpA64: (g.emReg old; g.emReg exp)
@@ -96,9 +95,8 @@ proc emitAtomicCas(g: var CodeGen; ret, p: Reg; ep: Location; d: Reg) =
   g.movImm(ret, 1)
   g.emBr(BA64, lDone)
   g.emLab(lFail)
-  if ep.kind != InReg: g.emScalarLoad(st, ep.name)
   g.ab.tree MovA64:
-    g.ab.tree MemX: (g.emReg(if ep.kind == InReg: ep.r else: st); g.ab.intLit 0)
+    g.ab.tree MemX: (g.emReg ep; g.ab.intLit 0)
     g.emReg old
   g.movImm(ret, 0)
   g.emLab(lDone)
@@ -155,7 +153,7 @@ proc emitAtomic*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
   of AtomicSubFetchOp:
     g.emitAtomicRmw(res.r, p, g.instrOperandReg(argCurs[1]), SubA64, false, true)
   of AtomicCompareExchangeOp:
-    g.emitAtomicCas(res.r, p, g.instrOperandLoc(argCurs[1]),
+    g.emitAtomicCas(res.r, p, g.instrOperandReg(argCurs[1]),
                     g.instrOperandReg(argCurs[2]))
   else:
     lengError c, "`" & IntrinsicNames[op] & "` has no RV32 lowering — " &

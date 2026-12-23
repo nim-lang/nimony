@@ -151,14 +151,6 @@ type
                                       ## `locationOfSym`), so undoing a local's register is a
                                       ## single-point rewrite that every use sees — no scattered
                                       ## snapshots to reconcile.
-    survivors*: set[Reg]               ## the callee-saved register kept from the locals of a
-                                       ## proc that calls, for the emitter's survivor scratch
-    withheld*: set[Reg]                ## callee-saved registers kept from the locals because
-                                       ## the emitter ran out without them. Only for a step
-                                       ## with NO other answer: whoever can use a spill slot
-                                       ## instead must, or a deep enough expression would
-                                       ## take any number of them
-    withheldF*: set[FReg]              ## the SIMD twin (`MachineDesc.floatReserve`)
     usedCallee*: set[Reg]             ## callee-saved GPRs to save in prologue
     gpReg*: Reg                       ## AArch64 data-base register (`(gpbase …)`), or
                                       ## NoReg: a callee-saved GPR the plan left over,
@@ -874,7 +866,7 @@ proc initHasCallImpl(n: var Cursor; memCallees: Table[SymId, IntrinsicOp]): bool
   ## Advances `n` past the subtree; true iff it contains a call anywhere — a
   ## block-memory row included (an inline call, see the analyser).
   if n.kind == TagLit:
-    if n.exprKind == CallC or isMemInstr(n, memCallees) or callsDivider(n): return true
+    if n.exprKind == CallC or isMemInstr(n, memCallees): return true
     n.into:
       while n.hasMore:
         if initHasCallImpl(n, memCallees): return true    # each recursion consumes one child
@@ -1632,7 +1624,6 @@ proc planDonations(b: var Builder; an: ProcAnalysis) =
 proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
                    prog: var Program; md, entryMd: MachineDesc; tc: TypeCtx;
                    presealed: set[Reg] = {};
-                   reserve = 0;
                    nrvo: tuple[sym: SymId; reg: Reg] = (NoSymId, NoReg)): Plan =
   ## Allocate storage for the params and locals of `procDecl` in a SINGLE walk
   ## over the tree (the decl-only pre-pass of the fused value core; expression
@@ -1741,20 +1732,9 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
     # Only for a proc that CALLS: a survivor is by definition a value that must cross
     # a call, so a leaf proc can never need one, and leaves are where the register
     # budget is tightest.
-    #
-    # `reserve` more of the same, for a proc the emitter could not serve with that
-    # (`driver.genProc` plans such a proc again).
-    for i in 1 .. reserve + ord(an.hasCall):
+    if an.hasCall:
       for r in b.md.intCalleeSaved:
-        if r in b.freeCallee and r notin b.plan.sealed:
-          b.freeCallee.excl r
-          if i > reserve: b.plan.survivors.incl r
-          else: b.plan.withheld.incl r
-          break
-    if reserve > 0 and b.md.arch != X86:
-      for f in b.md.floatReserve:
-        b.freeVolF.excl f
-        b.plan.withheldF.incl f
+        if r in b.freeCallee and r notin b.plan.sealed: (b.freeCallee.excl r; break)
     allocParams(b, n, an.hasCall)            # advances n past params → return type
     skip n                                    # return type
     skip n                                    # pragmas

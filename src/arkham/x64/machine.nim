@@ -89,8 +89,6 @@ let
                                      # a genuine 6th callee-saved home — but only reached
                                      # under full pressure, so the 5 ABI-conventional homes
                                      # keep their familiar assignments.
-    withheldBound: 3,                # with r10 and r11: an address (base, index, stride
-                                     # scratch), the value and one of the enclosing step
     floatTempRegs: @[F8, F9],        # Never a local's home, like r10: with the bridge F15
                                      # (FloatStagingBridge, the SIMD twin of r11) a vector
                                      # row always finds a result and two scratches.
@@ -179,8 +177,6 @@ let
     stagingBridgeReg: R11,
     intLocalTempRegs: @[RDI, RSI, R8, R9],
     intCalleeSaved: @[RBX, R12, R13, R14, R15, RBP],
-    withheldBound: 3,                # with r10 and r11: an address (base, index, stride
-                                     # scratch), the value and one of the enclosing step
     floatTempRegs: @[F8, F9],
     floatLocalTempRegs: @[F2, F3, F4, F5, F14, F13, F12, F11, F10],
                                      # Win64: xmm0-3 args, xmm4-5 volatile

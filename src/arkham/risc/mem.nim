@@ -32,12 +32,31 @@ proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg): Reg   # defin
 
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false)
 
-proc tryTakeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg): Reg =
+proc tryTakeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg;
+                   lastResort = false): Reg =
   ## `takeBridge` for a caller that HAS another answer when every bridge is
-  ## already staging: reports exhaustion as `NoReg`.
+  ## already staging: reports exhaustion as `NoReg` instead of asserting.
+  ##
+  ## I2 is enforced HERE, the one choke point every bridge take goes through, and
+  ## it is checked BEFORE the search rather than after it fails: a step that
+  ## exceeds its declaration is wrong even on a machine roomy enough to have
+  ## satisfied it, and that is precisely the bug a fixed reservation hides until
+  ## some unrelated target or stress level runs out.
+  ## `lastResort` says the caller has already tried everything else it has — a
+  ## pool register, a callee-saved survivor — and this take is the difference
+  ## between emitting and failing. That is NOT the quiet overrun the cap exists to
+  ## catch, so it is counted rather than asserted: a step that exhausts its
+  ## alternatives and says so is behaving correctly, and refusing it here would
+  ## trade a budget overrun for a hard out-of-registers, which is strictly worse.
+  ## `lastResortBridges` is what makes the escape visible instead of silent.
+  when BridgeCheck:
+    if not g.bridgeTakeAllowed():
+      if lastResort: inc lastResortTakes
+      else: bridgeOverDeclared(g)
   for r in g.bridgeRegs:
     if r != avoid and not g.rb.isBoundTemp(r) and r notin g.pickedRegs:
       g.bindTemp(r, typ)
+      if lastResort: g.lastResortBridges.incl r
       when defined(arkhamBridgeDbg): g.dbgNoteBridges(r)
       return r
   NoReg
@@ -47,15 +66,15 @@ proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg): Reg =
   ## Cortex-M). Bound to a typed name so `emReg` emits a checked symbol and a
   ## typed memory base type-checks. Released by `dropBridge`.
   ##
-  ## The reserved set covers a step on its own. A step inside another one can find all
-  ## of it taken; then any register without a live value does, and if there is none the
-  ## proc is planned again (`outOfRegs`).
+  ## Three nest — an address, an index and the word passing between them, which is
+  ## the deepest of the enumerated shapes (design.md, "How many registers the
+  ## emitter actually needs"). A fourth asserts, and that assert is a statement
+  ## about the RESERVATION being too small for a shape nobody enumerated, not
+  ## about the allocator having been unlucky: none of these registers is ever
+  ## assigned to anything else.
   result = g.tryTakeBridge(typ, avoid)
   if result == NoReg:
-    result = g.pickUnboundReg(avoid, must = true)
-    if result == NoReg: result = g.outOfRegs("a scratch bridge", avoid)
-    g.pickedRegs.incl result
-    g.bindTemp(result, typ)
+    raiseAssert "arkham arm: every scratch bridge in use in proc " & g.curProcName
 
 proc placeImmTyped*(g: var CodeGen; dest: Reg; loc: Location; typeCur: Cursor) =
   ## `placeImm` for a `dest` bound with `typeCur`'s slot. When that slot is a POINTER
@@ -102,11 +121,14 @@ proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
     else:
       r = g.tryTakeBridge()
     if r == NoReg:
+      if recycle == NoReg:
+        raiseAssert "arkham a64n: no stride scratch for the indexed access in proc " &
+                    g.curProcName
       # nifasm ALLOWS `scratch == index`: it stages the stride constant in its own
-      # reserved x17, so `scratch = idx*stride` reads the index in the very
+      # reserved x16, so `scratch = idx*stride` reads the index in the very
       # instruction that overwrites it. Only `scratch == base` is rejected there
       # (that one would destroy the base before `add scratch, base, scratch`).
-      r = if recycle == NoReg: g.takeBridge() else: recycle
+      r = recycle
       g.lvalStrideOnBridge.excl atPos   # no bridge of its own to release
     g.plan.aux[atPos] = ExprAux(scratch: @[r])
   else:
@@ -132,8 +154,8 @@ proc freeExpr*(g: var CodeGen; c: Cursor) =
 proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
   ## Release scratch an lvalue's embedded value used (a reloaded base/index), AFTER
   ## the consuming `(mem …)`/`(lea …)` instruction.
-  let pos = g.posOf(c)
-  if c.kind == Symbol or g.lvalAddrSlot.hasKey(pos):
+  if c.kind == Symbol:
+    let pos = g.posOf(c)
     if g.lvalGlobBase.hasKey(pos):
       if pos in g.lateBaseBorrowedAt:
         g.lateBaseBorrowedAt.excl pos     # the caller's register; the caller releases it
@@ -310,9 +332,7 @@ proc getExpr*(g: var CodeGen; n: var Cursor; held: bool; what: string) =
   ## speaks positions, and `emitLvalWalk` — which calls it — is already a pure
   ## pick-and-record pass with no emission in it.
   let pos = g.posOf(n)
-  # (In a proc that ran out the value waits in a slot, see `evalLvalParts`.)
-  var d = if held: g.takeHeld(what, canSpill = g.plan.withheld != {})
-          else: needsReg(ScalarSlot)
+  var d = if held: g.takeHeld(what) else: needsReg(ScalarSlot)
   g.resolveLvalVal(n, d)
   g.plan.planAtEmitTime(pos, d)
   skip n
@@ -407,9 +427,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")                          # I1 + I2
   var n = c
-  # A global's address may not wait in the unreserved destination while
-  # `evalLvalParts` computes the parts.
-  g.emitLvalWalk(n, if g.plan.withheld != {} and not isStore: dontCare else: globBase, isStore)
+  g.emitLvalWalk(n, globBase, isStore)
 
 proc retypeBinDest*(g: var CodeGen; rD: Reg; resTypeC: Cursor;
                    inheritedOperand: bool) =
@@ -514,8 +532,11 @@ proc takeWideRegs*(g: var CodeGen; n: int; what: string): seq[Reg] =
   ## worth finding: it only shows up on the 64-bit-on-32-bit corpus, which is the
   ## `cortex-m 64` pass that needs `qemu-system-arm` to run.
   g.bridgeRaise(bdTwoInRegs, "a 64-bit lowering juggling register pairs")
-  # The cascade is PREFERENCE, not restriction: bridge while one is still left, then a
-  # survivor, then the last bridge after all, and whatever `takeBridge` finds.
+  # The cascade is PREFERENCE, not restriction: declining the last bridge must
+  # never turn into a failure. Bridge while one is still left, then a survivor,
+  # then the last bridge after all, and only then the loud `takeHeld`. Written the
+  # short way — decline, then `takeHeld` — it traded a budget overrun for a hard
+  # out-of-registers in `setit.0` of `at_scratch_deref_base`, which is worse.
   result = @[]
   for _ in 0 ..< n:
     var r = NoReg
@@ -528,7 +549,10 @@ proc takeWideRegs*(g: var CodeGen; n: int; what: string): seq[Reg] =
         g.bindTemp(r, ScalarSlot)
     if r == NoReg:
       # The last one, after a pool register and a survivor both came up empty.
-      r = g.takeBridge(ScalarSlot)
+      r = g.tryTakeBridge(ScalarSlot, lastResort = true)
+    if r == NoReg:
+      r = g.takeHeld(what).r              # fails loudly, as it always did
+      g.bindTemp(r, ScalarSlot)
     result.add r
 
 proc wideArgTruncated*(g: var CodeGen; slotName: SymId; dest: Reg) =

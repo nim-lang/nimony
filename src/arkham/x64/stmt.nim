@@ -25,7 +25,6 @@ import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, constdata,
                     mirrors, select, exprpred, casejmp]
 import machine as machine_x64
-import "../core/replan"
 import emit, mem, aggr, value, frame
 
 include compat2   # getOrQuit on host Nim
@@ -309,8 +308,6 @@ let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return                 # an empty statement (e.g. `(stmts .)`)
-  g.abandonStep()
-  if g.ranDry: return                           # the proc is planned again (`outOfRegs`)
   if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # `flags` is OUR tail position; children get whatever `listFlags`/`armFlags` says
   # travels to them, which for every nested compound is nothing at all — so a
@@ -1001,8 +998,6 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   ## shared signature / frame / param-settling / scope machinery; only the value
   ## core (`genStmt`/`emitValue`) differs.
   ##
-  ## With `g.ranDry` set afterwards nothing was emitted: see `outOfRegs`.
-  ##
   ## Body-buffer model (chibicc's trick): the BODY is emitted into a side buffer
   ## first; the prologue — whose shape (callee-saved pushes, alignment pad, the
   ## `(s)` region `sub`) is only final once the body is known — is written after
@@ -1073,8 +1068,6 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   if info.isEntry and not g.prog.entryReturns:
     g.emProcessExit(immLoc(0, ScalarSlot))    # fell off the end of `main` ⇒ exit(0)
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
-  g.abandonBody()
-  if g.ranDry: return                     # nothing reached the main buffer
   when defined(arkhamHomeDbg):
     var inReg = 0
     for pos in g.plan.symPos.values:

@@ -45,22 +45,6 @@ proc isFoldableLeaf*(g: var CodeGen; n: Cursor): bool =
   of Symbol: g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n)).kind in {InReg, NamedStack}
   else: false
 
-proc hasRegIndex*(c: Cursor): bool =
-  ## Does forming the address of the lvalue `c` take an index register?
-  result = false
-  var c = c
-  while c.kind == TagLit:
-    case c.exprKind
-    of AtC, PatC:
-      var idx = c
-      inc idx; skip idx
-      if idx.kind notin {IntLit, UIntLit}: return true
-      if c.exprKind == PatC: return false
-      inc c
-    of DotC: inc c
-    of BaseobjC: (inc c; skip c; skip c)
-    else: return false
-
 proc symInReg*(g: var CodeGen; n: Cursor; reg: Reg): bool {.inline.} =
   ## Is `n` a symbol homed in `reg`? (Forbids a Sethi–Ullman swap whose
   ## rhs-into-dest evaluation would clobber a lhs homed in dest.)
@@ -167,7 +151,7 @@ proc subtreeHasCall*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
   if n.kind != TagLit: return false
   if n.exprKind == CallC: return true
   # a block-memory row (`zeroMemIns` …): an inline call (see the analyser)
-  if isMemInstr(n, memCallees) or callsDivider(n): return true
+  if isMemInstr(n, memCallees): return true
   var cc = n
   cc.into:
     while cc.hasMore:

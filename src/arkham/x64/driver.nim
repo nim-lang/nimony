@@ -18,10 +18,9 @@ import std / [tables, sets]
 import std / envvars
 import nifcore, nifcdecl, lengaa
 import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
-                    stress, context, diag, typeutil, constdata,
+                    context, diag, typeutil, constdata,
                     regbind]
 import machine as machine_x64
-import "../core/replan"
 import emit, value, frame, stmt, asmproc
 import "../core" / lengcheck
 import asmproc
@@ -103,8 +102,7 @@ proc setInterrupt(g: var CodeGen; info: ProcInfo) =
               "`{.assembler.}` must be `{.naked.}`: its body saves what it uses " &
               "and ends in `iretq` itself", lengInfo(info.decl)
 
-proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
-  ## `genProc` with `reserve` callee-saved registers withheld from the locals.
+proc genProc(g: var CodeGen; info: ProcInfo) =
   g.setEntryAbi(info.decl, info.isNaked)
   g.setInterrupt(info)
   if info.isAsm:
@@ -132,7 +130,6 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
                        noReturnCallees = g.noReturnProcs,
                        memCallees = g.prog.memIntrinsics,
                        facts = g.prog.facts)
-  g.stackSlots.clear()
   g.varType.clear()                           # reuse the backing storage across procs
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
@@ -184,7 +181,7 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
                    not nrvoDisabled: nrvoLocal(info.decl)
                 else: NoSymId
   g.plan = allocateProc(g.buf[], info.decl, an, g.prog, x64MachineA, g.entryMd,
-                        g.typeCtx, preseal, reserve, nrvo = (nrvoSym, RBX))
+                        g.typeCtx, preseal, nrvo = (nrvoSym, RBX))
   g.curProcName = g.spelling(info.asmName)
   # Can an address into THIS frame exist at all? Only a stack-homed symbol has one —
   # a spilled scalar, an aggregate, an address-taken local (`AddrTaken` spills by
@@ -253,7 +250,7 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   g.rb.resetProc(); g.aliasToDecl.clear()
   g.argResidentParams.setLen 0; g.argResidentFlushed = false
   g.postDivergeBinds.setLen 0; g.nameBindTyp.clear()
-  g.savedHomes.clear(); g.lvalGlobBase.clear(); g.lvalPartsDone.clear(); g.lvalAddrSlot.clear(); g.stagingHeld = {}
+  g.savedHomes.clear()
   g.lvalStride.clear(); g.lvalStrideBorrowed.clear()
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)
@@ -263,21 +260,17 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
       stderr.writeLine "DBG emit proc " & g.spelling(pc.symId)
   when defined(arkhamBridgeDbg):
     tightCompositions = 0
+    lastResortTakes = 0
   g.emitProcBody(info, an.hasCall)
   when defined(arkhamBridgeDbg):
-    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " " & g.spelling(info.asmName)
+    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " lastResort=" &
+                     $lastResortTakes & " " & g.spelling(info.asmName)
   when defined(arkhamStagingDbg):
     stderr.writeLine "STAGING proc=" & g.spelling(info.asmName) & " peak=" & $g.stagingPeak &
       " leaked=" & $g.stagingLive.len & " at=" & g.stagingPeakWhat
     g.stagingPeak = 0
     g.stagingPeakWhat = ""
     g.stagingLive.setLen 0
-
-proc genProc(g: var CodeGen; info: ProcInfo) =
-  ## Emit a proc, however many of its values are live at once.
-  var attempts = initAttempts(g)
-  while g.next(attempts):
-    g.genProcReserving(info, attempts.reserve)
 
 proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
   ## `(gvar :name <type>)` — a zero-initialized `.bss` global (also `const`); any

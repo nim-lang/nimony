@@ -12,7 +12,6 @@ count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
 | `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
 | `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the never-homed `floatTempRegs` are sized for | `run_vector_rows_tlc.sh` | — |
-| `replan` | planning a proc again when it runs out of registers (`core/replan.nim`): the registers a step finds at any nesting on each target, the bounded number of attempts, and the rollback of module state | `run_replan_tlc.sh` | — |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s
@@ -20,7 +19,6 @@ count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 ./proofs/run_call_marshal_tlc.sh      # 14 rows: x64 + RISC + 8 injections + 4 probes, ~4 min
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
-./proofs/run_replan_tlc.sh            # 15 rows: 4 targets, each also one short, 6 injections, ~5 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
 ```
 
@@ -371,39 +369,6 @@ the test suite only. Not modelled: pinned destinations at the root, the
 same-symbol `x - x` / `x and x` shortcut (no reads), the call marshaller's
 argument moves (that is `call_marshal`), floats (never donated).
 
-## 5. `replan` — planning a proc again
-
-An emitter step that must have a register and finds none abandons the proc, which is
-planned and emitted again with one more callee-saved register withheld from the locals
-(`core/replan.nim`, design.md "Running out of registers"). A proc is modelled as a chain
-of nested steps. Each computes a value, evaluates the step nested in it and then takes
-its registers at once, from the bridges, the withheld registers and whatever the locals
-left idle.
-
-| property | says |
-|---|---|
-| `NeverRefused` | what the machine promises (`withheldBound`) is enough at any nesting |
-| `Termination` | every proc is finished after finitely many attempts |
-| `NoTrace` | an attempt starts from the module state the first one started from |
-| `Named` | every constant the code refers to is in the emitted rodata |
-
-The runner checks the four machines, and each with one register less, which has to fail:
-the bounds are exact. The injections are the rules of design.md left out one at a time
-(hold a value across a nested evaluation, address four dimensions in one step), an
-incomplete rollback (pool, labels) and an attempt that withholds nothing new.
-
-`Bug = "atomic"` was a real defect, found while the demands for this model were being
-written down. A compare-exchange took four registers besides its three scratch
-registers, and in a leaf proc that returns an object through a pointer Cortex-M has
-three. arkham refused such a proc.
-
-**What it does not show.** The demand of a step is an input. That a step of the emitter
-wants no more is tested by the hostile stress pass, not proved. SIMD registers are not
-modelled either, nor is the survivor scratch of a proc that calls: it is reserved only
-if a register is left after the withheld ones.
-
----
-
 ## Candidates for further models
 
 Recent miscompiles whose fix was a *protocol* rule rather than an encoding detail:
@@ -418,6 +383,7 @@ Recent miscompiles whose fix was a *protocol* rule rather than an encoding detai
 - the 13 remaining `takeHeld` sites — `call_marshal` covers the park; each of
   those holds a value across something else (a call, an index expression that
   calls) and needs its own demand modelled the same way;
-- the demand of each emitter step, which `replan` takes as an input: today that is
-  transcribed by hand and checked by the hostile stress pass;
+- the value core's spill tier under a starved pool: a computed call argument
+  parked at `ARKHAM_STRESS=2` on RV32 runs out of bridges inside its own
+  expression (`nested_at_read`) — a demand model for produce-into-memory;
 - a tlanif port of `call_marshal`.

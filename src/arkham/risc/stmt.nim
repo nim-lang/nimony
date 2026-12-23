@@ -19,7 +19,6 @@ import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     mirrors, select, casejmp]
 import machine_a64 as machine
 from machine_cortexm import nil
-import "../core/replan"
 import emit, mem, aggr, value, frame
 import runtime
 from cortexm import nil
@@ -127,7 +126,7 @@ proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
       g.emFReg(sd.dst.f, bits)
       g.emFReg(fT, bits)
       g.emFReg(sd.dst.f, bits)
-    g.dropFBridge(fT)
+    g.dropFBridge()
     return true
   let ct = cselTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   let rT = g.takeBridge(g.selectStagingSlot(sd))
@@ -172,8 +171,6 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return
-  g.abandonStep()
-  if g.ranDry: return                           # the proc is planned again (`outOfRegs`)
   if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # Tail position, as the x64 twin tracks it. `TailStmt` is "falls THROUGH to the
   # epilogue" and travels only to the last child of a straight-line `stmts`/`scope`;
@@ -458,10 +455,8 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           if g.retIsFloat:
             let fb = g.retFloatBits
             g.genStore(cc, fregLoc(g.md.floatRetReg, AsmSlot(cls: AFloat, size: fb div 8, align: fb div 8)))
-          elif g.retIsWide or g.isWideExpr(cc):
-            # 64-bit result: r0:r1, read raw. By the RESULT type: the literal of
-            # `(ret 1)` says nothing about its width.
-            g.wideRet(cc)
+          elif g.isWideExpr(cc):
+            g.wideRet(cc)                    # 64-bit result: r0:r1, read raw
           else:
             g.genStore(cc, regLoc(g.md.intRetReg, ScalarSlot))
         # A tail call has left the proc for good: no branch to the epilogue, and
@@ -586,8 +581,10 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
       if dst.kind == InReg:
         rD = dst.r
       else:
-        rD = g.pickUnboundReg(must = true)
-        if rD == NoReg: rD = g.outOfRegs("a keepovf destination")
+        rD = g.pickUnboundReg()
+        if rD == NoReg:
+          raiseAssert "arkham a64n: no register for the keepovf destination in proc " &
+                      g.curProcName
         g.pickedRegs.incl rD
         g.bindTemp(rD, ScalarSlot)
         spillDst = dst
@@ -610,13 +607,13 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         # is no division, no `INT64_MIN·-1` special case, and only the two bridges +
         # dest are ever live (no stack snapshot of `a`):
         #   unsigned: ovf ⟺ umulh(a,b) != 0
-        #   signed:   ovf ⟺ smulh(a,b) != (d asr wordBits-1)   (the low result's sign extension)
+        #   signed:   ovf ⟺ smulh(a,b) != (d asr 63)   (the low result's sign extension)
         g.movReg(rD, rA)                                    # d := a
         g.binReg(MulA64, rD, rB)                            # d := a * b (low 64)
         if g.ovfSigned:
           g.binReg(SmulhA64, rA, rB)                        # rA := high(a*b); `a` now dead
           g.movReg(rB, rD)                                  # rB := d
-          g.binImm(AsrA64, rB, wordBits() - 1)              # rB := the sign of d (expected high)
+          g.ab.splice ("(asr " & g.emOp(rB) & " 63)")             # rB := d asr 63 (expected high)
           g.binReg(EorA64, rA, rB)                          # rA := high ^ expected (0 ⟺ no ovf)
         else:
           g.binReg(UmulhA64, rA, rB)                        # rA := high(a*b) (0 ⟺ no ovf)
@@ -809,8 +806,6 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
       g.movImm(R8, LinuxA64ExitNr.int64)
       g.ab.tree SvcA64: g.ab.intLit 0
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
-  g.abandonBody()
-  if g.ranDry: return                     # nothing reached the main buffer
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.
   # `helperCalls` is only known now: the 64-bit divider is reached from an

@@ -50,12 +50,12 @@ const StagingCandidates* = [R11, RAX, RDI, RSI, RDX, RCX, R8, R9]
   ## a load through a materialized global base, an `(at …)` stride fold, an aggregate
   ## copy word between computed ends, a `casejmp` base, an atomic row that claims R11
   ## as its own `work` register, a chain of spilled pointer loads at ANY depth
-  ## (`tests/native/arkham/addr_chain_depth`).
+  ## (`tests/native/arkham/addr_chain_depth`). No step in the corpus wants three.
   ##
-  ## So everything past r11 and r10 is luck: an ABI volatile that happens to be free,
-  ## or the callee-saved backstop below. A step that has none calls `outOfRegs`, and
-  ## the proc is planned again with a register withheld from its locals (design.md,
-  ## "Running out of registers").
+  ## So the second one is luck — an ABI volatile that happens to be free, or the
+  ## callee-saved backstop below. Closing that gap needs a register taken from the
+  ## allocator, and on x86-64 there is none going spare: R9 was tried and is a live
+  ## PARAMETER home in any proc with six integer parameters.
 
 const FloatStagingBridge* = F15
   ## The reserved float staging bridge — kept out of `floatTempRegs` so it is always
@@ -611,15 +611,6 @@ proc regHoldsLiveLocal(g: var CodeGen; r: Reg): bool =
   ## (`RegMapping` rule 1) and the taker's own bind retires it.
   g.rb.isBound(r) and not g.rb.isBoundTemp(r) and not g.rb.isMirror(r)
 
-proc roleClash(g: CodeGen; r: Reg): bool =
-  ## Could an instruction of this proc overwrite `r` by its fixed role, while a step
-  ## around it holds `r`? The temp pool never offers such a register
-  ## (`forEachVolatileTempCand`). Staging does, because it is usually given back before
-  ## it matters; a proc that ran out has no slack for the cases where it is not.
-  g.plan.withheld != {} and
-    ((r == g.md.shiftCountReg and g.plan.shiftRegClobbered) or
-     (r in {g.md.divRemReg, g.md.intRetReg} and g.plan.divRegClobbered))
-
 proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
   ## The first non-sealed caller-saved GPR that is not the scratch pool (r10/r11,
   ## exhausted by the time we get here), not a live local/param home (a param may
@@ -649,17 +640,13 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
   # R11 bridge available for a deeper pick that has no alternative.
   for i in 0 ..< g.md.intTempRegs.len:
     let r = g.md.intTempRegs[i]
-    if r != avoid and g.guaranteedReg(r) and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
+    if r != avoid and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       g.releaseStaleName(r)
       return r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if r != avoid and g.guaranteedReg(r) and not g.roleClash(r) and
-       r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r != avoid and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
-      # not `pickedRegs`: reserved for a value that is not computed yet. The stride
-      # scratch of `a[i][j]` took the register `j` was about to be put in.
-      #
       # not `isBoundTemp`: a register holding a live scratch temp (`bindTemp`'d)
       # must not be handed out as staging — that would clobber the temp's value.
       #
@@ -674,11 +661,40 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
       return r
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if r != avoid and g.guaranteedReg(r) and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
+    if r != avoid and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
       g.plan.usedCallee.incl r                  # the prologue must now save it
       g.releaseStaleName(r)
       return r
   return NoReg
+
+proc stagingCapacity*(g: var CodeGen): int =
+  ## How many transients could be drawn AT THIS MOMENT: the ones already held plus
+  ## the candidates still free. Unlike the RISC targets, where the reservation is
+  ## fixed, x86-64's capacity is DYNAMIC — R11 is reserved outright and the ABI
+  ## volatiles are extra room when the allocator has not filled them. That is the
+  ## whole asymmetry design.md names, and it is why capacity and guarantee are two
+  ## numbers here and one there.
+  ## Mirrors `pickStagingScratch`'s three loops, and must keep mirroring them:
+  ## counting only `StagingCandidates` understates the answer, because that proc
+  ## also falls through to a FREE CALLEE-SAVED register — legal because the
+  ## body-buffer model finalizes the prologue after the body, so a register named
+  ## in `usedCallee` during emission still gets its push/pop. Leaving the backstop
+  ## out reported `addr_chain_depth` as having nowhere to go at `ARKHAM_STRESS=2`
+  ## when a take there would have succeeded.
+  result = card(g.stagingHeld)
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
+    if r notin g.stagingHeld and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
+      inc result
+  for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
+    if r notin g.stagingHeld and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+       not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
+       r notin g.rawHomeRegs:
+      inc result
+  for i in 0 ..< g.md.intCalleeSaved.len:
+    let r = g.md.intCalleeSaved[i]
+    if r notin g.stagingHeld and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r):
+      inc result
 
 proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
   ## How many distinct registers `pickStagingScratch` could hand out right now,
@@ -688,15 +704,15 @@ proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
   var free: set[Reg] = {}
   for i in 0 ..< g.md.intTempRegs.len:
     let r = g.md.intTempRegs[i]
-    if g.guaranteedReg(r) and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
+    if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if g.guaranteedReg(r) and r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
       free.incl r
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if g.guaranteedReg(r) and regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
+    if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
   result = card(free - exclude - g.plan.sealed)
 
 export bridges
@@ -707,7 +723,8 @@ template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
   ## x86-64 twin of the RISC template, answering `core/bridges` with THIS target's
   ## numbers: a dynamic capacity and a guarantee of one.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveStaging(), StagingGuaranteed)
+    bridgeScopePush(g, demand, what, g.liveStaging(), g.stagingCapacity(),
+                    StagingGuaranteed, g.heldStagingNames())
     try:
       body
     finally:
@@ -719,11 +736,18 @@ template bridgeStep*(g: var CodeGen; what: string; demand = bdTransient) =
   ## The implicit scope a recursive emit entry opens, `defer`-scoped to the rest
   ## of the proc because those procs return from many places.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveStaging(), StagingGuaranteed)
+    bridgeScopePush(g, demand, what, g.liveStaging(), g.stagingCapacity(),
+                    StagingGuaranteed, g.heldStagingNames())
     defer: bridgeScopePop(g, g.liveStaging(), g.heldStagingNames())
 
 proc bridgeRaise*(g: var CodeGen; demand: BridgeDemand; what: string) {.inline.} =
   bridges.bridgeRaise(g, demand, what, StagingGuaranteed)
+
+proc bridgeOverDeclared*(g: var CodeGen) {.noinline.} =
+  bridges.bridgeOverDeclared(g, g.liveStaging())
+
+proc bridgeTakeAllowed*(g: var CodeGen): bool {.inline.} =
+  bridges.bridgeTakeAllowed(g, g.liveStaging())
 
 proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
   ## Why every staging candidate was unavailable. "Out of registers" is otherwise
@@ -751,9 +775,7 @@ proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
     result.add "\n    " & $r & ": "
     if r == avoid: result.add "avoid"
-    elif g.plan.isSealed(r):
-      let nm = g.rb.boundName(r)
-      result.add (if nm == NoSymId: "sealed" else: "sealed (" & g.spelling(nm) & ")")
+    elif g.plan.isSealed(r): result.add "sealed (" & g.spelling(g.rb.boundName(r)) & ")"
     elif g.rb.isAccum(r): result.add "liveAccum"
     elif g.rb.isBoundTemp(r): result.add "boundTemp " & g.spelling(g.rb.boundName(r))
     elif g.regHoldsLiveLocal(r): result.add "live local " & g.spelling(g.rb.boundName(r))
@@ -769,23 +791,17 @@ proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
     elif g.regHoldsHome(r) or g.regHoldsLiveLocal(r): result.add "home"
     else: result.add "FREE (unreachable)"
 
-proc outOfRegs*(g: var CodeGen; what: string; avoid = NoReg): Reg =
-  ## No register is left for a step that cannot do without. The proc has too many
-  ## locals in registers, and only the allocator can change that: `genProc` drops
-  ## what was emitted and plans the proc again with one more register withheld. The
-  ## result is a placeholder that carries the current statement to its end.
-  ## MODEL: the `Retry` and `Refuse` actions of proofs/replan.tla.
-  if not g.canReplan:
-    raiseAssert "arkham x64: no register for " & what & " in proc " &
-                g.curProcName & g.stagingCensus(avoid)
-  g.ranDry = true
-  result = if avoid == R11: R10 else: R11
-
 proc pickStaging*(g: var CodeGen; what: string; avoid: Reg = NoReg): Reg =
   ## A transient compute register for a spill (see `pickStagingScratch`). Every
-  ## caller MUST `giveBack` the result.
+  ## caller MUST `giveBack` the result. NOT total: when the register file is
+  ## genuinely full this fails loudly rather than spilling somebody else's value
+  ## behind their back.
+  when BridgeCheck:
+    if not g.bridgeTakeAllowed(): bridgeOverDeclared(g)
   result = g.pickStagingScratch(avoid)
-  if result == NoReg: result = g.outOfRegs(what, avoid)
+  if result == NoReg:
+    raiseAssert "arkham x64: no staging register available for " & what &
+                " in proc " & g.curProcName & g.stagingCensus(avoid)
   g.stagingNote(result, what)
 
 proc regHoldsLiveFLoc(g: var CodeGen; f: FReg): bool =
@@ -808,7 +824,6 @@ proc pickFStaging*(g: var CodeGen; avoid: FReg = NoFReg): FReg =
   ## `NoFReg` when those are taken too (`holdFScratch` copes).
   if FloatStagingBridge != avoid and not g.rb.isSealedF(FloatStagingBridge):
     return FloatStagingBridge
-  if stressHostile: return NoFReg
   for i in 0 ..< g.md.floatArgRegs.len:
     let f = g.md.floatArgRegs[i]
     if f != avoid and not g.rb.isSealedF(f) and not g.regHoldsLiveFLoc(f):
@@ -854,7 +869,7 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
   ## merged core (its uses are already emitted), so exhaustion either spills
   ## the (re-derivable) survivor to a `heldN.0` slot (`canSpill` consumers
   ## re-derive at each use) or fails loudly.
-  let r = g.pickHeldReg(canSpill)
+  let r = g.pickHeldReg()
   if r != NoReg:
     g.pickedRegs.incl r
     return regLoc(r, ScalarSlot, isTemp = true)
@@ -862,7 +877,8 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
     let nm = g.mintSpillName("held")
     g.declSpillSlot(nm, AsmSlot(cls: AInt, size: 8, align: 8), isFloat = false)
     return namedStackLoc(nm, ScalarSlot, spillTemp = true)
-  result = regLoc(g.outOfRegs(what), ScalarSlot, isTemp = true)
+  raiseAssert "arkham x64n: out of registers for " & what &
+              " in proc " & g.curProcName & " (nothing to spill)"
 
 proc takeParked*(g: var CodeGen; avoid: set[Reg]; slot = ScalarSlot): Location =
   ## A PARK: where a value computed while a call's arguments are evaluated
@@ -889,7 +905,7 @@ proc takeParked*(g: var CodeGen; avoid: set[Reg]; slot = ScalarSlot): Location =
   ## is `Bug = "noAvoid"`, the bound rule `Bug = "noBound"`.
   var r = NoReg
   if not stressParkMemory:
-    r = g.pickHeldReg(canSpill = true)
+    r = g.pickHeldReg()
     if r == NoReg: r = g.pickTempReg(avoid)
   if r != NoReg:
     g.pickedRegs.incl r
@@ -2072,8 +2088,8 @@ proc emCallerSaveClose*(g: var CodeGen; w: CallerSaveWindow; dest: Location) =
 proc takeInstrReg*(g: var CodeGen; slot: AsmSlot): Location =
   ## A register an `(instr …)` operand or result MUST have (no memory form).
   ## Pools first; exhausted, draw from the emit-time STAGING set — an intrinsic
-  ## crosses no call, so a transient serves (reserved so a nested pick can't
-  ## reuse it). This is strictly better than
+  ## crosses no call, so a transient serves (sealed so a nested pick can't
+  ## reuse it; the consumer's `giveBack` unseals). This is strictly better than
   ## the old allocator's answer, which had to DEMOTE a local to memory here.
   let r = g.pickTempReg()
   if r != NoReg:
@@ -2083,11 +2099,11 @@ proc takeInstrReg*(g: var CodeGen; slot: AsmSlot): Location =
   # is a SEAL held by `emitInstr` (`atomicRegClaims`) rather than an `avoid`
   # argument: there can be two of them, and the seal also covers the nested
   # `pickStaging` calls inside `emitValue`, which an `avoid` here would not reach.
-  var s = g.pickStagingScratch()
-  if s == NoReg: s = g.outOfRegs("an intrinsic operand")
-  # Picked, not sealed: `freeVal` releases a pick. As a seal it outlived the value, and
-  # every intrinsic under pressure cost the rest of the proc a register.
-  g.pickedRegs.incl s
+  let s = g.pickStagingScratch()
+  if s == NoReg:
+    raiseAssert "arkham x64n: out of registers for an intrinsic operand in proc " &
+                g.curProcName & g.stagingCensus(NoReg)
+  g.plan.seal {s}
   result = regLoc(s, slot, isTemp = true)
 
 proc instrOperandInPlace*(g: var CodeGen; a: Cursor; avoid: set[Reg]): Location =
@@ -2214,10 +2230,6 @@ proc freeLvalTemps*(g: var CodeGen; c: Cursor) =
   ## `freeVal` is a no-op on a symbol's home (non-temp). The stride scratch /
   ## global-base staging are released by `unbindLvalTemps` (staging-managed).
   if c.kind != TagLit: return
-  let cpos = cursorToPosition(g.buf[], c)
-  if g.lvalAddrSlot.hasKey(cpos):                    # freed when the address was computed
-    g.lvalAddrSlot.del cpos
-    return
   case c.exprKind
   of DotC:
     var cc = c

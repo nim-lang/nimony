@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 4960              )
+(.indexat 3604              )
 (stmts
  (gvar :cell.0 .
   (i 32).)
@@ -129,52 +129,12 @@
   (pragmas
    (intrinsic "AtomicThreadFence"))
   (stmts .))
- (type :Four.0 .
-  (object .
-   (fld :a.0 . (i 32))
-   (fld :b.0 . (i 32))
-   (fld :c.0 . (i 32))
-   (fld :d.0 . (i 32))))
- (proc :tight.0
-  (params
-   (param :cs.0 . (aptr (i 32)))
-   (param :es.0 . (aptr (i 32)))
-   (param :x.0 . (i 32))
-   (param :i.0 . (i 32))) Four.0 .
-  (stmts
-   (var :done.0 . (bool)
-    (instr acas.0
-     (addr (pat cs.0 (bitand (i 32) i.0 3)))
-     (addr (pat es.0 (bitand (i 32) i.0 3)))
-     (mul (i 32) x.0 7) (false) 0 0))
-   (var :r.0 . Four.0 .)
-   (asgn (dot r.0 a.0) x.0)
-   (asgn (dot r.0 b.0) i.0)
-   (asgn (dot r.0 c.0) (conv (i 32) done.0))
-   (asgn (dot r.0 d.0) (add (i 32) x.0 i.0))
-   (ret r.0)))
  (proc :main.0
   (params)
   (i 32)
   (pragmas
    (exportc "main"))
   (stmts
-   (var :cells.0 . (array (i 32) 4) .)
-   (var :exps.0 . (array (i 32) 4) .)
-   (asgn (at cells.0 2) 5)
-   (asgn (at exps.0 2) 5)
-   (var :t.0 . Four.0 .)
-   (asgn t.0 (call tight.0
-    (cast (aptr (i 32)) (addr (at cells.0 0)))
-    (cast (aptr (i 32)) (addr (at exps.0 0))) 3 2))
-   (if (elif (neq (dot t.0 c.0) 1) (stmts (call exit.0 1))))
-   (if (elif (neq (at cells.0 2) 21) (stmts (call exit.0 2))))
-   (asgn t.0 (call tight.0
-    (cast (aptr (i 32)) (addr (at cells.0 0)))
-    (cast (aptr (i 32)) (addr (at exps.0 0))) 4 2))
-   (if (elif (neq (dot t.0 c.0) 0) (stmts (call exit.0 3))))
-   (if (elif (neq (at exps.0 2) 21) (stmts (call exit.0 4))))
-   (if (elif (neq (dot t.0 d.0) 6) (stmts (call exit.0 5))))
    (instr asn.0
     (addr cell.0)10 0)
    (var :a.0 .

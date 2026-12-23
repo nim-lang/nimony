@@ -184,11 +184,14 @@ proc takeInstrReg*(g: var CodeGen; slot: AsmSlot; atomic: bool): Location =
     g.pickedRegs.incl r
     return regLoc(r, slot, isTemp = true)
   if atomic:
-    var s = g.pickUnboundReg(must = true)
-    if s == NoReg: s = g.outOfRegs("an atomic intrinsic operand")
+    let s = g.pickUnboundReg()
+    if s == NoReg:
+      result = g.takeHeld("an atomic intrinsic operand")  # fails loudly
+      result.typ = slot                        # keep the precise type for the binding
+      return
     g.pickedRegs.incl s
     return regLoc(s, slot, isTemp = true)
-  let h = g.pickHeldReg(canSpill = true)       # a bridge is left
+  let h = g.pickHeldReg()
   if h != NoReg:
     g.pickedRegs.incl h
     return regLoc(h, slot, isTemp = true)
@@ -435,8 +438,7 @@ proc wideNot*(g: var CodeGen; dst, a: WideRef) =
   let t = g.takeWideRegs(1, "a 64-bit complement")[0]
   for i in 0 .. 1:
     g.wideLoad(t, a, i)
-    if g.md.arch == Rv32: g.binImm(EorA64, t, -1)
-    else: g.ab.tree MvnM: (g.emReg t; g.emReg t)
+    g.ab.tree MvnM: (g.emReg t; g.emReg t)
     g.wideStore(dst, i, t)
   g.dropWideRegs(@[t])
 

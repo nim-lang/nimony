@@ -157,7 +157,7 @@ proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
     # bound". Cortex-M has four argument registers and no spare volatile at all,
     # so r1–r3 are BOTH — and their raw use as arguments is exactly the
     # "irreducible structural" case the list above exempts.
-    assert g.ranDry or g.emRegOk(r),
+    assert g.emRegOk(r),
       "arkham: unbound scratch-pool register reached emReg: " & g.ab.renderReg(r)
     g.ab.rawReg r
 
@@ -445,7 +445,7 @@ proc emFReg*(g: var CodeGen; f: FReg; bits: int) {.inline.} =
   let nm = g.rb.boundFName(f)
   if nm != NoSymId: g.ab.sym nm
   else:
-    assert g.ranDry or f notin g.md.floatTempRegs,
+    assert f notin g.md.floatTempRegs,
       "arkham a64: unbound float scratch-pool register reached emFReg: " & regName(f)
     g.ab.freg(f, bits)
 
@@ -759,6 +759,7 @@ proc unbindTemp*(g: var CodeGen; r: Reg) =
   ## `giveBack`, whether or not the reg was a bound temp). Also clears the fused
   ## core's reserve flag, so every legacy release site frees a `takeTmp` pick.
   g.pickedRegs.excl r
+  g.lastResortBridges.excl r
   let dead = g.rb.takeScratch(r)
   if dead != NoSymId:
     g.ab.tree KillA64: g.ab.sym dead
@@ -1248,15 +1249,8 @@ proc liveBridges*(g: CodeGen): int =
   result = 0
   var seen: set[Reg] = {}
   for r in g.md.bridgeRegs:
-    if r notin seen and (g.rb.isBoundTemp(r) or r in g.pickedRegs or r in g.producing):
+    if r notin seen and (g.rb.isBoundTemp(r) or r in g.pickedRegs):
       seen.incl r; inc result
-
-proc liveBridges*(g: CodeGen; res: Location): int =
-  ## Not counting the one a step hands to its caller with its result in it.
-  result = g.liveBridges()
-  if res.kind == InReg and res.isTemp and res.r in g.md.bridgeRegs and
-     (g.rb.isBoundTemp(res.r) or res.r in g.pickedRegs or res.r in g.producing):
-    dec result
 
 proc distinctBridges*(g: CodeGen): int =
   result = 0
@@ -1268,7 +1262,7 @@ proc heldBridgeNames*(g: CodeGen): string =
   result = ""
   var seen: set[Reg] = {}
   for r in g.md.bridgeRegs:
-    if r notin seen and (g.rb.isBoundTemp(r) or r in g.pickedRegs or r in g.producing):
+    if r notin seen and (g.rb.isBoundTemp(r) or r in g.pickedRegs):
       seen.incl r
       if result.len > 0: result.add ", "
       result.add $r
@@ -1277,38 +1271,16 @@ export bridges
 
 # The scope machinery itself is arch-neutral and lives in `core/bridges`. What
 # stays here is the pair of numbers this target answers it with: `bridgeRegs` is
-# reserved outright, so that many are guaranteed.
-
-proc outOfRegs*(g: var CodeGen; what: string; avoid = NoReg): Reg =
-  ## No register is left for a step that cannot do without: the x86-64 twin's contract
-  ## (`genProc` plans the proc again with one more register withheld from the locals).
-  ## The result is a placeholder that carries the current statement to its end.
-  ## MODEL: the `Retry` and `Refuse` actions of proofs/replan.tla.
-  if not g.canReplan:
-    raiseAssert "arkham " & g.md.targetName & ": no register for " & what &
-                " in proc " & g.curProcName & " (bridges held: " & g.heldBridgeNames() &
-                ")" & g.tempCensus()
-  g.ranDry = true
-  result = if g.md.bridgeRegs[0] == avoid: g.md.bridgeRegs[1] else: g.md.bridgeRegs[0]
-
-proc takeFBridge*(g: var CodeGen; bits: int): FReg =
-  ## The SIMD twin of `takeBridge`: the one reserved register, then what a proc that
-  ## ran out gave up. Released by `dropFBridge`.
-  result = g.md.floatBridgeReg
-  if g.rb.isBoundFTmp(result):
-    result = NoFReg
-    for f in g.md.floatReserve:
-      if result == NoFReg and f in g.plan.withheldF and not g.rb.isBoundFTmp(f): result = f
-    if result == NoFReg:
-      discard g.outOfRegs("a float scratch")
-      result = g.md.floatBridgeReg
-  g.bindFTmp(result, bits)
-
-proc dropFBridge*(g: var CodeGen; f: FReg) =
-  g.unbindFTmp(f)
+# reserved outright, so its capacity and its guarantee are the same count.
 
 proc bridgeRaise*(g: var CodeGen; demand: BridgeDemand; what: string) {.inline.} =
   bridges.bridgeRaise(g, demand, what, g.distinctBridges())
+
+proc bridgeTakeAllowed*(g: CodeGen): bool {.inline.} =
+  bridges.bridgeTakeAllowed(g, g.liveBridges())
+
+proc bridgeOverDeclared*(g: CodeGen) {.noinline.} =
+  bridges.bridgeOverDeclared(g, g.liveBridges())
 
 template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
                       body: untyped) =
@@ -1319,7 +1291,8 @@ template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
   ## step and its budget, instead of blaming whichever take happened to be the one
   ## that found nothing left.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges())
+    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges(),
+                    g.distinctBridges(), g.heldBridgeNames())
     try:
       body
     finally:
@@ -1327,14 +1300,14 @@ template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
   else:
     body
 
-template bridgeStep*(g: var CodeGen; what: string; demand = bdTransient;
-                    res = default(Location)) =
+template bridgeStep*(g: var CodeGen; what: string; demand = bdTransient) =
   ## The implicit scope every RECURSIVE emit entry opens (`emitValue`,
   ## `genStore`, `emitLvalue`). Scoped to the rest of the enclosing proc via
   ## `defer`, because those procs return from many places.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges())
-    defer: bridgeScopePop(g, g.liveBridges(res), g.heldBridgeNames())
+    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges(),
+                    g.distinctBridges(), g.heldBridgeNames())
+    defer: bridgeScopePop(g, g.liveBridges(), g.heldBridgeNames())
   when defined(arkhamBridgeDbg):
     if g.liveBridges() > dbgPeakHeldAtRecursion:
       dbgPeakHeldAtRecursion = g.liveBridges()
@@ -1364,6 +1337,11 @@ when defined(arkhamBridgeDbg):
 proc dropBridge*(g: var CodeGen; r: Reg) =
   if r != NoReg: g.unbindTemp(r)
 
+proc takeFBridge*(g: var CodeGen; bits: int): FReg =
+  g.bindFTmp(g.md.floatBridgeReg, bits); g.md.floatBridgeReg
+
+proc dropFBridge*(g: var CodeGen) =
+  g.unbindFTmp(g.md.floatBridgeReg)
 
 proc takeTmp*(g: var CodeGen; slot: AsmSlot): Location =
   ## Reserve an expression-temp GPR (lazy-bound by its consumer); an `etmp`
@@ -1390,8 +1368,8 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
   ## A SURVIVOR scratch (outlives a call / stays off the bridges): callee-saved
   ## only. Demoting a local mid-emission is impossible in the merged core, so
   ## exhaustion spills the (re-derivable) survivor to a `heldN.0` slot
-  ## (`canSpill`) or has the proc planned again.
-  let r = g.pickHeldReg(canSpill)
+  ## (`canSpill`) or fails loudly.
+  let r = g.pickHeldReg()
   if r != NoReg:
     g.pickedRegs.incl r
     return regLoc(r, ScalarSlot, isTemp = true)
@@ -1400,8 +1378,7 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
   # why the union is what runs out under `-d:release`.
   for i in 0 ..< g.md.intCalleeSaved.len:
     let cs = g.md.intCalleeSaved[i]
-    if (not canSpill or cs notin g.plan.withheld) and g.guaranteedReg(cs) and
-       cs notin g.pickedRegs and cs notin g.rawHomeRegs and not g.plan.isSealed(cs) and
+    if cs notin g.pickedRegs and cs notin g.rawHomeRegs and not g.plan.isSealed(cs) and
        not g.rb.isAccum(cs) and not g.rb.isBound(cs):
       g.plan.usedCallee.incl cs                    # the (post-body) prologue saves it
       g.releaseStaleName(cs)
@@ -1411,7 +1388,9 @@ proc takeHeld*(g: var CodeGen; what: string; canSpill = false): Location =
     let nm = g.mintSpillName("held")
     g.declSpillSlot(nm, ScalarSlot, isFloat = false)
     return namedStackLoc(nm, ScalarSlot, spillTemp = true)
-  result = regLoc(g.outOfRegs(what), ScalarSlot, isTemp = true)
+  raiseAssert "arkham a64n: out of registers for " & what &
+              " in proc " & g.curProcName & " (nothing to spill), picked: " &
+              $g.pickedRegs
 
 proc takeFillReg*(g: var CodeGen; what: string): Reg =
   ## A register an all-zero fill (`genZeroFill`) or an in-place aggregate build
@@ -1435,12 +1414,12 @@ proc tryTakeHeld*(g: var CodeGen): Location =
   ## register exactly as `takeHeld` does — the `pickedRegs` flag is what closes the
   ## reserve→bind gap, and dropping it lets the very next pick hand the same register
   ## out from under the value this one is holding.
-  let r = g.pickHeldReg(canSpill = true)
+  let r = g.pickHeldReg()
   if r == NoReg: return dontCare
   g.pickedRegs.incl r
   result = regLoc(r, ScalarSlot, isTemp = true)
 
-proc pickUnboundReg*(g: var CodeGen; avoid = NoReg; must = false): Reg =
+proc pickUnboundReg*(g: var CodeGen): Reg =
   ## Last-resort transient GPR for an operand that MUST be in a register and cannot
   ## use a bridge (an atomic's operands: its LL/SC sequence owns x14/x15/x16).
   ##
@@ -1461,18 +1440,14 @@ proc pickUnboundReg*(g: var CodeGen; avoid = NoReg; must = false): Reg =
   ## is still refused, so nothing owned can be clobbered. A MIRROR is not owned
   ## (`RegMapping` rule 1): its value is still in memory, and `releaseStaleName`
   ## below retires it as the register is handed over.
-  ##
-  ## `must`: the caller has no other answer, so `plan.withheld` is for it too.
   for i in 0 ..< g.md.intTempRegs.len:
     let r = g.md.intTempRegs[i]
-    if r != avoid and g.guaranteedReg(r) and (must or r notin g.plan.withheld) and
-       r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
+    if r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
        not g.rb.isAccum(r) and (not g.rb.isBound(r) or g.rb.isMirror(r)):
       g.releaseStaleName(r); return r
   for i in 0 ..< g.md.intCalleeSaved.len:
     let r = g.md.intCalleeSaved[i]
-    if r != avoid and g.guaranteedReg(r) and (must or r notin g.plan.withheld) and
-       r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
+    if r notin g.pickedRegs and r notin g.rawHomeRegs and not g.plan.isSealed(r) and
        not g.rb.isAccum(r) and not g.rb.isBound(r):
       g.plan.usedCallee.incl r                     # the (post-body) prologue saves it
       g.releaseStaleName(r); return r
@@ -1495,7 +1470,7 @@ proc pickUnboundReg*(g: var CodeGen; avoid = NoReg; must = false): Reg =
     # callee-saved-only and untouched by this.
     for i in 0 ..< g.md.intArgRegs.len:
       let r = g.md.intArgRegs[i]
-      if r != avoid and g.guaranteedReg(r) and r notin g.stagedArgs and r notin g.pickedRegs and r notin g.rawHomeRegs and
+      if r notin g.stagedArgs and r notin g.pickedRegs and r notin g.rawHomeRegs and
          not g.plan.isSealed(r) and not g.rb.isAccum(r) and
          (not g.rb.isBound(r) or g.rb.isMirror(r)):
         g.releaseStaleName(r); return r
@@ -1607,15 +1582,6 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
     else:                                                 # a `(s)` stack-var base
       g.ab.sym nm
   of TagLit:
-    let cpos = g.posOf(c)
-    if g.lvalAddrSlot.hasKey(cpos):                       # its address came from a slot
-      var t = g.getType(c)
-      g.ab.tree CastX:
-        g.ab.ptrType:
-          if t.kind == Symbol: g.ab.sym t.symId
-          else: g.genTypeBody(t)
-        g.emReg g.lvalGlobBase.getOrQuit(cpos)
-      return
     case c.exprKind
     of DotC:
       g.ab.tree DotX:
@@ -1715,7 +1681,7 @@ proc strideRecycle*(g: CodeGen; idxCur, baseCur: Cursor): Reg =
   ## result; an index left in its allocator-assigned home is a named local whose
   ## value outlives the access. And it must not be the BASE's register: nifasm
   ## allows `scratch == index` (it stages the stride constant in its own reserved
-  ## x17, so `scratch = idx*stride` reads the index in the very instruction that
+  ## x16, so `scratch = idx*stride` reads the index in the very instruction that
   ## overwrites it) but rejects `scratch == base`, which the following
   ## `add scratch, base, scratch` would destroy before reading.
   if idxCur.kind in {IntLit, UIntLit}: return NoReg
@@ -1882,12 +1848,6 @@ proc instrOperandReg*(g: CodeGen; cur: Cursor): Reg =
   if l.kind != InReg:
     raiseAssert "arkham a64n: intrinsic operand is not in a register"
   l.r
-
-proc instrOperandLoc*(g: CodeGen; cur: Cursor): Location =
-  ## Where the EXPECTED pointer of a compare-exchange is: a register, or in a proc that
-  ## ran out the slot it waits in (`value.emitAtomicTight`).
-  result = g.plan.planned(cursorToPosition(g.buf[], cur))
-  assert result.kind in {InReg, NamedStack}, "arkham: `expected` has no home"
 
 proc releaseStaleName*(g: var CodeGen; r: Reg) =
   ## A register about to be used as RAW scratch must carry no stale named-local
@@ -2102,7 +2062,7 @@ proc reserveStrideScratch*(g: var CodeGen; atPos: int) =
   ## take it at emission, where a bridge's lifetime belongs.
   var t = g.takeTmp(ScalarSlot)
   if t.kind != InReg:
-    let r = g.pickHeldReg(canSpill = true)
+    let r = g.pickHeldReg()
     if r == NoReg:
       g.lvalStrideOnBridge.incl atPos
       g.plan.aux[atPos] = ExprAux(scratch: @[NoReg])   # filled in by `prematLval`
@@ -2134,10 +2094,6 @@ proc freeLvalTemps*(g: var CodeGen; c: Cursor; addrIntact = false) =
       else:
         g.freeVal(base)
   of TagLit:
-    let cpos = g.posOf(c)
-    if g.lvalAddrSlot.hasKey(cpos):                       # freed when it was computed
-      g.lvalAddrSlot.del cpos
-      return
     case c.exprKind
     of DotC:
       var cc = c

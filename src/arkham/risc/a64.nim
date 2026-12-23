@@ -95,16 +95,13 @@ proc emitAtomic*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
     let lFail = g.freshLabel()
     let lDone = g.freshLabel()
     let pp = g.emOp p
-    let epLoc = g.instrOperandLoc(argCurs[1])       # `expected`, a POINTER
+    let ep = g.emOp g.instrOperandReg(argCurs[1])   # `expected`, a POINTER
     let d = g.emOp g.instrOperandReg(argCurs[2])
     let exp = g.emOp g.md.atomicScratch[0]
     let old = g.emOp g.md.atomicScratch[1]
     let st = g.emOp g.md.atomicScratch[2]
     let ret = g.emOp res.r
     let w = wsfx(bits)
-    let ep = if epLoc.kind == InReg: g.emOp epLoc.r else: exp
-    let epFail = if epLoc.kind == InReg: ep else: st
-    if epLoc.kind != InReg: g.emScalarLoad(g.md.atomicScratch[0], epLoc.name)
     # Two FORWARD exits from the loop body: `(bne lFail)` when the cell no longer
     # holds `expected`, `(beq lSucc)` when the exclusive store succeeded. A non-zero
     # `st` (another agent won the line) falls through to the internal back-edge and
@@ -115,10 +112,7 @@ proc emitAtomic*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
       ("(cmp " & old & " " & exp & ") (bne " & g.spelling(lFail) & ") (stlxr " & st & " " & d & " " & pp & w & ") ") &
       ("(cmp " & st & " 0) (beq " & g.spelling(lSucc) & "))) ") &
       ("(lab :" & g.spelling(lSucc) & ") (mov " & ret & " 1) (b " & g.spelling(lDone) & ") ") &
-      ("(lab :" & g.spelling(lFail) & ") (clrex)"))
-    if epLoc.kind != InReg: g.emScalarLoad(g.md.atomicScratch[2], epLoc.name)
-    g.ab.splice(
-      ("(stlr " & old & " " & epFail & w & ") (mov " & ret & " 0) (lab :" & g.spelling(lDone) & ")"))
+      ("(lab :" & g.spelling(lFail) & ") (clrex) (stlr " & old & " " & ep & w & ") (mov " & ret & " 0) (lab :" & g.spelling(lDone) & ")"))
   else:
     # `AtomicTestAndSet` / `AtomicClear`: the rows exist and their `targets` is
     # empty, so this is the message that column promises.

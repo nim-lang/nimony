@@ -147,7 +147,6 @@ type
     freeTmp*: set[Reg]                       ## volatile temps free for scratch
     freeFTmp*: set[FReg]                     ## volatile SIMD/FP temps free for scratch
     retIsFloat*: bool                        ## current proc returns a float (in v0)
-    retIsWide*: bool                         ## RISC: a 64-bit result on a 32-bit target
     retFloatBits*: int                       ## width (32/64) of the float return type
     rodata*: seq[(SymId, string)]            ## module-level string literals
     floatPool*: Table[(int, int64), SymId]   ## x64: (bits, bit pattern) -> its pooled
@@ -172,24 +171,28 @@ type
                                              ## minted spill slots (`etmpN.0`/`eftmpN.0`/
                                              ## `heldN.0`) — the merged emitter's analogue of
                                              ## the allocator's `tmpSpills`. Reset per proc.
+    lastResortBridges*: set[Reg]             ## bridges taken PAST a step's declaration
+                                             ## because every alternative was gone.
+                                             ## While one is held the emitter is
+                                             ## knowingly past its budget, so the I1
+                                             ## progress check downgrades to a count
+                                             ## rather than asserting: the shortfall
+                                             ## is the escape working, not a
+                                             ## composition nobody accounted for.
+                                             ## Cleared by `unbindTemp`, the single
+                                             ## release point.
     bridgeScopes*: seq[tuple[base, cap: int; what: string]]
                                              ## I2: the declared bridge budget of each emitter
                                              ## step currently on the stack. `base` is how many
                                              ## reserved bridges were already live when the step
                                              ## was entered (its ENCLOSING holders), `cap` how
-                                             ## many it declared for itself. Empty in a release build, where
+                                             ## many it declared for itself. `emit.takeBridge`
+                                             ## refuses a take past `base + cap`, so an
+                                             ## over-budget step is caught AT the step that is
+                                             ## wrong rather than at whichever later take found
+                                             ## nothing left. Empty in a release build, where
                                              ## `emit.BridgeCheck` compiles the whole mechanism
                                              ## out.
-    ranDry*: bool                            ## a pick that has no fallback found no
-                                             ## register, so what is being emitted for this
-                                             ## proc is thrown away and the proc is planned
-                                             ## again with one more register withheld from the
-                                             ## locals (`replan.next`)
-    canReplan*: bool                         ## there is still a register to withhold
-    abandonAfter*: int                       ## `ARKHAM_STRESS_REPLAN` (`stress.nim`)
-    producing*: set[Reg]                     ## RISC: bridges a `produceIntoMem` on the stack
-                                             ## names as the destination of a value that is not
-                                             ## there yet, so free to use until it is
     pickedRegs*: set[Reg]                    ## step-3 value core: GPRs handed out by `takeTmp`/
                                              ## `takeHeld` but not yet BOUND — the reserve→bind
                                              ## gap of the lazy-bind convention (a consumer
@@ -448,11 +451,6 @@ type
                                              ## locals do not compete for a bridge). Recorded by
                                              ## `emitLvalWalk`, honoured in `prematLval`, released
                                              ## with the rest of the scratch in `freeLvalTemps`.
-    lvalAddrSlot*: Table[int, Location]      ## the inner lvalues whose ADDRESS already
-                                             ## waits in a slot (`evalLvalParts`): the access
-                                             ## around one loads it like a pointer
-    lvalPartsDone*: HashSet[int]             ## the lvalue positions `evalLvalParts` has
-                                             ## evaluated and `prematLval` must not again
     lvalGlobBase*: Table[int, Reg]           ## x64: the address of a module-level global
                                              ## aggregate base used in a transient LOAD (e.g. a
                                              ## float field read whose result is an xmm, so the

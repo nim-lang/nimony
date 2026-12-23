@@ -26,7 +26,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     regbind, 
                     layout, stress]
 import machine_a64 as machine
-import "../core" / [lengcheck, replan]
+import "../core" / lengcheck
 from machine_cortexm import nil
 from machine_rv32 import nil
 import emit, value, frame, stmt, asmproc
@@ -35,8 +35,7 @@ from a64 import nil
 from cortexm import nil
 from rv32 import nil
 
-proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
-  ## `genProc` with `reserve` callee-saved registers withheld from the locals.
+proc genProc(g: var CodeGen; info: ProcInfo) =
   when defined(arkhamTraceProcs):
     stderr.writeLine "arkham genProc: " & g.spelling(info.asmName)
   if info.isAsm:
@@ -64,7 +63,6 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   g.varType.clear()
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
-  g.retIsWide = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
   g.rb.resetProc(); g.aliasToDecl.clear()
@@ -84,8 +82,6 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
     elif rc.kind == TagLit and rc.typeKind == FT:
       g.retIsFloat = true
       g.retFloatBits = if slotOf(g.prog, rc).size == 4: 32 else: 64
-    elif not g.retIsVoid:
-      g.retIsWide = g.isWideSlot(slotOf(g.prog, rc))
   # The register reserved for a hidden result POINTER. AArch64 parks it in x19,
   # the first callee-saved; Cortex-M's first callee-saved is r4. Reading it off
   # `g.md` rather than naming a constant is what keeps the two in step.
@@ -109,15 +105,13 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   # idx scratch)` stride scratch is a pick-time reservation inside the fused
   # lvalue walk (emitLvalWalk → ra.aux memo).
   g.pickedRegs = {}
-  g.producing = {}
   g.pickedFRegs = {}
   g.rawHomeRegs = {}
   g.emitTmpSpills = 0
   # `g.md`, not a constant: this emitter serves AArch64 AND Cortex-M, and handing
   # the allocator the wrong register file is not a compile error — it silently
   # assigns registers the target does not have.
-  g.plan = allocateProc(g.buf[], info.decl, an, g.prog, g.md, g.md, g.typeCtx, preseal,
-                        reserve)
+  g.plan = allocateProc(g.buf[], info.decl, an, g.prog, g.md, g.md, g.typeCtx, preseal)
   if g.retIndirect:
     g.indirectReg = indirectHome
     g.plan.usedCallee.incl indirectHome
@@ -130,9 +124,6 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
   # table (regLocal/boundTemps + the ra.locs snapshot) must be reset here or
   # RegisterBindingsMatchLoc breaks.
   g.rb.resetProc(); g.aliasToDecl.clear(); g.savedHomes.clear()
-  g.lvalGlobBase.clear(); g.lvalPartsDone.clear(); g.lvalAddrSlot.clear()
-  g.lvalStrideOnBridge.clear(); g.lateBaseBorrowedAt.clear()
-  g.lateBaseSpare = NoReg; g.ovfBridges.setLen 0
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)            # names the proc in this backend's diagnostics
   # Can an address into THIS frame exist at all? Only a stack-homed symbol has one, and
@@ -149,17 +140,13 @@ proc genProcReserving(g: var CodeGen; info: ProcInfo; reserve: int) =
     dbgPeakBridges = 0
     dbgPeakHeldAtRecursion = 0
     tightCompositions = 0
+    lastResortTakes = 0
   g.emitProcBody(info, frameHasCall = an.hasCall)
   when defined(arkhamBridgeDbg):
     stderr.writeLine "BRIDGE peak=" & $dbgPeakBridges & " heldAtRecursion=" &
                      $dbgPeakHeldAtRecursion & " tight=" & $tightCompositions &
+                     " lastResort=" & $lastResortTakes &
                      " " & g.curProcName
-
-proc genProc(g: var CodeGen; info: ProcInfo) =
-  ## Emit a proc, however many of its values are live at once.
-  var attempts = initAttempts(g)
-  while g.next(attempts):
-    g.genProcReserving(info, attempts.reserve)
 
 proc genType*(g: var CodeGen; name: SymId; decl: Cursor) =
   ## Emit `(type :name <translated body>)` — a top-level type definition that
