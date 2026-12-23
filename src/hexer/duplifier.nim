@@ -36,7 +36,7 @@ when defined(nimony):
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / [nifindexes, symparser, treemangler]
-import lifter, mover, hexer_context, passes, closuretypes, defaultvalues
+import lifter, mover, hexer_context, passes, closuretypes, defaultvalues, hookloops
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, decls, typenav, renderer, reporters, builtintypes, typekeys]
 include ".." / nimony / nif_annotations
@@ -57,6 +57,8 @@ type
       ## spells it — exception lowering ran before this pass, so for a
       ## `.raises` routine this is the success tuple, not the source-level `T`.
       ## Only `genOutOfMemCheck` needs it.
+    routine: Cursor
+      ## The routine being translated; the whole module for toplevel code.
     source: ptr TokenBuf
     moduleSuffix: string
     callTemps: Table[SymId, Cursor]
@@ -804,13 +806,16 @@ proc trAsgn(c: var Context; n: var Cursor; mayBeFirst = false) =
     trAsgn c, le, n, info, mayBeFirst and isFirstAsgn(c, le, n)
 
 proc getHookType(c: var Context; n: Cursor): Cursor =
-  var n = n
-  inc n
-  if n.exprKind == HaddrX:
-    # skips `HaddrX` to get the correct type; otherwise
-    # we get a `ptr` type
-    inc n
-  result = skipModifier(getType(c.typeCache, n))
+  hookOperandType(c.typeCache, n)
+
+proc dropDeadHookLoop(c: var Context; n: var Cursor): bool =
+  ## A loop that only runs trivial hooks is dropped together with its exit
+  ## label, see `hookloops`.
+  result = isDeadHookLoop(c.lifter, c.typeCache, n, c.routine)
+  if result:
+    c.dest.addEmpty n.info
+    skip n # loop
+    skip n # label
 
 proc trExplicitDestroy(c: var Context; n: var Cursor) =
   let typ = getHookType(c, n)
@@ -960,8 +965,9 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
           StaticstmtS, BindS, MixinS, UsingS, AsmS, DeferS,
           LabS, JmpS, NoStmt:
         # generic statement: copy the head and recurse into the children
-        copyInto c.dest, n:
-          while n.hasMore: trOnlyEssentials c, n
+        if not dropDeadHookLoop(c, n):
+          copyInto c.dest, n:
+            while n.hasMore: trOnlyEssentials c, n
     of DotX:
       # Reading a *user* field through a boxed `ref` must reach the object
       # payload, i.e. `(dot (deref p) field)` has to become
@@ -1026,6 +1032,8 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   let oldResultSym = c.resultSym
   let oldFlags = c.flags
   let oldRetType = c.retType
+  let oldRoutine = c.routine
+  c.routine = n
   c.resultSym = NoSymId
   c.flags = {}
   var oldUnassigned = move c.unassigned
@@ -1064,6 +1072,7 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   c.resultSym = oldResultSym
   c.flags = oldFlags
   c.retType = oldRetType
+  c.routine = oldRoutine
   c.unassigned = move oldUnassigned
   c.callTemps = move oldCallTemps
 
@@ -1884,8 +1893,9 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
         of IteV:
           trBranches c, n
         of LoopV:
-          forgetMentions c, n # the back-edge
-          trSons c, n, WantNonOwner
+          if not dropDeadHookLoop(c, n):
+            forgetMentions c, n # the back-edge
+            trSons c, n, WantNonOwner
         else:
           trSons c, n, WantNonOwner
 
@@ -2074,6 +2084,7 @@ proc injectDups*(pass: var Pass; lifter: ref LiftingCtx) =
     dest: move(pass.dest), source: addr pass.buf, moduleSuffix: pass.moduleSuffix,
     hoisted: createTokenBuf(16), mover: MoverContext(),
     callTemps: initTable[SymId, Cursor]())
+  c.routine = n
   c.typeCache.openScope()
   tr(c, n, WantNonOwner)
   genMissingHooks lifter[]
