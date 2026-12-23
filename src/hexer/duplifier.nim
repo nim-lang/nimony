@@ -912,6 +912,8 @@ proc trExplicitTrace(c: var Context; n: var Cursor) =
 when not defined(nimony):
   proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false)
   proc trOnlyEssentials(c: var Context; n: var Cursor)
+  proc trStmts(c: var Context; n: var Cursor; nodestroy = false)
+  proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind; nodestroy = false)
 
 proc mentions(n: Cursor; s: SymId): int =
   result = 0
@@ -999,6 +1001,8 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
       case n.stmtKind
       of LocalDecls:
         let kind = n.symKind
+        if n.stmtKind == ResultS:
+          c.resultSym = n.childCursor.symId # for `genOutOfMemCheck`
         copyInto c.dest, n:
           c.typeCache.takeLocalHeader(c.dest, n, kind)
           while n.hasMore:
@@ -1011,13 +1015,13 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
         takeTree c.dest, n
       of ScopeS:
         c.typeCache.openScope()
-        copyInto c.dest, n:
-          while n.hasMore:
-            trOnlyEssentials c, n
+        trStmts c, n, nodestroy = true
         c.typeCache.closeScope()
+      of StmtsS:
+        trStmts c, n, nodestroy = true
       of CallS, CmdS, IteratorS, TemplateS, TypeS, BlockS,
           EmitS, AsgnS, IfS, WhenS, BreakS, ContinueS, ForS,
-          WhileS, CoroforS, CaseS, RetS, YldS, StmtsS, AlwaysS, PragmasS,
+          WhileS, CoroforS, CaseS, RetS, YldS, AlwaysS, PragmasS,
           PragmaxS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS,
           FromimportS, ImportexceptS, ExportS, ExportexceptS,
           CommentS, DiscardS, TryS, RaiseS, UnpackdeclS, AssumeS,
@@ -1030,6 +1034,8 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
           # generic statement: copy the head and recurse into the children
           copyInto c.dest, n:
             while n.hasMore: trOnlyEssentials c, n
+    of NewobjX, NewrefX:
+      trNewobj c, n, DontCare, n.exprKind, nodestroy = true
     of DotX:
       # Reading a *user* field through a boxed `ref` must reach the object
       # payload, i.e. `(dot (deref p) field)` has to become
@@ -1073,7 +1079,7 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
         MulX, DivX, ModX, ShrX, ShlX, BitandX, BitorX, BitxorX,
         BitnotX, EqX, NeqX, LeX, LtX, CastX, ConvX, CallX, CmdX,
         CchoiceX, OchoiceX, PragmaxX, QuotedX, DdotX,
-        HaddrX, NewrefX, NewobjX, TupX, TupconstrX, SetconstrX,
+        HaddrX, TupX, TupconstrX, SetconstrX,
         TabconstrX, AshrX, BaseobjX, HconvX, DconvX, CallstrlitX,
         InfixX, PrefixX, HcallX, CompilesX, StaticX, DeclaredX, DefinedX,
         AstToStrX, BindSymX, BindSymNameX, InstanceofX, ProccallX, HighX, LowX, TypeofX,
@@ -1364,7 +1370,7 @@ proc trObjConstr(c: var Context; n: var Cursor; e: Expects) =
           takeTree c.dest, n
   finishOwningTemp c, ow
 
-proc trNewobjFields(c: var Context; n: var Cursor; objType: Cursor) =
+proc trNewobjFields(c: var Context; n: var Cursor; objType: Cursor; nodestroy: bool) =
   # drains the constructor fields; the enclosing scope's close is consumed
   # by `trNewobj`
   while n.hasMore:
@@ -1373,7 +1379,8 @@ proc trNewobjFields(c: var Context; n: var Cursor; objType: Cursor) =
         let fieldKey = n
         takeTree c.dest, n # keep field name
         let kind = if isCursorField(c, objType, fieldKey): WantNonOwner else: WantOwner
-        tr(c, n, kind)
+        if nodestroy: trOnlyEssentials c, n
+        else: tr(c, n, kind)
         if n.hasMore:
           # optional inheritance
           takeTree c.dest, n
@@ -1430,7 +1437,7 @@ func asksForNil(typ: Cursor): bool =
   skip marker # the element type
   result = marker.hasMore and marker.substructureKind in {NilU, UncheckedU}
 
-proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind)
+proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind; nodestroy = false)
     {.ensuresNif: addedAny(c.dest).} =
   let info = n.info
   let objStart = n
@@ -1500,7 +1507,7 @@ proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind)
           if n.hasMore:
             copyIntoKind c.dest, OconstrX, info:
               c.dest.addSubtree baseType
-              trNewobjFields(c, n, baseType)
+              trNewobjFields(c, n, baseType, nodestroy)
           else:
             # A `newobj` that a hexer pass synthesized for a type it invented (a
             # closure environment, a coroutine frame) names no fields. The payload
@@ -1511,7 +1518,9 @@ proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind)
             addDefaultValue(c.dest, baseType, info, c.lifter.bits div 8)
         else:
           skip n, SkipType
-          tr c, n, WantOwner # process default(T) call
+          # process default(T) call
+          if nodestroy: trOnlyEssentials c, n
+          else: tr c, n, WantOwner
   if guardStores:
     c.dest.addParRi()      # close the `stmts` of the guard
     c.dest.addDotToken()   # no else
@@ -1747,7 +1756,7 @@ proc trCoroFor(c: var Context; n: var Cursor)
 proc trTry(c: var Context; n: var Cursor)
 proc trBranches(c: var Context; n: var Cursor)
 
-proc trStmts(c: var Context; n: var Cursor) {.ensuresNif: addedAny(c.dest).} =
+proc trStmts(c: var Context; n: var Cursor; nodestroy = false) {.ensuresNif: addedAny(c.dest).} =
   ## Statement position is where a deferred move goes when the expression it
   ## came out of had no value to bind it to — see `trConstructing`.
   ##
@@ -1758,13 +1767,19 @@ proc trStmts(c: var Context; n: var Cursor) {.ensuresNif: addedAny(c.dest).} =
   ## `(if cond (stmts ...))` accumulates the condition's temps *before* the
   ## body is walked, and those belong in front of the `if`, not in front of
   ## the body's first statement).
+  ##
+  ## `nodestroy`: the statements belong to a `.nodestroy` routine. It gets no
+  ## hooks, but its allocations and the operands of its explicit hook calls are
+  ## hoisted like any other.
   var outerHoisted = createTokenBuf(16)
   swap(outerHoisted, c.hoisted)
   takeInto c.dest, n:
     while n.hasMore:
       let stmtStart = c.dest.len
       let stmt = n
-      if n.stmtKind == AsgnS:
+      if nodestroy:
+        trOnlyEssentials c, n
+      elif n.stmtKind == AsgnS:
         trAsgn c, n, mayBeFirst = true
       else:
         tr c, n, WantNonOwner
