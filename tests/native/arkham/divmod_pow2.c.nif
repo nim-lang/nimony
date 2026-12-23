@@ -48,6 +48,26 @@
    (ret
     (mod
      (i 64)x.0 4096))))
+ (proc :mod2w.0
+  (params
+   (param :x.0 .
+    (i 32))
+   (param :y.0 .
+    (i 32)))
+  (i 32)
+  (pragmas)
+  (stmts
+   (ret
+    (add
+     (i 32)
+     (mod
+      (i 32)
+      (div
+       (i 32)x.0 y.0)2)
+     (mod
+      (i 32)
+      (mul
+       (i 32)x.0 y.0)8)))))
  (proc :div16.0
   (params
    (param :x.0 .
@@ -122,6 +142,12 @@
     (call chk.0
      (call mod16.0
       (suf -9223372036854775808 "i64"))0 128 acc.0))
+   (if
+    (elif
+     (neq
+      (call mod2w.0 -9 3)-4)
+     (stmts
+      (call exit.0 7))))
    (call exit.0
     (conv
      (i 32)acc.0)))))

@@ -438,7 +438,8 @@ proc wideNot*(g: var CodeGen; dst, a: WideRef) =
   let t = g.takeWideRegs(1, "a 64-bit complement")[0]
   for i in 0 .. 1:
     g.wideLoad(t, a, i)
-    g.ab.tree MvnM: (g.emReg t; g.emReg t)
+    if g.md.arch == Rv32: g.binImm(EorA64, t, -1)
+    else: g.ab.tree MvnM: (g.emReg t; g.emReg t)
     g.wideStore(dst, i, t)
   g.dropWideRegs(@[t])
 

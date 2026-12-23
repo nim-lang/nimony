@@ -455,8 +455,10 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           if g.retIsFloat:
             let fb = g.retFloatBits
             g.genStore(cc, fregLoc(g.md.floatRetReg, AsmSlot(cls: AFloat, size: fb div 8, align: fb div 8)))
-          elif g.isWideExpr(cc):
-            g.wideRet(cc)                    # 64-bit result: r0:r1, read raw
+          elif g.retIsWide or g.isWideExpr(cc):
+            # 64-bit result: r0:r1, read raw. By the RESULT type: the literal of
+            # `(ret 1)` says nothing about its width.
+            g.wideRet(cc)
           else:
             g.genStore(cc, regLoc(g.md.intRetReg, ScalarSlot))
         # A tail call has left the proc for good: no branch to the epilogue, and
@@ -607,13 +609,13 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         # is no division, no `INT64_MIN·-1` special case, and only the two bridges +
         # dest are ever live (no stack snapshot of `a`):
         #   unsigned: ovf ⟺ umulh(a,b) != 0
-        #   signed:   ovf ⟺ smulh(a,b) != (d asr 63)   (the low result's sign extension)
+        #   signed:   ovf ⟺ smulh(a,b) != (d asr wordBits-1)   (the low result's sign extension)
         g.movReg(rD, rA)                                    # d := a
         g.binReg(MulA64, rD, rB)                            # d := a * b (low 64)
         if g.ovfSigned:
           g.binReg(SmulhA64, rA, rB)                        # rA := high(a*b); `a` now dead
           g.movReg(rB, rD)                                  # rB := d
-          g.ab.splice ("(asr " & g.emOp(rB) & " 63)")             # rB := d asr 63 (expected high)
+          g.binImm(AsrA64, rB, wordBits() - 1)              # rB := the sign of d (expected high)
           g.binReg(EorA64, rA, rB)                          # rA := high ^ expected (0 ⟺ no ovf)
         else:
           g.binReg(UmulhA64, rA, rB)                        # rA := high(a*b) (0 ⟺ no ovf)

@@ -2258,7 +2258,9 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
         g.produceIntoMem(c, dest); return
       if dest.kind == InReg:
         if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
-        g.ab.tree MovA64: (g.emReg dest.r; g.ab.nilValue())
+        # `(nil)` type-checks against a pointer only; a word-typed spill gets the number.
+        if dest.isTemp and dest.typ == ScalarSlot: g.movImm(dest.r, 0)
+        else: g.ab.tree MovA64: (g.emReg dest.r; g.ab.nilValue())
     of SizeofC:
       var t = c; var sz = 0'i64
       t.into:
@@ -2299,8 +2301,8 @@ proc emitDivPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   g.retypeBinDest(rD, resTypeC, inheritedOperand = false)
   if signed:
     let t = g.takeBridge(avoid = rD)
-    g.binImm3(AsrA64, t, rD, 63)                         # t := x < 0 ? -1 : 0
-    g.binImm3(LsrA64, t, t, 64 - k)                      # t := x < 0 ? 2^k-1 : 0
+    g.binImm3(AsrA64, t, rD, wordBits() - 1)             # t := x < 0 ? -1 : 0
+    g.binImm3(LsrA64, t, t, wordBits() - k)              # t := x < 0 ? 2^k-1 : 0
     g.binReg(AddA64, rD, t)                              # x += bias
     g.dropBridge t
     g.binImm(AsrA64, rD, k)
@@ -2338,7 +2340,10 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
   elif g.md.arch == Arm64:
-    let t = g.takeBridge(avoid = rD)
+    # Both of the result's type: the select wants its operands to agree, and a temp
+    # can still have the type of what was loaded into it.
+    g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
+    let t = g.takeBridge(typeToSlot(resolveType(g.prog, resTypeC)), avoid = rD)
     g.movReg(t, rD)                                      # t := x
     g.emNeg(t)                                           # t := -x
     g.binImm(AndA64, t, mask)                            # t := (-x) & mask
@@ -2354,7 +2359,7 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
     g.emNeg(t)
     g.binImm(AndA64, t, mask)
     g.emNeg(t)                                           # t := -((-x) & mask)
-    g.binImm3(AsrA64, s, rD, 63)                         # s := x < 0 ? -1 : 0
+    g.binImm3(AsrA64, s, rD, wordBits() - 1)             # s := x < 0 ? -1 : 0
     g.binImm(AndA64, rD, mask)                           # rD := x & mask
     g.binReg3(EorA64, t, t, rD)                          # t ^= rD
     g.binReg(AndA64, t, s)                               # t &= s
@@ -2425,8 +2430,12 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
     if g.isMaddLeaf(mbC) and g.isMaddLeaf(otherC):
       if dest.kind != InReg: dest = g.takeTmp(g.binResultSlot(resTypeC))
       if dest.kind == InReg:
+        # An argument register being built is not picked, only named: keep it out.
+        let sealedHere = not dest.isTemp and not g.plan.isSealed(dest.r)
+        if sealedHere: g.plan.seal {dest.r}
         var tA = g.takeTmp(g.exprSlot(maC))
         var tB = g.takeTmp(g.exprSlot(mbC))
+        if sealedHere: g.plan.unseal {dest.r}
         if tA.kind == InReg and tB.kind == InReg:
           var dD = dest
           g.emitValue(maC, tA)
@@ -2619,8 +2628,6 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   else: discard
   let aliasRhs = res.kind == InReg and rDest.kind == InReg and res.r == rDest.r and
                  not (lDest.kind == InReg and res.kind == InReg and lDest.r == res.r)
-  if aliasRhs and ek in {ShlC, ShrC}:
-    raiseAssert "arkham: variable shift whose destination aliases the count register"
   var resStaging = NoReg
   var rD: Reg
   if res.kind in {NamedStack, Mem}:                      # incl. a takeTmp-dry etmp slot
@@ -2636,19 +2643,19 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   g.retypeBinDest(rD, resTypeC, reusedLhs or reusedRhs)
   let w32 = op in {AddA64, SubA64, MulA64} and not aliasRhs and isUnsigned32(resTypeC)
   if aliasRhs:
-    assert lDest.kind == InReg, "arkham a64n: aliasRhs lhs " & $lDest.kind
-    if op in {UdivA64, SdivA64}:
+    if op in {UdivA64, SdivA64, LslA64, LsrA64, AsrA64}:
       # `dest := rhs op lhs` below relies on the op being commutative (or, for
       # `sub`, fixable by a following `neg`). Division is neither: computing
-      # `512 div x` where `x div 512` was asked for is silently wrong. Move the
-      # divisor out of the destination first and emit the operands in order.
+      # `512 div x` where `x div 512` was asked for is silently wrong. Nor is a
+      # shift. Move the divisor (the count) out of the destination first and emit the
+      # operands in order.
       let b = g.takeBridge(avoid = rD)
       g.movReg(b, rD)                                    # b := rhs (the divisor)
       g.place(lDest, rD)                                 # dest := lhs
       g.binReg(op, rD, b)                                # dest := lhs div rhs
       g.dropBridge b
     else:
-      g.binReg(op, rD, lDest.r)                          # dest := rhs op lhs
+      g.foldRhs(op, rD, lDest, lhsC, w32)                # dest := rhs op lhs
       if op == SubA64:
         g.emNeg(rD)                     # dest := lhs - rhs
   elif lDest.kind == InReg and lDest.r != rD and op in ThreeOpInsts:
@@ -3207,10 +3214,27 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     dest = res
     return
   g.movImm(res.r, 1)
+  # A register the caller names (an argument register) carries no binding of its own,
+  # and the operands must not pick it while it holds the 1.
+  let seal = not res.isTemp and res.r notin g.pickedRegs
+  if seal: g.pickedRegs.incl res.r
   g.emitCond(c, lEnd, whenTrue = true)
+  if seal: g.pickedRegs.excl res.r
   g.movImm(res.r, 0)
   g.emLab(lEnd)
   dest = res
+
+proc lvalBaseIn(g: var CodeGen; c: Cursor; r: Reg): bool =
+  ## Did `emitLvalue` give the address of `c`'s global base the register `r`?
+  var cc = c
+  while cc.kind == TagLit and cc.exprKind in {DotC, AtC, BaseobjC}:
+    let isBaseobj = cc.exprKind == BaseobjC
+    inc cc
+    if isBaseobj: (skip cc; skip cc)                     # base type, depth
+  result = cc.kind == Symbol and
+           g.plan.locationOfSym(cc.symId, g.posOf(cc)).kind == NoLoc and
+           g.plan.planned(g.posOf(cc)).kind == InReg and g.plan.planned(g.posOf(cc)).r == r
+
 proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED addressing expr in VALUE position → load `[addr]` into a register.
   let wr = g.pairFieldReg(c)
@@ -3237,7 +3261,9 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
   let sealedHere = res.kind == InReg and not res.isTemp and not g.plan.isSealed(res.r)
   if sealedHere: g.plan.seal {res.r}
   g.emitLvalue(c, globBase = res)               # picks; a global base reuses the result reg
-  if sealedHere: g.plan.unseal {res.r}
+  # The base's address goes into `res` before the index is computed.
+  let baseSealed = sealedHere and g.lvalBaseIn(c, res.r)
+  if sealedHere and not baseSealed: g.plan.unseal {res.r}
   let cty = resolveType(g.prog, g.getType(c))
   if cty.typeKind in {LengType.ArrayT, LengType.FlexarrayT}:
     # an array / flexarray lvalue DECAYS to its address
@@ -3255,6 +3281,7 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.ab.tree MemX: g.emLvalAddr(c)
     g.unbindLvalTemps(c)
   g.freeLvalTemps(c)
+  if baseSealed: g.plan.unseal {res.r}
   dest = res
 
 proc emitAddr*(g: var CodeGen; c: Cursor; dest: var Location) =
@@ -3289,9 +3316,12 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
      not g.rb.isBoundTemp(res.r) and not g.rb.isPtrBound(res.r):
     g.releaseStaleName(res.r)
   g.emitLvalue(lv, globBase = res)              # a global base reuses the lea dest
+  let baseSealed = not res.isTemp and not g.plan.isSealed(res.r) and g.lvalBaseIn(lv, res.r)
+  if baseSealed: g.plan.seal {res.r}
   g.aggrAddrInto(lv, res.r, aslot,
                  doBind = res.isTemp or not g.rb.isBound(res.r))
   g.freeLvalTemps(lv)
+  if baseSealed: g.plan.unseal {res.r}
   dest = res
 
 proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
@@ -3513,7 +3543,20 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     # move — `(mov u16tmp i64local)` — which nifasm rejects, even though the very
     # next `lsl`/`lsr` pair is what performs the narrowing.
     iv.typ = ScalarSlot
+  let anyReg = iv.kind in {NeedsReg, RegOrImm}
   g.emitValue(inner, iv)
+  if anyReg and inner.kind == TagLit and iv.kind == InReg and not iv.isTemp and
+     not isPtrType(tc) and
+     min(intTypeWidth(tc), g.srcWidthSigned(inner)[0]) < wordBits():
+    # The inner is the value of a local after all (`x * 1`) and came back in the
+    # local's own register, which the extend below would rewrite.
+    let home = iv.r
+    iv = g.takeTmp(iv.typ)
+    if iv.kind == InReg:
+      g.bindTemp(iv.r, iv.typ)
+      g.movReg(iv.r, home)
+    else:
+      g.storeReg(iv, home)
   dest = iv
   if dest.kind == Imm:
     # A folded constant reinterprets freely, but a narrowing cast must keep only
@@ -4392,7 +4435,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
             g.emFReg(src, bits)
           if fD.kind != InFReg: g.dropFBridge()
           g.freeVal(fD)
-        elif g.isWideExpr(a):
+        elif pl.isWideScalar or g.isWideExpr(a):
           g.wideArgToStack(wideArgSlots[j], g.paramName(j))
         else:
           var aD = needsReg(g.valueSlot(a))
@@ -5354,6 +5397,11 @@ proc wideShift(g: var CodeGen; dst, a: WideRef; amount: Cursor; ek: LengExpr;
   g.wideLoad(hi, a, 1)
   let lBig = g.freshLabel()
   let lEnd = g.freshLabel()
+  if g.md.arch == Rv32:
+    # A register shift there uses 5 bits of the count: shifting by the 32 below would
+    # shift by 0, so n = 0 is an arm of its own.
+    g.ab.tree CmpA64: (g.emReg n; g.ab.intLit 0)
+    g.emBr(BeqA64, lEnd)
   g.ab.tree CmpA64: (g.emReg n; g.ab.intLit 32)
   g.emBr(BhsA64, lBig)
   # 0 .. 31 — `x shr 32` on Thumb-2's register-shift forms is 0, which is what
@@ -5426,6 +5474,26 @@ proc emitWideCmp(g: var CodeGen; aC, bC: Cursor; ek: LengExpr;
   let rhsC = if swapped: aC else: bC
   let lw = g.wideValueSlot(lhsC)
   let rw = g.wideValueSlot(rhsC)
+  if g.md.arch == Rv32:
+    # No flags: the answer is the low words' `sltu` where the high words are equal,
+    # and the high words' own comparison where they are not.
+    let rs = g.takeWideRegs(3, "a 64-bit compare")
+    g.wideLoad(rs[0], lw, 0)
+    g.wideLoad(rs[1], rw, 0)
+    g.ab.tree SltuRv: (g.emReg rs[0]; g.emReg rs[0]; g.emReg rs[1])
+    g.wideLoad(rs[1], lw, 1)
+    g.wideLoad(rs[2], rw, 1)
+    let lSame = g.freshLabel()
+    g.ab.tree CmpA64: (g.emReg rs[1]; g.emReg rs[2])
+    g.emBr(BeqA64, lSame)
+    g.movImm(rs[0], 1)
+    g.ab.tree CmpA64: (g.emReg rs[1]; g.emReg rs[2])
+    g.emBr((if signed: BltA64 else: BloA64), lSame)
+    g.movImm(rs[0], 0)
+    g.emLab(lSame)
+    g.ab.tree CmpA64: (g.emReg rs[0]; g.ab.intLit 0)
+    g.dropWideRegs(rs)
+    return if swapped != whenTrue: BneA64 else: BeqA64
   let t = g.takeWideRegs(1, "a 64-bit compare")[0]
   g.wideLoad(t, lw, 0)
   g.ab.tree Subs3M: (g.emReg t; g.emReg t; g.emWideWord(rw, 0))
@@ -5570,9 +5638,13 @@ proc emitWideInto(g: var CodeGen; c0: Cursor; dst: WideRef) =
           targetC = cc; skip cc
           innerC = cc; skip cc
           while cc.hasMore: skip cc
+      let lit = stripParens(innerC)
       if g.isWideExpr(innerC):
         let src = g.wideValueSlot(innerC)
         g.wideCopy(dst, src)
+      elif (lit.kind == IntLit and (intVal(lit) < low(int32) or intVal(lit) > high(uint32).int64)) or
+           (lit.kind == UIntLit and uintVal(lit) > high(uint32).uint64):
+        g.emitWideInto(lit, dst)         # an unsuffixed literal no 32-bit type holds
       elif g.isFloatExpr(innerC):
         lengError c, "arkham cortex-m: converting a float to a 64-bit integer needs " &
           "a runtime routine this backend does not provide — FPv4-SP converts to " &

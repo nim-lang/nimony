@@ -125,7 +125,7 @@ proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
         raiseAssert "arkham a64n: no stride scratch for the indexed access in proc " &
                     g.curProcName
       # nifasm ALLOWS `scratch == index`: it stages the stride constant in its own
-      # reserved x16, so `scratch = idx*stride` reads the index in the very
+      # reserved x17, so `scratch = idx*stride` reads the index in the very
       # instruction that overwrites it. Only `scratch == base` is rejected there
       # (that one would destroy the base before `add scratch, base, scratch`).
       r = recycle

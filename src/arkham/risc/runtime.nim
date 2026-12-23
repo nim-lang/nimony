@@ -297,7 +297,7 @@ proc subWordPair(g: var CodeGen; hi, lo, bLo, bHi, tmp: Reg) =
   if g.md.arch == Rv32:
     g.ab.tree MovA64: (g.ab.rawReg tmp; g.ab.rawReg lo)
     g.ab.tree Sub3A64: (g.ab.rawReg lo; g.ab.rawReg lo; g.ab.rawReg bLo)
-    g.ab.tree SltuRv: (g.ab.rawReg tmp; g.ab.rawReg lo; g.ab.rawReg tmp)
+    g.ab.tree SltuRv: (g.ab.rawReg tmp; g.ab.rawReg tmp; g.ab.rawReg lo)   # borrow: old < new
     g.ab.tree Sub3A64: (g.ab.rawReg hi; g.ab.rawReg hi; g.ab.rawReg bHi)
     g.ab.tree Sub3A64: (g.ab.rawReg hi; g.ab.rawReg hi; g.ab.rawReg tmp)
   else:
