@@ -195,3 +195,11 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
 
     if trailing.len > 0:
       m.args.add trailing
+
+    # the bundle is one argument that fills the varargs parameter
+    let slot = m.varargsSlot
+    var filled = newSeqOfCap[FilledParam](m.filled.len + 1)
+    for i in 0 ..< slot.arg: filled.add m.filled[i]
+    filled.add slot
+    for i in slot.arg + m.varargsCount ..< m.filled.len: filled.add m.filled[i]
+    m.filled = ensureMove filled

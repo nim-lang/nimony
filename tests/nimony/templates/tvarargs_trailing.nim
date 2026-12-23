@@ -106,3 +106,21 @@ proc testAdd =
   addTwice(s)
   for x in s: echo x
 testAdd()
+
+# An argument that is rewritten once the call matched, `@[]` or a default, comes
+# before the slot (llms#968).
+template afterSeq(s: seq[int]; xs: varargs[int]) =
+  echo "len ", s.len
+  for x in unpack(): echo x
+afterSeq(@[], 11, 22)
+afterSeq(@[])
+template seqAndTail(s: seq[int]; xs: varargs[int]; a, b, c, d, e: int) =
+  for x in unpack(): echo x
+  echo a, " ", e
+seqAndTail(@[], 11, 22, 1, 2, 3, 4, 5)
+
+# A default after the slot, whatever the slot holds (llms#827).
+template withStart(xs: varargs[int]; start = 100): int = start + count(xs)
+echo withStart(), " ", withStart(start = 5), " ", withStart(7, 8, 9)
+template viaWithStart(xs: varargs[int]): int = withStart(xs, start = 1)
+echo viaWithStart(), " ", viaWithStart(4, 5)

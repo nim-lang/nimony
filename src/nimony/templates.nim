@@ -615,7 +615,7 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   result = tryLoadSym(symId)
 
 proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
-                     templateDecl, args, firstVarargMatch: Cursor; varargsCount: int;
+                     templateDecl, args: Cursor; varargsCount: int;
                      bundledVarargs: bool; inferred: ptr Table[SymId, Cursor];
                      info: NifLineInfo; errMsg: var string): PluginOutcome =
   var templ = asRoutine(templateDecl, SkipInclBody)
@@ -627,7 +627,6 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
   var e = ExpansionContext(
     newVars: initTable[SymId, SymId](),
     formalParams: initTable[SymId, Cursor](),
-    firstVarargMatch: firstVarargMatch,
     varargsCount: varargsCount,
     inferred: inferred)
 
@@ -645,6 +644,7 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
             e.formalParams[name] = a
             skip a
         else:
+          e.firstVarargMatch = a
           let elem = sub(param.typ)
           if not elem.hasMore:
             discard "`{.varargs.}`: only `unpack()` reaches the arguments"

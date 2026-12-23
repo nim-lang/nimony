@@ -61,6 +61,10 @@ type
     expected, got: TypeCursor
     pos: int
 
+  FilledParam* = object
+    decl*: Cursor ## the parameter the argument fills
+    arg*: int     ## the argument's index in the call
+
   Match* = object
     inferred*: Table[SymId, Cursor]
     tvars: HashSet[SymId]
@@ -118,6 +122,8 @@ type
     bundledVarargs*: bool
     slotLastArg: bool ## the argument is the last one of the varargs slot
     varargsCount*: int ## the arguments the varargs slot took
+    varargsSlot*: FilledParam ## the varargs parameter and its first argument
+    filled*: seq[FilledParam] ## one entry per tree in `args`
     varargsElem*: Cursor ## the element type of the typed varargs slot the
                          ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
@@ -3187,6 +3193,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
   var slotSeen = false
   while f.hasMore:
     m.skippedMod = NoType
+    let decl = f
 
     assert isParamLike(f.symKind)
     let param = asLocal(f)
@@ -3205,6 +3212,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         slotSeen = true
         slotEnd = varargsSlotEnd(f, i, args.len)
         m.varargsCount = slotEnd - i
+        m.varargsSlot = FilledParam(decl: decl, arg: m.pos)
         if m.firstVarargPosition < 0:
           m.firstVarargPosition = m.args.len
         let elem = ftyp.childCursor
@@ -3214,6 +3222,7 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
         slotEnd = -1
         skip f
         continue
+    m.filled.add FilledParam(decl: decl, arg: m.pos)
     if args[i].n.isDotToken:
       # default parameter
       if not param.val.isDotToken:
