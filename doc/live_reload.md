@@ -9,18 +9,24 @@ globals and the heap stay as they are, the code is replaced.
     nifexec reload nimcache/n/MOD/MOD.asm.nif      # from another terminal
 
 `reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
-build failed). In the last two cases the program runs on, unchanged. Linux x86-64
-only.
+build failed). In the last two cases the program runs on, unchanged. It works on
+Linux x86-64 and macOS arm64.
 
 ## How it works
 
 The passes up to the `.asm.nif` files know nothing about this. `nifasm
 --live-state` links an ordinary executable in which every proc starts with one
-5-byte nop, and records where everything is. For a reload `nifasm --live-patch`
+nop, and records where everything is. For a reload `nifasm --live-patch`
 links the whole program again: at a new address, with the old globals in place.
 `nifexec` stops the program with all its threads, copies the new code in and turns the nop at the start
 of every old proc into a jump to the new version. Code pages are never writable
 for the program itself.
+
+On Linux `nifexec` traces the program and writes through `/proc/PID/mem`. On macOS
+it holds the program's task port, which the program sends it while it starts, so
+neither root nor a debugger entitlement is involved. There `nifexec` ends the program
+when it is terminated itself, but cannot do so when it is killed with `SIGKILL`. It
+also turns address randomization off for the program.
 
 ## What a reload does not do
 
@@ -37,7 +43,8 @@ for the program itself.
   proc that was inlined into such a loop, which `--opt:none` prevents.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go.
-- There are 4 KB for new thread-local variables. An initial value other than zero
-  is only seen by the main thread, as in any native program.
+- There are 4 KB for new thread-local variables. On Linux an initial value other
+  than zero is only seen by the main thread, as in any native program; on macOS a
+  new one always starts zeroed, and `reload` says so if that matters.
 - A proc that changed its signature is only called by new code.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.

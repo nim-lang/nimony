@@ -364,6 +364,18 @@ proc tick() {.noinline.} =
     check got.startsWith("v2 ab "), "expected: v2 ab \ngot: " & got
   y.stop
 
+when defined(macosx):
+  proc tImports() =
+    # A patch may call a proc of the system library the program was not linked with.
+    proc src(v, name: string): string =
+      program("echo \"" & v & " \", " & name & "(-7.0) == 7.0, \" \", n",
+              "proc " & name & "(x: float): float {.importc: \"" & name & "\", nodecl.}\n")
+    let x = start("imports", program("""echo "v1 ", n"""))
+    x.expect(src("v2", "fabs"), 0, "v2 true ")
+    x.expect(src("v3", "nosuchproc"), 3, "v2 true ", "refused: cannot find the external proc `_nosuchproc`")
+    x.expect(src("v4", "fabs"), 0, "v4 true ")
+    x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -385,6 +397,7 @@ tInlined()
 tThreads()
 tThreadLocals()
 tSuspended()
+when defined(macosx): tImports()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

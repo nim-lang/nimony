@@ -29,10 +29,11 @@ Options:
   --image-base:ADDR         ELF executable only: its load address (hex, page
                             aligned; default 0x400000). For a kernel whose
                             address-space layout wants it elsewhere
-  --live-state:FILE         Linux x86-64 executable only: also write FILE, a record
-                            of where the program's globals and procs are, so that
-                            `--live-patch` can later replace its code while it
-                            runs. Every proc gets a 5-byte nop at its entry
+  --live-state:FILE         Linux x86-64 and macOS arm64 executables only: also
+                            write FILE, a record of where the program's globals
+                            and procs are, so that `--live-patch` can later
+                            replace its code while it runs. Every proc gets a nop
+                            at its entry
   --live-patch              write a PATCH for the running program FILE describes
                             instead of an executable: all of the program's code at
                             a new address, using the old globals in place. FILE is

@@ -19,6 +19,8 @@
 ##   v  old  size  digest  newdigest  name
 ##                         the version of a proc this patch supersedes; a call in
 ##                         progress runs on in the `size` bytes at `old`
+##   x  vaddr  name  old   write the address of the dynamically linked `name`; it is
+##                         also at `old` unless that is 0 (macOS)
 ##   n  text               worth telling the user, no reason to refuse
 
 import std / [tables, sets, os, strutils, syncio]
@@ -77,7 +79,9 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
   ## Everything named that this run placed.
   result = LiveState(enabled: true, path: a.live.path, bssVaddr: a.live.bssVaddr,
                      tlsBlockOff: a.tlsBlockSym.size,
-                     tlsUsed: a.live.tlsUsed, tlsEnd: a.tlsOffset)
+                     tlsUsed: a.live.tlsUsed,
+                     tlsEnd: if a.target.format == ImageFormat.MachO: a.live.tlsEnd
+                             else: a.tlsOffset)
   var aliases = initHashSet[string]()
   collectDecls(a, result, aliases)
   var sizes = initTable[string, int]()
@@ -104,13 +108,16 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     else: discard
   a.rootScope.syms = move syms
 
-proc pageUp(x: uint64): uint64 {.inline.} = (x + 0xFFF'u64) and not 0xFFF'u64
+proc liveArea(a: GenContext): LiveArea =
+  if a.target.format == ImageFormat.MachO: MacLiveArea else: LinuxLiveArea
 
 proc recordLive*(a: var GenContext; labelPos: Table[int, int]; codeVaddr, bssVaddr: uint64) {.canRaise.} =
   a.live.bssVaddr = bssVaddr
   var s = collectLive(a, labelPos, codeVaddr)
-  s.textNext = LiveTextBase
-  s.dataNext = int(LiveDataBase - bssVaddr)
+  let area = liveArea(a)
+  s.textNext = area.textBase
+  s.dataNext = int(area.dataBase - bssVaddr)
+  s.externs = a.live.externs
   save(s, a.live.path)
 
 proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; problems: var seq[string]) =
@@ -120,12 +127,14 @@ proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; problems
                    ", now " & v.typ
 
 proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, int];
-                     codeVaddr: uint64; writes: seq[LiveBytes]) {.canRaise.} =
+                     codeVaddr: uint64; writes: seq[LiveBytes];
+                     imports: seq[(uint64, string)] = @[]) {.canRaise.} =
   ## Exits with 3 when the change cannot be applied to a running program. Nothing
   ## is written then, so the program and its record stay as they were.
   let old = move a.live
   a.live = LiveState(enabled: true, path: old.path, bssVaddr: old.bssVaddr,
-                     tlsUsed: old.tlsUsed)
+                     tlsUsed: old.tlsUsed, tlsEnd: old.tlsEnd)
+  let area = liveArea(a)
   var new = collectLive(a, labelPos, codeVaddr)
   var problems = old.problems
   compareVars("global variable", old.gvars, new.gvars, problems)
@@ -156,7 +165,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
           problems.add "enum `" & name & "` changed: `" & value & "` was " & $ord &
                        ", now " & $values.getOrQuit(value)
 
-  var notes: seq[string] = @[]
+  var notes = old.notes
   var jumps: seq[(uint64, uint64, string)] = @[]
   var versions: seq[string] = @[]
   for name, p in new.procs:
@@ -187,12 +196,12 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
 
   var textEnd = codeVaddr
   for w in writes:
-    if w.vaddr >= codeVaddr and w.vaddr < LiveTextBase + LiveTextSize:
+    if w.vaddr >= codeVaddr and w.vaddr < area.textBase + area.textSize:
       textEnd = max(textEnd, w.vaddr + uint64(w.data.len))
-  new.textNext = pageUp(textEnd)
+  new.textNext = (textEnd + area.page - 1) and not (area.page - 1)
   new.dataNext = (a.bssOffset + 15) and not 15
-  if new.textNext > LiveTextBase + LiveTextSize or
-     old.bssVaddr + uint64(new.dataNext) > LiveDataBase + LiveDataSize:
+  if new.textNext > area.textBase + area.textSize or
+     old.bssVaddr + uint64(new.dataNext) > area.dataBase + area.dataSize:
     problems.add "the memory reserved for new code and globals is used up; restart the program"
 
   if problems.len > 0:
@@ -212,6 +221,10 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, v in old.enums:
     if not new.enums.hasKey(name): new.enums[name] = v
 
+  new.externs = old.externs
+  for (vaddr, name) in imports:
+    if not new.externs.hasKey(name): new.externs[name] = vaddr
+
   const Hex = "0123456789abcdef"
   var f = open(outfile, fmWrite)
   defer: f.close()
@@ -221,6 +234,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       hex.add Hex[int(b shr 4)]
       hex.add Hex[int(b and 15)]
     f.writeLine "w\t" & $w.vaddr & "\t" & hex
+  for (vaddr, name) in imports:
+    f.writeLine "x\t" & $vaddr & "\t" & name & "\t" & $old.externs.getOrDefault(name)
   for j in jumps: f.writeLine "j\t" & $j[0] & "\t" & $j[1] & "\t" & j[2]
   for v in versions: f.writeLine v
   for n in notes: f.writeLine "n\t" & n

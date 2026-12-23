@@ -425,6 +425,11 @@ proc bindCalls*(code: var Bytes; ext: ExternalProcInfo; stubPos: int;
     let imm26 = ((stubPos - callSite) shr 2) and 0x03FFFFFF
     putInstr code, callSite, 0x94000000'u32 or uint32(imm26)
 
+type
+  MachOLayout* = object
+    ## Where the parts of an executable went (before any slide).
+    textVmaddr*, gotVmaddr*, tvarsVmaddr*, bssVmaddr*: uint64
+
 proc writeMachO*(code: Bytes; bssSize: int;
                  cputype, cpusubtype: uint32; outfile: string;
                  dynlink: DynLinkInfo = DynLinkInfo();
@@ -433,7 +438,7 @@ proc writeMachO*(code: Bytes; bssSize: int;
                  bssInits: seq[tuple[off: int64, val: int64, size: int]] = @[];
                  rebases: seq[RodataRebase] = @[];
                  symMap: seq[(int, string)] = @[];
-                 unwind: seq[ProcUnwind] = @[]) {.canRaise.} =
+                 unwind: seq[ProcUnwind] = @[]): MachOLayout {.canRaise.} =
   let pageSize = 0x4000.uint64  # 16KB page size for arm64 macOS
   let baseAddr = 0x100000000.uint64  # macOS default base address
 
@@ -913,6 +918,8 @@ proc writeMachO*(code: Bytes; bssSize: int;
 
   let perms = {fpUserExec, fpGroupExec, fpOthersExec, fpUserRead, fpUserWrite}
   setFilePermissions(outfile, perms)
+  result = MachOLayout(textVmaddr: textSectionVmaddr, gotVmaddr: gotVmaddr,
+                       tvarsVmaddr: tvarsBaseVmaddr, bssVmaddr: bssBaseVmaddr)
 
 proc alignUp(x, a: int): int {.inline.} = (x + a - 1) and not (a - 1)
 

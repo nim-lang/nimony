@@ -723,8 +723,10 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
     ctx.target.imageBase = imageBase
 
   if liveState.len > 0:
-    if ctx.target.cpu != Cpu.Amd64 or ctx.target.os != TargetOS.Linux or ctx.emitObj:
-      quit "nifasm: --live-state is only supported for a Linux x86-64 executable"
+    let supported = (ctx.target.cpu == Cpu.Amd64 and ctx.target.os == TargetOS.Linux) or
+                    (ctx.target.cpu == Cpu.Arm64 and ctx.target.format == ImageFormat.MachO)
+    if not supported or ctx.emitObj:
+      quit "nifasm: --live-state is only supported for a Linux x86-64 or macOS arm64 executable"
     if livePatch:
       ctx.live = load(liveState)
       ctx.target.imageBase = ctx.live.textNext
@@ -782,7 +784,7 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   # Now that every bundled tvar has an FS offset, reserve the unified TLS block and
   # synthesize the per-target entry stub: the FS base (x86-64), zeroed arguments
   # (Windows), the kernel's argument block (AArch64/Linux). At most one applies.
-  if ctx.live.enabled:
+  if ctx.live.enabled and ctx.target.format != ImageFormat.MachO:
     ctx.live.tlsUsed = max(ctx.tlsOffset, TlsSelfSlotBytes)
     ctx.tlsOffset = if ctx.live.patching: ctx.live.tlsEnd
                     else: ((ctx.live.tlsUsed + 15) and not 15) + LiveTlsReserve

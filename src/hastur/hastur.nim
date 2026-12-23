@@ -77,7 +77,7 @@ Commands:
                        general entry point — point it at any suite.
   all                  run the whole suite: `<tests>` + `<examples>`.
   live                 test `nifexec`: replace the code of running programs
-                       (Linux x86-64 only; `doc/live_reload.md`).
+                       (Linux x86-64 and macOS arm64; `doc/live_reload.md`).
   nativevalgrind       run the native regression set with `-d:valgrind`, under
                        memcheck, and demand that memcheck reports nothing. This
                        is what says the allocator's heap instrumentation

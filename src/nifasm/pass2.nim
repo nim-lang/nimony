@@ -140,6 +140,9 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       # branch and call displacement here is a byte distance divided by two.
       while (ctx.buf.data.len and 1) != 0: ctx.buf.data.add 0'u8
 
+    if ctx.live.enabled and ctx.target.cpu == Cpu.Arm64:
+      for _ in 0 ..< LiveVeneerSize div 4: arm64.emitNop(ctx.buf.data)
+
     # Find/Create label for proc
     let sym = oldScope.lookup(getSymId(n))
     if sym.offset == -1:
@@ -156,8 +159,10 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     ctx.unwind.add ProcUnwind(name: ctx.nameOf(getSymId(n)),
                               start: ctx.buf.data.len, stop: -1)
     if ctx.live.enabled:
-      # The one instruction a later patch replaces with a `jmp rel32`.
-      for b in LiveEntryNop: ctx.buf.data.add b
+      # The one instruction a later patch replaces with a jump.
+      if ctx.target.cpu == Cpu.Arm64: arm64.emitNop(ctx.buf.data)
+      else:
+        for b in LiveEntryNop: ctx.buf.data.add b
     ctx.inPrologue = true
     ctx.argBaseReg = NoArgBaseReg
     # CFA at entry: on x86-64 the `call` pushed the return address (SP+8); on
