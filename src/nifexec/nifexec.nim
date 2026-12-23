@@ -30,7 +30,7 @@ import "../nifasm/core" / livestate
 
 type
   UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
-    rax, rdi, rsi, rdx, r10, r8, r9, rip, rsp, orig_rax: culonglong
+    rax, rdi, rsi, rdx, r10, r8, r9, rip, rsp, orig_rax, fs_base: culonglong
 
 var
   PTRACE_TRACEME {.importc, header: "<sys/ptrace.h>".}: cint
@@ -70,6 +70,13 @@ type
     ## A superseded version of a proc.
     start, stop: uint64
     digest, name: string
+  Patch = object
+    ## What `nifasm --live-patch` wrote, see `image/writelive`.
+    writes: seq[(uint64, seq[byte])]
+    jumps: seq[(uint64, uint64)]
+    old: seq[OldCode]
+    current: seq[string]      ## for each of `old`: the digest of the new version
+    notes: seq[string]
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
@@ -249,7 +256,11 @@ proc stillRunning(c: Child; s: Session): seq[string] =
     let sp = uint64(regs.rsp)
     for (first, last) in maps:
       if first <= sp and sp < last:
-        var stack = newSeq[byte](int(last - sp))
+        # The kernel merges neighbouring stacks into one mapping. A thread's own
+        # ends where its thread-local block starts.
+        let tls = uint64(regs.fs_base)
+        let top = if sp < tls and tls < last: tls else: last
+        var stack = newSeq[byte](int(top - sp))
         readMem c, sp, stack
         for i in countup(0, stack.len - 8, 8):
           var w = 0'u64
@@ -262,26 +273,33 @@ proc stillRunning(c: Child; s: Session): seq[string] =
           result.add o.name
           break
 
-proc apply(c: Child; s: var Session): tuple[changed, waiting, notes: seq[string]] =
-  ## The child is stopped. All new code and data first, the jumps to it last.
-  result = (@[], @[], @[])
-  var jumps: seq[(uint64, uint64)] = @[]
+proc readPatch(s: Session): Patch =
+  ## Done while the program still runs: the text of a large one takes a while.
+  result = Patch()
   for line in lines(s.patch):
     let f = line.split('\t')
     case f[0]
     of "w":
       var data = newSeq[byte](f[2].len div 2)
       for i in 0 ..< data.len: data[i] = byte(parseHexInt(f[2][2*i .. 2*i+1]))
-      writeMem c, uint64(parseBiggestUInt(f[1])), data
-    of "j": jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
+      result.writes.add (uint64(parseBiggestUInt(f[1])), data)
+    of "j": result.jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
-      s.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3], name: f[5])
-      s.current[f[5]] = f[4]
-      if f[3] != f[4]: result.changed.add f[5]
+      result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3], name: f[5])
+      result.current.add f[4]
     of "n": result.notes.add f[1]
     else: die s.patch & ": malformed patch: " & line
-  for (old, new) in jumps:
+
+proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[string]] =
+  ## The child is stopped. All new code and data first, the jumps to it last.
+  result = (@[], @[])
+  for (vaddr, data) in p.writes: writeMem c, vaddr, data
+  for i, o in p.old:
+    s.old.add o
+    s.current[o.name] = p.current[i]
+    if o.digest != p.current[i]: result.changed.add o.name
+  for (old, new) in p.jumps:
     let disp = int64(new) - int64(old + uint64(LiveEntryNop.len))
     var jmp = [0xE9'u8, 0, 0, 0, 0]
     for i in 0 ..< 4: jmp[i + 1] = byte((disp shr (8 * i)) and 0xFF)
@@ -301,9 +319,10 @@ proc handle(c: var Child; s: var Session): string =
                                                 "-o:" & s.patch, s.mainNif]))
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
+  let patch = readPatch(s)
   let t2 = getMonoTime()
   stopAll c, s
-  let r = apply(c, s)
+  let r = apply(c, s, patch)
   moveFile s.state & ".new", s.state
   resumeAll c
   let t3 = getMonoTime()
@@ -314,7 +333,7 @@ proc handle(c: var Child; s: var Session): string =
   for n in r.waiting:
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"
-  for n in r.notes: result.add "note: " & n & "\n"
+  for n in patch.notes: result.add "note: " & n & "\n"
 
 proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
