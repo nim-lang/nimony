@@ -439,10 +439,28 @@ proc genParam(c: var GeneratedCode; n: var Cursor) =
     c.m.registerLocal(s, d.typ)
     var skipDecl = false
     let name = mangleDecl(c, d.name, d.pragmas, skipDecl)
-    genType c, d.typ, name
+    genSigType c, d.typ, (if isImportedPointer(d.typ): name & "p" else: name)
     genParamPragmas c, d.pragmas
   else:
     error c.m, "expected SymbolDef but got: ", d.name
+
+proc genImportedPointerParams(c: var GeneratedCode; params: Cursor) =
+  ## `NC8* s = (NC8*)sp;` for each parameter `const char* sp`: the body works
+  ## with the type Leng states (see `genSigType`).
+  var p = params
+  p.loopInto:
+    var d = takeParamDecl(p)
+    if isImportedPointer(d.typ):
+      var skipDecl = false
+      let name = mangleDecl(c, d.name, d.pragmas, skipDecl)
+      var t = d.typ
+      genType c, t, name
+      c.add AsgnOpr
+      c.add ParLe
+      genType c, d.typ
+      c.add ParRi
+      c.add name & "p"
+      c.add Semicolon
 
 proc genVarPragmas(c: var GeneratedCode; n: var Cursor): set[LengPragma] =
   result = {}
@@ -720,7 +738,7 @@ proc genProcDecl(c: var GeneratedCode; n: var Cursor; isExtern: bool) =
     if prc.returnType.kind == DotToken:
       c.add "void"
     else:
-      genType c, prc.returnType
+      genSigType c, prc.returnType
     c.add Comma
     if prag.attr != StrId(0):
       c.add "__attribute__((" & c.m.pool.strings[prag.attr] & ")) "
@@ -730,7 +748,7 @@ proc genProcDecl(c: var GeneratedCode; n: var Cursor; isExtern: bool) =
     if prc.returnType.kind == DotToken:
       c.add "void"
     else:
-      genType c, prc.returnType
+      genSigType c, prc.returnType
     c.add Space
     if prag.attr != StrId(0):
       c.add "__attribute__((" & c.m.pool.strings[prag.attr] & ")) "
@@ -780,6 +798,7 @@ proc genProcDecl(c: var GeneratedCode; n: var Cursor; isExtern: bool) =
 
     c.add CurlyLe
     let beforeBody = c.code.len
+    if prc.params.kind != DotToken: genImportedPointerParams c, prc.params
     genStmt c, prc.body
     if c.currentProc.needsOverflowFlag:
       let ovfDecl = overflowDeclTokens(c)

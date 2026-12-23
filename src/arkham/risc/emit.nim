@@ -979,10 +979,14 @@ proc genTypeBody*(g: var CodeGen; c: var Cursor; packed = false) =
       g.ab.voidType(); skip c
     of PtrT:
       g.ab.ptrType:
-        c.into: g.genPointee(c)             # pointee (named → by-reference)
+        c.into:
+          g.genPointee(c) # pointee (named → by-reference)
+          while c.hasMore: skip c # qualifiers, importc
     of AptrT:                               # pointer to (array of) — a scalar ptr
       g.ab.aptrType:
-        c.into: g.genPointee(c)             # element type (named → by-reference)
+        c.into:
+          g.genPointee(c) # element type (named → by-reference)
+          while c.hasMore: skip c # qualifiers, importc
     of FlexarrayT:                          # variable-length array tail (last fld)
       g.ab.flexarrayType:
         c.into: g.genTypeBody(c)            # element type
