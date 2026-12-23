@@ -79,12 +79,20 @@ proc divModOp(c: var GeneratedCode; n: var Cursor; opr, helper: string) =
     c.add ParRi
     while n.hasMore: skip n
 
+proc genOperand(c: var GeneratedCode; n: var Cursor) =
+  ## An operand whose signedness decides the result. Leng's `(c 8)` is unsigned,
+  ## but storage declared in C (an imported type, field, global or function
+  ## result, or what they point to) holds a `char`, which C may sign-extend.
+  if n.kind != CharLit and getType(c.m, n).typeKind == CT:
+    c.add "(NC8)"
+  genx c, n
+
 proc cmpOp(c: var GeneratedCode; n: var Cursor; opr: string) =
   n.into:
     c.add ParLe
-    genx c, n
+    genOperand c, n
     c.add opr
-    genx c, n
+    genOperand c, n
     c.add ParRi
     while n.hasMore: skip n
 
@@ -107,7 +115,7 @@ proc typedUnOp(c: var GeneratedCode; n: var Cursor; opr: string) =
     # the constant into `-y` -- must not glue onto `-` as C's `--`
     if opr == "-":
       c.add " "
-    genx c, n
+    genOperand c, n
     c.add ParRi
     while n.hasMore: skip n
 
@@ -326,14 +334,14 @@ proc genLvalue(c: var GeneratedCode; n: var Cursor) =
         c.add Dot
         c.add "a"
       c.add BracketLe
-      genx c, n
+      genOperand c, n
       c.add BracketRi
       while n.hasMore: skip n
   of PatC:
     n.into:
       genx c, n
       c.add BracketLe
-      genx c, n
+      genOperand c, n
       c.add BracketRi
       while n.hasMore: skip n
   of DotC:
@@ -454,7 +462,7 @@ proc genCond(c: var GeneratedCode; n: var Cursor) =
   of LtC: cmpOp c, n, " < "
   else:
     c.add ParLe
-    genx c, n
+    genOperand c, n
     c.add ParRi
 
 proc genAconstr(c: var GeneratedCode; n: var Cursor; raw: bool) =
