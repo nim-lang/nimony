@@ -1,0 +1,10 @@
+(.nif27)
+(stmts
+ (proc :exit.0 (params (param :code.0 . (i 32))) . (pragmas (importc "exit")) (stmts .))
+ (gvar :gb.0 . (bool) .)
+ (gvar :gc.0 . (u 8) .)
+ (proc :live.0 (params (param :a.0 . (u 8))) (i 32) . (stmts (asgn gb.0 (conv (bool) a.0)) (asgn gc.0 a.0) (ret (add (i 32) (mul (i 32) (conv (i 32) gb.0) 100) (conv (i 32) gc.0)))))
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
+  (stmts
+   (if (elif (neq (call live.0 2u) 102) (stmts (call exit.0 1))))
+   (call exit.0 42))))

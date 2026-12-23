@@ -257,6 +257,9 @@ const
     # `low(T) div -1` / `low(T) mod -1` at every signed width: x64 `idiv` traps
     # there, and the A64 `sdiv` quotient of a narrow type left its range.
     "tests/nimony/basicarith/tdivmod_min",
+    # Conversions and casts to a narrower type: arkham narrows them in a register,
+    # where the C compiler does it under `nimony c`.
+    "tests/nimony/typeconversions/tnarrowcasts",
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.
