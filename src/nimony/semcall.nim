@@ -867,10 +867,6 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let h = wrapperScopes.pop(); arg = h; skip arg
             else:
               takeTree dest, arg
-      elif m.refineArgType and arg.exprKind == HconvX:
-        var item = Item(n: arg, typ: c.types.autoType)
-        semConv c, dest, item
-        arg = item.n
       else:
         takeTree dest, arg
       skip f # should not be parri
