@@ -661,7 +661,8 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # a head without generic parameters gives its arguments no meaning:
       # checking them would only report errors in them, or instantiate
       skip n
-  let isConcrete = usedTypevarsInitial == c.usedTypevars # no generic params were used
+  # no generic params were used:
+  let isConcrete = usedTypevarsInitial == c.usedTypevars and headId notin c.genericLocalTypes
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n

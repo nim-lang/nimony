@@ -2467,6 +2467,8 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     let prevGenericDefinition = c.inGenericDefinition
     let prevInst = c.routine.inInst
     let prevVisOwner = c.visOwner.len
+    if prevGenericDefinition > 0 and c.currentScope.kind == NormalScope:
+      c.genericLocalTypes.incl delayed.s.name
     if n.isDotToken:
       takeTree dest, n
       isGeneric = false

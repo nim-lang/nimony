@@ -296,6 +296,9 @@ type
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
     usedTypevars*: int
+    genericLocalTypes*: HashSet[SymId]
+      ## types declared in the body of a generic routine: like a typevar, each
+      ## one stands for a different type in every instance
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int

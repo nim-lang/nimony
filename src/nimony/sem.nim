@@ -1845,6 +1845,7 @@ proc semTypeExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: 
 
 proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo; start: int; context: TypeDeclContext) =
   if s.kind in {TypeY, TypevarY}:
+    if s.name in c.genericLocalTypes: inc c.usedTypevars
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
     if s.kind == TypevarY:
