@@ -474,6 +474,9 @@ proc compileProgram(c: var CmdOptions) =
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
     c.commandLineArgs.add " --define:nimNativeBackend"
+  if c.config.backend == backendLLVM:
+    c.config.addDefine "nimLlvmBackend"
+    c.commandLineArgs.add " --define:nimLlvmBackend"
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
