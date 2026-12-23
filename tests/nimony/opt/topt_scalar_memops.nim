@@ -131,3 +131,22 @@ echo alsoAddrTaken(40)
 echo partial(0x1_0000_0007)
 echo aggregates()
 echo span()
+
+# ---- destinations that are pointers already ---------------------------------
+# A `var` parameter or a `var T` result (`s[i]`): the op writes the location the
+# pointer refers to, not the pointer.
+
+proc zeroVar(x: var int32) {.noinline.} = zeroMemIns(x)
+proc copyVar(x: var int32; v: int32) {.noinline.} = copyMemIns(x, v)
+
+var y = 7'i32
+zeroVar(y)
+echo y
+copyVar(y, 9)
+echo y
+var s = @[1'i32, 2, 3, 4]
+zeroMemIns(s[1], 2 * sizeof(int32))
+echo s[0], " ", s[1], " ", s[2], " ", s[3]
+let a5 = [5'i32, 6]
+copyMemIns(s[1], a5[0], 2 * sizeof(int32))
+echo s[0], " ", s[1], " ", s[2], " ", s[3]

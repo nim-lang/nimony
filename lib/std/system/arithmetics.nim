@@ -240,6 +240,9 @@ func `*`*(x, y: float): float {.magic: "MulF64", noSideEffect.}
 func `/`*(x, y: float): float {.magic: "DivF64", noSideEffect.}
   ## Floating-point division.
 
+func `+=`*[T: SomeInteger](x: var T; y: T) {.magic: "Inc", noSideEffect.}
+func `-=`*[T: SomeInteger](x: var T; y: T) {.magic: "Dec", noSideEffect.}
+
 func `+=`*[T: SomeNumber](x: var T; y: T) {.untyped, inline.} =
   x = x + y
 

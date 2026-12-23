@@ -54,6 +54,12 @@ when defined(nimony):
 const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
+proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
+  ## The OS this compiler runs on, the default target OS.
+
+proc hostCPUKind*(): TSystemCPU = platform.nameToCPU(hostCPU)
+  ## The CPU this compiler runs on, the default target CPU.
+
 const
   DefaultCC* = when defined(freebsd): "clang" else: "gcc"
     ## The compiler family selected when `--cc` is not given. The matching
@@ -150,6 +156,11 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
+    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
+                       ## may assume: 0 = baseline (SSE2), 3 = `--cpu:x86v3`
+                       ## (AVX2, FMA3, BMI1/2). Everything but the code
+                       ## generators sees plain `amd64`: `x86v3` is a spelling
+                       ## of `--cpu:amd64` that also unlocks wider vectors.
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -221,12 +232,15 @@ func executableName*(config: NifConfig; name: string; native: bool): string =
     name.addFileExt(ExeExt)
 
 func targetDriverFlags*(config: NifConfig): seq[string] =
-  # On SunOS-drived platforms on x86, compilers default to 32-bit output on
-  # 64-bit systems. This function adds the necessary compiler flags for this
-  # (and potentially other) platforms in the future.
+  # The compiler and linker must agree on the target ABI, including for
+  # programs built to evaluate constants during semantic checking.
   result = @[]
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
+    # On x86 these platforms default to 32-bit output even on 64-bit systems.
     result.add "-m64"
+  elif config.targetOS == osLinux and config.targetCPU == cpuI386:
+    # An x86-64 host's driver produces 64-bit output unless told otherwise.
+    result.add "-m32"
 
 func defineKey*(d: string): string =
   ## The name half of a `-d:` entry: `maxMem` for both `maxMem` and `maxMem=10`.
@@ -271,7 +285,7 @@ proc initNifConfig*(baseDir: sink string): NifConfig =
     mm: DefaultMM,
     bits: sizeof(int)*8,
     targetCPU: platform.nameToCPU(hostCPU),
-    targetOS: platform.nameToOS(hostOS),
+    targetOS: hostOSKind(),
     # FreeBSD's base system ships clang as its only C compiler; elsewhere
     # `gcc` is either GCC or (macOS) a clang alias. `ccKey` drives
     # `defined(gcc)`/`defined(clang)`, so it needs the same default.
@@ -289,7 +303,13 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  result = platform.findCPU(symbol, config.targetCPU)
+  config.x86Level = 0
+  if cmpIgnoreStyle(symbol, "x86v3") == 0:
+    config.targetCPU = cpuAmd64
+    config.x86Level = 3
+    result = true
+  else:
+    result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 
@@ -362,13 +382,47 @@ proc parseConfig(c: Cursor; result: var NifConfig) =
           parseConfig(c, result)
           skip c
 
+proc findNimLibDir(c: Cursor; result: var string) =
+  ## The `(dirs (lib "…"))` entry of a nifler `config` file: Nim's own stdlib.
+  var c = c
+  if c.isTagLit:
+    let isLib = globalTags.tags[c.cursorTagId] == "lib"
+    c.into:
+      while c.hasMore:
+        if isLib and c.isStringLit: result = pool.strings[c.strId]
+        else: findNimLibDir(c, result)
+        skip c
+
+proc isUnder(path, dir: string): bool =
+  var p = path
+  var d = dir
+  try:
+    p = normalizedPath(absolutePath(path))
+    d = normalizedPath(absolutePath(dir))
+  except:
+    discard
+  result = p == d or (p.len > d.len and p.startsWith(d) and p[d.len] in {DirSep, AltSep})
+
 proc parseNifConfig*(configFile: string; result: var NifConfig) =
+  ## Nim's search paths include its own stdlib's directories. Those are
+  ## dropped: nimony has a stdlib of its own, and a Nim stdlib module that
+  ## shadows one of nimony's gets the same module name as it (#3530).
   var r = nifreader.open(configFile)
   var buf = createTokenBuf()
   nifcoreparse.parse(r, buf)   # reads directives + the tree into `buf`
   nifreader.close(r)
+  let oldLen = result.paths.len
   var c = beginRead(buf)
   parseConfig(c, result)
+  var nimLib = ""
+  findNimLibDir(beginRead(buf), nimLib)
+  if nimLib.len > 0:
+    var kept: seq[string] = @[]
+    for i in 0 ..< result.paths.len:
+      if i < oldLen or not isUnder(result.paths[i], nimLib):
+        kept.add result.paths[i]
+    result.paths = kept
+
 func expandMM*(config: NifConfig; path: string): string =
   ## Expands the `$MM` placeholder in an `include` path to the module implementing
   ## the selected memory management strategy: `"$MM"` -> `"system/atomicarc"` for

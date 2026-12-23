@@ -323,7 +323,7 @@ The `&` operator concatenates strings.
 The `cstring` type meaning `compatible string` is the native representation
 of a string for the compilation backend. For the C backend the `cstring` type
 represents a pointer to a zero-terminated char array
-compatible with the type `char*` in ANSI C. Its primary purpose lies in easy
+compatible with the type `unsigned char*` in ANSI C. Its primary purpose lies in easy
 interfacing with C. The index operation `s[i]` means the i-th *char* of
 `s`; however no bounds checking for `cstring` is performed making the
 index operation unsafe.
@@ -3447,6 +3447,14 @@ Two module pragmas move the default:
 * `{.feature: "runtimeContracts".}` — no call site in this module is judged at
   all, and the run-time guard is the only check. It wins if both are given.
 
+A third one is for modules proven by an external verifier, which reads the
+module's Shoggoth IR (`.s.nif`) and proves every contract itself; `std/leanspec`
+provides specification functions for it:
+
+* `{.feature: "externalProofs".}` — an `ensures`, `{.invariant.}` or
+  `{.assert.}` that the compiler leaves undecided is no error, but an
+  obligation for the verifier. A violated one is still an error.
+
 A postcondition, stated with `ensures`, is judged in the routine itself, at
 every exit, and a caller takes it without looking. No run-time check backs it,
 so an `ensures` the compiler cannot prove is an error in every mode, like an
@@ -4525,6 +4533,8 @@ A converter can also be explicitly invoked for improved readability. Note that
 implicit converter chaining is not supported: If there is a converter from
 type A to type B and from type B to type C, the implicit conversion from A to C
 is not provided.
+
+Converters do not apply to the arguments of a `varargs` parameter.
 
 
 ## Error handling

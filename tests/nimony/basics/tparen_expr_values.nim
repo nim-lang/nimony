@@ -67,6 +67,8 @@ try:
 except:
   echo "exc"
 echo C1, C3, C4[0], C4[1]
+let tp = (1, "a")
+echo tp[(if C1 > 4: 0 else: 1)]
 echo g(3, true), g("s", false), "|"
 echo h(""), h("a")
 

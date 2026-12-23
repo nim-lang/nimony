@@ -289,7 +289,7 @@ proc nativeSuiteFiles*(): seq[string] =
 proc nativetests*(overwrite: bool; jobs: int) =
   ## Run the native-backend regression set (`nativeSuiteFiles`) through
   ## `nimony n`, `jobs` tests at a time, each in a pool worker with a cache of
-  ## its own. Requires the sibling `../nativenif` checkout (arkham/nifasm).
+  ## its own.
   let t0 = epochTime()
   var c = TestCounters(total: 0, failures: 0)
   let files = nativeSuiteFiles()
@@ -348,9 +348,8 @@ proc runNativeCodegenTests*(dir: string; overwrite: bool) =
   ## emitted. A target with no checked-in golden yet fails as a missing file;
   ## `--overwrite` writes it, which is how a new one is added.
   ##
-  ## Requires the sibling `../nativenif` checkout (arkham/nifasm), exactly like
-  ## the `native` subcommand; the directory is `hastur.mode = skip` so the
-  ## default `all` sweep leaves this opt-in.
+  ## The directory is `hastur.mode = skip` so the default `all` sweep leaves
+  ## this opt-in.
   if not skipBuild:
     buildNimony()
     buildShoggoth()

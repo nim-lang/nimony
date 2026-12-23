@@ -4,3 +4,7 @@ destroying a 2
 destroying d
 destroying c
 destroying a 1
+consume m1.a
+destroy m1.a
+end
+destroy m1.b

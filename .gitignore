@@ -35,3 +35,17 @@ src/nifler/nimparser/parser.fetched
 # Nim's own cycle collectors (`orc.nim`, `yrc.nim`, `cellseqs_v2.nim`), which
 # `system/orc` and `system/yrc` include: copied in by hastur at a pinned commit
 lib/std/system/upstream/
+# nativenif (merged 2026-12): `nim c -r src/nifasm/nifasm x.nif` and friends drop
+# binaries beside their sources; the tester's own toolchain goes to
+# tests/native/bin/ (covered by `bin/` above), its fixtures' executables
+# beside the fixtures, extensionless.
+src/arkham/arkham
+src/nifasm/nifasm
+tools/gen_instructions
+tests/native/*
+!tests/native/*.*
+!tests/native/*/
+tests/native/bin/
+tests/native/nimcache/
+nimcache_m/
+nimcache_darwin/

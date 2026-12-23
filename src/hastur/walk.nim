@@ -15,7 +15,7 @@
 ## directory's own `.nim` files (category from its `hastur.mode`) and recursion
 ## continues.
 
-import std / [syncio, os, osproc, strutils, times, algorithm]
+import std / [syncio, os, osproc, strutils, times, algorithm, math]
 import context, counters, category, joined, parallel, runner, coverage
 
 var walkBuiltAll = false
@@ -27,7 +27,7 @@ const CoveredByBuildAll = ["nimony", "nifler", "nifler2", "lengc",
                            "shoggoth", "niflink", "nifmake", "validator",
                            "dagon", "pnak"]
   ## `build <x>` targets that `build all` always builds (arkham and nifasm only
-  ## when `../nativenif` is there, so they are not listed).
+  ## on a 64-bit host, so they are not listed).
 
 proc runSetupHastur*(dir: string) =
   ## Prep step for a built-in-runner directory: run each line of
@@ -180,6 +180,42 @@ proc collectTests*(c: var TestCounters; plan: var WalkPlan; dir, forward: string
     sort subs
     for s in subs: collectTests(c, plan, s, forward, overwrite, isRoot = false)
 
+proc shardCost(it: WorkItem): int =
+  ## What an item is guessed to cost, for splitting the walk into shards. It
+  ## must come from the tree alone: every shard computes the split on its own
+  ## runner, and the recorded times in `nimcache_static/` differ per machine,
+  ## so using them could drop an item or run it twice. A joined group costs
+  ## about a second a member (tests/nimony/stdlib, 136 members: ~200s); a
+  ## `setup.nim` suite is a build of its own (incremental, hastur: 40-60s).
+  if it.setup: 40 else: it.weight
+
+proc keepShard(plan: var WalkPlan) =
+  ## Keep only this run's share of `plan`. Longest-processing-time-first:
+  ## the items, most expensive first and tied by path, each go to the
+  ## cheapest shard so far, so the long poles land on different runners.
+  if shardCount <= 1: return
+  var items = plan.parItems
+  sort items, proc (a, b: WorkItem): int =
+    result = cmp(shardCost(b), shardCost(a))
+    if result == 0: result = cmp(a.path, b.path)
+  var load = newSeq[int](shardCount)
+  plan.parItems.setLen 0
+  for it in items:
+    var s = 0
+    for i in 1 ..< shardCount:
+      if load[i] < load[s]: s = i
+    load[s] += shardCost(it)
+    if s == shardIndex - 1: plan.parItems.add it
+  # A `--jobs:1` run's serial directories have no cost estimate; deal them out
+  # in turn.
+  var serial: seq[(string, Category)] = @[]
+  for i, d in plan.serialDirs:
+    if i mod shardCount == shardIndex - 1: serial.add d
+  plan.serialDirs = serial
+  echo "[shard ", shardIndex, "/", shardCount, "] ", plan.parItems.len,
+    " of ", items.len, " work items, estimated cost ", load[shardIndex - 1],
+    " of ", sum(load)
+
 proc walkRoots*(roots: openArray[string]; forward: string; overwrite: bool) =
   ## Run one or more test trees, accumulating into shared counters and
   ## reporting once. `hastur <dir>` passes a single root; `all` passes
@@ -190,6 +226,7 @@ proc walkRoots*(roots: openArray[string]; forward: string; overwrite: bool) =
   for r in roots:
     if not dirExists(r): quit "FAILURE: not a directory: " & r
     collectTests(c, plan, r, forward, overwrite, isRoot = true)
+  keepShard plan
   # Serial suites first: `Basics`/`Compat` wipe the whole `nimcache/`, which
   # would delete the pool's per-test cache dirs if it ran afterwards. They
   # finish and reset the cache, then the single flat pool populates it.

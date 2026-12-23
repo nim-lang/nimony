@@ -179,3 +179,19 @@ block distinctElements:
   assert dEnum == {DEnum(mid), DEnum(dark)}
   assert dByte == {DByte(1), DByte(200)}
   assert dInt8 == {DInt8(-1), DInt8(2)}
+
+block comparisons:
+  type Flag = enum fa, fb, fc
+  const
+    enabled = {fa, fb}
+    eq = {'a'} == {'a'}
+    le = {'a'} <= {'a', 'b'}
+    lt = {'a'} < {'a', 'b'}
+    ltSame = enabled < {fa, fb}
+    leNot = {fc} <= enabled
+  assert eq and le and lt
+  assert not ltSame and not leNot
+  when {fa} <= enabled:
+    discard
+  else:
+    assert false

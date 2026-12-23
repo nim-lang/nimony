@@ -17,7 +17,7 @@
 ## per-body passes (`induction_variables`, …) are still being ported and plug
 ## into `optimizeBody`, which is currently an identity stage.
 
-import std / [os, assertions, strutils, syncio, sets, envvars]
+import std / [os, assertions, strutils, syncio, sets, envvars, tables]
 import ".." / ".." / "lib" / nifcoreparse   # parse/serialize; re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # createLengTagPool, stmtKind, takeProcDecl
 import ".." / ".." / "lib" / lengiface       # writeLengInterface (`.oc.idx.nif`)
@@ -46,11 +46,12 @@ type
   Target* = object
     ## What the passes may assume about the machine the module is built for.
     ## `shoggoth opt` fills it from its command line (`--cpu:`, `--vectorize`, ...).
-    vecMode*: VecMode         ## the 128-bit loop vectorizer's rows, or `vecOff`
+    vecMode*: VecMode         ## the loop vectorizer's rows (128- or 256-bit), or `vecOff`
     mem*: MemOpts             ## which memory idioms the back end lowers
     scaledIndex*: bool        ## `base + index*size` is one addressing mode, so
                               ## `a[i]` costs no more than `p[]` (see
                               ## `induction_variables`)
+    intBits*: int             ## the machine `int` width, what `(i -1)` means
 
 func hasScaledIndex*(cpu: string): bool =
   ## x86 and ARM address `[base + index*size]` in one operand (Thumb-2 as
@@ -203,7 +204,9 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # propagation folds away. Its `(instr ...)` rows are final (selection-final by
   # the tag's contract), and the cleanup below optimizes the scalar remainder
   # loop it leaves behind like any other loop.
-  if target.vecMode != vecOff and passOn("vectorize"):
+  # It types the element width of a store such as `dst[i] = v` through
+  # typenav, so it runs only with a type context, like `memidioms`.
+  if m != nil and target.vecMode != vecOff and passOn("vectorize"):
     # The inliner's by-address residue is folded first. A `var seq` read
     # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
     # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
@@ -211,7 +214,9 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
     # the vectorizer's "same access" test, so its runtime disjointness guard
     # would compare `c` against itself and never pass.
     if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
-    if runVectorizer(buf, "vec." & suffix):
+    if runVectorizer(buf, "vec." & suffix, m[],
+                     twoAddress = target.vecMode == vecSse,
+                     wide = target.vecMode == vecAvx2):
       inc st.vectorized
   var f = Fixpoint()
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
@@ -221,7 +226,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # `` `x = haddr (pat `iv.q `iv.j) `` is a binding copy propagation can
   # substitute into `(deref `x)` and the rewriter then folds — so the fixpoint
   # resumes when it changed anything.
-  if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv):
+  if passOn("indvars") and runInductionVariables(buf, m, target.scaledIndex, f.iv, target.intBits):
     mutated(f)
     cleanupFixpoint(buf, f, st, summaries, m, params, eng)
   # `target.mem.mergeWordBytes` enables merging adjacent constant field
@@ -364,7 +369,8 @@ proc optimizeModule*(src: var TokenBuf; suffix: string; st: var Stats;
       while n.hasMore:
         rebuildTree(result, n, suffix, st, addr summaries, m, eng, target)
     if st.vectorized > 0:
-      addVecIntrinsicDecls(result, "vec." & suffix)
+      addVecIntrinsicDecls(result, "vec." & suffix,
+                           wide = target.vecMode == vecAvx2)
     if ZeroMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, ZeroMemOp)
     if CopyMemOp in st.memOps: addMemIntrinsicDecl(result, "mem." & suffix, CopyMemOp)
     result.closeTag()
@@ -424,7 +430,8 @@ proc processFile*(input, output: string; verify = false;
   # something used them (`optimizeModule`).
   var intrinsicDecls = createTokenBuf(256, src.pool, src.tags)
   if target.vecMode != vecOff:
-    addVecIntrinsicDecls(intrinsicDecls, "vec." & suffix)
+    addVecIntrinsicDecls(intrinsicDecls, "vec." & suffix,
+                         wide = target.vecMode == vecAvx2)
   if ZeroMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, ZeroMemOp)
   if CopyMemOp in st.memOps: addMemIntrinsicDecl(intrinsicDecls, "mem." & suffix, CopyMemOp)
   var d = beginRead(intrinsicDecls)
@@ -451,6 +458,19 @@ when isMainModule:
     var st = Stats()
     var o = optimizeModule(b, "t", st)
     toString(o)
+  proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf): MainModule =
+    ## An empty type context in `b`'s pools that knows the vectorizer's
+    ## intrinsic rows, as `processFile` registers them before optimizing.
+    ## `intrinsics` holds those declarations and must outlive the result.
+    result = MainModule(pool: b.pool, tags: b.tags,
+                        builtinTypes: initTable[string, Cursor](),
+                        current: TypeScope(locals: initTable[SymId, Cursor]()))
+    intrinsics = createTokenBuf(256, b.pool, b.tags)
+    addVecIntrinsicDecls(intrinsics, "vec.t")
+    var di = beginRead(intrinsics)
+    while di.hasMore:
+      result.registerProcDecl(di)
+      skip di
 
   for s in [
     "(stmts (call foo +42 \"hi\") (asgn x 3.14) (ret -7))",
@@ -479,24 +499,65 @@ when isMainModule:
     # `c[i] = c[i] + av * b[i]` over a `var seq` and a `seq`, as the inliner
     # leaves it: the loads go through `[]`'s by-address parameter.
     var b = parseFromBuffer(
-      "(stmts (var :i.0.t . (i 64) 0) " &
-      "(ite (lt i.0.t n.0.t) (stmts (loop (stmts (stmts (scope " &
-      "(var :p.0.t . (ptr (f 64)) .) " &
-      "(scope (stmts (asgn p.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
-      "(deref c.0.t))))) data.0.t 0) i.0.t))))) " &
-      "(var :q.0.t . (ptr (f 64)) .) " &
-      "(scope (stmts (asgn q.0.t (haddr (pat (dot (deref (haddr (deref (haddr " &
-      "b.0.t)))) data.0.t 0) i.0.t))))) " &
-      "(scope (var :e.0.t . (f 64) (add (f 64) (deref p.0.t) " &
-      "(mul (f 64) av.0.t (deref q.0.t)))) " &
-      "(scope (stmts (asgn (pat (dot (deref c.0.t) data.0.t 0) i.0.t) e.0.t)))) " &
-      "(asgn i.0.t (add (i 64) i.0.t 1)))) " &
-      "(continue (lt i.0.t n.0.t))))) .))",
+      "(stmts (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts (stmts (scope " &
+      "(var :p.0 . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn p.0 (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "(deref c.0))))) data.0.t 0) i.0))))) " &
+      "(var :q.0 . (ptr (f 64)) .) " &
+      "(scope (stmts (asgn q.0 (haddr (pat (dot (deref (haddr (deref (haddr " &
+      "b.0)))) data.0.t 0) i.0))))) " &
+      "(scope (var :e.0 . (f 64) (add (f 64) (deref p.0) " &
+      "(mul (f 64) av.0 (deref q.0)))) " &
+      "(scope (stmts (asgn (pat (dot (deref c.0) data.0.t 0) i.0) e.0)))) " &
+      "(asgn i.0 (add (i 64) i.0 1)))) " &
+      "(continue (lt i.0 n.0))))) .))",
       "t", 100, sharedTags = createLengTagPool())
     var st = Stats()
     let eng = newEngine(ArithRules, b.pool, b.tags)
-    optimizeBody(b, "t", st, nil, nil, default(Cursor), eng,
+    var intrinsics: TokenBuf
+    var m = testTypeCtx(b, intrinsics)
+    optimizeBody(b, "t", st, nil, addr m, default(Cursor), eng,
                  Target(vecMode: vecSse, mem: MemOpts(intrinsics: true)))
     let got = toString(b)
     doAssert st.vectorized == 1, "loop not vectorized: " & got
+  block vectorizer_typed_fills_and_ptr_stores:
+    # `dst[i] = value` needs the parameter's type from typenav, and an inlined
+    # `[]=` stores through a bound pointer temp. Both shapes must reach the
+    # vectorizer when `optimizeModule` runs with a type context.
+    var b = parseFromBuffer(
+      "(stmts " &
+      "(proc :fill.0 " &
+      "(params (param :a.0 . (ptr (f 64))) " &
+      "(param :v.0 . (f 64)) " &
+      "(param :n.0 . (i 64))) " &
+      ". . (stmts (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts " &
+      "(asgn (pat a.0 i.0) v.0) " &
+      "(asgn i.0 (add (i 64) i.0 1)) " &
+      "(continue (lt i.0 n.0))))) .))) " &
+      "(proc :store.0 " &
+      "(params (param :a.0 . (ptr (f 64))) " &
+      "(param :b.0 . (ptr (f 64))) " &
+      "(param :n.0 . (i 64))) " &
+      ". . (stmts (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts " &
+      "(var :ld.0 . (ptr (f 64)) .) " &
+      "(asgn ld.0 (haddr (pat b.0 i.0))) " &
+      "(var :st.0 . (ptr (f 64)) .) " &
+      "(asgn st.0 (haddr (pat a.0 i.0))) " &
+      "(var :e.0 . (f 64) (add (f 64) (deref ld.0) 1.0)) " &
+      "(asgn (deref st.0) e.0) " &
+      "(asgn i.0 (add (i 64) i.0 1)) " &
+      "(continue (lt i.0 n.0))))) .))))",
+      "t", 500, sharedTags = createLengTagPool())
+    var st = Stats()
+    var intrinsics: TokenBuf
+    var m = testTypeCtx(b, intrinsics)
+    var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                   Target(vecMode: vecSse,
+                                          mem: MemOpts(intrinsics: true)))
+    doAssert st.vectorized == 2,
+      "expected both loops vectorized, got " & $st.vectorized & ": " &
+      toString(optimized)
   echo "optdriver self-tests passed"

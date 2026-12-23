@@ -1,0 +1,30 @@
+(.nif27)
+(stmts
+ (type :Arena.0 .
+  (array
+   (u 8)1048576))
+ (gvar :arena.0 . Arena.0 .)
+ (gvar :g.0 .
+  (i 64)42)
+ (gvar :zero.0 .
+  (i 64)0)
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (asgn
+    (at arena.0 1048575) 1)
+   (call exit.0
+    (conv (i 32)
+     (add (i 64)
+      (add (i 64) g.0 zero.0)
+      (conv (i 64) (at arena.0 1048575))))))))

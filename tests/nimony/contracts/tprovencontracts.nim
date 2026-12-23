@@ -119,3 +119,15 @@ func ensuresCarriesToTheCallSite(s: string; q: seq[int]): int =
   result = a + b
 
 assert ensuresCarriesToTheCallSite("ab", @[1]) == 3
+
+func setPos(x: var int) {.ensures: x >= 0.} =
+  if x < 0: x = 0
+
+proc ensuresAboutAVarArgument(a: int) =
+  # what the callee's `ensures` states about its `var` parameter holds for the
+  # argument after the call (fuzzers#81)
+  var i = a
+  setPos(i)
+  {.assert: i >= 0.}
+
+ensuresAboutAVarArgument(-4)

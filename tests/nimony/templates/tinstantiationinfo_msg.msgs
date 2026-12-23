@@ -1,0 +1,1 @@
+tests/nimony/templates/tinstantiationinfo_msg.nim(4, 23) Error: cannot evaluate expression at compile time: instantiationInfo()

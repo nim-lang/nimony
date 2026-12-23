@@ -17,7 +17,7 @@ import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
 import nimony_model, decls, programs
-from semos import nativeHostArgs, stdcacheArg, writeFileIfChanged
+from semos import hostExeName, hostBuildArgs, stdcacheArg, writeFileIfChanged
 from ".." / lengc / mangler import mangleToC
 
 type
@@ -289,9 +289,7 @@ proc macroFileStem(macroSym: SymId): string =
     result.add "_" & computeChecksum(name)
 
 proc getMacroPluginPath*(nifcachePath: string; macroSym: SymId): string =
-  result = nifcachePath / macroFileStem(macroSym)
-  when defined(windows):
-    result.add ".exe"
+  result = hostExeName(nifcachePath / macroFileStem(macroSym))
 
 proc findMacroPluginPath*(nifcachePath, stdcachePath: string;
                           macroSym: SymId): string =
@@ -362,7 +360,7 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # the native backend wherever the host supports it: that skips the C compiler
   # round-trip and makes it libc-free even when the outer target is not.
   # Its stdlib goes under `--stdcache`'s root, in its options' directory.
-  let backendArgs = nativeHostArgs() & stdcacheArg(stdcacheRoot)
+  let backendArgs = hostBuildArgs() & stdcacheArg(stdcacheRoot)
 
   # Pre-populate the isolated plugin cache with a host-bits stdlib. `nimony s`
   # only reads its imports' `.s.nif` — it does not build them — so in a fresh
@@ -393,8 +391,8 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
   # back to its default `nimcache/` and can't find the deps file under
   # parallel test execution (CI uses `nimcache/.par/<n>/` per worker).
   #
-  # Forward the outer compile's command-line args (notably `--cc`) so the
-  # nested build's nifmake-cmd signatures match the outer's. Otherwise
+  # Pass the same host command line as the setup compile above, so the
+  # nested build's nifmake-cmd signatures match the setup's. Otherwise
   # nifmake's per-cmd staleness check sees a different argv for `nimsem ...
   # m sysvq0asl.p.nif`, decides the existing `sysvq0asl.s.nif` is stale,
   # and tries to overwrite it — which on Windows fails because the outer

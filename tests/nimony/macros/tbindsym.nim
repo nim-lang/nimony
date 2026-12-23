@@ -8,6 +8,6 @@ import std / [syncio, macros]
 # pre-resolved Symbol and skips name resolution.
 macro nextOf(): untyped =
   let succSym = bindSym("succ")
-  result = newCall(succSym, [newIntLitNode(41)])
+  result = newCall(succSym, newIntLitNode(41))
 
 echo nextOf()

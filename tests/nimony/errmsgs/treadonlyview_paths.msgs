@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/treadonlyview_paths.nim(14, 3) Error: cannot mutate alias; binding created here: tests/nimony/errmsgs/treadonlyview_paths.nim(12, 18)
+tests/nimony/errmsgs/treadonlyview_paths.nim(21, 3) Error: cannot mutate alias; binding created here: tests/nimony/errmsgs/treadonlyview_paths.nim(16, 37)

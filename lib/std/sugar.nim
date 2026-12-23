@@ -51,19 +51,19 @@ macro collect*(init, body: untyped): untyped =
       elif mode == "value":
         result = n[0][1]
       else:
-        result = newAssignment(newTree(nnkBracketExpr, [res, n[0][0]]), n[0][1])
+        result = newAssignment(newTree(nnkBracketExpr, res, n[0][0]), n[0][1])
     elif n.kind == nnkCurly and n.len == 1:
       if mode == "add":
-        result = newCall(newDotExpr(res, ident("incl")), [n[0]])
+        result = newCall(newDotExpr(res, ident("incl")), n[0])
       else:
         result = n[0]
     elif mode == "add":
-      result = newCall(newDotExpr(res, ident("add")), [n])
+      result = newCall(newDotExpr(res, ident("add")), n)
     else:
       result = n
 
   proc typeOfLeaves(body: NimNode; mode: string): NimNode =
-    newCall(ident("typeof"), [replaceLeaves(body, mode, newEmptyNode())])
+    newCall(ident("typeof"), replaceLeaves(body, mode, newEmptyNode()))
 
   let leaf = findLeaf(body)
   let isTable = leaf.kind == nnkTableConstr and leaf.len == 1 and
@@ -80,11 +80,11 @@ macro collect*(init, body: untyped): untyped =
       callee = init[0]
     else:
       callee = init
-    var inst = newTree(nnkBracketExpr, [callee])
+    var inst = newTree(nnkBracketExpr, callee)
     if isTable:
       inst.add typeOfLeaves(body, "key")
     inst.add typeOfLeaves(body, "value")
-    call = newCall(inst, [])
+    call = newCall(inst)
     if init.kind == nnkCall:
       var i = 1
       while i < init.len:
@@ -92,10 +92,10 @@ macro collect*(init, body: untyped): untyped =
         inc i
 
   let res = ident("collectResult")
-  result = newTree(nnkBlockExpr, [newEmptyNode(), newTree(nnkStmtList, [
+  result = newTree(nnkBlockExpr, newEmptyNode(), newTree(nnkStmtList,
     newVarStmt(res, call),
     replaceLeaves(body, "add", res),
-    res])])
+    res))
 
 template collect*(body: untyped): untyped =
   ## `collect` with the initializer picked from the form of the collected

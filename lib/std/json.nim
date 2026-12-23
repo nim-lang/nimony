@@ -750,6 +750,46 @@ proc toJson*[T](x: T; opts = JsonOptions()): JsonTree =
   result = createJsonTree()
   toJson(result, x, opts)
 
+# ── Builder ──────────────────────────────────────────────────────────────────
+# Writes a document value by value, for data whose shape is only known at run
+# time. A fresh `createJsonTree()` takes one value; inside `buildArray` every
+# value is an element, inside `buildObject` every `addMember` is a member.
+
+proc toJson*(t: var JsonTree; x: JsonNode; opts: JsonOptions) =
+  ## Copies the node, also from another tree.
+  t.buf.addSubtree x.c
+
+proc addNull*(t: var JsonTree) =
+  ## Appends `null`.
+  t.buf.openTag JKNull.tagId
+  t.buf.closeTag()
+
+proc addValue*[T](t: var JsonTree; x: T; opts = JsonOptions()) =
+  ## Appends `x`, which can be anything `toJson` accepts.
+  toJson(t, x, opts)
+
+template buildArray*(t: var JsonTree; body: untyped) =
+  ## Appends an array of the values `body` adds.
+  t.buf.buildTree JKArray.tagId:
+    body
+
+template buildObject*(t: var JsonTree; body: untyped) =
+  ## Appends an object of the members `body` adds. A repeated key is not
+  ## detected.
+  t.buf.buildTree JKObject.tagId:
+    body
+
+template buildMember*(t: var JsonTree; key: string; body: untyped) =
+  ## Appends a member to the object being built; `body` adds its value.
+  t.buf.buildTree JKKv.tagId:
+    t.buf.addStrLit key
+    body
+
+proc addMember*[T](t: var JsonTree; key: string; x: T; opts = JsonOptions()) =
+  ## Appends the member `key: x`, where `x` can be anything `toJson` accepts.
+  t.buildMember key:
+    toJson(t, x, opts)
+
 # ── Typed map: fromJson (JSON → typed Nim) ───────────────────────────────────
 # Siblings of nifply's `fromNif`. A mutating `var T` overload (used by the
 # object walker via fieldPairs) delegates to the typedesc overloads.

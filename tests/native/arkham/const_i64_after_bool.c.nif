@@ -1,0 +1,24 @@
+(.nif27)
+(stmts
+ (type :V.0 .
+  (object .
+   (fld :a.0 . (bool))
+   (fld :inner.0 . (i 64))))
+ (gvar :o.0 . V.0
+  (oconstr V.0
+   (kv a.0 (true))
+   (kv inner.0 42)))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call exit.0 (conv (i 32) (dot o.0 inner.0 0))))))

@@ -307,6 +307,10 @@ func asObjectDecl*(c: Cursor): ObjectDecl =
     inc x
     result.parentType = x
 
+func inheritedObjectType*(parentSlot: Cursor): Cursor =
+  ## `object of ptr/ref Base` embeds Base, not a pointer-valued field.
+  if parentSlot.typeKind in {PtrT, RefT}: parentSlot.childCursor else: parentSlot
+
 type ObjFieldIter* = object
   nested: int
   scopes: seq[Cursor]

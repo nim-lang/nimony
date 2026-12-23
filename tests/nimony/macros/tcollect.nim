@@ -40,19 +40,19 @@ macro collect(body: untyped): untyped =
         result[i] = transform(result[i], res)
         inc i
     else:
-      result = newCall(newDotExpr(res, ident("add")), [n])
+      result = newCall(newDotExpr(res, ident("add")), n)
 
   let res: NimNode = ident("collectResult")
   # NOTE: a real `collect` would use `typeof(<leaf>)` for the seq's element
   # type, but Nim's trick relies on bidirectional type inference (Nim 2 lets
   # `newSeq[empty]` adopt T from the first `add(…)`). Until Nimony has the
   # equivalent, we hardcode the element type to `int`. Matches the test.
-  let seqType = newTree(nnkBracketExpr, [ident("seq"), ident("int")])
-  let initEmpty = newTree(nnkPrefix, [ident("@"), newTree(nnkBracket, [])])
+  let seqType = newTree(nnkBracketExpr, ident("seq"), ident("int"))
+  let initEmpty = newTree(nnkPrefix, ident("@"), newTree(nnkBracket))
   let varDecl = newTree(nnkVarSection,
-    [newTree(nnkIdentDefs, [res, seqType, initEmpty])])
+    newTree(nnkIdentDefs, res, seqType, initEmpty))
   let transformed = transform(body, res)
-  result = newTree(nnkStmtListExpr, [varDecl, transformed, res])
+  result = newTree(nnkStmtListExpr, varDecl, transformed, res)
 
 let nums = collect:
   for i in 0..3:

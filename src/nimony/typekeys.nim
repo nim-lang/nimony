@@ -16,6 +16,19 @@ type
 
 proc mangleProctype(b: var Mangler; n: var Cursor; mm: MangleMode): string
 
+proc hasLiteralBounds(r: Cursor): bool =
+  ## Whether the range type `r` has folded bounds. A routine instance's stub
+  ## signature is only substituted, not checked, so an array length such as
+  ## `S.len + 1` can still be an expression there; that range is mangled as
+  ## written instead.
+  var r = r
+  inc r # rangetype
+  skip r # base type
+  result = r.isIntLit
+  if result:
+    inc r
+    result = r.isIntLit
+
 proc mangleImpl(b: var Mangler; c: var Cursor; mm: MangleMode) =
   ## Mangles the single tree/token at `c` and advances past it.
   case c.kind
@@ -40,14 +53,12 @@ proc mangleImpl(b: var Mangler; c: var Cursor; mm: MangleMode) =
       b.addTree tag
       c.into:
         mangleImpl b, c, mm # type is interesting
-        if c.isTagLit and c.typeKind == RangetypeT:
+        if c.isTagLit and c.typeKind == RangetypeT and hasLiteralBounds(c):
           var first, last: int64
           c.into:
             skip c # type is irrelevant, we care about the length
-            assert c.isIntLit
             first = c.intVal
             inc c
-            assert c.isIntLit
             last = c.intVal
             inc c
           b.addIntLit(last - first + 1)

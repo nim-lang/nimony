@@ -10,10 +10,9 @@
 ## the nativenif tools: arkham codegen, nifasm assembler/linker) so the whole
 ## pipeline resolves cross-module symbols the same way.
 ##
-## Originally `nativenif/src/common/nifmodules.nim`; promoted here so nimony's
-## lengc and the nativenif tools share one implementation (the nativenif tools
-## already reach into `nimony/src/lib` for `nifcore`/`nifreader` — they now do
-## so for this too).
+## Originally `src/common/nifmodules.nim`; promoted here so nimony's lengc and
+## the native back-end tools share one implementation (those tools already
+## import `src/lib` for `nifcore`/`nifreader` — they now do so for this too).
 ##
 ## Every NIF module carries an embedded `.indexat`/`.index` (hexer output;
 ## `nimony/tools/reindex.nim` ensures even hand-written fixtures have one). We

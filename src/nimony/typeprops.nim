@@ -1,4 +1,4 @@
-import std/[assertions, sets]
+import std/[assertions, sets, tables]
 from std/strutils import startsWith
 include ".." / lib / nifprelude
 import nimony_model, decls, xints, semdata, programs, nifconfig, builtintypes
@@ -231,6 +231,10 @@ proc containsGenericParamsAux(n: var TypeCursor): bool =
       else: discard
     inc n
   of TagLit:
+    # `semInstantiationInfo` leaves this node only in a template's own body.
+    # Its value is the call site, so like a type parameter's it is not known
+    # before the expansion, which checks the body again.
+    if n.exprKind == InstantiationinfoX: return true
     n.loopInto:
       if containsGenericParamsAux(n): return true
   else:
@@ -594,6 +598,93 @@ proc getTypeSection*(s: SymId): TypeDecl =
   let res = tryLoadSym(s)
   assert res.status == LacksNothing, "could not load type declaration: " & pool.symString(s)
   result = asTypeDecl(res.decl)
+
+const
+  HookWalkLimit = 50 ## how deep `needsHooks` follows a type
+
+type
+  HookWalkKind* = enum CopyMemHooks, WasMovedHooks
+  HookWalk* = object
+    kind*: HookWalkKind
+    trivialTypes: Table[SymId, int]
+      ## A named type that needs no hooks, and how many levels below its own
+      ## the walk of it went.
+    deepest: int ## the deepest level the walk has reached
+
+proc hasRelevantHook(c: SemContext; sym: SymId; kind: HookWalkKind): bool =
+  let hooks = hooksOf(c, sym)
+  if kind == WasMovedHooks: return hooks.a[attachedWasMoved] != NoSymId
+  for op in low(AttachedOp)..high(AttachedOp):
+    if hooks.a[op] != NoSymId: return true
+  result = false
+
+proc needsHooks*(walk: var HookWalk; c: SemContext; typ: TypeCursor; depth = 0): bool =
+  ## `supportsCopyMem` must see *any* hook, including a lone `=copy` (#3090).
+  ## Module startup asks only about `=wasMoved`, including the one the lifter
+  ## synthesizes to set an object's RTTI. Errs on the side of yes: a shape
+  ## that is not known to be plain data counts, and so does a type that is
+  ## nested deeper than `HookWalkLimit`.
+  ## `walk` remembers the named types that need no hooks, for as long as no
+  ## hook is registered: one `supportsCopyMem`, or the globals of a checked
+  ## module. A remembered type answers what walking it again would.
+  if depth > HookWalkLimit: return true
+  walk.deepest = max(walk.deepest, depth)
+  case typ.kind
+  of Symbol:
+    let sym = typ.symId
+    let below = walk.trivialTypes.getOrDefault(sym, -1)
+    if below >= 0:
+      # no hooks in it; from here its walk can still get too deep
+      walk.deepest = max(walk.deepest, depth + below)
+      return depth + below > HookWalkLimit
+    let origin = skipTypeInstSym(sym)
+    if hasRelevantHook(c, sym, walk.kind) or
+        (origin != sym and hasRelevantHook(c, origin, walk.kind)): return true
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: return true
+    let decl = asTypeDecl(res.decl)
+    if decl.isGeneric: return true
+    if walk.kind == WasMovedHooks and hasRtti(decl.pragmas): return true
+    let before = walk.deepest
+    walk.deepest = depth
+    result = walk.needsHooks(c, decl.body, depth + 1)
+    if not result: walk.trivialTypes[sym] = walk.deepest - depth
+    walk.deepest = max(walk.deepest, before)
+  of TagLit:
+    case typ.typeKind
+    of IntT, UIntT, FloatT, BoolT, CharT, PtrT, MutT, OutT, LentT, SetT,
+       EnumT, HoleyEnumT, AnumT, VoidT, CstringT, PointerT, OrdinalT,
+       UarrayT, RangetypeT:
+      result = false
+    of RoutineTypes:
+      result = procHasPragma(typ, ClosureP)
+    of RefT, OwnedT:
+      result = true
+    of SinkT, ArrayT, DistinctT:
+      result = walk.needsHooks(c, typ.childCursor, depth + 1)
+    of ObjectT:
+      var fields = sub(typ)
+      if not fields.isDotToken:
+        # Only supportsCopyMem counts a ref-spelled base as a ref.
+        if walk.kind == CopyMemHooks and fields.typeKind == RefT: return true
+        if walk.needsHooks(c, inheritedObjectType(fields), depth + 1): return true
+      skip fields
+      var iter = initObjFieldIter()
+      result = false
+      while nextField(iter, fields):
+        let field = takeLocal(fields, SkipFinalParRi)
+        if not hasPragma(field.pragmas, CursorP) and walk.needsHooks(c, field.typ, depth + 1):
+          return true
+    of TupleT:
+      var field = sub(typ)
+      result = false
+      while field.hasMore:
+        if walk.needsHooks(c, getTupleFieldType(field), depth + 1): return true
+        skip field
+    else:
+      result = true
+  else:
+    result = true
 
 proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
   ## The type a `distinct` chain (through aliases) is based on. A named base

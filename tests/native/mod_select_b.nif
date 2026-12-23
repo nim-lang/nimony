@@ -1,0 +1,20 @@
+(.nif27)
+(.indexat 228              )
+(stmts
+ (type :TypeB.0.
+  (object
+   (fld :value.0
+    (i 64))))
+ (proc :choose.0.
+  (params)
+  (result
+   (:ret.0
+    (rax)
+    (i 64)))
+  (clobber)
+  (stmts
+   (mov
+    (rax)0)
+   (ret))))(.index
+ (x TypeB.0. 44)
+ (x choose.0. 58))

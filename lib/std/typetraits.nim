@@ -56,6 +56,14 @@ func supportsCopyMem*[T](t: typedesc[T]): bool {.magic: "SupportsCopyMem", noSid
 template `$`*[T](t: typedesc[T]): string {.plugin: "deps/typetraits".}
   ## Stringify a type.
 
+template isNamedTuple*[T](t: typedesc[T]): bool {.plugin: "deps/typetraits".}
+  ## Is `T` a tuple with named fields? False for an unnamed tuple such as
+  ## `(int, string)`, the empty tuple and every type that is not a tuple.
+  ##
+  ## .. code-block:: nim
+  ##   isNamedTuple(tuple[name: string, age: int])  # true
+  ##   isNamedTuple((string, int))                  # false
+
 template stripGenericParams*[T](t: typedesc[T]): typedesc {.plugin: "deps/typetraits".}
   ## Like `genericHead`, but returns non-generic types unmodified instead of
   ## producing an error.

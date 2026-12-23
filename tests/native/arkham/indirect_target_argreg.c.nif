@@ -1,0 +1,143 @@
+(.nif27)
+(stmts
+ (type :Ctx.0 .
+  (object .
+   (fld :counter.0 .
+    (i 64))
+   (fld :hook.0 . Hook.0)))
+ (type :Hook.0 .
+  (proctype .
+   (params
+    (param :c.0 .
+     (ptr Ctx.0))
+    (param :a.0 .
+     (i 64))
+    (param :b.0 .
+     (i 64))
+    (param :d.0 .
+     (i 64))
+    (param :e.0 .
+     (i 64))
+    (param :f.0 .
+     (i 64)))
+   (i 64) .))
+ (type :Lvl.0 .
+  (object .
+   (fld :pad.0 .
+    (i 64))
+   (fld :context.0 .
+    (ptr Ctx.0))))
+ (type :Top.0 .
+  (object .
+   (fld :pad.0 .
+    (i 64))
+   (fld :lvl.0 .
+    (ptr Lvl.0))))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :impl.0
+  (params
+   (param :c.0 .
+    (ptr Ctx.0))
+   (param :a.0 .
+    (i 64))
+   (param :b.0 .
+    (i 64))
+   (param :d.0 .
+    (i 64))
+   (param :e.0 .
+    (i 64))
+   (param :f.0 .
+    (i 64)))
+  (i 64)
+  (pragmas)
+  (stmts
+   (asgn
+    (dot
+     (deref c.0)counter.0 0)
+    (add
+     (i 64)
+     (dot
+      (deref c.0)counter.0 0)1))
+   (ret
+    (add (i 64) (add (i 64) (add (i 64) (add (i 64) (mul (i 64) a.0 10000) (mul (i 64) b.0 1000)) (mul (i 64) d.0 100)) (mul (i 64) e.0 10)) f.0))))
+ (proc :probe.0
+  (params
+   (param :t.0 .
+    (ptr Top.0))
+   (param :x.0 .
+    (i 64)))
+  (i 64)
+  (pragmas)
+  (stmts
+   (var :n.0 .
+    (i 64)
+    (dot (deref t.0) pad.0 0))
+   (var :u.0 .
+    (u 64) .)
+   (ite
+    (le 0 n.0)
+    (stmts
+     (scope
+      (asgn u.0
+       (conv (u 64) n.0))))
+    (stmts
+     (scope
+      (stmts
+       (asgn u.0
+        (suf 0u "u64"))))))
+   (var :r.0 .
+    (i 64)
+    (call
+     (dot
+      (deref
+       (dot
+        (deref
+         (dot
+          (deref t.0)lvl.0 0))context.0 0))hook.0 0)
+     (dot
+      (deref
+       (dot
+        (deref t.0)lvl.0 0))context.0 0)
+     x.0
+     (conv (i 64) u.0)
+     (dot (deref t.0) pad.0 0)
+     (add (i 64) x.0 1)
+     (add (i 64) x.0 2)))
+   (ret r.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :ctx.0 . Ctx.0
+    (oconstr Ctx.0
+     (kv counter.0 0)
+     (kv hook.0 impl.0)))
+   (var :l.0 . Lvl.0
+    (oconstr Lvl.0
+     (kv pad.0 7)
+     (kv context.0
+      (addr ctx.0))))
+   (var :tp.0 . Top.0
+    (oconstr Top.0
+     (kv pad.0 3)
+     (kv lvl.0
+      (addr l.0))))
+   (var :res.0 .
+    (i 64)
+    (call probe.0
+     (addr tp.0)1))
+   (call exit.0
+    (conv (i 32) (add
+     (i 64)
+     (sub (i 64) res.0 13300)
+     (mul
+      (i 64)
+      (dot ctx.0 counter.0 0)100)))))))

@@ -1,0 +1,36 @@
+(.nif27)
+(stmts
+ (gvar :g.0 .
+  (i 64)0)
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :f.0
+  (params
+   (param :c.0 .
+    (bool))).
+  .
+  (stmts
+   (if
+    (elif c.0
+     (stmts
+      (asgn g.0 1)
+      (asgn g.0 (add (i 64) g.0 1))
+      (asgn g.0 (add (i 64) g.0 1))))
+    (else
+     (stmts
+      (asgn g.0 (add (i 64) g.0 10))
+      (asgn g.0 (add (i 64) g.0 10)))))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call f.0 (true))
+   (call f.0 (false))
+   (call exit.0 (conv (i 32) g.0)))))

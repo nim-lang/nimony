@@ -36,7 +36,7 @@ const BootCarryTools = ["nifler", "niflink", "nifmake", "validator"]
   ## to them, so each stage dir needs its own copy.
 
 const BootNativenifTools = ["jorogumo", "arkham", "nifasm", "ghast"]
-  ## The sibling `../nativenif`'s tools, compiled at every stage although the
+  ## The native and web back ends' tools, compiled at every stage although the
   ## next stage does not use them: they compile with Nimony and nothing else
   ## would notice when they stop doing so. They go to `binN/nativenif/`, out of
   ## `findTool`'s reach, so a native boot still drives the arkham and nifasm
@@ -47,8 +47,8 @@ var bootNativenif = false
 
 proc bootStageTools(): seq[string] =
   ## What `compileBootStage` compiles: the self-tools, plus nativenif's tools
-  ## when the checkout is there. Those go first so they overlap with the
-  ## self-tools instead of trailing them.
+  ## on a 64-bit host. Those go first so they overlap with the self-tools
+  ## instead of trailing them.
   result = @[]
   if bootNativenif: result.add BootNativenifTools
   result.add BootSelfTools
@@ -65,21 +65,21 @@ proc bootCarryTools*(): seq[string] =
   if fileExists(binDir() / "nifler2".addFileExt(ExeExt)): result.add "nifler2"
 
 const NativeBootReady = true
-  ## Requires a nativenif checkout whose arkham holds each emit step's demand
+  ## Requires an arkham that holds each emit step's demand
   ## inside the transient-register budget (the `semBodyCheckBody` staging
   ## exhaustion: binFold's pick-before-premat, emitCondValue2's early result
   ## hold, and a staging pick blind to a free temp pool). When stage 1 dies
   ## with "no staging register available", rebuild arkham/nifasm from a
-  ## nativenif master that carries those fixes — or flip this back to `false`
+  ## tree that carries those fixes — or flip this back to `false`
   ## and the C-backend boot below is the whole self-host gate meanwhile.
 
 proc useNativeBoot*(): bool =
   ## linux/amd64 is the platform the native backend is complete on: x86-64
   ## codegen plus the Linux syscall table the libc-free stdlib runs on. Its
-  ## tools come from the sibling `../nativenif` checkout, which `build all`
-  ## builds when it is there — so fall back to the C backend when they're
-  ## missing, and say so (`bootBackendLine`) rather than let a missing sibling
-  ## look like a slow C boot.
+  ## tools are arkham and nifasm, which `build all` builds on a 64-bit host —
+  ## so fall back to the C backend when they're missing, and say so
+  ## (`bootBackendLine`) rather than let a missing tool look like a slow C
+  ## boot.
   ##
   ## linux/arm64 is in, as of 2026-08-22. `hastur tiers native --forward:-d:release`
   ## is 27/27 and `--boot-backend:native` reaches a byte-identical
@@ -143,8 +143,7 @@ proc bootBackendLine*(withValgrind: bool): string =
       let missing = missingNativeTools()
       if missing.len > 0:
         result.add " — " & missing.join(", ") & " missing from " & binDir() &
-                   "; `hastur build all` builds them when " & NativenifDir &
-                   " is checked out"
+                   "; `hastur build all` builds them"
   else:
     result.add " — no native backend target for this host"
 
@@ -154,7 +153,7 @@ proc bootSourceFor*(tool: string): string =
   of "lengc": "src/lengc/lengc.nim"
   of "shoggoth": "src/lengc/shoggoth/shoggoth.nim"
   else:
-    if tool in BootNativenifTools: NativenifDir & "/src/" & tool & "/" & tool & ".nim"
+    if tool in BootNativenifTools: "src/" & tool & "/" & tool & ".nim"
     else: quit "boot: no source mapping for tool " & tool
 
 proc bootStageDir*(stage: int): string =
@@ -398,7 +397,7 @@ proc bootCmd*(args: string; withValgrind: bool; release = true) =
     let missing = missingNativeTools()
     if missing.len > 0:
       quit "boot: --boot-backend:native needs " & missing.join(", ") & " in " &
-           binDir() & "; `hastur build native` builds them from " & NativenifDir
+           binDir() & "; `hastur build native` builds them"
     bootNative = true
   else:
     bootNative = not withValgrind and bootBackend != bbC and useNativeBoot()
@@ -408,14 +407,9 @@ proc bootCmd*(args: string; withValgrind: bool; release = true) =
     if not fileExists(exe):
       quit "boot: " & exe & " not found; run `hastur build all` first"
   # nativenif's tools ride along wherever the native tools would: a 64-bit host
-  # with the sibling checkout. Not cloning it for a boot is the same call
-  # `build all` makes (see `hostGetsNativeTools`).
+  # (see `hostGetsNativeTools`).
   when defined(cpu64):
-    bootNativenif = dirExists(NativenifDir)
-  if bootNativenif:
-    syncNativenif()
-  else:
-    echo "[boot] ", NativenifDir, " not available — not compiling its tools"
+    bootNativenif = true
   for tool in bootStageTools():
     let src = bootSourceFor(tool)
     if not fileExists(src):

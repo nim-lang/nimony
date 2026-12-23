@@ -45,8 +45,14 @@ type
   ContextFlag = enum
     ReportLastUse, CanRaise
 
+  LoopInfo = object
+    start: int ## where the loop begins in `c.dest`
+    droppedHook: bool ## its body called a trivial hook
+
   Context = object
     dest: TokenBuf
+    loops: seq[LoopInfo] ## the loops being translated, see `trLoop`
+    routine: Cursor ## the routine being translated, or the module
     lifter: ref LiftingCtx
     flags: set[ContextFlag]
     typeCache: TypeCache
@@ -812,12 +818,16 @@ proc getHookType(c: var Context; n: Cursor): Cursor =
     inc n
   result = skipModifier(getType(c.typeCache, n))
 
+proc dropHook(c: var Context) =
+  if c.loops.len > 0: c.loops[^1].droppedHook = true
+
 proc trExplicitDestroy(c: var Context; n: var Cursor) =
   let typ = getHookType(c, n)
   let info = n.info
   let destructor = getDestructor(c.lifter[], typ, info)
   n.into:
     if destructor == NoSymId:
+      dropHook c
       c.dest.addEmpty info
       skip n, SkipFull
     else:
@@ -853,8 +863,12 @@ proc trExplicitCopy(c: var Context; n: var Cursor; op: AttachedOp) =
       # here — a double close; the balanced form is what was always intended)
       copyIntoKind c.dest, CallS, info:
         copyIntoSymUse c.dest, hookProc, info
+        tr c, n, DontCare
+        # `=copy`'s source is a non-sink `T`: a value built there
+        # (`W(s: f().s)`) is a temp that (nested-function-call) destroys.
+        let e2 = if op == attachedCopy: WantNonOwner else: DontCare
         while n.hasMore:
-          tr c, n, DontCare
+          tr c, n, e2
     else:
       c.dest.addParLe AsgnS, info
       if n.exprKind == HaddrX:
@@ -877,6 +891,7 @@ proc trExplicitWasMoved(c: var Context; n: var Cursor) =
         copyIntoSymUse c.dest, hookProc, info
         tr c, n, DontCare
     else:
+      dropHook c
       skip n, SkipFull
 
 proc trExplicitTrace(c: var Context; n: var Cursor) =
@@ -890,11 +905,65 @@ proc trExplicitTrace(c: var Context; n: var Cursor) =
         tr c, n, DontCare
         tr c, n, DontCare
     else:
+      dropHook c
       skip n, SkipFull
       skip n, SkipFull
 
 when not defined(nimony):
   proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false)
+  proc trOnlyEssentials(c: var Context; n: var Cursor)
+
+proc mentions(n: Cursor; s: SymId): int =
+  result = 0
+  if n.kind == Symbol:
+    if n.symId == s: result = 1
+  elif n.kind == TagLit:
+    var n = n
+    n.loopInto:
+      result += mentions(n, s)
+      skip n
+
+proc onlyCounts(c: var Context; n, loop: Cursor; exit: SymId): bool =
+  ## Nothing in `n` has an effect that is visible outside of `loop`: it only
+  ## assigns to locals that are used nowhere else and jumps only to `exit`.
+  result = true
+  if n.kind == TagLit:
+    if n.stmtKind == AsgnS:
+      let x = n.childCursor
+      result = x.kind == Symbol and c.typeCache.getLocalInfo(x.symId).kind == VarY and
+        mentions(c.routine, x.symId) == mentions(loop, x.symId)
+    elif n.stmtKind == JmpS:
+      result = n.childCursor.symId == exit
+    else:
+      result = n.stmtKind in {ScopeS, StmtsS, ContinueS, VarS, LetS, LabS} or
+        n.finalIrKind in {IteV, LoopV} or
+        n.exprKind in {LeX, LtX, EqX, NeqX, NotX, AddX, SubX, MulX, ParX, SufX,
+                       ConvX, HconvX, DotX, DerefX, HderefX, TrueX, FalseX} or
+        n.typeKind in {IT, UT, CT, FT, BoolT}
+    var n = n
+    n.loopInto:
+      if result: result = onlyCounts(c, n, loop, exit)
+      skip n
+
+proc trLoop(c: var Context; n: var Cursor; nodestroy: bool) =
+  ## `while i < s.len: =destroy(s[i]); inc i` exists to run the hook: if that is
+  ## trivial and only the counting is left, the loop is deleted. No later pass
+  ## could do it, it would have to prove that the loop terminates.
+  let loop = n
+  c.loops.add LoopInfo(start: c.dest.len, droppedHook: false)
+  copyInto c.dest, n:
+    while n.hasMore:
+      if nodestroy: trOnlyEssentials c, n
+      else: tr c, n, WantNonOwner
+  let info = c.loops.pop()
+  if info.droppedHook and n.hasMore and n.stmtKind == LabS:
+    var body = cursorAt(c.dest, info.start)
+    let dead = onlyCounts(c, body, loop, n.childCursor.symId)
+    endRead body
+    if dead:
+      c.dest.shrink info.start
+      c.dest.addEmpty loop.info
+      dropHook c # for the enclosing loop
 
 proc addDataFieldHop(c: var Context; info: NifLineInfo) =
   ## Emit the `d 0` that follows an already-emitted `(deref refptr)` to reach the
@@ -955,9 +1024,12 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
           AssertS, InvariantS, CallstrlitS, InfixS, PrefixS, HcallS,
           StaticstmtS, BindS, MixinS, UsingS, AsmS, DeferS,
           LabS, JmpS, NoStmt:
-        # generic statement: copy the head and recurse into the children
-        copyInto c.dest, n:
-          while n.hasMore: trOnlyEssentials c, n
+        if n.finalIrKind == LoopV:
+          trLoop c, n, nodestroy = true
+        else:
+          # generic statement: copy the head and recurse into the children
+          copyInto c.dest, n:
+            while n.hasMore: trOnlyEssentials c, n
     of DotX:
       # Reading a *user* field through a boxed `ref` must reach the object
       # payload, i.e. `(dot (deref p) field)` has to become
@@ -1022,6 +1094,8 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   let oldResultSym = c.resultSym
   let oldFlags = c.flags
   let oldRetType = c.retType
+  let oldRoutine = c.routine
+  c.routine = n
   c.resultSym = NoSymId
   c.flags = {}
   var oldUnassigned = move c.unassigned
@@ -1060,6 +1134,7 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   c.resultSym = oldResultSym
   c.flags = oldFlags
   c.retType = oldRetType
+  c.routine = oldRoutine
   c.unassigned = move oldUnassigned
   c.callTemps = move oldCallTemps
 
@@ -1881,7 +1956,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
           trBranches c, n
         of LoopV:
           forgetMentions c, n # the back-edge
-          trSons c, n, WantNonOwner
+          trLoop c, n, nodestroy = false
         else:
           trSons c, n, WantNonOwner
 
@@ -2070,6 +2145,7 @@ proc injectDups*(pass: var Pass; lifter: ref LiftingCtx) =
     dest: move(pass.dest), source: addr pass.buf, moduleSuffix: pass.moduleSuffix,
     hoisted: createTokenBuf(16), mover: MoverContext(),
     callTemps: initTable[SymId, Cursor]())
+  c.routine = n
   c.typeCache.openScope()
   tr(c, n, WantNonOwner)
   genMissingHooks lifter[]

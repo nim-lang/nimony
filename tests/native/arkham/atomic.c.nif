@@ -1,0 +1,67 @@
+(.nif27)
+(.indexat 1023             )
+(stmts
+ (gvar :counter.0 .
+  (i 64).)
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :afa.0
+  (params
+   (param :p.0 .
+    (ptr
+     (i 64)))
+   (param :v.0 .
+    (i 64))
+   (param :mo.0 .
+    (i 32)))
+  (i 64)
+  (pragmas
+   (intrinsic "AtomicFetchAdd"))
+  (stmts .))
+ (proc :aln.0
+  (params
+   (param :p.0 .
+    (ptr
+     (i 64)))
+   (param :mo.0 .
+    (i 32)))
+  (i 64)
+  (pragmas
+   (intrinsic "AtomicLoad"))
+  (stmts .))
+ (proc :asn.0
+  (params
+   (param :p.0 .
+    (ptr
+     (i 64)))
+   (param :v.0 .
+    (i 64))
+   (param :mo.0 .
+    (i 32))).
+  (pragmas
+   (intrinsic "AtomicStore"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (instr asn.0
+    (addr counter.0)10 0)
+   (var :old.0 .
+    (i 64)
+    (instr afa.0
+     (addr counter.0)5 0))
+   (var :cur.0 .
+    (i 64)
+    (instr aln.0
+     (addr counter.0)0))
+   (call exit.0
+    (add
+     (i 32)(conv (i 32) old.0) (conv (i 32) cur.0))))))(.index)

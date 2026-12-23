@@ -125,6 +125,35 @@ type
     VdupOp       # vec = vdup(x: F; lanebits)         — broadcast x to every lane
     VaddvOp      # F = vaddv(v: vec; lanebits)        — horizontal fp add of every
                  # lane into a scalar (the reduction epilogue)
+    # ── the integer-sum rows (A64). Lanes are an opaque bag of bits, so the
+    #    widening is the opcode: `vpair8` halves u8 lanes into u16, `vpadal16`
+    #    accumulates u16 pairs into u32 lanes, `vaddv32` folds the four u32
+    #    lanes into a scalar, and `vzero` starts an accumulator.
+    VpairOp      # vec = vpair8(v: vec)             — pairwise u8 → u16 add
+    VpadalOp     # vec = vpadal16(acc, v: vec)      — u16 pairs accumulate in u32
+    Vaddv32Op    # u32 = vaddv32(v: vec)            — horizontal u32 add
+    VzeroOp      # vec = vzero()                    — every lane zero
+    # ── 64-bit integer lanes (A64): AdvSIMD has no 64-bit lane multiply, so
+    #    these are add-only.
+    Vadd64Op     # vec = vadd64(a, b: vec)          — 64-bit lane add
+    Vhadd64Op    # u64 = vhadd64(v: vec)            — horizontal 64-bit add
+    VdupiOp      # vec = vdupi(x: int)              — broadcast a GPR to every lane
+    # ── the same vocabulary 256 bits wide: AVX2 + FMA3 (x86-64 only, behind
+    #    `--cpu:x86v3`). The value type is the opaque `(f 256)` (`ptVec256`).
+    #    VEX is three-address, so none of these needs the copies the SSE
+    #    lowering of the 128-bit rows does, and `vfmlay` is a real fused
+    #    multiply-add: ONE rounding, like AArch64's `fmla`.
+    FldryOp      # vec = fldry(p: pointer; off: int)  — 32-byte load  [p+off]
+    FstryOp      # fstry(p: pointer; off: int; v: vec) — 32-byte store [p+off]
+    VfaddyOp
+    VfsubyOp
+    VfmulyOp
+    VfmlayOp     # tied to `acc`, as `vfmla`
+    VdupyOp
+    VaddvyOp
+    VzeroupperOp # vzeroupper() — clear every ymm's upper half. The vectorizer
+                 # emits it after a 256-bit region, so SSE code that follows
+                 # (every scalar float op) pays no AVX-SSE transition penalty.
     # ── the machine facts a stack walk needs (`lib/std/stacktraces`). Both are
     #    portable rows: the concept is target-neutral, the instruction is not.
     StackPointerOp
@@ -346,6 +375,12 @@ type
     WrssOp
     WrfsOp
     WrgsOp
+    VmrunOp      # efFixedRegs: RAX in (the VMCB); every other GPR the guest's
+    VmloadOp     # efFixedRegs: RAX in
+    VmsaveOp     # efFixedRegs: RAX in
+    ClgiOp
+    StgiOp
+    InvlpgaOp    # efFixedRegs: RAX, ECX in
     # ── the firmware's arguments (`{.intrinsic: "EfiArgs".}`). A UEFI application
     #    is called by the firmware with its ImageHandle and the SystemTable
     #    pointer, Win64-style, and the entry stub nifasm writes stores both in a
@@ -432,6 +467,7 @@ type
     ptWeak       ## `AtomicCompareExchange`'s `weak` flag: a `bool` that says a
                  ## spurious failure is acceptable. v1 reads none either — both
                  ## lowerings are the strong form, which is always a legal answer.
+    ptVec256     ## `ptVec128`'s 256-bit twin, spelled `(f 256)`: a ymm value.
     ptVec128     ## a 128-bit SIMD register value, spelled `(f 128)` in Leng: an
                  ## opaque bag of bits whose lane interpretation lives entirely in
                  ## the opcode (and its trailing lane-bits operand), exactly as it
@@ -523,6 +559,10 @@ const
     "CpuRelax",
     # The vector rows: the source name is the nifasm tag, as everywhere above.
     "fldrq", "fstrq", "vfadd", "vfsub", "vfmul", "vfmla", "vdup", "vaddv",
+    "vpair8", "vpadal16", "vaddv32", "vzero",
+    "vadd64", "vhadd64", "vdupi",
+    "fldry", "fstry", "vfaddy", "vfsuby", "vfmuly", "vfmlay", "vdupy", "vaddvy",
+    "vzeroupper",
     "StackPointer", "TraceTable", "TlsSize", "VgClientRequest",
     "VolatileLoad", "VolatileStore", "HeapStart", "HeapSize",
     "NoinitStart", "NoinitSize", "bkpt", "semihost", "syscall",
@@ -542,6 +582,7 @@ const
     "rdcr0", "rdcr2", "rdcr3", "rdcr4", "rdcr8",
     "wrcr0", "wrcr3", "wrcr4", "wrcr8",
     "wrds", "wres", "wrss", "wrfs", "wrgs",
+    "vmrun", "vmload", "vmsave", "clgi", "stgi", "invlpga",
     "EfiArgs"]
 
   Imm8 = [ptImmLit, ptNone, ptNone, ptNone, ptNone, ptNone]
@@ -584,9 +625,16 @@ const
     ## needs no extra pointer bumps.
   VecStore = [ptAnyPtr, ptAnyInt, ptVec128, ptNone, ptNone, ptNone]
   VecBin = [ptVec128, ptVec128, ptLaneBits, ptNone, ptNone, ptNone]
+  VecUn = [ptVec128, ptNone, ptNone, ptNone, ptNone, ptNone]    ## one vector
+  VecPair = [ptVec128, ptVec128, ptNone, ptNone, ptNone, ptNone] ## two vectors
+  VecAcc = [ptVec128, ptVec128, ptNone, ptNone, ptNone, ptNone] ## acc + source
   VecFma = [ptVec128, ptVec128, ptVec128, ptLaneBits, ptNone, ptNone]
   VecDup = [ptFloatW, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
   VecHAdd = [ptVec128, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
+  YecStore = [ptAnyPtr, ptAnyInt, ptVec256, ptNone, ptNone, ptNone]
+  YecBin = [ptVec256, ptVec256, ptLaneBits, ptNone, ptNone, ptNone]
+  YecFma = [ptVec256, ptVec256, ptVec256, ptLaneBits, ptNone, ptNone]
+  YecHAdd = [ptVec256, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
 
   MemZero = [ptLoc, ptOptSize, ptNone, ptNone, ptNone, ptNone]
     ## `(dest [, size])`
@@ -1002,6 +1050,58 @@ const
     IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 2,           # vaddv
                  params: VecHAdd, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vpair8
+                 params: VecUn, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,                 # vpadal16
+                 params: VecAcc, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vaddv32
+                 params: VecUn, roles: AllIn, ret: ptUIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 0,                 # vzero
+                 params: NoOps, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,                 # vadd64
+                 params: VecPair, roles: AllIn, ret: ptVec128,
+                 widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vhadd64
+                 params: VecUn, roles: AllIn, ret: ptUIntW,
+                 widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vdupi
+                 params: Un, roles: AllIn, ret: ptVec128,
+                 widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+
+    # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:x86v3`) ───────────────
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # fldry
+                 params: VecLoad, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # fstry
+                 params: YecStore, roles: AllIn, ret: ptVoid,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfaddy
+                 params: YecBin, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfsuby
+                 params: YecBin, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfmuly
+                 params: YecBin, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 4,                  # vfmlay
+                 params: YecFma, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # vdupy
+                 params: VecDup, roles: AllIn, ret: ptVec256,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # vaddvy
+                 params: YecHAdd, roles: AllIn, ret: ptFloatW,
+                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    # `efBarrier`, like `CpuRelax`: it moves no data, but it must stay where the
+    # vectorizer put it — after the last 256-bit value died, before scalar code.
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,                  # vzeroupper
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
 
     # ── stack walking ──────────────────────────────────────────────────────
     # `StackPointer` reads SP into a register. `efPure` is not a shrug: SP is
@@ -1443,6 +1543,24 @@ const
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrgs
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmrun
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmload
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmsave
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # clgi
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # stgi
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # invlpga
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # `efPure`, as for `TraceTable`: the address of a cell the image owns. What is
     # IN the cell is written once, by the entry stub, before any Nimony code runs.
     IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,       # EfiArgs

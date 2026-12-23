@@ -82,6 +82,17 @@ proc raiseIndexError3[T: HasWriteErr](i, a, b: T) {.noinline.} =
   writeErr "\n"
   die 1'i32
 
+proc raiseViewIndexError(first, last, len: int) {.noinline, noreturn.} =
+  ## `toOpenArray(x, first, last)` left `0 ..< len`.
+  writeErr "index out of bounds: "
+  writeErr int64(first)
+  writeErr ".."
+  writeErr int64(last)
+  writeErr " notin 0.."
+  writeErr int64(len - 1)
+  writeErr "\n"
+  die 1'i32
+
 proc nimIcheckAB(i, a, b: int): int {.inline, exportc: "nimIcheckAB".} =
   if i >= a and i <= b:
     result = i-a

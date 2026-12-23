@@ -15,7 +15,7 @@ else:
   {.pragma: untyped.}
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / lib / [symparser, intrinsics]
+import ".." / lib / [symparser, intrinsics, nifindexes]
 import ".." / models / tags
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig]
@@ -157,27 +157,46 @@ type
 
 proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): CollectedPragmas
 
-proc applicationTag(n: Cursor): string =
-  ## `"call"` or `"instr"` for a call-shaped node. Whether something costs an
-  ## ABI call must be answerable downstream from the tag alone — with no symbol
-  ## resolution and no cross-module load — so the callee is resolved once, here,
-  ## and the answer is baked into the tag.
-  result = "call"
+proc instrParams(n: Cursor): Cursor =
+  ## The parameters of the instruction or intrinsic a call-shaped node calls,
+  ## or nil for an ordinary call. Whether something costs an ABI call must be
+  ## answerable downstream from the tag alone — with no symbol resolution and
+  ## no cross-module load — so the callee is resolved once, here, and the
+  ## answer is baked into the tag.
+  result = default(Cursor)
   if n.isTagLit:
     let callee = sub(n)
     if callee.kind == Symbol:
       let res = tryLoadSym(callee.symId)
       if res.status == LacksNothing and res.decl.symKind.isRoutine:
-        let pragmas = asRoutine(res.decl, SkipExclBody).pragmas
-        if hasPragma(pragmas, InstructionP) or hasPragma(pragmas, IntrinsicP):
-          result = "instr"
+        let r = asRoutine(res.decl, SkipExclBody)
+        if hasPragma(r.pragmas, InstructionP) or hasPragma(r.pragmas, IntrinsicP):
+          result = r.params
 
 proc trApplication(c: var EContext; dest: var TokenBuf; n: var Cursor) =
-  ## `(call …)` / `(instr …)`.
-  dest.addParLe(applicationTag(n), n.info)
+  ## `(call …)` / `(instr …)`. An instruction's `var` operand is the location,
+  ## spelled `(haddr L)`; one that is a pointer already (a `var` parameter, a
+  ## call that returns `var T`) stands for the location it points to.
+  var params = instrParams(n)
+  let isInstr = not cursorIsNil(params)
+  dest.addParLe((if isInstr: "instr" else: "call"), n.info)
   n.into:
+    trExpr c, dest, n # the callee
+    if isInstr and params.substructureKind == ParamsU:
+      params = sub(params)
+    else:
+      params = default(Cursor)
     while n.hasMore:
-      trExpr c, dest, n
+      if not cursorIsNil(params) and params.hasMore and
+          asLocal(params).typ.typeKind in {MutT, OutT} and n.exprKind != HaddrX:
+        dest.addParLe("haddr", n.info)
+        dest.addParLe("deref", n.info)
+        trExpr c, dest, n
+        dest.addParRi()
+        dest.addParRi()
+      else:
+        trExpr c, dest, n
+      if not cursorIsNil(params) and params.hasMore: skip params
     dest.addParRi(n.endInfo)
 
 func externKind(p: CollectedPragmas): string =
@@ -1877,7 +1896,13 @@ proc trExpr(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         # without materialising a pointer needs to know which it is looking at.
         dest.addParLe((if n.exprKind == HaddrX: "haddr" else: "addr"), n.info)
         n.into:
-          trExpr(c, dest, n)
+          if n.kind == Symbol:
+            # A `const` names its storage here: inlining its literal value,
+            # as a plain use does, would leave `addr <literal>` behind.
+            dest.addSymUse n.symId, n.info
+            inc n
+          else:
+            trExpr(c, dest, n)
           dest.addParRi(n.endInfo)
     of HderefX, DerefX:
       dest.addParLe("deref", n.info)
@@ -2801,11 +2826,14 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
 func initProcName(moduleSuffix: string): string =
   "`ini.0." & moduleSuffix
 
-proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; importedSuffixes: seq[string]) =
+proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; initCalls: seq[string]) =
   ## Generate an explicit init proc for this module that:
   ## 1. Guards against double-initialization
-  ## 2. Calls imported modules' init procs in order
+  ## 2. Calls the init procs `initCalls` in order
   ## 3. Contains this module's top-level executable code (via a call from NIFC's init section)
+  ## It is `.noinline`: it runs once, so a copy of it in its importers' init
+  ## procs saves no time and only adds code, which with the copies of its own
+  ## imports' init procs grows with every level of the import graph (#3540).
   let initSym = pool.symId(initProcName(c.main))
   let guardSym = pool.symId("`iniGuard.0." & c.main)
 
@@ -2826,8 +2854,10 @@ proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; imp
   dest.addParRi()
   # return type: void
   dest.addDotToken()
-  # pragmas:
-  dest.addDotToken()
+  dest.addParLe("pragmas", rootInfo)
+  dest.addParLe("noinline", rootInfo)
+  dest.addParRi()
+  dest.addParRi()
   # body:
   dest.addParLe("stmts", rootInfo)
 
@@ -2850,8 +2880,7 @@ proc genInitProc(c: var EContext; dest: var TokenBuf; rootInfo: NifLineInfo; imp
   dest.addParRi() # true
   dest.addParRi() # asgn
 
-  # Call each imported module's init proc:
-  for suffix in importedSuffixes:
+  for suffix in initCalls:
     let importInitSym = pool.symId(initProcName(suffix))
     dest.addParLe("call", rootInfo)
     dest.addSymUse(importInitSym, rootInfo)
@@ -3165,7 +3194,10 @@ proc isStaticInitValue(c: var EContext; n: var Cursor): bool =
     result = true
     inc n
   of Symbol:
-    # A proc (or another compile-time constant) is a link-time address. A runtime
+    # A symbol means its VALUE, as everywhere else. A proc's value is its address,
+    # fixed at link time; a `const`'s value is its own (static) initializer, which
+    # the backend lays out in place. An ADDRESS of anything else is written
+    # `(addr sym)` — never a bare symbol in a pointer-typed slot. A runtime
     # variable would have to be read, which only code can do.
     result = c.typeCache.fetchSymKind(n.symId) notin RuntimeVarKinds
     inc n
@@ -3312,13 +3344,29 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   cdest.add toplevels
   cdest.add c.pending
 
-  # Generate the init proc after all other code so NIFC places it last
-  # in the C file, after all function definitions it may call.
-  let importedSuffixes = c.importedModuleSuffixes
-  genInitProc(c, cdest, rootInfo, importedSuffixes)
-  cdest.add dynlibInit
-  cdest.add c.initBody
-  genInitProcEnd(c, cdest, rootInfo)
+  # The init proc and the init procs it calls are nimsem's decision, recorded
+  # in this module's index (`InitProcInfo`): the importers' nimsem read it
+  # there, to call either this init proc or the ones it forwards to.
+  let index = load(c.main).index
+  var hasInitProc = true
+  var initCalls: seq[string]
+  case index.initInfo
+  of InitUnknown:
+    initCalls = c.importedModuleSuffixes
+  of InitOwnProc:
+    initCalls = index.initCalls
+  of InitForwards:
+    initCalls = index.initCalls
+    if dynlibInit.len > 0 or c.initBody.len > 0:
+      bug "nimsem found no startup code in module " & c.main & ", but hexer did: " & toString(c.initBody) & toString(dynlibInit)
+    hasInitProc = isMain
+  if hasInitProc:
+    # Generate the init proc after all other code so NIFC places it last
+    # in the C file, after all function definitions it may call.
+    genInitProc(c, cdest, rootInfo, initCalls)
+    cdest.add dynlibInit
+    cdest.add c.initBody
+    genInitProcEnd(c, cdest, rootInfo)
 
   if isMain:
     case appType

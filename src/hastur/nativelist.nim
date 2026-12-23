@@ -18,7 +18,7 @@ when defined(windows):
   import context
 
 # ── native-backend regression set ────────────────────────────────────────────
-# The C-free native path (`nimony n` → arkham + nifasm, sibling `../nativenif`) is
+# The C-free native path (`nimony n` → arkham + nifasm) is
 # still incomplete, so we can't run the whole suite through it. Instead this is an
 # explicit whitelist of what is known to run correctly natively — a regression
 # guard: a native miscompile that diverges from the (spec-pinned) result is caught.
@@ -174,9 +174,6 @@ const
     "tests/nimony/cps/tclosure_iter_bare_yield",
     # nifasm: "Operation 'cmp' requires a comparable type, got void".
     "tests/nimony/opt/topt_cstring_literal_index",
-    # nifasm: "lea requires an address expression" in a derived object's
-    # generated `=dup`.
-    "tests/nimony/object/tdup_derived",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
@@ -264,6 +261,9 @@ const
     # `div`/`mod` in a `{.keepOverflowFlag.}` block are plain operations, so
     # a sub-64-bit one needs no narrow `keepovf`.
     "tests/nimony/basicarith/toverflowflag_divmod",
+    # `low(T) div -1` / `low(T) mod -1` at every signed width: x64 `idiv` traps
+    # there, and the A64 `sdiv` quotient of a narrow type left its range.
+    "tests/nimony/basicarith/tdivmod_min",
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.
@@ -527,9 +527,9 @@ proc walkUsesNative*(file: string; cat: Category): bool =
     result = false
   else:
     if not walkNative or cat != Normal: return false
-    # A plain clone of this repo has no `../nativenif`, so `build all` skips
-    # arkham and nifasm and says so rather than failing; the walk has to make
-    # the same allowance or every whitelisted test would die on a missing tool.
+    # A 32-bit host has no arkham and nifasm (`build all` skips them and says
+    # so); the walk has to make the same allowance or every whitelisted test
+    # would die on a missing tool.
     # Safe to ask here: `tests/setup.hastur` builds the toolchain on the way
     # down, before any leaf directory is planned.
     if not (fileExists(toolExe("arkham")) and fileExists(toolExe("nifasm"))):

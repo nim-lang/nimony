@@ -39,11 +39,7 @@ if node.len == 0:
   quit 0
 
 # `build all` does not build jorogumo, so this suite builds its own tool even
-# under the tree walk's `--no-build`, as tests/importjs does. Without the
-# sibling checkout there is none.
-if not dirExists(NativenifDir):
-  echo "SKIP tests/webhostimports: ", NativenifDir, " not found"
-  quit 0
+# under the tree walk's `--no-build`, as tests/importjs does.
 if arg("bindir").len > 0: toolchainDir = arg("bindir")
 buildJorogumo()
 

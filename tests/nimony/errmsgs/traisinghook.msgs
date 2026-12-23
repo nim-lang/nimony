@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/traisinghook.nim(5, 1) Error: hook '=destroy' cannot be .raises
+tests/nimony/errmsgs/traisinghook.nim(10, 1) Error: hook '=copy' cannot be .raises

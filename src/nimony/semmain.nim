@@ -26,7 +26,7 @@ import ".." / models / nifindex_tags
 import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptcache,
   reporters, nifconfig, xints, semdata, sembasics,
   semos, langmodes, derefs, vtables_frontend,
-  contracts_fir, exprexec, semimport, module_plugins, sem, templates
+  contracts_fir, exprexec, semimport, module_plugins, sem, templates, typeprops
 import ".." / finalir / finalir
 when not defined(nimony):
   import ".." / validator / phase_validator
@@ -172,6 +172,42 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
   endRead(n)
   dest = ensureMove res
 
+proc valuelessGlobalIsStartupCode(c: var SemContext): bool =
+  ## Whether a global of `c.valuelessGlobals` gets a `=wasMoved` call. Asked
+  ## when the module is checked: every hook of its types is registered by now.
+  result = false
+  var walk = HookWalk(kind: WasMovedHooks)
+  for sym in c.valuelessGlobals:
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or walk.needsHooks(c, asLocal(res.decl).typ): return true
+
+proc initProcSections(c: var SemContext; sections: var IndexSections) =
+  ## The module's init proc entry of its index (`InitProcInfo`). The init procs
+  ## to call are those of the imports, in import order, except that an import
+  ## without one stands for the list its own index forwards to. Every module of
+  ## a `{.cyclic.}` group keeps its init proc and is called directly: the
+  ## indexes of the other members do not exist yet when this one is written.
+  var cyclic = c.cycleGroup
+  for (suffix, _) in c.deferredCyclicImports: cyclic.incl suffix
+  var seen = initHashSet[string]()
+  for _, i in c.importedModules:
+    if i.fromPlugin.len == 0:
+      let suffix = moduleSuffix(i.path.toAbsolutePath, c.g.config)
+      var forwards = false
+      if suffix notin cyclic:
+        let idx = load(suffix).index
+        if idx.initInfo == InitForwards:
+          forwards = true
+          for target in idx.initCalls:
+            if not seen.containsOrIncl(target): sections.initCalls.add target
+      if not forwards and not seen.containsOrIncl(suffix):
+        sections.initCalls.add suffix
+  sections.initInfo =
+    if cyclic.len > 0 or c.hasStartupCode or valuelessGlobalIsStartupCode(c):
+      InitOwnProc
+    else:
+      InitForwards
+
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
   # Insert `(import (kv suffix "path") …)` at the beginning of the (stmts ...)
@@ -204,32 +240,15 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
     dest.insert importBuf, tokenWidth(readonlyCursorAt(dest, 0))
     # a small module's `(stmts` is sealed; the insert cannot widen it itself:
     widenSealed dest, 0, importBuf.len
-  when defined(sealCheck):
-    for i in 0 ..< dest.len:
-      if dest[i].isTagLit and globalTags.tags[dest[i].tagId] == "aconstr":
-        for k in max(0,i-3) .. min(dest.len-1, i+12):
-          let tk = dest[k]
-          if tk.isTagLit:
-            echo "  [", k, "] TagLit ", globalTags.tags[tk.tagId], " jump=", uint32(tk) shr JumpShift
-          elif tk.kind in {Symbol, SymbolDef}:
-            echo "  [", k, "] ", tk.kind, " ", pool.symString(tk.symId)
-          else:
-            echo "  [", k, "] ", tk.kind
-        break
   onRaiseQuit writeFile(dest, outfile)
   let root = readonlyCursorAt(dest, 0).info
-  onRaiseQuit createIndex(outfile, root, true,
-    IndexSections(
-      converters: move c.converterIndexMap,
-      exportBuf: buildIndexExports(c),
-      importedChecksums: importedChecksums(c)))
+  var sections = IndexSections(
+    converters: move c.converterIndexMap,
+    exportBuf: buildIndexExports(c),
+    importedChecksums: importedChecksums(c))
+  initProcSections(c, sections)
+  onRaiseQuit createIndex(outfile, root, true, sections)
   writeNewDepsFile c, outfile
-
-func dbgCheckSeals*(dest: TokenBuf; label: string) =
-  ## `-d:sealCheck` debugging aid: report inconsistent seals per phase.
-  when defined(sealCheck):
-    for r in checkSeals(dest):
-      echo "SEAL[", label, "] ", r
 
 proc phaseX(c: var SemContext; dest: var TokenBuf; n: Cursor; x: SemPhase) =
   assert n.stmtKind == StmtsS
@@ -512,7 +531,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
   ## add their own copies of the module.
   #echo "PHASE 1"
   var (buf1, moduleLineInfo) = phase1(c, dest, n0)
-  dbgCheckSeals(buf1, "phase1")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf1)
@@ -520,7 +538,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
       endRead(r)
   #echo "PHASE 2"
   var buf2 = phase2(c, buf1, moduleLineInfo)
-  dbgCheckSeals(buf2, "phase2")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf2)
@@ -612,6 +629,44 @@ proc instantiateRequests(c: var SemContext; dest: var TokenBuf) =
     c.pendingObjInits = createTokenBuf()
     if c.procRequests.len == 0: break
 
+proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
+  ## Post-processing after phase3: generics, contracts, derefs.
+  if c.expanded.len > 0:
+    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
+    dest.add c.expanded
+    dest.addParRi()
+
+  # A plugin round follows: the plugin sees the module as written, and the
+  # next round, which semchecks what the plugin returns, generates the
+  # instances, hooks and synthesized declarations. Its `semcheckCore` takes
+  # over the queues `instantiateRequests` drains as they are; their requests
+  # point into `prog.mem`, not into `dest`. Handing the plugin this round's instances instead made
+  # the next round check them as written code (nim-lang/nimony#3105).
+  if not c.hasPendingPlugins:
+    instantiateRequests c, dest
+    checkForwardDeclsImplemented c, dest
+    checkDestroysHaveWasMoved c, dest
+  dest.addParRi()
+  when defined(dumpPhases):
+    block:
+      var r = beginRead(dest)
+      syncio.writeFile("nimcache/dump." & c.thisModuleSuffix & ".phase3.nif", toString(r, false))
+      endRead(r)
+
+  if reportErrors(dest) == 0:
+    var afterSem = move dest
+    if c.genericInnerProcs.len > 0:
+      reorderInnerGenericInstances(c, afterSem)
+    if c.hasPendingPlugins:
+      # Another plugin round follows, so the module is not lowered yet.
+      dest = move afterSem
+    else:
+      pruneMatchedForwardDecls(c, afterSem)
+      dest = derefsOf(c, move afterSem)
+      lowerAndProve(c, dest)
+  else:
+    quit 1
+
 proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
   ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
   ## which `dest` holds. It keeps the toplevel scope of the round before: its
@@ -635,42 +690,20 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
     dest = createTokenBuf(input.len)
     runPhases(c, dest, beginRead(input))
 
-  if c.expanded.len > 0:
-    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
-    dest.add c.expanded
-    dest.addParRi()
+  semcheckPostProcess c, dest
 
-  # A plugin round follows: the plugin sees the module as written, and the
-  # next round, which semchecks what the plugin returns, generates the
-  # instances, hooks and synthesized declarations. Its `semcheckCore` takes
-  # over the queues `instantiateRequests` drains as they are; their requests
-  # point into `prog.mem`, not into `dest`. Handing the plugin this round's instances instead made
-  # the next round check them as written code (nim-lang/nimony#3105).
-  if not c.hasPendingPlugins:
-    instantiateRequests c, dest
-    checkForwardDeclsImplemented c, dest
-    checkDestroysHaveWasMoved c, dest
-  dest.addParRi()
-  dbgCheckSeals(dest, "phase3")
-  when defined(dumpPhases):
-    block:
-      var r = beginRead(dest)
-      syncio.writeFile("nimcache/dump." & c.thisModuleSuffix & ".phase3.nif", toString(r, false))
-      endRead(r)
-
-  if reportErrors(dest) == 0:
-    var afterSem = move dest
-    if c.genericInnerProcs.len > 0:
-      reorderInnerGenericInstances(c, afterSem)
-    if c.hasPendingPlugins:
-      # Another plugin round follows, so the module is not lowered yet.
-      dest = move afterSem
-    else:
-      pruneMatchedForwardDecls(c, afterSem)
-      dest = derefsOf(c, move afterSem)
-      lowerAndProve(c, dest)
-  else:
-    quit 1
+proc runPluginRounds(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
+  ## Runs the plugin rounds that follow a semchecked round until none is pending.
+  ## Terminates: a plugin is queued only when its path is not in `pluginBlacklist`
+  ## and `handleTypePlugins` adds it before running it, so every round that has
+  ## something pending grows the blacklist, which only finitely many paths can
+  ## do. A round that did not grow it is a bug and ends with an error.
+  while c.hasPendingPlugins:
+    let known = c.pluginBlacklist.len
+    handleTypePlugins c, dest
+    if c.pluginBlacklist.len == known:
+      quit "BUG: a plugin round ran no new plugin but plugins are pending"
+    semcheckCore c, dest, n0, false
 
 proc addIfAbsent[T](s: var seq[T]; x: T) =
   for y in s:
@@ -733,31 +766,6 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
   initConceptCache(result)
   for magic in ["typeof", "compiles", "defined", "declared"]:
     result.unoverloadableMagics.incl(pool.strings.getOrIncl(magic))
-
-proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
-  ## Post-processing after phase3: generics, contracts, derefs.
-  if c.expanded.len > 0:
-    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
-    dest.add c.expanded
-    dest.addParRi()
-
-  instantiateRequests c, dest
-  checkForwardDeclsImplemented c, dest
-  checkDestroysHaveWasMoved c, dest
-  dest.addParRi()
-
-  if reportErrors(dest) == 0:
-    var afterSem = move dest
-    if c.genericInnerProcs.len > 0:
-      reorderInnerGenericInstances(c, afterSem)
-    if c.hasPendingPlugins:
-      dest = move afterSem
-    else:
-      pruneMatchedForwardDecls(c, afterSem)
-      dest = derefsOf(c, move afterSem)
-      lowerAndProve(c, dest)
-  else:
-    quit 1
 
 proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
   ## Validate that `dest` conforms to the published subset of `doc/tags.md`:
@@ -859,6 +867,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
   # Post-processing and output for each module.
   for i in 0..<modules.len:
     semcheckPostProcess modules[i].c, modules[i].dest
+    runPluginRounds modules[i].c, modules[i].dest, modules[i].n0
     if reportErrors(modules[i].dest) == 0:
       maybeValidatePostSem modules[i].dest, modules[i].outfile
       writeOutput modules[i].c, modules[i].dest, modules[i].outfile
@@ -891,12 +900,8 @@ proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFla
 
   var dest = createTokenBuf()
 
-  var firstRound = true
-  while true:
-    semcheckCore c, dest, n0, firstRound
-    if not c.hasPendingPlugins: break
-    handleTypePlugins c, dest
-    firstRound = false
+  semcheckCore c, dest, n0, true
+  runPluginRounds c, dest, n0
 
   if reportErrors(dest) == 0:
     maybeValidatePostSem dest, outfile
