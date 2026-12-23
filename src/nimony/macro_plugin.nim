@@ -306,7 +306,7 @@ proc findMacroPluginPath*(nifcachePath, stdcachePath: string;
 
 proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymId;
                          info: NifLineInfo;
-                         hostCommandLineArgs, stdcacheRoot: string): string =
+                         hostCommandLineArgs: seq[string]; stdcacheRoot: string): string =
   ## Build the plugin module straight from NIF (no Nim text round-trip), write
   ## it as a `.p.nif`, and have Nimony compile it through `s` (the NIF-input
   ## entry point — same one CTFE uses in `semos.runEval`).
