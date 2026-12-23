@@ -1064,28 +1064,6 @@ const arkhamStressKnown: seq[string] = @[
   # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
   # callee-saved register and under `k=2` stress there was nothing left to go to.
   # Widening it to the idle volatiles fixed them outright.
-  # NO LONGER A SILENT MISCOMPILE. The comment here used to read "SILENT MISCOMPILE
-  # (71 -> 95)": `produceIntoMem` hands the produce bridge to the WHOLE node on the
-  # claim that it is "not held across the recursion" — true for a leaf or a load,
-  # false for a binop, whose left partial sits in the bridge while the other side is
-  # Verified 2026-08-09 across k=2..5: the fixture either returns the correct 71
-  # (k>=5) or ASSERTS (k<=4). It never answers wrong. What remains is a totality
-  # gap, not a correctness one: at the failing pick every register is either SEALED
-  # (a live partial the emitting step still needs) or a named local's home. Closing
-  # it means needing fewer live values there — not a second allocator inside the
-  # emitter, which is what the removed emergency borrow was.
-  "addr_chain_depth",
-  # Rax became a local's home (the death-point exemption, 8b94ff5), and rax was
-  # `StagingCandidates[1]` — the FIRST opportunistic fallback after the one
-  # guaranteed bridge. So this is x86-64's capacity-vs-guarantee gap, named in
-  # design.md and counted by `tightCompositions`, cashing in: the target GUARANTEES
-  # one transient (R11) and this composition needs a second while an enclosing step
-  # holds the first. It was reaching that second one by luck — an ABI volatile that
-  # happened to be free — and the allocator has now spent that luck on a prologue
-  # push it removes. `needs 1 of 0` is the loud form: never a wrong answer, and
-  # unstressed the fixture passes. Closing it means the enclosing step releasing
-  # across the recursion (design.md, I1), not withholding rax.
-  "array2d",
   # The x64 division miscompile it pins (rax staged the divisor over the
   # dividend) needs R11 held by the enclosing store's address while the
   # computed index is produced into a spill; at k=2 that composition trips the
