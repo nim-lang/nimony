@@ -68,6 +68,14 @@ type
     size*: int
     body*: string             ## digest of its asm-NIF, to tell which procs changed
     sig*: string
+    uses*: string             ## see `core/liveuses`
+  LiveMove* = object
+    ## A global of the running program whose type got new fields.
+    name*: string
+    old*, now*: int           ## offsets like `LiveVar.off`
+    size*: int                ## of the old value
+    parts*: seq[(int, int, int)]   ## what to copy: from, to (within the value), bytes
+    added*: seq[string]
   LiveState* = object
     enabled*: bool            ## record the state (and emit the entry nops)
     patching*: bool           ## the tables describe a running program
@@ -88,6 +96,10 @@ type
     problems*: seq[string]    ## why this patch must not be applied
     notes*: seq[string]       ## worth telling the user
     unset*: seq[string]       ## new globals without a constant initial value
+    casts*: OrderedTable[string, bool]
+                              ## types the source casts a pointer to: a value of one
+                              ## can be where no type says so
+    moves*: seq[LiveMove]
 
 proc liveName*(name: string): string =
   ## What a symbol is called across generations. Every module that needs a
@@ -162,6 +174,105 @@ proc rendered*(t: Type): string =
   result = ""
   render(t, result)
 
+proc number(s: string): int =
+  try: result = parseInt(s)
+  except: quit "nifasm: malformed number in the live state: " & s
+
+proc fieldsOf*(typ: string): seq[(string, int, string)] =
+  ## Name, offset and type of the fields of a rendered object.
+  result = @[]
+  if not typ.startsWith("object{"): return
+  var i = len("object{")
+  while i < typ.len and typ[i] != '}':
+    let start = i
+    var depth = 0
+    while i < typ.len and (depth > 0 or typ[i] notin {';', '}'}):
+      if typ[i] in {'{', '(', '['}: inc depth
+      elif typ[i] in {'}', ')', ']'}: dec depth
+      inc i
+    let at = typ.find('@', start)
+    if at < 0: quit "nifasm: malformed type in the live state: " & typ
+    let colon = typ.find(": ", at)
+    result.add (typ.substr(start, at - 1), number(typ.substr(at + 1, colon - 1)),
+                typ.substr(colon + 2, i - 1))
+    if i < typ.len and typ[i] == ';': inc i, 2
+
+proc convert(was: string; now: Type; fromOff, toOff: int; m: var LiveMove): bool =
+  if rendered(now) == was:
+    let size = asmSizeOf(now)
+    if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
+       m.parts[^1][1] + m.parts[^1][2] == toOff:
+      m.parts[^1][2] += size
+    elif size > 0: m.parts.add (fromOff, toOff, size)
+    return true
+  if now.kind != ObjectT or not was.startsWith("object{"): return false
+  var found = 0
+  let old = fieldsOf(was)
+  for i in 0 ..< now.fields.len:
+    let field = $now.fields[i][0]
+    var isNew = true
+    for (name, off, typ) in old:
+      if name == field:
+        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m):
+          return false
+        isNew = false
+        inc found
+    if isNew: m.added.add field
+  # A field that is gone may own memory, and there is no code to free it.
+  result = found == old.len
+
+proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
+  ## Whether a value of type `was.typ` can become one of type `now` by copying its
+  ## fields to where they are now. New ones keep what the initializer put there.
+  res = LiveMove(name: name, old: was.off)
+  if not convert(was.typ, now, 0, 0, res): return false
+  for (first, _, size) in res.parts: res.size = max(res.size, first + size)
+  result = res.parts.len > 0
+
+proc difference*(was, now: string): string =
+  ## What to tell about a type that changed.
+  if was.startsWith("object{") and now.startsWith("object{"):
+    let old = fieldsOf(was)
+    let new = fieldsOf(now)
+    var parts: seq[string] = @[]
+    for (name, _, typ) in new:
+      var known = false
+      for (name2, _, typ2) in old:
+        if name == name2:
+          known = true
+          if typ != typ2: parts.add "field `" & name & "`: " & difference(typ2, typ)
+      if not known: parts.add "field `" & name & "` is new"
+    for (name, _, _) in old:
+      var known = false
+      for (name2, _, _) in new:
+        if name == name2: known = true
+      if not known: parts.add "field `" & name & "` is gone"
+    if parts.len == 0: result = "its fields are in another order"
+    else: result = parts.join(", ")
+  else:
+    result = "was " & was & ", now " & now
+
+proc pointees*(typ: string; res: var OrderedTable[string, bool]) =
+  ## The named types `typ` holds pointers to. What a proc takes is not held.
+  var i: Natural = 0
+  while i < typ.len:
+    if typ.continuesWith("proc(", i):
+      for part in ["(", " result(", " clobber("]:
+        let at = typ.find(part, i)
+        if at < 0: return
+        i = at + part.len
+        var depth = 1
+        while i < typ.len and depth > 0:
+          if typ[i] == '(': inc depth
+          elif typ[i] == ')': dec depth
+          inc i
+    elif typ.continuesWith("ptr ", i):
+      i += 4
+      let start = i
+      while i < typ.len and typ[i] notin {';', '}', ']', ')', ' ', ','}: inc i
+      res[typ.substr(start, i - 1)] = true
+    else: inc i
+
 proc bodyDigest*(decl: string): string =
   ## A digest of a proc's asm-NIF text that is the same for the same code.
   ## Temporaries and labels are numbered module-wide, so an edit elsewhere in the
@@ -200,22 +311,19 @@ proc bodyDigest*(decl: string): string =
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
-  f.writeLine "live\t1"
+  f.writeLine "live\t2"
   f.writeLine "bss\t" & $s.bssVaddr
   f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
   for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
-                                   v.body & "\t" & v.sig
+                                   v.body & "\t" & v.sig & "\t" & v.uses
+  for k in s.casts.keys: f.writeLine "c\t" & k
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
   for k, v in s.externs: f.writeLine "x\t" & k & "\t" & $v
-
-proc number(s: string): int =
-  try: result = parseInt(s)
-  except: quit "nifasm: malformed number in the live state: " & s
 
 proc load*(path: string): LiveState =
   result = LiveState(enabled: true, patching: true, path: path)
@@ -224,7 +332,7 @@ proc load*(path: string): LiveState =
     let c = line.split('\t')
     case c[0]
     of "live":
-      if c[1] != "1": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      if c[1] != "2": quit "nifasm: " & path & ": unknown live-state version " & c[1]
       versionSeen = true
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
@@ -237,7 +345,8 @@ proc load*(path: string): LiveState =
     of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
-                                                size: number(c[3]), body: c[4], sig: c[5])
+                                                size: number(c[3]), body: c[4], sig: c[5], uses: c[6])
+    of "c": result.casts[c[1]] = true
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))

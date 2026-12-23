@@ -17,7 +17,7 @@ import std / [tables, sets]
 import nifcore
 import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers]
+                    tagpool, stackslots, relocs, buffers, liveuses]
 import encoder as x86
 import regs, operands
 
@@ -640,7 +640,11 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
     if isXmmTagEnum(sym.reg):
       ctx.xmmBindings.del(tagToXmm(sym.reg))
     else:
-      ctx.regBindings.del(tagToRegister(sym.reg, n))
+      let reg = tagToRegister(sym.reg, n)
+      ctx.regBindings.del(reg)
+      if ctx.live.enabled and reg in {x86.RBX, x86.R12, x86.R13, x86.R14, x86.R15}:
+        # See `genKillA64`. A `mov` leaves the flags alone.
+        x86.emitMovImmToReg32(ctx.buf.data, reg, 0)
 
   # Remove from scope to ensure it's not used again
   ctx.scope.undefine(sym.name)
@@ -870,6 +874,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToX64Inst(n.tag)
   let start = n
+  noteUses ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -989,7 +994,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of IteX64:
     genIteX64(n, ctx)
   of LoopX64:
-    genLoopX64(n, ctx)
+    inLoop(ctx): genLoopX64(n, ctx)
   of JtrueX64:
     genJtrueX64(n, ctx)
   of KillX64:

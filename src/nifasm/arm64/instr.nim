@@ -16,7 +16,7 @@ import std / [tables, sets, assertions]
 import nifcore
 import "../core" / [context, sem, gvarlayout, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers]
+                    tagpool, stackslots, relocs, buffers, liveuses]
 import encoder as arm64
 import regs, operands
 
@@ -428,7 +428,12 @@ proc genKillA64(n: var Cursor; ctx: var GenContext) =
     if isA64FpRegTag(sym.reg):
       ctx.a64FRegBindings.del(tagToFloatRegA64(sym.reg))
     else:
-      ctx.a64RegBindings.del(tagToRegisterA64(sym.reg, n))
+      let reg = tagToRegisterA64(sym.reg, n)
+      ctx.a64RegBindings.del(reg)
+      if ctx.live.enabled and reg in {arm64.X19 .. arm64.X28}:
+        # The callees keep this register. An address left in it would look to
+        # `nifexec` like one that is still in use, for as long as this proc runs.
+        arm64.emitMovImm(ctx.buf.data, reg, 0'u16)
   ctx.scope.undefine(sym.name)
   inc n
 
@@ -614,6 +619,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToA64Inst(n.tag)
   let start = n
+  noteUses ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -713,7 +719,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of IteA64:
     genIteA64(n, ctx)
   of LoopA64:
-    genLoopA64(n, ctx)
+    inLoop(ctx): genLoopA64(n, ctx)
   of JtrueA64:
     genJtrueA64(n, ctx)
   of KillA64:

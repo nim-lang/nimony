@@ -23,27 +23,29 @@
 ## `child_macos`.
 
 import std / [tables, os, osproc, strutils, monotimes, times, syncio]
+import moves
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
 else: {.error: "nifexec is implemented for Linux x86-64 and macOS arm64 only".}
 
 type
-  OldCode = object
-    ## A superseded version of a proc.
-    start, stop: uint64
-    digest, name: string
   Patch = object
     ## What `nifasm --live-patch` wrote, see `image/writelive`.
     writes: seq[(uint64, seq[byte])]
     jumps: seq[(uint64, uint64)]
     old: seq[OldCode]
-    current: seq[string]      ## for each of `old`: the digest of the new version
+    current: seq[string]      ## for each of `old`: the digest of the new version, if any
+    moves: seq[Move]
+    types: seq[string]        ## that have another layout
+    dataEnd: uint64           ## of the globals before this patch
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
+    known: Table[uint64, int]        ## start of an old proc -> index in `old`
     current: Table[string, string]   ## proc -> digest of its newest version
+    generation: int
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
@@ -72,7 +74,7 @@ proc stillRunning(c: Child; s: Session): seq[string] =
   result = @[]
   let words = codeAddresses(c)
   for o in s.old:
-    if o.digest != s.current[o.name] and o.name notin result:
+    if o.digest != s.current.getOrDefault(o.name, o.digest) and o.name notin result:
       for w in words:
         if w >= o.start and w < o.stop:
           result.add o.name
@@ -91,25 +93,103 @@ proc readPatch(s: Session): Patch =
     of "j": result.jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
-      result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3], name: f[5])
+      result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
+                             name: f[5], uses: f[6], generation: s.generation)
       result.current.add f[4]
+    of "m":
+      var m = Move(old: uint64(parseBiggestUInt(f[1])), size: parseInt(f[2]),
+                   new: uint64(parseBiggestUInt(f[3])), name: f[5])
+      for part in f[4].split(','):
+        let p = part.split(':')
+        m.parts.add (parseInt(p[0]), parseInt(p[1]), parseInt(p[2]))
+      result.moves.add m
+    of "c": result.types.add f[1]
+    of "d": result.dataEnd = uint64(parseBiggestUInt(f[1]))
     of "x":
       result.imports.add (uint64(parseBiggestUInt(f[1])), f[2], uint64(parseBiggestUInt(f[3])))
     of "n": result.notes.add f[1]
     else: die s.patch & ": malformed patch: " & line
+  var index = initTable[uint64, int]()
+  for i, o in result.old: index[o.start] = i
+  for (old, new) in result.jumps: result.old[index[old]].next = new
+
+proc obstacle(c: Child; k: var Checker; dataEnd: uint64): tuple[why: string, lasting: bool] =
+  ## Why the globals cannot move now, "" if they can. The child is stopped.
+  ## `lasting`: it is not a proc that will have returned a moment later.
+  result = (onStack(k, registers(c) & codeAddresses(c)), false)
+  if result.why.len == 0:
+    for words in writableMemory(c, dataEnd):
+      result.why = if words.len > 0: inMemory(k, words) else: "not all of its memory can be read"
+      if result.why.len > 0:
+        result.lasting = true
+        return
+
+proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): string =
+  ## Stop the child where the globals can move. What is in the way is mostly a
+  ## proc that will have returned a moment later. `paused` is how long all the
+  ## attempts together held it. Of the reasons a lasting one is told, whatever was
+  ## in the way at the last attempt.
+  result = ""
+  var code = p.old
+  for o in s.old:
+    # One that the program no longer had is in the patch, too.
+    var again = false
+    if o.next == 0:
+      for i in 0 ..< p.old.len:
+        if p.old[i].start == o.start:
+          code[i].generation = o.generation
+          again = true
+    if not again: code.add o
+  var k = initChecker(code, p.moves, p.types)
+  let start = getMonoTime()
+  var tries = 0
+  var lasting = ""
+  while true:
+    let stopped = getMonoTime()
+    stopAll c
+    if c.ended: return
+    let o = obstacle(c, k, p.dataEnd)
+    if o.why.len == 0:
+      paused = paused + (getMonoTime() - stopped)
+      return ""
+    if o.lasting: lasting = o.why
+    result = if lasting.len > 0: lasting else: o.why
+    resumeAll c
+    paused = paused + (getMonoTime() - stopped)
+    if (getMonoTime() - start).inMilliseconds > 2000: return
+    inc tries
+    let next = getMonoTime() + initDuration(milliseconds = 1 + tries mod 13)
+    while getMonoTime() < next and not c.ended:
+      if not serve(c): sleep 1
+    if c.ended: return
+
+proc moveGlobals(c: Child; p: Patch) =
+  for m in p.moves:
+    var was = newSeq[byte](m.size)
+    readMem c, m.old, was
+    for (src, dest, size) in m.parts:
+      writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
 proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[string]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
   result = (@[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
+  moveGlobals c, p
   for i, o in p.old:
-    s.old.add o
+    if s.known.hasKey(o.start): s.old[s.known[o.start]].next = o.next
+    else:
+      s.known[o.start] = s.old.len
+      s.old.add o
+    if p.current[i].len == 0: continue             # the program has no such proc now
     s.current[o.name] = p.current[i]
     if o.digest != p.current[i]: result.changed.add o.name
+  inc s.generation
   redirect c, p.jumps
   result.waiting = stillRunning(c, s)
 
-proc ms(a, b: MonoTime): string = formatFloat((b - a).inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
+proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
+
+proc ms(a, b: MonoTime): string = ms(b - a)
 
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
@@ -126,8 +206,20 @@ proc handle(c: var Child; s: var Session): string =
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
   let patch = readPatch(s)
   let t2 = getMonoTime()
-  stopAll c
-  if c.ended: return ""
+  var paused = initDuration()
+  if patch.moves.len > 0 or patch.types.len > 0:
+    let why = stopForMoves(c, s, patch, paused)
+    if c.ended: return ""
+    if why.len > 0:
+      var names: seq[string] = @[]
+      for m in patch.moves: names.add "global variable `" & m.name & "`"
+      if names.len == 0:
+        for t in patch.types: names.add "type `" & t & "`"
+      return "3\nrefused: no moment was found to change the layout of " & names.join(", ") & ": " & why & "\n"
+  let t3 = getMonoTime()
+  if patch.moves.len == 0 and patch.types.len == 0:
+    stopAll c
+    if c.ended: return ""
   for (slot, name, known) in patch.imports:
     if not bindImport(c, slot, name, known):
       resumeAll c
@@ -135,9 +227,10 @@ proc handle(c: var Child; s: var Session): string =
   let r = apply(c, s, patch)
   moveFile s.state & ".new", s.state
   resumeAll c
-  let t3 = getMonoTime()
-  result = "0\napplied in " & ms(t0, t3) & " (build " & ms(t0, t1) &
-           ", link " & ms(t1, t2) & ", program stopped " & ms(t2, t3) & ")\n"
+  let t4 = getMonoTime()
+  paused = paused + (t4 - t3)
+  result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
+           ", link " & ms(t1, t2) & ", program stopped " & ms(paused) & ")\n"
   if r.changed.len == 0: result.add "no code changed\n"
   for n in r.changed: result.add "changed: " & n & "\n"
   for n in r.waiting:

@@ -146,8 +146,8 @@ proc tTypes() =
 
 proc tAliases() =
   # `State` is a name for the current version of the type. The variable of the
-  # older version stays; a variable or a pointer that really changes its type
-  # through the alias is still refused.
+  # older version stays; one that changes its type through the alias keeps its
+  # value; a pointer that does so is refused.
   proc src(v, now, decl, show: string): string =
     program("echo \"" & v & " \", " & show & ", \" \", n", decl, """
 type
@@ -160,8 +160,8 @@ type
   const one = "var first = V1(a: 3)\n"
   let x = start("aliases", src("v1", "V1", one, "first.a"))
   x.expect(src("v2", "V2", one & "var second = State(a: 0)\n", "first.a + second.a"), 0, "v2 3 ", "applied")
-  x.expect(src("v3", "V2", "var first = State(a: 4)\n", "first.a"), 3, "v2 3 ",
-           "refused: global variable `first.0.")
+  x.expect(src("v3", "V2", "var first = State(a: 4)\n", "first.a"), 0, "v3 3 ",
+           "global variable `first.0.", "has a new layout and keeps its value; new: `b.0`")
   x.stop
   const list = "type Node = ref object\n  state: nil ptr State\nvar node = Node(state: nil)\n"
   let y = start("aliasptr", src("v1", "V1", list, "node.state == nil"))
@@ -169,13 +169,122 @@ type
   y.stop
   const wrapped = "type Secret = distinct State\nvar secret = Secret(State(a: 5))\n"
   let z = start("aliasdistinct", src("v1", "V1", wrapped, "State(secret).a"))
-  z.expect(src("v2", "V2", wrapped, "State(secret).a"), 3, "v1 5 ", "refused: global variable `secret.0.")
+  z.expect(src("v2", "V2", wrapped, "State(secret).a"), 0, "v2 5 ",
+           "global variable `secret.0.", "has a new layout and keeps its value")
   z.stop
   const pointed = "type\n  Secret = distinct State\n  Node = ref object\n    secret: nil ptr Secret\n" &
                   "var node = Node(secret: nil)\n"
   let w = start("aliasdistinctptr", src("v1", "V1", pointed, "node.secret == nil"))
   w.expect(src("v2", "V2", pointed, "node.secret == nil"), 3, "v1 true ", "refused: ", "ptr V1.0.", "ptr V2.0.")
   w.stop
+
+proc tLayout() =
+  # A global keeps its value when its type gets new fields, also inside of another
+  # object, and as often as one likes.
+  proc src(v, vec, state, show: string; init = "State(name: \"a string that is on the heap\", hits: 7)"): string =
+    program("state.hits += 1\nstate.pos.x += 2\necho \"" & v & " \", " & show & ", \" \", n",
+            "var state = " & init & "\n",
+            "type\n  Vec = object\n" & vec.indent(4) & "\n  State = object\n" & state.indent(4) & "\n")
+  const
+    v1 = "x: int32\ny: int32"
+    s1 = "name: string\npos: Vec\npath: array[3, int]\nhits: int"
+    show = "state.name, \" \", state.hits - n, \" \", state.pos.x - 2 * int32(n)"
+    kept = " a string that is on the heap 7 0 "
+  let x = start("layout", src("v1", v1, s1, show))
+  x.expect(src("v2", v1, "level: int\n" & s1, show & ", \" \", state.level"), 0, "v2" & kept & "0 ",
+           "global variable `state.0.", "has a new layout and keeps its value; new: `level.0`")
+  x.expect(src("v3", "z: float\n" & v1, "level: int\n" & s1, show), 0, "v3" & kept, "keeps its value")
+  # another order
+  x.expect(src("v4", "z: float\ny: int32\nx: int32", s1.replace("name: string\n", "") & "\nname: string\nlevel: int",
+               show), 0, "v4" & kept, "keeps its value")
+  # what is there may not be lost
+  x.expect(src("v5", v1, "level: int\n" & s1, show), 3, "v4" & kept, "refused: global variable `state.0.")
+  x.expect(src("v6", "z: float\ny: int32\nx: int64", "level: int\n" & s1, show), 3, "v4" & kept,
+           "refused: global variable `state.0.")
+  x.stop
+
+proc tLayoutSeen() =
+  # The layout can only change where nobody sees the old one.
+  proc src(v, fields, decl, body: string; main = "step()"; tail = ""): string =
+    program(body & "\necho \"" & v & " \", state.a, \" \", n" & tail, "var state = State(a: 3)\n" & decl,
+            "type State = object\n" & fields.indent(2) & "\n", main)
+  const
+    one = "a: int"
+    two = "b: int\na: int"
+  block:
+    const decl = "var all: seq[State] = @[State(a: 1)]\n"
+    let x = start("layoutseq", src("v1", one, decl, "all[0].a += 1"))
+    x.expect(src("v2", two, decl, "all[0].a += 1"), 3, "v1 3 ", "refused: ")
+    x.expect(src("v3", one, decl, "all[0].a += 1"), 0, "v3 3 ")
+    x.stop
+  block:
+    const decl = "type Node = ref object\n  s: State\nvar node = Node(s: State(a: 1))\n"
+    let x = start("layoutref", src("v1", one, decl, "node.s.a += 1"))
+    x.expect(src("v2", two, decl, "node.s.a += 1"), 3, "v1 3 ", "refused: ")
+    x.stop
+  block:
+    # an address the types do not tell about
+    const decl = "var address: nil pointer = nil\naddress = addr state\n"
+    let x = start("layoutpointer", src("v1", one, decl, "discard"))
+    x.expect(src("v2", two, decl, "discard"), 3, "v1 3 ", "refused: no moment was found",
+             "global variable `state.0.", "in memory")
+    x.expect(src("v3", one, decl, "discard"), 0, "v3 3 ")
+    x.stop
+  block:
+    # `main` goes on to use a value of the old layout
+    const uses = "{.cast(assumeSync).}:\n  var mine = state\n  step()\n  if mine.a != 3: quit 5"
+    let x = start("layoutmain", src("v1", one, "", "discard", uses))
+    x.expect(src("v2", two, "", "discard", uses), 3, "v1 3 ", "refused: no moment was found",
+             "`main.0.", "is being executed and goes on to use")
+    x.expect(src("v3", one, "", "discard", uses), 0, "v3 3 ")
+    x.stop
+  block:
+    # `step` sleeps most of the time and uses the global afterwards: it takes some attempts
+    let x = start("layoutbusy", src("v1", one, "", "discard", tail = "\nsleep 40\nstate.a += 0"))
+    var fields = one
+    for i in 2 .. 9:
+      let v = "v" & $i
+      fields = "f" & v & ": int\n" & fields
+      x.expect(src(v, fields, "", "discard", tail = "\nsleep 40\nstate.a += 0"), 0, v & " 3 ", "keeps its value")
+    x.stop
+  block:
+    # no variable has it, only procs that return
+    proc local(v, fields: string): string =
+      program("let l = make(n)\necho \"" & v & " \", l.a - n, \" \", n",
+              "proc make(x: int): Local {.noinline.} = Local(a: x)\n",
+              "type Local = object\n" & fields.indent(2) & "\n")
+    let x = start("layoutlocal", local("v1", one))
+    x.expect(local("v2", two), 0, "v2 0 ")
+    x.expect(local("v3", "b: string"  & "\na: int"), 0, "v3 0 ")
+    x.expect(local("v4", one), 0, "v4 0 ")
+    x.stop
+
+proc tLayoutThreads() =
+  # A worker changes the global all the time.
+  proc src(v, fields: string): string =
+    program("echo \"" & v & " \", state.a > 0, \" \", state.b == state.a, \" \", n", """
+var state = State(a: 0)
+proc work() {.noinline.} =
+  {.cast(assumeSync).}:
+    state.a += 1
+    state.b += 1
+proc worker(p: pointer) {.nimcall.} =
+  while true:
+    work()
+    sleep 1
+var w {.noinit.}: RawThread
+try: create w, worker, nil
+except: quit 8
+""", "type State = object\n" & fields.indent(2) & "\n").
+      replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]").
+      replace("state.b == state.a", "state.a - state.b in 0..1")
+  var fields = "a: int\nb: int"
+  let x = start("layoutthreads", src("v0", fields))
+  for i in 1 .. 15:
+    fields = "f" & $i & ": int\n" & fields
+    let v = "v" & $i
+    x.expect(src(v, fields), 0, v & " true true ", "keeps its value")
+  x.stop
 
 proc tEnums() =
   proc mode(values: string): string = "type Mode = enum " & values & "\n"
@@ -388,6 +497,9 @@ tBroken()
 tGlobals()
 tTypes()
 tAliases()
+tLayout()
+tLayoutSeen()
+tLayoutThreads()
 tEnums()
 tWaiting()
 tSignature()

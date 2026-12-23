@@ -50,11 +50,17 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
   if ctx.live.patching:
     let name = liveName(ctx.nameOf(sym.name))
     if ctx.live.gvars.hasKey(name):
-      # Alive in the running program: same address, and its initializer has long
-      # been applied.
-      sym.size = ctx.live.gvars.getOrQuit(name).off
-      return
-    if not lc.hasVal: ctx.live.unset.add name
+      let was = ctx.live.gvars.getOrQuit(name)
+      var move = LiveMove()
+      if rendered(sym.typ) == was.typ or not moveOf(name, was, sym.typ, move):
+        # Alive in the running program: same address, and its initializer has long
+        # been applied.
+        sym.size = was.off
+        return
+      # It gets a new place, laid out and initialized like that of a new one. Then
+      # the value it has moves there.
+      ctx.live.moves.add move
+    elif not lc.hasVal: ctx.live.unset.add name
   if allowSink and ctx.sinkZeroGvars and isZeroInit(lc):
     # A zero global goes to the zero region, which `placeZeroGvars` puts
     # above every initialized byte: the file then stops at the last

@@ -155,6 +155,20 @@ type
     procName*: string
     text*: string        # the node, rendered as NIF (capped, see ListingTextCap)
 
+  ProcUses* = object
+    ## See `core/liveuses`. Positions are labels, which every later pass moves along.
+    loops*: seq[(int, int)]
+    last*: OrderedTable[SymId, int]
+  UsesState* = object
+    active*: bool                 # inside a proc, and someone wants to know
+    id*: SymId
+    loopStart*: int               # -1: not in a loop
+    locals*: Table[SymId, seq[SymId]]    # a proc's own name -> global names in its type
+    pending*: seq[SymId]          # mentioned by the instruction being generated
+    isGlobal*: Table[SymId, bool]
+    current*: ProcUses
+    procs*: Table[SymId, ProcUses]
+
   GenContext* = object
     scope*: Scope       # Current (possibly proc-local) lexical scope
     rootScope*: Scope    # Module/global scope; foreign symbols are defined here so
@@ -380,6 +394,7 @@ type
                                   # the fixed TEB field `gs:0x58`, spelled as a tvar
                                   # so the existing segment-operand path encodes it
                                   # (`Symbol.gsFixedSlot`).
+    uses*: UsesState
     live*: LiveState              # the "execute" step: the running program this
                                   # assembly is for (inert unless `--live-state`)
     entrySym*: Symbol             # the entry proc (`_start`/`main.0`) — prologue jumps here
@@ -627,6 +642,7 @@ proc newGenContext*(mainPool: Pool; baseDir, thisModule: string;
     entryStubOffset: -1,
     winEntryOffset: -1,
     winTlsSites: (-1, -1),
+    uses: UsesState(loopStart: -1),
     symMap: symMap,
     listing: listing.len > 0,
     listingPath: listing,

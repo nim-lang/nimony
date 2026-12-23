@@ -28,12 +28,35 @@ neither root nor a debugger entitlement is involved. There `nifexec` ends the pr
 when it is terminated itself, but cannot do so when it is killed with `SIGKILL`. It
 also turns address randomization off for the program.
 
+## Types with new fields
+
+A global keeps its value when its object type, or the type of an object inside of it,
+gets new fields or another order of fields. It gets a new place that starts with the
+initial value the source gives it; then the fields it had are copied there by name.
+A new field is therefore zeroed, even one of a type that has no nil, unless the
+initial value is a constant. A field that is gone or has another type is refused, and
+so is another type for the elements of an array.
+
+This is only possible while nobody looks at the old place. `nifasm` records for every
+proc after which instruction it no longer mentions which globals and types.
+`nifexec` stops the program and looks for addresses of the old place in the
+registers, the stacks, the globals and the heap, and for procs that are being
+executed and go on to use it. If there are any it lets the program run on and tries
+again, for up to two seconds; then the reload is refused and says what was in the
+way. A `main` that keeps such a value in a local across its loop is always in the way.
+
+Every word is taken for an address, so a number that looks like one can cause a
+refusal without need. The search does not know about addresses the program hides, as
+in the low bits of a word, at an address that is not a multiple of 8, or in a file.
+The program is stopped while its memory is read, which takes longer the more it uses.
+
 ## What a reload does not do
 
-- A type that changed is refused, be it a variable's own or a named one: there may
-  be values of it anywhere on the heap, and nothing can find and convert them.
+- A type may only change while all its values are in globals, see above. If a `ref`,
+  a `seq` or a pointer can lead to one, a changed type is refused: there may be
+  values of it anywhere on the heap, and nothing can find and convert them.
   An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
-  no variable, field or pointer changes its type with it.
+  no pointer changes its type with it.
 - An enum may get new values, but the ones it had must keep their ordinals.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which.

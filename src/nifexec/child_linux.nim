@@ -14,7 +14,8 @@ import "../nifasm/core" / livestate
 
 type
   UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
-    rax, rdi, rsi, rdx, r10, r8, r9, rip, rsp, orig_rax, fs_base: culonglong
+    rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15: culonglong
+    rip, orig_rax, fs_base: culonglong
 
 var
   PTRACE_TRACEME {.importc, header: "<sys/ptrace.h>".}: cint
@@ -60,7 +61,7 @@ proc writeMem*(c: Child; vaddr: uint64; data: openArray[byte]) =
     if n <= 0: die "cannot write to the program at 0x" & toHex(vaddr) & ": " & osErrorMsg(osLastError())
     done += n
 
-proc readMem(c: Child; vaddr: uint64; data: var openArray[byte]) =
+proc readMem*(c: Child; vaddr: uint64; data: var openArray[byte]) =
   if pread(c.mem, addr data[0], data.len, Off(vaddr)) != data.len:
     die "cannot read the program at 0x" & toHex(vaddr) & ": " & osErrorMsg(osLastError())
 
@@ -215,6 +216,61 @@ proc codeAddresses*(c: Child): seq[uint64] =
           var w = 0'u64
           for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
           result.add w
+
+proc registers*(c: Child): seq[uint64] =
+  result = @[]
+  for t in c.stopped:
+    var r = default(UserRegs)
+    check ptraceRegs(PTRACE_GETREGS, t, 0, r), "PTRACE_GETREGS"
+    for x in [r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12,
+              r.r13, r.r14, r.r15]: result.add uint64(x)
+
+proc touched(c: Child; at: uint64; pages: int): seq[bool] =
+  ## Which of the pages of an anonymous mapping were ever used; the others are zero.
+  result = newSeq[bool](pages)
+  var entries = newSeq[uint64](pages)
+  let f = open(cstring("/proc/" & $c.pid & "/pagemap"), O_RDONLY)
+  var got = 0
+  if f >= 0:
+    got = pread(f, addr entries[0], pages * 8, Off(at div 4096 * 8))
+    discard close(f)
+  for i in 0 ..< pages:
+    # Bit 63: present, bit 62: swapped out. Without an answer a page counts as used.
+    result[i] = got < (i + 1) * 8 or (entries[i] shr 62) != 0
+
+iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
+  ## All the program can write to, without what is reserved for later (from `dataEnd`
+  ## on), what is below the end of the first stack and what was never used. Nothing
+  ## at all stands for a part that cannot be read.
+  var regs = default(UserRegs)
+  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  for line in lines("/proc/" & $c.pid & "/maps"):
+    let f = line.splitWhitespace
+    if f[1].startsWith("rw"):
+      let r = f[0].split('-')
+      var at = uint64(parseHexInt(r[0]))
+      var last = uint64(parseHexInt(r[1]))
+      if at >= LinuxLiveArea.dataBase and at < LinuxLiveArea.dataBase + LinuxLiveArea.dataSize:
+        last = min(last, dataEnd)
+      if uint64(regs.rsp) >= at and uint64(regs.rsp) < last: at = uint64(regs.rsp) and not 7'u64
+      let anonymous = f[4] == "0"
+      while at < last:
+        # As much as one call can tell about, then the used runs in it.
+        let stop = min(last, (at and not 4095'u64) + 0x400_0000'u64)
+        let firstPage = at div 4096
+        let pages = int((stop + 4095) div 4096 - firstPage)
+        let used = if anonymous: touched(c, firstPage * 4096, pages) else: newSeq[bool](0)
+        while at < stop:
+          var till = at
+          while till < stop and till - at < 0x10_0000'u64 and
+              (not anonymous or used[int(till div 4096 - firstPage)]):
+            till = min(stop, (till and not 4095'u64) + 4096)
+          if till == at: at = min(stop, (at and not 4095'u64) + 4096)
+          else:
+            var words = newSeq[uint64](int(till - at) div 8)
+            if pread(c.mem, addr words[0], words.len * 8, Off(at)) != words.len * 8: words.setLen 0
+            yield words
+            at = till
 
 proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
   ## Turn the nop at each old entry into a jump to the new one.

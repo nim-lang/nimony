@@ -21,7 +21,7 @@ import std / [tables, sets, algorithm, syncio]
 import nifcore
 import core / [context, sem, cursors, diagnostics, typesem, 
                emit, tags, model, tagconv, decls, stackslots, relocs,
-               buffers, livestate]
+               buffers, livestate, liveuses]
 import image/dwarf                    # ProcUnwind: the per-proc CFI record
 import x64/encoder as x86
 import arm64/encoder as arm64
@@ -112,6 +112,7 @@ proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc
 proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   let oldScope = ctx.scope
   ctx.scope = newScope(oldScope)
+  let decl = n
 
   # `into` bounds the cursor to the proc's own children, so walking to the body
   # can never run into the following decls (the main module's buffer continues
@@ -266,6 +267,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       ctx.reservedArgArea = maxArgs
       ctx.slots.stackSize = max(ctx.slots.stackSize, maxArgs)
 
+    if ctx.live.enabled: beginUses ctx, decl, sym.name
+
     # Emit the body — the `(stmts …)` child — and skip the signature sections
     # (already consumed in pass1). The `while hasMore` is bounded by the proc's
     # `into`, so it stops at the proc end naturally.
@@ -282,6 +285,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
           genInst(n, ctx)
       else:
         skip n
+
+  if ctx.live.enabled: endUses ctx, decl
 
   # Check that all declared cfvars were used exactly once
   var syms = move ctx.scope.syms   # iterated as a local: it is reached through a `ref`

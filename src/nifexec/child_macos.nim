@@ -31,6 +31,9 @@ const
   VmProtExecute = 4.cint
   VmProtCopy = 0x10.cint
   VmRegionBasicInfo64 = 9.cint
+  VmRegionExtendedInfo = 13.cint
+  PagePresent = 1.cint
+  PagePagedOut = 0x10.cint
   ExcMaskSoftware = 1'u32 shl 5
   ExceptionDefault = 1.cint
   ArmThreadState64 = 6.cint
@@ -97,6 +100,8 @@ proc mach_vm_read_overwrite(task: Port; address, size: uint64; data: pointer;
                             got: var uint64): Kern {.importc.}
 proc mach_vm_region(task: Port; address, size: var uint64; flavor: cint; info: ptr cint;
                     count: var cuint; objectName: var Port): Kern {.importc.}
+proc mach_vm_page_range_query(task: Port; address, size: uint64; dispositions: ptr cint;
+                              count: var uint64): Kern {.importc.}
 proc ptrace(req: cint; pid: Pid; address: int; data: cint): cint {.importc.}
 proc nsGetEnviron(): ptr cstringArray {.importc: "_NSGetEnviron", header: "<crt_externs.h>".}
 
@@ -145,7 +150,7 @@ proc writeMem*(c: Child; vaddr: uint64; data: openArray[byte]) =
     makeExecutable c, vaddr and not (PageSize - 1),
                    (vaddr + uint64(data.len) + PageSize - 1) and not (PageSize - 1)
 
-proc readMem(c: Child; vaddr: uint64; data: var openArray[byte]) =
+proc readMem*(c: Child; vaddr: uint64; data: var openArray[byte]) =
   var got = 0'u64
   check mach_vm_read_overwrite(c.task, vaddr, uint64(data.len), addr data[0], got),
         "cannot read the program at 0x" & toHex(vaddr)
@@ -294,6 +299,82 @@ proc codeAddresses*(c: Child): seq[uint64] =
         for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
         result.add w
     check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+
+proc registers*(c: Child): seq[uint64] =
+  result = @[]
+  var threads: ptr UncheckedArray[Port] = nil
+  var count: cuint = 0
+  check task_threads(c.task, threads, count), "task_threads"
+  for t in 0 ..< int(count):
+    var state = default(ThreadState)
+    var words = cuint(state.len)
+    check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
+    for i in 0 .. 29: result.add uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
+    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+
+proc stackPointers(c: Child): seq[uint64] =
+  result = @[]
+  var threads: ptr UncheckedArray[Port] = nil
+  var count: cuint = 0
+  check task_threads(c.task, threads, count), "task_threads"
+  for t in 0 ..< int(count):
+    var state = default(ThreadState)
+    var words = cuint(state.len)
+    check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
+    result.add uint64(state[62]) or (uint64(state[63]) shl 32)
+    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+
+proc touched(c: Child; at: uint64; pages: int): seq[bool] =
+  ## Which of the pages of an anonymous mapping were ever used; the others are zero.
+  result = newSeq[bool](pages)
+  var states = newSeq[cint](pages)
+  var got = uint64(pages)
+  let r = mach_vm_page_range_query(c.task, at, uint64(pages) * PageSize, addr states[0], got)
+  for i in 0 ..< pages:
+    # Without an answer a page counts as used.
+    result[i] = r != 0 or uint64(i) >= got or (states[i] and (PagePresent or PagePagedOut)) != 0
+
+iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
+  ## All the program can write to, without what is reserved for later (from `dataEnd`
+  ## on), what is below the end of a stack and what was never used. Nothing at all
+  ## stands for a part that cannot be read.
+  let stacks = stackPointers(c)
+  var at = 0'u64
+  while true:
+    var size = 0'u64
+    var info {.noinit.}: array[16, cint]
+    var infoLen = 9.cuint
+    var obj: Port = 0
+    if mach_vm_region(c.task, at, size, VmRegionExtendedInfo, addr info[0], infoLen, obj) != 0: break
+    let anonymous = ((info[7] shr 16) and 0xFF) == 0            # `external_pager`
+    let regionEnd = at + size
+    var last = regionEnd
+    if at >= MacLiveArea.dataBase and at < MacLiveArea.dataBase + MacLiveArea.dataSize:
+      last = min(last, dataEnd)
+    let isCode = at >= MacLiveArea.textBase and at < MacLiveArea.textBase + MacLiveArea.textSize
+    if (info[0] and VmProtWrite) != 0 and not isCode:
+      for sp in stacks:
+        if sp >= at and sp < last: at = sp and not 7'u64
+      while at < last:
+        # As much as one call can tell about, then the used runs in it.
+        let stop = min(last, (at and not (PageSize - 1)) + 0x400_0000'u64)
+        let firstPage = at div PageSize
+        let pages = int((stop + PageSize - 1) div PageSize - firstPage)
+        let used = if anonymous: touched(c, firstPage * PageSize, pages) else: newSeq[bool](0)
+        while at < stop:
+          var till = at
+          while till < stop and till - at < 0x10_0000'u64 and
+              (not anonymous or used[int(till div PageSize - firstPage)]):
+            till = min(stop, (till and not (PageSize - 1)) + PageSize)
+          if till == at: at = min(stop, (at and not (PageSize - 1)) + PageSize)
+          else:
+            var words = newSeq[uint64](int(till - at) div 8)
+            var got = 0'u64
+            if mach_vm_read_overwrite(c.task, at, uint64(words.len * 8), addr words[0], got) != 0:
+              words.setLen 0
+            yield words
+            at = till
+    at = regionEnd
 
 proc instr(x: uint32): array[4, byte] =
   for i in 0 ..< 4: result[i] = byte((x shr (8 * i)) and 0xFF)
