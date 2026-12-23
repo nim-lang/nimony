@@ -10,8 +10,9 @@
 ## a counter kept in a global; it must never skip or repeat a number, whatever
 ## happened in between.
 
-import std / [os, osproc, strutils, syncio, tables]
+import std / [os, osproc, strutils, syncio, tables, algorithm]
 import ".." / nifasm / core / livestate
+import moves
 
 type
   Live = object
@@ -246,6 +247,128 @@ proc tRecord() =
     "the numbers of the record"
   check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
     r.types == s.types and r.enums == s.enums and r.externs == s.externs, "the tables of the record"
+
+proc tMoves() =
+  # Whether a global can move, without a program: positions are relative to the proc.
+  testName = "moves"
+  const inUse = "is being executed and goes on to use "
+  proc code(start: int; name, uses: string; next = 0; generation = 0): OldCode =
+    OldCode(start: uint64(start), stop: uint64(start + 100), name: name, uses: uses,
+            next: uint64(next), generation: generation)
+  proc checker(code: varargs[OldCode]): Checker =
+    # something else on both sides, so that every address in between is looked at
+    initChecker(@code & @[OldCode(start: 7000, stop: 7100, name: "last")],
+                @[Move(old: 500, size: 8, name: "low"), Move(old: 5000, size: 16, name: "g")], @["T"])
+  proc stopped(uses: string; at: int): string =
+    var k = checker(code(1000, "f", uses))
+    onStack(k, @[uint64(1000 + at)])
+
+  check stopped("|60:g", 59) == "`f` " & inUse & "`g`", "a use to come: " & stopped("|60:g", 59)
+  check stopped("|60:g", 60) == "", "a use that is over"
+  check stopped("|5:g", 4) != "" and stopped("|60:T", 0) != "", "a short position, a type"
+  check stopped("|60:h", 0) == "" and stopped("", 0) == "", "nothing that changes"
+  # in a loop all of its uses are to come, but not what is before it
+  for at in [11, 30, 50]: check stopped("10:50|11:g", at - 1) != "", "in the loop at " & $(at - 1)
+  check stopped("10:50|11:g", 50) != "" and stopped("10:50|11:g", 51) == "", "the end of a loop"
+  check stopped("10:50|10:g", 30) == "" and stopped("10:50|5:g", 30) == "", "a use before the loop"
+  check stopped("1:5|3:g", 4) != "" and stopped("0:5 10:50|11:g", 30) != "", "a short loop, the second loop"
+  # what belongs to the proc
+  check stopped("|200:g", 0) != "" and stopped("|200:g", 99) != "", "the ends of a proc"
+  check stopped("|200:g", -1) == "" and stopped("|200:g", 100) == "", "next to a proc"
+
+  # calls: to the newest version, unless there is none
+  proc calls(code: varargs[OldCode]): string =
+    var k = checker(code)
+    onStack(k, @[1000'u64])
+  let f = code(1000, "f", "|10:f 20:h 30:k")
+  check calls(f, code(1200, "h", "|0:g")) == "`h` " & inUse & "`g`", "a callee"
+  check calls(f, code(1200, "h", "|5:f"), code(1400, "k", "|0:g")) != "", "the second callee"
+  check calls(f, code(1200, "h", "|0:g", next = 9000)) == "", "a callee with a new version"
+  check calls(f, code(1200, "h", "|5:f", next = 1400), code(1400, "h", "|0:g", generation = 1)) != "",
+    "a callee whose newer version is old, too"
+  check calls(f, code(1200, "h", "|0:g", generation = 1)) == "", "a proc of another generation"
+
+  # pointers
+  const held = "a proc that is being executed holds a pointer to "
+  var k = checker(code(1000, "f", "|60:h"), code(1200, "h", "|60:g"), code(1400, "k", "|60:g", next = 9000))
+  for (w, name) in [(500, "low"), (507, "low"), (5000, "g"), (5015, "g")]:
+    check onStack(k, @[1099'u64, uint64(w)]) == held & "`" & name & "`", "on the stack: " & $w
+    check inMemory(k, [1001'u64, uint64(w)]) == "there is a pointer to `" & name & "` in memory", "in memory: " & $w
+  for w in [0, 499, 508, 4999, 5016, 8000]:
+    check onStack(k, @[uint64(w)]) == "" and inMemory(k, [uint64(w)]) == "", "not a pointer to a global: " & $w
+  k = checker(code(1000, "f", "|0:g"), code(1200, "h", "|60:g", next = 9000))
+  check inMemory(k, [1000'u64]) == "`f` can still be called in its old version, and `f` " & inUse & "`g`", "a closure"
+  check inMemory(k, [999'u64, 1001, 1200]) == "", "no closure of the old version"
+
+proc record(x: Live): LiveState =
+  load(x.nif.changeFileExt("").changeFileExt("") & ".live.state")
+
+proc tUses() =
+  # What the record says a proc still gets to see, and until where.
+  const
+    types = "type\n  Inner = object\n    a: int\n  Outer = object\n    i: Inner\n"
+    decls = """
+var g1 = Outer(i: Inner(a: 1))
+var g2 = 5
+var g3 = 7
+proc callee(x: int): int {.noinline.} =
+  {.cast(assumeSync).}:
+    result = x + g3
+proc byValue(o: Outer): int {.noinline.} = o.i.a
+proc byPtr(p: ptr Inner): int {.noinline.} = p[].a
+proc giveBack(): Outer {.noinline.} = Outer(i: Inner(a: 3))
+proc locals(): int {.noinline.} =
+  {.cast(assumeSync).}:
+    var o = Outer(i: Inner(a: n))
+    let p = addr o
+    result = p.i.a
+    g2 = result
+    result += callee(result)
+proc loops(): int {.noinline.} =
+  {.cast(assumeSync).}:
+    result = g2
+    for i in 0 ..< n:
+      result += g3
+      var j = 0
+      while j < 3:
+        result += g1.i.a
+        inc j
+    result += callee(result)
+"""
+    body = "let sum = locals() + loops() + byValue(g1) + byPtr(addr g1.i) + giveBack().i.a\n" &
+           "echo sum > 0, \" \", n"
+  let x = start("uses", program(body, decls, types))
+  let r = x.record
+  proc usesOf(name: string): (seq[(int, int)], OrderedTable[string, int]) =
+    ## The loops of the proc, and the end of the last use of each name.
+    result = (@[], initOrderedTable[string, int]())
+    for full, p in r.procs:
+      if not full.startsWith(name & ".0."): continue
+      let bar = p.uses.find('|')
+      for part in p.uses.substr(0, bar - 1).splitWhitespace:
+        let ab = part.split(':')
+        result[0].add (parseInt(ab[0]), parseInt(ab[1]))
+      for part in p.uses.substr(bar + 1).splitWhitespace:
+        let colon = part.find(':')
+        let stop = parseInt(part.substr(0, colon - 1))
+        check stop > 0 and stop <= p.size, name & ": a use outside of it: " & p.uses
+        result[1][part.substr(colon + 1).split('.')[0]] = stop
+  proc names(name: string): string =
+    var all: seq[string] = @[]
+    for k in usesOf(name)[1].keys: all.add k
+    all.sort
+    result = all.join(" ")
+  for (name, expected) in [("callee", "g3"), ("byValue", "Outer"), ("byPtr", "Inner"),                           ("giveBack", "Inner Outer"), ("locals", "Inner Outer callee g2 n"),
+                           ("loops", "Outer callee g1 g2 g3 n")]:
+    check names(name) == expected, name & " uses " & names(name) & " instead of " & expected
+  let l = usesOf("locals")
+  check l[0].len == 0 and l[1]["n"] < l[1]["g2"] and l[1]["g2"] < l[1]["callee"], "the order of uses: " & $l
+  let (loops, u) = usesOf("loops")
+  check loops.len == 1, "only the outermost loop counts: " & $loops
+  let (first, last) = loops[0]
+  check u["g2"] <= first and first < last and last < u["callee"], "before and after the loop: " & $loops & $u
+  for name in ["g3", "g1"]: check first < u[name] and u[name] <= last, name & " is used in the loop: " & $loops & $u
+  x.stop
 
 proc tAliases() =
   # `State` is a name for the current version of the type. The variable of the
@@ -588,6 +711,24 @@ when defined(macosx):
     x.expect(src("v4", "fabs"), 0, "v4 true ")
     x.stop
 
+proc tOptions() =
+  # What the assembler refuses before it looks at the program.
+  let x = start("options", program("""echo "v1 ", n"""))
+  let state = quoteShell(x.dir / "other.state")
+  proc refuses(args, answer: string) =
+    let (o, code) = execCmdEx(bin("nifasm") & " " & args & " -o:" & quoteShell(x.dir / "other") & " " & quoteShell(x.nif))
+    check code == 1 and answer in o, args & ": " & $code & " " & o
+    check not fileExists(x.dir / "other.state"), args & " writes a record"
+  refuses "--live-patch", "--live-patch needs the --live-state of the running program"
+  refuses "--live-state:" & state & " -c", "--live-state is only supported for "
+  let c = x.nif.changeFileExt("").changeFileExt("") & ".c.nif"
+  moveFile c, c & ".away"
+  refuses "--live-state:" & state, "to know the program's enums"
+  writeFile c, "(.nif27)\n(type)\n"
+  refuses "--live-state:" & state, "expected (stmts)"
+  moveFile c & ".away", c
+  x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -596,6 +737,8 @@ if n == 20: quit 7"""))
   x.p.close
 
 tRecord()
+tMoves()
+tUses()
 tCode()
 tBroken()
 tGlobals()
@@ -615,6 +758,7 @@ tThreads()
 tThreadLocals()
 tSuspended()
 when defined(macosx): tImports()
+tOptions()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"
