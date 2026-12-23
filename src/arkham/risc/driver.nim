@@ -63,6 +63,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.varType.clear()
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
+  g.retIsWide = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
   g.rb.resetProc(); g.aliasToDecl.clear()
@@ -82,6 +83,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     elif rc.kind == TagLit and rc.typeKind == FT:
       g.retIsFloat = true
       g.retFloatBits = if slotOf(g.prog, rc).size == 4: 32 else: 64
+    elif not g.retIsVoid:
+      g.retIsWide = g.isWideSlot(slotOf(g.prog, rc))
   # The register reserved for a hidden result POINTER. AArch64 parks it in x19,
   # the first callee-saved; Cortex-M's first callee-saved is r4. Reading it off
   # `g.md` rather than naming a constant is what keeps the two in step.

@@ -147,6 +147,7 @@ type
     freeTmp*: set[Reg]                       ## volatile temps free for scratch
     freeFTmp*: set[FReg]                     ## volatile SIMD/FP temps free for scratch
     retIsFloat*: bool                        ## current proc returns a float (in v0)
+    retIsWide*: bool                         ## RISC: a 64-bit result on a 32-bit target
     retFloatBits*: int                       ## width (32/64) of the float return type
     rodata*: seq[(SymId, string)]            ## module-level string literals
     floatPool*: Table[(int, int64), SymId]   ## x64: (bits, bit pattern) -> its pooled

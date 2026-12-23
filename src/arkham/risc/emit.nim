@@ -1681,7 +1681,7 @@ proc strideRecycle*(g: CodeGen; idxCur, baseCur: Cursor): Reg =
   ## result; an index left in its allocator-assigned home is a named local whose
   ## value outlives the access. And it must not be the BASE's register: nifasm
   ## allows `scratch == index` (it stages the stride constant in its own reserved
-  ## x16, so `scratch = idx*stride` reads the index in the very instruction that
+  ## x17, so `scratch = idx*stride` reads the index in the very instruction that
   ## overwrites it) but rejects `scratch == base`, which the following
   ## `add scratch, base, scratch` would destroy before reading.
   if idxCur.kind in {IntLit, UIntLit}: return NoReg

@@ -1389,4 +1389,8 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")
   var n = c
-  g.emitLvalWalk(n, globBase, isStore)
+  # A global's address may not wait in a register that computing the index overwrites.
+  let base = if globBase.kind == InReg and not isStore and
+                globBase.r in g.fixedRegsClobberedBy(c): dontCare
+             else: globBase
+  g.emitLvalWalk(n, base, isStore)

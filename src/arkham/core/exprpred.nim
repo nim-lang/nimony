@@ -151,7 +151,7 @@ proc subtreeHasCall*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
   if n.kind != TagLit: return false
   if n.exprKind == CallC: return true
   # a block-memory row (`zeroMemIns` …): an inline call (see the analyser)
-  if isMemInstr(n, memCallees): return true
+  if isMemInstr(n, memCallees) or callsDivider(n): return true
   var cc = n
   cc.into:
     while cc.hasMore:

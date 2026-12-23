@@ -644,9 +644,12 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
       g.releaseStaleName(r)
       return r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if r != avoid and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r != avoid and r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
+      # not `pickedRegs`: reserved for a value that is not computed yet. The stride
+      # scratch of `a[i][j]` took the register `j` was about to be put in.
+      #
       # not `isBoundTemp`: a register holding a live scratch temp (`bindTemp`'d)
       # must not be handed out as staging — that would clobber the temp's value.
       #
@@ -706,7 +709,7 @@ proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
     let r = g.md.intTempRegs[i]
     if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
       free.incl r
@@ -2109,7 +2112,9 @@ proc takeInstrReg*(g: var CodeGen; slot: AsmSlot): Location =
   if s == NoReg:
     raiseAssert "arkham x64n: out of registers for an intrinsic operand in proc " &
                 g.curProcName & g.stagingCensus(NoReg)
-  g.plan.seal {s}
+  # Picked, not sealed: `freeVal` releases a pick. As a seal it outlived the value, and
+  # every intrinsic under pressure cost the rest of the proc a register.
+  g.pickedRegs.incl s
   result = regLoc(s, slot, isTemp = true)
 
 proc instrOperandInPlace*(g: var CodeGen; a: Cursor; avoid: set[Reg]): Location =

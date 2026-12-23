@@ -1053,16 +1053,26 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
         while cc.hasMore: skip cc
     of AtC:
       let atPos = cursorToPosition(g.buf[], c)
+      var baseSeal: set[Reg] = {}
       var cc = c
       cc.into:
         var idxPeek = cc; skip idxPeek
         let clob = g.sealIndexClobbers(idxPeek)         # an emit-time base staging pick
-        g.prematLval(cc, asBase = true, hint = hint); skip cc   # base IS indexed by THIS at
+        # The base may use the destination (a global's address, a borrowed stride
+        # scratch), but not when the index overwrites it, and then no pick may take it.
+        let baseHint = if hint in g.fixedRegsClobberedBy(idxPeek): NoReg else: hint
+        let baseCur = cc
+        g.prematLval(cc, asBase = true, hint = baseHint); skip cc   # base IS indexed by THIS at
         g.plan.unseal clob
+        if hint != NoReg and g.lvalUsesReg(baseCur, hint) and
+           not g.rb.isBoundTemp(hint) and not g.plan.isSealed(hint):
+          baseSeal = {hint}
+          g.plan.seal baseSeal
         if cc.kind notin {IntLit, UIntLit}:             # register index → its reg
           g.prematAddrVal(cc)                           # follow steals
         while cc.hasMore: skip cc
       g.takeLvalStride(c, atPos, asBase, hint)          # stride / nested-base scratch ← staging
+      g.plan.unseal baseSeal
     of PatC:
       let patPos = cursorToPosition(g.buf[], c)
       var cc = c
@@ -2616,12 +2626,12 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     if varShift and rD == g.md.shiftCountReg:
       # The pinned dest IS the count register: compute beside it, move in after.
       res = g.takeTmp(resSlot)
+      resMoveOut = true
       if res.kind != InReg:
         resStaging = g.pickStagingSealed("a memory bin result", res.typ)
         rD = resStaging
       else:
         rD = res.r
-        resMoveOut = true
   let aliasRhs = rLoc.kind == InReg and rLoc.r == rD and
                  not (lLoc.kind == InReg and lLoc.r == rD)
   if aliasRhs and isShift:
@@ -2686,13 +2696,14 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   elif not reusedRhs: g.freeVal(rLoc)                    # freeVal frees only temps
   if lDeferred: g.freeLvalTemps(lhsC)
   elif not reusedLhs: g.freeVal(lLoc)
-  if resStaging != NoReg:                                # store the result to its memory home
-    g.emitStoreLoc(res, resStaging)
-    g.giveBack resStaging
   if resMoveOut:
     g.movReg(dest.r, rD)
-    g.freeVal(res)
+    if resStaging != NoReg: g.giveBack resStaging
+    else: g.freeVal(res)
     res = dest
+  elif resStaging != NoReg:                              # store the result to its memory home
+    g.emitStoreLoc(res, resStaging)
+    g.giveBack resStaging
   dest = res
 proc settleResultReg(g: var CodeGen; dest: var Location; resReg: Reg) =
   ## FUSED result settling: move/store a value produced in the fixed register

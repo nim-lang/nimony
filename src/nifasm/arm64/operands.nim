@@ -285,25 +285,25 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext; takesAddress = false):
             error("at: 3-operand form expects a register index", n)
           if baseHasIndex:
             error("at: 3-operand form cannot extend a base that already has an index", n)
-          # Disjointness: `scratch==base` is fatal — `emitMul(scratch, index, X16)`
+          # Disjointness: `scratch==base` is fatal — `emitMul(scratch, index, X17)`
           # writes scratch (== base) before `emitAdd(scratch, base, scratch)` reads the
           # base, dropping it (→ a wild address). This is the arkham "Bug J" class; flag
-          # it at assemble time. `scratch==index` IS allowed here (the X16 stride trick
+          # it at assemble time. `scratch==index` IS allowed here (the X17 stride trick
           # keeps the index intact through the multiply — see the note below).
           if scratchReg == baseReg:
             error("at: 3-operand stride scratch aliases the base register (" &
                   $baseReg & ") — the base is clobbered before use (codegen bug)", n)
           let stride = asmSizeOf(elemType)
-          # The stride constant goes into the RESERVED assembler scratch X16, NOT the
+          # The stride constant goes into the RESERVED assembler scratch X17, NOT the
           # output `scratchReg`: arkham may hand a scratch that ALIASES the index (x86
           # tolerates `scratch==idx`, and under register pressure it can be the only free
           # register). Materializing the stride into `scratchReg` first would clobber the
-          # index before the multiply; X16 keeps the index intact, so `scratch==idx` stays
-          # correct (`scratch = idx*stride` reads idx, writes scratch). X16/X17 are never
+          # index before the multiply; X17 keeps the index intact, so `scratch==idx` stays
+          # correct (`scratch = idx*stride` reads idx, writes scratch). X17 is never
           # allocated by arkham, so this can't collide with base/index/scratch.
           # A power-of-two stride — which every aggregate whose size the layout rounded
           # up is — is a SHIFT, so it needs neither the constant nor the multiply:
-          # `lsl scratch, idx, #k` replaces `mov x16,#stride; mul scratch, idx, x16`.
+          # `lsl scratch, idx, #k` replaces `mov x17,#stride; mul scratch, idx, x17`.
           # This is the 3-operand `(at …)` used for a non-scale element size, i.e. an
           # ADDRESS computation inside a loop, so the pair was paying twice over.
           if stride > 0 and (stride and (stride - 1)) == 0:
@@ -315,8 +315,8 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext; takesAddress = false):
             else:
               arm64.emitLslImm(ctx.buf.data, scratchReg, indexOp.reg, k)
           else:
-            arm64.emitMovImm64(ctx.buf.data, arm64.X16, uint64(stride))
-            arm64.emitMul(ctx.buf.data, scratchReg, indexOp.reg, arm64.X16) # scratch = idx*stride
+            arm64.emitMovImm64(ctx.buf.data, arm64.X17, uint64(stride))
+            arm64.emitMul(ctx.buf.data, scratchReg, indexOp.reg, arm64.X17) # scratch = idx*stride
           # scratch = base + that. A SP base (a stack array) needs the EXTENDED-register
           # ADD — the shifted-register `emitAdd` would read register 31 as XZR, not SP,
           # zeroing the base (→ a wild address). Other bases use the plain register ADD.
@@ -802,7 +802,7 @@ proc memWidthOpc*(typ: Type; isLoad: bool): tuple[size, opc: int] =
 proc emitAddOffsetA64*(ctx: var GenContext; rd, rn: arm64.Register; offset: int64;
                       scratch: arm64.Register) =
   ## `rd = rn + offset`, synthesizing through `scratch` (a reserved assembler
-  ## register, X16/X17) when the offset exceeds ADD's 12-bit immediate field.
+  ## register, X17) when the offset exceeds ADD's 12-bit immediate field.
   ## The old `uint16(offset)` call sites silently MIS-ENCODED 4096..65535 (the
   ## immediate overflowed into the shift/opcode bits).
   if offset >= 0 and offset <= 4095:
@@ -814,6 +814,20 @@ proc emitAddOffsetA64*(ctx: var GenContext; rd, rn: arm64.Register; offset: int6
     else:
       arm64.emitAdd(ctx.buf.data, rd, rn, scratch)
 
+proc emitIndexedAddrA64(ctx: var GenContext; m: arm64.MemoryOperand): arm64.Register =
+  ## `x17 = base + offset + index<<shift`. In X17 alone: X16 belongs to arkham, which
+  ## may have a value in it (`machine_a64.ReservedRegs`).
+  result = arm64.X17
+  if m.offset != 0:
+    emitAddOffsetA64(ctx, result, m.base, m.offset, result)
+    arm64.emitAddShifted(ctx.buf.data, result, result, m.index, uint8(m.shift))
+  elif m.base == arm64.SP:
+    # A SP base needs the EXTENDED-register ADD: the shifted form reads reg 31 as
+    # XZR, not SP (same rule as `lea`).
+    arm64.emitAddExtended(ctx.buf.data, result, m.base, m.index, uint8(m.shift))
+  else:
+    arm64.emitAddShifted(ctx.buf.data, result, m.base, m.index, uint8(m.shift))
+
 proc a64FpMemBase*(ctx: var GenContext; m: arm64.MemoryOperand;
                   single: bool): (arm64.Register, int32) =
   ## Reduce an FP load/store's memory operand to a (base, offset) pair the scaled
@@ -821,26 +835,17 @@ proc a64FpMemBase*(ctx: var GenContext; m: arm64.MemoryOperand;
   ##
   ## That form has NO index register and only a `0..0xFFF` *scaled* displacement,
   ## while `(at …)` hands us `base + index<<shift (+ offset)` and a big frame hands
-  ## us an offset past the field. Both fold into the reserved X16 veneer (arkham
-  ## never allocates X16/X17), leaving the access itself a plain `[X16, #0]`.
+  ## us an offset past the field. Both fold into the reserved X17 (arkham
+  ## never allocates it), leaving the access itself a plain `[X17, #0]`.
   ## Before this, an INDEX was silently dropped — `powtens[i]` read `powtens[0]`
   ## for every i — and a large offset raised "FP LDR offset out of range".
   let scale = if single: 4'i32 else: 8'i32
   if not m.hasIndex and (m.offset mod scale) == 0 and
      m.offset >= 0 and (m.offset div scale) <= 0xFFF:
     return (m.base, m.offset)
-  if m.hasIndex:
-    # A SP base needs the EXTENDED-register ADD: the shifted form reads reg 31 as
-    # XZR, not SP (same rule as `lea`).
-    if m.base == arm64.SP:
-      arm64.emitAddExtended(ctx.buf.data, arm64.X16, m.base, m.index, uint8(m.shift))
-    else:
-      arm64.emitAddShifted(ctx.buf.data, arm64.X16, m.base, m.index, uint8(m.shift))
-    if m.offset != 0:
-      emitAddOffsetA64(ctx, arm64.X16, arm64.X16, m.offset, arm64.X17)
-  else:
-    emitAddOffsetA64(ctx, arm64.X16, m.base, m.offset, arm64.X17)
-  result = (arm64.X16, 0'i32)
+  if m.hasIndex: discard emitIndexedAddrA64(ctx, m)
+  else: emitAddOffsetA64(ctx, arm64.X17, m.base, m.offset, arm64.X17)
+  result = (arm64.X17, 0'i32)
 
 proc a64IntMemBase*(ctx: var GenContext; m: arm64.MemoryOperand;
                    size: int): arm64.MemoryOperand =
@@ -859,19 +864,12 @@ proc a64IntMemBase*(ctx: var GenContext; m: arm64.MemoryOperand;
   ## half a tuple.
   ##
   ## When the stride is not expressible, compute `base + index<<shift (+ offset)` into
-  ## the reserved X16 veneer and access `[X16, #0]` — what `a64FpMemBase` and `lea`
-  ## already do for the same reason. X16/X17 are never allocated by arkham.
+  ## the reserved X17 and access `[X17, #0]` — what `a64FpMemBase` and `lea` already do
+  ## for the same reason.
   result = m
   if not m.hasIndex: return
   if m.shift == 0 or m.shift == size: return    # the S bit says what we mean
-  if m.base == arm64.SP:
-    # A SP base needs the EXTENDED-register ADD; the shifted form reads reg 31 as XZR.
-    arm64.emitAddExtended(ctx.buf.data, arm64.X16, m.base, m.index, uint8(m.shift))
-  else:
-    arm64.emitAddShifted(ctx.buf.data, arm64.X16, m.base, m.index, uint8(m.shift))
-  if m.offset != 0:
-    emitAddOffsetA64(ctx, arm64.X16, arm64.X16, m.offset, arm64.X17)
-  result = arm64.MemoryOperand(base: arm64.X16, offset: 0, hasIndex: false)
+  result = arm64.MemoryOperand(base: emitIndexedAddrA64(ctx, m), offset: 0, hasIndex: false)
 
 proc a64CondOf*(inst: A64Inst): arm64.Condition =
   ## The condition code baked into a `csel*`/`cset*` mnemonic (same condition
