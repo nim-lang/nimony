@@ -233,6 +233,63 @@ except: quit 8
            "refused: thread-local variable `a.0.")
   x.stop
 
+proc tSuspended() =
+  # A task is suspended nearly all the time. Whatever is reloaded meanwhile, it
+  # goes through the stages of the version it was started in.
+  proc src(v, stages: string): string =
+    program("tick()\necho \"" & v & " \", last, \" \", n", """
+var trace = ""
+var last = "none"
+var parkedAt: Continuation
+var pause = 0
+proc run(first: Continuation) =
+  var c = first
+  while not stopping(c): c = advance(c)
+proc mark(s: string) {.noinline.} =
+  {.cast(assumeSync).}: trace.add s
+proc rest() {.passive.} =
+  let c = delay()
+  {.cast(assumeSync).}: parkedAt = c
+  suspend()
+proc task() {.passive.} =
+""" & stages.indent(2) & """
+
+  {.cast(assumeSync).}:
+    last = trace
+    trace = ""
+    parkedAt = Continuation(fn: nil, env: nil)
+proc tick() {.noinline.} =
+  {.cast(assumeSync).}:
+    inc pause
+    if pause mod 10 == 0:
+      let c = parkedAt
+      if c.fn == nil: run delay(task())
+      else: run c
+""")
+  const one = "mark \"a\"\nrest()\nmark \"b\"\nrest()\nmark \"c\"\nrest()\nmark \"d\""
+  let x = start("suspended", src("v1", one))
+  proc settles(want: string) =
+    var seen = ""
+    for _ in 0 ..< 400:
+      seen = x.nextLine
+      if want in seen: return
+    check false, "no task went through " & want & ", the last line is " & seen
+  settles " abcd "
+  let (c1, a1) = x.reload(src("v2", "mark \"x\"\nrest()\n" & one))
+  check c1 == 0 and "suspended now finish in the old version" in a1, a1
+  settles " xabcd "
+  # another frame: a local that lives across a suspension
+  let (c2, a2) = x.reload(src("v3", "var k = \"y\"\nrest()\nmark k\n" & one))
+  check c2 == 0 and "suspended now finish in the old version" in a2, a2
+  settles " yabcd "
+  let (c3, a3) = x.reload(src("v4", one))
+  check c3 == 0, a3
+  settles " abcd "
+  for line in x.output:
+    let got = line.split(' ')[1]
+    check got in ["none", "abcd", "xabcd", "yabcd"], "a task went through " & got
+  x.stop
+
 proc tExit() =
   let x = start("exit", program("""
 echo "v1 ", n
@@ -249,6 +306,7 @@ tWaiting()
 tInlined()
 tThreads()
 tThreadLocals()
+tSuspended()
 tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

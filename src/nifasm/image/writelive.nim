@@ -21,7 +21,7 @@
 ##                         progress runs on in the `size` bytes at `old`
 ##   n  text               worth telling the user, no reason to refuse
 
-import std / [tables, sets, os, syncio]
+import std / [tables, sets, os, strutils, syncio]
 import nifcore, nifcoreparse
 import "../core" / [context, sem, livestate, gvarlayout, cursors]
 import dwarf
@@ -124,7 +124,18 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   var problems = old.problems
   compareVars("global variable", old.gvars, new.gvars, problems)
   compareVars("thread-local variable", old.tvars, new.tvars, problems)
+  # A suspended call holds its frame and the address of the state to go on with.
+  # States are numbered by position, so state 2 of the new version can be another
+  # place in the proc: such a call finishes in the code it was started with, and
+  # its frame never meets code that expects another layout.
+  var newFrames: seq[string] = @[]
+  var passive = initOrderedTable[string, bool]()
   for name, t in new.types:
+    if isCoroFrame(name) and old.types.hasKey(name) and old.types.getOrQuit(name) != t:
+      newFrames.add name
+      passive[name.substr(0, name.find('`') - 1)] = true
+  for name, t in new.types:
+    if isCoroFrame(name): continue
     # Any value of the type may be alive — on the heap or in a waiting frame —
     # and nothing here can find and convert them all.
     if old.types.hasKey(name) and old.types.getOrQuit(name) != t:
@@ -147,11 +158,19 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       let was = old.procs.getOrQuit(name)
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t" &
                    p.body & "\t" & name
-      if was.sig == p.sig:
+      var keepsOld = isCoroState(name)
+      if keepsOld and was.body != p.body: passive[name.substr(0, name.find('`') - 1)] = true
+      for f in newFrames:
+        if p.sig.find(f) >= 0: keepsOld = true
+      if keepsOld: discard "called only by code of its own generation"
+      elif was.sig == p.sig:
         jumps.add (was.vaddr, p.vaddr, name)
       else:
         notes.add "proc `" & name & "` changed its signature: code that is already " &
                   "running keeps calling the old one"
+  for name, _ in passive:
+    notes.add "passive proc `" & name & "` changed: calls that are suspended now finish " &
+              "in the old version"
   for name, v in new.gvars:
     if not old.gvars.hasKey(name):
       if name in old.unset:

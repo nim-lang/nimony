@@ -33,6 +33,8 @@ for the program itself.
   returns therefore never changes; keep it small and have it call procs. `reload`
   names the changed procs that still execute an old version. The same goes for a
   proc that was inlined into such a loop, which `--opt:none` prevents.
+- A call of a `.passive` proc that is suspended finishes in the version it was
+  started in, with the frame of that version, so locals may come and go.
 - There are 4 KB for new thread-local variables. An initial value other than zero
   is only seen by the main thread, as in any native program.
 - A proc that changed its signature is only called by new code.

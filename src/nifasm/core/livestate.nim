@@ -74,6 +74,15 @@ proc liveName*(name: string): string =
   ## its module suffix can differ from one run to the next.
   if isInstantiation(name): name.substr(0, name.rfind('.') - 1) else: name
 
+proc isCoroFrame*(typeName: string): bool =
+  ## The frame of a `.passive` proc or closure iterator (hexer's `cps`).
+  typeName.find("`coro.") >= 0
+
+proc isCoroState*(procName: string): bool =
+  ## One of the pieces such a proc is cut into at its suspension points.
+  let i = procName.find("`s")
+  result = i >= 0 and i + 2 < procName.len and procName[i+2] in {'0'..'9'}
+
 proc render*(t: Type; res: var string) =
   ## `t` as text, structurally, stopping at NAMED pointees: those are compared
   ## on their own (`LiveState.types`), which also ends every recursion.
