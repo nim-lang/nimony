@@ -271,9 +271,8 @@ proc semImportExcept*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   x.into:  # (importexcept …)
     maybeCyclic(c, dest, x)
     filenameVal(x, files, hasError, allowAs = true)
-    if not hasError:
-      while x.hasMore:
-        takeImportedName(x, excluded, hasError)
+    while x.hasMore:
+      takeImportedName(x, excluded, hasError)
   if hasError:
     c.buildErr dest, info, "wrong `import except` statement"
   else:
@@ -291,13 +290,12 @@ proc semFromImport*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   x.into:  # (from …)
     maybeCyclic(c, dest, x)
     filenameVal(x, files, hasError, allowAs = true)
-    if not hasError:
-      while x.hasMore:
-        if x.isTagLit and x.exprKind == NilX:
-          # from a import nil
-          skip x, AnyExpr
-        else:
-          takeImportedName(x, included, hasError)
+    while x.hasMore:
+      if x.isTagLit and x.exprKind == NilX:
+        # from a import nil
+        skip x, AnyExpr
+      else:
+        takeImportedName(x, included, hasError)
   if hasError:
     c.buildErr dest, info, "wrong `from import` statement"
   else:
