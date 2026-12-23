@@ -1799,10 +1799,15 @@ proc procTypeMatch(m: var Match; f, a: var Cursor) =
   else: inc a
 
   # match return types:
-  let fret = typeKind f
-  let aret = typeKind a
-  if fret == aret and fret == VoidT:
+  if isVoidType(f) and isVoidType(a):
     skip f
+    skip a
+  elif a.isDotToken:
+    # a typevar takes the type `void`, not the empty slot
+    var voidBuf = createTokenBuf(2)
+    voidBuf.addParPair VoidT, a.info
+    var ret = beginRead(voidBuf)
+    linearMatch m, f, ret
     skip a
   else:
     linearMatch m, f, a
