@@ -934,19 +934,17 @@ proc isNotExpr(n: Cursor): bool =
     let name = takeIdent(n)
     result = name != StrId(0) and (pool.strings[name] == "not")
 
-proc stripNilAnnotation(dest: var TokenBuf; minPos: int) =
-  ## If the last tree in `dest` is a `(notnil)`, `(nil)`, or `(unchecked)` annotation pair,
-  ## remove it. This is needed because semLocalTypeImpl may add a default `(notnil)` annotation
-  ## that must be stripped before adding an explicit annotation.
-  # an empty pair is a single sealed TagLit (jump 0) possibly followed by
-  # line-info suffix tokens; `lastValueStart` finds the head.
-  let start = lastValueStart(dest)
-  if start >= minPos:
-    let last = readonlyCursorAt(dest, start)
-    if last.kind == TagLit and cursorJump(last) == 0:
-      let t = last.substructureKind
-      if t in {NotnilU, NilU, UncheckedU}:
-        dest.shrink start
+proc setNilAnnotation(dest: var TokenBuf; start: int; annotation: NimonyOther; info: NifLineInfo) =
+  ## Replace the nil annotation of the pointer type at `start`. `semLocalTypeImpl`
+  ## has put one in every such type: after the base type of a `ref`/`ptr`, first
+  ## in a `pointer`/`cstring`, where `importc`/`header` attributes can follow.
+  var ann = readonlyCursorAt(dest, start)
+  let hasBase = ann.typeKind in {RefT, PtrT}
+  inc ann
+  if hasBase: skip ann
+  assert ann.isNilAnnotation
+  dest.retagAt(cursorToPosition(dest, ann), annotation, info)
+
 proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; context: TypeDeclContext): bool =
   result = false
   let info = nn.info
@@ -960,10 +958,7 @@ proc handleNotnilType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; con
     skip n
     let nd = cursorAt(dest, before)
     if nd.typeKind in {RefT, PtrT, PointerT, CstringT}:
-      dest.reopenLastTree before # reopen the pointer to patch its annotation
-      stripNilAnnotation dest, before
-      dest.addParPair NotnilU, info
-      dest.addParRi()
+      setNilAnnotation dest, before, NotnilU, info
     elif containsGenericParams(nd):
       # keep as is, will be checked later after generic instantiation:
       dest.shrink before
@@ -1061,10 +1056,7 @@ proc handleNilableType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; co
       semLocalTypeImpl c, dest, n, context
       let nd = cursorAt(dest, before)
       if nd.typeKind in {RefT, PtrT, PointerT, CstringT}:
-        dest.reopenLastTree before # reopen the pointer to patch its annotation
-        stripNilAnnotation dest, before
-        dest.addParPair annotation, info
-        dest.addParRi()
+        setNilAnnotation dest, before, annotation, info
       elif nd.typeKind in {ProctypeT, ItertypeT}:
         discard
         # Slot 0 of `(proctype <NilTag> ...)` is the nilability marker, and
