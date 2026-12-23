@@ -486,6 +486,9 @@ proc typeToCanonAux(result: var string; c: var Cursor) =
       result.add " i"; result.addInt c.intVal
     elif c.isUIntLit:
       result.add " u"; result.addInt c.uintVal
+    elif c.kind == FloatLit:
+      # the bits: `-0.0` and `0.0` are not the same value, a NaN equals itself
+      result.add " f"; result.addInt cast[uint64](c.floatVal)
     skip c
 
 proc typeToCanon*(buf: TokenBuf; start: int): string =
