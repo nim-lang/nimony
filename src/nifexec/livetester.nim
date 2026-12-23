@@ -601,6 +601,32 @@ except: quit 8
     x.expect(src(v), 0, v & " worker-" & v & " ", "changed: step.0.", "changed: work.0.")
   x.stop
 
+proc tNewborn() =
+  # Threads that live for a while, one is born per step. One that is born while the
+  # program is being stopped has to stop, too: if it runs on, the others wait for
+  # its end, and it sees that nothing goes on without it.
+  proc src(v: string): string =
+    program("let slot = n mod 120\nif n >= 120 + 1: ts[slot].join()\n" &
+            "try: create ts[slot], longer, nil\nexcept: quit 9\n" &
+            "echo \"" & v & " \", alone, \" \", n", """
+var alone = 0
+var ts {.noinit.}: array[120, RawThread]
+proc longer(p: pointer) {.nimcall.} =
+  {.cast(assumeSync).}:
+    var before = n
+    var same = 0
+    for i in 0 ..< 60:
+      sleep 5
+      if n == before: same += 1
+      before = n
+    if same == 60: alone += 1
+""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+  let x = start("newborn", src("v0"))
+  for i in 1 .. 25:
+    let v = "v" & $i
+    x.expect(src(v), 0, v & " 0 ", "changed: step.0.")
+  x.stop
+
 proc tThreadLocals() =
   # `seen` is what the worker finds in its own copy: how often it was called.
   proc src(v, decls, body, show: string): string =
@@ -626,6 +652,69 @@ except: quit 8
   x.expect(src("v5", "var a {.threadvar.}: float\n", "a += 1.0", "0"), 3, "v3 0true ",
            "refused: thread-local variable `a.0.")
   x.stop
+
+when defined(linux):
+  proc tSignals() =
+    # A worker sends one signal after the other, each when the one before has
+    # arrived. Some reach the program while it is being stopped: none may get lost,
+    # none may arrive twice. The number is one that the kernel queues.
+    proc src(v: string): string =
+      program("if got == seen: still += 1\nelse: still = 0\nseen = got\n" &
+              "echo \"" & v & " \", still < 100, \" \", twice, \" \", n", """
+var got = 0
+var sent = 0
+var twice = 0
+var seen = 0
+var still = 0
+type KernelAction = object
+  handler: proc (sig: cint) {.nimcall.}
+  flags: uint
+  restorer: proc () {.nimcall.}
+  mask: uint64
+proc syscallInstr() {.instruction: "syscall".}
+proc sigaction(sig {.register: "rdi".}: int; action {.register: "rsi".}: nil pointer;
+               old {.register: "rdx".}: nil pointer; size {.register: "rcx".}: int): int {.
+               assembler, naked.} =
+  var nr {.register: "rax".}: int
+  var arg4 {.register: "r10".}: int
+  arg4 = size
+  nr = 13
+  syscallInstr()
+  result = nr
+proc restore() {.assembler, naked.} =
+  var nr {.register: "rax".}: int
+  nr = 15
+  syscallInstr()
+proc getpid(): Pid {.importc: "getpid", sideEffect.}
+proc arrived(sig: cint) {.nimcall.} =
+  {.cast(assumeSync).}: discard atomicFetchAdd(got, 1)
+proc worker(p: pointer) {.nimcall.} =
+  while true:
+    {.cast(assumeSync).}:
+      let now = atomicLoad(got)
+      if now > sent:
+        twice += 1
+        sent = now
+      elif now == sent:
+        sent += 1
+        discard kill(getpid(), 40)
+    sleep 1
+var action = KernelAction(handler: arrived, flags: 0x14000000'u, restorer: restore, mask: 0'u64)
+if sigaction(40, addr action, nil, 8) != 0: quit 7
+var w {.noinit.}: RawThread
+try: create w, worker, nil
+except: quit 8
+""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads, atomics, posix/posix]")
+    let x = start("signals", src("v0"))
+    for i in 1 .. 25:
+      let v = "v" & $i
+      x.expect(src(v), 0, v & " true 0 ", "changed: step.0.")
+    for _ in 0 ..< 100:
+      let line = x.nextLine
+      if not line.startsWith("v25 true 0 "):
+        check false, "a signal got lost or arrived twice: " & line
+        break
+    x.stop
 
 proc tSuspended() =
   # A task is suspended nearly all the time. Whatever is reloaded meanwhile, it
@@ -755,7 +844,9 @@ tOutOfUse()
 tNoRoom()
 tInlined()
 tThreads()
+tNewborn()
 tThreadLocals()
+when defined(linux): tSignals()
 tSuspended()
 when defined(macosx): tImports()
 tOptions()
