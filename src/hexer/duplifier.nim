@@ -973,6 +973,19 @@ proc addDataFieldHop(c: var Context; info: NifLineInfo) =
   c.dest.addSymUse(pool.symId(DataField), info)
   c.dest.addIntLit(0, info) # inheritance
 
+proc namesCellField(obj: Cursor): bool =
+  ## `obj` is the object operand of a `dot` that selects a field of the ref
+  ## cell itself, not one of the payload.
+  var field = obj
+  skip field
+  result = field.kind == Symbol and
+    (field.symId == pool.symId(DataField) or field.symId == pool.symId(RcField))
+
+proc trCellDeref(c: var Context; n: var Cursor) =
+  ## `(deref p)` as it is; for a boxed `ref` that is its cell.
+  copyInto c.dest, n:
+    while n.hasMore: trOnlyEssentials c, n
+
 proc trOnlyEssentials(c: var Context; n: var Cursor)
     {.ensuresNif: addedAny(c.dest).} =
   case n.kind
@@ -1036,43 +1049,24 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
             while n.hasMore: trOnlyEssentials c, n
     of NewobjX, NewrefX:
       trNewobj c, n, DontCare, n.exprKind, nodestroy = true
-    of DotX:
-      # Reading a *user* field through a boxed `ref` must reach the object
-      # payload, i.e. `(dot (deref p) field)` has to become
-      # `(dot (dot (deref p) d) field)`, exactly as `trDeref` does on the full
-      # path (both share `derefsBoxedRef`/`addDataFieldHop`). Copying it verbatim
-      # — as this branch used to — left the payload hop off, so field reads in
-      # `.nodestroy` bodies dereferenced the ref cell itself and produced C
-      # accessing a non-existent member. Lifter-emitted hooks already spell out
-      # the cell's own `d`/`r` fields, so those (and non-ref derefs) are left
-      # untouched.
-      var probe = n
-      inc probe # -> object operand
-      var doHop = false
-      if probe.exprKind in {DerefX, HderefX}:
-        var operand = probe
-        inc operand # -> deref'd pointer
-        if derefsBoxedRef(c, operand):
-          var field = probe
-          skip field # object operand -> field name
-          if field.kind == Symbol and
-             field.symId != pool.symId(DataField) and
-             field.symId != pool.symId(RcField):
-            doHop = true
-      if doHop:
+    of DerefX, HderefX:
+      # A boxed `ref` is reached through its cell: `p[]` is the cell's payload,
+      # exactly as in `trDeref`.
+      if derefsBoxedRef(c, n.childCursor):
         let info = n.info
-        c.dest.addParLe DotX, info # outer dot: (… .field)
-        c.dest.addParLe DotX, info # inner dot: ((deref p) .d)
-        n.into: # the input DotX, at the (deref …) operand
-          trOnlyEssentials c, n # copies the whole `(deref p)`, closing ParRi incl.
-          addDataFieldHop c, info
-          c.dest.addParRi() # close inner dot
-          while n.hasMore: trOnlyEssentials c, n # field, inheritance, access marker
-          c.dest.addParRi(n.endInfo) # close outer dot
+        c.dest.addParLe DotX, info
+        trCellDeref c, n
+        addDataFieldHop c, info
+        c.dest.addParRi()
       else:
-        copyInto c.dest, n:
-          while n.hasMore: trOnlyEssentials c, n
-    of ErrX, SufX, AtX, DerefX, HderefX, PatX, ParX, AddrX, NilX,
+        trCellDeref c, n
+    of DotX:
+      copyInto c.dest, n:
+        # Lifter-emitted hooks spell out the cell's own `d`/`r` fields:
+        if n.exprKind in {DerefX, HderefX} and namesCellField(n):
+          trCellDeref c, n
+        while n.hasMore: trOnlyEssentials c, n
+    of ErrX, SufX, AtX, PatX, ParX, AddrX, NilX,
         InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX,
         NotX, NegX, SizeofX, CanFormCyclesX, SupportsCopyMemX, AlignofX, OffsetofX, OconstrX,
         AconstrX, BracketX, CurlyX, CurlyatX, OvfX, AddX, SubX, SuccX, PredX,
