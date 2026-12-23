@@ -26,3 +26,19 @@ block: # a pointer cast to a narrower integer
     echo cast[uint8](p), " ", cast[int8](p), " ", cast[uint16](p), " ", cast[int16](p),
       " ", int64(cast[int32](p)), " ", cast[uint32](p) == 0x9ABC_DEF0'u32
   narrow cast[pointer](0x1_9ABC_DEF0'u64)
+
+block: # a float cast to a narrower integer
+  proc show(v: int8) {.noinline.} = echo v
+  proc narrow64(f: float) {.noinline.} =
+    show cast[int8](f)
+    echo cast[uint8](f), " ", cast[int16](f), " ", cast[uint16](f), " ", cast[int32](f),
+      " ", cast[uint32](f), " ", ord(cast[char](f)), " ", int64(cast[int32](f))
+  proc lowByte(f: float) {.noinline.} = echo ord(cast[bool](f))
+  proc narrow32(f: float32) {.noinline.} =
+    show cast[int8](f)
+    echo cast[uint8](f), " ", cast[int16](f), " ", cast[uint16](f), " ", cast[int32](f),
+      " ", cast[uint32](f), " ", ord(cast[char](f)), " ", int64(cast[int32](f))
+  narrow64 -1.1
+  narrow32 -1.1'f32
+  lowByte 1.5
+  lowByte cast[float](0x101'i64)

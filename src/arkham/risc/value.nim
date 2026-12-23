@@ -3479,8 +3479,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.emitFValue(inner, fv)
     assert fv.kind == InFReg, "arkham a64n: float→int operand " & $fv.kind
     if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
-    if isCast:
+    if isCast:                                  # the low bits, as wide as the target
+      let tslot = slotOf(g.prog, tc)
       g.fmovToGpr(res.r, fv.f, fbits)
+      g.extendTo(res.r, tslot.size * 8, signed = tslot.kind == AInt)
     elif toBool:                                # the bits but the sign
       g.fmovToGpr(res.r, fv.f, fbits)
       g.binImm(LslA64, res.r, wordBits() + 1 - fbits)

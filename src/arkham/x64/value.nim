@@ -3907,8 +3907,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.emitFValue(inner, fv)
     let f = g.fregOperand(fv, fbits, "a spilled float→int operand")
     if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
-    if isCast:
+    if isCast:                                           # the low bits, as wide as the target
+      let tslot = slotOf(g.prog, tc)
       g.fmovToGpr(res.r, f, fbits)
+      g.extendTo(res.r, tslot.size * 8, signed = tslot.kind == AInt)
     elif toBool:                                         # the bits but the sign
       g.fmovToGpr(res.r, f, fbits)
       g.binImm(ShlX64, res.r, 65 - fbits)
