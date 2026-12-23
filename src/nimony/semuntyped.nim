@@ -664,10 +664,22 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
         discard c.whenFrames.pop()
       of WhileS:
         copyInto dest, n:
+          openScope c # a declaration in the condition is local to the loop
           semTemplBody c, dest, n
           openScope c
           semTemplBody c, dest, n
           closeScope c
+          closeScope c
+      of DeferS:
+        openScope c
+        semTemplBodySons c, dest, n
+        closeScope c
+      of TryS:
+        copyInto dest, n:
+          while n.hasMore: # the body, then the `except` and `finally` arms
+            openScope c
+            semTemplBody c, dest, n
+            closeScope c
       of CaseS:
         dest.addParLe(n.cursorTagId, n.info)
         openScope c
