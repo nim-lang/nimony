@@ -11,7 +11,7 @@
 # wrapper, and then the wrapper is not worth inlining anymore.
 import std / syncio
 
-proc coldTail(x: int): int {.noinline.} =
+func coldTail(x: int): int {.noinline.} =
   result = 0
   var i = 0
   while i < x:
@@ -20,7 +20,7 @@ proc coldTail(x: int): int {.noinline.} =
     inc i
   result = result + x * 7
 
-proc hotEntry(x: int): int {.alwaysInline.} =
+func hotEntry(x: int): int {.alwaysInline.} =
   if x > 1000: result = coldTail(x)
   elif x > 100: result = x * 2 + 1
   elif x > 10: result = x + 5
@@ -28,7 +28,7 @@ proc hotEntry(x: int): int {.alwaysInline.} =
 
 # Both pragmas on one proc is a contradiction; `.noinline` wins (refusing is the
 # safe reading), which must still compile and run.
-proc contradictory(x: int): int {.alwaysInline, noinline.} =
+func contradictory(x: int): int {.alwaysInline, noinline.} =
   result = x * 3
 
 proc main =

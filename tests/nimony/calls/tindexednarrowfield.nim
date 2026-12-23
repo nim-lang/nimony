@@ -21,13 +21,13 @@ type
   Wide = object
     lo, hi: int64
 
-proc sumTagged(xs: seq[Pair]): int =
+func sumTagged(xs: seq[Pair]): int =
   result = 0
   for i in 0 ..< xs.len:
     if xs[i].flag:
       result = result + int(xs[i].id)
 
-proc firstIds(xs: seq[Pair]): string =
+func firstIds(xs: seq[Pair]): string =
   result = ""
   for i in 0 ..< xs.len:
     result.add $xs[i].id

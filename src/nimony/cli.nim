@@ -10,7 +10,7 @@ import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
 
-proc parseTrack(s: string; mode: TrackMode): TrackPosition =
+func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
   var i = 0
   var line = 0'i32
@@ -45,10 +45,12 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   ## Returns true if the option was recognized and handled.
   ## Sets forwardArg to true if the option should be forwarded to sub-tools.
   ## Sets forwardArgLengc to true if the option should be forwarded to lengc.
-  ## Sets forwardArgHost to false if the option must not reach a macro-plugin
-  ## host compile: a macro plugin is built for and run on the host, so the
-  ## target triple (`--cpu`, `--os`, `--bits`) of the outer compile is wrong
-  ## for it. Everything else that is forwarded at all is forwarded there too.
+  ## Sets forwardArgHost to false if the option must not reach a host
+  ## compile (a macro plugin, a cross-OS constant evaluator): such a program is
+  ## built for and run on the host, so the target triple (`--cpu`, `--os`,
+  ## `--bits`) of the outer compile and the toolchain that builds for it
+  ## (`--cc`, `--linker`) are wrong for it. Everything else that is forwarded
+  ## at all is forwarded there too.
   ## Optional helpMsg and versionMsg provide custom help/version text.
   forwardArg = true
   forwardArgLengc = false
@@ -118,8 +120,17 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
-    if not config.setTargetOS(val):
-      quit "unknown OS: " & val
+    # An OS name, or — like `--mm` — the path of a module of your own that
+    # ports the runtime to a kernel this compiler does not know
+    # (`--os:../rt/mykernel.nim`; see `NifConfig.osModule`).
+    if val.find({' ', '\t'}) >= 0 or not config.setTargetOS(val):
+      quit "unknown OS: " & val & " (expected an OS name or the path of an OS module)"
+    if config.osModule.len > 0 and not isAbsolute(val) and val[0] != '$':
+      # Made absolute here for the same reason as a `--mm` path: nimsem and
+      # the sub-compiles must arrive at the same file.
+      let m = val.addFileExt(".nim")
+      if fileExists(m):
+        config.osModule = (try: absolutePath(m) except: m)
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true
@@ -138,9 +149,11 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     else:
       quit "invalid value for --app; expected console, gui, lib, or staticlib"
   of "cc":
+    forwardArgHost = false
     config.cc = val
     config.ccKey = extractCCKey(val)
   of "linker":
+    forwardArgHost = false
     config.linker = val
   of "layout":
     # The board description a bare-metal image is built against (see
@@ -158,10 +171,24 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   of "nimcache":
     config.nifcachePath = val
     forwardArgLengc = false
+  of "evaluating":
+    # internal: `runEval` passes the module whose compile-time evaluation the
+    # build is for, once per module waiting on it. Forwarded to nimsem and to
+    # the next level's evaluations, but not to a macro plugin's host compile,
+    # which evaluates for nothing outside it.
+    config.evaluating.incl val
+    forwardArgHost = false
   of "stdcache":
-    # internal: deps.nim passes it to the frontend and hexer commands it
-    # generates. Never forwarded: a sub-compile computes its own from its own
-    # options, which need not be the outer build's.
+    # the root of the stdlib caches (`deps.stdCacheDir`); empty = the default
+    # one. Never forwarded: forwarded args are split at spaces, so each
+    # sub-compile gets it quoted (`semos.stdcacheArg`).
+    config.stdcacheRoot = if val.len > 0: (try: absolutePath(val) except: val) else: ""
+    forwardArg = false
+    forwardArgHost = false
+  of "stdcachedir":
+    # internal: deps.nim passes nimsem and shoggoth the directory of the
+    # build's own options. Never forwarded: a sub-compile's options need not
+    # be the outer build's.
     config.stdcachePath = val
     forwardArg = false
     forwardArgHost = false

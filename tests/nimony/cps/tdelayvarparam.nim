@@ -15,3 +15,14 @@ proc driver() {.passive.} =
   complete(c)
 
 driver()
+
+# the same through a variable of the routine's type
+type Worker = proc (b: var Box) {.passive, nimcall.}
+
+proc viaVar() {.passive.} =
+  var x = Box(data: "hi")
+  let pv: Worker = worker
+  let c = delay(pv(x))
+  complete(c)
+
+viaVar()

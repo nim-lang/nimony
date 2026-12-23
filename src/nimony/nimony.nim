@@ -70,8 +70,11 @@ Options:
                             path selects a runtime of your own (e.g.
                             `--mm:rt/mygc`)
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
-  --cpu:SYMBOL              set the target processor (cross-compilation)
-  --os:SYMBOL               set the target operating system (cross-compilation)
+  --cpu:SYMBOL              set the target processor (cross-compilation);
+                            `x86v3` is amd64 assuming AVX2+FMA (x86-64-v3)
+  --os:SYMBOL|PATH          set the target operating system (cross-compilation);
+                            a path selects a module that ports the runtime to
+                            a kernel of your own (e.g. `--os:rt/mykernel.nim`)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
@@ -82,6 +85,12 @@ Options:
                             modules, so errors that `c` reports from hexer
                             (e.g. copying a type whose `=copy`/`=dup` is
                             `{.error.}`) show up. Slower than plain `check`
+  --hostImports[:on|off]    wasm backend: a bodyless `importc` proc becomes an
+                            `env` import under its C name, for the host page
+                            to provide (default off: it is refused). Part of
+                            the backend's cache key.
+  --exportAll[:on|off]      wasm backend: also export every function as
+                            `dbg$<name>` (debugging)
   --silentMake              suppresses make output
   --parallelBuild:N         run at most N build processes at once;
                             0 (the default) = one per core
@@ -97,6 +106,9 @@ Options:
                             arkham and nifasm build the image against. See
                             nativenif's doc/layout.md
   --nimcache:PATH           set the path used for generated files
+  --stdcache:DIR            put the stdlib's build artifacts, which all builds
+                            with the same options share, into DIR (default:
+                            under the user's cache dir, `<cache>/nimony/stdlib`)
   -o, --out:PATH            write the executable to PATH (overrides the
                             default `<nimcache>/<backend>/<modhash>/<basename>.exe`,
                             `<backend>` being the command letter).
@@ -131,6 +143,8 @@ proc writeVersion() = quit(Version & " " & HostPlatform & "\n", QuitSuccess)
 
 proc processSingleModule(nimFile: string; config: sink NifConfig; moduleFlags: set[ModuleFlag];
                          commandLineArgs, hostCommandLineArgs: string; forceRebuild: bool) =
+  if config.stdcachePath.len == 0 and config.stdcacheRoot.len > 0:
+    config.stdcachePath = stdCacheDir(config, moduleFlags)
   let nifler = parserTool()
   let name = moduleSuffix(nimFile, config)
   let src = config.nifcachePath / name & ".p.nif"
@@ -314,6 +328,9 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             # undocumented command line option, by design
             c.isChild = true
             forwardArg = false
+          of "noargsfile":
+            # undocumented, by design: see `skipsArgsFile`
+            forwardArg = false
           of "native":
             # Select the libc-free native backend (arkham + nifasm) for this build,
             # without using the `n` *command*. Used by macro-plugin compilation (the
@@ -329,6 +346,15 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             # JS backend: emit for a browser host instead of node. Consumed here
             # and forwarded to jorogumo as --target:browser (see deps.nim).
             c.config.jsBrowser = true
+            forwardArg = false
+          of "hostimports", "exportall":
+            var enable = false
+            case normalize(val)
+            of "", "on": enable = true
+            of "off": enable = false
+            else: quit "invalid value for --" & key & " (on|off)"
+            if normalize(key) == "hostimports": c.config.hostImports = enable
+            else: c.config.exportAll = enable
             forwardArg = false
           of "target":
             case normalize(val)
@@ -499,10 +525,23 @@ proc compileProgram(c: var CmdOptions) =
       c.commandLineArgs, c.commandLineArgsLengc, c.moduleFlags, (if c.doRun: DoRun else: DoCompile),
       c.passC, c.passL, c.executableArgs
 
+proc skipsArgsFile(): bool =
+  ## `--noargsfile`: this is the build of a host program -- a compile-time
+  ## evaluator, a macro plugin, a `{.plugin.}` -- started by another build.
+  ## Its source lives in the project (or its nimcache), so `nimony.args` would
+  ## be found again, and with it the project's target: the host program was
+  ## then built for an OS the host cannot run (nim-lang/nimony#3481). The
+  ## options it needs from that file are on its command line already, minus
+  ## the target.
+  result = false
+  for i in 1..paramCount():
+    if normalize(paramStr(i)) == "--noargsfile":
+      result = true
+
 when isMainModule:
   var c = createCmdOptions(determineBaseDir())
 
-  if c.config.baseDir.len > 0:
+  if c.config.baseDir.len > 0 and not skipsArgsFile():
     let argsFile = findArgs(c.config.baseDir, "nimony.args")
     var args: seq[string] = @[]
     processArgsFile argsFile, args

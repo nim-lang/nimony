@@ -59,6 +59,17 @@
 ##   delete it iff every *read* was rewritten away (`subst + pureWrites == uses`).
 ##   A surviving un-rewritten use — an impure reassignment, an `addr` operand,
 ##   or a read past an invalidation — keeps the decl. Deleted stmts become `.`.
+## * **Overwritten field stores** (#3466): `x.f = v` followed by `x = rhs`
+##   with no read of `x` in between is dead, whatever `x` is — addr-taken
+##   local or global — because the walk only carries such a pending store
+##   across straight-line code that provably cannot observe it: anything that
+##   reads memory behind a name (`call`, `instr`, `deref`, `pat`) or any
+##   control flow forgets every pending store, and a read of `x` itself
+##   forgets `x`'s. The value `v` must be pure (deleting it loses no effect)
+##   and `rhs` must write the field: an `oconstr` of a `union` names only
+##   its active member, so the path is checked against the constructor.
+##   A later store to the same field or an enclosing one (`x.f.g = v;
+##   x.f = w`) is the same overwrite.
 
 import std / [tables, sets, hashes, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
@@ -74,7 +85,7 @@ import ".." / typenav                         # navigateToObjectBody: is a point
 
 # ---- nifcore helpers ------------------------------------------------------
 
-proc child0(c: Cursor): Cursor {.inline.} =
+func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -106,7 +117,7 @@ proc addrRootOf(c: Cursor): SymId =
 const LeafKinds = {Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit}
   ## Side-effect-free initializers a dead local binding may be deleted with.
 
-proc isLeafLit(n: Cursor): bool {.inline.} =
+proc isLeafLit*(n: Cursor): bool {.inline.} =
   ## A side-effect-free literal we can snapshot: atoms and `(true)`/`(false)`.
   ## `(suf 7 "i64")` is how hexer writes a typed integer literal after inlining;
   ## treating it as a non-leaf left `var size = 7i64; memcpy(..., size)` as a
@@ -177,6 +188,14 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
           while n.hasMore:
             skip n
             result = false
+      of AddC, SubC, MulC:
+        # `a[ai + j]`: an index computed from slot values by arithmetic that
+        # cannot fault reads no memory either. `(op T a b)`.
+        result = true
+        n.into:
+          if n.hasMore: skip n                    # the type
+          while n.hasMore:
+            if not spine(n, deps): result = false
       else:
         skip n
         result = false
@@ -259,6 +278,11 @@ proc writtenRoot(c: Cursor): SymId =
 # ---- context --------------------------------------------------------------
 
 type
+  FieldStore = object
+    ## A pending `(asgn (dot … (dot x f0) … fn) v)`: `path` is `f0 … fn`.
+    pos: int
+    path: seq[SymId]
+
   Context = object
     orig: ptr TokenBuf
     copyOf: Tracker[SymId, SymId]      ## y -> x: y currently aliases x
@@ -292,12 +316,21 @@ type
     asgnTargets: Table[SymId, int]     ## of those, the plain `(asgn sym …)` targets
     substCount: Table[SymId, int]      ## uses we rewrote away per sym
     substPos: HashSet[int]             ## positions of the reads rewritten away
+    nonFoldSplices: Table[SymId, seq[int]]  ## address binding -> the reads it was
+                                       ## spliced into WITHOUT a `deref` to fold
+                                       ## (`deleteDeadLocals` takes them back when
+                                       ## the binding survives)
     addedReads: Table[SymId, int]      ## reads a rewrite introduced: `y` → `x` adds one to `x`
     writeSites: Table[SymId, seq[int]] ## pure (leaf/symbol RHS) write positions
     names: Table[SymId, string]        ## sym -> its textual name (for synthesis)
     delCandidates: Table[SymId, int]   ## deletable local binding -> its decl pos
     scopeDecls: seq[seq[SymId]]        ## locals declared at each open `(scope)`
     closedLocals: HashSet[SymId]       ## locals of every `(scope)` already left
+    fieldStores: Table[SymId, seq[FieldStore]]
+                                       ## x -> pure `(asgn (dot x …) v)` stores
+                                       ## nothing has read yet (straight-line
+                                       ## only, see `forgetFieldStores`)
+    deadFieldStores: seq[int]          ## positions of the overwritten ones
     patchset: Patchset
     synth: seq[TokenBuf]
 
@@ -319,12 +352,15 @@ proc createContext(orig: ptr TokenBuf; m: ptr MainModule = nil): Context =
           asgnTargets: initTable[SymId, int](),
           substCount: initTable[SymId, int](),
           substPos: initHashSet[int](),
+          nonFoldSplices: initTable[SymId, seq[int]](),
           addedReads: initTable[SymId, int](),
           writeSites: initTable[SymId, seq[int]](),
           names: initTable[SymId, string](),
           delCandidates: initTable[SymId, int](),
           scopeDecls: @[newSeq[SymId]()],
           closedLocals: initHashSet[SymId](),
+          fieldStores: initTable[SymId, seq[FieldStore]](),
+          deadFieldStores: @[],
           patchset: initPatchset(orig),
           synth: @[])
 
@@ -365,7 +401,7 @@ proc invalidate(c: var Context; s: SymId) =
   for k in toClear:
     c.addrOf[k] = 0
 
-proc isEligible(c: Context; s: SymId): bool {.inline.} =
+func isEligible(c: Context; s: SymId): bool {.inline.} =
   ## A local can participate in copy prop when nothing can mutate it behind the
   ## pass's back: either its address is never taken (only direct assignments —
   ## which `trAsgn` sees — change it), or it is `stableAT` — its address is
@@ -389,6 +425,36 @@ proc keepsScaledAddress(c: Context; dest: SymId; src: Cursor): bool =
   if not indexesVariably(child0(src)): return
   let t = navigateToObjectBody(c.m[], c.pointees.getOrDefault(dest))
   result = t.kind == TagLit and t.typeKind in {ObjectT, UnionT, ArrayT}
+
+proc isAffineValue(c: Cursor; deps: var seq[SymId]): bool =
+  ## `(add T x y)` / `(sub T x y)` / `(mul T x y)` over symbols and integer
+  ## literals, nested: an index like `ai + j`. Its value depends on slot values
+  ## alone and evaluating it cannot fault.
+  proc walk(n: var Cursor; deps: var seq[SymId]): bool =
+    case n.kind
+    of Symbol:
+      deps.add symId(n)
+      skip n
+      result = true
+    of IntLit, UIntLit:
+      skip n
+      result = true
+    of TagLit:
+      if n.exprKind in {AddC, SubC, MulC}:
+        result = true
+        n.into:
+          if n.hasMore: skip n                    # the type
+          while n.hasMore:
+            if not walk(n, deps): result = false
+      else:
+        skip n
+        result = false
+    else:
+      inc n
+      result = false
+  if c.kind != TagLit: return false
+  var n = c
+  result = walk(n, deps)
 
 proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
   ## Record that `dest` now holds `src`'s value. A leaf literal is snapshotted
@@ -421,7 +487,9 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
     # into `(deref p)` re-forms `(deref (haddr LVAL))`, which the rewrite
     # engine's `deref_addr` rule then folds back to the plain lvalue.
     var deps: seq[SymId] = @[]
-    if isStableAddrExpr(src, deps) and not keepsScaledAddress(c, dest, src):
+    if (isStableAddrExpr(src, deps) and not keepsScaledAddress(c, dest, src)) or
+        (c.useCount.getOrDefault(dest) - c.asgnTargets.getOrDefault(dest) == 1 and
+         isAffineValue(src, deps)):
       var ok = true
       for d in deps:
         if not c.isEligible(d):
@@ -436,23 +504,125 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
         # was taken before splicing — never delete their decls.
         for d in deps: c.pinned.incl d
 
+# ---- overwritten field stores ---------------------------------------------
+
+proc forgetFieldStores(c: var Context) {.inline.} =
+  ## Control flow, or a read that may reach any storage: every pending field
+  ## store may be observed, so none of them may be deleted later.
+  c.fieldStores.clear()
+
+proc forgetFieldStoreReads(c: var Context; n: Cursor) =
+  ## `n` is evaluated: a pending store to a symbol it names may be read by it.
+  ## Field selectors are symbols too; forgetting on them is merely conservative.
+  if c.fieldStores.len == 0: return
+  case n.kind
+  of Symbol:
+    c.fieldStores.del symId(n)
+  of TagLit:
+    if n.exprKind in {CallC, InstrC, DerefC, PatC}:
+      forgetFieldStores c
+    else:
+      var it = n
+      it.loopInto:
+        forgetFieldStoreReads(c, it)
+        skip it
+  else:
+    discard
+
+proc fieldStorePath(lhs: Cursor; root: var SymId; path: var seq[SymId]): bool =
+  ## `(dot (dot x f0) f1)` → `x`, `@[f0, f1]`. Only a pure `dot` spine over a
+  ## symbol: an index or a deref in the target is not a field of `x`'s own slot.
+  var n = lhs
+  path.setLen 0
+  while n.kind == TagLit and n.exprKind == DotC:
+    inc n
+    var field = n
+    skip field
+    if field.kind != Symbol: return false
+    path.add symId(field)
+  if n.kind != Symbol or path.len == 0: return false
+  root = symId(n)
+  for i in 0 ..< path.len div 2:
+    swap path[i], path[path.len - 1 - i]
+  result = true
+
+proc writesPath(rhs: Cursor; path: seq[SymId]; i: int): bool =
+  ## Does storing `rhs` to the whole object write the field at `path[i..]`?
+  ## A whole value does; an `oconstr` writes exactly the fields it names
+  ## (total for an object, the active member only for a `union`).
+  if i >= path.len: return true
+  if rhs.kind != TagLit or rhs.exprKind != OconstrC: return true
+  result = false
+  var n = rhs
+  n.into:
+    if n.hasMore: skip n                 # type
+    while n.hasMore:
+      if not result and n.kind == TagLit and n.substructureKind == KvU:
+        let field = child0(n)
+        if field.kind == Symbol and symId(field) == path[i]:
+          var value = field
+          skip value
+          result = writesPath(value, path, i + 1)
+      skip n
+
+func startsWith(path, prefix: seq[SymId]): bool =
+  result = prefix.len <= path.len
+  if result:
+    for i in 0 ..< prefix.len:
+      if path[i] != prefix[i]: return false
+
+proc trackFieldStores(c: var Context; lhs, rhs: Cursor; asgnPos: int) =
+  ## The `(asgn lhs rhs)` at `asgnPos`: `rhs` is read before `lhs` is written.
+  forgetFieldStoreReads(c, rhs)
+  var root = SymId(0)
+  var path: seq[SymId] = @[]
+  if lhs.kind == Symbol:
+    let x = symId(lhs)
+    let pending = c.fieldStores.getOrDefault(x)
+    for st in pending:
+      if writesPath(rhs, st.path, 0): c.deadFieldStores.add st.pos
+    c.fieldStores.del x
+  elif fieldStorePath(lhs, root, path):
+    let pending = c.fieldStores.getOrDefault(root)
+    if pending.len > 0:
+      var kept: seq[FieldStore] = @[]
+      for st in pending:
+        if st.path.startsWith(path): c.deadFieldStores.add st.pos
+        else: kept.add st
+      c.fieldStores[root] = kept
+    if isPureValueExpr(rhs):
+      c.fieldStores.mgetOrPut(root, @[]).add FieldStore(pos: asgnPos, path: path)
+  else:
+    forgetFieldStoreReads(c, lhs)
+
 # ---- branch-state forwarding (same surface as cse.nim) --------------------
 
+# Pending field stores are not branch-aware: a store in one arm must never
+# meet an overwrite in a sibling arm, so every branch edge forgets them all.
+# `landLabel` does not: a join observes nothing (see `tr`).
+
 proc openBranches(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openBranches(); c.litOf.openBranches(); c.addrOf.openBranches()
 proc openBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openBranch(); c.litOf.openBranch(); c.addrOf.openBranch()
 proc openFinalBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.openFinalBranch(); c.litOf.openFinalBranch(); c.addrOf.openFinalBranch()
 proc closeBranch(c: var Context) =
+  forgetFieldStores c
   c.copyOf.closeBranch(); c.litOf.closeBranch(); c.addrOf.closeBranch()
 proc closeBranches(c: var Context) =
+  forgetFieldStores c
   c.copyOf.closeBranches(); c.litOf.closeBranches(); c.addrOf.closeBranches()
 proc gotoLabel(c: var Context; L: LabelId) =
+  forgetFieldStores c
   c.copyOf.gotoLabel L; c.litOf.gotoLabel L; c.addrOf.gotoLabel L
 proc landLabel(c: var Context; L: LabelId) =
   c.copyOf.landLabel L; c.litOf.landLabel L; c.addrOf.landLabel L
 proc clearAll(c: var Context) =
+  forgetFieldStores c
   c.copyOf.clearAll(); c.litOf.clearAll(); c.addrOf.clearAll()
 
 # ---- substitution synthesis -----------------------------------------------
@@ -494,6 +664,9 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
     substituteLit(c, n, lp - 1)
   elif ap != 0:
     if derefBase or c.loopDepth <= c.addrDepth.getOrDefault(ap - 1):
+      if not derefBase:
+        let holder = if c.addrOf[s] != 0: s else: root
+        c.nonFoldSplices.mgetOrPut(holder, @[]).add cursorToPosition(c.orig[], n)
       substituteLit(c, n, ap - 1)   # splices the whole `(haddr …)` subtree
     # Otherwise the use stays as it is. Falling through to the symbol copy
     # would rename it to the snapshot's own binding — a read `useCount` never
@@ -501,7 +674,7 @@ proc trySubstitute(c: var Context; n: Cursor; derefBase = false) =
   elif root != s:
     substituteSym(c, n, root)
 
-proc enterScope(c: var Context) {.inline.} =
+func enterScope(c: var Context) {.inline.} =
   c.scopeDecls.add @[]
 
 proc leaveScope(c: var Context) =
@@ -665,6 +838,10 @@ proc trAsgn(c: var Context; n: var Cursor) =
     if n.hasMore:
       rhs = n; haveRhs = true; skip n
     while n.hasMore: skip n
+  if haveLhs and haveRhs:
+    trackFieldStores(c, lhs, rhs, asgnPos)
+  else:
+    forgetFieldStores c
   if haveRhs:
     var r = rhs
     trExpr(c, r)                         # propagate inside the value
@@ -841,8 +1018,16 @@ proc tr(c: var Context; n: var Cursor) =
   if not n.hasMore: return
   case n.kind
   of TagLit:
+    # Pending field stores only cross straight-line `var`/`asgn` code. A `lab`
+    # is a join, not a branch: every path from the store still runs on to
+    # whatever follows it, so landing on one observes nothing.
+    let straight = n.stmtKind in {VarS, GvarS, TvarS, ConstS, AsgnS, StmtsS,
+                                  ScopeS, LabS}
+    if not straight: forgetFieldStores c
     case n.stmtKind
-    of VarS, GvarS, TvarS, ConstS: trVar(c, n)
+    of VarS, GvarS, TvarS, ConstS:
+      forgetFieldStoreReads(c, n)
+      trVar(c, n)
     of AsgnS:                      trAsgn(c, n)
     of CallS:                      trCallStmt(c, n)
     of IfS:                        trIf(c, n)
@@ -862,6 +1047,7 @@ proc tr(c: var Context; n: var Cursor) =
         tr(c, n)
     else:
       trExpr(c, n)
+    if not straight: forgetFieldStores c
   else:
     inc n
 
@@ -1230,7 +1416,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
   else:
     inc n
 
-proc computeStableAT(c: var Context; sc: StabScan) =
+func computeStableAT(c: var Context; sc: StabScan) =
   if sc.hasInstr: return
   for s in c.addrTaken:
     if s notin c.localDefs: continue
@@ -1243,7 +1429,7 @@ proc computeStableAT(c: var Context; sc: StabScan) =
           if p in sc.storeLhsSyms: why.add " derived-storeLhs:" & c.names.getOrDefault(p)
           if p in sc.valueEscaped: why.add " derived-valEsc:" & c.names.getOrDefault(p)
           if p in c.addrTaken: why.add " derived-addrTaken:" & c.names.getOrDefault(p)
-      echo "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
+      debugEcho "stabDbg ", c.names.getOrDefault(s), (if why.len == 0: " STABLE" else: why)
     if s in c.writtenEver or s in sc.addrTainted: continue
     var ok = true
     for p, origins in sc.derived:
@@ -1313,6 +1499,10 @@ proc deleteDeadLocals(c: var Context) =
   var deleted = initHashSet[SymId]()
   var work: seq[SymId] = @[]
   for s in c.delCandidates.keys: work.add s
+  let deadStores = move c.deadFieldStores
+  for pos in deadStores:
+    c.patchset.addDelete(pos)
+    dropValueReads(c, pos, removed, work)
   while work.len > 0:
     let s = work.pop()
     if s in deleted or s in c.pinned: continue   # pinned: an address snapshot's spliced copies read it
@@ -1330,6 +1520,20 @@ proc deleteDeadLocals(c: var Context) =
     for pos in sites:
       c.patchset.addDelete(pos)
       dropValueReads(c, pos, removed, work)
+  # A splice that does not fold re-evaluates the address where the binding
+  # was a register read. It pays only when it lets the binding go: one that
+  # survives keeps its register AND recomputes the address at every spliced
+  # read. The vectorizer's running pointers are such bindings — the overlap
+  # test reads them before the loop bumps them — and splicing there turned a
+  # pointer compare back into four address computations per loop entry.
+  # The reads of the address's own operands the splice added stay counted
+  # (`addedReads`), which can only keep a symbol alive that is now unread —
+  # never delete one that is read.
+  for holder, positions in c.nonFoldSplices.pairs:
+    if holder notin deleted:
+      for pos in positions:
+        c.patchset.dropSubst(pos)
+        c.substPos.excl pos
 
 proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
                   summaries: ptr FunctionSummaryTable = nil;
@@ -1462,6 +1666,79 @@ when isMainModule:
       "(call use.0.M y.0.M))",
       "(stmts (var :x.0.M . . (call f.0.M)) " &
       "(call side.0.M) (call use.0.M x.0.M))")
+
+  block field_store_overwritten_by_whole_object:
+    # #3466: `x.a = 5; x = Obj(a: 40, b: 2)` — the field store is dead even
+    # for a global/addr-taken `x`; the read through `addr x` comes after.
+    chk(
+      "(stmts (asgn (dot x.0.M a.0.M 0) (conv (u 64) 0)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))",
+      "(stmts " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_overwritten_by_same_field:
+    chk(
+      "(stmts (asgn (dot (dot x.0.M a.0.M 0) c.0.M 0) 1) " &
+      "(asgn (dot x.0.M a.0.M 0) y.0.M) (call use.0.M (haddr x.0.M)))",
+      "(stmts (asgn (dot x.0.M a.0.M 0) y.0.M) (call use.0.M (haddr x.0.M)))")
+
+  block field_store_across_label:
+    # The inliner's `returnLabel` sits between the two stores (`$int`).
+    chk(
+      "(stmts (scope (asgn (dot x.0.M a.0.M 0) 5) (lab :L.0.M)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))",
+      "(stmts (scope (lab :L.0.M)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
+
+  block field_store_read_before_overwrite:
+    # The new value reads the stored field.
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M (dot x.0.M a.0.M 0)) (kv b.0.M 2))))")
+
+  block field_store_call_in_between:
+    # A call may read a global/addr-taken `x`.
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) (call side.0.M) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
+
+  block field_store_deref_in_between:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn y.0.M (deref p.0.M)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
+
+  block field_store_across_control_flow:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(if (elif c.0.M (stmts (asgn y.0.M 1)))) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
+
+  block field_store_in_sibling_arm:
+    # The then-arm's store never meets the else-arm's overwrite.
+    assertUnchanged(
+      "(stmts (ite c.0.M (stmts (asgn (dot x.0.M a.0.M 0) 5)) " &
+      "(stmts (asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_in_sibling_case_arm:
+    assertUnchanged(
+      "(stmts (case c.0.M (of (ranges 1) (stmts (asgn (dot x.0.M a.0.M 0) 5))) " &
+      "(else (stmts (asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2)))))) " &
+      "(call use.0.M (haddr x.0.M)))")
+
+  block field_store_union_member_not_written:
+    # A union constructor writes only its active member: `a` survives.
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) 5) " &
+      "(asgn x.0.M (oconstr U.0.M (kv b.0.M 2))))")
+
+  block field_store_impure_value_kept:
+    assertUnchanged(
+      "(stmts (asgn (dot x.0.M a.0.M 0) (call f.0.M)) " &
+      "(asgn x.0.M (oconstr Obj.0.M (kv a.0.M 40) (kv b.0.M 2))))")
 
   block dead_store_unused_pure_binding:
     # var t = 5 with t never used → dead store, deleted.
@@ -1601,16 +1878,13 @@ when isMainModule:
     # `induction_variables` hoists) is not spliced back into it — neither
     # directly nor through a copy, which must not be renamed to `p` either:
     # `p`'s decl is only deletable while its reads are all spliced away.
-    # (`y`'s initializer sits at `p`'s own depth and does get the address.)
-    chk(
+    # `y`'s initializer sits at `p`'s own depth, but `p` survives (the loop
+    # reads it), so splicing the address there would compute it twice: the
+    # splice is taken back and `y` stays a copy of `p`.
+    assertUnchanged(
       "(stmts (var :st.0.M . . (call f.0.M)) " &
       "(var :p.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
       "(var :y.0.M . (ptr (i 64)) p.0.M) " &
-      "(loop (stmts (call use.0.M y.0.M) (call use.0.M p.0.M)) " &
-      "(continue c.0.M)))",
-      "(stmts (var :st.0.M . . (call f.0.M)) " &
-      "(var :p.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
-      "(var :y.0.M . (ptr (i 64)) (haddr (dot (deref st.0.M) tags.0.M 0))) " &
       "(loop (stmts (call use.0.M y.0.M) (call use.0.M p.0.M)) " &
       "(continue c.0.M)))")
 
@@ -1642,6 +1916,46 @@ when isMainModule:
       "(asgn (deref p.0.M) 1))",
       "(stmts (var :q.0.M . . (call f.0.M)) " &
       "(asgn (deref (haddr (deref q.0.M))) 1))")
+
+  block addr_snapshot_affine_index:
+    # `a[ai + j]` through the inlined accessor: an index computed from slot
+    # values by `add` is as stable as a bare symbol, so the pointer temp folds.
+    chk(
+      "(stmts (var :a.0.M . . (call f.0.M)) " &
+      "(var :ai.0.M . (i 64) (call g.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :p.0.M . (ptr (f 64)) " &
+      "(haddr (pat (dot a.0.M data.0.M 0) (add (i 64) ai.0.M j.0.M)))) " &
+      "(call use.0.M (deref p.0.M)))",
+      "(stmts (var :a.0.M . . (call f.0.M)) " &
+      "(var :ai.0.M . (i 64) (call g.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(call use.0.M (deref " &
+      "(haddr (pat (dot a.0.M data.0.M 0) (add (i 64) ai.0.M j.0.M))))))")
+
+  block affine_value_single_use_forwarded:
+    # The index parameter of an inlined `[]=`: bound to a temp because the
+    # body writes through a pointer, read once. Forwarding it is what lets
+    # `induction_variables` see `ai + j` on the store as well as on the load.
+    chk(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1))",
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(asgn (pat p.0.M (add (i 64) ai.0.M j.0.M)) 1))")
+
+  block affine_value_two_uses_kept:
+    # Read twice: forwarding would compute the sum twice.
+    assertUnchanged(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block affine_value_operand_write_blocks:
+    # An operand changes between the binding and the use.
+    assertUnchanged(
+      "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
+      "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
+      "(asgn j.0.M (call g.0.M)) " &
+      "(asgn (pat p.0.M i.0.M) 1))")
 
   block inlined_callee_with_early_returns:
     # This is the miscompile the literal snapshots were disabled for. An inlined callee

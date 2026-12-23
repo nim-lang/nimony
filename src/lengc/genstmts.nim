@@ -482,14 +482,16 @@ proc genKeepOverflow(c: var GeneratedCode; n: var Cursor) =
         n.into:  # (i bits) | (u bits)
           if n.kind == IntLit:
             let bits = intVal(n)
-            if bits == 64 or (bits == -1 and c.bits == 64):
+            if prefix == "__builtin_":
+              # The type-generic builtin stores through a pointer to the
+              # destination's own type and reports an overflow of that type.
+              # The width-specific ones take `int*`/`long*`/`long long*`, and
+              # which of those `NI32`/`NI64` is depends on the C library
+              # (`int32_t` is `long` on newlib, `int64_t` is `long` on LP64).
+              gcc = prefix & opName
+            elif bits == 64 or (bits == -1 and c.bits == 64):
               gcc.add "ll"
               isLongLong = true
-            elif (bits == 8 or bits == 16) and prefix == "__builtin_":
-              # `__builtin_[su]add_overflow` stores an `int` through its
-              # pointer; the type-generic builtin stores the narrow type and
-              # reports an overflow of that type
-              gcc = prefix & opName
             inc n
           else:
             error c.m, "expected integer literal but got: ", n

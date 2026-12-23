@@ -80,7 +80,7 @@ proc isPassive*(c: var Context; s: SymId): bool =
   return false
 
 proc passiveProcHook(c: var Context; s: SymId): bool =
-  ## `Hooks.isPassiveProc`: only ProcY symbols can carry `{.passive.}`.
+  ## `Hooks.isPassiveProc`: a `{.passive.}` routine that is not an iterator.
   isProc(c, s) and isPassive(c, s)
 
 proc passiveCallHook(c: var Context; n: Cursor): bool =
@@ -310,7 +310,12 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
     let sym = n.symId
     # A method has to be dispatched, and its vtable slot holds the `init`
     # wrapper, not the state proc; the wrapper allocates the frame itself.
-    let isMethod = c.typeCache.getType(n, {SkipAliases}).typeKind == MethodT
+    let calleeKind = c.typeCache.getType(n, {SkipAliases}).typeKind
+    let isMethod = calleeKind == MethodT
+    # A variable of a `.passive` proc type holds that wrapper, which allocates
+    # the frame itself, like a method's.
+    let isValue = calleeKind == ProctypeT
+    let callee = n
     inc n, SkipName    # the fn symbol, re-emitted below
     # Create a child coroutine and return it as a Continuation without
     # yielding. The callee's frame is heap-allocated via allocFrame.
@@ -318,11 +323,14 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
       if isMethod:
         publishWrapperSignature(sym, c.thisModuleSuffix)
         dest.addSymUse coroWrapperProc(c, sym), info
+      elif isValue:
+        var v = callee
+        coroTr(c, dest, v) # a parameter or local may live in the frame
       else:
         dest.addSymUse sym, info
       while n.hasMore:
         coroTr(c, dest, n)
-      if not isMethod:
+      if not isMethod and not isValue:
         emitAllocFrame(c, dest, sym, info)
       # Pass StopContinuation as the caller so the child doesn't
       # resume anyone on finish.
@@ -426,7 +434,7 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # (lambdalifting.nim) consumers point their `trCoroutine` hook at it.
 # ---------------------------------------------------------------------
 
-proc passiveHooks(): Hooks =
+func passiveHooks(): Hooks =
   Hooks(
     isPassiveProc: passiveProcHook,
     isPassiveCall: passiveCallHook,
@@ -455,6 +463,8 @@ proc transformToCps*(pass: var Pass) =
       var buf = createTokenBuf(16)
       buf.copyTree pass.dest.cursorAt(start)
       publishSignature buf, sym, 0
+    for i in 0..<c.loweredTypeDecls.len:
+      programs.publish(c.loweredTypeDecls[i].sym, move c.loweredTypeDecls[i].decl)
     c.coroTypes.add pass.dest # concat coroTypes and other statements
     c.coroTypes.addParRi() # close the root; its source ParRi may be elided
   swap c.coroTypes, pass.dest

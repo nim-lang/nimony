@@ -20,10 +20,10 @@ type
     of kRet:
       retVal: int
 
-proc mkBin(op: string): Instr =
+func mkBin(op: string): Instr =
   Instr(label: "", kind: kBin, binOp: op)
 
-proc mkSext(op: string): Instr =
+func mkSext(op: string): Instr =
   Instr(label: "l", kind: kSext, castOp: op)
 
 let a = mkBin("add")

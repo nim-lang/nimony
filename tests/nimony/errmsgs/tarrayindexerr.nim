@@ -10,3 +10,6 @@ type
   Holey = enum
     h1 = 1, h5 = 5
 var d: array[Holey, int]
+
+# A type class has no size (nimony-bugs-llms#750):
+var e: array[sizeof(object), int]

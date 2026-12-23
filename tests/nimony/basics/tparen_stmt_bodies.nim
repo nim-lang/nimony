@@ -4,15 +4,15 @@
 # operand to a temp, so it lowers to several statements.
 import std/syncio
 
-proc f(x: int): int = x + 1
-proc g(x: int): int = x * 2
+func f(x: int): int = x + 1
+func g(x: int): int = x * 2
 
-proc branches(k: int): int =
+func branches(k: int): int =
   var r = 0
   (if k == 0: r = f(g(k + 10)) elif k == 1: r = f(g(k + 20)) else: r = f(g(k + 30)))
   r
 
-proc cases(k: int): int =
+func cases(k: int): int =
   var r = 0
   (case k
    of 0: r = f(g(k + 1))
@@ -75,11 +75,11 @@ twice(inc(t, f(g(t))))
 echo t
 
 # a lambda with a one-line body inside a parenthesised statement list
-let absOf = (discard 0; proc (x: int): int = (if x > 0: x else: -x))
+let absOf = (discard 0; func (x: int): int = (if x > 0: x else: -x))
 echo absOf(-3)
 
 # `defer` and a pragma block with a one-line body
-proc deferred(t: var int) =
+func deferred(t: var int) =
   (discard 0; defer: t = f(g(t + 1)))
   t = 5
 total = 0

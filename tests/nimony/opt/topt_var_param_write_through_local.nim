@@ -11,13 +11,13 @@
 
 import std/syncio
 
-proc bump(value: var int) {.noinline.} = inc value
+func bump(value: var int) {.noinline.} = inc value
 
 type
   Obj = object
     a, b: int
 
-proc bumpField(o: var Obj) {.noinline.} = inc o.b
+func bumpField(o: var Obj) {.noinline.} = inc o.b
 
 proc main() =
   var value = 1

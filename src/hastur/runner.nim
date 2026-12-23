@@ -57,6 +57,19 @@ proc testValgrind*(c: var TestCounters; file: string; overwrite: bool; cat: Cate
 
 # ---- one test ------------------------------------------------------------
 
+proc checkOutput*(c: var TestCounters; file, spec, output: string; exitCode: int; overwrite: bool) =
+  ## Compares a test program's run with its `.output` or `.exitcode` file. A
+  ## `.exitcode` may start with the line `exitcode: N`, the status the program
+  ## must exit with; without it any non-zero status passes.
+  let expected = readFile(spec).strip
+  var got = output.strip
+  if expected.startsWith("exitcode:"):
+    got = "exitcode: " & $exitCode & (if got.len > 0: "\n" & got else: "")
+  if expected != got:
+    if overwrite:
+      writeFile(spec, if expected.startsWith("exitcode:"): got & "\n" else: output)
+    failure c, file, expected, got
+
 proc testFile*(c: var TestCounters; file: string; overwrite: bool; cat: Category; forward: string) =
   #echo "TESTING ", file
   let failuresBefore = c.failures
@@ -107,12 +120,7 @@ proc testFile*(c: var TestCounters; file: string; overwrite: bool; cat: Category
           readFile(file.changeFileExt(".exitcode")).strip,
           "exitcode 0\n" & testProgramOutput
       if output.fileExists():
-        let outputSpec = readFile(output).strip
-        let success = outputSpec == testProgramOutput.strip
-        if not success:
-          if overwrite:
-            writeFile(output, testProgramOutput)
-          failure c, file, outputSpec, testProgramOutput
+        checkOutput c, file, output, testProgramOutput, testProgramExitCode, overwrite
       elif testProgramExitCode == 0 and testProgramOutput.strip.len > 0 and
            (joinable(file, cat) or (overwrite and cat == Bench)):
         # A joined member's share of the group's output is its `.output` file,
@@ -238,7 +246,7 @@ proc testDir*(c: var TestCounters; dir: string; overwrite: bool; cat: Category; 
         files.add x.path
   sort files
   if cat in {Compat, Basics}:
-    removeDir "nimcache"
+    removeDir nimcacheDir
   if joined:
     joinedTest c, dir, members, overwrite, forward
   if parallelJobs > 1 and canRunParallel(cat):
@@ -251,7 +259,7 @@ proc testDir*(c: var TestCounters; dir: string; overwrite: bool; cat: Category; 
     for f in items files:
       testFile c, f, overwrite, cat, forward
   if cat in {Compat, Basics}:
-    removeDir "nimcache"
+    removeDir nimcacheDir
 
 proc test*(t: string; overwrite: bool; cat: Category; forward: string) =
   var c = TestCounters(total: 0, failures: 0)

@@ -42,13 +42,13 @@ proc `+`*(x, y: int): int {.magic: "AddI".}
 template foobar() =
   break # allowed in a template
 
-proc foo(x: int; y: string): int =
+func foo(x: int; y: string): int =
   var x = "abc"
   result = 4
   x = "34"
 
-proc overloaded() =
-  let someInt = `+`(23, 90)
+func overloaded() =
+  let someInt {.used.} = `+`(23, 90)
   discard foo(34+56, "xyz")
 
 type

@@ -1,6 +1,6 @@
 import std/[assertions]
 
-proc testnotin(s: string): bool =
+func testnotin(s: string): bool =
   for c in items s:
     if c notin {'A'..'Z', 'a'..'z'}:
       return false
@@ -39,6 +39,26 @@ assert guten == """
 
 let s: int64 = 12
 let m: int64 = 23"""
+
+# `inc`, `dec`, `incl`, `excl` statements render as commands
+var counter = 0
+var chars: set[char] = {}
+let incDec = astToStr:
+  if counter > 0:
+    inc counter
+    dec counter
+    incl chars, 'a'
+    excl chars, 'a'
+
+assert incDec == """
+
+if 0 < counter:
+  inc counter
+  dec counter
+  incl chars, 'a'
+  excl chars, 'a'"""
+assert astToStr(inc counter) == "inc counter"
+assert astToStr(inc(counter, 2)) == "inc counter, 2"
 
 assert not compiles(3 + "1" + 4)
 assert compiles(3 + 4)
@@ -90,7 +110,7 @@ block: # add(var string, openArray[char])
   var b0 = "foobar"
   a0.add b0.toOpenArray(1,3)
   assert a0 == "hioob"
-  proc fn(c: openArray[char]): string =
+  func fn(c: openArray[char]): string =
     result = ""
     result.add c
   assert fn("def") == "def"

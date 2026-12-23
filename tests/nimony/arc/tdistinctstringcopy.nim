@@ -10,7 +10,7 @@ type
   Holder = object
     items: seq[Comp]
 
-proc heapStr(prefix: string; n: int): Comp =
+func heapStr(prefix: string; n: int): Comp =
   # Force a heap-allocated string (no literal sharing).
   var s = ""
   var i = 0
@@ -19,7 +19,7 @@ proc heapStr(prefix: string; n: int): Comp =
     inc i
   Comp(s)
 
-proc names(h: Holder): seq[string] =
+func names(h: Holder): seq[string] =
   result = @[]
   var i = 0
   while i < h.items.len:
@@ -30,7 +30,7 @@ proc consume(h: Holder) =
   let n = names(h)
   echo "consume sees ", n.len, " names"
 
-proc render(h: Holder): string =
+func render(h: Holder): string =
   result = ""
   var i = 0
   while i < h.items.len:
@@ -41,3 +41,14 @@ let root = Holder(items: @[heapStr("alpha", 4), heapStr("beta", 4)])
 echo "before: ", render(root)
 consume(root)
 echo "after:  ", render(root)
+
+# bug #440: a `distinct` of an inheritable object is no class of the hierarchy:
+# its hooks call the base's `=destroy` method statically.
+type
+  Base = object of RootObj
+    x: int
+  DD = distinct Base
+proc distinctOfClass =
+  let d = DD(Base(x: 1))
+  echo Base(d).x
+distinctOfClass()

@@ -51,7 +51,7 @@ Command:
   dl file1.x.nif ...        compute the global live set (one .live.nif per module)
   de file.x.nif file.live.nif
                             emit one module's live code as .c.nif
-  opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] [--vectorize[:sse]] in.nif [out.nif]
+  opt [--outdir:DIR] [--verify] [--stats] [--cpu:NAME] [--vectorize[:sse|:avx2]] in.nif [out.nif]
                             optimize NIFC modules (in place without out.nif)
   pat [--from:NIF] [--keep] [--shoggoth] file.nim [substr]
                             compile a .nim file and print its NIFC procs
@@ -60,7 +60,7 @@ Options:
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
   --os:NAME                 target operating system (default: the host's)
   --outdir:DIR              (d, dl, de) write the outputs to DIR
-  --stdcache:DIR            (c) where the stdlib's semchecked modules are
+  --stdcachedir:DIR         (c) where the stdlib's semchecked modules are
   --isMain                  mark the file as the main module
   --check                   (c) stop once the lowering has reported its errors;
                             writes <module>.chk.nif instead of <module>.x.nif
@@ -115,7 +115,7 @@ proc hexerMain() =
         isWindows = normalize(val) == "windows"
       of "outdir":
         outdir = val
-      of "stdcache":
+      of "stdcachedir":
         # the stdlib's `.s.nif` are there, not next to the input (`deps.nim`)
         prog.stdDir = val
       of "ismain":
@@ -180,14 +180,23 @@ proc optimizeMain(args: seq[string]) =
   var outdir = ""
   var verify = false
   var stats = false
-  var target = Target(mem: MemOpts(intrinsics: true))
+  var target = Target(mem: MemOpts(intrinsics: true), intBits: sizeof(int) * 8)
   for a in args:
     if a.startsWith("--outdir:"): outdir = a["--outdir:".len .. ^1]
     elif a == "--verify": verify = true
     elif a == "--stats": stats = true
     elif a.startsWith("--cpu:"): target.scaledIndex = hasScaledIndex(a["--cpu:".len .. ^1])
+    elif a.startsWith("--bits:"):
+      # what `(i -1)` means: the machine int width
+      case a["--bits:".len .. ^1]
+      of "64": target.intBits = 64
+      of "32": target.intBits = 32
+      of "16": target.intBits = 16
+      else: quit "invalid value for --bits"
+
     elif a == "--vectorize": target.vecMode = vecNeon
     elif a == "--vectorize:sse": target.vecMode = vecSse
+    elif a == "--vectorize:avx2": target.vecMode = vecAvx2
     elif a == "--no-mem-intrinsics": target.mem.intrinsics = false   # a back end without the zeroMemIns/copyMemIns rows
     elif a.startsWith("--merge-stores:"):
       # adjacent constant field stores -> one wider store; the value is the

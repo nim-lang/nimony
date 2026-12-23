@@ -7,7 +7,7 @@ proc sum(a: openArray[int]): int =
   result = 0
   for x in a: result += x
 
-proc grow(s: var seq[int]; val: int) =
+func grow(s: var seq[int]; val: int) =
   s.add val
 
 # A view that has died releases its borrow, so the source is mutable again:
@@ -63,7 +63,7 @@ proc testDisjoint =
 testDisjoint()
 
 # Strings and arrays go through their own converters:
-proc countChars(s: openArray[char]): int = s.len
+func countChars(s: openArray[char]): int = s.len
 
 proc testStringAndArray =
   var str = "hello"
@@ -84,7 +84,7 @@ var globalView: openArray[int]
 
 # Borrowing from a parameter and handing the view back is fine: the caller owns
 # the source and outlives the call.
-proc fromParam(s: seq[int]): openArray[int] =
+func fromParam(s: seq[int]): openArray[int] =
   result = toOpenArray(s)
 
 proc testFromParam =
@@ -149,9 +149,9 @@ type
     entries: seq[int]
     hits: int
 
-proc snapshot(r: Registry): seq[int] = r.entries
+func snapshot(r: Registry): seq[int] = r.entries
 
-proc record(r: var Registry; x: int) =
+func record(r: var Registry; x: int) =
   r.hits += x
   r.entries.add x
 
@@ -166,11 +166,11 @@ testOwnedCallResult()
 
 # A view of a temporary is fine for as long as the temporary lives: until the
 # end of the scope that evaluated it.
-proc freshSeq(base: int): seq[int] =
+func freshSeq(base: int): seq[int] =
   result = @[]
   for i in 0 ..< 4: result.add base + i
 
-proc testViewOfTemp =
+func testViewOfTemp =
   var g = toOpenArray(freshSeq(1))
   g = toOpenArray(freshSeq(10))
   let p = toOpenArray(freshSeq(20))
@@ -203,13 +203,13 @@ testCopiedViewAndReslice()
 
 # A view of a sibling field does not hold the location passed to a `sink`
 # parameter.
-proc consume(s: sink seq[int]): int = s.len
+func consume(s: sink seq[int]): int = s.len
 
 type
   Two = object
     a, b: seq[int]
 
-proc testSinkSiblingOfView =
+func testSinkSiblingOfView =
   var o = Two(a: @[7], b: @[8])
   let x = toOpenArray(o.a)
   assert consume(o.b) == 1

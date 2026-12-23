@@ -1,0 +1,83 @@
+(.nif27)
+(.indexat 3471             )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (gvar :M.0 .
+  (array
+   (array
+    (i 64)5)5).)
+(gvar :cube.0 . (array (array (array (array (i 32) 3) 2) 3) 2) .)
+(gvar :grid.0 . (array (array (i 32) 3) 4) .)
+(proc :shiftByLoad.0 (params (param :s0.0 . (i 64)) (param :s1.0 . (i 64))) (i 64) . (stmts (ret (shr (i 64) s0.0 (bitand (i 64) (conv (i 64) (at (at grid.0 s1.0) (bitand (i 64) (shr (i 64) s0.0 s1.0) 1))) 31)))))
+(proc :shiftByShift.0 (params (param :s0.0 . (i 64)) (param :s1.0 . (i 64))) (i 64) . (stmts (asgn s1.0 (shl (i 64) s0.0 (bitxor (i 64) s0.0 (shl (i 64) (bitor (i 64) s0.0 s0.0) (bitand (i 64) s1.0 1))))) (ret s1.0)))
+(proc :twoArgs.0 (params (param :a.0 . (i 64)) (param :b.0 . (i 64))) (i 64) (pragmas) (stmts (ret (sub (i 64) a.0 (mul (i 64) b.0 3)))))
+(proc :loadIntoArg.0 (params (param :p0.0 . (aptr (i 32))) (param :p1.0 . (aptr (i 32))) (param :p2.0 . (aptr (i 32))) (param :s.0 . (i 64))) (i 64) (pragmas)
+ (stmts (var :r.0 . (i 64) (call twoArgs.0 s.0 (conv (i 64) (at (at (at (at cube.0 s.0) (sub (i 64) 1 s.0)) s.0) (bitand (i 64) 1 1))))) (ret r.0)))
+(proc :lessThanLoad.0 (params (param :s.0 . (i 64))) (i 64) (pragmas)
+ (stmts (ret (add (i 64) (conv (i 64) (lt s.0 (conv (i 64) (at (at (at (at cube.0 s.0) (sub (i 64) 2 s.0)) s.0) (add (i 64) s.0 1))))) 4))))
+(proc :lowHalfAndAll.0 (params (param :s.0 . (i 64))) (i 64) (pragmas)
+ (stmts (var :r.0 . (i 64) s.0) (asgn r.0 (bitor (i 64) (conv (i 64) (cast (u 32) (mul (i 64) r.0 1))) r.0)) (ret r.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :r.0 .
+    (i 64)2)
+   (var :c.0 .
+    (i 64)3)
+   (asgn
+    (at
+     (at M.0 r.0)c.0)7)
+   (asgn
+    (at
+     (at M.0 1)4)9)
+   (asgn
+    (at
+     (at M.0 r.0)1)
+    (add
+     (i 64)
+     (at
+      (at M.0 r.0)c.0)1))
+(var :v.0 . (array (i 32) 2) .) (asgn (at v.0 0) 1) (asgn (at v.0 1) 2)
+(asgn (at (at (at (at cube.0 0) 0) 0) 0) 0)
+(asgn (at (at (at (at cube.0 0) 0) 0) 1) 1)
+(asgn (at (at (at (at cube.0 0) 0) 1) 0) 2)
+(asgn (at (at (at (at cube.0 0) 0) 1) 1) 3)
+(asgn (at (at (at (at cube.0 0) 1) 0) 0) 4)
+(asgn (at (at (at (at cube.0 0) 1) 0) 1) 5)
+(asgn (at (at (at (at cube.0 0) 1) 1) 0) 6)
+(asgn (at (at (at (at cube.0 0) 1) 1) 1) 7)
+(asgn (at (at (at (at cube.0 1) 0) 0) 0) 8)
+(asgn (at (at (at (at cube.0 1) 0) 0) 1) 9)
+(asgn (at (at (at (at cube.0 1) 0) 1) 0) 10)
+(asgn (at (at (at (at cube.0 1) 0) 1) 1) 11)
+(asgn (at (at (at (at cube.0 1) 1) 0) 0) 12)
+(asgn (at (at (at (at cube.0 1) 1) 0) 1) 13)
+(asgn (at (at (at (at cube.0 1) 1) 1) 0) 14)
+(asgn (at (at (at (at cube.0 1) 1) 1) 1) 15)
+(if (elif (neq (call loadIntoArg.0 (cast (aptr (i 32)) (addr (at v.0 0))) (cast (aptr (i 32)) (addr (at v.0 0))) (cast (aptr (i 32)) (addr (at v.0 0))) 1) -32) (stmts (call exit.0 7))))
+(if (elif (neq (call lessThanLoad.0 1) 4) (stmts (call exit.0 8))))
+(if (elif (neq (call lowHalfAndAll.0 30064771081) 30064771081) (stmts (call exit.0 9))))
+(asgn (at (at grid.0 1) 0) 3) (asgn (at (at grid.0 1) 1) 4)
+(if (elif (neq (call shiftByLoad.0 1024 1) 128) (stmts (call exit.0 3))))
+(if (elif (neq (call shiftByLoad.0 1026 1) 64) (stmts (call exit.0 5))))
+(if (elif (neq (call shiftByShift.0 3 3) 96) (stmts (call exit.0 4))))
+   (call exit.0
+    (conv (i 32) (add
+     (i 64)
+     (add
+      (i 64)
+      (at
+       (at M.0 r.0)c.0)
+      (at
+       (at M.0 1)4))
+     (at
+      (at M.0 r.0)1)))))))(.index)

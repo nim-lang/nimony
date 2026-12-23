@@ -18,7 +18,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / tinyhashes
 import ".." / lib / [nifindexes, symparser, treemangler]
-import passes
+import passes, closuretypes
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, decls, programs, typenav, renderer, builtintypes, typeprops, typekeys, vtables_frontend]
 from duplifier import constructsValue
@@ -208,10 +208,11 @@ proc genProctype(c: var Context; dest: var TokenBuf; typ: Cursor) =
   var n = typ
   dest.copyIntoKind ProctypeT, NoLineInfo:
     dest.addDotToken() # nilability tag
-    # params:
-    dest.takeTree n
-    # return type:
-    dest.takeTree n
+    # params and return type, a `.closure` proctype in them as the (fn, env)
+    # tuple the arguments are (#333):
+    for _ in 1..2:
+      dest.add loweredClosureType(n)
+      skip n
     # calling convention is always nimcall for now:
     dest.copyIntoKind PragmasU, NoLineInfo:
       dest.addParPair Nimcall, NoLineInfo
@@ -792,7 +793,7 @@ proc processMethods(c: var Context) =
         else:
           vt[].methods[idx] = fn
 
-proc registerClass(c: var Context; cls: SymId; inThisModule: bool) =
+func registerClass(c: var Context; cls: SymId; inThisModule: bool) =
   for i in 0 ..< c.classes.len:
     if c.classes[i][0] == cls:
       # inThisModule must be "sticky" so do not always overwrite this value:
@@ -909,13 +910,15 @@ proc emitVTables(c: var Context; dest: var TokenBuf) =
         dest.addParLe KvU, NoLineInfo
         dest.addSymUse pool.symId(DisplayField), NoLineInfo
         if displayName != SymId(0):
-          #dest.copyIntoKind AddrX, NoLineInfo:
-          # cast to pointer type to remove `const` modifier in C
+          # The display's ADDRESS, spelled out: a bare symbol means its value, and
+          # no backend may decay an array to a pointer. The cast turns the
+          # pointer-to-array into the field's `ptr u32` and, in C, drops `const`.
           copyIntoKind dest, CastX, NoLineInfo:
             copyIntoKind dest, PtrT, NoLineInfo:
               copyIntoKind dest, UT, NoLineInfo:
                 dest.addIntLit 32, NoLineInfo
-            dest.addSymUse displayName, NoLineInfo
+            copyIntoKind dest, AddrX, NoLineInfo:
+              dest.addSymUse displayName, NoLineInfo
         else:
           dest.addParPair NilX, NoLineInfo
         dest.addParRi() # KvU

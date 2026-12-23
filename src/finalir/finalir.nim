@@ -77,7 +77,7 @@ type
     hoistedConsts: TokenBuf ## the consts of routines and blocks, moved to
                             ## module level; see `toFinalIr`
 
-proc openScope(c: var Context) =
+func openScope(c: var Context) =
   c.typeCache.openScope()
 
 template emitKill(c: var Context; dest: var TokenBuf; info: NifLineInfo;
@@ -289,7 +289,7 @@ proc trAsgn(c: var Context; dest: var TokenBuf; n: var Cursor) =
     dest.addParRi(closeInfo)
     callIsOver(c, dest, callInfo)
 
-proc condIsComplex(n: Cursor): bool =
+func condIsComplex(n: Cursor): bool =
   ## A condition needs the two-target compiler (`Cx`) iff it contains a
   ## short-circuit `and`/`or`. A plain leaf (incl. a lone `not`) stays a single
   ## `ite` whose condition the tracker negates directly.

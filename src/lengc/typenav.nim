@@ -23,7 +23,7 @@ import ".." / "lib" / intrinsics             # the shared `{.instruction.}` row 
 export intrinsics   # `intrinsicOfCallee` returns an `IntrinsicOp`, so every
                     # importer needs the enum and the row table with it
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -68,7 +68,7 @@ proc intrinsicOfCallee*(m: var MainModule; callee: Cursor;
         skip p
     while n.hasMore: skip n
 
-proc cBuiltinFor*(op: IntrinsicOp; bits: int): string =
+func cBuiltinFor*(op: IntrinsicOp; bits: int): string =
   ## The C name a *portable* opcode lowers to: a GCC/clang builtin, or — for the
   ## one row whose spelling is the C compiler's target to choose — a prelude
   ## macro. Target-pinned rows have no portable C spelling by construction and
@@ -221,6 +221,19 @@ proc navigateToObjectBody*(c: var MainModule; n: Cursor): Cursor =
       result = asTypeDecl(d.pos).body
     else:
       break
+
+proc inheritedType*(c: var MainModule; typ: Cursor; depth: int): Cursor =
+  ## The object type `depth` levels up `typ`'s inheritance chain: the type
+  ## that declares a field reached through `depth` `.Q` hops.
+  result = typ
+  var d = depth
+  while d > 0:
+    let body = navigateToObjectBody(c, result)
+    if body.typeKind != ObjectT: break
+    let base = firstChild(body)
+    if base.kind != Symbol: break
+    result = base
+    dec d
 
 proc fixedArrayLen*(c: var MainModule; n: Cursor): int =
   ## The length of the `(array T N)` that `n` names, or -1 if `n` is not one.

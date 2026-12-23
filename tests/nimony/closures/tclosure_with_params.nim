@@ -1,9 +1,9 @@
 
 import std/[syncio]
 
-proc createCounter(): (proc(increment: int): int {.closure.}) =
+func createCounter(): (proc(increment: int): int {.closure.}) =
   var count = 0
-  result = proc(increment: int): int {.closure.} =
+  result = func(increment: int): int {.closure.} =
     inc count, increment
     return count
 

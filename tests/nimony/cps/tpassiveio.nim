@@ -8,7 +8,7 @@ when defined(posix):
   proc pipe(fds: var array[2, cint]): cint {.importc: "pipe", header: "<unistd.h>".}
   proc close(fd: cint): cint {.importc: "close", header: "<unistd.h>".}
 
-  proc ioWait(fd: cint) {.passive.} =
+  func ioWait(fd: cint) {.passive.} =
     # Placeholder — real impl registers fd with IoRing and suspends.
     discard
 

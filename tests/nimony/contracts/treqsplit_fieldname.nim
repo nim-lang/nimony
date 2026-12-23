@@ -15,10 +15,10 @@ type
       foo*: int
       bar*: int
 
-proc myObject*(f, bar: int): MyObject {.requires: f != 0.} =
+func myObject*(f, bar: int): MyObject {.requires: f != 0.} =
   MyObject(kind: kindB, foo: f, bar: bar)
 
-proc getBar(foo: MyObject; bar: int): int {.requires: bar > 0.} =
+func getBar(foo: MyObject; bar: int): int {.requires: bar > 0.} =
   type Local = object
     bar: int
   let l = Local(bar: bar)

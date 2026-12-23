@@ -68,14 +68,14 @@ proc initHttpConn*(fd: cint; deadline: Deadline; tags: HttpTags): HttpConn =
   HttpConn(r: move r, w: move w, tags: tags, scan: default(HeadScanner),
            chunk: csHeader, chunkLeft: 0, fdVal: fd, deadline: deadline)
 
-proc fd*(c: HttpConn): cint {.inline.} = c.fdVal
+func fd*(c: HttpConn): cint {.inline.} = c.fdVal
 
-proc buffered*(c: HttpConn): int {.inline.} =
+func buffered*(c: HttpConn): int {.inline.} =
   ## Bytes read but not yet consumed — a pipelined request, or the start of a
   ## body that arrived with its head.
   c.r.buffered
 
-proc takeStreams*(c: var HttpConn): (Reader, Writer) =
+func takeStreams*(c: var HttpConn): (Reader, Writer) =
   ## The streams, given up. An upgrade — to WebSocket, say — is exactly this:
   ## from here on the bytes on the descriptor are not HTTP, and the HTTP layer
   ## must not touch them. The bytes already read travel with the `Reader`.
@@ -145,7 +145,7 @@ proc bodyLength*(m: HttpMsg): int {.inline.} =
   ## Declared body length, or `-1` when there is none or it is chunked.
   if isChunked(m): -1 else: m.contentLength
 
-proc beginBody*(c: var HttpConn) {.inline.} =
+func beginBody*(c: var HttpConn) {.inline.} =
   ## Arm the chunk reader for a new body. Call after reading a head whose
   ## `isChunked` is true, before the first `readChunked`.
   c.chunk = csHeader
@@ -242,7 +242,7 @@ proc sendHead*(c: var HttpConn; m: HttpMsg;
   ## what it says: `headLen` and `writeHead` disagreed about the same tree.
   let need = headLen(m)
   if need <= 0: raise ValueError
-  if writeHead(toOpenArray(c.w.scratch(need), 0, need - 1), 0, m) != need:
+  if writeHead(c.w.scratch(need), 0, m) != need:
     raise BugError
   c.budget(dl)
   c.w.flush()
@@ -256,6 +256,22 @@ proc sendBody*(c: var HttpConn; body: openArray[char];
     c.w.write body
     c.w.flush()
 
+proc sendResponse*(c: var HttpConn; m: HttpMsg; body: openArray[char];
+                   dl = never) {.passive, raises.} =
+  ## A complete response in one flush: the head is serialized into the
+  ## writer's buffer and the body is appended to it, so a small response is
+  ## one `send` instead of `sendHead` + `sendBody` (two syscalls). A body
+  ## large enough to cross the writer's flush threshold still goes out on its
+  ## own, as it should.
+  let need = headLen(m)
+  if need <= 0: raise ValueError
+  if writeHead(c.w.scratch(need), 0, m) != need:
+    raise BugError
+  c.budget(dl)
+  if body.len > 0:
+    c.w.write body
+  c.w.flush()
+
 proc sendChunk*(c: var HttpConn; data: openArray[char];
                 dl = never) {.passive, raises.} =
   ## One chunk. An empty `data` is *not* written: a zero-length chunk is the
@@ -263,7 +279,7 @@ proc sendChunk*(c: var HttpConn; data: openArray[char];
   ## `endChunks` is how a body is ended.
   if data.len == 0: return
   let n = chunkOverhead(data.len) + data.len
-  if writeChunk(toOpenArray(c.w.scratch(n), 0, n - 1), 0, data) != n:
+  if writeChunk(c.w.scratch(n), 0, data) != n:
     raise BugError
   c.budget(dl)
   c.w.flush()
@@ -271,8 +287,7 @@ proc sendChunk*(c: var HttpConn; data: openArray[char];
 proc endChunks*(c: var HttpConn; dl = never) {.passive, raises.} =
   ## The zero chunk and the empty trailer section that end a chunked body.
   const LastChunkLen = 5            # "0\r\n\r\n"
-  let n = writeLastChunk(toOpenArray(c.w.scratch(LastChunkLen), 0,
-                                     LastChunkLen - 1), 0)
+  let n = writeLastChunk(c.w.scratch(LastChunkLen), 0)
   if n != LastChunkLen: raise BugError
   c.budget(dl)
   c.w.flush()
@@ -287,12 +302,11 @@ proc respond*(c: var HttpConn; status: int; body: openArray[char];
   m.addHeader(hContentLength, body.len)
   m.addHeader(hConnection, vKeepAlive)
   m.finish()
-  sendHead(c, m, dl)
-  sendBody(c, body, dl)
+  sendResponse(c, m, body, dl)
 
 # ------------------------------------------------------------ keep-alive ---
 
-proc renew*(c: var HttpConn; deadline: Deadline) {.inline.} =
+func renew*(c: var HttpConn; deadline: Deadline) {.inline.} =
   ## Start the next request's budget. A keep-alive connection serves many
   ## requests and each gets its own, or the first one would spend the whole
   ## connection's allowance on behalf of all of them.

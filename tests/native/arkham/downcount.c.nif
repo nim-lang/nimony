@@ -1,0 +1,33 @@
+(.nif27)
+(.indexat 0                )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :i.0 .
+    (i 64)8)
+   (var :s.0 .
+    (i 64)0)
+   (loop
+    (stmts
+     (asgn s.0
+      (add
+       (i 64)s.0 i.0))
+     (asgn i.0
+      (sub
+       (i 64)i.0 1))
+     (continue
+      (neq i.0 0))))
+   (call exit.0
+    (conv
+     (i 32)s.0)))))

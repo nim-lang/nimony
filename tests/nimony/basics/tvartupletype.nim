@@ -3,7 +3,7 @@
 # a named tuple type, and for the names of a nested tuple.
 import std/syncio
 
-proc f(): (int, float) = (1, 2.0)
+func f(): (int, float) = (1, 2.0)
 
 type P = tuple[x, y: float]
 

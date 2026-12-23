@@ -35,21 +35,27 @@ const BootCarryTools = ["nifler", "niflink", "nifmake", "validator"]
   ## bootstrap purposes (host-Nim-built throughout) but `nimony c` shells
   ## to them, so each stage dir needs its own copy.
 
-const JorogumoSource = NativenifDir & "/src/jorogumo/jorogumo.nim"
+const BootNativenifTools = ["jorogumo", "arkham", "nifasm", "ghast"]
+  ## The native and web back ends' tools, compiled at every stage although the
+  ## next stage does not use them: they compile with Nimony and nothing else
+  ## would notice when they stop doing so. They go to `binN/nativenif/`, out of
+  ## `findTool`'s reach, so a native boot still drives the arkham and nifasm
+  ## carried from `bin/`.
 
-var bootJorogumo = false
-  ## Does this boot also compile the web back end (`jorogumo`: JS + wasm, from
-  ## the sibling `../nativenif`) at every stage? It is not part of the
-  ## toolchain the next stage drives with, but it compiles with Nimony and
-  ## nothing else would notice when it stops doing so. Set by `bootCmd`.
+var bootNativenif = false
+  ## Does this boot compile `BootNativenifTools`? Set by `bootCmd`.
 
 proc bootStageTools(): seq[string] =
-  ## What `compileBootStage` compiles: the self-tools, plus jorogumo when the
-  ## nativenif checkout is there. jorogumo goes first so it overlaps with the
-  ## self-tools instead of trailing them.
+  ## What `compileBootStage` compiles: the self-tools, plus nativenif's tools
+  ## on a 64-bit host. Those go first so they overlap with the self-tools
+  ## instead of trailing them.
   result = @[]
-  if bootJorogumo: result.add "jorogumo"
+  if bootNativenif: result.add BootNativenifTools
   result.add BootSelfTools
+
+proc bootOutBin(stageDir, tool: string): string =
+  if tool in BootNativenifTools: stageDir / "nativenif" / tool.addFileExt(ExeExt)
+  else: stageDir / tool.addFileExt(ExeExt)
 
 proc bootCarryTools*(): seq[string] =
   result = @BootCarryTools
@@ -59,21 +65,21 @@ proc bootCarryTools*(): seq[string] =
   if fileExists(binDir() / "nifler2".addFileExt(ExeExt)): result.add "nifler2"
 
 const NativeBootReady = true
-  ## Requires a nativenif checkout whose arkham holds each emit step's demand
+  ## Requires an arkham that holds each emit step's demand
   ## inside the transient-register budget (the `semBodyCheckBody` staging
   ## exhaustion: binFold's pick-before-premat, emitCondValue2's early result
   ## hold, and a staging pick blind to a free temp pool). When stage 1 dies
   ## with "no staging register available", rebuild arkham/nifasm from a
-  ## nativenif master that carries those fixes — or flip this back to `false`
+  ## tree that carries those fixes — or flip this back to `false`
   ## and the C-backend boot below is the whole self-host gate meanwhile.
 
 proc useNativeBoot*(): bool =
   ## linux/amd64 is the platform the native backend is complete on: x86-64
   ## codegen plus the Linux syscall table the libc-free stdlib runs on. Its
-  ## tools come from the sibling `../nativenif` checkout, which `build all`
-  ## builds when it is there — so fall back to the C backend when they're
-  ## missing, and say so (`bootBackendLine`) rather than let a missing sibling
-  ## look like a slow C boot.
+  ## tools are arkham and nifasm, which `build all` builds on a 64-bit host —
+  ## so fall back to the C backend when they're missing, and say so
+  ## (`bootBackendLine`) rather than let a missing tool look like a slow C
+  ## boot.
   ##
   ## linux/arm64 is in, as of 2026-08-22. `hastur tiers native --forward:-d:release`
   ## is 27/27 and `--boot-backend:native` reaches a byte-identical
@@ -137,8 +143,7 @@ proc bootBackendLine*(withValgrind: bool): string =
       let missing = missingNativeTools()
       if missing.len > 0:
         result.add " — " & missing.join(", ") & " missing from " & binDir() &
-                   "; `hastur build all` builds them when " & NativenifDir &
-                   " is checked out"
+                   "; `hastur build all` builds them"
   else:
     result.add " — no native backend target for this host"
 
@@ -147,8 +152,9 @@ proc bootSourceFor*(tool: string): string =
   of "nimony", "nimsem": "src/nimony/" & tool & ".nim"
   of "lengc": "src/lengc/lengc.nim"
   of "shoggoth": "src/lengc/shoggoth/shoggoth.nim"
-  of "jorogumo": JorogumoSource
-  else: quit "boot: no source mapping for tool " & tool
+  else:
+    if tool in BootNativenifTools: "src/" & tool & "/" & tool & ".nim"
+    else: quit "boot: no source mapping for tool " & tool
 
 proc bootStageDir*(stage: int): string =
   ## Every stage lives in its own `binN/` directory next to `lib/`. `bin0/`
@@ -202,6 +208,7 @@ proc bootToolCmd*(compiler, source, outBin, cacheBase, args: string;
   let cache = cacheBase / outBin.extractFilename
   removeDir cache
   createDir cache
+  createDir outBin.parentDir
   if fileExists(outBin): removeFile(outBin)
   result = compiler.quoteShell & (if bootNative: " n" else: " c") &
            " --silentMake " & parallelBuildFlag() & "--nimcache:" &
@@ -235,7 +242,7 @@ proc compileBootStage*(stage: int; cacheBase, args: string; withValgrind: bool):
   var outBins: seq[string] = @[]
   var cmds: seq[string] = @[]
   for tool in bootStageTools():
-    let outBin = result / tool.addFileExt(ExeExt)
+    let outBin = bootOutBin(result, tool)
     outBins.add outBin
     cmds.add bootToolCmd(prevNimony, bootSourceFor(tool), outBin, cacheBase,
                          args, withValgrind)
@@ -300,15 +307,16 @@ proc stagesEqual*(a, b: string): bool =
   ## self-compile pass that built `b` having succeeded is what tells us
   ## the previous stage is functional.
   ##
-  ## jorogumo counts from stage 1 on: `bin0/` has no Nimony-built one to
-  ## compare with, so a tool only one side has is skipped.
+  ## nativenif's tools count from stage 1 on: `bin0/` has no Nimony-built
+  ## ones to compare with, so a tool only one side has is skipped.
   var tools = @BootSelfTools
-  let joro = "jorogumo".addFileExt(ExeExt)
-  if fileExists(a / joro) and fileExists(b / joro): tools.add "jorogumo"
+  for tool in BootNativenifTools:
+    if fileExists(bootOutBin(a, tool)) and fileExists(bootOutBin(b, tool)):
+      tools.add tool
   when defined(macosx):
     for tool in tools:
-      let pa = a / tool.addFileExt(ExeExt)
-      let pb = b / tool.addFileExt(ExeExt)
+      let pa = bootOutBin(a, tool)
+      let pb = bootOutBin(b, tool)
       if getFileSize(pa) != getFileSize(pb):
         echo "[boot] stage size diff: ", tool,
              " (", getFileSize(pa), " vs ", getFileSize(pb), ")"
@@ -316,8 +324,8 @@ proc stagesEqual*(a, b: string): bool =
     return true
   else:
     for tool in tools:
-      let pa = a / tool.addFileExt(ExeExt)
-      let pb = b / tool.addFileExt(ExeExt)
+      let pa = bootOutBin(a, tool)
+      let pb = bootOutBin(b, tool)
       if not bootBinariesEqual(pa, pb):
         echo "[boot] stage diff: ", tool
         return false
@@ -338,11 +346,18 @@ proc valgrindSmokeTest*(exe: string) =
     quit "FAILURE: valgrind reported errors in " & exe
   echo "[boot] valgrind smoke check passed"
 
-const BootSelfCompilePasses = 3
+const BootSelfCompilePasses = 2
   ## Number of self-compile passes the bootstrap runs (`bin1/` … `binN/`).
   ## Fixed so that `boot` is deterministic: every invocation produces the
   ## same set of stage directories regardless of whether earlier stages
   ## happen to converge to a byte-identical binary.
+  ##
+  ## Two is the fixed-point check: `bin1/` is the first Nimony-built
+  ## toolchain and `bin2/` is that toolchain rebuilding itself, so
+  ## `bin1 == bin2` says the compiler reproduces itself. A third pass only
+  ## re-ran `bin2/`, a byte-identical copy of `bin1/`, on the same sources;
+  ## a deterministic compiler can only reproduce `bin2/` from that, and it cost
+  ## a full stage (~19s of a ~70s Windows boot).
 
 proc specifiesOptLevel*(args: string): bool =
   ## Does the caller already pick a build mode for the bootstrapped compiler?
@@ -382,7 +397,7 @@ proc bootCmd*(args: string; withValgrind: bool; release = true) =
     let missing = missingNativeTools()
     if missing.len > 0:
       quit "boot: --boot-backend:native needs " & missing.join(", ") & " in " &
-           binDir() & "; `hastur build native` builds them from " & NativenifDir
+           binDir() & "; `hastur build native` builds them"
     bootNative = true
   else:
     bootNative = not withValgrind and bootBackend != bbC and useNativeBoot()
@@ -391,15 +406,10 @@ proc bootCmd*(args: string; withValgrind: bool; release = true) =
     let exe = binDir() / tool.addFileExt(ExeExt)
     if not fileExists(exe):
       quit "boot: " & exe & " not found; run `hastur build all` first"
-  # The web back end rides along wherever the native tools would: a 64-bit host
-  # with the sibling checkout. Not cloning it for a boot is the same call
-  # `build all` makes (see `hostGetsNativeTools`).
+  # nativenif's tools ride along wherever the native tools would: a 64-bit host
+  # (see `hostGetsNativeTools`).
   when defined(cpu64):
-    bootJorogumo = dirExists(NativenifDir)
-  if bootJorogumo:
-    syncNativenif()
-  else:
-    echo "[boot] ", NativenifDir, " not available — not compiling jorogumo"
+    bootNativenif = true
   for tool in bootStageTools():
     let src = bootSourceFor(tool)
     if not fileExists(src):

@@ -108,9 +108,19 @@ under `lib/std/system/`; nothing in `system.nim` enumerates them.
 | `--mm:` | file | notes |
 | --- | --- | --- |
 | `atomicArc` | `system/atomicarc.nim` | default; the reference count is updated atomically, so a `ref` may be shared between threads |
-| `arc` | `system/arc.nim` | the same, minus the atomics: cheaper counters, but a `ref` must stay on one thread |
-| `orc` | `system/orc.nim` | `arc` plus a cycle collector: cyclic garbage is freed too; a `ref` must stay on one thread |
+| `arc` | `system/arc.nim` | the same, minus the atomics: cheaper counters, but a `ref` must stay on one thread, so not with the pool's I/O (see below) |
+| `orc` | `system/orc.nim` | `arc` plus a cycle collector: cyclic garbage is freed too; a `ref` must stay on one thread, so not with the pool's I/O (see below) |
 | `yrc` | `system/yrc.nim` | thread-safe `orc`: refs may be shared between threads, and threads collect cycles concurrently with each other and with the mutators |
+
+`std/threadpool` resumes a parked `.passive` proc on whichever thread runs the
+pool's next task, and the proc's frame takes its refs along; channels, pipes
+and the `dns` resolver are also used by several pool tasks. Under `arc` and
+`orc` the counts of such refs are updated without atomics, and under `orc` a
+ref can sit in one thread's cycle roots while another thread destroys it.
+Everything built on the pool's I/O (`std/ioring`, `streamio`, `socket`, `tls`,
+`httpclient`, `httpserver`, `websocket`, `dns`, `channels`, `asyncio`)
+therefore needs `atomicArc` or `yrc`, even when the program's own refs stay on
+the main thread; `std/ioring` refuses `arc` and `orc` at compile time.
 
 A strategy module defines exactly three primitives — `arcInc`, `arcDec` (true
 when the count reached zero) and `arcIsUnique`. What is built on top of them
@@ -200,6 +210,34 @@ pays off -- measures +0.1%. `-d:nimNoAtomicArcFastPath` restores the previous
 code path. The same trick does *not* belong in `arc`: measured there it is a
 2--4% loss, because a non-atomic store is cheaper than the branch that avoids it.
 
+### A kernel of your own (`--os:PATH`)
+
+`--os` takes a **path** the way `--mm` does: `--os:rt/mykernel.nim` compiles for
+a kernel the compiler has never heard of. The program is freestanding, exactly
+as with `--os:embedded` (`defined(embedded)` holds), except that `system.nim`
+says `include "$OS"` where a bare-metal image includes its debug console, and
+`$OS` is that module. It defines `defined(nimOsModule)` and, like a `--mm` path,
+its basename: `--os:rt/myKernel.nim` makes `defined(myKernel)` true.
+
+The module provides, as kernel calls:
+
+* `semihostWrite(buf: pointer; n: int): int` — the console `echo` writes to;
+* `semihostExit(code: int) {.noreturn.}` — what `quit` ends with;
+
+and, for the native backend, which links the program as a static ELF
+(nativenif `doc/internals/x64_freestanding.md`):
+
+* `proc nimOsStart(tls: pointer) {.exportc: "nimOsStart".}` — called before
+  `main` with the thread-local block, to make it the thread pointer (FS);
+  it must not touch a thread-local itself;
+* `proc nimOsExit(status: int32) {.exportc: "nimOsExit", noreturn.}` — called
+  with `main`'s result;
+* optionally `{.passL: "--image-base:0x…".}` — where the image is loaded.
+
+```
+nimony n --os:rt/mykernel.nim --cpu:amd64 init.nim
+```
+
 ### Iterators
 
 - `..` is inclusive: `0..3` yields 0, 1, 2, 3.
@@ -223,6 +261,9 @@ available.
 
 - `open` returns bool**, not a File — check it. The `File` is an
   out-parameter.
+- A `File` closes itself when the last reference to it goes, writing out
+  what is buffered first. `close` can be used to close it explicitly, and
+  calling it again does nothing.
 - `readLine(f, s)` returns `false` at EOF. Use it in a `while` loop.
 - `readLine(f)` returns the line without its line ending and raises
   `EndOfStreamError` at EOF.
@@ -336,9 +377,12 @@ Import `std/hashes` when you write a `hash` for your own key type, or
 need `Hash`, `!&` and `!$` by name.
 
 `Table` uses a hybrid strategy: **linear scan for ≤ 4 entries**, and a
-hash table with open addressing for larger sizes. Small tables have no
-hashing overhead at all. The dense pair sequence keeps iteration in
-insertion order, while the optional index maps hashes to pair positions.
+hash table with open addressing for larger sizes. Small tables skip
+hashing, unless they were larger once: `del` keeps the index. The dense
+pair sequence keeps iteration in insertion order until a `del`, `pop` or
+`take`, which moves the last pair
+into the gap (`OrderedTable` keeps the order); the optional index maps
+hashes to pair positions.
 `Table` equality compares contents regardless of insertion order;
 `OrderedTable` also makes order part of equality and supports sorting, and
 `CountTable` maps keys to counts.
@@ -518,7 +562,7 @@ handler wants so its own frame does not head the trace.
 
 How it works — nifasm lays a per-proc table (code range, frame size, name)
 at the end of `.text`, and the walk is a binary search per frame. See
-`nativenif/doc/tracetable.md`.
+`doc/tracetable.md`.
 
 ## streamio
 
@@ -593,6 +637,32 @@ let pts = sender[Point](openWriter(path"points.bin"))   # over any stream
 - All copies of an end share one stream; the last copy gone ends it. Over a
   channel's own ring copies need no extra lock; over any other stream they
   take turns under a lock that parks its waiters.
+
+## parklocks
+
+[Source](../lib/std/parklocks.nim)
+
+`ParkLock`, a mutex for `.passive` code: a task that finds it taken parks
+instead of blocking its thread, and `release` wakes the oldest waiter on the
+thread pool. `acquire` spins briefly with exponential backoff before it parks.
+
+```nim
+var L: ParkLock
+proc bump() {.passive.} =
+  withLock L:
+    inc counter        # the body may call `.passive` procs and park
+```
+
+- Owned by the task, not the thread: a holder that parks may resume on another
+  worker and release there.
+- Waiters are woken in arrival order, but a running task may take the lock ahead
+  of them. A waiter that is passed over that way is handed the lock by the next
+  `release`, so none starves.
+- Uncontended `acquire`/`release` are one compare-and-swap each; `tryAcquire`
+  never parks.
+- Regular code may call `acquire` too and waits like for any `.passive` call.
+  Waiters are resumed via `threadpool.submit`, so a contended lock needs a
+  running pool (`initPool`). Not re-entrant.
 
 ## tls
 

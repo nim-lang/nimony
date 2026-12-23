@@ -7,15 +7,15 @@
 
 import std / [assertions, syncio]
 
-proc a(): int {.noinline.} = 1
-proc b(): int {.noInline.} = 2
-proc c(): int {.no_inline.} = 3
-proc d(): int {.NoInline.} = 4
+func a(): int {.noinline.} = 1
+func b(): int {.noInline.} = 2
+func c(): int {.no_inline.} = 3
+func d(): int {.NoInline.} = 4
 
 # Multi-word pragma name: canonical is `noSideEffect`.
-proc pureA(): int {.noSideEffect.} = 5
-proc pureB(): int {.no_side_effect.} = 6
-proc pureC(): int {.NOSIDEEFFECT.} = 7
+func pureA(): int {.noSideEffect.} = 5
+func pureB(): int {.no_side_effect.} = 6
+func pureC(): int {.NOSIDEEFFECT.} = 7
 
 assert a() + b() + c() + d() == 10
 assert pureA() + pureB() + pureC() == 18

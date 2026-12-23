@@ -76,7 +76,6 @@ proc addFn(c: var SemContext; dest: var TokenBuf; fn: FnCandidate; fnOrig: Curso
             result = MagicCall
           # ^ export marker position has a `(`? If so, it is a magic!
           let callHeadAt = lastValueStart(dest)
-          let info = readonlyCursorAt(dest, callHeadAt).info
           dest[callHeadAt] = n.load # overwrite the `(call` node with the magic itself
           n = sub(n) # bound the magic-body walk
           if n.isIntLit:
@@ -217,7 +216,7 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     var args = cursorTailAt(dest, argsPos)
     var firstVarargMatch = cursorTailAt(dest, argsPos + m.firstVarargPosition)
     var pluginErr = ""
-    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch,
+    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
                                  addr m.inferred, callInfo, pluginErr)
     # Release the rc refs the cursor constructors bumped on `dest`, so the
     # subsequent `shrink dest` + body re-sem can mutate `dest` without
@@ -257,7 +256,11 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
         m.returnType
       else:
         instantiateType(c, m.returnType, m.inferred)
-    if returnType.typeKind == VoidT:
+    if returnType.typeKind == UntypedT:
+      # An `untyped` expansion stands where the call was written, so it is
+      # checked against what the call site expects, as written code would be.
+      a.typ = it.typ
+    elif returnType.typeKind == VoidT:
       # The expansion of a template that returns nothing is a statement, as the
       # body of such a proc is (`processBodyStatements`).
       a.typ = c.types.voidType
@@ -321,7 +324,7 @@ type
     a: seq[FnCandidate]
     marker: HashSet[SymId]
 
-proc addUnique(c: var FnCandidates; x: FnCandidate) =
+func addUnique(c: var FnCandidates; x: FnCandidate) =
   if not containsOrIncl(c.marker, x.sym):
     c.a.add x
 
@@ -333,40 +336,6 @@ proc conceptMethodAlreadyListed(cands: FnCandidates; routine: Cursor): bool =
 
 proc sameConceptMethod(a, b: FnCandidate): bool {.inline.} =
   sameConceptRoutineTrees(a.typ, b.typ, equivKinds = true)
-
-proc collectConceptMethodsFor(fn: StrId; conceptSym: SymId; concpt: Cursor): seq[FnCandidate] =
-  ## All routines named `fn` required by `concpt` (including its parents),
-  ## deduplicated by signature shape.
-  result = @[]
-  for _, _, routine in conceptHierarchyRoutines(conceptSym, concpt):
-    var prc = routine
-    inc prc
-    if prc.isSymbolDef and sameIdent(prc.symId, fn):
-      var dup = false
-      for ex in result:
-        if sameConceptRoutineTrees(routine, ex.typ, equivKinds = true):
-          dup = true
-          break
-      if not dup:
-        result.add FnCandidate(kind: routine.symKind, sym: prc.symId,
-                               typ: routine, fromConcept: true)
-
-proc conceptMethodsForInvocation(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
-  ## `typ` is `(at Concept A1 ... An)`: the requirements of a container concept
-  ## with the concept's own type parameters replaced by `A1 ... An`, so that
-  ## `iterator items(x: Self): T` of `Findable[T]` yields the caller's `T` and
-  ## `proc ==(a, b: T)` accepts it.
-  result = @[]
-  if isConceptInvocation(typ):
-    let (conceptSym, args) = conceptInvocationArgs(typ)
-    var bindings = initTable[SymId, Cursor]()
-    for (s, arg) in args:
-      bindings[s] = arg
-    for cand in collectConceptMethodsFor(fn, conceptSym, getTypeSection(conceptSym).body):
-      var buf = createTokenBuf(32)
-      substituteTypevars(buf, cand.typ, bindings)
-      result.add FnCandidate(kind: cand.kind, sym: cand.sym,
-                             typ: typeToCursor(c, buf, 0), fromConcept: true)
 
 proc conceptMethodsForConstraint(c: var SemContext; fn: StrId; typ: Cursor): seq[FnCandidate] =
   ## Candidate routines named `fn` that are *guaranteed* to be available on a
@@ -482,14 +451,14 @@ proc addTypeboundOps(c: var SemContext; fn: StrId; s: SymId; cands: var FnCandid
         assert res.status == LacksNothing
         let routine = asRoutine(res.decl)
         if routine.kind in RoutineKinds and hasAttachedParam(routine.params, s):
-          cands.addUnique FnCandidate(kind: routine.kind, sym: topLevelSym, typ: routine.params)
+          cands.addUnique FnCandidate(kind: routine.kind, sym: topLevelSym, typ: res.decl)
     else:
       if c.cachedTypeboundOps.hasKey((s, fn)):
         for fnSym in c.cachedTypeboundOps.getOrQuit((s, fn)):
           let res = tryLoadSym(fnSym)
           assert res.status == LacksNothing
           let routine = asRoutine(res.decl)
-          cands.addUnique FnCandidate(kind: routine.kind, sym: fnSym, typ: routine.params)
+          cands.addUnique FnCandidate(kind: routine.kind, sym: fnSym, typ: res.decl)
       else:
         var ops: seq[SymId] = @[]
         for topLevelSym in loadSyms(moduleSuffix, fn):
@@ -498,7 +467,7 @@ proc addTypeboundOps(c: var SemContext; fn: StrId; s: SymId; cands: var FnCandid
           let routine = asRoutine(res.decl)
           if routine.kind in RoutineKinds and hasAttachedParam(routine.params, s):
             ops.add topLevelSym
-            cands.addUnique FnCandidate(kind: routine.kind, sym: topLevelSym, typ: routine.params)
+            cands.addUnique FnCandidate(kind: routine.kind, sym: topLevelSym, typ: res.decl)
         c.cachedTypeboundOps[(s, fn)] = ops
   elif decl.kind == TypevarY:
     maybeAddConceptMethods c, fn, s, cands
@@ -523,6 +492,8 @@ type
     source: TransformedCallSource
       ## type of expression the call was transformed from
     argsScopeClosed: bool
+    sumType: TypeCursor
+      ## `T` of `T.Branch(...)`, a sum type constructor that names its type
 
 proc leaveCall(dest: var TokenBuf; it: var Item; cs: CallState) =
   ## Closes the call tree in `dest` and advances `it.n` past the call
@@ -598,64 +569,52 @@ proc semObjConstrFromCall(c: var SemContext; dest: var TokenBuf; it: var Item; c
   semObjConstr c, dest, objConstr
   it.typ = objConstr.typ
 
-proc isAnumEfld(sym: SymId): bool =
-  result = false
-  let res = tryLoadSym(sym)
-  if res.status == LacksNothing and res.decl.substructureKind == EfldU:
-    var n = res.decl
-    skipToLocalType n
-    if n.isSymbol:
-      let typeRes = tryLoadSym(n.symId)
-      if typeRes.status == LacksNothing:
-        let typeDecl = asTypeDecl(typeRes.decl)
-        result = typeDecl.body.typeKind == AnumT
-
 proc semSumTypeConstrFromCall(c: var SemContext; dest: var TokenBuf;
-                               it: var Item; cs: var CallState) =
+                               it: var Item; cs: var CallState; efldSym: SymId) =
+  ## `Branch(field: value, ...)` and `T.Branch(field: value, ...)`.
   it.n = cs.scope; skip it.n
   let info = cs.callNodeInfo
-  let expected = it.typ
-  assert cs.fn.n.isSymbol
-  let efldSym = cs.fn.n.symId
+  if cs.source == MethodCall and cs.args.len > 0 and cs.args[0].typ.typeKind == TypedescT:
+    # `T.Branch(...)` where `Branch` is a branch of another sum type than `T`:
+    buildErr c, dest, info, "undeclared sum type branch: " & pool.strings[symToIdent(efldSym)]
+    return
   var objBuf = createTokenBuf(32)
   objBuf.addParLe(OconstrX, info)
-  if expected.typeKind == AutoT:
-    # Use ident so semObjConstr can do generic type inference:
-    let efldName = symToIdent(efldSym)
-    objBuf.addIdent(efldName, info)
+  if cursorIsNil(cs.sumType):
+    objBuf.addIdent(symToIdent(efldSym), info) # the expected type picks it
   else:
-    objBuf.addSubtree expected
-    let kindName = pool.strings.getOrIncl("`kind")
-    objBuf.addParLe(KvU, info)
-    objBuf.addIdent(kindName, info)
     objBuf.addSymUse(efldSym, info)
-    objBuf.addParRi()
   for arg in cs.args:
     let orig = arg.orig
     if orig.substructureKind == VvU:
-      var scan = orig
-      inc scan
+      var scan = sub(orig)
       objBuf.addParLe(KvU, orig.info)
-      objBuf.addSubtree scan
-      skip scan
-      objBuf.addSubtree scan
+      objBuf.takeTree scan
+      objBuf.takeTree scan
       objBuf.addParRi()
     else:
-      buildErr c, dest, orig.info, "sum type constructor requires named arguments"
-      return
+      objBuf.addSubtree orig # reported by `semObjConstr`
   objBuf.addParRi()
-  var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
-  semObjConstr c, dest, objConstr
-  it.typ = objConstr.typ
+  if cursorIsNil(cs.sumType):
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: it.typ)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+  else:
+    let expected = it.typ
+    let beforeExpr = dest.len
+    var objConstr = Item(n: cursorAt(objBuf, 0), typ: cs.sumType)
+    semObjConstr c, dest, objConstr
+    it.typ = objConstr.typ
+    commonType c, dest, it, beforeExpr, expected
 
-proc anyArgTypeIsError(cs: CallState): bool =
+func anyArgTypeIsError(cs: CallState): bool =
   ## True when an argument already carries an `(err)` type, i.e. semchecking it
   ## failed and reported a diagnostic of its own.
   for a in cs.args:
     if a.typ.typeKind == ErrT: return true
   result = false
 
-proc calleeErrored(n: Cursor): bool =
+func calleeErrored(n: Cursor): bool =
   ## True when the sem'd callee is an `(err ...)`, or contains one: a chained
   ## call like `nosuch(1)(2)` keeps the failed inner call as
   ## `(call (err ...) 1)`, and its diagnostic is the one worth reporting.
@@ -752,6 +711,15 @@ proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; a
       m.add createMatch(addr c, expected)
       sigmatchNamedArgs(m[^1], candidate, args, genericArgs, hasNamedArgs)
 
+proc signatureInProgress(c: var SemContext; fn: SymId): bool =
+  ## `fn` is a routine whose signature is being checked, here or around the
+  ## proc literal being checked
+  result = false
+  var r = c.routine
+  while r != nil and not result:
+    result = fn != SymId(0) and r.sym == fn and r.returnType == default(Cursor)
+    r = r.parent
+
 proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg]) =
   if not (m.genericConverter or m.refineArgType or m.insertedParam):
     dest.add m.args
@@ -765,7 +733,11 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken:
+      if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
+        # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
+        c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
+        inc arg
+      elif m.insertedParam and arg.isDotToken:
         let param = asLocal(f)
         assert not param.val.isDotToken
         var defaultValueBuf = createTokenBuf(30)
@@ -776,7 +748,8 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
         typematch(m, param.typ, defaultValue)
         swap m.args, dest
         if m.err and not prevErr:
-          c.typeMismatch dest, arg.info, defaultValue.typ, param.typ
+          c.buildErr dest, arg.info, "type mismatch: got: " & typeToString(defaultValue.typ) &
+            " but wanted: " & typeToString(param.typ), defaultValue.n # keeps an error inside
         inc arg
       elif m.refineArgType and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
         let isCall = arg.exprKind in CallKinds
@@ -859,7 +832,10 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let routine = asRoutine(res.decl)
               if isGeneric(routine):
                 let conv = FnCandidate(kind: routine.kind, sym: sym, typ: routine.params)
-                var convMatch = createMatch(addr c)
+                # the instantiated parameter type binds what the argument
+                # leaves open, as in `tryConverterMatch` (#3461):
+                let paramType = instantiateType(c, asLocal(f).typ, m.inferred)
+                var convMatch = createMatch(addr c, paramType)
                 if i >= origArgs.len:
                   bug "addArgsInstConverters: i=" & $i & " origArgs.len=" & $origArgs.len &
                     " at " & arg.info.infoToStr
@@ -905,13 +881,14 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
   ## looks for a converter from `arg` to `f`, returns `true` if found and
   ## sets `convMatch` to the match to the converter
   result = false
-  let root = nominalRoot(f)
+  let root = nominalRoot(f, skipPtrs = true)
   if root == SymId(0) and LenientConvertersFeature notin c.features: return
   var converters = c.converters.getOrDefault(root)
   if root != SymId(0) and LenientConvertersFeature in c.features:
     for conv in c.converters.getOrDefault(SymId(0)):
       converters.add conv
   var convMatches: seq[Match] = @[]
+  inc c.converterDepth
   for conv in items converters:
     # f(a)
     # --> f(conv(a)) ?
@@ -922,7 +899,9 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     var fn = asRoutine(res.decl)
     assert fn.kind == ConverterY
 
-    var inputMatch = createMatch(addr c)
+    # `f` as the expected type: a generic param that the input argument
+    # leaves unbound is inferred from the destination type (#3461)
+    var inputMatch = createMatch(addr c, f)
     let candidate = FnCandidate(kind: fn.kind, sym: conv, typ: fn.params)
 
     var isEmptyOpenArray = false
@@ -995,6 +974,7 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
       elif isGeneric(fn):
         inputMatch.genericConverter = true
       convMatches.add inputMatch
+  dec c.converterDepth
   let idx = pickBestMatch(c, convMatches)
   if idx >= 0:
     result = true
@@ -1006,7 +986,18 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     # destroy is a no-op.
     convMatch = ensureMove(convMatches[idx])
 
-proc varargsHasConverter(t: Cursor): bool =
+proc conceptConvertedType*(c: var SemContext; f: Cursor; argN, argTyp: Cursor): Cursor =
+  ## The type a converter turns the argument into for the formal `f`, exactly
+  ## as at a call site, or nil if there is no unique such converter. A probe
+  ## that runs while a converter's input is being matched gets nil: implicit
+  ## conversions never chain, so the search never nests.
+  result = default(Cursor)
+  if c.converterDepth == 0:
+    var convMatch = createMatch(addr c)
+    if tryConverterMatch(c, convMatch, f, CallArg(n: argN, typ: argTyp)):
+      result = convMatch.returnType
+
+func varargsHasConverter(t: Cursor): bool =
   var t = t
   assert t.typeKind == VarargsT
   inc t
@@ -1090,15 +1081,40 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
       else:
         c.visOwner.add VisOwner(module: pool.symModule(finalFn),
                                 file: cs.callNodeInfo.file.uint32)
+      c.templCallInfos.add cs.callNodeInfo
       semExpr c, dest, a
+      discard c.templCallInfos.pop()
       discard c.visOwner.pop()
       dec c.routine.inInst
       it.kind = a.kind
       typeofCallIs c, dest, it, cs.beforeCall, a.typ
     else:
+      # the error replaces the call: one expression in, one tree out
+      dest.shrink cs.beforeCall
       buildErr c, dest, cs.callNodeInfo, "macro plugin execution failed"
   else:
-    buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symString(finalFn) & "' not compiled"
+    dest.shrink cs.beforeCall
+    if pool.symModule(finalFn) == c.thisModuleSuffix:
+      # A macro is compiled when its body is checked, after the module's
+      # types and signatures: those can only use an imported macro.
+      buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symBasename(finalFn) &
+        "' is used before it is compiled: in its own module only code after " &
+        "it can expand it, not types or signatures; move it to a separate module"
+    else:
+      buildErr c, dest, cs.callNodeInfo, "macro '" & pool.symString(finalFn) & "' not compiled"
+
+proc calleeName(cs: CallState; sym: SymId): string =
+  ## A qualified callee (`m.f`, `E.a`) leaves `fnName` unset (no attached-routine lookup); `sym` names it.
+  pool.strings[if cs.fnName != StrId(0): cs.fnName else: symToIdent(sym)]
+
+proc choiceAnumEfld(choice: Cursor): SymId =
+  ## The first sum type branch of a symchoice, or `SymId(0)`.
+  result = SymId(0)
+  var n = sub(choice)
+  while n.hasMore and result == SymId(0):
+    if n.isSymbol and isAnumEfld(n.symId):
+      result = n.symId
+    skip n
 
 proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: var CallState) =
   # Everything the candidate collection below writes to `dest` is a
@@ -1133,9 +1149,16 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       inc f
     considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
     if m.len == 0:
+      let efld = choiceAnumEfld(cs.fn.n)
+      if efld != SymId(0):
+        # Equally named branches of several sum types (#3418): the expected
+        # type, else the innermost declaration, picks the branch.
+        dest.shrink errStart
+        closeArgsScope c, cs
+        semSumTypeConstrFromCall c, dest, it, cs, efld
+        return
       # symchoice contained no callable symbols and no typebound ops
-      assert cs.fnName != StrId(0)
-      buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & pool.strings[cs.fnName] & "'"
+      buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & calleeName(cs, sub(cs.fn.n).symId) & "'"
   elif cs.fn.n.isIdent:
     # Callee stayed as an `Ident` because `AllowUndeclared` was set (typical
     # for dot-call desugaring and generic bodies). Still run ADL / concept
@@ -1152,7 +1175,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
     return
   elif cs.fnKind == EfldY and cs.fn.n.isSymbol and isAnumEfld(cs.fn.n.symId):
     closeArgsScope c, cs
-    semSumTypeConstrFromCall c, dest, it, cs
+    semSumTypeConstrFromCall c, dest, it, cs, cs.fn.n.symId
     return
   else:
     # Keep in mind that proc vars are a thing:
@@ -1164,9 +1187,11 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       m.add createMatch(addr c, it.typ)
       sigmatchNamedArgs(m[^1], candidate, cs.args, genericArgs, cs.hasNamedArgs)
       considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
+    elif sym != SymId(0) and cs.fnName == StrId(0):
+      # a qualified callee has no overloads to look up
+      buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & calleeName(cs, sym) & "'"
     elif sym != SymId(0):
       # non-callable symbol, look up all overloads
-      assert cs.fnName != StrId(0)
       var choiceBuf = createTokenBuf(16)
       discard buildSymChoice(c, choiceBuf, cs.fnName, cs.fn.n.info, FindAll)
       # could store choiceBuf in CallState but cs.fn should not outlive it
@@ -1216,29 +1241,41 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       assert param.isParamsTag
       param = sub(param) # throwaway copy; bounds the walk under vpr
       var ai = 0
-      var anyConverters = false
+      var converted = 0 # arguments this retry wraps in a converter call
+      var slotStart = -1 # the `varargs` slot takes `cs.args[slotStart ..< slotEnd]`
+      var slotEnd = -1
       while param.hasMore:
-        # varargs not handled yet
         if ai >= cs.args.len: break
         let f = asLocal(param).typ
         let isVarargs = f.typeKind == VarargsT
         if not isVarargs:
           skip param
+        elif slotStart < 0:
+          slotStart = ai
+          slotEnd = varargsSlotEnd(param, ai, cs.args.len)
+        if isVarargs and ai >= slotEnd:
+          skip param # the slot is done; the parameters after it follow
+          continue
         var arg = cs.args[ai]
         var convMatch = createMatch(addr c)
-        if isVarargs and varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
-          anyConverters = true
-          # match already built call, just use it
-          let bufPos = newArgBufs.len
-          newArgBufs.add ensureMove(convMatch.args)
-          var baseType = f
-          inc baseType
-          if convMatch.genericConverter:
-            # can just instantiate here
-            baseType = instantiateType(c, baseType, convMatch.inferred)
-          newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
+        if isVarargs:
+          # Converters do not apply to a `varargs` slot's arguments: only the
+          # slot's own `varargs[T, conv]` conversion does.
+          if varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
+            inc converted
+            # match already built call, just use it
+            let bufPos = newArgBufs.len
+            newArgBufs.add ensureMove(convMatch.args)
+            var baseType = f
+            inc baseType
+            if convMatch.genericConverter:
+              # can just instantiate here
+              baseType = instantiateType(c, baseType, convMatch.inferred)
+            newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
+          else:
+            newArgs.add arg
         elif tryConverterMatch(c, convMatch, f, arg):
-          anyConverters = true
+          inc converted
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)
           argBuf.addSymUse(convMatch.fn.sym, arg.n.info)
@@ -1261,8 +1298,9 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       while ai < cs.args.len:
         newArgs.add cs.args[ai]
         inc ai
-      if anyConverters:
+      if converted > 0:
         sigmatch(newMatch, m[mi].fn, newArgs, genericArgs)
+        inc newMatch.convertedArgs, converted
         m.add newMatch
         matchAdded = true
     if matchAdded: # m.len != L
@@ -1274,16 +1312,19 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
   if idx >= 0:
     dest.addParLe(cs.callNode.tagId, cs.callNodeInfo)
     let finalFn = m[idx].fn
-    # only merge symbols defined in args to scope if we did not match a macro/template:
-    closeArgsScope c, cs, merge = finalFn.kind notin {MacroY, TemplateY}
     let isMagic = c.addFn(dest, finalFn, cs.fn.n, m[idx])
+    # keep the args' declarations unless a template or macro checks them again,
+    # or a magic checks its operand again and never emits it
+    closeArgsScope c, cs, merge = finalFn.kind notin {MacroY, TemplateY} and
+      (isMagic != MagicCallNeedsSemcheck or readonlyCursorAt(dest, cs.beforeCall).exprKind notin
+        {StaticX, TypeofX, CompilesX, DefinedX, DeclaredX, AstToStrX, IsX})
     if finalFn.kind notin {TemplateY, MacroY}:
       # Nim 2 compat: if a typed-varargs slot matched, replace the flat
       # tail of `m.args` with the openArray bundle so the next line emits
       # `(call f (hcall toOpenArray.0[I,T] (aconstr …)))` straight into
       # `dest`. Skipped for templates (`firstVarargMatch` substitution
       # needs the flat args) and macros (their plugin reads `cs.args`).
-      var varargsElem = compatVarargsParamElem(m[idx].fn)
+      var varargsElem = m[idx].varargsElem
       if not cursorIsNil(varargsElem):
         if m[idx].inferred.len != 0:
           # generic `varargs[T]`: bundle with the inferred element type
@@ -1400,11 +1441,11 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
     var errorMsg: string
     if idx == -2:
       errorMsg = "ambiguous call: '"
-      if cs.fnName != StrId(0):
-        errorMsg.add pool.strings[cs.fnName]
+      errorMsg.add calleeName(cs, m[0].fn.sym)
       errorMsg.add "'"
       # Add proc signatures and location for each match
       for i in 0..<m.len:
+        if m[i].err: continue # failed to match: not a candidate here
         errorMsg.add "\n"
         errorMsg.add typeToString(m[i].fn.typ, {renderNoBody})
         if m[i].fn.sym != NoSymId:
@@ -1505,7 +1546,8 @@ proc hasGenericRoutine(n: Cursor): bool =
           result = true
         skip n
 
-proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall) =
+proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]; source: TransformedCallSource = RegularCall;
+              lhsOrig: Cursor = default(Cursor)) =
   var cs = CallState(
     beforeCall: dest.len,
     callNode: it.n.load(),
@@ -1582,6 +1624,8 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     # now interpret the dot expression:
     let dotState = tryBuiltinDot(c, dest, cs.fn, lhs, fieldName, dotInfo,
                                   dotFlags, dotAccessToken)
+    if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
+      cs.sumType = lhs.typ.childCursor
     if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the
@@ -1622,7 +1666,8 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
   cs.fnKind = cs.fn.kind
   var skipSemCheck = false
   while it.n.hasMore:
-    let argOrig = it.n
+    # `a.b` hands over its already checked `a`; an `untyped` formal still gets `a` as written:
+    let argOrig = if cs.args.len == 0 and not cursorIsNil(lhsOrig): lhsOrig else: it.n
     var arg = Item(n: it.n, typ: c.types.autoType)
     argIndexes.add dest.len
     let named = arg.n.substructureKind == VvU

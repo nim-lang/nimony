@@ -1,6 +1,6 @@
 # issue #853
 
-proc foo(x: seq[bool]): lent bool =
+func foo(x: seq[bool]): lent bool =
   x[0]
 
 var s = @[false]

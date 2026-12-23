@@ -7,21 +7,21 @@ import std/syncio
 type F = proc (): string {.closure.}
 
 template closureOf(v: untyped) =
-  let f: F = proc (): string {.closure.} = $v
+  let f: F = func (): string {.closure.} = $v
   echo f()
 
 template namedProc(v: untyped) =
-  proc g(): string = $v & "!"
+  func g(): string = $v & "!"
   echo g()
 
 template withStmts(v: untyped) =
-  proc h(x: int): int =
+  func h(x: int): int =
     let y = x * 2
     y + v
   echo h(3)
 
 template typedTail(v: untyped) =
-  proc k(): int =
+  func k(): int =
     result = v
     inc result
   echo k()
@@ -30,8 +30,8 @@ template inferredLambda(v: untyped) =
   # No annotation and no `{.closure.}`: `f`'s type is inferred from the
   # lambda. It was the lambda's declaration, which lost its name at the
   # expansion and crashed the backend.
-  let f = proc (): string = "x" & v
-  let g = proc (): string =
+  let f = func (): string = "x" & v
+  let g = func (): string =
     result = v & "y"
   echo f(), g()
 

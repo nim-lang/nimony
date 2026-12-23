@@ -4,7 +4,7 @@ type
   Node = ref object
     value: int
 
-proc modify(a: var int) =
+func modify(a: var int) =
   a = 42
 
 proc testRefFieldAccess =

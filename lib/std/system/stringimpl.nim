@@ -16,11 +16,11 @@ const
 
 const LongStringDataOffset = 3 * sizeof(int)  ## byte offset of LongString.data from start
 
-# OOM cookie: "\nD^OOM\0" packed inline (slen=7). Detect with `isOom(s)`.
+# OOM cookie: a short string, "\nD^OOM\0" (slen=7; "\nD\0", slen=3, on 32-bit) in `bytes`, `more` nil. See `isOom`.
 when defined(bigEndian):
-  const OomBytes*: uint = 0x070A445E4F4F4D00'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x070A445E4F4F4D00'u else: 0x030A4400'u
 else:
-  const OomBytes*: uint = 0x004D4F4F5E440A07'u
+  const OomBytes*: uint = when sizeof(uint) == 8: 0x004D4F4F5E440A07'u else: 0x00440A03'u
 
 template strOom(s: var string; failedLen: int) =
   {.cast(noSideEffect).}: oomHandler failedLen
@@ -511,8 +511,28 @@ func prepareMutation*(s: var string) =
 
 # ---- beginStore / endStore for bulk writes ----
 
+func beginStoreLong(s: var string; sl, newLen, start: int): ptr UncheckedArray[char]
+    {.noinline, noSideEffect, raises: [], tags: [].} =
+  ## `beginStore` for a string that is long or has to become long. Everything
+  ## that can allocate lives here, so that `beginStore` itself calls nothing on
+  ## its way through the inline case.
+  if sl <= PayloadSize:
+    # Inline/medium → long.
+    transitionToLong(s, sl, newLen)
+  else:
+    # Already long: resize within heap (no transition back to inline).
+    ensureUniqueLong(s, s.more.fullLen, newLen)
+  # Both leave `s` long with a block, or -- refused -- the inline OOM marker
+  # with `more` set to nil, and an address computed from that would point at
+  # nothing.
+  let m = s.more
+  if m != nil:
+    result = cast[ptr UncheckedArray[char]](addr m.data[start])
+  else:
+    result = nil
+
 func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char]
-    {.noSideEffect, raises: [], tags: [].} =
+    {.inline, noSideEffect, raises: [], tags: [].} =
   ## Sets s.len to `newLen` (new bytes are uninitialized), ensures unique
   ## ownership, and returns a pointer to s[start] for bulk writing.
   ## Call endStore(s) after writing to sync the inline cache.
@@ -521,27 +541,13 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
   ## Returns `nil` when the storage could not be allocated: `s` is then the
   ## OOM marker (see `isOom`) and nothing may be written.
   let sl = ssLen(s)
-  let curLen = if sl > PayloadSize: s.more.fullLen else: sl
   if newLen <= PayloadSize and sl <= PayloadSize:
-    # Stay inline/medium.
-    if newLen != curLen:
+    # Stay inline/medium: the common case, and the one that calls nothing.
+    if newLen != sl:
       setSSLen(s, newLen)
     result = cast[ptr UncheckedArray[char]](cast[uint](inlinePtrV(s)) + uint(start))
   else:
-    if sl <= PayloadSize:
-      # Inline/medium → long.
-      transitionToLong(s, curLen, newLen)
-    else:
-      # Already long: resize within heap (no transition back to inline).
-      ensureUniqueLong(s, curLen, newLen)
-    # Both leave `s` long with a block, or -- refused -- the inline OOM marker
-    # with `more` set to nil, and an address computed from that would point at
-    # nothing.
-    let m = s.more
-    if m != nil:
-      result = cast[ptr UncheckedArray[char]](addr m.data[start])
-    else:
-      result = nil
+    result = beginStoreLong(s, sl, newLen, start)
 
 func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   ## Syncs the hot prefix cache after a bulk write via beginStore.
@@ -654,7 +660,6 @@ func setLen*(s: var string; newLen: int) =
   if sl <= PayloadSize:
     let curLen = s.len
     if newLen <= PayloadSize:
-      let inl = inlinePtrV(s)
       if newLen > curLen:
         zeroMem(inlinePtrAt(s, curLen), newLen - curLen)
         setSSLen(s, newLen)
@@ -733,9 +738,9 @@ func substr*(s: string; first = 0): string =
 
 # ---- SWAR / comparison helpers ----
 
-proc bswap64(x: uint64): uint64 {.intrinsic: "Bswap", noSideEffect.}
-proc ctz64(x: uint64): int32    {.intrinsic: "Ctz", noSideEffect.}
-proc clz64(x: uint64): int32    {.intrinsic: "Clz", noSideEffect.}
+func bswap64(x: uint64): uint64 {.intrinsic: "Bswap", noSideEffect.}
+func ctz64(x: uint64): int32    {.intrinsic: "Ctz", noSideEffect.}
+func clz64(x: uint64): int32    {.intrinsic: "Clz", noSideEffect.}
 
 func bswap(x: uint): uint {.inline.} = uint(bswap64(uint64(x)))
 func ctzImpl(x: uint): int {.inline.} = int(ctz64(uint64(x)))
@@ -1083,8 +1088,9 @@ func terminatingZero*(s: string): string {.inline.} =
 
 # ---- cstring conversions ----
 
-func borrowCStringUnsafe*(s: cstring; l: int): string =
-  ## Creates a Nim string from a cstring by copying up to `l` chars.
+func fromCString*(s: cstring; l: int): string =
+  ## Creates a Nim string from the first `l` chars of `s` by copying them;
+  ## `s` need not be zero-terminated.
   result = string(bytes: 0'u, more: nil)
   if l <= 0: return
   if l <= PayloadSize:
@@ -1101,8 +1107,9 @@ func borrowCStringUnsafe*(s: cstring; l: int): string =
     else:
       strOom result, LongStringDataOffset + l
 
-func borrowCStringUnsafe*(s: cstring): string {.exportc: "nimBorrowCStringUnsafe".} =
-  borrowCStringUnsafe(s, len(s))
+func fromCString*(s: cstring): string =
+  ## Creates a Nim string from a `cstring` by copying the underlying storage.
+  fromCString(s, len(s))
 
 func ensureTerminatingZero*(s: var string) =
   ## Appends '\0' at position s.len then shrinks back, so the null sits just
@@ -1117,30 +1124,19 @@ func toCString*(s: var string): cstring not nil =
   ensureTerminatingZero(s)
   result = cast[cstring not nil](rawData(s))
 
-func fromCString*(s: cstring): string =
-  ## Creates a Nim string from a `cstring` by copying the underlying storage.
-  result = string(bytes: 0'u, more: nil)
-  let l = len(s)
-  if l == 0: return
-  if l <= PayloadSize:
-    setSSLen(result, l)
-    copyMem(inlinePtrV(result), s, l)
-  else:
-    let p = allocLong(l)
-    if p != nil:
-      initLongString(p, l, l)
-      copyMem(addr p.data[0], s, l)
-      result.more = p
-      setSSLen(result, HeapSlen)
-      copyMem(inlinePtrV(result), addr p.data[0], AlwaysAvail)
-    else:
-      strOom result, LongStringDataOffset + l
+iterator items*(a: cstring): char {.inline.} =
+  ## Walks `a`'s chars up to its NUL terminator; a `nil` `a` has none.
+  if a != nil:
+    var i = 0
+    while a[i] != '\0':
+      yield a[i]
+      inc i
 
 template `$`*(x: string): string = x
 
 when defined(wasm32) and defined(standalone):
   # The JS back end's `importjs` string bridge reaches strings only through these (none overloaded).
-  proc nimStrBeginStore(s: var string; newLen: int): ptr UncheckedArray[char]
+  func nimStrBeginStore(s: var string; newLen: int): ptr UncheckedArray[char]
       {.exportc: "nimStrBeginStore", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: makes the uninitialized slot `s` (never read) a
     ## string of `newLen` bytes and returns where to write them; call
@@ -1150,29 +1146,29 @@ when defined(wasm32) and defined(standalone):
     result = beginStore(s, newLen)
     if isOom(s): result = nil
 
-  proc nimStrEndStore(s: var string)
+  func nimStrEndStore(s: var string)
       {.exportc: "nimStrEndStore", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: ends a `nimStrBeginStore` write.
     endStore(s)
 
-  proc nimStrBridgeDestroy(s: var string)
+  func nimStrBridgeDestroy(s: var string)
       {.exportc: "nimStrBridgeDestroy", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: runs `=destroy` on `s`.
     `=destroy`(s)
 
-  proc nimStrBridgeCstr(s: var string): cstring
+  func nimStrBridgeCstr(s: var string): cstring
       {.exportc: "nimStrBridgeCstr", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: `s`'s bytes followed by a NUL, valid while `s`
     ## lives and is not modified (see `toCString`).
     result = toCString(s)
 
-  proc nimStrBridgeData(s {.byref.}: string): pointer
+  func nimStrBridgeData(s {.byref.}: string): pointer
       {.exportc: "nimStrBridgeData", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: the address of `s`'s first byte; read
     ## `nimStrBridgeLen(s)` bytes from it.
     result = rawData(s)
 
-  proc nimStrBridgeLen(s: string): int
+  func nimStrBridgeLen(s: string): int
       {.exportc: "nimStrBridgeLen", noSideEffect, raises: [], tags: [].} =
     ## JS bridge entry point: the number of bytes in `s`.
     result = len(s)

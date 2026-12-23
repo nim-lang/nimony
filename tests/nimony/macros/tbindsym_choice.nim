@@ -7,12 +7,12 @@ import std / [syncio, macros]
 
 macro fillBuf(): untyped =
   let addSym = bindSym("add")
-  result = newCall(addSym, [newIdentNode("buf"), newStrLitNode("hi")])
+  result = newCall(addSym, newIdentNode("buf"), newStrLitNode("hi"))
 
 macro fillBufOpen(): untyped =
   # Same shape but brOpen: plugin output is (ochoice …) rather than (cchoice …).
   let addSym = bindSym("add", brOpen)
-  result = newCall(addSym, [newIdentNode("buf"), newStrLitNode(" + open")])
+  result = newCall(addSym, newIdentNode("buf"), newStrLitNode(" + open"))
 
 var buf = ""
 fillBuf()

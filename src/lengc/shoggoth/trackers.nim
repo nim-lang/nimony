@@ -477,7 +477,7 @@ proc currentPath[K: Keyable, V](t: Tracker[K, V]): BranchPath =
   for i in 0 ..< t.groups.len:
     result.add t.groups[i].sibId
 
-proc enclosedBy(labelPath, jumpPath: BranchPath): bool =
+func enclosedBy(labelPath, jumpPath: BranchPath): bool =
   ## True iff `labelPath` is a prefix of `jumpPath`, i.e. the `lab` sits in the
   ## same branch as the `jmp` or in one enclosing it — the only two positions a
   ## structured forward jump may target.
@@ -501,6 +501,11 @@ proc isForwardTarget*[K: Keyable, V](t: Tracker[K, V]; L: LabelId): bool =
   ## see "Forward jumps only" above. `gotoLabel` asserts this; call it directly
   ## to diagnose instead of aborting.
   L notin t.landed
+
+proc hasPendingJump*[K: Keyable, V](t: Tracker[K, V]; L: LabelId): bool {.inline.} =
+  ## Was a `jmp L` walked whose `lab L` has not been landed yet? The statements
+  ## walked in between are skipped on that jump's path.
+  L in t.labels
 
 proc gotoLabel*[K: Keyable, V](t: var Tracker[K, V]; L: LabelId) =
   ## The current branch jumps to `L`. Stash an absolute snapshot of the

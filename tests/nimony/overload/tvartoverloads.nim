@@ -2,8 +2,8 @@
 
 import std/syncio
 
-proc foo(x: int): string = "T"
-proc foo(x: var int): string = "varT"
+func foo(x: int): string = "T"
+func foo(x: var int): string = "varT"
 
 var v = 0
 let l = 0

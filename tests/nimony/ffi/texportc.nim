@@ -7,7 +7,7 @@ block:
   X x = { 1234 };
   """.}
 
-  proc foo() {.exportc.} =
+  func foo() {.exportc.} =
     discard 123
 
   foo()

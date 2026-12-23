@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/terrparamcall.nim(2, 11) Error: undeclared identifier: Undecl
+tests/nimony/errmsgs/terrparamcall.nim(3, 10) Error: Type mismatch at [position]
+p(1)
+[1] invalid parameter type (declared in tests/nimony/errmsgs/terrparamcall.nim(2, 1))

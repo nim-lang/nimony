@@ -1,1 +1,2 @@
 tests/nimony/cps/tdelayresult.nim(9, 16) Error: `delay` hands `calc` to a scheduler, which runs it after this expression is gone; `calc` returns `int64`, but nothing can receive the value there. Handle it inside the task instead
+tests/nimony/cps/tdelayresult.nim(19, 16) Error: `delay` hands `pv` to a scheduler, which runs it after this expression is gone; `pv` returns `int64`, but nothing can receive the value there. Handle it inside the task instead

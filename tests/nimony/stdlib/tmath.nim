@@ -1,8 +1,10 @@
-import std/[math, assertions]
+import std/[math, assertions, fenv]
 
+# `std/fenv`'s literals rather than an `importc` of `<float.h>`: a C header
+# macro has no value in a native build, where it reads as zero.
 let
-  FLT_MIN {.importc: "FLT_MIN", header: "<float.h>".}: float32
-  DBL_MIN {.importc: "DBL_MIN", header: "<float.h>".}: float64
+  FLT_MIN = minimumPositiveValue(float32)
+  DBL_MIN = minimumPositiveValue(float64)
 
 block:  # signbit
   assert not signbit(0.0)
@@ -151,6 +153,10 @@ block: # round
   assert round(0.0) == 0.0
   assert round(-2.1) == -2.0
   assert round(-2.9) == -3.0
+  assert round(3.14159, 2) == 3.14
+  assert round(1234.5678, -2) == 1200.0
+  assert round(2.5'f32, 0) == 3.0'f32
+  assert round(0.125'f32, 1) == 0.1'f32
 
 block: # trunc
   assert trunc(2.9) == 2.0

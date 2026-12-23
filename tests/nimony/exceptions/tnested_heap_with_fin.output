@@ -5,3 +5,6 @@ finally1
 before
 fin
 caught
+caught: in flight
+caught: in flight via defer
+caught: replacement

@@ -38,7 +38,7 @@ import plugins
 
 # --------------------------------------------------------------- terminals
 
-proc isKeyword(s: string): bool =
+func isKeyword(s: string): bool =
   case s
   of "addr", "and", "as", "asm", "bind", "block", "break", "case", "cast",
      "concept", "const", "continue", "converter", "defer", "discard",
@@ -51,7 +51,7 @@ proc isKeyword(s: string): bool =
      "xor", "yield": true
   else: false
 
-proc punctuation(s: string): string =
+func punctuation(s: string): string =
   case s
   of "(": "tkParLe"
   of ")": "tkParRi"
@@ -76,7 +76,7 @@ proc punctuation(s: string): string =
   of "`": "tkAccent"
   else: ""
 
-proc classKind(name: string): string =
+func classKind(name: string): string =
   ## A token class's `TokKind`, or `""` when `name` is not a class.
   ## `tkOpr+isDotLike` is a refinement: the kind plus a predicate on the token.
   case name
@@ -110,9 +110,9 @@ proc classKind(name: string): string =
   of "CUSTOM_NUMERIC_LIT": "tkCustomLit"
   else: ""
 
-proc isClass(name: string): bool {.inline.} = classKind(name).len > 0
+func isClass(name: string): bool {.inline.} = classKind(name).len > 0
 
-proc tokenKind(terminal: string): string =
+func tokenKind(terminal: string): string =
   ## The hardcoded mapping. Keywords are regular (`tk` & capitalize), the
   ## punctuation is a table, and anything else is an operator by spelling:
   ## `tkOpr"*"`.
@@ -168,7 +168,7 @@ type
     argsOf: Table[string, seq[Node]]         # parameter -> arguments seen
     errors: seq[string]
 
-proc sortStrings(s: var seq[string]) =
+func sortStrings(s: var seq[string]) =
   ## Insertion sort: the lists are short, and the order only has to be stable
   ## from one run to the next.
   for i in 1 ..< s.len:
@@ -177,10 +177,10 @@ proc sortStrings(s: var seq[string]) =
       swap s[j], s[j-1]
       dec j
 
-proc newNode(k: NodeKind; text = ""): Node =
+func newNode(k: NodeKind; text = ""): Node =
   Node(kind: k, text: text, anchored: false, ind: {}, kids: @[])
 
-proc indSetStr(s: IndSet): string =
+func indSetStr(s: IndSet): string =
   result = "{"
   for c in low(IndClass) .. high(IndClass):
     if c in s:
@@ -192,7 +192,7 @@ proc indSetStr(s: IndSet): string =
                   of icGt: "IND{>}")
   result.add "}"
 
-proc error(g: var Grammar; rule: string; line: int; msg: string) =
+func error(g: var Grammar; rule: string; line: int; msg: string) =
   g.errors.add rule & " (line " & $line & "): " & msg
 
 # --------------------------------------------------------------- mini-parser
@@ -204,21 +204,21 @@ type Scanner = object
   line: int
   errors: seq[string]
 
-proc err(sc: var Scanner; msg: string) =
+func err(sc: var Scanner; msg: string) =
   sc.errors.add sc.rule & " (line " & $sc.line & "): " & msg
 
-proc ws(sc: var Scanner) =
+func ws(sc: var Scanner) =
   while sc.pos < sc.s.len and sc.s[sc.pos] in {' ', '\t', '\n', '\r'}: inc sc.pos
 
-proc atNow(sc: Scanner; c: char): bool =
+func atNow(sc: Scanner; c: char): bool =
   ## No whitespace skipping: `name(` is a call, `name (` is a sequence.
   sc.pos < sc.s.len and sc.s[sc.pos] == c
 
-proc at(sc: var Scanner; tok: string): bool =
+func at(sc: var Scanner; tok: string): bool =
   ws sc
   result = sc.pos + tok.len <= sc.s.len and sc.s.substr(sc.pos, sc.pos+tok.len-1) == tok
 
-proc take(sc: var Scanner; tok: string): bool =
+func take(sc: var Scanner; tok: string): bool =
   if at(sc, tok):
     inc sc.pos, tok.len
     result = true
@@ -227,7 +227,7 @@ proc take(sc: var Scanner; tok: string): bool =
 
 proc parseAlt(sc: var Scanner): Node
 
-proc parseIdent(sc: var Scanner): string =
+func parseIdent(sc: var Scanner): string =
   ws sc
   let start = sc.pos
   while sc.pos < sc.s.len and (sc.s[sc.pos] in {'a'..'z', 'A'..'Z', '0'..'9', '_'}):
@@ -386,7 +386,7 @@ proc parsePostfix(sc: var Scanner): Node =
     else:
       break
 
-proc startsItem(sc: var Scanner): bool =
+func startsItem(sc: var Scanner): bool =
   ws sc
   if sc.pos >= sc.s.len: return false
   result = sc.s[sc.pos] notin {'|', ')', ']', ','}
@@ -415,18 +415,18 @@ proc parseProduction(g: var Grammar; e: var Entry) =
 
 # --------------------------------------------------------------- analysis
 
-proc union(a: var FirstSet; b: FirstSet) =
+func union(a: var FirstSet; b: FirstSet) =
   for k, v in pairs(b):
     a[k] = a.getOrDefault(k) + v
 
-proc restrict(a: var FirstSet; ind: IndSet) =
+func restrict(a: var FirstSet; ind: IndSet) =
   var res = initTable[string, IndSet]()
   for k, v in pairs(a):
     let n = v * ind
     if n != {}: res[k] = n
   a = res
 
-proc isNullable(g: Grammar; n: Node): bool =
+func isNullable(g: Grammar; n: Node): bool =
   case n.kind
   of nSeq:
     for i in 0 ..< n.kids.len:
@@ -450,7 +450,7 @@ proc isNullable(g: Grammar; n: Node): bool =
 
 proc firstOf(g: Grammar; n: Node): FirstSet
 
-proc leadMask(g: Grammar; n: Node): IndSet =
+func leadMask(g: Grammar; n: Node): IndSet =
   ## The indentation classes a zero-width construct still allows. `AnyInd`
   ## means "constrains nothing".
   if not isNullable(g, n): return AnyInd   # never "matches nothing"
@@ -540,7 +540,7 @@ proc firstOf(g: Grammar; n: Node): FirstSet =
     if n.kids.len > 0: result = firstOf(g, n.kids[0])   # rest are Nim procs
   of nGuard, nPred, nAhead, nDefault, nRaw, nEmpty, nAtPos: discard
 
-proc remapIn(t: FirstSet): FirstSet =
+func remapIn(t: FirstSet): FirstSet =
   ## Re-measure a FOLLOW set across an `indented(...)` boundary. The inner
   ## `currInd` is strictly greater than the outer one, so a token that was at
   ## the outer level is a dedent inside; a token that was already indented
@@ -607,7 +607,7 @@ proc render(n: Node): string =
   of nBinary: result = "binary(...)"
   of nLa2: result = "la2(" & render(n.kids[0]) & ")"
 
-proc give(g: var Grammar; rule: string; t: FirstSet; changed: var bool) =
+func give(g: var Grammar; rule: string; t: FirstSet; changed: var bool) =
   if not g.follow.hasKey(rule): return
   var f = g.follow.getOrDefault(rule)
   var grew = false
@@ -668,19 +668,19 @@ proc propagate(g: var Grammar; n: Node; after: FirstSet; changed: var bool) =
       propagate(g, k, after, changed)
   else: discard
 
-proc compatible(a, b: string): bool =
+func compatible(a, b: string): bool =
   ## `tkOpr+isDotLike` is a refinement of `tkOpr`, so the two can be the same
   ## token. Without this a choice between DOTLIKEOP and OPR looks disjoint.
   a == b or a.startsWith(b & "+") or b.startsWith(a & "+")
 
-proc overlapOf(a, b: FirstSet): seq[string] =
+func overlapOf(a, b: FirstSet): seq[string] =
   result = @[]
   for ka, va in pairs(a):
     for kb, vb in pairs(b):
       if compatible(ka, kb) and (va * vb) != {}:
         result.add (if ka == kb: ka else: ka & "~" & kb) & " " & indSetStr(va * vb)
 
-proc intersectFirst(a, b: FirstSet): FirstSet =
+func intersectFirst(a, b: FirstSet): FirstSet =
   ## What an `&rule` lookahead leaves of an alternative's FIRST set. A
   ## lookahead only ever *narrows*: `&parKeyw` in front of
   ## `complexOrSimpleStmt` means the alternative starts at one of fifteen
@@ -696,7 +696,7 @@ proc intersectFirst(a, b: FirstSet): FirstSet =
           let key = if ka.len >= kb.len: ka else: kb
           result[key] = result.getOrDefault(key) + ind
 
-proc leadingItems(n: Node): seq[Node] =
+func leadingItems(n: Node): seq[Node] =
   ## The sequence elements of an alternative, for left-factoring. A leading
   ## tag is transparent: its open token is inserted at the mark once the
   ## alternative is known, so it does not take part in the shared prefix.
@@ -716,20 +716,20 @@ proc tail(items: seq[Node]; start: int): Node =
   result = newNode(nSeq)
   for i in start ..< items.len: result.kids.add items[i]
 
-proc leadAhead(n: Node): Node =
+func leadAhead(n: Node): Node =
   let items = if n.kind == nSeq: n.kids else: @[n]
   for it in items:
     if it.kind == nAhead: return it
     if it.kind notin {nGuard, nPred, nDefault}: break
   result = nil
 
-proc isDefault(n: Node): bool =
+func isDefault(n: Node): bool =
   let items = if n.kind == nSeq: n.kids else: @[n]
   for it in items:
     if it.kind == nDefault: return true
   result = false
 
-proc hasPredicate(n: Node): bool =
+func hasPredicate(n: Node): bool =
   for it in leadingItems(n):
     if it.kind in {nPred, nAhead}: return true
     if it.kind != nGuard: break
@@ -800,7 +800,7 @@ proc monomorphize(g: var Grammar) =
       kept.add name
   g.order = kept
 
-proc recordArgs(g: var Grammar; n: Node) =
+func recordArgs(g: var Grammar; n: Node) =
   ## every argument passed at a call site, keyed by the callee's parameter name
   if n.kind == nRule and n.kids.len > 0 and g.params.hasKey(n.text):
     let ps = g.params.getOrDefault(n.text)
@@ -824,7 +824,7 @@ proc reclassify(g: Grammar; n: Node) =
     let k = n.kids[i]
     reclassify(g, k)
 
-proc collectUsed(n: Node; locals: HashSet[string]; used: var HashSet[string]) =
+func collectUsed(n: Node; locals: HashSet[string]; used: var HashSet[string]) =
   if n.kind == nBinary:
     if n.kids.len > 0: collectUsed(n.kids[0], locals, used)  # the rest are Nim procs
     return
@@ -837,7 +837,7 @@ proc collectUsed(n: Node; locals: HashSet[string]; used: var HashSet[string]) =
     let k = n.kids[i]
     collectUsed(k, locals, used)
 
-proc checkArity(g: var Grammar; rule: string; line: int; n: Node;
+func checkArity(g: var Grammar; rule: string; line: int; n: Node;
                 locals: HashSet[string]) =
   ## A parameterized rule called with no arguments generated a call that
   ## silently dropped them, which is how `primarySuffix*` came to be emitted
@@ -858,13 +858,13 @@ proc checkArity(g: var Grammar; rule: string; line: int; n: Node;
     let k = n.kids[i]
     checkArity(g, rule, line, k, locals)
 
-proc sameFirst(a, b: FirstSet): bool =
+func sameFirst(a, b: FirstSet): bool =
   if a.len != b.len: return false
   for k, v in pairs(a):
     if not b.hasKey(k) or b.getOrDefault(k) != v: return false
   result = true
 
-proc shown(s: var seq[string]): string =
+func shown(s: var seq[string]): string =
   sortStrings s
   var parts: seq[string] = @[]
   for i in 0 ..< min(6, s.len): parts.add s[i]
@@ -1038,7 +1038,7 @@ proc isActionBlock(n: NifCursor; name: string): bool =
   skip k
   result = k.hasMore and k.kind == TagLit and k.tagText == "stmts"
 
-proc addStmts(inp: var Input; n: NifCursor; dest: var seq[int]) =
+func addStmts(inp: var Input; n: NifCursor; dest: var seq[int]) =
   ## The statements of `(call enter (stmts ...))`.
   var k = firstChild(n)
   skip k
@@ -1136,7 +1136,7 @@ type
   CodeKind = enum
     cIdent, cInt, cStr, cCall, cInfix, cCurly, cDot, cOconstr, cKv,
     cStmts, cLet, cVar, cAsgn, cIf, cElif, cElse, cWhile, cDiscard,
-    cInput, cProc, cParams, cParam, cMut, cEmpty
+    cInput, cProc, cFunc, cParams, cParam, cMut, cEmpty
   Code = ref object
     ## What the emitter builds before it becomes NIF: small, and structured
     ## the way `nifler` writes Nim, so the output is re-sem'd like source.
@@ -1257,9 +1257,9 @@ proc emitCode(b: var NifBuilder; c: Code; cursors: seq[NifCursor]) =
   of cDiscard:
     tree "discard":
       b.addEmptyNode
-  of cProc:
+  of cProc, cFunc:
     # (proc name x pattern typevars params ret pragmas effects body)
-    tree "proc":
+    tree (if c.kind == cFunc: "func" else: "proc"):
       b.addIdent c.s
       b.addIdent "x"
       b.addEmptyNode2
@@ -1359,7 +1359,7 @@ proc endBody(e: var Emitter; saved: Code): Code =
   if result.kids.len == 0: result.kids.add code(cDiscard)
   e.cur = saved
 
-proc procName(rule: string): string = "p" & capitalizeAscii(rule)
+func procName(rule: string): string = "p" & capitalizeAscii(rule)
 
 proc tagSym(tag: string): Code =
   ## A `tag[...]` as the generated code names it: the `NiflerKind` value from
@@ -1367,11 +1367,11 @@ proc tagSym(tag: string): Code =
   ## compile error, not a string nobody checks.
   id(capitalizeAscii(tag) & "L")
 
-proc mkTmp(e: var Emitter; prefix: string): string =
+func mkTmp(e: var Emitter; prefix: string): string =
   inc e.tmp
   result = prefix & $e.tmp
 
-proc indBits(s: IndSet): int =
+func indBits(s: IndSet): int =
   result = 0
   for c in low(IndClass) .. high(IndClass):
     if c in s: result = result or (1 shl ord(c))
@@ -1448,12 +1448,12 @@ proc condFor(f: FirstSet): Code =
   for sp in special: parts.add sp
   result = orAll(parts)
 
-proc allAnyInd(f: FirstSet): bool =
+func allAnyInd(f: FirstSet): bool =
   for k, v in pairs(f):
     if v != AnyInd: return false
   result = true
 
-proc anyInd(f: FirstSet): FirstSet =
+func anyInd(f: FirstSet): FirstSet =
   result = initTable[string, IndSet]()
   for k in keys(f): result[k] = AnyInd
 
@@ -1487,7 +1487,7 @@ proc guardsOf(items: seq[Node]): seq[Code] =
 proc withGuards(c: Code; gd: seq[Code]): Code =
   if gd.len == 0: c else: andC(c, andAll(gd))
 
-proc toAlt(n: Node): Alt =
+func toAlt(n: Node): Alt =
   var inner = n
   if inner.kind == nSeq and inner.kids.len == 1: inner = inner.kids[0]
   if inner.kind == nTag:
@@ -1498,7 +1498,7 @@ proc toAlt(n: Node): Alt =
     result = Alt(tag: "", anchored: false, items: leadingItems(n),
                  enterCode: @[], leaveCode: @[], afterCode: @[], presetPos: "")
 
-proc hasFreeAnchor(n: Node): bool =
+func hasFreeAnchor(n: Node): bool =
   ## True when the node contains a `^tag[...]` that is not inside a repetition
   ## of its own rule -- such a tag anchors on the *caller's* accumulated value,
   ## so the mark has to cross the rule boundary as a parameter.
@@ -1547,7 +1547,7 @@ proc condOf(e: Emitter; n: Node): Code =
 
 proc emitNode(e: var Emitter; n: Node; mark, anchor: string)
 
-proc hasAtPos(items: seq[Node]): bool =
+func hasAtPos(items: seq[Node]): bool =
   ## A `%at` that belongs to this node: directly in its sequence, or in an
   ## option or alternative of it -- not inside a nested tag or rule, which
   ## are nodes of their own.
@@ -1559,7 +1559,7 @@ proc hasAtPos(items: seq[Node]): bool =
     else: discard
   result = false
 
-proc writesWhenEmpty(n: Node): bool =
+func writesWhenEmpty(n: Node): bool =
   ## A `.` or an `X?.` produces output even when it matches nothing, so the
   ## item is not "just a guard" and an empty match still needs its branch.
   if n.kind == nEmpty or (n.kind == nOpt and n.anchored): return true
@@ -2004,7 +2004,7 @@ proc emitParser(e: var Emitter; inp: Input): Code =
       var parts: seq[Code] = @[]
       for a in g.rules.getOrDefault(r):
         parts.add withGuards(condFor(firstOf(g, a.body)), guardsOf(leadingItems(a.body)))
-      canProcs.add code(cProc, canName, [canParams, id("bool"),
+      canProcs.add code(cFunc, canName, [canParams, id("bool"),
         code(cStmts, "", [asgn(id("result"), orAll(parts))])])
 
     e.curRule = r

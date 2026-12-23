@@ -1,0 +1,2 @@
+tests/nimony/methods/tproccall_noncall.nim(7, 3) Error: `procCall` expects a call of a proc or method
+tests/nimony/methods/tproccall_noncall.nim(8, 3) Error: `procCall` expects a call of a proc or method

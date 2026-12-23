@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tdiscardtype.nim(1, 9) Error: expression of type `typedesc[int64]` must not be discarded

@@ -1,3 +1,3 @@
-proc bleiben*(): int {.inline.} =
+func bleiben*(): int {.inline.} =
   const HexChars = 1
   result = HexChars

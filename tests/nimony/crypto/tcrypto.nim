@@ -1,28 +1,28 @@
 import std/syncio
 import std/crypto/[sha2, hmac, chacha20poly1305, x25519]
 
-proc hexVal(c: char): int =
+func hexVal(c: char): int =
   if c in {'0'..'9'}: ord(c) - ord('0')
   elif c in {'a'..'f'}: ord(c) - ord('a') + 10
   else: ord(c) - ord('A') + 10
 
-proc unhex(s: string): seq[byte] =
+func unhex(s: string): seq[byte] =
   result = @[]
   var i = 0
   while i + 1 < s.len:
     result.add byte(hexVal(s[i]) * 16 + hexVal(s[i+1]))
     i += 2
 
-proc bytesOf(s: string): seq[byte] =
+func bytesOf(s: string): seq[byte] =
   result = @[]
   for c in s: result.add byte(c)
 
-proc arr32(s: string): array[32, byte] =
+func arr32(s: string): array[32, byte] =
   result = default(array[32, byte])
   let b = unhex(s)
   for i in 0 ..< 32: result[i] = b[i]
 
-proc arr12(s: string): array[12, byte] =
+func arr12(s: string): array[12, byte] =
   result = default(array[12, byte])
   let b = unhex(s)
   for i in 0 ..< 12: result[i] = b[i]

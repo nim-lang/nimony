@@ -1,1 +1,1 @@
-proc openBar*() = discard
+func openBar*() = discard

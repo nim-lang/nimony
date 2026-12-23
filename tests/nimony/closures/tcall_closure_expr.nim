@@ -8,12 +8,12 @@ proc testClosures(clsr1, clsr2: proc (): int {.closure.}; select: bool) =
 proc main =
   var a = 3
   var b = 7
-  proc clsr1(): int {.closure.} = a
-  proc clsr2(): int {.closure.} = b
+  func clsr1(): int {.closure.} = a
+  func clsr2(): int {.closure.} = b
 
   testClosures(clsr1, clsr2, false)
 
-  proc nonClsr(): int = 7
+  func nonClsr(): int = 7
 
   testClosures(clsr1, nonClsr, false)
 

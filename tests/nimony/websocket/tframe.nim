@@ -26,7 +26,11 @@ const Key4 = ['a', 'b', 'c', 'd']
 const Zero4 = ['\0', '\0', '\0', '\0']
   ## What an unmasked frame passes: the key is not written.
 
-proc hexOf(s: string): string =
+proc textOf(s: openArray[char]): string =
+  result = ""
+  for c in s: result.add c
+
+proc hexOf(s: openArray[char]): string =
   ## The bytes of `s` as hex, for a report a human reads.
   const digits = "0123456789abcdef"
   result = ""
@@ -34,7 +38,7 @@ proc hexOf(s: string): string =
     result.add digits[ord(c) shr 4]
     result.add digits[ord(c) and 0xF]
 
-proc hexBytes(s: string): string =
+func hexBytes(s: string): string =
   ## The bytes `s` spells in hex; a space between them is allowed.
   result = ""
   var hi = -1
@@ -51,7 +55,7 @@ proc hexBytes(s: string): string =
       hi = -1
   assert hi < 0, "an odd number of hex digits"
 
-proc verdict(n: int): string =
+func verdict(n: int): string =
   ## What a `parseFrameHeader` return value says, in words.
   case n
   of ParseIncomplete: "incomplete"
@@ -70,7 +74,7 @@ proc parseOk(bytes: string): WsFrame =
   assert n == bytes.len, "the bytes are one whole header"
   result = f
 
-proc opName(op: WsOpcode): string =
+func opName(op: WsOpcode): string =
   case op
   of wsoContinuation: "continuation"
   of wsoText: "text"
@@ -102,20 +106,18 @@ proc main() {.raises.} =
   # A masked header carries the key behind the length, and the frame it
   # builds is not the text on the wire.
   echo "masked header: ", hexOf(frameHeader(wsoText, 5, true, Key4))
-  var masked = newString(5)
-  for i in 0 ..< 5: masked[i] = "hello"[i]
-  applyMask(toOpenArray(masked, 0, 4), Key4)
+  # a `seq`: a string's buffer is copy-on-write, so it is no `var openArray`
+  var masked = @['h', 'e', 'l', 'l', 'o']
+  applyMask(masked, Key4)
   echo "masked hello:  ", hexOf(masked)
   # Masking is its own inverse — that is the whole reason one proc serves
   # both ends.
-  applyMask(toOpenArray(masked, 0, 4), Key4)
-  echo "unmasked:      ", masked
+  applyMask(masked, Key4)
+  echo "unmasked:      ", textOf(masked)
   # A payload that arrives in pieces restarts the key where the frame says,
   # not where the read does: the second piece is the second key position.
-  var piece = newString(2)
-  piece[0] = "hello"[1]
-  piece[1] = "hello"[2]
-  applyMask(toOpenArray(piece, 0, 1), Key4, 1)
+  var piece = @["hello"[1], "hello"[2]]
+  applyMask(piece, Key4, 1)
   echo "the second and third byte, masked from offset 1: ", hexOf(piece)
 
   # --- the rules a peer breaks on purpose --------------------------

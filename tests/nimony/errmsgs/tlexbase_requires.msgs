@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tlexbase_requires.nim(8, 43) Error: cannot prove contract: 0 <= pos [pass --verbose for the Final IR]

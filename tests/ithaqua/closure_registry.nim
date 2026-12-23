@@ -38,7 +38,7 @@ proc onB(e: Ev): bool {.closure.} =
 
 proc addH(d: Disp, pri: int, fn: proc(e: Ev): bool {.closure.}) =
   d.handlers.add(Handler(pri: pri, fn: fn))
-  d.handlers.sort(proc(a, b: Handler): int = a.pri - b.pri)
+  d.handlers.sort(func(a, b: Handler): int = a.pri - b.pri)
 
 proc fire(d: Disp, e: Ev): int =
   result = 0

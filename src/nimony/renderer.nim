@@ -66,7 +66,7 @@ type
   RenderFlags* = set[RenderFlag]
   RenderTok* = object
     kind*: TokType
-    length*: int16
+    length*: int32
     sym*: SymId
     isDef*: bool
 
@@ -114,20 +114,20 @@ const
   # LineCommentColumn = 30
 
 
-proc initContext(): Context =
+func initContext(): Context =
   result = (spacing: 0, flags: {})
 
-proc initSrcGen(renderFlags: RenderFlags): SrcGen =
+func initSrcGen(renderFlags: RenderFlags): SrcGen =
   result = SrcGen(tokens: @[], indent: 0,
                    lineLen: 0, pos: 0, idx: 0, buf: "",
                    flags: renderFlags, pendingNL: -1,
                    pendingWhitespace: -1, inside: {},
                    )
 
-proc isErrNode*(n: Cursor): bool =
+func isErrNode*(n: Cursor): bool =
   n.isTagLit and (n.typeKind == ErrT or n.exprKind == ErrX)
 
-proc errPayload*(n: Cursor): Cursor =
+func errPayload*(n: Cursor): Cursor =
   ## First child of `(err …)`: the wrapped expression, or `.` if none was recorded.
   assert isErrNode(n)
   result = sub(n)
@@ -148,14 +148,14 @@ proc errMsgFromCursor*(n: Cursor): string =
 
 proc typeToString*(n: Cursor; renderFlags: RenderFlags = {}): string
 
-proc addTok(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
+func addTok(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
             isDef = false) =
-  g.tokens.add RenderTok(kind: kind, length: int16(s.len), sym: sym, isDef: isDef)
+  g.tokens.add RenderTok(kind: kind, length: int32(s.len), sym: sym, isDef: isDef)
   g.buf.add(s)
   if kind != tkSpaces:
     inc g.col, s.len
 
-proc addPendingNL(g: var SrcGen) =
+func addPendingNL(g: var SrcGen) =
   if g.pendingNL >= 0:
     when defined(nimpretty):
       let newlines = repeat("\n", clamp(g.pendingNewlineCount, 1, 3))
@@ -170,7 +170,7 @@ proc addPendingNL(g: var SrcGen) =
     addTok(g, tkSpaces, spaces(g.pendingWhitespace))
     g.pendingWhitespace = -1
 
-proc putNL(g: var SrcGen, indent: int) =
+func putNL(g: var SrcGen, indent: int) =
   if g.pendingNL >= 0: addPendingNL(g)
   else:
     addTok(g, tkSpaces, "\n")
@@ -185,31 +185,31 @@ when false:
     result = g.pendingNL >= 0 or (g.tokens.len > 0 and
                                   g.tokens[^1].kind == tkSpaces)
 
-proc putNL(g: var SrcGen) =
+func putNL(g: var SrcGen) =
   putNL(g, g.indent)
 
-proc optNL(g: var SrcGen, indent: int) =
+func optNL(g: var SrcGen, indent: int) =
   g.pendingNL = indent
   g.lineLen = indent
   g.col = g.indent
   when defined(nimpretty): g.pendingNewlineCount = 0
 
-proc optNL(g: var SrcGen) =
+func optNL(g: var SrcGen) =
   optNL(g, g.indent)
 
-proc indentNL(g: var SrcGen) =
+func indentNL(g: var SrcGen) =
   inc(g.indent, IndentWidth)
   g.pendingNL = g.indent
   g.lineLen = g.indent
 
-proc dedent(g: var SrcGen) =
+func dedent(g: var SrcGen) =
   dec(g.indent, IndentWidth)
   assert(g.indent >= 0)
   if g.pendingNL > IndentWidth:
     dec(g.pendingNL, IndentWidth)
     dec(g.lineLen, IndentWidth)
 
-proc put(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
+func put(g: var SrcGen, kind: TokType, s: string; sym: SymId = SymId(0);
          isDef = false) =
   if kind != tkSpaces:
     addPendingNL(g)
@@ -318,7 +318,7 @@ when false:
     result = false
 
 
-proc putWithSpace(g: var SrcGen; kind: TokType, s: string) =
+func putWithSpace(g: var SrcGen; kind: TokType, s: string) =
   put(g, kind, s)
   put(g, tkSpaces, Space)
 
@@ -351,7 +351,7 @@ proc gstmtsOrExpr(g: var SrcGen, n: var Cursor, c: Context) =
   else:
     gsub(g, n)
 
-proc gcomma(g: var SrcGen) =
+func gcomma(g: var SrcGen) =
   putWithSpace(g, tkComma, ",")
 
 proc mayAddExportMarker(g: var SrcGen, n: var Cursor) =
@@ -748,7 +748,7 @@ proc gsufx(g: var SrcGen, n: var Cursor) =
 
     skip n
 
-proc takeNumberType(g: var SrcGen, n: var Cursor, typ: string) =
+func takeNumberType(g: var SrcGen, n: var Cursor, typ: string) =
   var name = typ
   n.into:
     let size = n.intVal
@@ -1127,11 +1127,25 @@ proc gtype(g: var SrcGen, n: var Cursor, c: Context) =
           gtype(g, n, c)
         else:
           inc n
-        if not n.isDotToken:
+        if n.isDotToken:
+          inc n
+        elif isProctype:
+          # pragmas, without the default `nimcall` that sem writes into every
+          # proc type
+          var shown = createTokenBuf(8)
+          shown.addParLe PragmasU, n.info
+          var p = n
+          p.loopInto:
+            if callConvKind(p) == Nimcall: skip p
+            else: shown.takeTree p
+          shown.addParRi()
+          skip n
+          if shown.len > 2:
+            var sn = beginRead(shown)
+            gsub(g, sn, c)
+        else:
           # pragmas
           gsub(g, n, c)
-        else:
-          inc n
         if not isProctype:
           skip n, SkipEffects # effects
           skip n, SkipBody # body
@@ -1245,10 +1259,20 @@ proc gtry(g: var SrcGen, n: var Cursor) =
     while n.substructureKind == ExceptU:
       optNL(g)
       n.into:
-        if not n.isDotToken:
+        if n.stmtKind == LetS:
+          # `except T as e` is `(except (let e . . T .) body)`
+          putWithSpace(g, tkExcept, "except")
+          let local = asLocal(n)
+          var typ = local.typ
+          gsub(g, typ, c)
+          put(g, tkSpaces, Space)
+          putWithSpace(g, tkAs, "as")
+          var name = local.name
+          gsub(g, name, c)
+          skip n
+        elif not n.isDotToken:
           putWithSpace(g, tkExcept, "except")
           gsub(g, n, c)
-          raiseAssert "todo"
         else:
           put(g, tkExcept, "except")
           inc n
@@ -1432,6 +1456,17 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
       of CmdS:
         gcmd(g, n)
 
+      of IncS, DecS, InclS, ExclS:
+        # `(inc T x step?)` is the command `inc x, step`; `T` is not source
+        put(g, tkSymbol, $n.stmtKind)
+        put(g, tkSpaces, Space)
+        n.into:
+          skip n
+          gsub(g, n)
+          while n.hasMore:
+            gcomma(g)
+            gsub(g, n)
+
       of AsgnS:
         n.into:
           gsub(g, n)
@@ -1567,7 +1602,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
 
     of AddrX:
       n.into:
-        put(g, tkAddr, "addr")
+        putWithSpace(g, tkAddr, "addr")
         gsub(g, n)
 
     of DelayX:
@@ -1782,10 +1817,11 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         raiseAssert "unreachable"
       n.into:
         gsub(g, n)
-        put(g, tkSpaces, Space)
-        put(g, tkSymbol, opr)
-        put(g, tkSpaces, Space)
-        gsub(g, n)
+        while n.hasMore: # a checked type class is one flat `(or T T ...)`
+          put(g, tkSpaces, Space)
+          put(g, tkSymbol, opr)
+          put(g, tkSpaces, Space)
+          gsub(g, n)
 
     of IsX, InstanceofX:
       let opr: string
@@ -1836,6 +1872,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         put(g, tkSymbol, opr)
         put(g, tkSpaces, Space)
         gsub(g, n)
+        if n.hasMore: skip n # the `.` of a proven divisor (doc/tags.md)
 
     of ModX, ShrX, ShlX, BitandX, BitorX, BitxorX, BitnotX:
       let opr = $n.exprKind
@@ -1846,6 +1883,7 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         put(g, tkSymbol, opr)
         put(g, tkSpaces, Space)
         gsub(g, n)
+        if n.hasMore: skip n # the `.` of a proven divisor
 
     of AshrX:
       n.into:
@@ -2026,8 +2064,10 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         gsub(g, n)
         put(g, tkParRi, ")")
 
-    of IsmainmoduleX, InstantiationinfoX,
-        DoX, InternalTypeNameX, InternalFieldPairsX, FailedX:
+    of InstantiationinfoX:
+      gcallsystem(g, n, "instantiationInfo")
+
+    of IsmainmoduleX, DoX, InternalTypeNameX, InternalFieldPairsX, FailedX:
       raiseAssert "todo"
 
   of IntLit:

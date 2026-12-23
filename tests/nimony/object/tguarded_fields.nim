@@ -18,3 +18,13 @@ echo obj.b
 {.cast(uncheckedAccess).}:
   echo obj.a
   echo obj.b
+
+# also inside a routine body:
+proc show(o: MyObj) =
+  {.cast(uncheckedAccess).}:
+    echo o.a
+show(obj)
+
+# not only as the first pragma of the list:
+{.cast(noSideEffect), cast(uncheckedAccess).}:
+  echo obj.a

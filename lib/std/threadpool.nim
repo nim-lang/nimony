@@ -35,12 +35,12 @@ type
     ## added here for priority, cancellation tokens, diagnostics, etc.
     con*: Continuation
 
-proc toTask*(c: Continuation): Task {.inline.} =
+func toTask*(c: Continuation): Task {.inline.} =
   Task(con: c)
 
 # --- Task queue ---
 
-proc poolPollIo*(timeoutMs: int): bool {.nimcall.} =
+func poolPollIo*(timeoutMs: int): bool {.nimcall.} =
   ## Polls one I/O backend once; returns true if it delivered anything.
   ## `std/ioring` registers one of these.
   result = false
@@ -209,7 +209,7 @@ proc submit*(c: Continuation; hint = -1) {.inline.} =
         # Foreign thread running its own code = a fan-out: rotate. A foreign
         # thread inside a trampoline (helping via poolHelp/passiveWait) keeps
         # the old single-stripe targeting: concentrating a helper's
-        # resubmissions is what makes nested `||` cheap (see parSubmit's
+        # resubmissions is what makes nested `||<` cheap (see parSubmit's
         # comment in parfor.nim -- the hinted-from-non-workers variant of
         # #2390 measured 3.4x worse exactly because helpers' submissions
         # were spread).
@@ -309,16 +309,37 @@ const trampolineSteps {.intdefine.} = 64
 
 var idleSleepUs {.threadvar.}: int
 
+proc napMicros(us: int) =
+  ## Sleeps for about `us` microseconds (Windows: whole milliseconds, at least
+  ## one). The heap is offline meanwhile, so a collection need not wait for us.
+  when declared(heapOffline):
+    heapOffline()
+  when defined(windows):
+    sleep(max(1, us div 1000).uint32)
+  else:
+    var ts = Timespec(tv_sec: Time(us div 1_000_000),
+                       tv_nsec: clong((us mod 1_000_000) * 1_000))
+    var rem = Timespec()
+    discard nanosleep(ts, rem)
+  when declared(heapOnline):
+    heapOnline()
+
 proc workCycle(stripe: int): bool =
   ## One turn of a worker: run the queued tasks, drive this thread's I/O lane,
   ## and nap when neither had anything. Answers whether tasks ran.
   if idleSleepUs == 0: idleSleepUs = 1
+  # 0. Collect this thread's heap if a collection asked for it (`collectHeaps`).
+  when declared(heapSafepoint):
+    heapSafepoint()
   # 1. Bulk-drain tasks: probe the stripes from this one, for locality.
   #    Trampolines each continuation, re-submitting any that yield more work.
   result = drainOnce(stripe)
   # 2. Poll I/O — non-blocking when we just ran work, 1ms wait when idle.
   let eventFired = reactorPoll(if result: 0.cint else: 1.cint)
-  if not eventFired and not result and not gReactorWaits:
+  # `gReactorWaits` is read only once `reactorReady` has acquired
+  # `gReactorState`: `setupRing` stores it after the workers are running, and
+  # the release store that publishes the reactor is what orders it (#3373).
+  if not eventFired and not result and not (reactorReady() and gReactorWaits):
     # Only when the reactor did not wait for us. Behind one that did, this
     # nap is the difference between noticing a completion when it arrives
     # and noticing it up to a millisecond later.
@@ -328,13 +349,7 @@ proc workCycle(stripe: int): bool =
     # one; a flat 1ms sleep makes the worker miss that batch and the merge pays
     # the whole millisecond. The doubling means a genuinely idle pool still
     # reaches the 1ms nap after a handful of short waits.
-    when defined(windows):
-      sleep(max(1, idleSleepUs div 1000).uint32)
-    else:
-      var ts = Timespec(tv_sec: Time(idleSleepUs div 1_000_000),
-                         tv_nsec: clong((idleSleepUs mod 1_000_000) * 1_000))
-      var rem = Timespec()
-      discard nanosleep(ts, rem)
+    napMicros(idleSleepUs)
     idleSleepUs = min(idleSleepUs * 2, 1000)
   else:
     idleSleepUs = 1
@@ -350,11 +365,15 @@ proc passiveWait() {.nimcall.} =
 proc workerLoop(arg: pointer) {.nimcall.} =
   threadIdx = cast[int](arg)
   isWorker = true
-  var idleTicks = 0
+  # `workCycle` passes a safepoint every turn and naps offline: a collection
+  # may wait for this worker's heap.
+  when declared(heapParticipate):
+    heapParticipate()
+  var idleTicks {.used.} = 0
   dequeTicks = 0
-  var sinceCollect = 0
+  var sinceCollect {.used.} = 0
   while not atomicLoad(stopFlag, moRelaxed):
-    let busy = workCycle(threadIdx)
+    let busy {.used.} = workCycle(threadIdx)
     # 3. Reclaim this worker's cross-thread-free backlog: a forced collect
     #    after a brief idle (~8ms of 1ms polls), plus a hard periodic fallback
     #    so a worker that never goes idle still collects. force=true is what
@@ -369,15 +388,51 @@ proc workerLoop(arg: pointer) {.nimcall.} =
         sinceCollect = 0
         miCollect(true)
 
+# --- Heap collection ---
+
+when declared(requestHeapCollect):
+  proc collectHeaps*(timeoutMs = 1000): bool =
+    ## Makes every thread's heap take in the blocks other threads freed into
+    ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
+    ## process's live heap and `getOccupiedMem` on any thread is exact, the
+    ## heaps of running threads that do not participate aside.
+    ##
+    ## Pool workers participate (`heapParticipate`) and collect their own
+    ## heaps between tasks; idle ones, exited threads and threads waiting in
+    ## `join` have theirs collected by the caller. Other running threads are
+    ## skipped unless they participate, and then they must pass a
+    ## `heapSafepoint`. Answers false if some heap was still not collected
+    ## after `timeoutMs` (negative: no limit), which only a participant that
+    ## broke its promise causes.
+    let ticket = requestHeapCollect()
+    var waitedUs = 0
+    result = heapCollectDone(ticket)
+    while not result and (timeoutMs < 0 or waitedUs < timeoutMs * 1000):
+      napMicros(50)
+      inc waitedUs, 50
+      result = heapCollectDone(ticket)
+
 # --- Lifecycle ---
 
 var poolState: int
 
+const poolSpareCpus {.intdefine.} = 1
+  ## How many CPUs `initPool` leaves free when it sizes the pool itself. The
+  ## default leaves one to the thread that started the pool, which usually
+  ## works alongside it. A program whose other threads only wait, a server
+  ## whose main thread sleeps until shutdown for one, passes
+  ## `-d:poolSpareCpus=0` for a worker on every CPU.
+  ##
+  ## It is a define and not an argument because `std/ioring` starts the pool,
+  ## and sizes its lanes to match, when it is imported: no call of the
+  ## program's own comes early enough to choose.
+
 proc initPool*(count = 0) =
-  ## Start the worker pool: `count` threads, or one fewer than
-  ## `countProcessors()` when `count` is 0. Idempotent: once a pool is up,
-  ## later calls return at once and their `count` is ignored. Workers are not
-  ## pinned to CPUs; the scheduler places them within the process's affinity.
+  ## Start the worker pool: `count` threads, or `countProcessors()` less
+  ## `poolSpareCpus` (one, unless defined) when `count` is 0. Idempotent:
+  ## once a pool is up, later calls return at once and their `count` is
+  ## ignored. Workers are not pinned to CPUs; the scheduler places them
+  ## within the process's affinity.
   # Only `poolState` gates this; `workerCount` must not, because the CAS winner
   # publishes it *before* allocating `workerMetrics`/`localQueues`/`injectQueue`.
   # A second caller that returned on `workerCount > 0` would race ahead and index
@@ -385,7 +440,7 @@ proc initPool*(count = 0) =
   if atomicLoad(poolState, moAcquire) == 2: return
   var expected = 0
   if atomicCompareExchange(poolState, expected, 1):
-    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - 1)
+    workerCount = if count > 0: count else: max(1, cpuinfo.countProcessors() - max(0, poolSpareCpus))
     setPassiveWaitHook passiveWait
     when defined(threadpoolMetrics):
       workerMetrics = newSeq[WorkerMetrics](workerCount)

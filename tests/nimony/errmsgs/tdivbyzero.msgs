@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tdivbyzero.nim(4, 15) Error: division by zero: 'Z' is 0 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tdivbyzero.nim(5, 18) Error: division by zero: '0'u8' is 0 [pass --verbose for the Final IR]

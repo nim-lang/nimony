@@ -23,12 +23,12 @@ const
     RangeCheck: 'r'
   ]
 
-proc genFlags*(s: set[CheckMode]): string =
+func genFlags*(s: set[CheckMode]): string =
   result = ""
   for e in s:
     result.add shortcuts[e]
 
-proc parseFlags*(s: string): set[CheckMode] =
+func parseFlags*(s: string): set[CheckMode] =
   result = {}
   var i = 0
   while i < s.len:

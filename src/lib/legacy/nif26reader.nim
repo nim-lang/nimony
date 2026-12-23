@@ -94,7 +94,7 @@ template useCpuRegisters(body: untyped) {.untyped.} =
   body
   r.p = p # store back
 
-proc skipWhitespace(r: var Reader) =
+func skipWhitespace(r: var Reader) =
   useCpuRegisters:
     while p < eof:
       case ^p
@@ -106,7 +106,7 @@ proc skipWhitespace(r: var Reader) =
       else:
         break
 
-proc skipComment(r: var Reader) {.inline.} =
+func skipComment(r: var Reader) {.inline.} =
   useCpuRegisters:
     while p < eof:
       if ^p == '#':
@@ -118,7 +118,7 @@ proc skipComment(r: var Reader) {.inline.} =
       else:
         inc p
 
-proc handleHex(p: pchar): char =
+func handleHex(p: pchar): char =
   var output = 0
   case p[0]
   of '0'..'9':
@@ -134,7 +134,7 @@ proc handleHex(p: pchar): char =
   else: discard
   result = char(output)
 
-proc decodeChar*(t: ExpandedToken): char =
+func decodeChar*(t: ExpandedToken): char =
   assert t.tk == CharLit
   result = ^t.data.p
   if result == '\\':
@@ -142,7 +142,7 @@ proc decodeChar*(t: ExpandedToken): char =
     inc p
     result = handleHex(p)
 
-proc decodeStr*(r: Reader; t: ExpandedToken): string =
+func decodeStr*(r: Reader; t: ExpandedToken): string =
   if TokenHasEscapes in t.flags:
     result = ""
     var p = t.data.p
@@ -172,7 +172,7 @@ proc decodeStr*(r: Reader; t: ExpandedToken): string =
       copyMem(beginStore(result, result.len), t.data.p, t.data.len)
       endStore(result)
 
-proc decodeFilename*(t: ExpandedToken): string =
+func decodeFilename*(t: ExpandedToken): string =
   if FilenameHasEscapes in t.flags:
     result = ""
     var p = t.filename.p
@@ -190,25 +190,25 @@ proc decodeFilename*(t: ExpandedToken): string =
     copyMem(beginStore(result, result.len), t.filename.p, t.filename.len)
     endStore(result)
 
-proc decodeFloat*(t: ExpandedToken): BiggestFloat =
+func decodeFloat*(t: ExpandedToken): BiggestFloat =
   result = 0.0
   assert t.tk == FloatLit
   let res = parseutils.parseBiggestFloat(toOpenArray(t.data.p, 0, t.data.len-1), result)
   assert res == t.data.len
 
-proc decodeUInt*(t: ExpandedToken): BiggestUInt =
+func decodeUInt*(t: ExpandedToken): BiggestUInt =
   result = 0
   assert t.tk == UIntLit
   let res = parseutils.parseBiggestUInt(toOpenArray(t.data.p, 0, t.data.len-1), result)
   assert res == t.data.len
 
-proc decodeInt*(t: ExpandedToken): BiggestInt =
+func decodeInt*(t: ExpandedToken): BiggestInt =
   result = 0
   assert t.tk == IntLit
   let res = parseutils.parseBiggestInt(toOpenArray(t.data.p, 0, t.data.len-1), result)
   assert res == t.data.len
 
-proc handleNumber(r: var Reader; result: var ExpandedToken) =
+func handleNumber(r: var Reader; result: var ExpandedToken) =
   useCpuRegisters:
     if p < eof and ^p in Digits:
       result.tk = IntLit # overwritten if we detect a float or unsigned
@@ -417,7 +417,7 @@ type
   DirectivesResult* = enum
     WrongHeader, WrongMeta, Success
 
-proc startsWith*(r: Reader; prefix: string): bool =
+func startsWith*(r: Reader; prefix: string): bool =
   let prefixLen = prefix.len
   var i = 0
   var p = r.p
@@ -457,7 +457,7 @@ proc readDirectives(r: var Reader) =
     else:
       break
 
-proc extractModuleSuffix*(filename: string): string =
+func extractModuleSuffix*(filename: string): string =
   result = ""
   var skip = false
   for c in filename:
@@ -487,20 +487,20 @@ proc openFromBuffer*(buf: sink string; thisModule: sink string): Reader =
   result.f = initBlob(cast[pointer](result.p), result.buf.len)
   readDirectives result
 
-proc processDirectives*(r: var Reader): DirectivesResult =
+func processDirectives*(r: var Reader): DirectivesResult =
   result = Success
 
-proc fileSize*(r: var Reader): int {.inline.} =
+func fileSize*(r: var Reader): int {.inline.} =
   r.f.size
 
-proc offset*(r: var Reader): int {.inline.} =
+func offset*(r: var Reader): int {.inline.} =
   result = r.p -! cast[pchar](r.f.data)
 
-proc jumpTo*(r: var Reader; offset: int) {.inline.} =
+func jumpTo*(r: var Reader; offset: int) {.inline.} =
   r.p = cast[pchar](r.f.data) +! offset
   assert cast[pointer](r.p) >= r.f.data and r.p < r.eof
 
-proc indexStartsAt*(r: Reader): int =
+func indexStartsAt*(r: Reader): int =
   r.indexAt
 
 when isMainModule and not defined(nimony):

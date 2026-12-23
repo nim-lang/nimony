@@ -1,9 +1,9 @@
 import deps / mcustompragmas
 
-proc withArg() {.importedPragma: true.} =
+func withArg() {.importedPragma: true.} =
   discard
 
-proc withoutArg() {.importedMarker.} =
+func withoutArg() {.importedMarker.} =
   discard
 
 withArg()

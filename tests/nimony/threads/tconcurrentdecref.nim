@@ -20,8 +20,8 @@ type
 
 var freeCount: int = 0
 
-proc `=wasMoved`(x: var Payload) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(p: Payload) =
+func `=wasMoved`(x: var Payload) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+proc `=destroy`(p: Payload) {.sideEffect.} =
   discard atomicFetchAdd(freeCount, 1, moRelease)
 
 const
@@ -77,9 +77,6 @@ proc main =
       quit 1
   echo "ok"
 
-when not defined(windows):
-  main()
-else:
-  echo "ok"
+main()
 
 {.feature: "assumeSync".}  # test program: globals shared freely

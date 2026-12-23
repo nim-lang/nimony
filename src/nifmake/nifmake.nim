@@ -11,9 +11,13 @@
 import std/[assertions, os, strutils, sequtils, tables, hashes, times, monotimes, sets, parseopt, syncio, osproc, algorithm, terminal]
 import ".." / lib / [bitabs, lineinfos, nifreader, tooldirs, argsfinder, vfs, nifpools, nimversion]
 when defined(windows):
-  import std/winlean
+  import std/[winlean, widestrs]
 else:
   import std/posix
+
+when defined(haiku):
+  # On Haiku wait4 lives in libbsd
+  {.passl: "-lbsd".}
 
 # Inspired by https://gittup.org/tup/build_system_rules_and_algorithms.pdf
 #[
@@ -65,6 +69,14 @@ type
     cmd*: string      ## the command whose nodes' outputs are meant
     suffix*: string   ## only the outputs ending in this; "" = all of them
 
+  Phase* = object
+    ## One distinct `(inputsof <cmd> "suffix")`: the outputs it stands for,
+    ## kept as one input of its consumers rather than expanded into theirs.
+    ## Expanded, N consumers of an N-module phase were N*N input edges to
+    ## set up and N*N mtimes to compare on every build (nim-lang/nimony#3430).
+    files*: seq[string]
+    barrier*: int     ## the node that depends on every producer of `files`
+
   Node* = object
     cmdIdx*: int      # index into Dag.commands
     inputs*: seq[string]
@@ -72,19 +84,30 @@ type
     args*: seq[string]
     deps*: seq[int]   # node IDs this depends on
     inputsOf*: seq[InputsOf]
-      ## commands whose outputs are inputs of this node; expanded into
-      ## `inputs` once the whole file is parsed (see `expandInputsOf`)
+      ## commands whose outputs are inputs of this node; resolved into
+      ## `phases` once the whole file is parsed (see `resolveInputsOf`)
+    phases*: seq[int]
+      ## `Dag.phases` whose files are inputs of this node, next to `inputs`
+    feeds*: seq[int]
+      ## `Dag.phases` this node's outputs belong to
+    barrier*: bool
+      ## stands for a phase in the DAG: depends on all its producers, is
+      ## depended on by all its consumers, runs nothing
     state*: NodeState
     depth*: int       # depth in the DAG for parallel execution
     atomic*: bool
       ## `(atomic)`: the command writes to temporary files that replace the
       ## outputs only once it succeeded, see `runDag`
+    depfile*: string
+      ## `(depfile "x.d")`: an output listing (make syntax) what the command
+      ## read; inputs too, so `--rerun` spares the node
 
   Dag* = object
     nodes*: seq[Node]
     nameToId*: Table[string, int]
     maxDepth*: int    # maximum depth in the DAG
     commands*: seq[Command]  # bidirectional mapping of commands
+    phases*: seq[Phase]
     baseDir*: string
 
   CliCommand = enum
@@ -205,7 +228,8 @@ proc registerCommand(dag: var Dag; cmdName: string; ext: string): int =
 
 proc addNode(dag: var Dag; cmdName: string;
              inputs, outputs, args: sink seq[string]; ext: string;
-             inputsOf: sink seq[InputsOf] = @[]; atomic = false): int =
+             inputsOf: sink seq[InputsOf] = @[]; atomic = false;
+             depfile = ""): int =
   ## Add a build node to the DAG and return its ID
   result = dag.nodes.len
   let cmdIdx = registerCommand(dag, cmdName, ext)
@@ -218,7 +242,8 @@ proc addNode(dag: var Dag; cmdName: string;
     inputsOf: inputsOf,
     state: nsUnvisited,
     depth: 0,
-    atomic: atomic
+    atomic: atomic,
+    depfile: depfile
   )
   dag.nodes.add(node)
 
@@ -226,37 +251,56 @@ proc addNode(dag: var Dag; cmdName: string;
   for output in outputs:
     dag.nameToId[output] = result
 
-proc expandInputsOf(dag: var Dag) =
-  ## Turn each node's `(inputsof <cmd> ["suffix"])` entries into ordinary
-  ## inputs: every output of every node that runs `<cmd>`, or those of them
-  ## that end in `suffix`. Done as a post-pass because a `do` rule may name a
+proc resolveInputsOf(dag: var Dag) =
+  ## Turn each node's `(inputsof <cmd> ["suffix"])` entries into phases: every
+  ## output of every node that runs `<cmd>`, or those of them that end in
+  ## `suffix`. One phase per distinct entry, shared by all nodes that name it,
+  ## with a barrier node so that a consumer has one edge to the phase instead
+  ## of one per producer. Done as a post-pass because a `do` rule may name a
   ## command whose nodes appear later in the file.
-  var byCommand = initTable[string, seq[string]]()
-  for node in dag.nodes:
-    let name = dag.commands[node.cmdIdx].name
-    if name notin byCommand: byCommand[name] = @[]
-    for output in node.outputs:
-      byCommand[name].add output
+  var byCommand = initTable[string, seq[int]]()
   for nodeId in 0 ..< dag.nodes.len:
-    if dag.nodes[nodeId].inputsOf.len == 0: continue
-    var seen = initHashSet[string]()
-    for input in dag.nodes[nodeId].inputs: seen.incl input
-    for x in dag.nodes[nodeId].inputsOf:
-      if x.cmd notin byCommand:
-        quit "`inputsof` names a command with no nodes: " & x.cmd
-      for output in byCommand[x.cmd]:
-        if output.endsWith(x.suffix) and not seen.containsOrIncl(output):
-          dag.nodes[nodeId].inputs.add output
+    byCommand.mgetOrPut(dag.commands[dag.nodes[nodeId].cmdIdx].name, @[]).add nodeId
+  var byKey = initTable[(string, string), int]()
+  for nodeId in 0 ..< dag.nodes.len:
+    for i in 0 ..< dag.nodes[nodeId].inputsOf.len:
+      let x = dag.nodes[nodeId].inputsOf[i]
+      var phaseId = byKey.getOrDefault((x.cmd, x.suffix), -1)
+      if phaseId < 0:
+        if x.cmd notin byCommand:
+          quit "`inputsof` names a command with no nodes: " & x.cmd
+        phaseId = dag.phases.len
+        let barrierId = dag.nodes.len
+        var barrier = Node(cmdIdx: -1, barrier: true, state: nsUnvisited)
+        var files: seq[string] = @[]
+        for producerId in byCommand[x.cmd]:
+          var feeds = false
+          for output in dag.nodes[producerId].outputs:
+            if output.endsWith(x.suffix):
+              files.add output
+              feeds = true
+          if feeds:
+            dag.nodes[producerId].feeds.add phaseId
+            barrier.deps.add producerId
+        dag.nodes.add barrier
+        dag.phases.add Phase(files: files, barrier: barrierId)
+        byKey[(x.cmd, x.suffix)] = phaseId
+      if phaseId notin dag.nodes[nodeId].phases:
+        dag.nodes[nodeId].phases.add phaseId
 
 proc findDependencies(dag: var Dag; nodeId: int) =
   ## Find dependencies for a node and link them
   var node = addr dag.nodes[nodeId]
-
+  var seen = initHashSet[int]()
+  for depId in node.deps: seen.incl depId
   for input in node.inputs:
-    if input in dag.nameToId:
-      let depId = dag.nameToId[input]
-      if depId != nodeId and depId notin node.deps:
-        node.deps.add(depId)
+    let depId = dag.nameToId.getOrDefault(input, -1)
+    if depId >= 0 and depId != nodeId and not seen.containsOrIncl(depId):
+      node.deps.add(depId)
+  for phaseId in node.phases:
+    let depId = dag.phases[phaseId].barrier
+    if not seen.containsOrIncl(depId):
+      node.deps.add(depId)
 
 proc touchOutputs(node: Node; opt: set[CliOption]) =
   ## `--force` gives every output a fresh mtime, including those a tool left
@@ -283,6 +327,25 @@ type
     ## files. Only a node writing its outputs can change what a `stat` says,
     ## and `invalidate` is called exactly there.
     entries: Table[string, StatEntry]
+    bumped: Bumped
+      ## the outputs this run left untouched and re-stamped, see `Bumped`
+    phases: seq[PhaseStamp]
+      ## per `Dag.phases`: the newest mtimes among its files, computed once
+      ## and recomputed only after one of its producers wrote or bumped them
+
+  Bumped = Table[string, int64]
+    ## The outputs this nifmake run left untouched and re-stamped, with the
+    ## mtime it gave them. A file whose mtime still is that one has the very
+    ## content its consumers last read.
+
+  PhaseStamp = object
+    known: bool
+    newest: int64          ## newest mtime among the phase's files
+    newestUnbumped: int64  ## newest among those not at their `bumped` mtime
+
+proc initStatCache(dag: Dag): StatCache =
+  StatCache(entries: initTable[string, StatEntry](), bumped: default(Bumped),
+            phases: newSeq[PhaseStamp](dag.phases.len))
 
 proc stat(sc: var StatCache; path: string): StatEntry =
   sc.entries.withValue(path, e):
@@ -294,41 +357,181 @@ proc stat(sc: var StatCache; path: string): StatEntry =
 proc invalidate(sc: var StatCache; node: Node) =
   for output in node.outputs:
     sc.entries.del output
+  for phaseId in node.feeds:
+    sc.phases[phaseId].known = false
 
-proc forget(sc: var StatCache; node: Node) =
+proc phaseStamp(sc: var StatCache; dag: Dag; phaseId: int): PhaseStamp =
+  if not sc.phases[phaseId].known:
+    var r = PhaseStamp(known: true, newest: low(int64), newestUnbumped: low(int64))
+    for f in dag.phases[phaseId].files:
+      let e = sc.stat(f)
+      if e.exists:
+        r.newest = max(r.newest, e.mtime)
+        if sc.bumped.getOrDefault(f, low(int64)) != e.mtime:
+          r.newestUnbumped = max(r.newestUnbumped, e.mtime)
+    sc.phases[phaseId] = r
+  result = sc.phases[phaseId]
+
+proc forget(sc: var StatCache; dag: Dag; node: Node) =
   ## What another build may have written since we looked: a node's outputs
   ## and, through the nodes producing them, its inputs.
   sc.invalidate node
   for input in node.inputs:
     sc.entries.del input
+  for phaseId in node.phases:
+    for f in dag.phases[phaseId].files:
+      sc.entries.del f
+    sc.phases[phaseId].known = false
 
-proc needsRebuild(sc: var StatCache; node: Node): bool =
-  ## Check if a node needs to be rebuilt
-  result = false
+proc depfileEntries(path: string): seq[string] =
+  ## The prerequisites in a gcc/clang depfile (`-MD -MF`); `@[""]` (a
+  ## missing file) if it cannot be read.
+  let s = try: vfsRead(path) except IOError, OSError: return @[""]
+  var i = 0
+  while i < s.len and not (s[i] == ':' and (i+1 == s.len or s[i+1] in Whitespace)): inc i
+  result = @[]
+  var cur = ""
+  inc i
+  while i <= s.len:
+    if i < s.len - 1 and s[i] == '\\' and s[i+1] in {' ', '#'}: inc i; cur.add s[i]
+    elif i < s.len - 1 and s[i] == '$' and s[i+1] == '$': inc i; cur.add '$'
+    elif i == s.len or s[i] in Whitespace or (s[i] == '\\' and i+1 < s.len and s[i+1] in Newlines):
+      if cur.len > 0: result.add cur
+      cur = ""
+    else: cur.add s[i]
+    inc i
 
+proc absolutizeDepfile(path: string) =
+  ## Relative to the compiler's cwd, which a later build need not share.
+  if not vfsExists(path): return
+  var s = "deps:"
+  for e in depfileEntries(path):
+    s.add " " & absolutePath(e).multiReplace(("$", "$$"), ("#", "\\#"), (" ", "\\ "))
+  vfsWrite(path, s & "\n")
+
+type
+  Staleness = enum
+    UpToDate
+    OnlyBumped  ## every input newer than the outputs is a file this run
+                ## bumped: bump the outputs too instead of running
+    Stale
+
+proc staleness(sc: var StatCache; dag: Dag; node: Node): Staleness =
+  ## The freshest output is the staleness reference (max, not min): a run
+  ## rewrites only the outputs whose content changed (`OnlyIfChanged`), and
+  ## when it rewrote none, `bumpOutputs` re-stamps them all. Either way the
+  ## freshest output says "the node ran since its inputs last changed".
+  # A barrier only orders; it has nothing to build.
+  if node.barrier:
+    return UpToDate
   # Nodes with no outputs are side-effectful (e.g. idetools printing to stdout);
   # always run them.
   if node.outputs.len == 0:
-    return true
-
-  # Use the *freshest* output as the staleness reference (max instead of
-  # min). A node's interface files (Nimony's `doc/internals/ic.md`) are
-  # written only when they change and keep their old mtime otherwise; the
-  # node's main output is written on every run and proves "we ran since the
-  # inputs last changed". Using min would re-fire the node forever.
+    return Stale
   var freshestOutput = low(int64)
+  var oldestOutput = high(int64)
   for output in node.outputs:
     let o = sc.stat(output)
     # A missing output is the one unconditional reason to run.
     if not o.exists:
-      return true
+      return Stale
     if o.mtime > freshestOutput:
       freshestOutput = o.mtime
+    oldestOutput = min(oldestOutput, o.mtime)
+  if node.depfile.len > 0:
+    # against the oldest output: the rewritten depfile must not hide a header
+    let deps = depfileEntries(node.depfile)
+    if deps.len == 0: return Stale  # a real one lists the source at least
+    for dep in deps:
+      let d = sc.stat(dep)
+      if not d.exists or d.mtime > oldestOutput: return Stale
 
+  result = UpToDate
   for input in node.inputs:
     let i = sc.stat(input)
     if i.exists and i.mtime > freshestOutput:
-      return true
+      if sc.bumped.getOrDefault(input, low(int64)) == i.mtime:
+        result = OnlyBumped
+      else:
+        return Stale
+  for phaseId in node.phases:
+    let p = sc.phaseStamp(dag, phaseId)
+    if p.newestUnbumped > freshestOutput:
+      return Stale
+    if p.newest > freshestOutput:
+      result = OnlyBumped
+
+proc needsRebuild(sc: var StatCache; dag: Dag; node: Node): bool =
+  ## Called before this run bumped anything: a node that is only `OnlyBumped`
+  ## counts as stale, which is what an estimate or a fresh nifmake has to
+  ## assume.
+  staleness(sc, dag, node) != UpToDate
+
+proc inputStamp(sc: var StatCache; dag: Dag; node: Node): int64 =
+  ## The newest mtime among the node's inputs, read before it runs: what
+  ## its outputs are stamped with when the run leaves them as they were. An
+  ## input saved while the tool runs is newer than this, so the node runs
+  ## again next time.
+  result = low(int64)
+  for input in node.inputs:
+    let i = sc.stat(input)
+    if i.exists and i.mtime > result:
+      result = i.mtime
+  for phaseId in node.phases:
+    result = max(result, sc.phaseStamp(dag, phaseId).newest)
+
+proc outputMtimes(sc: var StatCache; node: Node): seq[int64] =
+  result = newSeq[int64](node.outputs.len)
+  for i, output in node.outputs:
+    let o = sc.stat(output)
+    result[i] = if o.exists: o.mtime else: low(int64)
+
+when defined(windows):
+  proc setMtimeNs(path: string; ns: int64): bool =
+    const FileWriteAttributes = 0x100'i32
+    let h = createFileW(newWideCString(path), FileWriteAttributes,
+                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                        nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
+    if h == INVALID_HANDLE_VALUE: return false
+    # 100ns intervals since 1601; the mtimes nifmake reads have that grain.
+    let v = ns div 100 + 116444736000000000'i64
+    # DWORD is `int32`: a plain conversion of the low half raises for half of
+    # all timestamps.
+    var ft = FILETIME(dwLowDateTime: cast[DWORD](uint32(v and 0xFFFF_FFFF'i64)),
+                      dwHighDateTime: cast[DWORD](uint32(v shr 32)))
+    result = setFileTime(h, nil, nil, addr ft) != 0
+    discard closeHandle(h)
+else:
+  var AtFdCwd {.importc: "AT_FDCWD", header: "<fcntl.h>".}: cint
+  var UtimeOmit {.importc: "UTIME_OMIT", header: "<sys/stat.h>".}: clong
+  proc utimensat(dirfd: cint; path: cstring; times: ptr array[2, Timespec];
+                 flags: cint): cint {.importc, header: "<sys/stat.h>".}
+
+  proc setMtimeNs(path: string; ns: int64): bool =
+    ## Nanoseconds, the grain nifmake compares with. `os.setLastModificationTime`
+    ## goes through `utimes` and drops the last three digits, which would put
+    ## a bumped output below its stamp and re-fire its node forever.
+    var ts = default(array[2, Timespec])
+    ts[0].tv_nsec = UtimeOmit   # leave the access time alone
+    ts[1].tv_sec = posix.Time(ns div 1_000_000_000'i64)
+    ts[1].tv_nsec = clong(ns mod 1_000_000_000'i64)
+    result = utimensat(AtFdCwd, cstring(path), addr ts, 0) == 0
+
+proc bumpOutputs(sc: var StatCache; node: Node; stamp: int64) =
+  ## The node's outputs keep their content but must say "up to date with
+  ## inputs as of `stamp`": re-stamp them, and remember it so that their
+  ## consumers in this run bump instead of running. An output that cannot be
+  ## re-stamped is not remembered: its node then runs again next time. Nor is
+  ## one already at or past the stamp (only `--rerun` runs a node whose
+  ## outputs are not older than its inputs): nothing says what its
+  ## consumers last read.
+  for output in node.outputs:
+    let o = sc.stat(output)
+    if o.exists and o.mtime < stamp and setMtimeNs(output, stamp):
+      sc.bumped[output] = stamp
+      sc.entries[output] = (true, stamp)
+      for phaseId in node.feeds:
+        sc.phases[phaseId].known = false
 
 proc visit(nodes: var seq[Node]; nodeId: int; sortedNodes: var seq[int]; maxDepth: var int): bool =
   case nodes[nodeId].state
@@ -422,7 +625,8 @@ type
 
 proc nodeLabel(dag: Dag; node: Node): string =
   ## Short human-facing label for the artifact a node produces.
-  if node.outputs.len > 0: extractFilename(node.outputs[0])
+  if node.barrier: "<phase>"
+  elif node.outputs.len > 0: extractFilename(node.outputs[0])
   else: dag.commands[node.cmdIdx].name
 
 proc countToBuild(dag: var Dag; sortedNodes: seq[int]; opt: set[CliOption];
@@ -436,12 +640,15 @@ proc countToBuild(dag: var Dag; sortedNodes: seq[int]; opt: set[CliOption];
   result = 0
   var willBuild = newSeq[bool](dag.nodes.len)
   for nodeId in sortedNodes:
-    var w = Force in opt or Rerun in opt or needsRebuild(sc, dag.nodes[nodeId])
+    let node = addr dag.nodes[nodeId]
+    var w = not node.barrier and
+            (Force in opt or (Rerun in opt and node.depfile.len == 0) or
+             needsRebuild(sc, dag, node[]))
     if not w:
-      for depId in dag.nodes[nodeId].deps:
+      for depId in node.deps:
         if willBuild[depId]: w = true; break
     willBuild[nodeId] = w
-    if w: inc result
+    if w and not node.barrier: inc result
 
 proc draw(p: Progressor; label: string) =
   if not p.active: return
@@ -486,7 +693,9 @@ type
     label: string
     start: MonoTime
     tmpOutputs: seq[string]  # an `atomic` node's outputs, as written
-    lockOff: int64           # the `NodeLocks` byte it holds, -1 for none
+    lockOffs: seq[int64]     # the `NodeLocks` bytes it holds
+    stamp: int64             # `inputStamp` before the run
+    before: seq[int64]       # the outputs' mtimes before the run
 
 proc atomicTmpNames(node: Node; nodeId: int): seq[string] =
   ## Where an `atomic` node's command writes its outputs instead. The names are
@@ -637,16 +846,29 @@ type
     ## everywhere else. A boot's five tools share most of their modules; a
     ## single lock ran their stdlib parts one build at a time.
     ##
-    ## A node's lock is one byte of `file`, at an offset hashed from its
-    ## first output. A collision only makes two nodes wait for each other.
+    ## A node locks one byte of `file` per output, at an offset hashed from
+    ## it. A collision only makes two nodes wait for each other.
     ## The OS drops a process's locks when it ends, however it ends.
     file: File          ## nil: no `--lock`, nothing is guarded
     held: Table[int64, int]
       ## offsets this process holds, with the number of running jobs on
       ## each: POSIX locks belong to the process, so two colliding jobs of
       ## ours share one, and only the last of them may release it
+    key: string
+      ## names `file` in `HeldEnv`: the hash of its absolute path
+    ancestors: HashSet[int64]
+      ## offsets of `file` that the builds this one runs inside hold for
+      ## the job that (indirectly) started us: they come free only once we
+      ## are done, so needing one is a cycle, not a wait (#3321)
+    inherited: string   ## `HeldEnv` as we got it, extended for our jobs
 
-const LockSlots = 1'i64 shl 30
+const
+  LockSlots = 1'i64 shl 30
+  HeldEnv = "NIFMAKE_HELD"
+    ## The lock bytes a job's ancestors hold, as `<key>.<offset>` entries
+    ## separated by `,`. A job inherits its nifmake's own and adds the bytes
+    ## of its node: a nested build that a job starts (a plugin compiled on
+    ## demand, compile-time evaluation) finds there what it must not wait for.
 
 when defined(windows):
   proc lockFileEx(hFile: Handle; flags, reserved, bytesLow, bytesHigh: DWORD;
@@ -657,13 +879,43 @@ when defined(windows):
     stdcall, dynlib: "kernel32", importc: "UnlockFileEx".}
 
 proc openNodeLocks(path: string): NodeLocks =
-  result = NodeLocks(file: nil, held: initTable[int64, int]())
+  result = NodeLocks(file: nil, held: initTable[int64, int](),
+                     key: $cast[uint](hash(absolutePath(path))),
+                     ancestors: initHashSet[int64](),
+                     inherited: getEnv(HeldEnv))
   if not open(result.file, path, fmAppend):
     quit "nifmake: cannot open the lock file " & path
+  for entry in result.inherited.split(','):
+    let dot = entry.find('.')
+    if dot > 0 and entry.substr(0, dot-1) == result.key:
+      try:
+        result.ancestors.incl parseBiggestInt(entry.substr(dot+1))
+      except ValueError:
+        discard "not ours to judge: leave it to the build that wrote it"
 
-proc lockOffset(node: Node): int64 =
-  ## Every build names the same output by the same absolute path.
-  int64(hash(absolutePath(node.outputs[0])) and Hash(LockSlots - 1))
+proc heldByAncestor(l: NodeLocks; offs: openArray[int64]): bool =
+  result = false
+  for off in offs:
+    if off in l.ancestors: return true
+
+proc jobHeldEnv(l: NodeLocks; offs: openArray[int64]): string =
+  ## `HeldEnv` for a job that holds `offs`.
+  result = l.inherited
+  for off in offs:
+    if result.len > 0: result.add ','
+    result.add l.key
+    result.add '.'
+    result.add $off
+
+proc lockOffsets(node: Node): seq[int64] =
+  ## Every build names the same output by the same absolute path. Two nodes
+  ## that write a file in common wait for each other although they list other
+  ## outputs first: a `{.cyclic.}` group's node lists first the member its
+  ## build reached first. Sorted, so builds take shared bytes in one order.
+  result = @[]
+  for output in node.outputs:
+    result.add int64(hash(absolutePath(output)) and Hash(LockSlots - 1))
+  sort result
 
 proc osLock(f: File; off: int64; lock: bool): bool =
   ## Takes (`lock`) or releases one byte without waiting; false when another
@@ -703,6 +955,17 @@ proc release(l: var NodeLocks; off: int64) =
     l.held.del off
     discard osLock(l.file, off, false)
 
+proc releaseAll(l: var NodeLocks; offs: openArray[int64]) =
+  for off in offs: l.release off
+
+proc tryAcquireAll(l: var NodeLocks; offs: openArray[int64]): bool =
+  ## All of `offs` or none.
+  result = true
+  for i in 0 ..< offs.len:
+    if not l.tryAcquire(offs[i]):
+      for j in 0 ..< i: l.release offs[j]
+      return false
+
 var gMaxJobs = 0
   ## Concurrency cap for `--parallel:N` / `-j:N` (0 = use all cores). Set
   ## during option parsing, read in `runDag`.
@@ -717,7 +980,7 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
   if profile != nil:
     profile[].dagSetupTime = toSeconds(getMonoTime() - sortStart)
 
-  var sc = StatCache(entries: initTable[string, StatEntry]())
+  var sc = initStatCache(dag)
 
   # The live bar is routed only where it makes sense: it needs an interactive
   # terminal, and it must not corrupt `--verbose`'s line output or `--report`'s
@@ -748,23 +1011,47 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
   let execStart = if profile != nil: getMonoTime() else: MonoTime()
 
   var busy: seq[int] = @[]  # stale nodes another build holds the lock of
+  template judge(node: Node): Staleness =
+    if node.barrier: UpToDate
+    elif Force in opt or (Rerun in opt and node.depfile.len == 0): Stale
+    else: staleness(sc, dag, node)
   while sched.done < sortedNodes.len:
     # Dispatch everything that fits.
     while (not aborted or KeepGoing in opt) and pool.len < jobs and sched.ready.len > 0:
       let nodeId = sched.takeReady()
       let node = addr dag.nodes[nodeId]
-      var stale = Force in opt or Rerun in opt or needsRebuild(sc, node[])
-      var lockOff = -1'i64
-      if stale and locks.file != nil and node.outputs.len > 0:
-        lockOff = lockOffset(node[])
-        if not locks.tryAcquire(lockOff):
+      var verdict = judge(node[])
+      var lockOffs: seq[int64] = @[]
+      if verdict != UpToDate and locks.file != nil and node.outputs.len > 0:
+        # Bumping writes the outputs' mtimes: it needs the lock as much as a run.
+        lockOffs = lockOffsets(node[])
+        if not locks.tryAcquireAll(lockOffs):
+          if locks.heldByAncestor(lockOffs):
+            # Waiting would never end: the holder waits for us. A nested
+            # build that needs what the job that started it is building is
+            # a cycle, typically a plugin whose own build runs the plugin.
+            if prog.active:
+              stdout.write "\n"
+              stdout.flushFile()
+            stderr.writeLine "nifmake: cannot build " & node.outputs.join(", ") &
+              ": a build this one runs inside is building it, and waits for" &
+              " this one to finish. A plugin that is needed to build itself?"
+            aborted = true
+            inc sched.done
+            continue
           busy.add nodeId
           continue
         # The build that held it may have just built it.
-        sc.forget node[]
-        stale = Force in opt or Rerun in opt or needsRebuild(sc, node[])
-        if not stale: locks.release lockOff
-      if stale:
+        sc.forget dag, node[]
+        verdict = judge(node[])
+        if verdict == UpToDate: locks.releaseAll lockOffs
+      if verdict == OnlyBumped:
+        if Verbose in opt:
+          echo "Unchanged inputs: ", node.outputs.join(", ")
+        bumpOutputs(sc, node[], inputStamp(sc, dag, node[]))
+        locks.releaseAll lockOffs
+        sched.complete nodeId
+      elif verdict == Stale:
         if Verbose in opt:
           echo "Building: ", node.outputs.join(", ")
         let tmpOutputs = if node.atomic: atomicTmpNames(node[], nodeId)
@@ -774,18 +1061,31 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
                                         node.args, dag.baseDir)
         if Verbose in opt:
           echo "Command: ", expandedCmd
+        # Read before the tool starts: an input saved while it runs must come
+        # out newer than the stamp.
+        let stamp = inputStamp(sc, dag, node[])
+        let before = outputMtimes(sc, node[])
+        if lockOffs.len > 0:
+          # The child inherits our environment: what it must not wait for.
+          putEnv(HeldEnv, locks.jobHeldEnv(lockOffs))
+        let process = startProcess(expandedCmd,
+                                   options = {poStdErrToStdOut, poParentStreams, poEvalCommand})
+        if lockOffs.len > 0:
+          if locks.inherited.len > 0: putEnv(HeldEnv, locks.inherited)
+          else: delEnv(HeldEnv)
         pool.add RunningJob(
-          process: startProcess(expandedCmd,
-                                options = {poStdErrToStdOut, poParentStreams, poEvalCommand}),
+          process: process,
           nodeId: nodeId,
           command: expandedCmd,
           cmdName: dag.commands[node.cmdIdx].name,
           label: nodeLabel(dag, node[]),
           start: (if profile != nil: getMonoTime() else: MonoTime()),
           tmpOutputs: tmpOutputs,
-          lockOff: lockOff)
+          lockOffs: lockOffs,
+          stamp: stamp,
+          before: before)
       else:
-        if Verbose in opt:
+        if Verbose in opt and not node.barrier:
           echo "Up to date: ", node.outputs.join(", ")
         sched.complete nodeId
 
@@ -815,14 +1115,23 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
                           peakKiB)
     inc prog.done
     prog.draw job.label
+    let node = addr dag.nodes[job.nodeId]
+    if exitCode == 0 and node.depfile.len > 0:
+      absolutizeDepfile(if job.tmpOutputs.len > 0: job.tmpOutputs[node.outputs.find(node.depfile)]
+                        else: node.depfile)
     if job.tmpOutputs.len > 0:
       commitAtomic(dag.nodes[job.nodeId], job.tmpOutputs, exitCode == 0)
-    if job.lockOff >= 0: locks.release job.lockOff
     if exitCode == 0:
-      if Force in opt: touchOutputs(dag.nodes[job.nodeId], opt)
-      sc.invalidate dag.nodes[job.nodeId]
+      sc.invalidate node[]
+      if Force in opt: touchOutputs(node[], opt)
+      elif node.outputs.len > 0 and outputMtimes(sc, node[]) == job.before:
+        # The tool rewrote none of its outputs (`OnlyIfChanged`): they are
+        # what it would have written, as of the inputs it read.
+        bumpOutputs(sc, node[], job.stamp)
+      locks.releaseAll job.lockOffs
       sched.complete job.nodeId
     else:
+      locks.releaseAll job.lockOffs
       if prog.active:
         stdout.write "\n"
         stdout.flushFile()
@@ -840,10 +1149,10 @@ proc runDag(dag: var Dag; opt: set[CliOption]; locks: var NodeLocks;
 proc anyStale(dag: Dag): bool =
   ## Whether some node needs to run. Staleness spreads only from a node that
   ## is stale itself, so when none is, none runs.
-  var sc = StatCache(entries: initTable[string, StatEntry]())
+  var sc = initStatCache(dag)
   result = false
   for node in dag.nodes:
-    if needsRebuild(sc, node): return true
+    if needsRebuild(sc, dag, node): return true
 
 proc mescape(p: string): string =
   when defined(windows):
@@ -875,11 +1184,15 @@ proc generateMakefile(dag: Dag; filename: string) =
 
   # Add rules for each node
   for node in dag.nodes:
+    if node.barrier: continue
     # Target line
     content.add node.outputs.map(mescape).join(" ")
     content.add ":"
     for input in node.inputs:
       content.add " " & mescape(input)
+    for phaseId in node.phases:
+      for input in dag.phases[phaseId].files:
+        content.add " " & mescape(input)
     content.add "\n"
 
     # Command line
@@ -947,6 +1260,7 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
   var args: seq[string] = @[]
   var inputsOf: seq[InputsOf] = @[]
   var atomic = false
+  var depfile = ""
 
   # Parse imports and results
   while n.hasMore:
@@ -968,6 +1282,11 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
             inc n
         elif tag == "atomic":
           atomic = true
+        elif tag == "depfile":
+          if n.hasMore and n.kind == StrLit:
+            depfile = n.strVal
+            outputs.add depfile
+            inc n
         elif tag == "inputsof":
           # "every output of every node running <cmd>" — the whole-program
           # dependency a codegen node has on a phase that precedes it, written
@@ -993,7 +1312,7 @@ proc parseDoRule(n: var Cursor; dag: var Dag) =
     else:
       quit "expected `input` or `output` in `do` definition, but found: " & $n.kind
 
-  discard addNode(dag, cmdName, inputs, outputs, args, ".args", inputsOf, atomic)
+  discard addNode(dag, cmdName, inputs, outputs, args, ".args", inputsOf, atomic, depfile)
 
 proc parseNifFile(filename: string; baseDir: sink string): Dag =
   ## Parse a .nif file and build the DAG
@@ -1023,9 +1342,9 @@ proc parseNifFile(filename: string; baseDir: sink string): Dag =
           quit "expected statement in .nif file, but found: " & $n.kind
 
   # `(inputsof cmd)` names a whole build phase; resolve it now that every node
-  # is known, then let `findDependencies` turn the filenames into edges as it
-  # does for any other input.
-  expandInputsOf(result)
+  # is known. `findDependencies` turns the filenames into edges and links
+  # each consumer to its phases' barriers.
+  resolveInputsOf(result)
 
   # Find dependencies between nodes
   for i in 0..<result.nodes.len:
@@ -1054,7 +1373,8 @@ Options:
                         that comes out unchanged still spares its dependents.
                         For a caller that knows the results are stale for a
                         reason no input mtime can express — e.g. nimony when
-                        the compilation options changed.
+                        the compilation options changed. Not `(depfile)`
+                        nodes: their outputs must be named by their command.
   --verbose             Show verbose output
   --lock:<file>         Guard every stale node by an OS lock on a byte of
                         <file>, so concurrent builds sharing outputs build
@@ -1253,8 +1573,8 @@ proc main() =
     if lockFile.len > 0:
       # Outputs that other builds share, see `NodeLocks`. A nested build that
       # one of our commands starts (Nimony's compile-time evaluation) takes
-      # the locks of its own nodes; it never needs the node whose command
-      # started it, so it never waits for us.
+      # the locks of its own nodes. Should it need the node whose command
+      # started it, it fails instead of waiting for us: see `HeldEnv`.
       if {Force, Rerun} * opt == {} and not anyStale(dag): return
       locks = openNodeLocks(lockFile)
     if Profile in opt or Report in opt:

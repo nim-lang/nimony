@@ -26,13 +26,13 @@ type
     value: int
 
 # Custom destructor
-proc `=wasMoved`(x: var MyObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(x: var MyObj) =
+func `=wasMoved`(x: var MyObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+proc `=destroy`(x: var MyObj) {.sideEffect.} =
   echo "Destructor called for MyObj(value=", x.value, ")"
 
 proc main() =
   try:
-    var o = MyObj(value: 123)
+    var o {.used.} = MyObj(value: 123)
     echo "Object initialized"
   finally:
     echo "Inside finally block"

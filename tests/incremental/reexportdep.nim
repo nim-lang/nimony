@@ -4,7 +4,7 @@
 type Options* = object
   n*: int
 
-proc initOptions*(): Options = Options(n: 7)
+func initOptions*(): Options = Options(n: 7)
 
-proc connect*(url: string; options = initOptions(); dl = 0): int =
+func connect*(url: string; options = initOptions(); dl = 0): int =
   url.len + options.n + dl

@@ -108,6 +108,10 @@ func zeroMem*(dest: pointer; size: int) {.inline.} =
 # bookkeeping on every allocation -- and it covers the default configuration,
 # since `nimNativeAlloc` is the default. A `-d:useMimalloc` build ignores both.
 
+const hasThreadSupport = true
+  ## Every Nimony program may run threads, whichever allocator it uses: Nim's
+  ## ported allocator and `--mm:yrc` read this.
+
 when not defined(nimNativeAlloc):
   # Note: `-d:valgrind` does nothing here. It instruments the native allocator
   # (`system/valgrind.nim`), and this build uses mimalloc, whose heap valgrind
@@ -148,7 +152,6 @@ else:
     coalescRight = true
     coalescLeft = true
     logAlloc = false
-    hasThreadSupport = true    # owner-stamped lock-free deferred free
     reallyOsDealloc = false    # keep pages mapped (matches Nim's macosx/arm default)
     UseDestructors = true      # Nimony is always destructor-based; selects the
                                # gcDestructors code paths in the ported alloc.nim
@@ -163,22 +166,14 @@ else:
     # `noreturn` because `cAbort` is, and saying so is what lets a caller whose
     # only other arm assigns `result` be proved to initialise it — which is how
     # the bare-metal `osAllocPages` typechecks at all.
+    writeErr("out of memory\n")
     cAbort()
 
   template `+!`(p: pointer; x: int): pointer = cast[pointer](cast[int](p) + x)
   template `-!`(p: pointer; x: int): pointer = cast[pointer](cast[int](p) - x)
 
-  proc align(address, alignment: int): int {.inline.} =
+  func align(address, alignment: int): int {.inline.} =
     result = (address + (alignment - 1)) and not (alignment - 1)
-
-  # unsigned-wraparound operators the allocator relies on
-  template `+%`(x, y: int): int = cast[int](cast[uint](x) + cast[uint](y))
-  template `-%`(x, y: int): int = cast[int](cast[uint](x) - cast[uint](y))
-  template `*%`(x, y: int): int = cast[int](cast[uint](x) * cast[uint](y))
-  template `%%`(x, y: int): int = cast[int](cast[uint](x) mod cast[uint](y))
-  template `<%`(x, y: int): bool = cast[uint](x) < cast[uint](y)
-  template `<=%`(x, y: int): bool = cast[uint](x) <= cast[uint](y)
-  template `>%`(x, y: int): bool = cast[uint](x) > cast[uint](y)
 
   # The atomics the deferred-free path needs under `hasThreadSupport`
   # (`atomicLoadN`/`atomicStoreN`/`atomicExchangeN`/`atomicCompareExchangeN`
@@ -239,17 +234,82 @@ else:
     {.cast(noSideEffect).}:
       result = ptrSize(p)
 
-  proc getOccupiedMem*(): int =
+  func getOccupiedMem*(): int =
     ## Bytes owned by the current thread's heap that currently hold data.
-    result = getOccupiedMem(allocator)
+    ## What other threads freed into it is taken in first, so a block this
+    ## thread allocated and another one freed no longer counts. Blocks other
+    ## threads allocated never count here, whoever holds them: for the whole
+    ## process see `collectedOccupiedMem`.
+    {.cast(noSideEffect).}:
+      when usesRegionHandles:
+        drainForeignFrees(allocator)
+      result = getOccupiedMem(allocator)
 
-  proc getFreeMem*(): int =
+  when usesRegionHandles:
+    # --- collections across all threads' heaps ------------------------------
+    # Each thread's heap takes in what other threads freed into it only when
+    # its own thread gets to it. A collection makes every heap do that, and
+    # reports when all have. `std/threadpool` drives it (`collectHeaps`); the
+    # procs below are what a thread runtime needs to take part.
+
+    proc requestHeapCollect*(): int =
+      ## Asks every thread's heap to take in what other threads freed into it,
+      ## and answers the ticket to pass to `heapCollectDone`.
+      result = requestCollect()
+
+    proc heapCollectDone*(ticket: int): bool =
+      ## Answers whether every heap has been collected for `ticket`, doing the
+      ## part of the work the calling thread can do: its own heap, and the
+      ## heaps of threads that are offline (`heapOffline`) or have exited.
+      ## A running thread's heap is collected by that thread at its next
+      ## `heapSafepoint` if it participates (`heapParticipate`), and skipped
+      ## if it does not. Call it again until it answers true.
+      result = collectStep(allocator, ticket)
+
+    proc heapSafepoint*() {.inline.} =
+      ## A point where the calling thread collects its heap if a collection
+      ## was asked for. Costs one atomic load when none was. A participant
+      ## (`heapParticipate`) that never passes one, and is never offline,
+      ## stalls every collection.
+      regionSafepoint(allocator)
+
+    proc heapOffline*() {.inline.} =
+      ## The calling thread is about to block and will neither allocate nor
+      ## free until `heapOnline`: a collection may do the work on its heap
+      ## meanwhile instead of waiting for it.
+      regionOffline(allocator)
+
+    proc heapOnline*() {.inline.} =
+      ## Ends `heapOffline`, waiting if a collection is working on the heap
+      ## right now.
+      regionOnline(allocator)
+
+    proc heapParticipate*() =
+      ## The calling thread promises to call `heapSafepoint`, or be offline,
+      ## every so often for the rest of its life; collections wait for its heap
+      ## from now on. Pool workers do (`std/threadpool`). A running thread that
+      ## has not promised is skipped: its heap is collected only while it is
+      ## offline or after it has exited, and `collectedOccupiedMem` has what
+      ## its heap held then.
+      regionParticipate(allocator)
+
+    proc collectedOccupiedMem*(): int =
+      ## The bytes in use in all threads' heaps, each as of its last
+      ## collection: after `heapCollectDone` answered true, the process-wide
+      ## counterpart of `getOccupiedMem`. Exact only for heaps collected by
+      ## that collection: a running thread that does not participate
+      ## contributes what its heap held at its last one.
+      result = sumRegionOccupied()
+
+  func getFreeMem*(): int =
     ## Bytes owned by the current thread's heap that are free for reuse.
-    result = getFreeMem(allocator)
+    {.cast(noSideEffect).}:
+      result = getFreeMem(allocator)
 
-  proc getTotalMem*(): int =
+  func getTotalMem*(): int =
     ## Total bytes the current thread's heap has obtained from the OS.
-    result = getTotalMem(allocator)
+    {.cast(noSideEffect).}:
+      result = getTotalMem(allocator)
 
 # --- fixed-size allocation (emitted by the compiler for `ref` objects) -----
 func allocFixed*(size: int): pointer =
@@ -272,9 +332,10 @@ proc continueAfterOutOfMem*(size: int) {.nimcall.} =
   else:
     missingBytes = high(int)
 
-proc threadOutOfMem*(): bool =
+func threadOutOfMem*(): bool =
   ## True if the current thread previously ran out of memory (recorded by the OOM handler).
-  missingBytes > 0
+  {.cast(noSideEffect).}:
+    result = missingBytes > 0
 
 var oomHandler: proc (size: int) {.nimcall.} = continueAfterOutOfMem
 

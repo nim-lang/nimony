@@ -4,10 +4,10 @@
 # printed explicitly because `$` does not show it.
 import std/[math, syncio]
 
-proc sgnBit(x: float64): int = int(cast[uint64](x) shr 63)
-proc sgnBit32(x: float32): int = int(cast[uint32](x) shr 31)
+func sgnBit(x: float64): int = int(cast[uint64](x) shr 63)
+func sgnBit32(x: float32): int = int(cast[uint32](x) shr 31)
 
-proc all4(x: float64): string {.noinline.} =
+func all4(x: float64): string {.noinline.} =
   let a = floor(x)
   let b = ceil(x)
   let c = trunc(x)
@@ -15,7 +15,7 @@ proc all4(x: float64): string {.noinline.} =
   result = $a & " " & $b & " " & $c & " " & $d & " | " &
            $sgnBit(a) & $sgnBit(b) & $sgnBit(c) & $sgnBit(d)
 
-proc all4f(x: float32): string {.noinline.} =
+func all4f(x: float32): string {.noinline.} =
   let a = floor(x)
   let b = ceil(x)
   let c = trunc(x)
@@ -23,14 +23,14 @@ proc all4f(x: float32): string {.noinline.} =
   result = $a & " " & $b & " " & $c & " " & $d & " | " &
            $sgnBit32(a) & $sgnBit32(b) & $sgnBit32(c) & $sgnBit32(d)
 
-proc checker(x, z: float64): int {.noinline.} =
+func checker(x, z: float64): int {.noinline.} =
   # the raytracer's checkerboard: two floors feeding an int conversion
   int(floor(z) + floor(x))
 
-proc toByte(v: float64): int {.noinline.} =
+func toByte(v: float64): int {.noinline.} =
   int(round(v * 255.0)) mod 256
 
-proc sumFloors(n: int): float64 {.noinline.} =
+func sumFloors(n: int): float64 {.noinline.} =
   # several rounding results live at once, across a loop
   result = 0.0
   var x = -3.75

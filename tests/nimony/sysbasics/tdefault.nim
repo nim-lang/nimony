@@ -15,9 +15,9 @@ type Obj = object
 
 discard default(Obj)
 
-proc foo(x: int; y: string): int =
-  var data = Obj()
-  var x = "abc"
+func foo(x: int; y: string): int =
+  var data {.used.} = Obj()
+  var x {.used.} = "abc"
   result = 4
 
 type
@@ -94,7 +94,7 @@ block:
   type
     Rune = distinct int
 
-  proc foo() =
+  func foo() =
     var res = newSeq[Rune](1)
     assert res[0].int == 0
 

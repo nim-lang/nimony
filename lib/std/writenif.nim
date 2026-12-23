@@ -33,11 +33,11 @@ proc writeNifFloat*(f: float) =
       if buf[i] == 'e': buf[i] = 'E'
     write(outp, buf)
 
-proc writeNifInt*(i: int) =
+proc writeNifInt*(i: int64) =
   write(outp, " ")
   write(outp, i)
 
-proc writeNifUInt*(u: uint) =
+proc writeNifUInt*(u: uint64) =
   write(outp, " ")
   write(outp, u)
   write(outp, "u")

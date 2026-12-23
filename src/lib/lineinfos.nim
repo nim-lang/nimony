@@ -67,7 +67,7 @@ const
 func isValid*(x: PackedLineInfo): bool {.inline.} = uint32(x) != uint32(NoLineInfo)
 func isValid*(x: FileId): bool {.inline.} = x != NoFile
 
-proc pack*(m: var LineInfoManager; file: FileId; line, col: int32): PackedLineInfo =
+func pack*(m: var LineInfoManager; file: FileId; line, col: int32): PackedLineInfo =
   if file.uint32 <= FileMax.uint32 and line <= LineMax and col <= ColMax:
     let col = if col < 0'i32: 0'u32 else: col.uint32
     let line = if line < 0'i32: 0'u32 else: line.uint32
@@ -78,7 +78,7 @@ proc pack*(m: var LineInfoManager; file: FileId; line, col: int32): PackedLineIn
     result = PackedLineInfo((m.aside.len shl 2) or AsideBit)
     m.aside.add LineInfoUnpacked(file: file, line: line, col: col)
 
-proc packWithComment*(m: var LineInfoManager; file: FileId; line, col: int32;
+func packWithComment*(m: var LineInfoManager; file: FileId; line, col: int32;
                      comment: uint32): PackedLineInfo =
   ## Like `pack` but also attaches a `#comment#` to the position. Comment-bearing
   ## infos always use the aside path (the inline encoding has no room for a
@@ -90,10 +90,10 @@ proc packWithComment*(m: var LineInfoManager; file: FileId; line, col: int32;
     result = PackedLineInfo((m.aside.len shl 2) or AsideBit)
     m.aside.add LineInfoUnpacked(file: file, line: line, col: col, comment: comment)
 
-proc isPayload*(i: PackedLineInfo): bool {.inline.} =
+func isPayload*(i: PackedLineInfo): bool {.inline.} =
   result = (i.uint32 and 3'u32) == 3'u32
 
-proc unpack*(m: LineInfoManager; info: PackedLineInfo): LineInfoUnpacked =
+func unpack*(m: LineInfoManager; info: PackedLineInfo): LineInfoUnpacked =
   let i = info.uint32
   if (i and 1'u32) == 0'u32:
     # inline representation:
@@ -105,7 +105,7 @@ proc unpack*(m: LineInfoManager; info: PackedLineInfo): LineInfoUnpacked =
   else:
     result = LineInfoUnpacked(file: NoFile)
 
-proc stripComment*(m: var LineInfoManager; info: PackedLineInfo): PackedLineInfo =
+func stripComment*(m: var LineInfoManager; info: PackedLineInfo): PackedLineInfo =
   ## Return the same file/line/col but with no comment attached. Useful when
   ## propagating a parent's info to children for relative-position math:
   ## comments are *decorations on a single token*, not inherited by descendants.
@@ -113,17 +113,17 @@ proc stripComment*(m: var LineInfoManager; info: PackedLineInfo): PackedLineInfo
   if raw.comment == 0'u32: result = info
   else: result = pack(m, raw.file, raw.line, raw.col)
 
-proc getPayload*(i: PackedLineInfo): uint32 {.inline.} =
+func getPayload*(i: PackedLineInfo): uint32 {.inline.} =
   assert isPayload(i)
   result = i.uint32 shr 2'u32
 
-proc toPayload*(val: uint32): PackedLineInfo {.inline.} =
+func toPayload*(val: uint32): PackedLineInfo {.inline.} =
   result = PackedLineInfo((val shl 2'u32) or 3'u32)
 
-proc getFileId*(m: LineInfoManager; i: PackedLineInfo): FileId =
+func getFileId*(m: LineInfoManager; i: PackedLineInfo): FileId =
   result = unpack(m, i).file
 
-proc memSize*(m: LineInfoManager): int = m.aside.len
+func memSize*(m: LineInfoManager): int = m.aside.len
 
 when isMainModule and not defined(nimony):
   var m = LineInfoManager(aside: @[])

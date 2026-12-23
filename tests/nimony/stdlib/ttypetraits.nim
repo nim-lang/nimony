@@ -86,6 +86,29 @@ block nameTypeParameters:
     echo $T
   echoNAndT(default(StaticFoo[3, float32]))
 
+block nameRefObjectValues:
+  # `type T = ref object` is `ref T.Obj` once sem splits the object off; a
+  # value of type `T` still renders as `T`. A `ref` to a named object keeps
+  # its prefix.
+  type
+    Node = ref object
+    PNode = ptr object
+      x: int
+    GenRef[T] = ref object
+      x: T
+    O = object
+    R = ref O
+  let n = Node()
+  let p = cast[PNode](nil)
+  let g = GenRef[int]()
+  let r = R()
+  echo $typeof(n)
+  echo $typeof(p)
+  echo $typeof(g)
+  echo $typeof(@[n])
+  echo $Node
+  echo $typeof(r)
+
 block supportsCopyMemTuples:
   # A tuple is plain data when its fields are; so is an object holding one.
   type
@@ -98,3 +121,26 @@ block supportsCopyMemTuples:
   echo supportsCopyMem(Unnamed)
   echo supportsCopyMem(Holder)
   echo supportsCopyMem(Owning)
+
+type
+  NamedAlias = tuple[name: string, age: int]
+  GenTuple[T] = tuple[value: T]
+  GenPair[T] = (T, T)
+  Fields = object
+    a: int
+
+func describe[T](x: T): string =
+  when isNamedTuple(T): "named" else: "not named"
+
+block namedTuples:
+  echo isNamedTuple(tuple[a: int])
+  echo isNamedTuple(NamedAlias)
+  echo isNamedTuple(GenTuple[Foo[int]])
+  echo isNamedTuple((string, int))
+  echo isNamedTuple(GenPair[int])
+  echo isNamedTuple(tuple[])
+  echo isNamedTuple(Fields)
+  echo isNamedTuple(int)
+  echo describe((a: 1, b: "x"))
+  echo describe((1, "x"))
+  echo describe(Fields(a: 1))

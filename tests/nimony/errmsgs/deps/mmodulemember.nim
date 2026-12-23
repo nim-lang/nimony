@@ -1,1 +1,1 @@
-proc present*(): int = 7
+func present*(): int = 7

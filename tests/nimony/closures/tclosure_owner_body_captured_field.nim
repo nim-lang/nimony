@@ -18,7 +18,7 @@ type Data = ref object
 proc run() =
   let d = Data(val: 1)
   var seen = 0
-  let cl = proc () {.closure.} =
+  let cl = func () {.closure.} =
     seen = d.val
   d.val = 99
   if d.val != 0:

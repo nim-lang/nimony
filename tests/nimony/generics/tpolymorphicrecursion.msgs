@@ -1,0 +1,26 @@
+tests/nimony/generics/tpolymorphicrecursion.nim(9, 17) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Trace: instantiation from here
+tests/nimony/generics/tpolymorphicrecursion.nim(6, 21) Error: generic instantiation too nested (limit is 25): toBox

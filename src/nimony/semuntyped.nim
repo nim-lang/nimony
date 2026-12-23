@@ -106,7 +106,7 @@ type
       ## node emitted while the declaration is being built would land inside
       ## it (and crash its instantiation, which finds an extra child).
 
-proc createUntypedContext*(c: ptr SemContext; mode: UntypedMode; dirty = false): UntypedCtx =
+func createUntypedContext*(c: ptr SemContext; mode: UntypedMode; dirty = false): UntypedCtx =
   UntypedCtx(c: c, mode: mode, dirty: dirty)
 
 proc addParams*(c: var UntypedCtx; dest: var TokenBuf; paramsStart: int) =
@@ -128,15 +128,15 @@ proc closeScope(c: var UntypedCtx) =
   for prevInject in last:
     c.currentInjects.excl prevInject
 
-proc inject(c: var UntypedCtx, s: StrId) =
+func inject(c: var UntypedCtx, s: StrId) =
   if not c.currentInjects.containsOrIncl(s):
     if c.scopeIntroducedInjects.len != 0:
       c.scopeIntroducedInjects[^1].incl s
 
-proc isInjected(c: var UntypedCtx, s: StrId): bool {.inline.} =
+func isInjected(c: var UntypedCtx, s: StrId): bool {.inline.} =
   result = s in c.currentInjects
 
-proc isTemplParam(c: UntypedCtx, s: SymId): bool {.inline.} =
+func isTemplParam(c: UntypedCtx, s: SymId): bool {.inline.} =
   result = s in c.params
 
 proc getIdentReplaceParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor): bool =
@@ -150,6 +150,7 @@ proc getIdentReplaceParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor)
     if count == 1 and sym.exprKind == OchoiceX: inc sym
     if sym.isSymbol and isTemplParam(c, sym.symId):
       dest.addSubtree sym
+      inc n # the `quoted` loop below advances through `n`
       result = true
     else:
       takeTree dest, n
@@ -191,7 +192,7 @@ proc symBinding(n: Cursor): TSymBinding =
       else: discard
       skip n
 
-proc siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
+func siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
   ## The symbol a sibling branch of an enclosing `when` already declared
   ## `lit` as, in the scope we are declaring in; `SymId(0)` if none.
   result = SymId(0)
@@ -203,7 +204,7 @@ proc siblingBranchSym(c: var UntypedCtx; lit: StrId): SymId =
       if result != SymId(0): return
     dec i
 
-proc recordWhenDecl(c: var UntypedCtx; lit: StrId; s: SymId) =
+func recordWhenDecl(c: var UntypedCtx; lit: StrId; s: SymId) =
   for f in mitems(c.whenFrames):
     if f.scope == c.c[].currentScope:
       f.decls[lit] = s
@@ -350,8 +351,18 @@ proc semTemplPragmas(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   # XXX should call `semTemplBody` but ignore valid pragma identifiers
   takeTree dest, n
 
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
+                   routine = NoSym)
+
 proc semTemplGenericParams(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
-  semTemplBodySons c, dest, n
+  # A typevar is declared like a parameter, so its uses in the routine do not
+  # bind to an outer symbol of the same name.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.substructureKind == TypevarU:
+        semTemplLocal(c, dest, n, TypevarY)
+      else:
+        semTemplBody c, dest, n
 
 proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   case n.typeKind
@@ -369,8 +380,22 @@ proc semTemplType(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     semTemplBodySons c, dest, n
     closeScope(c)
   of EnumT, HoleyEnumT, AnumT:
-    # no new scope
-    semTemplBodySons c, dest, n
+    # no new scope; a field never spells its type, `(auto)` holds the slot
+    # until sem writes the enum type there at the expansion
+    copyInto dest, n:
+      while n.hasMore:
+        if n.substructureKind == EfldU:
+          copyInto dest, n:
+            for i in 0..2: semTemplBody c, dest, n # name, exported, pragmas
+            if n.isDotToken:
+              dest.addParLe(AutoT, n.info)
+              dest.addParRi()
+              inc n
+            else:
+              semTemplBody c, dest, n
+            semTemplBody c, dest, n # value
+        else:
+          semTemplBody c, dest, n
   of ConceptT:
     # open scope for proc decls
     openScope(c)
@@ -420,7 +445,9 @@ proc semTemplTypeDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
     if isGeneric:
       closeScope c
 
-proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind) =
+proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
+                   routine = NoSym) =
+  ## `routine` is the kind of the routine whose parameter `n` is.
   let local = asLocal(n)
   let declStart = dest.len
   let redeclaredBefore = c.redeclared.len
@@ -430,12 +457,27 @@ proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymK
     addDecl(c, dest, local.name, local.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplPragmas c, dest, n # pragmas
-    if k == ConstY and n.isDotToken:
-      # const without explicit type: emit (auto) so the type slot is non-empty
-      # in the stored generic/template body; the actual type is inferred
-      # at instantiation time when semLocal processes the (auto) placeholder.
+    if n.isDotToken and (k == ConstY or k == ParamY and not local.val.isDotToken):
+      # a const, or a parameter with a default value, without explicit type:
+      # emit (auto) so the type slot is non-empty in the stored generic/template
+      # body; the actual type is inferred from the value at instantiation time
+      # when semLocal processes the (auto) placeholder.
       dest.addParLe(AutoT, n.info)
       dest.addParRi()
+      inc n
+    elif n.isDotToken and k == ParamY and routine in {TemplateY, MacroY}:
+      # a template or macro parameter without a type and without a default
+      # value is `untyped`, as `semLocal` makes it
+      dest.addParLe(UntypedT, n.info)
+      dest.addParRi()
+      inc n
+    elif n.isDotToken and k == ParamY:
+      # a proc parameter without a type and without a default value: only a
+      # `using` entry of this module can type it, as `semLocal` does
+      if local.name.isIdent and c.c[].usingStmtMap.hasKey(local.name.strId):
+        dest.addSubtree c.c[].usingStmtMap.getOrQuit(local.name.strId)
+      else:
+        c.c[].buildErr dest, n.info, "type or init value expected"
       inc n
     else:
       semTemplType c, dest, n # type
@@ -460,7 +502,8 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
   copyInto dest, n: # proc/func/etc tag
     let nameStart = dest.len
     takeTree dest, n # name
-    addDecl(c, dest, routine.name, routine.pragmas, k, nameStart, declStart)
+    if not routine.name.isDotToken: # a proc literal declares no name
+      addDecl(c, dest, routine.name, routine.pragmas, k, nameStart, declStart)
     takeTree dest, n # exported
     semTemplBody c, dest, n # pattern
     let isGeneric = n.substructureKind == TypevarsU
@@ -477,7 +520,7 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
       dest.addParLe(n.cursorTagId, n.info)
       n.into ParamsU:
         while n.hasMore:
-          semTemplLocal(c, dest, n, ParamY)
+          semTemplLocal(c, dest, n, ParamY, k)
       dest.addParRi()
     else:
       takeTree dest, n # dot
@@ -490,6 +533,36 @@ proc semTemplRoutineDecl(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k
     closeScope c
     if isGeneric:
       closeScope c
+
+proc namesSumTypeBranch(n: Cursor): bool =
+  ## `n` is a bound label head naming a sum type's branch, or a choice or `{A, B}` holding one.
+  result = n.isSymbol and isAnumEfld(n.symId)
+  if n.exprKind in {CchoiceX, OchoiceX, CurlyX}:
+    var it = n
+    it.into:
+      while it.hasMore:
+        result = result or namesSumTypeBranch(it)
+        skip it
+
+proc semTemplOfLabels(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
+  ## The identifiers of a sum type pattern `of Br(a, b)` declare its bindings.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.exprKind in CallKinds:
+        copyInto dest, n:
+          let headStart = dest.len
+          semTemplBody c, dest, n
+          var head = cursorAt(dest, headStart)
+          let isPattern = namesSumTypeBranch(head)
+          endRead head
+          while n.hasMore:
+            if isPattern and n.isIdent:
+              inject c, n.strId
+              takeTree dest, n
+            else:
+              semTemplBody c, dest, n
+      else:
+        semTemplBody c, dest, n
 
 proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   case n.kind
@@ -605,8 +678,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
             of OfU:
               dest.addParLe(n.cursorTagId, n.info)
               n.into OfU:
-                semTemplBody c, dest, n
                 openScope c
+                semTemplOfLabels c, dest, n
                 semTemplBody c, dest, n
                 closeScope c
               dest.addParRi()
@@ -702,8 +775,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
         inc c.noGenSym
         semTemplBody c, dest, n
         dec c.noGenSym
-        if n.hasMore:
-          # annoying inheritance depth:
+        while n.hasMore:
+          # a typed dot's inheritance depth and access token
           takeTree dest, n
     of QuotedX:
       let ident = getIdent(n)

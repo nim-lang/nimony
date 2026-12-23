@@ -21,6 +21,6 @@ type
     AssertV = (ord(AssertTagId), "assert")  ## `assert` pragma/annotation
     InvariantV = (ord(InvariantTagId), "invariant")  ## `invariant` pragma: a loop invariant, the first statement of a loop body
 
-proc rawTagIsFinalIrKind*(raw: TagEnum): bool {.inline.} =
+func rawTagIsFinalIrKind*(raw: TagEnum): bool {.inline.} =
   raw in {ContinueTagId, LabTagId, JmpTagId, IteTagId, LoopTagId, VTagId, EtupatTagId, UnknownTagId, JtrueTagId, MflagTagId, VflagTagId, KillTagId, AssumeTagId, AssertTagId, InvariantTagId}
 

@@ -72,8 +72,27 @@ type
   Late = object
     k: int = 6 * 7
 
+  # a generic default reading a private field: sem's `dot` carries the
+  # field's access token
+  PIn = object
+    v: int
+  PBox = object of RootObj
+    v: int
+    inner: PIn
+  PSub = object of PBox
+  GP[T] = object
+    n: int = pbox.v
+    m: int = pbox.inner.v
+    i: int = psub.v
+    t: T = T(pbox.v)
+  RGP[T] = ref object
+    n: int = pbox.v
+
 proc later(): int = 5
 const laterK = 10
+
+const pbox = PBox(v: 7, inner: PIn(v: 8))
+const psub = PSub(v: 3)
 
 const fromConst = Inner(k: 8) # a `const` constructs it in the signature phase
 
@@ -112,6 +131,14 @@ block: # generic object: defaults depending on the generic parameter
   assert f.s == @[1.0, 2.0] and f.t[0] == 3.0
   assert GH[int]().v == 0 and GH[string]().s == @["", ""]
 
+block: # generic defaults reading private fields of a `const`
+  let gp = GP[float]()
+  assert gp.n == 7 and gp.m == 8 and gp.i == 3 and gp.t == 7.0
+  assert RGP[int]().n == 7
+  var vp: GP[int]
+  vp = GP[int](m: 1)
+  assert vp.n == 7 and vp.m == 1
+
 block: # defaults naming types declared later in the section
   let o = Outer()
   assert o.i.s == @[1, 2, 3] and o.i.k == 4 and o.n == 1
@@ -134,6 +161,7 @@ block: # types declared in another module
   assert p.q.s == @[6] and p.q.k == 7
   let gd = GD[int8]()
   assert gd.s == @[1'i8, 1'i8] and gd.n == 2
+  assert GPX[int]().n == 7 # judged against the module that declares `GPX`
 
 proc local() =
   type L = object

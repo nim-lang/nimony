@@ -1,21 +1,21 @@
 import std/[syncio, algorithm]
 
-proc show(xs: seq[int]): string =
+func show(xs: seq[int]): string =
   result = "@["
   for i in 0 ..< xs.len:
     if i > 0: result.add ", "
     result.add $xs[i]
   result.add "]"
 
-proc show(xs: seq[string]): string =
+func show(xs: seq[string]): string =
   result = "@["
   for i in 0 ..< xs.len:
     if i > 0: result.add ", "
     result.add xs[i]
   result.add "]"
 
-proc cmpInt(x, y: int): int = x - y
-proc cmpStr(x, y: string): int =
+func cmpInt(x, y: int): int = x - y
+func cmpStr(x, y: string): int =
   if x < y: -1 elif x > y: 1 else: 0
 
 # ints, both orders
@@ -37,7 +37,7 @@ sort(names, cmpStr)
 echo show names
 
 # stability: equal keys keep their input order (merge sort contract)
-proc cmpFirst(x, y: (int, int)): int = x[0] - y[0]
+func cmpFirst(x, y: (int, int)): int = x[0] - y[0]
 var pairs = @[(2, 1), (1, 1), (2, 2), (1, 2), (2, 3)]
 sort(pairs, cmpFirst)
 for (k, v) in pairs.items:

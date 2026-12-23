@@ -1,5 +1,5 @@
 import mgetclosure
 
-proc passClosure*(): proc (): int {.closure.} =
+func passClosure*(): proc (): int {.closure.} =
   var c = getClosure()
   result = c

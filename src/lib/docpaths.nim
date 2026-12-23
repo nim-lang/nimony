@@ -13,7 +13,7 @@ import std / [os, strutils]
 
 const ExternalBucket* = "_external"
 
-proc toUnixPath*(s: string): string =
+func toUnixPath*(s: string): string =
   ## On Windows, replace `\` with `/` so paths emitted into NIF / HTML are
   ## byte-identical across operating systems (Windows, Linux, macOS produce
   ## the same artifacts). No-op on POSIX. Apply at every boundary where a
@@ -26,7 +26,7 @@ proc toUnixPath*(s: string): string =
 
 const UnreservedChar = {'A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~'}
 
-proc sanitizePart(s: string): string =
+func sanitizePart(s: string): string =
   ## Make a single path component URL/filesystem-safe. Replaces any byte
   ## outside the unreserved set with `_`. Used for the `_external/…` bucket
   ## where the source path is unconstrained.
@@ -35,7 +35,7 @@ proc sanitizePart(s: string): string =
     if c in UnreservedChar: result.add c
     else: result.add '_'
 
-proc startsWithPath(s, prefix: string): bool {.inline.} =
+func startsWithPath(s, prefix: string): bool {.inline.} =
   ## True iff `s` starts with `prefix` followed by a path separator (or
   ## equals `prefix`). Avoids the `lib/std/system` vs. `lib_other/` confusion
   ## that a plain `startsWith` would have.
@@ -44,11 +44,11 @@ proc startsWithPath(s, prefix: string): bool {.inline.} =
   let next = s[prefix.len]
   result = next == '/' or next == '\\'
 
-proc externalBucketPath(srcPath: string): string =
+func externalBucketPath(srcPath: string): string =
   let bn = splitFile(srcPath).name
   result = ExternalBucket / sanitizePart(bn) & ".html"
 
-proc deriveRelpath*(srcPath, projectRoot, stdlibRoot: string): string =
+func deriveRelpath*(srcPath, projectRoot, stdlibRoot: string): string =
   ## Compute the htmldocs-relative path for a source `.nim` file. Three
   ## buckets, in priority order:
   ##   1. Under `stdlibRoot`: keep the part after `stdlibRoot/` and swap

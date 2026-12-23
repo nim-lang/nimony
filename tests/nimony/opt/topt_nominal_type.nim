@@ -37,10 +37,10 @@ type
     sides: int
     color: Color
 
-proc area(s: Shape): int =
+func area(s: Shape): int =
   result = s.sides * s.sides
 
-proc describe(s: Shape): string =
+func describe(s: Shape): string =
   result = "shape with " & $s.sides & " sides"
 
 var shapes: seq[Shape] = @[]

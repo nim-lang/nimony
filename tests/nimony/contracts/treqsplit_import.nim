@@ -6,15 +6,15 @@
 import std / syncio
 import deps / mhalf
 
-proc provenLiteral(): int =
+func provenLiteral(): int =
   result = half(10)
 
-proc provenGuarded(y: int): int =
+func provenGuarded(y: int): int =
   result = 0
   if y > 0:
     result = half(y)
 
-proc unproven(y: int): int =
+func unproven(y: int): int =
   result = half(y)
 
 echo provenLiteral(), " ", provenGuarded(8), " ", unproven(6)

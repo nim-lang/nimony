@@ -15,6 +15,6 @@ type
     Member = (ord(MemberTagId), "member")  ## `member` calling convention
     Nimcall = (ord(NimcallTagId), "nimcall")  ## `nimcall` calling convention
 
-proc rawTagIsCallConv*(raw: TagEnum): bool {.inline.} =
+func rawTagIsCallConv*(raw: TagEnum): bool {.inline.} =
   raw >= CdeclTagId and raw <= NimcallTagId
 

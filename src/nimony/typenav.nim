@@ -43,6 +43,7 @@ type
   LocalInfo* = object
     kind*: SymKind
     crossedProc*: int16
+    used*: int32 ## how often `markUsed` saw the local referenced
     typ*: Cursor
     val*: Cursor
   ScopeKind* = enum
@@ -67,10 +68,10 @@ proc registerLocal*(c: var TypeCache; s: SymId; kind: SymKind; typ: Cursor;
                     val: Cursor = default(Cursor)) =
   c.current.locals[s] = LocalInfo(kind: kind, typ: typ, val: val)
 
-proc openScope*(c: var TypeCache; kind = OtherScope) =
+func openScope*(c: var TypeCache; kind = OtherScope) =
   c.current = TypeScope(locals: initOrderedTable[SymId, LocalInfo](), parent: c.current, kind: kind)
 
-proc closeScope*(c: var TypeCache) =
+func closeScope*(c: var TypeCache) =
   c.current = c.current.parent
 
 const
@@ -143,7 +144,16 @@ proc getInitValueImpl(c: var TypeCache; s: SymId): Cursor =
       return default(Cursor)
   return default(Cursor)
 
-proc getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
+proc markUsed*(c: var TypeCache; s: SymId) =
+  ## Counts a reference of the local `s`; see `LocalInfo.used`.
+  var it {.cursor.} = c.current
+  while it != nil:
+    if it.locals.hasKey(s):
+      inc it.locals.mgetOrPut(s, default(LocalInfo)).used
+      return
+    it = it.parent
+
+func getLocalInfo*(c: var TypeCache; s: SymId): LocalInfo =
   ## `crossedProc` is the number of routine boundaries between the use and the
   ## declaration; nonzero means a capture. That includes a local of a module
   ## level statement such as a `block` (#2555); a global is never captured.
@@ -593,7 +603,7 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
       elif pool.symString(fld) == DataField and
             obj.exprKind in {DerefX, HderefX}:
         inc obj
-        var t = skipOwned getTypeImpl(c, obj, flags)
+        var t = skipModifierAndOwned getTypeImpl(c, obj, flags)
         if t.isSymbol:
           var counter = 20
           while counter > 0 and t.isSymbol:
@@ -633,8 +643,11 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
      InternalFieldPairsX:
     discard "keep the error type"
   of ErrX:
-    # determining the type of `(err)` is not an error by itself:
-    result = n
+    # determining the type of `(err)` is not an error by itself. A symbol the
+    # error is about keeps its type, so passes after the error still type the
+    # expression around it (see derefs).
+    let orig = n.childCursor
+    result = if orig.kind == Symbol: getTypeImpl(c, orig, flags) else: n
   of AddrX, HaddrX:
     let elemType = getTypeImpl(c, n.childCursor, flags)
     var buf = createTokenBuf(4)
@@ -715,11 +728,13 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
   of EnvpX:
     result = c.builtins.autoType
   of ToClosureX:
-    # `sigmatch.procTypeMatch` wraps *any* nimcall source in `(toClosure X)`,
-    # not only a routine symbol: a variable, field or parameter of nimcall proc
-    # type lands here too (nim-lang/nimony#2404). Whatever the source is, the
-    # type of the wrapper is a proctype/itertype carrying `(closure)` -- the
-    # same shape `sigmatch.procTypeOfRoutineSym` builds for the matching side.
+    # `sigmatch.procTypeMatch` wraps an argument in `(toClosure X)` only when
+    # the argument's own type is a nimcall proc type matched against a
+    # `.closure` one and the argument is a routine (a proc literal included);
+    # a proc value, or a proc type nested in the argument's type, never gets
+    # it. The type of the wrapper is a proctype/itertype carrying `(closure)`
+    # -- the same shape `sigmatch.procTypeOfRoutineSym` builds for the
+    # matching side.
     var t = skipTypeAliases(getTypeImpl(c, n.childCursor, flags))
     let kind = t.typeKind
     if kind notin RoutineTypes:

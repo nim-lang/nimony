@@ -1,19 +1,19 @@
 import std/syncio
 import std/crypto/rsa
 
-proc hexVal(c: char): int =
+func hexVal(c: char): int =
   if c in {'0'..'9'}: ord(c) - ord('0')
   elif c in {'a'..'f'}: ord(c) - ord('a') + 10
   else: ord(c) - ord('A') + 10
 
-proc unhex(s: string): seq[byte] =
+func unhex(s: string): seq[byte] =
   result = @[]
   var i = 0
   while i + 1 < s.len:
     result.add byte(hexVal(s[i]) * 16 + hexVal(s[i+1]))
     i += 2
 
-proc bytesOf(s: string): seq[byte] =
+func bytesOf(s: string): seq[byte] =
   result = @[]
   for c in s: result.add byte(c)
 

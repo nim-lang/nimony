@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tpragma_arity.nim(5, 5) Error: wrong number of arguments
+tests/nimony/errmsgs/tpragma_arity.nim(6, 5) Error: wrong number of arguments
+tests/nimony/errmsgs/tpragma_arity.nim(7, 5) Error: wrong number of arguments
+tests/nimony/errmsgs/tpragma_arity.nim(8, 5) Error: wrong number of arguments

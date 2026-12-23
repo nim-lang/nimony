@@ -1,0 +1,2 @@
+macro mac()
+template tmpl()

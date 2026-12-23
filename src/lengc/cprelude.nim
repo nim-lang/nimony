@@ -456,4 +456,22 @@ N_INLINE(NB8, _Qlengc_mod_ul_overflow)(unsigned long int a, unsigned long int b,
   *res = a % b;
   return NIM_FALSE;
 }
+
+/* Signed `div`/`mod` with a divisor of -1: `low(T) div -1` wraps to `low(T)`
+   and `low(T) mod -1` is 0. C leaves `MIN / -1` and `MIN % -1` undefined
+   (`-fwrapv` covers only `+`, `-` and `*`) and x86's `idiv` traps on them.
+   `static`: a C99 `inline` definition alone leaves a call that is not
+   inlined (`-O0`) without a definition to link against. */
+#define NIM_SDIVMOD(bits) \
+static N_INLINE(NI##bits, _Qlengc_sdiv##bits)(NI##bits a, NI##bits b) { \
+  return b == -1 ? (NI##bits)(0u - (NU##bits)a) : (NI##bits)(a / b); \
+} \
+static N_INLINE(NI##bits, _Qlengc_smod##bits)(NI##bits a, NI##bits b) { \
+  return b == -1 ? (NI##bits)0 : (NI##bits)(a % b); \
+}
+NIM_SDIVMOD(8)
+NIM_SDIVMOD(16)
+NIM_SDIVMOD(32)
+NIM_SDIVMOD(64)
+#undef NIM_SDIVMOD
 """

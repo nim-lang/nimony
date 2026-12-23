@@ -984,7 +984,7 @@ grammar:
     enter: pushSection p, VarL
     leave: popSection p
   complexOrSimpleStmt "using[ 'using' section(variable) ]":
-    enter: pushLastSection p
+    enter: pushSection p, FldL
     leave: popSection p
   complexOrSimpleStmt "%else simpleStmt"
   # PRED: 'static' is both `staticStmt` and a `symbol`; parser.nim decides on

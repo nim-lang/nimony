@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/timplicitgenerics_bindonce.nim(5, 2) Error: Type mismatch at [position]
+f(1'i8, 2'i16)
+[2] expected: int8 but got: int16 (declared in tests/nimony/errmsgs/timplicitgenerics_bindonce.nim(4, 1))
+tests/nimony/errmsgs/timplicitgenerics_bindonce.nim(7, 2) Error: Type mismatch at [position]
+g(1'i8, 2'i16)
+[2] expected: int8 but got: int16 (declared in tests/nimony/errmsgs/timplicitgenerics_bindonce.nim(6, 1))

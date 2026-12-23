@@ -50,7 +50,7 @@ block: # isEmptyOrWhitespace
   assert not isEmptyOrWhitespace("a")
 
 block: # split iterator
-  proc testSplit(s: string; seps: set[char] = Whitespace; maxsplit: int = -1): seq[string] =
+  func testSplit(s: string; seps: set[char] = Whitespace; maxsplit: int = -1): seq[string] =
     result = @[]
     for s in split(s, seps, maxsplit):
       result.add s
@@ -1111,3 +1111,50 @@ block: # count
   assert count("foofoofoo", "foofoo", overlapping = true) == 2
   assert count("foofoofoo", 'f') == 3
   assert count("foofoofoobar", {'f', 'b'}) == 4
+
+block: # nimIdentNormalize
+  assert nimIdentNormalize("Foo_bar") == "Foobar"
+  assert nimIdentNormalize("_x_Y") == "_xy"
+  assert nimIdentNormalize("") == ""
+
+type
+  Shade = enum red, darkBlue = "dark_blue"
+  Sparse = enum s1 = 1, s5 = 5
+  WithBlank = enum blank = "", other
+
+func enumFails[T: enum](s: string): bool =
+  result = false
+  try: discard parseEnum[T](s)
+  except: result = true
+
+func floatFails(s: string): bool =
+  result = false
+  try: discard parseFloat(s)
+  except: result = true
+
+block: # parseEnum
+  try:
+    assert parseEnum[Shade]("red") == red
+    assert parseEnum[Shade]("r_ED") == red
+    assert parseEnum[Shade]("darkBlue") == darkBlue
+    assert parseEnum[Sparse]("s5") == s5
+    assert parseEnum[WithBlank]("") == blank
+  except:
+    assert false
+  assert enumFails[Shade]("Red") # the first character is case sensitive
+  assert enumFails[Shade]("")
+  assert enumFails[Shade]("green")
+  assert enumFails[Sparse]("") # a hole is not a value
+  assert parseEnum("dark_blue", red) == darkBlue
+  assert parseEnum("green", darkBlue) == darkBlue
+
+block: # parseFloat
+  try:
+    assert parseFloat("3.25") == 3.25
+    assert parseFloat("-1e3") == -1000.0
+    assert parseFloat("inf") == Inf
+  except:
+    assert false
+  assert floatFails("")
+  assert floatFails("1.5x")
+  assert floatFails(" 1.5")

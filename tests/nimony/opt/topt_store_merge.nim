@@ -28,11 +28,11 @@ type
     flags: uint16
     id: int32
 
-proc dumpBytes(o: Bytes): string =
+func dumpBytes(o: Bytes): string =
   $o.a & " " & $o.b & " " & $o.c & " " & $o.d & " " & $o.e & " " & $o.f & " " &
     $ord(o.g) & " " & $o.w & " " & $o.x
 
-proc initBytes(o: var Bytes) =
+func initBytes(o: var Bytes) =
   # one run: everything constant, in field order
   o.a = 1
   o.b = 2
@@ -44,31 +44,31 @@ proc initBytes(o: var Bytes) =
   o.w = 0xDEADBEEF'u32
   o.x = 7
 
-proc reversed(o: var Bytes) =
+func reversed(o: var Bytes) =
   # out of field order: merging must not care
   o.d = 4
   o.c = 3
   o.b = 2
   o.a = 1
 
-proc gap(o: var Gap) =
+func gap(o: var Gap) =
   o.a = 10
   o.b = 11
   o.c = 12
 
-proc padded(o: var Padded) =
+func padded(o: var Padded) =
   o.a = 0x11
   o.b = 0x2233
   o.c = 0x44556677
 
-proc interrupted(o: var Bytes; v: uint8) =
+func interrupted(o: var Bytes; v: uint8) =
   # a non-constant store between them: nothing may move across it
   o.a = 9
   o.b = v
   o.c = 8
   o.d = 7
 
-proc twice(o: var Bytes) =
+func twice(o: var Bytes) =
   # the same field stored twice: the later store must win
   o.a = 1
   o.b = 2
@@ -89,7 +89,7 @@ proc initGlobal() =
   globalBytes.c = 7
   globalBytes.d = 8
 
-proc localOnly(): int =
+func localOnly(): int =
   # a local stays as it is (taking its address would demote it to memory),
   # and the answer must be the same either way
   var o = Bytes()

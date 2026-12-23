@@ -165,7 +165,7 @@ proc accessDepth(n: Cursor; r: SymId): int =
     inc n
   if n.kind != Symbol or n.symId != r: result = -1
 
-proc accessorAt(n: Cursor; depth, level: int): Cursor =
+func accessorAt(n: Cursor; depth, level: int): Cursor =
   ## The accessor `level` steps out from the root in a chain of `depth`.
   result = n
   for _ in 0 ..< depth - 1 - level: inc result
@@ -273,7 +273,7 @@ const
     ## inheritance depth — never a read. `containsRoot` skips them for the same
     ## reason; the sibling scan in `afterNode` must too.
 
-proc classify(n: Cursor): NodeClass =
+func classify(n: Cursor): NodeClass =
   case n.stmtKind
   of BlockLikeKinds, AlwaysS: result = ncStmtList
   of RoutineKinds: result = ncRoutine
@@ -464,14 +464,21 @@ proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
     of ncBranch:
       child = par                     # a branch body finished
     of ncOther:
-      let lhsPos = firstChild(base, par)
-      if p.stmtKind == AsgnS and child != lhsPos:
-        # The store runs after its RHS: in `x.f = x` the partial write through
-        # `x` follows the read, like a later `x.f = v` (see `execStmt`).
-        var lhs = at(base, lhsPos)
-        if lhs.kind != Symbol and not sameTrees(lhs, x) and containsRoot(lhs, x):
-          otherUsage = at(base, lhsPos)
-          return false
+      let isAsgn = p.stmtKind == AsgnS
+      if isAsgn or p.exprKind in CallKinds:
+        # A location the node writes only after all its operands are read: an
+        # assignment's partial LHS, a call's `var` argument (`haddr`). In
+        # `x.f = x` and `add(x.s, x)` that write through `x` follows the read,
+        # like a later `x.f = v` (see `execStmt`).
+        var q = firstChild(base, par)
+        while q < child:
+          var t = at(base, q)
+          let isStore = if isAsgn: t.kind != Symbol and not sameTrees(t, x)
+                        else: t.exprKind == HaddrX
+          if isStore and containsRoot(t, x):
+            otherUsage = at(base, q)
+            return false
+          q = endOf(base, q)
       if p.exprKind notin SelectorOnlyExprs:
         var q = childEnd
         while q < parEnd:

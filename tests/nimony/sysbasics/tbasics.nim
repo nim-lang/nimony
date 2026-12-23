@@ -7,25 +7,25 @@ var s = [1, 2, 3]
 var s2: Array
 var s3: Array = [1, 2, 3, 4, 5]
 
-proc foo =
-  var x: array[3, int] = [5, 6, 7]
-  var m = [5, 6, 7, 8]
+func foo =
+  var x {.used.}: array[3, int] = [5, 6, 7]
+  var m {.used.} = [5, 6, 7, 8]
 
 foo()
 
-proc foo2(m: int) =
+func foo2(m: int) =
   var x = 1
   var s = (x, 1, 2)
   let m1 = (m, 6)
   const y = 12.3
-  let z1 = (y, s, m1)
+  let z1 {.used.} = (y, s, m1)
 
 foo2(12)
 
-proc foo3(x: pointer) =
-  let m = x
+func foo3(x: pointer) =
+  let m {.used.} = x
   let s2 = cast[ptr int](x)
-  let s3 = s2[]
+  let s3 {.used.} = s2[]
 
 block:
   var s = 2
@@ -39,21 +39,21 @@ type
     a, b, c, d, e: int
 
 
-proc foo1314(x: Foo1314) =
-  let s = x.a
+func foo1314(x: Foo1314) =
+  let s {.used.} = x.a
 
 var a = Foo1314()
 foo1314(a)
 
-proc foo2233() {.nimcall.} =
-  var x: proc () {.cdecl.}
+func foo2233() {.nimcall.} =
+  var x {.used.}: proc () {.cdecl.}
 
 # Compile error
-  var y: proc () {.nimcall.}
+  var y {.used.}: proc () {.nimcall.}
 
 foo2233()
 
-proc basictuple() =
+func basictuple() =
   var t: (int, int)
   t = (1, 2)
   t = (a: 1, b: 2)
@@ -117,7 +117,7 @@ proc foo2() =
 
 foo2()
 
-proc bar(): string =
+func bar(): string =
   return (let x = "1212334"; x)
 
 assert bar() == "1212334"

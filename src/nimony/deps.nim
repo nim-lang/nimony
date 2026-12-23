@@ -37,27 +37,34 @@ type
     std: bool ## a stdlib module (`semos.inStdcache`, never the root): its
               ## frontend artifacts and shared `.x.nif` are in
               ## `config.stdcachePath`, see `stdCacheDir`
+    sharedParse: bool ## `semos.inStdcache`, the root included: builds started
+                      ## from any directory share the file's parse, so it
+                      ## keeps its absolute path (`semos.parserFlags`). The
+                      ## root of a stdlib plugin's sub-compile is one; its
+                      ## nimcache is in the stdlib cache (`buildPluginInto`).
 
-proc cacheDir(config: NifConfig; f: FilePair): string =
+func cacheDir(config: NifConfig; f: FilePair): string =
   if f.std: config.stdcachePath else: config.nifcachePath
 
-proc indexFile(config: NifConfig; f: FilePair; bundle: string; preserveDocs = false): string =
+func indexFile(config: NifConfig; f: FilePair; bundle: string; preserveDocs = false): string =
   config.cacheDir(f) / bundle / f.modname & (if preserveDocs: ".sc.idx.nif" else: ".s.idx.nif")
 
 proc parsedFile(config: NifConfig; f: FilePair; preserveDocs = false): string =
   ## `.p.nif` for normal builds, `.pc.nif` (parsed-with-comments) for `nimony doc`.
   ## Splitting the artifact keeps both cache populations valid simultaneously,
   ## so `nimony c` and `nimony doc` on the same project don't fight each other.
-  config.cacheDir(f) / f.modname & (if preserveDocs: ".pc.nif" else: ".p.nif")
+  ## A module given as a `.nif` file is parsed already, under its own name.
+  parsedPath(config.cacheDir(f), f.modname, f.sharedParse or f.nimFile.endsWith(".nif"),
+             if preserveDocs: ".pc.nif" else: ".p.nif")
 proc depsFile(config: NifConfig; f: FilePair; preserveDocs = false): string =
-  config.cacheDir(f) / f.modname & (if preserveDocs: ".pc.deps.nif" else: ".p.deps.nif")
-proc deps2File(config: NifConfig; f: FilePair): string = config.cacheDir(f) / f.modname & ".s.deps.nif"
-proc semmedFile(config: NifConfig; f: FilePair; bundle: string; preserveDocs = false): string =
+  config.parsedFile(f, preserveDocs).changeFileExt(".deps.nif")
+func deps2File(config: NifConfig; f: FilePair): string = config.cacheDir(f) / f.modname & ".s.deps.nif"
+func semmedFile(config: NifConfig; f: FilePair; bundle: string; preserveDocs = false): string =
   ## `.s.nif` for normal builds, `.sc.nif` (semmed-with-comments) for `nimony doc`.
   ## Mirrors the `.p.nif` / `.pc.nif` split so the doc and code-gen flows
   ## don't trample each other's post-sem artifact.
   config.cacheDir(f) / bundle / f.modname & (if preserveDocs: ".sc.nif" else: ".s.nif")
-proc docOutDir(config: NifConfig): string =
+func docOutDir(config: NifConfig): string =
   ## User-facing destination for `nimony doc`. Honors `--outdir:DIR`; default
   ## is `htmldocs/` (matches Nim's convention).
   if config.outDir.len > 0: config.outDir
@@ -73,14 +80,14 @@ proc docRelpath(f: FilePair; projectRoot, stdlibRoot: string): string =
   deriveRelpath(toUnixPath(toAbsolutePath(f.nimFile)), projectRoot, stdlibRoot)
 proc docFile(config: NifConfig; f: FilePair; projectRoot, stdlibRoot: string): string =
   docOutDir(config) / docRelpath(f, projectRoot, stdlibRoot)
-proc indexHtmlFile(config: NifConfig): string =
+func indexHtmlFile(config: NifConfig): string =
   docOutDir(config) / "theindex.html"
-proc docIdxFile(config: NifConfig; f: FilePair): string =
+func docIdxFile(config: NifConfig; f: FilePair): string =
   ## Build-cache sidecar; stays under `nifcachePath` even when the user-facing
   ## HTML is redirected via `--outdir`. Not user-relevant; uses the modname
   ## hash so it can't collide regardless of source layout.
   config.nifcachePath / "docs" / f.modname & ".docidx"
-proc backendTag(config: NifConfig): string =
+func backendTag(config: NifConfig): string =
   ## The `<nimcache>/` subdirectory this build's backend owns. See
   ## `modnames.BackendDirC` for why every backend needs one.
   case config.backend
@@ -90,14 +97,14 @@ proc backendTag(config: NifConfig): string =
   of backendWasm: BackendDirWasm
   of backendJs: BackendDirJs
 
-proc backendDirName(config: NifConfig; f: FilePair): string =
+func backendDirName(config: NifConfig; f: FilePair): string =
   ## Name (relative to the nimcache) of the per-main-module directory that
   ## holds everything from DCE onward: `<tag>/<mainmod>`. Those artifacts are
   ## main-specific (a different main means a different live set) and live
   ## inside the backend's own directory like every other backend artifact.
   config.backendTag / f.modname
 
-proc stdBackendDir(config: NifConfig): string =
+func stdBackendDir(config: NifConfig): string =
   ## The stdlib's `.x.nif` for this backend. Besides the frontend key (which
   ## names `stdcachePath`) they depend on the options `sharedBackendMemo`
   ## lists for a nimcache of its own; here those name the directory, as every
@@ -106,17 +113,17 @@ proc stdBackendDir(config: NifConfig): string =
   if config.jsBrowser: key.add "\0browser"
   config.stdcachePath / config.backendTag & "-" & uhashBase36(key)
 
-proc hexedOutDir(config: NifConfig; f: FilePair): string =
+func hexedOutDir(config: NifConfig; f: FilePair): string =
   if f.std: config.stdBackendDir else: config.nifcachePath / config.backendTag
 
-proc hexedFile(config: NifConfig; f: FilePair): string =
+func hexedFile(config: NifConfig; f: FilePair): string =
   ## hexer's output for an imported module: shared by every main module built
   ## with this backend, but not between backends.
   config.hexedOutDir(f) / f.modname & ".x.nif"
-proc lengcFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func lengcFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".c.nif"
-proc optimizedFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func optimizedFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## Shoggoth rewrites `<modname>.c.nif` into this; `lengc` consumes
   ## it instead. The extra extension keeps the input intact and still extracts
   ## to the same `modname` (splitModulePath stops at the first dot), so lengc's
@@ -124,13 +131,13 @@ proc optimizedFile(config: NifConfig; f: FilePair; backendDir: string = ""): str
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".oc.nif"
 
-proc cFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func cFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".c"
-proc llFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func llFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".ll"
-proc asmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func asmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## arkham rewrites `<modname>.c.nif` (or `.oc.nif`) into this typed asm-NIF.
   ## nifasm consumes the main module's file (by path) and resolves the dependent
   ## modules from disk by suffix, trying `<suffix>.asm.nif` then `<suffix>.nif`
@@ -138,7 +145,7 @@ proc asmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## no reindex pass is needed.
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".asm.nif"
-proc wasmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func wasmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## jorogumo's whole-program `w` output; the appConsole naming rules of `exeFile`
   ## (`--out`/`--outdir` overrides, else nimcache) with a fixed `.wasm` ext.
   let baseName = f.nimFile.splitFile.name
@@ -153,7 +160,7 @@ proc wasmFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   else:
     base / baseName.addFileExt("wasm")
 
-proc jsFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func jsFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   ## jorogumo's whole-program `j` output; the naming rules of `exeFile`
   ## (`--out`/`--outdir` overrides, else nimcache) with a fixed `.js` ext.
   let baseName = f.nimFile.splitFile.name
@@ -168,21 +175,21 @@ proc jsFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   else:
     base / baseName.addFileExt("js")
 
-proc genFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func genFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   case config.backend
   of backendC: config.cFile(f, backendDir)
   of backendLLVM: config.llFile(f, backendDir)
   of backendNative: config.asmFile(f, backendDir)
   of backendWasm: config.lengcFile(f, backendDir)  # jorogumo `w` reads Leng directly
   of backendJs: config.lengcFile(f, backendDir)    # jorogumo `j` reads the same file
-proc objFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func objFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   let base = if backendDir.len > 0: config.nifcachePath / backendDir else: config.nifcachePath
   base / f.modname & ".o"
 
 # It turned out to be too annoying in practice to have the exe file in
 # the current directory per default so we now put it into the nifcache too:
 # DCE and everything after is main-specific (different DCE outcomes); use backendDir.
-proc exeFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
+func exeFile(config: NifConfig; f: FilePair; backendDir: string = ""): string =
   # `--out:PATH` / `--outdir:DIR` override the default
   # `<nimcache>/<backendDir>/<basename>.exe` location for executables.
   # `outDir` / `outFile` are populated by the CLI parser per Nim's
@@ -286,10 +293,16 @@ type
     cmd: Command
     nifler, nimsem: string
     config: NifConfig
+    stdOptionKey: string ## the option key of the modules in the stdlib cache;
+                         ## that of every other one is `config.optionKey`
+                         ## (`optionKey`)
     nodes: seq[Node]
     rootNode: Node
     includeStack: seq[string]
     processedModules: Table[string, int] # modname -> index to c.nodes
+    pairs: Table[string, FilePair] ## source path -> its pair: an import edge names
+                                   ## a module again for every importer, and naming one
+                                   ## costs a path normalisation plus a `relativePath` per search path
     inPluginImports: bool ## a plugin may import the module that declares it
     moduleFlags: set[ModuleFlag]
     isGeneratingFinal: bool
@@ -303,16 +316,21 @@ type
     passL: seq[string]
     passC: seq[string]
 
-proc toPair(c: DepContext; f: string): FilePair =
+proc toPair(c: var DepContext; f: string): FilePair =
   if f.endsWith(".nif"):
     # For .p.nif files (e.g. from compile-time eval snippets), extract the
     # module suffix directly from the filename rather than recomputing it:
-    FilePair(nimFile: f, modname: extractModuleSuffix(f))
+    result = FilePair(nimFile: f, modname: extractModuleSuffix(f))
   else:
-    FilePair(nimFile: f, modname: moduleSuffix(f, c.config),
-             std: inStdcache(c.config, f))
+    # `config.paths` and `config.stdcachePath` are fixed once a DepContext exists
+    result = c.pairs.getOrDefault(f)
+    if result.modname.len == 0:
+      let shared = inStdcache(c.config, f)
+      result = FilePair(nimFile: f, modname: moduleSuffix(f, c.config),
+                        std: shared, sharedParse: shared)
+      c.pairs[f] = result
 
-proc modulePair(c: DepContext; f: string): FilePair =
+proc modulePair(c: var DepContext; f: string): FilePair =
   ## `toPair` for a module, not an include file: a module's name must not
   ## start with a digit (doc/language.md, "Modules").
   let name = moduleNameFromPath(f)
@@ -360,7 +378,7 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
           else:
             discard "ignore recursive include"
 
-proc wouldCreateCycle(c: var DepContext; current: Node; p: FilePair): bool =
+func wouldCreateCycle(c: var DepContext; current: Node; p: FilePair): bool =
   var it = current.id
   while it != -1:
     if c.nodes[it].files[0].modname == p.modname:
@@ -368,7 +386,7 @@ proc wouldCreateCycle(c: var DepContext; current: Node; p: FilePair): bool =
     it = c.nodes[it].parent
   return false
 
-proc entryOfCycle(c: DepContext; ancestor: int; current: Node): int =
+func entryOfCycle(c: DepContext; ancestor: int; current: Node): int =
   ## When node `ancestor` is still being traversed, i.e. lies on `current`'s
   ## parent chain, an edge into it from `current` closes an import cycle. The
   ## result is then the node through which the cycle left `ancestor`, else -1.
@@ -600,7 +618,7 @@ proc processSingleImport(c: var DepContext; it: var Cursor; current: Node) =
 
 proc pluginExe(c: DepContext; name: string): string =
   ## Where `semos.runPlugin` looks for the plugin: the same `pluginExePath`.
-  pluginExePath(c.config, c.pluginSources.getOrDefault(name), name)
+  pluginExePath(c.config, c.pluginSources.getOrDefault(name))
 
 proc isStdPlugin(c: DepContext; name: string): bool =
   inStdcache(c.config, c.pluginSources.getOrDefault(name))
@@ -633,7 +651,7 @@ proc processPlugin(c: var DepContext; it: var Cursor; current: Node) =
         let src = resolveFile(c.config.paths, current.files[current.active].nimFile, name)
         if semos.fileExists(src):
           if not isPluginBuild:
-            let exeName = splitFile(name).name
+            let exeName = moduleSuffix(src, c.config)
             current.plugins.incl exeName
             if not c.pluginSources.hasKey(exeName):
               c.pluginSources[exeName] = src
@@ -790,16 +808,17 @@ proc execNifler(c: var DepContext; f: FilePair) =
   let output = c.config.parsedFile(f, preserveDocs)
   let depsFile = c.config.depsFile(f, preserveDocs)
   var srcTime = getLastModTime(f.nimFile)
-  if f.std:
+  if f.sharedParse:
     # the parser is an input as well, as the compiler is of the stdlib's sem
-    # nodes (`generateSemInstructions`)
+    # nodes (`generateSemInstructions`): a parse an older parser left relative
+    # to its build's directory is made again
     srcTime = max(srcTime, getLastModTime(c.nifler))
   if not c.forceRebuild and semos.fileExists(output) and
       semos.fileExists(f.nimFile) and getLastModTime(output) > srcTime and
       semos.fileExists(depsFile) and getLastModTime(depsFile) > srcTime:
     discard "nothing to do"
   else:
-    var flags = parserFlags(f.std)
+    var flags = parserFlags(f.sharedParse)
     if preserveDocs: flags.add "--docs"
     runParser c.nifler, flags, f.nimFile, output
 
@@ -920,21 +939,23 @@ proc rootPath(c: DepContext): string =
   result = absoluteParentDir(c.rootNode.files[0].nimFile)
   result = onRaiseQuit relativePath(result, onRaiseQuit os.getCurrentDir())
 
-proc sharedObjDir(): string =
+proc sharedObjDir(config: NifConfig): string =
   ## Cross-project cache for object files produced from `{.compile.}` pragmas
   ## (e.g. `vendor/mimalloc/src/static.c`). Compiling such a TU once and reusing
   ## the .o across nimcaches saves ~4-5 s per cold build on Windows; the object
-  ## names are keyed so that differently compiled TUs never share one.
-  result = getCacheDir("nimony") / "nimcache_static"
+  ## names are keyed so that differently compiled TUs never share one. Under
+  ## `--stdcache`'s root when one is given, as the stdlib's caches are.
+  result = (if config.stdcacheRoot.len > 0: config.stdcacheRoot
+            else: getCacheDir("nimony")) / "nimcache_static"
 
-proc sharedObjFile(cfile: CFile; ccKey: string): string =
+proc sharedObjFile(config: NifConfig; cfile: CFile; ccKey: string): string =
   ## The object of a `.compile`d source. The shared cache outlives any one
   ## project, so the name carries a hash of everything that shapes the object:
   ## the absolute source path (two `util.c` in different directories), the
   ## pragma's flags and the `cc` command line (`ccKey`: compiler, target, opt
   ## level, `passC`). The same source compiled the same way is still shared.
   let key = toAbsolutePath(cfile.name) & "\0" & cfile.customArgs & "\0" & ccKey
-  sharedObjDir() / cfile.objStem & "_" & uhashBase36(key) & ".o"
+  sharedObjDir(config) / cfile.objStem & "_" & uhashBase36(key) & ".o"
 
 proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcache: string) =
   ## Emit the shared `--base:` plus the forwarded `commandLineArgs` for a
@@ -950,7 +971,7 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ##
   ## The nimcache is `nimcache`, whatever `commandLineArgs` says: the stdlib's
   ## part of the graph runs in the stdlib cache. Every part learns where that
-  ## is (`--stdcache`).
+  ## is (`--stdcachedir`), and under which root the sub-builds' are (`--stdcache`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
     let baseArg = "--base:" & quoteShell(config.baseDir)
@@ -963,15 +984,19 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
       seen.add arg
   b.addStrLit "--nimcache:" & nimcache
   if config.stdcachePath.len > 0:
-    b.addStrLit "--stdcache:" & config.stdcachePath
+    b.addStrLit "--stdcachedir:" & config.stdcachePath
+  if config.stdcacheRoot.len > 0:
+    b.addStrLit "--stdcache:" & config.stdcacheRoot
 
-proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; std = false) =
-  ## `std`: the stdlib's build file, whose `.p.nif` keep absolute paths
-  ## (`semos.parserFlags`), the same command `execNifler` runs.
+proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; shared = false;
+                     name = "nifler") =
+  ## `shared`: for files whose `.p.nif` keep absolute paths, the stdlib's and
+  ## a stdlib plugin's root (`semos.parserFlags`), the same command
+  ## `execNifler` runs.
   b.withTree "cmd":
-    b.addSymbolDef "nifler"
+    b.addSymbolDef name
     b.addStrLit nifler
-    for flag in parserFlags(std):
+    for flag in parserFlags(shared):
       b.addStrLit flag
     if preserveDocs:
       b.addStrLit "--docs"
@@ -996,7 +1021,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
     if cycles: b.addStrLit "--cycles"
-    if stdcache.len > 0: b.addStrLit "--stdcache:" & stdcache
+    if stdcache.len > 0: b.addStrLit "--stdcachedir:" & stdcache
     # Forward the active check modes so nifcgen injects only the requested
     # runtime checks (e.g. `--boundchecks:off` ⇒ no `nimUcheckB` in `(at …)`).
     # A bare `--flags` means "no checks" (e.g. `-d:danger`): with a trailing
@@ -1230,19 +1255,19 @@ proc addInlineSourceInputs(b: var Builder; optimized: bool) =
       b.addIdent "dceEmit"
       b.addStrLit ".c.idx.nif"
 
-proc moduleLiveFile(backendDir: string; n: Node): string =
+func moduleLiveFile(backendDir: string; n: Node): string =
   ## Where `dceLive` writes one module's live set, and the input
   ## that module's `dceEmit` reads it from.
   backendDir / n.files[0].modname & ".live.nif"
 
-proc moduleHexedFile(c: DepContext; backendDir: string; i: int; n: Node): string =
+func moduleHexedFile(c: DepContext; backendDir: string; i: int; n: Node): string =
   ## The `.x.nif` hexer wrote for this module. The root module's is
   ## main-specific (hexer runs it with `--isMain`), every other one is shared
   ## by all main modules built with this backend.
   if i == 0: backendDir / n.files[0].modname & ".x.nif"
   else: c.config.hexedFile(n.files[0])
 
-proc hasStdNodes(c: DepContext): bool =
+func hasStdNodes(c: DepContext): bool =
   result = false
   for v in c.nodes:
     if v.files[0].std: return true
@@ -1286,10 +1311,8 @@ proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backend
         b.addStrLit "--outdir:" & c.config.hexedOutDir(v.files[0])
     b.withTree "input":
       b.addStrLit c.config.semmedFile(v.files[0], v.plugin)
-    if v.files[0].std:
-      # as the compiler is of the stdlib's sem nodes
-      b.withTree "input":
-        b.addStrLit findTool("shoggoth")
+    b.withTree "input":
+      b.addStrLit findTool("shoggoth")
     # Cross-module hexer dep: imports' `.s.idx.nif` carries both the
     # interface checksum and inline-proc body hashes (see
     # `processForChecksum`'s inline path). Listing imports' `.s.idx.nif`
@@ -1310,7 +1333,7 @@ proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backend
     b.withTree "output":
       b.addStrLit(if check: checkStamp(outFile) else: outFile)
 
-proc linuxLibc(c: DepContext): bool =
+func linuxLibc(c: DepContext): bool =
   ## On Linux `-d:useLibc` makes a native program a libc program (see
   ## `nimony.nim`), which the system linker finishes even without foreign objects.
   ## Without it the runtime is freestanding: its threads are raw `clone`s that point
@@ -1415,6 +1438,12 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         # begin with — so this is JS-only and jorogumo rejects it under `w`.
         if js and c.config.jsBrowser:
           b.addStrLit "--target:browser"
+        # Wasm-only like the browser flag above: jorogumo's JS renderer has
+        # no host-import mode and no `dbg$` exports.
+        if wasm and c.config.hostImports:
+          b.addStrLit "--host-imports"
+        if wasm and c.config.exportAll:
+          b.addStrLit "--export-all"
         b.withTree "output":
           b.addStrLit "-o:"
         b.withTree "input":
@@ -1429,7 +1458,10 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         b.addStrLit findTool("arkham")
         # Forward the target verbatim — arkham speaks the same platform symbols
         # and errors on an unsupported combination (no silent host fallback).
-        b.addStrLit "--os:" & platform.OS[c.config.targetOS].name
+        # An `--os:PATH` kernel is none arkham knows either: to it the program
+        # is a freestanding ELF whose OS module supplies the entry hooks.
+        b.addStrLit "--os:" & (if c.config.osModule.len > 0: "freestanding"
+                               else: platform.OS[c.config.targetOS].name)
         b.addStrLit "--cpu:" & platform.CPU[c.config.targetCPU].name
         # The platform facts `(defined "a" ...)` is folded with: every platform name
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
@@ -1474,6 +1506,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         let cpuName = platform.CPU[c.config.targetCPU].name
         # what the passes may assume about addressing (`Target.scaledIndex`)
         b.addStrLit "--cpu:" & cpuName
+        b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
           # the 128-bit loop vectorizer: emits (instr ...) rows only the native
           # back ends lower — AArch64 via AdvSIMD, x86-64 via SSE2 — so it stays
@@ -1483,7 +1516,9 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
           var vecFlag = "--vectorize"
-          if cpuName == "amd64": vecFlag = "--vectorize:sse"
+          if cpuName == "amd64":
+            vecFlag = "--vectorize:sse"
+            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1560,6 +1595,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
+      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:
@@ -1576,7 +1612,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       b.addKeyw "input"
       b.addStrLit "-o"
       b.addKeyw "output"
-    let ccKey = ccArgs.join("\x1f")
+      b.withTree "output":
+        b.addStrLit "-MF"
+        b.addIntLit 1
+        b.addIntLit 1
+    # the compiler's identity: in the key, as a package installs it with an
+    # mtime maybe older than the objects
+    let ccExe = findExe(ccArgs[0])
+    let ccKey = ccArgs.join("\x1f") & "\x1f" & ccExe & "\x1f" & $getLastModTime(ccExe)
 
     # Commands for custom backends (`{.build(builder, tool[, args]).}`): each
     # module routes its Leng IR through `tool`, an external program compiled on
@@ -1677,6 +1720,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         b.withTree "input":
           b.addIntLit 0
           b.addIntLit 0  # only the main module's .asm.nif on the command line
+        if c.config.osModule.len > 0:
+          # With a kernel of the user's own nifasm is the whole linker, and the
+          # OS module's `{.passL.}` is how it says where the image goes
+          # (`--image-base:`).
+          if passL.len > 0:
+            for arg in passL.split(' '):
+              if arg.len > 0: b.addStrLit arg
+          for i in c.passL: b.addStrLit i
     elif c.cmd in {DoCompile, DoRun}:
       # Plain C/LLVM backend: `niflink` is the default linker. It reads the link
       # manifest (input 0) — every object, the app-type, and the link flags — and
@@ -1774,7 +1825,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       if wholeProgram:
         b.withTree "do":
           b.addIdent wholeProgTool
-          proc wholeProgInput(c: DepContext; f: FilePair; backend: string;
+          func wholeProgInput(c: DepContext; f: FilePair; backend: string;
                               useOptimizer: bool): string =
             # under the optimizer the whole module set switches to `.oc.nif`
             # together — the generator derives sibling filenames from the main
@@ -1817,7 +1868,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # the dedup must happen here (not only on the `do`-node ordering inputs).
           var seenObjs = initHashSet[string]()
           for cfile in c.toBuild:
-            let o = sharedObjFile(cfile, ccKey)
+            let o = sharedObjFile(c.config, cfile, ccKey)
             if not seenObjs.containsOrIncl(o): objs.add o
           for v in c.nodes:
             let o = c.config.objFile(v.files[0], backend)
@@ -1895,7 +1946,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             b.addStrLit nativeObj
           objFiles.incl nativeObj
           for cfile in c.toBuild:
-            let obj = sharedObjFile(cfile, ccKey)
+            let obj = sharedObjFile(c.config, cfile, ccKey)
             if not objFiles.containsOrIncl(obj):
               b.withTree "input":
                 b.addStrLit obj
@@ -1934,7 +1985,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       # that uses the `.compile` pragma (`nativeSysLink`) compiles them.
       if (not native) or nativeSysLink:
         for cfile in c.toBuild:
-          let obj = sharedObjFile(cfile, ccKey)
+          let obj = sharedObjFile(c.config, cfile, ccKey)
           if not objFiles.containsOrIncl(obj):
             b.withTree "do":
               b.addIdent "cc"
@@ -1948,8 +1999,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
                 # passed as a single malformed argument and the `-I` is lost.
                 for flag in splitWhitespace(cfile.customArgs):
                   b.addStrLit flag
+                b.addStrLit "-MD"
               b.withTree "output":
                 b.addStrLit obj
+              b.withTree "depfile":
+                b.addStrLit obj & ".d"
               # The object is shared by every build on the machine, parallel
               # ones included; see `atomicTmpNames` in nifmake.
               b.withTree "atomic":
@@ -2027,6 +2081,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             b.withTree "input":
               b.addStrLit lengcInput
             addInlineSourceInputs(b, useOptimizer)
+            b.withTree "input":
+              b.addStrLit lengc
             b.withTree "output":
               b.addStrLit c.config.genFile(v.files[0], backend)
 
@@ -2056,11 +2112,10 @@ proc generateSemInstructions(c: DepContext; v: Node; b: var Builder; isMain: boo
       if not seenDeps.containsOrIncl(pf):
         b.withTree "input":
           b.addStrLit pf
-    # Input: the compiler. A stdlib module's results outlive any one build of
-    # it (`stdCacheDir`), so a rebuilt nimsem must redo them.
-    if v.files[0].std:
-      b.withTree "input":
-        b.addStrLit c.nimsem
+    # Input: the compiler: a rebuilt nimsem must redo every module's results,
+    # a stdlib module's (`stdCacheDir`) and a project's alike.
+    b.withTree "input":
+      b.addStrLit c.nimsem
     # Input: dependencies
     for j in 0 ..< v.deps.len:
       let i = v.deps[j]
@@ -2097,7 +2152,8 @@ proc generateSemInstructions(c: DepContext; v: Node; b: var Builder; isMain: boo
     # build in this nimcache that was (doc/internals/ic.md, rule 4). A module
     # with no `.s.deps.nif` recorded nothing; it is stale because that file
     # is one of its outputs, which nifmake sees.
-    let wrongOptions = v.semmedRecorded and v.semmedKey != c.config.optionKey
+    let key = if v.files[0].std: c.stdOptionKey else: c.config.optionKey
+    let wrongOptions = v.semmedRecorded and v.semmedKey != key
     if lostFileDep or wrongRole or wrongOptions:
       # A deleted file cannot be an input (nifmake wants a file or a rule for
       # each), and neither the role nor the options are a file at all, so the
@@ -2163,14 +2219,18 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
   b.addHeader()
   b.withTree "stmts":
     # Command definitions
-    defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, std = std)
+    defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, shared = std)
+    if not std:
+      # the root of a stdlib plugin's sub-compile, in the project's part
+      defineNiflerCmd(b, c.nifler, preserveDocs = c.cmd == DoDoc, shared = true,
+                      name = "niflershared")
 
     b.withTree "cmd":
       b.addSymbolDef "nimsem"
       b.addStrLit c.nimsem
       emitFrontendArgs(b, c.config, commandLineArgs, nimcache)
       if c.config.cycles: b.addStrLit "--cycles"
-      b.addStrLit "--optionkey:" & c.config.optionKey
+      b.addStrLit "--optionkey:" & (if std: c.stdOptionKey else: c.config.optionKey)
       b.addStrLit "m"
       b.addKeyw "args"
       # Module files are passed via (args) in each (do nimsem) block
@@ -2224,6 +2284,8 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
         b.addIdent "pluginbuild"
         b.withTree "input":
           b.addStrLit c.pluginSources.getOrDefault(name)
+        b.withTree "input":
+          b.addStrLit c.nimsem
         # the modules the plugin imported last time it was built (#2785):
         let inputs = pluginDepFile(c.pluginExe(name))
         if semos.fileExists(inputs):
@@ -2260,7 +2322,7 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
           if nimFile.endsWith(".nif"):
             continue
           b.withTree "do":
-            b.addIdent "nifler"
+            b.addIdent(if not std and v.files[i].sharedParse: "niflershared" else: "nifler")
             b.withTree "input":
               b.addStrLit nimFile
             b.withTree "output":
@@ -2289,7 +2351,10 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
   ## (`nim<checksum>.p.nif`). With the root in the key the two invalidated each
   ## other on every run, so each re-semmed everything the other had just done.
   ## The options do belong here: the `.s.nif` artifacts are keyed by module
-  ## name and shared between all roots.
+  ## name and shared between all roots. The search paths reach nimsem's
+  ## command line too but are not here, because this key names the stdlib
+  ## cache's directory (`stdCacheDir`); they are in the key of every module
+  ## outside it (`optionKey`).
   b.withTree "frontend":
     # a later `-d:key` replaces an earlier one (`addDefine`), so the defines
     # are a set and their order is noise
@@ -2307,6 +2372,7 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
       b.addStrLit platform.CPU[config.targetCPU].name
     b.withTree "os":
       b.addStrLit platform.OS[config.targetOS].name
+      if config.osModule.len > 0: b.addStrLit config.osModule
     b.withTree "app":
       b.addStrLit $config.appType
     b.withTree "cc":
@@ -2334,20 +2400,40 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
       b.withTree "layout":
         b.addStrLit c.config.layoutFile
     if c.config.jsBrowser: b.addKeyw "browser"
+    if c.config.hostImports: b.addKeyw "hostImports"
+    if c.config.exportAll: b.addKeyw "exportAll"
 
-proc backendMemoFile(c: DepContext): string =
+func backendMemoFile(c: DepContext): string =
   c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0]) / "config.nif"
 
-proc optionKey(config: NifConfig): string =
+proc optionKey(config: NifConfig; stdcache: bool): string =
   ## The digest of the frontend key, which nimsem records in every
   ## `.s.deps.nif` it writes (`(optionkey …)`). The options are kept per
   ## module, not per nimcache: a build reruns only its own modules, so a
   ## nimcache-wide record of the last build's options says nothing about the
   ## modules other builds made and this one did not import.
+  ##
+  ## Without `stdcache`, the key of a module outside the stdlib cache: also
+  ## the current directory and the search paths, which name such a module and
+  ## the modules it refers to (`modnames.moduleSuffix`). A `.s.nif` refers to
+  ## other modules by name, so one made where they had other names is stale:
+  ## reused, a type declared in a module named two ways met itself as another
+  ## type. The key is conservative: a module whose own and imported names did
+  ## not change is semchecked again too, as a `.s.nif` can refer to a renamed
+  ## module it does not import (through an importer's interface). A stdlib
+  ## module is named the same in every build, and the stdlib cache's
+  ## directory is named by the frontend key alone (`stdCacheDir`).
   var b = nifbuilder.open(200)
   b.addHeader()
   b.withTree "config":
     addFrontendKey b, config
+    if not stdcache:
+      b.withTree "cwd":
+        b.addStrLit onRaiseQuit(os.getCurrentDir())
+      for p in config.paths:
+        # as `moduleSuffix` reads it: `lib`, `lib/` and `./lib` name one directory
+        b.withTree "path":
+          b.addStrLit normalizedPath(onRaiseQuit(absolutePath(p)))
   result = computeChecksum(b.extract())
 
 proc backendMemo(c: DepContext; passC, passL: string): string =
@@ -2382,9 +2468,10 @@ proc execBackend(cmd, memoPath, memo: string; changed: bool) =
   exec cmd
   if changed: onRaiseQuit writeFile(memoPath, memo)
 
-proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
+proc stdCacheDir*(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
   ## The stdlib's cache for builds with `config`'s frontend key:
-  ## `<cache>/stdlib/<toolchain root>/<bin dir>/<key>`. One per toolchain
+  ## `<cache>/stdlib/<toolchain root>/<bin dir>/<key>`, `<cache>/stdlib` being
+  ## `--stdcache`'s root when one is given. One per toolchain
   ## root and bin dir, because the tools are what made the artifacts: the boot
   ## stages build with compilers of their own, side by side. Within one, a
   ## rebuilt tool makes the nodes stale (`toolInputs`).
@@ -2403,7 +2490,9 @@ proc stdCacheDir(config: NifConfig; moduleFlags: set[ModuleFlag]): string =
     if SkipSystem in moduleFlags: b.addKeyw "nosystem"
     if config.keepSemTree: b.addKeyw "keepsemtree"
   let (root, bin) = splitPath(normalizedPath(getAppDir()))
-  result = getCacheDir("nimony") / "stdlib" / uhashBase36(root) / bin / uhashBase36(b.extract())
+  let base = if config.stdcacheRoot.len > 0: config.stdcacheRoot
+             else: getCacheDir("nimony") / "stdlib"
+  result = base / uhashBase36(root) / bin / uhashBase36(b.extract())
 
 proc checkStdImports(c: DepContext) =
   ## A stdlib module importing one that is not: its `.s.nif`, shared by every
@@ -2425,7 +2514,8 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
     cmd: cmd, isGeneratingFinal: isFinal)
   var p = result.modulePair(project)
   # The root is compiled as the main module, which a stdlib module never is
-  # in the cache all builds share.
+  # in the cache all builds share. Its parse is still shared when it is a
+  # toolchain file (`FilePair.sharedParse`).
   p.std = false
   let root = Node(files: @[p], id: 0, parent: -1, active: 0, isSystem: IsSystem in moduleFlags)
   result.rootNode = root
@@ -2438,7 +2528,7 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
   if not isFinal:
     propagatePlugins result
 
-proc jobsArg(config: NifConfig): string =
+func jobsArg(config: NifConfig): string =
   if config.parallelBuild > 0: " -j:" & $config.parallelBuild
   else: " -j"
 
@@ -2648,7 +2738,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
   exec(nifmakeCmd)
   exec(exeFile)
 
-proc progArg(flags: set[BuildFlag]; lo, hi: int; closes = true): string =
+func progArg(flags: set[BuildFlag]; lo, hi: int; closes = true): string =
   # nifmake itself routes the bar (terminal-only); we only suppress it where
   # nimony asked for silence or machine-readable output. `closes` picks
   # `--done`, the project's own run that ends the line with `[100%] done`;
@@ -2673,9 +2763,9 @@ proc buildGraph*(config: sink NifConfig; project: string;
       quoteShell(cfgNif)
     parseNifConfig cfgNif, config
 
-  if cmd != DoDoc and config.stdcachePath.len == 0:
-    # `nimony doc` keeps everything in its own nimcache: its `.pc.nif`/
-    # `.sc.nif` carry the comments, which no other build wants.
+  if config.stdcachePath.len == 0 and (cmd != DoDoc or config.stdcacheRoot.len > 0):
+    # Without `--stdcache`, `nimony doc` keeps everything in its own nimcache:
+    # its `.pc.nif`/`.sc.nif` carry the comments, which no other build wants.
     config.stdcachePath = stdCacheDir(config, moduleFlags)
   if config.stdcachePath.len > 0:
     onRaiseQuit createDir(path(config.stdcachePath))
@@ -2686,8 +2776,9 @@ proc buildGraph*(config: sink NifConfig; project: string;
   config.cycles = c.config.cycles
   # Before the build file: `generateSemInstructions` compares it with each
   # module's, and the `nimsem` command passes it on.
-  config.optionKey = optionKey(c.config)
+  config.optionKey = optionKey(c.config, stdcache = false)
   c.config.optionKey = config.optionKey
+  c.stdOptionKey = optionKey(c.config, stdcache = true)
   let buildFilename = generateFrontendBuildFile(c, commandLineArgs, cmd, std = false)
   #echo "run with: nifmake run ", buildFilename
   when defined(windows) and not defined(nimony):
@@ -2751,7 +2842,7 @@ proc buildGraph*(config: sink NifConfig; project: string;
     c = initDepContext(config, project, true, forceRebuild, moduleFlags, cmd)
     let backend = c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0])
     onRaiseQuit createDir(path(backend))
-    onRaiseQuit createDir(path(sharedObjDir()))
+    onRaiseQuit createDir(path(sharedObjDir(c.config)))
     if c.hasStdNodes:
       onRaiseQuit createDir(path(c.config.stdBackendDir))
       exec stdCommand & progArg(flags, 51, 100, closes = false) &

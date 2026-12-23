@@ -26,14 +26,18 @@ when defined(windows):
   import std/windows/winlean
   from std/widestrs import newWideCString, toWideCString
   type OsFileHandle = Handle  ## Win32 `HANDLE` (pointer-sized).
+  const ClosedHandle = Handle(-1)  ## `INVALID_HANDLE_VALUE`
 else:
   type OsFileHandle = cint    ## POSIX file descriptor.
+  const ClosedHandle = OsFileHandle(-1)  ## no file (not 0: that is stdin)
 type
   FileFlag = enum
     ffReadable, ffWritable, ffEof, ffError
     ffUnbuf     ## flush after every write (stderr)
   FileObj = object
-    fd: OsFileHandle
+    fd: OsFileHandle = ClosedHandle
+      ## `ClosedHandle` after `close`: the OS reuses descriptor numbers, so
+      ## closing this one again could close another file
     flags: set[FileFlag]
     wbuf: seq[char]      ## write buffer (grows on demand; empty for read-only streams)
     rbuf: seq[char]      ## read buffer
@@ -82,10 +86,10 @@ when defined(windows):
     else:
       result = (int64(uint32(hi)) shl 32) or int64(uint32(lo))
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): Handle {.inline.} =
+  func getFileHandle*(f: File): Handle {.inline.} =
     ## The underlying Win32 handle (libc-free build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `_fileno`/`FILE*` to go through.
     f.fd
@@ -107,10 +111,23 @@ elif defined(embedded):
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int =
     semihostWrite(buf, int(n))
   proc sysRead(fd: OsFileHandle; buf: pointer; n: uint): int = -1
-  proc sysOpen(path: cstring; flags: cint): cint = -1
+  proc sysOpen(path: cstring; flags: cint; mode: cint): cint = -1
   proc sysClose(fd: OsFileHandle): cint = 0
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
+
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+    File(fd: fd, flags: flags)
+
+  let
+    stdin* = newFile(0, {ffReadable})
+      ## Standard input. Nothing ever arrives on it (`sysRead` answers -1).
+    stdout* = newFile(1, {ffWritable, ffUnbuf})
+      ## Standard output: the debug console. Unbuffered: the console costs the
+      ## same per byte either way, and a bare-metal program's last words before
+      ## a fault are the ones a buffer would lose.
+    stderr* = newFile(2, {ffWritable, ffUnbuf})
+      ## Standard error: the same console, unbuffered.
 else:
   # --- raw syscall wrappers (arkham lowers these to `syscall` instructions) -
   proc sysWrite(fd: OsFileHandle; buf: pointer; n: uint): int {.importc: "write".}
@@ -128,7 +145,11 @@ else:
   else:
     proc sysOpen(path: cstring; flags: cint): cint {.varargs, importc: "open".}
   proc sysClose(fd: OsFileHandle): cint {.importc: "close".}
-  proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 {.importc: "lseek".}
+  when defined(linux) and (defined(i386) or defined(arm)):
+    # 32-bit Linux: `lseek` takes a 32-bit off_t; the LFS symbol takes int64.
+    proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 {.importc: "lseek64".}
+  else:
+    proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 {.importc: "lseek".}
 
   # `interrupted(k)`: the `read`/`write` that returned `k` was cut short by a
   # signal handler installed without `SA_RESTART` (EINTR). That is no error and
@@ -151,10 +172,10 @@ else:
   else:
     template interrupted(k: int): bool = false
 
-  proc newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
     File(fd: fd, flags: flags)
 
-  proc getFileHandle*(f: File): cint {.inline.} =
+  func getFileHandle*(f: File): cint {.inline.} =
     ## The underlying OS file descriptor (libc-free posix build). Used e.g. by
     ## `std/terminal`'s `isatty`, which has no `fileno`/FILE* to go through.
     cint(f.fd)
@@ -190,6 +211,27 @@ proc flushImpl(fo: var FileObj) =
     fo.wbuf.setLen 0
 
 proc flushImpl(f: File) {.inline.} = flushImpl(f[])
+
+# A `File` owns its handle: when the last reference goes, the destructor
+# writes out the buffer and closes the handle.
+
+proc `=destroy`(fo: var FileObj) {.sideEffect.} =
+  if fo.fd != ClosedHandle:
+    flushImpl fo
+    discard sysClose(fo.fd)
+  `=destroy`(fo.wbuf)
+  `=destroy`(fo.rbuf)
+
+func `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
+  ## The handle went with the destination: this one must not close it.
+  fo.fd = ClosedHandle
+  `=wasMoved`(fo.wbuf)
+  `=wasMoved`(fo.rbuf)
+
+proc `=copy`(dest: var FileObj; src: FileObj) {.error.}
+  ## Two objects over one handle: whichever died first would close it.
+
+proc `=dup`(src: FileObj): FileObj {.error.}
 
 proc writeBytes(fo: var FileObj; p: pointer; n: int) =
   if n <= 0: return
@@ -269,10 +311,12 @@ proc flushStdStreams() {.nimcall.} =
 
 setExitFlush flushStdStreams
 
-proc open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
+func open*(f: var File; fd: OsFileHandle; mode: FileMode = fmRead): bool =
   ## Wraps an already-open OS file handle in a buffered `File` — the native
   ## replacement for libc `fdopen`. Used by `osproc` to turn a pipe end into a
-  ## stream. Returns false for an invalid handle.
+  ## stream. Returns false for an invalid handle. Like `fdopen`, the `File`
+  ## takes the handle over: closing it, or dropping its last reference,
+  ## closes the handle.
   when defined(windows):
     if fd == INVALID_HANDLE_VALUE or fd.isNil: return false
   else:
@@ -320,17 +364,29 @@ proc write*(f: File; x: float) =
   s.addFloat x
   write f, s
 
-proc close*(f: File) =
-  ## Closes a file handle.
-  if f != nil:
-    flushImpl f
-    discard sysClose(f.fd)
+proc write*(f: File; x: float32) =
+  ## Writes the shortest decimal that round-trips as a `float32`, like `$x`.
+  var s = ""
+  s.addFloat x
+  write f, s
+
+proc write*(f: File; s: cstring) =
+  ## Writes nothing for `nil`.
+  writeBytes(f, cast[pointer](s), s.len)
 
 proc fclose(f: File): int32 =
+  ## `close`, returning what the OS said.
   result = 0'i32
-  if f != nil:
+  if f != nil and f.fd != ClosedHandle:
     flushImpl f
     result = sysClose(f.fd)
+    f.fd = ClosedHandle
+
+proc close*(f: File) =
+  ## Closes a file handle, writing out what is buffered first. A `File` also
+  ## closes when the last reference to it goes; `close` can be used to close
+  ## it explicitly. Calling it again does nothing.
+  discard fclose(f)
 
 proc writeBuffer*(f: File; buffer: pointer; size: int): int =
   ## Writes raw bytes to a file.
@@ -341,11 +397,11 @@ proc readBuffer*(f: File; buffer: pointer; size: int): int =
   ## Reads raw bytes from a file.
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
 
-proc failed*(f: File): bool {.inline.} =
+func failed*(f: File): bool {.inline.} =
   ## Checks if a file operation has failed.
   ffError in f.flags
 
-proc nativeFileFlags(mode: FileMode): set[FileFlag] =
+func nativeFileFlags(mode: FileMode): set[FileFlag] =
   case mode
   of fmRead: {ffReadable}
   of fmWrite, fmAppend: {ffWritable}
@@ -403,6 +459,17 @@ template echo*() {.varargs.} =
     write stdout, x
   write stdout, '\n'
 
+template debugEcho*() {.varargs.} =
+  ## Same as `echo`, but usable in a `func`: it pretends to be free of side
+  ## effects, so that it can be used to debug routines marked `.noSideEffect`.
+  ## Only the printing is exempt: each argument is evaluated outside the cast.
+  for x in unpack():
+    let arg = x
+    {.cast(noSideEffect).}:
+      write stdout, arg
+  {.cast(noSideEffect).}:
+    write stdout, '\n'
+
 proc writeLine*(f: File; s: string) =
   ## Writes a string followed by `'\n'` to a file, on every platform:
   ## Windows gets no `\r\n` translation either.
@@ -443,7 +510,6 @@ iterator lines*(filename: string): string {.sideEffect.} =
     var line = ""
     while readLine(f, line):
       yield line
-    discard fclose(f)
 
 iterator lines*(f: File): string {.sideEffect.} =
   ## Iterates over every remaining line of an already opened file.
@@ -452,8 +518,8 @@ iterator lines*(f: File): string {.sideEffect.} =
     yield line
 
 proc quit*(value: int) {.noreturn.} =
-  ## Terminates the program with the given exit code, flushing the standard
-  ## streams first (via `system/exits`).
+  ## Terminates the program with the given exit code, running registered exit
+  ## handlers and flushing the standard streams first (via `system/exits`).
   cExit(value)
 
 const

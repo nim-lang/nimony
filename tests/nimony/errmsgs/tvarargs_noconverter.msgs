@@ -1,0 +1,9 @@
+tests/nimony/errmsgs/tvarargs_noconverter.nim(10, 4) Error: Type mismatch at [position]
+mys(1, 2)
+[1] expected: MyInt but got: int64 (declared in tests/nimony/errmsgs/tvarargs_noconverter.nim(6, 1))
+tests/nimony/errmsgs/tvarargs_noconverter.nim(11, 6) Error: Type mismatch at [position]
+total(@([1, 2, 3]))
+[1] expected: varargs[int64] but got: seq[int64] (declared in tests/nimony/errmsgs/tvarargs_noconverter.nim(7, 1))
+tests/nimony/errmsgs/tvarargs_noconverter.nim(12, 6) Error: Type mismatch at [position]
+count(@([1, 2, 3]))
+[1] expected: varargs[T] but got: seq[int64] (declared in tests/nimony/errmsgs/tvarargs_noconverter.nim(8, 1))

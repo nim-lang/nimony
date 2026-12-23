@@ -23,7 +23,7 @@ var x = TestTestObj(id: 12)
 assert x.id == 12
 
 
-proc foo =
+func foo =
   type
     TestTestObj = object of RootObj
       id: int
@@ -65,3 +65,14 @@ block:
 
   var x = TestTestObj(id: 12)
   assert x.id == 12
+
+# A global derived object passed by value to a base-typed parameter.
+type
+  GBase = object of RootObj
+    x: int
+  GDerived = object of GBase
+    extra: int
+
+proc gget(b: GBase): int = b.x
+let gd = GDerived(x: 4)
+assert gget(gd) == 4

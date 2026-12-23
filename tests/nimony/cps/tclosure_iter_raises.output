@@ -36,3 +36,6 @@ caught true
 val 0
 val 1
 caught true
+plus 1
+plus 2
+caught true

@@ -52,14 +52,14 @@ type
     size: int
     started: bool
 
-proc initEncoder*(fmt = fmtGzip; level = 6): Encoder =
+func initEncoder*(fmt = fmtGzip; level = 6): Encoder =
   ## `fmtDetect` is not a format anything can be written in; it is taken to
   ## mean gzip.
   Encoder(fmt: (if fmt == fmtDetect: fmtGzip else: fmt), level: level,
           d: initDeflater(level), crc: initCrc32(), adler: initAdler32(),
           size: 0, started: false)
 
-proc writeHeader(e: var Encoder; dest: var string) =
+func writeHeader(e: var Encoder; dest: var string) =
   case e.fmt
   of fmtGzip:
     # No name, no mtime: a timestamp makes identical bodies differ, which
@@ -98,10 +98,10 @@ proc flush*(e: var Encoder; dest: var string) =
   if not e.started: writeHeader(e, dest)
   e.d.flush(dest)
 
-proc addLE32(dest: var string; x: uint32) =
+func addLE32(dest: var string; x: uint32) =
   for k in 0..3: dest.add char(int((x shr (8 * k)) and 0xFF'u32))
 
-proc addBE32(dest: var string; x: uint32) =
+func addBE32(dest: var string; x: uint32) =
   for k in countdown(3, 0): dest.add char(int((x shr (8 * k)) and 0xFF'u32))
 
 proc finish*(e: var Encoder; dest: var string) =
@@ -148,7 +148,7 @@ type
     adler: Adler32
     members: int         ## gzip members finished so far
 
-proc initDecoder*(fmt = fmtDetect): Decoder =
+func initDecoder*(fmt = fmtDetect): Decoder =
   Decoder(fmt: fmt, stage: dsHeader, pending: "", inf: initInflater(),
           crc: initCrc32(), adler: initAdler32(), members: 0)
 
@@ -159,7 +159,7 @@ proc feed*(d: var Decoder; input: openArray[char]) =
   else:
     for c in input: d.pending.add c
 
-proc byteAt(s: string; i: int): int {.inline.} = ord(s[i])
+func byteAt(s: string; i: int): int {.inline.} = ord(s[i])
 
 proc gzipHeaderLen(h: string): int =
   ## The length of the gzip header at the start of `h`: `0` while it is
@@ -183,7 +183,7 @@ proc gzipHeaderLen(h: string): int =
   if (flg and 2) != 0: p += 2                           # FHCRC
   result = if p <= h.len: p else: 0
 
-proc isZlibHeader(a, b: int): bool {.inline.} =
+func isZlibHeader(a, b: int): bool {.inline.} =
   ## CM 8, a window that DEFLATE allows, and the FCHECK that makes the pair a
   ## multiple of 31. A raw stream passes this by accident about once in a
   ## thousand — which is the price every decoder of HTTP `deflate` pays.
@@ -229,15 +229,15 @@ proc readHeader(d: var Decoder): bool =
     startBody(d, 0)
     result = true
 
-proc readLE32(s: string; i: int): uint32 =
+func readLE32(s: string; i: int): uint32 =
   result = 0'u32
   for k in 0..3: result = result or (uint32(byteAt(s, i + k)) shl (8 * k))
 
-proc readBE32(s: string; i: int): uint32 =
+func readBE32(s: string; i: int): uint32 =
   result = 0'u32
   for k in 0..3: result = (result shl 8) or uint32(byteAt(s, i + k))
 
-proc readTrailer(d: var Decoder): bool =
+func readTrailer(d: var Decoder): bool =
   let need = if d.fmt == fmtGzip: 8 elif d.fmt == fmtZlib: 4 else: 0
   if d.pending.len < need: return false
   var ok = true
@@ -299,7 +299,7 @@ proc decode*(d: var Decoder; dest: var string;
         # Bytes after the end of the only stream there can be.
         d.stage = dsError
 
-proc isDone*(d: Decoder): bool {.inline.} =
+func isDone*(d: Decoder): bool {.inline.} =
   ## Whether a complete stream has been decoded and checked. Asked once the
   ## input has ended: `false` then means it was cut short.
   d.stage == dsDone and d.pending.len == 0

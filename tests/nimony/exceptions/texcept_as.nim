@@ -4,7 +4,7 @@ type
   MyError = ref object of Exception
     code: int
 
-proc foo(): int {.raises: MyError.} =
+func foo(): int {.raises: MyError.} =
   raise MyError(code: 42)
   result = 0
 

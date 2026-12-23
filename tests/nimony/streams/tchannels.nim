@@ -107,10 +107,10 @@ type
   Tracked = object
     id: int
 
-proc `=destroy`(t: Tracked) =
+proc `=destroy`(t: Tracked) {.sideEffect.} =
   if t.id != 0: atomicDec alive
 
-proc `=wasMoved`(t: var Tracked) = t.id = 0
+func `=wasMoved`(t: var Tracked) = t.id = 0
 
 proc `=dup`(t: Tracked): Tracked {.error.}
 proc `=copy`(dest: var Tracked; src: Tracked) {.error.}

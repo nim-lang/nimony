@@ -66,3 +66,26 @@ for (i, v) in pairsOf(@[10, 20]): echo "regular pair: ", i, " ", v
 consume(countup)
 iterFromPassive()
 pairsFromPassive()
+
+# A `.passive` method value dispatches, and taken in two modules it is one
+# routine.
+var areaHere: AreaFn = area
+
+proc areaValues() {.passive.} =
+  {.cast(assumeSync).}:
+    let f = areaOf
+    let g = areaHere
+  echo f(Square(side: 4)), " ", g(Square(side: 4))
+
+areaValues()
+{.cast(assumeSync).}:
+  echo areaOf == areaHere
+
+# One instance of a generic `.closure` iterator, run from two modules.
+for x in ci(7): echo "main ", x
+
+proc inProc() =
+  for x in ci(8): echo "proc ", x
+
+inProc()
+useHere()

@@ -41,7 +41,6 @@ const BootstrapModules = [
   # Tier 12 tips still present after later tiers added.
   "src/nimony/semborrow.nim",
   "src/nimony/semuntyped.nim",
-  "src/nimony/enumtostr.nim",
   "src/nimony/derefs.nim",
 
   # Tier 13 tips still present after later tiers added.
@@ -80,13 +79,13 @@ const BootstrapModules = [
   "src/lengc/shoggoth/shoggoth.nim",
 ]
 
-const SiblingBootstrapModules = [
-  # The native code generator and its assembler/linker, from the sibling
-  # `../nativenif` checkout (see `deps.nim`). Host-Nim-built for everything else
-  # hastur does, so nothing would notice them stop compiling with nimony. Walked
-  # only when the checkout is there, like every other use of it.
-  NativenifDir & "/src/arkham/arkham.nim",
-  NativenifDir & "/src/nifasm/nifasm.nim",
+const BackendBootstrapModules = [
+  # The native code generator and its assembler/linker, and the GPU code
+  # generator. Host-Nim-built for everything else hastur does, so nothing
+  # would notice them stop compiling with nimony.
+  "src/arkham/arkham.nim",
+  "src/nifasm/nifasm.nim",
+  "src/ghast/ghast.nim",
 ]
 
 # Modules whose `isMainModule` block should also be executed after compilation.
@@ -142,13 +141,12 @@ proc tierTests*(native = false; extraArgs = "") =
     let missing = missingNativeTools()
     if missing.len > 0:
       quit "tiers native: " & missing.join(", ") & " not in " & binDir() &
-           "; `hastur build native` builds them from " & NativenifDir
+           "; `hastur build native` builds them"
   var modules =
     when defined(windows): @["src/nimony/nimony.nim"]
     else: @BootstrapModules
   when not defined(windows):
-    if dirExists(NativenifDir):
-      for m in SiblingBootstrapModules: modules.add m
+    for m in BackendBootstrapModules: modules.add m
   let backend = if native: "n" else: "c"
   let t0 = epochTime()
   var failed: seq[string] = @[]

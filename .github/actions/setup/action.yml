@@ -1,6 +1,6 @@
 name: 'Set up a nimony build environment'
 description: >
-  Everything both CI jobs need before they can build or test: the two checkouts,
+  Everything the CI jobs need before they can build or test: the checkout,
   the platform toolchain, Nim, and the host-Nim artifact cache. Factored out of
   ci.yml because the `tests` and `boot` jobs run this identical preamble and
   then diverge in one step.
@@ -39,27 +39,11 @@ runs:
         }
 
     - name: Checkout nimony
-      # Check out into `nimony/` (NOT `nif/`): the native backend's arkham/nifasm
-      # `nim.cfg` reuse nimony's NIF libraries via `../../../nimony/src/lib`, so the
-      # repo's working-tree directory MUST be named `nimony` for that sibling-relative
-      # path to resolve — the same layout developer machines use.
+      # Check out into `nimony/`: every later step `cd`s there, and the
+      # `nim/dist/nimony` symlink below points at it.
       uses: actions/checkout@v7
       with:
         path: nimony
-        submodules: false
-
-    - name: Checkout nativenif (sibling of nimony)
-      # Which COMMIT is decided by `nimony/src/nativenif.commit`, not here: hastur
-      # checks the pin out before it builds arkham/nifasm from this tree. Hence
-      # `fetch-depth: 0` — the default shallow clone stops at the tip of the
-      # default branch, so a pin that is one commit behind (or on another
-      # branch) would not be in the object store and hastur would have to fetch
-      # it back. The repo is small; a full clone is cheaper than that round trip.
-      uses: actions/checkout@v7
-      with:
-        repository: nim-lang/nativenif
-        path: nativenif
-        fetch-depth: 0
         submodules: false
 
     - name: Install Linux dependency (Linux)
@@ -342,15 +326,12 @@ runs:
           nimony/bin
           ~/.cache/nim
           ~/nimcache
-        # `src/nativenif.commit` is in the key for the same reason the sources
-        # are: `bin/` holds arkham and nifasm, and which nativenif commit they
-        # were built from is an input to them. Without it a re-pin would restore
-        # the previous commit's pair. `nimparser/upstream.commit` is there for
-        # the same reason and needs saying out loud: the file it pins, Nim's own
-        # `compiler/parser.nim`, is NOT in the tree (hastur checks it out), so
-        # the `src/**/*.nim` glob cannot see it and moving the pin would
-        # otherwise restore a `bin/nifler` built with the parser before it.
-        key: hastur-release-${{ runner.os }}-${{ inputs.cpu }}-${{ inputs.nim_branch }}-${{ hashFiles('nimony/src/**/*.nim', 'nimony/src/**/*.cfg', 'nimony/src/**/*.nims', 'nimony/src/nativenif.commit', 'nimony/src/nifler/nimparser/upstream.commit') }}
+        # `nimparser/upstream.commit` is in the key and needs saying out loud:
+        # the file it pins, Nim's own `compiler/parser.nim`, is NOT in the tree
+        # (hastur checks it out), so the `src/**/*.nim` glob cannot see it and
+        # moving the pin would otherwise restore a `bin/nifler` built with the
+        # parser before it.
+        key: hastur-release-${{ runner.os }}-${{ inputs.cpu }}-${{ inputs.nim_branch }}-${{ hashFiles('nimony/src/**/*.nim', 'nimony/src/**/*.cfg', 'nimony/src/**/*.nims', 'nimony/src/nifler/nimparser/upstream.commit') }}
         restore-keys: |
           hastur-release-${{ runner.os }}-${{ inputs.cpu }}-${{ inputs.nim_branch }}-
 

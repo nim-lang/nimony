@@ -14,7 +14,7 @@ to type `(T, T)`, etc.
 
 ]##
 
-import std/[assertions, tables, hashes, strutils, syncio]
+import std/[assertions, tables, hashes, sets, strutils, syncio]
 
 when defined(nimony):
   {.feature: "lenientnils".}
@@ -46,6 +46,9 @@ type
 
   LiftingCtx* = object
     dest*: TokenBuf
+    errorInstances*: HashSet[SymId]
+      ## generic hook instances the frontend found `.error` (derefs), not
+      ## yet in a declaration `tryLoadSym` could show
     op: AttachedOp
     routineKind: SymKind
     calledErrorHook: NifLineInfo
@@ -150,8 +153,9 @@ proc lookupHookSym(c: var LiftingCtx; op: AttachedOp; s: SymId): SymId =
   if result == SymId(0):
     result = tryLoadHook(op, s)
 
-proc isErrorHook(s: SymId): bool =
+proc isErrorHook(c: LiftingCtx; s: SymId): bool =
   if s == SymId(0): return false
+  if s in c.errorInstances: return true
   let res = tryLoadSym(s)
   if res.status == LacksNothing:
     let r = asRoutine(res.decl)
@@ -166,6 +170,14 @@ proc hasUserCopyHook(c: var LiftingCtx; s: SymId): bool =
       return true
   result = false
 
+proc isWrittenHook(s: SymId): bool =
+  ## Not one of ours: `genProcDecl` marks them `(lifted)`. One still queued
+  ## cannot be loaded yet, every written one can.
+  if s == SymId(0): return false
+  let res = tryLoadSym(s)
+  result = res.status == LacksNothing and res.decl.symKind.isRoutine and
+    not hasPragma(asRoutine(res.decl).pragmas, LiftedP)
+
 proc hasHook(c: var LiftingCtx; s: SymId): bool =
   result = c.nominalTypeToHook[c.op].hasKey(s) or
            lookupHookSym(c, c.op, s) != SymId(0)
@@ -177,7 +189,9 @@ proc hasHook(c: var LiftingCtx; s: SymId): bool =
     # trivial layout and only `.error =copy` would silently bit-copy
     # through assignment.
     let siblingOp = if c.op == attachedCopy: attachedDup else: attachedCopy
-    result = isErrorHook(lookupHookSym(c, siblingOp, s))
+    let sibling = lookupHookSym(c, siblingOp, s)
+    # a written `=copy` without a `=dup`: the derived `=dup` calls it (#3090)
+    result = isErrorHook(c, sibling) or (c.op == attachedDup and isWrittenHook(sibling))
   elif not result and c.op == attachedDestroy:
     result = hasUserCopyHook(c, s)
 
@@ -191,7 +205,7 @@ proc siblingHookError(c: var LiftingCtx; typ: TypeCursor;
   if not (typ.isSymbol or typ.isSymbolDef):
     return
   let siblingSym = lookupHookSym(c, siblingOp, typ.symId)
-  if not isErrorHook(siblingSym):
+  if not isErrorHook(c, siblingSym):
     return
   let res = tryLoadSym(siblingSym)
   let r = asRoutine(res.decl)
@@ -470,9 +484,7 @@ proc isTrivialObjectBody(c: var LiftingCtx; body: Cursor): bool =
     inc n
   n = sub(n) # skip `(object` token; bound the walk, `n` is a copy
 
-  var baseType = n
-  if baseType.typeKind in {RefT, PtrT}:
-    inc baseType
+  let baseType = inheritedObjectType(n)
   skip n # skip basetype
   if n.hasMore and n.kind != DotToken:
     result = isTrivialForFields(c, n)
@@ -529,6 +541,13 @@ proc isTrivial*(c: var LiftingCtx; typ: TypeCursor): bool =
     # `=trace` visits the refs the cycle collector follows and nothing else: a
     # `string` has a `=destroy` but nothing to trace.
     return not needsTrace(c, typ)
+  if c.op == attachedSink:
+    # a `=sink` not provided is `=destroy` plus `copyMem` (spec, "`=sink`
+    # hook"), so it is trivial exactly when `=destroy` is
+    c.op = attachedDestroy
+    result = isTrivial(c, typ)
+    c.op = attachedSink
+    return result
   if typ.kind == Symbol:
     let res = tryLoadSym(typ.symId)
     if res.status == LacksNothing:
@@ -554,6 +573,11 @@ proc isTrivial*(c: var LiftingCtx; typ: TypeCursor): bool =
     result = false
   of LentT:
     result = true # lent types are borrowed; no hooks needed
+  of ErrT:
+    # The type of an erroneous expression (`typenav.getType` of `(err)`), such
+    # as a temp xelim binds a discarded `(err)` to. The module is rejected
+    # once its errors are reported; nothing runs a hook for it.
+    result = true
   of SinkT, ArrayT:
     result = isTrivial(c, typ.childCursor)
   of OwnedT:
@@ -570,7 +594,7 @@ proc isTrivial*(c: var LiftingCtx; typ: TypeCursor): bool =
         return false
       skip tup
     result = true
-  of NoType, ErrT, NiltT, OrT, AndT, NotT, ConceptT, DistinctT, StaticT, InvokeT,
+  of NoType, NiltT, OrT, AndT, NotT, ConceptT, DistinctT, StaticT, InvokeT,
      TypekindT, UntypedT, TypedT, PluginCallT:
     # `PluginCallT` is frontend-only: a deferred plugin call is resolved by
     # every instantiation, and only instantiations reach hexer.
@@ -610,7 +634,11 @@ proc genCallHook(c: var LiftingCtx; s: SymId; paramA, paramB: TokenBuf; forceSta
           copyTree c.dest, paramA
       copyTree c.dest, paramB
     of attachedCopy, attachedSink:
-      copyTree c.dest, paramA
+      if paramA[0].kind == Symbol:
+        copyTree c.dest, paramA
+      else:
+        copyIntoKind c.dest, HaddrX, c.info:
+          copyTree c.dest, paramA
       copyTree c.dest, paramB
 
 proc genTrivialOp(c: var LiftingCtx; paramA, paramB: TokenBuf) =
@@ -673,7 +701,7 @@ proc maybeCallHook(c: var LiftingCtx; s: SymId; paramA, paramB: TokenBuf; forceS
     let res = tryLoadSym(s)
     if res.status == LacksNothing:
       let r = asRoutine(res.decl)
-      if hasPragma(r.pragmas, ErrorP):
+      if hasPragma(r.pragmas, ErrorP) or s in c.errorInstances:
         c.calledErrorHook = r.name.info
         c.calledErrorHookSet = true
     if c.op == attachedDup:
@@ -751,7 +779,7 @@ proc lift(c: var LiftingCtx; typ: TypeCursor): SymId =
 when not defined(nimony):
   proc unravel(c: var LiftingCtx; typ: TypeCursor; paramA, paramB: TokenBuf)
 
-proc needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
+func needsDeref(c: var LiftingCtx; obj: TokenBuf; paramPos: int): bool {.inline.} =
   result = (c.op in {attachedTrace, attachedWasMoved} or (c.op in {attachedCopy, attachedSink} and paramPos == 0)) and
     obj[0].kind == Symbol # still access to the parameter directly
 
@@ -804,18 +832,16 @@ proc unravelObjField(c: var LiftingCtx; n: var Cursor; paramA, paramB: TokenBuf;
     else:
       unravel c, fieldType, a, b
 
-proc unravelObjFieldsForward(c: var LiftingCtx; n: var Cursor; paramA, paramB: TokenBuf; depth: int) =
+proc unravelObjFieldsForward(c: var LiftingCtx; n: var Cursor; paramA, paramB: TokenBuf; depth: int;
+                             onlyFirst = false) =
+  ## Processes the fields from `n` on. With `onlyFirst` it stops after the first
+  ## field or `case` section, so that a caller which handles the fields in an
+  ## order of its own does not process the siblings behind it a second time.
   while n.hasMore:
     case n.substructureKind
     of CaseU:
       # XXX for now counts each case object field as separate
-      if c.op in {attachedCopy, attachedSink}:
-        # TODO: `=copy` needs to be special cased like in Nim
-        var nCopy = n
-        let prevOp = c.op
-        c.op = attachedDestroy
-        unravelObjFieldsForward(c, nCopy, paramA, paramB, depth)
-        c.op = prevOp
+      # (`=copy`/`=sink` of a case object: see `unravelDispatch`)
       let info = n.info
       let caseStart = n
       n = sub(n)
@@ -825,7 +851,7 @@ proc unravelObjFieldsForward(c: var LiftingCtx; n: var Cursor; paramA, paramB: T
         unravelObjField c, selector, paramA, paramB, depth
 
       var selectorField = takeLocal(n, SkipFinalParRi)
-      let dest = accessObjField(c, paramA, selectorField.name)
+      let dest = accessObjField(c, paramA, selectorField.name, depth = depth)
 
       if c.op == attachedWasMoved:
         # `=wasMoved` is called on memory that is not necessarily initialized:
@@ -885,6 +911,7 @@ proc unravelObjFieldsForward(c: var LiftingCtx; n: var Cursor; paramA, paramB: T
       skip n
     else:
       error "illformed AST inside object: ", n
+    if onlyFirst: break
 
 proc unravelObjFields(c: var LiftingCtx; n: var Cursor; paramA, paramB: TokenBuf; depth: int) =
   if c.op != attachedDestroy:
@@ -907,7 +934,7 @@ proc unravelObjFields(c: var LiftingCtx; n: var Cursor; paramA, paramB: TokenBuf
       var cur = fieldPositions[i]
       case cur.substructureKind
       of CaseU:
-        unravelObjFieldsForward c, cur, paramA, paramB, depth
+        unravelObjFieldsForward c, cur, paramA, paramB, depth, onlyFirst = true
       of FldU, GfldU:
         unravelObjField c, cur, paramA, paramB, depth
       else:
@@ -950,19 +977,16 @@ proc unravelObj(c: var LiftingCtx; n: Cursor; paramA, paramB: TokenBuf; depth: i
   assert n.typeKind == ObjectT
   inc n
   # recurse for the inherited object type, if any:
-  var parent = n
-  var hasParent = n.kind != DotToken
-  if hasParent:
-    if parent.typeKind in {RefT, PtrT}:
-      inc parent
+  let parent = inheritedObjectType(n)
+  let hasParent = n.kind != DotToken
 
   if hasParent and c.op != attachedDestroy:
-    if c.op == attachedWasMoved:
-      # this ensures we don't touch the RTTI field and overwrite it
-      # with the wrong v-table pointer!
+    let fn = if c.op == attachedWasMoved: NoSymId else: lift(c, parent)
+    if fn == NoSymId:
+      # field by field: this ensures we don't touch the RTTI field and overwrite it
+      # with the wrong v-table pointer! (`=dup` sets it last, `unravelDispatch`)
       unravelObj c, toTypeImpl(parent), paramA, paramB, depth+1
     else:
-      let fn = lift(c, parent)
       # Use static dispatch for parent calls to avoid infinite recursion with vtable dispatch
       maybeCallHook c, fn, baseobjOf(c, parent, paramA), parentParamB(c, parent, paramB), forceStatic = true
 
@@ -1208,17 +1232,18 @@ proc unravelRef(c: var LiftingCtx; n: Cursor; paramA, paramB: TokenBuf; ownedEdg
       copyTree c.dest, paramA
       copyTree c.dest, paramB
   of attachedCopy, attachedSink:
-    # if src != nil: inc src.rc
-    # destroy dest[]
-    # dest[] = src
-    emitIncRef c, paramB
+    if c.op == attachedCopy:
+      emitIncRef c, paramB
+    var destValue = createTokenBuf(paramA.len + 2)
+    copyIntoKind destValue, HderefX, c.info:
+      copyTree destValue, paramA
     let oldOp = c.op
     c.op = attachedDestroy
     let fn = lift(c, n)
-    maybeCallHook c, fn, paramA, paramA
+    maybeCallHook c, fn, destValue, destValue
     c.op = oldOp
     copyIntoKind c.dest, AsgnS, c.info:
-      copyTree c.dest, paramA
+      copyTree c.dest, destValue
       copyTree c.dest, paramB
 
 proc unravel(c: var LiftingCtx; typ: TypeCursor; paramA, paramB: TokenBuf) =
@@ -1236,10 +1261,13 @@ proc depth(s: SymId): int =
     root = r
     inc result
 
-proc setupVTableField(c: var LiftingCtx; param: TokenBuf; cls: SymId) =
+proc setupVTableField(c: var LiftingCtx; param: TokenBuf; cls: SymId; deref = true) =
   copyIntoKind c.dest, AsgnS, c.info:
     copyIntoKind c.dest, DotX, c.info:
-      copyIntoKind c.dest, DerefX, c.info:
+      if deref:
+        copyIntoKind c.dest, DerefX, c.info:
+          copyTree c.dest, param
+      else:
         copyTree c.dest, param
       copyIntoSymUse c.dest, pool.symId(VTableField), c.info
       c.dest.addIntLit(depth(cls), c.info)
@@ -1260,7 +1288,60 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
         setupVTableField c, paramA, orig.symId
       elif c.op in {attachedDestroy, attachedTrace}:
         c.routineKind = MethodY
-    unravelObj c, typ, paramA, paramB, 0
+    var hasCase = false # in the object or a base
+    var o = typ
+    while c.op in {attachedCopy, attachedSink} and not hasCase:
+      inc o # object
+      let parent = o
+      skip o
+      while o.hasMore:
+        hasCase = hasCase or o.substructureKind == CaseU
+        skip o
+      if parent.kind == DotToken: break
+      o = toTypeImpl(if parent.typeKind in {RefT, PtrT}: parent.childCursor else: parent)
+      if o.typeKind in {RefT, PtrT}: inc o
+    if hasCase or (c.op == attachedSink and orig.kind == Symbol and
+        isWrittenHook(lookupHookSym(c, attachedDestroy, orig.symId))):
+      # The branch can change, so the fields cannot be lifted one by one; nor
+      # can they when a written `=destroy` frees what the fields only refer to
+      # (`seq`, `string`): the `=sink` not provided is its `copyMem`.
+      # `=copy` is `=dup` into the moved-from destination (`=wasMoved(dest);
+      # =copy(dest, src)`), `=sink` is `copyMem`; the old value is destroyed
+      # last, as the source may be (part of) it.
+      let old = pool.symId("old.0")
+      var oldTree = createTokenBuf(2)
+      copyIntoSymUse oldTree, old, c.info
+      var a = createTokenBuf(4)
+      copyIntoKind a, HderefX, c.info:
+        copyTree a, paramA
+      copyIntoKind c.dest, VarS, c.info:
+        addSymDef c.dest, old, c.info
+        c.dest.addEmpty2 c.info # not exported, no pragmas
+        copyTree c.dest, orig
+        copyTree c.dest, a
+      let op = c.op
+      c.op = attachedDup
+      if op == attachedCopy: maybeCallHook c, lift(c, orig), a, paramB
+      else: genTrivialOp c, a, paramB
+      if orig.kind == Symbol and hasRtti(orig.symId):
+        # the destination keeps its RTTI field
+        let vt = depth(orig.symId)
+        copyIntoKind c.dest, AsgnS, c.info:
+          for side in 0..1:
+            copyIntoKind c.dest, DotX, c.info:
+              if side == 0: copyTree c.dest, a
+              else: copyTree c.dest, oldTree
+              copyIntoSymUse c.dest, pool.symId(VTableField), c.info
+              c.dest.addIntLit(vt, c.info)
+      c.op = attachedDestroy
+      maybeCallHook c, lift(c, orig), oldTree, paramB, forceStatic = true
+      c.op = op
+    else:
+      unravelObj c, typ, paramA, paramB, 0
+    if orig.kind == Symbol and hasRtti(orig.symId) and c.op == attachedDup:
+      # The result's RTTI field is the class's vtable; nothing above leaves
+      # it there.
+      setupVTableField c, paramA, orig.symId, deref = false
   of DistinctT:
     # A `distinct T` shares `T`'s representation, so its hook is `T`'s hook.
     # Use `unravel` (not a recursive `unravelDispatch`) so that a base type
@@ -1268,7 +1349,12 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
     # in `string`'s custom `=destroy`/`=dup` and not in any reachable field —
     # actually calls that hook. The plain field-recursion produced an empty
     # body for such types and silently moved the buffer.
-    unravel(c, typ.childCursor, paramA, paramB)
+    # The base hook of an RTTI class is a method: a distinct is no class of
+    # that hierarchy, so the call is static.
+    if isTrivial(c, typ.childCursor):
+      genTrivialOp c, paramA, paramB
+    else:
+      maybeCallHook c, lift(c, typ.childCursor), paramA, paramB, forceStatic = true
   of TupleT, ClosureTupleT:
     unravelTuple c, typ, paramA, paramB
   of ArrayT:
@@ -1348,6 +1434,49 @@ proc publishProc(sym: SymId; dest: TokenBuf; procStart: int) =
   for i in procStart ..< dest.len: buf.add dest[i]
   programs.publish(sym, buf)
 
+proc writtenCopyHook(c: var LiftingCtx; typ: TypeCursor): SymId =
+  ## The type's written `=copy`, or `NoSymId`.
+  result = NoSymId
+  if typ.isSymbol or typ.isSymbolDef:
+    result = lookupHookSym(c, attachedCopy, typ.symId)
+    if not isWrittenHook(result): result = NoSymId
+
+proc genDupFromWrittenCopy(c: var LiftingCtx; typ: TypeCursor; userCopy: SymId;
+                           paramTreeA, paramTreeB: TokenBuf) =
+  ## The body of the derived `=dup` (`attachedDup`) of a type with a written
+  ## `=copy` and no written `=dup`. Every other copy of such a type (its use as a
+  ## field, element, parameter, ...) goes through this `=dup`.
+  # `=dup(x)` is `wasMoved(result); =copy(result, x)` (language.md),
+  # `wasMoved` as the zeroed bytes a `not nil` field may not be typed as:
+  copyIntoKind c.dest, CallS, c.info:
+    copyIntoSymUse c.dest, getCompilerProc(c, "zeroMem"), c.info
+    copyIntoKind c.dest, CastX, c.info:
+      copyIntoKind c.dest, PointerT, c.info: discard
+      copyIntoKind c.dest, HaddrX, c.info:
+        copyTree c.dest, paramTreeA
+    copyIntoKind c.dest, SizeofX, c.info:
+      c.addParamType typ
+  if (typ.isSymbol or typ.isSymbolDef) and hasRtti(typ.symId):
+    # `wasMoved` also sets the RTTI field, and the `=copy` may dispatch
+    # through it (`=destroy(dest)`):
+    setupVTableField c, paramTreeA, typ.symId, deref = false
+  # The `=copy` sees `result` as its old value, so it must be the empty
+  # state: the written `=wasMoved`, or the derived one when only a field's
+  # type has a written hook (`lift` answers `NoSymId` when it is trivial).
+  c.op = attachedWasMoved
+  let wasMoved = lift(c, typ)
+  c.op = attachedDup
+  if wasMoved != NoSymId:
+    copyIntoKind c.dest, CallS, c.info:
+      copyIntoSymUse c.dest, wasMoved, c.info
+      copyIntoKind c.dest, HaddrX, c.info:
+        copyTree c.dest, paramTreeA
+  copyIntoKind c.dest, CallX, c.info:
+    copyIntoSymUse c.dest, userCopy, c.info
+    copyIntoKind c.dest, HaddrX, c.info: # `result` is no `var` parameter
+      copyTree c.dest, paramTreeA
+    copyTree c.dest, paramTreeB
+
 proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
   if c.op == attachedCopy:
     let (isErr, info) = siblingHookError(c, typ, attachedDup)
@@ -1414,6 +1543,7 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
     let pragmasStart = c.dest.len
     copyIntoKind c.dest, PragmasS, c.info:
       copyIntoKind c.dest, NodestroyP, c.info: discard
+      copyIntoKind c.dest, LiftedP, c.info: discard
       let pragmasPos = c.dest.len
 
     c.dest.addEmpty c.info # exc
@@ -1423,7 +1553,10 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
     copyIntoKind(c.dest, StmtsS, c.info):
       maybeAddResultDecl c, paramA, typ
       let beforeUnravel = c.dest.len
-      if a.typeKind == RefT:
+      let userCopy = if c.op == attachedDup: writtenCopyHook(c, typ) else: NoSymId
+      if userCopy != NoSymId:
+        genDupFromWrittenCopy c, typ, userCopy, paramTreeA, paramTreeB
+      elif a.typeKind == RefT:
         unravelRef(c, a, paramTreeA, paramTreeB)
       else:
         unravelDispatch(c, typ, paramTreeA, paramTreeB)
@@ -1433,8 +1566,8 @@ proc genProcDecl(c: var LiftingCtx; sym: SymId; typ: TypeCursor) =
             discard "empty hooks are valid for RTTI'ed types"
           elif c.calledErrorHookSet:
             discard "the `.error` hook of an `owned` type"
-          elif c.op == attachedDestroy and t.isSymbol and hasUserCopyHook(c, t.symId):
-            discard "the destructor of a type with only copy hooks"
+          elif c.op in {attachedDestroy, attachedSink} and t.isSymbol and hasUserCopyHook(c, t.symId):
+            discard "the destructor (and so the `=sink`) of a type with only copy hooks"
           else:
             assert false, "empty hook created for " & toString(typ, false)
       maybeAddReturn c, paramA

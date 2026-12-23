@@ -1,0 +1,74 @@
+(.nif27)
+(stmts
+ (tvar :tg.0 .
+  (i 64)7)
+ (proc :sysInstr.0
+  (params).
+  (pragmas
+   (instruction "syscall")).)
+ (proc :sys2.0
+  (params
+   (param :a.0
+    (pragmas
+     (register "rdi"))
+    (u 64))
+   (param :b.0
+    (pragmas
+     (register "rsi"))
+    (u 64))
+   (param :nr.0
+    (pragmas
+     (register "rdx"))
+    (u 64)))
+  (u 64)
+  (pragmas
+   (assembler))
+  (stmts
+   (var :result.0 .
+    (u 64).)
+   (var :ax.0
+    (pragmas
+     (register "rax"))
+    (u 64)nr.0)
+   (instr sysInstr.0)
+   (asgn result.0 ax.0)
+   (ret result.0)))
+ (proc :nimOsStart.0
+  (params
+   (param :tls.0 .
+    (ptr
+     (void))))
+  .
+  (pragmas
+   (exportc "nimOsStart"))
+  (stmts
+   (var :r.0 .
+    (u 64)
+    (call sys2.0 (suf 4098u "u64")
+     (cast
+      (u 64)tls.0) (suf 158u "u64")))))
+ (proc :nimOsExit.0
+  (params
+   (param :status.0 .
+    (i 32)))
+  .
+  (pragmas
+   (exportc "nimOsExit"))
+  (stmts
+   (var :r.1 .
+    (u 64)
+    (call sys2.0
+     (conv
+      (u 64)status.0) (suf 0u "u64") (suf 231u "u64")))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (asgn tg.0
+    (add
+     (i 64)tg.0 1))
+   (ret
+    (conv
+     (i 32)tg.0)))))

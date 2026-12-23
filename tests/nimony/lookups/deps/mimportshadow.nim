@@ -8,4 +8,4 @@ func tint*(c: Color): int =
   of red: 1
   of green: 2
 
-proc thing*(x: int): string = "imported"
+func thing*(x: int): string = "imported"

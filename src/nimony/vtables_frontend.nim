@@ -74,7 +74,7 @@ proc methodKeyImpl(name: string; params: Cursor): string =
   b.addKeyw $props.usesClosure
   result = name & ":" & b.extract()
 
-proc destroyMethodKey*(): string =
+func destroyMethodKey*(): string =
   ## Known method key for =destroy hooks (no extra params, void return, default pragmas)
   var b = createMangler(60)
   b.addEmpty() # void return type
@@ -83,7 +83,7 @@ proc destroyMethodKey*(): string =
   b.addKeyw "closureNo"
   result = "=destroy:" & b.extract()
 
-proc traceMethodKey*(): string =
+func traceMethodKey*(): string =
   ## Known method key for =trace hooks (pointer param, void return, default pragmas)
   var b = createMangler(60)
   b.addKeyw "pointer" # marker param type

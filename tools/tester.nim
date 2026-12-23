@@ -3,6 +3,12 @@
 import std / [os, strutils]
 import "../src/lib" / [nifbuilder]
 
+# HASTUR_SHARD=I/N runs shard I of N of the tree walk (see `--shard` in
+# hastur's help). The checks below are host-independent and cheap, so only
+# the first shard repeats them; unset, this is shard 1 of 1.
+let shard = os.getEnv("HASTUR_SHARD")
+let firstShard = shard.len == 0 or shard.startsWith("1/")
+
 const
   ExpectedNifBuilderResult = """(.nif27)
 (.vendor "tester")
@@ -27,7 +33,7 @@ proc testNifBuilder() =
   var b = open(10)
   assert buildSomething(b) == ExpectedNifBuilderResult
 
-testNifBuilder()
+if firstShard: testNifBuilder()
 
 proc fatal(msg: string) = quit "FAILURE " & msg
 
@@ -59,7 +65,7 @@ proc testNifGram(overwrite: bool) =
   for rem in toRemove:
     removeFile rem
 
-testNifGram(overwrite)
+if firstShard: testNifGram(overwrite)
 
 proc checkGenTags() =
   # When you changed `doc/tags.md` but forgot to run `tools/gen_tags` and sent the pull request,
@@ -88,7 +94,7 @@ proc checkGenTags() =
   if err != "":
     fatal err
 
-checkGenTags()
+if firstShard: checkGenTags()
 
 proc hasturTests(overwrite: bool) =
   # NIMONY_CC selects the C compiler the tests forward to nimony; unset
@@ -110,6 +116,8 @@ proc hasturTests(overwrite: bool) =
   for dir in os.getEnv("HASTUR_SKIP").split(';'):
     if dir.len > 0:
       args.add " --skip:" & dir
+  if shard.len > 0:
+    args.add " --shard:" & shard
   if overwrite:
     args.add " --overwrite"
   # GitHub Actions (and most CI) set `CI=true`. Release-built host tools

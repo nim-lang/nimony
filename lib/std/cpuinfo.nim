@@ -23,7 +23,7 @@ when defined(js):
     else:
       # `navigator.hardwareConcurrency`
       # works on browser as well as deno.
-      let navigator{.importcpp.}: JsObject
+      let navigator {.importcpp, global.}: JsObject
       let jsObj = navigator.hardwareConcurrency
     result = jsObj.to int
 else:
@@ -104,7 +104,7 @@ else:
     elif defined(hpux):
       result = mpctl(MPC_GETNUMSPUS, nil, nil)
     elif defined(irix):
-      var SC_NPROC_ONLN {.importc: "_SC_NPROC_ONLN", header: "<unistd.h>".}: cint
+      let SC_NPROC_ONLN {.importc: "_SC_NPROC_ONLN", header: "<unistd.h>", global.}: cint
       result = sysconf(SC_NPROC_ONLN)
     elif defined(genode):
       result = runtimeEnv.affinitySpaceTotal().int

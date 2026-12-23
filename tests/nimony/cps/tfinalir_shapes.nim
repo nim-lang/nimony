@@ -13,7 +13,7 @@ import std / syncio
 #  - a nested `try` whose inner handler raises again: that `raise` belongs to
 #    the OUTER try, not the inner one it lexically sits in
 
-proc raiser(x: int) {.raises.} =
+func raiser(x: int) {.raises.} =
   if x < 0:
     raise SyntaxError
 

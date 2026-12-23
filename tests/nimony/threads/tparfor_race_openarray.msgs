@@ -1,0 +1,2 @@
+tests/nimony/threads/tparfor_race_openarray.nim(17, 10) Error: cannot mutate `x` other than element-wise, through built-in indexing or a `.linear` accessor: `x` is shared by the chunks of a `||<` loop over `i`
+tests/nimony/threads/tparfor_race_openarray.nim(18, 21) Error: cannot mutate `y` other than element-wise, through built-in indexing or a `.linear` accessor: `y` is shared by the chunks of a `||<` loop over `i`

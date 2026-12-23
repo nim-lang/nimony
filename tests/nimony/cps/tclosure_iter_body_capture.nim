@@ -23,10 +23,32 @@ iterator countup(a, b: int): int {.closure.} =
 
 proc outer() =
   var sum = 0
-  proc accumulate(x: int) {.closure.} =
+  func accumulate(x: int) {.closure.} =
     sum += x
   for x in countup(1, 5):
     accumulate(x)
   echo sum
 
 outer()
+
+proc outerArg() =
+  # a captured local in the iterator call's arguments, inside a closure
+  # (nimony-bugs-fuzzers#40)
+  var lo = 6
+  proc run() {.closure.} =
+    for x in countup(lo + 1, lo + 2):
+      echo x
+  run()
+
+outerArg()
+
+iterator one(): int {.closure.} =
+  yield 1
+
+proc loopVarCaptured() =
+  # a closure capturing the loop variable itself (nimony-bugs-llms#629)
+  for x in one():
+    proc p() {.closure.} = echo x + 3
+    p()
+
+loopVarCaptured()

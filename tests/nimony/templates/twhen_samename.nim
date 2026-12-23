@@ -14,10 +14,10 @@ template body(aligned: untyped) {.untyped.} =
     const off = 0
   result = size + off
 
-proc f(x: int): int =
+func f(x: int): int =
   body(false)
 
-proc g(x: int): int =
+func g(x: int): int =
   body(true)
 
 template nested(flag: untyped) {.untyped.} =

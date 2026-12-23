@@ -9,14 +9,14 @@ import std/syncio
 
 type E = enum dest, other   # `dest` was the serializer's parameter
 
-proc pair(): array[2, E] = [other, dest]
+func pair(): array[2, E] = [other, dest]
 
-proc setup(p: string) = discard
-proc teardown() = discard
-proc writeNifInt(x: int) = discard
-proc writeNifParLe(tag: string) = discard
+func setup(p: string) = discard
+func teardown() = discard
+func writeNifInt(x: int) = discard
+func writeNifParLe(tag: string) = discard
 
-proc nums(): (int, int) =
+func nums(): (int, int) =
   setup("x")
   teardown()
   writeNifInt(3)

@@ -30,24 +30,38 @@ const
   SysOpenModeW = 4'i32
     ## The "w" mode. `":tt"` opened with it is the console.
 
-proc bkpt(imm: int32) {.instruction: "bkpt".}
+when not defined(nimNativeBackend):
+  # The C backend cannot compile an `{.assembler.}` proc (only arkham can), so
+  # there the one instruction is GCC/Clang inline assembly. The register
+  # variables are the same r0/r1 pins as below: in r0 the operation, out r0
+  # the answer, r1 the parameter block, which the agent may read or write.
+  proc semihostCall(op: int32; arg: pointer): int32 =
+    var r: int32 = op
+    {.emit: ["{ register int nimR0 __asm__(\"r0\") = ", r,
+             "; register void *nimR1 __asm__(\"r1\") = ", arg,
+             "; __asm__ volatile (\"bkpt #0xAB\" : \"+r\"(nimR0) : \"r\"(nimR1) : \"memory\"); ",
+             r, " = nimR0; }"].}
+    result = r
 
-proc semihostCall(op {.register: "r0".}: int32;
-                  arg {.register: "r1".}: pointer): int32 {.assembler.} =
-  ## The semihosting primitive, and the whole of the assembler in this file.
-  ##
-  ## The body is one instruction because the ABI has already done the rest: the
-  ## operation is in r0 and the parameter block address in r1 because that is
-  ## where AAPCS32 puts the first two arguments, and the agent's answer is in r0
-  ## because that is where a result is returned from. What `{.register.}` adds is
-  ## the promise that this remains true — the pins are checked against the ABI,
-  ## so a change to either side is a compile error rather than a call that traps
-  ## with the wrong registers loaded.
-  ##
-  ## The row for `bkpt` cannot say that r0 comes back changed (no column
-  ## describes a register), which is exactly why this is an `{.assembler.}` proc
-  ## and not an `{.instruction.}` call in ordinary code.
-  bkpt(SemiBkpt)
+else:
+  proc bkpt(imm: int32) {.instruction: "bkpt".}
+
+  proc semihostCall(op {.register: "r0".}: int32;
+                    arg {.register: "r1".}: pointer): int32 {.assembler.} =
+    ## The semihosting primitive, and the whole of the assembler in this file.
+    ##
+    ## The body is one instruction because the ABI has already done the rest: the
+    ## operation is in r0 and the parameter block address in r1 because that is
+    ## where AAPCS32 puts the first two arguments, and the agent's answer is in r0
+    ## because that is where a result is returned from. What `{.register.}` adds is
+    ## the promise that this remains true — the pins are checked against the ABI,
+    ## so a change to either side is a compile error rather than a call that traps
+    ## with the wrong registers loaded.
+    ##
+    ## The row for `bkpt` cannot say that r0 comes back changed (no column
+    ## describes a register), which is exactly why this is an `{.assembler.}` proc
+    ## and not an `{.instruction.}` call in ordinary code.
+    bkpt(SemiBkpt)
 
 var
   ttyName: array[4, char] = [':', 't', 't', '\0']

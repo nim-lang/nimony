@@ -33,3 +33,11 @@ let
 assert TEST0 == 1
 assert TEST1 == 123
 assert TEST2 == 321
+
+# a proc type under `push nodecl` (nimony-bugs-llms#624)
+{.push nodecl.}
+type IntFn = proc (x: cint): cint {.cdecl.}
+{.pop.}
+proc dbl(x: cint): cint {.cdecl.} = x * 2
+let f: IntFn = dbl
+assert f(20) == 40

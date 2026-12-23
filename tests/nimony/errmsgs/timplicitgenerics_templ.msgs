@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/timplicitgenerics_templ.nim(8, 2) Error: Type mismatch at [position]
+f(1.0, 2.0)
+[2] float64 does not match constraint `T1 (declared in tests/nimony/errmsgs/timplicitgenerics_templ.nim(7, 1))

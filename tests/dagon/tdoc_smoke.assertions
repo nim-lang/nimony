@@ -40,3 +40,7 @@ theindex.html: <h1>Index</h1>
 theindex.html: <a class="name" href="std/system.html#string.0.sysvq0asl"
 theindex.html: <a class="name" href="tdoc_smoke.html#square.0.
 theindex.html: <a href="std/system.html">system</a>
+
+# --- A `{.requires.}` routine is listed once: the compiler's guard-free copy
+# (``half`body``, which `total` would precede) is not part of the API ---
+tdoc_smoke.html: an instance of a generic type.</p></div></li><li id="half.0.

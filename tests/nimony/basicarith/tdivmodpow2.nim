@@ -65,7 +65,7 @@ proc chk8u(a: uint8) =
 
 type Tok = distinct uint32
 
-proc byteOffset(hi, lo: uint): int =
+func byteOffset(hi, lo: uint): int =
   ## The shape the lowering was written for: `nifcore.leaveScope` divides a byte
   ## distance by `sizeof(NifToken)`, and the divisor is a `sizeof` expression, not
   ## a literal — it only reduces if the constant folder is consulted.

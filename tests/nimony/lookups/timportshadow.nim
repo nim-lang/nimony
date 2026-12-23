@@ -7,13 +7,13 @@ import deps/mimportshadow
 
 # nim-lang/nimony#2454: a local routine must not shadow an imported enum field.
 # The expected type is what picks the candidate.
-proc red() = discard
+func red() = discard
 assert tint(red) == 1
 assert tint(green) == 2
 
 # Same shape, but the collision is with an imported routine: nothing narrows
 # the choice here, so scope distance decides and the local one wins.
-proc thing(x: int): string = "local"
+func thing(x: int): string = "local"
 assert thing(1) == "local"
 
 # A routine value in a proc-typed context is narrowed by that type, and a

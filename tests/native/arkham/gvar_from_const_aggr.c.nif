@@ -1,0 +1,46 @@
+(.nif27)
+(stmts
+ (type :Pair.0 .
+  (object .
+   (fld :a.0 . (i 64))
+   (fld :b.0 . (i 64))))
+ (type :Wrap.0 .
+  (object .
+   (fld :arr.0 . (array (i 64) 2))
+   (fld :n.0 . (i 64))))
+ (const :K0.0 . (array (i 64) 2)
+  (aconstr (array (i 64) 2) 1 2))
+ (const :K1.0 . (array (u 32) 2)
+  (aconstr (array (u 32) 2) 5u 6u))
+ (const :C.0 . Pair.0
+  (oconstr Pair.0 (kv a.0 30) (kv b.0 40)))
+ (const :S.0 . (i 64) 100)
+ (const :K3.0 . (array (i 64) 2) K0.0)
+ (gvar :K.0 . (array (i 64) 2) K0.0)
+ (gvar :K2.0 . (array (u 32) 2) K1.0)
+ (gvar :x.0 . Pair.0 C.0)
+ (gvar :w.0 . Wrap.0
+  (oconstr Wrap.0 (kv arr.0 K0.0) (kv n.0 S.0)))
+ (gvar :aa.0 . (array (array (i 64) 2) 2)
+  (aconstr (array (array (i 64) 2) 2) K3.0 K0.0))
+ (proc :exit.0
+  (params (param :code.0 . (i 32))) .
+  (pragmas (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas (exportc "main"))
+  (stmts
+   (var :s1.0 . (i 64)
+    (add (i 64)
+     (add (i 64) (at K.0 0) (at K.0 1))
+     (add (i 64)
+      (add (i 64) (dot x.0 a.0 0) (dot x.0 b.0 0))
+      (conv (i 64) (add (u 32) (at K2.0 0) (at K2.0 1))))))
+   (var :s2.0 . (i 64)
+    (add (i 64)
+     (add (i 64) (at (dot w.0 arr.0 0) 1) (dot w.0 n.0 0))
+     (add (i 64) (at (at aa.0 0) 1) (at (at aa.0 1) 0))))
+   (call exit.0
+    (conv (i 32) (add (i 64) s1.0 s2.0))))))

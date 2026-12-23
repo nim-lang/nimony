@@ -1,0 +1,2 @@
+tests/nimony/lookups/tenumchoicetemplate_amb.nim(4, 10) Trace: instantiation from here
+tests/nimony/lookups/tenumchoicetemplate_amb.nim(3, 25) Error: ambiguous identifier

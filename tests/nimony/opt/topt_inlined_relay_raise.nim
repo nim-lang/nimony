@@ -5,13 +5,13 @@
 
 import std/syncio
 
-proc leaf(x: int) {.raises, noinline.} =
+func leaf(x: int) {.raises, noinline.} =
   if x < 0: raise IOError
 
-proc relay(x: int) {.raises.} =
+func relay(x: int) {.raises.} =
   leaf(x)
 
-proc outer(x: int): int {.raises, noinline.} =
+func outer(x: int): int {.raises, noinline.} =
   relay(x)
   result = 42
 

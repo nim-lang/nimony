@@ -8,10 +8,10 @@ import std/syncio
 type Hit = object
   thing: int
 
-proc probe(i: int): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
+func probe(i: int): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
   result = Hit(thing: -1)
 
-proc nearest(n: int): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
+func nearest(n: int): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
   var best = Hit(thing: -1)
   for i in 0 ..< n:
     {.invariant: best.thing >= -1 and best.thing < 3.}
@@ -19,7 +19,7 @@ proc nearest(n: int): Hit {.ensures: result.thing >= -1 and result.thing < 3.} =
     if h.thing != -1: best = h
   result = best
 
-proc whileLoop(n: int): int {.ensures: result >= 0 and result < 10.} =
+func whileLoop(n: int): int {.ensures: result >= 0 and result < 10.} =
   var k = 0
   var i = 0
   while i < n:
@@ -30,7 +30,7 @@ proc whileLoop(n: int): int {.ensures: result >= 0 and result < 10.} =
     inc i
   result = k
 
-proc nestedInv(n: int): int {.ensures: result >= 0 and result <= 5.} =
+func nestedInv(n: int): int {.ensures: result >= 0 and result <= 5.} =
   var a = 0
   for i in 0 ..< n:
     {.invariant: a >= 0 and a <= 5.}
@@ -41,7 +41,7 @@ proc nestedInv(n: int): int {.ensures: result >= 0 and result <= 5.} =
     a = b + 3
   result = a
 
-proc withContinue(n: int): int {.ensures: result >= 0 and result <= 3.} =
+func withContinue(n: int): int {.ensures: result >= 0 and result <= 3.} =
   var k = 0
   for i in 0 ..< n:
     {.invariant: k >= 0 and k <= 3.}

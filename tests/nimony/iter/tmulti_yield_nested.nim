@@ -18,7 +18,7 @@ iterator pair2(x: int): int =
     for k in 0 ..< x:
       yield k
 
-proc total(): int =
+func total(): int =
   var acc = 0
   for a in pair(3):
     for b in pair2(a):

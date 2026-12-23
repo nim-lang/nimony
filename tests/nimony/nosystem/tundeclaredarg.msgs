@@ -1,1 +1,2 @@
+tests/nimony/nosystem/tundeclaredarg.nim(3, 13) Error: invalid type 'typed' for a parameter
 tests/nimony/nosystem/tundeclaredarg.nim(5, 5) Error: undeclared identifier: abc

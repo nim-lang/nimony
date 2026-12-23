@@ -73,8 +73,11 @@ type
 
   CurrentRoutine = object
     returnExpects: Expects
+    resultIsLent: bool  # `lent T`: the result borrows, but never writes
     returnType: Cursor  # so `(ret (nil))` knows what the `nil` is
-    firstParamKind: TypeKind
+    firstParamIsCallers: bool ## the first parameter is the caller's storage:
+                              ## `var`/`out`/`lent`, or passed by reference
+                              ## (`firstParamPassedByRef`)
     props: set[RoutineProp]
     firstParam: SymId
     resultSym: SymId
@@ -83,6 +86,9 @@ type
     tries: seq[TryFrame] # the `try` bodies being translated, innermost last
     armRaises: seq[seq[RaisedType]] # what a bare `raise` re-raises in each
                                     # `except` arm being translated
+    inRoutine: bool # false for the module's toplevel statements
+    mustBeUsed: seq[(SymId, NifLineInfo)]
+      ## the let/var/const locals whose `LocalInfo.used` must not stay 0
 
   Context = object
     dest: TokenBuf
@@ -97,6 +103,16 @@ type
     typeSymBufs: seq[TokenBuf] # keeps Symbol cursors alive for lifter
     tmpCounter: int  # for fresh symbols in exception lowering
     errorCodeType: TokenBuf # `ErrorCode`, what a bare `(raises)` raises
+    thisModule: StrId # the module suffix of this module's symbols
+    inferredOwner: SymId
+      ## the generic instance being translated, `NoSymId` outside of one
+    inferredOwnerParam: Cursor
+      ## its first parameter's type: the type a hook instance belongs to
+    inLoopVars: bool
+      ## translating the variables of a `for`: they may go unused, as in Nim
+    lookedUp: HashSet[SymId]
+      ## what sem's lookups resolved: a reference too, even when sem folded
+      ## it away (`sizeof(x)`, `a.len`) or dropped it (a disabled `assert`)
     handlerStack: seq[tuple[errSym, eSym: SymId]]
       # stack of (`err`, `_e`) syms for synthesized ref-exception handlers; used to
       # rewrite bare `raise` into `exc = err; raise _e` so the original error code
@@ -114,18 +130,12 @@ proc endsWithOpenHderef(dest: TokenBuf): bool =
     let t = dest[lastValueStart(dest)]
     result = t.kind == TagLit and t.tagId == TagId(HderefTagId)
 
-proc rootOf(n: Cursor; allowIndirection = false): SymId =
+proc rootOf(n: Cursor): SymId =
   var n = n
   while true:
     case n.exprKind
     of DotX, AtX, ArratX, TupatX, ParX:
       inc n
-    of PatX, DdotX:
-      # not protected from mutation
-      if allowIndirection:
-        inc n
-      else:
-        break
     of DconvX:
       inc n
       skip n # skip the type
@@ -158,7 +168,7 @@ proc callReturnsVarOrLent(n: Cursor): bool =
 proc isAddressable*(n: Cursor): bool =
   ## Addressable means that we can take the address of the expression.
   result = false
-  let s = rootOf(n, allowIndirection = true)
+  let s = rootOf(n)
   if s != NoSymId:
     let res = tryLoadSym(s)
     assert res.status == LacksNothing
@@ -166,6 +176,8 @@ proc isAddressable*(n: Cursor): bool =
     result = local.kind in {ParamY, StaticParamY, LetY, ResultY, VarY, CursorY, PatternvarY, ConstY, GletY, TletY, GvarY, TvarY}
     # Assignments to `ConstY` are prevented later.
   else:
+    # A path through a dereference (`p[]`, `n.x`, `p[i]`) names the location
+    # the pointer points to, an l-value whatever produced the pointer.
     # A path rooted at a call returning `var T` / `lent T` is addressable,
     # because field- and element-accesses through such a result preserve
     # the mutable-location property even after the type's MutT/LentT modifier
@@ -173,8 +185,11 @@ proc isAddressable*(n: Cursor): bool =
     var cur = n
     while true:
       case cur.exprKind
-      of DotX, AtX, ArratX, TupatX, ParX, PatX, DdotX:
+      of DotX, AtX, ArratX, TupatX, ParX:
         inc cur
+      of PatX, DdotX, DerefX, HderefX:
+        result = true
+        break
       of DconvX:
         inc cur
         skip cur # skip type
@@ -199,12 +214,9 @@ proc trSons(c: var Context; n: var Cursor; e: Expects; expected: Cursor = defaul
         tr c, n, e, expected
 
 const
-  NilableTypes = {PtrT, RefT, PointerT, CstringT}
-    ## Data pointers only. A `nil` of a proc/iterator type is deliberately left
-    ## bare: the CPS transform rewrites a passive proc's type *after* the
-    ## frontend is done, so a type stamped here would name the pre-transform
-    ## signature and disagree with the local it initializes. `sigmatch` already
-    ## writes `(nil <proctype> (nil))` where a closure needs its environment.
+  NilableTypes = {PtrT, RefT, PointerT, CstringT, ProctypeT}
+    ## Pointer and proc types: a bare `nil` in a slot of one of them gets the
+    ## slot's type (`trNil`). A `nil` of an iterator type stays bare.
 
 proc resolvedTypeKind(typ: Cursor): TypeKind =
   ## `typ.typeKind`, but a type alias (`type PNode = ptr Node`) is followed to
@@ -255,6 +267,29 @@ proc trNil(c: var Context; n: var Cursor; expected: Cursor) =
       c.dest.addParRi()
       skip n
 
+proc firstParamIsCallers(params: Cursor): bool =
+  ## Is the first parameter of a routine with these `(params …)` the caller's
+  ## storage? It is when it is an address (`var`, `out`, `lent`) or passed by
+  ## reference (`firstParamPassedByRef`).
+  var p = params
+  inc p
+  let t = asLocal(p).typ
+  result = t.typeKind in {MutT, OutT, LentT} or firstParamPassedByRef(params)
+
+proc callIsReadonlyView(c: var Context; call: Cursor): bool =
+  ## Whether `call` is a call of a `.readonlyView` routine: its result is a
+  ## view that never allows a write, whatever its first argument is (#2924).
+  var callee = call
+  callee = sub(callee)
+  let fnType = skipProcTypeToParams(getType(c.typeCache, callee))
+  if fnType.isParamsTag:
+    var pragmas = fnType
+    skip pragmas # the params
+    skip pragmas # the return type
+    result = hasPragma(pragmas, ReadonlyViewP)
+  else:
+    result = false
+
 proc validBorrowsFrom(c: var Context; n: Cursor): bool =
   # --------------------------------------------------------------------------
   # We need to borrow from a location that is derived from the proc's
@@ -275,7 +310,17 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
     case n.exprKind
     of DotX, AtX, ArratX, TupatX, ParX:
       inc n
-    of HderefX, HaddrX, DerefX, AddrX, DdotX, PatX:
+    of DerefX, DdotX, PatX:
+      inc n
+      let t = getType(c.typeCache, n, {SkipAliases})
+      if t.typeKind in {PtrT, RefT, PointerT}:
+        # The location is reached through a `ptr`/`ref`: we cannot tell where
+        # it lives, so the rule that it derives from the first parameter is
+        # not enforced. Returning such a location that does not derive from
+        # it is not officially supported (spec, "Var return type"; #3482).
+        return true
+      someIndirection = true
+    of HderefX, HaddrX, AddrX:
       inc n
       someIndirection = true
     of DconvX, ConvX, CastX:
@@ -291,18 +336,22 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
+      if not c.r.resultIsLent and callIsReadonlyView(c, n):
+        # a `.readonlyView` result, such as a `string` as an `openArray`,
+        # never allows a write: a `var T` cannot be derived from it (#2924).
+        # A `lent T` never writes, so it borrows from the first argument.
+        break
       n = sub(n)
       let fn = n
       skip n # skip the `fn`
       if n.hasMore:
         var fnType = skipProcTypeToParams(getType(c.typeCache, fn))
         assert fnType.isParamsTag
+        let params = fnType
         inc fnType
         let firstParam = asLocal(fnType)
-        if isParamLike(firstParam.kind):
-          let mightForward = firstParam.typ.typeKind in {MutT, OutT, LentT}
-          if not mightForward:
-            someIndirection = true
+        if isParamLike(firstParam.kind) and not firstParamIsCallers(params):
+          someIndirection = true
         # borrowing only work from first parameters:
         discard "n already at the correct position"
       else:
@@ -316,13 +365,48 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
       # and
       # proc access(x: Table): var int = x[].field[0]
       # and we do not try to hide it!
-      result = c.r.firstParamKind in {MutT, OutT, LentT} or someIndirection
+      result = c.r.firstParamIsCallers or someIndirection
     else:
       result = false
   else:
     result = false
 
-proc skipToRoot(n: Cursor): Cursor =
+func tupleHasBorrowedField(t: Cursor): bool =
+  ## `tuple[x: var int]`, or the `(lent K, var V)` an `mpairs` yields.
+  result = false
+  var f = t
+  f = sub(f)
+  while f.hasMore and not result:
+    var ft = f
+    if f.substructureKind == KvU:
+      ft = sub(ft)
+      skip ft # the field name
+    result = ft.typeKind in {MutT, LentT}
+    skip f
+
+proc callReturnsLocation(c: var Context; call: Cursor): bool =
+  ## Whether the result of `call` is a location rather than a temporary that
+  ## a write would be lost in (#3161). A `var T`, `lent T` or view result, and
+  ## an iterator's yield, borrow from the first argument (`s[i]` for a `seq`,
+  ## `toOpenArray(s, a, b)`, `mpairs(t)`); a `ref`/`ptr` result points to the
+  ## location.
+  var callee = call
+  callee = sub(callee)
+  if callee.isSymbol and c.typeCache.fetchSymKind(callee.symId) == IteratorY:
+    result = true
+  else:
+    let t = getType(c.typeCache, call, {SkipAliases})
+    case t.typeKind
+    of MutT, LentT, RefT, PtrT, PointerT:
+      result = true
+    of TupleT:
+      result = tupleHasBorrowedField(t)
+    else:
+      result = isViewType(t)
+
+proc skipToRoot(c: var Context; n: Cursor): Cursor =
+  ## The location a path is rooted in. A call that returns a temporary is the
+  ## root itself: what is written through it is lost (#3161).
   var n = n
   while true:
     case n.exprKind
@@ -335,14 +419,24 @@ proc skipToRoot(n: Cursor): Cursor =
       inc n
       skip n # skip intlit
       skip n # skip type
-    of CallKinds:
+    of ExprX:
       n = sub(n)
-      skip n # skip the `fn`
-      if n.hasMore:
-        # borrowing only work from first parameters:
-        discard "n already at the correct position"
-      else:
+      while not isLastSon(n): skip n
+    of CallKinds:
+      # a `.readonlyView` result is a read-only root of its own: no view built
+      # on top of it, `toOpenArray(s, a, b)` of a `string`, is writable (#2924)
+      if not callReturnsLocation(c, n) or callIsReadonlyView(c, n): break
+      var arg = sub(n)
+      skip arg # skip the `fn`
+      if not arg.hasMore: break
+      # borrowing only works from first parameters. A writable result that
+      # borrows from a `ptr`/`ref` points into its target, which is writable
+      # no matter what holds the pointer (`let p = addr x; item(p, 1) = 5`,
+      # #3483): the call is the root then.
+      if getType(c.typeCache, n, {SkipAliases}).typeKind != LentT and
+          getType(c.typeCache, arg, {SkipAliases}).typeKind in {PtrT, RefT, PointerT}:
         break
+      n = arg
     else:
       break
   result = n
@@ -399,9 +493,19 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
+const
+  ValueExprs = {InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX, NotX, NegX,
+    SizeofX, AlignofX, OffsetofX, AconstrX, BracketX, CurlyX, SetconstrX,
+    AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
+    EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
+    LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
+    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX, SufX}
+    ## Expressions that produce a value, never a location: they cannot be
+    ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
+
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
-  let n = skipToRoot(n)
+  let n = skipToRoot(c, n)
   if n.isSymbol:
     # Use the type cache rather than `tryLoadSym` so that local symbols
     # (anonymous ones like `n.2` lack a module suffix) cannot collide
@@ -435,7 +539,9 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
     else:
       result = false
   elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
-       n.exprKind in {SufX, OconstrX, NewobjX, AconstrX}):
+       n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} + ValueExprs or
+       (n.exprKind in CallKinds and
+        (not callReturnsLocation(c, n) or callIsReadonlyView(c, n)))):
     result = true
   else:
     result = false
@@ -473,6 +579,18 @@ proc checkTupleConstrBorrowing(c: var Context; n: Cursor): LvalueStatus =
     if isKv:
       n = kvStart; skip n
 
+proc varViewFromReadonly(c: var Context; n: Cursor): bool =
+  ## A `var openArray` result is the view itself, so `validBorrowsFrom` does
+  ## not see it; it must still not be made from a `.readonlyView` call, or
+  ## from a variable bound to one (#2924).
+  let rt = c.r.returnType
+  if not cursorIsNil(rt) and rt.typeKind == MutT and varIsTheView(rt.childCursor):
+    let root = skipToRoot(c, n)
+    result = (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
+      (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
+  else:
+    result = false
+
 proc isResultUsage(c: Context; n: Cursor): bool {.inline.} =
   result = false
   if n.isSymbol:
@@ -483,7 +601,8 @@ proc trReturn(c: var Context; n: var Cursor) =
     if isResultUsage(c, n):
       takeTree c.dest, n
     else:
-      var err = c.r.returnExpects == WantVarTResult and not validBorrowsFrom(c, n)
+      var err = (c.r.returnExpects == WantVarTResult and not validBorrowsFrom(c, n)) or
+        varViewFromReadonly(c, n)
       if err:
         buildLocalErr(c.dest, n.info, "cannot borrow from " & asNimCode(n))
         skip n
@@ -500,8 +619,13 @@ proc trReturn(c: var Context; n: var Cursor) =
         else:
           skip n
 
-proc wantMutable(e: Expects): bool {.inline.} =
+func wantMutable(e: Expects): bool {.inline.} =
   e in {WantVarT, WantVarTResult, WantMutableT}
+
+func wantWritable(c: Context; e: Expects): bool {.inline.} =
+  ## A location is wanted, and something may write through it: anything but
+  ## the result of a `lent` routine, which only borrows (#3426).
+  e.wantMutable and not (e == WantVarTResult and c.r.resultIsLent)
 
 proc trYield(c: var Context; n: var Cursor) =
   takeInto c.dest, n:
@@ -509,6 +633,10 @@ proc trYield(c: var Context; n: var Cursor) =
       tr c, n, c.r.returnExpects
     else:
       tr c, n, WantForwarding # c.r.returnExpects
+
+proc isPlainView(t: Cursor): bool {.inline.} =
+  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
+  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
 
 proc mightBeDangerous(c: var Context; n: Cursor) =
   let root = rootOf(n)
@@ -532,7 +660,10 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
       skip n
     elif n.stmtKind == AsgnS:
       n.into:
-        mightBeDangerous(c, n)
+        # assigning a whole view variable rebinds it, it does not write
+        # through it (#3295):
+        if not (n.isSymbol and isPlainView(getType(c.typeCache, n))):
+          mightBeDangerous(c, n)
         recurse()
     elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
       n.into:
@@ -593,43 +724,360 @@ proc trProcPragmas(c: var Context; n: var Cursor) =
         else:
           takeTree c.dest, n
 
+proc genericPragmaProps(c: var Context; n: Cursor) =
+  ## The `.noSideEffect`/`.sideEffect` overrides of a generic routine, read
+  ## without translating its pragmas: a generic decl is only copied.
+  if n.substructureKind == PragmasU:
+    var n = n
+    n.into:
+      while n.hasMore:
+        case n.pragmaKind
+        of NoSideEffectP: c.r.props.incl IsNoSideEffect
+        of SideEffectP: c.r.props.excl IsNoSideEffect
+        else: discard
+        skip n
+
+proc castsNoSideEffect(n: Cursor): bool =
+  ## `n` is a `(pragmax ...)`: true for `{.cast(noSideEffect).}: body`.
+  result = false
+  var n = n
+  inc n # past `pragmax`
+  if n.substructureKind == PragmasU:
+    n.into:
+      while n.hasMore:
+        if n.pragmaKind == CastP:
+          var inner = sub(n)
+          if inner.substructureKind == PragmasU:
+            inner = sub(inner)
+            while inner.hasMore:
+              if inner.pragmaKind == NoSideEffectP: result = true
+              skip inner
+        skip n
+
+proc boundCalleeHasSideEffect(c: var Context; callee: Cursor): bool =
+  ## A call in a generic body whose callee sem already bound to a routine or
+  ## to a parameter of routine type: its effect does not depend on the type
+  ## parameters. Late-bound callees (identifiers, locals) and templates, which
+  ## are expanded per instance, are left to the instances.
+  result = false
+  if callee.kind == Symbol:
+    let k = c.typeCache.fetchSymKind(callee.symId)
+    if k in {ProcY, FuncY, IteratorY, ConverterY, MethodY, ParamY}:
+      let tt = getType(c.typeCache, callee)
+      let fnType = skipProcTypeToParams(tt)
+      if fnType.isParamsTag:
+        var pragmas = fnType
+        skip pragmas # params
+        skip pragmas # return type
+        result = calleeEffect(tt.skipModifier, pragmas) == HasSideEffect
+
+proc noteLocal(c: var Context; local: Local) =
+  ## A let/var/const local of a routine that nothing references is an error,
+  ## reported when the routine is done (`reportUnusedLocals`). Exempt: a
+  ## `(used)` local -- marked so, or declared by a template or macro
+  ## expansion -- `_`, a compiler temporary, a `for` variable and the locals
+  ## of a generic instance, which is checked as its generic.
+  let name = local.name.symId
+  c.typeCache.registerLocal(name, local.kind, local.typ, local.val)
+  if c.r.inRoutine and local.kind in {LetY, VarY, ConstY, CursorY} and
+      not c.inLoopVars and c.inferredOwner == NoSymId and
+      not hasPragma(local.pragmas, UsedP):
+    let basename = pool.symBasename(name)
+    if basename.len > 0 and basename != "_" and basename[0] != '`':
+      c.r.mustBeUsed.add (name, local.name.info)
+      if c.lookedUp.contains(name): c.typeCache.markUsed(name)
+
+proc reportUnusedLocals(c: var Context; bodyStart: int) =
+  ## Appends the errors for the unused locals to the routine body that starts
+  ## at `bodyStart`.
+  var reopened = false
+  for (name, info) in c.r.mustBeUsed:
+    if c.typeCache.getLocalInfo(name).used == 0:
+      if not reopened:
+        c.dest.reopenLastTree bodyStart
+        reopened = true
+      buildLocalErr c.dest, info, "'" & pool.symBasename(name) &
+        "' is declared but not used; mark it `{.used.}` if that is intended"
+  if reopened: c.dest.addParRi()
+
+proc trGenericBody(c: var Context; n: var Cursor) =
+  ## Copies the body of a generic routine. It notes its locals and what they
+  ## reference: the instances are checked in full, but an unused local is
+  ## reported once, at the generic. For a `.noSideEffect` routine it reports
+  ## what violates `.noSideEffect` independently of the type parameters:
+  ## calls of bound side-effecting routines and uses of global variables, so
+  ## that the error does not depend on the generic being instantiated.
+  let noSideEffect = IsNoSideEffect in c.r.props
+  case n.kind
+  of Symbol:
+    c.typeCache.markUsed(n.symId)
+    if noSideEffect and c.typeCache.fetchSymKind(n.symId) in {GvarY, TvarY}:
+      buildLocalErr c.dest, n.info, "use of global/thread-local variable '" & asNimCode(n) & "' in .noSideEffect context"
+      inc n
+    else:
+      takeTree c.dest, n
+  of TagLit:
+    if isDeclarative(n) or n.symKind in RoutineKinds or
+        (noSideEffect and n.stmtKind == PragmaxS and castsNoSideEffect(n)):
+      takeTree c.dest, n
+    elif noSideEffect and n.exprKind in CallKinds and
+        boundCalleeHasSideEffect(c, n.childCursor):
+      buildLocalErr c.dest, n.info, "cannot call a routine with side effects from a `.noSideEffect` context"
+      skip n
+    else:
+      if n.symKind in {LetY, VarY, ConstY, CursorY} and n.childCursor.isSymbolDef:
+        noteLocal c, asLocal(n)
+      let outerLoopVars = c.inLoopVars
+      if n.substructureKind in {UnpackflatU, UnpacktupU}: c.inLoopVars = true
+      takeInto c.dest, n:
+        while n.hasMore:
+          trGenericBody c, n
+      c.inLoopVars = outerLoopVars
+  else:
+    takeTree c.dest, n
+
+# ── `{.linearObligation(x, i, "reason").}` ──────────────────────────────────
+# From the obligation to the end of its statement list, `x` may only be
+# written element-wise, at `x[i]` or `x[i ± const]` with one offset, through
+# built-in indexing or a `system.linear` accessor; and once it is written,
+# no other element of it may be read. A code generator (the `std/parfor`
+# plugin) emits it for what only this pass knows: which arguments a call
+# takes by `var`, which calls return a location, which accessors are linear.
+
+type
+  ElemUse = object
+    info: NifLineInfo
+    off: int    ## the element is `x[i + off]`
+    write: bool
+  ObligationCheck = object
+    root, index: SymId
+    uses: seq[ElemUse]          ## the elements of `root` at a fine index
+    reads: seq[NifLineInfo]     ## the other reads of `root`
+    errors: seq[(NifLineInfo, string)]
+
+proc hasLinearPragma(pragmas: Cursor): bool =
+  ## Does the routine's pragma list carry `system.linear`, a custom pragma
+  ## that sem keeps as `(pragma linear.0.sys…)`? A `linear` of another
+  ## module is not it.
+  const LinearName = "linear.0." & SystemModuleSuffix
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var p = pragmas.childCursor
+    while p.hasMore and not result:
+      if p.pragmaKind == PragmaP:
+        let s = p.childCursor
+        result = s.isSymbol and pool.syms[s.symId] == LinearName
+      skip p
+
+proc indexOffset(n: Cursor; index: SymId; off: var int): bool =
+  ## Is `n` `i`, `i + c`, `c + i` or `i - c`, with `c` an integer literal?
+  result = false
+  if n.isSymbol:
+    if n.symId == index:
+      off = 0
+      result = true
+  elif n.exprKind in {AddX, SubX}:
+    var a = n.childCursor
+    skip a # the type
+    var b = a
+    skip b
+    if a.isSymbol and a.symId == index and b.kind == IntLit:
+      off = int(b.intVal)
+      if n.exprKind == SubX: off = -off
+      result = true
+    elif n.exprKind == AddX and b.isSymbol and b.symId == index and a.kind == IntLit:
+      off = int(a.intVal)
+      result = true
+
+proc elementUse(o: var ObligationCheck; info: NifLineInfo; idx: Cursor; write: bool) =
+  var off = 0
+  if indexOffset(idx, o.index, off):
+    o.uses.add ElemUse(info: info, off: off, write: write)
+  elif write:
+    o.errors.add (info, "cannot mutate `" & pool.symBasename(o.root) &
+      "` at an index other than the loop index plus or minus a constant")
+  else:
+    o.reads.add info
+
+proc checkObligation(c: var Context; o: var ObligationCheck; n: var Cursor; write: bool) =
+  ## Walks `n`, a location that is mutated when `write` holds.
+  template rest() =
+    while n.hasMore: checkObligation(c, o, n, false)
+  case n.kind
+  of Symbol:
+    if n.symId == o.root:
+      if write:
+        o.errors.add (n.info, "cannot mutate `" & pool.symBasename(o.root) &
+          "` other than element-wise, through built-in indexing or a `.linear` accessor")
+      else:
+        o.reads.add n.info
+    inc n
+  of TagLit:
+    if isDeclarative(n):
+      skip n
+    elif n.symKind in RoutineKinds and isGeneric(asRoutine(n)):
+      skip n # not instantiated, not checked
+    elif n.exprKind in {ArratX, AtX}:
+      n.into:
+        if n.isSymbol and n.symId == o.root:
+          let info = n.info
+          inc n
+          elementUse(o, info, n, write)
+        else:
+          checkObligation(c, o, n, write)
+        rest()
+    elif n.exprKind in {DotX, TupatX, ParX}:
+      n.into:
+        checkObligation(c, o, n, write)
+        rest()
+    elif n.exprKind in {DconvX, HconvX, ConvX, CastX}:
+      n.into:
+        skip n # the type
+        checkObligation(c, o, n, write)
+        rest()
+    elif n.stmtKind == AsgnS:
+      n.into:
+        checkObligation(c, o, n, true)
+        rest()
+    elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
+      n.into:
+        skip n # the type
+        checkObligation(c, o, n, true)
+        rest()
+    elif n.exprKind in CallKinds:
+      var fnType = skipProcTypeToParams(getType(c.typeCache, n.childCursor))
+      if not fnType.isParamsTag:
+        n.into: rest()
+        return
+      var after = fnType
+      skip after # the parameters
+      # a view result, `toOpenArray(x)`, is written through its first argument
+      let returnsLocation = after.typeKind in {MutT, LentT} or isViewType(after)
+      skip after # the return type
+      let linear = hasLinearPragma(after)
+      inc fnType
+      n.into:
+        checkObligation(c, o, n, false) # the `fn`
+        var first = true
+        while n.hasMore:
+          let previousFormalParam = fnType
+          let pk = if fnType.hasMore: takeLocal(fnType, SkipFinalParRi).typ.typeKind
+                   else: NoType
+          if pk == VarargsT:
+            fnType = previousFormalParam # do not advance the formal parameter
+          let w = pk in {MutT, OutT} or (first and write and returnsLocation)
+          if first and linear and n.isSymbol and n.symId == o.root:
+            # `x[k] = v` or `x[k]` of a `.linear` accessor: the element `x[k]`
+            let info = n.info
+            inc n
+            if n.hasMore:
+              elementUse(o, info, n, w)
+          else:
+            checkObligation(c, o, n, w)
+          first = false
+    else:
+      n.into: rest()
+  else:
+    inc n
+
+proc trObligation(c: var Context; n: var Cursor) =
+  ## `(pragmas (linearObligation X I STR?))`: checks the rest of the statement
+  ## list, then is dropped.
+  var p = n
+  inc p # (linearObligation
+  inc p
+  if p.isSymbol and c.typeCache.fetchSymKind(p.symId) in
+      {VarY, LetY, ParamY, ResultY, CursorY, GvarY, GletY, TvarY, TletY}:
+    var o = ObligationCheck(root: p.symId)
+    inc p
+    if p.isSymbol:
+      o.index = p.symId
+      inc p
+      let reason = if p.hasMore and p.kind == StrLit: pool.strings[p.strId]
+                   else: "is under a `linearObligation`"
+      var r = n
+      skip r
+      while r.hasMore:
+        checkObligation(c, o, r, false)
+      var written = false
+      var wOff = 0
+      for u in o.uses:
+        if u.write:
+          if not written:
+            written = true
+            wOff = u.off
+          elif u.off != wOff:
+            o.errors.add (u.info, "cannot mutate `" & pool.symBasename(o.root) &
+              "` at two different offsets of the loop index")
+      if written:
+        for u in o.uses:
+          if not u.write and u.off != wOff:
+            o.reads.add u.info
+        for info in o.reads:
+          o.errors.add (info, "cannot read `" & pool.symBasename(o.root) &
+            "` other than at the element that is written")
+      for e in o.errors:
+        buildLocalErr c.dest, e[0], e[1] & ": `" & pool.symBasename(o.root) &
+          "` " & reason
+  skip n
+
+proc isObligation(n: Cursor): bool =
+  result = false
+  if n.stmtKind == PragmasS:
+    let p = n.childCursor
+    result = p.hasMore and p.pragmaKind == LinearObligationP
+
 proc trProcDecl(c: var Context; n: var Cursor) =
   let decl = n
   c.typeCache.openScope(ProcScope)
   let props = if decl.stmtKind in {FuncS, IteratorS, ConverterS}: {IsNoSideEffect} else: {}
-  var r = CurrentRoutine(returnExpects: WantT, props: props)
+  var r = CurrentRoutine(returnExpects: WantT, props: props, inRoutine: true)
   swap c.r, r
+  let outerOwner = c.inferredOwner
   takeInto c.dest, n:
     let symId = n.symId
     var isGeneric = false
     for i in 0..<BodyPos:
       if i == TypevarsPos:
         isGeneric = n.substructureKind == TypevarsU
+        if n.typeKind == InvokeT and outerOwner == NoSymId:
+          c.inferredOwner = symId
         takeTree c.dest, n
       elif i == ParamsPos:
         c.typeCache.registerParams(symId, decl, n)
         var params = n
         inc params
         let firstParam = asLocal(params)
+        if c.inferredOwner == symId and isParamLike(firstParam.kind):
+          c.inferredOwnerParam = firstParam.typ
         if isParamLike(firstParam.kind):
           c.r.firstParam = firstParam.name.symId
-          c.r.firstParamKind = firstParam.typ.typeKind
+          # A generic body's borrows are checked in its instances.
+          c.r.firstParamIsCallers = not isGeneric and firstParamIsCallers(n)
         takeTree c.dest, n
-      elif i == ProcPragmasPos and not isGeneric:
-        trProcPragmas(c, n)
+      elif i == ProcPragmasPos:
+        if isGeneric:
+          genericPragmaProps(c, n)
+          takeTree c.dest, n
+        else:
+          trProcPragmas(c, n)
       elif i == ReturnTypePos:
         c.r.returnType = n
-        if n.typeKind in {MutT, OutT, LentT}:
+        # a `var`/`lent` view is the view itself, not a pointer to it (see
+        # `lengcgen.trType`), so its result is not taken by address
+        if n.typeKind == OutT or
+            (n.typeKind in {MutT, LentT} and not varIsTheView(n.childCursor)):
           c.r.returnExpects = WantVarTResult
+          c.r.resultIsLent = n.typeKind == LentT
         takeTree c.dest, n
       else:
         takeTree c.dest, n
 
+    let bodyStart = c.dest.len
     if isGeneric:
-      takeTree c.dest, n
+      trGenericBody c, n
     else:
       var body = n
-      let bodyStart = c.dest.len
       tr c, n, c.r.returnExpects
       if c.r.dangerousLocations.len > 0:
         # reopen the body `(stmts)` just emitted by `tr` to append the
@@ -637,6 +1085,9 @@ proc trProcDecl(c: var Context; n: var Cursor) =
         c.dest.reopenLastTree bodyStart
         checkForDangerousLocations c, body
         c.dest.addParRi()
+    if c.r.mustBeUsed.len > 0:
+      reportUnusedLocals c, bodyStart
+  c.inferredOwner = outerOwner
   swap c.r, r
   c.typeCache.closeScope()
 
@@ -724,7 +1175,7 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
       if pk in {MutT, LentT}:
         var elemType = param.typ
         inc elemType
-        if isViewType(elemType):
+        if varIsTheView(elemType):
           e = WantMutableT
         else:
           e = WantVarT
@@ -771,25 +1222,26 @@ proc trPragmaBlock(c: var Context; n: var Cursor) =
     var isCast = false
     var disableNoSideEffect = false
     takeInto c.dest, n: # pragmas
-      if n.pragmaKind == KeepOverflowFlagP:
-        c.dest.takeTree n # keepOverflowFlag
-      elif n.pragmaKind == CastP:
-        # Look at the inner pragma list of `(cast (pragmas X*))` to decide which
-        # routine props to suppress. Only `noSideEffect` clears `IsNoSideEffect`;
-        # other recognized cast pragmas (e.g. `uncheckedAssign`) are passed through
-        # without touching props.
-        isCast = true
-        var inner = n
-        inner = sub(inner) # past `cast`
-        if inner.substructureKind == PragmasU:
-          inner = sub(inner)
-          while inner.hasMore:
-            if inner.pragmaKind == NoSideEffectP:
-              disableNoSideEffect = true
-            skip inner
-        c.dest.takeTree n # cast pragma
-      else:
-        bug "unknown pragma block: " & toString(n, false)
+      while n.hasMore:
+        if n.pragmaKind == KeepOverflowFlagP:
+          c.dest.takeTree n # keepOverflowFlag
+        elif n.pragmaKind == CastP:
+          # Look at the inner pragma list of `(cast (pragmas X*))` to decide which
+          # routine props to suppress. Only `noSideEffect` clears `IsNoSideEffect`;
+          # other recognized cast pragmas (e.g. `uncheckedAssign`) are passed through
+          # without touching props.
+          isCast = true
+          var inner = n
+          inner = sub(inner) # past `cast`
+          if inner.substructureKind == PragmasU:
+            inner = sub(inner)
+            while inner.hasMore:
+              if inner.pragmaKind == NoSideEffectP:
+                disableNoSideEffect = true
+              skip inner
+          c.dest.takeTree n # cast pragma
+        else:
+          bug "unknown pragma block: " & toString(n, false)
     if isCast:
       let oldProps = c.r.props
       if disableNoSideEffect:
@@ -839,14 +1291,19 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
       skip n
       return
 
-  c.dest.addParLe(head.tagId, n.info) # (call)
+  # (call) at the `fn`'s position; a `fn` without one (a plugin's `bindSym`
+  # choice) leaves the call's own
+  c.dest.addParLe(head.tagId, if n.info.isValid: n.info else: info)
   tr c, n, WantT # `fn` part of the call
 
   var needHderef = false
   if retType.typeKind in {MutT, LentT}:
     if e in {WantT, WantForwarding}:
-      needHderef = true
+      needHderef = not varIsTheView(retType.childCursor)
       finishCallArgs()
+    elif retType.typeKind == LentT and wantWritable(c, e):
+      # a `lent` result is a read-only borrow, whatever the first argument is
+      bailCannotPassToVar()
     elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
       finishCallArgs()
     elif not dangerous:
@@ -877,8 +1334,25 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   else:
     c.dest.add callBuf
 
+proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
+  ## A view variable bound to a read-only view, such as the result of a
+  ## `.readonlyView` call or another such variable, must not be written
+  ## through (#3295). The property sticks to the variable: every write through
+  ## it is rejected at the end of the routine, wherever it is.
+  if isPlainView(expected):
+    if le.kind == SymbolDef or le.isSymbol:
+      # the walk sees through conversions, field accesses and a template's
+      # `(expr ...)`, as a write does (#3576)
+      let root = skipToRoot(c, ri)
+      if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
+          (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
+            (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
+        if not c.r.dangerousLocations.hasKey(le.symId):
+          c.r.dangerousLocations[le.symId] = ri.info
+
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =
+  readonlyViewBinding c, le, ri, expected
   if ri.exprKind in CallKinds:
     var dangerous = false
     trCall c, ri, e, dangerous
@@ -897,7 +1371,8 @@ proc trIncDec(c: var Context; n: var Cursor) =
     takeTree c.dest, n # the type
     if checkPointerMutation(c, n):
       skip n # the error stands in for the location
-    elif borrowsFromReadonly(c, n):
+    elif n.exprKind in {HconvX, ConvX, CastX} or borrowsFromReadonly(c, n):
+      # a conversion to another type is a value, as for a `var` argument
       cannotPassToVar c.dest, n.info, n
       skip n
     else:
@@ -923,7 +1398,9 @@ proc trAsgn(c: var Context; n: var Cursor) =
           skip n
       else:
         tr c, n, e
-        if n.exprKind == TupconstrX:
+        if varViewFromReadonly(c, n):
+          err = InvalidBorrow
+        elif n.exprKind == TupconstrX:
           if checkTupleConstrBorrowing(c, n) != Valid:
             # already emitted an error:
             errAlreadyEmitted = true
@@ -972,13 +1449,13 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   if k in {MutT, OutT, LentT}:
     if e.wantMutable:
       # Consider `fvar(returnsVar(someLet))`: We must not allow this.
-      if borrowsFromReadonly(c, n):
+      if wantWritable(c, e) and borrowsFromReadonly(c, n):
         cannotPassToVar c.dest, n.info, n
         skip n
       else:
         trSonsLocation c, n, WantT
     else:
-      if (k in {MutT, LentT} and not isViewType(typ.childCursor)) or k == OutT:
+      if (k in {MutT, LentT} and not varIsTheView(typ.childCursor)) or k == OutT:
         if endsWithOpenHderef(c.dest):
           trSonsLocation c, n, WantT
         else:
@@ -1008,8 +1485,26 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   else:
     trSonsLocation c, n, WantT
 
+proc trRoutineGlobalInit(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
+                         typ: Cursor) =
+  ## A routine's `.global`/`.threadvar` is initialized once, before the
+  ## module's toplevel statements (`xelim.trLocal`): its initializer is module
+  ## level code, which no `try` of the routine encloses and no error can leave
+  ## through the routine.
+  var tries: seq[TryFrame] = @[]
+  var armRaises: seq[seq[RaisedType]] = @[]
+  var raisesType = default(Cursor)
+  swap c.r.tries, tries
+  swap c.r.armRaises, armRaises
+  swap c.r.raisesType, raisesType
+  trAsgnRhs c, le, ri, e, typ
+  swap c.r.tries, tries
+  swap c.r.armRaises, armRaises
+  swap c.r.raisesType, raisesType
+
 proc trLocal(c: var Context; n: var Cursor) =
   let kind = n.symKind
+  let local = asLocal(n)
   takeInto c.dest, n:
     let name = n
     if kind == ResultY:
@@ -1018,14 +1513,17 @@ proc trLocal(c: var Context; n: var Cursor) =
       takeTree c.dest, n
     let typ = n
     takeTree c.dest, n
-    c.typeCache.registerLocal(name.symId, kind, typ, n)
+    noteLocal c, local
     if kind == PatternvarY:
       c.dest.addParLe(HaddrX, n.info)
       tr c, n, WantT
       c.dest.addParRi()
     else:
       let e = if typ.typeKind in {OutT, MutT, LentT}: WantVarT else: WantT
-      trAsgnRhs c, name, n, e, typ
+      if c.r.inRoutine and kind in {GvarY, GletY, TvarY, TletY}:
+        trRoutineGlobalInit c, name, n, e, typ
+      else:
+        trAsgnRhs c, name, n, e, typ
     when defined(debugSigmatch):
       if n.hasMore:
         let u = n.info
@@ -1042,7 +1540,7 @@ proc trStmtListExpr(c: var Context; n: var Cursor; outerE: Expects;
       else:
         tr c, n, WantT
 
-proc fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
+func fieldMode(k: TypeKind; outerE: Expects): Expects {.inline.} =
   if k in {MutT, OutT, LentT}:
     (if outerE == WantForwarding: WantVarTResult else: WantVarT)
   else:
@@ -1089,6 +1587,105 @@ proc trTupleConstr(c: var Context; n: var Cursor; outerE: Expects) =
           tr c, n, e, fieldType
       else:
         tr c, n, e, fieldType
+
+proc hookOf(c: var Context; op: AttachedOp; s: SymId): SymId =
+  result = NoSymId
+  if c.hooks[].hasKey(s):
+    result = c.hooks[].getOrQuit(s).a[op]
+  if result == NoSymId:
+    result = tryLoadHook(op, s)
+
+proc isErrorHook(c: var Context; fn: SymId): bool =
+  if fn in c.lifter.errorInstances:
+    result = true
+  else:
+    let res = tryLoadSym(fn)
+    result = res.status == LacksNothing and res.decl.symKind.isRoutine and
+      hasPragma(asRoutine(res.decl).pragmas, ErrorP)
+
+proc collectCopyHooks(c: var Context; op: AttachedOp; t: Cursor;
+                      hooks: var seq[SymId]; copiesOwned: var bool;
+                      visited: var HashSet[SymId]) =
+  ## The hooks a copy of type `t` runs: `t`'s own `=dup`/`=copy` (its
+  ## sibling when it has only one) or, for a type whose hooks the lifter
+  ## derives, the ones of its fields and elements.
+  var t = t
+  while t.typeKind in {MutT, LentT, SinkT, OutT}: t = t.childCursor
+  if t.isSymbol:
+    let s = t.symId
+    if s in visited: return
+    visited.incl s
+    let sibling = if op == attachedDup: attachedCopy else: attachedDup
+    var hook = hookOf(c, op, s)
+    if hook == NoSymId: hook = hookOf(c, sibling, s)
+    if hook != NoSymId:
+      hooks.add hook
+    elif pool.sym(s).module == c.thisModule:
+      # another module's type without hooks is trivial: its module forged
+      # the ones it needs. Only this module's types may not have them yet.
+      let d = tryLoadSym(s)
+      if d.status == LacksNothing and d.decl.symKind == TypeY:
+        let decl = asTypeDecl(d.decl)
+        if decl.typevars.substructureKind != TypevarsU:
+          collectCopyHooks(c, op, decl.body, hooks, copiesOwned, visited)
+    return
+  case t.typeKind
+  of ObjectT:
+    var n = sub(t) # bounds the walk to the object body
+    if not n.isDotToken:
+      collectCopyHooks(c, op, n, hooks, copiesOwned, visited) # the base type
+    skip n
+    var iter = initObjFieldIter()
+    while nextField(iter, n):
+      let field = takeLocal(n, SkipFinalParRi)
+      # a `.cursor` field is bit-copied by the derived hooks:
+      if field.kind in {FldY, GfldY} and not hasPragma(field.pragmas, CursorP):
+        collectCopyHooks(c, op, field.typ, hooks, copiesOwned, visited)
+  of TupleT:
+    var n = sub(t)
+    while n.hasMore:
+      collectCopyHooks(c, op, getTupleFieldType(n), hooks, copiesOwned, visited)
+      skip n
+  of ArrayT, DistinctT:
+    collectCopyHooks(c, op, t.childCursor, hooks, copiesOwned, visited)
+  of OwnedT:
+    copiesOwned = true
+  else:
+    discard
+
+proc markErrorInstance(c: var Context) =
+  ## The generic instance being translated copies a value that cannot be
+  ## copied. A type's `=copy` is unavailable when its `=dup` is and the other
+  ## way round, as for the lifter's hooks: seq's `=copy` only calls
+  ## `copyImpl`, it is `.error` because seq's `=dup` is.
+  let fn = c.inferredOwner
+  c.lifter.errorInstances.incl fn
+  var t = c.inferredOwnerParam
+  if t.typeKind == MutT: t = t.childCursor
+  if t.isSymbol:
+    let dup = hookOf(c, attachedDup, t.symId)
+    let copy = hookOf(c, attachedCopy, t.symId)
+    if fn == dup and copy != NoSymId:
+      c.lifter.errorInstances.incl copy
+    elif fn == copy and dup != NoSymId:
+      c.lifter.errorInstances.incl dup
+
+proc noteCopy(c: var Context; op: AttachedOp; n: Cursor) =
+  ## `n` is `(dup x)` or `(copy a b)` in a generic instance: when the copy
+  ## runs an `.error` hook, the instance is `.error`. The instances of the
+  ## hooks of `x`'s type come before this one, sem instantiates a type's
+  ## arguments first.
+  let fn = c.inferredOwner
+  if fn == NoSymId or fn in c.lifter.errorInstances: return
+  let typ = getType(c.typeCache, n.childCursor)
+  var hooks: seq[SymId] = @[]
+  var copiesOwned = false
+  var visited = initHashSet[SymId]()
+  collectCopyHooks(c, op, typ, hooks, copiesOwned, visited)
+  var isError = copiesOwned
+  for h in hooks:
+    if not isError and isErrorHook(c, h): isError = true
+  if isError: markErrorInstance(c)
 
 proc trVarHook(c: var Context; n: var Cursor) =
   takeInto c.dest, n:
@@ -1193,7 +1790,7 @@ proc emitDispatcher(c: var Context; arms: seq[ExceptArm]; frame: TryFrame;
   ## In a `try` expression sem tags an arm that yields the value `(expr …)`;
   ## such an arm, and the dispatcher around it, stay `(expr …)` so that xelim
   ## assigns their value to the `try`'s temporary.
-  proc bodyTag(arm: ExceptArm): TagId =
+  func bodyTag(arm: ExceptArm): TagId =
     TagId(if arm.bodyStart.exprKind == ExprX: ExprTagId else: StmtsTagId)
   inc c.tmpCounter
   let errSym = pool.symId("`err." & $c.tmpCounter)
@@ -1444,7 +2041,7 @@ proc loopContainerIsReadonly(c: var Context; n: Cursor): bool =
   ## covers both kinds of `let`, and the helper cannot simply count a `lent`
   ## binding as read-only: `trLocation` asks it too when a `lent` result
   ## forwards a borrow (`yield k` in `sets.items`).
-  let root = skipToRoot(n)
+  let root = skipToRoot(c, n)
   result = borrowsFromReadonly(c, n) or borrowsFromReadonly(c, n, allowLet=true) or
     (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
 
@@ -1455,7 +2052,9 @@ proc trForHelper(c: var Context; n: var Cursor; dangerous: seq[SymId]) =
         for s in dangerous:
           c.r.dangerousLocations[s] = n.info
     tr c, n, WantT # iterator call
+    c.inLoopVars = true
     trSons c, n, WantT # decls
+    c.inLoopVars = false
     trSons c, n, WantT # loop body
 
 proc collectDangerousLoopVars(nn: var Cursor; dangerous: var seq[SymId]) =
@@ -1762,24 +2361,17 @@ proc trStringConcatChain(c: var Context; n: var Cursor) =
   c.dest.addSymUse s, info
   c.dest.addParRi()
 
-const
-  ValueExprs = {InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX, NotX, NegX,
-    SizeofX, AlignofX, OffsetofX, AconstrX, BracketX, CurlyX, SetconstrX,
-    AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
-    EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
-    LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
-    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX}
-    ## Expressions that produce a value, never a location: they cannot be
-    ## passed to a `var`/`out` parameter.
-
 proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cursor)) =
   case n.kind
   of Symbol:
+    c.typeCache.markUsed(n.symId)
     # Closures are now implemented
     let localInfo = c.typeCache.getLocalInfo(n.symId)
     if localInfo.crossedProc > 0 and localInfo.kind in {VarY, LetY, ParamY, ResultY} and
         IsClosure notin c.r.props:
-      buildLocalErr c.dest, n.info, "cannot access local variable `" & asNimCode(n) & "` from another routine; mark the proc with `.closure`"
+      # The symbol stays in the `(err …)`: the lowering still asks for its
+      # type (`b.f(a)` in a `yield` needs the call's type for a temporary).
+      buildLocalErr c.dest, n.info, "cannot access local variable `" & asNimCode(n) & "` from another routine; mark the proc with `.closure`", n
       skip n
       return
 
@@ -1866,8 +2458,10 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
     of EmoveX:
       trSons c, n, WantT, expected
     of CopyX, WasmovedX, SinkhX, TraceX:
+      if n.exprKind == CopyX: noteCopy(c, attachedCopy, n)
       trVarHook c, n
     of DupX, DestroyX:
+      if n.exprKind == DupX: noteCopy(c, attachedDup, n)
       trSons c, n, WantT
     of HconvX, ConvX, CastX:
       if e.wantMutable:
@@ -1954,8 +2548,22 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         c.typeCache.openScope()
         trSons c, n, WantT
         c.typeCache.closeScope()
+      of DiscardS:
+        # A discarded `var T`/`lent T` call result is a reference that is
+        # dropped, not a value that is read: dereferencing it would make later
+        # phases copy the referenced location.
+        takeInto c.dest, n:
+          while n.hasMore:
+            tr c, n, (if n.exprKind in CallKinds: WantTButSkipDeref else: WantT)
       of TypeS:
         trType c, n
+      of PragmasS:
+        if isObligation(n):
+          trObligation c, n
+        elif isDeclarative(n):
+          takeTree c.dest, n
+        else:
+          trSons c, n, WantT
       else:
         if isDeclarative(n):
           takeTree c.dest, n
@@ -1966,8 +2574,46 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
     # classic model, a real ParRi scope-close: copy the token verbatim.
     takeTree c, n
 
+proc addErrorPragma(dest: var TokenBuf; n: var Cursor) =
+  ## Copies the routine at `n`, with `(error)` added to its pragmas.
+  takeInto dest, n:
+    for i in 0..<BodyPos:
+      if i == ProcPragmasPos:
+        let info = n.info
+        if n.isDotToken:
+          dest.addParLe PragmasU, info
+          inc n
+        else:
+          dest.addParLe(n.cursorTagId, info)
+          n.into:
+            while n.hasMore: dest.takeTree n
+        dest.addParLe(cast[TagId](uint32(ord(ErrorP))), info)
+        dest.addParRi()
+        dest.addParRi()
+      else:
+        dest.takeTree n
+    while n.hasMore: dest.takeTree n
+
+proc addErrorPragmas(c: var Context) =
+  ## Writes `(error)` into the pragmas of the generic instances found
+  ## `.error`: every module that calls one, through any type that names it in
+  ## a hook slot, reports the copy. The lifter marked its own hooks already.
+  if c.lifter.errorInstances.len == 0: return
+  var dest = createTokenBuf(c.dest.len + 8)
+  var n = beginRead(c.dest)
+  takeInto dest, n:
+    while n.hasMore:
+      if n.symKind.isRoutine and n.childCursor.isSymbolDef and
+          n.childCursor.symId in c.lifter.errorInstances and
+          not hasPragma(asRoutine(n).pragmas, ErrorP):
+        addErrorPragma(dest, n)
+      else:
+        dest.takeTree n
+  c.dest = ensureMove(dest)
+
 proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
                    classes: sink Classes;
+                   lookedUp: sink HashSet[SymId];
                    thisModuleSuffix: string; bits: int; cycles = false): TokenBuf =
   ## `cycles`: the runtime collects cycles (`NifConfig.cycles`).
   ## `hooks`: the frontend hooks the lifter consults. A `{.cyclic.}` group
@@ -1977,7 +2623,9 @@ proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
     r: CurrentRoutine(returnExpects: WantT, firstParam: NoSymId),
     dest: createTokenBuf(inputWidth + inputWidth div 4), # about 1.12x the input
     hooks: hooks,
+    thisModule: pool.strings.getOrIncl(thisModuleSuffix),
     classes: ensureMove(classes),
+    lookedUp: ensureMove(lookedUp),
     lifter: nil) # set below
   c.errorCodeType = createTokenBuf(1)
   c.errorCodeType.addSymUse pool.symId(ErrorCodeName), NoLineInfo
@@ -1999,4 +2647,5 @@ proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
   # because the latter may add error nodes.
   c.dest.addParRi()
   c.typeCache.closeScope()
+  addErrorPragmas c
   result = ensureMove(c.dest)

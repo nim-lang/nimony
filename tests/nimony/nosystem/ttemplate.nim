@@ -33,13 +33,13 @@ proc `+`*(x, y: int): int {.magic: "AddI".}
 
 template plus(x, y: int): int = x + y
 
-proc foo(x: int; y: string): int =
+func foo(x: int; y: string): int =
   var x = "abc"
   result = plus(4, plus(2, 89))
   x = "34"
 
-proc overloaded() =
-  let someInt = `+`(23, 90)
+func overloaded() =
+  let someInt {.used.} = `+`(23, 90)
   discard foo(34+56, "xyz")
 
 type uint* {.magic: UInt.}

@@ -57,7 +57,7 @@ type
     ## Walks the formal parameters of a call's callee in step with its actuals.
     formals: Cursor   ## the formals not consumed yet
     byRefFirst: bool  ## the next formal is the first one and the routine
-                      ## returns a view of it (`firstParamPassedByRef`)
+                      ## returns a location in it (`firstParamPassedByRef`)
 
 proc initArgWalker*(params: Cursor): ArgWalker =
   ## `params` is the `(params …)` of the callee's type. It is only peeked
@@ -80,8 +80,9 @@ proc nextArgRole*(w: var ArgWalker; ptrSize: int; cache: var SizeofCache): ArgRo
   ## parameter from that point on. So the rules live here once: a `varargs`
   ## formal serves every remaining actual and must not be advanced past; a
   ## closure's environment actual has no formal at all; the first parameter of
-  ## a routine returning a view of it arrives by reference; and the const-ref
-  ## question is asked before the compile-time one. What the two walkers *do*
+  ## a routine returning a location in it (`var T`, `lent T`, a view) arrives
+  ## by reference; and the const-ref question is asked before the
+  ## compile-time one. What the two walkers *do*
   ## with a role is where they are allowed to differ.
   if w.formals.hasMore:
     assert w.formals.isTagLit
@@ -149,7 +150,7 @@ proc trProcDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   c.sizeofCache = move(c2.sizeofCache)
   c.needsXelim = c2.needsXelim
 
-proc yieldsAddress(n: Cursor): bool =
+func yieldsAddress(n: Cursor): bool =
   ## Does this expression already evaluate to an address? Not the same question
   ## as "is its head an `addr`": `coro_transform`'s lifetime extension hands us
   ## `(expr (stmts (var tmp ...)) (haddr tmp))`, whose value is an address even
@@ -220,21 +221,16 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
 
 proc trPragmaBlock(c: var Context; dest: var TokenBuf; n: var Cursor) =
   n.into: # pragmax
-    let pragmasStart = n # pragmas
-    n = sub(n)
-    if n.pragmaKind == KeepOverflowFlagP:
-      skip n # keepOverflowFlag
-      n = pragmasStart; skip n # pragmas
-      let oldKeepOverflowFlag = c.keepOverflowFlag
-      c.keepOverflowFlag = true
-      tr(c, dest, n)
-      c.keepOverflowFlag = oldKeepOverflowFlag
-    elif n.pragmaKind == CastP:
-      skip n # cast pragma
-      n = pragmasStart; skip n # pragmas
-      tr(c, dest, n)
-    else:
-      bug "unknown pragma block: " & toString(n, false)
+    let oldKeepOverflowFlag = c.keepOverflowFlag
+    n.into: # pragmas
+      while n.hasMore:
+        if n.pragmaKind == KeepOverflowFlagP:
+          c.keepOverflowFlag = true
+        elif n.pragmaKind != CastP:
+          bug "unknown pragma block: " & toString(n, false)
+        skip n
+    tr(c, dest, n)
+    c.keepOverflowFlag = oldKeepOverflowFlag
 
 proc checkedArithOp(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let info = n.info
@@ -295,9 +291,11 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
     of PragmaxX:
       trPragmaBlock c, dest, n
     of AddX, SubX, MulX, DivX, ModX:
-      # `overflowFlag()` reports the last `+`, `-` or `*` (`doc/language.md`,
-      # "Signed overflow"): `div` and `mod` stay plain, as outside the block.
-      if c.keepOverflowFlag and ek in {AddX, SubX, MulX}:
+      # `overflowFlag()` reports the last signed `+`, `-` or `*`
+      # (`doc/language.md`, "Signed overflow"): `div`, `mod`, unsigned and
+      # float arithmetic stay plain, as outside the block.
+      if c.keepOverflowFlag and ek in {AddX, SubX, MulX} and
+          toTypeImpl(n.childCursor).typeKind == IntT:
         checkedArithOp c, dest, n
       else:
         copyInto dest, n:

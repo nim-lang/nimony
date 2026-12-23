@@ -41,14 +41,14 @@ type
     x: int
     s: string
 
-proc `=wasMoved`(x: var PairObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(p: PairObj) =
+func `=wasMoved`(x: var PairObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+proc `=destroy`(p: PairObj) {.sideEffect.} =
   inc destroyed
   `=destroy`(p.name)
   `=destroy`(p.other)
 
-proc `=wasMoved`(x: var TreeObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(t: TreeObj) =
+func `=wasMoved`(x: var TreeObj) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+proc `=destroy`(t: TreeObj) {.sideEffect.} =
   inc destroyed
   `=destroy`(t.kids)
   `=destroy`(t.parent)
@@ -79,7 +79,7 @@ proc closure(): int =
   result = 0
   var b = Box()
   var counter = 0
-  b.cb = proc (): int {.closure.} =
+  b.cb = func (): int {.closure.} =
     inc counter
     result = counter + (if b.cb != nil: 1 else: 0)
   result = b.cb()

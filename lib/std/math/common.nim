@@ -44,9 +44,9 @@ type
   FloatArithmetic* = concept of SignedArithmetic ## `SignedArithmetic` plus real division.
     func `/`(x, y: Self): Self
 
-  # Concepts for the individual transcendental functions below. They let generic
-  # code (e.g. `std/complex`) depend precisely on the operations it actually uses,
-  # rather than on a concrete float type.
+  # Concepts for the individual math functions. They let generic code
+  # (e.g. `std/complex`, `std/vectors`) depend precisely on the operations it
+  # actually uses, rather than on a concrete float type.
   HasSqrt* = concept ## Types that provide `sqrt`.
     func sqrt(x: Self): Self
   HasExp* = concept ## Types that provide `exp`.
@@ -61,6 +61,32 @@ type
     func hypot(x, y: Self): Self
   HasArctan2* = concept ## Types that provide `arctan2`.
     func arctan2(y, x: Self): Self
+  HasTrig* = concept ## Types that provide the trigonometric functions.
+    func cos(x: Self): Self
+    func sin(x: Self): Self
+    func sincos(x: Self): tuple[s, c: Self]
+    func tan(x: Self): Self
+    func arccos(x: Self): Self
+    func arcsin(x: Self): Self
+    func arctan2(y, x: Self): Self
+  HasFloor* = concept ## Types that provide `floor`.
+    func floor(x: Self): Self
+  HasCeil* = concept ## Types that provide `ceil`.
+    func ceil(x: Self): Self
+  HasRound* = concept ## Types that provide `round`.
+    func round(x: Self): Self
+  HasAbs* = concept ## Types that provide `abs`.
+    func abs(x: Self): Self
+  HasMin* = concept ## Types that provide `min`.
+    func min(x, y: Self): Self
+  HasMax* = concept ## Types that provide `max`.
+    func max(x, y: Self): Self
+  HasClamp* = concept ## Types that provide `clamp`.
+    func clamp(x, lo, hi: Self): Self
+  HasSign* = concept ## Types that provide `sgn`.
+    func sgn(x: Self): int
+  HasEq* = concept ## Types that provide `==`.
+    func `==`(x, y: Self): bool
 
   FloatClass* = enum ## Describes the class a floating point value belongs to.
                      ## This is the type that is returned by the

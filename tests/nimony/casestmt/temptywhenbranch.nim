@@ -20,7 +20,7 @@ proc handle(k: Kind) =
 handle(kA)
 handle(kB)
 
-proc describe(k: Kind): string =
+func describe(k: Kind): string =
   result = "none"
   case k
   of kA:

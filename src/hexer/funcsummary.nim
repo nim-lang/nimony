@@ -33,7 +33,9 @@
 import std / [assertions, tables]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
+import ".." / lib / intrinsics
 import ".." / lengc / [leng_model]
+from ".." / nimony / builtintypes import SystemModuleSuffix
 
 type
   ParamEffect* = object
@@ -58,6 +60,9 @@ type
     readsGlobal*: bool
     callsUnknown*: bool
     raises*: bool
+    emit*: bool          ## the body holds an `emit` naming a location, whose C
+                         ## text no pass models: the optimizer leaves the body
+                         ## as written and the inliner keeps it a call
     resultCls*: uint32   ## class the result joins; `== params.len` ⇒ own fresh class
     resultEscapes*: bool
     params*: seq[ParamEffect]
@@ -66,13 +71,13 @@ type
 
 # ---- queries used by the optimizer ----------------------------------------
 
-proc isReadOnly*(s: FunctionSummary): bool {.inline.} =
+func isReadOnly*(s: FunctionSummary): bool {.inline.} =
   if s.writesGlobal or s.callsUnknown: return false
   for p in s.params:
     if p.writes or p.slotWritten: return false
   result = true
 
-proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## Conservative: an out-of-range index (e.g. a varargs actual) or an unknown
   ## callee is assumed to write.
   ##
@@ -81,7 +86,10 @@ proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   ## handed — but a `(constref)` parameter stands for a by-value source
   ## parameter, and the only way to pass it onwards is another by-value
   ## parameter (again `(constref)`) or a copy. Nothing the body does, seen or
-  ## unseen, can turn it into a write. Note this says nothing about the
+  ## unseen, can turn it into a write. A `var T`/`lent T` result can hand a
+  ## location in it back (`firstParamPassedByRef`), but only the caller, which
+  ## owns that storage, writes through it, and that is the result's class
+  ## (`resultCls`), not this call's effect. Note this says nothing about the
   ## pointee: another argument may alias the same object and be written
   ## through, which is why every argument position is asked separately.
   if idx < 0 or idx >= s.params.len: return true
@@ -89,7 +97,7 @@ proc paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-proc paramDirectEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
+func paramDirectEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = idx >= 0 and idx < s.params.len and s.params[idx].escapes
 
@@ -121,10 +129,11 @@ type
     constRef: seq[bool]                ## per param (length nParams): carries
                                        ## `(constref)`. Not derived from the
                                        ## body — see `ParamEffect.constRef`.
-    writesGlobal, readsGlobal, callsUnknown, raises: bool
+    writesGlobal, readsGlobal, callsUnknown, raises, emit: bool
     calls: seq[CallFact]
+    copyMem: SymId                     ## `system.copyMem`, see `handleCopyMem`
 
-proc ufFind(u: var seq[int]; x: int): int =
+func ufFind(u: var seq[int]; x: int): int =
   var r = x
   while u[r] != r: r = u[r]
   var i = x
@@ -134,7 +143,7 @@ proc ufFind(u: var seq[int]; x: int): int =
     i = nxt
   result = r
 
-proc ufUnion(u: var seq[int]; a, b: int) =
+func ufUnion(u: var seq[int]; a, b: int) =
   if a < 0 or b < 0 or a >= u.len or b >= u.len: return
   let ra = ufFind(u, a)
   let rb = ufFind(u, b)
@@ -142,14 +151,14 @@ proc ufUnion(u: var seq[int]; a, b: int) =
     if ra < rb: u[rb] = ra      # keep the smaller index as the canonical root
     else: u[ra] = rb
 
-proc markReadElem(a: var ProcAnalysis; e: int) =
+func markReadElem(a: var ProcAnalysis; e: int) =
   if e < 0:
     a.readsGlobal = true        # reading a global / unknown graph
   elif e < a.nParams:
     a.reads[e] = true
   # e == nParams: reading this proc's result local, not a global
 
-proc markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
+func markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
   if e < 0:
     a.writesGlobal = true       # write through a global / unknown graph
   elif e == a.nParams:
@@ -158,11 +167,11 @@ proc markWriteElem(a: var ProcAnalysis; e: int; slot = false) =
     a.writes[e] = true
     if slot: a.slotW[e] = true
 
-proc markEscapeElem(a: var ProcAnalysis; e: int) =
+func markEscapeElem(a: var ProcAnalysis; e: int) =
   if e < 0: a.callsUnknown = true
   elif e <= a.nParams: a.escapes[e] = true
 
-proc firstChild(c: Cursor): Cursor {.inline.} =
+func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
@@ -284,7 +293,7 @@ proc isIdentityExpr(n: Cursor): bool =
   else:
     result = n.kind == Symbol
 
-proc isTrackedSym(a: ProcAnalysis; s: SymId): bool {.inline.} =
+func isTrackedSym(a: ProcAnalysis; s: SymId): bool {.inline.} =
   s != SymId(0) and (a.paramLookup.hasKey(s) or a.localRoots.hasKey(s))
 
 proc collectParamSyms(params: Cursor): seq[SymId] =
@@ -364,7 +373,7 @@ proc exprRoots(a: var ProcAnalysis; n: Cursor): seq[int] =
       skip r                 # type
       skip r                 # inheritance-depth intlit
       result = exprRoots(a, r)
-    of CallC:
+    of CallC, InstrC:
       # Conservative "select": without the callee's summary yet, a pointer
       # result may be one of the arguments. Value results (bool, int) still
       # get these roots, but `handleRet` / slot rebind refuse to *join classes*
@@ -383,7 +392,7 @@ proc exprRoots(a: var ProcAnalysis; n: Cursor): seq[int] =
 
 proc walkStmt(a: var ProcAnalysis; n: var Cursor)
 
-proc lastChildStart(n: Cursor): Cursor =
+func lastChildStart(n: Cursor): Cursor =
   ## Returns a cursor to the last child of the `(tag ...)` node `n`.
   result = n
   var c = n
@@ -471,7 +480,63 @@ proc handleRet(a: var ProcAnalysis; n: var Cursor) =
     walkStmt(a, rc)
   skip n
 
+proc walkPointerArg(a: var ProcAnalysis; arg: Cursor) =
+  ## Walk an argument whose address the callee is known not to retain: an
+  ## `(addr X)` there is no escape of X, but X's own subexpressions still are
+  ## walked for nested calls and addresses.
+  var c = arg
+  if c.isTagLit and c.exprKind in AddrKinds:
+    c = c.childCursor
+  walkStmt(a, c)
+
+proc copyMemSide(a: var ProcAnalysis; arg: Cursor; write: bool): seq[int] =
+  result = exprRoots(a, arg)
+  if result.len == 0 and not isTrackedSym(a, baseSymOf(arg)):
+    # A computed / untracked address, as in `handleAssign`.
+    if write: a.writesGlobal = true
+    else: a.readsGlobal = true
+  for r in result:
+    if write: markWriteElem(a, r)
+    else: markReadElem(a, r)
+  walkPointerArg(a, arg)
+
+proc handleCopyMem(a: var ProcAnalysis; n: var Cursor) =
+  ## `copyMem(dest, src, size)` is `dest[] = src[]` for `size` bytes: it
+  ## writes dest's graph, reads src's and retains neither. `xelim` emits it
+  ## for every int<->float `cast` on the C backend (`copyMem(addr dst, addr
+  ## src, sizeof T)`), so taking it as an unknown foreign call would make any
+  ## proc with such a value pun `callsUnknown` and let its operand escape.
+  ## The copied bytes may be a pointer, so the two sides share a class.
+  var c = n
+  c = sub(c)  # throwaway copy; no leaveScope needed
+  skip c                                       # callee
+  let dst = copyMemSide(a, c, write = true)
+  skip c
+  let src = copyMemSide(a, c, write = false)
+  skip c
+  for d in dst:
+    for s in src: ufUnion(a.uf, d, s)
+  while c.hasMore:                             # size
+    var sc = c
+    walkStmt(a, sc)
+    skip c
+  skip n
+
+proc isCopyMemCall(a: ProcAnalysis; n: Cursor): bool =
+  if a.copyMem == SymId(0): return false
+  var c = n
+  c = sub(c)  # throwaway copy; no leaveScope needed
+  if c.kind != Symbol or c.symId != a.copyMem: return false
+  result = true
+  for i in 0 ..< 3:                            # callee, dest, src
+    if not c.hasMore: return false
+    skip c
+  result = c.hasMore                           # size
+
 proc handleCall(a: var ProcAnalysis; n: var Cursor) =
+  if isCopyMemCall(a, n):
+    handleCopyMem(a, n)
+    return
   var c = n
   c = sub(c)  # throwaway copy; no leaveScope needed
   let calleeStart = c
@@ -512,11 +577,20 @@ proc walkStmt(a: var ProcAnalysis; n: var Cursor) =
     handleAssign(a, n)
   of RetS:
     handleRet(a, n)
-  of CallS:
+  of CallS, InstrS:
     handleCall(a, n)
   of RaiseS:
     a.raises = true
     n.loopInto:
+      walkStmt(a, n)
+  of EmitS:
+    # The C text may write, or take the address of, every location it names.
+    n.loopInto:
+      if n.kind != StrLit:
+        a.emit = true
+        for r in exprRoots(a, n):
+          markWriteElem(a, r)
+          markEscapeElem(a, r)
       walkStmt(a, n)
   else:
     if n.exprKind in AddrKinds:
@@ -528,7 +602,7 @@ proc walkStmt(a: var ProcAnalysis; n: var Cursor) =
     n.loopInto:
       walkStmt(a, n)
 
-proc markAllUnknown(a: var ProcAnalysis) =
+func markAllUnknown(a: var ProcAnalysis) =
   a.callsUnknown = true
   a.writesGlobal = true
   a.readsGlobal = true
@@ -540,22 +614,43 @@ proc markAllUnknown(a: var ProcAnalysis) =
 
 proc isExternProc(pragmas: Cursor): bool =
   ## A proc whose implementation lives outside the NIF world: `importc` /
-  ## `importcpp` / `importjs`. Its body is `(stmts .)` — an empty body, not an effect-free
-  ## one, so walking it would "prove" that `time(addr x)` neither writes
-  ## through nor escapes its argument and copyprop would then keep believing
-  ## `x`'s pre-call value. There is nothing to analyse; say so.
+  ## `importcpp` / `importjs` / `dynlib` / `assembler` / `instruction` /
+  ## `intrinsic`. Its body is empty or machine code, not an effect-free Nim
+  ## body — there is nothing to analyse; say so.
   if not pragmas.isTagLit: return false
   var p = pragmas
   result = false
   p.loopInto:
-    if p.isTagLit and p.pragmaKind in {ImportcP, ImportcppP, ImportjsP}: return true
+    if p.isTagLit and p.pragmaKind in {ImportcP, ImportcppP, ImportjsP,
+                                       DynlibP, AssemblerP,
+                                       InstructionP, IntrinsicP}:
+      result = true
+    skip p
+
+proc isPureIntrinsicProc(pragmas: Cursor): bool =
+  ## True when `pragmas` names a target instruction or portable intrinsic whose
+  ## row in `lib/intrinsics` carries `efPure` (e.g. `Sqrt`, `Clz`, `Ctz`).
+  if not pragmas.isTagLit: return false
+  var p = pragmas
+  result = false
+  p.loopInto:
+    if p.isTagLit and p.pragmaKind in {InstructionP, IntrinsicP}:
+      let cls = if p.pragmaKind == InstructionP: icPinned else: icPortable
+      var a = p
+      a.into:
+        if a.hasMore and a.kind == StrLit:
+          let op = intrinsicOpByName(pool.strings[a.strId], cls)
+          if op != NoIntrinsicOp and efPure in IntrinsicRows[op].effects:
+            result = true
+        while a.hasMore: skip a
     skip p
 
 proc computeProcAnalysis(procDecl: Cursor): ProcAnalysis =
   var p = procDecl
   let d = takeProcDecl(p)
   let paramSyms = collectParamSyms(d.params)
-  result = ProcAnalysis(nParams: paramSyms.len)
+  result = ProcAnalysis(nParams: paramSyms.len,
+                        copyMem: pool.symId("copyMem.0." & SystemModuleSuffix))
   result.constRef = collectParamConstRef(d.params)
   result.uf = newSeq[int](paramSyms.len + 1)
   for i in 0 .. paramSyms.len: result.uf[i] = i
@@ -564,16 +659,18 @@ proc computeProcAnalysis(procDecl: Cursor): ProcAnalysis =
   result.slotW = newSeq[bool](paramSyms.len + 1)
   result.escapes = newSeq[bool](paramSyms.len + 1)
   for i, s in paramSyms: result.paramLookup[s] = i
-  if d.body.isTagLit and not isExternProc(d.pragmas):
+  if isPureIntrinsicProc(d.pragmas):
+    discard
+  elif d.body.isTagLit and not isExternProc(d.pragmas):
     var body = d.body
     walkStmt(result, body)
   else:
     markAllUnknown result
 
-proc finalizeSummary(a: var ProcAnalysis): FunctionSummary =
+func finalizeSummary(a: var ProcAnalysis): FunctionSummary =
   result = FunctionSummary(
     writesGlobal: a.writesGlobal, readsGlobal: a.readsGlobal,
-    callsUnknown: a.callsUnknown, raises: a.raises)
+    callsUnknown: a.callsUnknown, raises: a.raises, emit: a.emit)
   result.params = newSeq[ParamEffect](a.nParams)
   for i in 0 ..< a.nParams:
     result.params[i] = ParamEffect(
@@ -609,11 +706,15 @@ proc applyCallee(a: var ProcAnalysis; call: CallFact; callee: FunctionSummary) =
     # Union caller actuals the callee placed in one class (identity aliases
     # only — the callee no longer merges classes on field store/load).
     for r in roots:
-      if r < 0: continue
-      if byCls.hasKey(pe.cls): ufUnion(a.uf, byCls.getOrQuit(pe.cls), r)
-      else: byCls[pe.cls] = r
+      if r >= 0:
+        if byCls.hasKey(pe.cls): ufUnion(a.uf, byCls.getOrQuit(pe.cls), r)
+        else: byCls[pe.cls] = r
+  for k in callee.params.len ..< call.argRoots.len:
+    for r in call.argRoots[k]:
+      markWriteElem(a, r)
+      markEscapeElem(a, r)
 
-proc applyExternalCall(a: var ProcAnalysis; call: CallFact) =
+func applyExternalCall(a: var ProcAnalysis; call: CallFact) =
   a.callsUnknown = true
   for roots in call.argRoots:
     for r in roots:
@@ -705,6 +806,7 @@ proc readSummary(n: var Cursor; outSummary: var FunctionSummary): bool =
         of "readGlobal": outSummary.readsGlobal = true; inc n
         of "callsUnknown": outSummary.callsUnknown = true; inc n
         of "raises": outSummary.raises = true; inc n
+        of "emit": outSummary.emit = true; inc n
         of "resultEscapes": outSummary.resultEscapes = true; inc n
         of "result":
           inc n
@@ -746,6 +848,7 @@ proc collectFunctionSummaries*(buf: var TokenBuf): FunctionSummaryTable =
 
 proc addSummaryPragma(dest: var TokenBuf; summary: FunctionSummary; info: NifLineInfo) =
   dest.addParLe(TagId(SmryP), info)
+  if summary.emit: dest.addIdent "emit", info  # first: `inliner.emitsLocation`
   if summary.writesGlobal: dest.addIdent "writeGlobal", info
   if summary.readsGlobal: dest.addIdent "readGlobal", info
   if summary.callsUnknown: dest.addIdent "callsUnknown", info
@@ -963,6 +1066,46 @@ when isMainModule:
       "(asgn obj.0 (cast (ptr (i +32)) (add (u +64) (cast (u +64) x.0) 8)))")
     doAssert not s.writesGlobal
 
+  proc moduleSummaries(src: string): FunctionSummaryTable =
+    var buf = parseFromBuffer("(stmts " & src & ")", "M")
+    var analyses = collectProcAnalyses(buf)
+    result = resolveSummaries(analyses)
+
+  block float_bitcast_via_copymem_is_precise:
+    # xelim's C-backend lowering of `cast[uint64](x: float)`.
+    let t = moduleSummaries("""
+      (proc :f.0 (params (param :x.0 . (f +64))) (u +64) . (stmts
+        (var :result.0 . (u +64) .)
+        (var :xc.0 . (u +64) .)
+        (call copyMem.0.""" & SystemModuleSuffix & """ (addr xc.0) (addr x.0) (sizeof (u +64)))
+        (asgn result.0 xc.0)
+        (ret result.0)))""")
+    let s = t.getOrQuit(pool.symId("f.0"))
+    doAssert not s.callsUnknown
+    doAssert not s.writesGlobal
+    doAssert not s.readsGlobal
+    doAssert s.params[0].reads
+    doAssert not s.params[0].writes
+    doAssert not s.params[0].escapes
+    doAssert int(s.resultCls) == 1
+
+  block copymem_through_params:
+    let t = moduleSummaries("""
+      (proc :f.0 (params (param :d.0 . (ptr (i +64))) (param :s.0 . (ptr (i +64)))) . . (stmts
+        (call copyMem.0.""" & SystemModuleSuffix & """ d.0 s.0 8)))""")
+    let s = t.getOrQuit(pool.symId("f.0"))
+    doAssert not s.callsUnknown
+    doAssert s.params[0].writes and not s.params[0].escapes
+    doAssert s.params[1].reads and not s.params[1].writes
+    doAssert not s.params[1].escapes
+    doAssert s.params[0].cls == s.params[1].cls   # the bytes may be a pointer
+
+  block copymem_into_global_writes_global:
+    let t = moduleSummaries("""
+      (proc :f.0 (params (param :s.0 . (ptr (i +64)))) . . (stmts
+        (call copyMem.0.""" & SystemModuleSuffix & """ (addr g.0.other) s.0 8)))""")
+    doAssert t.getOrQuit(pool.symId("f.0")).writesGlobal
+
   block constref_param_outlives_callsUnknown:
     # `(constref)` marks a pointer standing for a by-value source parameter.
     # A call to a callee with no summary sets `callsUnknown`, which otherwise
@@ -983,5 +1126,18 @@ when isMainModule:
     doAssert paramMayWrite(s, 1)
     # Out-of-range stays conservative even with a marked param present.
     doAssert paramMayWrite(s, 2)
+
+  block instr_is_conservative_not_readonly:
+    let t = moduleSummaries("""
+      (proc :myClz.0 (params (param :x.0 . (u +64))) (i +64) (pragmas (intrinsic "Clz")) .)
+      (proc :fPure.0 (params (param :x.0 . (u +64))) (i +64) . (stmts
+        (ret (instr myClz.0 x.0))))
+      (proc :fMem.0 (params (param :p.0 . . . .)) . . (stmts
+        (instr zeroMemIns.0.mem p.0 8)))""")
+    let sp = t.getOrQuit(pool.symId("fPure.0"))
+    doAssert isReadOnly(sp)
+    let sm = t.getOrQuit(pool.symId("fMem.0"))
+    doAssert sm.callsUnknown
+    doAssert sm.params[0].writes
 
   echo "ok"

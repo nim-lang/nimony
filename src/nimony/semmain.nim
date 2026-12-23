@@ -16,7 +16,7 @@
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
-import std / [tables, sets, syncio, assertions, hashes]
+import std / [tables, sets, syncio, assertions, hashes, algorithm]
 from std/os import changeFileExt, getCurrentDir, isAbsolute, absolutePath, normalizedPath
 include ".." / lib / nifprelude
 include ".." / lib / compat2
@@ -26,7 +26,7 @@ import ".." / models / nifindex_tags
 import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptcache,
   reporters, nifconfig, xints, semdata, sembasics,
   semos, langmodes, derefs, vtables_frontend,
-  contracts_fir, exprexec, semimport, module_plugins, sem, templates
+  contracts_fir, exprexec, semimport, module_plugins, sem, templates, typeprops
 import ".." / finalir / finalir
 when not defined(nimony):
   import ".." / validator / phase_validator
@@ -67,24 +67,27 @@ proc buildIndexExports(c: var SemContext): TokenBuf =
         result.addIdent(s, NoLineInfo)
       result.addParRi()
 
-proc reexportedChecksums(c: var SemContext): seq[string] =
-  ## The interface checksums of the modules this one re-exports, in the
-  ## order `buildIndexExports` lists them. An importer of this module loads
-  ## their declarations without importing them itself, so its nimsem node
-  ## depends only on this module's `.s.idx.nif`: their interface has to be
-  ## part of ours, or a changed signature there leaves the importer's `.s.nif`
-  ## with the old one (doc/internals/ic.md). Transitive re-exports are covered
-  ## because each of these checksums covers its own module's re-exports.
+proc importedChecksums(c: var SemContext): seq[string] =
+  ## The interface checksums of every module this one imports, ordered by
+  ## suffix. An importer of this module reads more than its declarations: it
+  ## instantiates its generics and expands its inline procs, templates and
+  ## re-exports, and those reach into the modules imported here. Yet the
+  ## importer's nimsem node depends only on this module's `.s.idx.nif`, so
+  ## their interface has to be part of ours, or a changed declaration there
+  ## leaves the importer's `.s.nif` with the old one (doc/internals/ic.md).
+  ## Modules further down are covered because each checksum covers its own
+  ## module's imports. The other members of this module's import cycle are
+  ## left out: they are semchecked in the same node.
   result = @[]
-  if c.exports.len == 0: return
-  var suffixes = initTable[SymId, string]()
-  for suffix, sym in c.processedModules:
-    suffixes[sym] = suffix
-  for m, ex in c.exports:
-    if ex.kind == FromImport and ex.list.len == 0: continue
-    let suffix = suffixes.getOrDefault(m)
-    if suffix.len > 0:
-      result.add load(suffix).index.checksum
+  var cyclic = initHashSet[string]()
+  for (suffix, _) in c.deferredCyclicImports: cyclic.incl suffix
+  var suffixes: seq[string] = @[]
+  for suffix, _ in c.processedModules:
+    if suffix notin cyclic: suffixes.add suffix
+  sort suffixes
+  for suffix in suffixes:
+    let cs = load(suffix).index.checksum
+    if cs.len > 0: result.add cs
 
 proc writeNewDepsFile(c: var SemContext; outfile: string) =
   # Update .s.deps.nif file that doesn't contain modules imported under `when false:`
@@ -144,33 +147,69 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
   let depsFile = changeModuleExt(outfile, ".s.deps.nif")
   onRaiseQuit writeFile(deps, depsFile)
 
+proc copyWithoutMatchedForwardDecls(c: SemContext; dest: var TokenBuf; n: var Cursor) =
+  if n.isTagLit and n.symKind in RoutineKinds and childCursor(n).isSymbolDef and
+      childCursor(n).symId in c.matchedForwardDecls and
+      asRoutine(n, SkipInclBody).body.isDotToken:
+    skip n
+  elif n.isTagLit:
+    dest.addParLe(n.cursorTagId, n.info)
+    n.into:
+      while n.hasMore:
+        copyWithoutMatchedForwardDecls(c, dest, n)
+      dest.addParRi(n.endInfo)
+  else:
+    dest.takeTree n
+
 proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
-  ## Overwrite `(proc :sym ...)` subtrees with DotTokens for every symbol
-  ## in `c.matchedForwardDecls`. We can't splice during sem (positions
-  ## held by other unmatched forward decls would shift), so we do a
-  ## single in-place pass before serialisation. The DotTokens are valid
-  ## NIF stand-ins and `derefs.nim` strips them later in the pipeline.
+  ## Remove the bodyless declaration of every symbol in
+  ## `c.matchedForwardDecls` before the module is lowered: its implementation
+  ## declares the same symbol, and a later pass must see one declaration.
   if c.matchedForwardDecls.len == 0: return
-  var i = 0
-  while i < dest.len:
-    if readonlyCursorAt(dest, i).kind == TagLit and
-        childCursor(readonlyCursorAt(dest, i)).isSymbolDef and
-        childCursor(readonlyCursorAt(dest, i)).symId in c.matchedForwardDecls:
-      let info = readonlyCursorAt(dest, i).info
-      # Overwrite exactly the decl's subtree. `span` is jump-based under
-      # `-d:virtualParRi` (the subtree's ParRis are elided, so a raw
-      # nesting counter would run to the end of the buffer) and
-      # ParRi-walk based in classic mode.
-      let declSpan = subtreeWidth(readonlyCursorAt(dest, i))
-      for k in i ..< i + declSpan:
-        dest[k] = dotToken()
-      i += declSpan
+  var res = createTokenBuf(dest.len)
+  var n = beginRead(dest)
+  copyWithoutMatchedForwardDecls(c, res, n)
+  endRead(n)
+  dest = ensureMove res
+
+proc valuelessGlobalIsStartupCode(c: var SemContext): bool =
+  ## Whether a global of `c.valuelessGlobals` gets a `=wasMoved` call. Asked
+  ## when the module is checked: every hook of its types is registered by now.
+  result = false
+  var walk = HookWalk(kind: WasMovedHooks)
+  for sym in c.valuelessGlobals:
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or walk.needsHooks(c, asLocal(res.decl).typ): return true
+
+proc initProcSections(c: var SemContext; sections: var IndexSections) =
+  ## The module's init proc entry of its index (`InitProcInfo`). The init procs
+  ## to call are those of the imports, in import order, except that an import
+  ## without one stands for the list its own index forwards to. Every module of
+  ## a `{.cyclic.}` group keeps its init proc and is called directly: the
+  ## indexes of the other members do not exist yet when this one is written.
+  var cyclic = c.cycleGroup
+  for (suffix, _) in c.deferredCyclicImports: cyclic.incl suffix
+  var seen = initHashSet[string]()
+  for _, i in c.importedModules:
+    if i.fromPlugin.len == 0:
+      let suffix = moduleSuffix(i.path.toAbsolutePath, c.g.config)
+      var forwards = false
+      if suffix notin cyclic:
+        let idx = load(suffix).index
+        if idx.initInfo == InitForwards:
+          forwards = true
+          for target in idx.initCalls:
+            if not seen.containsOrIncl(target): sections.initCalls.add target
+      if not forwards and not seen.containsOrIncl(suffix):
+        sections.initCalls.add suffix
+  sections.initInfo =
+    if cyclic.len > 0 or c.hasStartupCode or valuelessGlobalIsStartupCode(c):
+      InitOwnProc
     else:
-      inc i
+      InitForwards
 
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
-  pruneMatchedForwardDecls(c, dest)
   # Insert `(import (kv suffix "path") …)` at the beginning of the (stmts ...)
   # so the hexer sees it before any executable code. The path is paired with
   # the suffix so downstream tools (dagon doc-gen) have the source location
@@ -201,32 +240,15 @@ proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
     dest.insert importBuf, tokenWidth(readonlyCursorAt(dest, 0))
     # a small module's `(stmts` is sealed; the insert cannot widen it itself:
     widenSealed dest, 0, importBuf.len
-  when defined(sealCheck):
-    for i in 0 ..< dest.len:
-      if dest[i].isTagLit and globalTags.tags[dest[i].tagId] == "aconstr":
-        for k in max(0,i-3) .. min(dest.len-1, i+12):
-          let tk = dest[k]
-          if tk.isTagLit:
-            echo "  [", k, "] TagLit ", globalTags.tags[tk.tagId], " jump=", uint32(tk) shr JumpShift
-          elif tk.kind in {Symbol, SymbolDef}:
-            echo "  [", k, "] ", tk.kind, " ", pool.symString(tk.symId)
-          else:
-            echo "  [", k, "] ", tk.kind
-        break
   onRaiseQuit writeFile(dest, outfile)
   let root = readonlyCursorAt(dest, 0).info
-  onRaiseQuit createIndex(outfile, root, true,
-    IndexSections(
-      converters: move c.converterIndexMap,
-      exportBuf: buildIndexExports(c),
-      reexportedChecksums: reexportedChecksums(c)))
+  var sections = IndexSections(
+    converters: move c.converterIndexMap,
+    exportBuf: buildIndexExports(c),
+    importedChecksums: importedChecksums(c))
+  initProcSections(c, sections)
+  onRaiseQuit createIndex(outfile, root, true, sections)
   writeNewDepsFile c, outfile
-
-proc dbgCheckSeals*(dest: TokenBuf; label: string) =
-  ## `-d:sealCheck` debugging aid: report inconsistent seals per phase.
-  when defined(sealCheck):
-    for r in checkSeals(dest):
-      echo "SEAL[", label, "] ", r
 
 proc phaseX(c: var SemContext; dest: var TokenBuf; n: Cursor; x: SemPhase) =
   assert n.stmtKind == StmtsS
@@ -361,8 +383,8 @@ proc instantiateMethodForType(c: var SemContext; dest: var TokenBuf; methodSym, 
     while typevars.hasMore:
       let name = takeLocal(typevars, SkipFinalParRi).name.symId
       if name notin inferred:
-        c.buildErr dest, res.decl.info, "cannot instantiate method " & pool.symString(methodSym) &
-          ", cannot infer generic parameter " & pool.symString(name)
+        c.buildErr dest, res.decl.info, "cannot instantiate method " & pool.symBasename(methodSym) &
+          ", cannot infer generic parameter " & pool.symBasename(name)
         return SymId(0)
       typeArgsBuf.addSubtree inferred.getOrQuit(name)
     let instance = requestRoutineInstance(c, methodSym, typeArgsBuf, inferred, res.decl.info)
@@ -509,7 +531,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
   ## add their own copies of the module.
   #echo "PHASE 1"
   var (buf1, moduleLineInfo) = phase1(c, dest, n0)
-  dbgCheckSeals(buf1, "phase1")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf1)
@@ -517,7 +538,6 @@ proc runPhases(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
       endRead(r)
   #echo "PHASE 2"
   var buf2 = phase2(c, buf1, moduleLineInfo)
-  dbgCheckSeals(buf2, "phase2")
   when defined(dumpPhases):
     block:
       var r = beginRead(buf2)
@@ -535,13 +555,26 @@ proc derefsOf(c: var SemContext; afterSem: sink TokenBuf): TokenBuf =
       syncio.writeFile("nimcache/dump." & c.thisModuleSuffix & ".beforederefs.nif", toString(r, false))
       endRead(r)
   var finalBuf = beginRead afterSem
-  result = injectDerefs(finalBuf, c.typeHooks, c.classes, c.thisModuleSuffix, c.g.config.bits,
-                        cycles = c.g.config.cycles)
+  result = injectDerefs(finalBuf, c.typeHooks, c.classes, move c.lookedUpLocals,
+                        c.thisModuleSuffix, c.g.config.bits, cycles = c.g.config.cycles)
   when defined(dumpPhases):
     block:
       var r = beginRead(result)
       syncio.writeFile("nimcache/dump." & c.thisModuleSuffix & ".afterderefs.nif", toString(r, false))
       endRead(r)
+
+proc checkForwardDeclsImplemented(c: var SemContext; dest: var TokenBuf) =
+  ## Every forward declaration needs an implementation in the same module.
+  ## Matching is by tokens (see `writtenSignature`), so a forward decl that
+  ## spells a type differently from its implementation ends up here too.
+  var missing: seq[(SymId, NifLineInfo)] = @[]
+  for fwd in c.forwardDecls:
+    if fwd.sym notin c.matchedForwardDecls:
+      missing.add (fwd.sym, fwd.info)
+  for (sym, info) in missing:
+    c.buildErr dest, info, "forward declaration of '" & pool.symBasename(sym) &
+      "' has no implementation; an implementation matches only if it spells " &
+      "the generic parameters, parameters and return type with the same tokens"
 
 proc checkDestroysHaveWasMoved(c: var SemContext; dest: var TokenBuf) =
   ## A written `=destroy` frees what `=wasMoved` must then forget, and the
@@ -571,44 +604,49 @@ proc checkDestroysHaveWasMoved(c: var SemContext; dest: var TokenBuf) =
     buildErr c, dest, info, "type '" & pool.symBasename(obj) &
       "' has a '=destroy' but no '=wasMoved'"
 
-proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
-  c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
+proc instantiateRequests(c: var SemContext; dest: var TokenBuf) =
+  ## A routine instance can use a type instance first, and a type instance
+  ## requests the instances of its hooks and methods: repeat until no
+  ## request is left, as a hook body can be the first to use a type.
+  var i = 0
+  while true:
+    instantiateGenerics c, dest
+    while i < c.typeInstDecls.len: # typing defaults can add instances
+      let val = c.typeInstDecls[i]
+      inc i
+      # its field defaults, if no construction typed them yet; the generic
+      # routines they need are instantiated in the next round
+      discard loadSymWithPhase(c, val, SemcheckBodies)
+      let s = fetchSym(c, val)
+      let res = declToCursor(c, dest, s)
+      if res.status == LacksNothing:
+        requestHookInstance(c, res.decl)
+        requestMethods(c, dest, val, res.decl)
+        dest.copyTree res.decl
+    dest.add c.pendingSumtypes
+    c.pendingSumtypes = createTokenBuf()
+    dest.add c.pendingObjInits
+    c.pendingObjInits = createTokenBuf()
+    if c.procRequests.len == 0: break
 
-  assert n0.stmtKind == StmtsS
-  let path = getFile(n0.info) # gets current module path, maybe there is a better way
-  addSelfModuleSym(c, path)
-
-  if {SkipSystem, IsSystem} * c.moduleFlags == {}:
-    let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
-    importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
-
-  runPhases(c, dest, n0)
-
+proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
+  ## Post-processing after phase3: generics, contracts, derefs.
   if c.expanded.len > 0:
     dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
     dest.add c.expanded
     dest.addParRi()
 
-  instantiateGenerics c, dest
-  var i = 0
-  while i < c.typeInstDecls.len: # typing defaults can add instances
-    let val = c.typeInstDecls[i]
-    inc i
-    # its field defaults, if no construction typed them yet; the generic
-    # routines they need are instantiated with the hooks below
-    discard loadSymWithPhase(c, val, SemcheckBodies)
-    let s = fetchSym(c, val)
-    let res = declToCursor(c, dest, s)
-    if res.status == LacksNothing:
-      requestHookInstance(c, res.decl)
-      requestMethods(c, dest, val, res.decl)
-      dest.copyTree res.decl
-  dest.add c.pendingSumtypes
-  dest.add c.pendingObjInits
-  instantiateGenericHooks c, dest
-  checkDestroysHaveWasMoved c, dest
+  # A plugin round follows: the plugin sees the module as written, and the
+  # next round, which semchecks what the plugin returns, generates the
+  # instances, hooks and synthesized declarations. Its `semcheckCore` takes
+  # over the queues `instantiateRequests` drains as they are; their requests
+  # point into `prog.mem`, not into `dest`. Handing the plugin this round's instances instead made
+  # the next round check them as written code (nim-lang/nimony#3105).
+  if not c.hasPendingPlugins:
+    instantiateRequests c, dest
+    checkForwardDeclsImplemented c, dest
+    checkDestroysHaveWasMoved c, dest
   dest.addParRi()
-  dbgCheckSeals(dest, "phase3")
   when defined(dumpPhases):
     block:
       var r = beginRead(dest)
@@ -623,10 +661,49 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
       # Another plugin round follows, so the module is not lowered yet.
       dest = move afterSem
     else:
+      pruneMatchedForwardDecls(c, afterSem)
       dest = derefsOf(c, move afterSem)
       lowerAndProve(c, dest)
   else:
     quit 1
+
+proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
+  ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
+  ## which `dest` holds. It keeps the toplevel scope of the round before: its
+  ## input declares the module's symbols as `SymbolDef`s, which are not
+  ## entered into a scope again, and the instances built in this round look
+  ## the module's routines up there (nim-lang/nimony#3206).
+  if firstRound:
+    c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
+
+    assert n0.stmtKind == StmtsS
+    let path = getFile(n0.info) # gets current module path, maybe there is a better way
+    addSelfModuleSym(c, path)
+
+    if {SkipSystem, IsSystem} * c.moduleFlags == {}:
+      let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
+      importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
+
+    runPhases(c, dest, n0)
+  else:
+    var input = move dest
+    dest = createTokenBuf(input.len)
+    runPhases(c, dest, beginRead(input))
+
+  semcheckPostProcess c, dest
+
+proc runPluginRounds(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
+  ## Runs the plugin rounds that follow a semchecked round until none is pending.
+  ## Terminates: a plugin is queued only when its path is not in `pluginBlacklist`
+  ## and `handleTypePlugins` adds it before running it, so every round that has
+  ## something pending grows the blacklist, which only finitely many paths can
+  ## do. A round that did not grow it is a bug and ends with an error.
+  while c.hasPendingPlugins:
+    let known = c.pluginBlacklist.len
+    handleTypePlugins c, dest
+    if c.pluginBlacklist.len == known:
+      quit "BUG: a plugin round ran no new plugin but plugins are pending"
+    semcheckCore c, dest, n0, false
 
 proc addIfAbsent[T](s: var seq[T]; x: T) =
   for y in s:
@@ -640,7 +717,6 @@ proc resolveCyclicImports(c: var SemContext) =
   for (targetSuffix, moduleSym) in c.deferredCyclicImports:
     let module = addr c.importedModules.mgetOrPut(moduleSym, ImportedModule())
     for symId in prog.mem.symIds:
-      let symName = pool.symString(symId)
       let modSuffix = pool.symModule(symId)
       # An instantiated generic (`seq[char]`, the `Sender[Message]` of a cycle
       # member's own field) is published under the module that instantiated it
@@ -667,6 +743,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     hostCommandLineArgs: hostCommandLineArgs,
     canSelfExec: canSelfExec,
     pendingSumtypes: initTokenBuf(),
+    declSumtypes: initTokenBuf(),
     pendingObjInits: initTokenBuf(),
     toBuild: initTokenBuf(),
     toBundle: initTokenBuf(),
@@ -679,6 +756,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     semGetSize: semGetSize,
     forceInstantiate: forceInstantiateCallback,
     semInstantiateType: instantiateType,
+    semConvertedType: conceptConvertedType,
     semExprCB: semExpr,
     semStmtCB: semStmt,
     commonTypeCB: commonType,
@@ -688,45 +766,6 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
   initConceptCache(result)
   for magic in ["typeof", "compiles", "defined", "declared"]:
     result.unoverloadableMagics.incl(pool.strings.getOrIncl(magic))
-
-proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
-  ## Post-processing after phase3: generics, contracts, derefs.
-  if c.expanded.len > 0:
-    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
-    dest.add c.expanded
-    dest.addParRi()
-
-  instantiateGenerics c, dest
-  var i = 0
-  while i < c.typeInstDecls.len: # typing defaults can add instances
-    let val = c.typeInstDecls[i]
-    inc i
-    # its field defaults, if no construction typed them yet; the generic
-    # routines they need are instantiated with the hooks below
-    discard loadSymWithPhase(c, val, SemcheckBodies)
-    let s = fetchSym(c, val)
-    let res = declToCursor(c, dest, s)
-    if res.status == LacksNothing:
-      requestHookInstance(c, res.decl)
-      requestMethods(c, dest, val, res.decl)
-      dest.copyTree res.decl
-  dest.add c.pendingSumtypes
-  dest.add c.pendingObjInits
-  instantiateGenericHooks c, dest
-  checkDestroysHaveWasMoved c, dest
-  dest.addParRi()
-
-  if reportErrors(dest) == 0:
-    var afterSem = move dest
-    if c.genericInnerProcs.len > 0:
-      reorderInnerGenericInstances(c, afterSem)
-    if c.hasPendingPlugins:
-      dest = move afterSem
-    else:
-      dest = derefsOf(c, move afterSem)
-      lowerAndProve(c, dest)
-  else:
-    quit 1
 
 proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
   ## Validate that `dest` conforms to the published subset of `doc/tags.md`:
@@ -828,6 +867,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
   # Post-processing and output for each module.
   for i in 0..<modules.len:
     semcheckPostProcess modules[i].c, modules[i].dest
+    runPluginRounds modules[i].c, modules[i].dest, modules[i].n0
     if reportErrors(modules[i].dest) == 0:
       maybeValidatePostSem modules[i].dest, modules[i].outfile
       writeOutput modules[i].c, modules[i].dest, modules[i].outfile
@@ -860,10 +900,8 @@ proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFla
 
   var dest = createTokenBuf()
 
-  while true:
-    semcheckCore c, dest, n0
-    if not c.hasPendingPlugins: break
-    handleTypePlugins c, dest
+  semcheckCore c, dest, n0, true
+  runPluginRounds c, dest, n0
 
   if reportErrors(dest) == 0:
     maybeValidatePostSem dest, outfile

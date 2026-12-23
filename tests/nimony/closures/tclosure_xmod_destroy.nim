@@ -6,7 +6,7 @@
 import std/syncio
 import deps/mclosuredestroy
 
-proc build(n: int): seq[Sector] =
+func build(n: int): seq[Sector] =
   result = @[]
   for i in 0 ..< n:
     result.add mkSector("sector " & $i)

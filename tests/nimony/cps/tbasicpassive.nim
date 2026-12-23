@@ -5,7 +5,7 @@ proc io1() {.passive.} =
 
 proc main1() {.passive.} =
   echo "hello"
-  let b = delay io1()
+  let b {.used.} = delay io1()
 
 main1()
 
@@ -23,7 +23,7 @@ proc d() {.passive.} =
   echo "d"
 
 proc io3() {.passive.} =
-  let c = delay()
+  let c {.used.} = delay()
   echo "afterYield"
   d()
 
@@ -38,7 +38,7 @@ proc main4() =
 main4()
 
 
-proc sum(a, b: int): int {.passive.} =
+func sum(a, b: int): int {.passive.} =
   return a + b
 
 proc main5() {.passive.}=
@@ -54,3 +54,17 @@ main6()
 proc main7() =
   echo "main7: ", sum(4, 5)
 main7()
+
+# `delay` of a call through a variable of a `.passive` proc type
+# (nimony-bugs-llms#912): a local, and a parameter that lives in the frame.
+type P = proc (x: int) {.passive, nimcall.}
+proc show(x: int) {.passive.} = echo "show ", x
+
+proc delayLocal() {.passive.} =
+  let pv: P = show
+  complete delay(pv(5))
+delayLocal()
+
+proc delayParam(pv: P) {.passive.} =
+  complete delay(pv(6))
+delayParam(show)

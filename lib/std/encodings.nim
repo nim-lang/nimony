@@ -58,7 +58,7 @@ else:
       dest {.exportc.}, src {.exportc.}: CodePage
 
 
-proc raiseEncodingError(msg: string) {.raises.} =
+func raiseEncodingError(msg: string) {.raises.} =
   ## Raises an `EncodingError` with the given `msg`.
   # raise newException(EncodingError, msg)
   raise ValueError
@@ -266,7 +266,7 @@ when defined(windows):
       inc i
 
   func nameToCodePage*(name: string): CodePage =
-    var nameAsInt: int = 0
+    var nameAsInt: BiggestInt = 0
     # `<= 0`: 0 = not a number, negative = out-of-range integer; neither is a
     # valid code-page number, so fall back to the name lookup.
     if parseBiggestInt(name, nameAsInt) <= 0: nameAsInt = -1
@@ -351,6 +351,8 @@ else:
 
 proc getCurrentEncoding*(uiApp = false): string =
   ## Retrieves the current encoding. On Unix, "UTF-8" is always returned.
+  ## Deliberately a `proc`: the Windows branch queries the OS code page through
+  ## side-effecting Win32 calls; only the POSIX branch is a constant.
   ## The `uiApp` parameter is Windows specific. If true, the UI's code-page
   ## is returned, if false, the Console's code-page is returned.
   when defined(windows):

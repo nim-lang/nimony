@@ -33,7 +33,13 @@ when defined(windows) and not weirdTarget:
   template getCommandLine*(): untyped = getCommandLineW()
 
 
-proc parseCmdLine*(c: string): seq[string] {.noSideEffect.} =
+func closes(c: string; i: int): bool =
+  ## Whether the quote at `c[i]` has its closing quote later on.
+  var j = i + 1
+  while j < c.len and c[j] != c[i]: inc j
+  result = j < c.len
+
+func parseCmdLine*(c: string): seq[string] =
   ## Splits a `command line`:idx: into several components.
   ##
   ## **Note**: This proc is only occasionally useful, better use the
@@ -115,17 +121,21 @@ proc parseCmdLine*(c: string): seq[string] {.noSideEffect.} =
           a.add(c[i])
           inc(i)
     else:
-      case c[i]
-      of '\'', '\"':
-        var delim = c[i]
-        inc(i) # skip ' or "
-        while i < c.len and c[i] != delim:
+      # A word is a run of unquoted characters and quoted pieces, ended by
+      # whitespace outside quotes. Inside a word a quote with no closing
+      # quote is an ordinary character; at the start of a word it runs to
+      # the end of the string.
+      let start = i
+      while i < c.len and c[i] notin {' ', '\t', '\l', '\r'}:
+        if c[i] in {'\'', '\"'} and (i == start or closes(c, i)):
+          let quote = c[i]
+          inc(i) # skip the opening quote
+          while i < c.len and c[i] != quote:
+            add a, c[i]
+            inc(i)
+          if i < c.len: inc(i) # skip the closing quote
+        else:
           add a, c[i]
-          inc(i)
-        if i < c.len: inc(i)
-      else:
-        while i < c.len and c[i] > ' ':
-          add(a, c[i])
           inc(i)
     add(result, move a)
 

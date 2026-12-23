@@ -1,4 +1,4 @@
-import std/[assertions, sets]
+import std/[assertions, sets, tables]
 from std/strutils import startsWith
 include ".." / lib / nifprelude
 import nimony_model, decls, xints, semdata, programs, nifconfig, builtintypes
@@ -8,10 +8,10 @@ const
   DefaultSetElements* = createXint(1'u64 shl 8)
   MaxSetElements* = createXint(1'u64 shl 16)
 
-proc typebits*(config: NifConfig; n: NifToken): int =
+func typebits*(config: NifConfig; n: NifToken): int =
   if n.isIntLit: result = n.soperand.int  # nifcore stores small ints inline
   else: result = 0
-proc isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
+func isOrdinalTypeKind*(kind: TypeKind): bool {.inline.} =
   result = kind in {EnumT, IntT, UIntT, CharT, BoolT, RangetypeT}
 
 proc isOrdinalType*(typ: TypeCursor; allowEnumWithHoles: bool = false): bool =
@@ -219,17 +219,29 @@ proc containsGenericParamsAux(n: var TypeCursor): bool =
   case n.kind
   of Symbol:
     let res = tryLoadSym(n.symId)
-    if res.status == LacksNothing and res.decl.tagEnum in {TypevarTagId, StaticTypevarTagId}:
-      return true
+    if res.status == LacksNothing:
+      case res.decl.tagEnum
+      of TypevarTagId, StaticTypevarTagId:
+        return true
+      of ConstTagId:
+        # a `const` in a generic body whose value mentions a type parameter
+        # stays unevaluated until instantiation (`semConstExpr`)
+        var val = asLocal(res.decl).val
+        if containsGenericParamsAux(val): return true
+      else: discard
     inc n
   of TagLit:
+    # `semInstantiationInfo` leaves this node only in a template's own body.
+    # Its value is the call site, so like a type parameter's it is not known
+    # before the expansion, which checks the body again.
+    if n.exprKind == InstantiationinfoX: return true
     n.loopInto:
       if containsGenericParamsAux(n): return true
   else:
     inc n
   return false
 
-proc typeValueExpr*(n: Cursor): Cursor =
+func typeValueExpr*(n: Cursor): Cursor =
   ## In a static type slot, a template expansion is emitted as `(expr … value)`.
   ## Peel to `value` when present; otherwise return `n` unchanged.
   result = n
@@ -241,7 +253,7 @@ proc typeValueExpr*(n: Cursor): Cursor =
   if e.hasMore:
     result = e
 
-proc isPureTypeValueExpr*(n: Cursor): bool =
+func isPureTypeValueExpr*(n: Cursor): bool =
   ## True when `n` is an `(expr …)` whose prefix statements are only empty
   ## `(stmts)` nodes — the shape produced by expanding a single-expression
   ## template in a type context.
@@ -372,36 +384,90 @@ proc typeHasPragma*(n: Cursor; pragma: NimonyPragma; bodyKindRestriction = NoTyp
   return false
 
 proc isViewType*(n: Cursor): bool =
-  typeHasPragma(n, ViewP)
+  ## A type that borrows: a `.view` type, a nominal type that holds a view by
+  ## value (`.hasView`), an alias of one, or a tuple or array that holds one by
+  ## value. Sem gives a nominal type that holds a view the `.hasView` pragma
+  ## (see `semdecls.markHasView`), so only the structural types, which
+  ## cannot carry one, are walked here (#3251). Whether a `var` of the type is
+  ## the view itself is a different question: see `varIsTheView`.
+  case n.typeKind
+  of TupleT:
+    result = false
+    var f = sub(n)
+    while f.hasMore and not result:
+      result = isViewType(getTupleFieldType(f))
+      skip f
+  of ArrayT:
+    result = isViewType(n.childCursor)
+  else:
+    result = false
+    var counter = 20
+    var n = n
+    while counter > 0 and n.isSymbol:
+      dec counter
+      let res = tryLoadSym(n.symId)
+      if res.status != LacksNothing or res.decl.symKind != TypeY: break
+      let impl = asTypeDecl(res.decl)
+      if hasPragma(impl.pragmas, ViewP) or hasPragma(impl.pragmas, HasViewP):
+        return true
+      # an alias, possibly of a tuple or an array:
+      if impl.body.isSymbol:
+        n = impl.body
+      elif impl.body.typeKind in {TupleT, ArrayT} and not impl.isGeneric:
+        return isViewType(impl.body)
+      else:
+        break
+
+proc varIsTheView*(n: Cursor): bool =
+  ## Is `n` a `.view` type (or an alias of one), like `openArray[T]`? A `var`
+  ## of such a type is the view itself, not a pointer to it: the view cannot
+  ## be replaced or resized through the `var`, only the locations it refers to
+  ## can be written. A type that merely holds a view (`.hasView`), and a tuple
+  ## or array that does, is no such type: a `var` of it is an ordinary
+  ## pointer, so its other fields can be written.
+  result = false
+  var counter = 20
+  var n = n
+  while counter > 0 and n.isSymbol:
+    dec counter
+    let res = tryLoadSym(n.symId)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: break
+    let impl = asTypeDecl(res.decl)
+    if hasPragma(impl.pragmas, ViewP): return true
+    n = impl.body # an alias, if a symbol
 
 proc firstParamPassedByRef*(params: Cursor): bool =
-  ## A routine whose result is a view (`openArray`, a `.view` object) borrows
-  ## from its first parameter. When that parameter is passed by value the view
-  ## would point into the callee's copy — a short `string` keeps its characters
-  ## inline — and dangle once the callee returns (#2837). So such a parameter is
-  ## passed by reference, exactly as if it were `{.byref.}` (which
-  ## `system.toOpenArray` spells out by hand). `lent T` needs no such
-  ## rule: sem already refuses to borrow a `lent` from a by-value parameter's
-  ## own storage.
+  ## A routine whose result is a `var T`, a `lent T` or a view (`openArray`, a
+  ## `.view` object) hands out a location derived from its first parameter
+  ## ("Var return type" in the spec). When that parameter is passed by value
+  ## the location would be the callee's copy — a short `string` keeps its
+  ## characters inline — and dangle once the callee returns (#2837), and a
+  ## write through a `var T` would never reach the caller. So such a parameter
+  ## is passed by reference, exactly as if it were `{.byref.}` (which
+  ## `system.toOpenArray` spells out by hand). A first parameter of a view
+  ## type keeps the classical by-size passing all value parameters get (#3187);
+  ## so do the other exemptions below, which the view-result rule had first.
   ## `params` is the `(params …)` of a routine or proc type; its return type
-  ## follows it. Every pass that decides how a parameter is passed has to ask
-  ## this, or the callee and its callers disagree on the calling convention.
+  ## follows it. Every pass that decides how a parameter of a call is passed
+  ## has to ask this, or the callee and its callers disagree on the calling
+  ## convention. An inline iterator is no call: `iterinliner` binds its
+  ## parameters itself.
   var ret = params
   skip ret
   var p = params
   p = sub(p)
-  if isViewType(ret) and p.hasMore:
+  if (ret.typeKind in {MutT, LentT} or isViewType(ret)) and p.hasMore:
     let t = takeLocal(p, SkipFinalParRi).typ
     # Nothing to fix for a parameter that already is an address (`var`,
-    # `lent`, `ptr`, `ref`, a view), that the callee owns (`sink`), or that
-    # has no runtime existence.
+    # `lent`, `ptr`, `ref`), that the callee owns (`sink`), that has no
+    # runtime existence, or that is a view.
     result = t.typeKind notin {SinkT, MutT, OutT, LentT, PtrT, RefT, VarargsT,
                                TypekindT, UntypedT, TypedT, TypedescT, StaticT} and
              not isViewType(t)
   else:
     result = false
 
-proc isVoidType*(t: Cursor): bool {.inline.} =
+func isVoidType*(t: Cursor): bool {.inline.} =
   t.isDotToken or t.typeKind == VoidT
 
 proc typeImpl*(s: SymId): Cursor =
@@ -490,6 +556,14 @@ proc raisesFamily*(t: Cursor): RaisesFamily =
       return NotRaisable
   result = UnknownRaises
 
+proc raisesRef*(pragmas: Cursor): bool =
+  ## Can a routine with these pragmas leave with a `ref` error in flight in
+  ## `exc`? Not when it raises `ErrorCode` (a bare `.raises` does): sem
+  ## refuses a `ref` raise that would leave such a routine.
+  let value = extractPragma(pragmas, RaisesP)
+  result = not cursorIsNil(value) and value.hasMore and
+    raisesFamily(value) != CodeRaises
+
 proc isPure*(n: Cursor): bool =
   typeHasPragma(n, PureP)
 
@@ -525,35 +599,129 @@ proc getTypeSection*(s: SymId): TypeDecl =
   assert res.status == LacksNothing, "could not load type declaration: " & pool.symString(s)
   result = asTypeDecl(res.decl)
 
-proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+const
+  HookWalkLimit = 50 ## how deep `needsHooks` follows a type
+
+type
+  HookWalkKind* = enum CopyMemHooks, WasMovedHooks
+  HookWalk* = object
+    kind*: HookWalkKind
+    trivialTypes: Table[SymId, int]
+      ## A named type that needs no hooks, and how many levels below its own
+      ## the walk of it went.
+    deepest: int ## the deepest level the walk has reached
+
+proc hasRelevantHook(c: SemContext; sym: SymId; kind: HookWalkKind): bool =
+  let hooks = hooksOf(c, sym)
+  if kind == WasMovedHooks: return hooks.a[attachedWasMoved] != NoSymId
+  for op in low(AttachedOp)..high(AttachedOp):
+    if hooks.a[op] != NoSymId: return true
+  result = false
+
+proc needsHooks*(walk: var HookWalk; c: SemContext; typ: TypeCursor; depth = 0): bool =
+  ## `supportsCopyMem` must see *any* hook, including a lone `=copy` (#3090).
+  ## Module startup asks only about `=wasMoved`, including the one the lifter
+  ## synthesizes to set an object's RTTI. Errs on the side of yes: a shape
+  ## that is not known to be plain data counts, and so does a type that is
+  ## nested deeper than `HookWalkLimit`.
+  ## `walk` remembers the named types that need no hooks, for as long as no
+  ## hook is registered: one `supportsCopyMem`, or the globals of a checked
+  ## module. A remembered type answers what walking it again would.
+  if depth > HookWalkLimit: return true
+  walk.deepest = max(walk.deepest, depth)
+  case typ.kind
+  of Symbol:
+    let sym = typ.symId
+    let below = walk.trivialTypes.getOrDefault(sym, -1)
+    if below >= 0:
+      # no hooks in it; from here its walk can still get too deep
+      walk.deepest = max(walk.deepest, depth + below)
+      return depth + below > HookWalkLimit
+    let origin = skipTypeInstSym(sym)
+    if hasRelevantHook(c, sym, walk.kind) or
+        (origin != sym and hasRelevantHook(c, origin, walk.kind)): return true
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: return true
+    let decl = asTypeDecl(res.decl)
+    if decl.isGeneric: return true
+    if walk.kind == WasMovedHooks and hasRtti(decl.pragmas): return true
+    let before = walk.deepest
+    walk.deepest = depth
+    result = walk.needsHooks(c, decl.body, depth + 1)
+    if not result: walk.trivialTypes[sym] = walk.deepest - depth
+    walk.deepest = max(walk.deepest, before)
+  of TagLit:
+    case typ.typeKind
+    of IntT, UIntT, FloatT, BoolT, CharT, PtrT, MutT, OutT, LentT, SetT,
+       EnumT, HoleyEnumT, AnumT, VoidT, CstringT, PointerT, OrdinalT,
+       UarrayT, RangetypeT:
+      result = false
+    of RoutineTypes:
+      result = procHasPragma(typ, ClosureP)
+    of RefT, OwnedT:
+      result = true
+    of SinkT, ArrayT, DistinctT:
+      result = walk.needsHooks(c, typ.childCursor, depth + 1)
+    of ObjectT:
+      var fields = sub(typ)
+      if not fields.isDotToken:
+        # Only supportsCopyMem counts a ref-spelled base as a ref.
+        if walk.kind == CopyMemHooks and fields.typeKind == RefT: return true
+        if walk.needsHooks(c, inheritedObjectType(fields), depth + 1): return true
+      skip fields
+      var iter = initObjFieldIter()
+      result = false
+      while nextField(iter, fields):
+        let field = takeLocal(fields, SkipFinalParRi)
+        if not hasPragma(field.pragmas, CursorP) and walk.needsHooks(c, field.typ, depth + 1):
+          return true
+    of TupleT:
+      var field = sub(typ)
+      result = false
+      while field.hasMore:
+        if walk.needsHooks(c, getTupleFieldType(field), depth + 1): return true
+        skip field
+    else:
+      result = true
+  else:
+    result = true
+
+proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## The type a `distinct` chain (through aliases) is based on. A named base
+  ## stays its symbol, so the result can be emitted as a type.
   # XXX Consider generic types here and construct `DistinctType[Params...]` for these!
-  var n = n
+  result = n
   var i = 0
   while i < 10:
-    n = skipModifier(n)
-    if n.isSymbol:
-      let section = getTypeSection(n.symId)
-      if section.kind == TypeY:
-        let s = n
-        n = section.body
-        if n.typeKind == DistinctT:
-          isDistinct = true
-          inc n
-        elif n.typeKind == ObjectT:
-          n = s
-          break
-      inc i
-    else:
+    result = skipModifier(result)
+    if not result.isSymbol: break
+    let section = getTypeSection(result.symId)
+    if section.kind != TypeY: break
+    var body = section.body
+    if body.typeKind == DistinctT:
+      isDistinct = true
+      inc body
+    elif not body.isSymbol:
       break
-  result = n
+    result = body
+    inc i
 
-proc isAtomTypeclass(n: TypeCursor): bool {.inline.} =
+proc skipDistinct*(n: TypeCursor; isDistinct: var bool): TypeCursor =
+  ## Like `distinctBase`, but a named base other than an object is replaced
+  ## by its body (an enum's `(enum ...)`), for comparing type kinds.
+  result = distinctBase(n, isDistinct)
+  if result.isSymbol:
+    let section = getTypeSection(result.symId)
+    if section.kind == TypeY and section.body.typeKind != ObjectT:
+      result = section.body
+
+func isAtomTypeclass(n: TypeCursor): bool {.inline.} =
   var n = n
   while n.typeKind == NotT: # reordering produces only 1 layer
     inc n
   result = n.typeKind notin {AndT, OrT}
 
-proc isMinterm(n: TypeCursor): bool =
+func isMinterm(n: TypeCursor): bool =
   if n.typeKind == AndT:
     result = true
     var n = n
@@ -565,7 +733,7 @@ proc isMinterm(n: TypeCursor): bool =
   else:
     result = isAtomTypeclass(n)
 
-proc isSumOfProducts*(n: TypeCursor): bool =
+func isSumOfProducts*(n: TypeCursor): bool =
   if n.typeKind == OrT:
     result = true
     var n = n
@@ -630,7 +798,7 @@ proc multiplySums(buf: var TokenBuf; a, b: var TypeCursor) =
     else:
       multiplyMinterms(buf, a, b)
 
-proc countProducts(a: TypeCursor): int =
+func countProducts(a: TypeCursor): int =
   result = 0
   if a.typeKind == OrT:
     var a = a
@@ -720,7 +888,7 @@ proc isConceptSym*(s: SymId): bool =
   let section = getTypeSection(s)
   result = section.kind == TypeY and section.body.typeKind == ConceptT
 
-proc conceptParentsSlot*(body: Cursor): Cursor =
+func conceptParentsSlot*(body: Cursor): Cursor =
   ## `(concept S0 S1 Parents ...)` — cursor at `Parents` (after two reserved slots).
   result = body
   assert result.typeKind == ConceptT
@@ -728,7 +896,7 @@ proc conceptParentsSlot*(body: Cursor): Cursor =
   skip result
   skip result
 
-proc isConceptParentInst(p: Cursor): bool {.inline.} =
+func isConceptParentInst(p: Cursor): bool {.inline.} =
   p.typeKind == AtT or p.exprKind == AtX
 
 proc conceptParentHeadSym*(p: Cursor): SymId =
@@ -745,19 +913,21 @@ proc conceptParentHeadSym*(p: Cursor): SymId =
   else:
     SymId(0)
 
-proc conceptParentsWellFormed*(parents: Cursor): bool =
+func conceptParentsWellFormed*(parents: Cursor): bool =
   ## False when parent sem produced an `(err ...)` node or other garbage.
   parents.kind == DotToken or parents.kind == Symbol or
     parents.typeKind == AndT or isConceptParentInst(parents) or parents.exprKind == ParX
 
-proc conceptHasParents*(parents: Cursor): bool =
+func conceptHasParents*(parents: Cursor): bool =
   conceptParentsWellFormed(parents) and not parents.isDotToken
 
 iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
   var p = parents
-  if not conceptParentsWellFormed(p):
+  if p.exprKind == ErrX:
+    discard "a refused parent, reported already"
+  elif not conceptParentsWellFormed(p):
     bug "illformed concept parents: ", p
-  if p.isDotToken:
+  elif p.isDotToken:
     discard
   elif p.isSymbol:
     yield p.symId
@@ -773,11 +943,11 @@ iterator conceptParentSyms*(parents: Cursor): SymId {.sideEffect.} =
           yield h
         skip p
 
-proc conceptSelfSlot*(body: Cursor): Cursor =
+func conceptSelfSlot*(body: Cursor): Cursor =
   result = conceptParentsSlot(body)
   skip result
 
-proc conceptStmtsSlot*(body: Cursor): Cursor =
+func conceptStmtsSlot*(body: Cursor): Cursor =
   result = conceptSelfSlot(body)
   skip result
 
@@ -788,8 +958,11 @@ proc conceptExtends*(sub, sup: SymId): bool {.sideEffect.} =
     return true
   if not isConceptSym(sub):
     return false
-  let body = getTypeSection(sub).body
-  for p in conceptParentSyms(conceptParentsSlot(body)):
+  let parents = conceptParentsSlot(getTypeSection(sub).body)
+  if not conceptParentsWellFormed(parents):
+    # its parent list was reported already
+    return false
+  for p in conceptParentSyms(parents):
     if p == sup or conceptExtends(p, sup):
       return true
   false

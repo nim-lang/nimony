@@ -15,7 +15,7 @@ proc has(s: seq[SymId]; x: SymId): bool =
       return true
   result = false
 
-proc displayName(s: SymId): string =
+func displayName(s: SymId): string =
   ## Returns the readable prefix of a mangled symbol.
   result = ""
   for ch in symText(s):

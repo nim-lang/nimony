@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/tlinearobligation.nim(25, 3) Error: cannot mutate `q` other than element-wise, through built-in indexing or a `.linear` accessor: `q` is under a `linearObligation`
+tests/nimony/errmsgs/tlinearobligation.nim(26, 3) Error: cannot mutate `q` at an index other than the loop index plus or minus a constant: `q` is under a `linearObligation`
+tests/nimony/errmsgs/tlinearobligation.nim(29, 8) Error: cannot read `q` other than at the element that is written: `q` is under a `linearObligation`
+tests/nimony/errmsgs/tlinearobligation.nim(27, 3) Error: cannot mutate `a` at two different offsets of the loop index: `a` is under a `linearObligation`
+tests/nimony/errmsgs/tlinearobligation.nim(28, 3) Error: cannot mutate `s` other than element-wise, through built-in indexing or a `.linear` accessor: `s` is the test's output
+tests/nimony/errmsgs/tlinearobligation.nim(30, 3) Error: cannot mutate `t` other than element-wise, through built-in indexing or a `.linear` accessor: `t` is under a `linearObligation`

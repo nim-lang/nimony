@@ -22,7 +22,7 @@ proc awaitFlag(flag: var int) =
   assert atomicLoad(flag, moAcquire) == 1, "a passive chain never finished"
   atomicStore(flag, 0, moRelease)
 
-proc bigText(): string =
+func bigText(): string =
   result = ""
   for i in 0 ..< 400: result.add "line " & $i & " of a compressible body\n"
 
@@ -50,7 +50,7 @@ proc handle(c: sink HttpConnection) {.passive.} =
 var gServer = 0
 
 proc serverChain() {.passive.} =
-  var s = listenHttp(0'u16, tags)
+  var s = try: listenHttp(0'u16, tags) except ErrorCode: quit "listen failed"
   s.serverName = "t"
   s.compression = true
   gPort = int(boundPort(s.fd))

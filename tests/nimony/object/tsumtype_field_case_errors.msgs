@@ -1,0 +1,1 @@
+tests/nimony/object/tsumtype_field_case_errors.nim(16, 5) Error: cannot mutate expression x

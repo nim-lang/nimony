@@ -13,7 +13,7 @@
 import std/syncio
 import deps/mclosurefield
 
-proc attach(w: var Window; tag: string) =
+func attach(w: var Window; tag: string) =
   var name = tag # captured: lives in the closure's env
   let enqueue = proc() {.closure.} = report("configured ", name)
   w.onConfigured = enqueue

@@ -1,0 +1,47 @@
+(.nif27)
+(.indexat 678              )
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :memset.0
+  (params
+   (param :d.0 .
+    (ptr
+     (i 64)))
+   (param :v.0 .
+    (i 32))
+   (param :n.0 .
+    (i 64)))
+  (ptr
+   (i 64))
+  (pragmas
+   (importc "memset"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :buf.0 .
+    (array
+     (i 64)2).)
+   (asgn
+    (at buf.0 0)999)
+   (asgn
+    (at buf.0 1)999)
+   (call memset.0
+    (addr
+     (at buf.0 0))0 16)
+   (asgn
+    (at buf.0 0)42)
+   (call exit.0
+    (conv (i 32) (add
+     (i 64)
+     (at buf.0 0)
+     (at buf.0 1)))))))(.index)

@@ -38,6 +38,7 @@ type
   Context = object
     scaledIndex: bool  ## the target addresses `a[i]` in one operand: keep the
                        ## index (count to zero) instead of walking pointers
+    intBits: int       ## the machine `int` width: what `(i -1)` means in a conv
     orig: ptr TokenBuf
     patchset: Patchset
     synth: seq[TokenBuf]
@@ -45,16 +46,18 @@ type
     m: ptr MainModule  ## module type context; nil ⇒ emit `.` and let the backend
                        ## re-infer (what the self-tests, which parse a body in
                        ## isolation, still do)
+    procAddrTaken: HashSet[SymId]  ## locals whose address is taken anywhere
+                                   ## in the body (`collectProcAddrTaken`)
 
-proc createContext(orig: ptr TokenBuf;
-                   m: ptr MainModule; scaledIndex: bool): Context =
-  Context(orig: orig, scaledIndex: scaledIndex,
+func createContext(orig: ptr TokenBuf;
+                   m: ptr MainModule; scaledIndex: bool; intBits: int): Context =
+  Context(orig: orig, scaledIndex: scaledIndex, intBits: intBits,
           patchset: initPatchset(orig),
           synth: @[],
           tempCounter: 0,
-          m: m)
+          m: m, procAddrTaken: initHashSet[SymId]())
 
-proc freshTempName(c: var Context; role = "p"): string =
+func freshTempName(c: var Context; role = "p"): string =
   inc c.tempCounter
   # A pointer induction variable is a local of this body, so its name is a
   # local's: `<ident>.<disamb>`. The backtick keeps it out of the source
@@ -84,7 +87,7 @@ proc isIvIncPattern(c: Cursor; outIvSym: var SymId): bool =
   outIvSym = lhsSym
   return true
 
-proc loopBodyCursor(loopCursor: Cursor): Cursor =
+func loopBodyCursor(loopCursor: Cursor): Cursor =
   ## Cursor at the loop body. Handles `(while cond body)` and `(loop body)`.
   result = loopCursor
   case loopCursor.stmtKind
@@ -95,7 +98,7 @@ proc loopBodyCursor(loopCursor: Cursor): Cursor =
     inc result                               # past `(loop`
   else: discard
 
-proc writeTargetOf(start: Cursor): Cursor =
+func writeTargetOf(start: Cursor): Cursor =
   ## The lvalue a statement writes: `(asgn dest src)` → `dest`.
   result = start
   inc result                                 # past the tag
@@ -164,6 +167,25 @@ proc slotRoot(n: Cursor): SymId =
         skip c
       else: done = true
     else: done = true
+
+proc collectProcAddrTaken(n: Cursor; acc: var HashSet[SymId]) =
+  ## Every local whose address is taken anywhere in the body. A loop-local scan
+  ## is not enough: `let p = addr i` before the loop and `p[] += 1` inside it
+  ## step the counter where no `(asgn i …)` shows it. `(deref (addr x))` is
+  ## the inliner's spelling of a plain access of `x`, not an escape.
+  if n.kind != TagLit: return
+  if n.exprKind == DerefC:
+    let a = n.childCursor
+    if a.kind == TagLit and a.exprKind in AddrKinds:
+      collectProcAddrTaken(a.childCursor, acc)
+      return
+  elif n.exprKind in AddrKinds:
+    let s = slotRoot(n.childCursor)
+    if s != SymId(0): acc.incl s
+  var c = n
+  c.loopInto:
+    collectProcAddrTaken(c, acc)
+    skip c
 
 type
   LoopFacts = object
@@ -255,7 +277,7 @@ proc collectLoopFacts(n: Cursor; f: var LoopFacts) =
     collectLoopFacts(m, f)
     skip m
 
-proc symIsInvariant(c: Context; s: SymId; f: LoopFacts): bool =
+func symIsInvariant(c: Context; s: SymId; f: LoopFacts): bool =
   ## Same value on every iteration: the loop neither writes the symbol nor takes
   ## its address, and — unless it is a local — calls nothing that could.
   s notin f.declared and s notin f.written and s notin f.addrTaken and
@@ -339,7 +361,8 @@ proc findIV(c: var Context; body: Cursor): tuple[ivSym: SymId, incPos: int, foun
 
   if candidates.len != 1: return
   let (ivSym, incPos) = candidates[0]
-  if ivSym in addrTaken: return              # IV's address escapes — unsafe
+  if ivSym in addrTaken or ivSym in c.procAddrTaken:
+    return                                   # IV's address escapes — unsafe
 
   var writes = 0
   countWritesOf(body, ivSym, writes)
@@ -349,14 +372,36 @@ proc findIV(c: var Context; body: Cursor): tuple[ivSym: SymId, incPos: int, foun
 
 # ---- access collection ----------------------------------------------------
 
-proc isIv(n: Cursor; ivSym: SymId): bool {.inline.} =
-  n.kind == Symbol and symId(n) == ivSym
+proc intWidth(t: Cursor; intBits: int): int =
+  ## The bit width an integral type spells: `(i N)` / `(u N)` is N, and the
+  ## machine-width `-1` is `intBits`. -1 when it is not an integer type.
+  result = -1
+  if t.kind == TagLit and t.typeKind in {IT, UT}:
+    let x = t.childCursor
+    if x.hasMore and x.kind == IntLit:
+      let b = int(intVal(x))
+      result = if b < 0: intBits else: b
 
-proc splitIndex(idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
+proc isIv(c: var Context; n: Cursor; ivSym: SymId): bool =
+  ## Is `n` the counter, possibly through a value-preserving integer
+  ## conversion? `(conv (i -1) iv)` is the identity when both sides are the
+  ## machine width; a narrowing or widening conv is not peeled.
+  result = n.kind == Symbol and symId(n) == ivSym
+  if not result and c.m != nil and n.kind == TagLit and n.exprKind in {ConvC, CastC}:
+    var x = n.childCursor                  # the target type
+    let target = x
+    skip x
+    if x.hasMore:
+      let operand = x
+      let tw = intWidth(target, c.intBits)
+      let sw = intWidth(getNominalType(c.m[], operand), c.intBits)
+      result = tw > 0 and sw == tw and isIv(c, operand, ivSym)
+
+proc splitIndex(c: var Context; idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
   ## Is `idx` the counter, or `(add T iv inv)` / `(add T inv iv)`? Sets `inv`
   ## (nil for the bare counter). The invariance of `inv` is checked later.
   inv = default(Cursor)
-  if isIv(idx, ivSym):
+  if isIv(c, idx, ivSym):
     result = true
   elif idx.kind == TagLit and idx.exprKind == AddC:
     var x = idx.childCursor                  # the type
@@ -368,10 +413,10 @@ proc splitIndex(idx: Cursor; ivSym: SymId; inv: var Cursor): bool =
       var after = y
       skip after
       if not after.hasMore:
-        if isIv(x, ivSym) and not isIv(y, ivSym):
+        if isIv(c, x, ivSym) and not isIv(c, y, ivSym):
           inv = y
           result = true
-        elif isIv(y, ivSym) and not isIv(x, ivSym):
+        elif isIv(c, y, ivSym) and not isIv(c, x, ivSym):
           inv = x
           result = true
   else:
@@ -394,7 +439,7 @@ proc collectAccesses(c: var Context; start: Cursor; ivSym: SymId;
       var idx = base
       skip idx
       var inv = default(Cursor)
-      if idx.hasMore and splitIndex(idx, ivSym, inv):
+      if idx.hasMore and splitIndex(c, idx, ivSym, inv):
         var key = ""
         treeKey(base, key)
         key.add '+'
@@ -532,11 +577,17 @@ proc addIndexInc(c: var Context; j: string; ivType: Cursor; info: NifLineInfo): 
   c.synth.add ensureMove(buf)
 
 proc addZeroCond(c: var Context; cond: Cursor; j: string): int =
-  ## The loop comparison `(op iv bound)` as `(op j 0)`, same `op`: `j` is
-  ## `iv - bound`, so `lt`/`le`/`eq`/`neq` all agree.
+  ## The loop comparison `(op iv bound)` as `(op j 0)`: `j` is `iv - bound`.
+  ## `lt` becomes `neq`: the rotated guard only enters while `j` is negative and
+  ## `j` steps by one, so the first value that is not negative is exactly 0 --
+  ## and the back end can test that zero directly (`cbnz`) instead of comparing
+  ## and branching on the flags.
   result = c.synth.len
   var buf = synthBuf(c, 6)
-  buf.openTag cond.cursorTagId
+  buf.openTag(if cond.kind == TagLit and cond.exprKind == LtC:
+                TagId(ord(NeqTagId))
+              else:
+                cond.cursorTagId)
   let info = rawLineInfo(cond)
   if info.isValid: buf.appendLineInfo info
   buf.addSymUse j
@@ -555,23 +606,38 @@ proc addPatAccess(c: var Context; q, j: string; info: NifLineInfo): int =
   buf.closeTag()
   c.synth.add ensureMove(buf)
 
-proc countReads(n: Cursor; sym: SymId): int =
-  ## Occurrences of `sym` that read it: everything but its declaration and the
-  ## target of a plain `(asgn sym …)`.
-  result = 0
+type
+  Usages = object
+    reads: int          ## occurrences that read the symbol
+    writes: int         ## its initializer and its `(asgn sym …)`, the step excluded
+    naturalWrites: int  ## those of `writes` that store a literal >= 0
+
+proc countUsages(c: Context; n: Cursor; sym: SymId; stepPos: int; u: var Usages) =
   case n.kind
   of Symbol:
-    if symId(n) == sym: result = 1
+    if symId(n) == sym: inc u.reads
   of TagLit:
     var m = n
-    var first = true
-    let isAsgn = n.stmtKind == AsgnS
-    m.loopInto:
-      if not (first and isAsgn and m.kind == Symbol):
-        result += countReads(m, sym)
-      first = false
-      skip m
+    let k = n.stmtKind
+    m.into:
+      if k in {VarS, AsgnS} and m.kind in {SymbolDef, Symbol} and symId(m) == sym:
+        # the declaration and a plain `(asgn sym …)` target are no reads
+        skip m
+        if k == VarS:
+          skip m                               # pragmas
+          skip m                               # type
+        if cursorToPosition(c.orig[], n) != stepPos:
+          inc u.writes
+          if m.kind == IntLit and intVal(m) >= 0: inc u.naturalWrites
+      while m.hasMore:
+        countUsages(c, m, sym, stepPos, u)
+        skip m
   else: discard
+
+proc countUsages(c: Context; n: Cursor; sym: SymId; stepPos: int): Usages =
+  ## How `sym` is used in `n`; `stepPos` is the position of its step `(asgn …)`.
+  result = Usages()
+  countUsages(c, n, sym, stepPos, result)
 
 # ---- main traversal -------------------------------------------------------
 
@@ -658,16 +724,21 @@ proc transformLoop(c: var Context; n: var Cursor) =
         #
         # Only a rotated `(loop …)` qualifies (`countedloops`): its guard ran the
         # same test before the first iteration, so the decls hoisted in front of
-        # the loop only execute when the loop does — which is also why
-        # `iv - bound` cannot overflow there. `!=` arrives as `(not (eq iv
-        # bound))`; the test rewritten is then the inner `eq`.
+        # the loop only execute when the loop does. For `<` and `<=` every value
+        # stored into `iv` must also be a literal >= 0 (`naturalWrites`): then
+        # `iv - bound` cannot overflow (`-5 ..< high(int) - 2` would). `!=`
+        # arrives as `(not (eq iv bound))`; the test rewritten is then the inner
+        # `eq`, which holds for a wrapped `iv - bound` too.
         let d = detectLoop(n)
         if d.kind in {CountUp, CountUpExclusive, CountUpUntil} and
+           d.isUnitStep and
            d.counterSym == ivInfo.ivSym and d.typ.kind == TagLit and
-           d.typ.typeKind == IT and operandIsInvariant(c, d.stop, facts) and
-           countReads(beginRead(c.orig[]), ivInfo.ivSym) == stable.len + 2:
-          rewriteToZero(c, loopPos, ivInfo.ivSym, ivInfo.incPos, stable, d.test,
-                        d.stop, d.typ)
+           d.typ.typeKind == IT and operandIsInvariant(c, d.stop, facts):
+          let u = countUsages(c, beginRead(c.orig[]), ivInfo.ivSym, ivInfo.incPos)
+          if u.reads == stable.len + 2 and
+             (d.kind == CountUpUntil or u.naturalWrites == u.writes):
+            rewriteToZero(c, loopPos, ivInfo.ivSym, ivInfo.incPos, stable, d.test,
+                          d.stop, d.typ)
 
   # Recurse into the loop body so nested loops are transformed too.
   n.loopInto:
@@ -725,7 +796,8 @@ proc tr(c: var Context; n: var Cursor) =
 # ---- public entry --------------------------------------------------------
 
 proc runInductionVariables*(buf: var TokenBuf; m: ptr MainModule;
-                            scaledIndex: bool; temps: var int): bool {.discardable.} =
+                            scaledIndex: bool; temps: var int;
+                            intBits = sizeof(int) * 8): bool {.discardable.} =
   ## Two-phase IV strength reduction: record rewrite patches, then rebuild
   ## `buf`. Without scaled-index addressing (`scaledIndex` false) every
   ## `(at arr iv)` becomes `(deref p)` for a pointer bumped next to the iv-inc;
@@ -734,8 +806,9 @@ proc runInductionVariables*(buf: var TokenBuf; m: ptr MainModule;
   ## `temps` is the body's `` `iv `` counter, kept across pipeline rounds.
   ## Returns whether it changed `buf`.
   result = false
-  var ctx = createContext(addr buf, m, scaledIndex)
+  var ctx = createContext(addr buf, m, scaledIndex, intBits)
   ctx.tempCounter = temps
+  collectProcAddrTaken(beginRead(buf), ctx.procAddrTaken)
   var n = beginRead(buf)
   tr(ctx, n)
   temps = ctx.tempCounter
@@ -752,6 +825,8 @@ proc runInductionVariables*(buf: var TokenBuf;
 # ---- self-tests ----------------------------------------------------------
 
 when isMainModule:
+  import std / strutils
+
   proc parse(src: string): TokenBuf =
     parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
 
@@ -843,6 +918,24 @@ when isMainModule:
     assertUnchanged(
       "(stmts (while (lt (i 32) i.0.M 10) (stmts (call use.0.M (addr i.0.M)) (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))")
 
+  block iv_addr_taken_before_loop_disqualifies:
+    # `let p = addr i` before the loop, `p[] += 1` inside it: the counter is
+    # stepped twice per iteration, and a pointer bumped once would fall behind.
+    assertUnchanged(
+      "(stmts (var :p.0.M . (ptr (i 32)) (addr i.0.M)) " &
+      "(while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) " &
+      "(asgn (deref p.0.M) (add (i 32) (deref p.0.M) 1)) " &
+      "(asgn i.0.M (add (i 32) i.0.M 1)))))")
+
+  block iv_deref_addr_outside_loop_is_an_access:
+    # the inliner's `(deref (haddr i))` for `inc i` is a plain access of `i`
+    var buf = parse(
+      "(stmts (asgn (deref (haddr i.0.M)) 0) (while (lt (i 32) i.0.M 10) " &
+      "(stmts (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))")
+    runInductionVariables buf
+    let got = toString(buf)
+    doAssert got.contains("`iv.p.1"), got
+
   block nested_loops_inner_only:
     var buf = parse(
       "(stmts (while c.0.M (stmts (while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))))")
@@ -868,7 +961,14 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
+
+  block count_to_zero_needs_natural_start:
+    # `i - n` may overflow when `i` starts below 0 or at an unknown value.
+    assertUnchangedScaled(
+      "(stmts (var :i.0.M . . lo.0.M) (ite (lt lo.0.M n.0.M) (stmts (loop (stmts " &
+      "(asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)) " &
+      "(continue (lt i.0.M n.0.M))))) .))")
 
   block count_to_zero_two_arrays:
     # One index serves both arrays: one increment per iteration, not one each.
@@ -886,7 +986,7 @@ when isMainModule:
       "(var :`iv.q.5 . . (addr (pat `iv.p.4 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) (pat `iv.q.5 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block count_to_zero_not_eq:
     # `while i != n` is `(not (eq i n))`: the inner `eq` becomes `(eq j 0)`.
@@ -918,7 +1018,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block count_to_zero_field_base:
     # A seq's payload, `(pat (dot b data) i)` of a local copy `b`.
@@ -934,7 +1034,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block deref_base_own_payload_store:
     # The only store goes into `(*c).data`'s own payload: it cannot rebind
@@ -951,7 +1051,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) x.0.M) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block deref_base_foreign_store_left_alone:
     # A store through another pointer could hit `(*c).data`: not hoisted.

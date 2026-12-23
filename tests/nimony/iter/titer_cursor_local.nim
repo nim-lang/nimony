@@ -16,7 +16,7 @@ iterator walk(head: Node): int =
     yield it.value
     it = it.next
 
-proc main =
+func main =
   let a = Node(value: 1, next: Node(value: 2, next: Node(value: 3)))
   var s = 0
   for x in walk(a): s = s + x

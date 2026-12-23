@@ -37,12 +37,12 @@ proc h(): int =
 
 proc i() =
   try: e()
-  except ErrorCode.ValueError as x: discard
+  except ErrorCode.ValueError as x {.used.}: discard
 
 proc j() =
   try: e()
-  except int as x: discard
+  except int as x {.used.}: discard
 
 proc k() =
   try: e()
-  except ValueError as x: discard
+  except ValueError as x {.used.}: discard

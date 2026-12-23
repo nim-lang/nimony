@@ -27,24 +27,37 @@ type
     sym*: SymId
     hasDefer*: bool
     inGeneric*, inLoop*, inBlock*, inInst*, inExcept*: int
+    inTypeof*: int
+      ## > 0 while the operand of a `typeof` is checked: there a `for` loop
+      ## whose body ends in an expression has that expression's type, as in
+      ## Nim (`typeof(for x in a: f(x))`, which `collect` relies on)
     breakTargets*: seq[SymId]
       ## What an unlabeled `break` can leave, innermost last: `SymId(0)` for a
       ## loop, the label for a `block` (only under `anonBlockBreaks`).
     returnType*: TypeCursor
     pragmas*: set[PragmaKind]
+    isMagic*: bool  ## has a `.magic` pragma: exempt from `typeallowed`
     raisesType*: TypeCursor  # Type from .raises pragma (e.g., ErrorCode, MyError)
     resId*: SymId
     conceptBounds*: seq[TypeCursor]
       ## `(at Concept ...)` invocations constraining the signature's typevars,
       ## as in `C: Findable[T]`: their requirements are available on the
       ## typevars passed to them.
+    paramScope*: Scope
+      ## The scope of this routine's own parameters when they may declare
+      ## implicit generic parameters (`implicitGenerics`); nil otherwise.
+    implicitTypevars*: seq[(SymId, SymId)]
+      ## the (named type class or `NoSymId`, typevar) pairs they declared so far
     parent*: SemRoutine
 
-proc createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
+func createSemRoutine*(kind: SymKind; parent: SemRoutine): SemRoutine =
   result = SemRoutine(kind: kind, parent: parent, resId: SymId(0))
 
 const
   MaxNestedTemplates* = 100
+  MaxInstantiationDepth* = 25
+    ## limit for nested generic routine instantiations; polymorphic recursion
+    ## like `proc p[N: static int]() = p[N+1]()` would otherwise never terminate
 
   AlreadyChecked* = "*"
     ## Access-token value meaning "validated, but the originating module is no
@@ -82,7 +95,15 @@ type
 
   TypeDeclContext* = enum
     InLocalDecl, InTypeSection, InReturnTypeDecl, AllowValues,
-    InGenericConstraint, InInvokeHead
+    InGenericConstraint, InInvokeHead,
+    InTypeValue ## a type name used as an expression: a `typedesc` value
+
+  OpenInvoke* = object
+    ## `T[A, _]` as a constructor's type: the generic type `T`, set iff an
+    ## argument is `_`, and the arguments written, keyed by `T`'s typevars.
+    ## The constructor's fields determine the rest.
+    head*: SymId
+    written*: Table[SymId, Cursor]
 
   CrucialPragma* = object
     ## Pragma summary collected while sem-checking a routine/type's pragmas.
@@ -104,6 +125,16 @@ type
                         ## read the constant's value from. Empty means the
                         ## constant's own name, which is the common case.
 
+  ForwardDecl* = object
+    ## A routine declared without a body, waiting for its implementation.
+    sym*: SymId
+    kind*: SymKind ## only an implementation of the same kind matches it
+    info*: NifLineInfo
+    scope*: Scope ## where it is declared; only an implementation in the
+      ## same scope matches it
+    signature*: TokenBuf ## generic params, params and return type as written
+      ## in the source, before sem: forward decls are matched by tokens
+
   ImportedModule* = object
     path*: string
     fromPlugin*: string
@@ -117,6 +148,7 @@ type
     #typeParams*: seq[TypeCursor]
     inferred*: Table[SymId, Cursor]
     requestFrom*: seq[NifLineInfo]
+    depth*: int ## generic routine instantiation nesting; see `MaxInstantiationDepth`
 
   ProcInstance* = object
     targetSym*: SymId
@@ -159,6 +191,7 @@ type
   SemGetSize* = proc(c: var SemContext; n: Cursor; strict=false): xint {.nimcall.}
   ForceInstantiate* = proc (c: var SemContext; dest: var TokenBuf) {.nimcall.}
   SemInstantiateType* = proc (c: var SemContext; typ: Cursor; bindings: Table[SymId, Cursor]): Cursor {.nimcall.}
+  SemConvertedType* = proc (c: var SemContext; f: Cursor; argN, argTyp: Cursor): Cursor {.nimcall.}
   # Callbacks into the sem core, used by separately-compiled handler modules
   # (e.g. semmagics) to break the otherwise mutual recursion with sem.nim.
   SemExprCallbackT* = proc (c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[SemFlag]) {.nimcall.}
@@ -182,12 +215,23 @@ type
     #dest*: TokenBuf
     routine*: SemRoutine
     currentScope*: Scope
+    paramDefaultScope*: Scope
+      ## while a parameter's default is checked: the parameter scope, whose
+      ## parameters the default cannot refer to; nil otherwise
     g*: ProgramContext
     procRequests*: seq[InstRequest]
     typeInstDecls*: seq[SymId]
       ## syms of type instantiations to add their declarations to module
     pendingSumtypes*: TokenBuf
-      ## synthesized oneof type declarations to emit at module end
+      ## synthesized oneof type declarations to emit at module end: those of
+      ## generic instances and of early checked types (`tryTypeObjectEarly`)
+    declSumtypes*: TokenBuf
+      ## the oneof types synthesized for the type declaration being checked;
+      ## `semTypeSection` emits them right after it, so that they share its
+      ## fate (a check of a call argument that is then passed as written)
+    typeDeclScope*: Scope
+      ## the scope the type declaration being checked is in; it receives the
+      ## branch constructors of a sum type. nil outside of a type declaration
     pendingObjInits*: TokenBuf
       ## hidden init procs for constructors with a run-time case selector,
       ## emitted at module end (`lowerToObjInit`)
@@ -200,8 +244,12 @@ type
       ## sibling declaration with nothing pointing back at `T`.
     includeStack*: seq[string]
     templCallInfos*: seq[NifLineInfo]
-      ## call sites of the template expansions being semchecked, innermost
-      ## last; `instantiationInfo` reads the top
+      ## call sites of the template and macro expansions being semchecked,
+      ## innermost last; `instantiationInfo` reads the top
+    lookedUpLocals*: HashSet[SymId]
+      ## the symbols of this module's scopes a lookup resolved: the unused
+      ## check of derefs (`noteLocal`) counts them as used. The tree is no
+      ## witness: sem folds `sizeof(x)` or `a.len` and drops a disabled `assert`.
     importedModules*: OrderedTable[SymId, ImportedModule]
     selfModuleSym*: SymId
     instantiatedFrom*: seq[NifLineInfo]
@@ -248,11 +296,15 @@ type
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
     usedTypevars*: int
+    genericLocalTypes*: HashSet[SymId]
+      ## types declared in the body of a generic routine: like a typevar, each
+      ## one stands for a different type in every instance
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int
     inUncheckedAccess*: int
     templateInstCounter*: int
+    instDepth*: int ## `depth` of the generic routine instance being checked
     commandLineArgs*: string # for IC we make nimony `exec` itself. Thus it is important
                              # to forward command line args properly.
     hostCommandLineArgs*: string # the same minus the target triple, for
@@ -298,6 +350,9 @@ type
     semGetSize*: SemGetSize
     forceInstantiate*: ForceInstantiate
     semInstantiateType*: SemInstantiateType
+    semConvertedType*: SemConvertedType ## concept probing's view of `tryConverterMatch`
+    converterDepth*: int ## > 0 while a converter's input is matched:
+                         ## conversions do not chain, not even via a concept
     semExprCB*: SemExprCallbackT
     semStmtCB*: SemStmtCallbackT
     commonTypeCB*: CommonTypeCallbackT
@@ -326,7 +381,14 @@ type
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
-    forwardDecls*: Table[StrId, seq[SymId]] # forward declaration candidates by name
+    inlinedAlias*: SymId
+      ## The first type alias a type's semcheck replaced by its body since this
+      ## was reset to `NoSymId`, outside of any template expansion it entered
+      ## (at `inlinedAliasDepth`): the type class a parameter type names, for
+      ## `implicitGenerics` to bind once.
+    inlinedAliasDepth*: int
+    forwardDecls*: seq[ForwardDecl] ## forward declaration candidates, in source order
+    forwardDeclsByName*: Table[StrId, seq[int]] ## indexes into `forwardDecls`
     compiledMacros*: Table[SymId, string] # mapping macro SymId to compiled plugin path
     matchedForwardDecls*: HashSet[SymId] ## Forward decls whose matching
       ## implementation has been seen. The proc-decl tokens are still in
@@ -334,6 +396,18 @@ type
       ## happens), so `writeOutput` strips them before serialising the
       ## module so they do not leak into the export index. See
       ## tests/nimony/lookups/tforward_decl_export.nim.
+    hasStartupCode*: bool
+      ## Whether the module has code for its init proc to run, besides calls
+      ## of other init procs (`semmain.initProcSections`). Set where sem
+      ## produces it: an executable toplevel statement (`semStmt`), a global
+      ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
+      ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
+    valuelessGlobals*: seq[SymId]
+      ## The globals declared without a value, collected while `hasStartupCode`
+      ## is unset. One of them is startup code if its type gets a `=wasMoved`
+      ## call. `semmain.initProcSections` asks that when the module is checked
+      ## and not `semLocal` at the declaration: a hook can be registered after
+      ## the global, by a template that expands to it.
     deferredCyclicImports*: seq[(string, SymId)] # (module suffix, module sym) for cyclic imports to resolve after phase1
     cycleGroup*: HashSet[string]
       ## Module suffixes of this `{.cyclic.}` group, including this module.
@@ -409,9 +483,9 @@ proc typeToCanonAux(result: var string; c: var Cursor) =
     elif c.isCharLit:
       result.add " c"; result.addInt c.uoperand.int
     elif c.isIntLit:
-      result.add " i"; result.addInt c.intVal.int
+      result.add " i"; result.addInt c.intVal
     elif c.isUIntLit:
-      result.add " u"; result.addInt c.uintVal.int
+      result.add " u"; result.addInt c.uintVal
     skip c
 
 proc typeToCanon*(buf: TokenBuf; start: int): string =
@@ -433,6 +507,23 @@ proc typeToCursor*(c: var SemContext; buf: TokenBuf; start: int): TypeCursor =
     #if newBuf.len == 0: newBuf.add dotToken(NoLineInfo)
     result = cursorAt(newBuf, 0)
     c.typeMem[key] = newBuf
+
+proc recordSymUsesAux(c: var SemContext; n: var Cursor) =
+  if n.isTagLit:
+    n.into:
+      while n.hasMore: recordSymUsesAux(c, n)
+  else:
+    if n.isSymbol and n.info.isValid:
+      c.expanded.addSymUse n.symId, n.info
+    skip n
+
+proc recordSymUses*(c: var SemContext; n: Cursor) =
+  ## Records every symbol use within `n` in `c.expanded` so that idetools
+  ## still find source occurrences that sem drops from its output, e.g. the
+  ## type of an object constructor (re-emitted from the interned type, which
+  ## carries the line info of its first use) or `Enum` in `Enum.Field`.
+  var n = n
+  recordSymUsesAux(c, n)
 
 template emptyNode*(c: var SemContext): Cursor =
   # XXX find a better solution for this

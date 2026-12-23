@@ -1,6 +1,6 @@
 import std/assertions
 
-proc gcd(x, y: seq[int]): seq[int] =
+func gcd(x, y: seq[int]): seq[int] =
   var
     a = x
     b = y
@@ -15,7 +15,7 @@ assert gcd(@[1], @[2]) == @[1]
 type
   IrrelevantType = object
 
-proc `=copy`(dest: var IrrelevantType, src: IrrelevantType) =
+func `=copy`(dest: var IrrelevantType, src: IrrelevantType) =
   discard
 
 type
@@ -29,12 +29,12 @@ type
 iterator valueIt(self: Outer): Inner =
   yield self.inner
 
-proc collect(self: Outer): seq[Inner] =
+func collect(self: Outer): seq[Inner] =
   result = @[]
   for value in self.valueIt():
     result.add value
 
-proc getValues(self: var Outer): seq[Inner] =
+func getValues(self: var Outer): seq[Inner] =
   var peers = self.collect()
   result = peers
 

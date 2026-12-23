@@ -5,10 +5,10 @@ type
   Grid = object
     data: array[0..3, int]
 
-proc `{}`(g: Grid; x, y: int): int =
+func `{}`(g: Grid; x, y: int): int =
   g.data[x * 2 + y]
 
-proc `{}=`(g: var Grid; x, y: int; v: int) =
+func `{}=`(g: var Grid; x, y: int; v: int) =
   g.data[x * 2 + y] = v
 
 var g: Grid

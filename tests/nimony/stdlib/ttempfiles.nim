@@ -4,10 +4,10 @@ import std/[assertions, syncio, appdirs, dirs, files, strutils]
 from std/os import fileExists, dirExists
 import std/tempfiles
 
-proc isNameChar(c: char): bool =
+func isNameChar(c: char): bool =
   c in {'a'..'z', 'A'..'Z', '0'..'9'}
 
-proc checkName(p: Path; dir: Path; prefix, suffix: string) =
+func checkName(p: Path; dir: Path; prefix, suffix: string) =
   assert parentDir(p) == dir
   let name = $lastPathPart(p)
   assert name.startsWith(prefix)

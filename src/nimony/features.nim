@@ -44,6 +44,11 @@ type
       ## followed by `s[0]` is undecided and demanding proof everywhere still
       ## rejects a seventh of the test suite. Loops are no longer the obstacle.
       ## `runtimeContracts` wins over it if both are given.
+    ExternalProofsFeature
+      ## An `ensures`, `{.invariant.}` or `{.assert.}` the prover leaves
+      ## undecided is no error: it is an obligation for an external verifier,
+      ## which reads the Shoggoth IR and proves every contract itself. A
+      ## *disproven* one is still an error.
     AnonBlockBreaksFeature
       ## Nim-2-style `break`: without a label it leaves the innermost loop *or*
       ## `block`. Without the feature an unlabeled `break` only ever leaves a
@@ -72,15 +77,26 @@ type
       ## the backend folds, from its `--os`/`--cpu`/`--plat` facts; every
       ## branch is checked, like `if`. Picky: only `defined(a) or defined(b) ...`
       ## conditions over platform names, and only inside routine bodies.
+    ImplicitGenericsFeature
+      ## Nim-2-style implicit generics: a type class as a parameter type,
+      ## `proc f(x: SomeInteger)`, declares a generic parameter, as if written
+      ## `proc f[T: SomeInteger](x: T)`, also under `var`/`out`/`sink`. A named
+      ## type class (`SomeInteger`, `system.SomeInteger`, a concept) binds once:
+      ## the parameters naming it share one type. Any other (`int or float`,
+      ## `object`, one a template expands to) gets one per parameter. Not
+      ## covered: a type class inside another type (`seq[SomeInteger]`), as the
+      ## return type, a bare generic type (`seq`), `typedesc`, `distinct`,
+      ## `using`, or in a proc literal or proc type. Without the feature these
+      ## are errors (v2 implies it).
 
-proc normalizeFeatureName(s: string): string =
+func normalizeFeatureName(s: string): string =
   result = newStringOfCap(s.len)
   for ch in s:
     if ch == '_': discard
     elif ch >= 'A' and ch <= 'Z': result.add chr(ord(ch) + (ord('a') - ord('A')))
     else: result.add ch
 
-proc parseFeatures*(s: string): set[Feature] =
+func parseFeatures*(s: string): set[Feature] =
   case normalizeFeatureName(s)
   # No "resemchoice": re-resolving an `ochoice` against the expansion site is
   # what makes an open symbol open, so it is unconditional now, not a mode.
@@ -95,14 +111,16 @@ proc parseFeatures*(s: string): set[Feature] =
   of "lenientaliasing": {LenientAliasingFeature}
   of "runtimecontracts": {RuntimeContractsFeature}
   of "staticcontracts": {StaticContractsFeature}
+  of "externalproofs": {ExternalProofsFeature}
   of "anonblockbreaks": {AnonBlockBreaksFeature}
   of "assumesync": {AssumeSyncFeature}
   of "staticoverloads": {StaticOverloadsFeature}
   of "ownedrefs": {OwnedRefsFeature}
   of "totalwhens": {TotalWhensFeature}
+  of "implicitgenerics": {ImplicitGenericsFeature}
   of "v2": {UntypedFeature, LenientConvertersFeature,
             AutoClosuresFeature, LenientNilsFeature, IgnoreStyleFeature,
             VarToverloadsFeature, LenientFloatsFeature, LenientAliasingFeature,
             RuntimeContractsFeature, AnonBlockBreaksFeature, AssumeSyncFeature,
-            StaticOverloadsFeature}
+            StaticOverloadsFeature, ImplicitGenericsFeature}
   else: {}

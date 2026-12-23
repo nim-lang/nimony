@@ -639,10 +639,10 @@ proc register*(fd: cint, op: RegisterOp, arg: nil pointer, nr_args: cint): cint 
 
 # ============= QUEUE ==================
 
-proc `+`(p: pointer; i: uint32): pointer =
+func `+`(p: pointer; i: uint32): pointer =
   result = cast[pointer](cast[uint](p) + i.uint)
 
-proc mapBytes(begin: uint32; count: uint32; typSize: int): int {.inline.} =
+func mapBytes(begin: uint32; count: uint32; typSize: int): int {.inline.} =
   ## The byte length of a ring mapping. The kernel puts the ring's head, tail,
   ## mask and flags words in front of the array it hands out, so the mapping is
   ## that leading offset plus the array itself.
@@ -756,11 +756,13 @@ proc teardown*(queue: var Queue) {.tags: [].} =
     stderr.writeLine("io_uring: teardown failed: " & $e)
   `=wasMoved`(queue)
 
+# Deliberately a proc: the destructor hook tears down the ring and releases
+# the queue's owned descriptor and mappings.
 proc `=destroy`(queue: var Queue) {.tags: [].} =
   ## tear down the queue
   teardown(queue)
 
-proc `=wasMoved`(queue: var Queue) {.tags: [].} =
+func `=wasMoved`(queue: var Queue) {.tags: [].} =
   ## A Queue owns the fd, parameters, and mapped rings. Clear every owner
   ## field after moving it so the temporary value cannot tear down the queue.
   queue.params = nil
@@ -768,7 +770,7 @@ proc `=wasMoved`(queue: var Queue) {.tags: [].} =
   queue.cq.ring = nil
   queue.sq.ring = nil
   queue.sq.sqes = nil
-proc isPowerOfTwo(x: int): bool = (x != 0) and ((x and (x - 1)) == 0)
+func isPowerOfTwo(x: int): bool = (x != 0) and ((x and (x - 1)) == 0)
 
 proc newQueue*(sqEntries: int;  flags = defaultFlags; sqThreadCpu = 0;
                sqThreadIdle = 0; wqFd = 0; cqEntries = 0
@@ -890,7 +892,7 @@ proc submit*(queue: var Queue; waitNr: uint = 0): int {.raises, tags: [], discar
   else:
     result = submited
 
-proc hasExtArg*(queue: var Queue): bool {.inline.} =
+func hasExtArg*(queue: var Queue): bool {.inline.} =
   ## Can this ring's `io_uring_enter` carry a timeout? Linux 5.11 and up.
   ## Without it there is no way to bound a wait from inside the ring, and a
   ## caller that must not block forever has to stay in the non-blocking path.
@@ -1070,11 +1072,11 @@ proc setUserData*[T: SomeNumber | pointer](sqe: ptr Sqe, userData: T): ptr Sqe =
   sqe.userData = cast[pointer](userData)
   return sqe
 
-proc linkNext*(sqe: ptr Sqe): ptr Sqe =
+func linkNext*(sqe: ptr Sqe): ptr Sqe =
   sqe.flags.incl(SQE_IO_LINK)
   return sqe
 
-proc drainPrevious*(sqe: ptr Sqe): ptr Sqe =
+func drainPrevious*(sqe: ptr Sqe): ptr Sqe =
   sqe.flags.incl(SQE_IO_DRAIN)
   return sqe
 
@@ -1160,7 +1162,7 @@ proc connect*(sqe: ptr Sqe; sock: SocketHandle, `addr`: ptr SockAddr, addrLen: S
 proc epoll_ctl*(sqe: ptr Sqe; epfd: FileHandle; fd: FileHandle; op: uint32; ev: ptr EpollEvent): ptr Sqe =
   sqe.prepRw(OP_EPOLL_CTL, epfd, cast[pointer](ev), op, fd)
 
-proc toPollEvents*(mask: uint32): PollEvents {.inline.} =
+func toPollEvents*(mask: uint32): PollEvents {.inline.} =
   ## Reinterpret a raw poll(2) mask — such as the `res` an `OP_POLL_ADD`
   ## completion reports — as a set. Bits above `POLL_RDHUP` are dropped: the
   ## kernel does not set them for a poll, and keeping them would leave the set

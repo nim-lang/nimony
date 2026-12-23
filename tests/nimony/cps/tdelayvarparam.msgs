@@ -1,1 +1,2 @@
 tests/nimony/cps/tdelayvarparam.nim(14, 16) Error: `delay` hands `worker` to a scheduler, so its continuation can outlive this frame; parameter `b: var Box` would alias a location that is already gone. Take it as `sink` instead
+tests/nimony/cps/tdelayvarparam.nim(25, 16) Error: `delay` hands `pv` to a scheduler, so its continuation can outlive this frame; parameter `b: var Box` would alias a location that is already gone. Take it as `sink` instead

@@ -27,3 +27,16 @@ proc main =
   assert total == 6
 
 main()
+
+# The same in a checked template (nimony-bugs-llms#657).
+template eachIt(s, body: untyped) =
+  for it {.inject.} in s:
+    body
+
+proc checked =
+  var sum = 0
+  eachIt(@[1, 2, 3]):
+    sum += it
+  assert sum == 6
+
+checked()

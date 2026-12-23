@@ -76,7 +76,7 @@ iterator src(): int {.closure.} =
   yield 1
   yield 2
 
-proc relay*(): iterator(): int {.closure.} =
+func relay*(): iterator(): int {.closure.} =
   return iterator(): int {.closure.} =
     for v in src():
       yield v * 10

@@ -30,7 +30,7 @@ template headers*(s: string): HttpHeaders {.plugin: "../deps/httpheaders".}
   ## `headers"Accept: application/json\r\n"`. A malformed block is a
   ## compile-time error. Values known only at run time go through `add`.
 
-proc add*(h: var HttpHeaders; name, value: string) {.raises.} =
+func add*(h: var HttpHeaders; name, value: string) {.raises.} =
   ## Appends `name: value`. `BadOperation` for a name outside the token
   ## characters or a CR/LF in the value.
   if name.len == 0: raise BadOperation
@@ -66,12 +66,12 @@ iterator values*(h: HttpHeaders; name: string): string =
   for (n, v) in pairs(h):
     if cmpIgnoreCase(n, name) == 0: yield v
 
-proc get*(h: HttpHeaders; name: string): string =
+func get*(h: HttpHeaders; name: string): string =
   ## The first value of `name`, case-insensitively; `""` if absent.
   result = ""
   for v in values(h, name): return v
 
-proc has*(h: HttpHeaders; name: string): bool =
+func has*(h: HttpHeaders; name: string): bool =
   ## Whether `name` is present, case-insensitively, even if its value is empty.
   result = false
   for (n, v) in pairs(h):

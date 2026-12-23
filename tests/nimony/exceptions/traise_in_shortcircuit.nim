@@ -5,12 +5,12 @@ import std/syncio
 # eraiser used to hoist its `canRaise` temp out of that scope, in front of the
 # locals the call reads. https://github.com/nim-lang/nimony/issues/2345
 
-proc f(x: int): int {.raises.} =
+func f(x: int): int {.raises.} =
   if x > 100:
     raise ValueError
   result = x * 2
 
-proc small(x: int): bool = x < 10
+func small(x: int): bool = x < 10
 
 proc runAnd(x: int) {.raises.} =
   if x > 0 and small(x):
@@ -40,7 +40,7 @@ except ErrorCode:
 # A branch that leaves through `raise`, `break` or `continue` has no value;
 # the other branches type the if/case expression or the try's handler.
 
-proc pick(v: int): int {.raises.} =
+func pick(v: int): int {.raises.} =
   let a = if v == 0: raise ValueError else: 4
   let b = case v
     of 1: raise ValueError
@@ -57,7 +57,7 @@ proc loop() =
 
 # A `try` body that leaves: the first `except` arm with a value types the
 # `try` (planetis-m/nimony-bugs-llms#210).
-proc tryLeaves(v: int): int =
+func tryLeaves(v: int): int =
   let a = try: return v except ErrorCode: return 0 except: 5
   result = a
 

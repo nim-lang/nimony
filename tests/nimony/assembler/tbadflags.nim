@@ -6,7 +6,7 @@
 # does not exist.
 #
 # The rules that govern flags where they DO work are arkham's, and are checked
-# there: `nativenif/tests/arkham/err_flag_*.c.nif`. See
+# there: `tests/native/arkham/err_flag_*.c.nif`. See
 # `nativenif/doc/intrinsics.md` §6.
 
 proc cmp64(a, b: uint64) {.instruction: "cmp".}

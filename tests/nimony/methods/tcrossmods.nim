@@ -16,3 +16,8 @@ proc test(o: CustomBase) =
 
 test(CustomDerived(s: "test"))
 test(CustomBase())
+
+# A method value is one routine program-wide, whichever module takes it.
+
+let vb: proc (b: VB): int {.nimcall.} = vm
+echo va(VD()), " ", vb(VD()), " ", va == vb

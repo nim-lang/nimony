@@ -17,14 +17,14 @@ type
     onWheel: proc(delta: float32): bool {.closure.},
     isActive: proc(): bool {.closure.}]
 
-proc buildCallbacks(ui: Ui): Callbacks =
+func buildCallbacks(ui: Ui): Callbacks =
   let onDrag = proc(x, y: float32) {.closure.} =
     ui.hits += 1
     echo "drag ", x * ui.scale, " ", y * ui.scale
   let onWheel = proc(delta: float32): bool {.closure.} =
     ui.hits += 1
     delta * ui.scale > 1.0'f32
-  let isActive = proc(): bool {.closure.} = ui.hits > 0
+  let isActive = func(): bool {.closure.} = ui.hits > 0
   result = (onDrag: onDrag, onWheel: onWheel, isActive: isActive)
 
 proc install(cbs: Callbacks) =

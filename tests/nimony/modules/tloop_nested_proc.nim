@@ -4,12 +4,12 @@
 import std/syncio
 import deps/mloop_nested_proc
 
-proc runB(): int =
+func runB(): int =
   result = 0
   for x in two():
     var k = x
     var m = k
-    proc inner(): int = 20
+    func inner(): int = 20
     result += inner() + m - x
 
 echo runA() + runB()

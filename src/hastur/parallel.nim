@@ -22,6 +22,9 @@ type WorkItem* = object
     ## like any other item, so the suites overlap with the test pool instead of
     ## running one after the other before it starts.
   weight*: int
+  native*: bool
+    ## A test of `hastur native`'s corpus: compiled with `nimony n` by a
+    ## `hastur native <file>` worker.
 
 
 proc canRunParallel*(cat: Category): bool {.inline.} =
@@ -163,7 +166,10 @@ proc parallelTestDir*(c: var TestCounters; items: openArray[WorkItem];
   ## run at once, in the order of `items`. Test results are streamed in
   ## completion order; final pass/fail counts go into the shared `c`.
   let hastur = getAppFilename()
-  prebuildSharedObjects(forward)
+  var anyC = false
+  for it in items:
+    if not it.native: anyC = true
+  if anyC: prebuildSharedObjects(forward)   # a C-backend `static.o`
   let parallelStart = epochTime()
   var times = loadTimes()
   let queue = @items   # `launch` captures it; an openArray cannot be
@@ -186,7 +192,7 @@ proc parallelTestDir*(c: var TestCounters; items: openArray[WorkItem];
     let item = queue[head]
     inc head
     let cacheDir = nimcacheDir / ".par" / $idx
-    var args = @[(if item.joined: "joined" else: "test"),
+    var args = @[(if item.native: "native" elif item.joined: "joined" else: "test"),
                  "--no-build", "--cachedir:" & cacheDir, "--scratch"]
     # Forward the parent's resolved toolchain dir so each worker uses the
     # exact same binaries (the default is now hastur's own sibling dir, an

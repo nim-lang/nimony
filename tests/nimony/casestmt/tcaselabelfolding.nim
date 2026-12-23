@@ -10,26 +10,26 @@ type E = enum
 
 const K = 3
 
-proc fchar(c: char): int =
+func fchar(c: char): int =
   case c
   of 'A'..pred('Q'): 1
   of succ('Q')..'Z': 2
   of 'Q': 3
   else: 0
 
-proc fint(x: int): int =
+func fint(x: int): int =
   case x
   of 1+1: 10
   of 5..K+7: 20
   of 100: 30
   else: 0
 
-proc fenum(e: E): int =
+func fenum(e: E): int =
   case e
   of eA..pred(eC): 1
   of eC, succ(eC): 2
 
-proc fstr(s: string): int =
+func fstr(s: string): int =
   case s
   of "a" & "b": 1
   of "c": 2

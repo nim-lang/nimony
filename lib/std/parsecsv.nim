@@ -247,10 +247,10 @@ proc parseField(self: var CsvParser; col: int) {.
       else:
         case c
         of '\c':
-          pos = handleCR(self, pos)
+          pos = handleRefill(self, pos)
           add(field, "\n")
         of '\l':
-          pos = handleLF(self, pos)
+          pos = handleRefill(self, pos)
           add(field, "\n")
         else:
           add(field, c)
@@ -326,8 +326,8 @@ proc readRow*(self: var CsvParser; columns = 0): bool {.raises.} =
   # skip initial empty lines #8365
   while true:
     case charAt(self.buf, self.bufpos)
-    of '\c': self.bufpos = handleCR(self, self.bufpos)
-    of '\l': self.bufpos = handleLF(self, self.bufpos)
+    of '\c': self.bufpos = handleRefill(self, self.bufpos)
+    of '\l': self.bufpos = handleRefill(self, self.bufpos)
     else: break
   let rowLine = self.lineNumber
   let rowCol = getColNumber(self, self.bufpos + 1)
@@ -347,8 +347,8 @@ proc readRow*(self: var CsvParser; columns = 0): bool {.raises.} =
         # skip empty lines:
         while true:
           case charAt(self.buf, self.bufpos)
-          of '\c': self.bufpos = handleCR(self, self.bufpos)
-          of '\l': self.bufpos = handleLF(self, self.bufpos)
+          of '\c': self.bufpos = handleRefill(self, self.bufpos)
+          of '\l': self.bufpos = handleRefill(self, self.bufpos)
           else: break
       of '\0': discard
       else: self.fail(errSeparatorExpected, self.bufpos, SyntaxError)

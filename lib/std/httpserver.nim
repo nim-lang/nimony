@@ -11,7 +11,8 @@
 #       else:             c.respond(404, "")
 #
 #   proc acceptLoop() {.passive.} =
-#     var s = listenHttp(8080'u16, tags)
+#     var s = try: listenHttp(8080'u16, tags)    # raises when the port is in use
+#             except ErrorCode: quit "cannot listen on 8080"
 #     while true:
 #       submit(delay(handle(s.accept())), -1)
 #
@@ -170,8 +171,9 @@ type
 
 # ------------------------------------------------------------- listening ---
 
-proc listenHttp*(port: uint16; tags: HttpTags; backlog = 1024): HttpServer =
-  ## Listen on `port`. `initIoRing()` must already have run.
+proc listenHttp*(port: uint16; tags: HttpTags; backlog = 1024): HttpServer {.raises.} =
+  ## Listen on `port`. `initIoRing()` must already have run. Raises the OS
+  ## error when the port cannot be bound (in use) or listened on.
   ##
   ## `backlog` is how many completed handshakes the kernel may queue for
   ## `accept` before it starts dropping new ones, and the kernel clamps it to
@@ -252,7 +254,7 @@ proc accept*(s: var HttpServer): HttpConnection {.passive.} =
 
 # --------------------------------------------------------- reading a head --
 
-proc isClosed*(c: HttpConnection): bool {.inline.} = c.phase == phClosed
+func isClosed*(c: HttpConnection): bool {.inline.} = c.phase == phClosed
 
 proc close*(c: var HttpConnection) =
   ## End the connection now. Idempotent.
@@ -260,7 +262,19 @@ proc close*(c: var HttpConnection) =
     c.phase = phClosed
     c.conn.close()
 
-proc takeStreams*(c: var HttpConnection): (Reader, Writer) =
+func fd*(c: HttpConnection): cint {.inline.} =
+  ## The connection's descriptor.
+  ##
+  ## For an upgraded protocol that has to do more than read and write: duplicate
+  ## the descriptor so a second stream half gets its own deadline, or
+  ## `shutdown(2)` it to wake a task parked in a read when the connection is
+  ## closed. Read it *before* `takeStreams`, which gives the descriptor up and
+  ## makes this answer `-1`.
+  ##
+  ## The descriptor is still owned by the connection: do not close it here.
+  c.conn.fd
+
+func takeStreams*(c: var HttpConnection): (Reader, Writer) =
   ## The connection's streams, given up.
   ##
   ## An upgrade — to WebSocket, say — is exactly this: from here on the bytes
@@ -421,9 +435,6 @@ proc next*(c: var HttpConnection): bool {.passive.} =
     if not drainBody(c):
       c.close()
       return false
-    if c.served >= c.maxRequests:
-      c.close()
-      return false
 
   c.phase = phIdle
   c.codedStream = false
@@ -469,7 +480,9 @@ proc next*(c: var HttpConnection): bool {.passive.} =
   c.chunked = c.req.isChunked
   c.bodyLeft = if c.chunked: -1 else: (let n = c.req.contentLength; if n < 0: 0 else: n)
   if c.chunked: c.conn.beginBody()
-  c.keepAlive = c.req.isKeepAlive
+  # The last request `maxRequests` allows is answered as closing, so the peer
+  # hears it on that response rather than finding the connection gone.
+  c.keepAlive = c.req.isKeepAlive and c.served < c.maxRequests
   c.coding = if c.compression: chooseCoding(c.req) else: ceIdentity
   c.phase = phHead
   result = true
@@ -508,11 +521,11 @@ proc version*(c: HttpConnection): TagId {.inline.} =
 proc isHead*(c: HttpConnection): bool {.inline.} =
   c.req.methodOf == tag(mHead)
 
-proc contentLength*(c: HttpConnection): int {.inline.} =
+func contentLength*(c: HttpConnection): int {.inline.} =
   ## Declared body length, `-1` for a chunked body, `0` for none.
   if c.chunked: -1 else: c.bodyLeft
 
-proc hasBody*(c: HttpConnection): bool {.inline.} =
+func hasBody*(c: HttpConnection): bool {.inline.} =
   c.chunked or c.bodyLeft > 0
 
 proc readBody*(c: var HttpConnection; dest: var openArray[char]): int {.
@@ -578,7 +591,7 @@ proc bodyIsForbidden(c: HttpConnection; status: int): bool {.inline.} =
   ## the framing reads one we send anyway as the next response's head.
   c.isHead or (status >= 100 and status < 200) or status == 204 or status == 304
 
-proc lengthIsForbidden(status: int): bool {.inline.} =
+func lengthIsForbidden(status: int): bool {.inline.} =
   (status >= 100 and status < 200) or status == 204 or status == 304
 
 proc prepareInto(m: var HttpMsg; status: int; closing, isV10: bool;
@@ -628,7 +641,7 @@ proc encodeBody(coding: ContentCoding; level, minLen: int; m: var HttpMsg;
   m.addHeader(hContentEncoding, codingTag(coding))
   result = true
 
-proc mayEncode(status: int): bool {.inline.} =
+func mayEncode(status: int): bool {.inline.} =
   ## A 206's body is a byte range *of the encoded representation*, so it
   ## cannot be encoded after the fact; and a status with no body has nothing
   ## to encode.
@@ -641,9 +654,10 @@ proc emit(conn: var HttpConn; m: var HttpMsg; body: openArray[char];
   if not noLength and not m.contains(hContentLength):
     m.addHeader(hContentLength, body.len)
   m.finish()
-  conn.sendHead(m)
-  if body.len > 0 and not dropBody:
-    conn.sendBody(body)
+  if dropBody:
+    conn.sendResponse(m, "")
+  else:
+    conn.sendResponse(m, body)
 
 proc prepare*(c: var HttpConnection; m: var HttpMsg; status: int) =
   ## Start a response into `m`: the status line, `Date`, `Server` and

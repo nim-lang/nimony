@@ -9,3 +9,7 @@ assert 3.5 in 1.0 .. 4.0
 assert 'c' in 'a' .. 'z'
 assert contains(0 .. 10, 10)   # inclusive upper bound
 assert not contains(0 .. 10, 11)
+
+# Without strutils there is no `contains` for two strings: the allocator's
+# private list helper in `system` is not a candidate for `in`.
+assert not compiles("a" in "abc")

@@ -17,7 +17,7 @@
 
 import std / syncio
 
-proc step() {.passive.} = discard
+func step() {.passive.} = discard
 
 # --- a void raising coroutine: the frame's result slot is a bare ErrorCode ---
 
@@ -40,7 +40,7 @@ catchVoid()
 # --- a value-returning one: the slot is (ErrorCode, T) and `result` is its
 #     second half ---
 
-proc failInt(x: int): int {.passive, raises.} =
+func failInt(x: int): int {.passive, raises.} =
   step()
   if x < 0:
     raise SyntaxError
@@ -60,7 +60,7 @@ catchInt()
 # --- two coroutine boundaries: the error is re-raised by a passive proc that
 #     is itself passive-called ---
 
-proc middle(x: int): int {.passive, raises.} =
+func middle(x: int): int {.passive, raises.} =
   let v = failInt(x)          # a raising PASSIVE call inside a raising one
   step()
   result = v + 1

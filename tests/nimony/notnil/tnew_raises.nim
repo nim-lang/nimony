@@ -5,7 +5,7 @@ type
   Myref = ref object
     x: int
 
-proc p(): Myref not nil {.raises.} = Myref(x: 5)
+func p(): Myref not nil {.raises.} = Myref(x: 5)
 
 proc hah {.raises.} =
   var r: Myref not nil

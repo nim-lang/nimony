@@ -12,27 +12,27 @@ import deps / mhighs
 
 func ownHigh(s: string): int {.alwaysInline.} = len(s) - 1
 
-proc stringHigh(s: string): int =
+func stringHigh(s: string): int =
   result = 0
   for i in 0 .. s.high: inc result
 
-proc seqHigh(s: seq[int]): int =
+func seqHigh(s: seq[int]): int =
   result = 0
   for i in 0 .. s.high: inc result
 
-proc lenMinusOne(s: string): int =
+func lenMinusOne(s: string): int =
   result = 0
   for i in 0 .. s.len - 1: inc result
 
-proc ownAccessor(s: string): int =
+func ownAccessor(s: string): int =
   result = 0
   for i in 0 .. ownHigh(s): inc result
 
-proc importedAccessor(s: string): int =
+func importedAccessor(s: string): int =
   result = 0
   for i in 0 .. lastIndex(s): inc result
 
-proc importedOffset(s: string): int =
+func importedOffset(s: string): int =
   # `len(s) + MaxContainerLen` is at most `high(int) - 1`
   result = 0
   for i in roomy(s) - 2 .. roomy(s): inc result

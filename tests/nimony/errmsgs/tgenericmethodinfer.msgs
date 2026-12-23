@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tgenericmethodinfer.nim(7, 1) Error: cannot instantiate method m, cannot infer generic parameter U

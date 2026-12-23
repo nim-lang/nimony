@@ -14,6 +14,8 @@ const
   isMainModule* {.magic: "IsMainModule".}: bool = false
   Inf* {.magic: "Inf".}: float64 = 0.0
     ## Contains the IEEE floating point value of positive infinity.
+  NegInf* {.magic: "NegInf".}: float64 = 0.0
+    ## Contains the IEEE floating point value of negative infinity.
   NaN* {.magic: "NaN".}: float64 = 0.0
     ## Contains an IEEE floating point value of *Not A Number*.
     ##
@@ -120,11 +122,6 @@ func `=trace`*[T](x: var T; env: pointer) {.magic: "Trace", noSideEffect.}
 func ensureMove*[T](x: T): T {.magic: "EnsureMove", noSideEffect.}
   ## Hint for the compiler to treat `x` as a moved-from value where applicable.
 
-func move*[T](x: var T): T {.nodestroy, inline, noSideEffect.} =
-  ## Moves `x` out: returns its value and leaves `x` in a moved-from state.
-  result = x
-  `=wasMoved`(x)
-
 template len*[I, T](x: typedesc[array[I, T]]): int =
   ## Returns the length of an array type.
   ## This is roughly the same as `high(T)-low(T)+1`.
@@ -154,6 +151,18 @@ template `isnot`*(x, y: untyped): untyped =
 include "system/iterators"
 include "system/defaults"
 
+func move*[T: HasDefault](x: var T): T {.nodestroy, inline, noSideEffect.} =
+  ## Moves `x` out: returns its value and resets `x` to `default(T)`.
+  ##
+  ## Unlike the moves the compiler inserts for a last use, which only run
+  ## `=wasMoved` and so leave `x` in whatever state its type's `=wasMoved`
+  ## produces, `move` gives `x` a known value: after `let y = move(x)`, `x`
+  ## can be used like a freshly declared variable. Code that does not need
+  ## that, because it overwrites or discards `x` anyway, can write
+  ## `result = x; =wasMoved(x)` in a `.nodestroy` routine instead.
+  result = x
+  x = default(T)
+
 include "system/countbits_impl"
 include "system/setops"
 
@@ -161,8 +170,12 @@ include "system/ctypes"
 
 when defined(embedded):
   # The console of a bare-metal image, and its `exit`. Included before `exits`,
-  # which uses it, and only on the target that has no OS to ask instead.
-  include "system/semihosting"
+  # which uses it, and only on the target that has no OS to ask instead. x86 has
+  # no semihosting; QEMU's debug devices give it the same two primitives.
+  when defined(nimOsModule): include "$OS"   # `--os:PATH` names it
+  elif defined(amd64): include "system/x86debug"
+  else:
+    include "system/semihosting"
 
 include "system/exits"
 include "system/atomintrin"
@@ -171,7 +184,7 @@ include "system/memory"
 template linear*() {.pragma.}
   ## Marks an indexed accessor (`[]=`, or a `var T`-returning `[]`) as *linear*:
   ## for distinct keys it yields distinct, non-aliasing, stable locations and
-  ## never invalidates a previously obtained location. `std/parfor`'s `||` uses
+  ## never invalidates a previously obtained location. `std/parfor`'s `||<` uses
   ## this to allow parallel `c[i] = …` writes. `seq`/array indexing is linear;
   ## `Table` indexing is not (it may rehash and relocate other slots).
 
@@ -340,7 +353,7 @@ proc setPassiveWaitHook*(hook: proc () {.nimcall.}) {.inline.} =
   ## cannot starve the pool of the very worker that would resume it.
   passiveWaitHook = hook
 
-proc builtinCpuRelax() {.intrinsic: "CpuRelax".}
+func builtinCpuRelax() {.intrinsic: "CpuRelax".}
 
 proc run(j: ptr Join) =
   ## Runs `j.resume` until the coroutine has run `j`: trampoline on this
@@ -377,7 +390,7 @@ proc iterNext(j: ptr Join): bool =
   run(j)
   result = j.resume.fn != nil
 
-proc iterAdvance(j: ptr Join) {.passive.} =
+func iterAdvance(j: ptr Join) {.passive.} =
   ## Used by the compiler: one step of a `for` loop in a `.passive` routine. A
   ## suspension point the CPS transform lowers itself (`iterSwitch`), so this
   ## body never runs.
@@ -390,11 +403,11 @@ proc iterSwitch(j: ptr Join; next: Continuation): Continuation =
   result = j.resume
   j.resume = Continuation(fn: nil, env: nil)
 
-proc iterFinished(j: ptr Join): bool {.inline.} =
+func iterFinished(j: ptr Join): bool {.inline.} =
   ## Used by the compiler: did the step just taken end the iterator?
   result = j.resume.fn == nil
 
-proc iterCancelled(coro: ptr CoroutineBase): bool {.inline.} =
+func iterCancelled(coro: ptr CoroutineBase): bool {.inline.} =
   ## Used by the compiler: right after a `.passive` iterator's `yield`, is the
   ## loop gone? The iterator's `caller` is its loop's `Join` (`attach`).
   result = cast[ptr Join](coro.caller.env).done == -1
@@ -412,22 +425,22 @@ proc `=destroy`(j: Join) =
       jp.done = -1 # `joined` set it to 1 at that `yield`
       run(jp)
 
-proc `=wasMoved`(j: var Join) {.nodestroy, inline.} =
+func `=wasMoved`(j: var Join) {.nodestroy, inline.} =
   ## No parked iterator to finish: `=destroy` has nothing to resume.
   j.resume = Continuation(fn: nil, env: nil)
 
 proc `=copy`(dest: var Join; src: Join) {.error.}
 
-proc parked*(c: Continuation): bool {.inline.} =
+func parked*(c: Continuation): bool {.inline.} =
   ## True when a coroutine has parked via `suspend()` and not yet been
   ## resumed. The `env` field identifies the coroutine frame.
   c.fn == nil and c.env != nil
 
-proc stopping*(c: Continuation): bool {.inline.} =
+func stopping*(c: Continuation): bool {.inline.} =
   ## True when a coroutine has no next step: either finished or parked.
   c.fn == nil
 
-proc finished*(c: Continuation): bool {.inline.} =
+func finished*(c: Continuation): bool {.inline.} =
   ## True once a coroutine has run to completion. Compatible with
   ## Nim's `finished` builtin: returns `true` when there are no more values
   ## to produce. Used by the closure-iterator trampoline that the compiler
@@ -469,11 +482,11 @@ func `==`*[T: tuple|object](x, y: T): bool =
 func `==`*[T: Equatable](x, y: seq[T]): bool =
   ## Generic equals operator for sequences: relies on a equals operator for
   ## the element type `T`.
-  if y.rawData == x.rawData:
-    return true
-
   if x.len != y.len:
     return false
+
+  if y.rawData == x.rawData:
+    return true
 
   for i in 0 ..< x.len:
     if x[i] != y[i]:
@@ -635,6 +648,12 @@ template `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T =
 template `[]`*(s: string; i: BackwardsIndex): var char =
   s[s.len - int(i)]
 
+template `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: T) =
+  s[s.len - int(i)] = x
+
+template `[]=`*(s: var string; i: BackwardsIndex; x: char) =
+  s[s.len - int(i)] = x
+
 template `..^`*(a, b: untyped): untyped =
   ## A shortcut for `a .. ^b`. Note that `a .. ^b` would be tokenized as
   ## `a` `..^` `b` anyway, so this operator must exist for that to parse.
@@ -673,15 +692,59 @@ func `[]`*[T](s: seq[T]; x: HSlice[int, BackwardsIndex]): seq[T] {.inline.} =
   ## Slice indexing with a backwards upper bound, e.g. `s[a .. ^1]`.
   result = s[x.a .. (s.len - int(x.b))]
 
+func splice(s: var string; first, last: int; b: string) =
+  # Like the slice `[]`, an out-of-range bound is clamped: `a .. e - 1` is the replaced range.
+  let a = min(max(first, 0), s.len)
+  let e = max(min(last + 1, s.len), a)
+  var r = substr(s, 0, a - 1)
+  r.add b
+  r.add substr(s, e, s.len - 1)
+  s = r
+
+func `[]=`*(s: var string; x: HSlice[int, int]; b: string) {.inline.} =
+  ## Slice assignment: replaces the inclusive range `x.a .. x.b` by `b`; when
+  ## `b.len` differs from the range's length the string grows or shrinks.
+  splice(s, x.a, x.b, b)
+
+func `[]=`*(s: var string; x: HSlice[int, BackwardsIndex]; b: string) {.inline.} =
+  ## Slice assignment with a backwards upper bound, e.g. `s[a .. ^2] = b`.
+  splice(s, x.a, s.len - int(x.b), b)
+
+func splice[T](s: var seq[T]; first, last: int; b: openArray[T]) =
+  let a = min(max(first, 0), s.len)
+  let e = max(min(last + 1, s.len), a)
+  var r = s[0 ..< a]
+  var i = 0
+  while i < b.len:
+    r.add b[i]
+    inc i
+  # `e >= a >= 0` by the clamps above
+  {.assume: 0 <= e.}
+  i = e
+  while i < s.len:
+    r.add s[i]
+    inc i
+  s = r
+
+func `[]=`*[T](s: var seq[T]; x: HSlice[int, int]; b: openArray[T]) {.inline.} =
+  ## Slice assignment: replaces the elements of the inclusive range
+  ## `x.a .. x.b` by `b`; when `b.len` differs from the range's length the
+  ## sequence grows or shrinks.
+  splice(s, x.a, x.b, b)
+
+func `[]=`*[T](s: var seq[T]; x: HSlice[int, BackwardsIndex]; b: openArray[T]) {.inline.} =
+  ## Slice assignment with a backwards upper bound, e.g. `s[a .. ^2] = b`.
+  splice(s, x.a, s.len - int(x.b), b)
+
 type
   TypeOfMode* = enum ## Possible modes of `typeof`.
     typeOfProc,      ## Prefer the interpretation that means `x` is a proc call.
     typeOfIter       ## Prefer the interpretation that means `x` is an iterator call.
 
-proc typeof*(x: untyped; mode = typeOfIter): typedesc {.magic: TypeOf.}
+func typeof*(x: untyped; mode = typeOfIter): typedesc {.magic: TypeOf.}
   ## Builtin `typeof` operation for accessing the type of an expression.
 
-proc allocFrame*(size: int): ptr CoroutineBase =
+func allocFrame*(size: int): ptr CoroutineBase =
   ## Allocates a new coroutine frame of the given size on the heap.
   ##
   ## ZEROED, and that is load-bearing rather than tidy. A frame holds the
@@ -703,7 +766,7 @@ proc allocFrame*(size: int): ptr CoroutineBase =
   ## for this being correct: it would make the memset redundant, not necessary.
   result = cast[ptr CoroutineBase](alloc0(size))
 
-proc deallocFrame*(frame: ptr CoroutineBase) =
+func deallocFrame*(frame: ptr CoroutineBase) =
   ## Frees a coroutine frame previously allocated by `allocFrame`.
   if frame.callee != nil:
     dealloc(frame)
@@ -720,7 +783,7 @@ proc newException*[T](exceptn: typedesc[T]; message: string): ref T {.inline, un
   new(result)
   result.msg = message
 
-proc instantiationInfo*(): tuple[filename: string, line: int, column: int] {.magic: "InstantiationInfo".}
+func instantiationInfo*(): tuple[filename: string, line: int, column: int] {.magic: "InstantiationInfo".}
   ## The source position of the call. Inside a template body it is the
   ## position of the template's call site, so a template can report where it
   ## was invoked. `filename` is the file name without directories.

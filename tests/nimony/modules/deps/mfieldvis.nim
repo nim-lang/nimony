@@ -8,7 +8,7 @@ type Generic*[T] = object
   public*: T
   private: T
 
-proc getPrivate*(x: Foo): int =
+func getPrivate*(x: Foo): int =
   let y = Foo(public: x.public, private: x.private)
   result = y.private
 proc getPrivate*[T](x: Generic[T]): T =

@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tvarvalueconv.nim(6, 5) Error: cannot pass 5'i8 to var/out T parameter
+tests/nimony/errmsgs/tvarvalueconv.nim(7, 11) Error: cannot pass int8(x) to var/out T parameter

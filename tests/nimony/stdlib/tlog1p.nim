@@ -4,7 +4,7 @@
 # Expected values: glibc's log1p (within 1 ulp of the correctly rounded result).
 import std/[syncio, math]
 
-proc near(got, want: float64): bool =
+func near(got, want: float64): bool =
   abs(got - want) <= 2.0 * abs(want) * 2.220446049250313e-16
 
 const Cases = [

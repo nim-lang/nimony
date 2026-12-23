@@ -32,7 +32,7 @@ import ".." / src / lib / nifbuilder
 # internal `thisModule` expansion: for migration purposes we want raw token
 # bytes, not the auto-expanded `foo.0.<thismod>` form, so the migrated file
 # stays byte-equivalent in symbols.
-proc decodeRawStr(t: ExpandedToken): string =
+func decodeRawStr(t: ExpandedToken): string =
   if t.data.len == 0: return ""
   result = newString(t.data.len)
   copyMem(addr result[0], t.data.p, t.data.len)

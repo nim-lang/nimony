@@ -1,8 +1,8 @@
 import std/assertions
 
-proc f(s: string): string = s
+func f(s: string): string = s
 
-proc main =
+func main =
   var a = "abc"
   var b = "de"
   `=copy`(a, b)
@@ -35,6 +35,6 @@ block:
 
 type
   Foo = object
-proc `=wasMoved`(x: var Foo) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
-proc `=destroy`(x: var Foo) = discard
-proc `=dup`(x: Foo): Foo = x
+func `=wasMoved`(x: var Foo) {.nodestroy, inline.} = zeroMem(addr x, sizeof(x))
+func `=destroy`(x: var Foo) = discard
+func `=dup`(x: Foo): Foo = x

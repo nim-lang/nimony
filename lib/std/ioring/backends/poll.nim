@@ -15,7 +15,7 @@ import ../../commonio       # FileMode, FilePermission
 when defined(windows):
   import ./files   # completeFileOpen
 
-proc noopReArm(fd: cint; events: IoEvents, alreadyRegistered: bool): bool {.nimcall.} = true
+func noopReArm(fd: cint; events: IoEvents, alreadyRegistered: bool): bool {.nimcall.} = true
 var reArmEvent*: proc (fd: cint; events: IoEvents, alreadyRegistered: bool): bool {.nimcall.} = noopReArm
 ## Registers (or re-arms, for EPOLLONESHOT-style backends) readiness
 ## interest for `fd`. Takes only `fd` and the directions — never a
@@ -286,7 +286,7 @@ when defined(posix):
   const
     SO_ERROR = (when defined(macosx) or defined(freebsd) or defined(illumos): 0x1007.cint else: 4.cint)
 
-  proc transferDone(r: int): bool =
+  func transferDone(r: int): bool =
     ## False when a transfer answered "nothing right now": `EAGAIN` (a wake
     ## that found nothing, or the ready state was already taken by another op
     ## on the fd) or `EINTR`. The op then stays pending, and the re-arm at the

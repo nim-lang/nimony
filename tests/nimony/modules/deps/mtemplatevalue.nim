@@ -6,5 +6,5 @@ type Handle* = nil pointer
 # importc'd Win32 proc.
 template MAGIC_HANDLE*: Handle = cast[Handle](0x80000002'u64)
 
-proc probe*(h: Handle): int32 =
+func probe*(h: Handle): int32 =
   if h == nil: 0'i32 else: 1'i32

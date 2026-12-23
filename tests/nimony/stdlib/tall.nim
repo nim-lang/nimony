@@ -24,6 +24,7 @@ import std/atomics
 import std/asyncio
 import std/base64
 import std/bitops
+import std/broadcast
 import std/channels
 import std/cmdline
 import std/colors
@@ -33,6 +34,7 @@ import std/complex
 import std/compress/checksums
 import std/compress/deflate
 import std/compress/gzip
+import std/cookies
 import std/cpuinfo
 import std/critbits
 import std/crypto/bignum
@@ -49,10 +51,12 @@ import std/cstrutils
 import std/deques
 import std/dirs
 import std/dns
+import std/dynlib
 import std/editdistance
 import std/encodings
 import std/endians
 import std/envvars
+import std/exitprocs
 import std/fenv
 import std/files
 import std/formatfloat
@@ -70,11 +74,14 @@ import std/httpserver
 import std/intsets
 import std/ioring
 import std/json
+import std/jsonfmt
+import std/leanspec
 import std/lenientops
 import std/lexbase
 import std/locks
 import std/logging
 import std/macros
+import std/marshal
 import std/math
 import std/md5
 import std/memfiles
@@ -90,6 +97,8 @@ import std/oserrors
 import std/osproc
 import std/packedsets
 import std/parfor
+import std/parklocks
+import std/parsecfg
 import std/parsecsv
 import std/parsejson
 import std/parseopt
@@ -111,13 +120,18 @@ import std/setutils
 import std/sha1
 import std/smartcli
 import std/socket
+import std/ssl_certs
+import std/ssl_config
 import std/stacktraces
 import std/stats
 import std/streamio
 import std/streams
 import std/stripes
+import std/strmisc
+import std/strscans
 import std/strtabs
 import std/strutils
+import std/sugar
 import std/symlinks
 import std/syncio
 import std/system
@@ -132,10 +146,13 @@ import std/typetraits
 import std/unicode
 import std/uri
 import std/varints
+import std/vectors
 import std/volatile
 import std/websocket
 import std/widestrs
 import std/wordwrap
 import std/writenif
+import std/xmlparser
+import std/xmltree
 
 echo "ok"

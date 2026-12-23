@@ -7,7 +7,7 @@ import std / [syncio]
 type Node = ref object
   data: array[64, int]
 
-proc grab(n: int): seq[Node] {.raises.} =
+func grab(n: int): seq[Node] {.raises.} =
   result = @[]
   for i in 0 ..< n:
     result.add Node(data: default(array[64, int]))

@@ -16,15 +16,15 @@ block:
   var s: Int = 10
   var obj = Object(a: 1, b: 2)
 
-proc foo =
+func foo =
   type Int2 = int
 
   type Object2 = object
     a, b: int
   const Six = 6
-  var a: Int2 = Six
-  var s: Int = 10
-  var obj = Object(a: 1, b: 2)
-  var obj2 = Object2(a: 1, b: 2)
+  var a {.used.}: Int2 = Six
+  var s {.used.}: Int = 10
+  var obj {.used.} = Object(a: 1, b: 2)
+  var obj2 {.used.} = Object2(a: 1, b: 2)
 
 foo()
