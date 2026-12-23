@@ -502,6 +502,11 @@ proc isForwardTarget*[K: Keyable, V](t: Tracker[K, V]; L: LabelId): bool =
   ## to diagnose instead of aborting.
   L notin t.landed
 
+proc hasPendingJump*[K: Keyable, V](t: Tracker[K, V]; L: LabelId): bool {.inline.} =
+  ## Was a `jmp L` walked whose `lab L` has not been landed yet? The statements
+  ## walked in between are skipped on that jump's path.
+  L in t.labels
+
 proc gotoLabel*[K: Keyable, V](t: var Tracker[K, V]; L: LabelId) =
   ## The current branch jumps to `L`. Stash an absolute snapshot of the
   ## current state under `L`, then *rewind* the open sibling: its state has

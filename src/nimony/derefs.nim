@@ -336,9 +336,10 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
-      if callIsReadonlyView(c, n):
+      if not c.r.resultIsLent and callIsReadonlyView(c, n):
         # a `.readonlyView` result, such as a `string` as an `openArray`,
         # never allows a write: a `var T` cannot be derived from it (#2924).
+        # A `lent T` never writes, so it borrows from the first argument.
         break
       n = sub(n)
       let fn = n
@@ -1340,10 +1341,9 @@ proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
   ## it is rejected at the end of the routine, wherever it is.
   if isPlainView(expected):
     if le.kind == SymbolDef or le.isSymbol:
-      var root = ri
-      while root.exprKind in {HconvX, ConvX, DconvX}:
-        root = sub(root)
-        skip root # the type
+      # the walk sees through conversions, field accesses and a template's
+      # `(expr ...)`, as a write does (#3576)
+      let root = skipToRoot(c, ri)
       if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
           (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
             (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
@@ -2548,6 +2548,13 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         c.typeCache.openScope()
         trSons c, n, WantT
         c.typeCache.closeScope()
+      of DiscardS:
+        # A discarded `var T`/`lent T` call result is a reference that is
+        # dropped, not a value that is read: dereferencing it would make later
+        # phases copy the referenced location.
+        takeInto c.dest, n:
+          while n.hasMore:
+            tr c, n, (if n.exprKind in CallKinds: WantTButSkipDeref else: WantT)
       of TypeS:
         trType c, n
       of PragmasS:

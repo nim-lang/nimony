@@ -77,11 +77,32 @@ proc unsignedBinOp(c: var LLVMCode; n: var Cursor; signedOp, unsignedOp: string;
     if not typeEq(rhs.typ, typLL):
       coerceInPlace(c, rhs, srcRhs, typCursor)
     let op = if isUnsigned: unsignedOp else: signedOp
+    # A signed `div`/`mod` is total: `low(T) div -1` is `low(T)` and
+    # `low(T) mod -1` is 0, but `sdiv`/`srem` are undefined there. Divide by 1
+    # instead of -1 (`srem a, 1` is already the 0), and negate a quotient.
+    let guardDiv = op in ["sdiv", "srem"] and not isFloatType(typLL) and
+        not (rhs.kind == llvInt and rhs.intText != "-1")
+    var isNegOne = LLValue()
+    if guardDiv:
+      isNegOne = llReg(c.nextTemp(), c.prim.i1)
+      c.emit LLInstr(kind: llIcmp, result: isNegOne, icmpPred: "eq",
+                     icmpLhs: rhs, icmpRhs: llIntTextC("-1", typLL))
+      let safeRhs = llReg(c.nextTemp(), typLL)
+      c.emit LLInstr(kind: llSelect, result: safeRhs, selCond: isNegOne,
+                     selTrue: llIntTextC("1", typLL), selFalse: rhs)
+      rhs = safeRhs
     let t = c.nextTemp()
     let res = llReg(t, typLL)
     c.emit newLLBinInstr(res = res, binOp = op,
                          binLhs = lhs, binRhs = rhs)
     result = res
+    if guardDiv and op == "sdiv":
+      let negated = llReg(c.nextTemp(), typLL)
+      c.emit newLLBinInstr(res = negated, binOp = "sub",
+                           binLhs = llIntTextC("0", typLL), binRhs = lhs)
+      result = llReg(c.nextTemp(), typLL)
+      c.emit LLInstr(kind: llSelect, result: result, selCond: isNegOne,
+                     selTrue: negated, selFalse: res)
     while n.hasMore: skip n
 
 proc cmpOp(c: var LLVMCode; n: var Cursor; signedPred, unsignedPred: string;

@@ -718,6 +718,16 @@ proc discardCallExplicitly(dest: var TokenBuf; exPos: int; info: NifLineInfo) =
     endRead vc
     dest.addParRi()
 
+const
+  StartupFreeKinds = {StmtsS, GvarS, GletS, TvarS, TletS, # see `semLocal`
+    ProcS, FuncS, ConverterS, MethodS, TypeS,
+    IncludeS, ImportS, FromimportS, ImportexceptS, ExportS,
+    ImportasS, ExportexceptS, CommentS, IteratorS, TemplateS, MacroS,
+    BindS, MixinS, UsingS, StaticstmtS, ConstS, PragmasS, EmitS}
+    ## The toplevel statements that put no code into the module's init proc:
+    ## those hexer keeps at module scope (`lengcgen.isTopLevelDecl`) or drops.
+    ## A `(stmts)` is none, its statements are checked one by one.
+
 proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: bool) =
   let info = n.info
   # A construct that can also be an expression is a statement here: it must
@@ -729,15 +739,10 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
-  when defined(sealCheck):
-    block:
-      let reports = checkSeals(dest)
-      if reports.len > 0:
-        let u = info
-        echo "SEAL[semStmt after ", (if u.file != FileId(0): pool.filenames[u.file] else: "?"), ":", u.line, "]"
-        for r in reports: echo "  ", r
-        writeStackTrace()
-        quit 1
+  if c.phase == SemcheckBodies and not c.hasStartupCode and
+      c.currentScope.kind == ToplevelScope and dest.len > exPos and
+      readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
+    c.hasStartupCode = true
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -1416,6 +1421,10 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
               # that is already there: it records the original authorization.
               let token =
                 if accessToken.len > 0: accessToken
+                elif field.rootOwner in c.genericLocalTypes:
+                  # every instance declares its own copy of the type, in its own
+                  # module: the originating module is not comparable there
+                  AlreadyChecked
                 else: visibilityModule(c, info)
               dest.addStrLit(token, info)
             it.typ = field.typ # will be fit later with commonType
@@ -1840,6 +1849,7 @@ proc semTypeExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: 
 
 proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo; start: int; context: TypeDeclContext) =
   if s.kind in {TypeY, TypevarY}:
+    if s.name in c.genericLocalTypes: inc c.usedTypevars
     let res = tryLoadSym(s.name)
     let wasMagic = maybeInlineMagic(c, dest, res)
     if s.kind == TypevarY:
@@ -4494,7 +4504,7 @@ proc semTypedUnaryArithmetic(c: var SemContext; dest: var TokenBuf; it: var Item
     semExpr c, dest, it
   commonType c, dest, it, beforeExpr, typ
 
-proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Local =
+proc escapingDelayParam(fnType: TypeCursor): Local =
   ## `delay(f(...))` builds a continuation this chain does not run. It is handed
   ## to a scheduler, may resume on another thread, and in the spawn shape
   ## (`submit(delay(f(x)), h)`) outlives the frame that built it outright. A
@@ -4504,10 +4514,9 @@ proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Loca
   ##
   ## Answers the first such parameter of `f`, or a `Local` whose `name` is nil.
   result = default(Local)
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status != LacksNothing or not isRoutine(res.decl.symKind): return
-  var params = asRoutine(res.decl, SkipExclBody).params
+  var params = fnType
+  if params.typeKind notin RoutineTypes or isChildless(params): return
+  skipToParams params
   if params.substructureKind != ParamsU: return
   params = sub(params) # bounded probe: sealed decl bufs elide the ParRi, so a
                        # raw `inc` would read past an empty (params)
@@ -4517,29 +4526,29 @@ proc escapingDelayParam(c: var SemContext; dest: var TokenBuf; fn: Cursor): Loca
       return p
     skip params
 
-proc undelayableResult(c: var SemContext; dest: var TokenBuf; fn: Cursor): string =
+proc undelayableResult(fnType: TypeCursor): string =
   ## What `f` hands back that a delayed call has nowhere to put: the
   ## continuation runs later, often on a worker, after the expression that
   ## built it is gone. A result or an error must be handled inside the task.
   ## Answers "" when there is none.
   result = ""
-  if not fn.isSymbol: return
-  let res = declToCursor(c, dest, fetchSym(c, fn.symId))
-  if res.status != LacksNothing or not isRoutine(res.decl.symKind): return
-  let r = asRoutine(res.decl, SkipExclBody)
-  if not isVoidType(r.retType):
-    result = "returns `" & typeToString(r.retType) & "`, but nothing can receive the value"
-  elif hasPragma(r.pragmas, RaisesP):
+  var t = fnType
+  if t.typeKind notin RoutineTypes or isChildless(t): return
+  skipToReturnType t
+  let retType = t
+  skip t # pragmas follow
+  if not isVoidType(retType):
+    result = "returns `" & typeToString(retType) & "`, but nothing can receive the value"
+  elif hasPragma(t, RaisesP):
     result = "is `.raises`, but nothing can receive the error"
 
-proc isPassiveCallee(c: var SemContext; fn: Cursor): bool =
-  ## `delay` builds the coroutine frame of `fn`, and only a `.passive` callee
-  ## has one: its type says so, for a routine and a proc variable alike.
-  if not fn.isSymbol: return true
+proc delayCalleeType(c: var SemContext; fn: Cursor): TypeCursor =
+  ## `delay` builds the coroutine frame of `fn`: its type says what that frame
+  ## can do, for a routine and a proc variable alike.
   var buf = createTokenBuf(16)
   var callee = Item(n: fn, typ: c.types.autoType)
-  semExpr c, buf, callee
-  result = procHasPragma(callee.typ, PassiveP)
+  if fn.isSymbol: semExpr c, buf, callee
+  result = callee.typ
 
 proc delayNonPassiveErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; fn: Cursor) =
   buildErr c, dest, info,
@@ -4575,9 +4584,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
   elif it.n.exprKind in CallKinds and (var probe = it.n; skip probe; not probe.hasMore):
     # delay(call): the call is delay's sole child, the shape before flattening.
     let fn = childCursor(it.n)
-    let escaping = escapingDelayParam(c, dest, fn)
-    let unreceived = undelayableResult(c, dest, fn)
-    if not isPassiveCallee(c, fn):
+    let fnType = delayCalleeType(c, fn)
+    let escaping = escapingDelayParam(fnType)
+    let unreceived = undelayableResult(fnType)
+    if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
       it.n = delayStart; skip it.n
     elif not cursorIsNil(escaping.name):
@@ -4609,9 +4619,10 @@ proc semDelay(c: var SemContext; dest: var TokenBuf; it: var Item) =
     semExpr c, callDest, call          # instantiates a generic callee
     var semmed = cursorAt(callDest, 0)
     let fn = childCursor(semmed)
-    let escaping = escapingDelayParam(c, dest, fn)
-    let unreceived = undelayableResult(c, dest, fn)
-    if not isPassiveCallee(c, fn):
+    let fnType = delayCalleeType(c, fn)
+    let escaping = escapingDelayParam(fnType)
+    let unreceived = undelayableResult(fnType)
+    if fn.isSymbol and not procHasPragma(fnType, PassiveP):
       delayNonPassiveErr c, dest, info, fn
     elif not cursorIsNil(escaping.name):
       delayEscapeErr c, dest, info, fn, escaping
@@ -4677,7 +4688,7 @@ type ArrayConstrContext = object
 
 proc staysUntyped(arrCtx: ArrayConstrContext; elemType: TypeCursor): bool =
   ## A key or element typed by a template parameter: checked at expansion.
-  arrCtx.firstKeyType.typeKind in {UntypedT, TypedT} or elemType.typeKind in {UntypedT, TypedT}
+  isMetaSlot(arrCtx.firstKeyType) or isMetaSlot(elemType)
 
 proc semArrayConstrElem(c: var SemContext, dest: var TokenBuf, elem: var Item, it: Item, arrCtx: var ArrayConstrContext) =
   if elem.n.substructureKind == KvU:
@@ -4805,11 +4816,15 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
     semArrayConstrElem(c, dest, elem, it, ctx)
     inc count
   it.n = elem.n
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = bracketStart; skip it.n
   if staysUntyped(ctx, elem.typ):
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, BracketX
     return
+  # The aconstr stays open until its type is inserted: sealing a body past the
+  # 19-bit inline jump splices a jump suffix into the head, which would move
+  # `typeInsertPos` (#3493).
   let typeStart = dest.len
   dest.buildTree ArrayT, info:
     dest.addSubtree elem.typ
@@ -4842,8 +4857,7 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
 
   dest.shrink typeStart
   dest.insert it.typ, typeInsertPos
-  # the aconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, expected
 
 proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[SemFlag]) =
@@ -4929,7 +4943,7 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
         # also do not expect it from subsequent elements
         removeModifier(elem.typ)
         freshElemType = false
-  let hasMeta = elem.typ.typeKind in {UntypedT, TypedT}
+  let hasMeta = isMetaSlot(elem.typ)
   if hasMeta or containsGenericParams(elem.typ):
     discard
   elif not isOrdinalType(elem.typ, allowEnumWithHoles = true):
@@ -4941,11 +4955,13 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
     if length.isNaN or length > MaxSetElements:
       c.buildErr dest, elemInfo, "type " & typeToString(elem.typ) & " is too large to be a set element type"
   it.n = elem.n
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = curlyStart; skip it.n
   if hasMeta:
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, CurlyX
     return
+  # The setconstr stays open until its type is inserted (see `semBracket`).
   let typeStart = dest.len
   dest.buildTree SetT, info:
     dest.addSubtree elem.typ
@@ -4953,8 +4969,7 @@ proc semCurly(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[Se
   it.typ = typeToCursor(c, dest, typeStart)
   dest.shrink typeStart
   dest.insert it.typ, typeInsertPos
-  # the setconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, expected
 
 proc semArrayConstr(c: var SemContext; dest: var TokenBuf; it: var Item) =
@@ -5135,12 +5150,15 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
       dest.addParRi(it.n.endInfo)
       it.n = kvStart; skip it.n
       typ.addParRi()
-  dest.addParRi(it.n.endInfo)
+  let closeInfo = it.n.endInfo
   it.n = tupStart; skip it.n
   typ.addParRi()
   if hasMeta:
+    dest.addParRi(closeInfo)
     keepUntypedConstr c, dest, it, exprStart, TupX
     return
+  # The tupconstr stays open until its type is inserted (see `semBracket`);
+  # the paths below that `shrink exprStart` drop the open tag with it.
   if typeFieldInfo.isValid and not allTypes:
     # only an unnamed tuple of types alone is a type, `(int, float)`
     dest.shrink exprStart
@@ -5173,8 +5191,7 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
     commonType c, dest, it, exprStart, origExpected
     return
   dest.insert it.typ, typePos
-  # the tupconstr was sealed above; the inserted type grew its contents:
-  widenSealed dest, exprStart, subtreeWidth(it.typ)
+  dest.addParRi(closeInfo)
   commonType c, dest, it, exprStart, origExpected
 
 proc semTupleConstr(c: var SemContext; dest: var TokenBuf, it: var Item) =
@@ -6392,8 +6409,7 @@ proc semTupAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.n = idx
   let zero = createXint(0'i64)
   if idxValue.isNaN or idxValue < zero:
-    shrink dest, idxStart
-    c.buildErr dest, idxInfo, "must be a constant expression >= 0"
+    c.buildErrAt dest, idxStart, "must be a constant expression >= 0"
     dest.addParRi(it.n.endInfo)
     it.n = tupatStart; skip it.n
   else:

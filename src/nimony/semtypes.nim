@@ -145,12 +145,13 @@ type
 
 proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: var EnumTypeState)
 
-func sizeToBaseType(c: var SemContext; size: int): Cursor =
+func sizeToBaseType(c: var SemContext; size: int; signed: bool): Cursor =
   ## Maps a `{.size: X.}` value in bytes to the corresponding integer type.
-  ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64.
+  ## Matches Nim's C codegen: 1 -> uint8, 2 -> uint16, 4 -> int32, 8 -> int64;
+  ## 1 and 2 are signed when a field is negative.
   case size
-  of 1: result = c.types.uint8Type
-  of 2: result = c.types.uint16Type
+  of 1: result = if signed: c.types.int8Type else: c.types.uint8Type
+  of 2: result = if signed: c.types.int16Type else: c.types.uint16Type
   of 4: result = c.types.int32Type
   of 8: result = c.types.int64Type
   else: result = c.types.uint8Type
@@ -177,7 +178,7 @@ proc semEnumType(c: var SemContext; dest: var TokenBuf; n: var Cursor; enumType:
       dest.retagAt(start, HoleyEnumT, readonlyCursorAt(dest, start).info)
     var baseType: Cursor
     if pragmaSize > 0:
-      baseType = sizeToBaseType(c, pragmaSize)
+      baseType = sizeToBaseType(c, pragmaSize, signed)
     elif signed:
       baseType = c.types.int32Type
     else:
@@ -660,7 +661,8 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # a head without generic parameters gives its arguments no meaning:
       # checking them would only report errors in them, or instantiate
       skip n
-  let isConcrete = usedTypevarsInitial == c.usedTypevars # no generic params were used
+  # no generic params were used:
+  let isConcrete = usedTypevarsInitial == c.usedTypevars and headId notin c.genericLocalTypes
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n
@@ -714,6 +716,13 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       dest.shrink typeStart
       dest.addSymUse(cachedSym, info)
       sym.name = cachedSym
+    elif c.inTypeInst >= MaxInstantiationDepth:
+      # `Foo[N]` whose body mentions `Foo[N+1]` (or `Foo[seq[T]]`) would
+      # otherwise instantiate forever (#3473)
+      dest.shrink typeStart
+      c.buildErr dest, info, "generic instantiation too nested (limit is " &
+        $MaxInstantiationDepth & "): " & pool.symBasename(headId)
+      return
     else:
       var args = cursorAt(dest, beforeArgs)
       let instSuffix = instToSuffix(dest, typeStart)

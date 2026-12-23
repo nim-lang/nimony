@@ -1,40 +1,14 @@
-## The pinned sibling `../nativenif` checkout arkham and nifasm are built
-## from: reading the pin, putting the checkout on it, and moving it.
+## Pinned upstream inputs of the build: Nim's own parser for nifler and Nim's
+## cycle collectors for `system/orc`: reading each pin, fetching it, moving it.
 
 import std / [syncio, os, osproc, strutils]
 import context
 
-# ---- the pinned `nativenif` dependency -------------------------------------
-# arkham and nifasm are built from a sibling repo, so "which nativenif" is an
-# input to every native build the same way a source file is — and until this
-# pin existed it was whatever each machine happened to have checked out. That
-# is not a hypothetical: a native-suite failure could mean a real gap, a
-# nativenif commit newer than the one the tests were recorded against, or a
-# local branch someone was mid-way through. `src/nativenif.commit` makes it one
-# answer, recorded in this repo and moved deliberately by `hastur update deps`.
-
-const
-  NativenifDir* = "../nativenif"
-    ## Sibling checkout arkham + nifasm live in. Their committed `nim.cfg`s
-    ## reach back here through `../../../nimony/src/lib`, so the layout — and
-    ## this repo's directory name — is already load-bearing.
-  NativenifUrl* = "https://github.com/nim-lang/nativenif"
-    ## Cloned from over HTTPS rather than SSH: the auto-clone below has to work
-    ## on a machine that has never pushed to this repo — CI, or someone who
-    ## just cloned nimony — and `git@github.com:` needs a key for a read that
-    ## does not. A checkout that already exists is never re-pointed, so anyone
-    ## who prefers SSH keeps their own remote.
-  NativenifMaster = "master"
-    ## The branch `syncNativenif` accepts in place of the pin.
-  NativenifCommitFile* = "src/nativenif.commit"
-    ## Under `src/` with the rest of what a build is made of — and so a change to
-    ## it invalidates the CI artifact cache, whose key hashes `src/**`. Read
-    ## relative to the project root, which is where every hastur command runs.
-    ##
-    ## Contents: the commit hash, then whitespace, then the commit's date. The
-    ## date is for readability only — a diff moving the pin should say *when* it
-    ## moved to without anyone running `git show` — so nothing checks it and
-    ## only the first field is ever compared.
+# ---- pins ------------------------------------------------------------------
+# A pin file holds a commit hash, then whitespace, then the commit's date. The
+# date is for readability only — a diff moving the pin should say *when* it
+# moved to without anyone running `git show` — so nothing checks it and only
+# the first field is ever compared.
 
 proc firstField(content: string): string =
   ## The commit hash out of a pin file: everything after the first whitespace is
@@ -48,16 +22,11 @@ proc firstField(content: string): string =
 proc readPin(file: string): string =
   ## A pin is read at runtime, not compiled in: a `slurp`ed copy would let the
   ## file and the binary disagree, so `git checkout <pin>` and `hastur update
-  ## deps` would go on enforcing and reporting whatever commit the binary was
+  ## parser` would go on enforcing and reporting whatever commit the binary was
   ## last built from — silently, and worst on a stale `bin/hastur`, which is the
   ## exact failure mode these pins exist to end. Missing or empty file means "no
   ## pin", each pin's own escape hatch.
   if fileExists(file): firstField(readFile(file)) else: ""
-
-proc pinnedNativenifCommit(): string =
-  ## No pin means "build whatever is checked out" — the escape hatch for
-  ## bisecting nativenif itself.
-  readPin(NativenifCommitFile)
 
 proc gitIn(dir, args: string): (string, int) =
   execCmdEx("git -C " & dir.quoteShell & " " & args)
@@ -68,124 +37,6 @@ proc commitDate(dir, commit: string): string =
   ## nothing reads it back.
   let (dateOut, dateCode) = gitIn(dir, "show --no-patch --format=%cd --date=short " & commit)
   if dateCode == 0: dateOut.strip else: ""
-
-proc cloneNativenif(): bool =
-  ## Clone the sibling checkout when it is not there yet, and say whether we
-  ## did. arkham and nifasm are part of the toolchain, so "clone nim-lang/
-  ## nativenif next to this repo" was a build error that had exactly one
-  ## remedy — and every caller of it was a person typing the same command
-  ## back. Do it for them.
-  ##
-  ## Deliberately not shallow: the pin is regularly a commit behind whatever
-  ## the default branch has, and `--depth 1` would fetch a history that cannot
-  ## reach it — so the checkout below would immediately have to deepen again.
-  ## The repo is small enough (a couple of hundred commits) that a full clone
-  ## is the cheaper of the two.
-  if dirExists(NativenifDir): return false
-  echo "[deps] cloning ", NativenifUrl, " into ", NativenifDir
-  let (cloneOut, cloneCode) = execCmdEx(
-    "git clone --quiet " & NativenifUrl.quoteShell & " " & NativenifDir.quoteShell)
-  if cloneCode != 0:
-    quit "hastur: cannot clone " & NativenifUrl & " into " & NativenifDir &
-         " (it holds arkham + nifasm):\n" & cloneOut
-  result = true
-
-var nativenifChecked = false
-
-proc pinFailure(pin, head, why, remedy: string) {.noreturn.} =
-  quit "hastur: " & NativenifDir & " is at " & head & ", but " &
-       NativenifCommitFile & " pins " & pin & ":\n" & why & "\n" & remedy &
-       "\n(or `hastur update deps` to re-pin to " & head & ")"
-
-proc syncNativenif*() =
-  ## Put `../nativenif` on the pinned commit before anything is built from it,
-  ## and FAIL the build when that cannot be done. arkham and nifasm built from
-  ## some other commit is a build whose test results mean nothing, so every
-  ## way of not being on the pin — a malformed pin, a tree that is not a git
-  ## checkout, uncommitted work, a branch someone is working on, a commit that
-  ## cannot be fetched — is an error, never a warning.
-  ##
-  ## A clean, detached tree (CI, an auto-clone, a previous run of this proc) is
-  ## moved onto the pin. A tree with uncommitted changes or on a branch is
-  ## someone's work and is NOT moved: the build stops and says how to proceed.
-  ## The pin's own escape hatch stays: an empty or absent pin file builds
-  ## whatever is checked out (for bisecting nativenif itself). Outside CI a
-  ## clean checkout of nativenif `master` is also accepted as-is.
-  if nativenifChecked: return
-  nativenifChecked = true
-  # The clone comes first and is not conditional on the pin: whether the
-  # checkout exists and which commit it sits on are two different questions,
-  # and an unpinned tree still has to be there to be built from.
-  let justCloned = cloneNativenif()
-  let pin = pinnedNativenifCommit()
-  if pin.len == 0: return
-  if pin.len != 40 or not pin.allCharsInSet(HexDigits):
-    quit "hastur: " & NativenifCommitFile & " does not hold a commit hash: '" & pin &
-         "'\nExpected a full 40-digit SHA-1 (`hastur update deps` writes one)."
-  let (headOut, headCode) = gitIn(NativenifDir, "rev-parse HEAD")
-  if headCode != 0:
-    quit "hastur: " & NativenifDir & " is not a git checkout, so it cannot be verified to be at " &
-         pin & " (pinned by " & NativenifCommitFile & "):\n" & headOut
-  let head = headOut.strip
-  if cmpIgnoreCase(head, pin) == 0: return
-
-  let (dirty, dirtyCode) = gitIn(NativenifDir, "status --porcelain --untracked-files=no")
-  if dirtyCode != 0 or dirty.strip.len > 0:
-    pinFailure(pin, head, "it has uncommitted changes, which are not moved for you.",
-               "Commit or stash them, then `git -C " & NativenifDir &
-               " checkout --detach " & pin & "`")
-
-  # Besides the pin, nativenif `master` is accepted as it is: the pin trails
-  # master and master is what the pin gets moved to anyway, so a clean checkout
-  # on master — the branch, or a detached HEAD at `origin/master` — is built
-  # without being moved and without an error. CI and a fresh auto-clone are
-  # still put on the pin, so their results stay reproducible.
-  let (branch, branchCode) = gitIn(NativenifDir, "symbolic-ref --quiet --short HEAD")
-  if getEnv("CI").len == 0 and not justCloned:
-    let (masterOut, masterCode) = gitIn(NativenifDir, "rev-parse --verify --quiet origin/master")
-    if (branchCode == 0 and branch.strip == NativenifMaster) or
-       (masterCode == 0 and cmpIgnoreCase(masterOut.strip, head) == 0):
-      echo "[deps] nativenif: building ", NativenifMaster, " (", head, ") instead of the pin ", pin
-      return
-
-  # A checkout sitting on a branch is someone's working tree, and committing a
-  # fix there is exactly what makes it stop being dirty — so silently detaching
-  # it would build the arkham that fix was replacing. Stop instead. CI and a
-  # fresh auto-clone are on their default branch by construction, not because
-  # someone is working in them, so those are moved like a detached tree.
-  if branchCode == 0 and branch.strip.len > 0 and getEnv("CI").len == 0 and
-     not justCloned:
-    pinFailure(pin, head, "it is on branch '" & branch.strip & "', which is not moved for you.",
-               "To build the pin: `git -C " & NativenifDir & " checkout --detach " & pin & "`")
-
-  # A checkout that never had the pin — a shallow CI clone of the default
-  # branch, or a tree that has not fetched in a while. Ask for the commit by
-  # name first: github.com serves any SHA reachable from a ref, which is the
-  # cheapest way to get exactly the one object we are after.
-  if gitIn(NativenifDir, "cat-file -e " & pin & "^{commit}")[1] != 0:
-    echo "[deps] fetching ", pin, " into ", NativenifDir
-    if gitIn(NativenifDir, "fetch --no-tags origin " & pin)[1] != 0:
-      # A server that refuses the object by name (git's default for anything
-      # but github.com: `uploadpack.allowReachableSHA1InWant`) still serves the
-      # refs, but on a shallow clone their history stops above the pin — so
-      # deepen, or fetching the branch tips would not bring it either.
-      let shallow = gitIn(NativenifDir, "rev-parse --is-shallow-repository")[0].strip
-      discard gitIn(NativenifDir,
-                    if shallow == "true": "fetch --no-tags --unshallow origin"
-                    else: "fetch --no-tags origin")
-    let (missing, missingCode) = gitIn(NativenifDir, "cat-file -e " & pin & "^{commit}")
-    if missingCode != 0:
-      quit "hastur: " & NativenifCommitFile & " pins " & pin &
-           ", which " & NativenifDir & " cannot fetch:\n" & missing &
-           "\nIs the commit pushed? `hastur update deps` re-pins to the local HEAD."
-
-  echo "[deps] nativenif: ", head, " -> ", pin, " (pinned by ", NativenifCommitFile, ")"
-  let (coOut, coCode) = gitIn(NativenifDir, "checkout --detach --quiet " & pin)
-  if coCode != 0:
-    quit "hastur: cannot check out " & pin & " in " & NativenifDir & ":\n" & coOut
-  let after = gitIn(NativenifDir, "rev-parse HEAD")[0].strip
-  if cmpIgnoreCase(after, pin) != 0:
-    quit "hastur: " & NativenifDir & " is at " & after & " after checking out " & pin
 
 # ---- Nim's own parser, checked out for nifler ------------------------------
 # Nifler parses `.nim` source with the host compiler's parser: `src/nifler/nim.cfg`
@@ -204,8 +55,8 @@ proc syncNativenif*() =
 # of somebody else's source checked in here is a fork, and a fork nobody
 # remembers to re-sync. `hastur build nifler` checks it out instead, at the
 # commit `upstream.commit` pins — so what nifler parses with is a recorded,
-# reviewable input exactly like `src/nativenif.commit`, and `hastur update
-# parser` is the one sanctioned way to move it.
+# reviewable input, and `hastur update parser` is the one sanctioned way to
+# move it.
 
 const
   NimParserDir* = "src" / "nifler" / "nimparser"
@@ -217,7 +68,7 @@ const
     ## answer "is this file the pin?" is to fetch and diff, i.e. every build
     ## would go to the network. Git-ignored alongside the file it describes.
   NimParserCommitFile* = NimParserDir / "upstream.commit"
-    ## The pin, in `src/nativenif.commit`'s format: hash, whitespace, date.
+    ## The pin: hash, whitespace, date (see "pins" above).
     ## Tracked — this is the reviewable half.
   NimRepoUrl* = "https://github.com/nim-lang/Nim"
   NimDevelBranch* = "devel"
@@ -295,8 +146,7 @@ var nimParserChecked = false
 
 proc syncNimParser*() =
   ## Put `nimparser/parser.nim` on the pinned commit before nifler is built from
-  ## it. Called by `buildNifler` the way `syncNativenif` is called by
-  ## `buildArkham`: asking for the tool by name is enough.
+  ## it. Called by `buildNifler`: asking for the tool by name is enough.
   if nimParserChecked: return
   nimParserChecked = true
   let pin = readPin(NimParserCommitFile)
@@ -332,18 +182,16 @@ proc updateParserCmd*() =
   ## tip of nim-lang/Nim `devel`, then check that commit out right away — so the
   ## pin is proven fetchable before anyone commits it.
   ##
-  ## Its own command rather than a rider on `update deps`: moving this pin has a
-  ## failure mode moving nativenif's does not. The parser is compiled against
-  ## whatever `$nim/compiler` the host ships, so a newer one can stop building on
-  ## an older install — that is a deliberate decision, not something to inherit
-  ## from a nativenif re-pin.
+  ## The parser is compiled against whatever `$nim/compiler` the host ships, so
+  ## a newer one can stop building on an older install — moving the pin is a
+  ## deliberate decision.
   let (lsOut, lsCode) = execCmdEx("git ls-remote " & NimRepoUrl.quoteShell & " " & NimDevelBranch)
   let tip = firstField(lsOut)
   if lsCode != 0 or tip.len != 40 or not tip.allCharsInSet(HexDigits):
     quit "hastur update parser: cannot resolve " & NimRepoUrl & " " & NimDevelBranch & ":\n" & lsOut
   let pin = readPin(NimParserCommitFile)
 
-  # The date is for readability only (same as `src/nativenif.commit`), so a machine
+  # The date is for readability only, so a machine
   # with no Nim checkout simply writes the hash alone.
   let tree = hostNimTree()
   var date = ""
@@ -356,53 +204,14 @@ proc updateParserCmd*() =
        (if date.len > 0: " (" & date & ")" else: "")
   syncNimParser()
 
-proc updateDepsCmd*() =
-  ## `hastur update deps`: re-pin `src/nativenif.commit` to whatever `../nativenif`
-  ## has checked out right now. The one sanctioned way to move the pin, so that
-  ## "the native backend needs a newer arkham" is a reviewable one-line diff
-  ## next to the test results that needed it.
-  if not dirExists(NativenifDir):
-    quit "hastur update deps: " & NativenifDir & " not found"
-  let (headOut, headCode) = gitIn(NativenifDir, "rev-parse HEAD")
-  if headCode != 0:
-    quit "hastur update deps: " & NativenifDir & " is not a git checkout"
-  let head = headOut.strip
-
-  let (dirty, _) = gitIn(NativenifDir, "status --porcelain --untracked-files=no")
-  if dirty.strip.len > 0:
-    echo "[deps] WARNING: ", NativenifDir, " has uncommitted changes; ", head,
-         " does NOT include them"
-  let (remotes, remotesCode) = gitIn(NativenifDir, "branch --remotes --contains " & head)
-  if remotesCode != 0 or remotes.strip.len == 0:
-    echo "[deps] WARNING: ", head, " is on no remote branch — push it, ",
-         "or CI cannot fetch the pin"
-
-  let pin = pinnedNativenifCommit()
-  let date = commitDate(NativenifDir, head)
-  let line = (if date.len > 0: head & " " & date else: head) & "\n"
-  if head == pin:
-    # Same commit, but the file may predate the date field (or carry a stale
-    # one, e.g. after a rebase changed the committer date): rewrite it rather
-    # than leave the comment disagreeing with the hash it annotates.
-    if not fileExists(NativenifCommitFile) or readFile(NativenifCommitFile) != line:
-      writeFile(NativenifCommitFile, line)
-      echo "[deps] ", NativenifCommitFile, ": still ", head, ", date -> ", date
-    else:
-      echo "[deps] ", NativenifCommitFile, " already pins ", head
-    return
-  writeFile(NativenifCommitFile, line)
-  echo "[deps] ", NativenifCommitFile, ": ",
-       (if pin.len > 0: pin else: "(unpinned)"), " -> ", head,
-       (if date.len > 0: " (" & date & ")" else: "")
-
 const BootNativeTools* = ["arkham", "nifasm"]
   ## Carried too for a native boot: `nimony n` reaches them through `findTool`,
   ## i.e. relative to the running nimony, so without them in `binN/` stage N
   ## would silently drive `bin/`'s copies.
 
 proc missingNativeTools*(): seq[string] =
-  ## Which of `BootNativeTools` are not in `bin/`. They come from the sibling
-  ## `../nativenif`, so a checkout that never had it has neither.
+  ## Which of `BootNativeTools` are not in `bin/`: `build all` skips them on a
+  ## 32-bit host.
   result = @[]
   for tool in BootNativeTools:
     if not fileExists(binDir() / tool.addFileExt(ExeExt)): result.add tool

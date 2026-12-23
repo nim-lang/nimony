@@ -1,0 +1,187 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :andx.0
+  (params
+   (param :d.0 .
+    (ptr
+     (u 64)))
+   (param :s.0 .
+    (u 64))).
+  (pragmas
+   (instruction "and"))
+  (stmts .))
+ (gvar :g.0 .
+  (u 64)0)
+ (gvar :saved.0 .
+  (u 64)0)
+ (gvar :savedSp.0 .
+  (u 64)0)
+ (proc :bump.0
+  (params
+   (param :x.0 .
+    (u 64))).
+  (pragmas)
+  (stmts
+   (asgn g.0
+    (add
+     (u 64)g.0 x.0))))
+ (proc :twice.0
+  (params
+   (param :x.1 .
+    (u 64)))
+  (u 64)
+  (pragmas)
+  (stmts
+   (ret
+    (add
+     (u 64)x.1 x.1))))
+ (proc :viaAsm.0
+  (params
+   (param :a.0
+    (pragmas
+     (register "rdi"))
+    (u 64)))
+  (u 64)
+  (pragmas
+   (assembler))
+  (stmts
+   (var :result.0 .
+    (u 64).)
+   (call bump.0 a.0)
+   (var :x.2
+    (pragmas
+     (register "rdi"))
+    (u 64)21)
+   (var :r.0
+    (pragmas
+     (register "rax"))
+    (u 64)
+    (call twice.0 x.2))
+   (asgn result.0 r.0)
+   (ret result.0)))
+ (proc :readG.0
+  (params)
+  (u 64)
+  (pragmas
+   (assembler))
+  (stmts
+   (var :result.1 .
+    (u 64).)
+   (var :r.1
+    (pragmas
+     (register "rax"))
+    (u 64)saved.0)
+   (asgn result.1 r.1)
+   (ret result.1)))
+ (proc :writeG.0
+  (params
+   (param :v.0
+    (pragmas
+     (register "rdi"))
+    (u 64))).
+  (pragmas
+   (assembler))
+  (stmts
+   (asgn saved.0 v.0)))
+ (proc :storeThroughAddr.0
+  (params
+   (param :v.1
+    (pragmas
+     (register "rdi"))
+    (u 64))).
+  (pragmas
+   (assembler))
+  (stmts
+   (var :p.0
+    (pragmas
+     (register "rsi"))
+    (ptr
+     (u 64))
+    (addr savedSp.0))
+   (asgn
+    (deref p.0)v.1)))
+ (proc :spAlign.0
+  (params)
+  (u 64)
+  (pragmas
+   (assembler)
+   (naked))
+  (stmts
+   (var :result.2 .
+    (u 64).)
+   (var :sp.0
+    (pragmas
+     (register "rsp"))
+    (u 64).)
+   (var :r.2
+    (pragmas
+     (register "rax"))
+    (u 64)sp.0)
+   (var :m.0
+    (pragmas
+     (register "rcx"))
+    (u 64)15)
+   (instr andx.0
+    (haddr r.2)m.0)
+   (asgn result.2 r.2)
+   (ret result.2)))
+ (proc :spRoundTrip.0
+  (params).
+  (pragmas
+   (assembler)
+   (naked))
+  (stmts
+   (var :sp.1
+    (pragmas
+     (register "rsp"))
+    (u 64).)
+   (asgn savedSp.0 sp.1)
+   (var :t.0
+    (pragmas
+     (register "rax"))
+    (u 64)savedSp.0)
+   (asgn sp.1 t.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :a.1 .
+    (u 64)
+    (call viaAsm.0 5))
+   (call writeG.0 7)
+   (var :b.0 .
+    (u 64)
+    (call readG.0))
+   (var :c.0 .
+    (u 64)
+    (call spAlign.0))
+   (call spRoundTrip.0)
+   (call storeThroughAddr.0 100)
+   (var :s1.0 .
+    (u 64)
+    (add
+     (u 64)a.1 b.0))
+   (var :s2.0 .
+    (u 64)
+    (add
+     (u 64)c.0 g.0))
+   (var :s3.0 .
+    (u 64)
+    (add
+     (u 64)s1.0 s2.0))
+   (var :s4.0 .
+    (u 64)
+    (add
+     (u 64)s3.0 savedSp.0))
+   (call exit.0
+    (conv
+     (i 32)s4.0)))))

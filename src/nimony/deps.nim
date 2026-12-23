@@ -1300,10 +1300,8 @@ proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backend
         b.addStrLit "--outdir:" & c.config.hexedOutDir(v.files[0])
     b.withTree "input":
       b.addStrLit c.config.semmedFile(v.files[0], v.plugin)
-    if v.files[0].std:
-      # as the compiler is of the stdlib's sem nodes
-      b.withTree "input":
-        b.addStrLit findTool("shoggoth")
+    b.withTree "input":
+      b.addStrLit findTool("shoggoth")
     # Cross-module hexer dep: imports' `.s.idx.nif` carries both the
     # interface checksum and inline-proc body hashes (see
     # `processForChecksum`'s inline path). Listing imports' `.s.idx.nif`
@@ -1479,6 +1477,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         let cpuName = platform.CPU[c.config.targetCPU].name
         # what the passes may assume about addressing (`Target.scaledIndex`)
         b.addStrLit "--cpu:" & cpuName
+        b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
           # the 128-bit loop vectorizer: emits (instr ...) rows only the native
           # back ends lower — AArch64 via AdvSIMD, x86-64 via SSE2 — so it stays
@@ -1488,7 +1487,9 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
           var vecFlag = "--vectorize"
-          if cpuName == "amd64": vecFlag = "--vectorize:sse"
+          if cpuName == "amd64":
+            vecFlag = "--vectorize:sse"
+            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1565,6 +1566,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
+      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:
@@ -1581,7 +1583,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       b.addKeyw "input"
       b.addStrLit "-o"
       b.addKeyw "output"
-    let ccKey = ccArgs.join("\x1f")
+      b.withTree "output":
+        b.addStrLit "-MF"
+        b.addIntLit 1
+        b.addIntLit 1
+    # the compiler's identity: in the key, as a package installs it with an
+    # mtime maybe older than the objects
+    let ccExe = findExe(ccArgs[0])
+    let ccKey = ccArgs.join("\x1f") & "\x1f" & ccExe & "\x1f" & $getLastModTime(ccExe)
 
     # Commands for custom backends (`{.build(builder, tool[, args]).}`): each
     # module routes its Leng IR through `tool`, an external program compiled on
@@ -1961,8 +1970,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
                 # passed as a single malformed argument and the `-I` is lost.
                 for flag in splitWhitespace(cfile.customArgs):
                   b.addStrLit flag
+                b.addStrLit "-MD"
               b.withTree "output":
                 b.addStrLit obj
+              b.withTree "depfile":
+                b.addStrLit obj & ".d"
               # The object is shared by every build on the machine, parallel
               # ones included; see `atomicTmpNames` in nifmake.
               b.withTree "atomic":
@@ -2040,6 +2052,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
             b.withTree "input":
               b.addStrLit lengcInput
             addInlineSourceInputs(b, useOptimizer)
+            b.withTree "input":
+              b.addStrLit lengc
             b.withTree "output":
               b.addStrLit c.config.genFile(v.files[0], backend)
 
@@ -2241,6 +2255,8 @@ proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Comm
         b.addIdent "pluginbuild"
         b.withTree "input":
           b.addStrLit c.pluginSources.getOrDefault(name)
+        b.withTree "input":
+          b.addStrLit c.nimsem
         # the modules the plugin imported last time it was built (#2785):
         let inputs = pluginDepFile(c.pluginExe(name))
         if semos.fileExists(inputs):

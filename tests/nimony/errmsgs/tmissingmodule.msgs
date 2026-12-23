@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tmissingmodule.nim(2, 1) Error: cannot open file: std/nosuchmod
+tests/nimony/errmsgs/tmissingmodule.nim(3, 18) Error: cannot open file: nosuchcyc
+tests/nimony/errmsgs/tmissingmodule.nim(4, 1) Error: cannot open file: nosuchinc

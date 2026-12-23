@@ -8,8 +8,8 @@
 ## is exactly what the suite pins.
 ##
 ## This directory is `hastur.mode = skip`, so the default `hastur all` sweep
-## leaves it out (it needs the sibling `../nativenif` arkham/nifasm toolchain);
-## run it explicitly with `hastur tests/nativecg` (add `--overwrite` to
+## leaves it out (it predates nativenif's merge into this repo, when arkham and
+## nifasm came from a sibling checkout); run it explicitly with `hastur tests/nativecg` (add `--overwrite` to
 ## (re)generate the golden after an intended codegen change, or to add the one
 ## for a target that has none yet).
 import std / [os, strutils]

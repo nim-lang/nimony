@@ -562,7 +562,7 @@ handler wants so its own frame does not head the trace.
 
 How it works — nifasm lays a per-proc table (code range, frame size, name)
 at the end of `.text`, and the walk is a binary search per frame. See
-`nativenif/doc/tracetable.md`.
+`doc/tracetable.md`.
 
 ## streamio
 
@@ -643,8 +643,8 @@ let pts = sender[Point](openWriter(path"points.bin"))   # over any stream
 [Source](../lib/std/parklocks.nim)
 
 `ParkLock`, a mutex for `.passive` code: a task that finds it taken parks
-instead of blocking its thread, and `release` hands the lock to the oldest
-waiter and resumes it on the thread pool.
+instead of blocking its thread, and `release` wakes the oldest waiter on the
+thread pool. `acquire` spins briefly with exponential backoff before it parks.
 
 ```nim
 var L: ParkLock
@@ -654,7 +654,10 @@ proc bump() {.passive.} =
 ```
 
 - Owned by the task, not the thread: a holder that parks may resume on another
-  worker and release there. Waiters are served in arrival order.
+  worker and release there.
+- Waiters are woken in arrival order, but a running task may take the lock ahead
+  of them. A waiter that is passed over that way is handed the lock by the next
+  `release`, so none starves.
 - Uncontended `acquire`/`release` are one compare-and-swap each; `tryAcquire`
   never parks.
 - Regular code may call `acquire` too and waits like for any `.passive` call.

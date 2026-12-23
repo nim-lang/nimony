@@ -900,6 +900,16 @@ proc evalSetOp(c: var EvalContext; n: var Cursor; op: ExprKind): Cursor =
   of MulsetX:
     for i in 0 ..< setA.len:
       setRes[i] = setA[i] and setB[i]
+  of EqsetX, LesetX, LtsetX:
+    var isSubset = true
+    var isEqual = true
+    for i in 0 ..< setA.len:
+      if (setA[i] and not setB[i]) != 0'u8: isSubset = false
+      if setA[i] != setB[i]: isEqual = false
+    case op
+    of EqsetX: return boolValue(c, isEqual)
+    of LesetX: return boolValue(c, isSubset)
+    else: return boolValue(c, isSubset and not isEqual)
   else:
     assert false, "unexpected operation: " & $op
 
@@ -912,8 +922,9 @@ proc typeBits(typ: Cursor; bits: int): int =
   ## the platform-width `-1`.
   result = -1
   var typ = typ
-  while typ.typeKind == DistinctT: typ = toTypeImpl(typ.childCursor)
-  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT}:
+  while typ.typeKind in {DistinctT, RangetypeT, EnumT, HoleyEnumT, AnumT}:
+    typ = toTypeImpl(typ.childCursor) # the base type holds the bits
+  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT, CharT}:
     var b = typ
     inc b
     if b.kind == IntLit:
@@ -927,7 +938,7 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
   if n.kind == Symbol:
     result = -1
     let res = tryLoadSym(n.symId)
-    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY}:
+    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY, EfldY}:
       result = typeBits(toTypeImpl(asLocal(res.decl).typ), c.bits)
   else:
     var types = createTypeCache(c.bits)
@@ -974,17 +985,25 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
           if tb < 64 and (bits shr (tb - 1)) != 0'u64: bits = bits or not ((1'u64 shl tb) - 1'u64)
           result = intValue(c, cast[int64](bits), nOrig.info)
     else:
-      let x = getConstOrdinalValue(val)
+      var x = getConstOrdinalValue(val)
+      let isAddress = val.exprKind == CastX
+      if isAddress:
+        # a pointer constant `cast[ptr U](n)`: the address `n`, pointer-wide
+        var address = val.childCursor
+        skip address # pointer type
+        x = getConstOrdinalValue(address)
       if isNaN(x):
         cannotEval nOrig
       else:
-        let sb = operandBits(c, opnd)
+        let sb = if isAddress: c.bits else: operandBits(c, opnd)
         let tb = typeBits(targetType, c.bits)
-        if sb > 0 and sb <= tb:
-          # The source's bit pattern; a wider target's remaining bits are zeroed.
+        if sb > 0:
+          # The source's bit pattern; a wider target's remaining bits are
+          # zeroed, a narrower one keeps the low bytes.
           var err = false
           var bits = if x.isNegative: cast[uint64](asSigned(x, err)) else: asUnsigned(x, err)
           if sb < 64: bits = bits and ((1'u64 shl sb) - 1'u64)
+          if tb < 64: bits = bits and ((1'u64 shl tb) - 1'u64)
           if err: cannotEval nOrig
           elif dtk == UIntT: result = uintValue(c, bits, nOrig.info)
           else:
@@ -1001,16 +1020,14 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
             if err: cannotEval nOrig
             else: result = uintValue(c, u, nOrig.info)
   elif dtk == CharT:
-    let x = getConstOrdinalValue(val)
-    if isNaN(x):
-      cannotEval nOrig
-    else:
-      var err = false
-      let ch = asUnsigned(x, err)
-      if err or ch >= 256u:
-        cannotEval nOrig
-      else:
-        result = charValue(c, char(ch), nOrig.info)
+    # the low byte, as a cast to `uint8` keeps it
+    var byteType = createTokenBuf(3)
+    byteType.addParLe(UT, nOrig.info)
+    byteType.addIntLit(8, nOrig.info)
+    byteType.addParRi()
+    result = evalCast(c, cursorAt(byteType, 0), val, opnd, nOrig)
+    if result.kind == UIntLit:
+      result = charValue(c, char(result.uintVal and 0xff'u64), nOrig.info)
   elif dtk == BoolT:
     let x = getConstOrdinalValue(val)
     if isNaN(x):
@@ -1032,6 +1049,15 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
       # to codegen. Lengc turns it into `(U*)&X`, which C accepts as a
       # constant initializer for a static.
       result = nOrig
+    elif dtk in {PointerT, PtrT} and (val.isIntLit or val.kind == UIntLit):
+      # `cast[ptr U](32512)`: an address given as a number, kept as a cast
+      # of the folded number
+      var buf = createTokenBuf(4)
+      buf.addParLe(CastX, nOrig.info)
+      buf.addSubtree typ
+      buf.addSubtree val
+      buf.addParRi()
+      result = cursorAt(buf, 0)
     else:
       cannotEval nOrig
   else:
@@ -1517,7 +1543,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         else:
           result = intValue(c, value, n.info)
         skip n
-    of PlussetX, MinussetX, XorsetX, MulsetX:
+    of PlussetX, MinussetX, XorsetX, MulsetX, EqsetX, LesetX, LtsetX:
       result = evalSetOp(c, n, n.exprKind)
     of InsetX:
       result = evalInSet(c, n)
@@ -1973,8 +1999,14 @@ proc annotateConstantType*(buf: var TokenBuf; typ, n: Cursor) =
         buf.addParRi()
       else: err = true
     of OconstrX:
-      if typ.typeKind == ObjectT and not cursorIsNil(symType):
-        # expect object sym type for object constructor.
+      var slot = n
+      inc slot # the constructor's own type
+      if typ.typeKind == ObjectT and not cursorIsNil(symType) and
+          (not slot.isSymbol or pool.symSameEntity(slot.symId, symType.symId)):
+        # expect object sym type for object constructor. A constructor that
+        # names its type already must name this one: matching fields by name
+        # would turn an `Other` into a `Mask` with the same layout (#3585).
+        # Only a placeholder, such as `seqValue`'s `(at seq T)`, is retyped.
         # The field's declared type is read from the object body via
         # `findObjectField` because field syms are nested inside their
         # owning type and not loadable through `tryLoadSym`.

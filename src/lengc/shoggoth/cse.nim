@@ -1332,6 +1332,13 @@ proc controlDependentIn(c: Context; loopPos: int): bool =
     if sk in {IfS, IteS, CaseS, TryS, OnerrS, WhileS, LoopS}:
       return true
 
+proc skipsToLabel(c: Context; frame: LoopFrame): bool =
+  ## A `jmp` to a label of the loop is pending (`cache` knows): the statements
+  ## up to that label do not run on every iteration.
+  result = false
+  for L in frame.labels:
+    if c.cache.hasPendingJump(LabelId(uint32(L))): return true
+
 proc licmHoistPos(c: var Context; expr: Cursor): int =
   ## Outermost enclosing loop that `expr` is invariant in **and** executes
   ## every iteration of, or -1. An outer miss resets: invariance in an inner
@@ -1343,7 +1350,7 @@ proc licmHoistPos(c: var Context; expr: Cursor): int =
   var stack = move c.loopStack
   for frame in stack:
     if invariantIn(c, expr, frame) and not controlDependentIn(c, frame.pos) and
-       not frame.exited:
+       not frame.exited and not skipsToLabel(c, frame):
       if result < 0: result = frame.pos
     else:
       result = -1
@@ -1631,7 +1638,17 @@ proc handleCandidate(c: var Context; n: Cursor; isAddrOf = false): bool =
     # dominates a short-circuited operand. Reusing an already dominating temp from
     # inside a guard stays fine, which is why this only rejects the first.
     if c.guardDepth > 0: return false
-    let invHoist = licmHoistPos(c, lvalueCur)
+    var invHoist = licmHoistPos(c, lvalueCur)
+    if invHoist >= 0 and lvalueCur.kind == TagLit and lvalueCur.exprKind == DotC:
+      # A field of a by-value PARAMETER is not a load worth hoisting: arkham
+      # passes a <=16-byte aggregate in registers and reads its fields straight
+      # from them (`pairFieldReg`), and a bigger one is one load off a pointer
+      # that is already in a register. A pre-header temp only adds a value that
+      # must stay live across the whole loop — in matmul's kernels it lost the
+      # register race and was reloaded from the stack every iteration instead
+      # of read from the argument register it already sat in.
+      let base = child0(lvalueCur)
+      if base.kind == Symbol and base.symId in c.paramSyms: invHoist = -1
     if invHoist < 0:
       if c.curStmt < 0: return false         # no enclosing statement → nowhere to hoist
       let stmtPos = c.currentStmtPos

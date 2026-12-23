@@ -111,6 +111,13 @@ func toOpenArray*[T](x: ptr UncheckedArray[T]; first, last: int): openArray[T] =
   openArray[T](a: cast[ptr UncheckedArray[T]](cast[uint](x) + uint(first * sizeof(T))), len: viewLen(first, last))
 
 func toOpenArray*[T](x: openArray[T]; first, last: int): openArray[T] {.establishesBorrow.} =
+  # Nim 2's check: any view but the empty `first == last + 1` must lie within `x`
+  # (the difference is taken as `uint`, where `last - first` could overflow).
+  when not defined(danger):
+    if uint(last) - uint(first) != high(uint) and
+        (first < 0 or first >= x.len or last < 0 or last >= x.len):
+      {.cast(noSideEffect).}:
+        raiseViewIndexError(first, last, x.len)
   openArray[T](a: cast[ptr UncheckedArray[T]](cast[uint](x.a) + uint(first * sizeof(T))), len: viewLen(first, last))
 
 func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =

@@ -4052,7 +4052,8 @@ proc verifyEnsures(c: var FirContext; resultVar: VarId; info: NifLineInfo;
       # callee carries, nothing checks a postcondition at run time: every
       # caller simply assumes it. Undecided is therefore an error whatever the
       # module's contract features, exactly as for `{.assert}`.
-      buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
 
 proc assumeOwnContract(c: var FirContext; n: Cursor) =
   assumeCond(c, n, plainReading())
@@ -4834,7 +4835,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
   # `assumeEnsures` to read it at: it is taken here, after the mutations it
   # describes. `[]=` promising `s.len == old(s.len)` is what keeps a write loop
   # provable.
-  if not cursorIsNil(ens) and rd.olds.len > 0:
+  if not cursorIsNil(ens):
     var retType = paramsStart
     skip retType
     if retType.isDotToken or retType.typeKind == VoidT:
@@ -5426,7 +5427,8 @@ proc judgeInvariant(c: var FirContext; inv: Cursor; where: string) =
     of Disproven:
       buildErr c, inv.info, "loop invariant violated " & where & ": " & asNimCode(cond)
     of Unprovable:
-      buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
 
 proc assumeInvariants(c: var FirContext) =
   ## The induction hypothesis: at the head of the loop every invariant holds,
@@ -5757,6 +5759,10 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     if r.hasMore: buf.addSubtree r
     else: buf.addIntLit(1, start.info)
     buf.addParRi()
+    # the destination and the step are evaluated before the store: a call in
+    # either writes what a call statement does
+    var ops = dest
+    while ops.hasMore: scanLoopWrites(c, ops, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
     noteWriteTo(c, w, dest, cursorAt(buf, 0))
@@ -5768,11 +5774,15 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     r = sub(r)
     let dest = r
     skip r
+    let value = r
+    # the destination and the value are evaluated before the store: a call in
+    # either writes what a call statement does
+    n.into:
+      while n.hasMore: scanLoopWrites(c, n, w)
     w.preserved.setLen 0
     noteStoreBarrier(c, w, dest)
-    noteWriteTo(c, w, dest, r)
+    noteWriteTo(c, w, dest, value)
     w.pendingStep = InvalidVarId
-    skip n
     return
   if n.finalIrKind == UnknownV:
     var r = n
@@ -6632,7 +6642,8 @@ proc traverseAssert(c: var FirContext; n: var Cursor) =
         of Disproven:
           buildErr c, info, "assertion violated: " & asNimCode(cond)
         of Unprovable:
-          buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
+          if ExternalProofsFeature notin c.features:
+            buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
         assumeCond(c, cond, rd)
 
 proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
@@ -7068,7 +7079,8 @@ proc copyWithVerdicts(dest: var TokenBuf; n: var Cursor; v: Verdicts;
 proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   ## The routine as written, named `bodyOfRequires` and with its `.requires`
   ## turned into `(assume …)` so `desugar` emits no guard. Always a plain
-  ## `proc`, never `exportc`: C knows the routine by the wrapper's name.
+  ## `proc`, never `exportc`: C knows the routine by the wrapper's name. Not
+  ## exported either: no user can name it, a proven call names its symbol.
   var ren = initTable[SymId, SymId]()
   var n = decl
   let kind = if n.stmtKind == ConverterS: ProcS else: n.stmtKind
@@ -7082,7 +7094,10 @@ proc emitRequiresBody(dest: var TokenBuf; decl: Cursor; v: Verdicts) =
   inc n
   var i = 1
   while n.hasMore:
-    if i == ProcPragmasPos and n.substructureKind == PragmasU:
+    if i == 1:
+      dest.addDotToken() # export marker
+      skip n
+    elif i == ProcPragmasPos and n.substructureKind == PragmasU:
       dest.addParLe(n.cursorTagId, n.info)
       n.into:
         while n.hasMore:

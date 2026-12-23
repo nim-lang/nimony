@@ -1,0 +1,87 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :vload.0
+  (params
+   (param :p.0 .
+    (ptr
+     (u 32))))
+  (u 32)
+  (pragmas
+   (intrinsic "VolatileLoad"))
+  (stmts .))
+ (proc :vstore.0
+  (params
+   (param :p.0 .
+    (ptr
+     (u 32)))
+   (param :v.0 .
+    (u 32))).
+  (pragmas
+   (intrinsic "VolatileStore"))
+  (stmts .))
+ (proc :id.0
+  (params
+   (param :x.0 .
+    (u 64)))
+  (u 64)
+  (pragmas)
+  (stmts
+   (ret x.0)))
+ (proc :touch.0
+  (params
+   (param :x.0 .
+    (u 64))).
+  (pragmas)
+  (stmts
+   (asgn sinkv.0 x.0)))
+ (gvar :cell.0 .
+  (u 32).)
+ (gvar :sinkv.0 .
+  (u 64).)
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :p.0 .
+    (ptr
+     (u 32))
+    (addr cell.0))
+   (instr vstore.0 p.0 5)
+   (var :status.0 .
+    (u 32)
+    (instr vload.0 p.0))
+   (var :a.0 .
+    (u 64)
+    (call id.0 1))
+   (var :b.0 .
+    (u 64)
+    (call id.0 2))
+   (var :c.0 .
+    (u 64)
+    (call id.0 3))
+   (var :d.0 .
+    (u 64)
+    (call id.0 4))
+   (var :e.0 .
+    (u 64)
+    (call id.0 5))
+   (var :f.0 .
+    (u 64)
+    (call id.0 6))
+   (var :g.0 .
+    (u 64)
+    (call id.0 7))
+   (var :h.0 .
+    (u 64)
+    (call id.0 8))
+   (call touch.0 a.0)
+   (call exit.0 (conv (i 32) (add (u 64) (add (u 64) (add (u 64) (add (u 64) (add (u 64) (add (u 64) (add (u 64) (add (u 64) (conv (u 64) status.0) a.0) b.0) c.0) d.0) e.0) f.0) g.0) h.0))))))

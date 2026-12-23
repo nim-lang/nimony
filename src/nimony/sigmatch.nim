@@ -102,7 +102,6 @@ type
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
     convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
                         ## arguments filling a `varargs` slot; last tiebreaker
-    inferredFromExpected*: bool ## expected type bound a parameter left by the arguments
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -1116,7 +1115,8 @@ proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cu
         typematch(direct, ff, Item(n: args[i].n, typ: args[i].typ))
         if direct.err:
           let t = hook(m.context[], f, args[i].n, args[i].typ)
-          if cursorIsNil(t):
+          # only a `var T` result is a location for a `var`/`out` parameter
+          if cursorIsNil(t) or (f.typeKind in {MutT, OutT} and t.typeKind != MutT):
             viable = false
           else:
             args[i].typ = t
@@ -3006,15 +3006,13 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
-    # `[]` or `@[]` the converter retry turned into an `openArray`
-    let emptyArray = argTyp.typeKind == AutoT and isEmptyOpenArrayCall(arg.n)
-    if wholeSlot or emptyArray:
+    if wholeSlot:
       # `openArray[T']` (`Symbol` or `(invoke openArray T')`) — accept
       # when T' matches `elem`, provided no individual elements preceded it
       var fElem = elem
       let argsSave = m.args.len
       let errSave = m.err
-      if wholeSlot: linearMatch m, fElem, aElem
+      linearMatch m, fElem, aElem
       if not m.err:
         if not slotIsEmpty(m):
           m.error(InvalidMatch, f, arg.typ)
@@ -3032,8 +3030,8 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
     elif not m.err and m.slotLastArg and slotIsEmpty(m) and
         isArrayOrSeqType(argTyp, aElem):
       # the slot's only argument, an array or seq of its element type, is no
-      # element even of a generic `varargs[T]`: it fills the slot as the
-      # `openArray` the converter retry in `resolveOverloads` makes of it
+      # element even of a generic `varargs[T]`; converters do not apply to a
+      # `varargs` slot, so it is a mismatch (`toOpenArray` passes it whole)
       var fElem = elem
       let argsSave = m.args.len
       linearMatch m, fElem, aElem
@@ -3378,13 +3376,11 @@ proc inferTypevarsFromExpected(m: var Match) =
   var rt = m.returnType
   typematch(rtMatch, rt, Item(n: emptyNode(m.context[]), typ: m.expected))
   if not rtMatch.err and classifyMatch(rtMatch) in {EqualMatch, GenericMatch}:
-    let unbound = m.unboundTvars
     # `bindTypevar` rather than assigning `inferred` wholesale: it is what keeps
     # `unboundTvars` — the count the caller is about to test — honest.
     for v, inf in rtMatch.inferred:
       if not m.inferred.hasKey(v):
         bindTypevar m, v, inf
-    m.inferredFromExpected = m.unboundTvars < unbound
 
 func anArgIsStillUntyped(args: openArray[CallArg]): bool =
   ## `auto` on an argument is not a type, it is "not decided yet": an empty
@@ -3550,13 +3546,9 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
         if result == FirstWins: return NobodyWins
         result = SecondWins
 
-proc cmpMatches*(a, b: Match; preferIterators = false;
-                 preferConvertersInferredFromInput = false): DisambiguationResult =
+proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
   assert not a.err
   assert not b.err
-  # Only use this fallback when selecting a converter for one destination.
-  if preferConvertersInferredFromInput and a.inferredFromExpected != b.inferredFromExpected:
-    return (if a.inferredFromExpected: SecondWins else: FirstWins)
   if a.fn.typ.typeKind == IteratorT and b.fn.typ.typeKind != IteratorT:
     if preferIterators:
       result = FirstWins

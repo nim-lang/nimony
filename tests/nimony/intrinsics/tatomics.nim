@@ -67,4 +67,29 @@ proc main =
   assert atomicCompareExchange(head, exp, addr a)
   assert atomicLoad(head).val == 1
 
+# An inlined callee that writes through an intrinsic must not let the by-value
+# parameter see the write: the argument is read at the call.
+type Obj = object
+  f, g: int
+
+proc affine(p: ptr int; v: int): int =
+  atomicStoreN(p, 50, ATOMIC_SEQ_CST)
+  result = v
+
+proc pureValue(p: ptr Obj; v: int): int =
+  zeroMemIns(p[])
+  result = v
+
+proc viaIntrinsic(k: int) =
+  var i = k
+  var j = 1
+  let a = affine(addr i, i + j)
+  assert a == 2
+  assert i == 50
+  var o = Obj(f: k, g: k)
+  let b = pureValue(addr o, o.f * 2 + 1)
+  assert b == 3
+  assert o.f == 0
+
 main()
+viaIntrinsic(1)

@@ -58,20 +58,6 @@ proc compatOpenArrayInstance(c: var SemContext; elemType: Cursor;
   var src = cursorAt(invokeBuf, 0)
   result = semLocalType(c, scratch, src)
 
-func compatVarargsElem(paramType: Cursor): Cursor =
-  ## If `paramType` is a typed `(varargs T …)`, return a cursor at T.
-  ## Returns a nil cursor for the bare `(varargs)` pragma form so callers
-  ## can leave that case alone.
-  if paramType.typeKind != VarargsT:
-    result = default(Cursor)
-  else:
-    var elem = paramType
-    elem = sub(elem)
-    if not elem.hasMore:
-      result = default(Cursor)
-    else:
-      result = elem
-
 func compatVarargsHasHint(paramType: Cursor): bool =
   ## True if `(varargs T conv? "hint")` already carries the openArray
   ## mangle hint that `compatAnnotateVarargsParam` injects. Keeps the

@@ -41,3 +41,14 @@ proc outerArg() =
   run()
 
 outerArg()
+
+iterator one(): int {.closure.} =
+  yield 1
+
+proc loopVarCaptured() =
+  # a closure capturing the loop variable itself (nimony-bugs-llms#629)
+  for x in one():
+    proc p() {.closure.} = echo x + 3
+    p()
+
+loopVarCaptured()

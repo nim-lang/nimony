@@ -12,10 +12,10 @@
 import std / [syncio, macros]
 
 macro callBrOpen(): untyped =
-  result = newCall(bindSym("succ", brOpen), [newIntLitNode(0)])
+  result = newCall(bindSym("succ", brOpen), newIntLitNode(0))
 
 macro callBrForceOpen(): untyped =
-  result = newCall(bindSym("succ", brForceOpen), [newIntLitNode(0)])
+  result = newCall(bindSym("succ", brForceOpen), newIntLitNode(0))
 
 echo callBrOpen()
 echo callBrForceOpen()

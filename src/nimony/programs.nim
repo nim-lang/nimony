@@ -73,6 +73,12 @@ type
     kind*: ImportFilterKind
     list*: HashSet[StrId] # `from import` or `import except` symbol list
 
+  ExportEntry* = object
+    ## One `export m` of a loaded module.
+    path*: string          ## path of the re-exported module
+    filter*: ImportFilter  ## which of its symbols are re-exported
+    module*: SymId         ## the module that exports it
+
 var
   prog*: Program
 
@@ -316,7 +322,7 @@ func filterAllows*(f: ImportFilter; name: StrId): bool =
 proc loadInterface*(suffix: string; iface: var Iface;
                     module: SymId; importTab: var OrderedTable[StrId, seq[SymId]];
                     converters: var Table[SymId, seq[SymId]];
-                    exports: var seq[(string, ImportFilter)];
+                    exports: var seq[ExportEntry];
                     filter: ImportFilter) =
   let m = load(suffix)
   let alreadyLoaded = iface.len != 0
@@ -358,7 +364,7 @@ proc loadInterface*(suffix: string; iface: var Iface;
     for s in names:
       exportFilter.list.incl(s)
     mergeFilter(exportFilter, filter)
-    exports.add (path, ensureMove exportFilter)
+    exports.add ExportEntry(path: path, filter: ensureMove exportFilter, module: module)
 
 type
   LoadStatus* = enum

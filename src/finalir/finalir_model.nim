@@ -24,7 +24,7 @@ func finalIrKind*(c: NifToken): FinalIrKind {.inline.} =
 func finalIrKind*(c: Cursor): FinalIrKind {.inline.} =
   result = finalIrKind(c.load())
 
-proc addParLe*(dest: var TokenBuf; kind: FinalIrKind; info = NoLineInfo) =
+proc addParLe*(dest: var TokenBuf; kind: FinalIrKind; info = NoLineInfo) {.nifOpens.} =
   dest.addParLe(cast[TagId](uint32(ord(kind))), info)
 
 template copyIntoKind*(dest: var TokenBuf; kind: FinalIrKind;

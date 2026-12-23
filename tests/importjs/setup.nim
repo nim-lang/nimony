@@ -19,10 +19,7 @@ if not skipBuild:
   buildNimony()
   buildShoggoth()
 # `build all` does not build jorogumo, so this suite builds its own tool even
-# under the tree walk's `--no-build`. Without the sibling checkout there is none.
-if not dirExists(NativenifDir):
-  echo "[importjs] ", NativenifDir, " not found; skipping"
-  quit 0
+# under the tree walk's `--no-build`.
 buildJorogumo()
 
 let node = findExe("node")

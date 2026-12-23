@@ -1,0 +1,124 @@
+(.nif27)
+(.indexat 2208             )
+(stmts@,2,tests/nimony/nosystem/tcustompragmas.nim
+ (type@5 :int.0.
+  (i 64).
+  (pragmas@4
+   (magic@2 Int@7)).)
+ (template@,2 :first.0.@9 . . .
+  (params@E).
+  (pragmas@H
+   (pragma@2)). .)
+ (template@,3 :second.0.@9 . . .
+  (params@F).
+  (pragmas@I
+   (pragma@2)). .)
+ (type@N,6 :A.0.~L x .
+  (pragmas~I
+   (pragma@2 first.0.)
+   (pragma@9 second.0.))
+  (object@2 .
+   (fld~I,1 :x.0~3 x
+    (pragmas
+     (pragma@2 first.0.)
+     (pragma@9 second.0.))
+    (i@J 64).)))
+ (type@N,9 :B.0.~L x .
+  (pragmas~I
+   (pragma@2 second.0.)
+   (pragma@A first.0.))
+  (object@2 .
+   (fld~I,1 :x.0~3 x
+    (pragmas
+     (pragma@2 second.0.)
+     (pragma@A first.0.))
+    (i@J 64).)))
+ (type@k,C :C.0.~i x .
+  (pragmas~f
+   (pragma@2 first.0.)
+   (packed@9)
+   (pragma@O second.0.))
+  (object@2 .))
+ (template@,F :meta.0.@9 x . .
+  (params@E).
+  (pragmas@H
+   (pragma@2 first.0.)
+   (pragma@9)). .)
+ (pragmas@2,I
+  (pragma both)first@E second@L)
+ (proc@,J :aliased.0.@5 x . .
+  (params@D).
+  (pragmas@G
+   (pragma@2 first.0.)
+   (pragma@7,~1 second.0.)).
+  (stmts@Y
+   (discard .)))
+ (type@E,N :PushedType.0.~C x .
+  (pragmas
+   (pragma~7,~2 second.0.))
+  (object@2 .))
+ (type@N,O :MixedType.0.~L x .
+  (pragmas~A
+   (pragma@2 first.0.)
+   (pragma~6,~3 second.0.))
+  (object@2 .))
+ (proc@,Q :pushedProc.0.@5 x . .
+  (params@G).
+  (pragmas
+   (pragma@7,~5 second.0.)).
+  (stmts@L
+   (discard .)))
+ (proc@,R :mixedProc.0.@5 x . .
+  (params@F).
+  (pragmas@I
+   (pragma@2 first.0.)
+   (pragma~B,~6 second.0.)).
+  (stmts@U
+   (discard .)))
+ (type@5,U :untyped.0.
+  (untyped).
+  (pragmas@8
+   (magic@2 Expr@7)).)
+ (template@,V :tagged.0.@9 . . .
+  (params@F
+   (param@1 :x.0 . .
+    (untyped@3).)).
+  (pragmas@S
+   (pragma@2)). .)
+ (type@h,a :Annotated.0.~f x .
+  (pragmas~U
+   (pragma@2 first.0.)
+   (pragma@9 tagged.0. 42@8)
+   (pragma@L second.0.))
+  (object@2 .))
+ (type@D,b :Defaulted.0.~B x .
+  (pragmas
+   (pragma~6,~3 tagged.0. 0@8))
+  (object@2 .))
+ (type@D,g :Styled.0.~8 x .
+  (pragmas)
+  (object@2 .
+   (fld~A,1 :x.0~3 x
+    (pragmas
+     (pragma@2 first.0.)
+     (cursor@9)
+     (pragma@H second.0.))
+    (i@Z 64).)))
+ (comment@Q,7 int.0. int.0.@,3 untyped.0.~7,O int.0.@E,a))(.index@,2,tests/nimony/nosystem/tcustompragmas.nim
+ (x int.0. 88)
+ (h first.0. 62)
+ (h second.0. 78)
+ (x A.0. 79)
+ (x B.0. 201)
+ (x C.0. 201)
+ (x meta.0. 114)
+ (x aliased.0. 147)
+ (x PushedType.0. 137)
+ (x MixedType.0. 87)
+ (x pushedProc.0. 111)
+ (x mixedProc.0. 115)
+ (x untyped.0. 139)
+ (h tagged.0. 72)
+ (x Annotated.0. 118)
+ (x Defaulted.0. 137)
+ (x Styled.0. 90))

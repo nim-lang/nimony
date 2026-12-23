@@ -493,6 +493,15 @@ proc semIsMainModule*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = c.types.boolType
   commonType c, dest, it, beforeExpr, expected
 
+proc inTemplateBody(c: SemContext): bool =
+  ## Whether a template's own body is being checked, also when the code sits in
+  ## a routine that the template declares.
+  result = false
+  var r = c.routine
+  while r != nil:
+    if r.kind == TemplateY: return true
+    r = r.parent
+
 proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   ## `(instantiationinfo)` folds to a named tuple literal. Inside a template
   ## expansion it is the innermost template's call site (`semTemplateCall`
@@ -521,7 +530,7 @@ proc semInstantiationInfo*(c: var SemContext; dest: var TokenBuf; it: var Item) 
   buf.addIntLit(int64(info.col), info)
   buf.addParRi()
   buf.addParRi()
-  if c.routine.kind == TemplateY:
+  if inTemplateBody(c):
     # Semchecking a template's own body: the call site is not known yet, so
     # keep the magic in the body (typed as the tuple it will become) and
     # fold it when the expansion is semchecked.
@@ -918,65 +927,6 @@ proc semCanFormCycles*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = c.types.boolType
   commonType c, dest, it, beforeExpr, expected
 
-proc hasHook(c: var SemContext; s: SymId): bool =
-  ## Any hook at all: a `=copy` or `=dup` alone must run too (#3090).
-  let hooks = hooksOf(c, s)
-  for op in low(AttachedOp)..high(AttachedOp):
-    if hooks.a[op] != NoSymId: return true
-  result = false
-
-proc needsHooks(c: var SemContext; t: TypeCursor; depth: int): bool =
-  ## Does a value of type `t` have a hook, its own or a field's, or own
-  ## something its `=destroy` must release? The lifter's `isTrivial` answers
-  ## the same question after sem; `when` needs the answer now. Unknown shapes
-  ## answer yes.
-  if depth > 50: return true
-  case t.kind
-  of Symbol:
-    let s = t.symId
-    let origin = skipTypeInstSym(s)
-    if hasHook(c, s) or (origin != s and hasHook(c, origin)):
-      return true
-    let res = tryLoadSym(s)
-    if res.status != LacksNothing or res.decl.symKind != TypeY: return true
-    let decl = asTypeDecl(res.decl)
-    if decl.isGeneric: return true
-    result = needsHooks(c, decl.body, depth + 1)
-  of TagLit:
-    case t.typeKind
-    of IntT, UIntT, FloatT, BoolT, CharT, PtrT, MutT, OutT, LentT, SetT,
-       EnumT, HoleyEnumT, AnumT, VoidT, CstringT, PointerT, OrdinalT,
-       UarrayT, RangetypeT:
-      result = false
-    of RoutineTypes:
-      result = procHasPragma(t, ClosureP)
-    of RefT, OwnedT:
-      result = true
-    of SinkT, ArrayT, DistinctT:
-      result = needsHooks(c, t.childCursor, depth + 1)
-    of ObjectT:
-      var n = t
-      inc n                                   # the `(object` token
-      if n.kind != DotToken and needsHooks(c, n, depth + 1): return true
-      skip n                                  # the base type
-      var iter = initObjFieldIter()
-      result = false
-      while nextField(iter, n):
-        let field = takeLocal(n, SkipFinalParRi)
-        if not hasPragma(field.pragmas, CursorP) and
-            needsHooks(c, field.typ, depth + 1):
-          return true
-    of TupleT:
-      var n = sub(t)
-      result = false
-      while n.hasMore:
-        if needsHooks(c, getTupleFieldType(n), depth + 1): return true
-        skip n
-    else:
-      result = true
-  else:
-    result = true
-
 proc semSupportsCopyMem*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   ## `(supportsCopyMem T)`: folded here, as soon as `T` is known, because its
   ## use is `when not supportsCopyMem(T): {.error.}`. In a generic it stays a
@@ -992,7 +942,8 @@ proc semSupportsCopyMem*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   inc typ                                 # into `(supportsCopyMem`
   if c.inGenericDefinition == 0 and not containsGenericParams(typ):
     known = true
-    answer = not needsHooks(c, typ, 0)
+    var walk = HookWalk(kind: CopyMemHooks)
+    answer = not walk.needsHooks(c, typ)
   endRead(typ)
   if known:
     dest.shrink beforeExpr

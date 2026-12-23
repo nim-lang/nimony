@@ -15,7 +15,7 @@
 const
   EqStringsOp* = "equalStrings.0." & SystemModuleSuffix
   StrAtLeOp* = "nimStrAtLe.0." & SystemModuleSuffix
-  BorrowCStringUnsafeOp* = "borrowCStringUnsafe.1." & SystemModuleSuffix
+  FromCStringOp* = "fromCString.1." & SystemModuleSuffix
 
 proc decodeSolution(c: var EContext; dest: var TokenBuf; s: seq[SearchNode]; i: int;
                     selector: SymId; info: NifLineInfo) =
@@ -104,14 +104,13 @@ proc transformStringCase*(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   let selectorType = getType(c.typeCache, selectorNode)
   let isFloat = selectorType.typeKind == FloatT
   if selectorType.typeKind == CstringT:
-    # the other overload of `borrowCStringUnsafe`
     selector = pool.symId("`tc." & $c.getTmpId)
     dest.copyIntoUnchecked "var", sinfo:
       dest.addSymDef(selector, sinfo)
       dest.addDotToken() # pragmas
       dest.addSymUse(pool.symId(StringName), sinfo)
       dest.copyIntoUnchecked "call", sinfo:
-        dest.addSymUse(pool.symId(BorrowCStringUnsafeOp), sinfo)
+        dest.addSymUse(pool.symId(FromCStringOp), sinfo)
         trExpr(c, dest, selectorNode)
   elif selectorNode.isSymbol:
     selector = selectorNode.symId

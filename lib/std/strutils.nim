@@ -655,6 +655,20 @@ func normalize*(s: string): string =
     elif c != '_':
       result.add c
 
+func nimIdentNormalize*(s: string): string =
+  ## Normalizes the string `s` as a Nim identifier.
+  ##
+  ## That means to convert to lower case and remove any '_' on all characters
+  ## except the first one.
+  runnableExamples:
+    assert nimIdentNormalize("Foo_bar") == "Foobar"
+    assert nimIdentNormalize("_x_Y") == "_xy"
+  result = newStringOfCap(s.len)
+  for i in 0 ..< s.len:
+    let c = s[i]
+    if i == 0: result.add c
+    elif c != '_': result.add toLowerAscii(c)
+
 func cmpIgnoreCase*(a, b: string): int =
   ## Compares two strings in a case insensitive manner. Returns:
   ##
@@ -1748,3 +1762,52 @@ func parseInt*(s: string): int {.raises.} =
   ##   assert parseInt("-0042") == -42
   ##   ```
   result = int(parseBiggestInt(s))
+
+func parseFloat*(s: string): float {.raises.} =
+  ## Parses a decimal floating point value contained in `s`; see
+  ## `parseutils.parseFloat` for the accepted syntax.
+  ##
+  ## `ValueError` is raised if `s` is not a valid float.
+  runnableExamples:
+    assert parseFloat("3.14") == 3.14
+    assert parseFloat("inf") == Inf
+  result = 0.0
+  let L = parseutils.parseFloat(s, result)
+  if L != s.len or L == 0:
+    raise ValueError
+
+func sameNimIdent(a, b: string): bool =
+  ## `nimIdentNormalize(a) == nimIdentNormalize(b)`, without the copies.
+  if a.len == 0 or b.len == 0:
+    result = a.len == b.len
+  else:
+    result = a[0] == b[0] and cmpIgnoreStyle(a, b) == 0
+
+func findEnum[T: enum](s: string; value: var T): bool =
+  ## Stores the first value of `T` whose `$` is `s` in `value`.
+  result = false
+  # Walks the ordinals: an enum with holes has no `items`. A hole's `$` is "",
+  # so "" matches only a real member of an ordinal enum.
+  if s.len > 0 or T is OrdinalEnum:
+    for i in ord(low(T)) .. ord(high(T)):
+      let e = cast[T](i)
+      if sameNimIdent($e, s):
+        value = e
+        return true
+
+func parseEnum*[T: enum](s: string): T {.raises.} =
+  ## Parses a value of the enum `T` by its `$`. The comparison is style
+  ## insensitive, but the first character must match exactly.
+  ##
+  ## `ValueError` is raised if `s` names no value of `T`.
+  runnableExamples:
+    type Color = enum red, darkBlue = "dark_blue"
+    assert parseEnum[Color]("darkblue") == darkBlue
+  result = low(T)
+  if not findEnum(s, result):
+    raise ValueError
+
+func parseEnum*[T: enum](s: string; default: T): T =
+  ## Like `parseEnum`, but returns `default` if `s` names no value of `T`.
+  result = default
+  discard findEnum(s, result)
