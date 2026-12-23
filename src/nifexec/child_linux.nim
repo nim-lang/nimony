@@ -9,7 +9,7 @@
 ## writes go through `/proc/PID/mem`, which reaches pages the child itself may only
 ## execute. `child_macos` offers the same procs.
 
-import std / [sets, os, osproc, posix, strutils, syncio]
+import std / [sets, tables, os, osproc, posix, strutils, syncio]
 import "../nifasm/core" / livestate
 
 type
@@ -49,8 +49,8 @@ type
     mem: cint                 ## `/proc/PID/mem`
     threads: HashSet[Pid]     ## the ones that have reported in
     stopping: bool            ## a stopped thread is to stay so
-    stopped: HashSet[Pid]
-    held: seq[(Pid, cint)]    ## signals to deliver when the program goes on
+    stopped: Table[Pid, cint] ## with the signal that stopped it, to go on with; 0 is none
+    due: HashSet[Pid]         ## a SIGSTOP of ours has not been reported yet
     helper: Pid               ## the build command, while there is one
     helperExit: int
 
@@ -129,13 +129,20 @@ proc serve*(c: var Child): bool =
     if not c.threads.containsOrIncl(pid):
       # A new thread is born stopped.
       if c.stopping:
-        c.stopped.incl pid
+        c.stopped[pid] = 0
         return
     elif isEvent: discard
-    elif c.stopping and sig == SIGSTOP:
-      c.stopped.incl pid
+    elif sig == SIGSTOP and pid in c.due:
+      # Late, if a signal of the program had stopped the thread already.
+      c.due.excl pid
+      if c.stopping:
+        c.stopped[pid] = 0
+        return
+    elif c.stopping:
+      # It stays where it is: going on with the signal is the only way to pass on
+      # who sent it and the value that came with it.
+      c.stopped[pid] = sig
       return
-    elif c.stopping: c.held.add (pid, sig)
     else: deliver = sig                            # the program's own business
     check ptrace(PTRACE_CONT, pid, 0, clong(deliver)), "PTRACE_CONT"
   else:
@@ -150,6 +157,7 @@ proc serve*(c: var Child): bool =
       c.exitCode = code
     else:
       c.threads.excl pid
+      c.due.excl pid
 
 proc exec*(c: var Child; cmd, log: string): (string, int) =
   ## Run a shell command, with its output in `log`, while the program keeps running.
@@ -176,7 +184,8 @@ proc stopAll*(c: var Child) =
   c.stopping = true
   c.stopped.clear
   # One that has not reported in yet is stopped already, or about to be born so.
-  for t in c.threads: discard tgkill(c.pid, t, SIGSTOP)
+  for t in c.threads:
+    if not c.due.containsOrIncl(t): discard tgkill(c.pid, t, SIGSTOP)
   while true:
     while not c.ended and serve(c): discard
     if c.ended: return
@@ -188,9 +197,7 @@ proc stopAll*(c: var Child) =
 
 proc resumeAll*(c: var Child) =
   c.stopping = false
-  for t in c.stopped: check ptrace(PTRACE_CONT, t, 0, 0), "PTRACE_CONT"
-  for (t, sig) in c.held: discard tgkill(c.pid, t, sig)
-  c.held.setLen 0
+  for t, sig in c.stopped: check ptrace(PTRACE_CONT, t, 0, clong(sig)), "PTRACE_CONT"
 
 proc codeAddresses*(c: Child): seq[uint64] =
   ## What the stopped threads execute, and every word of their stacks.
@@ -199,7 +206,7 @@ proc codeAddresses*(c: Child): seq[uint64] =
     let r = line.split(' ', 1)[0].split('-')
     maps.add (uint64(parseHexInt(r[0])), uint64(parseHexInt(r[1])))
   result = @[]
-  for t in c.stopped:
+  for t in keys(c.stopped):
     var regs = default(UserRegs)
     check ptraceRegs(PTRACE_GETREGS, t, 0, regs), "PTRACE_GETREGS"
     result.add uint64(regs.rip)
@@ -219,7 +226,7 @@ proc codeAddresses*(c: Child): seq[uint64] =
 
 proc registers*(c: Child): seq[uint64] =
   result = @[]
-  for t in c.stopped:
+  for t in keys(c.stopped):
     var r = default(UserRegs)
     check ptraceRegs(PTRACE_GETREGS, t, 0, r), "PTRACE_GETREGS"
     for x in [r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12,

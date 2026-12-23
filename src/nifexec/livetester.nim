@@ -657,17 +657,21 @@ when defined(linux):
   proc tSignals() =
     # A worker sends one signal after the other, each when the one before has
     # arrived. Some reach the program while it is being stopped: none may get lost,
-    # none may arrive twice. The number is one that the kernel queues.
+    # none may arrive twice, and each brings the value it was sent with. The number is
+    # one that the kernel queues.
     proc src(v: string): string =
       program("if got == seen: still += 1\nelse: still = 0\nseen = got\n" &
-              "echo \"" & v & " \", still < 100, \" \", twice, \" \", n", """
+              "echo \"" & v & " \", still < 100, \" \", twice + bare, \" \", n", """
 var got = 0
+var bare = 0
 var sent = 0
 var twice = 0
 var seen = 0
 var still = 0
+type SigInfo = array[32, int32]     # number, error, code, _, pid, uid, value
+var info {.noinit.}: SigInfo
 type KernelAction = object
-  handler: proc (sig: cint) {.nimcall.}
+  handler: proc (sig: cint; info: ptr SigInfo; context: pointer) {.nimcall.}
   flags: uint
   restorer: proc () {.nimcall.}
   mask: uint64
@@ -681,13 +685,21 @@ proc sigaction(sig {.register: "rdi".}: int; action {.register: "rsi".}: nil poi
   nr = 13
   syscallInstr()
   result = nr
+proc sigqueue(pid {.register: "rdi".}: int; sig {.register: "rsi".}: int;
+              info {.register: "rdx".}: nil pointer): int {.assembler, naked.} =
+  var nr {.register: "rax".}: int
+  nr = 129
+  syscallInstr()
+  result = nr
 proc restore() {.assembler, naked.} =
   var nr {.register: "rax".}: int
   nr = 15
   syscallInstr()
 proc getpid(): Pid {.importc: "getpid", sideEffect.}
-proc arrived(sig: cint) {.nimcall.} =
-  {.cast(assumeSync).}: discard atomicFetchAdd(got, 1)
+proc arrived(sig: cint; info: ptr SigInfo; context: pointer) {.nimcall.} =
+  {.cast(assumeSync).}:
+    if info[][2] != -1'i32 or info[][6] != 1234'i32: bare += 1
+    discard atomicFetchAdd(got, 1)
 proc worker(p: pointer) {.nimcall.} =
   while true:
     {.cast(assumeSync).}:
@@ -697,9 +709,13 @@ proc worker(p: pointer) {.nimcall.} =
         sent = now
       elif now == sent:
         sent += 1
-        discard kill(getpid(), 40)
+        discard sigqueue(int(getpid()), 40, addr info)
     sleep 1
-var action = KernelAction(handler: arrived, flags: 0x14000000'u, restorer: restore, mask: 0'u64)
+var action = KernelAction(handler: arrived, flags: 0x14000004'u, restorer: restore, mask: 0'u64)
+for i in 0 ..< 32: info[i] = 0'i32
+info[0] = 40'i32
+info[2] = -1'i32
+info[6] = 1234'i32
 if sigaction(40, addr action, nil, 8) != 0: quit 7
 var w {.noinit.}: RawThread
 try: create w, worker, nil
@@ -712,7 +728,7 @@ except: quit 8
     for _ in 0 ..< 100:
       let line = x.nextLine
       if not line.startsWith("v25 true 0 "):
-        check false, "a signal got lost or arrived twice: " & line
+        check false, "a signal got lost, arrived twice or without its value: " & line
         break
     x.stop
 
