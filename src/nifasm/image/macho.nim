@@ -379,6 +379,52 @@ proc generateRebaseInfo(rebases: seq[RodataRebase]; dataSegmentIndex: int;
     result.add(REBASE_OPCODE_DO_REBASE_IMM_TIMES or 1'u8)
   result.add(REBASE_OPCODE_DONE)
 
+const
+  MachOStubSize* = 12   ## ADRP + LDR + BR
+
+proc getInstr(code: Bytes; pos: int): uint32 =
+  uint32(code[pos]) or (uint32(code[pos+1]) shl 8) or
+    (uint32(code[pos+2]) shl 16) or (uint32(code[pos+3]) shl 24)
+
+proc putInstr(code: var Bytes; pos: int; instr: uint32) =
+  for i in 0 ..< 4: code[pos + i] = byte((instr shr (8 * i)) and 0xFF)
+
+proc patchPageRef*(code: var Bytes; pos: int; instrVmaddr, target: uint64) =
+  ## Aim the `adrp` at `pos` (which runs at `instrVmaddr`) and the instruction
+  ## after it at `target`. Both are placeholders: they carry the registers, with
+  ## zero immediates.
+  let pageDiff = int64(target and not 0xFFF'u64) - int64(instrVmaddr and not 0xFFF'u64)
+  let pageOff = target and 0xFFF'u64
+  let adrpImm = pageDiff shr 12
+  let immlo = uint32(adrpImm and 0x03) shl 29
+  let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
+  putInstr code, pos, getInstr(code, pos) or immlo or immhi
+  # pos+4 is either `add rd, rd, #pageoff` (address-taking) or a folded
+  # `ldr/str rt, [x17, #pageoff]` (gload/gstore). The load/store unsigned-imm
+  # family has bits[29:24] == 0x39 and scales its imm12 by the access size
+  # (bits[31:30]); `add` uses the raw 12-bit offset. Detect and encode accordingly.
+  var lo = getInstr(code, pos + 4)
+  if ((lo shr 24) and 0x3F'u32) == 0x39'u32:
+    let size = (lo shr 30) and 0x3'u32
+    if (pageOff and ((1'u64 shl size) - 1)) != 0:
+      quit "nifasm: gload/gstore: global page-offset not aligned to its access size"
+    lo = lo or (uint32((pageOff shr size) and 0xFFF) shl 10)
+  else:
+    lo = lo or (uint32(pageOff and 0xFFF) shl 10)
+  putInstr code, pos + 4, lo
+
+proc bindCalls*(code: var Bytes; ext: ExternalProcInfo; stubPos: int;
+                textVmaddr, gotVmaddr: uint64) =
+  ## Write the stub of `ext` at `stubPos` — it jumps to where the GOT slot says —
+  ## and make every call of `ext` a `bl` to it.
+  putInstr code, stubPos, 0x90000010'u32       # adrp x16, slot@PAGE
+  putInstr code, stubPos + 4, 0xF9400210'u32   # ldr x16, [x16, slot@PAGEOFF]
+  putInstr code, stubPos + 8, 0xD61F0200'u32   # br x16
+  patchPageRef code, stubPos, textVmaddr + uint64(stubPos), gotVmaddr + uint64(ext.gotSlot * 8)
+  for callSite in ext.callSites:
+    let imm26 = ((stubPos - callSite) shr 2) and 0x03FFFFFF
+    putInstr code, callSite, 0x94000000'u32 or uint32(imm26)
+
 proc writeMachO*(code: Bytes; bssSize: int;
                  cputype, cpusubtype: uint32; outfile: string;
                  dynlink: DynLinkInfo = DynLinkInfo();
@@ -415,7 +461,7 @@ proc writeMachO*(code: Bytes; bssSize: int;
   # encodings and the BL targets computed from `stubsOffset`. Pad to align.
   while (modifiedCode.len and 3) != 0: modifiedCode.add(0)
   let stubsOffset = modifiedCode.len  # Stubs go after the (aligned) code
-  let stubSize = 12  # ADRP + LDR + BR = 3 * 4 bytes
+  let stubSize = MachOStubSize
   let gotSize = if hasExtProcs: dynlink.extProcs.len * 8 else: 0
 
   if hasExtProcs:
@@ -782,119 +828,23 @@ proc writeMachO*(code: Bytes; bssSize: int;
 
   # Generate stubs and patch BL instructions if we have external procs
   if hasExtProcs:
-    let stubsVmaddr = textSectionVmaddr + uint64(stubsOffset)
     for i, ext in dynlink.extProcs:
-      let stubVmaddr = stubsVmaddr + uint64(i * stubSize)
-      let gotEntryVmaddr = gotVmaddr + uint64(ext.gotSlot * 8)
-      let stubFileOffset = stubsOffset + i * stubSize
-
-      # Calculate page-relative offsets for ADRP + LDR
-      let stubPage = stubVmaddr and not 0xFFF'u64
-      let gotPage = gotEntryVmaddr and not 0xFFF'u64
-      let pageDiff = int64(gotPage) - int64(stubPage)
-      let pageOff = gotEntryVmaddr and 0xFFF'u64
-
-      # ADRP x16, got_entry@PAGE
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32((adrpImm and 0x03)) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      let adrpInstr = 0x90000010'u32 or immlo or immhi  # ADRP x16, ...
-      modifiedCode[stubFileOffset + 0] = byte(adrpInstr and 0xFF)
-      modifiedCode[stubFileOffset + 1] = byte((adrpInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 2] = byte((adrpInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 3] = byte((adrpInstr shr 24) and 0xFF)
-
-      # LDR x16, [x16, got_entry@PAGEOFF]
-      let ldrOffset = pageOff shr 3  # Scale by 8 for 64-bit load
-      let ldrInstr = 0xF9400210'u32 or (uint32(ldrOffset) shl 10)  # LDR x16, [x16, #offset]
-      modifiedCode[stubFileOffset + 4] = byte(ldrInstr and 0xFF)
-      modifiedCode[stubFileOffset + 5] = byte((ldrInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 6] = byte((ldrInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 7] = byte((ldrInstr shr 24) and 0xFF)
-
-      # BR x16
-      let brInstr = 0xD61F0200'u32  # BR x16
-      modifiedCode[stubFileOffset + 8] = byte(brInstr and 0xFF)
-      modifiedCode[stubFileOffset + 9] = byte((brInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 10] = byte((brInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 11] = byte((brInstr shr 24) and 0xFF)
-
-      # Patch all BL call sites to point to this stub
-      for callSite in ext.callSites:
-        let blVmaddr = textSectionVmaddr + uint64(callSite)
-        let offset = int64(stubVmaddr) - int64(blVmaddr)
-        let imm26 = (offset shr 2) and 0x03FFFFFF
-        let blInstr = 0x94000000'u32 or uint32(imm26)
-        modifiedCode[callSite + 0] = byte(blInstr and 0xFF)
-        modifiedCode[callSite + 1] = byte((blInstr shr 8) and 0xFF)
-        modifiedCode[callSite + 2] = byte((blInstr shr 16) and 0xFF)
-        modifiedCode[callSite + 3] = byte((blInstr shr 24) and 0xFF)
+      bindCalls modifiedCode, ext, stubsOffset + i * stubSize, textSectionVmaddr, gotVmaddr
 
   # Patch gvar adrp+add sites with the global's __DATA/.bss address. The .bss
   # lives after the GOT and any TLV sections in __DATA; address is formed
   # page-relative to the adrp's PC (placeholders carry the dest reg with zero
   # immediates, so OR-in).
-  if gvarSites.len > 0:
-    let bssBaseVmaddr = dataVmaddr + uint64(bssOff)
-    for (pos, gvarOff) in gvarSites:
-      let gvarVmaddr = bssBaseVmaddr + uint64(gvarOff)
-      let adrpVmaddr = textSectionVmaddr + uint64(pos)
-      let pageDiff = int64(gvarVmaddr and not 0xFFF'u64) - int64(adrpVmaddr and not 0xFFF'u64)
-      let pageOff = gvarVmaddr and 0xFFF'u64
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32(adrpImm and 0x03) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      var adrp = uint32(modifiedCode[pos]) or (uint32(modifiedCode[pos+1]) shl 8) or
-                 (uint32(modifiedCode[pos+2]) shl 16) or (uint32(modifiedCode[pos+3]) shl 24)
-      adrp = adrp or immlo or immhi
-      modifiedCode[pos+0] = byte(adrp and 0xFF)
-      modifiedCode[pos+1] = byte((adrp shr 8) and 0xFF)
-      modifiedCode[pos+2] = byte((adrp shr 16) and 0xFF)
-      modifiedCode[pos+3] = byte((adrp shr 24) and 0xFF)
-      # pos+4 is either `add rd, rd, #pageoff` (address-taking) or a folded
-      # `ldr/str rt, [x17, #pageoff]` (gload/gstore). The load/store unsigned-imm
-      # family has bits[29:24] == 0x39 and scales its imm12 by the access size
-      # (bits[31:30]); `add` uses the raw 12-bit offset. Detect and encode accordingly.
-      var lo = uint32(modifiedCode[pos+4]) or (uint32(modifiedCode[pos+5]) shl 8) or
-               (uint32(modifiedCode[pos+6]) shl 16) or (uint32(modifiedCode[pos+7]) shl 24)
-      if ((lo shr 24) and 0x3F'u32) == 0x39'u32:
-        let size = (lo shr 30) and 0x3'u32
-        if (pageOff and ((1'u64 shl size) - 1)) != 0:
-          quit "nifasm: gload/gstore: global page-offset not aligned to its access size"
-        lo = lo or (uint32((pageOff shr size) and 0xFFF) shl 10)
-      else:
-        lo = lo or (uint32(pageOff and 0xFFF) shl 10)
-      modifiedCode[pos+4] = byte(lo and 0xFF)
-      modifiedCode[pos+5] = byte((lo shr 8) and 0xFF)
-      modifiedCode[pos+6] = byte((lo shr 16) and 0xFF)
-      modifiedCode[pos+7] = byte((lo shr 24) and 0xFF)
+  let bssBaseVmaddr = dataVmaddr + uint64(bssOff)
+  for (pos, gvarOff) in gvarSites:
+    patchPageRef modifiedCode, pos, textSectionVmaddr + uint64(pos), bssBaseVmaddr + uint64(gvarOff)
 
   # Patch TLV adrp+add sites with the descriptor's __thread_vars address (same
   # page-relative encoding as gvars; each descriptor is 24 bytes).
-  if tlv.sites.len > 0:
-    let tvarsBaseVmaddr = dataVmaddr + uint64(tvarsOff)
-    for (pos, descIdx) in tlv.sites:
-      let descVmaddr = tvarsBaseVmaddr + uint64(descIdx * 24)
-      let adrpVmaddr = textSectionVmaddr + uint64(pos)
-      let pageDiff = int64(descVmaddr and not 0xFFF'u64) - int64(adrpVmaddr and not 0xFFF'u64)
-      let pageOff = descVmaddr and 0xFFF'u64
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32(adrpImm and 0x03) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      var adrp = uint32(modifiedCode[pos]) or (uint32(modifiedCode[pos+1]) shl 8) or
-                 (uint32(modifiedCode[pos+2]) shl 16) or (uint32(modifiedCode[pos+3]) shl 24)
-      adrp = adrp or immlo or immhi
-      modifiedCode[pos+0] = byte(adrp and 0xFF)
-      modifiedCode[pos+1] = byte((adrp shr 8) and 0xFF)
-      modifiedCode[pos+2] = byte((adrp shr 16) and 0xFF)
-      modifiedCode[pos+3] = byte((adrp shr 24) and 0xFF)
-      var add = uint32(modifiedCode[pos+4]) or (uint32(modifiedCode[pos+5]) shl 8) or
-                (uint32(modifiedCode[pos+6]) shl 16) or (uint32(modifiedCode[pos+7]) shl 24)
-      add = add or (uint32(pageOff and 0xFFF) shl 10)
-      modifiedCode[pos+4] = byte(add and 0xFF)
-      modifiedCode[pos+5] = byte((add shr 8) and 0xFF)
-      modifiedCode[pos+6] = byte((add shr 16) and 0xFF)
-      modifiedCode[pos+7] = byte((add shr 24) and 0xFF)
+  let tvarsBaseVmaddr = dataVmaddr + uint64(tvarsOff)
+  for (pos, descIdx) in tlv.sites:
+    patchPageRef modifiedCode, pos, textSectionVmaddr + uint64(pos),
+                 tvarsBaseVmaddr + uint64(descIdx * 24)
 
   # Write code (including stubs if any)
   if modifiedCode.len > 0:
