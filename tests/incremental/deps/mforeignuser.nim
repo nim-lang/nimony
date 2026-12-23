@@ -11,7 +11,7 @@ proc verdict(n: NifCursor): string =
       if top.kind == TagLit and top.stmtKind == CallS:
         let c = firstChild(top)
         if c.kind == Symbol and symBasename(c.symId) == "foreignLog":
-          let d = findRoutine(loadForeignModule(c.symId), c.symId)
+          let d = findDecl(loadForeignModule(c.symId), c.symId)
           if d.hasMore:
             result = if asRoutine(d).pragmas.kind == TagLit: "foreign tagged"
                      else: "foreign plain"

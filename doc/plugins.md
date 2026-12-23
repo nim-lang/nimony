@@ -738,7 +738,6 @@ type ForeignModule*
 proc loadForeignModule*(s: SymId): ForeignModule      # the module that defines `s`
 proc loadForeignModule*(suffix: string): ForeignModule
 func found*(m: ForeignModule): bool
-proc findRoutine*(m: ForeignModule; s: SymId): NifCursor
 proc findDecl*(m: ForeignModule; s: SymId): NifCursor
 func symModule*(s: SymId): string                       # the suffix in `logIt.0.modxyz`
 ```
@@ -751,16 +750,14 @@ defines the symbol. It reads **that one module**, the one the plugin names, and
 not the modules it imports. A symbol of the module the plugin runs on needs no
 loading, and nor does a type that arrives in the input expanded.
 
-`findRoutine` finds the declaration of a `proc`, `func`, `iterator`,
-`converter`, `method`, `macro` or `template` among the top-level declarations
-of the module, with its body, and `findDecl` the `type` or `typevar`. Both give an
-exhausted cursor when there is none. Use `asRoutine` and `asTypeDecl` to read
-what they found.
+`findDecl` finds the declaration of a routine (with its body) or a type among
+the top-level declarations of the module, and gives an exhausted cursor when
+there is none. Use `asRoutine` and `asTypeDecl` to read what it found.
 
 ```nim
 proc isTagged(s: SymId): bool =
   let m = loadForeignModule(s)
-  let d = findRoutine(m, s)
+  let d = findDecl(m, s)
   result = d.hasMore and asRoutine(d).pragmas.kind == TagLit
 ```
 

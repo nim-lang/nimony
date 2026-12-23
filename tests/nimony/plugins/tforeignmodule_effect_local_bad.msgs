@@ -1,1 +1,0 @@
-tests/nimony/plugins/tforeignmodule_effect_local_bad.nim(7, 8) Error: effect LogEffect not declared: quiet calls a LogEffect routine; add {.tags: [LogEffect].}

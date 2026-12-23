@@ -655,14 +655,15 @@ proc asForStmt*(c: NifCursor): ForStmt =
   ForStmt(iter: slot(c, 0), vars: slot(c, 1), body: slot(c, 2))
 
 proc findDecl*(defs: NifCursor; s: SymId): NifCursor =
-  ## Finds the `(type …)` or `(typevar …)` declaration for `s` in `defs`.
+  ## Finds the declaration of the type, type variable or routine `s` in `defs`.
   ## Returns an exhausted cursor when there is no such declaration.
   result = default(NifCursor)
   if defs.stmtKind != StmtsS:
     return
   for n in defs.children:
     if n.kind == TagLit and
-        (n.stmtKind == TypeS or n.otherKind in {TypevarU, StaticTypevarU}):
+        (n.stmtKind in {TypeS, ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS} or
+         n.otherKind in {TypevarU, StaticTypevarU}):
       if firstChild(n).symId == s:
         return n
 
@@ -1182,21 +1183,10 @@ func path*(m: ForeignModule): string {.inline.} =
   ## The file the module was read from, or `""` when it was not found.
   m.path
 
-proc findRoutine*(m: ForeignModule; s: SymId): NifCursor =
-  ## Finds the declaration of the routine `s` (a `proc`, `func`, `iterator`,
-  ## `converter`, `method`, `macro` or `template`) among the top-level
-  ## declarations of `m`. Its body is included. Returns an exhausted cursor when
-  ## there is no such declaration, or when `m` was not found.
-  result = default(NifCursor)
-  if not m.found or m.root.stmtKind != StmtsS: return
-  for n in m.root.children:
-    if n.kind == TagLit and
-        n.stmtKind in {ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS}:
-      if firstChild(n).symId == s:
-        return n
-
 proc findDecl*(m: ForeignModule; s: SymId): NifCursor =
-  ## Like `findDecl(defs, s)` for the top-level declarations of `m`.
+  ## Finds the top-level declaration of `s` in `m`, a routine (with its body) or
+  ## a type; see `findDecl(defs, s)`. Returns an exhausted cursor when there is
+  ## none, or when `m` was not found.
   result = default(NifCursor)
   if m.found:
     result = findDecl(m.root, s)
