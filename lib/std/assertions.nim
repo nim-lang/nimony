@@ -38,6 +38,15 @@ template assert*(cond: bool; msg = "") =
     # is judged at compile time and cannot be switched off.
     discard
 
+template doAssert*(cond: bool; msg = "") =
+  ## Like `assert`, but always checked: neither `-d:danger` nor
+  ## `-d:noAssertions` removes it.
+  runnableExamples:
+    doAssert 1 + 1 == 2, "math"
+
+  if not cond:
+    failedAssertImpl(msg)
+
 template rcOf[T](r: ref T): int =
   ## The zero-based count in the header word at offset 0. A runtime that keeps
   ## flags in its low bits (Nim's `orc`) says how many with `nimRcShift`.
