@@ -1,0 +1,1 @@
+tests/nimony/cyclic/tcyclic8_hidden.nim(4, 16) Error: undeclared identifier in module: 'aw'

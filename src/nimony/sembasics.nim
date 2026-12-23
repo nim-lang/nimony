@@ -112,6 +112,7 @@ proc rawBuildSymChoiceForForeignModule(c: var SemContext; dest: var TokenBuf; mo
                                        identifier: StrId; info: NifLineInfo;
                                        marker: var HashSet[SymId]): int =
   result = 0
+  if marker.containsOrIncl(module): return # cyclic modules can export each other
   let m = addr c.importedModules.getOrQuit(module)
   let ignoreStyle = IgnoreStyleFeature in c.features
   for k in stylesOfIface(m[].iface, identifier, ignoreStyle):
