@@ -36,7 +36,7 @@ when defined(nimony):
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / [nifindexes, symparser, treemangler]
-import lifter, mover, hexer_context, passes, closuretypes, defaultvalues, hookloops
+import lifter, mover, hexer_context, passes, closuretypes, defaultvalues
 import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, decls, typenav, renderer, reporters, builtintypes, typekeys]
 include ".." / nimony / nif_annotations
@@ -45,8 +45,14 @@ type
   ContextFlag = enum
     ReportLastUse, CanRaise
 
+  LoopInfo = object
+    start: int ## where the loop begins in `c.dest`
+    droppedHook: bool ## its body called a trivial hook
+
   Context = object
     dest: TokenBuf
+    loops: seq[LoopInfo] ## the loops being translated, see `trLoop`
+    routine: Cursor ## the routine being translated, or the module
     lifter: ref LiftingCtx
     flags: set[ContextFlag]
     typeCache: TypeCache
@@ -57,8 +63,6 @@ type
       ## spells it — exception lowering ran before this pass, so for a
       ## `.raises` routine this is the success tuple, not the source-level `T`.
       ## Only `genOutOfMemCheck` needs it.
-    routine: Cursor
-      ## The routine being translated; the whole module for toplevel code.
     source: ptr TokenBuf
     moduleSuffix: string
     callTemps: Table[SymId, Cursor]
@@ -806,16 +810,16 @@ proc trAsgn(c: var Context; n: var Cursor; mayBeFirst = false) =
     trAsgn c, le, n, info, mayBeFirst and isFirstAsgn(c, le, n)
 
 proc getHookType(c: var Context; n: Cursor): Cursor =
-  hookOperandType(c.typeCache, n)
+  var n = n
+  inc n
+  if n.exprKind == HaddrX:
+    # skips `HaddrX` to get the correct type; otherwise
+    # we get a `ptr` type
+    inc n
+  result = skipModifier(getType(c.typeCache, n))
 
-proc dropDeadHookLoop(c: var Context; n: var Cursor): bool =
-  ## A loop that only runs trivial hooks is dropped together with its exit
-  ## label, see `hookloops`.
-  result = isDeadHookLoop(c.lifter[], c.typeCache, n, c.routine)
-  if result:
-    c.dest.addEmpty n.info
-    skip n, SkipFull # loop
-    skip n, SkipFull # label
+proc dropHook(c: var Context) =
+  if c.loops.len > 0: c.loops[^1].droppedHook = true
 
 proc trExplicitDestroy(c: var Context; n: var Cursor) =
   let typ = getHookType(c, n)
@@ -823,6 +827,7 @@ proc trExplicitDestroy(c: var Context; n: var Cursor) =
   let destructor = getDestructor(c.lifter[], typ, info)
   n.into:
     if destructor == NoSymId:
+      dropHook c
       c.dest.addEmpty info
       skip n, SkipFull
     else:
@@ -886,6 +891,7 @@ proc trExplicitWasMoved(c: var Context; n: var Cursor) =
         copyIntoSymUse c.dest, hookProc, info
         tr c, n, DontCare
     else:
+      dropHook c
       skip n, SkipFull
 
 proc trExplicitTrace(c: var Context; n: var Cursor) =
@@ -899,11 +905,65 @@ proc trExplicitTrace(c: var Context; n: var Cursor) =
         tr c, n, DontCare
         tr c, n, DontCare
     else:
+      dropHook c
       skip n, SkipFull
       skip n, SkipFull
 
 when not defined(nimony):
   proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false)
+  proc trOnlyEssentials(c: var Context; n: var Cursor)
+
+proc mentions(n: Cursor; s: SymId): int =
+  result = 0
+  if n.kind == Symbol:
+    if n.symId == s: result = 1
+  elif n.kind == TagLit:
+    var n = n
+    n.loopInto:
+      result += mentions(n, s)
+      skip n
+
+proc onlyCounts(c: var Context; n, loop: Cursor; exit: SymId): bool =
+  ## Nothing in `n` has an effect that is visible outside of `loop`: it only
+  ## assigns to locals that are used nowhere else and jumps only to `exit`.
+  result = true
+  if n.kind == TagLit:
+    if n.stmtKind == AsgnS:
+      let x = n.childCursor
+      result = x.kind == Symbol and c.typeCache.getLocalInfo(x.symId).kind == VarY and
+        mentions(c.routine, x.symId) == mentions(loop, x.symId)
+    elif n.stmtKind == JmpS:
+      result = n.childCursor.symId == exit
+    else:
+      result = n.stmtKind in {ScopeS, StmtsS, ContinueS, VarS, LetS, LabS} or
+        n.finalIrKind in {IteV, LoopV} or
+        n.exprKind in {LeX, LtX, EqX, NeqX, NotX, AddX, SubX, MulX, ParX, SufX,
+                       ConvX, HconvX, DotX, DerefX, HderefX, TrueX, FalseX} or
+        n.typeKind in {IT, UT, CT, FT, BoolT}
+    var n = n
+    n.loopInto:
+      if result: result = onlyCounts(c, n, loop, exit)
+      skip n
+
+proc trLoop(c: var Context; n: var Cursor; nodestroy: bool) =
+  ## `while i < s.len: =destroy(s[i]); inc i` exists to run the hook: if that is
+  ## trivial and only the counting is left, the loop is deleted. No later pass
+  ## could do it, it would have to prove that the loop terminates.
+  let loop = n
+  c.loops.add LoopInfo(start: c.dest.len, droppedHook: false)
+  copyInto c.dest, n:
+    while n.hasMore:
+      if nodestroy: trOnlyEssentials c, n
+      else: tr c, n, WantNonOwner
+  let info = c.loops.pop()
+  if info.droppedHook and n.hasMore and n.stmtKind == LabS:
+    var body = cursorAt(c.dest, info.start)
+    let dead = onlyCounts(c, body, loop, n.childCursor.symId)
+    endRead body
+    if dead:
+      c.dest.shrink info.start
+      c.dest.addEmpty loop.info
+      dropHook c # for the enclosing loop
 
 proc addDataFieldHop(c: var Context; info: NifLineInfo) =
   ## Emit the `d 0` that follows an already-emitted `(deref refptr)` to reach the
@@ -964,8 +1024,10 @@ proc trOnlyEssentials(c: var Context; n: var Cursor)
           AssertS, InvariantS, CallstrlitS, InfixS, PrefixS, HcallS,
           StaticstmtS, BindS, MixinS, UsingS, AsmS, DeferS,
           LabS, JmpS, NoStmt:
-        # generic statement: copy the head and recurse into the children
-        if not dropDeadHookLoop(c, n):
+        if n.finalIrKind == LoopV:
+          trLoop c, n, nodestroy = true
+        else:
+          # generic statement: copy the head and recurse into the children
           copyInto c.dest, n:
             while n.hasMore: trOnlyEssentials c, n
     of DotX:
@@ -1893,9 +1955,8 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
         of IteV:
           trBranches c, n
         of LoopV:
-          if not dropDeadHookLoop(c, n):
-            forgetMentions c, n # the back-edge
-            trSons c, n, WantNonOwner
+          forgetMentions c, n # the back-edge
+          trLoop c, n, nodestroy = false
         else:
           trSons c, n, WantNonOwner
 

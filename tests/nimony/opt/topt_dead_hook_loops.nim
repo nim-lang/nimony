@@ -27,6 +27,15 @@ proc hugeNodestroy[T](p: ptr UncheckedArray[T]) {.nodestroy.} =
     `=destroy`(p[i])
     dec i
 
+proc hugeNested[T](p: ptr UncheckedArray[T]) =
+  var i = 0
+  while i < Huge:
+    var j = 0
+    while j < Huge:
+      `=destroy`(p[j])
+      inc j
+    inc i
+
 proc counterIsRead[T](p: ptr UncheckedArray[T]; n: int): int =
   # the counter's final value is needed: the loop stays
   var i = 0
@@ -54,6 +63,7 @@ proc main() =
   let p = cast[ptr UncheckedArray[int]](addr a)
   huge p
   hugeNodestroy p
+  hugeNested p
   echo counterIsRead(p, 3), " ", otherEffect(p, 3)
 
   var b = [Noisy(id: 1), Noisy(id: 2)]
