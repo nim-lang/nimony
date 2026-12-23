@@ -731,7 +731,7 @@ proc resolveCyclicImports(c: var SemContext) =
         module.iface.mgetOrPut(nameId, @[]).addIfAbsent(symId)
 
 proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[ModuleFlag];
-                    commandLineArgs, hostCommandLineArgs: string; canSelfExec: bool): SemContext =
+                    commandLineArgs, hostCommandLineArgs: seq[string]; canSelfExec: bool): SemContext =
   result = SemContext(
     types: createBuiltinTypes(config.config.bits),
     thisModuleSuffix: suffix,
@@ -788,7 +788,7 @@ proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
 
 proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
                         moduleFlags: set[ModuleFlag];
-                        commandLineArgs, hostCommandLineArgs: string; canSelfExec: bool) =
+                        commandLineArgs, hostCommandLineArgs: seq[string]; canSelfExec: bool) =
   ## Semantic check multiple modules that form a cycle group.
   ## All modules are processed through each phase together:
   ## phase1(all) -> resolve cyclic imports -> phase2(all) ->
@@ -875,7 +875,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
       quit 1
 
 proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFlags: set[ModuleFlag];
-               commandLineArgs, hostCommandLineArgs: sink string; canSelfExec: bool) =
+               commandLineArgs, hostCommandLineArgs: sink seq[string]; canSelfExec: bool) =
   ## Semantic check one or more modules.
   ## For single modules (len=1), this is the normal case.
   ## For multiple modules, they form a cycle group and are processed together.

@@ -627,6 +627,32 @@ proc incrementalTests*() =
                    "generic-readd: expected 'generic true' after restoring the `.requires`"
     writeFile(genDep, originalGenDep)
 
+  # Phase 14c: a declaration a plugin reads from a module it names. The plugin
+  # of `foreignuser` prints the pragmas of `foreignLog`, which are in
+  # `foreigndep` and nowhere in the plugin's input. Its output is memoized on
+  # that input, so `loadForeignModule` has to record the file it read.
+  let forDep = "tests/incremental/foreigndep.nim"
+  let forUser = "tests/incremental/foreignuser.nim"
+  let forCache = "nimcache" / "incremental-foreign"
+  if fileExists(forDep) and fileExists(forUser):
+    inc phases
+    let originalForDep = readFile(forDep)
+    removeDir forCache
+    proc runFor(label, expected: string) =
+      let (output, ec) = execCmdEx(nimony.quoteShell &
+        " c -r --silentMake --nimcache:" & forCache.quoteShell & " " &
+        forUser.quoteShell)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip.splitLines[^1]
+      else:
+        expect output.contains(expected), label & ": expected '" & expected & "'"
+    runFor("foreign-cold", "foreign tagged")
+    let plain = originalForDep.replace(" {.tags: [LogEffect].}", "")
+    expect plain != originalForDep, "foreign-edit: the edit no longer applies to " & forDep
+    writeFile(forDep, plain)
+    runFor("foreign-edit", "foreign plain")
+    writeFile(forDep, originalForDep)
+
   # Phase 15: options of a module that the build in between did not import.
   # `optionuser` is built with a define, then `optionother`, which does not
   # import `optiondep`, without it, then `optionuser` again without it. The

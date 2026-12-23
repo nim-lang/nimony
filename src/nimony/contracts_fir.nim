@@ -1397,6 +1397,36 @@ proc hasOverlappingFields(c: var FirContext; objType: Cursor): bool =
     if f.substructureKind == CaseU: return true
     skip f
 
+proc sharesStorage(c: var FirContext; objType: Cursor; field: SymId): bool =
+  ## May a write to this field change another one? So for a field of a union and
+  ## for one of a `case` section: whatever is not found as a plain field of the
+  ## object or of one it inherits from.
+  var t = default(Cursor)
+  if not typeBody(c, skipModifier(objType), t) or t.typeKind != ObjectT: return true
+  var f = sub(t)
+  let parent = f
+  skip f
+  while f.hasMore:
+    if f.substructureKind in {FldU, GfldU} and f.childCursor.symId == field: return false
+    skip f
+  result = parent.isDotToken or sharesStorage(c, parent, field)
+
+proc storedLocation(c: var FirContext; dest: Cursor): Cursor =
+  ## The smallest location that holds everything a store to `dest` can change:
+  ## for a field that shares its storage, the object it is a field of. No
+  ## location is keyed through an element, so for a part of one, `s.a[i].v`, it
+  ## is the array `s.a`.
+  result = dest
+  var r = dest
+  while r.exprKind in {DotX, TupatX, ArratX, AtX}:
+    let part = r
+    r = sub(r)
+    if part.exprKind in {ArratX, AtX}: result = r
+    elif part.exprKind == DotX:
+      var field = r
+      skip field
+      if sharesStorage(c, getType(c.typeCache, r), field.symId): result = r
+
 proc invalidateAllDerived(c: var FirContext) =
   ## A write we cannot attribute to a root (through a pointer, say) may have hit
   ## any derived location. A slot without a root is the analysis's own
@@ -1700,18 +1730,12 @@ proc locationKey(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor];
 proc invalidateWrittenPath(c: var FirContext; dest: Cursor; root: SymId) =
   ## A write to the location `dest`, rooted at `root`: what lies under it goes
   ## stale, its siblings do not — `a.trunc = true` says nothing about `a.nd`.
-  ## Coarse for a variant object or a union, whose fields overlap.
   var r = NoSymId
   var key = ""
   var steps = 0
   let noSubst = initTable[SymId, Cursor]()
-  var precise = dest.exprKind in {DotX, DdotX} and
-    locationKey(c, dest, noSubst, r, key, steps, 0) and r == root and steps > 0
-  if precise:
-    var obj = dest
-    obj = sub(obj)
-    precise = not hasOverlappingFields(c, getType(c.typeCache, obj))
-  if precise:
+  if locationKey(c, storedLocation(c, dest), noSubst, r, key, steps, 0) and
+      r == root and steps > 0:
     for i in 0 ..< c.derivedRoots.len:
       if c.derivedRoots[i] == root and keyUnder(c.derivedKeys[i], key):
         # projected, not dropped: `let L = s.len - 1; s.len = L` must still
@@ -5691,16 +5715,12 @@ proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Curs
     w.opaque = true
     return
   let loc = plainLocationVarId(c, dest)
-  var precise = false
   # The pre-scan runs before the body's locals are registered: the type of a
   # path rooted at one of them cannot be asked for yet, so such a write stays
   # coarse.
   if loc != InvalidVarId and dest.exprKind == DotX and
-     getLocalInfo(c.typeCache, root).kind != NoSym:
-    var obj = dest
-    obj = sub(obj)
-    precise = not hasOverlappingFields(c, getType(c.typeCache, obj))
-  if precise:
+     getLocalInfo(c.typeCache, root).kind != NoSym and
+     storedLocation(c, dest) == dest:
     # the `invalidateWrittenPath` rule: what lies under the field, not its siblings
     let destKey = c.derivedKeys[FirstDerivedVarId - int(loc)]
     for i in 0 ..< c.derivedRoots.len:

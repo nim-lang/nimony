@@ -142,7 +142,7 @@ proc writeHelp() = quit(Usage, QuitSuccess)
 proc writeVersion() = quit(Version & " " & HostPlatform & "\n", QuitSuccess)
 
 proc processSingleModule(nimFile: string; config: sink NifConfig; moduleFlags: set[ModuleFlag];
-                         commandLineArgs, hostCommandLineArgs: string; forceRebuild: bool) =
+                         commandLineArgs, hostCommandLineArgs: seq[string]; forceRebuild: bool) =
   if config.stdcachePath.len == 0 and config.stdcacheRoot.len > 0:
     config.stdcachePath = stdCacheDir(config, moduleFlags)
   let nifler = parserTool()
@@ -213,9 +213,11 @@ type
     moduleFlags: set[ModuleFlag]
     checkModes: set[CheckMode]
     config: NifConfig
-    commandLineArgs: string
-    commandLineArgsLengc: string
-    hostCommandLineArgs: string
+    commandLineArgs: seq[string]
+      ## the forwarded options, one raw word each: `.build.nif` takes them as
+      ## they are (nifmake quotes), a shell command through `semos.shellArgs`
+    commandLineArgsLengc: seq[string]
+    hostCommandLineArgs: seq[string]
       ## `commandLineArgs` minus the target triple: what a compile-time-eval
       ## process (a macro plugin build) is given. See `parseCommonOption`.
     passC: string
@@ -231,9 +233,9 @@ proc createCmdOptions(baseDir: sink string): CmdOptions =
     doRun: false,
     moduleFlags: {},
     config: initNifConfig(baseDir),
-    commandLineArgs: "",
-    commandLineArgsLengc: "",
-    hostCommandLineArgs: "",
+    commandLineArgs: @[],
+    commandLineArgsLengc: @[],
+    hostCommandLineArgs: @[],
     isChild: false,
     passC: "",
     passL: "",
@@ -373,24 +375,13 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             c.passL.add val
             forwardArg = false
           else: writeHelp()
+        let opt = if val.len > 0: "--" & key & ":" & val else: "--" & key
         if forwardArg:
-          c.commandLineArgs.add " --" & key
-          if val.len > 0:
-            # Store the raw value: it is emitted into the `.build.nif` as
-            # individual StringLits which nifmake shell-quotes exactly once.
-            # Pre-quoting here would double-quote (e.g. `--usages:f,3,10`'s
-            # comma triggers quoteShell, then nifmake quotes again and the
-            # literal quotes reach the tool). The forwarded compiler flags are
-            # shell-safe unquoted, so `selfExec`'s raw splice is fine too.
-            c.commandLineArgs.add ":" & val
+          c.commandLineArgs.add opt
           if forwardArgHost:
-            c.hostCommandLineArgs.add " --" & key
-            if val.len > 0:
-              c.hostCommandLineArgs.add ":" & val
+            c.hostCommandLineArgs.add opt
         if forwardArgLengc:
-          c.commandLineArgsLengc.add " --" & key
-          if val.len > 0:
-            c.commandLineArgsLengc.add ":" & val
+          c.commandLineArgsLengc.add opt
 
     of cmdEnd: assert false, "cannot happen"
 
@@ -418,8 +409,9 @@ proc compileProgram(c: var CmdOptions) =
     # trailing `--flags:` would make parseopt swallow the following `m` command
     # as its value. Append `:value` only when there is one, matching how every
     # other forwarded option is built below.
-    c.commandLineArgs.add (if flags.len > 0: " --flags:" & flags else: " --flags")
-    c.hostCommandLineArgs.add (if flags.len > 0: " --flags:" & flags else: " --flags")
+    let opt = if flags.len > 0: "--flags:" & flags else: "--flags"
+    c.commandLineArgs.add opt
+    c.hostCommandLineArgs.add opt
   # Forward the active check modes to the hexer code generator too (nifcgen
   # injects bound/range-check calls); without this it always used DefaultSettings.
   c.config.checkFlags = genFlags(c.checkModes)
@@ -457,7 +449,9 @@ proc compileProgram(c: var CmdOptions) =
     discard c.config.setTargetCPU("wasm32")
     discard c.config.setTargetOS("standalone")
     c.config.bits = 32
-    c.commandLineArgs.add " --cpu:wasm32 --os:standalone --bits:32"
+    c.commandLineArgs.add "--cpu:wasm32"
+    c.commandLineArgs.add "--os:standalone"
+    c.commandLineArgs.add "--bits:32"
   let nativeBackend = c.config.backend == backendNative
   if c.config.isDefined("illumos") and (nativeBackend or c.config.isDefined("nimNoLibc")):
     quit "illumos requires libc; use the C backend without -d:nimNoLibc"
@@ -467,8 +461,8 @@ proc compileProgram(c: var CmdOptions) =
   let optOutAll = c.config.isDefined("useLibc")
   if nativeAllocatorRequired or not (optOutAll or c.config.isDefined("useMimalloc")):
     c.config.addDefine "nimNativeAlloc"
-    c.commandLineArgs.add " --define:nimNativeAlloc"
-    c.hostCommandLineArgs.add " --define:nimNativeAlloc"
+    c.commandLineArgs.add "--define:nimNativeAlloc"
+    c.hostCommandLineArgs.add "--define:nimNativeAlloc"
   # `nimNoLibc` marks the TRULY freestanding target — the native (arkham+nifasm)
   # backend, which links no libc at all. The C backend uses the libc-free
   # stdlib too, but libc is still linked, so stdlib code can fall back to a
@@ -485,12 +479,12 @@ proc compileProgram(c: var CmdOptions) =
   # path over the portable one (`std/crypto` does, for constant time).
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
-    c.commandLineArgs.add " --define:nimNativeBackend"
+    c.commandLineArgs.add "--define:nimNativeBackend"
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
-    c.commandLineArgs.add " --define:nimNoLibc"
-    c.hostCommandLineArgs.add " --define:nimNoLibc"
+    c.commandLineArgs.add "--define:nimNoLibc"
+    c.hostCommandLineArgs.add "--define:nimNoLibc"
 
   semos.setupPaths(c.config)
 

@@ -957,7 +957,7 @@ proc sharedObjFile(config: NifConfig; cfile: CFile; ccKey: string): string =
   let key = toAbsolutePath(cfile.name) & "\0" & cfile.customArgs & "\0" & ccKey
   sharedObjDir(config) / cfile.objStem & "_" & uhashBase36(key) & ".o"
 
-proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcache: string) =
+proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs: seq[string]; nimcache: string) =
   ## Emit the shared `--base:` plus the forwarded `commandLineArgs` for a
   ## frontend tool command (`nimsem`/`idetools`), de-duplicating as we go.
   ## `--base:` is always written explicitly from `baseDir`, so any `--base:`
@@ -974,11 +974,11 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ## is (`--stdcachedir`), and under which root the sub-builds' are (`--stdcache`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
-    let baseArg = "--base:" & quoteShell(config.baseDir)
+    let baseArg = "--base:" & config.baseDir
     b.addStrLit baseArg
     seen.add baseArg
-  for arg in commandLineArgs.split(' '):
-    if arg.len > 0 and not arg.startsWith("--base:") and
+  for arg in commandLineArgs:
+    if not arg.startsWith("--base:") and
         not arg.startsWith("--nimcache:") and arg notin seen:
       b.addStrLit arg
       seen.add arg
@@ -1376,7 +1376,7 @@ proc generateCheckBuildFile(c: DepContext): string =
       if i == 0 or not v.files[0].std:
         emitHexerNode(c, b, v, i == 0, backendDir, check = true)
 
-proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, passL: string): string =
+proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; passC, passL: string): string =
   result = c.config.nifcachePath / c.config.backendTag / c.rootNode.files[0].modname & ".final.build.nif"
   var b = nifbuilder.open(result)
   defer: b.close()
@@ -1491,10 +1491,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
         b.addKeyw "args"
-        if commandLineArgsLengc.len > 0:
-          for arg in commandLineArgsLengc.split(' '):
-            if arg.len > 0:
-              b.addStrLit arg
+        for arg in commandLineArgsLengc:
+          b.addStrLit arg
         b.addKeyw "input"
 
     # Command for the tree optimizer: `shoggoth opt <input.c.nif> <output.oc.nif>`.
@@ -2208,7 +2206,7 @@ proc generatePluginSemInstructions(c: DepContext; v: Node; b: var Builder) =
     b.withTree "output":
       b.addStrLit c.config.indexFile(v.files[0], v.plugin)
 
-proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Command;
+proc generateFrontendBuildFile(c: DepContext; commandLineArgs: seq[string]; cmd: Command;
                                std: bool): string =
   ## The frontend's build file: with `std` the part of the graph that is the
   ## stdlib's, built in `stdcachePath` before this build's own part runs. In
@@ -2553,7 +2551,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       b.addSymbolDef "nimsem"
       b.addStrLit findTool("nimsem")
       if config.baseDir.len > 0:
-        b.addStrLit "--base:" & quoteShell(config.baseDir)
+        b.addStrLit "--base:" & config.baseDir
       # Match the outer frontend build file's `--cc:VAL` so nifmake's
       # per-cmd staleness check sees the same argv on both sides — without
       # this the static-eval helper's nifmake decides the existing
@@ -2561,7 +2559,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       # the open fails because the outer (paused) nimsem still has the
       # file mmap'd via nifreader.
       if config.ccKey.len > 0:
-        b.addStrLit "--cc:" & quoteShell(config.cc)
+        b.addStrLit "--cc:" & config.cc
       if config.cycles: b.addStrLit "--cycles"
       b.addStrLit "m"
       b.addKeyw "args"
@@ -2749,7 +2747,7 @@ func progArg(flags: set[BuildFlag]; lo, hi: int; closes = true): string =
 
 proc buildGraph*(config: sink NifConfig; project: string;
     flags: set[BuildFlag];
-    commandLineArgs, commandLineArgsLengc: string; moduleFlags: set[ModuleFlag]; cmd: Command;
+    commandLineArgs, commandLineArgsLengc: seq[string]; moduleFlags: set[ModuleFlag]; cmd: Command;
     passC, passL: string, executableArgs: string) =
   let nifmake = findTool("nifmake")
   let forceRebuild = ForceRebuild in flags
@@ -2924,4 +2922,5 @@ proc buildGraph*(config: sink NifConfig; project: string;
         exec "node " &
              quoteShell(c.config.jsFile(c.rootNode.files[0], backend)) & executableArgs
       else:
-        exec c.config.exeFile(c.rootNode.files[0], backend) & executableArgs
+        # absolute: a bare `--out:name` is no path to the shell
+        exec quoteShell(onRaiseQuit(absolutePath(c.config.exeFile(c.rootNode.files[0], backend)))) & executableArgs

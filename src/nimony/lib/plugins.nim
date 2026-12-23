@@ -655,14 +655,15 @@ proc asForStmt*(c: NifCursor): ForStmt =
   ForStmt(iter: slot(c, 0), vars: slot(c, 1), body: slot(c, 2))
 
 proc findDecl*(defs: NifCursor; s: SymId): NifCursor =
-  ## Finds the `(type …)` or `(typevar …)` declaration for `s` in `defs`.
+  ## Finds the declaration of the type, type variable or routine `s` in `defs`.
   ## Returns an exhausted cursor when there is no such declaration.
   result = default(NifCursor)
   if defs.stmtKind != StmtsS:
     return
   for n in defs.children:
     if n.kind == TagLit and
-        (n.stmtKind == TypeS or n.otherKind in {TypevarU, StaticTypevarU}):
+        (n.stmtKind in {TypeS, ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS} or
+         n.otherKind in {TypevarU, StaticTypevarU}):
       if firstChild(n).symId == s:
         return n
 
@@ -1131,6 +1132,64 @@ proc loadTypeDefinitions*(): NifCursor =
   ##   which is where `genericHead` and `genericParams` come from.
   ##   See `lib/std/deps/typetraits.nim`.
   loadPluginInput(paramStr(3))
+
+# ── Other modules ────────────────────────────────────────────────────────
+
+type
+  ForeignModule* = object
+    ## The semchecked tree of one module, as `loadForeignModule` found it.
+    path: string
+    root: NifCursor
+
+func symModule*(s: SymId): string =
+  ## The module suffix of a global symbol: `"logIt.0.modxyz"` gives
+  ## `"modxyz"`. A local symbol has none and gives `""`.
+  extractModule(symText(s))
+
+proc loadForeignModule*(suffix: string): ForeignModule =
+  ## Loads the semchecked tree of the module named by `suffix` and records the
+  ## file as a dependency of this plugin run (see `dependsOn`), so that the
+  ## module is semchecked again and the plugin rerun when that module changes.
+  ## Only this one module is read, never the modules it imports.
+  ##
+  ## The file is looked for in the nimcache of the build that runs the plugin,
+  ## which is the directory of the plugin's input file. A module of the
+  ## standard library lives in the stdlib cache instead and is *not found*, and
+  ## neither is a module this build has not semchecked: `found` is false and
+  ## nothing is recorded (a file left in the nimcache by an earlier build is
+  ## read, though). A plugin has to treat that as "cannot tell", not as
+  ## "has no such declaration".
+  result = ForeignModule(path: "", root: default(NifCursor))
+  if suffix.len == 0 or paramCount() < 1: return
+  for ch in suffix:
+    # a suffix names a file next to the input: it must not walk out of the directory
+    if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_'}: return
+  let path = parentDir(paramStr(1)) / (suffix & ".s.nif")
+  if not fileExists(path): return
+  dependsOn path
+  result.path = path
+  result.root = loadPluginInput(path)
+
+proc loadForeignModule*(s: SymId): ForeignModule =
+  ## Loads the module that defines the global symbol `s`; see the overload
+  ## taking a module suffix.
+  loadForeignModule(symModule(s))
+
+func found*(m: ForeignModule): bool {.inline.} =
+  ## Whether `loadForeignModule` found the module.
+  m.path.len > 0
+
+func path*(m: ForeignModule): string {.inline.} =
+  ## The file the module was read from, or `""` when it was not found.
+  m.path
+
+proc findDecl*(m: ForeignModule; s: SymId): NifCursor =
+  ## Finds the top-level declaration of `s` in `m`, a routine (with its body) or
+  ## a type; see `findDecl(defs, s)`. Returns an exhausted cursor when there is
+  ## none, or when `m` was not found.
+  result = default(NifCursor)
+  if m.found:
+    result = findDecl(m.root, s)
 
 proc pluginName*(n: NifCursor): string =
   ## Returns the name of the symbol that triggered this plugin run.
