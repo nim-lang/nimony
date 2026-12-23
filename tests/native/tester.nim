@@ -2110,7 +2110,7 @@ proc rv32CodegenTests() =
 
 proc rv32ZbbTests() =
   ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
-  ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
+  ## RV32IMAFD run must use the SWAR fallback, and `--cpuExtension:zbb` must select
   ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
   ## fixtures then check both directions too: baseline selects the SWAR
   ## fallback, Zbb selects `clz`.
@@ -2125,7 +2125,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
@@ -2157,7 +2157,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
@@ -2189,7 +2189,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))

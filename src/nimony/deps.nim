@@ -1438,6 +1438,14 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
+        # Target ISA extensions: projected to `-d:` defines by the driver
+        # (compileProgram), and forwarded here so arkham's machine model
+        # gains the same capabilities the front end gated on. RV32 only,
+        # like the extensions themselves.
+        for ext in CpuExtensions:
+          if ext.cpu == "riscv32" and ext.define and
+             c.config.isDefined(ext.name):
+            b.addStrLit "--cpuExtension:" & ext.name
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham
         # forwards it into the asm-NIF so nifasm places segments from the same
