@@ -9,6 +9,8 @@ const
   BlockSize = 256 * 1024
   Blocks = 256               # 64 MB of big chunks
   MB = 1024 * 1024
+  # The libc-free native build has no call to release pages with: it answers 0.
+  MinReleased = when defined(nimNoLibc): 0 else: 48 * MB
 
 type Bytes = ptr UncheckedArray[byte]
 
@@ -62,10 +64,10 @@ proc main =
   when defined(linux):
     let after = residentBytes()
   # Nearly all of the 64 MB is free big chunks, less one header page each.
-  assert released >= 48 * MB
+  assert released >= MinReleased
   echo "released ok"
   when defined(linux):
-    assert before - after >= 48 * MB
+    assert before - after >= MinReleased
   echo "rss ok"
 
   # The released pages come back as ordinary memory.
@@ -81,7 +83,7 @@ proc main =
   fillAll(blocks, 13)
   assert checkAll(blocks, 13)
   freeAll(blocks)
-  assert releaseFreePages() >= 48 * MB
+  assert releaseFreePages() >= MinReleased
   var small: seq[string] = @[]
   for i in 0..<10_000: small.add "s" & $i
   assert small[9_999] == "s9999"

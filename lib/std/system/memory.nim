@@ -252,10 +252,12 @@ else:
     # reports when all have. `std/threadpool` drives it (`collectHeaps`); the
     # procs below are what a thread runtime needs to take part.
 
-    proc requestHeapCollect*(): int =
+    proc requestHeapCollect*(releasePages = false): int =
       ## Asks every thread's heap to take in what other threads freed into it,
-      ## and answers the ticket to pass to `heapCollectDone`.
-      result = requestCollect()
+      ## and answers the ticket to pass to `heapCollectDone`. With
+      ## `releasePages` every heap then also hands its free pages back to the
+      ## OS, as `releaseFreePages` does for one.
+      result = requestCollect(releasePages)
 
     proc heapCollectDone*(ticket: int): bool =
       ## Answers whether every heap has been collected for `ticket`, doing the
@@ -281,7 +283,8 @@ else:
 
     proc heapOnline*() {.inline.} =
       ## Ends `heapOffline`, waiting if a collection is working on the heap
-      ## right now.
+      ## right now. That can take milliseconds if it is giving a large heap's
+      ## free pages back to the OS.
       regionOnline(allocator)
 
     proc heapParticipate*() =
@@ -323,8 +326,8 @@ else:
     ## where a thread has just dropped a working set it will not need again
     ## soon (the end of a request burst, an idle worker). It first adopts the
     ## blocks other threads freed into this heap; another thread's heap is
-    ## out of its reach, and so are huge blocks (about 1008 MiB and up), which
-    ## bypass the heap's free lists.
+    ## out of its reach (see `std/threadpool`'s `collectHeaps`), and so are
+    ## huge blocks (about 1008 MiB and up), which bypass the heap's free lists.
     ##
     ## On Linux the pages are dropped at once (`MADV_DONTNEED`); the BSDs and
     ## macOS reclaim them lazily (`MADV_FREE`), Windows resets them
@@ -332,6 +335,13 @@ else:
     ## they are larger than the heap's 4 KiB. Elsewhere, and in the libc-free
     ## native build, it answers 0.
     result = releaseFreePages(allocator)
+
+  proc releasedMem*(): int =
+    ## The bytes all threads' heaps have handed back to the OS so far, by
+    ## `releaseFreePages` or a collection. A running total for statistics, not
+    ## the memory currently released: pages released twice count twice, and it
+    ## wraps around where `int` has 32 bits.
+    result = atomicLoadN(addr gReleasedBytes, ATOMIC_RELAXED)
 
 # --- fixed-size allocation (emitted by the compiler for `ref` objects) -----
 func allocFixed*(size: int): pointer =

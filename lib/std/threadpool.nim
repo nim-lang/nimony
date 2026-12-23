@@ -391,7 +391,7 @@ proc workerLoop(arg: pointer) {.nimcall.} =
 # --- Heap collection ---
 
 when declared(requestHeapCollect):
-  proc collectHeaps*(timeoutMs = 1000): bool =
+  proc collectHeaps*(timeoutMs = 1000; releasePages = false): bool =
     ## Makes every thread's heap take in the blocks other threads freed into
     ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
     ## process's live heap and `getOccupiedMem` on any thread is exact, the
@@ -404,7 +404,13 @@ when declared(requestHeapCollect):
     ## `heapSafepoint`. Answers false if some heap was still not collected
     ## after `timeoutMs` (negative: no limit), which only a participant that
     ## broke its promise causes.
-    let ticket = requestHeapCollect()
+    ##
+    ## With `releasePages` each collected heap also hands its free pages back
+    ## to the OS (`releaseFreePages`), which is how a server drops the memory
+    ## its workers needed at peak. That is work to do once a burst is over, not
+    ## per task: a worker that wakes up while its heap is being worked on waits
+    ## for that, and pages used again cost page faults.
+    let ticket = requestHeapCollect(releasePages)
     var waitedUs = 0
     result = heapCollectDone(ticket)
     while not result and (timeoutMs < 0 or waitedUs < timeoutMs * 1000):

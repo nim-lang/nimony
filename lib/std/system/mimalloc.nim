@@ -95,6 +95,10 @@ proc releaseFreePages*(): int =
   mi_collect(true)
   result = 0
 
+proc releasedMem*(): int =
+  ## The native allocator's count; mimalloc does not report what it purged.
+  result = 0
+
 proc getFreeMem*(): int =
   ## Returns the number of bytes that are owned by the process, but do not hold any meaningful data.
   let st = readStats()
