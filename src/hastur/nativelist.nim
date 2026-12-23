@@ -168,12 +168,8 @@ const
     "tests/nimony/times/ttimeslocal",
     # arkham: "aggregate sym store rhs baseobj".
     "tests/nimony/methods/tmof",
-    # arkham: "aggregate call-arg of non-nominal type".
-    "tests/nimony/const/tconstcstring",
     # arkham: "malformed type".
     "tests/nimony/cps/tclosure_iter_bare_yield",
-    # nifasm: "Operation 'cmp' requires a comparable type, got void".
-    "tests/nimony/opt/topt_cstring_literal_index",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
