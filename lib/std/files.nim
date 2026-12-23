@@ -8,6 +8,7 @@
 
 import std/paths  # separate import for better symbol resolution
 import std/[commonio, symlinks]
+from private/oscommons import fileExists
 
 export paths.Path, paths.path, paths.`/`, paths.`$`
 export FilePermission
@@ -41,6 +42,12 @@ when defined(posix):
   template posixError(r: clong): ErrorCode =
     ## The `ErrorCode` for a negative `pcall` result.
     posixToErrorCode(cint(-r))
+
+proc fileExists*(filename: Path): bool {.inline, tags: [ReadDirEffect], sideEffect.} =
+  ## Returns true if `filename` exists and is a regular file or symlink.
+  ##
+  ## Directories, device files, named pipes and sockets return false.
+  result = fileExists($filename)
 
 proc tryRemoveFile*(file: Path): ErrorCode =
   ## Tries to remove the file `file`. A symlink is removed itself, never its
