@@ -14,7 +14,7 @@ from std / osproc import execCmdEx, startProcess, waitForExit, close,
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / lib / [nifchecksums, nifindexes, tooldirs, argsfinder, symparser, vfs]
+import ".." / lib / [nifchecksums, nifindexes, platform, tooldirs, argsfinder, symparser, vfs]
 import ".." / lib / nifreader as rd
 from ".." / lib / nifcoreparse import parse
 # qualified-only: the private-pool plugin-input copy must not fight the
@@ -1218,17 +1218,22 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     let depsFile = evalCache / srcName & ".p.deps.nif"
     writeFile(depsFile, toString(deps, true))
     # A native target's evaluator is a host program too: build it with the
-    # native backend so it is libc-free like the target. Keep the target
-    # command line, though: constant evaluation follows the target's word size
-    # and CPU semantics -- a cross-CPU evaluator runs under an emulator. The
-    # host can neither link nor run a program for another OS, so for a
-    # cross-OS target the evaluator is built like a macro plugin, for the host
-    # OS and CPU with the host's toolchain: constant evaluation then sees
-    # the host's OS (`defined(windows)`, `DirSep`), unlike the run time. A
-    # cross-OS target whose word size differs from the host's (win32, 32-bit
-    # ARM, ...) cannot evaluate consts that use `int` yet.
+    # native backend so it is libc-free like the target. Ordinarily the
+    # evaluator keeps the target command line, so constant evaluation
+    # follows the target's word size and CPU semantics. The host can
+    # neither link nor run a program for another OS or CPU, though, so for
+    # a cross-OS or cross-CPU target the evaluator is built like a macro
+    # plugin, for the host OS and CPU with the host's toolchain: constant
+    # evaluation then sees the host's OS (`defined(windows)`, `DirSep`),
+    # unlike the run time, and -- when the word sizes differ (arm32 on
+    # x86_64) -- evaluating `int`-dependent consts fails rather than
+    # silently using the host's word size. Pinning `--bits:` to the
+    # target on the host CPU does not work either (32-bit-truncated
+    # pointers in LP64 C do not compile).
     let crossOS = c.g.config.targetOS != hostOSKind()
-    var evalArgs = if crossOS: c.hostCommandLineArgs else: c.commandLineArgs
+    let crossCPU = c.g.config.targetCPU != hostCPUKind()
+    var evalArgs = if crossOS or crossCPU: c.hostCommandLineArgs
+                   else: c.commandLineArgs
     # the modules waiting for this build, ours included (`c.commandLineArgs`
     # forwards the ones further out)
     evalArgs.add " --evaluating:" & c.thisModuleSuffix
