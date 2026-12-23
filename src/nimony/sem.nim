@@ -1421,6 +1421,10 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
               # that is already there: it records the original authorization.
               let token =
                 if accessToken.len > 0: accessToken
+                elif field.rootOwner in c.genericLocalTypes:
+                  # every instance declares its own copy of the type, in its own
+                  # module: the originating module is not comparable there
+                  AlreadyChecked
                 else: visibilityModule(c, info)
               dest.addStrLit(token, info)
             it.typ = field.typ # will be fit later with commonType
