@@ -69,15 +69,14 @@ proc emReg*(g: var CodeGen; r: Reg) {.inline.} =
       " — every value/address-carrying R10/R11 use must be a typed binding (pickStagingSealed/bindTemp)"
     g.ab.rawReg r
 
-proc pickStagingSealed*(g: var CodeGen; what: string; slot: AsmSlot; avoid: Reg = NoReg): Reg =
+proc pickStagingSealed*(g: var CodeGen; what: string; slot: AsmSlot; avoid: Reg = NoReg;
+                        steal = true): Reg =
   ## A transient caller-saved staging register, sealed so a nested pick cannot
   ## reuse it until `giveBack` releases it; fails loudly when none is free (the
   ## reserved R11 bridge makes that near-impossible). `avoid` keeps the pick off a
   ## register the caller still needs live (e.g. an accumulator that is not a bound
   ## temp, so `pickStagingScratch`'s own filters would not otherwise exclude it).
-  when BridgeCheck:
-    if not g.bridgeTakeAllowed(): bridgeOverDeclared(g)
-  result = g.pickStagingScratch(avoid)
+  result = g.pickStagingScratch(avoid, steal)
   if result == NoReg:
     # Genuinely out of registers: every candidate is `avoid`, sealed, a live local
     # home, or a live temp. The fix is to need fewer live values here, not to
@@ -865,6 +864,12 @@ proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         lengError argCurs[1], "unsupported source operand for `" &
                   IntrinsicNames[op] & "`", lengInfo(c)
 
+proc emComputedAddr(g: var CodeGen; c: Cursor; atPos: int) =
+  var t = g.getType(c)
+  g.ab.tree CastX:
+    g.ab.ptrType: g.genTypeBody(t)
+    g.emReg g.lvalStride.getOrQuit(atPos)
+
 proc emLvalAddr*(g: var CodeGen; c: Cursor) =
   ## Emit the nifasm address sub-tree for lvalue `c` (the operand of a `(mem …)` /
   ## `(lea …)`), reading any embedded value register from its pre-allocated `locs`.
@@ -924,6 +929,9 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           while cc.hasMore: skip cc
     of AtC:
       let atPos = cursorToPosition(g.buf[], c)
+      if atPos in g.lvalComputed:
+        g.emComputedAddr(c, atPos)
+        return
       g.ab.tree AtX:
         var cc = c
         cc.into:
@@ -950,6 +958,9 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
         while cc.hasMore: skip cc
     of PatC:                                            # pointer index: (at (cast (aptr E) p) idx)
       let patPos = cursorToPosition(g.buf[], c)
+      if patPos in g.lvalComputed:
+        g.emComputedAddr(c, patPos)
+        return
       var elem = g.getType(c)                           # element / pointee type
       g.ab.tree AtX:
         var cc = c
@@ -999,6 +1010,22 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
     else: raiseAssert "arkham x64n: emLvalAddr expr " & $c.exprKind
   else: raiseAssert "arkham x64n: emLvalAddr kind " & $c.kind
 
+proc indexPos*(g: CodeGen; atNode: Cursor): int =
+  ## The position of the index of an `(at base idx)` / `(pat ptr idx)`.
+  var n = atNode
+  inc n
+  skip n
+  result = cursorToPosition(g.buf[], n)
+
+proc ownIndexTemp(g: var CodeGen; atNode: Cursor): Reg =
+  ## The register of an index that was computed or reloaded for this access alone.
+  result = NoReg
+  if g.atIndexIsReg(atNode):
+    let pos = g.indexPos(atNode)
+    let l = g.plan.planned(pos)
+    if l.kind == InReg and (l.isTemp or g.savedHomes.hasKey(pos)) and g.rb.isBoundTemp(l.r):
+      result = l.r
+
 proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
                     hint = NoReg) =
   ## Reserve the non-SIB `(at/pat base idx scratch)` stride scratch from the emit-time
@@ -1040,6 +1067,14 @@ proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
     g.lvalStrideBorrowed.incl atPos
     return
   let s = g.pickStagingScratch()
+  if s == NoReg and asBase:
+    # The index's own temporary will do: this address is computed once, right away
+    # (`computeInnerAddr`), and nobody reads the index after that.
+    let idx = g.ownIndexTemp(c)
+    if idx != NoReg:
+      g.plan.seal idx
+      g.lvalStride[atPos] = idx
+      return
   if s == NoReg:
     raiseAssert "arkham x64: no staging register for an (at) stride scratch in proc " &
                 g.curProcName & " (asBase=" & $asBase & ", hint=" & $hint & ")" &
@@ -1057,8 +1092,7 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
     let pos = cursorToPosition(g.buf[], c)
     if g.lvalGlobBase.hasKey(pos):                    # transient global-base staging reg
       let s = g.lvalGlobBase.getOrQuit(pos)
-      g.unbindTemp(s)
-      g.plan.unseal s
+      g.giveBack s
       g.lvalGlobBase.del pos
     return
   if c.kind == TagLit:
@@ -1389,8 +1423,10 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")
   var n = c
-  # A global's address may not wait in a register that computing the index overwrites.
+  # A global's address may not wait in a register that computing the index overwrites,
+  # nor in a local's home that the index still reads (`s = grid[1][s and 3]`).
   let base = if globBase.kind == InReg and not isStore and
-                globBase.r in g.fixedRegsClobberedBy(c): dontCare
+                (globBase.r in g.fixedRegsClobberedBy(c) or
+                 (not globBase.isTemp and g.exprReadsReg(c, globBase.r))): dontCare
              else: globBase
   g.emitLvalWalk(n, base, isStore)

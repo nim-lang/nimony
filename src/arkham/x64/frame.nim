@@ -120,18 +120,6 @@ proc emStackVar*(g: var CodeGen; name: SymId; typeSym: SymId) =
   g.emTypeSym(typeSym)
   g.ab.close()
 
-proc emByRefPtrStackVar*(g: var CodeGen; name: SymId; typeSym: SymId) =
-  ## `(var :name (s) (ptr T))` — the 8-byte slot holding a spilled by-ref
-  ## aggregate's incoming pointer. Not `(s) T`: the aggregate itself lives
-  ## wherever the caller pointed, and field access loads this pointer first.
-  g.plan.hasStackVars = true
-  g.stackSlots.incl name
-  g.ab.open NifasmDecl.VarD
-  g.ab.symDef name
-  g.ab.keyword SO
-  g.ab.ptrType: g.emTypeSym(typeSym)
-  g.ab.close()
-
 proc emitSyproc*(g: var CodeGen; sp: SyscallProc) =
   ## Emit a `(syproc :name (params …) (result …)? (clobber (rcx) (r11)) NR)` decl:
   ## the syscall's proctype with params bound to the syscall ABI registers and the
@@ -420,6 +408,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
           # DIVERGING call. Without it the param is nameless from the first panic
           # onward and every later read of it emits a raw `(reg)` — `inc.0.nifisob2`
           # reading its `(ptr Cursor)` out of a bare rdi is the canonical case.
+          g.aliasToDecl[g.paramName(pl.ord)] = nm
           g.nameBindTyp[g.paramName(pl.ord)] =
             NameBindTyp(isPtr: isPtrType(resolveType(g.prog, typeCur)), typ: typeCur)
           # An ArgResident param (kept in its arg reg though the proc has calls) is dead
@@ -704,7 +693,6 @@ proc emitStackParamLoadsX64*(g: var CodeGen; decl: Cursor) =
       let loc = g.plan.homeOfSym(nm)
       case loc.kind
       of InReg:
-        g.rawHomeRegs.incl loc.r               # RAW home (see `emitParamMoves`)
         g.ab.tree MovX64:
           g.emReg loc.r
           g.ab.tree MemX: (g.ab.rawReg g.stackArgBaseReg; g.ab.intLit off)
@@ -712,6 +700,10 @@ proc emitStackParamLoadsX64*(g: var CodeGen; decl: Cursor) =
           # A by-reference aggregate whose pointer arrived on the stack: name it, for
           # the same reason `emitParamMoves` does (see `emRegAggrPtrVar`).
           g.emRegAggrPtrVar(nm, loc.r, g.varType.getOrQuit(nm))
+        elif g.varType.hasKey(nm):
+          g.rawHomeRegs.incl loc.r             # unnamed, see `emitParamMoves`
+        else:
+          g.emRegLocalVar(nm, loc.r, tcurs[i])
         # The 8-byte load above reads the whole eightbyte, but a sub-8-byte
         # scalar's upper bits are NOT the value's extension: our own callers
         # store through the arg slot's declared width (a 4-byte `mov` for a

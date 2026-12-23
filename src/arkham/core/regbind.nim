@@ -278,6 +278,8 @@ proc boundName*(rb: RegBind; r: Reg): SymId {.inline.} =
 
 proc isBound*(rb: RegBind; r: Reg): bool {.inline.} = rb.regLocal.hasKey(r)
 proc isBoundTemp*(rb: RegBind; r: Reg): bool {.inline.} = r in rb.boundTemps
+proc tempRegs*(rb: RegBind): set[Reg] {.inline.} = rb.boundTemps
+  ## Every register holding a value in flight.
 proc isPtrBound*(rb: RegBind; r: Reg): bool {.inline.} = r in rb.regBindPtr
 
 proc boundFName*(rb: RegBind; f: FReg): SymId {.inline.} =

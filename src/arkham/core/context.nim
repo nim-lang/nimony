@@ -64,6 +64,16 @@ type
     OvfCmpLo,                                 ## overflow iff `ovfReg <u ovfReg2` (unsigned carry/borrow)
     OvfNeqZero                                ## overflow iff `ovfReg != 0` (a64 mul: smulh/umulh high half)
 
+  StolenReg* = object
+    ## A register on loan to a step (`core/steal.nim`), and what it goes back as.
+    r*: Reg
+    depth*: int                    ## `stepDepth` of the borrower
+    slot*: SymId                   ## where the value waits
+    name*: SymId                   ## the local or temporary the register belongs to
+    isLocal*: bool
+    typ*: AsmSlot                  ## what a temporary was bound as
+    sealed*, staged*, picked*: bool
+
   NameBindTyp* = object
     ## How to re-emit the TYPE of a named local/param binding. `RegBind` keeps only
     ## the name and the pointer bit, but `(rebind :name TYPE (reg))` must name the
@@ -194,6 +204,14 @@ type
                                              ## nothing left. Empty in a release build, where
                                              ## `emit.BridgeCheck` compiles the whole mechanism
                                              ## out.
+    stolen*: seq[StolenReg]                  ## the registers on loan (`steal.nim`)
+    loansAtJump*: Table[SymId, seq[SymId]]   ## `BridgeCheck`: the slots in use where a label
+                                             ## was jumped to
+    loaned*: set[Reg]                        ## the registers of `stolen`: never handed out as
+                                             ## free, even while nothing is in them yet
+    stepDepth*: int                          ## how many steps enclose this point
+    stepHeld*: set[Reg]                      ## registers with a value in flight that were
+                                             ## taken before the current step started
     pickedRegs*: set[Reg]                    ## step-3 value core: GPRs handed out by `takeTmp`/
                                              ## `takeHeld` but not yet BOUND — the reserve→bind
                                              ## gap of the lazy-bind convention (a consumer
@@ -334,7 +352,7 @@ type
                                              ## name (its `symPos` key). A register-passed
                                              ## param binds its arg reg to the signature alias
                                              ## `pN.0`, which is NOT a `symPos` key; this lets
-                                             ## `recordEviction` recover the decl name from the
+                                             ## `steal.declOf` recover the decl name from the
                                              ## point-in-time binding with no `plan.locs`
                                              ## reverse scan. Populated at the param prologue.
     tmpBindTyp*: Table[Reg, AsmSlot]         ## the `AsmSlot` each `bindTemp` bound a register
@@ -445,6 +463,8 @@ type
                                              ## instead of taking a staging reg of their own.
                                              ## The consumer owns that register, so
                                              ## `dropLvalStride` must not unbind it.
+    lvalComputed*: HashSet[int]              ## x64: the `lvalStride` entries whose register holds
+                                             ## the finished address of that `(at/pat)` already
     lvalStrideOnBridge*: HashSet[int]        ## a64: the `(at/pat)` positions whose stride scratch
                                              ## must come from a STAGING BRIDGE at emission time
                                              ## because the allocation walk found the temp pool AND
@@ -534,12 +554,10 @@ proc resetPlan*(cf: var CondFusion) {.inline.} =
 
 type
   CallerSaveWindow* = object
-    ## One open save window: what was stored, and the redirect table to put back when
-    ## it closes. Opened at `emitCall` — or EARLIER by a caller that writes an ABI
+    ## One open save window: what was stored. Opened at `emitCall` — or EARLIER by a caller that writes an ABI
     ## register for the call itself (the hidden result pointer in rdi), which must
     ## happen after the save or it clobbers the value it was supposed to preserve.
     saved*: seq[tuple[reg: Reg, name: SymId]]
-    prevActive*: Table[SymId, Location]
 
 proc newCodeGen*(buf: var TokenBuf; md: MachineDesc;
                  renderReg: proc (r: Reg): string {.nimcall.}): CodeGen =

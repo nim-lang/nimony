@@ -23,7 +23,7 @@ import std / [assertions, tables, sets, os, strutils, sequtils, algorithm]
 import nifcore, nifcdecl, lengaa
 import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     stress, context, diag, typeutil, constdata,
-                    mirrors, temps, exprpred, abi, divmagic]
+                    mirrors, temps, exprpred, abi, divmagic, steal]
 import "../core/typenav"
 export typenav   # SymCat / SymInfo / getType / exprSlot; re-exported so the
                  # backends' `g.lookupSym(...).cat` keeps resolving
@@ -68,7 +68,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location)
 proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location)
 proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location)
 proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool)
-proc emitScalarCmp*(g: var CodeGen; aC0, bC0: Cursor; ek: LengExpr;
+proc emitScalarCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr;
                     whenTrue: bool): X64Inst
 proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location; late = false)
 proc emitAddr*(g: var CodeGen; c: Cursor; dest: var Location)
@@ -203,7 +203,7 @@ proc scalarMemMov(g: var CodeGen; loc: Location; reg: Reg; load: bool) =
       var pSlot = ScalarSlot
       if not cursorIsNil(loc.typ.typ):
         pSlot = typeToSlot(g.prog.ptrTypeOf(loc.typ.typ))
-      var p = g.pickStagingScratch()
+      var p = g.pickStagingScratch(steal = false)
       if p == NoReg and g.rb.isBoundTemp(reg):
         # NOTHING free — and this step must not be the one that fails, because it is
         # reached from inside an address computation that already owns every staging
@@ -525,7 +525,8 @@ proc binFold(g: var CodeGen; op: X64Inst; dest: Reg; loc: Location; opCur: Curso
       g.giveBack s
     else:                                         # Mem: load via the lvalue (premat base)
       g.prematLval(opCur, foldDisp = true)
-      var s = g.pickStagingScratch(avoid = dest)
+      let globBase = g.lvalGlobBaseReg(opCur)
+      var s = g.pickStagingScratch(avoid = dest, steal = globBase in {NoReg, dest})
       if s != NoReg:
         g.plan.seal s
         g.bindTemp(s, wide)
@@ -542,7 +543,7 @@ proc binFold(g: var CodeGen; op: X64Inst; dest: Reg; loc: Location; opCur: Curso
         # `parseBiggestFloat` tests a `set[char]` held in a `const` with every
         # other register live, and hunting for a spare one is not an option here
         # (design.md: the emitter has no spiller, so each step's demand must fit).
-        s = g.lvalGlobBaseReg(opCur)
+        s = globBase
         if s == NoReg or s == dest:
           raiseAssert "arkham x64n: no staging register for a sub-width operand" &
                       " in proc " & g.curProcName & g.stagingCensus(dest)
@@ -756,9 +757,24 @@ proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location 
 
 proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
 
+proc settleStolen(g: var CodeGen; dest: var Location) =
+  ## The end of a step: a result in a borrowed register moves to a slot, because the
+  ## owner of the register is the one who reads it next.
+  if g.stolen.len == 0: return
+  if dest.kind == InReg and dest.isTemp and g.isStolen(dest.r):
+    let nm = g.mintSpillName("etmp")
+    g.declSpillSlot(nm, dest.typ, isFloat = false)
+    let home = namedStackLoc(nm, dest.typ, spillTemp = true)
+    g.emitStoreLoc(home, dest.r)
+    g.giveBack dest.r
+    dest = home
+
 proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   let pinned = dest.kind in {InReg, InFReg}
+  let step = g.enterStep(dest)
   g.emitValueImpl(c, dest)
+  g.settleStolen(dest)
+  g.leaveStep(step, dest)
   if c.kind == TagLit and g.plan.donateOthers.len > 0:
     g.markDonateDone(c, dest, pinned)
 
@@ -992,6 +1008,33 @@ proc prematAddrValAs(g: var CodeGen; c, valueCur: Cursor) =
   g.plan.planAtEmitTime(pos, d)
   g.reloadMemBase(pos)
 
+proc computeInnerAddr(g: var CodeGen; c: Cursor; atPos: int) =
+  ## `a[i][j][k]` as one operand holds the base and, for every level, an index and a
+  ## stride scratch at once. When registers are short the inner `(at …)` is computed
+  ## into its scratch here, where nifasm would put it anyway, and its base and index are
+  ## free again: then three registers do for any number of dimensions.
+  if not g.lvalStride.hasKey(atPos) or g.stagingFreeNow({}) >= 3: return
+  let s = g.lvalStride.getOrQuit(atPos)
+  let retype = g.rb.isBoundTemp(s)
+  let typ = g.tmpBindTyp.getOrDefault(s)
+  if retype: g.bindTemp(s, AddrSlot)
+  g.ab.tree LeaX64:
+    g.emReg s
+    g.emLvalAddr(c)
+  if retype: g.bindTemp(s, typ)
+  g.lvalStride.del atPos                               # keep it across the release
+  if g.atIndexIsReg(c):
+    let idx = g.indexPos(c)
+    let l = g.plan.planned(idx)
+    if l.kind == InReg and l.r == s:                   # `takeLvalStride` found no other
+      g.plan.planAtEmitTime(idx, g.savedHomes.getOrDefault(idx, dontCare))
+      g.savedHomes.del idx
+  g.unbindLvalTemps(c)
+  g.freeLvalTemps(c)
+  g.forgetLvalTemps(c)
+  g.lvalStride[atPos] = s
+  g.lvalComputed.incl atPos
+
 proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
                  foldDisp = false) =
   ## Materialize an lvalue's embedded values (a `deref` pointer, an index, a global
@@ -1073,6 +1116,7 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
         while cc.hasMore: skip cc
       g.takeLvalStride(c, atPos, asBase, hint)          # stride / nested-base scratch ← staging
       g.plan.unseal baseSeal
+      if asBase: g.computeInnerAddr(c, atPos)
     of PatC:
       let patPos = cursorToPosition(g.buf[], c)
       var cc = c
@@ -1086,6 +1130,7 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
           g.prematAddrVal(cc)                           # follow steals
         while cc.hasMore: skip cc
       g.takeLvalStride(c, patPos, asBase, hint)         # stride / nested-base scratch ← staging
+      if asBase: g.computeInnerAddr(c, patPos)
     of BaseobjC:                                        # transparent: materialize the inner lvalue
       var cc = c
       cc.into:
@@ -1816,7 +1861,7 @@ proc genAggrCopyStore*(g: var CodeGen; rhs: Cursor; dst: Location; size: int) =
   # back to the pool register `allocAggrCopy` reserved for exactly this (it can demote a
   # local; the emitter cannot). Staging succeeds in the common case, and then the
   # reserved register simply goes unused.
-  var tmp = g.pickStagingScratch()
+  var tmp = g.pickStagingScratch(steal = false)
   if tmp == NoReg:
     tmp = g.pickHeldReg()        # non-demoting callee-saved grab (freed right after)
   if tmp == NoReg:
@@ -2022,7 +2067,6 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
       if tcur.kind == Symbol: g.varType[home] = tcur.symId
       g.genStore(rhs, namedStackLoc(home, g.exprSlot(rhs)))   # a temp: unobservable
       # The copy holds `&dst` and a data word at once (`genAggrCopyStore`'s budget).
-      g.bridgeRaise(bdTwoInRegs, "a call result copy")
       if dst.kind == Mem: g.emitLvalue(dst.cur)
       var dstAddr = NoReg
       let dstE = g.aggrDstEnd(dst, dstAddr)
@@ -2383,16 +2427,28 @@ proc foldInto(g: var CodeGen; fop: X64Inst; rD: Reg; loc: Location; cur: Cursor;
   of NamedStack, Mem: g.binFold(fop, rD, loc, cur)   # sub-width field → load+extend
   else: raiseAssert "arkham x64n: bin leaf operand " & $loc.kind
 
-proc leafLoc(g: var CodeGen; cur: Cursor; isMem, deferOk: bool; deferred: var bool): Location =
+proc destLooksFree(g: CodeGen; res: Location): bool =
+  ## Would a pick take the destination register `res`, which nothing is in yet?
+  res.kind == InReg and not g.plan.isSealed(res.r) and
+    (not res.isTemp or (res.r notin g.pickedRegs and not g.rb.isBound(res.r)))
+
+proc leafLoc(g: var CodeGen; cur: Cursor; isMem, deferOk: bool; deferred: var bool;
+             dest = default(Location)): Location =
   ## A leaf's location. A memory leaf is DEFERRED when `deferOk` allows: its
   ## embedded base/index values are picked now (`emitLvalue`), the access itself
   ## folds into the consuming instruction, and `freeLvalTemps` releases the picks
   ## after. Otherwise the leaf resolves through `emitValue` with a dont-care
   ## destination: an immediate stays an `Imm`, a symbol is its home (or the
   ## register still mirroring it, taken over), a memory leaf is loaded into a temp.
+  ##
+  ## The picks of a deferred leaf are filled after the result register is bound, so they
+  ## stay off `dest`, the pinned one.
   result = dontCare
   if isMem and deferOk:
+    let sealDest = dest.isTemp and g.destLooksFree(dest)
+    if sealDest: g.plan.seal {dest.r}
     g.emitLvalue(cur)
+    if sealDest: g.plan.unseal {dest.r}
     result = memLoc(cur, ScalarSlot)
     deferred = true
   else:
@@ -2471,6 +2527,10 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   var rhsMem = g.isFoldableMemLeaf(rhsC)
   let lhsLeaf = lhsMem or g.isFoldableLeaf(lhsC) or isImmLeaf(lhsC)
   let rhsLeaf = rhsMem or g.isFoldableLeaf(rhsC) or isImmLeaf(rhsC)
+  template touchesDest(e: Cursor): bool =
+    # Reading the operand `e` late, with a part of the result in the pinned dest
+    # already: `e` may neither read that register nor compute an address through it.
+    pinned and (g.exprReadsReg(e, dest.r) or dest.r in g.fixedRegsClobberedBy(e))
   let resSlot = g.binResultSlot(resTypeC)
 
   # ── leaf op computed: the rhs accumulates, the leaf lhs folds after ─────────
@@ -2482,7 +2542,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   # dest is not an option here (it leaked one temp per `!&` and ran hashStrLong
   # into `etmp` spill slots).
   if lhsLeaf and not rhsLeaf and not isShift and (commutativeExpr(ek) or ek == SubC) and
-     not (pinned and g.exprReadsReg(lhsC, dest.r)):
+     not touchesDest(lhsC):
     var acc = dest
     # The accumulator receives the RHS first and only becomes the result's type at
     # `normalizeBinWidth` below, so it is minted at the RHS's type and retyped after
@@ -2543,7 +2603,8 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     lLoc = g.leafLoc(lhsC, lhsMem,
                    not (varShift and
                         (g.exprReadsReg(lhsC, g.md.shiftCountReg) or
-                         g.md.shiftCountReg in g.fixedRegsClobberedBy(lhsC))), lDeferred)
+                         g.md.shiftCountReg in g.fixedRegsClobberedBy(lhsC))), lDeferred,
+                   dest)
   else:
     # A computed lhs accumulates: straight into the pinned dest when the rhs is a
     # leaf that does not read it (and the dest is not the shift-count register a
@@ -2552,7 +2613,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # and `place` of an `(i 64)` temp into a `(u 32)` named dest is a narrowing
     # move nifasm rejects.
     lLoc = needsReg(resSlot)
-    if pinned and rhsLeaf and not g.exprReadsReg(rhsC, dest.r) and
+    if pinned and rhsLeaf and not touchesDest(rhsC) and
        not (varShift and dest.r == g.md.shiftCountReg):
       lLoc = dest                                        # compute lhs straight into dest
     g.emitValue(lhsC, lLoc)
@@ -2577,6 +2638,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   var rLoc = dontCare
   var rDeferred = false
   var countSealed: set[Reg] = {}
+  var countStolen = false
   if varShift:
     # x86 variable shift: the count must be in cl. A live bound TEMP there is a real
     # hazard; a (`ShiftRegOk`) HOME is interval-proved dead at every variable shift,
@@ -2584,6 +2646,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # only a temp is asserted. "Dead" is arkham's word: nifasm still sees the NAME
     # bound to the register and would type the count's store by it, so the binding
     # is retired first (exactly what the div/mod path does for rdx).
+    countStolen = g.stealFixed(g.md.shiftCountReg)
     if g.rb.isBoundTemp(g.md.shiftCountReg):
       raiseAssert "arkham: variable shift while the count register holds a live value"
     g.releaseStaleName(g.md.shiftCountReg)
@@ -2599,7 +2662,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   elif rhsLeaf:
     # A deferred rhs memory operand folds into the op, which runs AFTER the lhs is
     # placed into the result register — so it must not read a pinned dest.
-    rLoc = g.leafLoc(rhsC, rhsMem, not (pinned and g.exprReadsReg(rhsC, dest.r)), rDeferred)
+    rLoc = g.leafLoc(rhsC, rhsMem, not touchesDest(rhsC), rDeferred, dest)
   else:
     g.emitValue(rhsC, rLoc)                              # computed rhs → a bound temp
 
@@ -2692,6 +2755,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.bindTemp(rD, slotOf(g.prog, rtc2))
   if rdSeal: g.plan.unseal {rD}
   g.plan.unseal countSealed
+  if countStolen: g.giveBack g.md.shiftCountReg
   if rDeferred: g.freeLvalTemps(rhsC)                    # the deferred fold's picks
   elif not reusedRhs: g.freeVal(rLoc)                    # freeVal frees only temps
   if lDeferred: g.freeLvalTemps(lhsC)
@@ -2813,7 +2877,7 @@ proc emitDivByMagic(g: var CodeGen; divC: Cursor; dval: int64;
   if nR != NoReg: g.giveBack nR
   g.settleResultReg(dest, acc)
 
-proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
+proc emitDivModImpl(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED x86 `idiv`/`div`: dividend → rax (fixed), divisor → a register
   ## (never rax/rdx — the temp pools exclude both); the result (rax quotient /
   ## rdx remainder) moves/stores to `dest`. A constant power-of-two divisor
@@ -2968,7 +3032,16 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
   if dvsStaging != NoReg: g.giveBack dvsStaging
   else: g.freeVal(dD)
   g.settleResultReg(dest, if wantRem: g.md.divRemReg else: g.md.intRetReg)
-proc emitScalarCmp*(g: var CodeGen; aC0, bC0: Cursor; ek: LengExpr;
+
+proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
+  ## rax and rdx may be holding a value of the step around this one.
+  let rem = g.stealFixed(g.md.divRemReg)
+  let quot = g.stealFixed(g.md.intRetReg)
+  g.emitDivModImpl(c, dest)
+  if rem: g.giveBack g.md.divRemReg
+  if quot: g.giveBack g.md.intRetReg
+
+proc emitScalarCmpImpl(g: var CodeGen; aC0, bC0: Cursor; ek: LengExpr;
                     whenTrue: bool): X64Inst =
   ## FUSED integer `cmp` for the relation `ek`: operand placement (allocCond's
   ## memory-fold rules) decided inline, flags set, staging released; returns
@@ -3091,13 +3164,20 @@ proc emitScalarCmp*(g: var CodeGen; aC0, bC0: Cursor; ek: LengExpr;
   if cmpStaging != NoReg: g.giveBack cmpStaging
   g.freeVal(lD)
 
+proc emitScalarCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr;
+                    whenTrue: bool): X64Inst =
+  ## `emitScalarCmpImpl` as a step of its own: it gives back all it took.
+  let step = g.enterStep()
+  result = g.emitScalarCmpImpl(aC, bC, ek, whenTrue)
+  g.leaveStep(step)
+
 proc floatParityTaken*(ek: LengExpr; whenTrue: bool): bool {.inline.} =
   ## Does the branch `emitFloatCmp` returns need a second one, `jp` to the SAME
   ## target, because "unordered" also means taken? Only `!=`-taken (= `==`-not-
   ## taken): the one float relation x86 cannot branch on with a single jump.
   (ek == NeqC) == whenTrue and ek in {EqC, NeqC}
 
-proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool;
+proc emitFloatCmpImpl(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool;
                    notTaken: SymId; notTakenUsed: var bool): X64Inst =
   ## The float twin of `emitScalarCmp`: emit `comisd`/`comiss` and return the
   ## `jcc` taken when the relation holds as `whenTrue`. Where "unordered" means
@@ -3138,6 +3218,8 @@ proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool;
   g.ab.tree (if fbits == 32: ComissX64 else: ComisdX64):
     if swapped: (g.emFReg rb; g.emFReg ra)
     else:       (g.emFReg ra; g.emFReg rb)
+  g.freeFOperand(fb, rb)           # moves at most, so the flags survive; before any jump
+  g.freeFOperand(fa, ra)
   case ek
   of LtC: result = (if whenTrue: JaX64 else: JbeX64)    # a < b  ⟺  b > a (ordered)
   of LeC: result = (if whenTrue: JaeX64 else: JbX64)    # a <= b ⟺  b >= a (ordered)
@@ -3150,8 +3232,13 @@ proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool;
     else:
       result = JneX64                                   # + `jp` to the target: `floatParityTaken`
   else: raiseAssert "arkham x64n: float relation " & $ek
-  g.freeFOperand(fb, rb)
-  g.freeFOperand(fa, ra)
+
+proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool;
+                   notTaken: SymId; notTakenUsed: var bool): X64Inst =
+  ## `emitFloatCmpImpl` as a step of its own: it gives back all it took.
+  let step = g.enterStep()
+  result = g.emitFloatCmpImpl(aC, bC, ek, whenTrue, notTaken, notTakenUsed)
+  g.leaveStep(step)
 
 proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
   ## FUSED branch test: jump to `toLabel` when the condition holds
@@ -3245,8 +3332,8 @@ proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
       let s = g.pickStagingSealed("a bool cond operand", v.typ)
       g.emitLoadLoc(v, s)
       g.cmpZero s
+      g.giveBack s                                       # a move at most: the flags survive
       g.emJcc(if whenTrue: JneX64 else: JeX64, toLabel)
-      g.giveBack s
 
 proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED comparison / and/or/not as a 0/1 VALUE. The condition is emitted
@@ -3270,9 +3357,8 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## path fills later) and `bindTemp` (a `(rebind …)` declaration) emit no
   ## instructions, so the flags survive both — that is exactly why the carrier can
   ## still be taken LATE here, keeping the register-pressure property above. The
-  ## pool-dry path's `pickStagingSealed` CAN spill and must not come between, so
-  ## that case keeps the branch form — consuming the very same live flags via the
-  ## `jcc` tag `emitScalarCmp` handed back.
+  ## pool-dry path's `pickStagingSealed` may borrow a register; saving it is a `mov`,
+  ## which leaves the flags alone as well.
   block setccFastPath:
     if c.kind != TagLit or c.exprKind notin {EqC, NeqC, LtC, LeC}: break setccFastPath
     var aC, bC: Cursor
@@ -3286,15 +3372,9 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     let tag = g.emitScalarCmp(aC, bC, c.exprKind, whenTrue = true)
     if dest.kind in {Undef, NeedsReg, RegOrImm}: dest = g.takeTmp(ScalarSlot)
     if dest.kind == NamedStack and dest.spillTemp:
-      let lT = g.freshLabel()
-      let lE = g.freshLabel()
-      g.emJcc(tag, lT)                          # flags are still live here
       let s = g.pickStagingSealed("a cond value spill", ScalarSlot)
-      g.movImm(s, 0)
-      g.emJmp lE
-      g.emLab lT
-      g.movImm(s, 1)
-      g.emLab lE
+      g.ab.tree cmpSetccTag(tag): g.emReg s
+      g.binImm(AndX64, s, 1)
       g.emitStoreLoc(dest, s)
       g.giveBack s
       return
@@ -3310,16 +3390,13 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   g.emitCond(c, lTrue, whenTrue = true)
   if dest.kind in {Undef, NeedsReg, RegOrImm}: dest = g.takeTmp(ScalarSlot)
   if dest.kind == NamedStack and dest.spillTemp:
-    # pool-dry etmp result: materialize through staging (free now — the
-    # condition's operand temps are dead), then store to the slot.
-    let s = g.pickStagingSealed("a cond value spill", ScalarSlot)
-    g.movImm(s, 0)
+    # No register is free: 0 or 1 goes straight to the slot. (One could not be borrowed
+    # here, the condition has jumped already.)
+    g.ab.tree MovX64: (g.emStackMem(dest.name); g.ab.intLit 0)
     g.emJmp lEnd
     g.emLab lTrue
-    g.movImm(s, 1)
+    g.ab.tree MovX64: (g.emStackMem(dest.name); g.ab.intLit 1)
     g.emLab lEnd
-    g.emitStoreLoc(dest, s)
-    g.giveBack s
     return
   let res = dest
   assert res.kind == InReg, "arkham x64n: cond-value result " & $res.kind
@@ -3330,6 +3407,7 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   g.movImm(res.r, 1)
   g.emLab lEnd
   dest = res
+
 proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location; late = false) =
   ## FUSED addressing expr in VALUE position → load `[addr]` into a register.
   ## Decisions inline (allocValue's Deref/Dot/At/Pat case): force a register
@@ -3371,17 +3449,19 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location; late = false) =
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
   var res = dest
-  let sealedHere = not late and res.kind == InReg and not res.isTemp and
-                   not g.plan.isSealed(res.r)
+  let sealedHere = not late and g.destLooksFree(res)
   if sealedHere: g.plan.seal {res.r}
   g.emitLvalue(c, globBase = (if late: dontCare else: res))
   if sealedHere: g.plan.unseal {res.r}
+  # The register `prematLval` may compute in: the result's, unless that is the home of
+  # a local the address still reads.
+  let hint = if late or (not res.isTemp and g.exprReadsReg(c, res.r)): NoReg else: res.r
   let cty = resolveType(g.prog, g.getType(c))
   if cty.typeKind in {LengType.ArrayT, LengType.FlexarrayT}:
     # An array / flexible-array-member lvalue DECAYS to its address: `lea`.
     if not late and res.isTemp and not g.rb.isBoundTemp(res.r):
       g.bindTemp(res.r, ScalarSlot)
-    g.prematLval(c, hint = (if late: NoReg else: res.r))
+    g.prematLval(c, hint = hint)
     if late:
       res = regLoc(g.pickStaging("a late array-decay address"),
                    ScalarSlot, isTemp = true)
@@ -3395,7 +3475,7 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location; late = false) =
     if isPtrType(cty): bindSlot = g.exprSlot(c)
     if not late and res.isTemp and not g.rb.isBoundTemp(res.r):
       g.bindTemp(res.r, bindSlot)                       # bind first: a global base leas &g
-    g.prematLval(c, hint = (if late: NoReg else: res.r), foldDisp = true)   # into res before the (mem …) tree
+    g.prematLval(c, hint = hint, foldDisp = true)   # into res before the (mem …) tree
     if late:
       res = regLoc(g.pickStaging("a late memory-load address"),
                    bindSlot, isTemp = true)
@@ -3441,7 +3521,10 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   if res.kind == InReg and not res.isTemp and g.rb.isBound(res.r) and
      not g.rb.isBoundTemp(res.r) and not g.rb.isPtrBound(res.r):
     g.releaseStaleName(res.r)
+  let sealedHere = g.destLooksFree(res)
+  if sealedHere: g.plan.seal {res.r}
   g.emitLvalue(lv, globBase = res)                      # a global base reuses the lea dest
+  if sealedHere: g.plan.unseal {res.r}
   # …but do NOT also bind a fresh temp when the register is raw. A non-temp dest
   # here IS the in-flight ABI argument register, and nothing releases such a
   # binding: the marshaller seals an argument only AFTER emitting it, so there is
@@ -4985,7 +5068,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
     # reloads would land after the `jmp`, unreachable, addressing slots `(popframe)`
     # has just given back. Only the redirect map is rolled back, and the bindings
     # are re-established by `restoreBindings`, which is naming, not machine code.
-    g.plan.callerSaveActive = w.prevActive
+    for it in w.saved: g.plan.callerSaveActive.del it.name
     g.restoreBindings(savedBinds)
   else:
     g.emCallerSaveClose(w, dest)
@@ -5567,7 +5650,15 @@ proc floatConst*(g: var CodeGen; pattern: int64; bits: int): SymId =
     g.rodata.add (result, bytes)
     g.floatPool[key] = result
 
+proc emitFValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
+
 proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location) =
+  let step = g.enterStep(dest)
+  g.emitFValueImpl(c, dest)
+  g.settleStolen(dest)
+  g.leaveStep(step, dest)
+
+proc emitFValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED SIMD value: resolve `dest` (an xmm constraint / fixed register /
   ## `eftmp` slot) against `c` and materialize the float value there.
   if dest.kind == NamedStack and dest.spillTemp:

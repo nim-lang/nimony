@@ -42,14 +42,18 @@ proc isFoldableLeaf*(g: var CodeGen; n: Cursor): bool =
   ## or a function-local symbol read (folds as its reg / stack-home operand).
   case n.kind
   of IntLit, UIntLit, CharLit: true
-  of Symbol: g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n)).kind in {InReg, NamedStack}
+  of Symbol:
+    var h: Location
+    asQuestion: h = g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))
+    h.kind in {InReg, NamedStack}
   else: false
 
 proc symInReg*(g: var CodeGen; n: Cursor; reg: Reg): bool {.inline.} =
   ## Is `n` a symbol homed in `reg`? (Forbids a Sethi–Ullman swap whose
   ## rhs-into-dest evaluation would clobber a lhs homed in dest.)
   if n.kind != Symbol: return false
-  let h = g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))
+  var h: Location
+  asQuestion: h = g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))
   h.kind == InReg and h.r == reg
 
 proc exprReadsRegImpl(g: var CodeGen; n: var Cursor; reg: Reg): bool =
@@ -83,13 +87,13 @@ proc exprReadsFRegImpl(g: var CodeGen; n: var Cursor; f: FReg): bool =
 proc exprReadsFReg*(g: var CodeGen; n: Cursor; f: FReg): bool =
   ## The SIMD twin of `exprReadsReg`: does the subtree read a symbol homed in `f`?
   var c = n
-  g.exprReadsFRegImpl(c, f)
+  asQuestion: result = g.exprReadsFRegImpl(c, f)
 
 proc exprReadsReg*(g: var CodeGen; n: Cursor; reg: Reg): bool =
   ## True iff the subtree at `n` reads a symbol homed in `reg` — the guard for
   ## computing a binop's left operand straight into a pinned `dest` register.
   var c = n
-  g.exprReadsRegImpl(c, reg)
+  asQuestion: result = g.exprReadsRegImpl(c, reg)
 
 proc lvalueGlobalBase*(g: var CodeGen; n: Cursor): bool =
   ## Does the lvalue chain `n` (a `dot`/`at` over a symbol) bottom out at a

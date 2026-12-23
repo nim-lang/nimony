@@ -1291,8 +1291,7 @@ template withBridges*(g: var CodeGen; demand: BridgeDemand; what: string;
   ## step and its budget, instead of blaming whichever take happened to be the one
   ## that found nothing left.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges(),
-                    g.distinctBridges(), g.heldBridgeNames())
+    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges())
     try:
       body
     finally:
@@ -1305,8 +1304,7 @@ template bridgeStep*(g: var CodeGen; what: string; demand = bdTransient) =
   ## `genStore`, `emitLvalue`). Scoped to the rest of the enclosing proc via
   ## `defer`, because those procs return from many places.
   when BridgeCheck:
-    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges(),
-                    g.distinctBridges(), g.heldBridgeNames())
+    bridgeScopePush(g, demand, what, g.liveBridges(), g.distinctBridges())
     defer: bridgeScopePop(g, g.liveBridges(), g.heldBridgeNames())
   when defined(arkhamBridgeDbg):
     if g.liveBridges() > dbgPeakHeldAtRecursion:

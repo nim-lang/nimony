@@ -97,6 +97,9 @@ from stress import envInt
 export abi         # CallPlan / planCall / ParamPlace: the one ABI classifier the
                    # allocator and both emitters consume (see abi.nim)
 
+var stepReads*: set[Reg] = {}
+  ## The registers the emitter's current step looked a value up in (`steal.enterStep`).
+  ## Kept by the lookup itself, so that no caller can forget to say what it read.
 var gArkhamCurProc* = ""   # debug: the proc arkham is currently allocating (for asserts)
 
 type
@@ -1771,6 +1774,13 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
 # it in that order is what lets an expression — which has a position and no name —
 # be planned by exactly the same machinery.
 
+template asQuestion*(body: untyped) =
+  ## Look symbols up without counting it as a read of their registers: for a predicate
+  ## whose answer stays right when the value moves to a slot afterwards.
+  let seenReads = stepReads
+  body
+  stepReads = seenReads
+
 proc homeOfSym*(plan: Plan; name: SymId): Location {.inline.} =
   ## The DECLARED STORAGE of a local/param — the one place its value lives when it
   ## is not in flight. `NoLoc` if the name is not an allocator-known local/param (a
@@ -1791,7 +1801,8 @@ proc homeOfSym*(plan: Plan; name: SymId): Location {.inline.} =
     let act = plan.callerSaveActive.getOrDefault(name, noLoc)
     if act.kind != NoLoc: return act
   let p = plan.symPos.getOrDefault(name, -1)
-  if p >= 0: plan.planned(p) else: noLoc      # the name is an alias for that position
+  result = if p >= 0: plan.planned(p) else: noLoc   # the name is an alias for that position
+  if result.kind == InReg: stepReads.incl result.r
 
 proc locationOfSym*(plan: Plan; name: SymId; pos: int): Location {.inline.} =
   ## Where the VALUE of `name` is at token position `pos`.
@@ -1815,9 +1826,12 @@ proc locationOfSym*(plan: Plan; name: SymId; pos: int): Location {.inline.} =
     if s.len > 0:
       var i = s.len - 1
       while i > 0 and s[i].fromPos > pos: dec i
-      if s[i].fromPos <= pos: return s[i].loc
+      if s[i].fromPos <= pos:
+        if s[i].loc.kind == InReg: stepReads.incl s[i].loc.r
+        return s[i].loc
   let p = plan.symPos.getOrDefault(name, -1)
-  if p >= 0: plan.planned(p) else: noLoc      # the name is an alias for that position
+  result = if p >= 0: plan.planned(p) else: noLoc   # the name is an alias for that position
+  if result.kind == InReg: stepReads.incl result.r
 
 # ── sealing (driven by codegen during ABI call marshalling) ─────────────────
 # Before codegen places an argument in `xN` (or `x8` for an indirect result),

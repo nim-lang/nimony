@@ -251,7 +251,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.argResidentParams.setLen 0; g.argResidentFlushed = false
   g.postDivergeBinds.setLen 0; g.nameBindTyp.clear()
   g.savedHomes.clear()
-  g.lvalStride.clear(); g.lvalStrideBorrowed.clear()
+  g.lvalStride.clear(); g.lvalStrideBorrowed.clear(); g.lvalComputed.clear()
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)
   when defined(arkhamDbgProc):

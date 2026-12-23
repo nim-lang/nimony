@@ -99,7 +99,8 @@ proc regFreeForTemp*(g: var CodeGen; r: Reg): bool =
   ## the taker's own `bindTemp`/`(rebind …)` retires the mirror as it writes.
   ## Refusing it here would make forwarding able to cause an out-of-registers,
   ## which is the one thing this must never do.
-  result = r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+  result = r notin g.pickedRegs and r notin g.loaned and
+    not g.plan.isSealed(r) and not g.rb.isAccum(r) and
     (not g.rb.isBound(r) or g.rb.isMirror(r)) and
     (if g.narrowHomes: r notin g.rawHomeRegs and nhRegAllowed(r, g.regHoldsHome(r))
      else: not g.regHoldsHome(r))

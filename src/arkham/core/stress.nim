@@ -92,6 +92,15 @@ when StressEnabled:
 else:
   const stressLateMoves* = false
 
+when StressEnabled:
+  let stressSteal* = getEnv("ARKHAM_STRESS_STEAL").strip == "1"
+    ## `ARKHAM_STRESS_STEAL=1`: the emitter borrows a register whenever there is one to
+    ## borrow (`core/steal.nim`), although others are free. A small proc never runs out,
+    ## and shrinking the pools reaches the shortage in a handful of fixtures only; this
+    ## puts a save and a restore around nearly every scratch register of the corpus.
+else:
+  const stressSteal* = false
+
 proc stressActive(): bool {.inline.} =
   when StressEnabled: stressKeep > 0
   else: false

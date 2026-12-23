@@ -23,7 +23,7 @@ import std / [assertions, tables, sets, envvars]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, constdata,
-                    mirrors, select, exprpred, casejmp]
+                    mirrors, select, exprpred, casejmp, steal]
 import machine as machine_x64
 import emit, mem, aggr, value, frame
 
@@ -235,17 +235,17 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor): bool =
     # staging register first.
     var idx: Reg
     if selLoc.kind == InReg:
-      idx = g.pickStagingSealed("casejmp index", ScalarSlot, avoid = selLoc.r)
+      idx = g.pickStagingSealed("casejmp index", ScalarSlot, avoid = selLoc.r, steal = false)
       g.movReg(idx, selLoc.r)
       g.freeVal(selLoc)                         # selector dead after the copy
     else:
-      idx = g.pickStagingSealed("casejmp index", ScalarSlot)
+      idx = g.pickStagingSealed("casejmp index", ScalarSlot, steal = false)
       g.emitLoadLoc(selLoc, idx)
     if lo != 0: g.binImm(SubX64, idx, lo)       # rebase to 0-based slot index
     # One UNSIGNED compare catches both sides: sel < lo wraps to a huge value.
     g.ab.tree CmpX64: (g.emReg idx; g.ab.intLit hi - lo)
     g.emJcc(JaX64, lElse)
-    let base = g.pickStagingSealed("casejmp base", AddrSlot)
+    let base = g.pickStagingSealed("casejmp base", AddrSlot, steal = false)
     var released = false
     g.ab.tree CasejmpX64:
       g.emReg idx
@@ -306,8 +306,15 @@ proc armFlags(flags: set[StmtFlag]; rest: Cursor): set[StmtFlag] =
 let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
   ## Bisection switch: every `(continue X)` leaves through a forward exit again.
 
+proc genStmtImpl(g: var CodeGen; c: Cursor; flags: set[StmtFlag])
+
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return                 # an empty statement (e.g. `(stmts .)`)
+  let step = g.enterStep()
+  g.genStmtImpl(c, flags)
+  g.leaveStep(step)
+
+proc genStmtImpl(g: var CodeGen; c: Cursor; flags: set[StmtFlag]) =
   if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # `flags` is OUR tail position; children get whatever `listFlags`/`armFlags` says
   # travels to them, which for every nested compound is nothing at all — so a
@@ -705,7 +712,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
       if selLoc.kind == InReg:
         selReg = selLoc.r
       else:
-        selReg = g.pickStagingSealed("case selector", selLoc.typ)
+        selReg = g.pickStagingSealed("case selector", selLoc.typ, steal = false)
         g.emitLoadLoc(selLoc, selReg)
         ownSelReg = true
       var bodies: seq[(SymId, Cursor)] = @[]
