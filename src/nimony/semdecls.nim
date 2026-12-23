@@ -1347,39 +1347,40 @@ proc classHead(cls: SymId): SymId =
       inc inv
       if inv.isSymbol: result = inv.symId
 
-proc overriddenMethod(c: var SemContext; root: SymId; signature: StrId): SymId =
+proc overriddenMethod(c: SemContext; root: SymId; signature: StrId): SymId =
   ## The method that a method of `root` with `signature` overrides: the one
   ## with that signature on the nearest ancestor, or `NoSymId`.
   result = NoSymId
   for inh in inheritanceChain(root):
     for m in loadVTable(inh):
       if m.signature == signature: return m.fn
-    for cls in [inh, classHead(inh)]:
-      if c.classes.hasKey(cls):
-        for m in c.classes.getOrQuit(cls).methods:
-          if m.signature == signature: return m.fn
+    if c.classes.hasKey(inh):
+      for m in c.classes.getOrQuit(inh).methods:
+        if m.signature == signature: return m.fn
 
-proc overrideEffectError(c: var SemContext; symId: SymId; pragmas: Cursor): string =
+proc checkOverrideEffects*(c: var SemContext; dest: var TokenBuf) =
   ## A call is judged by the method it resolves to statically, so an override
   ## may have fewer side effects than the method it overrides, never more.
-  ## Asked once every signature of the module is known, so the order of the
-  ## declarations does not matter.
-  result = ""
-  var root = SymId(0)
-  var signature = StrId(0)
-  if whichEffect(MethodS, pragmas) == HasSideEffect:
-    for cls, entry in c.classes:
-      for m in entry.methods:
-        if m.fn == symId:
-          root = cls
-          signature = m.signature
-  let overridden = if root != SymId(0): overriddenMethod(c, root, signature) else: NoSymId
-  if overridden != NoSymId:
-    let res = tryLoadSym(overridden)
-    if res.status == LacksNothing and
-        whichEffect(res.decl.stmtKind, asRoutine(res.decl).pragmas) == HasNoSideEffect:
-      result = "'" & pool.symBasename(symId) &
-        "' overrides a `noSideEffect` method and must be `noSideEffect` too"
+  ## Asked once the methods of every generic instance are known: the method an
+  ## override of a generic one overrides is the instance. An instance is
+  ## reported as the generic method, once: its own position is a call's.
+  var bad: seq[SymId] = @[]
+  for cls, entry in c.classes:
+    for m in entry.methods:
+      if pool.symModule(m.fn) == c.thisModuleSuffix:
+        let fn = tryLoadSym(m.fn)
+        let overridden = overriddenMethod(c, cls, m.signature)
+        if fn.status == LacksNothing and overridden != NoSymId and
+            whichEffect(MethodS, asRoutine(fn.decl).pragmas) == HasSideEffect:
+          let base = tryLoadSym(overridden)
+          if base.status == LacksNothing and
+              whichEffect(base.decl.stmtKind, asRoutine(base.decl).pragmas) == HasNoSideEffect:
+            let typevars = asRoutine(fn.decl).typevars
+            let written = if typevars.typeKind == InvokeT: typevars.childCursor.symId else: m.fn
+            if written notin bad: bad.add written
+  for fn in bad:
+    buildErr c, dest, tryLoadSym(fn).decl.info, "'" & pool.symBasename(fn) &
+      "' overrides a `noSideEffect` method and must be `noSideEffect` too"
 
 proc attachMethod(c: var SemContext; dest: var TokenBuf; symId: SymId;
                   beforeParams, beforeGenericParams: int): string =
@@ -1855,8 +1856,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # `(err …)`, so the tree stays positionally intact.
       # `{.interrupt.}` is checked in the same place and lands in the same slot:
       # its rule is also about the params and the return type, and also cannot be
-      # stated until they are in `dest`. So is an override with more side
-      # effects than the method it overrides, asked in the body pass.
+      # stated until they are in `dest`.
       let intrinsicErr =
         if nestedExport:
           NestedExportErr
@@ -1864,8 +1864,6 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
           intrinsicSignatureError(c, dest, beforeParams, crucial.intrinsic)
         elif InterruptP in crucial.flags:
           interruptSignatureError(dest, beforeParams)
-        elif kind == MethodY and pass == checkBody:
-          overrideEffectError(c, symId, cursorAt(dest, beforePragmas))
         else:
           ""
       if it.n.isDotToken:
