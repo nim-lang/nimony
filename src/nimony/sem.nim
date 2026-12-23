@@ -5251,7 +5251,7 @@ type
     runtimeCases: seq[RuntimeCase]
     branchOf: Table[SymId, int]
       ## selector -> index of the branch it filled; -1 for none
-    fieldTypes: Table[SymId, Cursor]
+    fields: Table[SymId, Local]
     forced: Table[SymId, int]
 
 proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitState; field: Local;
@@ -5260,8 +5260,8 @@ proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitS
                          isUnion = false) =
   let fieldSym = field.name.symId
   if st.recording:
-    # the parameter type `lowerToObjInit` gives this field, uninstantiated
-    st.fieldTypes[fieldSym] = field.typ
+    # `lowerToObjInit` derives this field's parameter from the declaration
+    st.fields[fieldSym] = field
   if setFields.hasKey(fieldSym):
     dest.addSubtree setFields.getOrQuit(fieldSym)
   elif isUnion:
@@ -5672,11 +5672,12 @@ proc lowerToObjInit(c: var SemContext; dest: var TokenBuf; start: int; typ: Curs
       decl.addDotToken() # export marker
       decl.addDotToken() # pragmas
       # `sink`: the arms move the arguments into the object, as the
-      # constructor they replace does
-      decl.addParLe(SinkT, info)
-      let ftyp = rec.fieldTypes.getOrQuit(p.field)
-      decl.addSubtree(if bindings.len != 0: instantiateType(c, ftyp, bindings) else: ftyp)
-      decl.addParRi()
+      # constructor they replace does. A `.cursor` field only borrows its value.
+      let field = rec.fields.getOrQuit(p.field)
+      let owns = not hasPragma(field.pragmas, CursorP)
+      if owns: decl.addParLe(SinkT, info)
+      decl.addSubtree(if bindings.len != 0: instantiateType(c, field.typ, bindings) else: field.typ)
+      if owns: decl.addParRi()
       decl.addDotToken() # default value
       decl.addParRi()
     decl.addParRi() # params
