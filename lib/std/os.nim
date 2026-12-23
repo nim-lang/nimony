@@ -8,6 +8,7 @@ from std/dirs import tryOpenDir, tryNextDir, tryCloseDir, DirEntry
 from std/paths import path, `$`
 
 export cmdline
+export envvars
 export ospaths2
 export osappdirs
 export oscommons
