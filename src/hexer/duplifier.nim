@@ -1442,7 +1442,7 @@ proc trNewobj(c: var Context; n: var Cursor; e: Expects; kind: ExprKind)
 
   let baseType = refType.childCursor
   var refTypeCopy = refType
-  let typeKey = takeMangle(refTypeCopy, Frontend, c.lifter.bits)
+  let typeKey = takeMangle(refTypeCopy, Backend, c.lifter.bits)
   let typeSym = pool.symId(genericTypeName(typeKey, c.moduleSuffix))
 
   copyIntoKind c.dest, CastX, info:
