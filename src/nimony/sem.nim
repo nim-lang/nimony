@@ -875,6 +875,7 @@ type
   DotExprState = enum
     MatchedDotField ## matched a dot field, i.e. result is a dot expression
     MatchedDotSym ## matched a qualified identifier
+    UndeclaredInModule ## the lhs is a module and does not have the name
     FailedDot
     InvalidDot
 
@@ -1375,7 +1376,7 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
         # resolution fail later with no name left to report, i.e. the
         # "undeclared identifier: ''" of nim-lang/nimony#2308.
         dest.shrink exprStart
-        return FailedDot
+        return UndeclaredInModule
       semExprSym c, dest, it, s, exprStart, flags
       return
     let t = skipModifierAndOwned(lhs.typ)
@@ -1512,7 +1513,7 @@ proc semDot(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[SemF
   it.n = dotStart; skip it.n
   # now interpret the dot expression:
   let state = tryBuiltinDot(c, dest, it, lhs, fieldName, info, innerFlags, accessToken)
-  if state == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
+  if state == UndeclaredInModule:
     dest.shrink exprStart
     c.buildErr dest, info, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
   elif state == FailedDot:
@@ -2540,9 +2541,13 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
     inc dot.n
   dot.n = dotStart; skip dot.n
   var dotBuf = createTokenBuf(8)
-  let builtin = tryBuiltinDot(c, dotBuf, dot, dotLhs, fieldName, dotInfo,
-                               dotFlags, dotAccessToken) != FailedDot
-  if builtin:
+  let state = tryBuiltinDot(c, dotBuf, dot, dotLhs, fieldName, dotInfo,
+                            dotFlags, dotAccessToken)
+  if state == UndeclaredInModule:
+    c.buildErr dest, dotInfo, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
+    it.n = asgnStart; skip it.n
+    it.typ = c.types.autoType
+  elif state != FailedDot:
     # build regular assignment:
     dest.addParLe(AsgnS, info)
     dest.add dotBuf
@@ -2552,10 +2557,6 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
     dest.addParRi(it.n.endInfo)
     it.n = asgnStart; skip it.n
     producesVoid c, dest, info, it.typ
-  elif dotLhsModuleSym(dotLhs) != SymId(0):
-    c.buildErr dest, dotInfo, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
-    it.n = asgnStart; skip it.n
-    it.typ = c.types.autoType
   else:
     # generate call to `field=`:
     var callBuf = createTokenBuf(16)
