@@ -18,7 +18,7 @@ import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
-                    exprpred, regbind]
+                    exprpred, regbind, stress, steal]
 import machine_a64 as machine
 from machine_cortexm import nil
 import emit
@@ -28,51 +28,36 @@ from rv32 import nil
 
 include compat2   # getOrQuit on host Nim
 
-proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg): Reg   # defined below
+proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg; steal = true): Reg   # defined below
 
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false)
 
 proc tryTakeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg;
-                   lastResort = false): Reg =
-  ## `takeBridge` for a caller that HAS another answer when every bridge is
-  ## already staging: reports exhaustion as `NoReg` instead of asserting.
-  ##
-  ## I2 is enforced HERE, the one choke point every bridge take goes through, and
-  ## it is checked BEFORE the search rather than after it fails: a step that
-  ## exceeds its declaration is wrong even on a machine roomy enough to have
-  ## satisfied it, and that is precisely the bug a fixed reservation hides until
-  ## some unrelated target or stress level runs out.
-  ## `lastResort` says the caller has already tried everything else it has — a
-  ## pool register, a callee-saved survivor — and this take is the difference
-  ## between emitting and failing. That is NOT the quiet overrun the cap exists to
-  ## catch, so it is counted rather than asserted: a step that exhausts its
-  ## alternatives and says so is behaving correctly, and refusing it here would
-  ## trade a budget overrun for a hard out-of-registers, which is strictly worse.
-  ## `lastResortBridges` is what makes the escape visible instead of silent.
-  when BridgeCheck:
-    if not g.bridgeTakeAllowed():
-      if lastResort: inc lastResortTakes
-      else: bridgeOverDeclared(g)
-  for r in g.bridgeRegs:
-    if r != avoid and not g.rb.isBoundTemp(r) and r notin g.pickedRegs:
-      g.bindTemp(r, typ)
-      if lastResort: g.lastResortBridges.incl r
-      when defined(arkhamBridgeDbg): g.dbgNoteBridges(r)
-      return r
-  NoReg
-
-proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg): Reg =
+                   steal = true): Reg =
   ## A scratch GPR from the reserved set (x14/x15/x16 on AArch64, r10/r11/r8 on
   ## Cortex-M). Bound to a typed name so `emReg` emits a checked symbol and a
   ## typed memory base type-checks. Released by `dropBridge`.
   ##
-  ## Three nest — an address, an index and the word passing between them, which is
-  ## the deepest of the enumerated shapes (design.md, "How many registers the
-  ## emitter actually needs"). A fourth asserts, and that assert is a statement
-  ## about the RESERVATION being too small for a shape nobody enumerated, not
-  ## about the allocator having been unlucky: none of these registers is ever
-  ## assigned to anything else.
-  result = g.tryTakeBridge(typ, avoid)
+  ## When all of them are staging already, a register is borrowed from an enclosing
+  ## step (`stealReg`) — unless the caller has another answer or jumps away while it
+  ## holds the register: that one says `steal = false` and may get `NoReg`.
+  result = NoReg
+  if stressSteal and steal: result = g.stealReg({avoid})
+  if result == NoReg:
+    for r in g.bridgeRegs:
+      if r != avoid and not g.rb.isBoundTemp(r) and r notin g.pickedRegs and
+         r notin g.loaned:
+        result = r
+        break
+  if result == NoReg: result = g.emptyLoan(avoid)
+  if result == NoReg and steal: result = g.stealReg({avoid})
+  if result != NoReg:
+    g.bindTemp(result, typ)
+    when defined(arkhamBridgeDbg): g.dbgNoteBridges(result)
+
+proc takeBridge*(g: var CodeGen; typ = ScalarSlot; avoid = NoReg; steal = true): Reg =
+  ## `tryTakeBridge` for a caller without another answer.
+  result = g.tryTakeBridge(typ, avoid, steal)
   if result == NoReg:
     raiseAssert "arkham arm: every scratch bridge in use in proc " & g.curProcName
 
@@ -92,7 +77,24 @@ proc placeImmTyped*(g: var CodeGen; dest: Reg; loc: Location; typeCur: Cursor) =
   else:
     g.placeImm(dest, loc)
 
-proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
+proc indexPos*(g: CodeGen; atNode: Cursor): int =
+  ## The position of the index of an `(at base idx)` / `(pat ptr idx)`.
+  var n = atNode
+  inc n
+  skip n
+  result = g.posOf(n)
+
+proc ownIndexTemp(g: var CodeGen; atNode: Cursor): Reg =
+  ## The register of an index that was computed or reloaded for this access alone.
+  result = NoReg
+  if g.atIndexIsReg(atNode):
+    let pos = g.indexPos(atNode)
+    let l = g.plan.planned(pos)
+    if l.kind == InReg and (l.isTemp or g.savedHomes.hasKey(pos)) and g.rb.isBoundTemp(l.r):
+      result = l.r
+
+proc bindStrideScratch*(g: var CodeGen; c: Cursor; atPos: int; recycle: Reg;
+                        asBase: bool) =
   ## Bind the stride scratch `reserveStrideScratch` reserved for the access at
   ## `atPos`, taking the staging bridge now if that is what it settled for.
   ##
@@ -119,7 +121,18 @@ proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
       g.bindTemp(r, ScalarSlot)
       g.lvalStrideOnBridge.excl atPos   # not a bridge: nothing for the release to drop
     else:
-      r = g.tryTakeBridge()
+      r = g.tryTakeBridge(steal = false)
+    if r == NoReg and recycle == NoReg:
+      r = g.stealReg()
+      if r != NoReg: g.bindTemp(r, ScalarSlot)
+      elif asBase:
+        # The register the index was reloaded into will do: this address is computed
+        # right away (`computeInnerAddr`), and nobody reads the index after that.
+        r = g.ownIndexTemp(c)
+        if r != NoReg:
+          g.lvalStrideOnBridge.excl atPos
+          g.plan.aux[atPos] = ExprAux(scratch: @[r])
+          return
     if r == NoReg:
       if recycle == NoReg:
         raiseAssert "arkham a64n: no stride scratch for the indexed access in proc " &
@@ -149,7 +162,11 @@ proc freeExpr*(g: var CodeGen; c: Cursor) =
   let pos = g.posOf(c)
   g.restoreMemBase(pos)                              # demoted (stolen) base/index reload
   let l = g.plan.planned(pos)
-  if l.kind == InReg and l.isTemp: g.unbindTemp(l.r)
+  if l.kind == InReg and l.isTemp:
+    let borrowed = g.isBorrowed(l.r)
+    g.unbindTemp(l.r)
+    # `freeLvalTemps` must not release it again: by then the owner has it back.
+    if borrowed: g.plan.planAtEmitTime(pos, dontCare)
 
 proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
   ## Release scratch an lvalue's embedded value used (a reloaded base/index), AFTER
@@ -178,7 +195,7 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
         if cc.kind notin {IntLit, UIntLit}: g.freeExpr(cc)   # register index temp
         while cc.hasMore: skip cc
       if g.plan.aux.hasKey(atPos) and g.plan.aux.getOrQuit(atPos).scratch.len > 0:
-        g.unbindTemp(g.plan.aux.getOrQuit(atPos).scratch[0])
+        g.unbindStrideScratch(atPos)
     of DerefC:
       var cc = c
       cc.into:
@@ -193,7 +210,7 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
         if cc.kind notin {IntLit, UIntLit}: g.freeExpr(cc)   # register index temp
         while cc.hasMore: skip cc
       if g.plan.aux.hasKey(patPos) and g.plan.aux.getOrQuit(patPos).scratch.len > 0:
-        g.unbindTemp(g.plan.aux.getOrQuit(patPos).scratch[0])
+        g.unbindStrideScratch(patPos)
     of BaseobjC:                                          # transparent: release inner lvalue
       var cc = c
       cc.into:
@@ -427,7 +444,13 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")                          # I1 + I2
   var n = c
-  g.emitLvalWalk(n, globBase, isStore)
+  # A global's address may not wait in a local's home that the index still reads
+  # (`s = grid[1][s and 3]`), nor in a register that computing the index overwrites.
+  let base = if globBase.kind == InReg and not isStore and
+                (g.diesInCall(globBase.r, c) or
+                 (not globBase.isTemp and g.exprReadsReg(c, globBase.r))): dontCare
+             else: globBase
+  g.emitLvalWalk(n, base, isStore)
 
 proc retypeBinDest*(g: var CodeGen; rD: Reg; resTypeC: Cursor;
                    inheritedOperand: bool) =
@@ -531,17 +554,16 @@ proc takeWideRegs*(g: var CodeGen; n: int; what: string): seq[Reg] =
   ## `bindStrideScratch` and `emLvalGlobalBase` state, and the reason this one was
   ## worth finding: it only shows up on the 64-bit-on-32-bit corpus, which is the
   ## `cortex-m 64` pass that needs `qemu-system-arm` to run.
-  g.bridgeRaise(bdTwoInRegs, "a 64-bit lowering juggling register pairs")
   # The cascade is PREFERENCE, not restriction: declining the last bridge must
   # never turn into a failure. Bridge while one is still left, then a survivor,
-  # then the last bridge after all, and only then the loud `takeHeld`. Written the
+  # then the last bridge after all, and only then a borrowed register. Written the
   # short way — decline, then `takeHeld` — it traded a budget overrun for a hard
   # out-of-registers in `setit.0` of `at_scratch_deref_base`, which is worse.
   result = @[]
   for _ in 0 ..< n:
     var r = NoReg
     if g.liveBridges() + 1 < g.distinctBridges():
-      r = g.tryTakeBridge(ScalarSlot)
+      r = g.tryTakeBridge(ScalarSlot, steal = false)
     if r == NoReg:
       let h = g.tryTakeHeld()
       if h.kind == InReg:
@@ -549,9 +571,12 @@ proc takeWideRegs*(g: var CodeGen; n: int; what: string): seq[Reg] =
         g.bindTemp(r, ScalarSlot)
     if r == NoReg:
       # The last one, after a pool register and a survivor both came up empty.
-      r = g.tryTakeBridge(ScalarSlot, lastResort = true)
+      r = g.tryTakeBridge(ScalarSlot, steal = false)
     if r == NoReg:
-      r = g.takeHeld(what).r              # fails loudly, as it always did
+      r = g.pickUnboundReg()
+      if r == NoReg: r = g.stealReg()
+      if r == NoReg: r = g.takeHeld(what).r              # fails loudly, as it always did
+      g.pickedRegs.incl r
       g.bindTemp(r, ScalarSlot)
     result.add r
 

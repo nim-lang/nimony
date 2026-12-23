@@ -525,8 +525,7 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
       # call-free local now sits in x9–x13, where `pickTempReg` looks first, instead of
       # in x19+, which it reaches only as a fallback. Under `k=3` stress that is enough
       # to turn `tests/native/arkham/atomic_cas_regpressure` from "one local spilled, the CAS
-      # got its third operand register" into the emitter's documented out-of-registers
-      # assert — a totality gap (see `arkhamStressA64Known`), never a wrong answer.
+      # got its third operand register" into the emitter having to borrow one.
       r = takeReg(b.plan.sealed, b.freeVol, b.md.intLocalTempRegs)
       if r == NoReg: r = takeReg(b.plan.sealed, b.freeCallee, b.md.intCalleeSaved)
     # Still nothing? A local whose interval crosses no variable shift / no div may

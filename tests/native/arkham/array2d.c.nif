@@ -23,7 +23,9 @@
  (stmts (ret (add (i 64) (conv (i 64) (lt s.0 (conv (i 64) (at (at (at (at cube.0 s.0) (sub (i 64) 2 s.0)) s.0) (add (i 64) s.0 1))))) 4))))
 (proc :lowHalfAndAll.0 (params (param :s.0 . (i 64))) (i 64) (pragmas)
  (stmts (var :r.0 . (i 64) s.0) (asgn r.0 (bitor (i 64) (conv (i 64) (cast (u 32) (mul (i 64) r.0 1))) r.0)) (ret r.0)))
- (proc :main.0
+ (proc :indexesItself.0 (params (param :s.0 . (i 32))) (i 32) (pragmas) (stmts
+  (asgn s.0 (at (at (at (at cube.0 1) (bitand (i 32) s.0 1)) 1) 1)) (ret s.0)))
+(proc :main.0
   (params)
   (i 32)
   (pragmas
@@ -69,6 +71,7 @@
 (asgn (at (at grid.0 1) 0) 3) (asgn (at (at grid.0 1) 1) 4)
 (if (elif (neq (call shiftByLoad.0 1024 1) 128) (stmts (call exit.0 3))))
 (if (elif (neq (call shiftByLoad.0 1026 1) 64) (stmts (call exit.0 5))))
+(if (elif (neq (call indexesItself.0 5) 15) (stmts (call exit.0 10))))
 (if (elif (neq (call shiftByShift.0 3 3) 96) (stmts (call exit.0 4))))
    (call exit.0
     (conv (i 32) (add

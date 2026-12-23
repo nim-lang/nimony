@@ -64,6 +64,12 @@ type
     OvfCmpLo,                                 ## overflow iff `ovfReg <u ovfReg2` (unsigned carry/borrow)
     OvfNeqZero                                ## overflow iff `ovfReg != 0` (a64 mul: smulh/umulh high half)
 
+  FLoan* = object
+    ## A float register lent for one instruction.
+    f*: FReg
+    slot*: SymId            ## where its value waits; `NoSymId`: it was reserved but empty
+    bits*: int              ## the width of its own name
+
   StolenReg* = object
     ## A register on loan to a step (`core/steal.nim`), and what it goes back as.
     r*: Reg
@@ -182,16 +188,6 @@ type
                                              ## minted spill slots (`etmpN.0`/`eftmpN.0`/
                                              ## `heldN.0`) — the merged emitter's analogue of
                                              ## the allocator's `tmpSpills`. Reset per proc.
-    lastResortBridges*: set[Reg]             ## bridges taken PAST a step's declaration
-                                             ## because every alternative was gone.
-                                             ## While one is held the emitter is
-                                             ## knowingly past its budget, so the I1
-                                             ## progress check downgrades to a count
-                                             ## rather than asserting: the shortfall
-                                             ## is the escape working, not a
-                                             ## composition nobody accounted for.
-                                             ## Cleared by `unbindTemp`, the single
-                                             ## release point.
     bridgeScopes*: seq[tuple[base, cap: int; what: string]]
                                              ## I2: the declared bridge budget of each emitter
                                              ## step currently on the stack. `base` is how many
@@ -205,11 +201,15 @@ type
                                              ## `emit.BridgeCheck` compiles the whole mechanism
                                              ## out.
     stolen*: seq[StolenReg]                  ## the registers on loan (`steal.nim`)
+    rawParamOf*: Table[Reg, SymId]           ## RISC: the parameter living, unnamed, in a register
+    lentPicks*: seq[Reg]                     ## reserved registers with nothing in them yet
+                                             ## that a nested step is using meanwhile
     loansAtJump*: Table[SymId, seq[SymId]]   ## `BridgeCheck`: the slots in use where a label
                                              ## was jumped to
     loaned*: set[Reg]                        ## the registers of `stolen`: never handed out as
                                              ## free, even while nothing is in them yet
     stepDepth*: int                          ## how many steps enclose this point
+    stepReserved*: set[Reg]                  ## see `steal.reservedPick`
     stepHeld*: set[Reg]                      ## registers with a value in flight that were
                                              ## taken before the current step started
     pickedRegs*: set[Reg]                    ## step-3 value core: GPRs handed out by `takeTmp`/
@@ -355,6 +355,8 @@ type
                                              ## `steal.declOf` recover the decl name from the
                                              ## point-in-time binding with no `plan.locs`
                                              ## reverse scan. Populated at the param prologue.
+    fBindBits*: Table[FReg, int]             ## RISC: the width a float register's name has
+    fLoans*: seq[FLoan]                      ## RISC: see `emit.takeFOperand`
     tmpBindTyp*: Table[Reg, AsmSlot]         ## the `AsmSlot` each `bindTemp` bound a register
                                              ## with. `RegBind` keeps only the name and the
                                              ## pointer bit, and a `(rebind …)` has to name the
@@ -463,8 +465,8 @@ type
                                              ## instead of taking a staging reg of their own.
                                              ## The consumer owns that register, so
                                              ## `dropLvalStride` must not unbind it.
-    lvalComputed*: HashSet[int]              ## x64: the `lvalStride` entries whose register holds
-                                             ## the finished address of that `(at/pat)` already
+    lvalComputed*: HashSet[int]              ## the `(at/pat)` positions whose stride scratch holds
+                                             ## the finished address already
     lvalStrideOnBridge*: HashSet[int]        ## a64: the `(at/pat)` positions whose stride scratch
                                              ## must come from a STAGING BRIDGE at emission time
                                              ## because the allocation walk found the temp pool AND

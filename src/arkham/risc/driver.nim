@@ -110,6 +110,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.pickedRegs = {}
   g.pickedFRegs = {}
   g.rawHomeRegs = {}
+  g.rawParamOf.clear(); g.nameBindTyp.clear(); g.lvalComputed.clear()
+  g.lateBaseSpare = NoReg
   g.emitTmpSpills = 0
   # `g.md`, not a constant: this emitter serves AArch64 AND Cortex-M, and handing
   # the allocator the wrong register file is not a compile error — it silently
@@ -143,12 +145,10 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     dbgPeakBridges = 0
     dbgPeakHeldAtRecursion = 0
     tightCompositions = 0
-    lastResortTakes = 0
   g.emitProcBody(info, frameHasCall = an.hasCall)
   when defined(arkhamBridgeDbg):
     stderr.writeLine "BRIDGE peak=" & $dbgPeakBridges & " heldAtRecursion=" &
                      $dbgPeakHeldAtRecursion & " tight=" & $tightCompositions &
-                     " lastResort=" & $lastResortTakes &
                      " " & g.curProcName
 
 proc genType*(g: var CodeGen; name: SymId; decl: Cursor) =

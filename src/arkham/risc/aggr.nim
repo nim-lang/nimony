@@ -160,7 +160,8 @@ proc takeProduceBridge*(g: var CodeGen; typ = ScalarSlot): Reg =
   ## handed out twice, so the shape that used to be a silent wrong value is now
   ## either a different bridge or a loud failure.
   let p = g.produceBridge
-  if not g.rb.isBoundTemp(p):
+  if not g.rb.isBoundTemp(p) and p notin g.loaned:
+    if p in g.pickedRegs: g.lentPicks.add p     # reserved, but nothing in it yet
     g.bindTemp(p, typ)
     when defined(arkhamBridgeDbg): g.dbgNoteBridges(p)
     return p

@@ -16,7 +16,7 @@ import std / [assertions, tables, sets, envvars]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, constdata, exprpred,
-                    mirrors, select, casejmp]
+                    mirrors, select, casejmp, steal]
 import machine_a64 as machine
 from machine_cortexm import nil
 import emit, mem, aggr, value, frame
@@ -55,13 +55,19 @@ proc genVarDecl*(g: var CodeGen; c: Cursor) =
     if hasVal: g.genStore(cc, loc)
     while cc.hasMore: skip cc
 
-proc cmpImm(g: var CodeGen; selReg: Reg; v: int64) =
+proc branchImmIf(g: var CodeGen; selReg: Reg; v: int64; branch: RiscInst; target: SymId) =
+  ## Compare `selReg` with `v` and branch.
   if v >= 0 and v <= 0xFFFF:
     g.ab.tree CmpA64: (g.emReg selReg; g.ab.intLit v)
+    g.emBr(branch, target)
   else:
+    let step = g.enterStep(regLoc(selReg, ScalarSlot))   # read here: not to be borrowed
     let b = g.takeBridge(); g.movImm(b, v)
     g.ab.tree CmpA64: (g.emReg selReg; g.emReg b)
-    g.dropBridge b
+    var tag = branch
+    g.releasingAfterCmp(tag, target): g.dropBridge b
+    if tag != NoA64Inst: g.emBr(tag, target)
+    g.leaveStep(step)
 
 proc emitCaseTest*(g: var CodeGen; selReg: Reg; c: var Cursor; lBody: SymId; signed: bool) =
   if c.kind == TagLit and c.substructureKind == RangeU:
@@ -69,12 +75,12 @@ proc emitCaseTest*(g: var CodeGen; selReg: Reg; c: var Cursor; lBody: SymId; sig
       let lo = branchImm(c)
       let hi = branchImm(c)
       let lSkip = g.freshLabel()
-      g.cmpImm(selReg, lo); g.emBr(if signed: BltA64 else: BloA64, lSkip)
-      g.cmpImm(selReg, hi); g.emBr(if signed: BgtA64 else: BhiA64, lSkip)
+      g.branchImmIf(selReg, lo, (if signed: BltA64 else: BloA64), lSkip)
+      g.branchImmIf(selReg, hi, (if signed: BgtA64 else: BhiA64), lSkip)
       g.emBr(BA64, lBody)
       g.emLab(lSkip)
   else:
-    g.cmpImm(selReg, branchImm(c)); g.emBr(BeqA64, lBody)
+    g.branchImmIf(selReg, branchImm(c), BeqA64, lBody)
 
 proc cselTagFor(branchTag: RiscInst): RiscInst =
   ## The `csel<cc>` whose condition matches branch tag `branchTag` (which fires
@@ -169,8 +175,15 @@ let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
 
 proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool
 
+proc genStmtImpl(g: var CodeGen; c: Cursor; flags: set[StmtFlag])
+
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return
+  let step = g.enterStep()
+  g.genStmtImpl(c, flags)
+  g.leaveStep(step)
+
+proc genStmtImpl(g: var CodeGen; c: Cursor; flags: set[StmtFlag]) =
   if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # Tail position, as the x64 twin tracks it. `TailStmt` is "falls THROUGH to the
   # epilogue" and travels only to the last child of a straight-line `stmts`/`scope`;
@@ -484,7 +497,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
       var selBridge = NoReg
       if selLoc.kind == InReg: selReg = selLoc.r
       else:
-        selBridge = g.takeBridge(selLoc.typ); g.place(selLoc, selBridge); selReg = selBridge
+        selBridge = g.takeBridge(selLoc.typ, steal = false); g.place(selLoc, selBridge); selReg = selBridge
       var bodies: seq[(SymId, Cursor)] = @[]
       var elseBody = cc
       var hasElse = false
@@ -584,6 +597,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         rD = dst.r
       else:
         rD = g.pickUnboundReg()
+        if rD == NoReg: rD = g.stealReg()
         if rD == NoReg:
           raiseAssert "arkham a64n: no register for the keepovf destination in proc " &
                       g.curProcName
@@ -597,9 +611,10 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
       g.emitValue(aC, aLoc)
       var bLoc = dontCare
       g.emitValue(bC, bLoc)
-      let rA = g.takeBridge()
+      # Held until the `(ovf)` test, so not borrowed.
+      let rA = g.takeBridge(steal = false)
       g.place(aLoc, rA)
-      let rB = g.takeBridge()
+      let rB = g.takeBridge(steal = false)
       g.place(bLoc, rB)
       if aLoc.kind == InReg and aLoc.isTemp: g.unbindTemp(aLoc.r)
       if bLoc.kind == InReg and bLoc.isTemp: g.unbindTemp(bLoc.r)
@@ -638,6 +653,12 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           g.ovfMode = OvfSign
           g.ovfReg = rA
           g.ovfBridges = @[rA]
+        elif ek == AddC and g.isStolen(rD):
+          g.movReg(rB, rD)                                  # `rD` goes back below
+          g.ovfMode = OvfCmpLo
+          g.ovfReg = rB
+          g.ovfReg2 = rA
+          g.ovfBridges = @[rA, rB]
         elif ek == AddC:
           g.dropBridge rB
           g.ovfMode = OvfCmpLo                              # carry: d <u a
@@ -654,7 +675,8 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         # which may read it too (`OvfCmpLo`'s carry form compares `d <u a`). The
         # store does not touch `rD`, and the test's `ovfBridges` release frees it.
         g.storeReg(spillDst, rD)
-        g.ovfBridges.add rD
+        if g.isStolen(rD): g.unbindTemp rD
+        else: g.ovfBridges.add rD
       while cc.hasMore: skip cc
   else: raiseAssert "arkham a64n: genStmt " & $c.stmtKind
 
@@ -683,17 +705,16 @@ proc emitCaseJmp[T: enum, U: enum](g: var CodeGen; c: Cursor;
       g.emitValue(cc, selLoc); skip cc
       while cc.hasMore: skip cc               # bodies are emitted from `shape.vals`
       if selLoc.kind == InReg:
-        idx = g.takeBridge(ScalarSlot, avoid = selLoc.r)
+        idx = g.takeBridge(ScalarSlot, avoid = selLoc.r, steal = false)
         g.movReg(idx, selLoc.r)
         if selLoc.isTemp: g.unbindTemp(selLoc.r)
       else:
-        idx = g.takeBridge(ScalarSlot)
+        idx = g.takeBridge(ScalarSlot, steal = false)
         g.place(selLoc, idx)
     if shape.lo != 0: g.binImm(SubA64, idx, shape.lo)
     # One UNSIGNED compare catches both sides: sel < lo wraps to a huge value.
-    g.cmpImm(idx, shape.hi - shape.lo)
-    g.emBr(BhiA64, lElse)
-    let base = if withBase: g.takeBridge(addrSlot()) else: NoReg
+    g.branchImmIf(idx, shape.hi - shape.lo, BhiA64, lElse)
+    let base = if withBase: g.takeBridge(addrSlot(), steal = false) else: NoReg
     var released = false
     g.ab.tree caseTag:
       g.emReg idx

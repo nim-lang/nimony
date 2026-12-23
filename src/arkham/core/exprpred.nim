@@ -163,6 +163,10 @@ proc subtreeHasCall*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
       skip cc
   return false
 
+proc diesInCall*(g: var CodeGen; r: Reg; n: Cursor): bool =
+  ## Would a value waiting in `r` be lost while `n` is evaluated, because `n` calls?
+  r notin g.md.intCalleeSavedSet and subtreeHasCall(n, g.prog.memIntrinsics)
+
 # ── caller-save rescue (see `Plan.callerSaveHomes`) ─────────────────────
 
 proc callerSaveSetAt*(g: var CodeGen): seq[tuple[reg: Reg, name: SymId]] =

@@ -1048,98 +1048,18 @@ proc arkhamPlatfactsTests(arch = (when defined(macosx): "arm64" else: "x64")) =
 # `.exitcode`/`.output` still the oracle — so it checks both totality and
 # correctness under maximum spilling.
 
-const arkhamStressKnown: seq[string] = @[
-  # Real defects found by this pass at x86-64's level, parked so that any NEW
-  # failure is fatal. Remove an entry with its fix.
-  # (`aggr_arg_parked` and `aggr_arg_parked_manual` sat here for "`takeHeld`
-  # with `canSpill = false` asserts instead of evicting a live local". A call
-  # argument's park is now `takeParked` — callee-saved, pool temp outside the
-  # call's own registers, spill slot — and the memory tier gets its own pass
-  # below (`ARKHAM_STRESS_PARK=mem`). The 13 remaining `takeHeld` sites still
-  # fail on their first tier; each needs its own answer to "what does this
-  # value have to survive".)
-  # `atomic_cas_regpressure`, `atomic_cas_operand_home` and `aggr_arg_parked_byref`
-  # all sat here for the "intrinsic-operand pick has no steal/spill arm" reason and
-  # all three now PASS. The missing arm was `pickTempReg`'s volatile candidate list,
-  # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
-  # callee-saved register and under `k=2` stress there was nothing left to go to.
-  # Widening it to the idle volatiles fixed them outright.
-  # NO LONGER A SILENT MISCOMPILE. The comment here used to read "SILENT MISCOMPILE
-  # (71 -> 95)": `produceIntoMem` hands the produce bridge to the WHOLE node on the
-  # claim that it is "not held across the recursion" — true for a leaf or a load,
-  # false for a binop, whose left partial sits in the bridge while the other side is
-  # Verified 2026-08-09 across k=2..5: the fixture either returns the correct 71
-  # (k>=5) or ASSERTS (k<=4). It never answers wrong. What remains is a totality
-  # gap, not a correctness one: at the failing pick every register is either SEALED
-  # (a live partial the emitting step still needs) or a named local's home. Closing
-  # it means needing fewer live values there — not a second allocator inside the
-  # emitter, which is what the removed emergency borrow was.
-  "addr_chain_depth",
-  # Rax became a local's home (the death-point exemption, 8b94ff5), and rax was
-  # `StagingCandidates[1]` — the FIRST opportunistic fallback after the one
-  # guaranteed bridge. So this is x86-64's capacity-vs-guarantee gap, named in
-  # design.md and counted by `tightCompositions`, cashing in: the target GUARANTEES
-  # one transient (R11) and this composition needs a second while an enclosing step
-  # holds the first. It was reaching that second one by luck — an ABI volatile that
-  # happened to be free — and the allocator has now spent that luck on a prologue
-  # push it removes. `needs 1 of 0` is the loud form: never a wrong answer, and
-  # unstressed the fixture passes. Closing it means the enclosing step releasing
-  # across the recursion (design.md, I1), not withholding rax.
-  "array2d",
-  # The x64 division miscompile it pins (rax staged the divisor over the
-  # dividend) needs R11 held by the enclosing store's address while the
-  # computed index is produced into a spill; at k=2 that composition trips the
-  # I1 budget check first, before any division is emitted.
-  "div_dividend_staging",
-  # Its signed twin (the `low(int64) div -1` guard on a divisor in a stack slot)
-  # trips the same check at the same step, with or without that guard.
-  "div_min_neg1_slot",
-]
-
-const arkhamStressA64Known: seq[string] = @[
-  # Both a64 passes take this list — the qemu `linux_arm64` one and the native
-  # macOS one — because they drive the same emitters. The first is a SILENT
-  # MISCOMPILE: fewer registers may cost performance or hit a documented
-  # out-of-registers assert, but can never legitimately change what a program
-  # computes, so a wrong answer here is a codegen bug by construction.
-  "spill_produce_float",    # float produce-into-spill reads a clobbered register
-  # (`a64_vec_instr` lived here — six 128-bit vector locals live at once
-  # overran the stress-starved SIMD pool into the designed loud
-  # out-of-registers error. The planner's early-free now covers `InFReg`
-  # homes too, so the dead vector temps hand their registers back in time
-  # and the fixture passes even stressed.)
-  # (`atomic_cas_regpressure` and `atomic_cas_operand_home` lived here for the
-  # "intrinsic-operand pick has no arm that evicts a live local" class. Both were
-  # listed when a call-free local took a VOLATILE register first and that meant
-  # x9/x10/x11 — the emitter's own scratch pool — so at the `(instr acx.0 …)` every
-  # register a k=3 machine has was a live local's home or an already-reserved
-  # operand temp, and `takeInstrReg` failed loudly. `IntLocalTempRegsN` then put the
-  # ARGUMENT registers first (x1–x7 before x9–x13), which is what its own doc
-  # comment claims it does for exactly these two fixtures: `a.0`/`b.0`/`c.0` now
-  # home in x1/x2/x3 and the whole scratch pool is still there when the atomic row
-  # asks. Both pass at k=3, with and without the death-point exemption — the entries
-  # were simply never pruned after that reorder.)
-  # (`shift_count_clobbers_mask` lived here for the "stackoff into a value slot"
-  # class — a spilled `(u 8)` whose slot arkham declared `(i 64)`. Slots now carry
-  # their own type, so the class is gone and the fixture passes.)
-  # NOT listed, but known: `addr_chain_depth` is the x16 twin of the x86-64
-  # `addr_chain_depth` entry above — `produceIntoMem` re-enters the produce
-  # bridge while an enclosing `emitBin`'s partial is still live in it — and
-  # silently returns 221 instead of 71 at k<=2 (22 instead of 64 at chain depth
-  # 10). It passes at this list's own k=3, so listing it would only report
-  # "now passes". Lowering `arkhamStressA64Level` needs that fix first.
-]
+# Nothing is exempt: a step that finds no register free borrows one (see "Running out
+# of registers" in src/arkham/design.md), so a refusal is as much a bug as a wrong answer.
 
 const
   arkhamStressLevel = 2       ## registers kept per pool, x86-64
-  arkhamStressA64Level = 3
-    ## One higher: `takeInstrReg` and `takeLvalStride` route through `takeHeld`
-    ## with no spill arm, so at k=2 every atomic and every non-scale index dies on
-    ## that documented assert and `call_stack_args` hits the ">8 integer params"
-    ## limit. Those are the backend's stated contracts, not findings.
+  arkhamStressA64Level = 2
+    ## Not 1: an atomic's operands are held across an LL/SC loop that nothing may be
+    ## borrowed from.
 
 proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
-                       known: seq[string]; level: int; park = ""; moves = "") =
+                       level: int; park = ""; moves = "";
+                       borrow = false) =
   ## Re-emit + assemble + RUN the corpus with the register file starved to `level`
   ## registers per pool. Uses its own `bin/arkham_stress` binary so the shipped
   ## `bin/arkham` cannot be perturbed by a stray environment variable. `runner`
@@ -1148,6 +1068,8 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
   ## (`ARKHAM_STRESS_PARK`), the tier no register shortage can reach.
   ## `moves = "late"` sends every call-argument move through the parallel-move
   ## resolver in phase 2 (`ARKHAM_STRESS_MOVES`) — no early placement at all.
+  ## `borrow` makes the emitter borrow a register whenever there is one to borrow
+  ## (`ARKHAM_STRESS_STEAL`), which otherwise only happens once nothing is free.
   exec "nim c --hints:off -d:arkhamStress -o:tests/native/bin/arkham_stress src/arkham/arkham.nim"
   let arkham = ("tests" / "native" / "bin" / "arkham_stress").addFileExt(ExeExt)
   let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
@@ -1157,12 +1079,13 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
   putEnv("ARKHAM_STRESS", if level > 0: $level else: "")
   putEnv("ARKHAM_STRESS_PARK", park)
   putEnv("ARKHAM_STRESS_MOVES", moves)
+  putEnv("ARKHAM_STRESS_STEAL", if borrow: "1" else: "")
   for file in walkFiles("tests" / "native" / "arkham" / "mod_*.c.nif"):
     let name = extractFilename(file)[0 ..< extractFilename(file).len - ".c.nif".len]
     exec quoteShell(arkham) & " -a:" & arch & " -o:" &
          quoteShell(workDir / (name & ".asm.nif")) & " " & quoteShell(file)
-  var total, passed, expectedFail = 0
-  var newFailures: seq[string] = @[]
+  var total, passed = 0
+  var failures: seq[string] = @[]
   for file in walkFiles("tests" / "native" / "arkham" / "*.c.nif"):
     let base = extractFilename(file)
     if base.startsWith("mod_") or base.startsWith("err_"): continue
@@ -1170,7 +1093,7 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
     # `arkhamKnownUnsupported` is a construct NO arkham backend lowers (`onerr`):
     # the plain pass tolerates its absence, and a starved register file has
     # nothing to add to that answer. Without this, every stress pass reports an
-    # absent construct as NEW pressure breakage.
+    # absent construct as pressure breakage.
     if name in skip or name in arkhamKnownUnsupported or name in arkhamStagedVec:
       continue
     inc total
@@ -1200,24 +1123,19 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
         failed = "MISCOMPILE: exitcode " & $expectedCode & " but got " & $pc; break run
       if po.strip != expectedOut:
         failed = "MISCOMPILE: output mismatch"; break run
-    if failed.len == 0:
-      if name in known:
-        echo "NOTE: ", name, " now passes — remove it from the stress known list"
-      inc passed
-    elif name in known:
-      inc expectedFail
-    else:
-      newFailures.add name & " — " & failed
+    if failed.len == 0: inc passed
+    else: failures.add name & " — " & failed
   delEnv("ARKHAM_STRESS")
   delEnv("ARKHAM_STRESS_PARK")
   delEnv("ARKHAM_STRESS_MOVES")
-  echo passed, " / ", total - expectedFail, " arkham ", arch,
+  delEnv("ARKHAM_STRESS_STEAL")
+  echo passed, " / ", total, " arkham ", arch,
        " stress tests successful (k=", level,
        (if park.len > 0: ", park=" & park else: ""),
-       (if moves.len > 0: ", moves=" & moves else: ""), ", ", expectedFail, " known-broken)"
-  if newFailures.len > 0:
-    quit "FAILURE arkham register-pressure stress (" & arch &
-         ") found NEW breakage:\n  " & newFailures.join("\n  ")
+       (if moves.len > 0: ", moves=" & moves else: ""),
+       (if borrow: ", borrow" else: ""), ")"
+  if failures.len > 0:
+    quit "FAILURE arkham register-pressure stress (" & arch & "):\n  " & failures.join("\n  ")
 
 # Most `tests/native/arkham/*.c.nif` run end-to-end under the static Linux/ELF
 # `linux_arm64` qemu path — the arm64 backend reached x86-64 feature parity for
@@ -2218,25 +2136,7 @@ proc rv32ZbbTests() =
     removeFile elf
   echo "6 / 6 RV32 bit-builtin tests successful"
 
-const rv32StressLevel = 2
-  ## `ARKHAM_STRESS=k` for the RV32 pass below. TWO, and the number is
-  ## `EmitterBridgeDemand` — the same relation `StagingFloor` states for x86-64.
-  ##
-  ## It was one while RV32 reserved three bridges: the emitter's reserved bridges
-  ## are never shrunk by the stress mode, so a spare one absorbed the case where
-  ## the pools had nothing left for a scratch that could have used either. Spending
-  ## the third (see `machine_rv32.ProduceBridge`) removed that absorber, and `k=1`
-  ## — which leaves ONE temp — then describes a machine below what the emitter is
-  ## written against: `array2d` reaches an `(at …)` whose stride scratch finds no
-  ## pool register, takes a bridge, and leaves an enclosed step with none while
-  ## `produceIntoMem` holds the other.
-  ##
-  ## That is a demand statement, not a finding, which is exactly what `StagingFloor`
-  ## says about `k=1` on x86-64. `k=2` is the real floor: the pools must be able to
-  ## offer at least as many registers as one emitter step may hold at once.
-  ## Verified at k=2,3,4,6,8 and unstressed — 122/122 at every one.
-
-proc rv32StressTests(moves = "") =
+proc rv32StressTests(level: int; moves = ""; borrow = false) =
   ## The RV32 corpus again with the register file starved, against a
   ## `-d:arkhamStress` binary of its own so a stray environment variable cannot
   ## perturb the shipped `bin/arkham`.
@@ -2248,11 +2148,9 @@ proc rv32StressTests(moves = "") =
   ## is written down and never executed.
   ##
   ## The fixtures' own `.exitcode` files stay the oracle. Fewer registers may cost
-  ## performance or reach a documented out-of-registers refusal, but can never
-  ## legitimately change what a program computes — so a changed answer here is a
-  ## codegen bug by construction. That is the half a totality argument cannot
-  ## supply: it proves a register is always available, not that the value arriving
-  ## in it is the right one.
+  ## performance, but can never legitimately change what a program computes or make
+  ## it fail to compile: a step that finds no register free borrows one (see
+  ## "Running out of registers" in src/arkham/design.md).
   let qemu = requiredExe(rv32Qemu, "the RV32 suites")
   if qemu.len == 0:
     echo rv32Qemu, " not found - skipping RV32 stress tests"
@@ -2260,8 +2158,9 @@ proc rv32StressTests(moves = "") =
   exec "nim c --hints:off -d:arkhamStress -o:tests/native/bin/arkham_stress src/arkham/arkham.nim"
   let arkhamExe = ("tests" / "native" / "bin" / "arkham_stress").addFileExt(ExeExt)
   let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
-  putEnv("ARKHAM_STRESS", $rv32StressLevel)
+  putEnv("ARKHAM_STRESS", if level > 0: $level else: "")
   putEnv("ARKHAM_STRESS_MOVES", moves)
+  putEnv("ARKHAM_STRESS_STEAL", if borrow: "1" else: "")
   var passed = 0
   var total = 0
   for file in walkFiles("tests/native/arkham_m/*.c.nif"):
@@ -2289,15 +2188,17 @@ proc rv32StressTests(moves = "") =
       quit "FAILURE (TIMEOUT) RV32 stress " & base & "\n" & output
     if code != want:
       quit "FAILURE (RV32 stress) " & base & ": exit code " & $code &
-           ", expected " & $want & " at ARKHAM_STRESS=" & $rv32StressLevel &
+           ", expected " & $want &
+           (if borrow: ", borrowing" else: " at ARKHAM_STRESS=" & $level) &
            "\n" & output
     removeFile asmNif
     removeFile elf
     inc passed
   putEnv("ARKHAM_STRESS", "")
   delEnv("ARKHAM_STRESS_MOVES")
-  echo passed, " / ", total, " RV32 stress tests successful (ARKHAM_STRESS=",
-       rv32StressLevel, (if moves.len > 0: ", moves=" & moves else: ""),
+  delEnv("ARKHAM_STRESS_STEAL")
+  echo passed, " / ", total, " RV32 stress tests successful (",
+       (if borrow: "borrow" else: "ARKHAM_STRESS=" & $level), (if moves.len > 0: ", moves=" & moves else: ""),
        ", I1/I2 bridge-budget assertions compiled in)"
 
 
@@ -2924,23 +2825,6 @@ const cortexMUnsupported: seq[string] = @[
   # owns them, and an aggregate whose two ends are both computed.
   "aggr_arg_parked_manual", "atomic_cas_operand_home",
 
-  # ── WRONG ANSWER, and the second one in this list ───────────────────────────
-  # `array2d` used to fail loudly for register pressure. It compiles now, and
-  # computes 1 where it should compute 24 — so it is parked next to
-  # `stack_array_align` rather than among the refusals, because a tolerated wrong
-  # answer is the one thing this list must not hide.
-  #
-  # The cause is NOT the register draw that let it compile: the same shape with
-  # no register pressure at all — a 3x3 `array[array[i 64]]`, one store, one read
-  # — makes zero last-resort draws and still breaks, with nifasm refusing the
-  # STORE outright: "element stride 24 is not an LDR/STR scale; use the
-  # 3-operand form with a scratch register". The read of the same lvalue emits
-  # the 3-operand form correctly, so the wide (64-bit) store path reaches the
-  # `(at …)` without the stride-scratch reservation `emitLvalWalk` makes for the
-  # read. That is a Cortex-M 64-bit addressing bug that was unreachable while the
-  # fixture refused earlier, not a consequence of reaching it.
-  "array2d",
-
   # ── REFUSED: stack arguments of an indirect call ───────────────────────────
   # Six `i64` arguments overflow r0–r3 here, and nifasm refuses the indirect call's
   # outgoing stack argument: "(arg ...) in mem must denote a stack argument". The
@@ -3106,8 +2990,9 @@ rv32AsmTests()
 rv32CodegenTests()
 rv32ZbbTests()
 rv32RejectionTests()
-rv32StressTests()
-rv32StressTests(moves = "late")
+rv32StressTests(level = 1)          # one register per pool, plus the two reserved bridges
+rv32StressTests(level = 2, moves = "late")
+rv32StressTests(level = 0, borrow = true)
 cortexMAsmTests()
 cortexMMemMapTests()
 cortexMInterruptTests()
@@ -3131,13 +3016,11 @@ when (defined(linux) and defined(amd64)) or (defined(macosx) and defined(arm64))
   arkhamPtrCmpTests()
   # The same corpus again, against a starved register file. Every argument is
   # picked by BACKEND, not by host: macOS drives the AArch64 emitters, so it takes
-  # the same known set and level as the qemu `linux_arm64` pass below.
+  # the same level as the qemu `linux_arm64` pass below.
   arkhamStressTests(arch = (when defined(macosx): "arm64" else: "x64"),
                     skip = (when defined(macosx): arkhamDarwinUnsupported &
                                                   arkhamA64Unsupported
                             else: arkhamOsxOnly & arkhamX64Unsupported),
-                    known = (when defined(macosx): arkhamStressA64Known
-                             else: arkhamStressKnown),
                     level = (when defined(macosx): arkhamStressA64Level
                              else: arkhamStressLevel))
   # …and once more with every call-argument park in MEMORY. x86-64 only: a park
@@ -3145,13 +3028,16 @@ when (defined(linux) and defined(amd64)) or (defined(macosx) and defined(arm64))
   # register by ISA fiat, and AArch64 has no such register.
   when not defined(macosx):
     arkhamStressTests(arch = "x64", skip = arkhamOsxOnly & arkhamX64Unsupported,
-                      known = arkhamStressKnown, level = arkhamStressLevel,
+                      level = arkhamStressLevel,
                       park = "mem")
     # …and with every call-argument move LATE: the early move is an optimization
     # the parallel-move resolver must never depend on.
     arkhamStressTests(arch = "x64", skip = arkhamOsxOnly & arkhamX64Unsupported,
-                      known = arkhamStressKnown, level = arkhamStressLevel,
+                      level = arkhamStressLevel,
                       moves = "late")
+    # …and with all registers, borrowing one whenever there is one to borrow.
+    arkhamStressTests(arch = "x64", skip = arkhamOsxOnly & arkhamX64Unsupported,
+                      level = 0, borrow = true)
 
 # The `{.assembler.}` rejections (see `arkhamRejectionTests`) are COMPILE-only —
 # arkham is told `-a:x64` or `-a:linux_arm64` and the expectation is an error
@@ -3281,11 +3167,10 @@ when defined(linux) and defined(arm64):
     # the amd64 host uses. This is the half that actually catches allocator work: an
     # unstressed corpus never runs a pool dry, so a change that takes a register away
     # from the emitter shows up only here. The rax death-point home (8b94ff5) passed
-    # every unstressed x64 test and pushed `array2d` into the documented bridge-budget
-    # assert at k=2 — found by CI, not here, until this pass existed.
+    # every unstressed x64 test and left `array2d` without a register at k=2 — found by CI, not here, until this pass existed.
     arkhamStressTests(arch = "x64", runner = qemuX64,
                       skip = arkhamOsxOnly & arkhamX64Unsupported,
-                      known = arkhamStressKnown, level = arkhamStressLevel)
+                      level = arkhamStressLevel)
   else:
     echo "qemu-x86_64 not found — skipping the x64 run tests " &
          "(install: sudo apt-get install qemu-user)"
@@ -3315,10 +3200,12 @@ when defined(linux) and (defined(amd64) or defined(arm64)):
     arkhamStressTests(arch = "linux_arm64", runner = "qemu-aarch64",
                       skip = arkhamLinuxA64Unsupported & arkhamA64Unsupported &
                              arkhamOsxOnly,
-                      known = arkhamStressA64Known,
                       level = arkhamStressA64Level)
     arkhamStressTests(arch = "linux_arm64", runner = "qemu-aarch64",
                       skip = arkhamLinuxA64Unsupported & arkhamA64Unsupported &
                              arkhamOsxOnly,
-                      known = arkhamStressA64Known,
                       level = arkhamStressA64Level, moves = "late")
+    arkhamStressTests(arch = "linux_arm64", runner = "qemu-aarch64",
+                      skip = arkhamLinuxA64Unsupported & arkhamA64Unsupported &
+                             arkhamOsxOnly,
+                      level = 0, borrow = true)

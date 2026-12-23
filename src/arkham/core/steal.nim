@@ -25,7 +25,7 @@ import asmslots, machinedesc, planner, regbind, context, typeutil, programs, bri
 type
   StepMark* = object
     ## What `enterStep` has to put back.
-    held, reads: set[Reg]
+    held, reads, reserved: set[Reg]
 
 proc destRegs(dest: Location): set[Reg] {.inline.} =
   if dest.kind == InReg: {dest.r} else: {}
@@ -34,7 +34,10 @@ proc enterStep*(g: var CodeGen; dest = default(Location)): StepMark =
   ## A STEP computes one value and gives back every register it takes, except the one
   ## its result is in. So whatever is held when it starts belongs to somebody who does not
   ## look at it before the step is over.
-  result = StepMark(held: g.stepHeld, reads: stepReads)
+  result = StepMark(held: g.stepHeld, reads: stepReads, reserved: g.stepReserved)
+  g.stepReserved = {}
+  for r in g.pickedRegs:
+    if not g.rb.isBound(r): g.stepReserved.incl r
   if dest.kind in {Undef, NeedsReg, RegOrImm, InReg, InFReg, NamedStack, Imm}:
     g.stepHeld = g.rb.tempRegs
     stepReads = destRegs(dest)
@@ -51,6 +54,7 @@ proc leaveStep*(g: var CodeGen; m: StepMark; dest = default(Location)) =
   dec g.stepDepth
   g.stepHeld = m.held
   stepReads = m.reads
+  g.stepReserved = m.reserved
   # A leaf comes back as the local's own register, for the caller to read.
   if dest.kind == InReg and not dest.isTemp: stepReads.incl dest.r
 
@@ -75,14 +79,23 @@ proc stealable*(g: var CodeGen; avoid: set[Reg]; calleeSaved: bool): Reg =
     order.add g.md.divRemReg
   var temp = NoReg
   for r in order:
-    if r in reads or not g.rb.isBound(r) or g.rb.isMirror(r) or g.rb.isAccum(r) or
+    if r in reads or g.rb.isMirror(r) or g.rb.isAccum(r) or
        (calleeSaved and r notin g.md.intCalleeSavedSet):
+      continue
+    if not g.rb.isBound(r):
+      if r in g.rawParamOf and not g.plan.isSealed(r) and r notin g.pickedRegs and
+         r notin g.loaned:
+        let home = g.plan.homeOfSym(g.rawParamOf.getOrDefault(r))
+        if home.kind == InReg and home.r == r:
+          stepReads = seen
+          return r
       continue
     if g.rb.isBoundTemp(r):
       if temp == NoReg and r in g.stepHeld and
          not isNilSlot(g.tmpBindTyp.getOrDefault(r)):
         temp = r
-    elif not g.plan.isSealed(r) and r notin g.pickedRegs and r notin g.rawHomeRegs:
+    elif not g.plan.isSealed(r) and r notin g.pickedRegs and
+         (r notin g.rawHomeRegs or r in g.rawParamOf):
       let nm = g.rb.boundName(r)
       let home = g.plan.homeOfSym(g.declOf(nm))
       if home.kind == InReg and home.r == r and g.nameBindTyp.hasKey(nm):
@@ -90,6 +103,24 @@ proc stealable*(g: var CodeGen; avoid: set[Reg]; calleeSaved: bool): Reg =
         return r
   stepReads = seen
   result = temp
+
+proc reservedPick*(g: CodeGen; avoid: set[Reg]; calleeSaved: bool): Reg =
+  ## A register an enclosing step has reserved and put nothing into yet: as good as a
+  ## free one until the current step is over.
+  result = NoReg
+  for r in g.stepReserved - stepReads - avoid - g.rawHomeRegs:
+    if r in g.pickedRegs and not g.rb.isBound(r) and not g.plan.isSealed(r) and
+       r notin g.loaned and (not calleeSaved or r in g.md.intCalleeSavedSet):
+      return r
+
+proc endLent*(g: var CodeGen; r: Reg): bool =
+  ## If `r` came from `reservedPick`, it is back with the step that reserved it.
+  var i = g.lentPicks.high
+  while i >= 0 and g.lentPicks[i] != r: dec i
+  result = i >= 0
+  if result:
+    g.lentPicks.delete i
+    g.pickedRegs.incl r
 
 proc emptyLoan*(g: CodeGen; avoid: Reg): Reg =
   ## A register an enclosing step has borrowed and put nothing into yet: the current step
@@ -112,6 +143,15 @@ proc isStolen*(g: CodeGen; r: Reg): bool {.inline.} =
     for s in g.stolen:
       if s.r == r and s.depth == g.stepDepth: return true
   result = false
+
+proc isBorrowed*(g: CodeGen; r: Reg): bool {.inline.} =
+  ## Does `r` go back to somebody else when it is released? Then it must not be released
+  ## a second time.
+  g.isStolen(r) or r in g.lentPicks
+
+proc holdsLoan*(g: CodeGen): bool {.inline.} =
+  ## Has the current step borrowed anything it still has?
+  g.stolen.len > 0 and g.stolen[^1].depth >= g.stepDepth
 
 proc openLoans(g: CodeGen): seq[SymId] =
   result = @[]

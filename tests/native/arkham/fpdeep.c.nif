@@ -8,6 +8,7 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :deepFloat.0 (params (param :a.0 . (i 64))) (i 64) (pragmas) (stmts (ret (conv (i 64) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 1)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 2)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 3)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 4)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 5)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 6)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 7)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 8)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 9)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 10)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 11)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 12)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 13)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 14)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 15)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 16)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 17)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 18)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 19)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 20)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 21)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 22)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 23)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 24)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 25)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 26)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 27)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 28)) 1.0) (sub (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 29)) 1.0) (add (f 64) (add (f 64) (conv (f 64) (add (i 64) a.0 30)) 1.0) (add (f 64) (conv (f 64) (add (i 64) a.0 31)) 1.0)))))))))))))))))))))))))))))))))))
  (proc :main.0
   (params)
   (i 32)
@@ -210,4 +211,5 @@
     (i 64)
     (conv
      (i 64)s.0))
+   (if (elif (neq (call deepFloat.0 5) -38) (stmts (call exit.0 90))))
    (call exit.0 (conv (i 32) r.0)))))(.index)

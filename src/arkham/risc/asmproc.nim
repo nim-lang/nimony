@@ -1147,7 +1147,7 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
 
   g.varType.clear(); g.symType.clear()
   g.rb.resetProc(); g.aliasToDecl.clear(); g.savedHomes.clear()
-  g.rawHomeRegs = {}
+  g.rawHomeRegs = {}; g.rawParamOf.clear()
   g.pickedRegs = {}; g.pickedFRegs = {}
   g.asmReg.clear(); g.asmStack.clear(); g.asmRegType.clear()
   g.asmInfo = lengInfo(info.decl)

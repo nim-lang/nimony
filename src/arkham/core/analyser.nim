@@ -325,6 +325,35 @@ proc analyseChildren(c: var Context; n: var Cursor) =
   n.into:
     while n.hasMore: analyse(c, n)
 
+proc markReadLate(c: var Context; n: Cursor) =
+  ## Every variable mentioned in `n` is read after a call has returned.
+  if n.kind == Symbol:
+    if c.res.vars.hasKey(n.symId): c.res.vars.getOrQuit(n.symId).usedAfterCall = true
+  elif n.kind == TagLit:
+    var ch = n
+    ch.into:
+      while ch.hasMore:
+        markReadLate(c, ch)
+        skip ch
+
+proc analyseOperands(c: var Context; n: var Cursor) =
+  ## `analyseChildren` for an operation that reads all its operands at once. A leaf
+  ## operand is read where the instruction is, not where it is written: in `b + f(a)`
+  ## that is after the call.
+  let first = n
+  n.into:
+    while n.hasMore:
+      let calls = c.completedCalls
+      let operand = posOf(c, n)
+      analyse(c, n)
+      if c.completedCalls != calls:
+        var prev = first
+        prev.into:
+          while prev.hasMore and posOf(c, prev) < operand:
+            markReadLate(c, prev)
+            skip prev
+          while prev.hasMore: skip prev
+
 proc analyseInstr(c: var Context; n: var Cursor) =
   ## `(instr SYM …)`, in either value or statement position. A `(haddr d)`
   ## operand is a two-address row's DESTINATION: the front end spelled it `var d`,
@@ -632,11 +661,10 @@ proc analyse(c: var Context; n: var Cursor) =
         # `AddrTaken` and forced onto the STACK. That is why `hasKey`'s `sroa.7`, the
         # seq DATA pointer, is stored and reloaded once per probe iteration: 26.7 M
         # executed instructions in the hasKey microbenchmark, per proc.
-        n.into:
-          let oldA = c.inAddr; let oldT = c.inAsgnTarget; let oldX = c.inArrayIndex
-          c.inAddr = 0; c.inAsgnTarget = 0; c.inArrayIndex = 0
-          while n.hasMore: analyse(c, n)
-          c.inAddr = oldA; c.inAsgnTarget = oldT; c.inArrayIndex = oldX
+        let oldA = c.inAddr; let oldT = c.inAsgnTarget; let oldX = c.inArrayIndex
+        c.inAddr = 0; c.inAsgnTarget = 0; c.inArrayIndex = 0
+        analyseOperands(c, n)
+        c.inAddr = oldA; c.inAsgnTarget = oldT; c.inArrayIndex = oldX
       of AtC:
         n.into:
           inc c.inArrayIndex
@@ -718,7 +746,7 @@ proc analyse(c: var Context; n: var Cursor) =
         if isCall:
           c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
           if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
-        analyseChildren(c, n)
+        analyseOperands(c, n)
         if isCall: inc c.completedCalls
       of ShlC, ShrC:
         # A *variable* shift needs the count in cl, clobbering rcx; a constant shift
@@ -730,7 +758,9 @@ proc analyse(c: var Context; n: var Cursor) =
             c.res.clobbersShiftReg = true
             c.shiftPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
           while probe.hasMore: skip probe
-        analyseChildren(c, n)
+        analyseOperands(c, n)
+      of AddC, SubC, MulC, BitandC, BitorC, BitxorC, EqC, NeqC, LeC, LtC:
+        analyseOperands(c, n)
       else:
         analyseChildren(c, n)           # generic expression: recurse
     of ScopeS:                          # a variable scope: its own `stmtEnd` frame

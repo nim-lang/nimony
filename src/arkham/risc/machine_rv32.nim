@@ -86,10 +86,6 @@ const
     ## the untiered copy needed. On a 32-bit target with eight argument registers
     ## and ten callee-saved homes, the scarce class is exactly this one — the
     ## call-free volatiles — so the register is worth more there than idle.
-    ##
-    ## The cost is stated rather than hidden: with two bridges, `ARKHAM_STRESS=1`
-    ## describes a machine below what the emitter claims (`rv32StressLevel` in
-    ## `tests/native/tester.nim` is 2 for that reason).
 
   IndirectResultReg* = R9
     ## Where a caller leaves `&result` for a callee returning an aggregate too

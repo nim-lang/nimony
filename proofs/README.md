@@ -11,12 +11,14 @@ count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 | `aggr_marshal` | by-value aggregate marshalling: the trailing partial word, four strategies, two storage kinds | `run_aggr_marshal_tlc.sh` | `run_tlanif.sh` |
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
 | `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
+| `arkham_steal` | borrowing a register in the middle of emission: whose register may be taken, when it goes back, branches in between, and that one step's need is all the registers it takes | `run_steal_tlc.sh` | — |
 | `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the never-homed `floatTempRegs` are sized for | `run_vector_rows_tlc.sh` | — |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s
 ./proofs/run_aggr_marshal_tlc.sh      # 8 configurations, expected verdicts asserted
 ./proofs/run_call_marshal_tlc.sh      # 14 rows: x64 + RISC + 8 injections + 4 probes, ~4 min
+./proofs/run_steal_tlc.sh             # 11 rows: injections, one register too few, probes, ~20 s
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
@@ -369,6 +371,25 @@ the test suite only. Not modelled: pinned destinations at the root, the
 same-symbol `x - x` / `x and x` shortcut (no reads), the call marshaller's
 argument moves (that is `call_marshal`), floats (never donated).
 
+## 5. `arkham_steal` — borrowing a register while emitting
+
+When a step of the emitter finds no register free it borrows one whose value nobody looks
+at before the step is over, and puts the value back (`core/steal.nim`, "Running out of
+registers" in `src/arkham/design.md`). Checked: every value is where the emitter believes
+it is (`Safe`), no local is lost (`LocalsFound`), a register the step reads keeps its local
+(`ReadsStay`), and a step that needs a register gets one (`Total`) on a machine that has as
+many as ONE step holds and reads, at any nesting depth the model reaches. With one register
+fewer `Total` is violated.
+
+Injected bugs: borrowing a register the step itself reads, a loan's end that leaves the
+register free, a step that ends without giving back, the wrong one of two loans of the
+same register ending, a loan that starts or ends between a
+jump and its label.
+
+Not modelled: fixed registers (`div`, shifts, argument registers), calls that destroy
+caller-saved registers (`diesInCall`), and which steps the emitter really has. Those are
+checked by running the corpus with `ARKHAM_STRESS=k` and `ARKHAM_STRESS_STEAL=1`.
+
 ## Candidates for further models
 
 Recent miscompiles whose fix was a *protocol* rule rather than an encoding detail:
@@ -383,7 +404,4 @@ Recent miscompiles whose fix was a *protocol* rule rather than an encoding detai
 - the 13 remaining `takeHeld` sites — `call_marshal` covers the park; each of
   those holds a value across something else (a call, an index expression that
   calls) and needs its own demand modelled the same way;
-- the value core's spill tier under a starved pool: a computed call argument
-  parked at `ARKHAM_STRESS=2` on RV32 runs out of bridges inside its own
-  expression (`nested_at_read`) — a demand model for produce-into-memory;
 - a tlanif port of `call_marshal`.

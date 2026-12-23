@@ -522,17 +522,21 @@ proc unbindTemp*(g: var CodeGen; r: Reg) =
   ## binding. A no-op when `r` carries no temp binding (so it is safe on every
   ## `giveBack`, whether or not the reg was a bound temp). Also clears the fused
   ## core's reserve flag, so every legacy release site frees a `takeTmp` pick.
-  g.pickedRegs.excl r
   let dead = g.rb.takeScratch(r)
   if dead != NoSymId:
     g.ab.tree KillX64: g.ab.sym dead
-  if g.isStolen(r): g.returnStolen(r)
+  # Borrowed twice over, the loan that ends is the last one: a register is lent while it
+  # is empty (`reservedPick`), and stolen only once there is something in it.
+  if g.isStolen(r):
+    g.pickedRegs.excl r
+    g.returnStolen(r)
+  elif not g.endLent(r):
+    g.pickedRegs.excl r
 
 proc releaseAsMirror*(g: var CodeGen; r: Reg; dst: Location): bool =
   ## `mirrorStored` plus this backend's staging census: a register that becomes a
   ## mirror is no longer HELD, so it must leave `stagingLive` or the peak-demand
   ## measurement (`-d:arkhamStagingDbg`) counts it forever.
-  if r in g.loaned: return false        # it goes back to its owner instead
   result = g.mirrorStored(r, dst)
   if result: g.stagingRelease r
 
@@ -653,7 +657,7 @@ proc emSlotOf(g: var CodeGen; slot: SymId; bt: NameBindTyp): Location =
 proc takeStolen(g: var CodeGen; r: Reg) =
   ## Save what is in `r` for the current step, which then owns the register until it
   ## gives it back (`unbindTemp`).
-  ## MODEL: `Steal` and `Return` in proofs/arkham_steal.tla.
+  ## MODEL: `Borrow` and `Release` in proofs/arkham_steal.tla.
   let name = g.rb.boundName(r)
   let isLocal = not g.rb.isBoundTemp(r)
   let slot = g.mintSpillName("stolen")
@@ -663,7 +667,8 @@ proc takeStolen(g: var CodeGen; r: Reg) =
     let seen = stepReads
     let homeTyp = g.plan.homeOfSym(decl).typ
     stepReads = seen
-    var waits = g.emSlotOf(slot, g.nameBindTyp.getOrQuit(name))
+    let bt = g.nameBindTyp.getOrQuit(name)
+    var waits = g.emSlotOf(slot, bt)
     waits.typ = homeTyp
     g.ab.tree MovX64: (g.emStackMem(slot); g.ab.sym name)
     discard g.rb.takeBinding(r)
@@ -693,7 +698,7 @@ proc returnStolen(g: var CodeGen; r: Reg) =
   if not g.isOnLoan(r): g.loaned.excl r
   if s.isLocal:
     g.plan.callerSaveActive.del g.declOf(s.name)
-    g.restoreBindings(@[(r, s.name)])
+    g.restoreBindings(@[(r: r, name: s.name)])
     g.ab.tree MovX64: (g.ab.sym s.name; g.emStackMem(s.slot))
   else:
     g.bindTemp(r, g.stealSlot(s.typ))
@@ -713,6 +718,9 @@ proc stealReg*(g: var CodeGen; avoid: set[Reg]; calleeSaved = false): Reg =
   ## A register although none is free: see `core/steal.nim`.
   result = g.stealable(avoid, calleeSaved)
   if result != NoReg: g.takeStolen(result)
+  else:
+    result = g.reservedPick(avoid, calleeSaved)
+    if result != NoReg: g.lentPicks.add result
 
 proc stealFixed*(g: var CodeGen; r: Reg): bool =
   ## Borrow `r` itself, for an instruction that has no choice. True if there was
@@ -2045,7 +2053,11 @@ proc freeExpr*(g: var CodeGen; c: Cursor) =
   let pos = cursorToPosition(g.buf[], c)
   g.restoreMemBase(pos)                              # demoted (stolen) base/index reload
   let l = g.plan.planned(pos)
-  if l.kind == InReg and l.isTemp: g.unbindTemp(l.r)
+  if l.kind == InReg and l.isTemp:
+    let borrowed = g.isBorrowed(l.r)
+    g.unbindTemp(l.r)
+    # `freeLvalTemps` must not release it again: by then the owner has it back.
+    if borrowed: g.plan.planAtEmitTime(pos, dontCare)
 
 proc fieldSlotByName*(g: var CodeGen; typeSym: SymId; field: SymId): AsmSlot =
   ## The asm slot of `typeSym.field` — so an aggregate-copy scratch can be typed to

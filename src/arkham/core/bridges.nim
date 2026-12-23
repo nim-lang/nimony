@@ -44,12 +44,6 @@ var tightCompositions*: int = 0
   ## not "wrong" — made an error it would reject compositions that provably never
   ## bite, ignored it would hide the ones that eventually will.
 
-var lastResortTakes*: int = 0
-  ## How many times a step took a transient past its declaration because every
-  ## alternative was gone. Counted, never asserted: a step that exhausts its
-  ## alternatives and says so is behaving correctly, and refusing it there would
-  ## trade a budget overrun for a hard out-of-registers, which is worse.
-
 proc bridgeScopePush*(g: var CodeGen; demand: BridgeDemand; what: string;
                       live, guaranteed: int) =
   ## Open a declared scope. Being entered with less than the declared worst case
@@ -79,31 +73,3 @@ proc bridgeScopePop*(g: var CodeGen; live: int; held: string) =
       " left " & $(live - sc.base) & " of its " & $sc.cap &
       " declared transient(s) still held (" & held & ") in proc " &
       g.curProcName & ". Every take needs its release on every path out."
-
-proc bridgeOverDeclared*(g: CodeGen; live: int) {.noinline.} =
-  let sc = g.bridgeScopes[^1]
-  raiseAssert "arkham " & g.md.targetName & ": bridge budget — " & sc.what &
-    " declared " & $sc.cap & " transient(s) and is taking " &
-    $(live - sc.base + 1) & ", in proc " & g.curProcName &
-    ". Raise the declaration to the matching `BridgeDemand` member if the step " &
-    "really holds that many at once — which forces every machine model to " &
-    "reserve one more (`machinedesc.checkMachine`) and is meant to be a " &
-    "decision, not a default. Otherwise the step is holding a register it could " &
-    "have released: see design.md, I2."
-
-proc bridgeRaise*(g: var CodeGen; demand: BridgeDemand; what: string;
-                  guaranteed: int) =
-  ## Widen the innermost declaration for the rest of the current step, for a
-  ## demand a step only discovers as it runs. Not a new scope: the registers are
-  ## taken by one proc and released by another, a lifetime that deliberately
-  ## spans several and belongs to the enclosing step, so it is that step's
-  ## declaration that has to grow — and it reverts when that step's scope pops.
-  if g.bridgeScopes.len > 0 and ord(demand) > g.bridgeScopes[^1].cap:
-    g.bridgeScopes[^1].cap = ord(demand)
-    g.bridgeScopes[^1].what = what
-    if g.bridgeScopes[^1].base + ord(demand) > guaranteed:
-      inc tightCompositions
-
-proc bridgeTakeAllowed*(g: CodeGen; live: int): bool {.inline.} =
-  ## Whether one more take fits the innermost declaration.
-  g.bridgeScopes.len == 0 or live - g.bridgeScopes[^1].base < g.bridgeScopes[^1].cap

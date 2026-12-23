@@ -164,16 +164,6 @@ proc framePushBytes(g: CodeGen): int =
   elif g.md.frameStyle == BlockFrame: g.framePushBytesBlock
   else: 16 * (g.frameSaves.len div 2 + g.frameFRegs.len div 2)
 
-proc emByRefPtrStackVar*(g: var CodeGen; name: SymId; typeSym: SymId) =
-  ## `(var :name (s) (ptr T))` — the 8-byte slot holding a spilled by-ref
-  ## aggregate's incoming pointer.
-  g.plan.hasStackVars = true
-  g.ab.open NifasmDecl.VarD
-  g.ab.symDef name
-  g.ab.keyword SO
-  g.ab.ptrType: g.emTypeSym(typeSym)
-  g.ab.close()
-
 proc emRegLocalVar*(g: var CodeGen; name: SymId; r: Reg; typeCur: Cursor) =
   ## `(var :name (reg) type)` + bind `r` to `name` for its scope. arkham keeps
   ## scalars 64-bit in registers (width/signedness via explicit extends), so an
@@ -199,6 +189,7 @@ proc emRegLocalVar*(g: var CodeGen; name: SymId; r: Reg; typeCur: Cursor) =
   g.genTypeBody(tc)
   g.ab.close()
   g.rb.bindLocal(r, name, isPtr)
+  g.nameBindTyp[name] = NameBindTyp(isPtr: isPtr, typ: typeCur)
 
 proc emFRegLocalVar*(g: var CodeGen; name: SymId; f: FReg; bits: int) =
   ## Declare a float register local `(var :name (dN|sN) (f B))` and bind v-register
@@ -212,6 +203,7 @@ proc emFRegLocalVar*(g: var CodeGen; name: SymId; f: FReg; bits: int) =
   g.ab.floatType(bits)
   g.ab.close()
   g.rb.bindFLocal(f, name)
+  g.fBindBits[f] = bits
   g.freeFTmp.excl f                             # a local's home is no longer scratch
 
 proc enterScope*(g: var CodeGen) =
@@ -636,7 +628,9 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
       # "index out of bounds: 0 notin 1..34". x64 reserves its own unnamed homes the
       # same way and for the same reason; this is a64 catching up.
       case loc.kind
-      of InReg: g.rawHomeRegs.incl loc.r
+      of InReg:
+        g.rawHomeRegs.incl loc.r
+        g.rawParamOf[loc.r] = nm
       of InRegPair:
         for r in liveWordRegs(loc): g.rawHomeRegs.incl r
       else: discard

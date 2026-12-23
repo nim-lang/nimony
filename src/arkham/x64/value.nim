@@ -2726,12 +2726,13 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.ab.tree NegX64: g.emReg rD                       # dest := lhs - rhs
   else:
     # `rD` may be a NAMED destination whose type is not ours to change (the retype
-    # above put the result type back on it), while the lhs sits in a temp minted at
+    # above put the result type back on it), or a staging register for a result that
+    # goes to memory, while the lhs sits in a temp minted at
     # the dont-care `(i 64)`. Retype the TEMP instead — in Leng both operands of an
     # integer op already have the node's result type, and a rebind is zero machine
     # code — so the move below is not a narrowing one.
     if lLoc.kind == InReg and lLoc.isTemp and lLoc.r != rD and
-       g.rb.isBoundTemp(lLoc.r) and not g.rb.isBoundTemp(rD) and
+       g.rb.isBoundTemp(lLoc.r) and (resStaging != NoReg or not g.rb.isBoundTemp(rD)) and
        slotTypeDiffers(g.prog, lLoc.typ, resTypeC):
       var rtcL = resTypeC
       g.bindTemp(lLoc.r, slotOf(g.prog, rtcL))

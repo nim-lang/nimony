@@ -154,6 +154,11 @@ proc takeFForwarded*(g: var CodeGen; home: Location): Location =
   g.pickedFRegs.incl f
   result = fregLoc(f, home.typ, isTemp = true)
 
+proc ownedElsewhere(g: CodeGen; r: Reg): bool {.inline.} =
+  ## Was `r` only lent to this step (`steal.nim`)? Then it goes back to its owner, which
+  ## `unbindTemp` does, instead of staying behind as a mirror.
+  r in g.loaned or r in g.lentPicks
+
 proc mirrorStored*(g: var CodeGen; r: Reg; dst: Location): bool =
   ## `r` has just written its value into `dst`'s stack slot and is being
   ## released. Give the REGISTER back but keep the FACT: `dst`'s value is still
@@ -168,6 +173,7 @@ proc mirrorStored*(g: var CodeGen; r: Reg; dst: Location): bool =
   ##  * a binding whose type is the slot's type, or the register does not hold
   ##    what the slot holds (a wider binding means the store truncated).
   if dst.kind != NamedStack or not g.mayMirror(dst.name): return false
+  if g.ownedElsewhere(r): return false
   if not g.mirrorableReg(r) or not g.rb.isBoundTemp(r): return false
   let bt = g.tmpBindTyp.getOrDefault(r)
   if bt.cls != dst.typ.cls or bt.size != dst.typ.size or bt.size == 0: return false
@@ -196,7 +202,7 @@ proc mirrorAddrStored*(g: var CodeGen; r: Reg; asmName: SymId): bool =
   ## registers were provably only READ (see `freeLvalTemps`'s `addrIntact`): the
   ## load form `mov base, [base]` reuses the base register as its destination,
   ## and a mirror created there would name the loaded value.
-  if forwardingOff or asmName == NoSymId: return false
+  if forwardingOff or asmName == NoSymId or g.ownedElsewhere(r): return false
   if not g.mirrorableReg(r) or not g.rb.isBoundTemp(r): return false
   if g.rb.addrMirror(asmName) != NoReg: return false     # already mirrored elsewhere
   g.pickedRegs.excl r

@@ -260,11 +260,9 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
       stderr.writeLine "DBG emit proc " & g.spelling(pc.symId)
   when defined(arkhamBridgeDbg):
     tightCompositions = 0
-    lastResortTakes = 0
   g.emitProcBody(info, an.hasCall)
   when defined(arkhamBridgeDbg):
-    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " lastResort=" &
-                     $lastResortTakes & " " & g.spelling(info.asmName)
+    stderr.writeLine "BRIDGE tight=" & $tightCompositions & " " & g.spelling(info.asmName)
   when defined(arkhamStagingDbg):
     stderr.writeLine "STAGING proc=" & g.spelling(info.asmName) & " peak=" & $g.stagingPeak &
       " leaked=" & $g.stagingLive.len & " at=" & g.stagingPeakWhat
