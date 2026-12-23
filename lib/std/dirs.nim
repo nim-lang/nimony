@@ -29,6 +29,11 @@ else:
   # maintained by the freestanding wrappers.
 {.feature: "lenientnils".}
 
+proc dirExists*(dir: Path): bool {.inline, tags: [ReadDirEffect], sideEffect.} =
+  ## Returns true if the directory `dir` exists. If `dir` is a file, false
+  ## is returned. Follows symlinks.
+  result = dirExists($dir)
+
 proc tryCreateFinalDir*(dir: Path): ErrorCode =
   ## Tries to create the final directory in a path.
   ## In other words, it tries to create a single new directory, not a nested one.
@@ -64,6 +69,24 @@ proc createDir*(dir: Path) {.raises.} =
         discard "fine"
       else:
         raise res
+
+proc existsOrCreateDir*(dir: Path): bool {.raises.} =
+  ## Returns true if the directory `dir` already exists; otherwise creates it
+  ## and returns false.
+  ##
+  ## Does not create parent directories: a missing one is an error, and so is
+  ## a `dir` that exists but is not a directory.
+  ##
+  ## See also:
+  ## * `createDir proc`_
+  ## * `tryCreateFinalDir proc`_
+  let res = tryCreateFinalDir(dir)
+  if res == Success:
+    result = false
+  elif res == NameExists and dirExists(dir):
+    result = true
+  else:
+    raise res
 
 proc tryRemoveFinalDir*(dir: Path): ErrorCode =
   ## Tries to remove the final directory in a path.
