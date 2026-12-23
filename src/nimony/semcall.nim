@@ -1305,9 +1305,13 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         matchAdded = true
     if matchAdded: # m.len != L
       idx = pickBestMatch(c, m, cs.flags)
-    if idx < 0 and cs.hasNamedArgs:
-      # restore original args for error message generation:
-      cs.args = csArgsOrig
+    if cs.hasNamedArgs:
+      # the loop left the order of the last candidate it tried
+      if idx >= 0:
+        cs.args = orderArgs(m[idx], skipProcTypeToParams(m[idx].fn.typ), csArgsOrig)
+      else:
+        # restore original args for error message generation:
+        cs.args = csArgsOrig
 
   if idx >= 0:
     dest.addParLe(cs.callNode.tagId, cs.callNodeInfo)
