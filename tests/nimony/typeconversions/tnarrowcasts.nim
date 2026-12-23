@@ -42,3 +42,13 @@ block: # a float cast to a narrower integer
   narrow32 -1.1'f32
   lowByte 1.5
   lowByte cast[float](0x101'i64)
+
+block: # a narrowing arm of an `if` that becomes a conditional move
+  proc pick(n: int; y: int64) {.noinline.} =
+    var a: int8 = 0
+    var b: uint32 = 0
+    a = (if n == 1: int8(300) else: 0'i8)
+    b = (if n == 1: cast[uint32](y) else: 1'u32)
+    echo a, " ", b
+  pick 1, 0x1_0000_0007
+  pick 0, 0x1_0000_0007

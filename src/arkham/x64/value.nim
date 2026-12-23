@@ -4046,15 +4046,16 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     # foldable literal stays an Imm (returned above), a memory home loads.
     iv = regOrImm(dest.typ)
   if iv.typ.cls in {ABool, AInt, AUInt} and iv.typ.size < 8 and not isPtrType(tc) and
-     (iv.kind in {NeedsReg, RegOrImm} or
-      (iv.kind == InReg and iv.isTemp and not g.rb.isBoundTemp(iv.r))):
+     (iv.kind in {NeedsReg, RegOrImm} or (iv.kind == InReg and iv.isTemp)):
     # An int↔int re-representation happens IN a register and is FINISHED by the
     # explicit `extendTo` below, so the register that receives the source must be
     # bound at the canonical 64-bit width. Binding it at the TARGET's narrow width
     # instead made `(mov u8tmp 4000)` — a literal that does not fit `(u 8)`, which
     # nifasm rejects, even though the very next `movzx` is what performs the
-    # narrowing. Mirrors the a64 twin.
+    # narrowing. Mirrors the a64 twin. A scratch the caller bound already (the
+    # THEN value of a `cmov`) is widened the same way.
     iv.typ = ScalarSlot
+    if iv.kind == InReg and g.rb.isBoundTemp(iv.r): g.bindTemp(iv.r, ScalarSlot)
   g.emitValue(inner, iv)
   dest = iv
   if dest.kind == Imm:
