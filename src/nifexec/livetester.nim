@@ -10,7 +10,8 @@
 ## a counter kept in a global; it must never skip or repeat a number, whatever
 ## happened in between.
 
-import std / [os, osproc, strutils, syncio]
+import std / [os, osproc, strutils, syncio, tables]
+import ".." / nifasm / core / livestate
 
 type
   Live = object
@@ -59,7 +60,7 @@ proc nextLine(x: Live): string =
 
 proc start(name, src: string; opts = ""): Live =
   testName = name
-  let dir = getCurrentDir() / "nimcache_live" / name
+  let dir = getCurrentDir() / "nimcache" / "live" / name
   removeDir dir
   createDir dir
   result = Live(dir: dir, opts: opts)
@@ -143,6 +144,108 @@ proc tTypes() =
   x.expect(program("""echo "v5 ", node.val, " ", n""", decl, b), 3, "v4 ", "refused: type `")
   x.expect(program("""echo "v6 ", node.val, " ", n""", decl, a), 0, "v6 3 ")
   x.stop
+
+proc tChangedTypes() =
+  # What is refused is told, one variable at a time.
+  const
+    rows = [
+      ("bool", "false", "int8", "0'i8", "was bool, now i8"),
+      ("uint32", "0'u32", "int32", "0'i32", "was u32, now i32"),
+      ("uint32", "0'u32", "uint64", "0'u64", "was u32, now u64"),
+      ("float32", "0'f32", "float", "0.0", "was f32, now f64"),
+      ("array[3, int]", "[1, 2, 3]", "array[4, int]", "[1, 2, 3, 4]", "was array[3, i64], now array[4, i64]"),
+      ("array[3, int]", "[1, 2, 3]", "array[3, float]", "[1.0, 2.0, 3.0]", "was array[3, i64], now array[3, f64]"),
+      ("nil ptr int", "nil", "nil ptr float", "nil", "was ptr i64, now ptr f64"),
+      ("nil ptr int", "nil", "nil pointer", "nil", "was ptr i64, now ptr void"),
+      ("proc (x: int): int {.nimcall.}", "one", "proc (x, y: int): int {.nimcall.}", "two", " i64) result("),
+      ("proc (x: int): int {.nimcall.}", "one", "proc (x: int): float {.nimcall.}", "other", " f64) clobber(true"),
+      ("(int, bool)", "(1, true)", "(int, int8)", "(1, 1'i8)", "field `fld.1`: was bool, now i8")]
+    procs = "proc one(x: int): int {.nimcall, noinline.} = x\n" &
+            "proc two(x, y: int): int {.nimcall, noinline.} = x\n" &
+            "proc other(x: int): float {.nimcall, noinline.} = 1.0\n"
+  proc src(v: string; changed: int): string =
+    var decls = procs
+    var uses = "var used = 0\n"
+    for i in 0 ..< rows.len:
+      let (a, x, b, y, _) = rows[i]
+      decls.add "var g" & $i & ": " & (if i == changed: b & " = " & y else: a & " = " & x) & "\n"
+      uses.add "if addr(g" & $i & ") != nil: used += 1\n"
+    program(uses & "echo \"" & v & " \", used, \" \", n", decls)
+  let x = start("changedtypes", src("v1", -1))
+  for i in 0 ..< rows.len:
+    x.expect(src("v2", i), 3, "v1 " & $rows.len & " ", "refused: global variable `g" & $i & ".0.",
+             "changed its type: ", rows[i][4])
+  x.expect(src("v3", -1), 0, "v3 " & $rows.len & " ")
+  x.stop
+
+proc tRecord() =
+  # The parts of the record that are text, without a program.
+  testName = "record"
+  const pair = "object{a.0@0: i64; f.0@8: proc(r1 object{x.0@0: u8; y.0@1: u8}) result() clobber(true); z.0@16: ptr N.0.m}"
+  check fieldsOf(pair) == @[("a.0", 0, "i64"),
+    ("f.0", 8, "proc(r1 object{x.0@0: u8; y.0@1: u8}) result() clobber(true)"), ("z.0", 16, "ptr N.0.m")],
+    "fieldsOf: " & $fieldsOf(pair)
+  check fieldsOf("object{}").len == 0 and fieldsOf("union{a.0@0: i64}").len == 0, "fields of something else"
+
+  check difference("i64", "f64") == "was i64, now f64", difference("i64", "f64")
+  check difference("object{a.0@0: i64}", "i64") == "was object{a.0@0: i64}, now i64", "an object and a number"
+  check difference("i64", "object{a.0@0: i64}") == "was i64, now object{a.0@0: i64}", "a number and an object"
+  let d = difference("object{a.0@0: i64; b.0@8: object{x.0@0: u8}; c.0@16: i64}",
+                     "object{b.0@0: object{x.0@0: i8}; c.0@8: i64; d.0@16: i64}")
+  check d == "field `b.0`: field `x.0`: was u8, now i8, field `d.0` is new, field `a.0` is gone", d
+  check difference("object{a.0@0: i64; b.0@8: i64}", "object{b.0@0: i64; a.0@8: i64}") ==
+    "its fields are in another order", "another order"
+
+  proc held(typ: string): string =
+    var all = initOrderedTable[string, bool]()
+    pointees typ, all
+    result = ""
+    for k in all.keys: result.add k & ","
+  check held("ptr A.0.m") == "A.0.m,", held("ptr A.0.m")
+  check held("object{a.0@0: ptr A.0.m; b.0@8: array[2, ptr B.0.m]; c.0@24: aptr C.0.m}") ==
+    "A.0.m,B.0.m,C.0.m,", "in an object"
+  # what a proc takes and returns is not held; what comes after it is
+  check held("object{f.0@0: proc(r1 ptr A.0.m; r2 proc(r1 ptr B.0.m) result() clobber(true)) " &
+             "result(r1 ptr C.0.m) clobber(true 1 2); d.0@8: ptr D.0.m}") == "D.0.m,", "after a proc"
+
+  proc same(a, b, why: string) = check bodyDigest(a) == bodyDigest(b), "two digests: " & why
+  proc differ(a, b, why: string) = check bodyDigest(a) != bodyDigest(b), "one digest: " & why
+  same "(proc :f.0.m (mov x.1 y.2) (use x.1))", "(proc :f.0.m (mov x.7 y.9) (use x.7))", "other numbers of temporaries"
+  differ "(mov x.1 y.2) (use x.1)", "(mov x.1 y.2) (use y.2)", "another temporary"
+  differ "(mov x.1 5)", "(mov x.1 6)", "another number"
+  differ "(mov x.1 1.5)", "(mov x.1 2.5)", "another float"
+  differ "(mov x.1 -1.5)", "(mov x.1 -2.5)", "another negative float"
+  differ "(call f.0.m)", "(call g.0.m)", "another global"
+  differ "(call f.0.m)", "(call f.0.k)", "a global of another module"
+  same "(call f.0.Iab.m) (ret)", "(call f.0.Iab.k) (ret)", "the module an instantiation was made in"
+  differ "(call f.0.Iab.m)", "(call f.0.Icd.m)", "another instantiation"
+  differ "(str \"a (b.1\") (mov x.1 1)", "(str \"a (b.2\") (mov x.1 1)", "text that looks like a name"
+  differ "(str \"a\") (use 1)", "(str \"a\") (use 2)", "what comes after a text"
+  differ "(add 1 2)", "(sub 1 2)", "another instruction"
+
+  check isCoroState("f`s0.1.m") and isCoroState("f`s9"), "a state of a coroutine"
+  check not isCoroState("f`s") and not isCoroState("f`sx") and not isCoroState("fs0"), "not a state"
+  check isCoroFrame("`coro.f.0.m") and not isCoroFrame("coro.f.0.m"), "the frame of a coroutine"
+  check liveName("f.0.Iab.m") == "f.0.Iab" and liveName("f.0.m") == "f.0.m", "the name of an instantiation"
+
+  # what is written is read
+  var s = LiveState(enabled: true, bssVaddr: 4096'u64, tlsBlockOff: 1, tlsUsed: 2, tlsEnd: 3, textNext: 8192'u64, dataNext: 5)
+  s.gvars["g"] = LiveVar(off: 6, typ: "i64")
+  s.tvars["t"] = LiveVar(off: 7, typ: "f64")
+  s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u")
+  s.casts["c"] = true
+  s.types["y"] = "object{}"
+  s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
+  s.externs["x"] = 12'u64
+  let path = getCurrentDir() / "nimcache" / "live" / "record.txt"
+  createDir path.parentDir
+  save s, path
+  let r = load(path)
+  check r.enabled and r.patching and r.path == path, "what a loaded record is for"
+  check (r.bssVaddr, r.tlsBlockOff, r.tlsUsed, r.tlsEnd, r.textNext, r.dataNext) == (4096'u64, 1, 2, 3, 8192'u64, 5),
+    "the numbers of the record"
+  check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
+    r.types == s.types and r.enums == s.enums and r.externs == s.externs, "the tables of the record"
 
 proc tAliases() =
   # `State` is a name for the current version of the type. The variable of the
@@ -492,10 +595,12 @@ if n == 20: quit 7"""))
   check x.p.waitForExit == 7, "the program's exit code was lost"
   x.p.close
 
+tRecord()
 tCode()
 tBroken()
 tGlobals()
 tTypes()
+tChangedTypes()
 tAliases()
 tLayout()
 tLayoutSeen()
