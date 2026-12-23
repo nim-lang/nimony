@@ -5,7 +5,7 @@
 
 {.feature: "staticContracts".}
 
-import std/[assertions, tables, stripes, intsets, base64]
+import std/[assertions, tables, stripes, intsets, base64, random]
 
 func tablesRoundTrip(): int {.raises.} =
   var t = initTable[string, int]()
@@ -35,11 +35,20 @@ func intsetsRoundTrip(): int =
   if not s.contains(14): result = result + 1
   if s.containsOrIncl(700): result = result + 1
 
+proc randomRoundTrip(): int =
+  const kinds = [10, 20, 30, 40]
+  var r = initRand(5)
+  var one = [7]
+  shuffle(one)
+  # `rand(max)` states its bounds, so an index computed from it proves
+  result = sample(one) + r.sample(one) + kinds[rand(3)] div 50 + kinds[r.rand(3)] div 50
+
 try:
   assert tablesRoundTrip() == 7 + 100 + 19 + 5 + 1
 except:
   assert false
 assert stripesRoundTrip() == 3 + 5 + 7
 assert intsetsRoundTrip() == 3
+assert randomRoundTrip() == 14
 assert encode("foob") == "Zm9vYg=="
 assert encode([byte 0xFB, 0xFF], safe = true) == "-_8="
