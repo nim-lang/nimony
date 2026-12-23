@@ -138,6 +138,10 @@ proc tTypes() =
   let x = start("types", program("""echo "v1 ", node.val, " ", n""", decl, a))
   x.expect(program("""echo "v2 ", node.val, " ", n""", decl, b), 3, "v1 3 ", "refused: type `")
   x.expect(program("""echo "v3 ", node.val, " ", n""", decl, a), 0, "v3 3 ")
+  # values of a type that is out of use are still there
+  x.expect(program("""echo "v4 ", n"""), 0, "v4 ")
+  x.expect(program("""echo "v5 ", node.val, " ", n""", decl, b), 3, "v4 ", "refused: type `")
+  x.expect(program("""echo "v6 ", node.val, " ", n""", decl, a), 0, "v6 3 ")
   x.stop
 
 proc tAliases() =
@@ -167,6 +171,11 @@ type
   let z = start("aliasdistinct", src("v1", "V1", wrapped, "State(secret).a"))
   z.expect(src("v2", "V2", wrapped, "State(secret).a"), 3, "v1 5 ", "refused: global variable `secret.0.")
   z.stop
+  const pointed = "type\n  Secret = distinct State\n  Node = ref object\n    secret: nil ptr Secret\n" &
+                  "var node = Node(secret: nil)\n"
+  let w = start("aliasdistinctptr", src("v1", "V1", pointed, "node.secret == nil"))
+  w.expect(src("v2", "V2", pointed, "node.secret == nil"), 3, "v1 true ", "refused: ", "ptr V1.0.", "ptr V2.0.")
+  w.stop
 
 proc tEnums() =
   proc mode(values: string): string = "type Mode = enum " & values & "\n"
@@ -195,6 +204,28 @@ proc tWaiting() =
   # back to what it executes
   let (_, b) = x.reload(program("""echo "v3 ", n"""))
   check "changed: main.0." in b and waiting notin b, b
+  x.stop
+
+proc tSignature() =
+  # `main` never returns, so it goes on calling `step` the way it was compiled to.
+  let x = start("signature", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", k, " ", n""", main = "step(41)").replace("proc step()", "proc step(k: int)"),
+           0, "v1 ", "proc `step.0.", "changed its signature")
+  x.stop
+
+proc tOutOfUse() =
+  # `main` still runs the old code: when the `step` it calls is back in the source,
+  # it is the new one that has to run.
+  let x = start("outofuse", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", n""").replace("step()", "other()"), 0, "v1 ", "NOT in effect yet: `main.0.")
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
+  x.stop
+
+proc tNoRoom() =
+  let x = start("noroom", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", big[1], " ", n""", "var big: array[100_000_000, int]\n"), 3, "v1 ",
+           "refused: the memory reserved for new code and globals is used up")
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
   x.stop
 
 proc tInlined() =
@@ -264,7 +295,7 @@ except: quit 8
 proc tSuspended() =
   # A task is suspended nearly all the time. Whatever is reloaded meanwhile, it
   # goes through the stages of the version it was started in.
-  proc src(v, stages: string): string =
+  proc src(v, stages: string; main = "step()"): string =
     program("tick()\necho \"" & v & " \", last, \" \", n", """
 var trace = ""
 var last = "none"
@@ -293,7 +324,7 @@ proc tick() {.noinline.} =
       let c = parkedAt
       if c.fn == nil: run delay(task())
       else: run c
-""")
+""", main = main)
   const one = "mark \"a\"\nrest()\nmark \"b\"\nrest()\nmark \"c\"\nrest()\nmark \"d\""
   let x = start("suspended", src("v1", one))
   proc settles(want: string) =
@@ -317,6 +348,21 @@ proc tick() {.noinline.} =
     let got = line.split(' ')[1]
     check got in ["none", "abcd", "xabcd", "yabcd"], "a task went through " & got
   x.stop
+  # `main` never returns and makes the frame of `task` itself, in the size it was
+  # compiled with, so it must not reach a version that needs a bigger one.
+  proc direct(v, stages: string): string =
+    src(v, stages, "step()\n{.cast(assumeSync).}:\n  if parkedAt.fn == nil: run delay(task())\n  else: run parkedAt").
+      replace("tick()\n", "discard\n")
+  let y = start("suspendedcaller", direct("v1", "mark \"a\"\nrest()\nmark \"b\""))
+  for _ in 0 ..< 50:
+    if " ab " in y.nextLine: break
+  let (c4, a4) = y.reload(direct("v2", "var k = default(array[1000, int])\nk[1] = 1\nrest()\n" &
+                                       "if k[1] == 1: mark \"y\"\nrest()\nmark \"z\""))
+  check c4 == 0, a4
+  for _ in 0 ..< 20:
+    let got = y.nextLine
+    check got.startsWith("v2 ab "), "expected: v2 ab \ngot: " & got
+  y.stop
 
 proc tExit() =
   let x = start("exit", program("""
@@ -332,6 +378,9 @@ tTypes()
 tAliases()
 tEnums()
 tWaiting()
+tSignature()
+tOutOfUse()
+tNoRoom()
 tInlined()
 tThreads()
 tThreadLocals()
