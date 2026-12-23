@@ -73,7 +73,7 @@ proc compatToOpenArrayTypevars(): (SymId, SymId) =
   ## Return the SymIds of `toOpenArray.0[I, T]`'s typevars in declaration
   ## order. Mirrors `openarrays.nim`'s `converter toOpenArray*[I, T]…`.
   result = (SymId(0), SymId(0))
-  let origin = pool.symId("toOpenArray.0." & SystemModuleSuffix)
+  let origin = toOpenArraySym()
   let res = tryLoadSym(origin)
   if res.status == LacksNothing:
     let routine = asRoutine(res.decl)
@@ -164,10 +164,7 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
     for i in endPos ..< m.args.len:
       trailing.add m.args[i]
     # Move the flat varargs args out of `m.args` into a `(stmts …)` scratch
-    # wrapper so an iterator over them terminates at the closing `)` rather
-    # than walking off the end. (Without the wrapper, `hasMore` — which only
-    # checks `kind != ParRi` outside `virtualParRi` — would read past
-    # buffer end into undefined memory.)
+    # wrapper, so that an empty slot has a valid cursor too.
     var flat = createTokenBuf(max(8, endPos - start + 2))
     flat.addParLe(StmtsS, info)
     for i in start ..< endPos:
@@ -177,28 +174,14 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
     flat.addParRi()
     m.args.shrink start
 
-    var argCursor = beginRead(flat)
-    var argTrees: seq[TokenBuf] = @[]
-    loopInto argCursor:
-      var ab = createTokenBuf(8)
-      takeTree ab, argCursor
-      argTrees.add ab
-    let n = argTrees.len
-
-    var rangeBuf = createTokenBuf(8)
-    rangeBuf.addParLe(RangetypeT, info)
-    rangeBuf.addSubtree c.types.intType
-    rangeBuf.addIntLit(0, info)
-    rangeBuf.addIntLit(n - 1, info)
-    rangeBuf.addParRi()
-    let rangeType = typeToCursor(c, rangeBuf, 0)
+    let rangeType = indexRangeType(c, m.varargsCount, info)
 
     var elemBuf = createTokenBuf(8)
     elemBuf.addSubtree elemType
     let elemTypeC = typeToCursor(c, elemBuf, 0)
 
     let (iSym, tSym) = compatToOpenArrayTypevars()
-    let origin = pool.symId("toOpenArray.0." & SystemModuleSuffix)
+    let origin = toOpenArraySym()
     var inferred = initTable[SymId, Cursor]()
     inferred[iSym] = rangeType
     inferred[tSym] = elemTypeC
@@ -207,17 +190,8 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
     typeArgs.addSubtree elemTypeC
     let inst = c.requestRoutineInstance(origin, typeArgs, inferred, info)
 
-    m.args.addParLe(HcallX, info)
-    m.args.addSymUse(inst.targetSym, info)
-    m.args.addParLe(AconstrX, info)
-    m.args.addParLe(ArrayT, info)
-    m.args.addSubtree elemTypeC
-    m.args.addSubtree rangeType
-    m.args.addParRi()
-    for ab in argTrees:
-      m.args.add ab
-    m.args.addParRi()
-    m.args.addParRi()
+    addOpenArrayBundle m.args, inst.targetSym, elemTypeC, rangeType,
+                       sub(beginRead(flat)), m.varargsCount, info
 
     if trailing.len > 0:
       m.args.add trailing
