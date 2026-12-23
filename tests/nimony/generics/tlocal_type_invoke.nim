@@ -140,3 +140,17 @@ sizeofBox(1'i64)
 sizeofBox(1'i8)
 recursiveRef(1)
 recursiveRef("s")
+
+echo objField(1), objField("s")
+echo refField(1), refField("s")
+echo blockField(1), blockField("s")
+echo localGenericField(1), localGenericField("s")
+echo inheritedField(1), inheritedField("s")
+echo localProcField(1), localProcField("s")
+for x in iterField(1): echo x
+for x in iterField("s"): echo x
+echo tmplField(11)
+echo elemField(1), elemField("s")
+echo noTypevarField(1), noTypevarField("s")
+proc expandsTmpl[T](x: T): int = tmplField(15)
+echo expandsTmpl(1)
