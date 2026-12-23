@@ -2243,10 +2243,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
-    # NUL-terminated: a literal's address alone does not say whether the callee reads
-    # it as a `cstring` or as a length-carrying `string` payload. See the x86-64 twin.
-    g.rodata.add (nm, strVal(c) & '\0')
+    let nm = g.strLitBlob(strVal(c))
     if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
     g.emAdr(dest.r, nm)
   of TagLit:

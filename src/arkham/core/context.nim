@@ -567,6 +567,18 @@ proc lengSym*(g: CodeGen; name: string): SymId {.inline.} =
   ## `programs.lengSym` on the emitter's own program — see there.
   g.prog.lengSym(name)
 
+proc strLitBlob*(g: var CodeGen; s: string): SymId =
+  ## The label of a new `rodata` blob holding the string literal `s`.
+  ##
+  ## The blob is NUL-TERMINATED. A Leng string literal is a bare address, and
+  ## nothing downstream says whether the reader takes it as a `cstring`
+  ## (`nimGetProcAddr("WriteFile")`, `nimLoadLibrary("kernel32")`) or as the payload
+  ## of a length-carrying `string` — so the terminator the C backend gets for free
+  ## from its C literal has to be here. It is invisible to the length-carrying use,
+  ## whose size travels separately.
+  result = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
+  g.rodata.add (result, s & '\0')
+
 proc spelling*(g: CodeGen; sym: SymId): string {.inline.} =
   ## `programs.spelling` on the emitter's own program — the ONE way an emitter
   ## turns an id back into text, for a diagnostic or for a name built out of one.

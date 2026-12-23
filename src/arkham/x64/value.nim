@@ -854,14 +854,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
-    # The blob is NUL-TERMINATED. A Leng string literal reaches a call as a bare
-    # address, and nothing downstream says whether the callee reads it as a `cstring`
-    # (`nimGetProcAddr("WriteFile")`, `nimLoadLibrary("kernel32")`) or as the payload of
-    # a length-carrying `string` — so the terminator the C backend gets for free from
-    # its C literal has to be here. It is invisible to the length-carrying use, whose
-    # size travels separately.
-    g.rodata.add (nm, strVal(c) & '\0')
+    let nm = g.strLitBlob(strVal(c))
     if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
     g.ab.tree LeaX64: (g.emReg dest.r; g.ab.sym nm)
   of TagLit:
