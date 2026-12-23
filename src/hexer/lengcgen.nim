@@ -1542,7 +1542,8 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   let destType = n
   trType(c, dest, n)
   let srcType = getType(c.typeCache, n)
-  if destType.typeKind == CstringT and isStringType(srcType):
+  var isDistinct = false
+  if skipDistinct(destType, isDistinct).typeKind == CstringT and isStringType(srcType):
     var lit = n
     if lit.exprKind == SufX: inc lit
     lit = skipConstString(lit)
