@@ -181,9 +181,6 @@ const
     # Its directory builds the page allocator on libc's malloc/free (see its
     # nimony.args), which the libc-free static executable has no way to bind.
     "tests/nimony/allocpagesmalloc/tallocpagesmalloc",
-    # Its directory builds with `-d:useLibc`, which links libc through the
-    # system linker; the native build segfaults at startup.
-    "tests/nimony/timeslibc/ttimeslibc",
     # A C function through an inline `importc` that `usesCBackend` cannot see:
     # the pragma is in its imported `deps/minlineimportc`.
     "tests/nimony/ffi/tinlineimportc"
