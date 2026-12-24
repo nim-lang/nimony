@@ -5059,13 +5059,8 @@ proc locationIsComputed(c: var FirContext; n: Cursor): bool =
     case n.exprKind
     of DerefX, DdotX, PatX, AtX, CallKinds:
       result = true
-    of DotX, TupatX, ArratX, HaddrX, HderefX:
-      result = locationIsComputed(c, n.childCursor)
-    of ConvKinds, BaseobjX:
-      var r = n
-      inc r
-      skip r # type
-      result = locationIsComputed(c, r)
+    of DotX, TupatX, ArratX, HaddrX, HderefX, ConvKinds, BaseobjX:
+      result = locationIsComputed(c, locInner(c, n, follow = false))
     else:
       discard
 
