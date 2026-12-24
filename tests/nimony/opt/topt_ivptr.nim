@@ -101,3 +101,15 @@ proc wrapping =
   echo leWrap(base, low(int), 5)
 
 wrapping()
+
+# The loop test reads `a[i]` after the increment, so after the pointer's step
+# too: `result` is the index of the zero, not of the element before it.
+proc findZero(a: ptr UncheckedArray[int32]): int {.noinline.} =
+  result = 0
+  while a[result] != 0'i32: inc result
+
+proc marker =
+  var a = [3'i32, 1, 2, 0, 9, 0]
+  echo findZero(cast[ptr UncheckedArray[int32]](addr a[0]))
+
+marker()
