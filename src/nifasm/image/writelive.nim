@@ -16,11 +16,12 @@
 ##
 ##   w  vaddr  hex         write these bytes
 ##   j  old  new  name     make the proc at `old` jump to `new`
-##   v  old  size  digest  newdigest  name  uses
+##   v  old  size  digest  newdigest  name  uses  passive
 ##                         the version of a proc this patch supersedes; a call in
 ##                         progress runs on in the `size` bytes at `old` and may still
 ##                         see what `uses` says (`core/liveuses`). Without a
-##                         `newdigest` the program no longer has such a proc
+##                         `newdigest` the program no longer has such a proc.
+##                         `passive`: the `.passive` proc it is a state of, if any
 ##   m  old  size  new  from:to:bytes,…  name
 ##                         copy these parts of the `size` bytes of a global at `old` to
 ##                         `new`, provided that nobody uses the old place any more
@@ -200,6 +201,9 @@ proc compareTypes(old, new: LiveState; changed, problems: var seq[string]) =
                    difference(old.types.getOrQuit(name), new.types.getOrQuit(name)) &
                    ". The program can have a `ref` to it"
 
+proc passiveOf(name: string): string =
+  if isCoroState(name): coroOf(name) else: ""
+
 proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, int];
                      codeVaddr: uint64; writes: seq[LiveBytes];
                      imports: seq[(uint64, string)] = @[]) {.canRaise.} =
@@ -224,7 +228,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, t in new.types:
     if isCoroFrame(name) and old.types.hasKey(name) and old.types.getOrQuit(name) != t:
       newFrames.add name
-      passive[name.substr(0, name.find('`') - 1)] = true
+      passive[coroOf(name)] = true
   for name, values in new.enums:
     # More values are fine; the ones that may be stored have to stay what they are.
     if old.enums.hasKey(name):
@@ -242,9 +246,9 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if old.procs.hasKey(name):
       let was = old.procs.getOrQuit(name)
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t" &
-                   p.body & "\t" & name & "\t" & was.uses
+                   p.body & "\t" & name & "\t" & was.uses & "\t" & passiveOf(name)
       var keepsOld = isCoroState(name)
-      if keepsOld and was.body != p.body: passive[name.substr(0, name.find('`') - 1)] = true
+      if keepsOld and was.body != p.body: passive[coroOf(name)] = true
       for f in newFrames:
         if p.sig.find(f) >= 0: keepsOld = true
       if keepsOld: discard "called only by code of its own generation"
@@ -256,7 +260,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, was in old.procs:
     if not new.procs.hasKey(name):
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t\t" & name &
-                   "\t" & was.uses
+                   "\t" & was.uses & "\t" & passiveOf(name)
   for m in old.moves:
     var parts = ""
     for (src, dest, size) in m.parts:

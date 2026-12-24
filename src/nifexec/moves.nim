@@ -22,6 +22,7 @@ type
     ## A superseded version of a proc.
     start*, stop*: uint64
     digest*, name*: string
+    passive*: string          ## the `.passive` proc it is a state of, "": of none
     uses*: string             ## where it still sees what
     next*: uint64             ## the version that callers of this one get; 0: this one
     generation*: int
@@ -62,9 +63,14 @@ proc find(c: Checker; address: uint64): int =
     else: hi = mid
   if lo > 0 and address < c.code[lo-1].stop: lo - 1 else: -1
 
-proc sees(c: var Checker; i: int; at: int): string =
-  ## What is in the way when the proc `i` goes on from `at`, "" if nothing.
-  result = ""
+proc shown*(c: OldCode): string =
+  ## What to call it when talking to the user, whose source has no states.
+  if c.passive.len > 0: c.passive else: c.name
+
+proc sees(c: var Checker; i: int; at: int): tuple[user: int, what: string] =
+  ## What is in the way when the proc `i` goes on from `at`, "" if nothing, and
+  ## who uses it: `i` or a proc that gets called from there.
+  result = (i, "")
   let bar = c.code[i].uses.find('|')
   if bar < 0: return
   var start = at
@@ -78,7 +84,7 @@ proc sees(c: var Checker; i: int; at: int): string =
     if colon <= 0 or parseInt(part.substr(0, colon - 1)) <= start: continue
     let name = part.substr(colon + 1)
     if c.gone.hasKey(name):
-      return "`" & c.code[i].name & "` is being executed and goes on to use `" & name & "`"
+      return (i, name)
     # A call lands in new code, unless there is none that could take it.
     var callee = c.names.getOrDefault((c.code[i].generation, name))
     while callee != 0:
@@ -88,8 +94,23 @@ proc sees(c: var Checker; i: int; at: int): string =
       else:
         if not c.visited.hasKeyOrPut(c.code[k].start, true):
           result = sees(c, k, -1)
-          if result.len > 0: return
+          if result.what.len > 0: return
         break
+
+proc waits(c: Checker; i: int; address: uint64): bool =
+  ## The address of a closure or a suspended call is the start of a proc. It goes on
+  ## in old code if there is no newer version to take it.
+  address == c.code[i].start and c.code[i].next == 0
+
+proc whenResumed(c: var Checker; i: int): string =
+  ## What is in the way because the proc `i` waits to be run.
+  let (user, what) = sees(c, i, -1)
+  if what.len == 0: return ""
+  result = (if c.code[i].passive.len > 0:
+              "a suspended call of `" & c.code[i].passive & "` can still go on in its old version"
+            else: "`" & c.code[i].name & "` can still be called in its old version")
+  if user != i: result.add ", which gets to `" & shown(c.code[user]) & "`"
+  result.add ", which uses `" & what & "`"
 
 proc onStack*(c: var Checker; words: seq[uint64]): string =
   ## `words`: the registers and the stacks. "" if a global can move as far as they
@@ -103,7 +124,11 @@ proc onStack*(c: var Checker; words: seq[uint64]): string =
         return "a proc that is being executed holds a pointer to `" & m.name & "`"
     let i = find(c, w)
     if i >= 0:
-      result = sees(c, i, int(w - c.code[i].start))
+      if c.code[i].passive.len > 0 and waits(c, i, w): result = whenResumed(c, i)
+      else:
+        let (user, what) = sees(c, i, int(w - c.code[i].start))
+        if what.len > 0:
+          result = "`" & shown(c.code[user]) & "` is being executed and goes on to use `" & what & "`"
       if result.len > 0: return
 
 proc inMemory*(c: var Checker; words: openArray[uint64]): string =
@@ -115,8 +140,6 @@ proc inMemory*(c: var Checker; words: openArray[uint64]): string =
       if w >= m.old and w < m.old + uint64(m.size):
         return "there is a pointer to `" & m.name & "` in memory"
     let i = find(c, w)
-    if i >= 0 and w == c.code[i].start and c.code[i].next == 0:
-      # A closure or a suspended call that will go on in old code.
-      result = sees(c, i, -1)
-      if result.len > 0:
-        return "`" & c.code[i].name & "` can still be called in its old version, and " & result
+    if i >= 0 and waits(c, i, w):
+      result = whenResumed(c, i)
+      if result.len > 0: return

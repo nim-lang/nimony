@@ -65,7 +65,11 @@ The program is stopped while its memory is read, which takes longer the more it 
   names the changed procs that still execute an old version. The same goes for a
   proc that was inlined into such a loop, which `--opt:none` prevents.
 - A call of a `.passive` proc that is suspended finishes in the version it was
-  started in, with the frame of that version, so locals may come and go.
+  started in, with the frame of that version, so locals may come and go. That
+  includes one that is queued in the thread pool or waits for the I/O ring. A type
+  that such a call uses cannot change as long as its address is found in memory, and
+  that can be long after it has finished, as memory that is out of use is searched,
+  too. Give the changed type a new name instead: then the old calls keep the old type.
 - There are 4 KB for new thread-local variables. On Linux an initial value other
   than zero is only seen by the main thread, as in any native program; on macOS a
   new one always starts zeroed, and `reload` says so if that matters.

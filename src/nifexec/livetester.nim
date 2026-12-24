@@ -248,6 +248,7 @@ proc tRecord() =
 
   check isCoroState("f`s0.1.m") and isCoroState("f`s9"), "a state of a coroutine"
   check not isCoroState("f`s") and not isCoroState("f`sx") and not isCoroState("fs0"), "not a state"
+  check coroOf("f`s0.1.m") == "f" and coroOf("f`coro.0.m") == "f", "the proc of a state and of a frame"
   check isCoroFrame("`coro.f.0.m") and not isCoroFrame("coro.f.0.m"), "the frame of a coroutine"
   check liveName("f.0.Iab.m") == "f.0.Iab" and liveName("f.0.m") == "f.0.m", "the name of an instantiation"
 
@@ -324,8 +325,24 @@ proc tMoves() =
   for w in [0, 499, 508, 4999, 5016, 8000]:
     check onStack(k, @[uint64(w)]) == "" and inMemory(k, [uint64(w)]) == "", "not a pointer to a global: " & $w
   k = checker(code(1000, "f", "|0:g"), code(1200, "h", "|60:g", next = 9000))
-  check inMemory(k, [1000'u64]) == "`f` can still be called in its old version, and `f` " & inUse & "`g`", "a closure"
+  const old = "`f` can still be called in its old version, which "
+  check inMemory(k, [1000'u64]) == old & "uses `g`", "a closure"
   check inMemory(k, [999'u64, 1001, 1200]) == "", "no closure of the old version"
+  k = checker(f, code(1200, "h", "|0:g"))
+  check inMemory(k, [1000'u64]) == old & "gets to `h`, which uses `g`", "a closure and a callee"
+
+  # a state of a `.passive` proc: the call is suspended there, or it runs
+  proc state(start: int; uses: string): OldCode =
+    result = code(start, "p`s1.0.m", uses)
+    result.passive = "p"
+  const suspended = "a suspended call of `p` can still go on in its old version, which "
+  k = checker(state(1000, "|60:g"))
+  check inMemory(k, [1000'u64]) == suspended & "uses `g`", "a suspended call"
+  check onStack(k, @[1000'u64]) == suspended & "uses `g`", "a suspended call on its way"
+  check onStack(k, @[1001'u64]) == "`p` " & inUse & "`g`", "a state that runs"
+  check inMemory(k, [1001'u64]) == "", "no suspended call"
+  k = checker(state(1000, "|60:h"), code(1200, "h", "|0:g"))
+  check inMemory(k, [1000'u64]) == suspended & "gets to `h`, which uses `g`", "a suspended call and a callee"
 
 proc record(x: Live): LiveState =
   load(x.base & ".live.state")
@@ -1066,6 +1083,7 @@ proc tick() {.noinline.} =
   settles " abcd "
   let (c1, a1) = x.reload(src("v2", "mark \"x\"\nrest()\n" & one))
   check c1 == 0 and "suspended now finish in the old version" in a1, a1
+  check "changed: task\n" in a1 and "`s" notin a1 and "NOT in effect yet: `task`" notin a1, a1
   settles " xabcd "
   # another frame: a local that lives across a suspension
   let (c2, a2) = x.reload(src("v3", "var k = \"y\"\nrest()\nmark k\n" & one))

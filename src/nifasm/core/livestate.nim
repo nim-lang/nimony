@@ -116,6 +116,10 @@ proc isCoroState*(procName: string): bool =
   let i = procName.find("`s")
   result = i >= 0 and i + 2 < procName.len and procName[i+2] in {'0'..'9'}
 
+proc coroOf*(name: string): string =
+  ## What the source calls the proc that a frame or a state belongs to.
+  name.substr(0, name.find('`') - 1)
+
 proc render*(t: Type; res: var string) =
   ## `t` as text, structurally, stopping at NAMED pointees: those are compared
   ## on their own (`LiveState.types`), which also ends every recursion. No

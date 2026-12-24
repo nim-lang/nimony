@@ -71,14 +71,16 @@ proc stillRunning(c: Child; s: Session): seq[string] =
   ## returns goes on as it was; the user has to hear about that instead of a
   ## plain "applied". Every word of a stack that points into old code counts as a
   ## return address: a stale one can cause a needless note, never hide a needed
-  ## one.
+  ## one. The start of a state is a suspended call on its way through the scheduler
+  ## instead, and nifasm has a note about those.
   result = @[]
   let words = codeAddresses(c)
   for o in s.old:
-    if o.digest != s.current.getOrDefault(o.name, o.digest) and o.name notin result:
+    if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result:
+      let first = if o.passive.len > 0: o.start + 1 else: o.start
       for w in words:
-        if w >= o.start and w < o.stop:
-          result.add o.name
+        if w >= first and w < o.stop:
+          result.add shown(o)
           break
 
 proc readPatch(s: Session): Patch =
@@ -95,7 +97,8 @@ proc readPatch(s: Session): Patch =
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
       result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
-                             name: f[5], uses: f[6], generation: s.generation)
+                             name: f[5], uses: f[6], passive: f[7],
+                             generation: s.generation)
       result.current.add f[4]
     of "m":
       var m = Move(old: uint64(parseBiggestUInt(f[1])), size: parseInt(f[2]),
@@ -185,7 +188,7 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[stri
       s.old.add o
     if p.current[i].len == 0: continue             # the program has no such proc now
     s.current[o.name] = p.current[i]
-    if o.digest != p.current[i]: result.changed.add o.name
+    if o.digest != p.current[i] and shown(o) notin result.changed: result.changed.add shown(o)
   inc s.generation
   redirect c, p.jumps
   result.waiting = stillRunning(c, s)
