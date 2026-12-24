@@ -1272,9 +1272,12 @@ proc genCtorInto(g: var WebGen; destOff: int; c: Cursor) =
     let ty = t
     skip t                                   # the constructed type
     let rt = resolveType(g.prog, ty)
-    if rt.kind != TagLit or rt.typeKind notin {ObjectT, ArrayT, FlexarrayT}:
+    if rt.kind != TagLit or rt.typeKind notin {ObjectT, UnionT, ArrayT, FlexarrayT}:
       err g, "constructor of a non-aggregate type"
     g.outp.openTree Seq
+    if rt.typeKind == UnionT:
+      # Only the active member is named, and it may be smaller than the union.
+      zeroSlot(g, destOff, byteSize(g, ty))
     var elemOff = 0
     var isFirst = true
     while t.hasMore:
@@ -1282,7 +1285,7 @@ proc genCtorInto(g: var WebGen; destOff: int; c: Cursor) =
       var off = 0
       var vt: Cursor = default(Cursor)
       var header = false
-      if rt.typeKind != ObjectT:
+      if rt.typeKind in {ArrayT, FlexarrayT}:
         val = t
         let et = elemTypeOf(g, ty)
         off = destOff + elemOff
