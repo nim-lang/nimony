@@ -188,8 +188,11 @@ proc iouringPoll(timeoutMs: int): bool {.nimcall.} =
   # draining, and remaining deferred entries are picked up next iteration.
   let lane = ioLane()
   flushCancels(lane)
+  # An op takes at most one SQE, so no more ops than there are SQEs: none has to
+  # be put back.
+  let freeSqes = sqEntries - int(localQueues[lane].sqReady)
   var buf {.noinit.}: array[DrainBatch, OpContext]
-  var n = gOpQueues[lane].tryBulkDequeue(DrainBatch, buf)
+  var n = gOpQueues[lane].tryBulkDequeue(min(DrainBatch, freeSqes), buf)
   if n > 0:
     for i in 0..<n:
       if buf[i].kind == opTimeout:
@@ -240,12 +243,7 @@ proc iouringPoll(timeoutMs: int): bool {.nimcall.} =
       except ErrorCode:
         sqe = nil
       if sqe == nil:
-        # Ops buf[i..<n] were dequeued but never got an SQE; put them back so
-        # the next poll picks them up instead of losing them forever.
-        gSlots[lane].freeSlot(s)
-        for k in i..<n:
-          discard gOpQueues[lane].tryEnqueue(buf[k], MaxOpQueue)
-        break
+        quit "fatal: bug: no SQE left for a dequeued op"
       armDeadline(lane, s)
       sqe.userData = s.toPointer
       # Fill from the slot's copy, never from `buf`: an accept SQE stores
