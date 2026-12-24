@@ -1,1 +1,2 @@
 tests/nimony/errmsgs/tinheritfinal.nim(4, 17) Error: cannot inherit from type: F
+tests/nimony/errmsgs/tinheritfinal.nim(9, 17) Error: acyclic pragma is only allowed on object types
