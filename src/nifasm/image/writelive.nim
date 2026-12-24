@@ -107,6 +107,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                              else: a.tlsOffset)
   var aliases = initHashSet[string]()
   collectDecls(a, result, aliases)
+  var digester = Digester()
   var sizes = initTable[string, int]()
   for p in a.unwind: sizes[liveName(p.name)] = p.stop - p.start
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
@@ -126,7 +127,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
       if labelPos.hasKey(sym.offset):
         result.procs[name] = LiveProc(vaddr: codeVaddr + uint64(labelPos.getOrQuit(sym.offset)),
                                       size: sizes.getOrDefault(name),
-                                      body: bodyDigest(toString(symDecl(a, sym), 0, false)),
+                                      body: bodyDigest(digester, symDecl(a, sym)),
                                       sig: rendered(sym.typ),
                                       uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)))
     else: discard

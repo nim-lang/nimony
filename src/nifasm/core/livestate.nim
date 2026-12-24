@@ -19,7 +19,7 @@
 ## and the runner, so it is plain tab-separated text.
 
 import std / [tables, strutils, hashes, syncio]
-import "../../lib" / symparser
+import "../../lib" / [symparser, nifcore]
 import sem
 
 type
@@ -273,39 +273,57 @@ proc pointees*(typ: string; res: var OrderedTable[string, bool]) =
       res[typ.substr(start, i - 1)] = true
     else: inc i
 
-proc bodyDigest*(decl: string): string =
-  ## A digest of a proc's asm-NIF text that is the same for the same code.
+type
+  Digester* = object
+    ## What needs to be found out only once per name and per tag. All decls it is used
+    ## for share one pool of names and one of tags. A name with one dot is a proc's own.
+    names: Table[SymId, tuple[own: bool, h: Hash]]
+    tags: Table[int, Hash]
+    own: Table[SymId, int]      ## the own names of the proc at hand
+
+proc mix(d: var Digester; n: Cursor; h: var Hash) =
+  h = h !& hash(ord(n.kind))
+  case n.kind
+  of TagLit:
+    let t = int(n.cursorTagId)
+    if not d.tags.hasKey(t): d.tags[t] = hash(n.tags.tagName(n.cursorTagId))
+    h = h !& d.tags.getOrDefault(t)
+    var k = n
+    k.into:
+      while k.hasMore:
+        mix d, k, h
+        skip k
+    h = h !& hash(ord(ParRi))
+  of Symbol, SymbolDef:
+    let id = symId(n)
+    if not d.names.hasKey(id):
+      let s = symName(n)
+      d.names[id] = (count(s, '.') == 1, hash(liveName(s)))
+    let name = d.names.getOrDefault(id)
+    if name.own:
+      let next = d.own.len
+      h = h !& hash(d.own.mgetOrPut(id, next))
+    else: h = h !& name.h
+  of IntLit: h = h !& hash(intVal(n))
+  of UIntLit: h = h !& hash(uintVal(n))
+  of FloatLit:
+    # cast: a conversion has no way to tell -0.0 from 0.0, and hash(float) does not either
+    h = h !& hash(cast[uint64](floatVal(n)))
+  of CharLit: h = h !& hash(charLit(n))
+  of StrLit, Ident: h = h !& hash(strVal(n))
+  of DotToken: discard "its kind is all there is"
+  of ExtendedSuffix, LineInfoLit, UnknownToken, EofToken, ParLe, ParRi:
+    quit "nifasm: unexpected token in a proc: " & $n.kind
+
+proc bodyDigest*(d: var Digester; decl: Cursor): string =
+  ## A digest of a proc's asm-NIF that is the same for the same code.
   ## Temporaries and labels are numbered module-wide, so an edit elsewhere in the
   ## module renumbers them: a proc's own names (one dot; a global's has two) are
   ## replaced by the order they first appear in. For instantiations (three dots)
   ## see `liveName`.
-  var own = initTable[string, int]()
+  d.own.clear
   var h: Hash = 0
-  var i = 0
-  while i < decl.len:
-    let start = i
-    if decl[i] == '"':
-      inc i
-      while i < decl.len and decl[i] != '"': inc i
-      inc i
-    elif decl[i] in {'(', ')', ' ', '\n', ':'}:
-      inc i
-    else:
-      var dots = 0
-      var lastDot = i
-      while i < decl.len and decl[i] notin {'(', ')', ' ', '\n', '"'}:
-        if decl[i] == '.':
-          inc dots
-          lastDot = i
-        inc i
-      if dots == 1 and decl[start] notin {'0'..'9', '-', '+', '.'}:
-        let next = own.len
-        h = h !& hash(own.mgetOrPut(decl.substr(start, i-1), next))
-        continue
-      if dots == 3:
-        h = h !& hash(decl.substr(start, lastDot - 1))
-        continue
-    h = h !& hash(decl.substr(start, i-1))
+  mix d, decl, h
   result = $(!$h)
 
 proc save*(s: LiveState; path: string) =

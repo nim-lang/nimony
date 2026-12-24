@@ -12,6 +12,7 @@
 
 import std / [os, osproc, strutils, syncio, streams, tables, algorithm]
 import ".." / nifasm / core / livestate
+import ".." / lib / [nifcore, nifcoreparse]
 import moves
 
 type
@@ -221,19 +222,28 @@ proc tRecord() =
   check held("object{f.0@0: proc(r1 ptr A.0.m; r2 proc(r1 ptr B.0.m) result() clobber(true)) " &
              "result(r1 ptr C.0.m) clobber(true 1 2); d.0@8: ptr D.0.m}") == "D.0.m,", "after a proc"
 
-  proc same(a, b, why: string) = check bodyDigest(a) == bodyDigest(b), "two digests: " & why
-  proc differ(a, b, why: string) = check bodyDigest(a) != bodyDigest(b), "one digest: " & why
+  # one digester for all of them, as in nifasm: what it remembers must not matter
+  var digester = Digester()
+  let (names, tags) = (newPool(), newTagPool())
+  proc digest(code: string): string =
+    var buf = parseFromBuffer("(stmts " & code & ")", "m", sharedPool = names, sharedTags = tags)
+    result = bodyDigest(digester, beginRead(buf))
+  proc same(a, b, why: string) = check digest(a) == digest(b), "two digests: " & why
+  proc differ(a, b, why: string) = check digest(a) != digest(b), "one digest: " & why
   same "(proc :f.0.m (mov x.1 y.2) (use x.1))", "(proc :f.0.m (mov x.7 y.9) (use x.7))", "other numbers of temporaries"
   differ "(mov x.1 y.2) (use x.1)", "(mov x.1 y.2) (use y.2)", "another temporary"
   differ "(mov x.1 5)", "(mov x.1 6)", "another number"
   differ "(mov x.1 1.5)", "(mov x.1 2.5)", "another float"
   differ "(mov x.1 -1.5)", "(mov x.1 -2.5)", "another negative float"
+  differ "(mov x.1 0.0)", "(mov x.1 -0.0)", "the sign of zero"
+  differ "(mov x.1 5)", "(mov x.1 5u)", "a number without a sign"
   differ "(call f.0.m)", "(call g.0.m)", "another global"
   differ "(call f.0.m)", "(call f.0.k)", "a global of another module"
   same "(call f.0.Iab.m) (ret)", "(call f.0.Iab.k) (ret)", "the module an instantiation was made in"
   differ "(call f.0.Iab.m)", "(call f.0.Icd.m)", "another instantiation"
   differ "(str \"a (b.1\") (mov x.1 1)", "(str \"a (b.2\") (mov x.1 1)", "text that looks like a name"
   differ "(str \"a\") (use 1)", "(str \"a\") (use 2)", "what comes after a text"
+  differ "(a (b 1) 2)", "(a (b 1 2))", "where a tree ends"
   differ "(add 1 2)", "(sub 1 2)", "another instruction"
 
   check isCoroState("f`s0.1.m") and isCoroState("f`s9"), "a state of a coroutine"
