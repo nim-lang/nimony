@@ -3805,7 +3805,9 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     let ta = g.takeMemTmp("a memory compare")
     let tb = g.takeMemTmp("a memory compare")
     let done = g.freshLabel()
-    if scalar and n <= slot.size:
+    if n == 0:
+      g.movImm(ta, 0)                           # no byte differs
+    elif scalar and n <= slot.size:
       for (t, v) in [(ta, l0), (tb, l1)]:
         if slot.isFloat:
           var fv = Location(kind: Undef, typ: slot)
@@ -3852,7 +3854,6 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
       g.memAddrInto(l0, pa)
       let pb = g.takeBridge(addrSlot(), avoid = pa)
       g.memAddrInto(l1, pb)
-      if n == 0: g.movImm(ta, 0)
       for i in 0 ..< n:
         g.ab.tree MovA64: (g.emReg ta; g.emByteAtImm(pa, i))
         g.ab.tree MovA64: (g.emReg tb; g.emByteAtImm(pb, i))
