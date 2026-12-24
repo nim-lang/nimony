@@ -1112,6 +1112,75 @@ proc tick() {.noinline.} =
     check got.startsWith("v2 ab "), "expected: v2 ab \ngot: " & got
   y.stop
 
+proc tPool() =
+  # Tasks of the thread pool that are queued or wait for a timer in the I/O ring: none
+  # may get lost or see values that are not its own.
+  proc src(v, fields, first, step: string): string =
+    program(step & "\necho \"" & v & " \", atomicLoad(wrong), \" \", started - atomicLoad(finished), \" \", n", """
+var started = 0
+var finished = 0
+var wrong = 0
+proc check(ok: bool) =
+  if not ok: discard atomicFetchAdd(wrong, 1)
+proc nap() {.passive.} =
+  var res = 0
+  let c = delay()
+  discard submitTimeout(afterMs(20), c, addr res)
+  suspend()
+proc task(i: int) {.passive.} =
+""" & first.indent(2) & """
+
+  let s = Spot(a: i, b: i + 1)
+  let t = "task " & $i
+  nap()
+  check s.a == i and s.b == i + 1
+  nap()
+  check t == "task " & $i
+  discard atomicFetchAdd(finished, 1)
+""", "type Spot = object\n" & fields.indent(2) & "\n").
+      replace("import std / [syncio, os]", "import std / [syncio, os, atomics, threadpool, ioring]")
+  const
+    fields = "a: int\nb: int"
+    more = "for i in 1..5: submit(delay task(n * 10 + i))\nstarted += 5"
+    pad = "var pad = default(array[100, int])\npad[7] = i\nnap()\ncheck pad[7] == i"
+  let x = start("pool", src("v1", fields, "discard", more))
+  proc settles(want: string) =
+    var seen = ""
+    for _ in 0 ..< 400:
+      seen = x.nextLine
+      if seen.startsWith(want): return
+      if not seen.startsWith("v"): break       # it hangs
+    check false, "expected: " & want & "\ngot: " & seen
+  settles "v1 0 "
+  for i in 2 .. 5:
+    # another frame every time
+    let (c, a) = x.reload(src("v" & $i, fields, (if i mod 2 == 0: pad else: "discard"), more))
+    check c == 0 and "passive proc `task` changed" in a, a
+    settles "v" & $i & " 0 "
+  # there is always a task that has a `Spot`
+  let (c1, a1) = x.reload(src("v6", "c: int\n" & fields, "discard", more))
+  check c1 == 3 and "a suspended call of `task` can still go on in its old version, which uses `Spot.0." in a1, a1
+  # under another name it does not get into the way of the old one
+  let (c2, a2) = x.reload(src("v7", "c: int\n" & fields, "discard", more).replace("Spot", "Place"))
+  check c2 == 0, a2
+  settles "v7 0 "
+  let (c3, a3) = x.reload(src("v8", "c: int\n" & fields, "discard", "discard").replace("Spot", "Place"))
+  check c3 == 0, a3
+  settles "v8 0 0 "        # all of them have finished
+  x.stop
+
+proc tParallelLoop() =
+  # The parts of a `||<` loop are tasks, too, and the loop waits for all of them.
+  proc src(v, body: string): string =
+    program("var part = newSeq[int](500)\nfor i in 0 ||< 500: part[i] = " & body &
+            "\nvar sum = 0\nfor p in part: sum += p\necho \"" & v & " \", sum, \" \", n").
+      replace("import std / [syncio, os]", "import std / [syncio, os, parfor]")
+  let x = start("parallelloop", src("v1", "i"))
+  for i in 1 .. 3:
+    x.expect(src("v2", "i * 2"), 0, "v2 249500 ")
+    x.expect(src("v3", "i"), 0, "v3 124750 ")
+  x.stop
+
 when defined(macosx):
   proc tImports() =
     # A patch may call a proc of the system library the program was not linked with.
@@ -1277,6 +1346,8 @@ tNewborn()
 tThreadLocals()
 when defined(linux): tSignals()
 tSuspended()
+tPool()
+tParallelLoop()
 when defined(macosx): tImports()
 tNoLinking()
 tOptions()
