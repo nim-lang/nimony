@@ -760,7 +760,7 @@ proc unreachableByCallee(c: var Context; exprCur: Cursor): bool =
   for p in paths:
     if not p.known or p.isIndirect: return false
   var roots: seq[SymId] = @[]
-  accessRoots(exprCur, roots, c.m)
+  accessRoots(exprCur, roots)
   result = rootsUnreachableByCallee(c, roots)
 
 proc clearCacheReachable(c: var Context) =

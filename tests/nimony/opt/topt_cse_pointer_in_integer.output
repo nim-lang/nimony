@@ -1,0 +1,16 @@
+viaUint 4
+viaInt 4
+viaArithmetic 4
+viaObject 4
+viaPointerAgain 4
+viaCallResult 4
+viaAddrOfInteger 4
+inLoop 11
+fromField 4
+fromGlobal 4
+fromCallArg 4
+fromCallResult 4
+directStore 4
+directStoreLoaded 4
+directStoreLoop 6
+savedByCallee 4

@@ -11,8 +11,8 @@
 ## body, over **nifcore** cursors. A copy joins may-alias classes when the
 ## transferred value can carry a pointer — including through a field or deref:
 ## after `x.obj = y` with `obj` a pointer, `x.obj.a = 3` mutates `y`, so `x`
-## and `y` must be in the same class. Pointer-free copies (`obj.n = 3`,
-## `outparam.x = intParam`) do not join: those write the dest object without
+## and `y` must be in the same class. Pointer-free copies (`obj.b = true`,
+## `outparam.x = boolParam`) do not join: those write the dest object without
 ## making the source an alias of it. Two memory accesses may-alias iff the
 ## base symbols of their access paths land in the same class.
 ##
@@ -22,13 +22,14 @@
 ## of dropping the whole cache.
 ##
 ## **Type precision.** An assignment only needs to join the two sides when the
-## value it transfers can actually carry a pointer: copying a machine-word scalar
-## (`outparam.x = intParam`) creates no path between the two graphs. So `connect`
-## consults the type navigator (`typenav.getType`) for the transferred value's
-## type and skips the union when that type is pointer-free. This is sound — we
-## only ever skip when *provably* no pointer flows; an unresolved/unknown type is
-## treated conservatively as pointer-bearing, so we still never miss an
-## invalidation (under-merging would). Over-merging the rest only loses CSE.
+## value it transfers can carry a pointer; copying a `bool` creates no path
+## between the two graphs. An integer can carry one: `cast[uint](p)` is still
+## `p` to whoever casts it back. So `connect` consults the type navigator
+## (`typenav.getType`) for the transferred value's type and skips the union for
+## types that hold neither a pointer nor an integer. An unresolved/unknown type
+## counts as pointer-bearing. Over-merging only loses CSE; under-merging misses
+## an invalidation. Known gap: a `float` can carry a pointer's bits too
+## (`cast[float](cast[uint](p))`), and copying one does not join.
 ##
 ## **`cast` vs `conv`.** `(conv)` is a typed conversion of the same value and
 ## is always unwrapped. `(cast)` is bit reinterpretation: pointer-to-pointer
@@ -57,42 +58,45 @@ func firstChild(c: Cursor): Cursor {.inline.} =
 
 # ---- type-based pointer test ----------------------------------------------
 
-proc pointerBearing(m: ptr MainModule; typ: Cursor; depth = 0): bool =
+proc pointerBearing(m: ptr MainModule; typ: Cursor; ints: bool; depth = 0): bool =
   ## True if a value of `typ` may hold a pointer, so copying it can create
   ## aliasing. Pointer-free scalars return false; an unresolved/unknown type
   ## returns true (conservative — never miss an alias). `m == nil` skips
-  ## named-type resolution (Symbol → true).
+  ## named-type resolution (Symbol → true). `ints`: does an integer count, which
+  ## may hold a pointer that some `cast` put there?
   if depth > 12 or cursorIsNil(typ): return true
   case typ.typeKind
-  of IT, UT, FT, CT, BoolT, EnumT, VoidT:
+  of IT, UT:
+    result = ints
+  of FT, CT, BoolT, EnumT, VoidT:
     result = false
   of PtrT, AptrT, ProctypeT, FlexarrayT:
     result = true
   of ArrayT:
-    result = pointerBearing(m, firstChild(typ), depth+1)   # element type
+    result = pointerBearing(m, firstChild(typ), ints, depth+1)   # element type
   of ObjectT, UnionT:
     result = false
     var body = typ
     body.into:
       if typ.typeKind == ObjectT and body.kind == Symbol:   # base type
-        if pointerBearing(m, body, depth+1): return true
+        if pointerBearing(m, body, ints, depth+1): return true
         inc body
       while body.hasMore:
         if body.substructureKind == FldU:
           let fld = takeFieldDecl(body)
-          if pointerBearing(m, fld.typ, depth+1): return true
+          if pointerBearing(m, fld.typ, ints, depth+1): return true
         elif isUnionBranch(body):
           # A discriminated-union branch holds its fields in a payload object.
           # Skipping it would report a variant whose only pointer lives in a
           # branch as pointer-free - an *under*-merge, which is exactly the
           # unsound direction for this analysis (a missed invalidation).
           let b = takeUnionBranch(body)
-          if b.body.typeKind == ObjectT and pointerBearing(m, b.body, depth+1):
+          if b.body.typeKind == ObjectT and pointerBearing(m, b.body, ints, depth+1):
             return true
         elif body.typeKind in {ObjectT, UnionT}:
           # Anonymous object/union nested in this body. Same reasoning: the
           # `skip` below would hide any pointer inside it.
-          if pointerBearing(m, body, depth+1): return true
+          if pointerBearing(m, body, ints, depth+1): return true
           skip body
         else:
           skip body
@@ -100,7 +104,7 @@ proc pointerBearing(m: ptr MainModule; typ: Cursor; depth = 0): bool =
     if typ.kind == Symbol:
       if m == nil: return true
       let nb = navigateToObjectBody(m[], typ)
-      result = nb.kind == Symbol or pointerBearing(m, nb, depth+1)  # unresolved -> true
+      result = nb.kind == Symbol or pointerBearing(m, nb, ints, depth+1)  # unresolved -> true
     else:
       result = true
   else:
@@ -115,7 +119,7 @@ proc sourceMayBePointer(m: ptr MainModule; n: Cursor): bool =
     n = firstChild(n)
   case n.kind
   of Symbol, SymbolDef:
-    if m != nil: result = pointerBearing(m, getType(m[], n))
+    if m != nil: result = pointerBearing(m, getType(m[], n), ints = false)
     else: result = true                 # no types: a symbol might be a pointer
   of IntLit, UIntLit, FloatLit, CharLit, StrLit:
     result = false
@@ -133,7 +137,7 @@ proc sourceMayBePointer(m: ptr MainModule; n: Cursor): bool =
       skip inner                        # type; bits may still be a pointer
       result = sourceMayBePointer(m, inner)
     of DotC, AtC:
-      if m != nil: result = pointerBearing(m, getType(m[], n))
+      if m != nil: result = pointerBearing(m, getType(m[], n), ints = false)
       else: result = sourceMayBePointer(m, firstChild(n))
     of AddC, SubC, BitandC, BitorC, BitxorC:
       result = false
@@ -145,7 +149,7 @@ proc sourceMayBePointer(m: ptr MainModule; n: Cursor): bool =
         inc idx
         skip r
     else:
-      if m != nil: result = pointerBearing(m, getType(m[], n))
+      if m != nil: result = pointerBearing(m, getType(m[], n), ints = false)
       else: result = true
   else:
     result = false
@@ -156,7 +160,7 @@ proc isForgingCast(m: ptr MainModule; c: Cursor): bool =
   var t = firstChild(c)
   var inner = t
   skip inner
-  result = pointerBearing(m, t) and not sourceMayBePointer(m, inner)
+  result = pointerBearing(m, t, ints = false) and not sourceMayBePointer(m, inner)
 
 func find*(a: var Aliasing; x: SymId): SymId =
   var r = x
@@ -188,36 +192,31 @@ iterator members*(a: Aliasing): SymId =
 
 # ---- access roots ---------------------------------------------------------
 
-proc accessRoots*(c: Cursor; roots: var seq[SymId]; m: ptr MainModule = nil) =
+proc accessRoots*(c: Cursor; roots: var seq[SymId]) =
   ## The base symbols whose memory the value/location at `c` may be rooted at.
   ## Memory accesses contribute their base; calls/constructors the union of
   ## their operands; an index expression does not contribute (it selects within
-  ## the base, not a separate object). A forging `cast` contributes nothing:
-  ## its pointee is untracked, not the inner integer.
+  ## the base, not a separate object). A forging `cast` contributes the
+  ## inner integer, which may hold a pointer; `forged` covers the case that it
+  ## came from elsewhere.
   case c.kind
   of Symbol, SymbolDef:
     roots.add symId(c)
   of TagLit:
     case c.exprKind
     of DotC, AtC, DerefC, PatC, AddrC, HaddrC:
-      accessRoots(firstChild(c), roots, m)     # the base / addressed lvalue
-    of ConvC:
+      accessRoots(firstChild(c), roots)        # the base / addressed lvalue
+    of ConvC, CastC:
       var r = c
       inc r
       skip r                                    # type
-      accessRoots(r, roots, m)
-    of CastC:
-      var r = c
-      inc r
-      skip r                                    # type
-      if not isForgingCast(m, c):
-        accessRoots(r, roots, m)
+      accessRoots(r, roots)
     of BaseobjC:
       var r = c
       inc r
       skip r                                    # type
       skip r                                    # inheritance-depth intlit
-      accessRoots(r, roots, m)
+      accessRoots(r, roots)
     of CallC, InstrC:
       # An intrinsic's pointer operand escapes exactly as a call's does — that is
       # what `volatileStore(dest, x)` is.
@@ -225,13 +224,13 @@ proc accessRoots*(c: Cursor; roots: var seq[SymId]; m: ptr MainModule = nil) =
       r.into:                                   # bounded to the call's children
         if r.hasMore: skip r                    # callee
         while r.hasMore:
-          accessRoots(r, roots, m)
+          accessRoots(r, roots)
           skip r
     else:
       # constructors / aggregates / arithmetic: union of operand roots.
       var r = c
       r.loopInto:
-        accessRoots(r, roots, m)
+        accessRoots(r, roots)
         skip r
   else:
     discard
@@ -251,17 +250,15 @@ proc connect(a: var Aliasing; m: ptr MainModule; destStart, srcStart: Cursor) =
   # A pointer-bearing copy joins even through a field/deref: `x.obj = y`
   # (obj a pointer) makes `x.obj.a = 3` a write of `y`. Skipping those
   # dests was the value-copy rule, and it is unsound once a pointer flows.
-  # A forging cast invents a pointer to untracked memory: do not pretend
-  # the inner integer is the pointee.
+  # A forging cast sets `forged` for the stores; it joins like any other copy,
+  # because the inner integer may have been a pointer.
   noteForging(a, m, destStart)
   noteForging(a, m, srcStart)
-  if isForgingCast(m, srcStart):
-    return
-  if m != nil and not pointerBearing(m, getType(m[], srcStart)):
+  if m != nil and not pointerBearing(m, getType(m[], srcStart), ints = true):
     return
   var dr, sr: seq[SymId] = @[]
-  accessRoots(destStart, dr, m)
-  accessRoots(srcStart, sr, m)
+  accessRoots(destStart, dr)
+  accessRoots(srcStart, sr)
   for x in dr:
     for y in sr: union(a, x, y)
 
@@ -322,3 +319,31 @@ proc computeAliasing*(buf: var TokenBuf; m: ptr MainModule = nil): Aliasing =
   result = Aliasing(parent: initTable[SymId, SymId](), forged: false)
   var n = beginRead(buf)
   walk(result, m, n)
+
+# ---- self-tests ----------------------------------------------------------
+
+when isMainModule:
+  import std / assertions
+
+  proc aliased(decls: string): bool =
+    ## Are `a.0` and `b.0` in one class after these declarations?
+    var buf = parseFromBuffer("(stmts " & decls & ")", "M", 100,
+                              sharedTags = createLengTagPool())
+    var m = MainModule(pool: buf.pool, tags: buf.tags,
+                       builtinTypes: initTable[string, Cursor](),
+                       current: TypeScope(locals: initTable[SymId, Cursor]()))
+    var aa = computeAliasing(buf, addr m)
+    result = mayAlias(aa, buf.pool.symId("a.0"), buf.pool.symId("b.0"))
+
+  const pointerA = "(var :a.0 . (ptr (i 64)) .) "
+
+  doAssert aliased(pointerA & "(var :b.0 . (ptr (i 64)) a.0)")
+  # an integer made from a pointer, its copies, and a pointer made from it
+  doAssert aliased(pointerA & "(var :b.0 . (u 64) (cast (u 64) a.0))")
+  doAssert aliased(pointerA & "(var :u.0 . (u 64) (cast (u 64) a.0)) " &
+    "(var :b.0 . (u 64) (add (u 64) u.0 8))")
+  doAssert aliased("(var :a.0 . (u 64) .) " &
+    "(var :b.0 . (ptr (i 64)) (cast (ptr (i 64)) a.0))")
+  doAssert not aliased("(var :a.0 . (bool) .) (var :b.0 . (bool) a.0)")
+
+  echo "aliasing.nim: all self-tests passed"
