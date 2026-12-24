@@ -3194,7 +3194,13 @@ proc strictDisequality(c: var FirContext; eq: LeXplusC): LeXplusC =
 
 proc assumeDisequality(c: var FirContext; eq: LeXplusC) =
   ## `eq`, an equality, is false: a fact of its own, and strict in a direction
-  ## a bound is already known in.
+  ## a bound is already known in. `x != nil` belongs to the facts about nil,
+  ## which are a set of their own.
+  if eq.a == NilVarId or eq.b == NilVarId:
+    var notNil = if eq.b == NilVarId: eq else: eq.geXplusC
+    negateFact(notNil)
+    if notNil.isValid: c.facts.add notNil
+    return
   let strict = strictDisequality(c, eq)
   if strict.isValid: c.facts.add strict
   c.facts.addNe eq
