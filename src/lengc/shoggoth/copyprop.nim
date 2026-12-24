@@ -74,6 +74,7 @@
 import std / [tables, sets, hashes, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import trackers, patchsets
 import accesspaths                            # indexesVariably
 import cse                                    # FunctionSummary + SummaryResolver:
@@ -88,31 +89,6 @@ import ".." / typenav                         # navigateToObjectBody: is a point
 func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
-
-proc addrRootOf(c: Cursor): SymId =
-  ## The *storage* root of an `addr` operand — the local whose address is actually
-  ## taken. Unlike the deref-blind `rootOf`, it stops at a through-pointer step
-  ## (`deref`/`pat`): `addr((*p).f)` addresses the pointee — a heap location computed
-  ## from `p`'s value — so it does not take the address of `p`'s own storage; `p` is
-  ## only read. Returns the base symbol of the leftmost projection spine, or
-  ## `SymId(0)` when that spine crosses a `deref`/`pat` (⇒ no local is address-taken).
-  ## Mirrors the analyser's DerefC context reset / mover's `CannotFollowDerefs`. Any
-  ## spine shape it does not model falls back to the conservative `rootOf` (which still
-  ## marks something address-taken), so the relaxation is one-directional: it can only
-  ## un-mark a pointer whose pointee — never its storage — is addressed. That copy is
-  ## still sound to propagate because the pointer value is what a substitution carries.
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return symId(n)
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)     # through-pointer: the pointee, not the var
-      of DotC, AtC: inc n                   # object field / array index: base is 1st child
-      of ConvC, CastC:
-        inc n; skip n                       # `(conv/cast Type operand)` — skip the type
-      else: return rootOf(n)                # unmodelled spine: stay conservative
-    else: return SymId(0)
 
 const LeafKinds = {Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit}
   ## Side-effect-free initializers a dead local binding may be deleted with.
@@ -264,23 +240,6 @@ proc isPureValueExpr(c: Cursor): bool =
       result = false
   var n = c
   result = walk(n)
-
-proc writtenRoot(c: Cursor): SymId =
-  ## The local whose storage this lvalue writes. A through-pointer store
-  ## (`(*p).f = v`, `p[i] = v`) writes the pointee, not `p` — `p` is only
-  ## read, so copies of `p` stay valid. Mirrors `addrRootOf`.
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return symId(n)
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)     # through-pointer: the pointee, not the var
-      of DotC, AtC: inc n                   # object field / array index: base is 1st child
-      of ConvC, CastC:
-        inc n; skip n                       # `(conv/cast Type operand)` — skip the type
-      else: return rootOf(n)                # unmodelled spine: stay conservative
-    else: return SymId(0)
 
 # ---- context --------------------------------------------------------------
 
@@ -868,7 +827,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
     # Storage spine is not substituted (`y = …` still writes `y`); a deref
     # breaks the spine, so `(*p2).f = v` with `p2 = p` rewrites `p2` → `p`.
     trAddrOperand(c, l)
-    invalidate(c, writtenRoot(lhs))
+    invalidate(c, lvalueRoot(lhs))
     if lhs.kind == Symbol:
       let dest = symId(lhs)
       if haveRhs:
@@ -950,7 +909,7 @@ proc collectWrites(start: Cursor; writes: var HashSet[SymId]) =
   ## Through-pointer stores do not count as writes to the pointer.
   if not start.hasMore or start.kind != TagLit: return
   if start.stmtKind == AsgnS:
-    let root = writtenRoot(child0(start))
+    let root = lvalueRoot(child0(start))
     if root != SymId(0): writes.incl root
   var n = start
   n.loopInto:
@@ -1097,8 +1056,8 @@ proc preScan(c: var Context; n: Cursor) =
     if n.exprKind in AddrKinds:
       # Only a local whose own storage is addressed is excluded from copy prop. An
       # `addr((*p).f)` addresses the pointee (computed from p's value), so `p` stays
-      # propagatable — `addrRootOf` stops at the `deref`/`pat` and returns SymId(0).
-      let s = addrRootOf(child0(n))
+      # propagatable — `lvalueRoot` stops at the `deref`/`pat` and returns SymId(0).
+      let s = lvalueRoot(child0(n))
       if s != SymId(0): c.addrTaken.incl s
     var m = n
     m.loopInto:
@@ -1161,7 +1120,7 @@ proc flagSyms(sc: var StabScan; sub: Cursor) =
     sc.valueEscaped.incl symId(n)
   of TagLit:
     if n.exprKind in AddrKinds:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): sc.addrTainted.incl root
     n.loopInto:
       flagSyms(sc, n)
@@ -1178,7 +1137,7 @@ proc collectLhsDeep(c: var Context; sc: var StabScan; sub: Cursor) =
     sc.storeLhsSyms.incl symId(n)
   of TagLit:
     if n.exprKind in AddrKinds:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): c.writtenEver.incl root
     n.loopInto:
       collectLhsDeep(c, sc, n)
@@ -1210,7 +1169,7 @@ proc pointerCompRoots(c: var Context; sc: var StabScan; n: Cursor;
   of TagLit:
     case n.exprKind
     of AddrC, HaddrC:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0):
         roots.add root
       else:
@@ -1316,7 +1275,7 @@ proc scanStabExpr(c: var Context; sc: var StabScan; n: var Cursor) =
           else: scanStabExpr(c, sc, n)
         while n.hasMore: skip n           # field selector, inheritance depth
     of AddrC, HaddrC:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): sc.addrTainted.incl root
       flagSyms(sc, n)
       skip n
@@ -1378,7 +1337,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
           destSym = symId(lhs)
           c.writtenEver.incl destSym
         else:
-          let root = writtenRoot(lhs)
+          let root = lvalueRoot(lhs)
           if root != SymId(0): c.writtenEver.incl root
           collectLhsDeep(c, sc, lhs)
       if haveRhs:
@@ -1407,7 +1366,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
             sc.valueEscaped.incl symId(n)   # a returned derived pointer escapes
             skip n
           elif n.kind == TagLit and n.exprKind in AddrKinds:
-            let root = addrRootOf(child0(n))
+            let root = lvalueRoot(child0(n))
             if root != SymId(0): sc.addrTainted.incl root
             flagSyms(sc, n)
             skip n
@@ -1465,7 +1424,7 @@ proc registerParams(c: var Context; params: Cursor) =
   ## source as an address-not-taken local: a by-value param only changes by a direct
   ## assignment to it (caught by `trAsgn` → `invalidate`), and a `var`/`out` param
   ## is a pointer whose bare-symbol use is the pointer value (a through-`deref` store
-  ## invalidates via `rootOf`). This is what lets SROA's `T(x: a, …)` → `sroa = a`
+  ## invalidates nothing). This is what lets SROA's `T(x: a, …)` → `sroa = a`
   ## parameter copies collapse away. The `addrTaken` pre-scan of the body still
   ## excludes any param whose address is taken.
   if not params.hasMore or params.kind != TagLit: return

@@ -55,9 +55,10 @@ func isTag(n: Cursor): bool {.inline.} = n.hasMore and n.kind == TagLit
 
 proc lvalueRoot*(n: Cursor): SymId =
   ## The variable whose storage the lvalue `n` is part of: `x` for `x`,
-  ## `(dot x f)`, `(at x i)` and conversions of those. `SymId(0)` when the
-  ## location is reached through a pointer (`deref`, `pat`) or is no lvalue
-  ## this recognizes; callers read that as "anything may observe it".
+  ## `(dot x f)`, `(at x i)` and conversions of those, `(baseobj B depth x)`
+  ## included. `SymId(0)` when the location is reached through a pointer
+  ## (`deref`, `pat`) or is no lvalue this recognizes; callers read that as
+  ## "anything may observe it".
   result = NoSym
   var n = n
   while true:
@@ -71,6 +72,10 @@ proc lvalueRoot*(n: Cursor): SymId =
       of ConvC, CastC:
         inc n
         skip n                                  # the target type
+      of BaseobjC:
+        inc n
+        skip n                                  # the base type
+        skip n                                  # the inheritance depth
       else: return NoSym
     else: return NoSym
 

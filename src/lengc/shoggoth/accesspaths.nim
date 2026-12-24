@@ -214,11 +214,16 @@ proc collectReadPaths*(n: Cursor; acc: var seq[AccessPath]) =
         of DerefC:
           collectReadPaths(firstChild(m), acc)     # the pointer operand
           break
-        of DotC, AddrC, HaddrC, BaseobjC, ParC:
+        of DotC, AddrC, HaddrC, ParC:
           m = firstChild(m)
         of ConvC, CastC:
           var operand = firstChild(m)
           skip operand               # the target type
+          m = operand
+        of BaseobjC:
+          var operand = firstChild(m)
+          skip operand               # the base type
+          skip operand               # the inheritance depth
           m = operand
         else:
           break

@@ -1,0 +1,10 @@
+copy 80 0
+unswitch 24 24
+offset 29
+fill 2 2 3
+forged 3052
+element 416
+result 9
+inline path 7 50
+inline deref 7 50
+derived 7050

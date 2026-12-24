@@ -945,6 +945,10 @@ func goesThroughPointer(lhs: Cursor): bool =
     of ConvC, CastC:
       inc n
       skip n
+    of BaseobjC:
+      inc n
+      skip n                                  # the base type
+      skip n                                  # the inheritance depth
     else:
       return false
   result = false

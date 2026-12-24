@@ -85,8 +85,9 @@
 ## multiply and an add.
 
 import std / [tables, sets, hashes, assertions, algorithm]
-import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore (incl. rootOf, symId)
+import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore (incl. symId)
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import ".." / ".." / "lib" / symparser        # derivedName -- one spelling for a derived name
 import ".." / ".." / "models" / tags          # VarTagId for synthesis
 import patchsets
@@ -431,24 +432,6 @@ proc recordDecl(c: var Context; n: Cursor) =
 
 # ---- legality / use classification ---------------------------------------
 
-proc addrEscapeRoot(n: Cursor): SymId =
-  ## The symbol whose storage the address expression `n` (the operand of an
-  ## `addr`/`haddr`) denotes, or 0 when the chain passes through a dereference
-  ## first. `(haddr (pat (dot o f) i))` is the address of an element of the array
-  ## `o.f` points to — not of `o`'s storage. There `o` is merely read, exactly
-  ## like any other field load, so it must not disqualify the object. Only a
-  ## chain of `dot`/`at` selections reaching `o` directly aliases `o` itself.
-  var cur = n
-  while true:
-    case cur.kind
-    of Symbol: return symId(cur)
-    of TagLit:
-      case cur.exprKind
-      of DerefC, PatC: return SymId(0)         # behind a pointer: not o's storage
-      of DotC, AtC: cur = child0(cur)
-      else: return rootOf(cur)                 # anything else: stay conservative
-    else: return SymId(0)
-
 proc isCandidateSym(c: var Context; n: Cursor): bool {.inline.} =
   n.kind == Symbol and symId(n) in c.candidates
 
@@ -605,7 +588,7 @@ proc classify(c: var Context; n: Cursor; stmtPos: int; owner: SymId) =
       else:
         classifyKids(c, n, stmtPos, owner)           # nested base (`o.a.b`, deref, …)
     of AddrC, HaddrC:
-      let r = addrEscapeRoot(child0(n))              # `addr o` / `addr o.f` escapes o
+      let r = lvalueRoot(child0(n))                  # `addr o` / `addr o.f` escapes o
       if r != SymId(0) and r in c.candidates:
         c.cand(r).disqualified = true
       classifyKids(c, n, stmtPos, owner)
@@ -896,7 +879,7 @@ proc addressOnce(c: var Context; src: Cursor): bool =
   ## pin it to the stack for every other pass.
   result = false
   if src.kind != TagLit or not indexesVariably(src): return
-  let r = addrEscapeRoot(src)
+  let r = lvalueRoot(src)
   if r == SymId(0):
     result = true                                    # behind a pointer
   elif c.m != nil:

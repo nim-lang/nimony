@@ -375,3 +375,23 @@ func plainLit*(n: Cursor): Cursor {.inline.} =
   result = n
   while result.kind == TagLit and result.exprKind in {SufC, ParC}:
     result = result.childCursor
+
+proc rootOf*(c: Cursor): SymId =
+  ## The access root of an lvalue: the first `Symbol` in the subtree at `c`
+  ## that is not part of a type -- `x` in `x.f[i]` -- or `SymId(0)` if there is
+  ## none.
+  if not c.hasMore: return SymId(0)
+  case c.kind
+  of Symbol:
+    result = symId(c)
+  of TagLit:
+    result = SymId(0)
+    let typed = c.exprKind in {ConvC, CastC, BaseobjC}
+    var n = c
+    n.into:
+      if typed and n.hasMore: skip n # the type
+      while n.hasMore:
+        if result == SymId(0): result = rootOf(n)
+        skip n
+  else:
+    result = SymId(0)
