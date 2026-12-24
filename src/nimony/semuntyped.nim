@@ -316,6 +316,21 @@ proc semTemplPragmas(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
   # XXX should call `semTemplBody` but ignore valid pragma identifiers
   takeTree dest, n
 
+proc semTemplPragmaLine(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
+  ## The pragmas of a `{.pragmas.}` statement or block. The parser writes
+  ## `{.cast(p).}` as `(cast . p)`; its Nimony form is `(cast (pragmas p))`,
+  ## where `p` is the name of a pragma, not of a declaration.
+  copyInto dest, n:
+    while n.hasMore:
+      if n.pragmaKind == CastP and sub(n).isDotToken:
+        copyInto dest, n:
+          inc n # the dot
+          dest.addParLe(PragmasS, n.info)
+          while n.hasMore: takeTree dest, n
+          dest.addParRi()
+      else:
+        semTemplBody c, dest, n
+
 proc semTemplLocal(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor; k: SymKind;
                    routine = NoSym)
 
@@ -732,6 +747,8 @@ proc semTemplBody*(c: var UntypedCtx; dest: var TokenBuf; n: var Cursor) =
                 else: MacroY
         semTemplRoutineDecl(c, dest, n, k)
         flushRedeclared c, dest
+      of PragmasS:
+        semTemplPragmaLine c, dest, n
       of AsgnS:
         # XXX generate `[]=`/`{}=` symchoices
         semTemplBodySons c, dest, n
