@@ -61,6 +61,7 @@ proc ioLane*(): int {.inline.} =
   ## supports only *one* foreign submitter at a time (the usual "main thread
   ## drives the ring" shape). Ops submitted on that lane are drained by that
   ## thread's own `poll`, i.e. by its `waitCompletions`/`pollCompletions` loop.
+  ## Those of a pool task that such a thread runs go to a worker (`submitLane`).
   if isPoolWorker(): threadIdx else: workerCount
 
 type
@@ -105,10 +106,14 @@ proc tryBulkDequeue*(q: var OpQueue; bulkSize: int;
                      buf: var openArray[OpContext]): int =
   ## The lane owner's own ops first (they are the ones that were just
   ## submitted here), then whatever foreign threads left. The two were one FIFO
-  ## before, so their relative order was never meaningful.
-  result = q.own.tryBulkDequeue(bulkSize, buf)
-  if result == 0:
-    result = q.shared.tryBulkDequeue(bulkSize, buf)
+  ## before, so their relative order was never meaningful. But foreign ops get
+  ## half of the batch when there are any: an owner that always has ops of its
+  ## own would keep them waiting forever.
+  let forOwn = if q.shared.isEmpty: bulkSize else: bulkSize div 2
+  result = q.own.tryBulkDequeue(forOwn, buf)
+  if result < min(bulkSize, buf.len):
+    var rest = toOpenArray(buf, result, buf.len - 1)
+    result += q.shared.tryBulkDequeue(bulkSize - result, rest)
 
 var gSlots*: seq[SlotArena]
 proc initSlots*() =
