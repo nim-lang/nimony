@@ -905,6 +905,12 @@ proc arithType(typ: Cursor): Cursor =
     else:
       break
 
+proc comparesFloats(n: Cursor): bool =
+  ## Is `n` a comparison of floats? A fact is `a <= b + c` over the integers,
+  ## where `a < b` is `a <= b - 1` and one of `a <= b` and `b < a` holds. For
+  ## floats neither is so: `0 < 0.5`, and NaN is in no order with anything.
+  n.exprKind in {LeX, LtX, EqX} and arithType(sub(n)).typeKind == FloatT
+
 proc typeWraps(typ: Cursor): bool =
   ## Does `+`, `-`, `*` or `shl` of type `typ` turn a result outside the type
   ## into a *different value* of it? That is what unsigned arithmetic does, at
@@ -1776,6 +1782,7 @@ proc resultBound(c: var FirContext; r: Cursor; resultSyms: seq[SymId]; lo, hi: v
     skip x
     resultBound(c, x, resultSyms, lo, hi)
   of LeX, LtX:
+    if comparesFloats(r): return
     let strict = if r.exprKind == LtX: createXint(1'i64) else: zero()
     var x = r
     x = sub(x)
@@ -3048,6 +3055,9 @@ proc translateCond(c: var FirContext; pc: var Cursor; kind: var CondKind;
       let h = notScopes.pop(); r = h; skip r
 
   let xk = r.exprKind
+  if comparesFloats(r):
+    traverseExpr c, pc, call
+    return result
   var cmpStart = default(Cursor)
   if xk in {LeX, LtX}:
     cmpStart = r; r = sub(r)
@@ -3751,6 +3761,7 @@ proc pureCompare(c: var FirContext; n: Cursor; rd: Reading;
     if pureOperand(c, n, rd, v, k) and v != VarId(0) and k == createXint(0'i32):
       result = isNotNil(v)
     return result
+  if comparesFloats(n): return result
   wasEquality = xk == EqX
   var r = n
   r = sub(r)
@@ -3963,6 +3974,7 @@ proc proveCond(c: var FirContext; n: Cursor; rd: Reading): ProofRes =
       while r.hasMore and not isLastSon(r): skip r
     result = proveCond(c, r, rd)
   else:
+    if comparesFloats(n): return Unprovable
     var wasEquality = false
     let fact = pureCompare(c, n, rd, wasEquality)
     if fact.isValid:
@@ -4011,6 +4023,7 @@ proc assumeCond(c: var FirContext; n: Cursor; rd: Reading) =
       while r.hasMore and not isLastSon(r): skip r
     assumeCond(c, r, rd)
   else:
+    if comparesFloats(n): return # no fact can hold it
     var wasEquality = false
     let assumable = assumableCompare(c, n, rd)
     let fact = pureCompare(c, n, rd, wasEquality)
