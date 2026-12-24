@@ -9,6 +9,7 @@
 import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
+import ".." / lib / platform
 
 func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
@@ -117,6 +118,8 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   of "cpu":
     forwardArgHost = false
     if not config.setTargetCPU(val):
+      if cmpIgnoreStyle(val, "x86v3") == 0:
+        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuExtension:x86v3)"
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
@@ -131,6 +134,21 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       let m = val.addFileExt(".nim")
       if fileExists(m):
         config.osModule = (try: absolutePath(m) except: m)
+  of "cpuextension":
+    forwardArgHost = false
+    # A target property, like `--cpu`: one extension per flag (or a
+    # comma-separated list), validated against the target in
+    # compileProgram, where the full triple is settled. Only the name
+    # is checked here, so a typo fails at the flag it was typed on.
+    # Named for the CPU, not `--feature`: that spelling is the
+    # `.feature` pragma's, which means something else entirely.
+    for name in val.split(','):
+      let n = normalize(name)
+      var ext = CpuExtension()
+      if findCpuExtension(n, ext):
+        if n notin config.cpuExtensions: config.cpuExtensions.add n
+      else: quit "unknown --cpuExtension:" & name &
+                 " (supported: zbb, zfa, x86v3)"
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

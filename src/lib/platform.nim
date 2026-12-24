@@ -273,6 +273,34 @@ const
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64),
     (name: "loongarch64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64)]
 
+type
+  CpuExtension* = object
+    ## One target CPU extension beyond the baseline model, named by
+    ## `--cpuExtension:NAME` (both nimony and arkham). The
+    ## registry both CLIs validate against; which machine capabilities an
+    ## extension buys is arkham's own table (`Capability` in
+    ## arkham/core/machinedesc.nim) and is NOT implied by a row here.
+    name*: string  ## the spelling after the colon, normalized
+    cpu*: string   ## the one target CPU (by `CPU`-table name) that may
+                   ## enable it
+    define*: bool  ## nimony projects it to a `-d:<name>` define (`x86v3`
+                   ## defines nothing; it only raises `x86Level`)
+
+const CpuExtensions*: array[3, CpuExtension] = [
+  CpuExtension(name: "zbb", cpu: "riscv32", define: true),
+  CpuExtension(name: "zfa", cpu: "riscv32", define: true),
+  CpuExtension(name: "x86v3", cpu: "amd64", define: false)]
+
+func findCpuExtension*(name: string; res: var CpuExtension): bool =
+  ## `true` and sets `res` when `name` names a known CPU extension. The
+  ## `findCPU` shape, for the same reason: a miss must not silently become
+  ## the baseline, or an extension nobody validated.
+  for ext in CpuExtensions:
+    if cmpIgnoreStyle(name, ext.name) == 0:
+      res = ext
+      return true
+  result = false
+
 func findOS*(name: string; res: var TSystemOS): bool =
   ## `true` and sets `res` when `name` is an OS this compiler knows.
   ##

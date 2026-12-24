@@ -47,7 +47,7 @@ Command:
                               (`jorogumo j`; one self-contained .js, no linker)
   check project.nim           check the full project for errors; can be
                               combined with `--usages`, `--def` for
-                              editor integration
+                              editor integration, or with `--fullCheck`
   m file.nim [project.nim]    compile a single Nim module to Hexer
 
 Options:
@@ -70,17 +70,25 @@ Options:
                             path selects a runtime of your own (e.g.
                             `--mm:rt/mygc`)
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
-  --cpu:SYMBOL              set the target processor (cross-compilation);
-                            `x86v3` is amd64 assuming AVX2+FMA (x86-64-v3)
+  --cpu:SYMBOL              set the target processor (cross-compilation)
   --os:SYMBOL|PATH          set the target operating system (cross-compilation);
                             a path selects a module that ports the runtime to
                             a kernel of your own (e.g. `--os:rt/mykernel.nim`)
+  --cpuExtension:NAME       target CPU extension beyond the baseline model,
+                            repeatable: `zbb`/`zfa` on `--cpu:riscv32`
+                            (front end sees `-d:NAME`, arkham sees
+                            `--cpuExtension:NAME`), `x86v3` on `--cpu:amd64`
+                            (assumes AVX2+FMA, x86-64-v3)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
                             complete stdout/stderr lines go to
                             console.log/console.error, and the export surface
                             lands on globalThis.NIF.
+  --fullCheck               check only: also run hexer over the project's
+                            modules, so errors that `c` reports from hexer
+                            (e.g. copying a type whose `=copy`/`=dup` is
+                            `{.error.}`) show up. Slower than plain `check`
   --hostImports[:on|off]    wasm backend: a bodyless `importc` proc becomes an
                             `env` import under its C name, for the host page
                             to provide (default off: it is refused). Part of
@@ -321,6 +329,9 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
           of "stats":
             c.buildFlags.incl Stats
             forwardArg = false
+          of "fullcheck":
+            c.buildFlags.incl FullCheck
+            forwardArg = false
           of "ischild":
             # undocumented command line option, by design
             c.isChild = true
@@ -390,6 +401,11 @@ proc compileProgram(c: var CmdOptions) =
       c.config.linker = "clang"
   elif c.config.linker.len == 0 and c.config.cc.len > 0:
     c.config.linker = c.config.cc
+  if FullCheck in c.buildFlags:
+    if c.cmd != CheckProject:
+      quit "`--fullCheck` applies to the `check` command only"
+    if c.config.toTrack.mode != TrackNone:
+      quit "`--fullCheck` cannot be combined with `--usages`/`--def`"
   if c.args.len == 0:
     quit "too few command line arguments, try --help"
   elif c.args.len > 2 - int(c.cmd in {FullProject, CheckProject, DocProject}):
@@ -472,6 +488,23 @@ proc compileProgram(c: var CmdOptions) =
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
     c.commandLineArgs.add "--define:nimNativeBackend"
+  # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
+  # the target triple is settled, against the registry in platform.nim.
+  # The RISC-V ones are projected to `-d:` defines under the same names
+  # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
+  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); `x86v3` defines nothing
+  # and only raises `x86Level`.
+  for extension in uncheckedBorrow(c.config.cpuExtensions):
+    var ext = CpuExtension()
+    discard findCpuExtension(extension, ext)  # cli.nim refused unknown names
+    if platform.CPU[c.config.targetCPU].name != ext.cpu:
+      quit "nimony: --cpuExtension:" & extension &
+        " is only valid for target CPU " & ext.cpu
+    if ext.define:
+      c.config.addDefine extension
+      c.commandLineArgs.add "--define:" & extension
+    else:
+      c.config.x86Level = 3
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"

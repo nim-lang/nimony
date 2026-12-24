@@ -1,5 +1,6 @@
 import std/[assertions, syncio]
 import std/dynlib
+from std/paths import path
 
 var candidates = newSeq[string]()
 libCandidates("libfoo(|.1|.2).so", candidates)
@@ -31,4 +32,13 @@ let self = loadLib()
 assert self != nil
 unloadLib(self)
 assert loadLibPattern("libnimony_definitely_missing(|.1).so") == nil
+assert loadLib(path("libnimony_definitely_missing.so")) == nil
+when defined(windows):
+  let viaPath = loadLib(path("kernel32.dll"))
+  assert viaPath != nil
+  unloadLib(viaPath)
+elif defined(linux) and not defined(android):
+  let viaPath = loadLib(path("libc.so.6"))
+  assert viaPath != nil
+  unloadLib(viaPath)
 echo "dynlib ok"

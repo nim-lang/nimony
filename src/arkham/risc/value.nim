@@ -5212,7 +5212,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   of ClzPinnedOp, ClzOp:
     if g.md.arch == Rv32 and Zbb notin g.md.caps:
       lengError c, "`" & IntrinsicNames[tgt.op] &
-        "` on RV32 requires the Zbb extension; pass --feature:zbb"
+        "` on RV32 requires the Zbb extension; pass --cpuExtension:zbb"
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
     if g.md.arch == Rv32 and Zbb in g.md.caps:
