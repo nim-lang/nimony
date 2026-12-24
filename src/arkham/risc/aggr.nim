@@ -495,29 +495,142 @@ proc wideCopyToAddr*(g: var CodeGen; slotName: SymId; addrReg: Reg) =
   ## The eight bytes of slot `slotName` to `[addrReg]`.
   g.wideCopy(baseWide(addrReg), slotWide(slotName))
 
-proc wideDivMod*(g: var CodeGen; dst, a, b: WideRef; signed, wantRem: bool) =
-  ## `dst = a div b` / `a mod b`, through the module's divider.
-  ##
-  ## Every store-forwarding mirror dies here for the same reason it dies at a
-  ## real call: the routine clobbers r0–r3. The proc's frame is forced too — a
-  ## `bl` overwrites lr, and nothing in the analyser's view of this expression
-  ## says "call".
-  g.killAllMirrors()
-  g.helperCalls = true
-  g.needsUDiv64 = true
-  if signed: g.needsSDiv64 = true
-  g.wideLoad(g.md.intArgRegs[0], a, 0)
-  g.wideLoad(g.md.intArgRegs[1], a, 1)
-  g.wideLoad(g.md.intArgRegs[2], b, 0)
-  g.wideLoad(g.md.intArgRegs[3], b, 1)
-  g.ab.tree BlA64: g.ab.sym (if signed: g.sDivMod64Proc else: g.uDivMod64Proc)
-  let lo = if wantRem: g.md.intArgRegs[2] else: g.md.intArgRegs[0]
-  let hi = if wantRem: g.md.intArgRegs[3] else: g.md.intArgRegs[1]
-  if dst.kind == wrSlot:
+proc wideCondNeg(g: var CodeGen; dst, src: WideRef; m, lo, hi: Reg) =
+  ## `dst = (src xor m) - m`, `m` a 0/-1 sign mask: negates where the mask is set.
+  ## Branchless, and right for the most negative value too. `lo`, `hi`: scratch.
+  if g.md.arch == Rv32:
+    g.wideLoad(lo, src, 0)
+    g.ab.tree Eor3A64: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.ab.tree SltuRv: (g.emReg hi; g.emReg lo; g.emReg m)        # borrow
+    g.ab.tree Sub3A64: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.wideStore(dst, 0, lo)
+    g.wideLoad(lo, src, 1)
+    g.ab.tree Eor3A64: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.ab.tree Sub3A64: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.ab.tree Sub3A64: (g.emReg lo; g.emReg lo; g.emReg hi)
+    g.wideStore(dst, 1, lo)
+  else:
+    g.wideLoad(lo, src, 0)
+    g.wideLoad(hi, src, 1)
+    g.ab.tree Eor3A64: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.ab.tree Eor3A64: (g.emReg hi; g.emReg hi; g.emReg m)
+    g.ab.tree Subs3M: (g.emReg lo; g.emReg lo; g.emReg m)
+    g.ab.tree Sbcs3M: (g.emReg hi; g.emReg hi; g.emReg m)
     g.wideStore(dst, 0, lo)
     g.wideStore(dst, 1, hi)
+
+proc wideDivMod*(g: var CodeGen; dst, a, b: WideRef; signed, wantRem: bool) =
+  ## `dst = a div b` / `a mod b`, inline: a restoring shift-subtract loop. No core
+  ## this targets divides 64 bits, and a firmware image has no `libgcc`.
+  ##
+  ## One bit per iteration: shift the 128-bit pair `R:N` left, and whenever the
+  ## remainder has caught up with the divisor subtract it and set the bit that just
+  ## vacated N's bottom. After 64 iterations N holds the quotient. N, D, R and the
+  ## counter stay in frame slots, so three registers do.
+  ##
+  ## Signed: divide the magnitudes, then put the signs back. Truncating toward zero,
+  ## and the remainder takes the DIVIDEND's sign. Both signs are read again from `a`
+  ## and `b`, which nothing here writes before `dst`.
+  ##
+  ## Division by zero yields zero, as the 32-bit `udiv` does (DIV_0_TRP off).
+  let n = slotWide(g.mintWideSlot())
+  let r = slotWide(g.mintWideSlot())
+  let d = if signed: slotWide(g.mintWideSlot()) else: b
+  let cnt = slotWide(g.mintWideSlot())                   # its low word
+  let rs = g.takeWideRegs(3, "a 64-bit division")
+  let (x, y, z) = (rs[0], rs[1], rs[2])
+  if signed:
+    for (mag, src) in [(n, a), (d, b)]:
+      g.wideLoad(x, src, 1)
+      g.ab.tree Asr3A64: (g.emReg x; g.emReg x; g.ab.intLit 31)
+      g.wideCondNeg(mag, src, x, y, z)
   else:
-    let tmp = slotWide(g.mintWideSlot())
-    g.wideStore(tmp, 0, lo)
-    g.wideStore(tmp, 1, hi)
-    g.wideCopy(dst, tmp)
+    for i in 0 .. 1:
+      g.wideLoad(x, a, i)
+      g.wideStore(n, i, x)
+  g.movImm(x, 0)
+  g.wideStore(r, 0, x)
+  g.wideStore(r, 1, x)
+  let lStart = g.freshLabel()
+  let lDone = g.freshLabel()
+  g.wideLoad(x, d, 0)
+  g.wideLoad(y, d, 1)
+  g.ab.tree Orr3A64: (g.emReg x; g.emReg x; g.emReg y)
+  g.ab.tree CmpA64: (g.emReg x; g.ab.intLit 0)
+  g.emBr(BneA64, lStart)
+  g.wideStore(n, 0, x)
+  g.wideStore(n, 1, x)
+  g.emBr(BA64, lDone)
+  g.emLab(lStart)
+  g.movImm(x, 64)
+  g.wideStore(cnt, 0, x)
+  g.ab.tree LoopA64:
+    g.ab.tree StmtsA64:
+      let lSub = g.freshLabel()
+      let lSkip = g.freshLabel()
+      # R:N <<= 1, leaving R in z:x
+      g.wideLoad(x, n, 0)
+      g.ab.tree Lsr3A64: (g.emReg y; g.emReg x; g.ab.intLit 31)
+      g.ab.tree Lsl3A64: (g.emReg x; g.emReg x; g.ab.intLit 1)
+      g.wideStore(n, 0, x)
+      g.wideLoad(x, n, 1)
+      g.ab.tree Lsr3A64: (g.emReg z; g.emReg x; g.ab.intLit 31)
+      g.ab.tree Lsl3A64: (g.emReg x; g.emReg x; g.ab.intLit 1)
+      g.ab.tree Orr3A64: (g.emReg x; g.emReg x; g.emReg y)
+      g.wideStore(n, 1, x)
+      g.wideLoad(x, r, 0)
+      g.ab.tree Lsr3A64: (g.emReg y; g.emReg x; g.ab.intLit 31)
+      g.ab.tree Lsl3A64: (g.emReg x; g.emReg x; g.ab.intLit 1)
+      g.ab.tree Orr3A64: (g.emReg x; g.emReg x; g.emReg z)
+      g.wideLoad(z, r, 1)
+      g.ab.tree Lsl3A64: (g.emReg z; g.emReg z; g.ab.intLit 1)
+      g.ab.tree Orr3A64: (g.emReg z; g.emReg z; g.emReg y)
+      # if R >= D. RV32 has no flags: every branch re-establishes its comparison.
+      g.wideLoad(y, d, 1)
+      g.ab.tree CmpA64: (g.emReg z; g.emReg y)
+      g.emBr(BhiA64, lSub)
+      g.ab.tree CmpA64: (g.emReg z; g.emReg y)
+      g.emBr(BloA64, lSkip)
+      g.wideLoad(y, d, 0)
+      g.ab.tree CmpA64: (g.emReg x; g.emReg y)
+      g.emBr(BloA64, lSkip)
+      g.emLab(lSub)
+      # R -= D, and the quotient bit
+      if g.md.arch == Rv32:
+        g.wideLoad(y, d, 1)
+        g.ab.tree Sub3A64: (g.emReg z; g.emReg z; g.emReg y)
+        g.wideLoad(y, d, 0)
+        g.ab.tree Sub3A64: (g.emReg x; g.emReg x; g.emReg y)
+        g.ab.tree Add3A64: (g.emReg y; g.emReg y; g.emReg x)     # the old low word
+        g.ab.tree SltuRv: (g.emReg y; g.emReg y; g.emReg x)      # borrow: old < new
+        g.ab.tree Sub3A64: (g.emReg z; g.emReg z; g.emReg y)
+      else:
+        g.wideLoad(y, d, 0)
+        g.ab.tree Subs3M: (g.emReg x; g.emReg x; g.emReg y)
+        g.wideLoad(y, d, 1)
+        g.ab.tree Sbcs3M: (g.emReg z; g.emReg z; g.emReg y)
+      g.wideLoad(y, n, 0)
+      g.binImm(OrrA64, y, 1)
+      g.wideStore(n, 0, y)
+      g.emLab(lSkip)
+      g.wideStore(r, 0, x)
+      g.wideStore(r, 1, z)
+      g.wideLoad(x, cnt, 0)
+      g.binImm(SubA64, x, 1)
+      g.wideStore(cnt, 0, x)
+      g.ab.tree CmpA64: (g.emReg x; g.ab.intLit 0)
+      g.emBr(BeqA64, lDone)                  # the ONLY way out of the loop
+  g.emLab(lDone)
+  let res = if wantRem: r else: n
+  if signed:
+    g.wideLoad(x, a, 1)
+    if not wantRem:
+      g.wideLoad(y, b, 1)
+      g.ab.tree Eor3A64: (g.emReg x; g.emReg x; g.emReg y)
+    g.ab.tree Asr3A64: (g.emReg x; g.emReg x; g.ab.intLit 31)
+    g.wideCondNeg(dst, res, x, y, z)
+  else:
+    for i in 0 .. 1:
+      g.wideLoad(x, res, i)
+      g.wideStore(dst, i, x)
+  g.dropWideRegs(rs)

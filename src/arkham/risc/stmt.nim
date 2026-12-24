@@ -810,9 +810,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.
-  # `helperCalls` is only known now: the 64-bit divider is reached from an
-  # expression the analyser sees as arithmetic, and its `bl` overwrites lr.
-  g.computeFrame(frameHasCall or g.helperCalls)
+  g.computeFrame(frameHasCall)
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)

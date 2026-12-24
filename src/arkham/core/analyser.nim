@@ -345,15 +345,6 @@ proc analyseInstr(c: var Context; n: var Cursor) =
       else:
         analyse(c, n)
 
-proc callsDivider*(n: Cursor): bool =
-  ## Is `n` a 64-bit `div`/`mod` on a 32-bit target? There it is a `bl` to the module's
-  ## divider, so it clobbers what any call clobbers although the IR shows none.
-  result = false
-  if wordBits() == 32 and n.kind == TagLit and n.exprKind in {DivC, ModC}:
-    var t = n
-    inc t
-    result = t.kind == TagLit and t.typeKind in {IT, UT} and typeBits(t) == 64
-
 proc isMemInstr*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
   ## Is `n` an `(instr SYM …)` on a block-memory row (`zeroMemIns` …) whose byte
   ## count is a runtime value? That one runs a loop (`programs.memRowIsLoop`); any
@@ -714,12 +705,7 @@ proc analyse(c: var Context; n: var Cursor) =
       of DivC, ModC:
         c.res.clobbersDivReg = true     # idiv/div clobbers rdx
         c.divPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
-        let isCall = callsDivider(n)
-        if isCall:
-          c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
-          if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
         analyseChildren(c, n)
-        if isCall: inc c.completedCalls
       of ShlC, ShrC:
         # A *variable* shift needs the count in cl, clobbering rcx; a constant shift
         # does not. The count is the second operand (after the result type).

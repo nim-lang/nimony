@@ -137,7 +137,6 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     if g.plan.planned(pos).kind == NamedStack:
       g.frameIsAddressable = true
       break
-  g.helperCalls = false
   g.isInterrupt = info.irqName.len > 0 and g.md.arch == Rv32
   when defined(arkhamBridgeDbg):
     dbgPeakBridges = 0
@@ -332,11 +331,6 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    # AFTER the bodies: whether anything divides is only known once they are
-    # emitted. A firmware image has no `libgcc` to borrow `__aeabi_ldivmod`
-    # from, so it carries its own — once, and only if used.
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:
@@ -406,8 +400,6 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:

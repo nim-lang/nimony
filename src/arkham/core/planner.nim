@@ -866,7 +866,7 @@ proc initHasCallImpl(n: var Cursor; memCallees: Table[SymId, IntrinsicOp]): bool
   ## Advances `n` past the subtree; true iff it contains a call anywhere — a
   ## block-memory row included (an inline call, see the analyser).
   if n.kind == TagLit:
-    if n.exprKind == CallC or isMemInstr(n, memCallees) or callsDivider(n): return true
+    if n.exprKind == CallC or isMemInstr(n, memCallees): return true
     n.into:
       while n.hasMore:
         if initHasCallImpl(n, memCallees): return true    # each recursion consumes one child

@@ -243,15 +243,6 @@ type
     isEntryProc*: bool                       ## the proc currently emitted is the entry
     variadicExterns*: seq[VariadicExtern]    ## Darwin: every variadic call shape used,
                                              ## declared after the procs (see `a64.variadicTarget`)
-    helperCalls*: bool                       ## Cortex-M: the proc being emitted calls a
-                                             ## runtime helper (the 64-bit divider) with a
-                                             ## bare `bl`. `bl` overwrites lr, and nothing
-                                             ## in the analyser's view of a `div` node says
-                                             ## "call" — so the frame has to be forced from
-                                             ## here. Reset per proc; read by `computeFrame`.
-    needsUDiv64*, needsSDiv64*: bool         ## Cortex-M, MODULE-scope: emit the 64-bit
-                                             ## division routines, and only if something
-                                             ## divides
     board*: layout.Layout                    ## the `--layout:` board, when one was
                                              ## given. arkham reads it and forwards it;
                                              ## nifasm places segments from the forward.
@@ -475,11 +466,12 @@ type
                                               ## also branch to the epilogue.
     lateBaseSpare*: Reg                       ## a64: a register the CALLER knows is dead across
                                               ## the lvalue premat it is about to run — offered to
-                                              ## `lateGlobalBase` as a home for `&g` when neither a
-                                              ## free volatile nor a staging bridge is left. Set
+                                              ## `lateGlobalBase` as a home for `&g`, and to a
+                                              ## spilled `(pat …)` pointer, when neither a free
+                                              ## volatile nor a staging bridge is left. Set
                                               ## around one `prematLval` call and cleared right
                                               ## after; never read anywhere else.
-    lateBaseBorrowedAt*: HashSet[int]         ## a64: lvalue positions whose global base went into
+    lateBaseBorrowedAt*: HashSet[int]         ## a64: lvalue positions whose base went into
                                               ## `lateBaseSpare` rather than into scratch of its
                                               ## own. The register belongs to the CALLER, so the
                                               ## matching `unbindLvalTemps` must leave it bound.
@@ -553,7 +545,8 @@ proc newCodeGen*(buf: var TokenBuf; md: MachineDesc;
   # The asm buffer writes into the INPUT's literals pool (`buf.pool`, the pool
   # `collect` hands the `Program` too), so a Leng `SymId` is already a name in
   # the asm-NIF: the two dialects share one symbol table.
-  CodeGen(ab: initAsmBuf(renderReg, buf.pool), buf: addr buf, md: md, entryMd: md)
+  CodeGen(ab: initAsmBuf(renderReg, buf.pool), buf: addr buf, md: md, entryMd: md,
+          lateBaseSpare: NoReg)
 
 proc adoptProgram*(g: var CodeGen) =
   ## Read the loaded program model into the fields the emitter consults directly.
