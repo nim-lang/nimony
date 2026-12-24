@@ -2468,12 +2468,18 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     var lin = value
     var linLo = zero()
     var linHi = zero()
+    var askLo = needLo
+    var askHi = needHi
     while lin.exprKind in {HconvX, ConvX}:
       var d = lin
       d = sub(d)
       if integerTypeBounds(c.bits, d, linLo, linHi) and linLo <= lo and hi <= linHi:
         skip d
         lin = d
+        # An end that is the target type's own is vacuous for the converted
+        # value, but not for the operand: outside it the conversion wraps.
+        askLo = true
+        askHi = true
       else:
         break
     var offset = zero()
@@ -2510,15 +2516,17 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
         var aLo = zero()
         var aHi = zero()
         # the type-given lower bound only counts once the upper one rules out a wrap
-        let typeLow = needHi and
+        let typeLow = askHi and
           integerTypeBounds(c.bits, getType(c.typeCache, operand), aLo, aHi) and minA <= aLo
-        if (not needLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
-           (not needHi or impliesHere(c, query(loc, VarId(0), maxA))):
+        if (not askLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
+           (not askHi or impliesHere(c, query(loc, VarId(0), maxA))):
           return
 
   # `-a`: `lo <= -a <= hi` is `-hi <= a <= -lo`, which is what binds
   # `NegTen[int(-x)]` under `if x < 0: if x > -10:`.
   var negValue = value
+  var negLo = needLo
+  var negHi = needHi
   block:
     var tLo = zero()
     var tHi = zero()
@@ -2528,6 +2536,9 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
       if integerTypeBounds(c.bits, d, tLo, tHi) and tLo <= lo and hi <= tHi:
         skip d
         negValue = d
+        # as above: a wrapped operand is not what the ends are asked of
+        negLo = true
+        negHi = true
   if sym == NoSymId and negValue.exprKind == NegX:
     var d = negValue
     d = sub(d)
@@ -2546,8 +2557,8 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     skip d # the type operand
     let operand = plainLocationVarId(c, d)
     if negFits and operand != InvalidVarId and
-       (not needLo or impliesHere(c, query(operand, VarId(0), -lo))) and
-       (not needHi or impliesHere(c, query(VarId(0), operand, hi))):
+       (not negLo or impliesHere(c, query(operand, VarId(0), -lo))) and
+       (not negHi or impliesHere(c, query(VarId(0), operand, hi))):
       return
 
   # `a shr k` (arithmetic or logical) and `a and k`, answered structurally:
