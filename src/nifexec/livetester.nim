@@ -10,7 +10,7 @@
 ## a counter kept in a global; it must never skip or repeat a number, whatever
 ## happened in between.
 
-import std / [os, osproc, strutils, syncio, tables, algorithm]
+import std / [os, osproc, strutils, syncio, streams, tables, algorithm]
 import ".." / nifasm / core / livestate
 import moves
 
@@ -38,6 +38,12 @@ proc program(step: string; decls = ""; types = ""; main = "step()";
   step.indent(4) & "\n    flushFile stdout\n" &
   "proc main() =\n  while true:\n" & main.indent(4) & "\n    sleep 5\nmain()\n"
 
+proc threaded(src, worker: string; more = ""): string =
+  ## The program with a thread that runs `worker`.
+  src.replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads" & more & "]").
+    replace("proc main() =", "proc worker(p: pointer) {.nimcall.} =\n  {.cast(assumeSync).}:\n" & worker.indent(4) &
+            "\nvar w {.noinit.}: RawThread\ntry: create w, worker, nil\nexcept: quit 8\nproc main() =")
+
 proc source(x: Live): string = x.dir / "prog.nim"
 
 proc buildCmd(x: Live): string =
@@ -59,7 +65,16 @@ proc nextLine(x: Live): string =
     sleep 5
   result = "<the program does not print any more>"
 
-proc start(name, src: string; opts = ""): Live =
+proc launch(x: var Live; args = "") =
+  ## `args`: what the program gets.
+  x.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run --build:" &
+    quoteShell(x.buildCmd) & " " & quoteShell(x.nif) & args & " >" &
+    quoteShell(x.dir / "out.txt") & " 2>" & quoteShell(x.dir / "err.txt")])
+  while not fileExists(x.dir / "out.txt") or x.output.len == 0:
+    if x.p.peekExitCode != -1: break
+    sleep 5
+
+proc start(name, src: string; opts = ""; args = ""): Live =
   testName = name
   let dir = getCurrentDir() / "nimcache" / "live" / name
   removeDir dir
@@ -70,12 +85,9 @@ proc start(name, src: string; opts = ""): Live =
   if code != 0: quit "FAILURE " & name & ": cannot build:\n" & o
   for f in walkFiles(dir / "nimcache" / "n" / "*" / "*.asm.nif"):
     if f.extractFilename == f.parentDir.extractFilename & ".asm.nif": result.nif = f
-  result.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run --build:" &
-    quoteShell(result.buildCmd) & " " & quoteShell(result.nif) & " >" &
-    quoteShell(dir / "out.txt") & " 2>" & quoteShell(dir / "err.txt")])
-  while not fileExists(dir / "out.txt") or result.output.len == 0:
-    if result.p.peekExitCode != -1: break
-    sleep 5
+  launch result, args
+
+proc base(x: Live): string = x.nif.changeFileExt("").changeFileExt("")
 
 proc reload(x: Live; src: string): (int, string) =
   writeFile x.source, src
@@ -288,6 +300,11 @@ proc tMoves() =
     "a callee whose newer version is old, too"
   check calls(f, code(1200, "h", "|0:g", generation = 1)) == "", "a proc of another generation"
 
+  check calls(f, code(800, "h", "|0:g")) != "", "a callee at the lowest address"
+  block:
+    var last = initChecker(@[f, code(1200, "h", "|0:g")], @[Move(old: 5000, size: 16, name: "g")], @[])
+    check onStack(last, @[1000'u64]) != "", "a callee at the highest address"
+
   # pointers
   const held = "a proc that is being executed holds a pointer to "
   var k = checker(code(1000, "f", "|60:h"), code(1200, "h", "|60:g"), code(1400, "k", "|60:g", next = 9000))
@@ -301,7 +318,7 @@ proc tMoves() =
   check inMemory(k, [999'u64, 1001, 1200]) == "", "no closure of the old version"
 
 proc record(x: Live): LiveState =
-  load(x.nif.changeFileExt("").changeFileExt("") & ".live.state")
+  load(x.base & ".live.state")
 
 proc tUses() =
   # What the record says a proc still gets to see, and until where.
@@ -334,8 +351,20 @@ proc loops(): int {.noinline.} =
         result += g1.i.a
         inc j
     result += callee(result)
+proc ignores(p: ptr Inner): int {.noinline.} = callee(1)
+proc late(): int {.noinline.} =
+  {.cast(assumeSync).}:
+    var o = Outer(i: Inner(a: n))
+    result = callee(1)
+    result += o.i.a
+proc twoLoops(): int {.noinline.} =
+  {.cast(assumeSync).}:
+    result = 0
+    while result < 3: result += callee(1)
+    g2 = result
+    while result < 9: result += callee(1)
 """
-    body = "let sum = locals() + loops() + byValue(g1) + byPtr(addr g1.i) + giveBack().i.a\n" &
+    body = "let sum = locals() + loops() + byValue(g1) + byPtr(addr g1.i) + giveBack().i.a +\n  ignores(addr g1.i) + late() + twoLoops()\n" &
            "echo sum > 0, \" \", n"
   let x = start("uses", program(body, decls, types))
   let r = x.record
@@ -361,6 +390,9 @@ proc loops(): int {.noinline.} =
   for (name, expected) in [("callee", "g3"), ("byValue", "Outer"), ("byPtr", "Inner"),                           ("giveBack", "Inner Outer"), ("locals", "Inner Outer callee g2 n"),
                            ("loops", "Outer callee g1 g2 g3 n")]:
     check names(name) == expected, name & " uses " & names(name) & " instead of " & expected
+  check usesOf("late")[1]["Outer"] > usesOf("late")[1]["callee"], "a local that is used after a call"
+  check usesOf("ignores")[1].getOrDefault("Inner") > usesOf("ignores")[1]["callee"], "a parameter without a use"
+  check usesOf("twoLoops")[0].len == 2, "two loops: " & $usesOf("twoLoops")[0]
   let l = usesOf("locals")
   check l[0].len == 0 and l[1]["n"] < l[1]["g2"] and l[1]["g2"] < l[1]["callee"], "the order of uses: " & $l
   let (loops, u) = usesOf("loops")
@@ -512,6 +544,237 @@ except: quit 8
     x.expect(src(v, fields), 0, v & " true true ", "keeps its value")
   x.stop
 
+proc tParts() =
+  # Every field keeps its own value, whatever its size and wherever it goes.
+  proc src(v, fields: string): string =
+    program("if n == 1:\n  state.flag = true\n  state.small = 7'i8\necho \"" & v & " \", state.a, state.b, state.c, " &
+            "\" \", state.flag, \" \", state.small, \" \", state.call(4), \" \", state.hits, \" \", n",
+            "proc twice(x: int): int {.nimcall, noinline.} = x * 2\n" &
+            "var state = State(a: 1, b: 2, c: 3, call: twice, hits: 9)\n",
+            "type State = object\n" & fields.indent(2) & "\n")
+  let x = start("parts", src("v1", "a: int\nb: int\nc: int\nflag: bool\nsmall: int8\ncall: proc (x: int): int {.nimcall.}\nhits: int"))
+  x.expect(src("v2", "pad: int\nsmall: int8\nb: int\na: int\nflag: bool\nc: int\ncall: proc (x: int): int {.nimcall.}\nlate: int\nhits: int"),
+           0, "v2 123 true 7 8 9 ", "keeps its value; new: `pad.0`, `late.0`")
+  x.stop
+  # What is no longer the same kind of thing is refused, in both directions.
+  proc kinds(v, b, bInit, whole, wholeInit: string): string =
+    program("if addr(rec) != nil and addr(whole) != nil: echo \"" & v & " \", n",
+            "var rec = Rec(a: 1, b: " & bInit & ")\nvar whole = " & wholeInit & "\n",
+            "type\n  Inner = object\n    x: int\n  Rec = object\n    a: int\n    b: " & b & "\n")
+  let y = start("kinds", kinds("v1", "int", "2", "Inner", "Inner(x: 3)"))
+  y.expect(kinds("v2", "Inner", "Inner(x: 2)", "Inner", "Inner(x: 3)"), 3, "v1 ", "refused: global variable `rec.0.")
+  y.expect(kinds("v3", "int", "2", "int", "3"), 3, "v1 ", "refused: global variable `whole.0.")
+  y.stop
+
+proc tHolders() =
+  # Whatever can lead to a value of a changed type is a reason to refuse: one kind
+  # of holder for each type, one changed type at a time.
+  const names = ["A", "B", "C", "D", "F", "G"]
+  const why = ["global variable `pa.0.", "thread-local variable `tb.0.", "type `Link.0.", "casts a pointer to it",
+               "type `Holder.0.", "a `ref` to it"]
+  proc src(v: string; changed: int; node = true): string =
+    var types = "type\n"
+    for i, name in names:
+      types.add "  " & name & " = object\n"
+      if i == changed: types.add "    more: int\n"
+      types.add "    x" & name & ": int\n"         # no two of them look the same
+    types.add "  Link = object\n    to: nil ptr C\n" &
+              "  Holder = object\n    call: proc (x: int): int {.nimcall.}\n    to: nil ptr F\n"
+    program("pa = nil\ntb = nil\n" & (if node: "node = nil\n" else: "") &
+            "echo \"" & v & " \", useA(A(xA: 1)) + useB(B(xB: 1)) + useC(C(xC: 1)) + viaCast(room) + " &
+            "useF(F(xF: 1)) + useG(G(xG: 1)), \" \", n",
+            """
+proc id(x: int): int {.nimcall, noinline.} = x
+var pa: nil ptr A = nil
+var tb {.threadvar.}: nil ptr B
+var room = [1, 1, 1, 1]
+proc useA(a: A): int {.noinline.} = a.xA
+proc useB(a: B): int {.noinline.} = a.xB
+proc useC(a: C): int {.noinline.} =
+  var link = Link(to: nil)         # no global has this type, a value on the heap could
+  result = if link.to == nil: a.xC else: 0
+proc useF(a: F): int {.noinline.} =
+  var holder = Holder(call: id, to: nil)
+  result = if holder.to == nil: a.xF else: 0
+proc useG(a: G): int {.noinline.} = a.xG
+proc viaCast(a: var array[4, int]): int {.noinline.} =
+  let p = cast[ptr D](addr a)
+  result = p.xD
+""" & (if node: "var node: nil ref G = nil\n" else: ""), types)
+  let x = start("holders", src("v1", -1))
+  for i in 0 ..< names.len:
+    x.expect(src("v2", i), 3, "v1 6 ", "refused: type `" & names[i] & ".0.", why[i])
+  # the last `ref` goes out of use together with the change
+  x.expect(src("v3", 5, node = false), 3, "v1 6 ", "refused: type `")
+  x.stop
+
+proc tGenerations() =
+  # What a patch adds has places of its own, its initial values, and is known to the next one.
+  proc src(v, fields, decls, show: string; body = ""): string =
+    program(body & "echo \"" & v & " \", " & show & ", \" \", n",
+            "proc double(x: int): int {.nimcall, noinline.} = x * 2\nvar state = State(a: 3)\n" & decls,
+            "type State = object\n" & fields.indent(2) & "\n")
+  const
+    second = "var arr = [1, 2, 3, 4]\nvar flag = true\nvar call: proc (x: int): int {.nimcall.} = double\nvar odd = 5'i8\n"
+    third = second & "var c = 'x'\nvar big = 1.5\nvar small = 6'i16\n"
+    show2 = "state.a, arr[0], arr[3], \" \", flag, \" \", call(21), \" \", odd"
+    show3 = show2 & ", \" \", c, \" \", big, \" \", small"
+  let x = start("generations", src("v1", "a: int", "", "state.a"))
+  x.expect(src("v2", "a: int", second, show2), 0, "v2 300 true 42 5 ", "new global variable `arr.0.", "starts zeroed")
+  x.expect(src("v3", "a: int", third, show3), 0, "v3 300 true 42 5 x 1.5 6 ")
+  let r = x.record
+  for a, v in r.gvars:
+    for b, w in r.gvars:
+      check a == b or v.off != w.off, "two globals at one place: " & a & " " & b
+  # a pointer in a global that came with a patch
+  const keep = "if keep == nil: keep = addr state\n"
+  x.expect(src("v4", "a: int", third & "var keep: nil pointer = nil\n", show3, keep), 0, "v4 300 true 42 5 x 1.5 6 ")
+  x.expect(src("v5", "b: int\na: int", third & "var keep: nil pointer = nil\n", show3, keep), 3, "v4 300 true 42 5 x 1.5 6 ",
+           "global variable `state.0.", "in memory")
+  x.stop
+
+proc tStillInside() =
+  # Procs that never return and still use what changes, in every way the runner knows about.
+  proc src(v, fields, procs, worker: string; body = "discard"): string =
+    threaded(program(body & "\necho \"" & v & " \", state.a, \" \", n",
+                     "var state = State(a: 3)\nvar go = 0\n" & procs,
+                     "type State = object\n" & fields.indent(2) & "\n"), worker)
+  const
+    one = "a: int"
+    two = "b: int\na: int"
+    old = "proc oldWork() {.noinline.} =\n  {.cast(assumeSync).}:\n    while true:\n      if state.a == 77: go += 1\n      sleep 1\n"
+    fresh = "proc newWork() {.noinline.} =\n  sleep 1\n"
+  let x = start("removed", src("v1", one, old, "oldWork()"))
+  x.expect(src("v2", two, fresh, "newWork()"), 3, "v1 3 ", "`oldWork.0.", "is being executed and goes on to use")
+  x.expect(src("v3", one, fresh, "newWork()"), 0, "v3 3 ")
+  x.expect(src("v4", two, fresh, "newWork()"), 3, "v3 3 ", "`oldWork.0.", "is being executed and goes on to use")
+  x.stop
+  # a loop without a call: only the place it executes tells about it
+  const spin = "proc spin() {.noinline.} =\n  {.cast(assumeSync).}:\n    while true: go += 1\n"
+  let y = start("spin", src("v1", one, spin, "spin()"))
+  y.expect(src("v2", one, spin.replace("+= 1", "+= 2"), "spin()"), 0, "v2 3 ", "NOT in effect yet: `spin.0.")
+  y.stop
+  # an address in a local, for a global of one byte
+  proc flag(v, fields: string): string =
+    threaded(program("echo \"" & v & " \", state.on, \" \", n",
+                     "var state = State(on: true)\nproc look(p: pointer) {.noinline.} = sleep 1\n",
+                     "type State = object\n" & fields.indent(2) & "\n"),
+             "let p = cast[pointer](addr state)\nwhile true: look(p)")
+  let z = start("flag", flag("v1", "on: bool"))
+  z.expect(flag("v2", "more: int\non: bool"), 3, "v1 true ", "holds a pointer to `state.0.")
+  z.stop
+
+proc tLocalLayout() =
+  # No global has the type, but `main` goes on to use a value of it. Then the same with a
+  # version of `main` that is not the last one.
+  proc src(v, fields: string; code = 5): string =
+    program("echo \"" & v & " \", n",
+            "proc make(x: int): Local {.noinline.} = Local(a: x)\n",
+            "type Local = object\n" & fields.indent(2) & "\n",
+            "{.cast(assumeSync).}:\n  var mine = make(n)\n  step()\n  if mine.a < 0: quit " & $code)
+  let x = start("locallayout", src("v1", "a: int"))
+  x.expect(src("v2", "b: int\na: int"), 3, "v1 ", "layout of type `Local.0.", "`main.0.")
+  x.expect(src("v3", "a: int", 6), 0, "v3 ", "NOT in effect yet: `main.0.")
+  x.expect(src("v4", "b: int\na: int", 6), 3, "v3 ", "layout of type `Local.0.", "`main.0.")
+  x.stop
+
+proc tVarParam() =
+  # A proc that takes the global by address is replaced together with the layout, also
+  # for who calls it through a pointer from before.
+  proc src(v, fields: string): string =
+    program("call(state)\necho \"" & v & " \", last, \" \", state.a, \" \", n",
+            "var state = State(a: 3)\nvar last = \"\"\nproc bump(s: var State) {.nimcall, noinline.} =\n" &
+            "  {.cast(assumeSync).}:\n    last = \"bump-" & v & "\"\n    s.a += 0\nvar call: proc (s: var State) {.nimcall.} = bump\n",
+            "type State = object\n" & fields.indent(2) & "\n")
+  let x = start("varparam", src("v1", "a: int"))
+  x.expect(src("v2", "b: int\na: int"), 0, "v2 bump-v2 3 ", "keeps its value")
+  x.stop
+
+proc tFarPointers() =
+  # Memory the program got from the system. The address is looked for in all of it:
+  # in the first and the last word of a page, among pages that were never used, and
+  # further on than one read reaches.
+  const
+    Dense = 65 * 0x10_0000
+    places = ["sparse, 0", "sparse, 9 * 4096 + 4088", "sparse, 15 * 4096", "dense, 0", "dense, 0x18_0000",
+              "dense, 0x400_0008", "dense, " & $(Dense - 8)]
+  proc src(v, fields, place: string): string =
+    program("if used.len > 0:\n  zero()\n  used = \"\"\n" &
+            (if place.len > 0: "put(" & place & ")\nused = \"yes\"\n" else: "") &
+            "echo \"" & v & " \", state.a, \" \", n", """
+proc area(at: uint; size: int): uint =
+  let p = mmap(cast[nil pointer](at), csize_t(size), PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS, -1, 0)
+  result = cast[uint](p)
+var state = State(a: 3)
+var used = ""
+var lastBase = 0'u
+var lastOffset = 0
+var sparse = area(0x7000_0000_0000'u, 16 * 4096)
+var dense = area(0x7100_0000_0000'u, """ & $Dense & """)
+proc word(base: uint; offset: int): ptr uint = cast[ptr uint](base + uint(offset))
+for i in 0 ..< """ & $Dense & """ div 4096: word(dense, i * 4096)[] = 1'u
+proc zero() {.noinline.} =
+  {.cast(assumeSync).}: word(lastBase, lastOffset)[] = 0'u
+proc put(base: uint; offset: int) {.noinline.} =
+  {.cast(assumeSync).}:
+    word(base, offset)[] = cast[uint](addr state)
+    lastBase = base
+    lastOffset = offset
+""", "type State = object\n" & fields.indent(2) & "\n").replace("import std / [syncio, os]", "import std / [syncio, os, posix/posix]")
+  let x = start("farpointers", src("v0", "a: int", ""))
+  for i, place in places:
+    let v = "v" & $(i + 1)
+    x.expect(src(v, "a: int", place), 0, v & " 3 ")
+    let (code, answer) = x.reload(src("w", "b: int\na: int", place))
+    check code == 3 and "there is a pointer to `state.0." in answer, place & ": " & $code & " " & answer
+  x.expect(src("v8", "a: int", ""), 0, "v8 3 ")
+  x.expect(src("v9", "b: int\na: int", ""), 0, "v9 3 ", "keeps its value")
+  x.stop
+
+proc tUnreadable() =
+  # A mapping that goes on after the end of its file.
+  proc src(v, fields: string): string =
+    program("echo \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+var path = paramStr(1)
+let fd = open(path.toCString, O_RDWR)
+if fd < 0: quit 6
+let area = mmap(nil, csize_t(4 * 16384), PROT_READ or PROT_WRITE, MAP_SHARED, fd, 0)
+""", "type State = object\n" & fields.indent(2) & "\n").replace("import std / [syncio, os]", "import std / [syncio, os, posix/posix]")
+  let path = getCurrentDir() / "nimcache" / "live" / "onebyte"
+  createDir path.parentDir
+  writeFile path, "x"
+  let x = start("unreadable", src("v1", "a: int"), args = " -- " & quoteShell(path))
+  x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "refused: ", "not all of its memory can be read")
+  x.expect(src("v3", "a: int"), 0, "v3 3 ")
+  x.stop
+
+proc tSelfPointer() =
+  # An object that holds the address of a part of itself.
+  proc src(v, fields: string): string =
+    program("if state.part == nil: state.part = addr state.all\necho \"" & v & " \", state.all[2], \" \", n",
+            "var state = State(part: nil, all: [1, 2, 3])\n",
+            "type State = object\n" & fields.indent(2) & "\n")
+  const fields = "part: nil ptr array[3, int]\nall: array[3, int]"
+  let x = start("selfpointer", src("v1", fields))
+  x.expect(src("v2", "more: int\n" & fields), 3, "v1 3 ", "there is a pointer to `state.0.")
+  x.stop
+
+proc tDeadStack() =
+  # What a proc that has returned left behind on the stack is no pointer any more.
+  proc src(v, fields: string): string =
+    program("deep()\necho \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+proc deep() {.noinline.} =
+  {.cast(assumeSync).}:
+    var all {.noinit.}: array[2000, uint]
+    for i in 0 ..< 2000: all[i] = cast[uint](addr state)
+    if all[n mod 2000] == 0'u: quit 6
+""", "type State = object\n" & fields.indent(2) & "\n")
+  let x = start("deadstack", src("v1", "a: int"))
+  x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
+  x.stop
+
 proc tEnums() =
   proc mode(values: string): string = "type Mode = enum " & values & "\n"
   const decl = "var mode = walk\n"
@@ -547,6 +810,18 @@ proc tSignature() =
   x.expect(program("""echo "v2 ", k, " ", n""", main = "step(41)").replace("proc step()", "proc step(k: int)"),
            0, "v1 ", "proc `step.0.", "changed its signature")
   x.stop
+  # a parameter on the stack, and whether it returns at all
+  proc src(v, last, value, fail: string): string =
+    program("echo \"" & v & " \", a + b + c + d + e + f + g + h + int(i), \" \", n\nif n < 0: fail()", 
+            "proc fail() " & fail & "\n", main = "step(1, 2, 3, 4, 5, 6, 7, 8, " & value & ")").
+      replace("proc step()", "proc step(a, b, c, d, e, f, g, h: int; i: " & last & ")")
+  let y = start("signaturestack", src("v1", "int", "9", "{.noreturn, noinline.} = quit 5"))
+  when defined(amd64):      # where the caller relies on fewer registers after such a call
+    y.expect(src("v2", "int", "9", "{.noinline.} = discard"), 0, "v2 45 ", "proc `fail.0.", "changed its signature")
+  else:
+    y.expect(src("v2", "int", "9", "{.noreturn, noinline.} = quit 5"), 0, "v2 45 ")
+  y.expect(src("v3", "uint", "9'u", "{.noreturn, noinline.} = quit 5"), 0, "v2 45 ", "proc `step.0.", "changed its signature")
+  y.stop
 
 proc tOutOfUse() =
   # `main` still runs the old code: when the `step` it calls is back in the source,
@@ -647,6 +922,11 @@ except: quit 8
   let x = start("threadlocals", src("v1", "", "", "0"))      # it has none at first
   x.expect(src("v2", one, "a += 1; seen = a", "a, seen > 0"), 0, "v2 0true ")
   x.expect(src("v3", two, "b += 1; seen = b; if a < 3: seen = -1000", "a + b, seen > 0"), 0, "v3 0true ")
+  let r = x.record
+  var offs: seq[int] = @[]
+  for name, v in r.tvars:
+    check v.off notin offs, "two thread-local variables at one place: " & name
+    offs.add v.off
   x.expect(src("v4", "var big {.threadvar.}: array[1000, int]\n", "big[999] = 1", "0"), 3, "v3 0true ",
            "refused: no room for the new thread-local variable `big.0.")
   x.expect(src("v5", "var a {.threadvar.}: float\n", "a += 1.0", "0"), 3, "v3 0true ",
@@ -835,11 +1115,87 @@ proc tOptions() =
   x.stop
 
 proc tExit() =
-  let x = start("exit", program("""
-echo "v1 ", n
-if n == 20: quit 7"""))
+  proc src(v: string): string =
+    program("echo \"" & v & " \", paramCount() == 1 and paramStr(1) == \"-x\", \" \", n\n" &
+            "if n == 20: quit 7")
+  var x = start("exit", src("v1"), args = " -- -x")
   check x.p.waitForExit == 7, "the program's exit code was lost"
   x.p.close
+  check x.output[0] == "v1 true 1", "the arguments of the program: " & x.output[0]
+  # a request nobody waits for any more is not answered
+  writeFile x.base & ".live.request", ""
+  x.launch " -- -x"
+  check x.p.waitForExit == 7 and x.output.len == 20, "the second run"
+  x.p.close
+  check not fileExists(x.base & ".live.response"), "an answer to the request of an earlier run"
+  # what cannot be linked is not run
+  let (o, code) = execCmdEx(bin("nifexec") & " run " & quoteShell(x.dir / "nothing.asm.nif"))
+  check code == 1 and "failed: " in o, "a program that does not exist: " & $code & " " & o
+  let (o2, code2) = execCmdEx(bin("nifexec") & " reload " & quoteShell(x.dir / "nothing.asm.nif"))
+  check code2 == 1 and "not running" in o2, "a program that does not run: " & $code2 & " " & o2
+
+proc tEndsMeanwhile() =
+  # The program ends during the build of a reload.
+  proc src(v, last: string): string =
+    program("echo \"" & v & " \", n\nif fileExists(paramStr(1)): " & last,
+            "proc getpid(): Pid {.importc: \"getpid\", sideEffect.}\n").
+      replace("import std / [syncio, os]", "import std / [syncio, os, posix/posix]")
+  for (name, last, code) in [("endquit", "quit 200", 200), ("endsignal", "discard kill(getpid(), 9)", 137)]:
+    let marker = getCurrentDir() / "nimcache" / "live" / (name & ".end")
+    removeFile marker
+    let x = start(name, src("v1", last), args = " -- " & quoteShell(marker))
+    let r = startProcess(getAppDir() / "nifexec", args = ["reload", x.nif], options = {poStdErrToStdOut})
+    while not fileExists(x.base & ".live.request") and r.peekExitCode == -1: sleep 1
+    writeFile marker, ""
+    let answer = r.outputStream.readAll
+    check r.waitForExit == 1 and "the program ended" in answer, "the answer to the reload: " & answer
+    r.close
+    let got = x.p.waitForExit
+    check got == code, "the exit code of the program: " & $got
+    x.p.close
+
+proc tOwnGroup() =
+  # A program that leaves the process group it was started in.
+  proc src(v: string): string =
+    program("echo \"" & v & " \", n", "if setpgid(Pid(0), Pid(0)) != 0: quit 6\n").
+      replace("import std / [syncio, os]", "import std / [syncio, os, posix/posix]")
+  let x = start("owngroup", src("v1"))
+  x.expect(src("v2"), 0, "v2 ", "changed: step.0.")
+  x.stop
+
+when defined(linux):
+  const ThreadExit = """
+proc syscallInstr() {.instruction: "syscall".}
+proc leave(code {.register: "rdi".}: int) {.assembler, naked.} =
+  var nr {.register: "rax".}: int
+  nr = 60
+  syscallInstr()
+"""
+
+  proc tFirstThread() =
+    # The first thread has ended, another one goes on.
+    proc src(v, fields: string; pause = 5): string =
+      threaded(program("echo \"" & v & " \", state.a, \" \", n", ThreadExit & "var state = State(a: 3)\n",
+                       "type State = object\n" & fields.indent(2) & "\n", main = "leave(0)"),
+               "sleep 50\nwhile true:\n  step()\n  sleep " & $pause)
+    let x = start("firstthread", src("v1", "a: int"))
+    x.expect(src("v2", "a: int"), 0, "v2 3 ", "changed: step.0.")
+    x.expect(src("v3", "a: int", 6), 0, "v3 3 ", "changed: worker.0.", "NOT in effect yet: `worker.0.")
+    x.expect(src("v4", "b: int\na: int", 6), 0, "v4 3 ", "keeps its value")
+    x.stop
+
+  proc tInRegister() =
+    # An address that is nowhere but in a register.
+    proc src(v, fields: string): string =
+      threaded(program("echo \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+proc hold(p {.register: "rdi".}: pointer) {.assembler, naked.} =
+  var i {.register: "rcx".}: int
+  while true: i = 1
+""", "type State = object\n" & fields.indent(2) & "\n"), "hold(cast[pointer](addr state))")
+    let x = start("inregister", src("v1", "a: int"))
+    x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
+    x.stop
 
 tRecord()
 tMoves()
@@ -853,6 +1209,16 @@ tAliases()
 tLayout()
 tLayoutSeen()
 tLayoutThreads()
+tParts()
+tHolders()
+tGenerations()
+tStillInside()
+tLocalLayout()
+tVarParam()
+tFarPointers()
+tUnreadable()
+tSelfPointer()
+tDeadStack()
 tEnums()
 tWaiting()
 tSignature()
@@ -867,5 +1233,10 @@ tSuspended()
 when defined(macosx): tImports()
 tOptions()
 tExit()
+tEndsMeanwhile()
+tOwnGroup()
+when defined(linux):
+  tFirstThread()
+  tInRegister()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"
