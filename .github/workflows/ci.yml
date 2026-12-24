@@ -306,6 +306,15 @@ jobs:
           cd nimony
           nim c -r tests/native/tester.nim
 
+      - name: Run the live reload tests (Linux amd64, macOS arm64)
+        # `nifexec` replaces the code of running programs, which no other job does.
+        # It is the last stage of the native back end, and this job has the room:
+        # on both hosts it ends before the tree walk. Windows is not supported.
+        if: runner.os != 'Windows'
+        run: |
+          cd nimony
+          nim c -r src/hastur/hastur --release live
+
   boot:
     strategy:
       fail-fast: false
