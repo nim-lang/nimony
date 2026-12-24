@@ -1244,7 +1244,9 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
     dest.addKey genPragmas, "packed", pinfo
   closeGenPragmas dest, genPragmas
 
-  if n.typeKind in TypeclassKinds:
+  if n.typeKind in TypeclassKinds or n.typeKind == VoidT:
+    # sem writes the body of an alias of `void` where the alias is used, and
+    # Leng has no declaration for it
     isGeneric = true
   if isGeneric:
     skip n, SkipType
