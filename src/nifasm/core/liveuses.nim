@@ -28,7 +28,7 @@ proc isGlobalName(ctx: var GenContext; id: SymId): bool =
   result = dots >= 2
   ctx.uses.isGlobal[id] = result
 
-proc collect(ctx: var GenContext; n: Cursor; res: var seq[SymId]; byValue = false) =
+proc collect(ctx: var GenContext; n: Cursor; res: var seq[SymId]) =
   ## The global names in `n`, and those in the types of the locals in it. Not what
   ## is in a nested `(stmts …)`: its instructions are looked at one by one.
   case n.kind
@@ -38,11 +38,11 @@ proc collect(ctx: var GenContext; n: Cursor; res: var seq[SymId]; byValue = fals
       for g in ctx.uses.locals.getOrDefault(id): res.add g
     elif isGlobalName(ctx, id): res.add id
   of TagLit:
-    if n.tag == StmtsTagId or (byValue and n.tag in {PtrTagId, AptrTagId}): return
+    if n.tag == StmtsTagId: return
     var k = n
     k.into:
       while k.hasMore:
-        collect ctx, k, res, byValue
+        collect ctx, k, res
         skip k
   else: discard
 
@@ -56,8 +56,6 @@ proc declareLocals(ctx: var GenContext; n: Cursor) =
       if first and k.kind == SymbolDef and n.tag != ProcTagId:
         let id = getSymId(k)
         var types = ctx.uses.locals.getOrDefault(id)
-        var t = k
-        skip t
         var last = n                            # only what follows on this level
         last.into:
           skip last
@@ -95,7 +93,7 @@ proc endUses*(ctx: var GenContext; decl: Cursor) =
     skip d
     while d.hasMore:
       if d.kind == TagLit and d.tag in {ParamsTagId, ResultTagId}:
-        collect ctx, d, ctx.uses.pending, byValue = true
+        collect ctx, d, signature
       skip d
   ctx.uses.pending = signature
   flush ctx

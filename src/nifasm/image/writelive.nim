@@ -189,7 +189,6 @@ proc compareTypes(old, new: LiveState; changed, problems: var seq[string]) =
     elif boxed.hasKey(was): why = "the program has a `ref` to it"
     elif holders.hasKey(name): why = holders.getOrQuit(name) & " points to it"
     elif old.casts.hasKey(name): why = "the program casts a pointer to it"
-    elif was.find("ptr object{") >= 0 or was.find("ptr array[") >= 0: why = "it has a pointer to a part"
     if why.len > 0:
       refused = true
       problems.add "type `" & name & "` changed: " & difference(was, new.types.getOrQuit(name)) &
