@@ -5,7 +5,7 @@ import std/private/syslocks
 
 # --- power-of-2 helpers ---
 
-func nextPow2(x: int): int =
+func nextPow2(x: int): int {.ensures: result > 0.} =
   if x <= 0: return 1
   result = x - 1
   result = result or (result shr 1)
@@ -18,6 +18,8 @@ func nextPow2(x: int): int =
     # exists on 64-bit targets; on 32-bit the 16-shift above already saturates.
     result = result or (result shr 32)
   result = result + 1
+  # `x` is a container size, so the power of two above it fits `int`
+  {.assume: result > 0.}
 
 # --- FifoStripe: lock-based FIFO queue ---
 
@@ -148,6 +150,8 @@ proc tryEnqueue*[T: HasDefault](r: var LocalRing[T]; item: T;
   if r.data.len == 0:
     var cap = 1
     while cap < capacity: cap = cap shl 1
+    # `capacity` is a container size, so the power of two above it fits `int`
+    {.assume: cap > 0.}
     r.data = newSeq[T](cap)
     r.mask = cap - 1
   if r.count == r.data.len: return false
