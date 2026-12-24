@@ -725,7 +725,7 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
   for idx in 0 ..< nArgs:
     let aSym = if argCurs[idx].kind == Symbol: argCurs[idx].symId else: NoSymId
     g.releaseArgDest(g.md.intArgRegs[idx], aSym)         # a dead local's name, if any
-    if g.isWideExpr(argCurs[idx]):
+    if idx >= locOps and g.isWideExpr(argCurs[idx]):
       # A 64-bit count on a 32-bit target (Cortex-M): the low word IS the count —
       # `size_t` is the word there — read the way `(conv (i 32) …)` reads a wide
       # value. Never fires on the 64-bit targets (`isWideSlot` is false there by
