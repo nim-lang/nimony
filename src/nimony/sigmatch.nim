@@ -2056,10 +2056,11 @@ proc tryNarrowChoice*(context: ptr SemContext; choice, expected: Cursor): SymId 
   ## enum field of that type, a routine type selects the overload with that
   ## signature. A named type is followed to its implementation, so a formal
   ## declared as `MyIter` narrows exactly like the `iterator(...)` it aliases.
+  ## A type parameter names no type yet, so it selects nothing.
   ## Returns `SymId(0)` when the expectation leaves zero or several candidates.
   result = SymId(0)
   var t = expected
-  if t.isSymbol:
+  if t.isSymbol and getTypeSection(t.symId).kind == TypeY:
     let s = t.symId
     let impl = typeImpl(s)
     if impl.typeKind in {EnumT, HoleyEnumT, AnumT}:

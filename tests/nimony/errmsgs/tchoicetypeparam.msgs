@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tchoicetypeparam.nim(6, 37) Error: ambiguous identifier
+tests/nimony/errmsgs/tchoicetypeparam.nim(7, 30) Error: ambiguous identifier
+tests/nimony/errmsgs/tchoicetypeparam.nim(11, 24) Error: ambiguous identifier
+tests/nimony/errmsgs/tchoicetypeparam.nim(14, 12) Error: ambiguous identifier
