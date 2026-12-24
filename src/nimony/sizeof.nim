@@ -8,7 +8,7 @@ import std / [assertions, tables]
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import nimony_model, decls, programs, xints, semdata, expreval
+import nimony_model, decls, programs, xints, semdata, expreval, typeprops
 
 func align(address, alignment: int): int {.inline.} =
   result = (address + (alignment - 1)) and not (alignment - 1)
@@ -313,7 +313,7 @@ proc passByConstRef*(typ, pragmas: Cursor; ptrSize: int; cache: var SizeofCache)
   let k = typ.typeKind
   if k in {SinkT, MutT, OutT, TypekindT, UntypedT, TypedT, VarargsT, TypedescT, StaticT}:
     result = false
-  elif typeIsBig(typ, ptrSize, cache):
+  elif typeIsBig(typ, ptrSize, cache) or isFinalSubclass(typ):
     result = not hasPragma(pragmas, BycopyP) and typeSectionMode(typ) != BycopyP
   else:
     result = hasPragma(pragmas, ByrefP) or typeSectionMode(typ) == ByrefP

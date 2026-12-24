@@ -591,6 +591,14 @@ proc hasRtti*(s: SymId): bool =
   skip n, SkipGenParams # type vars
   result = hasPragma(n, InheritableP) and not hasPragma(n, PureP)
 
+proc isFinalSubclass*(t: Cursor): bool =
+  ## Is `t` a `.final` object with a base and a type header? Its hooks and
+  ## methods are called through the base's vtable, which passes a pointer.
+  result = false
+  if typeHasPragma(t, FinalP, ObjectT):
+    for _ in inheritanceChain(t.symId):
+      return hasRtti(t.symId)
+
 proc hasRtti*(pragmas: Cursor): bool =
   hasPragma(pragmas, InheritableP) and not hasPragma(pragmas, PureP)
 
