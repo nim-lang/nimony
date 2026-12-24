@@ -274,6 +274,11 @@ const
     (name: "loongarch64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64)]
 
 type
+  CpuExtensionKind* = enum
+    extNone, extZbb, extZfa, extX86v3
+      ## `extNone` is the not-found sentinel `cpuExtensionKind` answers for
+      ## an unknown name, never a row of `CpuExtensions` (the `cpuNone`
+      ## shape): a miss stays distinguishable from every real extension.
   CpuExtension* = object
     ## One target CPU extension beyond the baseline model, named by
     ## `--cpuExtension:NAME` (both nimony and arkham). The
@@ -286,20 +291,20 @@ type
     define*: bool  ## nimony projects it to a `-d:<name>` define (`x86v3`
                    ## defines nothing; it only raises `x86Level`)
 
-const CpuExtensions*: array[3, CpuExtension] = [
+const CpuExtensions*: array[succ(low(CpuExtensionKind))..high(CpuExtensionKind), CpuExtension] = [
   CpuExtension(name: "zbb", cpu: "riscv32", define: true),
   CpuExtension(name: "zfa", cpu: "riscv32", define: true),
   CpuExtension(name: "x86v3", cpu: "amd64", define: false)]
 
-func findCpuExtension*(name: string; res: var CpuExtension): bool =
-  ## `true` and sets `res` when `name` names a known CPU extension. The
-  ## `findCPU` shape, for the same reason: a miss must not silently become
-  ## the baseline, or an extension nobody validated.
-  for ext in CpuExtensions:
-    if cmpIgnoreStyle(name, ext.name) == 0:
-      res = ext
-      return true
-  result = false
+func cpuExtensionKind*(name: string): CpuExtensionKind =
+  ## The kind `name` names, or `extNone` when it names none. The `findCPU`
+  ## question without the out-parameter: the kind IS the identity (callers
+  ## thread `set[CpuExtensionKind]`), and the row is
+  ## `CpuExtensions[kind]` for whoever needs the data.
+  for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+    if cmpIgnoreStyle(name, CpuExtensions[kind].name) == 0:
+      return kind
+  result = extNone
 
 func findOS*(name: string; res: var TSystemOS): bool =
   ## `true` and sets `res` when `name` is an OS this compiler knows.

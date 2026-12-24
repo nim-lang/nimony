@@ -490,22 +490,21 @@ proc compileProgram(c: var CmdOptions) =
   # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
   # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); `x86v3` defines nothing
   # and only raises `x86Level`.
-  for extension in uncheckedBorrow(c.config.cpuExtensions):
-    var ext = CpuExtension()
-    discard findCpuExtension(extension, ext)  # cli.nim refused unknown names
+  for kind in uncheckedBorrow(c.config.cpuExtensions):
+    let ext = CpuExtensions[kind]
     if platform.CPU[c.config.targetCPU].name != ext.cpu:
-      quit "nimony: --cpuExtension:" & extension &
+      quit "nimony: --cpuExtension:" & ext.name &
         " is only valid for target CPU " & ext.cpu
     if ext.define:
-      c.config.addDefine extension
-      c.commandLineArgs.add "--define:" & extension
+      c.config.addDefine ext.name
+      c.commandLineArgs.add "--define:" & ext.name
       # Host compiles (macro plugins) execute on this machine: they may see
       # the extension only when the host CPU is the one it requires, so
       # `defined(<ext>)` in compile-time code never pairs a foreign
       # extension with the host CPU. Cross compiles degrade to the
       # portable expansion in macros; templates still see the target.
       if platform.CPU[hostCPUKind()].name == ext.cpu:
-        c.hostCommandLineArgs.add "--define:" & extension
+        c.hostCommandLineArgs.add "--define:" & ext.name
     else:
       c.config.x86Level = 3
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux

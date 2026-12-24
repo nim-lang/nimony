@@ -161,7 +161,7 @@ proc archOf(os, cpu: string): string =
          QuitFailure)
 
 proc run(input, output, arch: string; board: layout.Layout; crt: bool;
-         facts: seq[string]; strict, zbb: bool) =
+         facts: seq[string]; strict: bool; extensions: set[CpuExtensionKind]) =
   # One shared tag pool across the main module and any foreign modules the
   # program model loads on demand, so tag ordinals (hence stmtKind/typeKind
   # decoding) line up across modules.
@@ -179,7 +179,7 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
                generateCortexM(buf, input, tags, board, facts, strict)
              of "avr": generateAvr(buf, input, tags, facts, strict)
              of "riscv32", "rv32":
-               generateRv32(buf, input, tags, board, facts, strict, zbb)
+               generateRv32(buf, input, tags, board, facts, strict, extensions)
              else: quit("arkham: unknown --arch:" & arch, QuitFailure)
   onRaiseQuit writeFile(output, code)
 
@@ -189,7 +189,7 @@ proc main() =
   var board = Layout()
   var crt = false
   var strict = false
-  var zbb = false
+  var extensions: set[CpuExtensionKind]
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -202,20 +202,19 @@ proc main() =
       of "cpu": cpu = val
       of "plat": facts.add val
       of "cpuextension":
-        var ext = CpuExtension()
-        if findCpuExtension(val.normalize, ext):
-          if ext.name == "zbb":
-            zbb = true
-          else:
-            quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
-                 "but arkham has no lowering for it", QuitFailure)
-        else:
+        let kind = cpuExtensionKind(val.normalize)
+        case kind
+        of extZbb: extensions.incl kind
+        of extNone:
           var supported = ""
-          for known in CpuExtensions:
+          for known in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
             if supported.len > 0: supported.add ", "
-            supported.add known.name
+            supported.add CpuExtensions[known].name
           quit("arkham: unknown --cpuExtension:" & val &
                " (supported: " & supported & ")", QuitFailure)
+        else:
+          quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
+               "but arkham has no lowering for it", QuitFailure)
       of "crt": crt = true
       of "strict": strict = true
       of "layout":
@@ -243,12 +242,12 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
-  if zbb and arch notin ["riscv32", "rv32"]:
-    var ext = CpuExtension()
-    discard findCpuExtension("zbb", ext)
-    quit("arkham: --cpuExtension:" & ext.name &
-         " is only valid for target CPU " & ext.cpu, QuitFailure)
-  run(input, output, arch, board, crt, facts, strict, zbb)
+  for kind in extensions:
+    let ext = CpuExtensions[kind]
+    if ext.cpu == "riscv32" and arch notin ["riscv32", "rv32"]:
+      quit("arkham: --cpuExtension:" & ext.name &
+           " is only valid for target CPU " & ext.cpu, QuitFailure)
+  run(input, output, arch, board, crt, facts, strict, extensions)
   when defined(arkhamTempDbg): dumpTempStats()
 
 when isMainModule:

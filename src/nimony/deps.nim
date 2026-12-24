@@ -1472,7 +1472,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # (compileProgram), and forwarded here so arkham's machine model
         # gains the same capabilities the front end gated on. RV32 only,
         # like the extensions themselves.
-        for ext in CpuExtensions:
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          let ext = CpuExtensions[kind]
           if ext.cpu == "riscv32" and ext.define and
              c.config.isDefined(ext.name):
             b.addStrLit "--cpuExtension:" & ext.name

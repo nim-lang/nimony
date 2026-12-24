@@ -161,7 +161,7 @@ type
                        ## `--cpuExtension:x86v3` (AVX2, FMA3, BMI1/2).
                        ## Everything but the code generators sees plain
                        ## `amd64`.
-    cpuExtensions*: seq[string] ## `--cpuExtension:NAME` (repeatable):
+    cpuExtensions*: set[CpuExtensionKind] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
                                 ## model (`zbb`, `zfa` on RV32; `x86v3` on
                                 ## amd64). The one place they are named:

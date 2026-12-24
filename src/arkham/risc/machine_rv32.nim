@@ -27,6 +27,7 @@
 ## that forced `machine_cortexm.IntTempRegs` to be empty. RV32 needs no such sacrifice.
 
 import ../core/[machinedesc]
+import "../../lib/platform"
 export machinedesc
 
 const
@@ -233,12 +234,12 @@ let
     intCallerSavedSet: {R1, R5, R6, R7, R10..R17, R28, R29, R30},
     convClobbersGpr: @ConvClobbersGpr)
 
-proc rv32MachineZbb*(): MachineDesc =
+proc rv32MachineWith*(extensions: set[CpuExtensionKind]): MachineDesc =
   ## The opt-in RV32 variant that also has Zbb. Everything else is the baseline
   ## model above; the capability changes only which instructions the emitter may
-  ## select, and `--cpuExtension:zbb` is the user's assertion that the core has them.
+  ## select, and `--cpuExtension:zbb` is the user's assertion that the core has it.
   result = rv32Machine
-  result.caps.incl Zbb
+  if extZbb in extensions: result.caps.incl Zbb
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —

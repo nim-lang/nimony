@@ -143,10 +143,9 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # Named for the CPU, not `--feature`: that spelling is the
     # `.feature` pragma's, which means something else entirely.
     for name in val.split(','):
-      let n = normalize(name)
-      var ext = CpuExtension()
-      if findCpuExtension(n, ext):
-        if n notin config.cpuExtensions: config.cpuExtensions.add n
+      let kind = cpuExtensionKind(normalize(name))
+      if kind != extNone:
+        config.cpuExtensions.incl kind
       else: quit "unknown --cpuExtension:" & name &
                  " (supported: zbb, zfa, x86v3)"
   of "app":
