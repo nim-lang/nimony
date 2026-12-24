@@ -487,6 +487,13 @@ proc compileProgram(c: var CmdOptions) =
     if ext.define:
       c.config.addDefine extension
       c.commandLineArgs.add "--define:" & extension
+      # Host compiles (macro plugins) execute on this machine: they may see
+      # the extension only when the host CPU is the one it requires, so
+      # `defined(<ext>)` in compile-time code never pairs a foreign
+      # extension with the host CPU. Cross compiles degrade to the
+      # portable expansion in macros; templates still see the target.
+      if platform.CPU[hostCPUKind()].name == ext.cpu:
+        c.hostCommandLineArgs.add "--define:" & extension
     else:
       c.config.x86Level = 3
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
