@@ -246,9 +246,14 @@ proc trMethodCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
   assert fnType.typeKind != AutoT
   let fn = n.symId
   inc n # skip fn
-  let typ = skipModifier getType(c.typeCache, n)
+  let argType = getType(c.typeCache, n)
+  let typ = skipModifier argType
+  # A `var T` passed on as such is a pointer to the object:
+  let ptrKind =
+    if argType.typeKind in {MutT, OutT} and typ.typeKind notin {RefT, PtrT}: PtrT
+    else: typ.typeKind
   # We assume "object slicing" here:
-  let canUseStaticCall = (typ.typeKind notin {RefT, PtrT} and isLocalVar(c, n)) or typ.isFinal
+  let canUseStaticCall = (ptrKind notin {RefT, PtrT} and isLocalVar(c, n)) or typ.isFinal
   let cls = getClass(typ)
   if cls == SymId(0):
     dest.add fnNode
@@ -287,7 +292,7 @@ proc trMethodCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
             for parent in inheritanceChain(cls):
               root = parent
               inc level
-            genVtableField c, dest, beginRead(tempUseBuf), ClassInfo(root: root, level: level, ptrKind: typ.typeKind), info
+            genVtableField c, dest, beginRead(tempUseBuf), ClassInfo(root: root, level: level, ptrKind: ptrKind), info
           dest.addSymUse pool.symId(MethodsField), info
           dest.addIntLit 0, info # this is getting stupid...
         let idx = getMethodIndex(c, cls, fn)
