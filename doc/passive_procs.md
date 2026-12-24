@@ -34,7 +34,7 @@ frame. A `var`, `out` or `lent` parameter is exactly that: the coroutine frame s
 as a bare pointer into the caller, and in the spawn shape
 
 ```nim
-submit(delay(handle(c)), -1)     # `handle` runs later, possibly on another thread
+submit(spawn handle(c))     # `handle` runs later, possibly on another thread
 ```
 
 the caller has moved on — reassigned `c`, or returned and run its destructors — long
@@ -48,7 +48,7 @@ Take it as `sink` instead
 ```
 
 `sink` is the answer: it moves ownership into the coroutine frame, which is what makes
-the frame's lifetime self-sufficient. The rule is specific to `delay` — an ordinary
+the frame's lifetime self-sufficient. The rule is specific to `delay` and `spawn` — an ordinary
 passive call suspends its caller, whose frame is therefore alive for the whole of the
 callee, so `var` parameters stay legal there.
 
@@ -261,14 +261,32 @@ each handler written as a simple sequential loop.
 - `advance(c)` single-steps through one state transition. Useful for interleaving
   coroutines manually.
 
-## Spawn: Fork Semantics via `delay`
+## `spawn`: Start a Task
+
+`spawn f(x)` is how a program starts a task. It captures the call as a `Continuation`, and the
+scheduler that gets it runs it:
+
+```nim
+import std/threadpool
+
+proc worker(x: int) {.passive.} =
+  echo "worker: ", x
+
+initPool()
+submit(spawn worker(42))
+```
+
+For now `spawn` is a template in `system` and an alias for `delay(call)`. `delay` is the underlying
+mechanism; it is what a scheduler or an IO backend is written with.
+
+## Fork Semantics via `delay`
 
 `delay(call)` and `delay()` combine to give real fork semantics. `delay(call)` captures a child
 task, `delay()` captures the parent's continuation. Both are handed to the scheduler
 and neither runs until the scheduler picks them up:
 
 ```nim
-template spawn(call: typed) =
+template fork(call: untyped) =
   let taskA = delay(call)     # child coroutine's continuation
   let taskB = delay()         # MY OWN continuation (code after the `suspend` call)
   scheduler.run taskA
@@ -276,7 +294,7 @@ template spawn(call: typed) =
   suspend()
 ```
 
-After `spawn`, the current coroutine is suspended — it does not continue past the spawn
+After `fork`, the current coroutine is suspended — it does not continue past the fork
 point. Instead, both the child and the parent's "rest" are placed in the scheduler's
 run queue. The scheduler decides the execution order.
 
@@ -287,13 +305,13 @@ proc worker(x: int) {.passive.} =
   echo "worker: ", x
 
 proc main() {.passive.} =
-  echo "before spawn"
-  spawn worker(42)
-  echo "after spawn"  # runs when the scheduler picks up taskB
+  echo "before fork"
+  fork worker(42)
+  echo "after fork"  # runs when the scheduler picks up taskB
 ```
 
-The CPS transform splits `main` at the spawn point into two states. The code before
-spawn runs immediately; the code after spawn becomes a separate state function that
+The CPS transform splits `main` at the fork point into two states. The code before
+fork runs immediately; the code after fork becomes a separate state function that
 only runs when the scheduler resumes it. This means:
 
 - **Controlled concurrency**: The child and parent are independent continuations. A thread-pool
@@ -301,7 +319,7 @@ only runs when the scheduler resumes it. This means:
   while the parent's own continuation remains thread-affine because it comes from `delay()`.
 - **No implicit ordering**: Unlike async/await where the parent continues until it hits
   an await, here the parent yields immediately. The scheduler has full control.
-- **Composable with IO**: A spawned task can call `ioWait`, `readLine`, etc. The scheduler
+- **Composable with IO**: A forked task can call `ioWait`, `readLine`, etc. The scheduler
   manages both compute tasks and IO-blocked tasks uniformly.
 
 

@@ -291,6 +291,12 @@ func delay*(x: typed): Continuation {.magic: "Delay".}
   ## Delays the execution of a `.passive` proc and returns a continuation representation
   ## this call. Think of it as a `toTask` builtin.
 
+template spawn*(call: untyped): Continuation =
+  ## Makes the `.passive` call a task of its own, to be handed to a scheduler:
+  ## `submit(spawn f(x))`. For now this is an alias for `delay(call)`, the underlying
+  ## mechanism; prefer `spawn`.
+  delay(call)
+
 proc suspend*() {.magic: "Suspend".}
   ## Parks the current coroutine. In CPS, this inserts
   ## `return Continuation(fn: nil, env: this)`.
