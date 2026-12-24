@@ -261,7 +261,8 @@ proc trField(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[Type
       dest.addKeyVal genPragmas, "bits", prag.bits, pinfo
     closeGenPragmas dest, genPragmas
 
-    trType c, dest, n, flags
+    # `nodecl` is about the object: its fields still need named types
+    trType c, dest, n, flags - {IsNodecl}
 
     skip n # skips value
     dest.addParRi(n.endInfo)
