@@ -398,12 +398,14 @@ func `==`*[K: Keyable, V: Equatable](s, t: Table[K, V]): bool =
 
 # --------------------------- OrderedTable --------------------------------
 
-func nextPowerOfTwo(x: int): int {.inline.} =
+func nextPowerOfTwo(x: int): int {.inline, ensures: result > 0.} =
   result = 1
   while result < x:
     result = result shl 1
+  # `x` is a container size, so the power of two above it fits `int`
+  {.assume: result > 0.}
 
-func slotsNeeded(count: int): int {.inline.} =
+func slotsNeeded(count: int): int {.inline, ensures: result > 0.} =
   ## Capacity for `count` entries, keeping at least four free slots. This is
   ## the same sizing rule as `mustRehash`.
   let wanted = if count < 0: 4 else: count div 2 + count + 4
