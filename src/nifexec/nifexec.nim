@@ -128,8 +128,8 @@ proc obstacle(c: Child; k: var Checker; dataEnd: uint64): tuple[why: string, las
 proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): string =
   ## Stop the child where the globals can move. What is in the way is mostly a
   ## proc that will have returned a moment later. `paused` is how long all the
-  ## attempts together held it. Of the reasons a lasting one is told, whatever was
-  ## in the way at the last attempt.
+  ## attempts together held it. Of the reasons a lasting one is told, else the one that
+  ## was in the way most often: at the last attempt it can be a proc that runs for a moment.
   result = ""
   var code = p.old
   for o in s.old:
@@ -145,6 +145,7 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): str
   let start = getMonoTime()
   var tries = 0
   var lasting = ""
+  var reasons = initCountTable[string]()
   while true:
     let stopped = getMonoTime()
     stopAll c
@@ -154,7 +155,8 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): str
       paused = paused + (getMonoTime() - stopped)
       return ""
     if o.lasting: lasting = o.why
-    result = if lasting.len > 0: lasting else: o.why
+    reasons.inc o.why
+    result = if lasting.len > 0: lasting else: reasons.largest.key
     resumeAll c
     paused = paused + (getMonoTime() - stopped)
     if (getMonoTime() - start).inMilliseconds > 2000: return
