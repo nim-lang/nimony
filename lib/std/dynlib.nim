@@ -46,6 +46,7 @@
 {.feature: "lenientnils".}
 
 import std/strutils
+from std/paths import Path, `$`
 
 type
   LibHandle* = distinct pointer ## A handle to a dynamically loaded library.
@@ -110,6 +111,11 @@ proc loadLib*(path: string, globalSymbols = false): LibHandle =
   elif defined(windows):
     var path = path
     result = winLoadLibrary(path.toCString)
+
+proc loadLib*(path: Path, globalSymbols = false): LibHandle {.inline.} =
+  ## Loads a library from `path`. Returns nil if the library could not
+  ## be loaded.
+  result = loadLib($path, globalSymbols)
 
 proc loadLib*(): LibHandle =
   ## Gets the handle from the current executable. Returns nil if the
