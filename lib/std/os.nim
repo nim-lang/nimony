@@ -4,8 +4,9 @@ import cmdline
 import envvars
 import oserrors
 import private/[ospaths2, osappdirs, oscommons, ossymlinks]
-from std/dirs import tryOpenDir, tryNextDir, tryCloseDir, DirEntry
-from std/paths import path, `$`
+from std/dirs import tryOpenDir, tryNextDir, tryCloseDir, DirEntry, dirExists
+from std/files import fileExists
+from std/paths import Path, path, `$`
 
 export cmdline
 export envvars
@@ -13,6 +14,7 @@ export ospaths2
 export osappdirs
 export oscommons
 export ossymlinks
+export files.fileExists, dirs.dirExists   # the `Path` versions
 
 when not defined(posix):
   # POSIX replaces libc's `system()` with the native fork+exec path in
@@ -552,3 +554,7 @@ proc getFileSize*(file: string): int64 {.tags: [ReadIOEffect], raises.} =
     if stat(filename.toCString, rawInfo) < 0'i32:
       raiseOSError(osLastError(), file)
     result = int64(rawInfo.st_size)
+
+proc getFileSize*(file: Path): int64 {.inline, tags: [ReadIOEffect], raises.} =
+  ## Returns the file size of `file` (in bytes).
+  result = getFileSize($file)
