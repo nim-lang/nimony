@@ -274,6 +274,7 @@ const LinuxSyscalls* = {
   "close":      (3,   57),
   "mmap":       (9,   222),
   "munmap":     (11,  215),
+  "madvise":    (28,  233),
   # File metadata / positioning. `stat`/`lstat` have no AArch64 syscall (the
   # asm-generic ABI uses `fstatat`/`statx` instead), so they get -1 there — on
   # that arch std/posix binds `newfstatat` below and does the AT_FDCWD shuffle
@@ -474,6 +475,7 @@ const FreeBsdSyscalls* = {
   "openat":      499,
   "mmap":        477,
   "munmap":      73,
+  "madvise":     75,
   "lseek":       478,
   "__getcwd":    326,
   "fstat":       551,   # the 64-bit-inode `fstat` (FreeBSD 12+)
