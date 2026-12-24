@@ -36,7 +36,7 @@ type
     of Some:
       val: T
 
-func some*[T](v: T): Opt[T] =
+func some*[T](v: sink T): Opt[T] =
   Some(val: v)
 
 template default*[T](x: typedesc[Opt[T]]): Opt[T] =
