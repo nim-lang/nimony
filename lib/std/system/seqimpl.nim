@@ -284,7 +284,7 @@ template `@`*[T](a: array[0, T]): seq[T] =
   ## Empty-array overload used with typed empty literals such as `@[]`.
   newSeqUninit[T](0)
 
-func del*[T](s: var seq[T]; idx: int) {.nodestroy.} =
+func del*[T](s: var seq[T]; idx: int) {.requires: (idx >= 0 and idx < len(s)), nodestroy.} =
   ## Deletes index `idx` in amortized O(1) by swapping in the last element (may reorder tail).
   let L = s.len
   `=destroy`(s.data[idx])

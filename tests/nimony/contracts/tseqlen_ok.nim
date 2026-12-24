@@ -24,6 +24,8 @@ proc main =
   echo s.len
   var t = newSeqOf[int](s.len, 7)
   echo t.len
+  if t.len > 0: t.del(0)
+  echo t.len
   t.setLen(0)
   echo t.len
   var o = Obj(data: @["a", "b"])

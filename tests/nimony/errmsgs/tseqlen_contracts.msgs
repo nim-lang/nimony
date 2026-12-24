@@ -6,4 +6,6 @@ tests/nimony/errmsgs/tseqlen_contracts.nim(10, 7) Error: contract violated: 0 <=
 tests/nimony/errmsgs/tseqlen_contracts.nim(11, 7) Error: contract violated: 0 <= size [pass --verbose for the Final IR]
 tests/nimony/errmsgs/tseqlen_contracts.nim(12, 7) Error: contract violated: 0 <= size [pass --verbose for the Final IR]
 tests/nimony/errmsgs/tseqlen_contracts.nim(13, 3) Error: contract violated: 0 <= newLen [pass --verbose for the Final IR]
-tests/nimony/errmsgs/tseqlen_contracts.nim(15, 7) Error: contract violated: newLen <= len(s) and 0 <= newLen [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tseqlen_contracts.nim(14, 5) Error: contract violated: 0 <= idx and idx < len(s) [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tseqlen_contracts.nim(16, 7) Error: contract violated: newLen <= len(s) and 0 <= newLen [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tseqlen_contracts.nim(18, 7) Error: contract violated: 0 <= idx and idx < len(s) [pass --verbose for the Final IR]

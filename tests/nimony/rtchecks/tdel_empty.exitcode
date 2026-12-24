@@ -1,0 +1,1 @@
+lib/std/system/seqimpl.nim(287, 39): idx < len(s) [AssertionDefect]
