@@ -221,6 +221,11 @@ proc submit*(c: Continuation; hint = -1) {.inline.} =
     discard flushStaged(threadIdx)
     discard stageTask(toTask(c))
 
+template spawn*(call: untyped) =
+  ## Starts the `.passive` call as a task of its own on the pool: an alias for
+  ## `submit(delay call)`.
+  submit(delay(call))
+
 var dequeTicks {.threadvar.}: int
 
 proc tryBulkDequeue(stripe: int; buf: var array[BulkSize, Task]): int =
