@@ -38,7 +38,7 @@ are integer saved registers there, and one tag meaning two different register
 
 `(cpop D S)` and the shared `(clz D S N)` row are gated: the default
 `embedded/riscv32` target is RV32IMAFD, and Arkham selects the native
-instructions only when `--feature:zbb` says the target has Zbb. Baseline RV32
+instructions only when `--cpuExtension:zbb` says the target has Zbb. Baseline RV32
 uses the software clz fallback for `__builtin_clz` and for the clz half of
 `__builtin_ctz`; the assembler row itself is still an opt-in Zbb encoding. The
 rows still outstanding each wait on a decision the encoder has to make first
@@ -60,7 +60,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
   a question about the baseline ISA rather than about a spelling. `(clz …)` is
   the same Zbb instruction and its shared row now names `RvInst`; RV32 accepts
   only the 32-bit form, and Arkham emits the native row only with
-  `--feature:zbb` (the C builtin has a software fallback on the baseline).
+  `--cpuExtension:zbb` (the C builtin has a software fallback on the baseline).
 * **`(csellt …)` and the `csel*`/`cset*` family** — Zicond, also absent from the
   baseline. So `CondSelect` stays absent and a select lowers to the branch
   diamond Cortex-M already ships on.
@@ -610,7 +610,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(bswap D N)`         | X64Inst                     | reverse byte order of D in place; `N` is the operand size in bits (32 or 64) |
 | `(scope ...)`         | X64Inst, A64Inst, MInst, RvInst, AvrInst | statement block with a reclaimable stack-slot arena: `(s)` locals declared inside are freed at scope end so sibling scopes reuse the frame bytes |
 | `(popcnt D S N)`      | X64Inst                     | population count: D = number of set bits in S; `N` is the operand size in bits (32 or 64) |
-| `(clz D S N)`         | A64Inst, MInst, RvInst | count leading zeros: D = number of leading zero bits of S; `N` is the operand size in bits (32 or 64). RV32 accepts only `N=32` and the Zbb encoding is selected only with `--feature:zbb` |
+| `(clz D S N)`         | A64Inst, MInst, RvInst | count leading zeros: D = number of leading zero bits of S; `N` is the operand size in bits (32 or 64). RV32 accepts only `N=32` and the Zbb encoding is selected only with `--cpuExtension:zbb` |
 | `(rbit D S N)`        | A64Inst, MInst | reverse bit order of S into D (with `clz` this is a count-trailing-zeros); `N` is the operand size in bits |
 | `(rev D S N)`         | A64Inst, MInst | reverse byte order of S into D; `N` is the operand size in bits (32 or 64) |
 | `(casejmp S T ...)`   | X64Inst, A64Inst, MInst, RvInst | computed-goto case dispatch: the `(stmts ...)` children are the branch bodies, NOP-padded to the measured uniform slot size N, so no lookup table and no memory load. S holds the 0-based slot index; S and T are destroyed. Every branch must end in a terminating jump (the pad NOPs are never executed) and must not define a label at its very end. Thumb uses `(casejmp S (stmts ...)+)` instead: `tbh` reads a halfword offset table that follows it, so there is no scratch and no padding |
@@ -806,7 +806,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(wrfs S)`             | X64Inst | x86-64: `mov fs, S`. Loading a selector may reset the FS base, so it comes BEFORE a base is set, never after |
 | `(wrgs S)`             | X64Inst | x86-64: `mov gs, S`. Same caveat as `(wrfs)` |
 | `(vpopcnt D S)`        | A64Inst | AdvSIMD population count of S's 16 bytes, reduced to a scalar in D's low byte (`cnt Vd.16b, Vn.16b` + `addv Bd, Vd.16b`). Bytes above a staged 32/64-bit value are zero, so the result is that value's popcount |
-| `(cpop D S)`           | RvInst | Zbb population count of S into D. Not part of the baseline RV32IMAFD target; Arkham emits it only when `--feature:zbb` is given |
+| `(cpop D S)`           | RvInst | Zbb population count of S into D. Not part of the baseline RV32IMAFD target; Arkham emits it only when `--cpuExtension:zbb` is given |
 | `(vmrun)`              | X64Inst | x86-64 (AMD SVM): run the guest whose VMCB is at the physical address in RAX, until a #VMEXIT. Ring 0 only. The host's RAX, RSP and RIP come back from the host save area; every other register is whatever the guest left, so it is written in an `.assembler` body that saves them |
 | `(vmload)`             | X64Inst | x86-64 (AMD SVM): load FS, GS, TR, LDTR, KernelGsBase and the syscall/sysenter MSRs from the VMCB at the physical address in RAX. Ring 0 only |
 | `(vmsave)`             | X64Inst | x86-64 (AMD SVM): store the state `(vmload)` loads into the VMCB at the physical address in RAX. Ring 0 only |

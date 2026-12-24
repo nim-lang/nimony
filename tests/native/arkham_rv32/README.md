@@ -23,10 +23,10 @@ each fixture's exit code against its `.exitcode` file. The quarantine list lives
 in `tester.nim` beside the pass.
 
 `tester.rv32ZbbTests` compiles the shared popcount fixture twice: the baseline
-RV32IMAFD run must emit the SWAR fallback, while `--feature:zbb` must select
+RV32IMAFD run must emit the SWAR fallback, while `--cpuExtension:zbb` must select
 `cpop` and is run under `-cpu rv32,zbb=on`. It then compiles the shared
 `clz_builtins` and `ctz_builtins` fixtures: baseline must use the SWAR
-fallback, while `--feature:zbb` must select `clz` for both the 32-bit form and
+fallback, while `--cpuExtension:zbb` must select `clz` for both the 32-bit form and
 the high/low split of the 64-bit form. Both runs must return the same result.
 Zbb is opt-in because the baseline target does not promise it.
 
