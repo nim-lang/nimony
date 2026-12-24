@@ -8,10 +8,8 @@ const
   Blocks = 32
   BlockSize = 1024 * 1024
   # One block of each pair stays live; of the others at least the interior
-  # goes, less a header page and the clipping to (up to 64 KiB) OS pages. The
-  # libc-free native build has no call to release pages with.
-  MinReleased = when defined(nimNoLibc): 0
-                else: (Blocks div 2 - 2) * (BlockSize - 128 * 1024)
+  # goes, less a header page and the clipping to (up to 64 KiB) OS pages.
+  MinReleased = (Blocks div 2 - 2) * (BlockSize - 128 * 1024)
 
 type Bytes = ptr UncheckedArray[byte]
 

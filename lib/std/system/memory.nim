@@ -332,8 +332,7 @@ else:
     ## On Linux the pages are dropped at once (`MADV_DONTNEED`); the BSDs and
     ## macOS reclaim them lazily (`MADV_FREE`), Windows resets them
     ## (`MEM_RESET`). Only whole OS pages are released, which matters where
-    ## they are larger than the heap's 4 KiB. Elsewhere, and in the libc-free
-    ## native build, it answers 0.
+    ## they are larger than the heap's 4 KiB. Elsewhere it answers 0.
     result = releaseFreePages(allocator)
 
   proc releasedMem*(): int =

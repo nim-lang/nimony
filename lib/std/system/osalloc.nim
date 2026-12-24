@@ -379,30 +379,47 @@ else:
 include "releaserange"
 
 when defined(nimAllocPagesViaMalloc) or defined(StandaloneHeapSize) or
-     defined(nimNoLibc) or defined(emscripten) or defined(genode):
-  # The pages belong to malloc, to a fixed heap, or to a target whose syscall
-  # table has no `madvise` row (arkham's `LinuxSyscalls`/`FreeBsdSyscalls`).
+     defined(emscripten) or defined(genode):
+  # The pages belong to malloc, to a fixed heap, or to a target without advice.
   proc osReleasePages(p: pointer, size: int): int {.inline.} = 0
 
 elif defined(posix) and (defined(linux) or defined(macosx) or defined(freebsd) or
      defined(netbsd) or defined(openbsd) or defined(dragonfly)):
   proc madvise(adr: pointer, len: csize_t, advice: cint): cint {.importc: "madvise".}
-  proc sysconf(name: cint): int {.importc: "sysconf", header: "<unistd.h>".}
-  var SC_PAGESIZE {.importc: "_SC_PAGESIZE", header: "<unistd.h>".}: cint
+    ## Libc's, or on the libc-free Linux and FreeBSD builds the raw syscall
+    ## (arkham's `LinuxSyscalls`/`FreeBsdSyscalls`). Both answer 0 on success.
+  # Literal values where the native backend, which reads no C header, runs.
   when defined(linux):
     # Drops the pages now, so RSS falls at once; a later touch maps zero pages.
-    var MADV_RELEASE {.importc: "MADV_DONTNEED", header: "<sys/mman.h>".}: cint
-  else:
+    const MADV_RELEASE = cint(4) # MADV_DONTNEED
+  elif defined(macosx) or defined(freebsd):
     # The BSDs and macOS: the kernel reclaims the pages lazily, under pressure.
+    const MADV_RELEASE = cint(5) # MADV_FREE
+  else:
     var MADV_RELEASE {.importc: "MADV_FREE", header: "<sys/mman.h>".}: cint
 
-  var osPageSize: int # 0 until the first release; relaxed atomics, racing threads store the same value
+  when defined(nimNoLibc) and not defined(macosx):
+    # No libc, so no `sysconf`. amd64 has 4 KiB pages. Elsewhere the kernel may
+    # use up to 64 KiB, and clipping to more than its page size is always safe.
+    proc osPage(): int {.inline.} =
+      when defined(amd64): 4096 else: 65536
+  else:
+    proc sysconf(name: cint): int {.importc: "sysconf".}
+    when defined(macosx):
+      const SC_PAGESIZE = cint(29)
+    else:
+      var SC_PAGESIZE {.importc: "_SC_PAGESIZE", header: "<unistd.h>".}: cint
+
+    var osPageSize: int # 0 until the first release; relaxed atomics, racing threads store the same value
+
+    proc osPage(): int =
+      result = atomicLoadN(addr osPageSize, ATOMIC_RELAXED)
+      if result == 0:
+        result = sysconf(SC_PAGESIZE)
+        atomicStoreN(addr osPageSize, result, ATOMIC_RELAXED)
 
   proc osReleasePages(p: pointer, size: int): int =
-    var page = atomicLoadN(addr osPageSize, ATOMIC_RELAXED)
-    if page == 0:
-      page = sysconf(SC_PAGESIZE)
-      atomicStoreN(addr osPageSize, page, ATOMIC_RELAXED)
+    let page = osPage()
     let (first, len) = releasableRange(cast[int](p), size, page)
     if len > 0 and madvise(cast[pointer](first), cast[csize_t](len), MADV_RELEASE) == 0:
       result = len

@@ -9,8 +9,7 @@ const
   BlockSize = 256 * 1024
   Blocks = 256               # 64 MB of big chunks
   MB = 1024 * 1024
-  # The libc-free native build has no call to release pages with: it answers 0.
-  MinReleased = when defined(nimNoLibc): 0 else: 48 * MB
+  MinReleased = 48 * MB
 
 type Bytes = ptr UncheckedArray[byte]
 
@@ -31,22 +30,25 @@ proc freeAll(blocks: seq[pointer]) =
   for b in 0..<Blocks: dealloc(blocks[b])
 
 when defined(linux):
-  proc getpagesize(): cint {.importc: "getpagesize", header: "<unistd.h>".}
-
   proc residentBytes(): int =
-    ## The second field of /proc/self/statm: resident pages, in the kernel's
-    ## page size (16 or 64 KiB on some arm64 and ppc64 kernels).
+    ## The `VmRSS:   1234 kB` line of /proc/self/status. Not the page counts of
+    ## `statm`: the kernel's page size needs libc's `getpagesize`.
     var s = ""
-    try: s = readFile("/proc/self/statm")
-    except: quit "cannot read /proc/self/statm"
+    try: s = readFile("/proc/self/status")
+    except: quit "cannot read /proc/self/status"
+    const Key = "VmRSS:"
     var i = 0
-    while i < s.len and s[i] != ' ': inc i
-    inc i
+    var k = 0
+    while i < s.len and k < Key.len:
+      if s[i] == Key[k]: inc k
+      else: k = if s[i] == Key[0]: 1 else: 0
+      inc i
+    while i < s.len and s[i] in {' ', '\t'}: inc i
     result = 0
     while i < s.len and s[i] in {'0'..'9'}:
       result = result * 10 + (ord(s[i]) - ord('0'))
       inc i
-    result = result * int(getpagesize())
+    result = result * 1024
 
 proc main =
   var blocks = newSeq[pointer](Blocks)

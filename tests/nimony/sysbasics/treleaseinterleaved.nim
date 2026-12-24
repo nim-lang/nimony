@@ -45,9 +45,8 @@ proc main =
     else: assert intact(q[i], sizeOf(i), i + 1000)
   for i in 0..<N:
     if i mod 2 == 1: dealloc(p[i]) else: dealloc(q[i])
-  # how much comes back depends on the OS page size; that it is nonzero does not,
-  # except that the libc-free native build has no call to release pages with
-  assert releaseFreePages() > 0 or defined(nimNoLibc)
+  # how much comes back depends on the OS page size; that it is nonzero does not
+  assert releaseFreePages() > 0
   echo "reused blocks intact"
 
 main()
