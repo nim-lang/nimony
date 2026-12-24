@@ -2094,8 +2094,11 @@ proc semProc(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymKind;
 proc isObjectOnlyPragmaMisplaced(p: Cursor; body: Cursor): bool =
   ## `packed` & co. are only for object types. Later passes replace the inline
   ## body of `ref object` / `ptr object` with a symbol that stands for the
-  ## synthesized inner object type; accept that form as valid — the first
-  ## pass has already validated the shape. A `distinct` view
+  ## synthesized inner object type, or with an invocation of it if the type is
+  ## generic; accept that form as valid — the first pass has already validated
+  ## the shape: a written `ref Other` or `ref Other[T]` still names its type
+  ## with an identifier there. Only in an `{.untyped.}` body the name is bound
+  ## before the first pass, so these are accepted, too. A `distinct` view
   ## (`distinct openArray[T]`) is a view, too (#3251).
   let pk = pragmaKind(p)
   if pk notin {ViewP, HasViewP, InheritableP, FinalP, PackedP, UnionP, AcyclicP}:
@@ -2103,6 +2106,7 @@ proc isObjectOnlyPragmaMisplaced(p: Cursor; body: Cursor): bool =
   var b = body
   if b.typeKind in {RefT, PtrT}:
     inc b
+    if b.typeKind == InvokeT: inc b
   result = b.kind != Symbol and b.typeKind != ObjectT and
     not (pk in {ViewP, HasViewP} and b.typeKind == DistinctT)
 
