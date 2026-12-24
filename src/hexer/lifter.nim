@@ -981,10 +981,11 @@ proc unravelObj(c: var LiftingCtx; n: Cursor; paramA, paramB: TokenBuf; depth: i
   let hasParent = n.kind != DotToken
 
   if hasParent and c.op != attachedDestroy:
-    let fn = if c.op == attachedWasMoved: NoSymId else: lift(c, parent)
+    let fn = lift(c, parent)
     if fn == NoSymId:
       # field by field: this ensures we don't touch the RTTI field and overwrite it
-      # with the wrong v-table pointer! (`=dup` sets it last, `unravelDispatch`)
+      # with the wrong v-table pointer! (`=wasMoved` and `=dup` set it last,
+      # `unravelDispatch`)
       unravelObj c, toTypeImpl(parent), paramA, paramB, depth+1
     else:
       # Use static dispatch for parent calls to avoid infinite recursion with vtable dispatch
@@ -1282,12 +1283,9 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
   let typ = toTypeImpl orig
   case typ.typeKind
   of ObjectT:
-    if orig.kind == Symbol and hasRtti(orig.symId):
-      if c.op == attachedWasMoved:
-        # setup VTable field:
-        setupVTableField c, paramA, orig.symId
-      elif c.op in {attachedDestroy, attachedTrace}:
-        c.routineKind = MethodY
+    let isRtti = orig.kind == Symbol and hasRtti(orig.symId)
+    if isRtti and c.op in {attachedDestroy, attachedTrace}:
+      c.routineKind = MethodY
     var hasCase = false # in the object or a base
     var o = typ
     while c.op in {attachedCopy, attachedSink} and not hasCase:
@@ -1323,7 +1321,7 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
       c.op = attachedDup
       if op == attachedCopy: maybeCallHook c, lift(c, orig), a, paramB
       else: genTrivialOp c, a, paramB
-      if orig.kind == Symbol and hasRtti(orig.symId):
+      if isRtti:
         # the destination keeps its RTTI field
         let vt = depth(orig.symId)
         copyIntoKind c.dest, AsgnS, c.info:
@@ -1338,10 +1336,10 @@ proc unravelDispatch(c: var LiftingCtx; orig: TypeCursor; paramA, paramB: TokenB
       c.op = op
     else:
       unravelObj c, typ, paramA, paramB, 0
-    if orig.kind == Symbol and hasRtti(orig.symId) and c.op == attachedDup:
-      # The result's RTTI field is the class's vtable; nothing above leaves
-      # it there.
-      setupVTableField c, paramA, orig.symId, deref = false
+    if isRtti and c.op in {attachedWasMoved, attachedDup}:
+      # The RTTI field is the class's vtable; nothing above leaves it there
+      # (the parent's `=wasMoved` sets the parent's).
+      setupVTableField c, paramA, orig.symId, deref = c.op == attachedWasMoved
   of DistinctT:
     # A `distinct T` shares `T`'s representation, so its hook is `T`'s hook.
     # Use `unravel` (not a recursive `unravelDispatch`) so that a base type
