@@ -1,0 +1,8 @@
+tests/nimony/errmsgs/tcstringtostring.nim(16, 18) Error: type mismatch: got: cstring not nil but wanted: string
+tests/nimony/errmsgs/tcstringtostring.nim(17, 14) Error: type mismatch: got: cstring not nil but wanted: DS
+tests/nimony/errmsgs/tcstringtostring.nim(18, 18) Error: type mismatch: got: DC but wanted: string
+tests/nimony/errmsgs/tcstringtostring.nim(19, 14) Error: type mismatch: got: DC but wanted: DS
+tests/nimony/errmsgs/tcstringtostring.nim(20, 18) Error: type mismatch: got: cstring not nil but wanted: string
+tests/nimony/errmsgs/tcstringtostring.nim(21, 16) Error: type mismatch: got: cstring not nil but wanted: DS
+tests/nimony/errmsgs/tcstringtostring.nim(25, 16) Trace: instantiation from here
+tests/nimony/errmsgs/tcstringtostring.nim(23, 36) Error: type mismatch: got: cstring not nil but wanted: string
