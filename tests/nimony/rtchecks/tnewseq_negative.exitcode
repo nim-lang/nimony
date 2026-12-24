@@ -1,0 +1,1 @@
+lib/std/system/seqimpl.nim(76, 48): 0 <= size [AssertionDefect]
