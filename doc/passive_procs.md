@@ -34,7 +34,7 @@ frame. A `var`, `out` or `lent` parameter is exactly that: the coroutine frame s
 as a bare pointer into the caller, and in the spawn shape
 
 ```nim
-submit(spawn handle(c))     # `handle` runs later, possibly on another thread
+spawn handle(c)     # `handle` runs later, possibly on another thread
 ```
 
 the caller has moved on — reassigned `c`, or returned and run its destructors — long
@@ -263,8 +263,8 @@ each handler written as a simple sequential loop.
 
 ## `spawn`: Start a Task
 
-`spawn f(x)` is how a program starts a task. It captures the call as a `Continuation`, and the
-scheduler that gets it runs it:
+`spawn f(x)` is how a program starts a task. It captures the call as a `Continuation` and hands
+it to the thread pool:
 
 ```nim
 import std/threadpool
@@ -273,11 +273,11 @@ proc worker(x: int) {.passive.} =
   echo "worker: ", x
 
 initPool()
-submit(spawn worker(42))
+spawn worker(42)
 ```
 
-For now `spawn` is a template in `system` and an alias for `delay(call)`. `delay` is the underlying
-mechanism; it is what a scheduler or an IO backend is written with.
+`spawn` is a template in `std/threadpool` and an alias for `submit(delay f(x))`. `delay` is the
+underlying mechanism; it is what a scheduler or an IO backend is written with.
 
 ## Fork Semantics via `delay`
 
