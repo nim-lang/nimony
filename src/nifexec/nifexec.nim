@@ -22,7 +22,7 @@
 ## is the nop it starts with. How to do that is up to `child_linux` and
 ## `child_macos`.
 
-import std / [tables, os, osproc, strutils, monotimes, times, syncio]
+import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio]
 import moves
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
@@ -60,9 +60,10 @@ proc respond(s: Session; answer: string) =
   removeFile s.request
   moveFile s.response & ".tmp", s.response
 
-proc ended(s: Session; code: int) {.noreturn.} =
+proc ended(s: Session; code: int) =
+  ## Ends with the exit code of the program, which `quit` would not let exceed 127.
   if fileExists(s.request): respond s, "1\nthe program ended\n"
-  quit code
+  exitnow cint(code)
 
 proc stillRunning(c: Child; s: Session): seq[string] =
   ## The procs a stopped thread executes in a version that differs from the
@@ -191,6 +192,18 @@ proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDeci
 
 proc ms(a, b: MonoTime): string = ms(b - a)
 
+proc exec(c: var Child; cmd, log: string): (string, int) =
+  ## Run a shell command, with its output in `log`, while the program keeps running.
+  ## If that ends first the rest is of no interest, and there may be no log yet.
+  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
+                       options = {poParentStreams})
+  c.helper = Pid(p.processID)
+  while c.helper != 0 and not c.ended:
+    if not serve(c): sleep 1
+  if c.ended: return ("", 1)
+  result = (readFile(log), c.helperExit)
+  removeFile log
+
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
@@ -242,7 +255,6 @@ proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
-  removeFile s.response
   var c = start(s.exe, args)
   while not c.ended:
     if serve(c): discard

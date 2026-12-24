@@ -9,7 +9,7 @@
 ## writes go through `/proc/PID/mem`, which reaches pages the child itself may only
 ## execute. `child_macos` offers the same procs.
 
-import std / [sets, tables, os, osproc, posix, strutils, syncio]
+import std / [sets, tables, os, posix, strutils, syncio]
 import "../nifasm/core" / livestate
 
 type
@@ -51,8 +51,8 @@ type
     stopping: bool            ## a stopped thread is to stay so
     stopped: Table[Pid, cint] ## with the signal that stopped it, to go on with; 0 is none
     due: HashSet[Pid]         ## a SIGSTOP of ours has not been reported yet
-    helper: Pid               ## the build command, while there is one
-    helperExit: int
+    helper*: Pid              ## the build command, while there is one
+    helperExit*: int
 
 proc writeMem*(c: Child; vaddr: uint64; data: openArray[byte]) =
   var done = 0
@@ -158,16 +158,6 @@ proc serve*(c: var Child): bool =
     else:
       c.threads.excl pid
       c.due.excl pid
-
-proc exec*(c: var Child; cmd, log: string): (string, int) =
-  ## Run a shell command, with its output in `log`, while the program keeps running.
-  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
-                       options = {poParentStreams})
-  c.helper = Pid(p.processID)
-  while c.helper != 0 and not c.ended:
-    if not serve(c): sleep 1
-  result = (readFile(log), c.helperExit)
-  removeFile log
 
 proc liveThreads(c: Child): seq[Pid] =
   ## Without the ones that have ended and only wait for the rest of the process.

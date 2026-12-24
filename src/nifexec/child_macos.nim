@@ -14,7 +14,7 @@
 ## which also tells the kernel that its code is going to change; after that it is
 ## an ordinary child, with its signals and its exit code to itself.
 
-import std / [os, osproc, posix, strutils, syncio, dynlib, exitprocs]
+import std / [os, posix, strutils, syncio, dynlib, exitprocs]
 import "../nifasm/core" / livestate
 
 const
@@ -116,8 +116,8 @@ type
     exitCode*: int            ## once it has ended
     pid: Pid
     task: Port
-    helper: Pid               ## the build command, while there is one
-    helperExit: int
+    helper*: Pid              ## the build command, while there is one
+    helperExit*: int
 
 var programPid: Pid = 0       ## for the exits below; 0 once it has ended
 
@@ -251,16 +251,6 @@ proc serve*(c: var Child): bool =
       stderr.writeLine "nifexec: the program was killed by signal " & $WTERMSIG(status)
     c.ended = true
     c.exitCode = code
-
-proc exec*(c: var Child; cmd, log: string): (string, int) =
-  ## Run a shell command, with its output in `log`, while the program keeps running.
-  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
-                       options = {poParentStreams})
-  c.helper = Pid(p.processID)
-  while c.helper != 0 and not c.ended:
-    if not serve(c): sleep 1
-  result = (readFile(log), c.helperExit)
-  removeFile log
 
 proc stopAll*(c: var Child) =
   if task_suspend(c.task) != 0:
