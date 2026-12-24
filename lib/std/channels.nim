@@ -14,7 +14,7 @@
 ##
 ## .. code-block:: nim
 ##   let (r, s) = channel[Job](16)
-##   submit(delay(worker(r)))
+##   submit(spawn worker(r))
 ##   discard s.send Job(id: 1)
 ##
 ## A `Sender[T]` and a `Receiver[T]` are copyable; all copies share a single end, a

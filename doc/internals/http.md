@@ -298,7 +298,7 @@ proc acceptLoop() {.passive.} =
   while true:
     let c = s.accept()
     if c.isClosed: break                           # `s.close()` said stop
-    submit(delay(handle(c)), -1)
+    submit(spawn handle(c))
 ```
 
 Same shape — a pull, no callbacks, `next` is `waitEvent` with the parsing done
@@ -331,7 +331,7 @@ escaped styles are the same code:
 
 ```nim
 c.respond(200, "hi")                    # inline
-submit(delay(finishLater(c, …)), -1)    # escaped, answers through the same proc
+submit(spawn finishLater(c, …))         # escaped, answers through the same proc
 ```
 
 ### What the driver is actually for

@@ -14,7 +14,7 @@
 #     var s = try: listenHttp(8080'u16, tags)    # raises when the port is in use
 #             except ErrorCode: quit "cannot listen on 8080"
 #     while true:
-#       submit(delay(handle(s.accept())), -1)
+#       submit(spawn handle(s.accept()))
 #
 # ## What this layer is for
 #
@@ -229,7 +229,7 @@ proc accept*(s: var HttpServer): HttpConnection {.passive.} =
   ##   while true:
   ##     let c = s.accept()
   ##     if c.isClosed: break
-  ##     submit(delay(handle(c)), -1)
+  ##     submit(spawn handle(c))
   ##
   ## Not `.raises`, and not because failing is impossible: a `.raises` proc
   ## cannot currently return a move-only object, and this one owns a
