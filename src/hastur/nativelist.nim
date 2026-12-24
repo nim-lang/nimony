@@ -193,7 +193,9 @@ const
     # callback's narrow parameters arrived with their upper half zeroed.
     "tests/nimony/foreignnarrow/tforeignnarrow",
     # AArch64: an integer after an object that went to the stack is there as well.
-    "tests/nimony/foreignnarrow/tstackobject"
+    "tests/nimony/foreignnarrow/tstackobject",
+    # AArch64: the upper bits of a narrow stack parameter come from C, undefined.
+    "tests/nimony/foreignnarrow/tnarrowstack"
   ]
 
   NativeTestFiles* = [
