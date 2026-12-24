@@ -97,10 +97,11 @@ proc sees(c: var Checker; i: int; at: int): tuple[user: int, what: string] =
           if result.what.len > 0: return
         break
 
-proc waits(c: Checker; i: int; address: uint64): bool =
-  ## The address of a closure or a suspended call is the start of a proc. It goes on
-  ## in old code if there is no newer version to take it.
-  address == c.code[i].start and c.code[i].next == 0
+proc waiting(c: Checker; i: int; address: uint64): int =
+  ## The address of a closure or a suspended call is the start of a proc. The old proc
+  ## it goes on in: the last version, or -1 if that is not old.
+  result = if address == c.code[i].start: i else: -1
+  while result >= 0 and c.code[result].next != 0: result = find(c, c.code[result].next)
 
 proc whenResumed(c: var Checker; i: int): string =
   ## What is in the way because the proc `i` waits to be run.
@@ -124,7 +125,8 @@ proc onStack*(c: var Checker; words: seq[uint64]): string =
         return "a proc that is being executed holds a pointer to `" & m.name & "`"
     let i = find(c, w)
     if i >= 0:
-      if c.code[i].passive.len > 0 and waits(c, i, w): result = whenResumed(c, i)
+      let last = waiting(c, i, w)
+      if last >= 0 and (last != i or c.code[i].passive.len > 0): result = whenResumed(c, last)
       else:
         let (user, what) = sees(c, i, int(w - c.code[i].start))
         if what.len > 0:
@@ -140,6 +142,7 @@ proc inMemory*(c: var Checker; words: openArray[uint64]): string =
       if w >= m.old and w < m.old + uint64(m.size):
         return "there is a pointer to `" & m.name & "` in memory"
     let i = find(c, w)
-    if i >= 0 and waits(c, i, w):
-      result = whenResumed(c, i)
+    let last = if i >= 0: waiting(c, i, w) else: -1
+    if last >= 0:
+      result = whenResumed(c, last)
       if result.len > 0: return

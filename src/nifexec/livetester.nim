@@ -715,6 +715,25 @@ proc tClosureBack() =
   x.expect(src("v5", "c: int\nb: int\na: int"), 0, "v5 hello-v5 3 ", "keeps its value")
   x.stop
 
+proc tDroppedLater() =
+  # A pointer to a proc that changes and then goes out of use leads to its last version.
+  # That one calls the procs of its generation, whatever has the same name now.
+  proc src(v, fields, other, held, call: string): string =
+    program("echo \"" & v & " \", call(), \" \", state.a, \" \", n",
+            "var state = State(a: 3)\n" & other & held & "var call: proc (): int {.nimcall.} = " & call & "\n",
+            "type State = object\n" & fields.indent(2) & "\n")
+  proc held(n: string): string =
+    "proc held(): int {.nimcall, noinline.} =\n  {.cast(assumeSync).}: result = other() + " & n & "\n"
+  const
+    other = "proc other(): int {.noinline.} =\n  {.cast(assumeSync).}: result = state.a\n"
+    another = "proc other(x: int): int {.noinline.} = x\nproc zero(): int {.nimcall, noinline.} = other(0)\n"
+  let x = start("droppedlater", src("v1", "a: int", other, held("10"), "held"))
+  x.expect(src("v2", "a: int", other, held("20"), "held"), 0, "v2 23 3 ")
+  x.expect(src("v3", "a: int", another, "", "zero"), 0, "v3 23 3 ")
+  x.expect(src("v4", "b: int\na: int", another, "", "zero"), 3, "v3 23 3 ", "`held.0.",
+           "can still be called in its old version, which gets to `other.0.")
+  x.stop
+
 proc checkPlaces(x: Live) =
   ## Every proc of the last patch starts with what the next one overwrites, and the
   ## next generation goes behind all of this one, to a page of its own.
@@ -1470,6 +1489,7 @@ tParts()
 tHolders()
 tDropped()
 tClosureBack()
+tDroppedLater()
 tGenerations()
 tStillInside()
 tLocalLayout()
