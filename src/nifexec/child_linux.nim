@@ -189,10 +189,16 @@ proc resumeAll*(c: var Child) =
   c.stopping = false
   for t, sig in c.stopped: check ptrace(PTRACE_CONT, t, 0, clong(sig)), "PTRACE_CONT"
 
+proc procFile(c: Child; name: string): string =
+  ## Of the stopped program. It is asked for by way of a thread that is there:
+  ## once the first one has ended, `/proc/PID` shows no memory any more.
+  result = "/proc/" & $c.pid & "/" & name
+  for t in keys(c.stopped): return "/proc/" & $t & "/" & name
+
 proc codeAddresses*(c: Child): seq[uint64] =
   ## What the stopped threads execute, and every word of their stacks.
   var maps: seq[(uint64, uint64)] = @[]
-  for line in lines("/proc/" & $c.pid & "/maps"):
+  for line in lines(procFile(c, "maps")):
     let r = line.split(' ', 1)[0].split('-')
     maps.add (uint64(parseHexInt(r[0])), uint64(parseHexInt(r[1])))
   result = @[]
@@ -226,7 +232,7 @@ proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.
   result = newSeq[bool](pages)
   var entries = newSeq[uint64](pages)
-  let f = open(cstring("/proc/" & $c.pid & "/pagemap"), O_RDONLY)
+  let f = open(cstring(procFile(c, "pagemap")), O_RDONLY)
   var got = 0
   if f >= 0:
     got = pread(f, addr entries[0], pages * 8, Off(at div 4096 * 8))
@@ -239,9 +245,9 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
   ## All the program can write to, without what is reserved for later (from `dataEnd`
   ## on), what is below the end of the first stack and what was never used. Nothing
   ## at all stands for a part that cannot be read.
-  var regs = default(UserRegs)
-  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
-  for line in lines("/proc/" & $c.pid & "/maps"):
+  var regs = default(UserRegs)                     # all 0 when the first thread has ended
+  if c.stopped.hasKey(c.pid): check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  for line in lines(procFile(c, "maps")):
     let f = line.splitWhitespace
     if f[1].startsWith("rw"):
       let r = f[0].split('-')
