@@ -191,7 +191,9 @@ const
     # A C callee owes only the low 32 bits of an `int` (#3304): the result of a
     # call through a `cdecl` proc pointer read -9996 as 4294957300, and a `cdecl`
     # callback's narrow parameters arrived with their upper half zeroed.
-    "tests/nimony/foreignnarrow/tforeignnarrow"
+    "tests/nimony/foreignnarrow/tforeignnarrow",
+    # AArch64: an integer after an object that went to the stack is there as well.
+    "tests/nimony/foreignnarrow/tstackobject"
   ]
 
   NativeTestFiles* = [

@@ -630,8 +630,9 @@ expression evaluator:
 
 - **Stack-passed arguments and parameters** appear once the integer arg registers
   are exhausted. An argument that does not fit the *remaining* arg registers goes
-  entirely on the stack and consumes none (the AAPCS64 skip rule), so a later,
-  smaller argument can still take a free register. On the callee side a
+  entirely on the stack. On x86-64 a later, smaller argument can still take a
+  register it left free (SysV); on AArch64 every later integer argument goes on the
+  stack too (AAPCS64 rule C.13). On the callee side a
   stack-passed scalar or >16-byte aggregate (a pointer) is loaded from the
   incoming-args region above the frame into its callee-saved home in the
   prologue, before SP moves; a stack-passed ≤16-byte by-value aggregate is left
