@@ -48,7 +48,7 @@ proc threaded(src, worker: string; more = ""): string =
 proc source(x: Live): string = x.dir / "prog.nim"
 
 proc buildCmd(x: Live): string =
-  bin("nimony") & " n " & x.opts & " --nimcache:" & quoteShell(x.dir / "nimcache") & " " &
+  bin("nimony") & " n --noLinking " & x.opts & " --nimcache:" & quoteShell(x.dir / "nimcache") & " " &
     quoteShell(x.source)
 
 proc output(x: Live): seq[string] =
@@ -1106,6 +1106,25 @@ when defined(macosx):
     x.expect(src("v4", "fabs"), 0, "v4 true ")
     x.stop
 
+proc tNoLinking() =
+  # The build of a reload makes all that nifasm reads and leaves the program to it.
+  testName = "nolinking"
+  let dir = getCurrentDir() / "nimcache" / "live" / testName
+  removeDir dir
+  createDir dir
+  writeFile dir / "prog.nim", "import std / syncio\necho \"it runs\"\n"
+  let build = bin("nimony") & " n --nimcache:" & quoteShell(dir / "nc") & " -o:" & quoteShell(dir / "prog.exe") & " "
+  proc count(pattern: string): int =
+    for f in walkFiles(dir / "nc" / "n" / "*" / pattern): inc result
+  var (output, code) = execCmdEx(build & "--noLinking " & quoteShell(dir / "prog.nim"))
+  check code == 0 and count("*.asm.nif") > 1, "the files for nifasm: " & output
+  check not fileExists(dir / "prog.exe"), "an executable in spite of --noLinking"
+  (output, code) = execCmdEx(build & "--noLinking -r " & quoteShell(dir / "prog.nim"))
+  check code != 0 and output.contains("--noLinking makes no executable"), "--noLinking -r: " & output
+  # the same cache, so everything but the last step is up to date
+  (output, code) = execCmdEx(build & "-r " & quoteShell(dir / "prog.nim"))
+  check code == 0 and output.contains("it runs"), "an ordinary build after it: " & output
+
 proc tOptions() =
   # What the assembler refuses before it looks at the program.
   let x = start("options", program("""echo "v1 ", n"""))
@@ -1241,6 +1260,7 @@ tThreadLocals()
 when defined(linux): tSignals()
 tSuspended()
 when defined(macosx): tImports()
+tNoLinking()
 tOptions()
 tExit()
 tEndsMeanwhile()

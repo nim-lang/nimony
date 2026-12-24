@@ -1817,6 +1817,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
               b.addStrLit c.config.wasmFile(c.rootNode.files[0], backend)
             else:
               b.addStrLit c.config.jsFile(c.rootNode.files[0], backend)
+      elif c.config.noLinking:
+        discard "nifmake builds every node of the file, also those nobody reads"
       elif customLinkerName.len > 0 or (not native and not nativeSysLink):
         # Manifest-based link. The plain C/LLVM backend links through the default
         # `link` command (== `niflink`); a `{.bundle.}` module overrides it with

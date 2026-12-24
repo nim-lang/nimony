@@ -167,6 +167,7 @@ type
     linker*: string
     depFile*: string ## `--depfile:FILE`: where the driver writes the source
                      ## files of the program as `(stmts (dependency …))`
+    noLinking*: bool     # `--noLinking`: build all that the linker would read, and stop
     layoutFile*: string  # `--layout:FILE` — the board, for a bare-metal target:
                          # its memory regions, stack slots and heap. Forwarded to
                          # arkham verbatim; empty on a hosted target, which has an

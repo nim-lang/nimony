@@ -4,8 +4,8 @@
 on request, brings the running program up to date with its changed source: the
 globals and the heap stay as they are, the code is replaced.
 
-    nimony n --opt:none prog.nim
-    nifexec run --build:"nimony n --opt:none prog.nim" nimcache/n/MOD/MOD.asm.nif
+    nimony n --opt:none --noLinking prog.nim
+    nifexec run --build:"nimony n --opt:none --noLinking prog.nim" nimcache/n/MOD/MOD.asm.nif
     nifexec reload nimcache/n/MOD/MOD.asm.nif      # from another terminal
 
 `reload` prints what happened and exits with 0 (applied), 3 (refused) or 1 (the
