@@ -18,6 +18,7 @@ when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
 import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, formatfloat, dirs, paths, algorithm]
+from std/files import removeFile
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
 from reporters import shortenDir
 import ".." / gear2 / modnames
@@ -2470,8 +2471,10 @@ proc memoDiffers(c: DepContext; path, memo: string): bool =
            onRaiseQuit(readFile(path)) != memo
 
 proc execBackend(cmd, memoPath, memo: string; changed: bool) =
-  ## Runs the backend stage. Nothing else builds into this main's directory,
-  ## so its memo is recorded only once the stage has gone through.
+  ## A failed or interrupted build can leave some outputs made with the new
+  ## options. Invalidate the old memo before overwriting any of them, so even
+  ## a retry with the old options reruns the backend.
+  if changed: onRaiseQuit removeFile(path(memoPath))
   exec cmd
   if changed: onRaiseQuit writeFile(memoPath, memo)
 

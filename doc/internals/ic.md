@@ -168,7 +168,10 @@ another build made them.
   spare their dependents. Since the memo contains the frontend's key, a
   changed define reruns the backend too, even when the sem results came out
   the same, and even when another main module's build was the one that
-  changed them. It is written after the backend succeeded.
+  changed them. The driver removes a mismatched memo before it runs the
+  backend and writes the new one only on success. A failed or interrupted
+  build may already have overwritten some outputs, so even a retry with
+  the old options has to rerun the backend.
 
 Neither memo is an input of any node: an mtime cannot express "already built
 against this", and a file that every node depended on kept nodes stale

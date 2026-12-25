@@ -275,6 +275,19 @@ proc incrementalTests*() =
       expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
              "options-back-settle: re-ran commands"
 
+    # A different backend configuration may overwrite outputs and then fail
+    # to link. Retrying the *old* configuration must not trust the old memo.
+    let (outp, ec) = execCmdEx(withOptions("--passC:-DIC_RETRY --passL:-lnimony_missing_ic_lib"))
+    let failed = parseNifmakeReports(outp)
+    expect ec != 0 and failed.len == 2 and reportField(failed[1], "cc") > 0 and
+           reportField(failed[1], "link") == 1, "options-fail: expected a link failure: " & outp
+    r = run("options-retry")
+    expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], "cc") > 0,
+           "options-retry: expected only the backend to rebuild after a failed link"
+    r = run("options-retry-settle")
+    expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
+           "options-retry-settle: re-ran commands"
+
   # The DCE files, on a cache of their own: the edits above keep the backend
   # from settling. A local shifts every `SymId` after it, and no live file may
   # move; then `sample` calls `livedep.unusedProc`, and only `livedep`'s may.
