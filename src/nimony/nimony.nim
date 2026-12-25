@@ -492,11 +492,13 @@ proc compileProgram(c: var CmdOptions) =
   # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); the x86 presets
   # define nothing and only raise `x86Level`.
   for kind in uncheckedBorrow(c.config.cpuExtensions):
+    if kind notin CPU[c.config.targetCPU].extensions:
+      quit "nimony: --cpuExtension:" & CpuExtensions[kind].name &
+        " is not defined for target CPU " & CPU[c.config.targetCPU].name
+  expandCpuExtensions(c.config.cpuExtensions)
+  for kind in uncheckedBorrow(c.config.cpuExtensions):
     let ext = CpuExtensions[kind]
-    if platform.CPU[c.config.targetCPU].name != ext.cpu:
-      quit "nimony: --cpuExtension:" & ext.name &
-        " is only valid for target CPU " & ext.cpu
-    if ext.define:
+    if ext.preset.len == 0:
       c.config.addDefine ext.name
       c.commandLineArgs.add "--define:" & ext.name
       # Host compiles (macro plugins) execute on this machine: they may see
@@ -504,10 +506,14 @@ proc compileProgram(c: var CmdOptions) =
       # `defined(<ext>)` in compile-time code never pairs a foreign
       # extension with the host CPU. Cross compiles degrade to the
       # portable expansion in macros; templates still see the target.
-      if platform.CPU[hostCPUKind()].name == ext.cpu:
+      if kind in CPU[hostCPUKind()].extensions:
         c.hostCommandLineArgs.add "--define:" & ext.name
-    elif ext.level > 0:
-      if ext.level > c.config.x86Level: c.config.x86Level = ext.level
+    else:
+      case kind
+      of cekX86_64v2: c.config.x86Level = max(c.config.x86Level, 2)
+      of cekX86_64v3: c.config.x86Level = max(c.config.x86Level, 3)
+      of cekX86_64v4: c.config.x86Level = max(c.config.x86Level, 4)
+      else: discard
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"

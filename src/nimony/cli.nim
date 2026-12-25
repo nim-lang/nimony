@@ -144,11 +144,10 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # `.feature` pragma's, which means something else entirely.
     for name in val.split(','):
       let kind = cpuExtensionKind(normalize(name))
-      if kind != extNone:
+      if kind != cekNone:
         config.cpuExtensions.incl kind
       else: quit "unknown --cpuExtension:" & name &
                  " (supported: " & cpuExtensionNames() & ")"
-    expandCpuExtensions(config.cpuExtensions)
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

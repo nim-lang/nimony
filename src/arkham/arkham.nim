@@ -204,8 +204,8 @@ proc main() =
       of "cpuextension":
         let kind = cpuExtensionKind(val.normalize)
         case kind
-        of extZbb: extensions.incl kind
-        of extNone:
+        of cekZbb: extensions.incl kind
+        of cekNone:
           var supported = ""
           for known in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
             if supported.len > 0: supported.add ", "
@@ -242,11 +242,13 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
+  let archCpu = case arch
+    of "riscv32", "rv32": cpuRiscV32
+    else: cpuNone
   for kind in extensions:
-    let ext = CpuExtensions[kind]
-    if ext.cpu == "riscv32" and arch notin ["riscv32", "rv32"]:
-      quit("arkham: --cpuExtension:" & ext.name &
-           " is only valid for target CPU " & ext.cpu, QuitFailure)
+    if archCpu == cpuNone or kind notin CPU[archCpu].extensions:
+      quit("arkham: --cpuExtension:" & CpuExtensions[kind].name &
+           " is not defined for arch " & arch, QuitFailure)
   run(input, output, arch, board, crt, facts, strict, extensions)
   when defined(arkhamTempDbg): dumpTempStats()
 

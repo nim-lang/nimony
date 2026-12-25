@@ -239,7 +239,7 @@ proc rv32MachineWith*(extensions: set[CpuExtensionKind]): MachineDesc =
   ## model above; the capability changes only which instructions the emitter may
   ## select, and `--cpuExtension:zbb` is the user's assertion that the core has it.
   result = rv32Machine
-  if extZbb in extensions: result.caps.incl Zbb
+  if cekZbb in extensions: result.caps.incl Zbb
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —
