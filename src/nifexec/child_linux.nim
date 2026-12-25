@@ -98,11 +98,12 @@ proc reserve(c: Child; vaddr, size: uint64; prot: cint) =
   writeMem c, uint64(saved.rip), code
   check ptraceRegs(PTRACE_SETREGS, c.pid, 0, saved), "PTRACE_SETREGS"
 
-proc start*(exe: string; args: seq[string]): Child =
+proc start*(exe: string; args: seq[string]; ignoreInterrupt = false): Child =
   let argv = allocCStringArray(@[exe] & args)
   let pid = fork()
   if pid < 0: die "fork: " & osErrorMsg(osLastError())
   if pid == 0:
+    if ignoreInterrupt: signal(SIGINT, SIG_IGN)
     if ptrace(PTRACE_TRACEME, 0, 0, 0) != -1: discard execv(cstring(exe), argv)
     exitnow 127
   deallocCStringArray argv
@@ -229,6 +230,49 @@ proc registers*(c: Child): seq[uint64] =
     check ptraceRegs(PTRACE_GETREGS, t, 0, r), "PTRACE_GETREGS"
     for x in [r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12,
               r.r13, r.r14, r.r15]: result.add uint64(x)
+
+type
+  FirstThread* = object
+    pc*, sp*: uint64
+    link*: uint64             ## where a call returns to that is not on the stack; 0 here
+    stack*: seq[uint64]
+
+proc firstThread*(c: Child): FirstThread =
+  ## Of a stopped program. All 0 if the thread has ended.
+  result = FirstThread()
+  if not c.stopped.hasKey(c.pid): return
+  var regs = default(UserRegs)
+  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  result.pc = uint64(regs.rip)
+  result.sp = uint64(regs.rsp)
+  for line in lines(procFile(c, "maps")):
+    let r = line.split(' ', 1)[0].split('-')
+    let last = uint64(parseHexInt(r[1]))
+    if uint64(parseHexInt(r[0])) <= result.sp and result.sp < last:
+      result.stack = newSeq[uint64](int(last - result.sp) div 8)
+      if pread(c.mem, addr result.stack[0], result.stack.len * 8, Off(result.sp)) != result.stack.len * 8:
+        die "cannot read the stack of the program"
+
+proc callBefore*(c: Child; address: uint64): tuple[isCall: bool, target: uint64] =
+  ## Can a call return to `address`? `target` is 0 if only the running program knew it.
+  var b = default(array[5, byte])
+  readMem c, address - 5, b
+  if b[0] == 0xE8'u8:
+    let disp = uint32(b[1]) or (uint32(b[2]) shl 8) or (uint32(b[3]) shl 16) or (uint32(b[4]) shl 24)
+    # the bits of a signed number
+    result = (true, address + uint64(int64(cast[int32](disp))))
+  else: result = (b[3] == 0xFF'u8 and (b[4] and 0xF8'u8) == 0xD0'u8, 0'u64)
+
+proc goOnAt*(c: Child; pc, sp: uint64) =
+  ## The first thread calls the proc at `pc`, which must not return.
+  var regs = default(UserRegs)
+  check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  regs.rip = culonglong(pc)
+  regs.rsp = culonglong(sp - 8)                    # as after a call
+  regs.orig_rax = high(culonglong)                 # not in a system call
+  check ptraceRegs(PTRACE_SETREGS, c.pid, 0, regs), "PTRACE_SETREGS"
+
+proc kill*(c: Child) = discard kill(c.pid, SIGKILL)
 
 proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.

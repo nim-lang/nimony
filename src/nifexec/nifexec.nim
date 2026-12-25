@@ -23,7 +23,7 @@
 ## `child_macos`.
 
 import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
-import moves, repl
+import moves, repl, interrupt
 import "../nifasm/image" / framewalk
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
@@ -361,16 +361,30 @@ proc handle(c: var Child; s: var Session): string =
     result.add "note: the file of the library `" & n & "` is another one now, and the program keeps " &
                "the one it loaded; a library with another name is loaded\n"
 
-proc run(s: var Session; args: seq[string]) =
+var interrupts = 0            ## how many are to be dealt with
+
+proc onInterrupt(sig: cint) {.noconv.} = inc interrupts
+
+proc run(s: var Session; args: seq[string]; isRepl: bool) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
-  var c = start(s.exe, args)
+  var c = start(s.exe, args, ignoreInterrupt = isRepl)
+  if isRepl: signal(SIGINT, onInterrupt)
   discard replacedLibs(c, s)
+  var isStuck = false
   while not c.ended:
     if serve(c): discard
+    elif interrupts > 0:
+      interrupts = 0
+      if isStuck: kill c
+      elif not interrupt(c, s.state, s.mainNif, s.old):
+        isStuck = true
+        echo "no safe place was found to stop it; another Ctrl-C ends the program"
+        flushFile stdout
     elif fileExists(s.request):
       let answer = handle(c, s)
+      isStuck = false
       if not c.ended: respond s, answer
     else: sleep 2
   ended s, c.exitCode
@@ -391,11 +405,12 @@ proc reload(s: Session) =
 proc main() =
   var cmd, mainNif, build = ""
   var args: seq[string] = @[]
-  var rest = false
+  var rest, isRepl = false
   for p in commandLineParams():
     if rest: args.add p
     elif p == "--": rest = true
     elif p.startsWith("--build:"): build = p.substr(len("--build:"))
+    elif p == "--repl": isRepl = true               # started by it, see `interrupt`
     elif p.startsWith("-"): die "unknown option: " & p
     elif cmd.len == 0:
       cmd = p
@@ -409,6 +424,6 @@ proc main() =
   if mainNif.len == 0 or cmd notin ["run", "reload"]:
     quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif | nifexec repl"
   var s = session(absolutePath(mainNif), build)
-  if cmd == "run": run(s, args) else: reload(s)
+  if cmd == "run": run(s, args, isRepl) else: reload(s)
 
 main()

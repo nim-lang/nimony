@@ -10,7 +10,7 @@
 ## a counter kept in a global; it must never skip or repeat a number, whatever
 ## happened in between.
 
-import std / [os, osproc, strutils, syncio, streams, tables, algorithm, monotimes, times]
+import std / [os, osproc, posix, strutils, syncio, streams, tables, algorithm, monotimes, times]
 import ".." / nifasm / core / livestate
 import ".." / lib / [nifcore, nifcoreparse]
 import ".." / nifasm / image / [dwarf, framewalk]
@@ -161,13 +161,89 @@ proc tRepl() =
                             "for i in 1 .. 2:", "  echo f(i)", "", "import std/strutils", "\"abc\".toUpperAscii"],
     ["2", "11", "a!", "20", "10", "20", "ABC"]
   # what goes wrong changes nothing
-  session "repl errors", ["var x = 1", "x + undeclared", "x", "raise ValueError", "x", "var x = \"a\"", "x",
-                          "type P = object", "  a: int", "", "P(a: 1)", "let (u, w) = (1, 2)", "var z"],
-    ["Error: undeclared identifier: undeclared", "1", "unhandled: ValueError", "1", "refused: global variable `x.0.", "1",
-     "(a value of a type without", "a tuple cannot be unpacked", "a variable needs a type or a value"]
+  session "repl errors", ["var x = 1", "x + undeclared", "x", "raise ValueError", "x",
+                          "type P = object", "  a: int", "", "P(a: 1)", "let (u, (v, w)) = (1, (2, 3))", "var z"],
+    ["Error: undeclared identifier: undeclared", "1", "unhandled: ValueError", "1",
+     "(a value of a type without", "a tuple in a tuple cannot be unpacked", "a variable needs a type or a value"]
+  session "repl let", ["let y = 2", "y = 3", "y", "var x = 1", "x = y", "x",
+                       "proc two(): (int, string) =", "  echo \"once\"", "  (4, \"four\")", "",
+                       "let (a, b) = two()", "b", "a = 1", "var (_, c) = two()", "c.add '!'", "c"],
+    ["Error: invalid reassignment to `let`", "2", "2", "once", "four", "Error: invalid reassignment to `let`",
+     "once", "four!"]
+  # the name of a variable for one of another type; `f` would not compile with an `int`
+  session "repl variables", ["var x = 5", "var x = \"text\"", "x", "proc f(): int = x.len", "f()", "var x = f()", "x",
+                             "var x = \"other\"", "f()", "let y = 1", "let y = y + 1", "let y = y + 1", "y",
+                             "quit 0", "y"],
+    ["text", "4", "Error: undeclared field: 'len'", "text", "5", "3", "the program ended", "3"]
+  # a type whose values are on the heap: in a cycle, shared, and in containers
+  session "repl types", ["import std/tables", "type Node = ref object", "  v: int", "  next: nil Node", "",
+                         "var n = Node(v: 1, next: nil)", "n.next = n", "var s = @[n, Node(v: 7, next: nil)]",
+                         "var t = initTable[string, Node]()", "t[\"a\"] = s[1]",
+                         "proc total(): int =", "  result = 0", "  for k in s: result += k.v", "", "total()",
+                         "type Node = ref object", "  name: string", "  v: int", "  next: nil Node", "",
+                         "total()", "s[1].name = \"seven\"", "t.getOrQuit(\"a\").name", "n.next == n", "s[0] == n",
+                         "type Node = ref object", "  name: string", "", "s[1].name",
+                         "type Node = ref object", "  name: int", "  v: int", "", "s[1].name",
+                         "type Node = ref object", "  name: string", "  v: float", "  next: nil Node", "", "total()"],
+    ["8", "8", "seven", "true", "true", "Error: undeclared field: 'v'", "seven",
+     "`Node` cannot change: a value it has now", "seven", "Error: Type mismatch", "result += k.v",
+     "[2] expected", "[2] expected", "8"]
+  # a type made of the changed one, and an enum, which can only get new values
+  session "repl more types", ["type", "  Color = enum red, green", "  Shape = object", "    c: Color", "    size: int",
+                              "  Group = object", "    parts: seq[Shape]", "",
+                              "var g = Group(parts: @[Shape(c: green, size: 3)])",
+                              "type Shape = object", "  size: float", "  c: Color", "  name: string", "",
+                              "g.parts[0].size", "g.parts[0].c",
+                              "type Color = enum red, green, blue", "", "g.parts[0].c = blue", "g.parts[0].c",
+                              "type Color = enum blue, red, green", "", "g.parts[0].c"],
+    ["3.0", "green", "blue", "refused: enum `Color.0.", "refused: enum", "refused: enum", "blue"]
   # the program ends: it starts again, with the variables at their first values
   session "repl end", ["var x = 1", "x = 2", "proc f(): int = x", "quit 3", "f()"],
     ["the program ended with exit code 3", "1"]
+
+proc tReplInterrupt() =
+  ## Ctrl-C ends a loop, and the variables are as it left them.
+  testName = "repl interrupt"
+  let p = startProcess(bin("nifexec"), args = ["repl"], options = {poStdErrToStdOut})
+  var line = ""
+  proc enter(lines: varargs[string]) =
+    for s in lines: p.inputStream.write s & "\n"
+    p.inputStream.flush
+  proc expectLine(s: string) =
+    ## The next line but for those of the loop.
+    line = "loop"
+    while line == "loop" and p.outputStream.readLine(line): discard
+    check line.startsWith(s), "expected: " & s & "\ngot: " & line
+  enter "import std/[syncio, os]", "var n = 0", "proc ready() =", "  echo \"ready\"", "  flushFile stdout", "",
+        # nothing but own code
+        "proc spin() =", "  ready()", "  while true: n += 1", "", "spin()"
+  expectLine "ready"
+  discard kill(Pid(p.processID), SIGINT)
+  expectLine "interrupted"
+  enter "n > 0"
+  expectLine "true"
+  # nearly always in `echo`
+  enter "proc talk() =", "  ready()", "  while true: echo \"loop\"", "", "talk()"
+  expectLine "ready"
+  for i in 1 .. 1000: discard p.outputStream.readLine(line)
+  discard kill(Pid(p.processID), SIGINT)
+  expectLine "interrupted"
+  # always in the system, and the allocator is at work
+  enter "var s = \"\"", "proc doze() =", "  ready()", "  while true:", "    s = s & \"a\"", "    sleep 20", "", "doze()"
+  expectLine "ready"
+  os.sleep 200
+  discard kill(Pid(p.processID), SIGINT)
+  expectLine "interrupted"
+  enter "s.len > 1"
+  expectLine "true"
+  # nothing runs: nothing happens
+  discard kill(Pid(p.processID), SIGINT)
+  os.sleep 100
+  enter "1 + 1"
+  expectLine "2"
+  enter ":quit"
+  check p.waitForExit == 0, "exit code of the REPL"
+  p.close
 
 proc tBroken() =
   let x = start("broken", program("""echo "v1 ", n"""))
@@ -1964,6 +2040,7 @@ tNewborn()
 tThreadLocals()
 when defined(linux): tSignals()
 tRepl()
+tReplInterrupt()
 tSuspended()
 tPool()
 tParallelLoop()

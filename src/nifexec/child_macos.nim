@@ -95,6 +95,8 @@ proc task_threads(task: Port; list: var ptr UncheckedArray[Port]; count: var cui
   importc, header: MachH.}
 proc thread_get_state(thread: Port; flavor: cint; state: ptr cuint; count: var cuint): Kern {.
   importc, header: MachH.}
+proc thread_set_state(thread: Port; flavor: cint; state: ptr cuint; count: cuint): Kern {.
+  importc, header: MachH.}
 proc mach_port_deallocate(task, name: Port): Kern {.importc, header: MachH.}
 proc vm_machine_attribute(task: Port; address, size: culong; attribute: cuint;
                           value: var cint): Kern {.importc, header: MachH.}
@@ -183,7 +185,7 @@ proc dropSignal(pid: Pid; request: ExcRequest) =
   if ptrace(PtThUpdate, pid, int(request.thread.name), 0) != 0:
     die "PT_THUPDATE: " & osErrorMsg(osLastError())
 
-proc start*(exe: string; args: seq[string]): Child =
+proc start*(exe: string; args: seq[string]; ignoreInterrupt = false): Child =
   let self = machTaskSelf()
   var port: Port = 0
   check mach_port_allocate(self, RightReceive, port), "mach_port_allocate"
@@ -202,6 +204,7 @@ proc start*(exe: string; args: seq[string]): Child =
   let pid = fork()
   if pid < 0: die "fork: " & osErrorMsg(osLastError())
   if pid == 0:
+    if ignoreInterrupt: signal(SIGINT, SIG_IGN)
     if ptrace(PtTraceMe, 0, 0, 0) != -1 and ptrace(PtSigExc, 0, 0, 0) != -1:
       var attr = default(Tposix_spawnattr)
       var actions = default(Tposix_spawn_file_actions)
@@ -310,6 +313,66 @@ proc registers*(c: Child): seq[uint64] =
     check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
     for i in 0 .. 29: result.add uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
     check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+
+proc onFirstThread(c: Child; pc, sp: uint64): tuple[pc, sp, link: uint64] =
+  ## Where it is, and unless `pc` is 0 it goes on there instead.
+  var threads: ptr UncheckedArray[Port] = nil
+  var count: cuint = 0
+  check task_threads(c.task, threads, count), "task_threads"
+  var state = default(ThreadState)
+  var words = cuint(state.len)
+  check thread_get_state(threads[0], ArmThreadState64, addr state[0], words), "thread_get_state"
+  proc reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
+  result = (reg(32), reg(31), reg(30))
+  if pc != 0:
+    for (reg, value) in [(29, 0'u64), (30, 0'u64), (31, sp), (32, pc)]:
+      state[2*reg] = cuint(value and 0xFFFF_FFFF'u64)
+      state[2*reg + 1] = cuint(value shr 32)
+    check thread_set_state(threads[0], ArmThreadState64, addr state[0], words), "thread_set_state"
+  for t in 0 ..< int(count):
+    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+
+type
+  FirstThread* = object
+    pc*, sp*: uint64
+    link*: uint64             ## the link register: where the innermost call may return to
+    stack*: seq[uint64]
+
+proc firstThread*(c: Child): FirstThread =
+  ## Of a stopped program.
+  let (pc, sp, link) = onFirstThread(c, 0, 0)
+  result = FirstThread(pc: pc, sp: sp, link: link)
+  var first = sp
+  var size = 0'u64
+  var info {.noinit.}: array[16, cint]
+  var infoLen = 9.cuint
+  var obj: Port = 0
+  check mach_vm_region(c.task, first, size, VmRegionBasicInfo64, addr info[0], infoLen, obj),
+        "mach_vm_region"
+  if first <= sp and sp < first + size:
+    var stack = newSeq[byte](int(first + size - sp))
+    readMem c, sp, stack
+    for i in countup(0, stack.len - 8, 8):
+      var w = 0'u64
+      for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
+      result.stack.add w
+
+proc callBefore*(c: Child; address: uint64): tuple[isCall: bool, target: uint64] =
+  ## Can a call return to `address`? `target` is 0 if only the running program knew it.
+  var b = default(array[4, byte])
+  readMem c, address - 4, b
+  let code = uint32(b[0]) or (uint32(b[1]) shl 8) or (uint32(b[2]) shl 16) or (uint32(b[3]) shl 24)
+  if code shr 26 == 0b100101:                       # bl
+    # the 26 bits are a signed number of instructions
+    let disp = int64(code and 0x3FF_FFFF) - (if (code and 0x200_0000) != 0: 0x400_0000 else: 0)
+    result = (true, uint64(int64(address) - 4 + disp * 4))
+  else: result = ((code and 0xFFFF_FC1F'u32) == 0xD63F_0000'u32, 0'u64)     # blr
+
+proc goOnAt*(c: Child; pc, sp: uint64) =
+  ## The first thread calls the proc at `pc`, which must not return.
+  discard onFirstThread(c, pc, sp)
+
+proc kill*(c: Child) = discard kill(c.pid, SIGKILL)
 
 proc stackPointers(c: Child): seq[uint64] =
   result = @[]
