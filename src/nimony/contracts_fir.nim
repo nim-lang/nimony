@@ -2209,7 +2209,7 @@ proc impliesHere(c: var FirContext; fact: LeXplusC): bool =
   if implies(c.facts, fact): return true
   if fact.a == VarId(0) and c.declaredRange.hasKey(fact.b):
     # `0 <= b + k` holds when the declared `lo` is at least `-k`.
-    return c.declaredRange.getOrQuit(fact.b).lo >= -fact.c
+    if c.declaredRange.getOrQuit(fact.b).lo >= -fact.c: return true
   if fact.b == VarId(0) and c.declaredRange.hasKey(fact.a):
     # `a <= 0 + k` holds when the declared `hi` is at most `k`.
     if c.declaredRange.getOrQuit(fact.a).hi <= fact.c: return true
