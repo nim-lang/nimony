@@ -20,7 +20,7 @@
 ##   get what `replMove` makes of the old ones, see `replvars`.
 ## * Everything else becomes the body of `replStep`, which the program calls once.
 
-import std / [os, osproc, posix, streams, strutils, syncio, tables, terminal]
+import std / [os, osproc, posix, sets, streams, strutils, syncio, tables, terminal]
 import replvars, interrupt
 
 const
@@ -348,6 +348,13 @@ proc declaration(v: Variable): string =
 proc source(m: Module; step: string; change = Change(); isShown = false): string =
   ## `isShown`: for the user, without the aliases.
   result = Prelude
+  var vars = initHashSet[string]()
+  for v in m.vars:
+    if not v.isOld: vars.incl v.name
+  for e in m.decls:
+    let words = e.key.split({' ', '(', '['})
+    if words.len > 1 and words[0] in RoutineWords: vars.excl words[1].strip(chars = {'*'})
+  if isShown: vars.clear
   for e in m.imports: result.add e.text & "\n"
   if change.types.len > 0: result.add "import std / tables\n"
   # A constant can be the size of an array in a type, or have a type from here.
@@ -372,15 +379,15 @@ proc source(m: Module; step: string; change = Change(); isShown = false): string
     if e.key.startsWith("var "):
       for v in m.vars:
         if not v.isOld and v.name == e.key.substr(4):
-          result.add v.declaration
+          result.add withCalls(v.declaration, vars)
           if not isShown: result.add "template " & v.name & ": untyped = " &
                      (if v.isLet: "replLet(" & v.id & ")" else: v.id) & "\n"
-    elif not early.hasKey(e.key): result.add e.text & "\n"
+    elif not early.hasKey(e.key): result.add withCalls(e.text, vars) & "\n"
   for v in m.vars:
-    if v.isOld and not v.isKnown: result.add v.declaration
+    if v.isOld and not v.isKnown: result.add withCalls(v.declaration, vars)
   if change.types.len > 0: result.add moveProcs(change.types)
   result.add "proc " & StepProc & "() {.raises, noinline.} =\n" &
-             indent(if step.strip.len > 0: step.strip(leading = false) else: "discard", 2) & "\n"
+             indent(if step.strip.len > 0: withCalls(step.strip(leading = false), vars) else: "discard", 2) & "\n"
   result.add Loop
 
 proc buildCmd(r: Repl): string =
@@ -397,6 +404,14 @@ proc errors(o: string): string =
     if line.strip.len > 0 and "Trace: " notin line:
       result.add (if "repl.nim(" in line and at > 0: line.substr(at + 2) else: line) & "\n"
   result = plain(if result.len == 0: o else: result)
+  # What stands for the `let` is its own name to the user.
+  const Wrapper = "replLet("
+  var at = result.find(Wrapper)
+  while at >= 0:
+    let last = result.find(')', at)
+    if last < 0: break
+    result = result.substr(0, at - 1) & result.substr(at + Wrapper.len, last - 1) & result.substr(last + 1)
+    at = result.find(Wrapper, at)
 
 proc launch(r: var Repl): (int, string) =
   let (o, code) = execCmdEx(r.buildCmd)
@@ -555,7 +570,9 @@ proc eval(r: var Repl; input: string) =
   else:
     if change.vars.len > 0 and isAboutMove(r, answer):
       echo "`", change.types[0][0].name, "` cannot change: a value it has now cannot be turned into its new type"
-    else: stdout.write errors(if shown.len > 0: shown else: answer)
+    else:
+      # As a statement an expression lacks its `discard`, which is not what is wrong with it.
+      stdout.write errors(if shown.len > 0 and "discard" in answer: shown else: answer)
 
 proc repl*() =
   var r = Repl(dir: getTempDir() / "nimony-repl-" & $getCurrentProcessId())

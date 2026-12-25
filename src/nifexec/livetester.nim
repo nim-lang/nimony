@@ -167,14 +167,19 @@ proc tRepl() =
      "(a value of a type without", "a tuple in a tuple cannot be unpacked", "a variable needs a type or a value"]
   session "repl let", ["let y = 2", "y = 3", "y", "var x = 1", "x = y", "x",
                        "proc two(): (int, string) =", "  echo \"once\"", "  (4, \"four\")", "",
+                       "let big = @[1]", "big.add 4", "big",
                        "let (a, b) = two()", "b", "a = 1", "var (_, c) = two()", "c.add '!'", "c"],
-    ["Error: invalid reassignment to `let`", "2", "2", "once", "four", "Error: invalid reassignment to `let`",
+    ["Error: invalid reassignment to `let`", "2", "2", "Error: cannot pass", "@[1]", "once", "four", "Error: invalid reassignment to `let`",
      "once", "four!"]
   # the name of a variable for one of another type; `f` would not compile with an `int`
   session "repl variables", ["var x = 5", "var x = \"text\"", "x", "proc f(): int = x.len", "f()", "var x = f()", "x",
                              "var x = \"other\"", "f()", "let y = 1", "let y = y + 1", "let y = y + 1", "y",
                              "quit 0", "y"],
     ["text", "4", "Error: undeclared field: 'len'", "text", "5", "3", "the program ended", "3"]
+  session "repl proc values", ["var f = proc (a: int): int = a + 1", "f(2)", "proc g(): int = f(5)", "g()",
+                               "proc twice(f: proc (a: int): int): int = f(f(1))", "twice(f)",
+                               "var f = proc (a: int): int = a * 10", "g()"],
+    ["3", "6", "3", "50"]
   # a type whose values are on the heap: in a cycle, shared, and in containers
   session "repl types", ["import std/tables", "type Node = ref object", "  v: int", "  next: nil Node", "",
                          "var n = Node(v: 1, next: nil)", "n.next = n", "var s = @[n, Node(v: 7, next: nil)]",

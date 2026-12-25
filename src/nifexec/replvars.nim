@@ -96,6 +96,21 @@ proc renamed*(s: string; names: Table[string, string]): string =
       last = b
   result.add s.substr(last)
 
+proc withCalls*(s: string; vars: HashSet[string]): string =
+  ## `(f)(x)` for `f(x)` if `f` is a variable: its name is a template without parameters,
+  ## which cannot be called with one. It means the same if `f` is a local there.
+  result = ""
+  var last = 0
+  var before = ""             # the name before, to know a declaration
+  for (a, b) in uses(s):
+    let name = s.substr(a, b - 1)
+    if b < s.len and s[b] == '(' and name in vars and
+        before notin ["proc", "func", "iterator", "template", "macro", "converter", "method"]:
+      result.add s.substr(last, a - 1) & "(" & name & ")"
+      last = b
+    before = name
+  result.add s.substr(last)
+
 type
   TypeKind* = enum
     OtherType, ObjectType, RefType, FixedType, BaseType
