@@ -2696,7 +2696,8 @@ pointer — but the proc can invalidate that pointer:
   ```
 
 Two `var T` results of the same routine for the same container are taken as
-elements next to each other, so `swap(s[i], s[j])` is fine. If `T` can hold
+elements next to each other, so `swap(s[i], s[j])` is fine. The compiler does not
+prove that `i` and `j` differ; it refuses `swap(s[i], s[i])`. If `T` can hold
 another `T`, like the node of a tree, the body of the routine decides: one that
 may return a node as well as a node below it, for example because it calls
 itself, is refused:

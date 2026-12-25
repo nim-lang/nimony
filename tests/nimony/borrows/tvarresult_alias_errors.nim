@@ -28,3 +28,16 @@ proc resultAndRead =
 bothMutable()
 resultAndElement()
 resultAndRead()
+
+proc replace(x: var string; y: string) =
+  x = "b"
+  discard y.len
+
+proc sameElement =
+  # with one index there are no two elements
+  var s = @["a", "b"]
+  let i = 1
+  replace(s[0], s[0])
+  replace(s[i], s[i])
+  swap(s[i], s[i])
+  replace(s[i], s[0])

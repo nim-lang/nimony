@@ -4906,6 +4906,45 @@ proc samePart(c: var FirContext; a, b: Cursor; nests: bool): bool =
     else:
       result = false
 
+proc sameElement(c: var FirContext; a, b: Cursor): bool =
+  ## Are `a` and `b` certainly one location, like `s[0]` and `s[0]`?
+  let x = hoistedFrom(c, a)
+  let y = hoistedFrom(c, b)
+  if not x.isTagLit or not y.isTagLit:
+    result = sameTrees(x, y)
+  elif x.exprKind != y.exprKind:
+    result = false
+  else:
+    var p = x.childCursor
+    var q = y.childCursor
+    case x.exprKind
+    of CallKinds:
+      result = p.isSymbol and q.isSymbol and p.symId == q.symId
+      skip p # fn
+      skip q
+      result = result and p.hasMore and q.hasMore and sameElement(c, p, q)
+      skip p
+      skip q
+      # an index that is computed may come out different the second time
+      while result and p.hasMore and q.hasMore:
+        let i = hoistedFrom(c, p)
+        result = not i.isTagLit and sameTrees(i, hoistedFrom(c, q))
+        skip p
+        skip q
+      result = result and p.hasMore == q.hasMore
+    of DotX, DdotX, TupatX:
+      result = sameElement(c, p, q) and sameSelection(x, y)
+    of DerefX:
+      result = sameElement(c, p, q)
+    else:
+      result = false
+
+proc nextToEachOther(c: var FirContext; a, b: Cursor): bool =
+  ## Are the arguments `a` and `b` taken for two parts side by side, like
+  ## `s[i]` and `s[j]`?
+  result = isResultTemp(c, a) and samePart(c, a, b, canNest(c, a)) and
+           not sameElement(c, a, b)
+
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   ## `modes[i]` is how argument `i` is passed. A forwarded `var` parameter is
   ## already a location and so carries no `(haddr …)`: it is just as mutable
@@ -4940,16 +4979,14 @@ proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   for i in 0 ..< muts.len:
     for j in 0 ..< imms.len:
       if overlaps(c, muts[i], true, imms[j], false) and
-          not (isResultTemp(c, muts[i]) and
-               samePart(c, muts[i], imms[j], canNest(c, muts[i]))):
+          not nextToEachOther(c, muts[i], imms[j]):
         buildErr c, muts[i].info, "mutable argument aliases with immutable parameter"
         break
   # Mutable argument must not overlap with any other mutable argument:
   for i in 0 ..< muts.len:
     for j in 0 ..< muts.len:
       if i != j and overlaps(c, muts[i], true, muts[j], true) and
-          not (isResultTemp(c, muts[i]) and
-               samePart(c, muts[i], muts[j], canNest(c, muts[i]))):
+          not nextToEachOther(c, muts[i], muts[j]):
         buildErr c, muts[i].info, "mutable argument aliases with mutable parameter"
         break
 
