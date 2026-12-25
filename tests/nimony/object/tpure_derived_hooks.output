@@ -1,0 +1,17 @@
+6
+destroy 5
+eat
+destroy 10
+eat
+destroy 11
+eat
+destroy G 12
+end
+end
+destroy G 12
+destroy 11
+destroy 10
+0
+2
+destroy 30
+destroy 31

@@ -492,7 +492,9 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
          isAffineValue(src, deps)):
       var ok = true
       for d in deps:
-        if not c.isEligible(d):
+        # `p = addr p[1]` reads the old `p`: the address does not describe the
+        # value `p` holds from here on.
+        if d == dest or not c.isEligible(d):
           ok = false
           break
       if ok:
@@ -998,6 +1000,13 @@ proc trLab(c: var Context; n: var Cursor) =
       if v in c.closedLocals: stale.add k
     for k in stale:
       c.copyOf[k] = SymId(0)
+    # So does an address or value snapshot that reads one.
+    stale.setLen 0
+    for k, v in c.addrOf.pairs:
+      for d in c.addrDeps.getOrDefault(v - 1):
+        if d in c.closedLocals: stale.add k
+    for k in stale:
+      c.addrOf[k] = 0
   skip n
 
 proc trBreakOrRet(c: var Context; n: var Cursor) =
@@ -1907,6 +1916,14 @@ when isMainModule:
       "(asgn st.0.M (call g.0.M)) " &
       "(asgn (deref p.0.M) 1))))")
 
+  block addr_snapshot_of_itself_blocks:
+    # A pointer stepped from itself: splicing the address into the read would
+    # step it a second time.
+    assertUnchanged(
+      "(stmts (var :p.0.M . (ptr (i 64)) (call f.0.M)) " &
+      "(asgn p.0.M (addr (pat p.0.M 1))) " &
+      "(asgn (deref p.0.M) 1))")
+
   block addr_snapshot_pins_spine_local:
     # q's only counted read sits inside the snapshot; splicing duplicates it,
     # so q's decl must survive even though that read is "rewritten away".
@@ -1948,6 +1965,13 @@ when isMainModule:
       "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
       "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
       "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block value_of_closed_scope_does_not_cross_label:
+    assertUnchanged(
+      "(stmts (var :e.0.M . (i 64) .) " &
+      "(scope (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(asgn e.0.M (add (i 64) a.0.M 1)) (jmp L.0.M)) " &
+      "(lab :L.0.M) (call use.0.M e.0.M))")
 
   block affine_value_operand_write_blocks:
     # An operand changes between the binding and the use.

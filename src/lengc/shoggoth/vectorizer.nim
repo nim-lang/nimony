@@ -338,7 +338,14 @@ proc stripConvs(n: Cursor): Cursor =
 proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
   ## `iv` | `(add T inv iv)` | `(add T iv inv)` — inv an invariant symbol or
   ## an int literal.
-  let e = stripConvs(e0)   # the array index is converted to the platform int
+  var e = e0
+  var tk = NoType
+  # The index is converted to the platform int. A conversion between 64-bit
+  # integers names the same element; any other can change the counter's value.
+  while e.kind == TagLit and e.exprKind == ConvC and
+        scalarBitsOfType(sub(e), tk) in [-1, 64] and tk in {IT, UT}:
+    e = sub(e)
+    skip e                                    # the type
   if e.kind == Symbol and symId(e) == m.plan.ivSym:
     ix.invSym = SymId(0)
     ix.invLit = 0
@@ -436,6 +443,10 @@ proc matchGuardCmp(m: var Matcher; nc: Cursor; g: var VecGuard): bool =
     if nc.exprKind == LtC:
       if cc.hasMore:
         let idx = indexSlot(m, cc)
+        if idx >= 0 and cc.kind == TagLit and cc.exprKind == ConvC:
+          # the source may compare unsigned, the vector path compares signed:
+          # the two agree from 0 on
+          m.plan.guards.add VecGuard(kind: gLeZero, idx: idx)
         skip cc
         if cc.hasMore:
           g = VecGuard(kind: gLtLen, idx: idx, lenCur: cc)
@@ -2121,6 +2132,44 @@ when isMainModule:
     let flat = s.replace(" ", "").replace("\n", "")
     doAssert flat.contains("(haddr(at(derefa.0)i.0))"), s
     doAssert flat.contains("(haddr(at(derefb.0)i.0))"), s
+
+  block converted_index:
+    # `a[int(uint8(i))]` is another element than `a[i]` once `i` leaves the
+    # narrow type, so that loop stays scalar; `a[uint(i)]` is the same element.
+    template sumOver(conv: string): string = """
+(stmts
+ (var :s.0 . (f 64) 0.0)
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (asgn s.0 (add (f 64) s.0 (at (deref a.0) """ & conv & """)))
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))"""
+    for narrow in ["(conv (u -1) (conv (u 8) i.0))",
+                   "(conv (i -1) (conv (i 32) i.0))",
+                   "(conv (i 64) (conv (f 64) i.0))",
+                   "(conv (i -1) (conv (u 8) (add (i 64) i.0 1)))"]:
+      var buf = parse(sumOver(narrow))
+      doAssert not runSelfTest(buf), narrow
+    for same in ["i.0", "(conv (u -1) (conv (u 64) i.0))",
+                 "(conv (i -1) (add (i 64) i.0 1))"]:
+      var buf = parse(sumOver(same))
+      doAssert runSelfTest(buf), same
+
+  block unsigned_guard:
+    # `uint(i) < len` also fails for a negative `i`: the vector path, which
+    # compares signed, needs the counter to start at 0 or later.
+    var buf = parse("""
+(stmts
+ (var :s.0 . (f 64) 0.0)
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (ite (not (lt (conv (u 64) i.0) len.0)) (stmts (call panic.0)) .)
+   (asgn s.0 (add (f 64) s.0 (pat a.0 i.0)))
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))""")
+    doAssert runSelfTest(buf)
+    let s = toString(buf)
+    doAssert s.replace(" ", "").replace("\n", "").contains("(le0i.0)"), s
 
   block axpy_avx2:
     # the same axpy on the 256-bit rows (`--cpu:amd64 --cpuExtension:x86v3`): 4 doubles a vector,
