@@ -338,8 +338,12 @@ func cpuExtensionNames*(): string =
   for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
     if result.len > 0: result.add ", "
     result.add $kind
+
+func cpuPresetNames*(): string =
+  ## Every user-spellable preset name, comma-joined for error messages.
+  result = ""
   for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
-    result.add ", "
+    if result.len > 0: result.add ", "
     result.add $kind
 
 func findOS*(name: string; res: var TSystemOS): bool =

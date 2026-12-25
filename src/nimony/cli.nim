@@ -147,13 +147,24 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       if kind != cekNone:
         config.cpuExtensions.incl kind
       else:
-        let presetKind = cpuPresetKind(normalize(name))
-        if presetKind != cpkNone:
-          config.cpuPresets.incl presetKind
-          for member in CpuPresets[presetKind].members:
-            config.cpuExtensions.incl member
-        else: quit "unknown --cpuExtension:" & name &
-                   " (supported: " & cpuExtensionNames() & ")"
+        if cpuPresetKind(normalize(name)) != cpkNone:
+          quit "unknown --cpuExtension:" & name &
+               " (did you mean --cpuPreset:" & name & "?)"
+        quit "unknown --cpuExtension:" & name &
+             " (supported: " & cpuExtensionNames() & ")"
+  of "cpupreset":
+    forwardArgHost = false
+    # Bundles, not extensions: naming one enables its member kinds (and
+    # records the preset kind for validation and level derivation in
+    # compileProgram, where the full triple is settled).
+    for name in val.split(','):
+      let presetKind = cpuPresetKind(normalize(name))
+      if presetKind != cpkNone:
+        config.cpuPresets.incl presetKind
+        for member in CpuPresets[presetKind].members:
+          config.cpuExtensions.incl member
+      else: quit "unknown --cpuPreset:" & name &
+                 " (supported: " & cpuPresetNames() & ")"
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

@@ -49,6 +49,9 @@ Options:
                             validated by name (`zbb` on RV32 selects `cpop`/
                             `clz` over the SWAR fallback). Baseline
                             embedded/riscv32 remains RV32IMAFD
+  --cpuPreset:NAME          target CPU preset (bundle of extensions),
+                            validated by name; arkham currently has no
+                            lowering for presets
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and
                            their thread-local reservation, and the heap. A `(layout …)` NIF tree; see doc/layout.md.
@@ -207,13 +210,19 @@ proc main() =
         of cekZbb: extensions.incl kind
         of cekNone:
           if cpuPresetKind(val.normalize) != cpkNone:
-            quit("arkham: --cpuExtension:" & val & " is a known CPU preset " &
-                 "but arkham has no lowering for it", QuitFailure)
+            quit("arkham: unknown --cpuExtension:" & val &
+                 " (did you mean --cpuPreset:" & val & "?)", QuitFailure)
           quit("arkham: unknown --cpuExtension:" & val &
                " (supported: " & cpuExtensionNames() & ")", QuitFailure)
         else:
           quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
                "but arkham has no lowering for it", QuitFailure)
+      of "cpupreset":
+        if cpuPresetKind(val.normalize) != cpkNone:
+          quit("arkham: --cpuPreset:" & val & " is a known CPU preset " &
+               "but arkham has no lowering for it", QuitFailure)
+        quit("arkham: unknown --cpuPreset:" & val &
+             " (supported: " & cpuPresetNames() & ")", QuitFailure)
       of "crt": crt = true
       of "strict": strict = true
       of "layout":

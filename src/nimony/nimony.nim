@@ -77,9 +77,11 @@ Options:
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
                             repeatable: `zbb`/`zfa` on `--cpu:riscv32`
                             (front end sees `-d:NAME`, arkham sees
-                            `--cpuExtension:NAME`), `x86-64-v3` on
-                            `--cpu:amd64` (preset: expands to AVX2+FMA
-                            and friends; v2/v4 likewise)
+                            `--cpuExtension:NAME`)
+  --cpuPreset:NAME          target CPU preset (bundle of extensions),
+                            repeatable: `x86-64-v3` on `--cpu:amd64`
+                            (expands to AVX2+FMA and friends; v2/v4
+                            likewise)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
