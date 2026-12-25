@@ -106,7 +106,7 @@ proc rawReg*(a: var AsmBuf; r: Reg) {.inline.} =
   ##
   ## Legitimately raw: a `(clobber …)` or `(param …)` DECLARATION, the frame
   ## save/restore of a callee-saved register, `SP`, and the hand-written bodies
-  ## (the 64-bit dividers, the semihosting shims) that are not allocator output
+  ## (the semihosting shims) that are not allocator output
   ## at all.
   a.openS(a.renderReg r); a.close()
 

@@ -96,9 +96,9 @@ proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
   ## Bind the stride scratch `reserveStrideScratch` reserved for the access at
   ## `atPos`, taking the staging bridge now if that is what it settled for.
   ##
-  ## `recycle` is the index's own register when `strideRecycle` proved it reusable —
-  ## the last resort when BOTH bridges already carry this same operand's reloaded
-  ## base and index. Three spilled operands in one `(mem …)` is what a `-d:release`
+  ## `recycle` is the index's own register when `strideRecycle` proved it reusable: it
+  ## costs nothing, so it comes before a bridge, which another index of this operand
+  ## may still need. Three spilled operands in one `(mem …)` is what a `-d:release`
   ## build reaches (shoggoth's inlining and CSE make expressions dense enough that
   ## nothing is left in the pools).
   ##
@@ -118,14 +118,14 @@ proc bindStrideScratch*(g: var CodeGen; atPos: int; recycle: Reg) =
       g.pickedRegs.incl r
       g.bindTemp(r, ScalarSlot)
       g.lvalStrideOnBridge.excl atPos   # not a bridge: nothing for the release to drop
-    else:
+    elif recycle == NoReg:
       r = g.tryTakeBridge()
-    if r == NoReg:
-      if recycle == NoReg:
+      if r == NoReg:
         raiseAssert "arkham a64n: no stride scratch for the indexed access in proc " &
                     g.curProcName
+    else:
       # nifasm ALLOWS `scratch == index`: it stages the stride constant in its own
-      # reserved x16, so `scratch = idx*stride` reads the index in the very
+      # reserved x17, so `scratch = idx*stride` reads the index in the very
       # instruction that overwrites it. Only `scratch == base` is rejected there
       # (that one would destroy the base before `add scratch, base, scratch`).
       r = recycle
@@ -334,6 +334,13 @@ proc getExpr*(g: var CodeGen; n: var Cursor; held: bool; what: string) =
   let pos = g.posOf(n)
   var d = if held: g.takeHeld(what) else: needsReg(ScalarSlot)
   g.resolveLvalVal(n, d)
+  if d.kind == NamedStack and n.kind == Symbol:
+    # Pools dry, and the symbol sits in a slot already: that one, not a copy in
+    # another. The copy needs a bridge, which may be the one holding the index.
+    let home = g.plan.locationOfSym(n.symId, pos)
+    if home.kind == NamedStack and home.typ.size * 8 <= wordBits():
+      g.freeVal(d)
+      d = home
   g.plan.planAtEmitTime(pos, d)
   skip n
 

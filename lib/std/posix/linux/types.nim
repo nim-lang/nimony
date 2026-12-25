@@ -28,6 +28,11 @@ type
     msg_control*: pointer  ## Ancillary data; see below.
     msg_controllen*: csize_t ## Ancillary data buffer len.
     msg_flags*: cint ## Flags on received message.
+
+  UCred* {.pure.} = object ## struct ucred (linux)
+    pid*: Pid
+    uid*: Uid
+    gid*: Gid
 when defined(amd64):
   include "amd64/types"
   include "amd64/consts"

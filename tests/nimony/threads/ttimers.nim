@@ -7,8 +7,9 @@ when defined(windows):
   echo "fd-less ops nops=1 timers=2"
   echo "connect ok res=0"
   echo "connect refused neg=true"
+  echo "sleepAsync done=8 early=0"
 else:
-  import std / [ioring, assertions, syncio]
+  import std / [ioring, assertions, atomics, syncio, threadpool]
   import std/posix/posix
 
   const
@@ -178,5 +179,22 @@ else:
     assert c.result < 0, "a refused connect must report the error"
     echo "connect refused neg=true"
     closeFd(s)
+
+  var sleepsDone = 0
+  var sleepsEarly = 0
+
+  proc sleeper(ms: int) {.passive.} =
+    let dl = afterMs(ms)
+    sleepAsync(dl)
+    if monoNow() < dl: atomicInc(sleepsEarly)
+    atomicInc(sleepsDone)
+
+  block sleepAsyncParks:
+    for i in 0 ..< 6: submit(delay(sleeper(10 + 10 * i)))
+    submit(delay(sleeper(-5)))   # already passed
+    sleeper(20)                  # a regular proc's call waits for the end
+    while atomicLoad(sleepsDone) < 8:
+      if not poolHelp(): discard reactorPoll(1)
+    echo "sleepAsync done=", sleepsDone, " early=", sleepsEarly
 
 {.feature: "assumeSync".}  # test program: globals shared freely

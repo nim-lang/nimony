@@ -73,7 +73,7 @@ func newSeq*[T](): seq[T] {.nodestroy, inline.} =
   ## value: a `seq` of a not-nil ref starts empty and grows by `add`.
   result = seq[T](len: 0, data: nil)
 
-func newSeq*[T: HasDefault](size: int): seq[T] {.nodestroy.} =
+func newSeq*[T: HasDefault](size: int): seq[T] {.requires: (size >= 0), nodestroy.} =
   ## Creates a new sequence of length `size` with default-initialized elements.
   if size == 0:
     result = seq[T](len: size, data: nil)
@@ -91,7 +91,7 @@ func newSeq*[T: HasDefault](size: int): seq[T] {.nodestroy.} =
       {.cast(noSideEffect).}:
         oomHandler memSize
 
-func newSeqOf*[T](size: int; initValue: T): seq[T] {.nodestroy.} =
+func newSeqOf*[T](size: int; initValue: T): seq[T] {.requires: (size >= 0), nodestroy.} =
   ## Creates a new sequence of length `size` where every slot is `initValue`.
   if size == 0:
     result = seq[T](len: size, data: nil)
@@ -109,7 +109,8 @@ func newSeqOf*[T](size: int; initValue: T): seq[T] {.nodestroy.} =
       {.cast(noSideEffect).}:
         oomHandler memSize
 
-func newSeqUninit*[T](size: int): seq[T] {.nodestroy, inline, semantics: "newSeqUninit".} =
+func newSeqUninit*[T](size: int): seq[T] {.requires: (size >= 0), nodestroy, inline,
+    semantics: "newSeqUninit".} =
   ## Creates a new sequence of length `size` without initializing elements (unsafe unless you fill them).
   if size == 0:
     result = seq[T](len: size, data: nil)
@@ -136,7 +137,8 @@ func newSeqOfCap*[T](cap: int): seq[T] {.nodestroy, inline.} =
 template default*[T](x: typedesc[seq[T]]): seq[T] = newSeqUninit[T](0)
 
 func `=dup`*[T](a: seq[T]): seq[T] {.nodestroy.} =
-  result = newSeqUninit[T](a.len)
+  # `len(a)`, not the field: its `.ensures` proves `newSeqUninit`'s contract
+  result = newSeqUninit[T](len(a))
   # Bounded by the result's length: a refused allocation leaves `result` empty
   # with no buffer (and `oomHandler` called), and then nothing is copied.
   var i = 0
@@ -282,7 +284,7 @@ template `@`*[T](a: array[0, T]): seq[T] =
   ## Empty-array overload used with typed empty literals such as `@[]`.
   newSeqUninit[T](0)
 
-func del*[T](s: var seq[T]; idx: int) {.nodestroy.} =
+func del*[T](s: var seq[T]; idx: int) {.requires: (idx >= 0 and idx < len(s)), nodestroy.} =
   ## Deletes index `idx` in amortized O(1) by swapping in the last element (may reorder tail).
   let L = s.len
   `=destroy`(s.data[idx])
@@ -296,8 +298,9 @@ func addUnique*[T: Equatable](s: var seq[T]; x: sink T) =
     if s[i] == x: return
   s.add x
 
-func shrink*[T](s: var seq[T]; newLen: int) =
+func shrink*[T](s: var seq[T]; newLen: int) {.requires: (newLen <= len(s) and newLen >= 0).} =
   ## Drops trailing elements so length becomes `newLen`, destroying removed slots.
+  ## `newLen` must not exceed the current length; use `grow` or `setLen` to extend.
   let fenced = seqFenceEnter[T]()
   var i = s.len-1
   while i >= newLen:
@@ -317,14 +320,15 @@ func growUnsafeImpl[T](s: var seq[T]; newLen: int) =
     if not resize(s, newLen - s.len): return
   s.len = newLen
 
-func growUnsafe*[T](s: var seq[T]; newLen: int) =
+func growUnsafe*[T](s: var seq[T]; newLen: int) {.requires: (newLen >= len(s)).} =
   ## Grows length to `newLen` without constructing new slots (unsafe unless initialized afterward).
   let fenced = seqFenceEnter[T]()
   growUnsafeImpl(s, newLen)
   seqFenceExit fenced
 
-func grow*[T](s: var seq[T]; newLen: int; val: T) {.nodestroy.} =
+func grow*[T](s: var seq[T]; newLen: int; val: T) {.requires: (newLen >= len(s)), nodestroy.} =
   ## Extends `s` to length `newLen`, filling new slots with copies of `val`.
+  ## `newLen` must not be below the current length; use `shrink` to drop elements.
   let fenced = seqFenceEnter[T]()
   var i = s.len
   growUnsafeImpl(s, newLen)
@@ -338,7 +342,7 @@ func grow*[T](s: var seq[T]; newLen: int; val: T) {.nodestroy.} =
       inc i
   seqFenceExit fenced
 
-func setLen*[T: HasDefault](s: var seq[T]; newLen: int) {.nodestroy.} =
+func setLen*[T: HasDefault](s: var seq[T]; newLen: int) {.requires: (newLen >= 0), nodestroy.} =
   ## Sets length to `newLen`, shrinking or default-growing as needed (`grow`/`shrink` are often clearer).
   if newLen < s.len:
     shrink(s, newLen)
@@ -352,7 +356,7 @@ func setLen*[T: HasDefault](s: var seq[T]; newLen: int) {.nodestroy.} =
         inc i
     seqFenceExit fenced
 
-func newSeq*[T: HasDefault](s: out seq[T]; newLen: int) {.nodestroy, inline.} =
+func newSeq*[T: HasDefault](s: out seq[T]; newLen: int) {.requires: (newLen >= 0), nodestroy, inline.} =
   s = newSeq[T](newLen)
 
 func high*[T](s: seq[T]): int {.inline.} =

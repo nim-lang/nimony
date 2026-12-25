@@ -157,10 +157,21 @@ type
     compat*: bool
     targetCPU*: TSystemCPU
     x86Level*: int     ## the x86-64 psABI microarchitecture level the target
-                       ## may assume: 0 = baseline (SSE2), 3 = `--cpu:x86v3`
-                       ## (AVX2, FMA3, BMI1/2). Everything but the code
-                       ## generators sees plain `amd64`: `x86v3` is a spelling
-                       ## of `--cpu:amd64` that also unlocks wider vectors.
+                       ## may assume: 0 = baseline (SSE2), 3 =
+                       ## `--cpuExtension:x86v3` (AVX2, FMA3, BMI1/2).
+                       ## Everything but the code generators sees plain
+                       ## `amd64`.
+    cpuExtensions*: seq[string] ## `--cpuExtension:NAME` (repeatable):
+                                ## target CPU extensions beyond the baseline
+                                ## model (`zbb`, `zfa` on RV32; `x86v3` on
+                                ## amd64). The one place they are named:
+                                ## compileProgram validates them against the
+                                ## target, projects the RISC-V ones to
+                                ## `-d:NAME` defines for the front end (deps
+                                ## forwards those to arkham as
+                                ## `--cpuExtension:NAME`), and turns `x86v3` into
+                                ## `x86Level = 3`. Empty means the baseline
+                                ## target.
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -304,12 +315,7 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
   config.x86Level = 0
-  if cmpIgnoreStyle(symbol, "x86v3") == 0:
-    config.targetCPU = cpuAmd64
-    config.x86Level = 3
-    result = true
-  else:
-    result = platform.findCPU(symbol, config.targetCPU)
+  result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 

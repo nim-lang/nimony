@@ -63,6 +63,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.varType.clear()
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
+  g.retIsWide = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
   g.rb.resetProc(); g.aliasToDecl.clear()
@@ -82,6 +83,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     elif rc.kind == TagLit and rc.typeKind == FT:
       g.retIsFloat = true
       g.retFloatBits = if slotOf(g.prog, rc).size == 4: 32 else: 64
+    elif not g.retIsVoid:
+      g.retIsWide = g.isWideSlot(slotOf(g.prog, rc))
   # The register reserved for a hidden result POINTER. AArch64 parks it in x19,
   # the first callee-saved; Cortex-M's first callee-saved is r4. Reading it off
   # `g.md` rather than naming a constant is what keeps the two in step.
@@ -134,7 +137,6 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     if g.plan.planned(pos).kind == NamedStack:
       g.frameIsAddressable = true
       break
-  g.helperCalls = false
   g.isInterrupt = info.irqName.len > 0 and g.md.arch == Rv32
   when defined(arkhamBridgeDbg):
     dbgPeakBridges = 0
@@ -329,11 +331,6 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    # AFTER the bodies: whether anything divides is only known once they are
-    # emitted. A firmware image has no `libgcc` to borrow `__aeabi_ldivmod`
-    # from, so it carries its own — once, and only if used.
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:
@@ -403,8 +400,6 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:

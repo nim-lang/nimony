@@ -195,17 +195,14 @@ func stdcacheArg*(root: string): string =
   ## same root (`deps.stdCacheDir`).
   if root.len > 0: " --stdcache:" & quoteShell(root) else: ""
 
-func shellArgs*(args: string): string =
-  ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
-  ## options -- as shell words, each one quoted. The values are the user's
-  ## (`-d:name=value`) and must reach the sub-compile verbatim, not be
-  ## interpreted by the shell a second time. Split exactly like
-  ## `deps.emitFrontendArgs` splits them for the `.build.nif`.
+func shellArgs*(args: openArray[string]): string =
+  ## `args` as shell words, each one quoted and with a leading space. The
+  ## values are the user's (`-d:name=value`) and must reach the sub-compile
+  ## verbatim.
   result = ""
-  for arg in args.split(' '):
-    if arg.len > 0:
-      result.add ' '
-      result.add quoteShell(arg)
+  for arg in args:
+    result.add ' '
+    result.add quoteShell(arg)
 
 ## Whether a macro-plugin host program can be built by arkham + nifasm. Kept
 ## to the targets arkham implements; other hosts fall back to the C backend
@@ -250,10 +247,7 @@ func hostBuildArgs*(): string =
 
 func renderCmd(exe: string; args: openArray[string]): string =
   ## Diagnostics only. `execArgs` never hands this string to a shell.
-  result = quoteShell(exe)
-  for i in 0 ..< args.len:
-    result.add ' '
-    result.add quoteShell(args[i])
+  result = quoteShell(exe) & shellArgs(args)
 
 proc execArgs*(exe: string; args: openArray[string]) =
   ## `exec` without a shell in between: `execShellCmd` runs the command
@@ -1117,7 +1111,7 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
   runPlugin(c, dest, info, pluginName, input, noAdditional)
 
 proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; usedModules: HashSet[string];
-                commandLineArgs: string; native: bool; exeName: string;
+                commandLineArgs: seq[string]; native: bool; exeName: string;
                 sourceDir = ""): tuple[output: string, exitCode: int] =
   # Compile the .p.nif through the full pipeline, then run the resulting
   # binary. Compilation must keep the outer cwd (nimcache paths are relative
@@ -1236,10 +1230,10 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
                    else: c.commandLineArgs
     # the modules waiting for this build, ours included (`c.commandLineArgs`
     # forwards the ones further out)
-    evalArgs.add " --evaluating:" & c.thisModuleSuffix
+    evalArgs.add "--evaluating:" & c.thisModuleSuffix
     let nativeEval = c.g.config.isDefined("nimNativeBackend")
     if nativeEval:
-      evalArgs.add " --native"
+      evalArgs.add "--native"
     let exeName = hostExeName(splitFile(progfile).name)
     let (output, exitCode) = runProgram(progfile, evalCache,
                                         (if isStd: evalCache else: ""),

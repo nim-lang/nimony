@@ -275,6 +275,19 @@ What remains non-total is the step that wants a third register while holding two
 eligible victim by construction; making it total means giving that step a way to
 release one of its two ends, not a bigger pool.
 
+What keeps a step inside its budget is mostly ORDER. The rules an addressing step
+follows, on every target:
+
+- A computed index comes before the base. Reloading a spilled pointer or deriving
+  `&global` has no inputs, so it can always wait.
+- A load's destination is empty until the load. The address may use it: for the base
+  (`lateBaseSpare`, x64's `hint`), or while a 64-bit operand is being built.
+- A symbol that is already in a slot is reloaded from that slot, never copied to
+  another one first.
+- An accumulator is sealed until the instruction that folds the other operand.
+- The produce bridge may be reserved twice (it is empty until the value lands), but
+  never reused once it is BOUND.
+
 ### Making the reservation a bound instead of a measurement
 
 Three different things travel under the name "out of registers", and only one of

@@ -98,29 +98,6 @@ const ThreeOpInsts* = {AddA64, SubA64, MulA64, AndA64, OrrA64, EorA64,
                        LslA64, LsrA64, AsrA64}
   ## Ops with a native 3-operand `(op D A B)` nifasm encoding (see parseArith3A64).
 
-const
-  UDivMod64Base* = "`udivmod64.0"
-    ## `(N: r0:r1, D: r2:r3)` → quotient in r0:r1, remainder in r2:r3.
-  SDivMod64Base* = "`sdivmod64.0"
-    ## The signed wrapper: |N| div |D| through the unsigned routine, then the
-    ## signs put back. Truncating toward zero, and the remainder takes the
-    ## DIVIDEND's sign — C's rule, and Leng's.
-
-# The names of the two software-division helpers. Only the NAMES: the bodies
-# are `risc/runtime`'s, but a call site is far below it, so the two would
-# otherwise be a cycle.
-proc uDivMod64Proc*(g: CodeGen): string {.inline.} =
-  ## The divider routines, MODULE-QUALIFIED — the same rule the semihosting
-  ## globals follow, and for the same reason: a one-dot symbol is module-LOCAL,
-  ## so the render compresses it out of the embedded index and nothing outside
-  ## the module can resolve it. These are emitted once per module that divides,
-  ## and any OTHER module that imports such a proc has to be able to name the
-  ## routine it calls.
-  UDivMod64Base & "." & thisModuleSuffix(g.prog)
-
-proc sDivMod64Proc*(g: CodeGen): string {.inline.} =
-  SDivMod64Base & "." & thisModuleSuffix(g.prog)
-
 proc releaseStaleName*(g: var CodeGen; r: Reg)
 
 proc isWideSlot*(g: CodeGen; s: AsmSlot): bool {.inline.}
@@ -1535,7 +1512,8 @@ proc globalAddrSlot*(g: var CodeGen; name: SymId): AsmSlot =
 
 proc restoreMemBase*(g: var CodeGen; pos: int) =
   if g.savedHomes.hasKey(pos):
-    g.dropBridge g.plan.planned(pos).r
+    if pos in g.lateBaseBorrowedAt: g.lateBaseBorrowedAt.excl pos
+    else: g.dropBridge g.plan.planned(pos).r
     g.plan.planAtEmitTime(pos, g.savedHomes.getOrQuit(pos))
     g.savedHomes.del pos
 
@@ -1681,12 +1659,14 @@ proc strideRecycle*(g: CodeGen; idxCur, baseCur: Cursor): Reg =
   ## result; an index left in its allocator-assigned home is a named local whose
   ## value outlives the access. And it must not be the BASE's register: nifasm
   ## allows `scratch == index` (it stages the stride constant in its own reserved
-  ## x16, so `scratch = idx*stride` reads the index in the very instruction that
+  ## x17, so `scratch = idx*stride` reads the index in the very instruction that
   ## overwrites it) but rejects `scratch == base`, which the following
   ## `add scratch, base, scratch` would destroy before reading.
   if idxCur.kind in {IntLit, UIntLit}: return NoReg
-  let l = g.plan.planned(g.posOf(idxCur))
-  if l.kind != InReg or not l.isTemp or not g.rb.isBoundTemp(l.r): return NoReg
+  let pos = g.posOf(idxCur)
+  let l = g.plan.planned(pos)
+  if l.kind != InReg or not (l.isTemp or g.savedHomes.hasKey(pos)) or
+     not g.rb.isBoundTemp(l.r): return NoReg
   var baseRegs: set[Reg] = {}
   g.lvalMaterializedRegs(baseCur, baseRegs)
   if l.r in baseRegs: NoReg else: l.r
@@ -1735,8 +1715,11 @@ proc lateSpilledBase*(g: var CodeGen; c: Cursor): bool =
   ## no callee can reach it. A named local's home would need `Plan.aliasable`
   ## consulted, and address-taken locals are exactly what arkham has no points-to
   ## analysis to bound; the temps are where the demand actually is.
+  ##
+  ## A spilled SYMBOL's own slot counts too (`getExpr`): it stands in for such a temp,
+  ## which was filled from it at this same late point.
   let loc = g.plan.planned(g.posOf(c))
-  loc.kind == NamedStack and loc.spillTemp
+  loc.kind == NamedStack and (loc.spillTemp or c.kind == Symbol)
 
 proc binInst*(g: var CodeGen; c: Cursor): RiscInst =
   ## The a64 opcode for a binary-arith node; div/shift signedness from the result type.

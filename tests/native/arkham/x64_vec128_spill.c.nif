@@ -126,12 +126,87 @@
       (f 64)d.0
       (sub
        (f 64)a.0 2.0))))))))
+ (type :Arr53.0 . (array (u 64) 53))
+ (gvar :garr.0 . Arr53.0 .)
+ (proc :countPlusIndexed.0
+  (params (param :a.0 . (ptr Arr53.0)) (param :x.0 . (i 64)))
+  (i 64) (pragmas (noinline))
+  (stmts
+   (ret (shl (i 64) 1
+    (conv (i 64) (add (u 64) (at (deref a.0) 2) (at (deref a.0) (shr (i 64) 64 x.0))))))))
+ (proc :dividendTimesIndexed.0
+  (params (param :a.0 . (ptr Arr53.0)) (param :x.0 . (i 64)) (param :y.0 . (i 64)))
+  (u 64) (pragmas (noinline))
+  (stmts
+   (ret (div (u 64)
+    (mul (u 64) (at (deref a.0) 2) (at (deref a.0) (mod (i 64) x.0 y.0))) (conv (u 64) y.0)))))
+ (gvar :ints.0 . (array (i 32) 2) .)
+ (gvar :cube.0 . (array (array (array (i 32) 4) 4) 3) .)
+ (proc :sum12.0
+  (params (param :p0.0 . (aptr (i 32))) (param :p1.0 . (aptr (i 32))) (param :p2.0 . (aptr (i 32))) (param :p3.0 . (aptr (i 32))) (param :p4.0 . (aptr (i 32))) (param :p5.0 . (aptr (i 32))) (param :p6.0 . (aptr (i 32))) (param :p7.0 . (aptr (i 32))) (param :p8.0 . (aptr (i 32))) (param :p9.0 . (aptr (i 32))) (param :p10.0 . (aptr (i 32))) (param :p11.0 . (aptr (i 32))) (param :i.0 . (i 64)))
+  (i 64) (pragmas (noinline))
+  (stmts (ret (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (conv (i 64) (pat p0.0 i.0))
+     (conv (i 64) (pat p1.0 i.0)))
+     (conv (i 64) (pat p2.0 i.0)))
+     (conv (i 64) (pat p3.0 i.0)))
+     (conv (i 64) (pat p4.0 i.0)))
+     (conv (i 64) (pat p5.0 i.0)))
+     (conv (i 64) (pat p6.0 i.0)))
+     (conv (i 64) (pat p7.0 i.0)))
+     (conv (i 64) (pat p8.0 i.0)))
+     (conv (i 64) (pat p9.0 i.0)))
+     (conv (i 64) (pat p10.0 i.0)))
+     (conv (i 64) (pat p11.0 i.0))))))
+ (proc :idx12.0
+  (params (param :p0.0 . (aptr (i 32))) (param :p1.0 . (aptr (i 32))) (param :p2.0 . (aptr (i 32))) (param :p3.0 . (aptr (i 32))) (param :p4.0 . (aptr (i 32))) (param :p5.0 . (aptr (i 32))) (param :p6.0 . (aptr (i 32))) (param :p7.0 . (aptr (i 32))) (param :p8.0 . (aptr (i 32))) (param :p9.0 . (aptr (i 32))) (param :p10.0 . (aptr (i 32))) (param :p11.0 . (aptr (i 32))) (param :i.0 . (i 64)))
+  (i 64) (pragmas (noinline))
+  (stmts (ret (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (conv (i 64) (pat p0.0 (conv (i 64) (pat p1.0 i.0))))
+     (conv (i 64) (pat p1.0 (conv (i 64) (pat p2.0 i.0)))))
+     (conv (i 64) (pat p2.0 (conv (i 64) (pat p3.0 i.0)))))
+     (conv (i 64) (pat p3.0 (conv (i 64) (pat p4.0 i.0)))))
+     (conv (i 64) (pat p4.0 (conv (i 64) (pat p5.0 i.0)))))
+     (conv (i 64) (pat p5.0 (conv (i 64) (pat p6.0 i.0)))))
+     (conv (i 64) (pat p6.0 (conv (i 64) (pat p7.0 i.0)))))
+     (conv (i 64) (pat p7.0 (conv (i 64) (pat p8.0 i.0)))))
+     (conv (i 64) (pat p8.0 (conv (i 64) (pat p9.0 i.0)))))
+     (conv (i 64) (pat p9.0 (conv (i 64) (pat p10.0 i.0)))))
+     (conv (i 64) (pat p10.0 (conv (i 64) (pat p11.0 i.0)))))
+     (conv (i 64) (pat p11.0 (conv (i 64) (pat p0.0 i.0))))))))
+ (proc :cubes.0
+  (params (param :x0.0 . (i 64)) (param :x1.0 . (i 64)) (param :x2.0 . (i 64)) (param :x3.0 . (i 64)) (param :x4.0 . (i 64)) (param :x5.0 . (i 64)) (param :x6.0 . (i 64)) (param :x7.0 . (i 64)) (param :x8.0 . (i 64)) (param :x9.0 . (i 64)) (param :x10.0 . (i 64)) (param :x11.0 . (i 64)))
+  (i 64) (pragmas (noinline))
+  (stmts (ret (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (add (i 64) (conv (i 64) (at (at (at cube.0 (bitand (i 64) x0.0 1)) (bitand (i 64) (add (i 64) x1.0 x2.0) 3)) (bitand (i 64) x3.0 3)))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x1.0 1)) (bitand (i 64) (add (i 64) x2.0 x3.0) 3)) (bitand (i 64) x4.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x2.0 1)) (bitand (i 64) (add (i 64) x3.0 x4.0) 3)) (bitand (i 64) x5.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x3.0 1)) (bitand (i 64) (add (i 64) x4.0 x5.0) 3)) (bitand (i 64) x6.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x4.0 1)) (bitand (i 64) (add (i 64) x5.0 x6.0) 3)) (bitand (i 64) x7.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x5.0 1)) (bitand (i 64) (add (i 64) x6.0 x7.0) 3)) (bitand (i 64) x8.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x6.0 1)) (bitand (i 64) (add (i 64) x7.0 x8.0) 3)) (bitand (i 64) x9.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x7.0 1)) (bitand (i 64) (add (i 64) x8.0 x9.0) 3)) (bitand (i 64) x10.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x8.0 1)) (bitand (i 64) (add (i 64) x9.0 x10.0) 3)) (bitand (i 64) x11.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x9.0 1)) (bitand (i 64) (add (i 64) x10.0 x11.0) 3)) (bitand (i 64) x0.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x10.0 1)) (bitand (i 64) (add (i 64) x11.0 x0.0) 3)) (bitand (i 64) x1.0 3))))
+     (conv (i 64) (at (at (at cube.0 (bitand (i 64) x11.0 1)) (bitand (i 64) (add (i 64) x0.0 x1.0) 3)) (bitand (i 64) x2.0 3)))))))
  (proc :main.0
   (params)
   (i 32)
   (pragmas
    (exportc "main"))
   (stmts
+   (asgn (at garr.0 2) (suf 3u "u64"))
+   (asgn (at garr.0 4) (suf 5u "u64"))
+   (if (elif (neq (call countPlusIndexed.0 (addr garr.0) 4) 256) (stmts (call exit.0 (suf 5 "i32")))))
+   (if (elif (neq (call dividendTimesIndexed.0 (addr garr.0) 9 5) 3u) (stmts (call exit.0 (suf 6 "i32")))))
+   (asgn (at ints.0 0) (suf 7 "i32"))
+   (asgn (at ints.0 1) (suf 1 "i32"))
+   (var :a.0 . (i 64) 0)
+   (while (lt a.0 48) (stmts
+    (asgn (at (at (at cube.0 (shr (i 64) a.0 4)) (bitand (i 64) (shr (i 64) a.0 2) 3)) (bitand (i 64) a.0 3)) (conv (i 32) a.0))
+    (asgn a.0 (add (i 64) a.0 1))))
+   (if (elif (neq (call sum12.0 (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) 1) 12) (stmts (call exit.0 (suf 4 "i32")))))
+   (if (elif (neq (call idx12.0 (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) (cast (aptr (i 32)) (addr ints.0)) 1) 12) (stmts (call exit.0 (suf 2 "i32")))))
+   (if (elif (neq (call cubes.0 3 1 4 1 5 9 2 6 5 3 5 8) 208) (stmts (call exit.0 (suf 3 "i32")))))
+
    (var :src.0 .
     (array
      (f 64)2).)

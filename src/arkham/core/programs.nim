@@ -274,6 +274,7 @@ const LinuxSyscalls* = {
   "close":      (3,   57),
   "mmap":       (9,   222),
   "munmap":     (11,  215),
+  "madvise":    (28,  233),
   # File metadata / positioning. `stat`/`lstat` have no AArch64 syscall (the
   # asm-generic ABI uses `fstatat`/`statx` instead), so they get -1 there — on
   # that arch std/posix binds `newfstatat` below and does the AT_FDCWD shuffle
@@ -309,6 +310,24 @@ const LinuxSyscalls* = {
   # `cAbort`/`cExit` raise via `kill(getpid(), SIGABRT)` in the libc-free build.
   "getpid":     (39,  172),
   "kill":       (62,  129),
+  # `getuid`/`geteuid` for std/posix; the asm-generic numbers differ from
+  # x86-64's (102/107 there, 174/175 here).
+  "getuid":     (102, 174),
+  "geteuid":    (107, 175),
+  # `access` has no AArch64 syscall; std/posix routes it through
+  # `faccessat` there (see linux/arm64/raw), so the -1 here is only
+  # reachable by an x86-64 target.
+  "access":     (21,  -1),
+  "faccessat":  (269, 48),
+  "getgid":     (104, 176),
+  "getegid":    (108, 177),
+  "flock":      (73,  32),
+  "getsockopt": (55,  209),
+  "setsockopt": (54,  208),
+  # `poll` has no AArch64 syscall; std/posix routes it through `ppoll`
+  # there (see linux/arm64/raw).
+  "poll":       (7,   -1),
+  "ppoll":      (271, 73),
   # Process creation / replacement, used by os.execShellCmd's libc-free `system()`
   # (fork + execve of `/bin/sh -c` + wait). AArch64's asm-generic ABI has no `fork`
   # syscall — std/posix builds it from `clone` below, so a `-1` here can only be
@@ -456,6 +475,7 @@ const FreeBsdSyscalls* = {
   "openat":      499,
   "mmap":        477,
   "munmap":      73,
+  "madvise":     75,
   "lseek":       478,
   "__getcwd":    326,
   "fstat":       551,   # the 64-bit-inode `fstat` (FreeBSD 12+)

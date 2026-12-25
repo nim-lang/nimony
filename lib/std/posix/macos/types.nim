@@ -42,8 +42,8 @@ type
     st_mode*: Mode            # 4
     st_nlink: uint16          # 6
     st_ino*: Ino              # 8
-    st_uid: uint32            # 16
-    st_gid: uint32            # 20
+    st_uid*: Uid              # 16
+    st_gid*: Gid              # 20
     st_rdev: Dev              # 24
     pad0: int32               # 28 (pad to 8-align the timespecs)
     st_atim: Timespec         # 32

@@ -47,7 +47,7 @@ Command:
                               (`jorogumo j`; one self-contained .js, no linker)
   check project.nim           check the full project for errors; can be
                               combined with `--usages`, `--def` for
-                              editor integration
+                              editor integration, or with `--fullCheck`
   m file.nim [project.nim]    compile a single Nim module to Hexer
 
 Options:
@@ -70,17 +70,25 @@ Options:
                             path selects a runtime of your own (e.g.
                             `--mm:rt/mygc`)
   --bits:N                  `int` has N bits; possible values: 64, 32, 16
-  --cpu:SYMBOL              set the target processor (cross-compilation);
-                            `x86v3` is amd64 assuming AVX2+FMA (x86-64-v3)
+  --cpu:SYMBOL              set the target processor (cross-compilation)
   --os:SYMBOL|PATH          set the target operating system (cross-compilation);
                             a path selects a module that ports the runtime to
                             a kernel of your own (e.g. `--os:rt/mykernel.nim`)
+  --cpuExtension:NAME       target CPU extension beyond the baseline model,
+                            repeatable: `zbb`/`zfa` on `--cpu:riscv32`
+                            (front end sees `-d:NAME`, arkham sees
+                            `--cpuExtension:NAME`), `x86v3` on `--cpu:amd64`
+                            (assumes AVX2+FMA, x86-64-v3)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
                             complete stdout/stderr lines go to
                             console.log/console.error, and the export surface
                             lands on globalThis.NIF.
+  --fullCheck               check only: also run hexer over the project's
+                            modules, so errors that `c` reports from hexer
+                            (e.g. copying a type whose `=copy`/`=dup` is
+                            `{.error.}`) show up. Slower than plain `check`
   --hostImports[:on|off]    wasm backend: a bodyless `importc` proc becomes an
                             `env` import under its C name, for the host page
                             to provide (default off: it is refused). Part of
@@ -138,7 +146,7 @@ proc writeHelp() = quit(Usage, QuitSuccess)
 proc writeVersion() = quit(Version & " " & HostPlatform & "\n", QuitSuccess)
 
 proc processSingleModule(nimFile: string; config: sink NifConfig; moduleFlags: set[ModuleFlag];
-                         commandLineArgs, hostCommandLineArgs: string; forceRebuild: bool) =
+                         commandLineArgs, hostCommandLineArgs: seq[string]; forceRebuild: bool) =
   if config.stdcachePath.len == 0 and config.stdcacheRoot.len > 0:
     config.stdcachePath = stdCacheDir(config, moduleFlags)
   let nifler = parserTool()
@@ -209,9 +217,11 @@ type
     moduleFlags: set[ModuleFlag]
     checkModes: set[CheckMode]
     config: NifConfig
-    commandLineArgs: string
-    commandLineArgsLengc: string
-    hostCommandLineArgs: string
+    commandLineArgs: seq[string]
+      ## the forwarded options, one raw word each: `.build.nif` takes them as
+      ## they are (nifmake quotes), a shell command through `semos.shellArgs`
+    commandLineArgsLengc: seq[string]
+    hostCommandLineArgs: seq[string]
       ## `commandLineArgs` minus the target triple: what a compile-time-eval
       ## process (a macro plugin build) is given. See `parseCommonOption`.
     passC: string
@@ -227,9 +237,9 @@ proc createCmdOptions(baseDir: sink string): CmdOptions =
     doRun: false,
     moduleFlags: {},
     config: initNifConfig(baseDir),
-    commandLineArgs: "",
-    commandLineArgsLengc: "",
-    hostCommandLineArgs: "",
+    commandLineArgs: @[],
+    commandLineArgsLengc: @[],
+    hostCommandLineArgs: @[],
     isChild: false,
     passC: "",
     passL: "",
@@ -317,6 +327,9 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
           of "stats":
             c.buildFlags.incl Stats
             forwardArg = false
+          of "fullcheck":
+            c.buildFlags.incl FullCheck
+            forwardArg = false
           of "ischild":
             # undocumented command line option, by design
             c.isChild = true
@@ -366,24 +379,13 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
             c.passL.add val
             forwardArg = false
           else: writeHelp()
+        let opt = if val.len > 0: "--" & key & ":" & val else: "--" & key
         if forwardArg:
-          c.commandLineArgs.add " --" & key
-          if val.len > 0:
-            # Store the raw value: it is emitted into the `.build.nif` as
-            # individual StringLits which nifmake shell-quotes exactly once.
-            # Pre-quoting here would double-quote (e.g. `--usages:f,3,10`'s
-            # comma triggers quoteShell, then nifmake quotes again and the
-            # literal quotes reach the tool). The forwarded compiler flags are
-            # shell-safe unquoted, so `selfExec`'s raw splice is fine too.
-            c.commandLineArgs.add ":" & val
+          c.commandLineArgs.add opt
           if forwardArgHost:
-            c.hostCommandLineArgs.add " --" & key
-            if val.len > 0:
-              c.hostCommandLineArgs.add ":" & val
+            c.hostCommandLineArgs.add opt
         if forwardArgLengc:
-          c.commandLineArgsLengc.add " --" & key
-          if val.len > 0:
-            c.commandLineArgsLengc.add ":" & val
+          c.commandLineArgsLengc.add opt
 
     of cmdEnd: assert false, "cannot happen"
 
@@ -395,6 +397,11 @@ proc compileProgram(c: var CmdOptions) =
       c.config.linker = "clang"
   elif c.config.linker.len == 0 and c.config.cc.len > 0:
     c.config.linker = c.config.cc
+  if FullCheck in c.buildFlags:
+    if c.cmd != CheckProject:
+      quit "`--fullCheck` applies to the `check` command only"
+    if c.config.toTrack.mode != TrackNone:
+      quit "`--fullCheck` cannot be combined with `--usages`/`--def`"
   if c.args.len == 0:
     quit "too few command line arguments, try --help"
   elif c.args.len > 2 - int(c.cmd in {FullProject, CheckProject, DocProject}):
@@ -406,8 +413,9 @@ proc compileProgram(c: var CmdOptions) =
     # trailing `--flags:` would make parseopt swallow the following `m` command
     # as its value. Append `:value` only when there is one, matching how every
     # other forwarded option is built below.
-    c.commandLineArgs.add (if flags.len > 0: " --flags:" & flags else: " --flags")
-    c.hostCommandLineArgs.add (if flags.len > 0: " --flags:" & flags else: " --flags")
+    let opt = if flags.len > 0: "--flags:" & flags else: "--flags"
+    c.commandLineArgs.add opt
+    c.hostCommandLineArgs.add opt
   # Forward the active check modes to the hexer code generator too (nifcgen
   # injects bound/range-check calls); without this it always used DefaultSettings.
   c.config.checkFlags = genFlags(c.checkModes)
@@ -445,7 +453,9 @@ proc compileProgram(c: var CmdOptions) =
     discard c.config.setTargetCPU("wasm32")
     discard c.config.setTargetOS("standalone")
     c.config.bits = 32
-    c.commandLineArgs.add " --cpu:wasm32 --os:standalone --bits:32"
+    c.commandLineArgs.add "--cpu:wasm32"
+    c.commandLineArgs.add "--os:standalone"
+    c.commandLineArgs.add "--bits:32"
   let nativeBackend = c.config.backend == backendNative
   if c.config.isDefined("illumos") and (nativeBackend or c.config.isDefined("nimNoLibc")):
     quit "illumos requires libc; use the C backend without -d:nimNoLibc"
@@ -455,8 +465,8 @@ proc compileProgram(c: var CmdOptions) =
   let optOutAll = c.config.isDefined("useLibc")
   if nativeAllocatorRequired or not (optOutAll or c.config.isDefined("useMimalloc")):
     c.config.addDefine "nimNativeAlloc"
-    c.commandLineArgs.add " --define:nimNativeAlloc"
-    c.hostCommandLineArgs.add " --define:nimNativeAlloc"
+    c.commandLineArgs.add "--define:nimNativeAlloc"
+    c.hostCommandLineArgs.add "--define:nimNativeAlloc"
   # `nimNoLibc` marks the TRULY freestanding target — the native (arkham+nifasm)
   # backend, which links no libc at all. The C backend uses the libc-free
   # stdlib too, but libc is still linked, so stdlib code can fall back to a
@@ -473,12 +483,29 @@ proc compileProgram(c: var CmdOptions) =
   # path over the portable one (`std/crypto` does, for constant time).
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
-    c.commandLineArgs.add " --define:nimNativeBackend"
+    c.commandLineArgs.add "--define:nimNativeBackend"
+  # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
+  # the target triple is settled, against the registry in platform.nim.
+  # The RISC-V ones are projected to `-d:` defines under the same names
+  # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
+  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); `x86v3` defines nothing
+  # and only raises `x86Level`.
+  for extension in uncheckedBorrow(c.config.cpuExtensions):
+    var ext = CpuExtension()
+    discard findCpuExtension(extension, ext)  # cli.nim refused unknown names
+    if platform.CPU[c.config.targetCPU].name != ext.cpu:
+      quit "nimony: --cpuExtension:" & extension &
+        " is only valid for target CPU " & ext.cpu
+    if ext.define:
+      c.config.addDefine extension
+      c.commandLineArgs.add "--define:" & extension
+    else:
+      c.config.x86Level = 3
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
-    c.commandLineArgs.add " --define:nimNoLibc"
-    c.hostCommandLineArgs.add " --define:nimNoLibc"
+    c.commandLineArgs.add "--define:nimNoLibc"
+    c.hostCommandLineArgs.add "--define:nimNoLibc"
 
   semos.setupPaths(c.config)
 

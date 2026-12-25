@@ -18,8 +18,8 @@ type
     st_ino32: uint32          # 12 (truncated inode; real one at the tail)
     st_mode*: Mode            # 16
     st_nlink: uint32          # 20
-    st_uid: uint32            # 24
-    st_gid: uint32            # 28
+    st_uid*: Uid              # 24
+    st_gid*: Gid              # 28
     st_rdev: Dev              # 32
     pad3: uint32              # 40
     padSize: uint32           # 44 (aligns st_size to 8)

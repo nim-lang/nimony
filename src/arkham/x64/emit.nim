@@ -119,6 +119,11 @@ const StagingGuaranteed* = 1
   ## `tightCompositions` is that measurement — it counts every step whose declared
   ## demand exceeded this number.
 
+const AddressDemand = 2
+  ## What an access needs when nothing it reads is in a register: one for the pointer
+  ## and one for the index. The loaded value overwrites one of them. An expression
+  ## temp leaves this many free (`takeTmp`): it can wait in a slot, an address cannot.
+
 proc heldStagingNames*(g: CodeGen): string =
   result = ""
   for r in StagingCandidates:
@@ -644,9 +649,12 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
       g.releaseStaleName(r)
       return r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if r != avoid and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r != avoid and r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
+      # not `pickedRegs`: reserved for a value that is not computed yet. The stride
+      # scratch of `a[i][j]` took the register `j` was about to be put in.
+      #
       # not `isBoundTemp`: a register holding a live scratch temp (`bindTemp`'d)
       # must not be handed out as staging — that would clobber the temp's value.
       #
@@ -706,7 +714,7 @@ proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
     let r = g.md.intTempRegs[i]
     if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
       free.incl r
@@ -772,10 +780,20 @@ proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
         stderr.writeLine "--- " & $r & " sealed at:"
         stderr.writeLine dbgRegSite.getOrDefault(ord(r), "  <no record>")
   result = ""
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
+    result.add "\n    " & $r & ": "
+    if r == avoid: result.add "avoid"
+    elif r in g.pickedRegs: result.add "picked"
+    elif g.plan.isSealed(r): result.add "sealed"
+    elif g.rb.isBound(r): result.add "bound " & g.spelling(g.rb.boundName(r))
+    else: result.add "FREE (unreachable)"
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
     result.add "\n    " & $r & ": "
     if r == avoid: result.add "avoid"
-    elif g.plan.isSealed(r): result.add "sealed (" & g.spelling(g.rb.boundName(r)) & ")"
+    elif g.plan.isSealed(r):
+      result.add "sealed"
+      if g.rb.isBound(r): result.add " (" & g.spelling(g.rb.boundName(r)) & ")"
     elif g.rb.isAccum(r): result.add "liveAccum"
     elif g.rb.isBoundTemp(r): result.add "boundTemp " & g.spelling(g.rb.boundName(r))
     elif g.regHoldsLiveLocal(r): result.add "live local " & g.spelling(g.rb.boundName(r))
@@ -843,7 +861,7 @@ proc takeTmp*(g: var CodeGen; slot: AsmSlot): Location =
   ## spill-slot Location when the pools are dry (the produce-into path
   ## materializes into it via the staging bridge).
   let r = g.pickTempReg()
-  if r == NoReg:
+  if r == NoReg or g.stagingFreeNow({r}) < AddressDemand:
     let nm = g.mintSpillName("etmp")
     when defined(arkhamTempDbg):
       stderr.writeLine "ETMP " & g.curProcName & " " & g.spelling(nm) & g.tempCensus()
@@ -1795,7 +1813,8 @@ proc fbinOps*(ek: LengExpr): (X64Inst, X64Inst) =
 proc restoreMemBase*(g: var CodeGen; pos: int) =
   ## Undo `reloadMemBase`: release the staging reg and restore the local's stack home.
   if g.savedHomes.hasKey(pos):
-    g.giveBack g.plan.planned(pos).r
+    if pos in g.lvalStrideBorrowed: g.lvalStrideBorrowed.excl pos  # its owner frees it
+    else: g.giveBack g.plan.planned(pos).r
     g.plan.planAtEmitTime(pos, g.savedHomes.getOrQuit(pos))
     g.savedHomes.del pos
 
@@ -1803,11 +1822,12 @@ proc lvalUsesReg*(g: var CodeGen; c: Cursor; r: Reg): bool =
   ## Does any already-materialized part of lvalue `c`'s ADDRESS occupy `r`? Used
   ## to keep a borrowed stride scratch off the base register (nifasm rejects
   ## `scratch == base`: the scratch is written before the base is read).
+  let folded = g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg)
+  if folded != NoReg: return folded == r            # all of `c` sits in one register
   case c.kind
   of Symbol:                                        # a global base's `lea` register
     let l = g.plan.planned(cursorToPosition(g.buf[], c))
-    result = (l.kind == InReg and l.r == r) or
-             g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg) == r
+    result = l.kind == InReg and l.r == r
   of TagLit:
     case c.exprKind
     of DotC, BaseobjC:
@@ -1840,26 +1860,29 @@ proc lvalUsesReg*(g: var CodeGen; c: Cursor; r: Reg): bool =
     else: result = false
   else: result = false
 
-proc lvalGlobBaseReg*(g: var CodeGen; c: Cursor): Reg =
-  ## The emit-time staging register `prematLval` parked for a TRANSIENT global
-  ## base (`lea s, &global`), or `NoReg` when this lvalue has no such base. The
-  ## address it holds is dead once the consuming `mov` has read it, so `s` can
-  ## double as that `mov`'s destination when nothing else is free. Only a base
-  ## reached through `dot`/`at` qualifies: a `deref`/`pat` pointer is a VALUE the
-  ## allocator homed, not a transient this walk owns.
+proc takeLvalReg*(g: var CodeGen; c: Cursor): Reg =
+  ## A staging register `prematLval` took for this lvalue's ADDRESS, handed over to
+  ## the caller: a transient global base (`lea s, &global`) or a spilled pointer or
+  ## index it reloaded. What it holds is dead once the consuming `mov` has read it, so
+  ## the register can be that `mov`'s destination when nothing else is free. `NoReg`
+  ## when there is none: a register the allocator homed a value in is not a transient
+  ## this walk owns. The caller `giveBack`s it; `unbindLvalTemps` no longer does.
   result = NoReg
-  case c.kind
-  of Symbol:
-    result = g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg)
-  of TagLit:
-    case c.exprKind
-    of DotC, AtC:
-      var cc = c
-      cc.into:
-        result = g.lvalGlobBaseReg(cc)
-        while cc.hasMore: skip cc
-    else: discard
-  else: discard
+  let pos = cursorToPosition(g.buf[], c)
+  if pos notin g.lvalStrideBorrowed:
+    if g.savedHomes.hasKey(pos): result = g.plan.planned(pos).r
+    else: result = g.lvalGlobBase.getOrDefault(pos, NoReg)
+    if result != NoReg:
+      g.lvalStrideBorrowed.incl pos
+      return
+  if c.kind == TagLit and c.exprKind in {DotC, AtC, BaseobjC, DerefC, PatC}:
+    var cc = c
+    cc.into:
+      if c.exprKind == BaseobjC: (skip cc; skip cc)     # base type, depth
+      result = g.takeLvalReg(cc)
+      skip cc
+      if result == NoReg and c.exprKind in {AtC, PatC}: result = g.takeLvalReg(cc)
+      while cc.hasMore: skip cc
 
 proc dropLvalStride*(g: var CodeGen; atPos: int) =
   ## Release a `takeLvalStride` scratch after the consuming `(mem …)`/`(lea …)`.
@@ -2109,7 +2132,9 @@ proc takeInstrReg*(g: var CodeGen; slot: AsmSlot): Location =
   if s == NoReg:
     raiseAssert "arkham x64n: out of registers for an intrinsic operand in proc " &
                 g.curProcName & g.stagingCensus(NoReg)
-  g.plan.seal {s}
+  # Picked, not sealed: `freeVal` releases a pick. As a seal it outlived the value, and
+  # every intrinsic under pressure cost the rest of the proc a register.
+  g.pickedRegs.incl s
   result = regLoc(s, slot, isTemp = true)
 
 proc instrOperandInPlace*(g: var CodeGen; a: Cursor; avoid: set[Reg]): Location =

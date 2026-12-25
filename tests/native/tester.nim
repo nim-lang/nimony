@@ -1064,28 +1064,6 @@ const arkhamStressKnown: seq[string] = @[
   # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
   # callee-saved register and under `k=2` stress there was nothing left to go to.
   # Widening it to the idle volatiles fixed them outright.
-  # NO LONGER A SILENT MISCOMPILE. The comment here used to read "SILENT MISCOMPILE
-  # (71 -> 95)": `produceIntoMem` hands the produce bridge to the WHOLE node on the
-  # claim that it is "not held across the recursion" — true for a leaf or a load,
-  # false for a binop, whose left partial sits in the bridge while the other side is
-  # Verified 2026-08-09 across k=2..5: the fixture either returns the correct 71
-  # (k>=5) or ASSERTS (k<=4). It never answers wrong. What remains is a totality
-  # gap, not a correctness one: at the failing pick every register is either SEALED
-  # (a live partial the emitting step still needs) or a named local's home. Closing
-  # it means needing fewer live values there — not a second allocator inside the
-  # emitter, which is what the removed emergency borrow was.
-  "addr_chain_depth",
-  # Rax became a local's home (the death-point exemption, 8b94ff5), and rax was
-  # `StagingCandidates[1]` — the FIRST opportunistic fallback after the one
-  # guaranteed bridge. So this is x86-64's capacity-vs-guarantee gap, named in
-  # design.md and counted by `tightCompositions`, cashing in: the target GUARANTEES
-  # one transient (R11) and this composition needs a second while an enclosing step
-  # holds the first. It was reaching that second one by luck — an ABI volatile that
-  # happened to be free — and the allocator has now spent that luck on a prologue
-  # push it removes. `needs 1 of 0` is the loud form: never a wrong answer, and
-  # unstressed the fixture passes. Closing it means the enclosing step releasing
-  # across the recursion (design.md, I1), not withholding rax.
-  "array2d",
   # The x64 division miscompile it pins (rax staged the divisor over the
   # dividend) needs R11 held by the enclosing store's address while the
   # computed index is produced into a spill; at k=2 that composition trips the
@@ -2110,7 +2088,7 @@ proc rv32CodegenTests() =
 
 proc rv32ZbbTests() =
   ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
-  ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
+  ## RV32IMAFD run must use the SWAR fallback, and `--cpuExtension:zbb` must select
   ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
   ## fixtures then check both directions too: baseline selects the SWAR
   ## fallback, Zbb selects `clz`.
@@ -2125,7 +2103,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
@@ -2157,7 +2135,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
@@ -2189,7 +2167,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))

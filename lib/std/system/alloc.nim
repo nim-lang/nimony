@@ -209,6 +209,7 @@ type
     allNext: ptr RegionHandle # `allRegions`; handles are never freed
     state: int                # RegionOnline..RegionOnlineParticipant
     seenEpoch: int
+    seenRelease: int          # the last `gReleaseEpoch` it gave its pages back for
     occSnapshot: int
     participant: bool
       # The owner's own record of its promise (`regionParticipate`), so that
@@ -658,6 +659,12 @@ when usesRegionHandles:
 
   var
     gCollectEpoch: int
+    gReleaseEpoch: int
+      # Counts the collections that also give free pages back to the OS. It is
+      # bumped before `gCollectEpoch`, so a region that sees such a request's
+      # epoch sees its release too. A counter and not a flag: requests merge
+      # when a region catches up with several epochs at once, and a flag could
+      # be cleared by one region before another has acted on it.
     allRegions: ptr RegionHandle
       # Every handle ever made; written under `regionPoolLock`, read without.
 
@@ -680,6 +687,7 @@ when usesRegionHandles:
       a.regionHandle = newHandle
       # Nothing to collect yet: it starts out caught up.
       newHandle.seenEpoch = atomicLoadN(addr gCollectEpoch, ATOMIC_ACQUIRE)
+      newHandle.seenRelease = atomicLoadN(addr gReleaseEpoch, ATOMIC_RELAXED)
       newHandle.live = addr a
       lockRegionPool()
       newHandle.allNext = allRegions
@@ -1615,11 +1623,57 @@ when usesRegionHandles:
         if c == nil: break
         deallocBigChunk(a, c)
 
+var gReleasedBytes: int # by all threads so far
+
+proc releaseFreePages(a: var MemRegion): int =
+  ## Gives the interior pages of every free big chunk of `a` back to the OS,
+  ## keeping them mapped (`osReleasePages`); answers the bytes handed back.
+  ##
+  ## Only whoever may mutate `a` calls it: its thread, or a waiter collecting
+  ## it. Called explicitly, never from alloc/dealloc. What it relies on:
+  ## - a free chunk in the matrix holds nothing past its header (`BigChunk`,
+  ##   which fits in its first page): with `overwriteFree` off nothing is
+  ##   written there, and a later split or `getSmallChunk` writes every header
+  ##   field it reads back (`splitChunk2`, `rawAlloc`);
+  ## - coalescing reads only the headers at chunk starts (`chunkStarts`), and
+  ##   an interior page of a free chunk is never one: a merge `excl`s the
+  ##   absorbed header, a split `incl`s the new one;
+  ## - small chunks are never returned to the matrix (see `rawDealloc`), so
+  ##   their cells cannot be touched.
+  ## `osReleasePages` clips each range to whole OS pages, which may be larger
+  ## than `PageSize`; a chunk smaller than an OS page releases nothing.
+  ## Huge chunks (`HugeChunkSize`, ~1008 MiB and up) are never in the matrix.
+  ## Already-released chunks are advised again: the matrix keeps no record of
+  ## it, and a second advice on absent pages is a page-table walk.
+  when usesRegionHandles:
+    # Blocks other threads freed wait on the handle's queues; take them in, so
+    # the big ones coalesce with their neighbours before the walk.
+    drainForeignFrees(a)
+  result = 0
+  for fl in 0 ..< RealFli:
+    if (a.flBitmap and (1'u32 shl fl)) != 0:
+      for sl in 0 ..< MaxSli:
+        var c = a.matrix[fl][sl]
+        while c != nil:
+          if c.size > PageSize:
+            inc result, osReleasePages(cast[pointer](c) +! PageSize, c.size - PageSize)
+          c = c.next
+  if result != 0:
+    discard atomicAddFetch(addr gReleasedBytes, result, ATOMIC_RELAXED)
+
+when usesRegionHandles:
   proc collectRegion(a: var MemRegion; epoch: int) =
     ## Brings `a` up to `epoch`. Only whoever may mutate `a` calls it: its
     ## online thread, or a waiter that took it offline-to-collecting.
-    drainForeignFrees(a)
     let handle = a.regionHandle
+    # `epoch` was read with acquire, so this load sees every release that was
+    # requested along with it. `seenRelease` belongs to whoever may mutate `a`.
+    let release = atomicLoadN(addr gReleaseEpoch, ATOMIC_RELAXED)
+    if release != handle.seenRelease:
+      handle.seenRelease = release
+      discard releaseFreePages(a) # drains too
+    else:
+      drainForeignFrees(a)
     atomicStoreN(addr handle.occSnapshot, a.occ, ATOMIC_RELAXED)
     atomicStoreN(addr handle.seenEpoch, epoch, ATOMIC_RELEASE)
 
@@ -1636,7 +1690,12 @@ when usesRegionHandles:
     ## it meanwhile. For blocking calls that never allocate or free.
     let handle = a.regionHandle
     if handle != nil:
-      atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
+      # Offline already (a nested window): a waiter may be collecting it, and
+      # storing Offline would let `regionOnline` take it back meanwhile. Only
+      # the owner leaves an online state, so nothing changes after the load.
+      let state = atomicLoadN(addr handle.state, ATOMIC_RELAXED)
+      if state == RegionOnline or state == RegionOnlineParticipant:
+        atomicStoreN(addr handle.state, RegionOffline, ATOMIC_RELEASE)
 
   proc regionOnline(a: var MemRegion) =
     ## Takes `a` back, waiting out a waiter that is collecting it. Online
@@ -1665,8 +1724,10 @@ when usesRegionHandles:
       discard atomicCompareExchangeN(addr handle.state, addr expected,
           RegionOnlineParticipant, false, ATOMIC_RELEASE, ATOMIC_RELAXED)
 
-  proc requestCollect(): int =
+  proc requestCollect(releasePages: bool): int =
     ## Starts a collection and answers its ticket for `collectStep`.
+    if releasePages:
+      discard atomicAddFetch(addr gReleaseEpoch, 1, ATOMIC_RELAXED)
     result = atomicAddFetch(addr gCollectEpoch, 1, ATOMIC_SEQ_CST)
 
   proc collectStep(self: var MemRegion; ticket: int): bool =

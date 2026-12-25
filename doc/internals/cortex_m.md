@@ -248,15 +248,13 @@ stdout and stderr are the same stream.
   (`checkRegWidthM`) rather than silently truncating, which is why an arm the
   emitter forgets shows up as a type error and not as a wrong answer.
 
-  Division is a routine the image carries itself — a restoring shift-subtract
-  divider emitted once per module, and only when something divides, since a
-  firmware image has no `libgcc` to borrow `__aeabi_ldivmod` from. It is called
-  with a bare `bl`, so a proc that looked like a leaf until it divided has its
-  frame forced (`helperCalls`): `bl` overwrites lr, and nothing in the analyser's
-  view of a `div` node says "call". For the same reason every 64-bit ARGUMENT is
-  produced into its slot BEFORE the `(prepare …)` block opens — inside it,
-  arguments are staged straight into r0–r3, which is exactly what the divider
-  clobbers.
+  Division is inline too, a restoring shift-subtract loop (`wideDivMod`): there is
+  no helper routine and no hidden call. Dividend, divisor and remainder stay in
+  frame slots, so it needs three registers.
+
+  Every 64-bit ARGUMENT is produced into its slot BEFORE the `(prepare …)` block
+  opens: inside it, arguments are staged straight into r0–r3, half the registers a
+  64-bit lowering has.
 
   The ABI is the two-word aggregate's: consecutive argument registers, r0:r1 for
   a result, `(regs …)` in the signature. That is not AAPCS32 — which would
