@@ -2359,7 +2359,9 @@ A forward declaration must eventually be implemented: a forward declaration
 that has no implementation in the same module is a compile-time error.
 This does not apply to routines that have no body by design, such as
 `importc`, `importcpp`, `importjs`, `magic`, `error`, `borrow` or `plugin`
-routines.
+routines. If an `importc`, `importcpp` or `importjs` routine is written with a
+body, such as a doc comment, the body is ignored, unless the routine is
+`.inline`.
 
 A forward declaration and its implementation are matched by **tokens**, not
 by types: the generic parameters, the parameters (including their names and
