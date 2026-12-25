@@ -8,7 +8,7 @@ import std / [assertions, tables]
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import nimony_model, decls, programs, xints, semdata, expreval
+import nimony_model, decls, programs, xints, semdata, expreval, typeprops
 
 func align(address, alignment: int): int {.inline.} =
   result = (address + (alignment - 1)) and not (alignment - 1)
@@ -321,6 +321,70 @@ proc passByConstRef*(typ, pragmas: Cursor; ptrSize: int; cache: var SizeofCache)
 proc passByConstRef*(typ, pragmas: Cursor; ptrSize: int): bool =
   var cache = initTable[SymId, SizeofValue]()
   result = passByConstRef(typ, pragmas, ptrSize, cache)
+
+proc passesAddress*(typ, pragmas: Cursor; ptrSize: int; cache: var SizeofCache): bool =
+  ## Does a by-value parameter of type `typ` arrive as an address?
+  result = passByConstRef(typ, pragmas, ptrSize, cache) or isInheritable(typ, false)
+
+type
+  ArgRole* = enum
+    argPlain        ## nothing to do here beyond walking into it
+    argConstRef     ## has to arrive as an address
+    argCompileTime  ## `typedesc`/`static`: a value with no runtime existence
+
+  ArgWalker* = object
+    ## Walks the formal parameters of a call's callee in step with its actuals.
+    formals: Cursor   ## the formals not consumed yet
+    byRefFirst: bool  ## the next formal is the first one and the routine
+                      ## returns a location in it (`firstParamPassedByRef`)
+
+proc initArgWalker*(params: Cursor): ArgWalker =
+  ## `params` is the `(params …)` of the callee's type. It is only peeked
+  ## into, never left.
+  ArgWalker(formals: sub(params), byRefFirst: firstParamPassedByRef(params))
+
+proc nextArgRole*(w: var ArgWalker; ptrSize: int; cache: var SizeofCache): ArgRole =
+  ## Classify the next actual against the formal parameter list, advancing
+  ## past the formal it consumed.
+  ##
+  ## Answers "how does this actual reach the callee?" — and `argConstRef` is
+  ## the interesting one: the callee gets an address, so the actual needs
+  ## storage to have an address of.
+  ##
+  ## Two walkers need this and must agree exactly, because both walk formals
+  ## and actuals in step: `constparams.trCall`, and `coro_transform`'s lifetime
+  ## extension, which asks the same question a pass earlier to find out what a
+  ## coroutine has to keep in its frame. A rule one of them has and the other
+  ## lacks does not fail — it silently pairs an argument with the wrong
+  ## parameter from that point on. So the rules live here once: a `varargs`
+  ## formal serves every remaining actual and must not be advanced past; a
+  ## closure's environment actual has no formal at all; the first parameter of
+  ## a routine returning a location in it (`var T`, `lent T`, a view) arrives
+  ## by reference; and the const-ref question is asked before the
+  ## compile-time one. What the two walkers *do*
+  ## with a role is where they are allowed to differ.
+  if w.formals.hasMore:
+    assert w.formals.isTagLit
+    let previousFormalParam = w.formals
+    let param = takeLocal(w.formals, SkipFinalParRi)
+    let pk = param.typ.typeKind
+    let forced = w.byRefFirst
+    w.byRefFirst = false
+    if forced:
+      result = argConstRef
+    elif pk in {MutT, OutT, LentT}:
+      result = argPlain
+    elif pk == VarargsT:
+      w.formals = previousFormalParam
+      result = argPlain
+    elif passesAddress(param.typ, param.pragmas, ptrSize, cache):
+      result = argConstRef
+    elif pk in {TypedescT, StaticT}:
+      result = argCompileTime
+    else:
+      result = argPlain
+  else:
+    result = argPlain
 
 when isMainModule:
   setupProgramForTesting("", "", "")

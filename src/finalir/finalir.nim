@@ -41,7 +41,7 @@ when defined(nimony):
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, builtintypes]
-import ".." / hexer / [xelim, mover, passes, lifter]
+import ".." / hexer / [xelim, mover, passes]
 import finalir_model, condextractor
 
 type
@@ -893,13 +893,13 @@ proc stripAnalysisFacts*(buf: sink TokenBuf): TokenBuf =
   while n.hasMore:
     stripAnalysisFactsInto result, n
 
-proc toFinalIr*(pass: var Pass; analysisFacts = true; lifter: ref LiftingCtx = nil) =
-  ## `analysisFacts`: see `Context.analysisFacts`. `lifter`: see `xelim.Context`.
+proc toFinalIr*(pass: var Pass; analysisFacts = true) =
+  ## `analysisFacts`: see `Context.analysisFacts`.
   var c = Context(counter: 0, typeCache: createTypeCache(pass.bits),
                   thisModuleSuffix: pass.moduleSuffix,
                   analysisFacts: analysisFacts)
   c.openScope()
-  lowerExprs(pass, TowardsFinalIr, lifter = lifter)
+  lowerExprs(pass, TowardsFinalIr)
   pass.prepareForNext("finalir")
   var n = pass.n
   assert n.stmtKind == StmtsS, $n.kind

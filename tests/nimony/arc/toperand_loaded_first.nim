@@ -100,6 +100,33 @@ proc addresses =
   let t = (s[0], four())
   assert t[0] == s[0]
 
+type
+  Shape = object
+    case round: bool
+    of true: radius: int
+    of false: width, height: int
+  Handle = object
+    fd: int
+
+proc `=destroy`(h: Handle) = discard
+proc `=wasMoved`(h: var Handle) = h.fd = 0
+proc `=copy`(dest: var Handle; src: Handle) {.error.}
+
+proc isHandle(h: Handle; fd, n: int): bool = h.fd == fd and n == 4
+
+proc hooks =
+  # not loaded, as it cannot be copied
+  var s = @[Handle(fd: 42)]
+  assert isHandle(s[0], 42, four())
+
+proc isRound(s: Shape; radius, n: int): bool =
+  result = s.round and s.radius == radius and n == 4
+
+proc variants =
+  let circle = Shape(round: true, radius: 42)
+  var s = @[circle, circle, circle, circle]
+  assert isRound(s[0], 42, clear(s, Shape(round: false, width: 777, height: 777)))
+
 arguments()
 otherTypes()
 operators()
@@ -108,3 +135,5 @@ branches(true)
 branches(false)
 lookups()
 addresses()
+hooks()
+variants()

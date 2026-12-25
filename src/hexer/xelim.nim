@@ -12,13 +12,10 @@
 ## `let tmp; if cond: tmp = 3 else: temp = 4; let x = tmp`
 
 import std / [assertions, syncio, tables]
-when defined(nimony):
-  {.feature: "lenientnils".}
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, builtintypes, sizeof, xints]
-import passes, defaultvalues, lifter
-from constparams import initArgWalker, nextArgRole, argConstRef
+import passes, defaultvalues
 import ".." / finalir / finalir_model
 import ".." / models / tags
 include ".." / nimony / nif_annotations
@@ -102,10 +99,9 @@ type
                              ## itself (arkham: `movq`), so it stays a `cast`
     ptrSize: int
     inRoutine: bool
-    lifter: ref LiftingCtx ## asks a type whether its bytes are a copy; `nil`: no
-                           ## operand gets a temp for `loadBeforeRest`
     views: seq[SymId] ## temps that hold the address a `var T`/`lent T` call returned
     sizeofCache: SizeofCache
+    moduleTypes: Table[SymId, Cursor] ## see `ownsNoHeap`
     hoisted: TokenBuf ## a routine's `.global`/`.threadvar`s, lowered along with
                       ## the temps of their initializer; see `trLocal`
 
@@ -337,7 +333,7 @@ proc loadBeforeRest(c: var Context; dest: var TokenBuf; parent, operand, rest: C
   ## looks after both.
   ##
   ## `tar.t[start..]` is the lowered `operand`, the son `index` of `parent`.
-  if c.lifter == nil or c.views.len == firstView: return
+  if c.goal != TowardsFinalIr or c.views.len == firstView: return
   var rest = rest
   var last = true
   while rest.hasMore:
@@ -355,7 +351,7 @@ proc loadBeforeRest(c: var Context; dest: var TokenBuf; parent, operand, rest: C
     if not isView: return
   if parent.exprKind in CallKinds and arrivesByAddress(c, parent, index): return
   let typ = getType(c, operand)
-  if not isTrivial(c.lifter[], typ): return
+  if not ownsNoHeap(typ, c.moduleTypes): return
   tar.t.shrink start
   tar.t.addSymUse addValueTemp(c, dest, typ, value, operand.info), operand.info
 
@@ -1758,7 +1754,8 @@ proc trExpr(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
 
 proc preRegisterRoutines(c: var Context; n: Cursor) =
   ## Register the signatures of all top-level routines in the type cache before
-  ## the body walk. `getType` on a forward-referenced call otherwise falls back
+  ## the body walk, and the top-level types in `moduleTypes`: only these can
+  ## have hooks. `getType` on a forward-referenced call otherwise falls back
   ## to `tryLoadSym` (the *original* sem output), which still holds the
   ## pre-lambdalifting types — e.g. a bare closure `proctype` where the lifted
   ## `(tuple <fn> (ref RootObj))` is expected. That is exactly what happens for
@@ -1779,10 +1776,12 @@ proc preRegisterRoutines(c: var Context; n: Cursor) =
           if i == ParamsPos:
             c.typeCache.registerParams(name.symId, decl, h)
           skip h
+    elif it.stmtKind == TypeS:
+      let name = it.sub()
+      if name.kind == SymbolDef: c.moduleTypes[name.symId] = it
     skip it
 
-proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false;
-                 lifter: ref LiftingCtx = nil) =
+proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false) =
   ## `bitCastsInBackend`: a cast between an integer and a float type is a bit
   ## reinterpretation that only the C backend has to spell as `copyMem` — a C
   ## cast would convert the value. A backend with its own bit-cast keeps the
@@ -1793,7 +1792,7 @@ proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false;
   # colliding `\`x.<n>` names within one function.
   var c = Context(counter: pass.nextTemp, typeCache: createTypeCache(pass.bits), thisModuleSuffix: pass.moduleSuffix, goal: goal,
                   bitCastsInBackend: bitCastsInBackend, ptrSize: pass.bits div 8,
-                  hoisted: initTokenBuf(), lifter: lifter)
+                  hoisted: initTokenBuf())
   c.typeCache.openScope()
   assert n.stmtKind == StmtsS, $n.kind
   preRegisterRoutines(c, n)

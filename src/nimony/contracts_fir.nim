@@ -4576,61 +4576,6 @@ proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
         buildErr c, muts[i].info, "mutable argument aliases with mutable parameter"
         break
 
-proc ownsNoHeap(c: var FirContext; t: Cursor; depth: int): bool =
-  ## Is a bitwise copy of `t` independent of the original? A `string` or a
-  ## `ref` passed by value is still a view of the caller's heap block, which a
-  ## mutation of the original may free. Conservative: anything not understood
-  ## owns heap.
-  result = false
-  if depth > 8: return false
-  if t.isSymbol:
-    var decl = default(Cursor)
-    if c.moduleTypes.hasKey(t.symId):
-      decl = c.moduleTypes.getOrQuit(t.symId)
-    else:
-      let sym = tryLoadSym(t.symId)
-      if sym.status == LacksNothing and sym.decl.symKind == TypeY: decl = sym.decl
-    if not cursorIsNil(decl):
-      let td = asTypeDecl(decl)
-      var hasDestroy = false
-      var p = td.pragmas
-      if p.isTagLit:
-        p = sub(p)
-        while p.hasMore:
-          if p.isTagLit and p.cursorTagId == TagId(DestroyH): hasDestroy = true
-          skip p
-      result = not hasDestroy and ownsNoHeap(c, td.body, depth+1)
-    return
-  case t.typeKind
-  of IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT, RangetypeT,
-     PtrT, PointerT, CstringT, SetT:
-    result = true
-  of DistinctT:
-    result = ownsNoHeap(c, t.childCursor, depth+1)
-  of ArrayT:
-    result = ownsNoHeap(c, t.childCursor, depth+1)
-  of TupleT:
-    var f = t
-    f = sub(f)
-    result = true
-    while result and f.hasMore:
-      result = ownsNoHeap(c, getTupleFieldType(f), depth+1)
-      skip f
-  of ObjectT:
-    var f = t
-    f = sub(f)
-    if f.kind != DotToken: return false # inheritance: a derived value may own more
-    skip f
-    result = true
-    while result and f.hasMore:
-      if isLocal(f.symKind):
-        let fld = takeLocal(f, SkipFinalParRi)
-        result = ownsNoHeap(c, fld.typ, depth+1)
-      else:
-        result = false # `case` of a variant object and the like
-  else:
-    result = false
-
 proc passedByPointer(c: var FirContext; param: Local; forced: bool): bool =
   ## Can the callee's view of this immutable parameter be changed by a
   ## mutation through another argument? Yes when it reads the caller's storage
@@ -4641,7 +4586,7 @@ proc passedByPointer(c: var FirContext; param: Local; forced: bool): bool =
   result = forced or t.typeKind != SinkT and
            (t.typeKind in {LentT, VarargsT} or isViewType(t) or
             passByConstRef(t, param.pragmas, c.bits div 8) or
-            not ownsNoHeap(c, t, 0))
+            not ownsNoHeap(t, c.moduleTypes))
 
 proc checkMovedOut(c: var FirContext; value: Cursor; action: string;
                    temps: seq[SymId]; held: bool) =
@@ -7219,16 +7164,14 @@ proc applyVerdicts(buf: var TokenBuf; dischargedIndexes, provenCalls: HashSet[in
     endRead(n)
   swap buf, res
 
-proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int;
-                     hooks: ref Table[SymId, HooksPerType]): TokenBuf =
+proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): TokenBuf =
   ## Run the Final-IR lowering (`finalir.nim`, which itself runs xelim first).
-  ## `hooks`: see `analyzeFinalIr`.
   var n = beginRead(input)
   # this storage is reused for the Final IR, which is up to 1.5x its input
   var buf = createTokenBuf(input.len + input.len div 2)
   buf.addSubtree n
   var pass = initPass(move buf, moduleSuffix, "xelim_finalir", bits)
-  toFinalIr(pass, lifter = createLiftingCtx(moduleSuffix, bits, hooks))
+  toFinalIr(pass)
   result = ensureMove pass.dest
 
 proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int;
@@ -7288,9 +7231,9 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
 proc analyzeContractsFinalIr*(input: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int; verbose = false): TokenBuf =
   ## Lower `input` and analyze it. nimsem lowers once and calls
   ## `analyzeFinalIr` directly.
-  let hooks = (ref Table[SymId, HooksPerType])()
-  var finalBuf = lowerToFinalIr(input, moduleSuffix, bits, hooks)
-  result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits, hooks, verbose)
+  var finalBuf = lowerToFinalIr(input, moduleSuffix, bits)
+  result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits,
+                          (ref Table[SymId, HooksPerType])(), verbose)
 
 when isMainModule:
   import std / [syncio, os]

@@ -515,10 +515,10 @@ proc lowerAndProve(c: var SemContext; dest: var TokenBuf) =
   if c.g.config.keepSemTree:
     # The structured tree, for the sem validator; the compiler never reads it.
     onRaiseQuit writeFile(dest, c.g.config.nifcachePath & "/" & c.thisModuleSuffix & ".sem.nif")
-  let hooks = c.typeHooks
-  assert hooks != nil # `semdata` is a `lenientnils` module
-  var fir = lowerToFinalIr(dest, c.thisModuleSuffix, c.g.config.bits, hooks)
+  var fir = lowerToFinalIr(dest, c.thisModuleSuffix, c.g.config.bits)
   when true: #defined(enableContracts):
+    let hooks = c.typeHooks
+    assert hooks != nil # `semdata` is a `lenientnils` module
     var moreErrors = analyzeFinalIr(fir, c.thisModuleSuffix, c.features,
                                     c.g.config.bits, hooks, c.g.config.verbose)
     if reporters.reportErrors(moreErrors) > 0:
