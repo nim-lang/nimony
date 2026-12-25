@@ -1,0 +1,3 @@
+tests/nimony/borrows/tpaths_errors.nim(29, 11) Error: 'o' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tpaths_errors.nim(34, 4) Error: 'o' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tpaths_errors.nim(39, 11) Error: 'o' is borrowed and cannot be mutated [pass --verbose for the Final IR]

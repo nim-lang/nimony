@@ -2780,6 +2780,16 @@ A first argument that is a `ptr`, `ref`, `pointer` or `cstring` is not
 borrowed: the view refers to what it points to, which the pointer variable
 does not own.
 
+A view of a location behind a `ref` or `ptr` borrows its path like any other:
+
+  ```nim
+  let v = toOpenArray(n.names)  # borrows 'n.names', `n` is a `ref`
+  n.names.add "x"               # Error: 'n' is borrowed and cannot be mutated
+  ```
+
+A mutation under a different path, through another `ref` to the same object, is
+not detected.
+
 ### `establishesBorrow` pragma
 
 A routine marked `establishesBorrow`:idx: declares that its result keeps aliasing

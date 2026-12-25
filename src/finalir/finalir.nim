@@ -200,10 +200,11 @@ proc trCall(c: var Context; dest: var TokenBuf; n: var Cursor): CallInfo =
       if n.exprKind == HaddrX:
         var inner = n
         inc inner # skip haddr tag
-        if rootOf(inner, CanFollowCalls) != NoSymId:
-          var pathBuf = createTokenBuf(4)
-          pathBuf.addSubtree inner
-          result.mutates.add ensureMove pathBuf
+        # also for a location behind a pointer, which no variable holds:
+        # `let v = toOpenArray(r.s); r.s.add x`
+        var pathBuf = createTokenBuf(4)
+        pathBuf.addSubtree inner
+        result.mutates.add ensureMove pathBuf
       trExpr c, dest, n
 
 proc callIsOver(c: var Context; dest: var TokenBuf; callInfo: CallInfo) =
