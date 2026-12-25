@@ -623,14 +623,22 @@ proc selectorDepth(c: var FirContext; n: Cursor; follow: bool): int =
     inc result
     r = nextSelector(c, r.childCursor, follow)
 
-proc selectorsDisjoint(a, b: Cursor): bool =
-  ## Do the two selections of one value certainly pick different parts?
+proc endsBranchOf(c: var FirContext; objType: Cursor; disc, field: SymId): bool
+
+proc selectorsDisjoint(c: var FirContext; a, b: Cursor): bool =
+  ## Do the two selections of one value certainly pick different parts? The
+  ## discriminator of a `case` section is no part of its own next to a field of
+  ## the section: storing to it ends the branch the field lives in.
   var x = a.childCursor
   var y = b.childCursor
   skip x # the value selected from
   skip y
   if a.exprKind in {DotX, DdotX} and b.exprKind in {DotX, DdotX}:
     result = x.isSymbol and y.isSymbol and x.symId != y.symId
+    if result:
+      let objType = getType(c.typeCache, a.childCursor)
+      result = not endsBranchOf(c, objType, x.symId, y.symId) and
+               not endsBranchOf(c, objType, y.symId, x.symId)
   elif a.exprKind notin {DotX, DdotX} and b.exprKind notin {DotX, DdotX}:
     result = x.isIntLit and y.isIntLit and x.intVal != y.intVal
   else:
@@ -656,7 +664,7 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
     dec dy
   result = true
   while isSelector(x) and isSelector(y):
-    if selectorsDisjoint(x, y): return false
+    if selectorsDisjoint(c, x, y): return false
     x = nextSelector(c, x.childCursor, followA)
     y = nextSelector(c, y.childCursor, followB)
 
@@ -1410,6 +1418,48 @@ proc sharesStorage(c: var FirContext; objType: Cursor; field: SymId): bool =
     if f.substructureKind in {FldU, GfldU} and f.childCursor.symId == field: return false
     skip f
   result = parent.isDotToken or sharesStorage(c, parent, field)
+
+proc sectionEnds(n: Cursor; disc, field: SymId; inside: bool): bool =
+  ## Does the part `n` of an object body declare `field` in a `case` section of
+  ## `disc`? `inside`: `n` lies in such a section already.
+  result = false
+  case n.substructureKind
+  of FldU, GfldU:
+    result = inside and n.childCursor.symId == field
+  of CaseU:
+    var r = n.childCursor # the discriminator
+    result = sectionEnds(r, disc, field, inside)
+    let ended = inside or r.childCursor.symId == disc
+    skip r
+    while r.hasMore and not result:
+      result = sectionEnds(r, disc, field, ended)
+      skip r
+  of OfU:
+    var r = n.childCursor
+    skip r # the labels
+    result = sectionEnds(r, disc, field, inside)
+  of ElseU, StmtsU:
+    var r = n.childCursor
+    while r.hasMore and not result:
+      result = sectionEnds(r, disc, field, inside)
+      skip r
+  else:
+    discard
+
+proc endsBranchOf(c: var FirContext; objType: Cursor; disc, field: SymId): bool =
+  ## Is `disc` the discriminator of a `case` section that holds `field`, in the
+  ## object or in one it inherits from?
+  var t = default(Cursor)
+  if not typeBody(c, skipModifier(objType), t): return false
+  if t.typeKind in {PtrT, RefT}: return endsBranchOf(c, t.childCursor, disc, field)
+  if t.typeKind != ObjectT: return false
+  var f = sub(t)
+  let parent = f
+  skip f
+  while f.hasMore:
+    if sectionEnds(f, disc, field, false): return true
+    skip f
+  result = not parent.isDotToken and endsBranchOf(c, parent, disc, field)
 
 proc storedLocation(c: var FirContext; dest: Cursor): Cursor =
   ## The smallest location that holds everything a store to `dest` can change:

@@ -1,0 +1,5 @@
+tests/nimony/borrows/tvariant_borrow_errors.nim(23, 4) Error: 'v' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tvariant_borrow_errors.nim(29, 4) Error: 'v' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tvariant_borrow_errors.nim(35, 4) Error: 'v' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tvariant_borrow_errors.nim(41, 4) Error: 'd' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tvariant_borrow_errors.nim(47, 6) Error: 'v' is borrowed and cannot be mutated [pass --verbose for the Final IR]
