@@ -1,14 +1,2 @@
 tests/nimony/calls/tcall_module_arg.nim(5, 1) Trace: instantiation from here
-lib/std/syncio.nim(463, 5) Error: Type mismatch at [position]
-write stdout, syncio
-[2] expected: string but got: (module) (declared in lib/std/syncio.nim(336, 1))
-[2] expected: bool but got: (module) (declared in lib/std/syncio.nim(339, 1))
-[2] expected: int64 but got: (module) (declared in lib/std/syncio.nim(343, 1))
-[2] expected: int32 but got: (module) (declared in lib/std/syncio.nim(346, 1))
-[2] expected: uint64 but got: (module) (declared in lib/std/syncio.nim(349, 1))
-[2] expected: uint32 but got: (module) (declared in lib/std/syncio.nim(352, 1))
-[2] (module) does not match constraint T (declared in lib/std/syncio.nim(355, 1))
-[2] expected: char but got: (module) (declared in lib/std/syncio.nim(358, 1))
-[2] expected: float64 but got: (module) (declared in lib/std/syncio.nim(362, 1))
-[2] expected: float32 but got: (module) (declared in lib/std/syncio.nim(371, 1))
-[2] expected: cstring but got: (module) (declared in lib/std/syncio.nim(377, 1))
+tests/nimony/calls/tcall_module_arg.nim(5, 6) Error: module symbol 'syncio' not allowed in this context
