@@ -27,12 +27,21 @@ the running program by a reload; the input so far is one ordinary module, which 
 A line that ends with `:` or `=` or leaves a bracket open starts a block, which an empty line ends.
 
 - A routine with the same name and parameters replaces the one before, for its callers, too.
-- `var` and `let` become globals. A variable keeps its type; give another one a new name.
-- A type can change as described below, so not if a `ref` or a `seq` leads to a value of it.
+- `var` and `let` become globals. One that is declared again is a new variable, which may
+  have another type, and its value may use the old one: `let x = x + 1`.
+- A type that is declared again is a new type, and the variables get what their values
+  become in it: fields are copied by name, through `ref`, `seq`, `Table`, `array` and
+  tuples, and what was shared or a cycle stays so. A field that is new is zeroed, one
+  that is gone is dropped, an `int` may become a `float`. Anything else is refused, so is a
+  type with inheritance, and one a routine no longer compiles with. Values that no variable
+  leads to, as those of a thread, keep the old type. The old values are not freed.
+- An enum may get new values at its end.
+- Ctrl-C ends what the program does; the variables are as it left them. A call into the
+  library, as `echo` or `sleep`, is completed first. What is being assigned at that moment
+  can be lost. If there is no safe place to stop within two seconds, as in a generic proc
+  that never returns, another Ctrl-C ends the program.
 - When the program ends, by `quit` or a failed check, the next input starts it again.
   The declarations are still there, and the variables get the values they were declared with.
-- Not possible yet: to unpack a tuple in a `let`, and to stop a loop that does not end without
-  ending the REPL.
 
 ## How it works
 
@@ -77,7 +86,7 @@ The program is stopped while its memory is read, which takes longer the more it 
 
 ## What a reload does not do
 
-- A type may only change while all its values are in globals, see above. If a `ref`,
+- Outside of the REPL a type may only change while all its values are in globals, see above. If a `ref`,
   a `seq` or a pointer can lead to one, a changed type is refused: there may be
   values of it anywhere on the heap, and nothing can find and convert them.
   An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
