@@ -313,7 +313,7 @@ func inheritedObjectType*(parentSlot: Cursor): Cursor =
 
 type ObjFieldIter* = object
   nested: int
-  scopes: seq[Cursor]
+  scopes*: seq[Cursor] ## the sections around the current field
 
 func initObjFieldIter*(): ObjFieldIter =
   result = ObjFieldIter(nested: 1)

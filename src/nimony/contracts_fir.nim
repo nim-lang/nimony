@@ -623,14 +623,38 @@ proc selectorDepth(c: var FirContext; n: Cursor; follow: bool): int =
     inc result
     r = nextSelector(c, r.childCursor, follow)
 
-proc selectorsDisjoint(a, b: Cursor): bool =
-  ## Do the two selections of one value certainly pick different parts?
+proc typeBody(c: var FirContext; typ: Cursor; t: var Cursor): bool
+
+proc endsBranchOf(c: var FirContext; objType: Cursor; tag, field: SymId): bool =
+  ## Is `tag` the discriminator of a `case` section that holds `field`? A
+  ## store to it ends the branch, and the storage of `field` with it.
+  var t = default(Cursor)
+  if not typeBody(c, objType, t): return false
+  if t.typeKind in {PtrT, RefT, MutT, OutT, LentT, SinkT, OwnedT}:
+    return endsBranchOf(c, t.childCursor, tag, field)
+  if t.typeKind != ObjectT: return false
+  var f = sub(t)
+  let parent = f
+  skip f
+  var iter = initObjFieldIter()
+  while nextField(iter, f):
+    if f.childCursor.symId == field:
+      for s in iter.scopes:
+        if s.substructureKind == CaseU and s.childCursor.childCursor.symId == tag: return true
+      return false
+    skip f
+  result = not parent.isDotToken and endsBranchOf(c, parent, tag, field)
+
+proc selectorsDisjoint(c: var FirContext; a, b: Cursor): bool =
+  ## Does a write to the selection `a` certainly leave the selection `b` of
+  ## the same value alone?
   var x = a.childCursor
   var y = b.childCursor
   skip x # the value selected from
   skip y
   if a.exprKind in {DotX, DdotX} and b.exprKind in {DotX, DdotX}:
-    result = x.isSymbol and y.isSymbol and x.symId != y.symId
+    result = x.isSymbol and y.isSymbol and x.symId != y.symId and
+      not endsBranchOf(c, getType(c.typeCache, a.childCursor), x.symId, y.symId)
   elif a.exprKind notin {DotX, DdotX} and b.exprKind notin {DotX, DdotX}:
     result = x.isIntLit and y.isIntLit and x.intVal != y.intVal
   else:
@@ -656,7 +680,7 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
     dec dy
   result = true
   while isSelector(x) and isSelector(y):
-    if selectorsDisjoint(x, y): return false
+    if selectorsDisjoint(c, x, y): return false
     x = nextSelector(c, x.childCursor, followA)
     y = nextSelector(c, y.childCursor, followB)
 
@@ -5194,7 +5218,7 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
     var mutated: seq[Cursor] = @[]
     collectMutatedArgs(c, value, mutated)
     for m in mutated:
-      if overlaps(c, dest, true, m, true):
+      if overlaps(c, m, true, dest, true):
         buildErr c, dest.info, "the right-hand side may mutate '" & asNimCode(locRootSym(c, m)) &
           "', which the destination's address was taken from; " &
           "assign the right-hand side to a temporary first"
