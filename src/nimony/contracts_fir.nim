@@ -7219,14 +7219,16 @@ proc applyVerdicts(buf: var TokenBuf; dischargedIndexes, provenCalls: HashSet[in
     endRead(n)
   swap buf, res
 
-proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int): TokenBuf =
+proc lowerToFinalIr*(input: var TokenBuf; moduleSuffix: string; bits: int;
+                     hooks: ref Table[SymId, HooksPerType]): TokenBuf =
   ## Run the Final-IR lowering (`finalir.nim`, which itself runs xelim first).
+  ## `hooks`: see `analyzeFinalIr`.
   var n = beginRead(input)
   # this storage is reused for the Final IR, which is up to 1.5x its input
   var buf = createTokenBuf(input.len + input.len div 2)
   buf.addSubtree n
   var pass = initPass(move buf, moduleSuffix, "xelim_finalir", bits)
-  toFinalIr(pass)
+  toFinalIr(pass, lifter = createLiftingCtx(moduleSuffix, bits, hooks))
   result = ensureMove pass.dest
 
 proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int;
@@ -7286,9 +7288,9 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
 proc analyzeContractsFinalIr*(input: var TokenBuf; moduleSuffix: string; features: set[Feature]; bits: int; verbose = false): TokenBuf =
   ## Lower `input` and analyze it. nimsem lowers once and calls
   ## `analyzeFinalIr` directly.
-  var finalBuf = lowerToFinalIr(input, moduleSuffix, bits)
-  result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits,
-                          (ref Table[SymId, HooksPerType])(), verbose)
+  let hooks = (ref Table[SymId, HooksPerType])()
+  var finalBuf = lowerToFinalIr(input, moduleSuffix, bits, hooks)
+  result = analyzeFinalIr(finalBuf, moduleSuffix, features, bits, hooks, verbose)
 
 when isMainModule:
   import std / [syncio, os]

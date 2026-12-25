@@ -11,11 +11,14 @@
 ## `let x = if cond: 3 else: 4` into
 ## `let tmp; if cond: tmp = 3 else: temp = 4; let x = tmp`
 
-import std / [assertions, syncio]
+import std / [assertions, syncio, tables]
+when defined(nimony):
+  {.feature: "lenientnils".}
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, builtintypes, sizeof, xints]
-import passes, defaultvalues
+import passes, defaultvalues, lifter
+from constparams import initArgWalker, nextArgRole, argConstRef
 import ".." / finalir / finalir_model
 import ".." / models / tags
 include ".." / nimony / nif_annotations
@@ -99,6 +102,10 @@ type
                              ## itself (arkham: `movq`), so it stays a `cast`
     ptrSize: int
     inRoutine: bool
+    lifter: ref LiftingCtx ## asks a type whether its bytes are a copy; `nil`: no
+                           ## operand gets a temp for `loadBeforeRest`
+    views: seq[SymId] ## temps that hold the address a `var T`/`lent T` call returned
+    sizeofCache: SizeofCache
     hoisted: TokenBuf ## a routine's `.global`/`.threadvar`s, lowered along with
                       ## the temps of their initializer; see `trLocal`
 
@@ -272,30 +279,122 @@ proc closeIfElse(c: var Context; dest: var TokenBuf) =
     dest.addParRi() # else
   dest.addParRi() # if/ite
 
+proc addValueTemp(c: var Context; dest: var TokenBuf; typ: Cursor; value: TokenBuf;
+                  info: NifLineInfo): SymId =
+  ## `let tmp {.inline.}: typ = value`. `(inline)` like `trExprCall`'s temps: it
+  ## tells the backend this is xelim's own temp, which desugar relies on to
+  ## replace a zero `default(array)` temp by its value (nimony#2846).
+  result = pool.symId(tempSymName(c))
+  dest.addParLe LetS, info
+  dest.addSymDef result, info
+  dest.addEmpty info  # export marker
+  dest.copyIntoKind PragmasS, info:
+    dest.copyIntoKind InlineP, info: discard
+  dest.copyTree typ
+  dest.copyTree value
+  dest.addParRi()
+
+const
+  ValueOperands = CallKinds + {AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX,
+    BitandX, BitorX, BitxorX, EqX, NeqX, LeX, LtX, SuccX, PredX, PlussetX,
+    MinussetX, MulsetX, XorsetX, EqsetX, LesetX, LtsetX, InsetX, OconstrX,
+    NewobjX, TupconstrX, TupX, AconstrX, BracketX, CurlyX, SetconstrX, TabconstrX}
+    ## These read their operands. The first one of an `(at …)` is a location.
+
+proc readsView(c: Context; n: Cursor; firstView: int): bool =
+  ## Does evaluating `n` load through one of `c.views[firstView..]`? Taking an
+  ## address does not.
+  result = false
+  if n.isTagLit and n.exprKind notin {HaddrX, AddrX}:
+    if n.exprKind in {HderefX, DerefX} and n.childCursor.kind == Symbol:
+      let s = n.childCursor.symId
+      for i in firstView ..< c.views.len:
+        if c.views[i] == s: return true
+    var n = n
+    n.loopInto:
+      if readsView(c, n, firstView): return true
+      skip n
+
+proc arrivesByAddress(c: var Context; call: Cursor; operand: int): bool =
+  ## Does the callee get the address of this operand (0: the callee itself)?
+  let fnType = skipProcTypeToParams(getType(c.typeCache, call.childCursor))
+  result = false
+  if fnType.isTagLit and fnType.tagEnum == ParamsTagId:
+    var w = initArgWalker(fnType)
+    for i in 1 .. operand:
+      result = nextArgRole(w, c.ptrSize, c.sizeofCache) == argConstRef
+
+proc loadBeforeRest(c: var Context; dest: var TokenBuf; parent, operand, rest: Cursor;
+                    index, start, firstView: int; tar: var Target) =
+  ## `show(s[0], clear(s))`: `s[0]` is a call that returns an address, which
+  ## `trExprCall` put into a temp in front of the statement. `clear(s)` goes there,
+  ## too, so the value of `s[0]` would be loaded after it, from memory that can be
+  ## gone. The order of evaluation is undefined, but not whether an operand has a
+  ## value: load it right behind its address, as long as anything is still to come.
+  ##
+  ## An operand that arrives by address has no value to load. Neither has one that
+  ## owns something: a temp would take part in the ownership. The borrow checker
+  ## looks after both.
+  ##
+  ## `tar.t[start..]` is the lowered `operand`, the son `index` of `parent`.
+  if c.lifter == nil or c.views.len == firstView: return
+  var rest = rest
+  var last = true
+  while rest.hasMore:
+    if isComplex(rest, c.goal):
+      last = false
+      break
+    skip rest
+  if last or parent.exprKind notin ValueOperands: return
+  var value = createTokenBuf(8)
+  block:
+    var tail = cursorAt(tar.t, start)
+    let isView = readsView(c, tail, firstView)
+    if isView: value.takeTree tail
+    endRead tail
+    if not isView: return
+  if parent.exprKind in CallKinds and arrivesByAddress(c, parent, index): return
+  let typ = getType(c, operand)
+  if not isTrivial(c.lifter[], typ): return
+  tar.t.shrink start
+  tar.t.addSymUse addValueTemp(c, dest, typ, value, operand.info), operand.info
+
 proc trExprLoop(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   if tar.m in {IsEmpty, IsBound}:
     tar.m = IsAppend
   else:
     assert tar.m == IsAppend, toString(n, false) & " " & $tar.m
+  let parent = n
+  var index = 0
   tar.t.addParLe(n.cursorTagId, n.info)
   n.into:
     while n.hasMore:
+      let operand = n
+      let start = tar.t.len
+      let firstView = c.views.len
       trExpr c, dest, n, tar
+      loadBeforeRest c, dest, parent, operand, n, index, start, firstView, tar
+      inc index
   tar.t.addParRi()
 
-proc trAggregateValue(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
+proc trAggregateValue(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target;
+                      parent, rest: Cursor) =
   ## Bind a *call* in a value-position of an aggregate to a fresh temp
   ## so the call evaluates at a deterministic textual point relative to
   ## sibling pre-statements (e.g. a sibling's `wasMoved`). Non-call
-  ## expressions are pure reads and are passed through to `trExpr`
-  ## unchanged.
+  ## expressions are pure reads and are passed through to `trExpr`; only one
+  ## that reads through a returned address is loaded here (`loadBeforeRest`).
   ##
   ## **The temp is a `let`, not a `cursor`: it owns the call's result.** The
   ## duplifier runs later and only moves out of an owning location, so the
   ## aggregate's read (the last one) becomes a move; a cursor would get a
   ## `=dup` and leak the call's result.
   if n.kind != TagLit or n.exprKind notin CallKinds:
+    let operand = n
+    let start = tar.t.len
+    let firstView = c.views.len
     trExpr c, dest, n, tar
+    loadBeforeRest c, dest, parent, operand, rest, 0, start, firstView, tar
     return
 
   let info = n.info
@@ -304,20 +403,7 @@ proc trAggregateValue(c: var Context; dest: var TokenBuf; n: var Cursor; tar: va
   var childTar = initTarget(IsBound)
   trExpr c, dest, n, childTar
 
-  let tmp = pool.symId(tempSymName(c))
-  dest.addParLe LetS, info
-  dest.addSymDef tmp, info
-  dest.addEmpty info  # export marker
-  # `(inline)` like `trExprCall`'s temps: it tells the backend this is
-  # xelim's own temp, which desugar relies on to replace a zero
-  # `default(array)` temp by its value (nimony#2846).
-  dest.copyIntoKind PragmasS, info:
-    dest.copyIntoKind InlineP, info: discard
-  dest.copyTree typ
-  dest.addTarget childTar
-  dest.addParRi()
-
-  tar.t.addSymUse tmp, info
+  tar.t.addSymUse addValueTemp(c, dest, typ, childTar.t, info), info
 
 proc trAggregate(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   ## Aggregate constructors (object / tuple / array / set / bracket /
@@ -344,6 +430,11 @@ proc trAggregate(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Tar
     assert tar.m == IsAppend
 
   let kind = n.exprKind
+  let parent = n
+  template following(n: Cursor): Cursor =
+    var rest = n
+    skip rest
+    rest
   tar.t.addParLe(n.cursorTagId, n.info)
   n.into:
 
@@ -355,12 +446,13 @@ proc trAggregate(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Tar
         tar.t.takeTree n  # T
       while n.hasMore:
         if n.isTagLit and n.substructureKind == KvU:
+          let rest = following(n)
           tar.t.addParLe(n.cursorTagId, n.info)  # `(kv`
           n.into:
             if n.hasMore:
               tar.t.takeTree n  # field key
             if n.hasMore:
-              trAggregateValue c, dest, n, tar
+              trAggregateValue c, dest, n, tar, parent, rest
             while n.hasMore:
               tar.t.takeTree n  # optional INTLIT (inheritance count)
             tar.t.addParRi(n.endInfo)  # closing `)` of kv
@@ -372,12 +464,12 @@ proc trAggregate(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Tar
       if n.hasMore:
         tar.t.takeTree n
       while n.hasMore:
-        trAggregateValue c, dest, n, tar
+        trAggregateValue c, dest, n, tar, parent, following(n)
     of TupX, BracketX, CurlyX, SetconstrX, TabconstrX:
       # `(tup X+)`, `(bracket X*)`, `(curly X*)`, `(setconstr X*)`,
       # `(tabconstr X*)` — value list, no leading type.
       while n.hasMore:
-        trAggregateValue c, dest, n, tar
+        trAggregateValue c, dest, n, tar, parent, following(n)
     else:
       while n.hasMore:
         trExpr c, dest, n, tar
@@ -424,6 +516,7 @@ proc trExprCall(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
     dest.copyTree typ
     dest.addTarget callTarget
     dest.addParRi()
+    if typ.typeKind in {MutT, LentT}: c.views.add tmp
 
     tar.t.addSymUse tmp, info
   else:
@@ -432,9 +525,16 @@ proc trExprCall(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Targ
 proc trStmtCall(c: var Context; dest: var TokenBuf; n: var Cursor) =
   # Important: Stores into `tar` helper!
   var tar = initTarget(IsAppend)
+  let parent = n
+  var index = 0
   tar.t.copyInto n:
     while n.hasMore:
+      let operand = n
+      let start = tar.t.len
+      let firstView = c.views.len
       trExpr c, dest, n, tar
+      loadBeforeRest c, dest, parent, operand, n, index, start, firstView, tar
+      inc index
   dest.addTarget tar
 
 proc trHookStmt(c: var Context; dest: var TokenBuf; n: var Cursor) =
@@ -1681,7 +1781,8 @@ proc preRegisterRoutines(c: var Context; n: Cursor) =
           skip h
     skip it
 
-proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false) =
+proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false;
+                 lifter: ref LiftingCtx = nil) =
   ## `bitCastsInBackend`: a cast between an integer and a float type is a bit
   ## reinterpretation that only the C backend has to spell as `copyMem` — a C
   ## cast would convert the value. A backend with its own bit-cast keeps the
@@ -1692,7 +1793,7 @@ proc lowerExprs*(pass: var Pass; goal: Goal; bitCastsInBackend = false) =
   # colliding `\`x.<n>` names within one function.
   var c = Context(counter: pass.nextTemp, typeCache: createTypeCache(pass.bits), thisModuleSuffix: pass.moduleSuffix, goal: goal,
                   bitCastsInBackend: bitCastsInBackend, ptrSize: pass.bits div 8,
-                  hoisted: initTokenBuf())
+                  hoisted: initTokenBuf(), lifter: lifter)
   c.typeCache.openScope()
   assert n.stmtKind == StmtsS, $n.kind
   preRegisterRoutines(c, n)
