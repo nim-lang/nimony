@@ -147,7 +147,8 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       if kind != extNone:
         config.cpuExtensions.incl kind
       else: quit "unknown --cpuExtension:" & name &
-                 " (supported: zbb, zfa, x86v3)"
+                 " (supported: " & cpuExtensionNames() & ")"
+    expandCpuExtensions(config.cpuExtensions)
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

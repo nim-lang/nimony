@@ -77,8 +77,9 @@ Options:
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
                             repeatable: `zbb`/`zfa` on `--cpu:riscv32`
                             (front end sees `-d:NAME`, arkham sees
-                            `--cpuExtension:NAME`), `x86v3` on `--cpu:amd64`
-                            (assumes AVX2+FMA, x86-64-v3)
+                            `--cpuExtension:NAME`), `x86-64-v3` on
+                            `--cpu:amd64` (preset: expands to AVX2+FMA
+                            and friends; v2/v4 likewise)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
@@ -488,8 +489,8 @@ proc compileProgram(c: var CmdOptions) =
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names
   # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
-  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); `x86v3` defines nothing
-  # and only raises `x86Level`.
+  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); the x86 presets
+  # define nothing and only raise `x86Level`.
   for kind in uncheckedBorrow(c.config.cpuExtensions):
     let ext = CpuExtensions[kind]
     if platform.CPU[c.config.targetCPU].name != ext.cpu:
@@ -505,8 +506,8 @@ proc compileProgram(c: var CmdOptions) =
       # portable expansion in macros; templates still see the target.
       if platform.CPU[hostCPUKind()].name == ext.cpu:
         c.hostCommandLineArgs.add "--define:" & ext.name
-    else:
-      c.config.x86Level = 3
+    elif ext.level > 0:
+      if ext.level > c.config.x86Level: c.config.x86Level = ext.level
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"

@@ -139,7 +139,7 @@ type
     Vhadd64Op    # u64 = vhadd64(v: vec)            — horizontal 64-bit add
     VdupiOp      # vec = vdupi(x: int)              — broadcast a GPR to every lane
     # ── the same vocabulary 256 bits wide: AVX2 + FMA3 (x86-64 only, behind
-    #    `--cpu:amd64 --cpuExtension:x86v3`). The value type is the opaque `(f 256)` (`ptVec256`).
+    #    `--cpu:amd64 --cpuExtension:x86-64-v3`). The value type is the opaque `(f 256)` (`ptVec256`).
     #    VEX is three-address, so none of these needs the copies the SSE
     #    lowering of the 128-bit rows does, and `vfmlay` is a real fused
     #    multiply-add: ONE rounding, like AArch64's `fmla`.
@@ -1072,7 +1072,7 @@ const
                  params: Un, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
-    # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:amd64 --cpuExtension:x86v3`) ───────────────
+    # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:amd64 --cpuExtension:x86-64-v3`) ───────────────
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # fldry
                  params: VecLoad, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),

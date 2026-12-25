@@ -1602,7 +1602,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
-      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
+      if c.config.x86Level >= 2:
+        ccArgs.add "-march=x86-64-v" & $c.config.x86Level
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:

@@ -157,21 +157,20 @@ type
     compat*: bool
     targetCPU*: TSystemCPU
     x86Level*: int     ## the x86-64 psABI microarchitecture level the target
-                       ## may assume: 0 = baseline (SSE2), 3 =
-                       ## `--cpuExtension:x86v3` (AVX2, FMA3, BMI1/2).
-                       ## Everything but the code generators sees plain
-                       ## `amd64`.
+                       ## may assume: 0 = baseline (SSE2), 2/3/4 =
+                       ## `--cpuExtension:x86-64-vN` presets. Everything
+                       ## but the code generators sees plain `amd64`.
     cpuExtensions*: set[CpuExtensionKind] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
-                                ## model (`zbb`, `zfa` on RV32; `x86v3` on
-                                ## amd64). The one place they are named:
+                                ## model (`zbb`, `zfa` on RV32; `x86-64-v*`
+                                ## presets and their primitives on amd64).
+                                ## The one place they are named:
                                 ## compileProgram validates them against the
-                                ## target, projects the RISC-V ones to
-                                ## `-d:NAME` defines for the front end (deps
-                                ## forwards those to arkham as
-                                ## `--cpuExtension:NAME`), and turns `x86v3` into
-                                ## `x86Level = 3`. Empty means the baseline
-                                ## target.
+                                ## target, projects the define-carrying ones
+                                ## to `-d:NAME` for the front end (deps
+                                ## forwards the RISC-V ones to arkham as
+                                ## `--cpuExtension:NAME`), and turns presets
+                                ## into `x86Level`. Empty means baseline.
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
