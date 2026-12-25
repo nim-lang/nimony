@@ -6060,6 +6060,13 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   ## rounds, which multiplies in the worst case; a re-analysis happens only
   ## for a step nothing bounds, which is rare.
   ##
+  ## **Borrows** are the other thing only the traversal can tell. What the body
+  ## leaves borrowed is borrowed at the head of the next iteration, thus also
+  ## where the guard leaves the loop: `while i < n: v = toOpenArray(s); inc i`
+  ## ends with `v` borrowing `s`. If the back-edge holds a borrow that the head
+  ## did not, the body is analysed again with it. A round adds at least one of
+  ## the borrows that the body writes down, so this ends, too.
+  ##
   ## Only an assumption some fact kept across the back-edge rests on is made
   ## at all (`factsMention`): without such a fact, the monotonicity of the
   ## location changes nothing and its step need not be judged.
@@ -6086,7 +6093,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   c.brokenSteps = initHashSet[VarId]()
   var demoted = initHashSet[VarId]()
   var added: seq[VarId] = @[]   # this loop's own `assumedSteps`, undone after
-  var cp = base
+  var headBorrows: seq[BorrowInfo] = @[] # what earlier rounds left borrowed
   while true:
     # Before the checkpoint, not after: the rollback below restores the state
     # the checkpoint captured, so an invalidation made after it would be undone
@@ -6110,7 +6117,8 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
             factsMention(c, v):
           added.add v
     for v in added: c.assumedSteps.incl v
-    cp = c.p.flow.checkpoint()
+    c.p.flow.inclBorrows headBorrows
+    let cp = c.p.flow.checkpoint()
     traverseStmt c, n, call        # the body `(stmts ...)`; ends by leaving
     for v in added: c.assumedSteps.excl v
     var broken = false
@@ -6119,8 +6127,19 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
         demoted.incl v
         broken = true
     added.setLen 0
-    if not broken: break
-    # A step an assumption rests on may wrap: undo the round, try again.
+    # The body never falls through; reset the working state to the loop's head.
+    # A following `(lab loopExit)` joins the states its exits jumped with like
+    # any other label: the body was analysed only under the facts no iteration
+    # can break (`restrictFactsToLoopInvariants`), so what holds where a `break`
+    # or the guard jumps out holds on *every* iteration's exit, the guard's
+    # negation included.
+    let backEdge = backEdgeBorrows(c.p.tr)
+    c.p.flow.rollbackTo cp
+    let late = c.p.flow.notHeld(backEdge)
+    if not broken and late.len == 0: break
+    # A step an assumption rests on may wrap, or the head holds more borrows:
+    # undo the round, try again.
+    for b in late: headBorrows.add b
     c.brokenSteps.clear()
     c.errors.shrink errMark
     revokeProofs(c, proofMark)
@@ -6135,20 +6154,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   dec c.loopDepth
   # Outside every loop no assumption can be taken back any more.
   if c.assumedSteps.len == 0: c.proofLog.setLen proofMark
-  let backEdge = backEdgeBorrows(c.p.tr)
   dropContinue(c.p.tr)       # the loop header consumes the back-edge
-  # The body never falls through; reset the working state to the loop's head.
-  # A following `(lab loopExit)` joins the states its exits jumped with like
-  # any other label: the body was analysed only under the facts no iteration
-  # can break (`restrictFactsToLoopInvariants`), so what holds where a `break`
-  # or the guard jumps out holds on *every* iteration's exit, the guard's
-  # negation included.
-  c.p.flow.rollbackTo cp
-  # Borrows are the exception to the pre-loop base: what the body leaves
-  # borrowed stays borrowed when the loop stops (see `backEdgeBorrows`).
-  # Borrows of the body's own locals are not among them, their `kill`
-  # ends them before the back-edge.
-  c.p.flow.inclBorrows backEdge
 
 proc traverseLoop(c: var FirContext; n: var Cursor) =
   ## `(loop body)` — infinite; the body ends in `(continue .)` and exits
