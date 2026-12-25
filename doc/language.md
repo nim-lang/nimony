@@ -3587,7 +3587,11 @@ prover accounts for.
 
 A fact is only ever about a variable, its fields, and pure accessors of them
 such as `len`; never about what lies behind a pointer or a `ref`, and never
-about an element.
+about an element. An accessor that can itself read behind a `ref`, a `ptr` or a
+view, by the type of its parameter, is treated like a shared variable: what is
+known about `count(r)` for a `ref` `r` holds until the next barrier. The block
+of a type with a `=destroy` hook, such as `string` or `seq`, is part of its
+value; a `ref` in it is not.
 
 ```nim
 var gLen = 0
