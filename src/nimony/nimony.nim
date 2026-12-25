@@ -491,27 +491,25 @@ proc compileProgram(c: var CmdOptions) =
   # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
   # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); the x86 presets
   # define nothing and only raise `x86Level`.
-  for presetName in c.config.cpuPresets:
-    var preset: CpuPreset = (name: "", cpu: cpuNone, members: {}, level: 0)
-    discard findCpuPreset(presetName, preset)
-    if c.config.targetCPU != preset.cpu:
-      quit "nimony: --cpuExtension:" & presetName &
+  for presetKind in uncheckedBorrow(c.config.cpuPresets):
+    if presetKind notin CPU[c.config.targetCPU].presets:
+      quit "nimony: --cpuExtension:" & $presetKind &
         " is not defined for target CPU " & CPU[c.config.targetCPU].name
-    if preset.level > c.config.x86Level: c.config.x86Level = preset.level
+    if CpuPresets[presetKind].level > c.config.x86Level:
+      c.config.x86Level = CpuPresets[presetKind].level
   for kind in uncheckedBorrow(c.config.cpuExtensions):
-    let ext = CpuExtensions[kind]
     if kind notin CPU[c.config.targetCPU].extensions:
-      quit "nimony: --cpuExtension:" & ext.name &
+      quit "nimony: --cpuExtension:" & $kind &
         " is not defined for target CPU " & CPU[c.config.targetCPU].name
-    c.config.addDefine ext.name
-    c.commandLineArgs.add "--define:" & ext.name
+    c.config.addDefine $kind
+    c.commandLineArgs.add "--define:" & $kind
     # Host compiles (macro plugins) execute on this machine: they may see
     # the extension only when the host CPU is the one it requires, so
     # `defined(<ext>)` in compile-time code never pairs a foreign
     # extension with the host CPU. Cross compiles degrade to the
     # portable expansion in macros; templates still see the target.
     if kind in CPU[hostCPUKind()].extensions:
-      c.hostCommandLineArgs.add "--define:" & ext.name
+      c.hostCommandLineArgs.add "--define:" & $kind
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"

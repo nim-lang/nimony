@@ -171,10 +171,10 @@ type
                                 ## forwards the RISC-V ones to arkham as
                                 ## `--cpuExtension:NAME`), and turns presets
                                 ## into `x86Level`. Empty means baseline.
-    cpuPresets*: seq[string] ## canonical preset names (`x86-64-v3`) the
-                             ## user named via `--cpuExtension:` (expanded
-                             ## into `cpuExtensions` at parse); kept by
-                             ## name for validation and level derivation
+    cpuPresets*: set[CpuPresetKind] ## preset kinds the user named via
+                                    ## `--cpuExtension:` (expanded into
+                                    ## `cpuExtensions` at parse); kept for
+                                    ## validation and level derivation
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string

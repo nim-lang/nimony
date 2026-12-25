@@ -1473,9 +1473,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # gains the same capabilities the front end gated on. RV32 only,
         # like the extensions themselves.
         for kind in CPU[cpuRiscV32].extensions:
-          let ext = CpuExtensions[kind]
-          if c.config.isDefined(ext.name):
-            b.addStrLit "--cpuExtension:" & ext.name
+          if c.config.isDefined($kind):
+            b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham
         # forwards it into the asm-NIF so nifasm places segments from the same

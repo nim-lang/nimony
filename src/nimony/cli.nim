@@ -147,11 +147,11 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
       if kind != cekNone:
         config.cpuExtensions.incl kind
       else:
-        var preset: CpuPreset = (name: "", cpu: cpuNone, members: {}, level: 0)
-        if findCpuPreset(normalize(name), preset):
-          if preset.name notin config.cpuPresets:
-            config.cpuPresets.add preset.name
-          for member in preset.members: config.cpuExtensions.incl member
+        let presetKind = cpuPresetKind(normalize(name))
+        if presetKind != cpkNone:
+          config.cpuPresets.incl presetKind
+          for member in CpuPresets[presetKind].members:
+            config.cpuExtensions.incl member
         else: quit "unknown --cpuExtension:" & name &
                    " (supported: " & cpuExtensionNames() & ")"
   of "app":
