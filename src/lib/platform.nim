@@ -241,7 +241,19 @@ type
     cekF16c = "f16c", cekFma = "fma", cekLzcnt = "lzcnt",
     cekMovbe = "movbe", cekOsxsave = "osxsave", cekAvx512f = "avx512f",
     cekAvx512bw = "avx512bw", cekAvx512cd = "avx512cd",
-    cekAvx512dq = "avx512dq", cekAvx512vl = "avx512vl"
+    cekAvx512dq = "avx512dq", cekAvx512vl = "avx512vl",
+    cekZba = "zba", cekZbs = "zbs", cekZbc = "zbc", cekZbkb = "zbkb",
+    cekZbkc = "zbkc", cekZbkx = "zbkx", cekZicond = "zicond",
+    cekZfh = "zfh", cekZfhmin = "zfhmin", cekZfbfmin = "zfbfmin",
+    cekZawrs = "zawrs", cekZabha = "zabha", cekZacas = "zacas",
+    cekZaamo = "zaamo", cekZalrsc = "zalrsc", cekZicbom = "zicbom",
+    cekZicboz = "zicboz", cekV = "v", cekAes = "aes",
+    cekPclmulqdq = "pclmulqdq", cekRdrand = "rdrand", cekRdseed = "rdseed",
+    cekSha = "sha", cekAdx = "adx", cekGfni = "gfni", cekVaes = "vaes",
+    cekVpclmulqdq = "vpclmulqdq", cekCrc = "crc", cekDotprod = "dotprod",
+    cekFp16 = "fp16", cekBf16 = "bf16", cekSve = "sve", cekSve2 = "sve2",
+    cekLse = "lse", cekI8mm = "i8mm", cekFhm = "fhm", cekSha1 = "sha1",
+    cekSha2 = "sha2", cekPmull = "pmull"
       ## `cekNone` is the not-found sentinel `cpuExtensionKind` answers for
       ## an unknown name, never a member of any CPU's `extensions` set (the
       ## `cpuNone` shape): a miss stays distinguishable from every real
@@ -253,7 +265,9 @@ type
       ## in arkham/core/machinedesc.nim) and is NOT implied here.
   CpuPresetKind* = enum
     cpkNone, cpkX86_64v2 = "x86-64-v2", cpkX86_64v3 = "x86-64-v3",
-    cpkX86_64v4 = "x86-64-v4"
+    cpkX86_64v4 = "x86-64-v4",
+    cpkRva20u64 = "rva20u64", cpkRva22u64 = "rva22u64",
+    cpkRva23u64 = "rva23u64"
       ## `cpkNone` is the not-found sentinel `cpuPresetKind` answers for an
       ## unknown name. Presets are kinds too: named bundles (psABI levels)
       ## expanded into member kinds at parse time; naming one never puts
@@ -268,7 +282,9 @@ const
     (name: "i386", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32,
      extensions: {cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
                   cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
-                  cekMovbe, cekOsxsave}, presets: {}),
+                  cekMovbe, cekOsxsave, cekAes, cekPclmulqdq, cekRdrand,
+                  cekRdseed, cekSha, cekAdx, cekGfni, cekVaes, cekVpclmulqdq},
+     presets: {}),
     (name: "m68k", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "alpha", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "powerpc", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
@@ -278,7 +294,7 @@ const
     (name: "vm", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "hppa", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "ia64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
-    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt, cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd, cekAvx512dq, cekAvx512vl}, presets: {cpkX86_64v2, cpkX86_64v3, cpkX86_64v4}), # a.k.a. x86_64, covers both amd and intel
+    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt, cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd, cekAvx512dq, cekAvx512vl, cekAes, cekPclmulqdq, cekRdrand, cekRdseed, cekSha, cekAdx, cekGfni, cekVaes, cekVpclmulqdq}, presets: {cpkX86_64v2, cpkX86_64v3, cpkX86_64v4}), # a.k.a. x86_64, covers both amd and intel
     (name: "mips", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "mipsel", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     # `arm32`, not `arm`: alongside `arm64` the bare word never says which it is,
@@ -286,7 +302,7 @@ const
     # --os:none` is the bare-metal Cortex-M target). `defined(arm)` still holds —
     # see `isDefined`'s alias table — and `--cpu:arm` is still accepted.
     (name: "arm32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
-    (name: "arm64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
+    (name: "arm64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCrc, cekDotprod, cekFp16, cekBf16, cekSve, cekSve2, cekLse, cekI8mm, cekFhm, cekAes, cekSha1, cekSha2, cekPmull}, presets: {}),
     (name: "js", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "nimvm", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
       # xxx this seems buggy; on a 64bit machine, sizeof(int) is 64 in nimvm.
@@ -295,8 +311,8 @@ const
     (name: "sparc64", intSize: 64, endian: bigEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "mips64", intSize: 64, endian: bigEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "mips64el", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
-    (name: "riscv32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {cekZbb, cekZfa}, presets: {}),
-    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekZbb, cekZfa}, presets: {}),
+    (name: "riscv32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {cekZbb, cekZfa, cekZba, cekZbs, cekZbc, cekZbkb, cekZbkc, cekZbkx, cekZicond, cekZfh, cekZfhmin, cekZfbfmin, cekZawrs, cekZabha, cekZacas, cekZaamo, cekZalrsc, cekZicbom, cekZicboz, cekV}, presets: {}),
+    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekZbb, cekZfa, cekZba, cekZbs, cekZbc, cekZbkb, cekZbkc, cekZbkx, cekZicond, cekZfh, cekZfhmin, cekZfbfmin, cekZawrs, cekZabha, cekZacas, cekZaamo, cekZalrsc, cekZicbom, cekZicboz, cekV}, presets: {cpkRva20u64, cpkRva22u64, cpkRva23u64}),
     (name: "esp", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "wasm32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
@@ -313,7 +329,11 @@ const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), set[CpuE
   {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
              cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-             cekAvx512dq, cekAvx512vl}]
+             cekAvx512dq, cekAvx512vl},
+  {},
+  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin},
+  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin, cekV, cekZicond,
+   cekZfa, cekZawrs}]
 
 func cpuExtensionKind*(name: string): CpuExtensionKind =
   ## The kind `name` names, or `cekNone` when it names none. The `findCPU`
