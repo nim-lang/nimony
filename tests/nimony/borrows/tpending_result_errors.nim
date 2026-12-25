@@ -41,3 +41,10 @@ owner()
 last()
 var g = @[Item(s: "a")]
 forwarded(g)
+
+proc itemsOf(o: Owner): var seq[Item] = o.items
+
+proc throughResult =
+  # `clearAll` writes through the result of `itemsOf`
+  var o = Owner(items: @[Item(s: "a")])
+  take(o.items[0], clearAll(itemsOf(o)))

@@ -630,6 +630,15 @@ proc locSteps(c: var FirContext; n: Cursor; follow: bool): seq[Cursor] =
 
 proc sameOrApart(c: var FirContext; a, b: Cursor): bool
 
+proc sameSelection(a, b: Cursor): bool =
+  ## Do the field selections `a` and `b` name the same field?
+  var x = a.childCursor
+  var y = b.childCursor
+  skip x # the value selected from
+  skip y
+  result = x.isSymbol and y.isSymbol and x.symId == y.symId or
+           x.isIntLit and y.isIntLit and x.intVal == y.intVal
+
 proc endsBranchOf(c: var FirContext; objType: Cursor; disc, field: SymId): bool
 
 proc selectorsDisjoint(c: var FirContext; a, b: Cursor): bool =
@@ -669,6 +678,20 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
       return true
   result = true
 
+proc withinOrApart(c: var FirContext; a, b: Cursor): bool =
+  ## Is the location `a` a part of `b`, `b` itself, or apart from it? Like
+  ## `s[i].x` and `s[j]`, whatever `i` and `j` are.
+  let x = locSteps(c, a, true)
+  let y = locSteps(c, b, true)
+  result = x.len >= y.len
+  var i = 0
+  while result and i < y.len:
+    if x[i].exprKind in {DotX, DdotX, TupatX} and x[i].exprKind == y[i].exprKind:
+      result = sameSelection(x[i], y[i])
+    elif not (isSelector(x[i]) and isSelector(y[i])):
+      result = sameOrApart(c, x[i], y[i])
+    inc i
+
 proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
   ## Is the location `n` read through a hoisted call's temp? Sinking it copies.
   result = false
@@ -700,14 +723,15 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
 proc noteStaleTemps(c: var FirContext; mut: Cursor; info: NifLineInfo) =
   ## `mut` is written while the temps in `lentTemps` wait for the call that
   ## reads them: `take(s[0], clearAll(s))`. One that lies in `mut` may refer to
-  ## freed storage from now on (`checkStaleTemp`). A location read through a temp
-  ## is left alone, like in `checkBorrowConflict`.
-  if c.p.lentTemps.len == 0 or not borrowMode(c, mut).isTracked or readsInlineTemp(c, mut): return
+  ## freed storage from now on (`checkStaleTemp`). A write to the location itself
+  ## or to a part of it leaves it where it is.
+  if c.p.lentTemps.len == 0 or not borrowMode(c, mut).isTracked: return
   let waiting = c.p.lentTemps
   for t in waiting:
     if t != c.p.boundTemp and t notin c.p.staleTemps:
       let init = c.p.inlineVars.getOrQuit(t)
-      if overlaps(c, mut, true, init, true): c.p.staleTemps[t] = info
+      if overlaps(c, mut, true, init, true) and not withinOrApart(c, mut, init):
+        c.p.staleTemps[t] = info
 
 proc checkStaleTemp(c: var FirContext; n: Cursor) =
   ## `n` is read through a pointer, or copied together with what it owns, by the
@@ -4876,8 +4900,7 @@ proc samePart(c: var FirContext; a, b: Cursor; nests: bool): bool =
       result = samePart(c, p, q, nests)
       skip p
       skip q
-      result = result and (p.isSymbol and q.isSymbol and p.symId == q.symId or
-                           p.isIntLit and q.isIntLit and p.intVal == q.intVal)
+      result = result and sameSelection(x, y)
     of ArratX, AtX, PatX, DerefX:
       result = samePart(c, p, q, nests)
     else:

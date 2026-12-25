@@ -3,3 +3,4 @@ tests/nimony/borrows/tpending_result_errors.nim(25, 25) Error: 's' is borrowed a
 tests/nimony/borrows/tpending_result_errors.nim(29, 25) Error: 'o' is borrowed and cannot be mutated [pass --verbose for the Final IR]
 tests/nimony/borrows/tpending_result_errors.nim(33, 31) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
 tests/nimony/borrows/tpending_result_errors.nim(36, 23) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tpending_result_errors.nim(50, 29) Error: 'o' is borrowed and cannot be mutated [pass --verbose for the Final IR]

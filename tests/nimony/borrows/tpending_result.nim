@@ -34,6 +34,17 @@ proc afterRead =
   take(s[0], 1)
   discard clearAll(s)
 
+proc longer(x: var string): int =
+  x.add "x"
+  result = x.len
+
+proc ownPart =
+  # a write to a part of what was selected leaves it where it is
+  var s = @[Item(s: "a"), Item(s: "b")]
+  take(s[0], longer(s[0].s))
+  take(s[0], longer(s[1].s))
+
+ownPart()
 other()
 earlier()
 ownWrite()
