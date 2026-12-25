@@ -2696,25 +2696,9 @@ pointer — but the proc can invalidate that pointer:
   ```
 
 Two `var T` results of the same routine for the same container are taken as
-elements next to each other, so `swap(s[i], s[j])` is fine. The compiler does not
-prove that `i` and `j` differ; it refuses `swap(s[i], s[i])`. If `T` can hold
-another `T`, like the node of a tree, the body of the routine decides: one that
-may return a node as well as a node below it, for example because it calls
-itself, is refused:
-
-  ```nim
-  type Node = object
-    name: string
-    kids: seq[Node]
-
-  proc find(n: Node; name: string): var Node =
-    for i in 0 ..< n.kids.len:
-      if n.kids[i].name == name: return n.kids[i]
-    result = find(n.kids[0], name)
-
-  swap(t.kids[0], t.kids[1])       # fine
-  swap(find(t, "a"), find(t, "b")) # Error: mutable argument aliases with mutable parameter
-  ```
+elements next to each other, so `swap(s[i], s[j])` is fine. A routine that may
+return a node of a tree as well as a node below it breaks this assumption; that
+is not detected.
 
 Disjoint fields of the same object are fine:
 

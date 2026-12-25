@@ -246,9 +246,6 @@ type
                                        # load before the module is written
     moduleTypes: Table[SymId, Cursor]  # `type`s declared in this module, which
                                        # `tryLoadSym` cannot load yet either
-    moduleRoutines: Table[SymId, Cursor] # routines declared in this module, for
-                                       # the same reason
-    resultPaths: Table[SymId, seq[string]] # see `resultPathsOf`
     moduleFuncs: HashSet[SymId]        # `func`s declared in this module, generic
                                        # instances included (see `collectAccessors`)
     steps: Table[SymId, StepInfo]      # routines that are just `x = x ± k`
@@ -628,7 +625,15 @@ proc locSteps(c: var FirContext; n: Cursor; follow: bool): seq[Cursor] =
   for i in 0 ..< result.len div 2:
     swap result[i], result[result.len-1-i]
 
-proc sameOrApart(c: var FirContext; a, b: Cursor): bool
+proc sameRoutine(a, b: Cursor): bool =
+  ## Are `a` and `b` results of one routine, like `s[i]` and `s[j]`? These are taken
+  ## for one location or two side by side. That is wrong for a search that may
+  ## return a node of a tree and its parent; it is not found.
+  result = false
+  if a.isTagLit and b.isTagLit and a.exprKind in CallKinds and b.exprKind in CallKinds:
+    let f = a.childCursor
+    let g = b.childCursor
+    result = f.isSymbol and g.isSymbol and f.symId == g.symId
 
 proc sameSelection(a, b: Cursor): bool =
   ## Do the field selections `a` and `b` name the same field?
@@ -673,7 +678,7 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
   for i in 0 ..< min(x.len, y.len):
     if isSelector(x[i]) and isSelector(y[i]):
       if selectorsDisjoint(c, x[i], y[i]): return false
-    elif not sameOrApart(c, x[i], y[i]):
+    elif not sameRoutine(x[i], y[i]):
       # what a routine returned may lie anywhere: `find(t).kids` in `t.root`
       return true
   result = true
@@ -689,7 +694,7 @@ proc withinOrApart(c: var FirContext; a, b: Cursor): bool =
     if x[i].exprKind in {DotX, DdotX, TupatX} and x[i].exprKind == y[i].exprKind:
       result = sameSelection(x[i], y[i])
     elif not (isSelector(x[i]) and isSelector(y[i])):
-      result = sameOrApart(c, x[i], y[i])
+      result = sameRoutine(x[i], y[i])
     inc i
 
 proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
@@ -2248,10 +2253,10 @@ proc collectAccessors(c: var FirContext; n: var Cursor) =
     if local.name.kind == SymbolDef and not cursorIsNil(local.val):
       c.moduleConsts[local.name.symId] = local.val
   if n.symKind in RoutineKinds:
-    let fname = sub(n)
-    if fname.kind == SymbolDef:
-      c.moduleRoutines[fname.symId] = n
-      if n.symKind == FuncY: c.moduleFuncs.incl fname.symId
+    if n.symKind == FuncY:
+      var fname = n
+      fname = sub(fname)
+      if fname.kind == SymbolDef: c.moduleFuncs.incl fname.symId
     var param = NoSymId
     var value = default(Cursor)
     var temps: seq[(SymId, Cursor)] = @[]
@@ -4666,220 +4671,10 @@ proc hoistedFrom(c: var FirContext; n: Cursor): Cursor =
       break
     inc guard
 
-proc holdsType(c: var FirContext; t, target: Cursor; owned, atPointer: bool;
-               seen: var HashSet[SymId]): bool
-
-proc partsHoldType(c: var FirContext; t, target: Cursor; owned, atPointer: bool;
-                   seen: var HashSet[SymId]): bool =
-  ## `holdsType` for what a value of type `t` is made of.
-  result = false
-  if t.isSymbol:
-    if seen.containsOrIncl(t.symId): return false
-    var decl = default(Cursor)
-    if c.moduleTypes.hasKey(t.symId):
-      decl = c.moduleTypes.getOrQuit(t.symId)
-    else:
-      let sym = tryLoadSym(t.symId)
-      if sym.status != LacksNothing or sym.decl.symKind != TypeY: return true
-      decl = sym.decl
-    let td = asTypeDecl(decl)
-    var hasDestroy = owned
-    var p = td.pragmas
-    if p.isTagLit:
-      p = sub(p)
-      while p.hasMore:
-        if p.isTagLit and p.cursorTagId == TagId(DestroyH): hasDestroy = true
-        skip p
-    result = holdsType(c, td.body, target, hasDestroy, atPointer, seen)
-  elif t.isTagLit:
-    case t.typeKind
-    of RefT:
-      result = holdsType(c, t.childCursor, target, false, true, seen)
-    of PtrT:
-      result = owned and holdsType(c, t.childCursor, target, owned, true, seen)
-    of ArrayT, UarrayT, DistinctT, SinkT, LentT, MutT, OutT:
-      result = holdsType(c, t.childCursor, target, owned, false, seen)
-    of TupleT:
-      var f = sub(t)
-      while f.hasMore and not result:
-        result = holdsType(c, getTupleFieldType(f), target, owned, false, seen)
-        skip f
-    of ObjectT:
-      var f = sub(t)
-      if f.kind != DotToken:
-        result = atPointer or holdsType(c, f, target, owned, false, seen)
-      skip f
-      while f.hasMore and not result:
-        result = partsHoldType(c, f, target, owned, false, seen)
-        skip f
-    else:
-      if isLocal(t.symKind):
-        result = holdsType(c, asLocal(t).typ, target, owned, false, seen)
-      elif t.substructureKind in {CaseU, OfU, ElseU, StmtsU}:
-        # a section of a variant object
-        var f = sub(t)
-        if t.substructureKind == OfU: skip f # the labels
-        while f.hasMore and not result:
-          result = partsHoldType(c, f, target, owned, false, seen)
-          skip f
-
-proc holdsType(c: var FirContext; t, target: Cursor; owned, atPointer: bool;
-               seen: var HashSet[SymId]): bool =
-  ## Can a value of type `t` hold one of type `target`, in its own storage or in
-  ## a heap block it owns? A `ptr` owns its block inside a type with a
-  ## `=destroy` (`owned`), like the buffer of a `seq`. `atPointer`: `t` is what a
-  ## pointer refers to, so it may be a derived object that holds more.
-  ## Conservative: a type that does not load can.
-  result = sameTrees(t, target) or
-    partsHoldType(c, t, target, owned, atPointer, seen)
-
-proc canNest(c: var FirContext; loc: Cursor): bool =
-  ## Can the location `loc` lie within another one of its type, like a node of a
-  ## tree within its parent?
-  let t = skipModifier(getType(c.typeCache, loc))
-  var seen = initHashSet[SymId]()
-  result = partsHoldType(c, t, t, false, false, seen)
-
-proc resultPathsOf(c: var FirContext; fnSym: SymId): seq[string]
-
-proc pathsTo(c: var FirContext; n: Cursor; param: SymId;
-             temps: Table[SymId, Cursor]; depth: int): seq[string] =
-  ## The selections that lead from the parameter `param` to the location `n`, one
-  ## string for each way a call on the path may go. An index is not told apart
-  ## from another. Empty if `n` is not such a location, or not understood.
-  result = @[]
-  if depth > 32: return
-  var step = ""
-  var inner = default(Cursor)
-  if n.isSymbol:
-    if n.symId == param: return @[""]
-    if not temps.hasKey(n.symId): return
-    inner = temps.getOrQuit(n.symId)
-  elif n.isTagLit:
-    inner = n.childCursor
-    case n.exprKind
-    of HaddrX, HderefX: discard "adds nothing"
-    of ConvKinds: skip inner # type
-    of BaseobjX:
-      skip inner # type
-      skip inner # intlit
-    of DotX, DdotX, TupatX:
-      var field = inner
-      skip field
-      if n.exprKind == DdotX: step = "^;"
-      if field.isSymbol: step.add pool.symString(field.symId)
-      elif field.isIntLit: step.add $field.intVal
-      else: return
-      step.add ';'
-    of ArratX, AtX: step = "[];"
-    of PatX: step = "^;[];"
-    of DerefX: step = "^;"
-    of CallKinds:
-      if not inner.isSymbol: return
-      let callee = inner.symId
-      skip inner
-      if not inner.hasMore: return
-      let own = resultPathsOf(c, callee)
-      if own.len == 0: return
-      for p in pathsTo(c, inner, param, temps, depth+1):
-        for q in own: result.add p & q
-      return
-    else: return
-  else: return
-  for p in pathsTo(c, inner, param, temps, depth+1): result.add p & step
-
-proc collectResults(n: Cursor; resultSym: var SymId; temps: var Table[SymId, Cursor];
-                    values: var seq[Cursor]) =
-  ## What the routine body `n` returns, and the temps these expressions may name.
-  if not n.isTagLit: return
-  if n.symKind == ResultY:
-    resultSym = sub(n).symId
-  elif n.stmtKind == AsgnS:
-    let dest = n.childCursor
-    if dest.isSymbol and dest.symId == resultSym:
-      var val = dest
-      skip val
-      values.add val
-  elif n.stmtKind == RetS:
-    let val = n.childCursor
-    if not (val.isSymbol and val.symId == resultSym): values.add val
-  else:
-    if n.symKind in {LetY, VarY, CursorY}:
-      let l = asLocal(n)
-      if hasPragma(l.pragmas, InlineP): temps[l.name.symId] = l.val
-    var r = sub(n)
-    while r.hasMore:
-      collectResults(r, resultSym, temps, values)
-      skip r
-
-proc resultPathsOf(c: var FirContext; fnSym: SymId): seq[string] =
-  ## The places within its first argument that a call to `fnSym` may return,
-  ## read off the body: `@["data;^;[];"]` for `seq.[]`. Empty if they are not
-  ## known, which includes a routine that calls itself and one that moves a
-  ## pointer along.
-  const MaxPaths = 32
-  if c.resultPaths.hasKey(fnSym): return c.resultPaths.getOrQuit(fnSym)
-  c.resultPaths[fnSym] = @[] # for a call to itself
-  result = @[]
-  var decl = default(Cursor)
-  if c.moduleRoutines.hasKey(fnSym):
-    decl = c.moduleRoutines.getOrQuit(fnSym)
-  else:
-    let s = tryLoadSym(fnSym)
-    if s.status != LacksNothing or not isRoutine(s.decl.symKind): return
-    decl = s.decl
-  if decl.symKind notin {ProcY, FuncY, ConverterY}: return
-  let r = asRoutine(decl, SkipInclBody)
-  if cursorIsNil(r.params) or not r.params.isParamsTag: return
-  var p = sub(r.params)
-  if not p.hasMore or cursorIsNil(r.body): return
-  let first = takeLocal(p, SkipFinalParRi)
-  if first.typ.typeKind == SinkT: return # may be assigned to
-  var resultSym = NoSymId
-  var temps = initTable[SymId, Cursor]()
-  var values: seq[Cursor] = @[]
-  collectResults r.body, resultSym, temps, values
-  for v in values:
-    let paths = pathsTo(c, v, first.name.symId, temps, 0)
-    if paths.len == 0: return @[]
-    for q in paths:
-      if q notin result: result.add q
-    if result.len > MaxPaths: return @[]
-  c.resultPaths[fnSym] = result
-
-proc resultsAreApart(c: var FirContext; fnSym: SymId): bool =
-  ## Do two calls of `fnSym` with the same first argument return the same place or
-  ## two that do not contain each other? `s[i]` does. A search that descends into
-  ## a tree may return a node and its parent.
-  let paths = resultPathsOf(c, fnSym)
-  result = paths.len > 0
-  for i in 0 ..< paths.len:
-    for j in 0 ..< paths.len:
-      if i != j and paths[j].startsWith(paths[i]): return false
-
-proc sameOrApart(c: var FirContext; a, b: Cursor): bool =
-  ## Are the locations `a` and `b`, reached from the same place, either one and
-  ## the same or without common storage? So it is for two values of one type that
-  ## cannot hold itself: `s[i]` and `s[j]`.
-  if not sameTrees(skipModifier(getType(c.typeCache, a)),
-                   skipModifier(getType(c.typeCache, b))):
-    result = false
-  elif not canNest(c, a):
-    result = true
-  elif a.isTagLit and b.isTagLit and a.exprKind in CallKinds and b.exprKind in CallKinds:
-    let f = a.childCursor
-    let g = b.childCursor
-    result = f.isSymbol and g.isSymbol and f.symId == g.symId and
-             resultsAreApart(c, f.symId)
-  else:
-    result = false
-
-proc samePart(c: var FirContext; a, b: Cursor; nests: bool): bool =
+proc samePart(c: var FirContext; a, b: Cursor): bool =
   ## Do `a` and `b` select the same part of a value, up to an index, like `s[i]`
   ## and `s[j]`? Then neither lies within the other, and a write to one leaves
-  ## the storage of the other in place: `swap(s[i], s[j])` is fine. `nests`: the
-  ## type of the location can hold itself, so it takes more than the name of a
-  ## routine to tell that two of its results are such parts.
+  ## the storage of the other in place: `swap(s[i], s[j])` is fine.
   let x = hoistedFrom(c, a)
   let y = hoistedFrom(c, b)
   if x.isSymbol or y.isSymbol:
@@ -4891,18 +4686,17 @@ proc samePart(c: var FirContext; a, b: Cursor; nests: bool): bool =
     var q = y.childCursor
     case x.exprKind
     of CallKinds:
-      result = p.isSymbol and q.isSymbol and p.symId == q.symId and
-               (not nests or resultsAreApart(c, p.symId))
+      result = p.isSymbol and q.isSymbol and p.symId == q.symId
       skip p # fn
       skip q
-      result = result and p.hasMore and q.hasMore and samePart(c, p, q, nests)
+      result = result and p.hasMore and q.hasMore and samePart(c, p, q)
     of DotX, DdotX, TupatX:
-      result = samePart(c, p, q, nests)
+      result = samePart(c, p, q)
       skip p
       skip q
       result = result and sameSelection(x, y)
     of ArratX, AtX, PatX, DerefX:
-      result = samePart(c, p, q, nests)
+      result = samePart(c, p, q)
     else:
       result = false
 
@@ -4942,7 +4736,7 @@ proc sameElement(c: var FirContext; a, b: Cursor): bool =
 proc nextToEachOther(c: var FirContext; a, b: Cursor): bool =
   ## Are the arguments `a` and `b` taken for two parts side by side, like
   ## `s[i]` and `s[j]`?
-  result = isResultTemp(c, a) and samePart(c, a, b, canNest(c, a)) and
+  result = isResultTemp(c, a) and samePart(c, a, b) and
            not sameElement(c, a, b)
 
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
