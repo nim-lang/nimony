@@ -1,0 +1,56 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :copyMemIns.0
+  (params
+   (param :d.0 .
+    (ptr
+     (u 64)))
+   (param :s.0 .
+    (u 64))
+   (param :n.0 .
+    (i 32))).
+  (pragmas
+   (intrinsic "copyMemIns"))
+  (stmts .))
+ (proc :copyBytes.0
+  (params
+   (param :v.0 .
+    (u 64))
+   (param :n.1 .
+    (i 32)))
+  (u 64).
+  (stmts
+   (var :src.0 .
+    (u 64)v.0)
+   (var :dst.0 .
+    (u 64)
+    (suf 1229782938247303441u "u64"))
+   (instr copyMemIns.0
+    (haddr dst.0)src.0 n.1)
+   (ret dst.0)))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :r.0 .
+    (u 64)
+    (call copyBytes.0
+     (suf 2459565876494606882u "u64")5))
+   (var :code.1 .
+    (i 32)1)
+   (if
+    (elif
+     (eq r.0
+      (suf 1229783011548078626u "u64"))
+     (stmts
+      (asgn code.1 42))))
+   (call exit.0 code.1))))

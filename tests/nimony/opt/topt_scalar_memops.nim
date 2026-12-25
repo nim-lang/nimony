@@ -60,6 +60,11 @@ func cmp8(a, b: uint8): int {.noinline.} =
 func cmpFloat(a, b: float): int {.noinline.} =
   result = sgn(cmpMemIns(a, b))
 
+func cmpNone(a, b: int; c, d: uint8; e, f: float): int {.noinline.} =
+  # No byte is compared, so all of them are equal.
+  result = sgn(cmpMemIns(a, b, 0)) + 10 * sgn(cmpMemIns(c, d, 0)) +
+           100 * sgn(cmpMemIns(e, f, 0))
+
 func inLoop(n: int): int {.noinline.} =
   result = 0
   var acc = 0
@@ -126,6 +131,7 @@ echo cmp32(0x01020304'u32, 0x04030201'u32), " ", cmp32(7, 7), " ", cmp32(0x100, 
 echo cmp16(1, 2), " ", cmp16(-1, 0), " ", cmp16(0x0100, 0x0001)
 echo cmp8(3, 200), " ", cmp8(200, 3), " ", cmp8(9, 9)
 echo cmpFloat(1.0, 2.0), " ", cmpFloat(2.0, 2.0), " ", cmpFloat(-0.0, 0.0)
+echo cmpNone(1, 0, 1, 0, 1.0, 0.0)
 echo inLoop(5)
 echo alsoAddrTaken(40)
 echo partial(0x1_0000_0007)

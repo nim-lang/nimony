@@ -894,8 +894,10 @@ proc genProctypeSig*(g: var CodeGen; c: var Cursor) =
                     # the same `(regs …)` form and for the same reason.
                     g.ab.tree ParamD:
                       g.ab.symDef g.paramName(pl.ord)
-                      g.ab.tree RegsD:
-                        for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
+                      if pl.onStack: g.ab.keyword SO
+                      else:
+                        g.ab.tree RegsD:
+                          for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
                       if pl.byRef:
                         g.ab.ptrType: g.genPointee(c)
                       else:
