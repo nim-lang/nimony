@@ -170,6 +170,10 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
   # decoding) line up across modules.
   let tags = createLengTagPool()
   var buf = parseFromFile(input, sharedTags = tags)
+  if arch notin ["riscv32", "rv32"] and extensions.len > 0:
+    for kind in extensions:
+      quit("arkham: --cpuExtension:" & $kind &
+           " is a known CPU extension but arkham has no lowering for it", QuitFailure)
   let code = case arch
              of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict)
              of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict)
@@ -207,16 +211,13 @@ proc main() =
       of "cpuextension":
         let kind = cpuExtensionKind(val.normalize)
         case kind
-        of cekZbb: extensions.incl kind
         of cekNone:
           if cpuPresetKind(val.normalize) != cpkNone:
             quit("arkham: unknown --cpuExtension:" & val &
                  " (did you mean --cpuPreset:" & val & "?)", QuitFailure)
           quit("arkham: unknown --cpuExtension:" & val &
                " (supported: " & cpuExtensionNames() & ")", QuitFailure)
-        else:
-          quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
-               "but arkham has no lowering for it", QuitFailure)
+        else: extensions.incl kind
       of "cpupreset":
         if cpuPresetKind(val.normalize) != cpkNone:
           quit("arkham: --cpuPreset:" & val & " is a known CPU preset " &
@@ -252,6 +253,9 @@ proc main() =
     facts.add cpu
   let archCpu = case arch
     of "riscv32", "rv32": cpuRiscV32
+    of "amd64", "x64", "x86_64", "win_x64", "windows_x64", "freebsd_x64",
+       "elf_x64", "efi_x64": cpuAmd64
+    of "arm64", "aarch64", "linux_arm64", "linux_aarch64": cpuArm64
     else: cpuNone
   for kind in extensions:
     if archCpu == cpuNone or kind notin CPU[archCpu].extensions:

@@ -133,9 +133,12 @@ const
 
   BridgeRegs* = IntBridgeRegs
 
-let
-  ## The RV32 machine description handed to the register allocator.
-  rv32Machine* = MachineDesc(
+proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
+  ## The RV32IMAFD machine description handed to the register allocator,
+  ## plus whatever caps the caller's extensions buy (`zbb` -> `Zbb`): the
+  ## capability changes only which instructions the emitter may select, and
+  ## `--cpuExtension:zbb` is the user's assertion that the core has it.
+  result = MachineDesc(
     arch: Rv32,
     intRetReg: IntRet,
     floatRetReg: FloatRet,
@@ -211,9 +214,10 @@ let
       #   rows are all-or-nothing. The C `__builtin_clz` path selects `clz`
       #   directly under Zbb, uses a SWAR fallback on the baseline, and splits
       #   a 64-bit operand itself.
-      # NOT `Zbb`: cpop and clz are also Zbb. They become legal only in the
-      #   opt-in variant below, never in the baseline RV32IMAFD model. The
-      #   baseline software clz sequence deliberately does not set this cap.
+      # NOT `Zbb`: cpop and clz are also Zbb. They become legal only when
+      #   the caller passes `cekZbb`, never in the baseline RV32IMAFD
+      #   model. The baseline software clz sequence deliberately does not
+      #   set this cap.
       # NOT `FloatConvert`: the precision convert is spelled `fcvt.s.d`, which is
       #   not the `(fcvt …)` row AArch64 uses. A tag for it is outstanding.
       # NOT `SimdVector`: the V extension is not baseline and would not share
@@ -233,13 +237,12 @@ let
     abiCalleeSaved: @IntCalleeSaved,
     intCallerSavedSet: {R1, R5, R6, R7, R10..R17, R28, R29, R30},
     convClobbersGpr: @ConvClobbersGpr)
-
-proc rv32MachineWith*(extensions: set[CpuExtensionKind]): MachineDesc =
-  ## The opt-in RV32 variant that also has Zbb. Everything else is the baseline
-  ## model above; the capability changes only which instructions the emitter may
-  ## select, and `--cpuExtension:zbb` is the user's assertion that the core has it.
-  result = rv32Machine
-  if cekZbb in extensions: result.caps.incl Zbb
+  for kind in extensions:
+    case kind
+    of cekZbb: result.caps.incl Zbb
+    else:
+      quit "arkham: --cpuExtension:" & $kind &
+        " is a known CPU extension but arkham has no lowering for it"
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —

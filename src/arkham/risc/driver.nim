@@ -353,7 +353,7 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   ## genuinely disagree about is a `TargetFeature` this model answers rather than
   ## a branch on which target is being emitted.
   setTargetWord Word32             # 4-byte pointers, 4-byte platform int
-  let md = machine_rv32.rv32MachineWith(extensions)
+  let md = machine_rv32.rv32Machine(extensions)
   var g = newCodeGen(buf, stressed(md),
                      machine_rv32.regName)      # `(x0)`..`(x30)`/`(sp)`
   g.entryExits = true              # bare metal: the entry cannot RETURN, because
