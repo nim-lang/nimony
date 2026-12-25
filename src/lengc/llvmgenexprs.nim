@@ -435,7 +435,7 @@ func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
       callRetType: rtype, callArgs: @[args[0], llIntTextC("0", c.prim.i1)])
     res
   template callUnary(iname: string; rtype: LLType): LLValue =
-    # `llvm.bswap` takes the value alone: no `is_zero_poison` flag
+    # `llvm.ctpop` and `llvm.bswap` take the value alone: no `is_zero_poison` flag
     let t = c.nextTemp()
     let res = llReg(t, rtype)
     c.emit LLInstr(kind: llCall, result: res,
@@ -464,7 +464,7 @@ func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
   of "__builtin_clz":
     result = callIntrinsic("llvm.ctlz.i32", c.prim.i32)
   of "__builtin_popcountll":
-    let r = callIntrinsic("llvm.ctpop.i64", c.prim.i64)
+    let r = callUnary("llvm.ctpop.i64", c.prim.i64)
     if isI32:
       let t = c.nextTemp(); let res = llReg(t, c.prim.i32)
       c.emit LLInstr(kind: llTrunc, result: res, castOp: "trunc", castSrc: r,
@@ -472,7 +472,7 @@ func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
       result = res
     else: result = r
   of "__builtin_popcount":
-    result = callIntrinsic("llvm.ctpop.i32", c.prim.i32)
+    result = callUnary("llvm.ctpop.i32", c.prim.i32)
   of "__builtin_bswap16":
     result = callUnary("llvm.bswap.i16", c.prim.i16)
   of "__builtin_bswap32":
@@ -499,7 +499,7 @@ func genGccBuiltinCall(c: var LLVMCode; externName: string; args: seq[LLValue];
     discard
 
 proc genInstrLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
-  # A portable row lowers exactly like the GCC builtin it stands for, and
+  # A builtin-backed row lowers exactly like the GCC builtin it stands for, and
   # `genGccBuiltinCall` already emits those: the `llvm.cttz`/`ctlz`/`ctpop`/
   # `bswap` call, the `i1 is_zero_poison` operand, and the i64→i32 truncation.
   # It is keyed on the builtin name, which is what `cBuiltinFor` returns, so
@@ -530,7 +530,25 @@ proc genInstrLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
       args.add a
 
     c.setLoc(start.info)
-    if op.isAtomic:
+    if op.isVolatile:
+      # A device register needs one access at the pointee’s width, never
+      # split into several accesses or widened to the size of the value.
+      let cell = pointeeType(c, getType(c.m, firstArg))
+      if cursorIsNil(cell): error c.m, "expected a volatile cell pointer: ", firstArg
+      let typ = genTypeLLVMReadOnly(c, cell)
+      if typ.kind != llPtr and (typ.kind != llInt or typ.intBits notin [8, 16, 32, 64] or
+                               typ.intBits > c.bits):
+        error c.m, "volatile access requires a single machine load or store: ", start
+      if op == VolatileLoadOp:
+        result = llReg(c.nextTemp(), typ)
+        c.emit LLInstr(kind: llLoad, result: result, loadPtr: args[0], loadVolatile: true)
+      else:
+        var value = firstArg
+        skip value
+        coerceInPlace(c, args[1], getType(c.m, value), cell)
+        c.emit LLInstr(kind: llStore, storeValue: args[1], storePtr: args[0], storeVolatile: true)
+        result = llNoneVal()
+    elif op.isAtomic:
       genAtomicCall(c, cBuiltinFor(op, bits), args, retType, result)
     elif op.isMemOp:
       # The same lowering as a call to the importc'd C function of that name. The
@@ -647,15 +665,20 @@ func wrapInt(x: uint64; bits: int; unsigned: bool): uint64 =
     if unsigned or ((x shr (bits - 1)) and 1'u64) == 0'u64: result = x and mask
     else: result = x or not mask
 
-func foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
-                  destTyp: LLType; destUnsigned: bool): LLValue =
-  ## The decimal integer constant `text` of a `srcBits` wide type, converted to
-  ## `destTyp` as `trunc`, `zext` or `sext` would convert it.
+func intLiteralBits(text: string): uint64 =
+  ## Canonical integer text as a 64-bit bit pattern, including negative values.
   let neg = text.len > 0 and text[0] == '-'
   var x = 0'u64
   for i in (if neg: 1 else: 0) ..< text.len:
     x = x * 10'u64 + uint64(ord(text[i]) - ord('0'))
   if neg: x = 0'u64 - x
+  result = x
+
+func foldIntConst(text: string; srcBits: int; srcUnsigned: bool;
+                  destTyp: LLType; destUnsigned: bool): LLValue =
+  ## The decimal integer constant `text` of a `srcBits` wide type, converted to
+  ## `destTyp` as `trunc`, `zext` or `sext` would convert it.
+  var x = intLiteralBits(text)
   x = wrapInt(wrapInt(x, srcBits, srcUnsigned), destTyp.intBits, destUnsigned)
   result = llIntTextC(if destUnsigned: $x else: $cast[int64](x), destTyp)
 
@@ -810,6 +833,25 @@ proc emitBaseGEP(c: var LLVMCode; objType: LLType; baseValue: LLValue;
       curBody = navigateToObjectBody(c.m, baseTypeCursor)
   nifBody = curBody
 
+func isAddressableExpr(n: Cursor): bool {.inline.} =
+  ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
+  ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
+  case n.exprKind
+  of NoExpr: result = n.kind == Symbol
+  of DerefC, AtC, PatC, DotC, ErrvC, OvfC, BaseobjC: result = true
+  else: result = false
+
+proc genAggregateBase(c: var LLVMCode; n: var Cursor; result: var LLValue) =
+  if isAddressableExpr(n):
+    genLvalueLLVM(c, n, result)
+  else:
+    # Evaluate an rvalue exactly once and give it an address for the GEP.
+    var val = LLValue()
+    genExprLLVM(c, n, val)
+    result = llReg(c.nextTemp(), c.prim.ptrT)
+    c.emitAlloca(result.regName, val.typ)
+    c.emitStore(val, result)
+
 proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var objType: Cursor
   var obj = LLValue()
@@ -817,7 +859,7 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var inhDepth = 0
   n.into:
     objType = getNominalType(c.m, n)
-    genLvalueLLVM(c, n, obj)
+    genAggregateBase(c, n, obj)
     fldSym = n.symId
     skip n
     # A `dot` only carries an inheritance depth when it has one. After the
@@ -843,14 +885,6 @@ proc genDotLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
       gepType = genTypeLLVMReadOnly(c, curType)
   result = genFieldPtrLLVM(c, curBody, fldSym, gepType, gepTarget).withType(c.prim.ptrT)
 
-func isAddressableExpr(n: Cursor): bool {.inline.} =
-  ## True iff `genLvalueLLVM` can take `n`'s address directly; false ⇒ it's a
-  ## pure rvalue (aconstr/oconstr/par/call) that must be materialised into a temp.
-  case n.exprKind
-  of NoExpr: result = n.kind == Symbol
-  of DerefC, AtC, PatC, DotC, ErrvC, OvfC, BaseobjC: result = true
-  else: result = false
-
 proc genIndexLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   ## C's integer promotion (`byte` 200 must not become -56).
   ## Other backends also do it, but integer promotion might be incorrect.
@@ -869,17 +903,7 @@ proc genAtLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   var idx = LLValue()
   n.into:
     arrType = getType(c.m, n)
-    if isAddressableExpr(n):
-      genLvalueLLVM(c, n, arr)
-    else:
-      # Rvalue base has no address (only an SSA value) — alloca + store to give
-      # it a home, then address that.
-      var val = LLValue(); genExprLLVM(c, n, val)
-      let typ = genTypeLLVMReadOnly(c, arrType)
-      let tmp = c.nextTemp()
-      c.emitAlloca(tmp, typ)
-      c.emitStore(val, llReg(tmp, c.prim.ptrT))
-      arr = llReg(tmp, c.prim.ptrT)
+    genAggregateBase(c, n, arr)
     genIndexLLVM(c, n, idx)
     while n.hasMore: skip n
   let arrTypeName = genTypeLLVMReadOnly(c, arrType)
@@ -1073,18 +1097,9 @@ proc genExprBodyLLVM(c: var LLVMCode; n: var Cursor; result: var LLValue) =
   of NilC:
     skip n
     result = llNull(c.prim.ptrT)
-  of InfC:
+  of InfC, NeginfC, NanC:
+    result = specialFloat(n.exprKind, c.prim.f64)
     skip n
-    result = LLValue(kind: llvFloat, floatText: "0x7FF0000000000000",
-        typ: c.prim.f64)
-  of NeginfC:
-    skip n
-    result = LLValue(kind: llvFloat, floatText: "0xFFF0000000000000",
-        typ: c.prim.f64)
-  of NanC:
-    skip n
-    result = LLValue(kind: llvFloat, floatText: "0x7FF8000000000000",
-        typ: c.prim.f64)
   of AddC: signedBinOp(c, n, "add", result)
   of SubC: signedBinOp(c, n, "sub", result)
   of MulC: signedBinOp(c, n, "mul", result)

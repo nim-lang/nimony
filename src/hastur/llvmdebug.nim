@@ -6,7 +6,8 @@
 ## (`hastur.mode = skip`) because the LLVM backend cannot build the full
 ## stdlib yet. A test with an `.output` sidecar is a run test instead: it
 ## must build with `nimony l` and print `.output`; a subdirectory's
-## `nimony.args` sets its flags.
+## `nimony.args` sets its flags. Each nonempty line in an optional `.ll.once`
+## sidecar must occur exactly once in the main module’s IR.
 
 import std / [syncio, os, osproc, strutils, times, algorithm]
 import context, counters, compile, builders
@@ -55,6 +56,17 @@ proc runOutputTest(c: var TestCounters; file, output, cacheArg: string) =
     let (runOutput, _) = execCmdEx(quoteShell(file.generatedExeFile(BackendDirLLVM)))
     if readFile(output).strip != runOutput.strip:
       failure c, file, readFile(output), runOutput
+      return
+    # Output cannot distinguish a volatile access from an ordinary one.
+    let checks = file.changeFileExt(".ll.once")
+    if fileExists(checks):
+      let ir = readFile(generatedFile(file, ".ll", BackendDirLLVM))
+      for pattern in readFile(checks).splitLines:
+        if pattern.len == 0: continue
+        let count = ir.count(pattern)
+        if count != 1:
+          failure c, file, "exactly one " & pattern, $count
+          break
 
 proc runGoldenTest(c: var TestCounters; file, cacheArg: string; overwrite: bool) =
   ## A debug-info golden: the debug metadata of the emitted `.ll` is compared
