@@ -1474,7 +1474,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # like the extensions themselves.
         for kind in CPU[cpuRiscV32].extensions:
           let ext = CpuExtensions[kind]
-          if ext.preset.len == 0 and c.config.isDefined(ext.name):
+          if c.config.isDefined(ext.name):
             b.addStrLit "--cpuExtension:" & ext.name
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham

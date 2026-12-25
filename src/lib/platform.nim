@@ -237,20 +237,26 @@ type
     cekNone, cekZbb, cekZfa, cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3,
     cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c,
     cekFma, cekLzcnt, cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-    cekAvx512dq, cekAvx512vl, cekX86_64v2, cekX86_64v3, cekX86_64v4
+    cekAvx512dq, cekAvx512vl
       ## `cekNone` is the not-found sentinel `cpuExtensionKind` answers for
       ## an unknown name, never a row of `CpuExtensions` (the `cpuNone`
       ## shape): a miss stays distinguishable from every real extension.
-      ## The `cekX86_64v*` kinds are psABI presets: naming one enables its
-      ## primitive members (see `preset` below) as well as itself.
-  CpuExtension* = tuple[name: string, preset: set[CpuExtensionKind]]
-    ## One target CPU extension beyond the baseline model, named by
-    ## `--cpuExtension:NAME` (both nimony and arkham). Which CPU may enable
-    ## it is stated on the CPU's own row (`TInfoCPU.extensions`); which
-    ## machine capabilities it buys is arkham's own table (`Capability` in
-    ## arkham/core/machinedesc.nim) and is NOT implied by a row here. A row
-    ## with an empty `preset` is a primitive: nimony projects it to a
-    ## `-d:<name>` define; presets define nothing.
+      ## Presets (psABI levels like `x86-64-v3`) are NOT kinds: they are
+      ## named bundles in `CpuPresets` below, expanded into member kinds
+      ## at parse time.
+  CpuExtension* = tuple[name: string]
+    ## One primitive target CPU extension beyond the baseline model, named
+    ## by `--cpuExtension:NAME` (both nimony and arkham). Which CPU may
+    ## enable it is stated on the CPU's own row (`TInfoCPU.extensions`);
+    ## which machine capabilities it buys is arkham's own table
+    ## (`Capability` in arkham/core/machinedesc.nim) and is NOT implied by
+    ## a row here. Every kind projects to a `-d:<name>` define.
+  CpuPreset* = tuple[name: string, cpu: TSystemCPU,
+                     members: set[CpuExtensionKind], level: int]
+    ## A named bundle of extensions (a psABI level): naming it at parse
+    ## time enables every member kind. Not a kind itself - presets never
+    ## enter `set[CpuExtensionKind]`; the names the user gave are kept in
+    ## `NifConfig.cpuPresets` for validation and level derivation.
   TInfoCPU* = tuple[name: string, intSize: int, endian: Endianness,
                     floatSize, bit: int, extensions: set[CpuExtensionKind]]
 
@@ -267,7 +273,7 @@ const
     (name: "vm", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}),
     (name: "hppa", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}),
     (name: "ia64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}),
-    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt, cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd, cekAvx512dq, cekAvx512vl, cekX86_64v2, cekX86_64v3, cekX86_64v4}), # a.k.a. x86_64, covers both amd and intel
+    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt, cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd, cekAvx512dq, cekAvx512vl}), # a.k.a. x86_64, covers both amd and intel
     (name: "mips", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}),
     (name: "mipsel", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}),
     # `arm32`, not `arm`: alongside `arm64` the bare word never says which it is,
@@ -292,58 +298,61 @@ const
     (name: "loongarch64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {})]
 
 const CpuExtensions*: array[succ(low(CpuExtensionKind))..high(CpuExtensionKind), CpuExtension] = [
-  (name: "zbb", preset: {}),
-  (name: "zfa", preset: {}),
-  (name: "cmpxchg16b", preset: {}),
-  (name: "sahf", preset: {}),
-  (name: "popcnt", preset: {}),
-  (name: "sse3", preset: {}),
-  (name: "ssse3", preset: {}),
-  (name: "sse41", preset: {}),
-  (name: "sse42", preset: {}),
-  (name: "avx", preset: {}),
-  (name: "avx2", preset: {}),
-  (name: "bmi1", preset: {}),
-  (name: "bmi2", preset: {}),
-  (name: "f16c", preset: {}),
-  (name: "fma", preset: {}),
-  (name: "lzcnt", preset: {}),
-  (name: "movbe", preset: {}),
-  (name: "osxsave", preset: {}),
-  (name: "avx512f", preset: {}),
-  (name: "avx512bw", preset: {}),
-  (name: "avx512cd", preset: {}),
-  (name: "avx512dq", preset: {}),
-  (name: "avx512vl", preset: {}),
-  (name: "x86-64-v2", preset: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42}),
-  (name: "x86-64-v3", preset: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
+  (name: "zbb"),
+  (name: "zfa"),
+  (name: "cmpxchg16b"),
+  (name: "sahf"),
+  (name: "popcnt"),
+  (name: "sse3"),
+  (name: "ssse3"),
+  (name: "sse41"),
+  (name: "sse42"),
+  (name: "avx"),
+  (name: "avx2"),
+  (name: "bmi1"),
+  (name: "bmi2"),
+  (name: "f16c"),
+  (name: "fma"),
+  (name: "lzcnt"),
+  (name: "movbe"),
+  (name: "osxsave"),
+  (name: "avx512f"),
+  (name: "avx512bw"),
+  (name: "avx512cd"),
+  (name: "avx512dq"),
+  (name: "avx512vl")]
+
+const CpuPresets*: array[3, CpuPreset] = [
+  (name: "x86-64-v2", cpu: cpuAmd64, members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42}, level: 2),
+  (name: "x86-64-v3", cpu: cpuAmd64, members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
-             cekMovbe, cekOsxsave}),
-  (name: "x86-64-v4", preset: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
+             cekMovbe, cekOsxsave}, level: 3),
+  (name: "x86-64-v4", cpu: cpuAmd64, members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
              cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-             cekAvx512dq, cekAvx512vl})]
+             cekAvx512dq, cekAvx512vl}, level: 4)]
+
+func findCpuPreset*(name: string; res: var CpuPreset): bool =
+  ## `true` and sets `res` when `name` names a known preset. The `findCPU`
+  ## shape; `x86v3` is kept as the v3 preset's pre-preset spelling.
+  if cmpIgnoreStyle(name, "x86v3") == 0:
+    res = CpuPresets[1]
+    return true
+  for preset in CpuPresets:
+    if cmpIgnoreStyle(name, preset.name) == 0:
+      res = preset
+      return true
+  result = false
 
 func cpuExtensionKind*(name: string): CpuExtensionKind =
   ## The kind `name` names, or `cekNone` when it names none. The `findCPU`
   ## question without the out-parameter: the kind IS the identity (callers
   ## thread `set[CpuExtensionKind]`), and the row is
-  ## `CpuExtensions[kind]` for whoever needs the data. `x86v3` is kept as
-  ## the v3 preset's pre-preset spelling.
-  if cmpIgnoreStyle(name, "x86v3") == 0: return cekX86_64v3
+  ## `CpuExtensions[kind]` for whoever needs the data.
   for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
     if cmpIgnoreStyle(name, CpuExtensions[kind].name) == 0:
       return kind
   result = cekNone
-
-func expandCpuExtensions*(kinds: var set[CpuExtensionKind]) =
-  ## Incl every preset's members in place. Presets are flat over
-  ## primitives today, so one pass over a snapshot suffices; a preset
-  ## member that is itself a preset would need another pass here.
-  let given = kinds
-  for kind in given:
-    for member in CpuExtensions[kind].preset:
-      kinds.incl member
 
 func cpuExtensionNames*(): string =
   ## Every user-spellable extension name, comma-joined for error messages.
@@ -351,6 +360,9 @@ func cpuExtensionNames*(): string =
   for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
     if result.len > 0: result.add ", "
     result.add CpuExtensions[kind].name
+  for preset in CpuPresets:
+    result.add ", "
+    result.add preset.name
 
 func findOS*(name: string; res: var TSystemOS): bool =
   ## `true` and sets `res` when `name` is an OS this compiler knows.

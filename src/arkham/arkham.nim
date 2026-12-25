@@ -206,12 +206,12 @@ proc main() =
         case kind
         of cekZbb: extensions.incl kind
         of cekNone:
-          var supported = ""
-          for known in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
-            if supported.len > 0: supported.add ", "
-            supported.add CpuExtensions[known].name
+          var preset: CpuPreset = (name: "", cpu: cpuNone, members: {}, level: 0)
+          if findCpuPreset(val.normalize, preset):
+            quit("arkham: --cpuExtension:" & val & " is a known CPU preset " &
+                 "but arkham has no lowering for it", QuitFailure)
           quit("arkham: unknown --cpuExtension:" & val &
-               " (supported: " & supported & ")", QuitFailure)
+               " (supported: " & cpuExtensionNames() & ")", QuitFailure)
         else:
           quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
                "but arkham has no lowering for it", QuitFailure)
