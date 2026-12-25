@@ -928,6 +928,17 @@ proc deep() {.noinline.} =
   x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
   x.stop
 
+proc tCalledTwice() =
+  # The second call of `f` still needs the register that the first one named.
+  proc src(v: string): string =
+    program("echo \"" & v & " \", twice(add1), \" \", n", """
+proc add1(a: int): int = a + 1
+proc twice(f: proc (a: int): int): int = f(f(1))
+""")
+  let x = start("calledtwice", src("v1"), "--opt:none")
+  x.expect(src("v2"), 0, "v2 3 ")
+  x.stop
+
 proc tEnums() =
   proc mode(values: string): string = "type Mode = enum " & values & "\n"
   const decl = "var mode = walk\n"
@@ -1498,6 +1509,7 @@ tFarPointers()
 tUnreadable()
 tSelfPointer()
 tDeadStack()
+tCalledTwice()
 tEnums()
 tWaiting()
 tSignature()

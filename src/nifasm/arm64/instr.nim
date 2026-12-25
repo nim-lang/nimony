@@ -430,15 +430,17 @@ proc genKillA64(n: var Cursor; ctx: var GenContext) =
     else:
       let reg = tagToRegisterA64(sym.reg, n)
       ctx.a64RegBindings.del(reg)
-      if ctx.live.enabled and reg in {arm64.X19 .. arm64.X28}:
+      if ctx.live.enabled and sym.ownsReg and reg in {arm64.X19 .. arm64.X28}:
         # The callees keep this register. An address left in it would look to
         # `nifexec` like one that is still in use, for as long as this proc runs.
+        # Only the end of a variable is the end of its value: `f(f(1))` calls
+        # `f` by a name that it binds to the register of `f` twice.
         arm64.emitMovImm(ctx.buf.data, reg, 0'u16)
   ctx.scope.undefine(sym.name)
   inc n
 
 proc bindRegA64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
-                reg: arm64.Register) =
+                reg: arm64.Register; ownsReg = false) =
   ## Bind physical register `reg` to the typed name `name`, *killing its prior tenant
   ## first* (the previous binding's name is undefined, so a later use of a value
   ## wrongly left in that register becomes an "Unknown symbol" error rather than a
@@ -448,7 +450,7 @@ proc bindRegA64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
     ctx.scope.undefine(ctx.symIdOf(ctx.a64RegBindings.getOrQuit(reg)))
     ctx.a64RegBindings.del(reg)
   ctx.clobberedA64.excl(reg)   # a fresh binding abandons a prior call's clobber (see bindRegX64)
-  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ)
+  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ, ownsReg: ownsReg)
   sym.reg = regTag
   ctx.a64RegBindings[reg] = name
   ctx.scope.define(sym)
@@ -674,7 +676,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
       # a `(var …)` starts a NEW variable's life in the register, so whatever an
       # earlier call destroyed there is not this variable's value). This used to
       # REJECT a still-bound register ("kill it first"); see `genInstX64`.
-      bindRegA64(ctx, name, baseTyp, reg, tagToRegisterA64(reg, n))
+      bindRegA64(ctx, name, baseTyp, reg, tagToRegisterA64(reg, n), ownsReg = true)
       return
     let sym = Symbol(name: ctx.symIdOf(name), kind: skVar)
     sym.typ = Type(kind: StackOffT, offType: baseTyp)

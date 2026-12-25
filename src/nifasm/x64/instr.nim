@@ -642,7 +642,7 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
     else:
       let reg = tagToRegister(sym.reg, n)
       ctx.regBindings.del(reg)
-      if ctx.live.enabled and reg in {x86.RBX, x86.R12, x86.R13, x86.R14, x86.R15}:
+      if ctx.live.enabled and sym.ownsReg and reg in {x86.RBX, x86.R12, x86.R13, x86.R14, x86.R15}:
         # See `genKillA64`. A `mov` leaves the flags alone.
         x86.emitMovImmToReg32(ctx.buf.data, reg, 0)
 
@@ -652,7 +652,7 @@ proc genKillX64(n: var Cursor; ctx: var GenContext) =
   inc n
 
 proc bindRegX64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
-                reg: x86.Register) =
+                reg: x86.Register; ownsReg = false) =
   ## Bind physical register `reg` to the typed name `name`, *killing its prior
   ## tenant first*: the previous binding's name is undefined, so a later use of a
   ## value wrongly left in that register becomes an "Unknown variable" error rather
@@ -666,7 +666,7 @@ proc bindRegX64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
   # clobbered status no longer applies (it would otherwise reject a scratch temp that
   # happens to reuse a caller-saved register clobbered by an earlier call).
   ctx.clobbered.excl(reg)
-  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ)
+  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ, ownsReg: ownsReg)
   sym.reg = regTag
   ctx.regBindings[reg] = name
   ctx.scope.define(sym)
@@ -931,7 +931,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       # still-bound register ("kill it first"), and the asymmetry cost twice: every
       # producer had to emit a `(kill …)` it could decide nothing useful about, and
       # a float local spelled itself `rebind` purely to escape the check.
-      bindRegX64(ctx, name, baseTyp, reg, tagToRegister(reg, n))
+      bindRegX64(ctx, name, baseTyp, reg, tagToRegister(reg, n), ownsReg = true)
       return
     let sym = Symbol(name: ctx.symIdOf(name), kind: skVar)
     sym.typ = Type(kind: StackOffT, offType: baseTyp)
