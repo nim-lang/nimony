@@ -3936,9 +3936,11 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.binImm(ShlX64, res.r, 65 - fbits)
       g.nonZeroTo01(res.r)
     else:
-      g.fcvtF2I(res.r, f, fbits)
-      if not isPtrType(tc):
-        let targetW = intTypeWidth(tc)
+      let targetW = if isPtrType(tc): 64 else: intTypeWidth(tc)
+      if targetW == 64 and not isPtrType(tc) and not isSignedType(tc):
+        g.fcvtF2U(res.r, f, fbits)
+      else:
+        g.fcvtF2I(res.r, f, fbits)
         if targetW < 64: g.extendTo(res.r, targetW, signed = isSignedType(tc))
     g.freeFOperand(fv, f)
     dest = res
