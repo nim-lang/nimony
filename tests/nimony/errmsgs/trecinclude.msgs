@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/deps/mrecinclude_b.nim(1, 1) Error: recursive include: tests/nimony/errmsgs/deps/mrecinclude_a.nim -> tests/nimony/errmsgs/deps/mrecinclude_b.nim -> tests/nimony/errmsgs/deps/mrecinclude_a.nim
