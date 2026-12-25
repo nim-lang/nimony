@@ -366,6 +366,46 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
             at = till
     at = regionEnd
 
+proc wherePointers*(c: Child; ranges: openArray[(uint64, uint64)]): string =
+  ## For the search of a failure on the CI runners: where the words are that point into
+  ## `ranges`, and what kind of memory that is. Also what `writableMemory` leaves out.
+  let stacks = stackPointers(c)
+  result = "\n  stack pointers:"
+  for sp in stacks: result.add " 0x" & toHex(sp)
+  var hits = 0
+  var at = 0'u64
+  while hits < 12:
+    var size = 0'u64
+    var info {.noinit.}: array[16, cint]
+    var infoLen = 9.cuint
+    var obj: Port = 0
+    if mach_vm_region(c.task, at, size, VmRegionExtendedInfo, addr info[0], infoLen, obj) != 0: break
+    let regionEnd = at + size
+    if (info[0] and VmProtWrite) != 0:
+      var used: seq[bool] = @[]
+      var first = at
+      while first < regionEnd and hits < 12:
+        let pages = int(min(regionEnd - first, 0x400_0000'u64) div PageSize)
+        if pages == 0: break
+        used = touched(c, first, pages)
+        for i in 0 ..< pages:
+          if not used[i]: continue
+          var words = newSeq[uint64](int(PageSize) div 8)
+          var got = 0'u64
+          let page = first + uint64(i) * PageSize
+          if mach_vm_read_overwrite(c.task, page, PageSize, addr words[0], got) != 0: continue
+          for k, w in words:
+            for (low, high) in ranges:
+              if w >= low and w < high and hits < 12:
+                inc hits
+                result.add "\n  at 0x" & toHex(page + uint64(8*k)) & " value 0x" & toHex(w) &
+                  " region 0x" & toHex(at) & "..0x" & toHex(regionEnd) & " protection " & $info[0] &
+                  " tag " & $info[1] & " external " & $((info[7] shr 16) and 0xFF) &
+                  " share " & $((info[7] shr 24) and 0xFF)
+        first += uint64(pages) * PageSize
+    at = regionEnd
+  result.add "\n  " & $hits & " found"
+
 proc instr(x: uint32): array[4, byte] =
   for i in 0 ..< 4: result[i] = byte((x shr (8 * i)) and 0xFF)
 

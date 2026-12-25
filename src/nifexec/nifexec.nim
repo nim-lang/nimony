@@ -157,7 +157,12 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): str
     if o.why.len == 0:
       paused = paused + (getMonoTime() - stopped)
       return ""
-    if o.lasting: lasting = o.why
+    if o.lasting:
+      lasting = o.why
+      when defined(macosx):
+        var ranges: seq[(uint64, uint64)] = @[]
+        for m in p.moves: ranges.add (m.old, m.old + uint64(m.size))
+        lasting.add wherePointers(c, ranges)
     reasons.inc o.why
     result = if lasting.len > 0: lasting else: reasons.largest.key
     resumeAll c
