@@ -1,0 +1,29 @@
+(.nif27)
+(stmts
+ (proc :exit.0 (params (param :code.0 . (i 32))) . (pragmas (importc "exit")) (stmts .))
+ (proc :check.0
+  (params
+   (param :p.0 . (ptr (i 32)))
+   (param :q.0 . (ptr (i 32)))
+   (param :a.0 . (i 64)) (param :b.0 . (i 64))
+   (param :c.0 . (i 64)) (param :d.0 . (i 64))
+   (param :e.0 . (i 64)) (param :f.0 . (i 64))
+   (param :g.0 . (i 64)) (param :h.0 . (i 64))
+   (param :j.0 . (i 64)))
+  (i 64) .
+  (stmts
+   (var :k.0 . (i 64) (add (i 64) j.0 1))
+   (if (elif (eq (addr (pat p.0 k.0)) q.0)
+        (stmts
+         (ret (add (i 64)
+          (add (i 64) (add (i 64) a.0 b.0) (add (i 64) c.0 d.0))
+          (add (i 64) (add (i 64) e.0 f.0) (add (i 64) g.0 h.0)))))))
+   (ret -1)))
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
+  (stmts
+   (var :buf.0 . (array (i 32) 4) .)
+   (if (elif (neq (call check.0 (addr (at buf.0 0)) (addr (at buf.0 2)) 1 2 3 4 5 6 7 8 1) 36)
+        (stmts (call exit.0 1))))
+   (if (elif (neq (call check.0 (addr (at buf.0 0)) (addr (at buf.0 2)) 1 2 3 4 5 6 7 8 2) -1)
+        (stmts (call exit.0 2))))
+   (call exit.0 0))))
