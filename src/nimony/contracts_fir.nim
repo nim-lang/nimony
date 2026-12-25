@@ -4413,6 +4413,9 @@ proc analyseArrAt(c: var FirContext; pc: var Cursor; call: var CallContext) =
   ## inlining.
   let nodePos = cursorToPosition(c.root, pc)
   pc.into:
+    # The array may have been hoisted, and the index may write what it lies in:
+    # `s[0][clear(s)]` for a `seq` of arrays.
+    checkStaleTemp c, pc
     traverseExpr c, pc, call            # the array operand
     let idx = pc
     traverseExpr c, pc, call            # the index
