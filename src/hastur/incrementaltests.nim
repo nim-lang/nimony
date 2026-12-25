@@ -366,6 +366,17 @@ proc incrementalTests*() =
         expect cBefore.len == 1 and cBefore[0][1] == before[0][1],
                "backend-switch: the native build rewrote the C backend's main .x.nif"
 
+    when defined(amd64):
+      # Dropping x86v3 must undo both -march and AVX2 vectorization (#3628).
+      # Compile only: the host may lack AVX2.
+      for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
+        let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
+                  cache.quoteShell & " "
+        discard run(backend & "-x86v3", cmd & "--cpuExtension:x86v3 " & src.quoteShell)
+        let r = run(backend & "-baseline", cmd & src.quoteShell)
+        expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
+               backend & "-baseline: expected only the backend to re-run " & tool
+
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`
   # folds (nim-lang/nimony#1378). Nothing in the module's own inputs changes

@@ -1514,10 +1514,9 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         b.addStrLit "--cpu:" & cpuName
         b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
-          # the 128-bit loop vectorizer: emits (instr ...) rows only the native
-          # back ends lower — AArch64 via AdvSIMD, x86-64 via SSE2 — so it stays
-          # target-gated. (The flag is part of the command line, so nifmake's
-          # cache key separates vectorized .oc.nif files from C-backend ones.)
+          # Only the native back ends lower the vectorizer's (instr ...) rows:
+          # AdvSIMD on AArch64, SSE2 or AVX2 on x86-64. Both x86 variants share
+          # a backend directory, so addBackendKey records the x86 level.
           # Spelled with a plain local rather than an `if` expression: nimony
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
@@ -2393,6 +2392,8 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
   b.withTree "backend":
     b.withTree "opt":
       b.addStrLit $c.config.optLevel
+    b.withTree "x86level":
+      b.addIntLit c.config.x86Level
     b.withTree "cc":
       b.addStrLit c.config.cc
     b.withTree "linker":
