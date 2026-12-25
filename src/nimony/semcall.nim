@@ -205,19 +205,18 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
   let s = fetchSym(c, fnId)
   let res = declToCursor(c, dest, s)
   if res.status == LacksNothing:
-    # `cursorTailAt`: for a zero-arg call (or a vararg position past the
-    # last arg) these positions sit right after the sealed call's last
-    # token — its physical close is elided under `-d:virtualParRi`.
+    # `cursorTailAt`: for a zero-arg call this position sits right after the
+    # sealed call's last token — its physical close is elided under
+    # `-d:virtualParRi`.
     var callHead = readonlyCursorAt(dest, beforeCall)
     let callInfo = callHead.info
     var pastFn = childCursor(callHead)
     skip pastFn # past the callee; the rebuilt args (if any) follow
     let argsPos = beforeCall + cursorToPosition(callHead, pastFn)
     var args = cursorTailAt(dest, argsPos)
-    var firstVarargMatch = cursorTailAt(dest, argsPos + m.firstVarargPosition)
     var pluginErr = ""
-    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
-                                 addr m.inferred, callInfo, pluginErr)
+    let outcome = expandTemplate(c, expandedInto, res.decl, args, m.varargsCount,
+                                 m.bundledVarargs, addr m.inferred, callInfo, pluginErr)
     # Release the rc refs the cursor constructors bumped on `dest`, so the
     # subsequent `shrink dest` + body re-sem can mutate `dest` without
     # forcing the COW slow path (a full copy of the entire module buffer).
@@ -231,7 +230,6 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     # template expansion copy the module buffer anyway; `expectUnique` did not
     # catch it because it only asserts under `-d:debug`.
     endRead args
-    endRead firstVarargMatch
     endRead pastFn
     endRead callHead
     if outcome == PluginDeferred:
@@ -725,11 +723,6 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     dest.add m.args
   else:
     # no terminator token: `beginRead`'s cursor is bounded by the buffer
-    var f = m.fn.typ
-    if f.typeKind in RoutineTypes:
-      skipToParams f
-    assert f.substructureKind == ParamsU
-    f = sub(f) # bound the param walk
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
@@ -738,7 +731,7 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
         c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
         inc arg
       elif m.insertedParam and arg.isDotToken:
-        let param = asLocal(f)
+        let param = asLocal(m.filled[i].decl)
         assert not param.val.isDotToken
         var defaultValueBuf = createTokenBuf(30)
         var defaultValue = Item(n: param.val, typ: c.types.autoType)
@@ -834,13 +827,14 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
                 let conv = FnCandidate(kind: routine.kind, sym: sym, typ: routine.params)
                 # the instantiated parameter type binds what the argument
                 # leaves open, as in `tryConverterMatch` (#3461):
-                let paramType = instantiateType(c, asLocal(f).typ, m.inferred)
+                let paramType = instantiateType(c, asLocal(m.filled[i].decl).typ, m.inferred)
                 var convMatch = createMatch(addr c, paramType)
-                if i >= origArgs.len:
-                  bug "addArgsInstConverters: i=" & $i & " origArgs.len=" & $origArgs.len &
+                let orig = m.filled[i].arg
+                if orig >= origArgs.len:
+                  bug "addArgsInstConverters: arg=" & $orig & " origArgs.len=" & $origArgs.len &
                     " at " & arg.info.infoToStr
-                sigmatch convMatch, conv, [CallArg(n: arg, typ: origArgs[i].typ)], emptyNode(c)
-                # ^ could also use origArgs[i] directly but commonType would have to keep the expression alive
+                sigmatch convMatch, conv, [CallArg(n: arg, typ: origArgs[orig].typ)], emptyNode(c)
+                # ^ could also use origArgs[orig] directly but commonType would have to keep the expression alive
                 assert not convMatch.err
                 buildTypeArgs(convMatch)
                 if convMatch.err:
@@ -873,9 +867,8 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
         arg = item.n
       else:
         takeTree dest, arg
-      skip f # should not be parri
       inc i
-    assert not f.hasMore
+    assert i == m.filled.len
 
 proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, arg: CallArg): bool =
   ## looks for a converter from `arg` to `f`, returns `true` if found and

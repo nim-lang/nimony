@@ -27,7 +27,17 @@ type
     formalParams, typevars: Table[SymId, Cursor]
     firstVarargMatch: Cursor
     varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
+    slotArray: Cursor ## one `openArray` fills the slot: `unpack()` loops over it
+    slotParam: SymId ## a `varargs[untyped]` or `varargs[typed]` parameter that
+                     ## stands for no argument or for several ones
     inferred: ptr Table[SymId, Cursor]
+
+func isArgList(n: Cursor): bool =
+  ## Each child of `n` (but the callee of a call) is one item of a list, so a
+  ## `varargs[untyped]` parameter in it stands for all its arguments.
+  n.stmtKind in {StmtsS} + CallKindsS or
+    n.exprKind in {BracketX, CurlyX, TupX, AtX} + CallKinds or
+    n.substructureKind == RangesU
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
                         e: var ExpansionContext; body: Cursor;
@@ -54,6 +64,9 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
     let arg = e.formalParams.getOrDefault(s)
     if arg != default(Cursor):
       dest.addSubtree arg
+    elif s == e.slotParam:
+      c.buildErr dest, body.info, "'" & pool.symBasename(s) & "' stands for " &
+        $e.varargsCount & " arguments here, but one expression is needed"
     else:
       let nv = e.newVars.getOrDefault(s)
       if nv != SymId(0):
@@ -87,7 +100,12 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       inc fv
       inc fv
       let vid = fv.symId
-      if e.varargsCount > 0 and not arg.isDotToken:
+      if not cursorIsNil(e.slotArray):
+        dest.buildTree ForS, body.info:
+          dest.addSubtree e.slotArray
+          expandTemplateImpl c, dest, e, forStmt.vars, false
+          expandTemplateImpl c, dest, e, forStmt.body, false
+      elif e.varargsCount > 0 and not arg.isDotToken:
         # every copy of the body declares its locals afresh
         let outerVars = e.newVars
         for _ in 0 ..< e.varargsCount:
@@ -133,12 +151,16 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       # In the body's own tree it has to stay: that check needs *a* type for
       # `n` or every use of it fails. Only what is emitted here is real code.
       let localy = body.stmtKind in LocalDecls
+      let argList = e.slotParam != NoSymId and isArgList(body)
       var child = 0
       var first = true
       body.into:
         while body.hasMore:
           if localy and child == LocalTypePos and body.typeKind == UntypedT:
             dest.addDotToken(body.info)
+          elif argList and body.isSymbol and body.symId == e.slotParam:
+            var arg = e.firstVarargMatch
+            for _ in 0 ..< e.varargsCount: dest.takeTree arg
           else:
             expandTemplateImpl c, dest, e, body,
                                atToplevel and (listy or (first and body.kind == SymbolDef))
@@ -593,8 +615,8 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   result = tryLoadSym(symId)
 
 proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
-                     templateDecl, args, firstVarargMatch: Cursor; varargsCount: int;
-                     inferred: ptr Table[SymId, Cursor];
+                     templateDecl, args: Cursor; varargsCount: int;
+                     bundledVarargs: bool; inferred: ptr Table[SymId, Cursor];
                      info: NifLineInfo; errMsg: var string): PluginOutcome =
   var templ = asRoutine(templateDecl, SkipInclBody)
 
@@ -605,26 +627,42 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
   var e = ExpansionContext(
     newVars: initTable[SymId, SymId](),
     formalParams: initTable[SymId, Cursor](),
-    firstVarargMatch: firstVarargMatch,
     varargsCount: varargsCount,
     inferred: inferred)
 
+  var slot = createTokenBuf(16)
   var a = args
   var f = templ.params
   if not f.isDotToken:
     assert f.isParamsTag
     f.into ParamsU:
-      while f.hasMore and a.hasMore:
-        var param = f
-        inc param
-        assert param.isSymbolDef
-        e.formalParams[param.symId] = a
-        if asLocal(f).typ.typeKind == VarargsT:
-          for _ in 0 ..< varargsCount: skip a # the slot's arguments
+      while f.hasMore:
+        let param = asLocal(f)
+        let name = param.name.symId
+        if param.typ.typeKind != VarargsT:
+          if a.hasMore:
+            e.formalParams[name] = a
+            skip a
         else:
-          skip a
+          e.firstVarargMatch = a
+          let elem = sub(param.typ)
+          if not elem.hasMore:
+            discard "`{.varargs.}`: only `unpack()` reaches the arguments"
+          elif elem.typeKind in {UntypedT, TypedT}:
+            if varargsCount == 1: e.formalParams[name] = a
+            else: e.slotParam = name
+          elif bundledVarargs:
+            e.formalParams[name] = a
+            e.slotArray = a
+          else:
+            var elemType = createTokenBuf(8)
+            expandTemplateImpl c, elemType, e, elem, atToplevel = false
+            addOpenArrayBundle slot, toOpenArraySym(), cursorAt(elemType, 0),
+                               indexRangeType(c, varargsCount, info),
+                               e.firstVarargMatch, varargsCount, info
+            e.formalParams[name] = cursorAt(slot, 0)
+          for _ in 0 ..< varargsCount: skip a # the slot's arguments
         skip f
-      while f.hasMore: skip f  # mop-up if a ran out first
 
   if templ.body.isDotToken:
     c.buildErr dest, info, "cannot expand template from prototype; possibly a recursive template call"

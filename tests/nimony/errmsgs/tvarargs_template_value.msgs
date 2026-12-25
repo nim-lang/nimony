@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tvarargs_template_value.nim(6, 7) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(4, 20) Error: 'xs' stands for 0 arguments here, but one expression is needed
+tests/nimony/errmsgs/tvarargs_template_value.nim(9, 15) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_template_value.nim(8, 8) Error: 'xs' stands for 2 arguments here, but one expression is needed

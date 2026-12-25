@@ -691,6 +691,31 @@ proc publish*(c: var SemContext; dest: var TokenBuf; s: SymId; start: int) =
 
 # -------------------------------------------------------------------------------------------------
 
+proc toOpenArraySym*(): SymId = pool.symId("toOpenArray.0." & SystemModuleSuffix)
+
+proc indexRangeType*(c: var SemContext; count: int; info: NifLineInfo): TypeCursor =
+  ## The index type of an array of `count` elements.
+  var buf = createTokenBuf(8)
+  buf.buildTree RangetypeT, info:
+    buf.addSubtree c.types.intType
+    buf.addIntLit 0, info
+    buf.addIntLit count - 1, info
+  result = typeToCursor(c, buf, 0)
+
+proc addOpenArrayBundle*(dest: var TokenBuf; converterSym: SymId;
+                         elemType, rangeType, args: Cursor; count: int;
+                         info: NifLineInfo) =
+  ## The `openArray` made of the `count` arguments from `args` on that fill a
+  ## `varargs[T]` slot. `converterSym` is `toOpenArraySym()` or an instance of it.
+  dest.buildTree HcallX, info:
+    dest.addSymUse converterSym, info
+    dest.buildTree AconstrX, info:
+      dest.buildTree ArrayT, info:
+        dest.addSubtree elemType
+        dest.addSubtree rangeType
+      var arg = args
+      for _ in 0 ..< count: dest.takeTree arg
+
 proc wantDot*(c: var SemContext; dest: var TokenBuf; n: var Cursor; msg: string) =
   if n.isDotToken:
     dest.takeTree n
