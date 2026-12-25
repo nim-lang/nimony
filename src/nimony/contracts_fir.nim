@@ -613,23 +613,22 @@ proc writtenRoot(c: var FirContext; n: Cursor): SymId =
 func isSelector(n: Cursor): bool {.inline.} =
   n.isTagLit and n.exprKind in {DotX, DdotX, TupatX, ArratX, AtX, PatX}
 
-proc nextSelector(c: var FirContext; n: Cursor; follow: bool): Cursor =
-  ## The outermost field or index selection of the location `n`, or its root
-  ## when there is none.
-  result = n
+proc locSteps(c: var FirContext; n: Cursor; follow: bool): seq[Cursor] =
+  ## The selections and the calls that lead from the root of the location `n` to
+  ## `n`, in this order.
+  result = @[]
+  var r = n
   var guard = 0
-  while not isSelector(result) and guard < 64:
-    let inner = locInner(c, result, follow)
+  while guard < 64:
+    let inner = locInner(c, r, follow)
     if cursorIsNil(inner): break
-    result = inner
+    if isSelector(r) or r.isTagLit and r.exprKind in CallKinds: result.add r
+    r = inner
     inc guard
+  for i in 0 ..< result.len div 2:
+    swap result[i], result[result.len-1-i]
 
-proc selectorDepth(c: var FirContext; n: Cursor; follow: bool): int =
-  result = 0
-  var r = nextSelector(c, n, follow)
-  while isSelector(r):
-    inc result
-    r = nextSelector(c, r.childCursor, follow)
+proc sameOrApart(c: var FirContext; a, b: Cursor): bool
 
 proc endsBranchOf(c: var FirContext; objType: Cursor; disc, field: SymId): bool
 
@@ -660,21 +659,15 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
   ## either, `s[i]` and `s[j]` may.
   let ra = locRootSym(c, a, followA)
   if ra == NoSymId or ra != locRootSym(c, b, followB): return false
-  var x = nextSelector(c, a, followA)
-  var y = nextSelector(c, b, followB)
-  var dx = selectorDepth(c, x, followA)
-  var dy = selectorDepth(c, y, followB)
-  while dx > dy:
-    x = nextSelector(c, x.childCursor, followA)
-    dec dx
-  while dy > dx:
-    y = nextSelector(c, y.childCursor, followB)
-    dec dy
+  let x = locSteps(c, a, followA)
+  let y = locSteps(c, b, followB)
+  for i in 0 ..< min(x.len, y.len):
+    if isSelector(x[i]) and isSelector(y[i]):
+      if selectorsDisjoint(c, x[i], y[i]): return false
+    elif not sameOrApart(c, x[i], y[i]):
+      # what a routine returned may lie anywhere: `find(t).kids` in `t.root`
+      return true
   result = true
-  while isSelector(x) and isSelector(y):
-    if selectorsDisjoint(c, x, y): return false
-    x = nextSelector(c, x.childCursor, followA)
-    y = nextSelector(c, y.childCursor, followB)
 
 proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
   ## Is the location `n` read through a hoisted call's temp? Sinking it copies.
@@ -4839,6 +4832,23 @@ proc resultsAreApart(c: var FirContext; fnSym: SymId): bool =
   for i in 0 ..< paths.len:
     for j in 0 ..< paths.len:
       if i != j and paths[j].startsWith(paths[i]): return false
+
+proc sameOrApart(c: var FirContext; a, b: Cursor): bool =
+  ## Are the locations `a` and `b`, reached from the same place, either one and
+  ## the same or without common storage? So it is for two values of one type that
+  ## cannot hold itself: `s[i]` and `s[j]`.
+  if not sameTrees(skipModifier(getType(c.typeCache, a)),
+                   skipModifier(getType(c.typeCache, b))):
+    result = false
+  elif not canNest(c, a):
+    result = true
+  elif a.isTagLit and b.isTagLit and a.exprKind in CallKinds and b.exprKind in CallKinds:
+    let f = a.childCursor
+    let g = b.childCursor
+    result = f.isSymbol and g.isSymbol and f.symId == g.symId and
+             resultsAreApart(c, f.symId)
+  else:
+    result = false
 
 proc samePart(c: var FirContext; a, b: Cursor; nests: bool): bool =
   ## Do `a` and `b` select the same part of a value, up to an index, like `s[i]`

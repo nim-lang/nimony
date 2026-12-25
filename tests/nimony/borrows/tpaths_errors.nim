@@ -38,3 +38,8 @@ proc throughPtr(o: ptr Raw) =
   let v = toOpenArray(o.names)
   append o.names
   use v
+
+proc resultOrField(b: var Box) =
+  # `nth` may return `b.first`
+  if nth(b, 1).kind == kList:
+    both b.first, nth(b, 1).subs
