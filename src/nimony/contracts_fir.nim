@@ -174,6 +174,11 @@ type
     inlineVars: Table[SymId, Cursor] # var -> to its init expression
     lentTemps: seq[SymId]              # inline `lent` temps not read yet: their
                                        # call still borrows its first argument
+    boundTemp: SymId                   # the one the preceding statement declared:
+                                       # what that call wrote, it wrote before
+                                       # the temp borrowed anything
+    staleTemps: Table[SymId, NifLineInfo] # those whose storage was written since,
+                                       # and where
     aliased: HashSet[SymId]            # locals of the routine whose address is
                                        # taken or that a nested routine names:
                                        # shared (`collectAliased`)
@@ -695,6 +700,33 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
         break
   if conflict:
     buildErr c, info, "'" & asNimCode(locRootSym(c, mut)) & "' is borrowed and cannot be " & action
+
+proc noteStaleTemps(c: var FirContext; mut: Cursor; info: NifLineInfo) =
+  ## `mut` is written while the temps in `lentTemps` wait for the call that
+  ## reads them: `take(s[0], clearAll(s))`. One that lies in `mut` may refer to
+  ## freed storage from now on (`checkStaleTemp`). A location read through a temp
+  ## is left alone, like in `checkBorrowConflict`.
+  if c.p.lentTemps.len == 0 or not borrowMode(c, mut).isTracked or readsInlineTemp(c, mut): return
+  let waiting = c.p.lentTemps
+  for t in waiting:
+    if t != c.p.boundTemp and t notin c.p.staleTemps:
+      let init = c.p.inlineVars.getOrQuit(t)
+      if overlaps(c, mut, true, init, true): c.p.staleTemps[t] = info
+
+proc checkStaleTemp(c: var FirContext; n: Cursor) =
+  ## `n` is read through a pointer, or copied together with what it owns, by the
+  ## call that a hoisted temp was made for: the temp must still be good.
+  if c.p.staleTemps.len == 0: return
+  var r = n
+  var guard = 0
+  while not cursorIsNil(r) and guard < 64:
+    if r.isSymbol and r.symId in c.p.staleTemps:
+      buildErr c, c.p.staleTemps.getOrQuit(r.symId), "'" & asNimCode(locRootSym(c, r)) &
+        "' is borrowed and cannot be mutated"
+      c.p.staleTemps.del r.symId
+      break
+    r = locInner(c, r, true)
+    inc guard
 
 proc localInfoOf(c: var FirContext; s: SymId): LocalInfo =
   ## `getLocalInfo` only knows the locals of the proc under analysis; a global
@@ -4278,6 +4310,13 @@ proc checkRequires(c: var FirContext; req: Cursor; rd: Reading;
 
 # --- Expression analysis ---
 
+proc ownsNoHeap(c: var FirContext; t: Cursor; depth: int): bool
+
+proc checkStaleElement(c: var FirContext; value: Cursor) =
+  ## An element of a constructor is copied into it.
+  if c.p.staleTemps.len > 0 and not ownsNoHeap(c, getType(c.typeCache, value), 0):
+    checkStaleTemp c, value
+
 proc analyseOconstr(c: var FirContext; n: var Cursor) =
   n.into:
     let objType = n
@@ -4290,6 +4329,7 @@ proc analyseOconstr(c: var FirContext; n: var Cursor) =
         assert not cursorIsNil(expected), "could not lookup type for " & pool.symString(n.symId)
         skip n # field name
         checkNilMatch c, n, expected
+        checkStaleElement c, n
         skip n # value
         if n.hasMore:
           # optional inheritance
@@ -4301,6 +4341,7 @@ proc analyseArrayConstr(c: var FirContext; n: var Cursor) =
     skip n # type
     while n.hasMore:
       checkNilMatch c, n, expected
+      checkStaleElement c, n
       skip n
 
 proc analyseTupConstr(c: var FirContext; n: var Cursor) =
@@ -4315,6 +4356,7 @@ proc analyseTupConstr(c: var FirContext; n: var Cursor) =
         inc val # skip kv tag
         skip val # skip field name
       checkNilMatch c, val, fieldType
+      checkStaleElement c, val
       skip n
       skip expected # type of the next field
 
@@ -4752,6 +4794,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
   var viewRoots: seq[SymId] = @[]
   var mutatesUnknown = false
   var heldTemps: seq[SymId] = @[] # `lent` temps an earlier argument passes on
+  var forwarded: seq[Cursor] = @[] # `var` parameters passed on to a `var` one
   while n.hasMore:
     if not fnType.hasMore:
       # All formal params consumed but args remain (e.g. varargs that were
@@ -4818,6 +4861,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
             isParamLike(getLocalInfo(c.typeCache, n.symId).kind) and tracked:
           needsBorrowCheck = true
           modes[modes.len-1] = amForwardedMut
+          forwarded.add n
       if root != NoSymId and isVarOpenArray(c, param.typ) and
           plainLocationVarId(c, n) == getVarId(c, root):
         # a view passed as a view: its length stays
@@ -4832,6 +4876,9 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
       # The callee may free what it is given, like an assignment to `n` would,
       # under a borrow or a `lent` temp not read yet or passed on before.
       checkMovedOut c, n, "passed to a 'sink' parameter", heldTemps & c.p.lentTemps, true
+    if pk in {MutT, OutT} or modes[^1] in {amByPointer, amForwardedMut} or
+        pk == SinkT and not ownsNoHeap(c, param.typ.childCursor, 0):
+      checkStaleTemp c, n
     checkNilMatch c, n, param.typ
     # Binding an argument to a `range[lo..hi]` parameter is the same narrowing
     # as an assignment to one; the callee is proven from the declared type, so
@@ -4843,6 +4890,10 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
     if syncRoot >= 0: c.syncArgs.incl syncRoot
     traverseExpr c, n, call
     if syncRoot >= 0: c.syncArgs.excl syncRoot
+  # What an outer call still reads through a hoisted temp may change here.
+  # The temps this call reads itself are gone from `lentTemps` by now, and a
+  # location with a `(haddr …)` is judged at the `(unknown …)` that follows.
+  for f in forwarded: noteStaleTemps c, f, f.info
   if needsBorrowCheck and not c.features.contains(LenientAliasingFeature):
     borrowCheckForCall c, args, modes
   while fnType.hasMore: skip fnType
@@ -5313,6 +5364,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
   # Check borrow conflicts for the destination
   if borrowMode(c, n).isTracked:
     checkBorrowConflict(c, n, n.info)
+    noteStaleTemps c, n, n.info
   if not cursorIsNil(rhs) and not c.features.contains(LenientAliasingFeature):
     checkDestAliasesValue(c, n, rhs)
   checkEscapingBorrow(c, valueStart, locRootSym(c, n))
@@ -6094,6 +6146,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   var demoted = initHashSet[VarId]()
   var added: seq[VarId] = @[]   # this loop's own `assumedSteps`, undone after
   var headBorrows: seq[BorrowInfo] = @[] # what earlier rounds left borrowed
+  let pendingTemps = c.p.lentTemps
   while true:
     # Before the checkpoint, not after: the rollback below restores the state
     # the checkpoint captured, so an invalidation made after it would be undone
@@ -6140,6 +6193,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
     # A step an assumption rests on may wrap, or the head holds more borrows:
     # undo the round, try again.
     for b in late: headBorrows.add b
+    c.p.lentTemps = pendingTemps
     c.brokenSteps.clear()
     c.errors.shrink errMark
     revokeProofs(c, proofMark)
@@ -6589,6 +6643,8 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     # `x` until its temp is read, after `keep` took `x`.
     if localType.typeKind in {LentT, MutT} and borrowMode(c, n).isTracked:
       c.p.lentTemps.add name
+      c.p.boundTemp = name
+      c.p.staleTemps.del name # analysed again
   # Detect borrow: (haddr X) as init expression starts a borrow.
   # Validate that the path is borrowable (no deref in the middle, no calls).
   # Explicit `addr` in the path is an escape hatch ("unchecked").
@@ -6864,6 +6920,7 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
   ## statement starts it afresh.
   if n.finalIrKind != UnknownV:
     call = freshCall()
+    c.p.boundTemp = NoSymId
   let start = n
   # See `stmtContext`: a statement from another file is expanded code, and
   # naming it would send the reader to a template body in the stdlib.
@@ -6927,6 +6984,9 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
         let s = extractSymId(n)
         if s != NoSymId:
           endBorrow(c, s)
+          let i = c.p.lentTemps.find(s)
+          if i >= 0: c.p.lentTemps.del i
+          c.p.staleTemps.del s
         skip n
   of UnknownV:
     # Unknown instruction - variable's contents become unknown after a call.
@@ -6934,6 +6994,7 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
     n.into:
       if borrowMode(c, n).isTracked:
         checkBorrowConflict(c, n, n.info)
+      noteStaleTemps c, n, n.info
       # The location's contents are now unknown: every fact we knew about it is
       # stale. Dropping them is what makes e.g. `move(a)` correctly forget the
       # `a != nil` proof — `a` was passed by `haddr` and reset to a moved-from
@@ -7036,6 +7097,7 @@ proc traverseToplevel(c: var FirContext; n: var Cursor) =
   # Remember where at module level we are, so `buildErr` has somewhere to pin an
   # error that a template expanded into this statement from another file.
   if n.info.isValid: c.p.stmtContext = n.info
+  if n.finalIrKind != UnknownV: c.p.boundTemp = NoSymId
   case n.stmtKind
   of StmtsS:
     n.into:
