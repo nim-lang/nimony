@@ -4623,7 +4623,55 @@ type
   ArgMode = enum
     amByValue       ## a copy: it cannot alias anything the callee mutates
     amByPointer     ## immutable, but the callee reads it through a pointer
-    amForwardedMut  ## a `var` parameter passed on to a `var`/`out` formal
+    amForwardedMut  ## a `var` parameter or a `var T` result passed on to a
+                    ## `var`/`out` formal
+
+proc isResultTemp(c: FirContext; n: Cursor): bool {.inline.} =
+  n.isSymbol and n.symId in c.p.inlineVars
+
+proc hoistedFrom(c: var FirContext; n: Cursor): Cursor =
+  ## The expression the location `n` was hoisted from, without the hidden
+  ## addresses and dereferences around it.
+  result = n
+  var guard = 0
+  while guard < 64:
+    if result.isSymbol and result.symId in c.p.inlineVars:
+      result = c.p.inlineVars.getOrQuit(result.symId)
+    elif result.isTagLit and result.exprKind in {HaddrX, HderefX}:
+      result = result.childCursor
+    else:
+      break
+    inc guard
+
+proc samePart(c: var FirContext; a, b: Cursor): bool =
+  ## Do `a` and `b` select the same part of a value, up to an index, like `s[i]`
+  ## and `s[j]`? Then neither lies within the other, and a write to one leaves
+  ## the storage of the other in place: `swap(s[i], s[j])` is fine.
+  let x = hoistedFrom(c, a)
+  let y = hoistedFrom(c, b)
+  if x.isSymbol or y.isSymbol:
+    result = x.isSymbol and y.isSymbol and x.symId == y.symId
+  elif not x.isTagLit or not y.isTagLit or x.exprKind != y.exprKind:
+    result = false
+  else:
+    var p = x.childCursor
+    var q = y.childCursor
+    case x.exprKind
+    of CallKinds:
+      result = p.isSymbol and q.isSymbol and p.symId == q.symId
+      skip p # fn
+      skip q
+      result = result and p.hasMore and q.hasMore and samePart(c, p, q)
+    of DotX, DdotX, TupatX:
+      result = samePart(c, p, q)
+      skip p
+      skip q
+      result = result and (p.isSymbol and q.isSymbol and p.symId == q.symId or
+                           p.isIntLit and q.isIntLit and p.intVal == q.intVal)
+    of ArratX, AtX, PatX, DerefX:
+      result = samePart(c, p, q)
+    else:
+      result = false
 
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   ## `modes[i]` is how argument `i` is passed. A forwarded `var` parameter is
@@ -4658,13 +4706,15 @@ proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   # Check aliasing: a mutable argument must not overlap with any other argument:
   for i in 0 ..< muts.len:
     for j in 0 ..< imms.len:
-      if overlaps(c, muts[i], true, imms[j], false):
+      if overlaps(c, muts[i], true, imms[j], false) and
+          not (isResultTemp(c, muts[i]) and samePart(c, muts[i], imms[j])):
         buildErr c, muts[i].info, "mutable argument aliases with immutable parameter"
         break
   # Mutable argument must not overlap with any other mutable argument:
   for i in 0 ..< muts.len:
     for j in 0 ..< muts.len:
-      if i != j and overlaps(c, muts[i], true, muts[j], true):
+      if i != j and overlaps(c, muts[i], true, muts[j], true) and
+          not (isResultTemp(c, muts[i]) and samePart(c, muts[i], muts[j])):
         buildErr c, muts[i].info, "mutable argument aliases with mutable parameter"
         break
 
@@ -4854,11 +4904,11 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
         let tracked = borrowMode(c, n).isTracked
         if tracked:
           checkBorrowConflict(c, n, n.info)
-        # ... and against the other arguments of this call. Only a forwarded
-        # parameter: an inline temp holding a `var T` call result (`s[i]`)
-        # was never judged as a location for a local either.
-        if n.kind == Symbol and
-            isParamLike(getLocalInfo(c.typeCache, n.symId).kind) and tracked:
+        # ... and against the other arguments of this call: a forwarded
+        # parameter or the temp that holds a `var T` result (`s[i]`).
+        if n.kind == Symbol and tracked and
+            (n.symId in c.p.inlineVars or
+             isParamLike(getLocalInfo(c.typeCache, n.symId).kind)):
           needsBorrowCheck = true
           modes[modes.len-1] = amForwardedMut
           forwarded.add n
