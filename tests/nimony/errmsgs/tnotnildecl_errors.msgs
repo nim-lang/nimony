@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/tnotnildecl_errors.nim(14, 8) Error: cannot prove expression is not nil: x [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tnotnildecl_errors.nim(18, 8) Error: cannot prove expression is not nil: x [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tnotnildecl_errors.nim(23, 8) Error: cannot prove expression is not nil: x [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tnotnildecl_errors.nim(28, 12) Error: cannot prove expression is not nil: `x [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tnotnildecl_errors.nim(33, 10) Error: cannot prove expression is not nil: x [pass --verbose for the Final IR]
