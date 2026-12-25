@@ -360,6 +360,8 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   onConceptDeclSem(c, ownerSym, dest, conceptStart)
 
 proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =
+  ## An instance has its own hooks and `(methods)`; those of an imported
+  ## generic type are generic and have no code.
   var n = pragmas
   if n.isDotToken:
     dest.addDotToken()
@@ -369,7 +371,7 @@ proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =
     return
   dest.takeInto n: # pragmas tag
     while n.hasMore:
-      if n.isTagLit and hookKind(n.cursorTagId) != NoHook:
+      if n.isTagLit and (hookKind(n.cursorTagId) != NoHook or n.pragmaKind == MethodsP):
         skip n
       else:
         dest.takeTree n
