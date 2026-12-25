@@ -608,6 +608,9 @@ proc constScalarBits(g: var WebGen; v: Cursor; ok: var bool): uint64 =
   else:
     ok = false
 
+proc partName(c: Cursor): SymId
+proc isInheritedPart(g: var WebGen; objTy: Cursor; part: SymId): bool
+
 proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
                         typ, v: Cursor) =
   ## Serialize a compile-time aggregate/scalar initializer at `base` in
@@ -628,6 +631,19 @@ proc serializeConstInto(g: var WebGen; bytes: var string; base: int;
     t.into:
       let objT = resolveType(g.prog, t)
       skip t
+      if t.hasMore and t.substructureKind != KvU:
+        # The inheritance header, as in `genCtorInto`: the type information's
+        # address, or the constructor of the base subobject.
+        if t.kind == TagLit and t.exprKind == OconstrC:
+          if not isInheritedPart(g, objT, partName(t)):
+            err g, "`oconstr` part of a type that is not a base"
+          serializeConstInto(g, bytes, base, objT, t)
+        else:
+          var ok = true
+          let header = constScalarBits(g, t, ok)
+          if not ok: err g, "const object header is not compile-time evaluable"
+          putLE(bytes, base, header, WebPtrSize)
+        skip t
       while t.hasMore:
         if t.substructureKind != KvU: err g, "malformed const oconstr"
         var kv = t
