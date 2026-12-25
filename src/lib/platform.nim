@@ -258,10 +258,6 @@ type
       ## unknown name. Presets are kinds too: named bundles (psABI levels)
       ## expanded into member kinds at parse time; naming one never puts
       ## the preset kind itself into `set[CpuExtensionKind]`.
-  CpuPreset* = tuple[members: set[CpuExtensionKind], level: int]
-    ## What a preset kind expands to and the psABI level it implies.
-    ## Which CPU may enable it is stated on the CPU's own row
-    ## (`TInfoCPU.presets`); presets define nothing themselves.
   TInfoCPU* = tuple[name: string, intSize: int, endian: Endianness,
                     floatSize, bit: int, extensions: set[CpuExtensionKind],
                     presets: set[CpuPresetKind]]
@@ -303,15 +299,18 @@ const
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "loongarch64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {})]
 
-const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), CpuPreset] = [
-  (members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42}, level: 2),
-  (members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
+## What each preset kind expands to, by kind index: naming a preset
+## enables every member kind. Which CPU may enable a preset is stated
+## on the CPU's own row (`TInfoCPU.presets`); presets define nothing.
+const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), set[CpuExtensionKind]] = [
+  {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42},
+  {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
-             cekMovbe, cekOsxsave}, level: 3),
-  (members: {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
+             cekMovbe, cekOsxsave},
+  {cekCmpxchg16b, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
              cekMovbe, cekOsxsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-             cekAvx512dq, cekAvx512vl}, level: 4)]
+             cekAvx512dq, cekAvx512vl}]
 
 func cpuExtensionKind*(name: string): CpuExtensionKind =
   ## The kind `name` names, or `cekNone` when it names none. The `findCPU`

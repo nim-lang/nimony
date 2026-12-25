@@ -495,10 +495,13 @@ proc compileProgram(c: var CmdOptions) =
   # define nothing and only raise `x86Level`.
   for presetKind in uncheckedBorrow(c.config.cpuPresets):
     if presetKind notin CPU[c.config.targetCPU].presets:
-      quit "nimony: --cpuExtension:" & $presetKind &
+      quit "nimony: --cpuPreset:" & $presetKind &
         " is not defined for target CPU " & CPU[c.config.targetCPU].name
-    if CpuPresets[presetKind].level > c.config.x86Level:
-      c.config.x86Level = CpuPresets[presetKind].level
+    case presetKind
+    of cpkX86_64v2: c.config.x86Level = max(c.config.x86Level, 2)
+    of cpkX86_64v3: c.config.x86Level = max(c.config.x86Level, 3)
+    of cpkX86_64v4: c.config.x86Level = max(c.config.x86Level, 4)
+    else: discard
   for kind in uncheckedBorrow(c.config.cpuExtensions):
     if kind notin CPU[c.config.targetCPU].extensions:
       quit "nimony: --cpuExtension:" & $kind &
