@@ -23,7 +23,7 @@
 ## `child_macos`.
 
 import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
-import moves
+import moves, repl
 import "../nifasm/image" / framewalk
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
@@ -403,8 +403,11 @@ proc main() =
     elif mainNif.len == 0: mainNif = p
     else: die "unexpected argument: " & p
   if cmd == "probe" and args.len > 0: probe args[0], args[1 .. ^1]
+  if cmd == "repl" and mainNif.len == 0:
+    repl.repl()
+    return
   if mainNif.len == 0 or cmd notin ["run", "reload"]:
-    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
+    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif | nifexec repl"
   var s = session(absolutePath(mainNif), build)
   if cmd == "run": run(s, args) else: reload(s)
 

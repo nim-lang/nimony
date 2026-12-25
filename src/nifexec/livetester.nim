@@ -140,6 +140,35 @@ proc tCode() =
   x.expect(program("""echo "v5 ", n"""), 0, "v5 ", "applied")
   x.stop
 
+proc session(name: string; input, output: openArray[string]) =
+  ## What `nifexec repl` prints for `input`: of each line at least the start.
+  testName = name
+  let (o, code) = execCmdEx(bin("nifexec") & " repl", input = input.join("\n") & "\n")
+  check code == 0, "exit code " & $code
+  let got = o.strip.splitLines
+  check got.len == output.len, "expected " & $output.len & " lines, got:\n" & o
+  for i in 0 ..< min(got.len, output.len):
+    check got[i].startsWith(output[i]), "expected: " & output[i] & "\ngot: " & got[i]
+
+proc tRepl() =
+  session "repl state", ["var x = 5", "x + 1", "x += 2", "x", "var s = @[1, 2]", "s.add x", "s", "let t = \"a = b\"", "t",
+                         "var", "  a = 1", "  b, d = 2.5", "  e: string", "", "b + d", "e.len", "(a, 2)"],
+    ["6", "7", "@[1, 2, 7]", "a = b", "5.0", "0", "(1, 2)"]
+  # a proc that is written again, its callers from before, and an overload
+  session "repl routines", ["proc f(i: int): int = i", "proc g(i: int): int = f(i) + 1", "g(1)",
+                            "proc h(i: int): int = i * 10", "proc f(i: int): int =", "  h(i)", "", "g(1)",
+                            "proc f(s: string): string = s & \"!\"", "f(\"a\")", "f(2)",
+                            "for i in 1 .. 2:", "  echo f(i)", "", "import std/strutils", "\"abc\".toUpperAscii"],
+    ["2", "11", "a!", "20", "10", "20", "ABC"]
+  # what goes wrong changes nothing
+  session "repl errors", ["var x = 1", "x + undeclared", "x", "raise ValueError", "x", "var x = \"a\"", "x",
+                          "type P = object", "  a: int", "", "P(a: 1)", "let (u, w) = (1, 2)", "var z"],
+    ["Error: undeclared identifier: undeclared", "1", "unhandled: ValueError", "1", "refused: global variable `x.0.", "1",
+     "(a value of a type without", "a tuple cannot be unpacked", "a variable needs a type or a value"]
+  # the program ends: it starts again, with the variables at their first values
+  session "repl end", ["var x = 1", "x = 2", "proc f(): int = x", "quit 3", "f()"],
+    ["the program ended with exit code 3", "1"]
+
 proc tBroken() =
   let x = start("broken", program("""echo "v1 ", n"""))
   x.expect(program("""echo "v2 ", undeclared"""), 1, "v1 ", "undeclared identifier")
@@ -1934,6 +1963,7 @@ tThreads()
 tNewborn()
 tThreadLocals()
 when defined(linux): tSignals()
+tRepl()
 tSuspended()
 tPool()
 tParallelLoop()

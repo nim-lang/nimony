@@ -17,6 +17,23 @@ and `nifasm`. Build elsewhere, for the same system, and copy the `.asm.nif`, `.c
 `.s.nif` files of `nimcache`. There, start the program without `--build`. For a new version
 copy its files over the old ones, and then call `nifexec reload`.
 
+## A REPL
+
+    nifexec repl
+
+reads a declaration, a statement or an expression, runs it and reads the next one. The value of
+an expression is printed. Each input is compiled natively, like any other code, and brought into
+the running program by a reload; the input so far is one ordinary module, which `:source` shows.
+A line that ends with `:` or `=` or leaves a bracket open starts a block, which an empty line ends.
+
+- A routine with the same name and parameters replaces the one before, for its callers, too.
+- `var` and `let` become globals. A variable keeps its type; give another one a new name.
+- A type can change as described below, so not if a `ref` or a `seq` leads to a value of it.
+- When the program ends, by `quit` or a failed check, the next input starts it again.
+  The declarations are still there, and the variables get the values they were declared with.
+- Not possible yet: to unpack a tuple in a `let`, and to stop a loop that does not end without
+  ending the REPL.
+
 ## How it works
 
 The passes up to the `.asm.nif` files know nothing about this. `nifasm
