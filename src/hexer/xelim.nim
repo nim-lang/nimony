@@ -292,7 +292,7 @@ proc addValueTemp(c: var Context; dest: var TokenBuf; typ: Cursor; value: TokenB
 
 const
   ValueOperands = CallKinds + {AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX,
-    BitandX, BitorX, BitxorX, EqX, NeqX, LeX, LtX, SuccX, PredX, PlussetX,
+    XorX, BitandX, BitorX, BitxorX, EqX, NeqX, LeX, LtX, SuccX, PredX, PlussetX,
     MinussetX, MulsetX, XorsetX, EqsetX, LesetX, LtsetX, InsetX, OconstrX,
     NewobjX, TupconstrX, TupX, AconstrX, BracketX, CurlyX, SetconstrX, TabconstrX}
     ## These read their operands. The first one of an `(at …)` is a location.

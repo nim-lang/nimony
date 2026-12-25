@@ -58,6 +58,8 @@ proc operators =
   assert s[3] == clear(s, 777)
   s = ints()
   assert not (s[3] < clear(s, 777))
+  var b = @[true, false, false, false]
+  assert not (b[0] xor clear(b, false) == 4)
 
 proc constructors =
   var s = ints()
