@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tfinallypath.nim(7, 5) Error: cannot prove postcondition: result.n == 1 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfinallypath.nim(13, 5) Error: cannot prove postcondition: result.n == 1 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfinallypath.nim(20, 7) Error: cannot prove postcondition: result.n == 1 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfinallypath.nim(33, 5) Error: cannot prove assertion: r.n == 0 [pass --verbose for the Final IR]

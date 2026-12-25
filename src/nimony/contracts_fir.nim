@@ -183,8 +183,8 @@ type
                                        # parameters: shared
     destroysAtExit: bool               # a local whose `=destroy` is a barrier
                                        # was declared: `return` runs it
-    fins: seq[LoopWrites]              # what the `fin`s a `return` here
-                                       # leaves through may write
+    fins: seq[Cursor]                  # the `fin`s a `return` here leaves
+                                       # through
     ownEnsures: Cursor
       ## The `.ensures` of the routine being analysed, proven at every exit
       ## (`verifyEnsures`); nil when it has none.
@@ -904,6 +904,12 @@ proc arithType(typ: Cursor): Cursor =
       result = sub(result)
     else:
       break
+
+proc comparesFloats(n: Cursor): bool =
+  ## Is `n` a comparison of floats? A fact is `a <= b + c` over the integers,
+  ## where `a < b` is `a <= b - 1` and one of `a <= b` and `b < a` holds. For
+  ## floats neither is so: `0 < 0.5`, and NaN is in no order with anything.
+  n.exprKind in {LeX, LtX, EqX} and arithType(sub(n)).typeKind == FloatT
 
 proc typeWraps(typ: Cursor): bool =
   ## Does `+`, `-`, `*` or `shl` of type `typ` turn a result outside the type
@@ -1776,6 +1782,7 @@ proc resultBound(c: var FirContext; r: Cursor; resultSyms: seq[SymId]; lo, hi: v
     skip x
     resultBound(c, x, resultSyms, lo, hi)
   of LeX, LtX:
+    if comparesFloats(r): return
     let strict = if r.exprKind == LtX: createXint(1'i64) else: zero()
     var x = r
     x = sub(x)
@@ -2468,12 +2475,18 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     var lin = value
     var linLo = zero()
     var linHi = zero()
+    var askLo = needLo
+    var askHi = needHi
     while lin.exprKind in {HconvX, ConvX}:
       var d = lin
       d = sub(d)
       if integerTypeBounds(c.bits, d, linLo, linHi) and linLo <= lo and hi <= linHi:
         skip d
         lin = d
+        # An end that is the target type's own is vacuous for the converted
+        # value, but not for the operand: outside it the conversion wraps.
+        askLo = true
+        askHi = true
       else:
         break
     var offset = zero()
@@ -2510,15 +2523,17 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
         var aLo = zero()
         var aHi = zero()
         # the type-given lower bound only counts once the upper one rules out a wrap
-        let typeLow = needHi and
+        let typeLow = askHi and
           integerTypeBounds(c.bits, getType(c.typeCache, operand), aLo, aHi) and minA <= aLo
-        if (not needLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
-           (not needHi or impliesHere(c, query(loc, VarId(0), maxA))):
+        if (not askLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
+           (not askHi or impliesHere(c, query(loc, VarId(0), maxA))):
           return
 
   # `-a`: `lo <= -a <= hi` is `-hi <= a <= -lo`, which is what binds
   # `NegTen[int(-x)]` under `if x < 0: if x > -10:`.
   var negValue = value
+  var negLo = needLo
+  var negHi = needHi
   block:
     var tLo = zero()
     var tHi = zero()
@@ -2528,6 +2543,9 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
       if integerTypeBounds(c.bits, d, tLo, tHi) and tLo <= lo and hi <= tHi:
         skip d
         negValue = d
+        # as above: a wrapped operand is not what the ends are asked of
+        negLo = true
+        negHi = true
   if sym == NoSymId and negValue.exprKind == NegX:
     var d = negValue
     d = sub(d)
@@ -2546,8 +2564,8 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     skip d # the type operand
     let operand = plainLocationVarId(c, d)
     if negFits and operand != InvalidVarId and
-       (not needLo or impliesHere(c, query(operand, VarId(0), -lo))) and
-       (not needHi or impliesHere(c, query(VarId(0), operand, hi))):
+       (not negLo or impliesHere(c, query(operand, VarId(0), -lo))) and
+       (not negHi or impliesHere(c, query(VarId(0), operand, hi))):
       return
 
   # `a shr k` (arithmetic or logical) and `a and k`, answered structurally:
@@ -3037,6 +3055,9 @@ proc translateCond(c: var FirContext; pc: var Cursor; kind: var CondKind;
       let h = notScopes.pop(); r = h; skip r
 
   let xk = r.exprKind
+  if comparesFloats(r):
+    traverseExpr c, pc, call
+    return result
   var cmpStart = default(Cursor)
   if xk in {LeX, LtX}:
     cmpStart = r; r = sub(r)
@@ -3173,7 +3194,13 @@ proc strictDisequality(c: var FirContext; eq: LeXplusC): LeXplusC =
 
 proc assumeDisequality(c: var FirContext; eq: LeXplusC) =
   ## `eq`, an equality, is false: a fact of its own, and strict in a direction
-  ## a bound is already known in.
+  ## a bound is already known in. `x != nil` belongs to the facts about nil,
+  ## which are a set of their own.
+  if eq.a == NilVarId or eq.b == NilVarId:
+    var notNil = if eq.b == NilVarId: eq else: eq.geXplusC
+    negateFact(notNil)
+    if notNil.isValid: c.facts.add notNil
+    return
   let strict = strictDisequality(c, eq)
   if strict.isValid: c.facts.add strict
   c.facts.addNe eq
@@ -3740,6 +3767,7 @@ proc pureCompare(c: var FirContext; n: Cursor; rd: Reading;
     if pureOperand(c, n, rd, v, k) and v != VarId(0) and k == createXint(0'i32):
       result = isNotNil(v)
     return result
+  if comparesFloats(n): return result
   wasEquality = xk == EqX
   var r = n
   r = sub(r)
@@ -3952,6 +3980,7 @@ proc proveCond(c: var FirContext; n: Cursor; rd: Reading): ProofRes =
       while r.hasMore and not isLastSon(r): skip r
     result = proveCond(c, r, rd)
   else:
+    if comparesFloats(n): return Unprovable
     var wasEquality = false
     let fact = pureCompare(c, n, rd, wasEquality)
     if fact.isValid:
@@ -4000,6 +4029,7 @@ proc assumeCond(c: var FirContext; n: Cursor; rd: Reading) =
       while r.hasMore and not isLastSon(r): skip r
     assumeCond(c, r, rd)
   else:
+    if comparesFloats(n): return # no fact can hold it
     var wasEquality = false
     let assumable = assumableCompare(c, n, rd)
     let fact = pureCompare(c, n, rd, wasEquality)
@@ -5038,13 +5068,8 @@ proc locationIsComputed(c: var FirContext; n: Cursor): bool =
     case n.exprKind
     of DerefX, DdotX, PatX, AtX, CallKinds:
       result = true
-    of DotX, TupatX, ArratX, HaddrX, HderefX:
-      result = locationIsComputed(c, n.childCursor)
-    of ConvKinds, BaseobjX:
-      var r = n
-      inc r
-      skip r # type
-      result = locationIsComputed(c, r)
+    of DotX, TupatX, ArratX, HaddrX, HderefX, ConvKinds, BaseobjX:
+      result = locationIsComputed(c, locInner(c, n, follow = false))
     else:
       discard
 
@@ -6204,14 +6229,36 @@ proc traverseJmp(c: var FirContext; n: var Cursor) =
     inc n # symuse
   leaveToLabel(c, label)
 
+proc scanWrites(c: var FirContext; n: Cursor; w: var LoopWrites) =
+  ## Adds what `n` may write to `w`, as `scanLoopWrites` finds it for a loop
+  ## body, but without a direction: a point in the middle of `n` has seen only
+  ## part of a step.
+  var scan = n
+  let wasPrescanning = c.prescanning
+  c.prescanning = true
+  scanLoopWrites(c, scan, w)
+  c.prescanning = wasPrescanning
+  var written: seq[VarId] = @[]
+  for v in w.kinds.keys: written.add v
+  for v in written: w.kinds[v] = ivUnknown
+
+proc forgetWritesOf(c: var FirContext; fin: Cursor) =
+  ## Drops the facts that running `fin` may break. `fin` is read where they are
+  ## dropped, not at the `try`: a write to `result` covers the paths below it
+  ## that are known by then, and `return T(f: v)` may be the first to name
+  ## `result.f`.
+  var w = initLoopWrites()
+  scanWrites(c, fin, w)
+  forgetWrites(c, w)
+
 proc verifyEnsuresPastFins(c: var FirContext; resultVar: VarId; info: NifLineInfo;
                            resultSym: SymId) =
   ## A `return` runs the `fin`s it leaves through before the routine is left:
   ## its `.ensures` is judged without what they may write.
   let here = c.p.flow.checkpoint()
   for i in 0 ..< c.p.fins.len:
-    let w = c.p.fins[i]
-    forgetWrites(c, w)
+    let fin = c.p.fins[i]
+    forgetWritesOf(c, fin)
   verifyEnsures c, resultVar, info, resultSym
   c.p.flow.rollbackTo here
 
@@ -6363,19 +6410,6 @@ proc traverseCase(c: var FirContext; n: var Cursor) =
     c.p.tr.live = false
     c.p.flow.rollbackTo cp
 
-proc scanWrites(c: var FirContext; n: Cursor; w: var LoopWrites) =
-  ## Adds what `n` may write to `w`, as `scanLoopWrites` finds it for a loop
-  ## body, but without a direction: a point in the middle of `n` has seen only
-  ## part of a step.
-  var scan = n
-  let wasPrescanning = c.prescanning
-  c.prescanning = true
-  scanLoopWrites(c, scan, w)
-  c.prescanning = wasPrescanning
-  var written: seq[VarId] = @[]
-  for v in w.kinds.keys: written.add v
-  for v in written: w.kinds[v] = ivUnknown
-
 proc enterAfterRaise(c: var FirContext; cp: FlowCp; live: bool; w: LoopWrites;
                      borrows: seq[BorrowInfo]) =
   ## The state a raise in a `try` hands its `except` or `fin`. A raise can
@@ -6411,10 +6445,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
   var fin = n
   skip fin
   while fin.substructureKind == ExceptU: skip fin
-  if fin.substructureKind == FinU:
-    var wFin = initLoopWrites()
-    scanWrites(c, fin, wFin)
-    c.p.fins.add wFin
+  if fin.substructureKind == FinU: c.p.fins.add fin
 
   traverseStmt c, n, call # try body
   # A handler may run after any point of the body, so it starts with what was
@@ -6454,7 +6485,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
         haveMerged = true
 
   if n.substructureKind == FinU:
-    let wFin = c.p.fins.pop()
+    discard c.p.fins.pop()
     var entry = merged
     var haveEntry = haveMerged
     # The exits the `try` took run the `fin` on the way out.
@@ -6464,7 +6495,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
       haveEntry = true
       let here = c.p.flow.checkpoint()
       setTo(c.p.flow, here, e[1])
-      forgetWrites(c, wFin)
+      forgetWritesOf(c, n)
       e[1] = snapshot(c.p.flow)
       c.p.flow.rollbackTo here
     restoreExits(c.p.tr, taken)
