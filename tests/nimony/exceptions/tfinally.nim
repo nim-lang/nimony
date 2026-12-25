@@ -77,4 +77,15 @@ proc returnThroughFin(): int =
     result = result + 10
 
 echo returnThroughFin()
+
+# `raise x` reads `x` before the `finally` runs.
+proc raiseThroughFin() {.raises.} =
+  var code = ValueError
+  try:
+    raise code
+  finally:
+    code = IndexError
+
+try: raiseThroughFin()
+except ErrorCode as e: echo "F ", e
 echo "Program end"

@@ -739,6 +739,16 @@ proc trRaise(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var code = createTokenBuf(8)
   n.into:
     tr c, code, n
+  # Read here: the `finally` sections and destructors on the way out can change
+  # what the code is read from.
+  let raised = freshLabel(c, "`raised.")
+  copyIntoKind dest, LetS, info:
+    dest.addSymDef raised, info
+    dest.addEmpty2 info # export marker, pragmas
+    dest.addSymUse pool.symId(ErrorCodeName), info
+    dest.add code
+  code.shrink 0
+  code.addSymUse raised, info
   emitUnwind c, dest, code, info
 
 proc trScopeOf(c: var Context; dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =
