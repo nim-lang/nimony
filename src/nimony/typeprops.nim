@@ -1,5 +1,6 @@
 import std/[assertions, sets, tables]
 from std/strutils import startsWith
+include ".." / lib / compat2
 include ".." / lib / nifprelude
 import nimony_model, decls, xints, semdata, programs, nifconfig, builtintypes
 import ".." / models / tags
@@ -685,6 +686,61 @@ proc needsHooks*(walk: var HookWalk; c: SemContext; typ: TypeCursor; depth = 0):
       result = true
   else:
     result = true
+
+proc ownsNoHeap*(t: TypeCursor; moduleTypes: Table[SymId, Cursor]; depth = 0): bool =
+  ## Is a bitwise copy of `t` independent of the original? A `string` or a
+  ## `ref` passed by value is still a view of the caller's heap block, which a
+  ## mutation of the original may free. A type with a hook may own something
+  ## that is not on the heap, such as a file handle. Conservative: anything not
+  ## understood owns heap.
+  ##
+  ## `moduleTypes` are the `type`s declared in the module that is compiled.
+  ## `derefs` adds the hooks to these declarations; `tryLoadSym` has them
+  ## without.
+  result = false
+  if depth > 8: return false
+  if t.isSymbol:
+    var decl = default(Cursor)
+    if moduleTypes.hasKey(t.symId):
+      decl = moduleTypes.getOrQuit(t.symId)
+    else:
+      let sym = tryLoadSym(t.symId)
+      if sym.status == LacksNothing and sym.decl.symKind == TypeY: decl = sym.decl
+    if not cursorIsNil(decl):
+      let td = asTypeDecl(decl)
+      var hasHook = false
+      var p = td.pragmas
+      if p.isTagLit:
+        p = sub(p)
+        while p.hasMore:
+          if p.isTagLit and hookKind(p.cursorTagId) != NoHook: hasHook = true
+          skip p
+      result = not hasHook and ownsNoHeap(td.body, moduleTypes, depth+1)
+    return
+  case t.typeKind
+  of IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT, RangetypeT,
+     PtrT, PointerT, CstringT, SetT:
+    result = true
+  of DistinctT, ArrayT:
+    result = ownsNoHeap(t.childCursor, moduleTypes, depth+1)
+  of TupleT:
+    var f = t
+    f = sub(f)
+    result = true
+    while result and f.hasMore:
+      result = ownsNoHeap(getTupleFieldType(f), moduleTypes, depth+1)
+      skip f
+  of ObjectT:
+    var f = t
+    f = sub(f)
+    if f.kind != DotToken: return false # inheritance: a derived value may own more
+    skip f
+    var iter = initObjFieldIter()
+    result = true
+    while result and nextField(iter, f):
+      result = ownsNoHeap(takeLocal(f, SkipFinalParRi).typ, moduleTypes, depth+1)
+  else:
+    result = false
 
 proc distinctBase*(n: TypeCursor; isDistinct: var bool): TypeCursor =
   ## The type a `distinct` chain (through aliases) is based on. A named base
