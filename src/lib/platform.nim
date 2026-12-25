@@ -265,7 +265,10 @@ type
 const
   EndianToStr*: array[Endianness, string] = ["littleEndian", "bigEndian"]
   CPU*: array[succ(low(TSystemCPU))..high(TSystemCPU), TInfoCPU] = [
-    (name: "i386", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
+    (name: "i386", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32,
+     extensions: {cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
+                  cekAvx, cekAvx2, cekBmi1, cekBmi2, cekF16c, cekFma, cekLzcnt,
+                  cekMovbe, cekOsxsave}, presets: {}),
     (name: "m68k", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "alpha", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "powerpc", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
@@ -293,7 +296,7 @@ const
     (name: "mips64", intSize: 64, endian: bigEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "mips64el", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "riscv32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {cekZbb, cekZfa}, presets: {}),
-    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
+    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekZbb, cekZfa}, presets: {}),
     (name: "esp", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "wasm32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
