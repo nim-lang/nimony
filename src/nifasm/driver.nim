@@ -24,7 +24,7 @@ import nifcore, nifcoreparse, nifmodules
 import "../lib" / [nifreader]
 import core / [context, sem, cursors, typesem, modules, 
                tags, model, tagconv, decls, tagpool, stackslots, relocs,
-               buffers, gvarlayout]
+               buffers, gvarlayout, livestate]
 import x64/encoder as x86
 import arm64/encoder as arm64
 from image/elf32 as elf32 import nil
@@ -286,6 +286,31 @@ proc setupLinuxA64Entry(ctx: var GenContext) =
   arm64.emitAddImm(ctx.buf.data, arm64.X2, arm64.X2, 8'u16)   # x2 = &envp[0]
   arm64.emitB(ctx.buf, LabelId(ctx.entrySym.offset))          # → real entry
 
+proc setupDynamicEntry(ctx: var GenContext) =
+  ## The `_start` of a dynamic executable: what crt1.o has in a program that the
+  ## system linker makes. libc sets itself up and calls `main`.
+  if ctx.live.patching:
+    # Where libc has put the block of each thread is not known here.
+    if ctx.tlsInits.len > 0:
+      ctx.live.problems.add "a new thread-local variable with an initial value needs a restart " &
+                            "in a program that uses libc"
+    return
+  if ctx.entrySym == nil: return
+  let start = ctx.useExtern("__libc_start_main")
+  ctx.entryStubOffset = ctx.buf.data.len
+  for b in [0x31'u8, 0xED,              # xor ebp, ebp: the outermost frame
+            0x49, 0x89, 0xD1,           # mov r9, rdx: rtld_fini
+            0x5E,                       # pop rsi: argc
+            0x48, 0x89, 0xE2,           # mov rdx, rsp: argv
+            0x48, 0x83, 0xE4, 0xF0,     # and rsp, -16
+            0x50, 0x54,                 # push rax; push rsp: stack_end, and 16 bytes in all
+            0x45, 0x31, 0xC0,           # xor r8d, r8d: no fini
+            0x31, 0xC9]:                # xor ecx, ecx: no init
+    ctx.buf.data.add b
+  x86.emitLea(ctx.buf, x86.RDI, LabelId(ctx.entrySym.offset))
+  x86.emitIatCall(ctx.buf, start)
+  ctx.buf.data.add 0xF4'u8              # hlt: it does not return
+
 proc setupTls(ctx: var GenContext) =
   ## nifasm owns the per-thread TLS. After every bundled tvar has an FS offset
   ## (`ctx.tlsOffset`), reserve the unified `arkham.tls.0` block in `.bss` (sized
@@ -299,6 +324,13 @@ proc setupTls(ctx: var GenContext) =
   const SysarchNr = 165         # FreeBSD syscall number for sysarch
   if ctx.target.cpu != Cpu.Amd64 or ctx.target.os notin {TargetOS.Linux, TargetOS.FreeBSD} or
      ctx.tlsOffset == 0: return
+  if ctx.live.patching:
+    # The block exists and FS points at it. As below, an initializer reaches the
+    # main thread only.
+    for it in ctx.tlsInits:
+      ctx.bssInits.add (off: int64(ctx.tlsBlockSym.size) + it.off, val: it.val,
+                        size: it.size)
+    return
   if ctx.tlsBlockSym == nil or ctx.entrySym == nil: return
   # Reserve the per-thread block in .bss (16-byte aligned); its address is the FS
   # base, and every tvar lives at `FS:[its offset]` within it.
@@ -608,7 +640,8 @@ proc writeFirmware(ctx: var GenContext; outfile: string; memMap: elf32.MemoryMap
 
 proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
                listing = ""; debugInfo = true;
-               memMap = elf32.defaultMemoryMap(); imageBase = 0'u64) =
+               memMap = elf32.defaultMemoryMap(); imageBase = 0'u64;
+               liveState = ""; livePatch = false) =
   var buf = parseFromFile(filename, sharedTags = asmTags)
   # The main module's pool is shared with every foreign module (getDecl is passed
   # `ctx.pool`), so a `SymId` from ANY cursor is a valid key in the one scope table.
@@ -714,6 +747,22 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
       quit "nifasm: --image-base applies to an ELF executable only"
     ctx.target.imageBase = imageBase
 
+  if liveState.len > 0:
+    let supported = (ctx.target.cpu == Cpu.Amd64 and ctx.target.os == TargetOS.Linux) or
+                    (ctx.target.cpu == Cpu.Arm64 and ctx.target.format == ImageFormat.MachO)
+    if not supported or ctx.emitObj:
+      quit "nifasm: --live-state is only supported for a Linux x86-64 or macOS arm64 executable"
+    if livePatch:
+      ctx.live = load(liveState)
+      ctx.target.imageBase = ctx.live.textNext
+      ctx.bssOffset = ctx.live.dataNext
+      ctx.tlsOffset = ctx.live.tlsUsed
+      ctx.tlsBlockSym.size = ctx.live.tlsBlockOff
+    else:
+      ctx.live = LiveState(enabled: true, path: liveState)
+  elif livePatch:
+    quit "nifasm: --live-patch needs the --live-state of the running program"
+
   # x86-64: a thread-local is read/written as `FS:[sym.offset]` with the
   # displacement baked at the *reference* site (no relocation), so every tvar's
   # offset must be fixed before any code is generated — otherwise a reference
@@ -736,7 +785,8 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
 
   # Only an ELF executable relocates its globals at write time from `sym.size`
   # alone, so only it can lay the zero globals out last (see `placeZeroGvars`).
-  ctx.sinkZeroGvars = ctx.target.format == ImageFormat.Elf and not ctx.emitObj
+  ctx.sinkZeroGvars = ctx.target.format == ImageFormat.Elf and not ctx.emitObj and
+                      not ctx.live.patching
 
   # Update ctx with proper buffers for pass2
   ctx.buf = initBuffer()
@@ -759,12 +809,17 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   # Now that every bundled tvar has an FS offset, reserve the unified TLS block and
   # synthesize the per-target entry stub: the FS base (x86-64), zeroed arguments
   # (Windows), the kernel's argument block (AArch64/Linux). At most one applies.
+  if ctx.live.enabled and ctx.target.format != ImageFormat.MachO:
+    ctx.live.tlsUsed = max(ctx.tlsOffset, TlsSelfSlotBytes)
+    ctx.tlsOffset = if ctx.live.patching: ctx.live.tlsEnd
+                    else: ((ctx.live.tlsUsed + 15) and not 15) + LiveTlsReserve
   appendTraceTable(ctx)
   appendTlsSize(ctx)
   if not ctx.emitObj:
     # A relocatable object has no entry stub: crt's `_start` calls `main`, and
     # libc, not nifasm, points the thread pointer at the static TLS block.
-    setupTls(ctx)
+    if ctx.isDynamic: setupDynamicEntry(ctx)
+    else: setupTls(ctx)
     setupLinuxA64Entry(ctx)
     # Nor a TLS directory or a PE entry: on Windows the crt owns both (`_tls_used`,
     # `_tls_index`; `mainCRTStartup`), and the object supplies a `main` for it.

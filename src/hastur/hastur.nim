@@ -28,7 +28,7 @@ Usage:
   hastur [options] [command] [arguments]
 
 Commands:
-  build [all|nimony|nifler|nifler2|lengc|shoggoth|nifmake|validator|dagon|pnak|arkham|nifasm|jorogumo|native|nifbench]   build selected tools (default: all).
+  build [all|nimony|nifler|nifler2|lengc|shoggoth|nifmake|validator|dagon|pnak|arkham|nifasm|nifexec|jorogumo|native|nifbench]   build selected tools (default: all).
                        `nifbench` is the NIF micro-benchmark suite (bench/),
                        built with host Nim so it can be compared against the same
                        source built by `nimony c` and `nimony n`.
@@ -76,6 +76,8 @@ Commands:
                        the built-in nimony runner, recursively. This is the
                        general entry point — point it at any suite.
   all                  run the whole suite: `<tests>` + `<examples>`.
+  live                 test `nifexec`: replace the code of running programs
+                       (Linux x86-64 and macOS arm64; `doc/live_reload.md`).
   nativevalgrind       run the native regression set with `-d:valgrind`, under
                        memcheck, and demand that memcheck reports nothing. This
                        is what says the allocator's heap instrumentation
@@ -457,6 +459,8 @@ proc handleCmdLine =
       buildArkham(showProgress)
       buildNifasm(showProgress)
       buildShoggoth(showProgress)
+    of "nifexec":
+      buildNifexec(showProgress)
     of "nifmake":
       buildNifmake(showProgress)
     of "nifbench":
@@ -499,6 +503,16 @@ proc handleCmdLine =
     else:
       # ~850 native compiles on Linux amd64: every core unless `--jobs` says.
       nativetests(overwrite, if jobsGiven: parallelJobs else: countProcessors())
+
+  of "live":
+    # Programs whose code is replaced while they run (`doc/live_reload.md`).
+    if not skipBuild:
+      buildNimonyToolchain()
+      buildNifmake()
+      buildArkham()
+      buildNifasm()
+      buildNifexec()
+    exec quoteShell(binDir() / "livetester".addFileExt(ExeExt)), true
 
   of "nativevalgrind":
     # The same corpus as `native`, built with `-d:valgrind` and run under

@@ -18,12 +18,13 @@ import std / [streams, os, tables, algorithm, strutils, syncio]
 import nifcore
 import "../core" / [context, sem, relocs, buffers, listing]
 import "../x64/relax"                 # the rel32 -> rel8 shrink and the 16-byte pad
-import elf, dwarf, writecommon
+import elf, dwarf, writecommon, writelive
 
-const ElfHeadersSize = 64 + 56 * 3
-  ## ELF header + the three program headers; `.text` byte 0 follows them, so a
-  ## code offset `o` is the address `elfBase + ElfHeadersSize + o` (0x400000 on
-  ## Linux, see `context.elfBase`).
+proc elfHeadersSize(a: GenContext): int =
+  ## ELF header + the program headers (three, a dynamic executable has eight);
+  ## `.text` byte 0 follows them, so a code offset `o` is the address
+  ## `elfBase + elfHeadersSize + o` (0x400000 on Linux, see `context.elfBase`).
+  64 + 56 * (if a.isDynamic: 8 else: 3)
 
 include compat2   # canRaise
 
@@ -69,7 +70,7 @@ proc layoutCode*(a: var GenContext; extra: var seq[int]) =
     a.rootScope.syms = move syms
     for id in backwardBranchTargets(a.buf): alignLabels.add id
     remapSites(a, shortenX64Jumps(a.buf, alignLabels), extra)
-    remapSites(a, alignCodeX64(a.buf, alignLabels, base = ElfHeadersSize), extra)
+    remapSites(a, alignCodeX64(a.buf, alignLabels, base = elfHeadersSize(a)), extra)
 
 proc rejectExternCall(name: string) {.noreturn.} =
   quit "nifasm: `" & name & "` is an external symbol, which a static " &
@@ -95,6 +96,87 @@ proc rejectExternCalls(a: GenContext) =
     quit "nifasm: a thread-local variable needs libc's TLS on linux_arm64 " &
          "(--emit-obj; `nimony n -d:useLibc`)"
 
+proc placeGot(a: var GenContext): int64 =
+  ## The offset in `.bss` of the slots the dynamic linker, or for a patch the
+  ## runner, writes the addresses of the externs to.
+  result = (a.bssOffset + 7) and not 7
+  a.bssOffset = result + 8 * a.gotSlotCount
+
+proc patchDisp(code: var Bytes; pos: int; value: int64) =
+  let v = int32(value)
+  for i in 0 ..< 4: code[pos + i] = byte((v shr (8 * i)) and 0xFF)
+
+type
+  DynamicPart = object
+    ## What a dynamic executable has in addition: one more segment, with the
+    ## tables of the dynamic linker and the initial thread-local block.
+    data: seq[byte]
+    interp, dynamic, tls: (int, int)      ## where in `data`, and how much
+
+const ElfInterpreter = "/lib64/ld-linux-x86-64.so.2"
+  ## glibc's, at the place the x86-64 psABI gives it.
+
+proc addWord(dest: var seq[byte]; x: uint64) =
+  for i in 0 ..< 8: dest.add byte((x shr (8 * i)) and 0xFF)
+
+proc alignTo(dest: var seq[byte]; alignment: int) =
+  while dest.len mod alignment != 0: dest.add 0'u8
+
+proc tlsBlockSize(a: GenContext): int = (a.tlsOffset + 15) and not 15
+
+proc dynamicPart(a: GenContext; vaddr, gotVaddr: uint64): DynamicPart =
+  ## `vaddr`: where it is going to be.
+  result = DynamicPart(data: @[], interp: (0, 0), dynamic: (0, 0), tls: (0, 0))
+  for ch in ElfInterpreter: result.data.add byte(ch)
+  result.data.add 0'u8
+  result.interp = (0, result.data.len)
+  let strtab = result.data.len
+  result.data.add 0'u8
+  var needed: seq[int] = @[]
+  for lib in a.declaredLibs:
+    needed.add result.data.len - strtab
+    for ch in lib: result.data.add byte(ch)
+    result.data.add 0'u8
+  var names: seq[int] = @[]
+  for ext in a.extProcs:
+    names.add result.data.len - strtab
+    for ch in ext.extName: result.data.add byte(ch)
+    result.data.add 0'u8
+  let strsz = result.data.len - strtab
+  result.data.alignTo 8
+  let symtab = result.data.len
+  for i in 0 ..< 3: result.data.addWord 0'u64           # the null symbol
+  for name in names:
+    # st_name, st_info, and all else 0: undefined
+    result.data.addWord uint64(name) or (uint64((STB_GLOBAL shl 4) or STT_FUNC) shl 32)
+    result.data.addWord 0'u64
+    result.data.addWord 0'u64
+  let rela = result.data.len
+  for i in 0 ..< a.extProcs.len:
+    result.data.addWord gotVaddr + uint64(8 * a.extProcs[i].gotSlot)
+    result.data.addWord (uint64(i + 1) shl 32) or uint64(R_X86_64_GLOB_DAT)
+    result.data.addWord 0'u64
+  let relasz = result.data.len - rela
+  let dynamic = result.data.len
+  for n in needed:
+    result.data.addWord DT_NEEDED
+    result.data.addWord uint64(n)
+  for (tag, value) in [(DT_STRTAB, vaddr + uint64(strtab)), (DT_SYMTAB, vaddr + uint64(symtab)),
+                       (DT_RELA, vaddr + uint64(rela)), (DT_RELASZ, uint64(relasz)),
+                       (DT_RELAENT, uint64(sizeof(Elf64_Rela))), (DT_STRSZ, uint64(strsz)),
+                       (DT_SYMENT, uint64(sizeof(Elf64_Sym))), (DT_DEBUG, 0'u64), (DT_NULL, 0'u64)]:
+    result.data.addWord tag
+    result.data.addWord value
+  result.dynamic = (dynamic, result.data.len - dynamic)
+  result.data.alignTo 16
+  let tls = result.data.len
+  if a.tlsInits.len > 0:
+    for i in 0 ..< a.tlsBlockSize: result.data.add 0'u8
+    for it in a.tlsInits:
+      for i in 0 ..< it.size:
+        result.data[tls + int(it.off) + i] = byte((it.val shr (8 * i)) and 0xFF)
+  result.tls = (tls, result.data.len - tls)
+
 proc placeZeroGvars(a: var GenContext) =
   ## Put the zero region (see `GenContext.sinkZeroGvars`) above every byte with
   ## an initial value, so the file can end at the last initialized one. Must run
@@ -107,10 +189,19 @@ proc placeZeroGvars(a: var GenContext) =
   a.bssZeroOffset = 0
   a.bssZeroSyms.setLen 0
 
+proc partPhdr(typ: Elf64_Word; where: (int, int); fileOff, vaddr: uint64; memSize: int;
+              flags: Elf64_Word; alignment: uint64): Elf64_Phdr =
+  ## The header of a part of the segment that starts at `fileOff` and `vaddr`.
+  result = initPhdr(fileOff + uint64(where[0]), vaddr + uint64(where[0]), uint64(where[1]),
+                    uint64(memSize), flags)
+  result.p_type = typ
+  result.p_align = alignment
+
 proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
-  rejectExternCalls(a)
-  var noExtra: seq[int] = @[]
-  layoutCode(a, noExtra)
+  var tlsSites: seq[int] = @[]
+  if a.isDynamic: tlsSites = a.buf.data.tlsSites
+  else: rejectExternCalls(a)
+  layoutCode(a, tlsSites)
   when defined(arkhamDbgReloc):
     block validateRelocs:
       var defined = initHashSet[int]()
@@ -142,7 +233,7 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   if a.symMap:
     var labelPos = initTable[int, int]()
     for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
-    let hdrBytes = ElfHeadersSize
+    let hdrBytes = elfHeadersSize(a)
     var rows = default(seq[(int, string)])
     var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
     for name, sym in syms:
@@ -154,11 +245,11 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   if a.listing:
     # `.text` byte 0 lands right after the ELF header + the three program headers,
     # the same arithmetic `--symmap` above does.
-    a.writeListing(a.listingPath, int(a.target.elfBase) + ElfHeadersSize)
+    a.writeListing(a.listingPath, int(a.target.elfBase) + elfHeadersSize(a))
   fillTraceTable(a)
   var code = a.buf.data
   let baseAddr = a.target.elfBase
-  let headersSize = ElfHeadersSize
+  let headersSize = elfHeadersSize(a)
   let pageSize = 0x1000.uint64
 
   # Calculate addresses and sizes
@@ -177,9 +268,24 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   let entryAddr = baseAddr + headersSize.uint64 + entryOff
 
   placeZeroGvars(a)
+  let gotOffset = if a.isDynamic: placeGot(a) else: 0'i64
   # .bss section comes after .text in memory
-  let bssVaddr = textVaddr + textMemSize
+  let bssVaddr = if a.live.patching: a.live.bssVaddr   # the running program's
+                 else: textVaddr + textMemSize
   let bssSize = a.bssOffset.uint64
+
+  # A dynamic executable's calls of externs go through the slots, and a thread-local's
+  # displacement so far is its offset in the block, which ends where FS points to.
+  if a.isDynamic:
+    for r in a.buf.relocs:
+      if r.kind == rkIatCall:
+        let slot = bssVaddr + uint64(gotOffset) + 8 * uint64(int(r.target))
+        patchDisp code, r.position + 2,
+                  int64(slot) - int64(textVaddr + headersSize.uint64 + uint64(r.position) + 6)
+    for pos in tlsSites:
+      var off = 0'u32
+      for i in 0 ..< 4: off = off or (uint32(code[pos + i]) shl (8 * i))
+      patchDisp code, pos, int64(cast[int32](off)) - int64(a.tlsBlockSize)   # cast: the same 4 bytes, with a sign
 
   # Patch each global's address into the placeholder instruction(s) now that both
   # segments' virtual addresses are known. The gvar's .bss byte offset is `sym.size`.
@@ -228,23 +334,46 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   # rodata label; write the resolved target vaddr into `code` at `label + blobOff`.
   # Same target-vaddr arithmetic as `bssSymInits`: a proc/rodata label sits at
   # `baseAddr + headers + labelPos`, a gvar at `bssVaddr + its .bss off`.
+  var labelPos = initTable[int, int]()
+  for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
+  template symVaddr(sym: Symbol): uint64 =
+    case sym.kind
+    of skProc, skRodata:
+      if labelPos.hasKey(sym.offset):
+        baseAddr + headersSize.uint64 + labelPos.getOrQuit(sym.offset).uint64
+      else: 0'u64
+    of skGvar: bssVaddr + sym.size.uint64
+    else: 0'u64
   if a.rodataSymInits.len > 0:
-    var labelPos = initTable[int, int]()
-    for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
     for it in a.rodataSymInits:
       if not labelPos.hasKey(it.labelId): continue
       let sitePos = labelPos[it.labelId] + it.blobOff
-      var targetVaddr = 0'u64
-      case it.sym.kind
-      of skProc, skRodata:
-        if labelPos.hasKey(it.sym.offset):
-          targetVaddr = baseAddr + headersSize.uint64 + labelPos[it.sym.offset].uint64
-      of skGvar:
-        targetVaddr = bssVaddr + it.sym.size.uint64
-      else: discard
+      let targetVaddr = symVaddr(it.sym)
       for i in 0 ..< it.size:
         if sitePos + i < code.len:
           code[sitePos + i] = byte((targetVaddr shr (8 * i)) and 0xFF)
+  if a.live.patching:
+    # Not an image but the difference to a running one: the code, and the initial
+    # bytes of the globals it does not have yet (the old ones record none).
+    var writes = @[LiveBytes(vaddr: baseAddr + headersSize.uint64, data: newSeq[byte](code.len))]
+    for i in 0 ..< code.len: writes[0].data[i] = code[i]
+    template addInit(off, val: int64; size: int) =
+      let v = val
+      var data = newSeq[byte](size)
+      for i in 0 ..< size: data[i] = byte((v shr (8 * i)) and 0xFF)
+      writes.add LiveBytes(vaddr: bssVaddr + uint64(off), data: data)
+    for it in a.bssInits: addInit(it.off, it.val, it.size)
+    for it in a.bssSymInits: addInit(it.off, int64(symVaddr(it.sym)), it.size)
+    var imports: seq[(uint64, string)] = @[]
+    for ext in a.extProcs:
+      if a.isDynamic: imports.add (bssVaddr + uint64(gotOffset) + 8 * uint64(ext.gotSlot), ext.extName)
+    writeLivePatch(a, outfile, labelPos, baseAddr + headersSize.uint64, writes, imports)
+    return
+  if a.live.enabled:
+    if a.isDynamic:
+      for ext in a.extProcs:
+        a.live.externs[ext.extName] = bssVaddr + uint64(gotOffset) + 8 * uint64(ext.gotSlot)
+    recordLive(a, labelPos, baseAddr + headersSize.uint64, bssVaddr)
   let bssAlignedSize = if bssSize > 0: ((bssSize + pageSize - 1) and not (pageSize - 1)) else: 0.uint64
 
   let machine = case a.target.cpu
@@ -299,7 +428,7 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
 
   var ehdr = initHeader(entryAddr, machine)
   if a.target.os == TargetOS.FreeBSD: ehdr.e_ident[EI_OSABI] = ELFOSABI_FREEBSD
-  ehdr.e_phnum = 3  # Three program headers: .text, .bss and .eh_frame
+  ehdr.e_phnum = Elf64_Half((headersSize - 64) div 56)   # .text, .bss, .eh_frame; what else a dynamic one has
   ehdr.e_phoff = 64  # Program headers start after ELF header
 
   # Build the initialized .bss image (constant static initializers — e.g. `stdout = 1`,
@@ -317,17 +446,8 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
     # absolute vaddr is known now that `.text` is finalized: a proc/rodata label
     # sits at `baseAddr + headers + labelPos`; a gvar at `bssVaddr + its .bss off`.
     if a.bssSymInits.len > 0:
-      var labelPos = initTable[int, int]()
-      for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
       for it in a.bssSymInits:
-        var targetVaddr = 0'u64
-        case it.sym.kind
-        of skProc, skRodata:
-          if labelPos.hasKey(it.sym.offset):
-            targetVaddr = baseAddr + headersSize.uint64 + labelPos[it.sym.offset].uint64
-        of skGvar:
-          targetVaddr = bssVaddr + it.sym.size.uint64
-        else: discard
+        let targetVaddr = symVaddr(it.sym)
         for i in 0 ..< it.size:
           if it.off.int + i < bssImage.len:
             bssImage[it.off.int + i] = byte((targetVaddr shr (8 * i)) and 0xFF)
@@ -373,8 +493,17 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   # what the kernel's mmap of the file requires: the first two are page multiples by
   # construction, and the third is page-aligned on both sides below.
   let ehSize = ehFrame.len.uint64
-  let ehSegOff = (textMemSize + bssFileSz + pageSize - 1) and not (pageSize - 1)
-  let ehVaddr = bssVaddr + bssAlignedSize
+  var ehSegOff = (textMemSize + bssFileSz + pageSize - 1) and not (pageSize - 1)
+  var ehVaddr = bssVaddr + bssAlignedSize
+  # What a dynamic executable has in addition comes before it.
+  let dynOff = ehSegOff
+  let dynVaddr = ehVaddr
+  var dyn = DynamicPart(data: @[], interp: (0, 0), dynamic: (0, 0), tls: (0, 0))
+  if a.isDynamic:
+    dyn = dynamicPart(a, dynVaddr, bssVaddr + uint64(gotOffset))
+    let size = (uint64(dyn.data.len) + pageSize - 1) and not (pageSize - 1)
+    ehSegOff += size
+    ehVaddr += size
 
   var textPhdr = initPhdr(textOffset, textVaddr, textMemSize, textMemSize,
                           PF_R or PF_X)
@@ -398,6 +527,13 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   f.write(textPhdr)
   f.write(bssPhdr)
   f.write(ehPhdr)
+  if a.isDynamic:
+    let size = uint64(dyn.data.len)
+    f.write(initPhdr(dynOff, dynVaddr, size, size, PF_R or PF_W))
+    f.write(partPhdr(PT_INTERP, dyn.interp, dynOff, dynVaddr, dyn.interp[1], PF_R, 1))
+    f.write(partPhdr(PT_DYNAMIC, dyn.dynamic, dynOff, dynVaddr, dyn.dynamic[1], PF_R or PF_W, 8))
+    f.write(partPhdr(PT_TLS, dyn.tls, dynOff, dynVaddr, a.tlsBlockSize, PF_R, 16))
+    f.write(partPhdr(PT_GNU_STACK, (0, 0), dynOff, dynVaddr, 0, PF_R or PF_W, 16))   # not an executable one
 
   # Write .text section (code)
   if code.len > 0:
@@ -412,6 +548,11 @@ proc writeElf*(a: var GenContext; outfile: string) {.canRaise.} =
   # remaining memsz beyond its high-water mark is zero-filled by the loader.
   if bssImage.len > 0:
     f.writeData(unsafeAddr bssImage[0], bssImage.len)
+  if dyn.data.len > 0:
+    var pos = uint64(f.getPosition())
+    while pos < dynOff:
+      f.write 0'u8; inc pos
+    f.writeData(addr dyn.data[0], dyn.data.len)
 
   if a.debugInfo:
     # `.text` and `.eh_frame` are `SHF_ALLOC` — they describe bytes that are LOADED

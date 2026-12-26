@@ -21,7 +21,7 @@
 
 import std / [tables, sets]
 import nifcore, nifmodules
-import sem, stackslots, relocs
+import sem, stackslots, relocs, livestate
 import "../image/dwarf"                 # ProcUnwind: the per-proc CFI the writers emit
 import "../x64/encoder" as x86
 import "../arm64/encoder" as arm64
@@ -155,6 +155,20 @@ type
     procName*: string
     text*: string        # the node, rendered as NIF (capped, see ListingTextCap)
 
+  ProcUses* = object
+    ## See `core/liveuses`. Positions are labels, which every later pass moves along.
+    loops*: seq[(int, int)]
+    last*: OrderedTable[SymId, int]
+  UsesState* = object
+    active*: bool                 # inside a proc, and someone wants to know
+    id*: SymId
+    loopStart*: int               # -1: not in a loop
+    locals*: Table[SymId, seq[SymId]]    # a proc's own name -> global names in its type
+    pending*: seq[SymId]          # mentioned by the instruction being generated
+    isGlobal*: Table[SymId, bool]
+    current*: ProcUses
+    procs*: Table[SymId, ProcUses]
+
   GenContext* = object
     scope*: Scope       # Current (possibly proc-local) lexical scope
     rootScope*: Scope    # Module/global scope; foreign symbols are defined here so
@@ -201,6 +215,11 @@ type
                                   # code and is not one of those (a zero-byte node — a slot
                                   # declaration, a `kill` — is transparent).
     prologueOp*: bool              # the instruction just dispatched recorded a CFI step
+    spFrom*: int                   # x86-64: where the instruction just dispatched
+                                   # starts to change SP, or -1
+    procLeft*: bool                # x86-64: it does not go on to the next one: it
+                                   # returned or jumped to another proc
+    spSeen*: int                   # the code position up to which `trackSp` has looked
     argBaseReg*: x86.Register      # x64 prologue only: the callee-saved register a
                                   # `mov <reg>, rsp` is capturing the incoming stack-args
                                   # base into. That capture and the `add <reg>, imm` that
@@ -380,6 +399,13 @@ type
                                   # the fixed TEB field `gs:0x58`, spelled as a tvar
                                   # so the existing segment-operand path encodes it
                                   # (`Symbol.gsFixedSlot`).
+    uses*: UsesState
+    loops*: seq[tuple[owner: string, enter, first, stop, room: int, frame: string]]
+                                  # with `--live-state`: the labels of every loop, the
+                                  # position of the room before it (`livestate`), and
+                                  # the frame of its proc, in the order of the text
+    live*: LiveState              # the "execute" step: the running program this
+                                  # assembly is for (inert unless `--live-state`)
     entrySym*: Symbol             # the entry proc (`_start`/`main.0`) — prologue jumps here
     entryStubOffset*: int          # .text offset of the synthesized ELF entry stub, or -1.
                                   # x86-64: the FS-setup prologue (setupTls); AArch64:
@@ -562,14 +588,24 @@ proc reservesShadowSpace*(t: Target): bool {.inline.} =
   ## (`pass2Proc` here, `emitStackParamLoadsX64` in arkham).
   t.win64Abi or t.efiApp
 
+proc isDynamic*(ctx: GenContext): bool =
+  ## Whether the image is an ELF executable that the system's dynamic linker
+  ## completes: one that says which libraries its externs are in (`(imp …)`, from
+  ## `arkham --crt`). As in a relocatable object, libc owns the thread pointer and
+  ## calls `main`; the addresses are nifasm's as in a static executable.
+  ctx.declaredLibs.len > 0 and not ctx.emitObj and ctx.target.cpu == Cpu.Amd64 and
+    ctx.target.os == TargetOS.Linux and ctx.target.format == ImageFormat.Elf
+
 proc tlsRelocated*(ctx: GenContext; sym: Symbol): bool =
-  ## Whether an x86-64 thread-local operand's offset is left to the SYSTEM linker
-  ## (an `R_X86_64_TPOFF32`): in a relocatable object libc owns the thread pointer
+  ## Whether an x86-64 thread-local operand's offset is not known when it is encoded:
+  ## in a relocatable object (an `R_X86_64_TPOFF32` for the SYSTEM linker) and in a
+  ## dynamic executable (`writeElf` fills it in) libc owns the thread pointer
   ## and the program's thread-locals are one module of ITS static TLS block. The
   ## self-pointer slot is the exception: `fs:[0]` is the psABI's TCB pointer, which
   ## holds the thread pointer under libc exactly as it does in nifasm's own block.
   ## (Windows: see `winTlsDelta`.)
-  ctx.emitObj and ctx.target.cpu == Cpu.Amd64 and ctx.target.format == ImageFormat.Elf and
+  (ctx.emitObj or ctx.isDynamic) and ctx.target.cpu == Cpu.Amd64 and
+    ctx.target.format == ImageFormat.Elf and
     sym != ctx.tlsSelfSym and
     not sym.gsFixedSlot
 
@@ -625,6 +661,7 @@ proc newGenContext*(mainPool: Pool; baseDir, thisModule: string;
     entryStubOffset: -1,
     winEntryOffset: -1,
     winTlsSites: (-1, -1),
+    uses: UsesState(loopStart: -1),
     symMap: symMap,
     listing: listing.len > 0,
     listingPath: listing,

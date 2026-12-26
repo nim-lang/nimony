@@ -277,6 +277,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
       g.killAllMirrors()                             # the head is a merge point
       var tag = BA64
       var zeroReg = NoReg
+      g.hasLoop = true
       g.ab.tree LoopA64:
         g.ab.tree StmtsA64:
           var cc = c.childCursor
@@ -542,7 +543,12 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     #   unsigned sub: ovf ⟺ a <u b   (borrow)
     # The bridge(s) stay bound across the `(ovf)` test that follows (only trivial
     # register moves may sit between — the Leng spec guarantees no call/bridge user),
-    # and that test consumes and releases them (see emitCond2's OvfC).
+    # and that test consumes and releases them (see `dropOvfPredicate`).
+    #
+    # `(ovf)` reports the LAST `keepovf`, so this one ends a predicate nobody has
+    # tested: `a * b + c * d` is three of them with one test at most, and a bridge
+    # for each is more than there are.
+    g.dropOvfPredicate()
     var cc = c
     cc.into:
       var opCur = cc                                        # the (op …) value
@@ -760,6 +766,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   ## value core mint spill slots and draw callee-saved temps INLINE during
   ## emission. The prologue text is written with POST-body RegBind state, so it
   ## uses only RAW register operands (see `emitStackParamLoads`).
+  g.hasLoop = false
   var side = g.ab.sideBuf()
   swap(g.ab, side)                        # emit into the side buffer; `side` holds main
   # One scope covers caller-save param bindings (`emRegLocalVar` in
@@ -810,7 +817,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.
-  g.computeFrame(frameHasCall)
+  g.computeFrame(frameHasCall or g.wholeFrame)
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)

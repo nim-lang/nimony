@@ -29,6 +29,17 @@ Options:
   --image-base:ADDR         ELF executable only: its load address (hex, page
                             aligned; default 0x400000). For a kernel whose
                             address-space layout wants it elsewhere
+  --live-state:FILE         Linux x86-64 and macOS arm64 executables only: also
+                            write FILE, a record of where the program's globals
+                            and procs are, so that `--live-patch` can later
+                            replace its code while it runs. Every proc gets a nop
+                            at its entry
+  --live-patch              write a PATCH for the running program FILE describes
+                            instead of an executable: all of the program's code at
+                            a new address, using the old globals in place. FILE is
+                            only read; the updated record goes to FILE.new. Exits
+                            with 3 and the reasons when the change cannot be
+                            applied to a running program
   --flash:ADDR              Cortex-M only: base of the code/rodata region
                             (default 0x00000000)
   --flash-size:N            its size; the finished image must fit (default 4M)
@@ -65,6 +76,8 @@ proc handleCmdLine() =
   # matter which order the two flags arrive in.
   var stackTopGiven = false
   var imageBase = 0'u64
+  var liveState = ""
+  var livePatch = false
 
   proc num(val, flag: string): uint32 {.closure.} =
     ## An address or a size. `0x` for hex, and a K/M/G suffix multiplies — the
@@ -107,6 +120,8 @@ proc handleCmdLine() =
       of "emit-obj", "emitobj", "c": emitObj = true
       of "symmap": symMap = true
       of "listing": listing = val
+      of "live-state", "livestate": liveState = val
+      of "live-patch", "livepatch": livePatch = true
       of "no-debug-info", "nodebuginfo": debugInfo = false
       of "flash": memMap.flashBase = num(val, "--flash")
       of "flash-size", "flashsize": memMap.flashSize = num(val, "--flash-size")
@@ -140,7 +155,8 @@ proc handleCmdLine() =
     outfile = filename.changeFileExt(if emitObj: "o" else: "")
 
   assemble(filename, outfile, symMap = symMap, emitObj = emitObj, listing = listing,
-           debugInfo = debugInfo, memMap = memMap, imageBase = imageBase)
+           debugInfo = debugInfo, memMap = memMap, imageBase = imageBase,
+           liveState = liveState, livePatch = livePatch)
 
 when isMainModule:
   handleCmdLine()

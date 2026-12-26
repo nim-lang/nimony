@@ -111,6 +111,10 @@ proc remapUnwind*(ctx: var GenContext; posMap: seq[int]) =
     ctx.unwind[k].stop = posMap[ctx.unwind[k].stop]
     for s in 0 ..< ctx.unwind[k].steps.len:
       ctx.unwind[k].steps[s].at = posMap[ctx.unwind[k].steps[s].at]
+    if not ctx.unwind[k].irregular:
+      for s in 0 ..< ctx.unwind[k].moved.len:
+        let (start, stop) = ctx.unwind[k].moved[s]
+        ctx.unwind[k].moved[s] = (posMap[start], posMap[stop])
 
 proc writeListing*(ctx: GenContext; path: string; textVaddr: int) =
   ## `--listing:FILE`: one TSV row per asm-NIF instruction node that survived into

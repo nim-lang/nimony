@@ -24,7 +24,7 @@ import std / [tables, sets, assertions]
 import nifcore, nifmodules
 import "../../lib" / foreignmodules   # `hasDecl` on a lazily-opened module
 import "../../lib" / symparser
-import sem, context, diagnostics, cursors, modules
+import sem, context, diagnostics, cursors, modules, livestate
 import tags, model, tagconv, tagpool, decls, stackslots
 from "../image/tracetable" import TlsSelfSlotBytes  # the reserved slot 0
 import "../x64/regs" as x64regs
@@ -263,6 +263,16 @@ proc allocTlsSlotX64*(ctx: var GenContext; sym: Symbol; decl: Cursor) =
   # lazily (here, at the first thread-local) keeps a program with no
   # thread-locals carrying no block at all.
   # (AArch64 has `tpidr_el0` + an `add` pair, so it reserves nothing.)
+  if ctx.live.patching:
+    # The running threads' blocks are laid out: an old variable keeps its slot, a
+    # new one has to fit into what `LiveTlsReserve` left.
+    let name = liveName(ctx.nameOf(sym.name))
+    if ctx.live.tvars.hasKey(name):
+      sym.offset = ctx.live.tvars.getOrQuit(name).off
+      return
+    if ctx.tlsOffset + stackslots.alignedSize(sym.typ) > ctx.live.tlsEnd:
+      ctx.live.problems.add "no room for the new thread-local variable `" & name & "`"
+      return
   if ctx.tlsOffset == 0 and ctx.target.cpu == Cpu.Amd64: ctx.tlsOffset = TlsSelfSlotBytes
   sym.offset = ctx.tlsOffset
   ctx.tlsOffset += stackslots.alignedSize(sym.typ)

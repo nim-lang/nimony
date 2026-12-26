@@ -21,6 +21,7 @@ import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig]
 import hexer_context, pipeline, dce1, lifter
 import  ".." / lib / [stringtrees]
+from ".." / gear2 / modnames import uhashBase36
 
 proc skipExportMarker(c: var EContext; n: var Cursor) =
   if n.isDotToken:
@@ -1064,6 +1065,9 @@ proc buildProcType(c: var EContext; dest: var TokenBuf; thisProc: Cursor): SymId
   result = readonlyCursorAt(dest, lastTok).symId
   dest.shrink beforeProcPos
 
+proc addLateBinding(c: var EContext; dest: var TokenBuf; decl: Cursor; prag: CollectedPragmas;
+                    varName, typeSym: SymId): SymId
+
 proc trProc(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: TraverseMode) =
   let thisProc = n
   c.typeCache.openScope()
@@ -1204,7 +1208,11 @@ proc trProc(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: TraverseMo
     # the shared library, i.e. importc/importcpp-marked ones.
     let typeSym = buildProcType(c, dest, thisProc)
 
-    c.dynlibs.mgetOrPut(prag.dynlib, @[]).add (newSym, prag.extern, typeSym)
+    # Only the native backend has a reload. The arguments of a varargs proc cannot be passed on.
+    var late = SymId(0)
+    if c.nativeBackend and not hasPragma(asRoutine(thisProc).pragmas, VarargsP):
+      late = addLateBinding(c, dest, cursorAt(dst, 0), prag, newSym, typeSym)
+    c.dynlibs.mgetOrPut(prag.dynlib, @[]).add (newSym, prag.extern, typeSym, late)
 
   c.typeCache.closeScope()
   c.resultSym = oldResultSym
@@ -2744,6 +2752,81 @@ proc emitDynlibLoad(dest: var TokenBuf; loadSym, stepSym: SymId;
     dest.addStrLit candidates[idx]
     dest.addParRi()
 
+proc addDynlibHandle(c: var EContext; dest: var TokenBuf; dynlib: string; info: NifLineInfo) =
+  ## `nimDynlibCheck(<candidate chain>, "<original pattern>")`: the loaded library, or the
+  ## end of the program with a message. The alternatives of a pattern like
+  ## "libX11.so(|.6)" are expanded here, at compile time.
+  var candidates: seq[string] = @[]
+  libCandidates(dynlib, candidates)
+  let loadSym = pool.symId(getCompilerProc(c, "nimLoadLibrary", false))
+  let stepSym = pool.symId(getCompilerProc(c, "nimDynlibLoadStep", false))
+  dest.addParLe("call", info)
+  dest.addSymUse(pool.symId(getCompilerProc(c, "nimDynlibCheck", false)), info)
+  emitDynlibLoad(dest, loadSym, stepSym, candidates, candidates.len-1, info)
+  dest.addStrLit dynlib
+  dest.addParRi()
+
+proc openDynlibBinding(c: var EContext; dest: var TokenBuf; varName, typeSym: SymId; info: NifLineInfo) =
+  ## `(asgn varName (cast T (call nimGetProcAddr`; the library and the name follow.
+  dest.addParLe("asgn", info)
+  dest.addSymUse(varName, info)
+  dest.addParLe("cast", info)
+  dest.addSymUse(typeSym, info)
+  dest.addParLe("call", info)
+  dest.addSymUse(pool.symId(getCompilerProc(c, "nimGetProcAddr", false)), info)
+
+proc closeDynlibBinding(dest: var TokenBuf; procName: string) =
+  dest.addStrLit procName
+  dest.addParRi()   # call
+  dest.addParRi()   # cast
+  dest.addParRi()   # asgn
+
+proc addLateBinding(c: var EContext; dest: var TokenBuf; decl: Cursor; prag: CollectedPragmas;
+                    varName, typeSym: SymId): SymId =
+  ## A proc with the signature of the external one. It binds `varName` and calls through it.
+  ## `varName` starts with its address. In a program that starts, the init proc replaces it
+  ## before anybody calls. One that gets this module by `nifexec reload` does not run the
+  ## init proc again, so there the first call does it.
+  # Named after the external proc: a reload finds the new version of a proc by its name.
+  # With another library or another name in it this is another proc, and `nifasm`
+  # (`bindingOf`) then has `varName` start again.
+  let name = pool.syms[varName]
+  let dot = name.find('.')
+  result = pool.symId(name.substr(0, dot-1) & "`late" &
+                      uhashBase36(pool.strings[prag.dynlib] & "\n" & pool.strings[prag.extern]) &
+                      name.substr(dot))
+  let info = decl.info
+  var n = sub(decl)
+  skip n # name
+  dest.addParLe("proc", info)
+  dest.addSymDef(result, info)
+  var args: seq[SymId] = @[]
+  if n.isTagLit:
+    var p = sub(n)
+    while p.hasMore:
+      args.add sub(p).symId
+      skip p
+  dest.addSubtree n
+  skip n
+  let returns = not n.isDotToken and n.typeKind != VoidT
+  dest.addSubtree n
+  var genPragmas = openGenPragmas()
+  if prag.callConv != NoCallConv: dest.addKey genPragmas, $prag.callConv, info
+  dest.addKey genPragmas, "noinline", info
+  closeGenPragmas dest, genPragmas
+  dest.addParLe("stmts", info)
+  openDynlibBinding c, dest, varName, typeSym, info
+  addDynlibHandle c, dest, pool.strings[prag.dynlib], info
+  closeDynlibBinding dest, pool.strings[prag.extern]
+  if returns: dest.addParLe("ret", info)
+  dest.addParLe("call", info)
+  dest.addSymUse(varName, info)
+  for a in args: dest.addSymUse(a, info)
+  dest.addParRi()
+  if returns: dest.addParRi()
+  dest.addParRi()   # stmts
+  dest.addParRi()   # proc
+
 proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
                 rootInfo: NifLineInfo) =
   ## Emit the `dynlib` bindings: one handle global per library plus one
@@ -2766,19 +2849,6 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
     let dynlib = pool.strings[key]
     var tmp = pool.symId("Dl." & dynlib & "." & $getTmpId(c) & "." & c.main)
 
-    # Expand the dynlib name pattern at compile time (e.g. "libX11.so(|.6)"
-    # -> ["libX11.so", "libX11.so.6"]) and load the library handle from the
-    # first candidate that succeeds. The whole expression lives in `tmp`'s
-    # initializer (never referenced at top level), so the library load stays
-    # subject to dead-code elimination: if every proc pulled from it is dead,
-    # `tmp` is dead too and nothing is loaded.
-    var candidates: seq[string] = @[]
-    libCandidates(dynlib, candidates)
-
-    let loadSym = pool.symId(getCompilerProc(c, "nimLoadLibrary", false))
-    let stepSym = pool.symId(getCompilerProc(c, "nimDynlibLoadStep", false))
-    let checkSym = pool.symId(getCompilerProc(c, "nimDynlibCheck", false))
-
     dest.addParLe("gvar", rootInfo)
     dest.addSymDef(tmp, rootInfo)
     dest.addDotToken()
@@ -2786,41 +2856,31 @@ proc initDynlib(c: var EContext; dest: var TokenBuf; initDest: var TokenBuf;
     dest.addParLe("void", rootInfo)
     dest.addParRi()
     dest.addParRi()
-    dest.addDotToken()   # no value: the handle is resolved by the init proc
+    dest.addParLe("nil", rootInfo)   # until the init proc has resolved the handle
+    dest.addParRi()
     dest.addParRi()   # close gvar
 
     # (asgn tmp (call nimDynlibCheck <candidate chain> "<original pattern>"))
     initDest.addParLe("asgn", rootInfo)
     initDest.addSymUse(tmp, rootInfo)
-    initDest.addParLe("call", rootInfo)
-    initDest.addSymUse(checkSym, rootInfo)
-    emitDynlibLoad(initDest, loadSym, stepSym, candidates, candidates.len-1, rootInfo)
-    initDest.addStrLit dynlib
-    initDest.addParRi()   # close nimDynlibCheck call
+    addDynlibHandle c, initDest, dynlib, rootInfo
     initDest.addParRi()   # close asgn
 
     # nimGetProcAddr
-    for (varName, val, typeSym) in vals:
-      let procName = pool.strings[val]
+    for (varName, val, typeSym, late) in vals:
       dest.addParLe("gvar", rootInfo)
       dest.addSymDef(varName, rootInfo)
       dest.addDotToken()
       dest.addSymUse(typeSym, rootInfo)
-      dest.addDotToken() # no value: resolved by the init proc, right below
+      # resolved by the init proc, right below
+      if late != SymId(0): dest.addSymUse(late, rootInfo)
+      else: dest.addDotToken()
       dest.addParRi()
 
       # (asgn varName (cast T (call nimGetProcAddr tmp "procName")))
-      initDest.addParLe("asgn", rootInfo)
-      initDest.addSymUse(varName, rootInfo)
-      initDest.addParLe("cast", rootInfo)
-      initDest.addSymUse(typeSym, rootInfo)
-      initDest.addParLe("call", rootInfo)
-      initDest.addSymUse(pool.symId(getCompilerProc(c, "nimGetProcAddr", false)), rootInfo)
+      openDynlibBinding c, initDest, varName, typeSym, rootInfo
       initDest.addSymUse(tmp, rootInfo) # library
-      initDest.addStrLit procName # proc name
-      initDest.addParRi()   # close call
-      initDest.addParRi()   # close cast
-      initDest.addParRi()   # close asgn
+      closeDynlibBinding initDest, pool.strings[val]
   c.dynlibs = move dynlibs
 
 func initProcName(moduleSuffix: string): string =
@@ -3289,7 +3349,7 @@ proc trToplevel(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         swap dest, c.initBody
 
 proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; isMain: bool; outdir: string; appType = appConsole; native = false; isWindows = defined(windows); crt = false;
-             cycles = false; checkOnly = false) =
+             isMacos = defined(macosx); cycles = false; inlining = true; checkOnly = false) =
   let mp = splitModulePath(infile)
   let dir =
     if outdir.len > 0: outdir
@@ -3307,6 +3367,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
     nativeBackend: native,
     crtEntry: crt,
     isWindows: isWindows,
+    isMacos: isMacos,
     localDeclCounters: 1000,
     activeChecks: flags,
     liftingCtx: createLiftingCtx(mp.name, bits, cycles = cycles)
@@ -3386,7 +3447,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
   let destfileName = c.dir / c.main & ".x.nif"
 
   var outputBuf = makeOutput(c, cdest, rootInfo)
-  optimizeLengOutput(outputBuf, c.main, c.bits)
+  optimizeLengOutput(outputBuf, c.main, c.bits, inlining)
   # The DCE analysis goes in as the module's first statement, computed from the
   # buffer we are about to write — after the optimizer, whose splices decide
   # which calls survive to be counted. `dceLive` reads that one subtree back

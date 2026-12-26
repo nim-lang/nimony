@@ -118,6 +118,8 @@ type
   Program* = object
     strictLeng*: bool                       ## `arkham --strict`: reject implicit integer
                                             ## conversions in the input (`lengcheck`)
+    reloadable*: bool                       ## `arkham --reloadable`: the prologue of a proc
+                                            ## with a loop does not depend on its body
     facts*: seq[string]                     ## platform facts (`--os`/`--cpu`/`--plat`):
                                             ## an `(ite (defined "a" ...) T E)` is only
                                             ## its taken arm (`nifcdecl.platformArm`)
@@ -2102,6 +2104,30 @@ proc aggrWordCount*(p: var Program; typeSym: SymId): int =
   (sz + w - 1) div w
 
 proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
+                   res: var seq[FieldInfo]; packed = false)
+
+proc layoutUnion(p: var Program; unionc: Cursor; base: int;
+                 res: var seq[FieldInfo]; packed = false) =
+  ## Append the fields of a `(union …)` to `res`. Its branches OVERLAP, so each
+  ## is laid out from the same `base`. The shapes of a branch are those that
+  ## `unionSizeAlign` sizes: a bare `(fld …)` or a branch with an `(object …)`.
+  var u = unionc
+  u.into:
+    while u.hasMore:
+      let br = unionBranchBody(u)
+      if br.kind == TagLit and br.substructureKind == FldU:
+        var fc = br
+        fc.into:                              # (fld :name pragmas type)
+          let fn = fc.symId; inc fc
+          skip fc                             # field-pragmas
+          let (fsz, _) = typeSizeAlign(p, fc); skip fc
+          res.add (name: fn, off: base, size: fsz)
+          while fc.hasMore: skip fc           # trailing extras
+      elif br.kind != DotToken:               # `.` ⇒ branch declares no fields
+        layoutObjBody(p, br, base, res, packed)
+      skip u
+
+proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
                    res: var seq[FieldInfo]; packed = false) =
   ## Append `bodyc`'s fields to `res`, each at `base` plus its offset within the
   ## body. This walk must stay in lockstep with `objSizeAlign`'s — the two answer
@@ -2127,13 +2153,7 @@ proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
         # variant type reaching the aggregate-ABI path killed arkham outright.
         let (usz, ual) = unionSizeAlign(p, oc)
         off = align(off, (if packed: 1 else: ual))
-        var u = oc
-        u.into:
-          while u.hasMore:
-            let br = unionBranchBody(u)
-            if br.kind != DotToken:           # `.` ⇒ branch declares no fields
-              layoutObjBody(p, br, off, res, packed)
-            skip u
+        layoutUnion(p, oc, off, res, packed)
         off += usz
         skip oc
       else:
@@ -2180,9 +2200,12 @@ proc aggrLayout*(p: var Program; typeSym: SymId): seq[FieldInfo] =
     # which already resolves via `typeSizeAlign`). Handles chains of distincts. The
     # underlying type is named by a `Symbol` token, which already carries its id.
     return aggrLayout(p, body.symId)
-  assert body.kind == TagLit and body.typeKind == ObjectT,
+  assert body.kind == TagLit and body.typeKind in {ObjectT, UnionT},
     "arkham: aggregate ABI requires an object type: " & symString(p.pool, typeSym)
-  layoutObjBody(p, body, 0, result, typeSymIsPacked(p, typeSym))
+  if body.typeKind == UnionT:
+    layoutUnion(p, body, 0, result, typeSymIsPacked(p, typeSym))
+  else:
+    layoutObjBody(p, body, 0, result, typeSymIsPacked(p, typeSym))
 
 proc fieldByteOffset*(p: var Program; typeSym, field: SymId): int =
   ## The byte offset of `typeSym.field` (inherited fields included, as

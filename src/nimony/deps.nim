@@ -1006,7 +1006,7 @@ proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; share
 
 proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
                      targetOS: TSystemOS; checkFlags: string; native, cycles: bool;
-                     crt = false; stdcache = "") =
+                     crt = false; stdcache = ""; inlining = true) =
   let cpuFlag = if bigEndian: "--cpu:be" else: "--cpu:le"
   b.withTree "cmd":
     b.addSymbolDef "hexer"
@@ -1021,6 +1021,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
     if cycles: b.addStrLit "--cycles"
+    if not inlining: b.addStrLit "--noinline"
     if stdcache.len > 0: b.addStrLit "--stdcachedir:" & stdcache
     # Forward the active check modes so nifcgen injects only the requested
     # runtime checks (e.g. `--boundchecks:off` ⇒ no `nimUcheckB` in `(at …)`).
@@ -1345,7 +1346,8 @@ proc defineHexerCmds(c: DepContext; b: var Builder) =
   defineHexerCmds(b, findTool("shoggoth"), c.config.bits,
                   platform.CPU[c.config.targetCPU].endian == bigEndian,
                   c.config.targetOS, c.config.checkFlags, c.config.backend == backendNative,
-                  c.config.cycles, crt = c.linuxLibc, stdcache = c.config.stdcachePath)
+                  c.config.cycles, crt = c.linuxLibc, stdcache = c.config.stdcachePath,
+                  inlining = c.config.optLevel != optNone)
 
 proc generateStdBackendBuildFile(c: DepContext): string =
   ## The stdlib's `.x.nif`, built in `stdBackendDir` before the backend's own
@@ -1485,6 +1487,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # and every `importc` is libc's (see `linuxLibc` above).
         if linuxLibc:
           b.addStrLit "--crt"
+        # For `nifexec`, on the platforms it knows.
+        if c.config.noLinking and
+           ((c.config.targetOS == osLinux and c.config.targetCPU == cpuAmd64) or
+            (c.config.targetOS == osMacosx and c.config.targetCPU == cpuArm64)):
+          b.addStrLit "--reloadable"
         b.withTree "output":
           b.addStrLit "-o:"
         b.addKeyw "input"
@@ -1852,6 +1859,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
               b.addStrLit c.config.wasmFile(c.rootNode.files[0], backend)
             else:
               b.addStrLit c.config.jsFile(c.rootNode.files[0], backend)
+      elif c.config.noLinking:
+        discard "nifmake builds every node of the file, also those nobody reads"
       elif customLinkerName.len > 0 or (not native and not nativeSysLink):
         # Manifest-based link. The plain C/LLVM backend links through the default
         # `link` command (== `niflink`); a `{.bundle.}` module overrides it with
@@ -2586,7 +2595,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
 
     defineHexerCmds(b, findTool("shoggoth"), config.bits, platform.CPU[config.targetCPU].endian == bigEndian,
                     config.targetOS, config.checkFlags, config.backend == backendNative,
-                    config.cycles)
+                    config.cycles, inlining = config.optLevel != optNone)
 
     b.withTree "cmd":
       b.addSymbolDef "cc"

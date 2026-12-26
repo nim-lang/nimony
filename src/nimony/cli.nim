@@ -173,6 +173,13 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   of "linker":
     forwardArgHost = false
     config.linker = val
+  of "nolinking":
+    # For `nifexec`, which links on its own. Not forwarded: what a build compiles to run
+    # (plugins, evaluators) needs its executable.
+    config.noLinking = true
+    forwardArg = false
+    forwardArgLengc = false
+    forwardArgHost = false
   of "layout":
     # The board description a bare-metal image is built against (see
     # nativenif's doc/layout.md). Only the native backend can use it, and

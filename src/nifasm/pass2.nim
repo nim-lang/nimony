@@ -21,7 +21,7 @@ import std / [tables, sets, algorithm, syncio]
 import nifcore
 import core / [context, sem, cursors, diagnostics, typesem, 
                emit, tags, model, tagconv, decls, stackslots, relocs,
-               buffers]
+               buffers, livestate, liveuses]
 import image/dwarf                    # ProcUnwind: the per-proc CFI record
 import x64/encoder as x86
 import arm64/encoder as arm64
@@ -109,9 +109,36 @@ proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc
   else:
     inc n
 
+proc clearSpare(ctx: var GenContext; room, first, last: int) =
+  ## Fill the room before a loop with stores of 0 to these bytes of the frame, and a jump
+  ## over what is left of it. Neither the flags nor a register that is in use changes.
+  var code = default(typeof(ctx.buf.data))
+  var size = 0
+  if ctx.target.cpu == Cpu.Arm64:
+    size = LiveClearA64
+    if last > first:
+      arm64.emitAddImmShifted12(code, arm64.X16, arm64.SP, uint16(first shr 12))
+      arm64.emitAddImm(code, arm64.X16, arm64.X16, uint16(first and 0xFFF))
+      for i in 0 ..< (last - first) div 16:
+        code.addUint32 0xA9007E1F'u32 or (uint32(2 * i) shl 15)     # stp xzr, xzr, [x16, #16*i]
+    let left = size - code.len
+    if left > 0: code.addUint32 0x14000000'u32 or uint32(left div 4)
+  else:
+    size = LiveClearX64
+    for at in countup(first, last - 8, 8):
+      for b in [0x48'u8, 0xC7, 0x84, 0x24]: code.add b             # mov qword [rsp+at], 0
+      code.addt32 int32(at)
+      code.addt32 0'i32
+    let left = size - code.len
+    if left > 0:
+      code.add 0xE9'u8
+      code.addt32 int32(left - 5)
+  for i in 0 ..< code.len: ctx.buf.data[room + i] = code[i]
+
 proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   let oldScope = ctx.scope
   ctx.scope = newScope(oldScope)
+  let decl = n
 
   # `into` bounds the cursor to the proc's own children, so walking to the body
   # can never run into the following decls (the main module's buffer continues
@@ -140,6 +167,9 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       # branch and call displacement here is a byte distance divided by two.
       while (ctx.buf.data.len and 1) != 0: ctx.buf.data.add 0'u8
 
+    if ctx.live.enabled and ctx.target.cpu == Cpu.Arm64:
+      for _ in 0 ..< LiveVeneerSize div 4: arm64.emitNop(ctx.buf.data)
+
     # Find/Create label for proc
     let sym = oldScope.lookup(getSymId(n))
     if sym.offset == -1:
@@ -155,7 +185,15 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
     # on AArch64 it is still in the link register (CFA = SP).
     ctx.unwind.add ProcUnwind(name: ctx.nameOf(getSymId(n)),
                               start: ctx.buf.data.len, stop: -1)
+    if ctx.live.enabled:
+      # The one instruction a later patch replaces with a jump.
+      if ctx.target.cpu == Cpu.Arm64: arm64.emitNop(ctx.buf.data)
+      else:
+        for b in LiveEntryNop: ctx.buf.data.add b
     ctx.inPrologue = true
+    ctx.spFrom = -1
+    ctx.procLeft = false
+    ctx.spSeen = ctx.buf.data.len
     ctx.argBaseReg = NoArgBaseReg
     # CFA at entry: on x86-64 the `call` pushed the return address (SP+8); on
     # AArch64, Cortex-M and RV32 it is still in the link register (`lr`, `ra`),
@@ -258,6 +296,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       ctx.reservedArgArea = maxArgs
       ctx.slots.stackSize = max(ctx.slots.stackSize, maxArgs)
 
+    if ctx.live.enabled: beginUses ctx, decl, sym.name
+
     # Emit the body — the `(stmts …)` child — and skip the signature sections
     # (already consumed in pass1). The `while hasMore` is bounded by the proc's
     # `into`, so it stops at the proc end naturally.
@@ -274,6 +314,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
           genInst(n, ctx)
       else:
         skip n
+
+  if ctx.live.enabled: endUses ctx, decl
 
   # Check that all declared cfvars were used exactly once
   var syms = move ctx.scope.syms   # iterated as a local: it is reached through a `ref`
@@ -294,7 +336,16 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   # waste the RAM of a part that has kilobytes of it and burn the `adiw`
   # immediate that carries the frame size, which reaches 63.
   let frameAlign = if ctx.target.cpu == Cpu.Avr: 1 else: 16
-  let alignedStackSize = (peakStackSize + frameAlign - 1) and not (frameAlign - 1)
+  var alignedStackSize = (peakStackSize + frameAlign - 1) and not (frameAlign - 1)
+  if ctx.loops.len > 0 and ctx.loops[^1].owner.len == 0:
+    # A frame cannot grow while it is in use, so there is room for the variables of a
+    # later version of the loop.
+    alignedStackSize = (alignedStackSize + LiveFrameGrain - 1) and not (LiveFrameGrain - 1)
+  for k in countdown(ctx.loops.len - 1, 0):
+    if ctx.loops[k].owner.len > 0: break
+    ctx.loops[k].owner = ctx.unwind[^1].name
+    ctx.loops[k].frame = $alignedStackSize & "/" & $ctx.reservedArgArea
+    clearSpare ctx, ctx.loops[k].room, (peakStackSize + frameAlign - 1) and not (frameAlign - 1), alignedStackSize
   let isA64 = ctx.target.cpu == Cpu.Arm64
   let isM = ctx.target.cpu == Cpu.CortexM
   var deadFrameAdjusts: seq[int] = @[]   ## frame `add`/`sub` halves that patch to #0
@@ -400,6 +451,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
         ctx.unwind[^1].steps[k].ssizeSlot = false
       ctx.unwind[^1].steps[k].cfaOff += carry
     ctx.unwind[^1].stop = ctx.buf.data.len
+    for (_, stop) in ctx.unwind[^1].moved:
+      if stop < 0: ctx.unwind[^1].irregular = true
   ctx.inPrologue = false
   ctx.argBaseReg = NoArgBaseReg
   ctx.hasGp = false

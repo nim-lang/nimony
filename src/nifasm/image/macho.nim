@@ -168,7 +168,9 @@ type
   # indices) and hands these simple records to `writeMachOObject`, which keeps the
   # standalone-executable `writeMachO` path completely untouched.
   MachOSecKind* = enum
-    moText, moData        # which output section a *defined* symbol lives in
+    moText, moData,       # which output section a *defined* symbol lives in
+    moThreadVars,         # the 24-byte descriptors of the thread-local variables
+    moThreadData          # what a new thread's copy of them starts with
 
   MachOSym* = object
     name*: string         # final Mach-O symbol name (already mangled by the caller)
@@ -181,6 +183,8 @@ type
     mrBranch26            # BL/B target          (ARM64_RELOC_BRANCH26)
     mrPage21              # ADRP page            (ARM64_RELOC_PAGE21)
     mrPageoff12           # ADD/LDR low 12 bits  (ARM64_RELOC_PAGEOFF12)
+    mrTlvPage21           # ADRP page of a thread-local (ARM64_RELOC_TLVP_LOAD_PAGE21)
+    mrTlvPageoff12        # LDR of it            (ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
 
   MachORel* = object
     address*: int         # offset of the fixup within its section
@@ -240,6 +244,8 @@ const
   ARM64_RELOC_BRANCH26* = 2'u32
   ARM64_RELOC_PAGE21* = 3'u32
   ARM64_RELOC_PAGEOFF12* = 4'u32
+  ARM64_RELOC_TLVP_LOAD_PAGE21* = 8'u32
+  ARM64_RELOC_TLVP_LOAD_PAGEOFF12* = 9'u32
 
   # Section types for thread-local storage (macOS TLV)
   S_THREAD_LOCAL_REGULAR* = 0x11'u32       # __thread_data: initialized TLV template
@@ -379,6 +385,57 @@ proc generateRebaseInfo(rebases: seq[RodataRebase]; dataSegmentIndex: int;
     result.add(REBASE_OPCODE_DO_REBASE_IMM_TIMES or 1'u8)
   result.add(REBASE_OPCODE_DONE)
 
+const
+  MachOStubSize* = 12   ## ADRP + LDR + BR
+
+proc getInstr(code: Bytes; pos: int): uint32 =
+  uint32(code[pos]) or (uint32(code[pos+1]) shl 8) or
+    (uint32(code[pos+2]) shl 16) or (uint32(code[pos+3]) shl 24)
+
+proc putInstr(code: var Bytes; pos: int; instr: uint32) =
+  for i in 0 ..< 4: code[pos + i] = byte((instr shr (8 * i)) and 0xFF)
+
+proc patchPageRef*(code: var Bytes; pos: int; instrVmaddr, target: uint64) =
+  ## Aim the `adrp` at `pos` (which runs at `instrVmaddr`) and the instruction
+  ## after it at `target`. Both are placeholders: they carry the registers, with
+  ## zero immediates.
+  let pageDiff = int64(target and not 0xFFF'u64) - int64(instrVmaddr and not 0xFFF'u64)
+  let pageOff = target and 0xFFF'u64
+  let adrpImm = pageDiff shr 12
+  let immlo = uint32(adrpImm and 0x03) shl 29
+  let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
+  putInstr code, pos, getInstr(code, pos) or immlo or immhi
+  # pos+4 is either `add rd, rd, #pageoff` (address-taking) or a folded
+  # `ldr/str rt, [x17, #pageoff]` (gload/gstore). The load/store unsigned-imm
+  # family has bits[29:24] == 0x39 and scales its imm12 by the access size
+  # (bits[31:30]); `add` uses the raw 12-bit offset. Detect and encode accordingly.
+  var lo = getInstr(code, pos + 4)
+  if ((lo shr 24) and 0x3F'u32) == 0x39'u32:
+    let size = (lo shr 30) and 0x3'u32
+    if (pageOff and ((1'u64 shl size) - 1)) != 0:
+      quit "nifasm: gload/gstore: global page-offset not aligned to its access size"
+    lo = lo or (uint32((pageOff shr size) and 0xFFF) shl 10)
+  else:
+    lo = lo or (uint32(pageOff and 0xFFF) shl 10)
+  putInstr code, pos + 4, lo
+
+proc bindCalls*(code: var Bytes; ext: ExternalProcInfo; stubPos: int;
+                textVmaddr, gotVmaddr: uint64) =
+  ## Write the stub of `ext` at `stubPos` — it jumps to where the GOT slot says —
+  ## and make every call of `ext` a `bl` to it.
+  putInstr code, stubPos, 0x90000010'u32       # adrp x16, slot@PAGE
+  putInstr code, stubPos + 4, 0xF9400210'u32   # ldr x16, [x16, slot@PAGEOFF]
+  putInstr code, stubPos + 8, 0xD61F0200'u32   # br x16
+  patchPageRef code, stubPos, textVmaddr + uint64(stubPos), gotVmaddr + uint64(ext.gotSlot * 8)
+  for callSite in ext.callSites:
+    let imm26 = ((stubPos - callSite) shr 2) and 0x03FFFFFF
+    putInstr code, callSite, 0x94000000'u32 or uint32(imm26)
+
+type
+  MachOLayout* = object
+    ## Where the parts of an executable went (before any slide).
+    textVmaddr*, gotVmaddr*, tvarsVmaddr*, bssVmaddr*: uint64
+
 proc writeMachO*(code: Bytes; bssSize: int;
                  cputype, cpusubtype: uint32; outfile: string;
                  dynlink: DynLinkInfo = DynLinkInfo();
@@ -387,9 +444,10 @@ proc writeMachO*(code: Bytes; bssSize: int;
                  bssInits: seq[tuple[off: int64, val: int64, size: int]] = @[];
                  rebases: seq[RodataRebase] = @[];
                  symMap: seq[(int, string)] = @[];
-                 unwind: seq[ProcUnwind] = @[]) {.canRaise.} =
+                 unwind: seq[ProcUnwind] = @[];
+                 baseAddr = 0x1_0000_0000'u64): MachOLayout {.canRaise.} =
+  ## `baseAddr`: macOS starts programs at the default one.
   let pageSize = 0x4000.uint64  # 16KB page size for arm64 macOS
-  let baseAddr = 0x100000000.uint64  # macOS default base address
 
   # Handle external procs - generate stubs and patch BL instructions
   var modifiedCode = code
@@ -415,7 +473,7 @@ proc writeMachO*(code: Bytes; bssSize: int;
   # encodings and the BL targets computed from `stubsOffset`. Pad to align.
   while (modifiedCode.len and 3) != 0: modifiedCode.add(0)
   let stubsOffset = modifiedCode.len  # Stubs go after the (aligned) code
-  let stubSize = 12  # ADRP + LDR + BR = 3 * 4 bytes
+  let stubSize = MachOStubSize
   let gotSize = if hasExtProcs: dynlink.extProcs.len * 8 else: 0
 
   if hasExtProcs:
@@ -782,119 +840,23 @@ proc writeMachO*(code: Bytes; bssSize: int;
 
   # Generate stubs and patch BL instructions if we have external procs
   if hasExtProcs:
-    let stubsVmaddr = textSectionVmaddr + uint64(stubsOffset)
     for i, ext in dynlink.extProcs:
-      let stubVmaddr = stubsVmaddr + uint64(i * stubSize)
-      let gotEntryVmaddr = gotVmaddr + uint64(ext.gotSlot * 8)
-      let stubFileOffset = stubsOffset + i * stubSize
-
-      # Calculate page-relative offsets for ADRP + LDR
-      let stubPage = stubVmaddr and not 0xFFF'u64
-      let gotPage = gotEntryVmaddr and not 0xFFF'u64
-      let pageDiff = int64(gotPage) - int64(stubPage)
-      let pageOff = gotEntryVmaddr and 0xFFF'u64
-
-      # ADRP x16, got_entry@PAGE
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32((adrpImm and 0x03)) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      let adrpInstr = 0x90000010'u32 or immlo or immhi  # ADRP x16, ...
-      modifiedCode[stubFileOffset + 0] = byte(adrpInstr and 0xFF)
-      modifiedCode[stubFileOffset + 1] = byte((adrpInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 2] = byte((adrpInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 3] = byte((adrpInstr shr 24) and 0xFF)
-
-      # LDR x16, [x16, got_entry@PAGEOFF]
-      let ldrOffset = pageOff shr 3  # Scale by 8 for 64-bit load
-      let ldrInstr = 0xF9400210'u32 or (uint32(ldrOffset) shl 10)  # LDR x16, [x16, #offset]
-      modifiedCode[stubFileOffset + 4] = byte(ldrInstr and 0xFF)
-      modifiedCode[stubFileOffset + 5] = byte((ldrInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 6] = byte((ldrInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 7] = byte((ldrInstr shr 24) and 0xFF)
-
-      # BR x16
-      let brInstr = 0xD61F0200'u32  # BR x16
-      modifiedCode[stubFileOffset + 8] = byte(brInstr and 0xFF)
-      modifiedCode[stubFileOffset + 9] = byte((brInstr shr 8) and 0xFF)
-      modifiedCode[stubFileOffset + 10] = byte((brInstr shr 16) and 0xFF)
-      modifiedCode[stubFileOffset + 11] = byte((brInstr shr 24) and 0xFF)
-
-      # Patch all BL call sites to point to this stub
-      for callSite in ext.callSites:
-        let blVmaddr = textSectionVmaddr + uint64(callSite)
-        let offset = int64(stubVmaddr) - int64(blVmaddr)
-        let imm26 = (offset shr 2) and 0x03FFFFFF
-        let blInstr = 0x94000000'u32 or uint32(imm26)
-        modifiedCode[callSite + 0] = byte(blInstr and 0xFF)
-        modifiedCode[callSite + 1] = byte((blInstr shr 8) and 0xFF)
-        modifiedCode[callSite + 2] = byte((blInstr shr 16) and 0xFF)
-        modifiedCode[callSite + 3] = byte((blInstr shr 24) and 0xFF)
+      bindCalls modifiedCode, ext, stubsOffset + i * stubSize, textSectionVmaddr, gotVmaddr
 
   # Patch gvar adrp+add sites with the global's __DATA/.bss address. The .bss
   # lives after the GOT and any TLV sections in __DATA; address is formed
   # page-relative to the adrp's PC (placeholders carry the dest reg with zero
   # immediates, so OR-in).
-  if gvarSites.len > 0:
-    let bssBaseVmaddr = dataVmaddr + uint64(bssOff)
-    for (pos, gvarOff) in gvarSites:
-      let gvarVmaddr = bssBaseVmaddr + uint64(gvarOff)
-      let adrpVmaddr = textSectionVmaddr + uint64(pos)
-      let pageDiff = int64(gvarVmaddr and not 0xFFF'u64) - int64(adrpVmaddr and not 0xFFF'u64)
-      let pageOff = gvarVmaddr and 0xFFF'u64
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32(adrpImm and 0x03) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      var adrp = uint32(modifiedCode[pos]) or (uint32(modifiedCode[pos+1]) shl 8) or
-                 (uint32(modifiedCode[pos+2]) shl 16) or (uint32(modifiedCode[pos+3]) shl 24)
-      adrp = adrp or immlo or immhi
-      modifiedCode[pos+0] = byte(adrp and 0xFF)
-      modifiedCode[pos+1] = byte((adrp shr 8) and 0xFF)
-      modifiedCode[pos+2] = byte((adrp shr 16) and 0xFF)
-      modifiedCode[pos+3] = byte((adrp shr 24) and 0xFF)
-      # pos+4 is either `add rd, rd, #pageoff` (address-taking) or a folded
-      # `ldr/str rt, [x17, #pageoff]` (gload/gstore). The load/store unsigned-imm
-      # family has bits[29:24] == 0x39 and scales its imm12 by the access size
-      # (bits[31:30]); `add` uses the raw 12-bit offset. Detect and encode accordingly.
-      var lo = uint32(modifiedCode[pos+4]) or (uint32(modifiedCode[pos+5]) shl 8) or
-               (uint32(modifiedCode[pos+6]) shl 16) or (uint32(modifiedCode[pos+7]) shl 24)
-      if ((lo shr 24) and 0x3F'u32) == 0x39'u32:
-        let size = (lo shr 30) and 0x3'u32
-        if (pageOff and ((1'u64 shl size) - 1)) != 0:
-          quit "nifasm: gload/gstore: global page-offset not aligned to its access size"
-        lo = lo or (uint32((pageOff shr size) and 0xFFF) shl 10)
-      else:
-        lo = lo or (uint32(pageOff and 0xFFF) shl 10)
-      modifiedCode[pos+4] = byte(lo and 0xFF)
-      modifiedCode[pos+5] = byte((lo shr 8) and 0xFF)
-      modifiedCode[pos+6] = byte((lo shr 16) and 0xFF)
-      modifiedCode[pos+7] = byte((lo shr 24) and 0xFF)
+  let bssBaseVmaddr = dataVmaddr + uint64(bssOff)
+  for (pos, gvarOff) in gvarSites:
+    patchPageRef modifiedCode, pos, textSectionVmaddr + uint64(pos), bssBaseVmaddr + uint64(gvarOff)
 
   # Patch TLV adrp+add sites with the descriptor's __thread_vars address (same
   # page-relative encoding as gvars; each descriptor is 24 bytes).
-  if tlv.sites.len > 0:
-    let tvarsBaseVmaddr = dataVmaddr + uint64(tvarsOff)
-    for (pos, descIdx) in tlv.sites:
-      let descVmaddr = tvarsBaseVmaddr + uint64(descIdx * 24)
-      let adrpVmaddr = textSectionVmaddr + uint64(pos)
-      let pageDiff = int64(descVmaddr and not 0xFFF'u64) - int64(adrpVmaddr and not 0xFFF'u64)
-      let pageOff = descVmaddr and 0xFFF'u64
-      let adrpImm = pageDiff shr 12
-      let immlo = uint32(adrpImm and 0x03) shl 29
-      let immhi = uint32((adrpImm shr 2) and 0x7FFFF) shl 5
-      var adrp = uint32(modifiedCode[pos]) or (uint32(modifiedCode[pos+1]) shl 8) or
-                 (uint32(modifiedCode[pos+2]) shl 16) or (uint32(modifiedCode[pos+3]) shl 24)
-      adrp = adrp or immlo or immhi
-      modifiedCode[pos+0] = byte(adrp and 0xFF)
-      modifiedCode[pos+1] = byte((adrp shr 8) and 0xFF)
-      modifiedCode[pos+2] = byte((adrp shr 16) and 0xFF)
-      modifiedCode[pos+3] = byte((adrp shr 24) and 0xFF)
-      var add = uint32(modifiedCode[pos+4]) or (uint32(modifiedCode[pos+5]) shl 8) or
-                (uint32(modifiedCode[pos+6]) shl 16) or (uint32(modifiedCode[pos+7]) shl 24)
-      add = add or (uint32(pageOff and 0xFFF) shl 10)
-      modifiedCode[pos+4] = byte(add and 0xFF)
-      modifiedCode[pos+5] = byte((add shr 8) and 0xFF)
-      modifiedCode[pos+6] = byte((add shr 16) and 0xFF)
-      modifiedCode[pos+7] = byte((add shr 24) and 0xFF)
+  let tvarsBaseVmaddr = dataVmaddr + uint64(tvarsOff)
+  for (pos, descIdx) in tlv.sites:
+    patchPageRef modifiedCode, pos, textSectionVmaddr + uint64(pos),
+                 tvarsBaseVmaddr + uint64(descIdx * 24)
 
   # Write code (including stubs if any)
   if modifiedCode.len > 0:
@@ -963,6 +925,8 @@ proc writeMachO*(code: Bytes; bssSize: int;
 
   let perms = {fpUserExec, fpGroupExec, fpOthersExec, fpUserRead, fpUserWrite}
   setFilePermissions(outfile, perms)
+  result = MachOLayout(textVmaddr: textSectionVmaddr, gotVmaddr: gotVmaddr,
+                       tvarsVmaddr: tvarsBaseVmaddr, bssVmaddr: bssBaseVmaddr)
 
 proc alignUp(x, a: int): int {.inline.} = (x + a - 1) and not (a - 1)
 
@@ -976,12 +940,14 @@ proc encodeRelInfo(symIdx: int; kind: MachORelKind): uint32 =
   of mrBranch26:  pcrel = 1; length = 2; typ = ARM64_RELOC_BRANCH26
   of mrPage21:    pcrel = 1; length = 2; typ = ARM64_RELOC_PAGE21
   of mrPageoff12: pcrel = 0; length = 2; typ = ARM64_RELOC_PAGEOFF12
+  of mrTlvPage21:    pcrel = 1; length = 2; typ = ARM64_RELOC_TLVP_LOAD_PAGE21
+  of mrTlvPageoff12: pcrel = 0; length = 2; typ = ARM64_RELOC_TLVP_LOAD_PAGEOFF12
   result = (uint32(symIdx) and 0x00FFFFFF'u32) or (pcrel shl 24) or
            (length shl 25) or (1'u32 shl 27) or (typ shl 28)
 
-proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
+proc writeMachOObject*(code: Bytes; dataImage, threadVars, threadData: seq[byte];
                        syms: seq[MachOSym]; nDefined: int;
-                       textRels, dataRels: seq[MachORel];
+                       textRels, dataRels, threadVarRels: seq[MachORel];
                        cputype, cpusubtype: uint32; outfile: string) {.canRaise.} =
   ## Emit a relocatable `MH_OBJECT` for the system linker to finish (the path used
   ## when the program links against foreign `.o`s / frameworks, e.g. Objective-C).
@@ -989,7 +955,8 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   ## info or codesigning — undefined symbols stay undefined and references become
   ## relocations. `syms` is ordered defined-first; `nDefined` splits the two halves.
   let hasData = dataImage.len > 0
-  let nsects = if hasData: 2 else: 1
+  let hasTlv = threadVars.len > 0
+  let nsects = 1 + ord(hasData) + (if hasTlv: 2 else: 0)
 
   # Load-command sizes (one segment with all sections, plus symtab + dysymtab).
   let segCmdSize = sizeof(MachO_Segment64) + nsects * sizeof(MachO_Section64)
@@ -1010,9 +977,18 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     dataFileOff = alignUp(afterText, 8)
     dataAddr = dataFileOff - textFileOff
     afterData = dataFileOff + dataImage.len
+  # The two thread-local sections, laid out like data. ld takes the offset of a
+  # variable in a thread's block from where its initial value is in the second.
+  var tvarsFileOff = afterData
+  var tdataFileOff = afterData
+  if hasTlv:
+    tvarsFileOff = alignUp(afterData, 8)
+    tdataFileOff = alignUp(tvarsFileOff + threadVars.len, 16)
+    afterData = tdataFileOff + threadData.len
   let textRelOff = alignUp(afterData, 4)
   let dataRelOff = textRelOff + textRels.len * sizeof(MachO_RelocInfo)
-  let afterRels = dataRelOff + dataRels.len * sizeof(MachO_RelocInfo)
+  let tvarsRelOff = dataRelOff + dataRels.len * sizeof(MachO_RelocInfo)
+  let afterRels = tvarsRelOff + threadVarRels.len * sizeof(MachO_RelocInfo)
   let symOff = alignUp(afterRels, 8)
   let strOff = symOff + syms.len * sizeof(MachO_Nlist64)
   let segFileSize = afterData - textFileOff
@@ -1051,6 +1027,18 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     dataSection.reloff = uint32(dataRelOff)
     dataSection.nreloc = uint32(dataRels.len)
 
+  var tvarsSection = default(MachO_Section64)
+  var tdataSection = default(MachO_Section64)
+  if hasTlv:
+    tvarsSection = initSection64("__thread_vars", "__DATA", uint64(tvarsFileOff - textFileOff),
+                                 uint64(threadVars.len), uint32(tvarsFileOff), 3,
+                                 S_THREAD_LOCAL_VARIABLES)
+    tvarsSection.reloff = uint32(tvarsRelOff)
+    tvarsSection.nreloc = uint32(threadVarRels.len)
+    tdataSection = initSection64("__thread_data", "__DATA", uint64(tdataFileOff - textFileOff),
+                                 uint64(threadData.len), uint32(tdataFileOff), 4,
+                                 S_THREAD_LOCAL_REGULAR)
+
   var symtab = default(MachO_Symtab)
   symtab.cmd = LC_SYMTAB
   symtab.cmdsize = uint32(sizeof(MachO_Symtab))
@@ -1073,6 +1061,9 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   f.write(segment)
   f.write(textSection)
   if hasData: f.write(dataSection)
+  if hasTlv:
+    f.write(tvarsSection)
+    f.write(tdataSection)
   f.write(symtab)
   f.write(dysymtab)
 
@@ -1082,6 +1073,12 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   if hasData:
     for _ in afterText ..< dataFileOff: f.write(0'u8)   # pad text→data
     f.writeData(unsafeAddr dataImage[0], dataImage.len)
+  if hasTlv:
+    let afterDataImage = if hasData: dataFileOff + dataImage.len else: afterText
+    for _ in afterDataImage ..< tvarsFileOff: f.write(0'u8)
+    f.writeData(unsafeAddr threadVars[0], threadVars.len)
+    for _ in tvarsFileOff + threadVars.len ..< tdataFileOff: f.write(0'u8)
+    if threadData.len > 0: f.writeData(unsafeAddr threadData[0], threadData.len)
 
   # Relocations.
   for _ in afterData ..< textRelOff: f.write(0'u8)
@@ -1089,6 +1086,9 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     f.write(MachO_RelocInfo(r_address: int32(r.address),
                             r_info: encodeRelInfo(r.symIdx, r.kind)))
   for r in dataRels:
+    f.write(MachO_RelocInfo(r_address: int32(r.address),
+                            r_info: encodeRelInfo(r.symIdx, r.kind)))
+  for r in threadVarRels:
     f.write(MachO_RelocInfo(r_address: int32(r.address),
                             r_info: encodeRelInfo(r.symIdx, r.kind)))
 
@@ -1099,8 +1099,13 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     nl.n_strx = strx[i]
     if s.defined:
       nl.n_type = N_SECT or N_EXT
-      nl.n_sect = if s.sec == moText: 1'u8 else: 2'u8
-      nl.n_value = (if s.sec == moData: uint64(dataAddr) else: 0'u64) + s.value
+      let (sect, start) = case s.sec
+        of moText: (1, 0)
+        of moData: (2, dataAddr)
+        of moThreadVars: (2 + ord(hasData), tvarsFileOff - textFileOff)
+        of moThreadData: (3 + ord(hasData), tdataFileOff - textFileOff)
+      nl.n_sect = uint8(sect)
+      nl.n_value = uint64(start) + s.value
     else:
       nl.n_type = N_UNDF or N_EXT
       nl.n_sect = 0

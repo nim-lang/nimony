@@ -66,6 +66,7 @@ Options:
                             writes <module>.chk.nif instead of <module>.x.nif
   --native                  target the native backend (arkham+nifasm, no C)
   --app:TYPE                application type: console, gui, lib, staticlib (default: console)
+  --noinline                (c) keep every call a call (`--opt:none`)
   --flags:FLAGS             undocumented flags
   --version                 show the version
   --help                    show this help
@@ -87,8 +88,10 @@ proc hexerMain() =
   var native = false
   var crt = false
   var cycles = false
+  var inlining = true
   var appType = appConsole
   var isWindows = defined(windows)
+  var isMacos = defined(macosx)
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -110,9 +113,11 @@ proc hexerMain() =
         of "le": bigEndian = false
         else: quit "invalid value for --cpu; expected 'be' or 'le'"
       of "os":
-        # Only the Windows/not-Windows distinction reaches the code generator:
-        # a Windows entry point receives no argc/argv/envp (see `genMainProc`).
+        # What the code generator asks about the OS: a Windows entry point receives
+        # no argc/argv/envp (see `genMainProc`), and a native macOS program has
+        # `dlopen` (see `usesRuntimeDynlibLoader`).
         isWindows = normalize(val) == "windows"
+        isMacos = normalize(val) == "macosx"
       of "outdir":
         outdir = val
       of "stdcachedir":
@@ -128,6 +133,8 @@ proc hexerMain() =
         crt = true
       of "cycles":
         cycles = true
+      of "noinline":
+        inlining = false
       of "app":
         case normalize(val)
         of "console": appType = appConsole
@@ -149,7 +156,7 @@ proc hexerMain() =
     case action
     of "c":
       expand files[0], bits, bigEndian, flags, isMain, outdir, appType, native, isWindows, crt,
-             cycles, checkOnly
+             isMacos, cycles, inlining, checkOnly
     of "d":
       deadCodeElimination(files, outdir)
     of "dl":

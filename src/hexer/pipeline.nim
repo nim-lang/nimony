@@ -159,10 +159,11 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
 
   result = ensureMove(pass.dest)
 
-proc optimizeLengOutput*(buf: var TokenBuf; moduleSuffix: string; bits: int) =
+proc optimizeLengOutput*(buf: var TokenBuf; moduleSuffix: string; bits: int; inlining: bool) =
   ## Optimizations over the generated Lengc tree. These run after `lengcgen`
   ## has emitted the final Lengc module, so they never see pre-Leng constructs
   ## such as try/finally.
   runArcopt(buf, moduleSuffix, bits)
   annotateFunctionSummaries(buf)
-  discard inlineModule(buf, moduleSuffix, hexerStage)
+  if inlining:
+    discard inlineModule(buf, moduleSuffix, hexerStage)

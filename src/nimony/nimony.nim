@@ -105,6 +105,8 @@ Options:
                             across the dep graph
   --depfile:FILE            write the program's source files to FILE as
                             `(stmts (dependency "file"...))`
+  --noLinking               build everything but the executable; for `nifexec`,
+                            which links the program itself
   --layout:FILE             native backend, bare-metal targets only: the BOARD
                             description (memory regions, stack slots, heap) that
                             arkham and nifasm build the image against. See
@@ -131,7 +133,7 @@ Options:
                             set the application type (default: console)
   --opt:speed|size|none     C compiler optimization level
                             (default: -O1, opt:speed -> -O3, opt:size -> -Os,
-                             opt:none -> -O0)
+                             opt:none -> -O0, and no inlining by Nimony either)
   --inlineframes:on|off     record which template an expansion came from, so a
                             debug build shows template calls as inlined frames
                             (default: off)
@@ -392,6 +394,8 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
 proc compileProgram(c: var CmdOptions) =
   if c.config.backend == backendNative and c.config.appType notin {appConsole, appGui}:
     quit "the native backend supports executables only (no --app:lib/staticlib)"
+  if c.config.noLinking and c.doRun:
+    quit "--noLinking makes no executable that --run could start"
   if c.config.backend == backendLLVM:
     if c.config.linker.len == 0:
       c.config.linker = "clang"

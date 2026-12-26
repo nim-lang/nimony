@@ -1154,6 +1154,7 @@ template emitLoop*(g: var CodeGen; body: untyped) =
   ## top of the body is a merge point with no label of its own, so nothing a register
   ## held before the loop may be assumed inside it.
   g.killAllMirrors()
+  g.hasLoop = true
   g.ab.tree LoopA64:
     g.ab.tree StmtsA64:
       body

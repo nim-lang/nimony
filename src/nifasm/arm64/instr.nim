@@ -16,9 +16,10 @@ import std / [tables, sets, assertions]
 import nifcore
 import "../core" / [context, sem, gvarlayout, cursors, diagnostics, typecheck, typesem, modules,
                     listing, emit, tags, model, tagconv, decls,
-                    tagpool, stackslots, relocs, buffers]
+                    tagpool, stackslots, relocs, buffers, liveuses]
 import encoder as arm64
 import regs, operands
+from "../core/livestate" import LiveVeneerSize, LiveClearA64
 
 include compat2   # getOrQuit on host Nim
 
@@ -345,7 +346,19 @@ proc genLoopA64(n: var Cursor; ctx: var GenContext) =
   # the x64 `genLoopX64`). The legacy `(loop <pre> <condflag> <body>)` form below is unused.
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
+    if ctx.live.enabled:
+      # The room for clearing the spare part of the frame; an inner loop needs that only
+      # when it is entered from another version. Then, like at the entry of a proc, the
+      # room for the way there, and the nop.
+      if isInnerLoop(ctx): ctx.buf.emitB(lStart)
+      let enter = ctx.buf.createLabel()
+      ctx.buf.defineLabel(enter)
+      ctx.loops.add ("", int(enter), int(lStart), -1, ctx.buf.data.len, "")
+      for _ in 0 ..< LiveClearA64 div 4: emitNop(ctx.buf.data)
+      ctx.buf.emitB(lStart)
+      for _ in 0 ..< LiveVeneerSize div 4: emitNop(ctx.buf.data)
     ctx.buf.defineLabel(lStart)
+    if ctx.live.enabled: emitNop(ctx.buf.data)
     genStmtA64(n, ctx)                 # the body (contains the forward break/exit branch)
     # `(loop (stmts …) (blt))`: bottom-tested, see the x64 twin.
     var kids = sub(loopNode)
@@ -428,12 +441,19 @@ proc genKillA64(n: var Cursor; ctx: var GenContext) =
     if isA64FpRegTag(sym.reg):
       ctx.a64FRegBindings.del(tagToFloatRegA64(sym.reg))
     else:
-      ctx.a64RegBindings.del(tagToRegisterA64(sym.reg, n))
+      let reg = tagToRegisterA64(sym.reg, n)
+      ctx.a64RegBindings.del(reg)
+      if ctx.live.enabled and sym.ownsReg and reg in {arm64.X19 .. arm64.X28}:
+        # The callees keep this register. An address left in it would look to
+        # `nifexec` like one that is still in use, for as long as this proc runs.
+        # Only the end of a variable is the end of its value: `f(f(1))` calls
+        # `f` by a name that it binds to the register of `f` twice.
+        arm64.emitMovImm(ctx.buf.data, reg, 0'u16)
   ctx.scope.undefine(sym.name)
   inc n
 
 proc bindRegA64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
-                reg: arm64.Register) =
+                reg: arm64.Register; ownsReg = false) =
   ## Bind physical register `reg` to the typed name `name`, *killing its prior tenant
   ## first* (the previous binding's name is undefined, so a later use of a value
   ## wrongly left in that register becomes an "Unknown symbol" error rather than a
@@ -443,7 +463,7 @@ proc bindRegA64(ctx: var GenContext; name: string; typ: Type; regTag: TagEnum;
     ctx.scope.undefine(ctx.symIdOf(ctx.a64RegBindings.getOrQuit(reg)))
     ctx.a64RegBindings.del(reg)
   ctx.clobberedA64.excl(reg)   # a fresh binding abandons a prior call's clobber (see bindRegX64)
-  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ)
+  let sym = Symbol(name: ctx.symIdOf(name), kind: skVar, typ: typ, ownsReg: ownsReg)
   sym.reg = regTag
   ctx.a64RegBindings[reg] = name
   ctx.scope.define(sym)
@@ -614,6 +634,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToA64Inst(n.tag)
   let start = n
+  noteUses ctx, n
 
   let declTag = tagToNifasmDecl(n.tag)
   case declTag
@@ -668,7 +689,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
       # a `(var …)` starts a NEW variable's life in the register, so whatever an
       # earlier call destroyed there is not this variable's value). This used to
       # REJECT a still-bound register ("kill it first"); see `genInstX64`.
-      bindRegA64(ctx, name, baseTyp, reg, tagToRegisterA64(reg, n))
+      bindRegA64(ctx, name, baseTyp, reg, tagToRegisterA64(reg, n), ownsReg = true)
       return
     let sym = Symbol(name: ctx.symIdOf(name), kind: skVar)
     sym.typ = Type(kind: StackOffT, offType: baseTyp)
@@ -713,7 +734,12 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of IteA64:
     genIteA64(n, ctx)
   of LoopA64:
-    genLoopA64(n, ctx)
+    let at = ctx.loops.len
+    inLoop(ctx): genLoopA64(n, ctx)
+    if ctx.loops.len > at:
+      let last = ctx.buf.createLabel()
+      ctx.buf.defineLabel(last)
+      ctx.loops[at].stop = int(last)
   of JtrueA64:
     genJtrueA64(n, ctx)
   of KillA64:
@@ -843,6 +869,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of AdrA64:
     inc n
+    ownValue(ctx, n)
     let dest = parseDestA64(n, ctx)
     let op = parseOperandA64(n, ctx, takesAddress = true)
     if dest.kind == okMem: error("ADR destination must be register", n)

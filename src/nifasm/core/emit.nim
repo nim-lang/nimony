@@ -54,6 +54,25 @@ proc cfiStep*(ctx: var GenContext; cfaDelta: int32;
                                    frameImm: frameImm)
   ctx.prologueOp = true
 
+proc movesSp*(ctx: var GenContext) =
+  ## Called before an instruction that changes SP is emitted, see `trackSp`.
+  if ctx.spFrom < 0: ctx.spFrom = ctx.buf.data.len
+
+proc trackSp*(ctx: var GenContext) =
+  ## After every instruction: keep `ProcUnwind.moved`. Of a compound node only what
+  ## follows its children is still to be seen.
+  let first = if ctx.prologueOp: -1 else: ctx.spFrom
+  let left = ctx.procLeft
+  ctx.spFrom = -1
+  ctx.procLeft = false
+  if ctx.unwind.len == 0 or ctx.unwind[^1].stop >= 0 or ctx.buf.data.len <= ctx.spSeen: return
+  ctx.spSeen = ctx.buf.data.len
+  let last = ctx.unwind[^1].moved.len - 1
+  if last >= 0 and ctx.unwind[^1].moved[last][1] < 0:
+    if left: ctx.unwind[^1].moved[last][1] = ctx.spSeen
+    elif first < 0: ctx.unwind[^1].irregular = true
+  elif first >= 0: ctx.unwind[^1].moved.add (first, if left: ctx.spSeen else: -1)
+
 proc shiftCodePositions*(ctx: var GenContext; at, by: int) =
   ## Rebase every recorded byte position `>= at` by `by` freshly inserted bytes
   ## (the `casejmp` NOP padding). A label/reloc exactly AT the insert point
@@ -93,6 +112,9 @@ proc shiftCodePositions*(ctx: var GenContext; at, by: int) =
     if ctx.unwind[k].stop >= at: ctx.unwind[k].stop += by
     for s in 0 ..< ctx.unwind[k].steps.len:
       if ctx.unwind[k].steps[s].at >= at: ctx.unwind[k].steps[s].at += by
+    for s in 0 ..< ctx.unwind[k].moved.len:
+      if ctx.unwind[k].moved[s][0] >= at: ctx.unwind[k].moved[s][0] += by
+      if ctx.unwind[k].moved[s][1] >= at: ctx.unwind[k].moved[s][1] += by
 
 proc padSlotsUniform*(ctx: var GenContext; bounds: seq[(int, int)];
                       slotSize: int; nop: uint32) =
