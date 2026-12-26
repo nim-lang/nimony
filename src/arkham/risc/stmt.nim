@@ -542,7 +542,12 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     #   unsigned sub: ovf ⟺ a <u b   (borrow)
     # The bridge(s) stay bound across the `(ovf)` test that follows (only trivial
     # register moves may sit between — the Leng spec guarantees no call/bridge user),
-    # and that test consumes and releases them (see emitCond2's OvfC).
+    # and that test consumes and releases them (see `dropOvfPredicate`).
+    #
+    # `(ovf)` reports the LAST `keepovf`, so this one ends a predicate nobody has
+    # tested: `a * b + c * d` is three of them with one test at most, and a bridge
+    # for each is more than there are.
+    g.dropOvfPredicate()
     var cc = c
     cc.into:
       var opCur = cc                                        # the (op …) value

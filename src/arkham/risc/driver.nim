@@ -127,6 +127,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   # table (regLocal/boundTemps + the ra.locs snapshot) must be reset here or
   # RegisterBindingsMatchLoc breaks.
   g.rb.resetProc(); g.aliasToDecl.clear(); g.savedHomes.clear()
+  g.ovfBridges = @[]; g.ovfMode = OvfNone             # an untested one went with the bindings
   g.noFoldPos = -1
   g.curProcName = g.spelling(info.asmName)            # names the proc in this backend's diagnostics
   # Can an address into THIS frame exist at all? Only a stack-homed symbol has one, and
