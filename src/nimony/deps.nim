@@ -1473,7 +1473,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # gains the same capabilities the front end gated on. RV32 only,
         # like the extensions themselves.
         for kind in CPU[cpuRiscV32].extensions:
-          if c.config.isDefined($kind):
+          if c.config.isDefined(cpuExtensionDefine(kind)):
             b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham
@@ -1607,40 +1607,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         ccArgs.add "-march=x86-64-v" & $c.config.x86Level
       if c.config.targetCPU in {cpuAmd64, cpuI386}:
         for kind in c.config.cpuExtensions:
-          var flag = ""
-          case kind
-          of cekCmpxchg16b: flag = "-mcx16"
-          of cekSahf: flag = "-msahf"
-          of cekPopcnt: flag = "-mpopcnt"
-          of cekSse3: flag = "-msse3"
-          of cekSsse3: flag = "-mssse3"
-          of cekSse41: flag = "-msse4.1"
-          of cekSse42: flag = "-msse4.2"
-          of cekAvx: flag = "-mavx"
-          of cekAvx2: flag = "-mavx2"
-          of cekBmi1: flag = "-mbmi"
-          of cekBmi2: flag = "-mbmi2"
-          of cekF16c: flag = "-mf16c"
-          of cekFma: flag = "-mfma"
-          of cekLzcnt: flag = "-mlzcnt"
-          of cekMovbe: flag = "-mmovbe"
-          of cekOsxsave: flag = "-mxsave"
-          of cekAvx512f: flag = "-mavx512f"
-          of cekAvx512bw: flag = "-mavx512bw"
-          of cekAvx512cd: flag = "-mavx512cd"
-          of cekAvx512dq: flag = "-mavx512dq"
-          of cekAvx512vl: flag = "-mavx512vl"
-          of cekAes: flag = "-maes"
-          of cekPclmulqdq: flag = "-mpclmulqdq"
-          of cekRdrand: flag = "-mrdrand"
-          of cekRdseed: flag = "-mrdseed"
-          of cekSha: flag = "-msha"
-          of cekAdx: flag = "-madx"
-          of cekGfni: flag = "-mgfni"
-          of cekVaes: flag = "-mvaes"
-          of cekVpclmulqdq: flag = "-mvpclmulqdq"
-          else: discard
-          if flag.len > 0: ccArgs.add flag
+          ccArgs.add "-m" & $kind
       elif c.config.targetCPU in {cpuRiscV32, cpuRiscV64}:
         var march = if c.config.targetCPU == cpuRiscV32: "-march=rv32imafdc"
                     else: "-march=rv64imafdc"

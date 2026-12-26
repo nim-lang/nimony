@@ -506,15 +506,15 @@ proc compileProgram(c: var CmdOptions) =
     if kind notin CPU[c.config.targetCPU].extensions:
       quit "nimony: --cpuExtension:" & $kind &
         " is not defined for target CPU " & CPU[c.config.targetCPU].name
-    c.config.addDefine $kind
-    c.commandLineArgs.add "--define:" & $kind
+    c.config.addDefine cpuExtensionDefine(kind)
+    c.commandLineArgs.add "--define:" & cpuExtensionDefine(kind)
     # Host compiles (macro plugins) execute on this machine: they may see
     # the extension only when the host CPU is the one it requires, so
     # `defined(<ext>)` in compile-time code never pairs a foreign
     # extension with the host CPU. Cross compiles degrade to the
     # portable expansion in macros; templates still see the target.
     if kind in CPU[hostCPUKind()].extensions:
-      c.hostCommandLineArgs.add "--define:" & $kind
+      c.hostCommandLineArgs.add "--define:" & cpuExtensionDefine(kind)
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
