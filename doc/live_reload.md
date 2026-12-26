@@ -98,4 +98,7 @@ The program is stopped while its memory is read, which takes longer the more it 
   changes while another with the same signature comes or goes this is not enough, and the
   reload is refused; do it in two steps. When one is replaced by another they count as
   one that changed.
+- Variables with the same name in a module, such as the `{.global.}` ones of two procs, are
+  numbered, too. A reload that would give one the value of another is refused: put a new
+  one behind the others, or give it a name of its own.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.

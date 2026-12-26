@@ -263,6 +263,38 @@ proc recordLive*(a: var GenContext; labelPos: Table[int, int]; codeVaddr, bssVad
   s.externs = a.live.externs
   save(s, a.live.path)
 
+proc usersOf(s: LiveState): Table[string, seq[string]] =
+  ## Which procs mention a global, apart from the code that runs once.
+  result = initTable[string, seq[string]]()
+  for name, p in s.procs:
+    if name.startsWith("`ini."): continue
+    for part in p.uses.substr(p.uses.find('|') + 1).split(' '):
+      let used = part.substr(part.find(':') + 1)
+      if s.gvars.hasKey(used) or s.tvars.hasKey(used): result.mgetOrPut(used, @[]).add name
+
+proc compareUsers(old, new: LiveState; problems: var seq[string]) =
+  ## Variables with the same name in a module, such as the `{.global.}` ones of two procs,
+  ## are numbered. One more in front of them gets the number, and with it the value, of
+  ## another one; the procs that use it show that. They go by their names in the record.
+  let before = usersOf(old)
+  let now = usersOf(new)
+  var members = initTable[string, int]()
+  var family = ""
+  var number = 0
+  for name in before.keys:
+    if splitNumber(name, family, number): members.mgetOrPut(family, 0) += 1
+  for name in now.keys:
+    if not before.hasKey(name) and splitNumber(name, family, number): members.mgetOrPut(family, 0) += 1
+  for name, users in now:
+    if splitNumber(name, family, number) and members.getOrDefault(family) > 1 and before.hasKey(name):
+      let was = before.getOrDefault(name)
+      var same = false
+      for u in users:
+        if u in was: same = true
+      if not same:
+        problems.add "variable `" & name & "` was the one in `" & was[0] & "` and is the one in `" & users[0] &
+          "` now, as others with this name came, went or moved. Give a new one a name of its own"
+
 proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; moves: seq[LiveMove];
                  problems: var seq[string]) =
   for name, v in new:
@@ -358,6 +390,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   var changed: seq[string] = @[]
   compareTypes(old, new, changed, problems)
   compareClasses old, new, problems
+  compareUsers old, new, problems
   # A suspended call holds its frame and the address of the state to go on with.
   # States are numbered by position, so state 2 of the new version can be another
   # place in the proc: such a call finishes in the code it was started with, and

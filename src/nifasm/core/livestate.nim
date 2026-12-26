@@ -205,7 +205,7 @@ proc render*(t: Type; res: var string) =
     for r in clobbers: res.add " " & $ord(r)
     res.add ")"
 
-proc splitNumber(name: string; family: var string; number: var int): bool =
+proc splitNumber*(name: string; family: var string; number: var int): bool =
   ## `f.1.m` -> `f. .m` and 1: how many things called `f` come before it in its module.
   let last = name.rfind('.')
   if last <= 0: return false

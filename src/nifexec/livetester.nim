@@ -823,6 +823,23 @@ var g: proc (a: Meter): string {.nimcall.} = f
   y.expect(src("v4", feet & meter2, "", "f(Feet(1))"), 0, "v4 first METER feet ")
   y.stop
 
+proc tSameNameGlobals() =
+  # The variables called `mark` have a number each, in the order of the source.
+  proc src(v: string; owners: openArray[(string, int)]): string =
+    var decls = ""
+    var shown = ""
+    for (name, start) in owners:
+      decls.add "proc " & name & "(): int {.noinline.} =\n  var mark {.global.} = " & $start &
+                "\n  {.cast(assumeSync).}: result = mark\n"
+      shown.add ", \" \", " & name & "()"
+    program("echo \"" & v & "\"" & shown & ", \" \", n", decls)
+  let x = start("samenameglobals", src("v1", {"a": 5, "b": 500}))
+  x.expect(src("v2", {"c": 9, "a": 5, "b": 500}), 3, "v1 5 500 ", "refused: variable `mark.0.", "was the one in `a.0.")
+  x.expect(src("v3", {"b": 500, "a": 5}), 3, "v1 5 500 ", "refused: variable `mark.0.")
+  x.expect(src("v4", {"a": 5, "b": 500, "c": 9}), 0, "v4 5 500 9 ")
+  x.expect(src("v5", {"b": 500, "c": 9}), 3, "v4 5 500 9 ", "refused: variable `mark.0.")
+  x.stop
+
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.
   proc src(v, fields: string; hello = true): string =
@@ -1771,6 +1788,7 @@ tMethods()
 tStartsOtherwise()
 tComputed()
 tRenumbered()
+tSameNameGlobals()
 tClosureBack()
 tDroppedLater()
 tGenerations()
