@@ -35,7 +35,7 @@
 ##                         that there is, and end if it cannot
 ##   n  text               worth telling the user, no reason to refuse
 
-import std / [tables, sets, os, strutils, syncio]
+import std / [tables, sets, os, strutils, syncio, hashes]
 import nifcore, nifcoreparse
 import "../core" / [context, sem, livestate, gvarlayout, cursors, liveuses]
 import dwarf, framewalk, writecommon
@@ -89,6 +89,57 @@ proc collectNames(n: Cursor; res: var string) =
   of UIntLit: res.add " " & $uintVal(n)
   else: discard
 
+proc collectComputed(n: Cursor; res: var OrderedTable[string, string]) =
+  ## `(asgn global value)` in the code that runs once.
+  if n.kind != TagLit: return
+  if n.tagIs("asgn"):
+    var k = n.childCursor
+    if k.kind == Symbol:
+      let name = liveName(symName(k))
+      skip k
+      collectNames k, res.mgetOrPut(name, "")
+    return
+  var k = n
+  k.into:
+    while k.hasMore:
+      collectComputed k, res
+      skip k
+
+proc collectBounds(n: Cursor; res: var seq[string]) =
+  if n.kind != TagLit: return
+  var k = n
+  let isRange = n.tagIs("rangetype")
+  k.into:
+    if isRange and k.hasMore: skip k            # the base type
+    while k.hasMore:
+      if isRange:
+        case k.kind
+        of IntLit: res.add $getInt(k)
+        of UIntLit: res.add $uintVal(k)
+        of FloatLit: res.add $hash(floatVal(k))
+        of CharLit: res.add $ord(charLit(k))
+        else:
+          var names = ""
+          collectNames k, names
+          res.add names
+      else: collectBounds k, res
+      skip k
+
+proc collectRanges(path: string; res: var OrderedTable[string, seq[string]]) =
+  ## Leng has no ranges any more, only what sem wrote has them. The modules of the
+  ## standard library are in a cache of their own; they do not change.
+  if not fileExists(path): return
+  var buf = parseFromFile(path)
+  var n = beginRead(buf)
+  if not n.tagIs("stmts"): return
+  n.into:
+    while n.hasMore:
+      if n.tagIs("type") or n.tagIs("gvar") or n.tagIs("tvar"):
+        var bounds: seq[string] = @[]
+        collectBounds n, bounds
+        if bounds.len > 0: res[liveName(symName(n.childCursor))] = bounds
+      skip n
+
 proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string]) =
   ## What asm-NIF no longer tells about the types: the values of the enums, which
   ## names are only another name of a type (an alias or a `distinct`), and what
@@ -104,6 +155,7 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
     var buf = parseFromFile(path)
     var n = beginRead(buf)
     if not n.tagIs("stmts"): quit "nifasm: " & path & ": expected (stmts)"
+    collectRanges a.baseDir / ".." / ".." / (if modname == MainModuleName: a.thisModule else: modname) & ".s.nif", res.ranges
     n.into:
       while n.hasMore:
         if n.tagIs("type"):
@@ -127,6 +179,7 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
             aliases.incl name
         elif n.tagIs("proc"):
           collectCasts n, res.casts
+          if symName(n.childCursor).startsWith("`ini."): collectComputed n, res.computed
           let binding = bindingOf(symName(n.childCursor))
           if binding.len > 0:
             # made by hexer's `addLateBinding`: the names to try, the pattern they are from,
@@ -191,6 +244,12 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
         if name.startsWith("`ini."): result.started[name] = result.procs.getOrQuit(name).body
     else: discard
   a.rootScope.syms = move syms
+  for name, value in result.computed:
+    if result.started.hasKey(name):
+      var h: Hash = 0
+      var seen = initOrderedTable[string, bool]()
+      mixUsed result.procs, value, h, seen
+      result.started[name] = result.started.getOrQuit(name) & "+" & $(!$h)
 
 proc liveArea(a: GenContext): LiveArea =
   if a.target.format == ImageFormat.MachO: MacLiveArea else: LinuxLiveArea
@@ -380,6 +439,11 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         if not moved:
           notes.add "global variable `" & name & "` keeps its value: a program that starts gets another one"
 
+  for name, now in new.ranges:
+    let was = old.ranges.getOrDefault(name)
+    if was.len > 0 and was != now:
+      notes.add "`" & name & "` has other bounds now: values the program already has are not checked"
+
   var textEnd = codeVaddr
   for w in writes:
     if w.vaddr >= codeVaddr and w.vaddr < area.textBase + area.textSize:
@@ -413,6 +477,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if not new.classes.hasKey(name): new.classes[name] = v
 
   for name, v in old.started: new.started[name] = v
+  for name, v in old.ranges:
+    if not new.ranges.hasKey(name): new.ranges[name] = v
   for name, v in old.libs:
     if not new.libs.hasKey(name): new.libs[name] = v
   for name in old.casts.keys: new.casts[name] = true

@@ -49,6 +49,7 @@ type
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
     frames: FrameTable               ## all the procs the program has had
+    files: Table[string, string]     ## a library -> what tells its file from another one
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
@@ -249,6 +250,24 @@ proc probe(exe: string; wanted: seq[string]) =
     names.setLen 0
   quit(if missing: 3 else: 0)
 
+proc replacedLibs(c: Child; s: var Session): seq[string] =
+  ## The loader gives the program the library it has when the path is the same, whatever
+  ## is in the file now. Libraries met for the first time are only taken note of.
+  result = @[]
+  var dir = ""
+  for line in lines(s.state):
+    if not line.startsWith("b\t"): continue
+    if dir.len == 0: dir = workDir(c)
+    if dir.len == 0: return                     # the program is about to end
+    let names = line.split('\t')
+    for i in 2 ..< names.len - 1:
+      let path = dir / inImage(names[i], s.exe)
+      if '/' in names[i] and fileExists(path):
+        let info = getFileInfo(path)
+        let file = $info.id & " " & $info.size & " " & $info.lastWriteTime.toUnix & " " & $info.lastWriteTime.nanosecond
+        if not s.files.hasKey(path): s.files[path] = file
+        elif s.files[path] != file and names[i] notin result: result.add names[i]
+
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
@@ -294,7 +313,9 @@ proc handle(c: var Child; s: var Session): string =
       resumeAll c
       return "3\nrefused: cannot find the external proc `" & name & "`\n"
   let r = apply(c, s, patch)
+  let replaced = replacedLibs(c, s)
   moveFile s.state & ".new", s.state
+  discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
   paused = paused + (t4 - t3)
@@ -306,12 +327,16 @@ proc handle(c: var Child; s: var Session): string =
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"
   for n in patch.notes: result.add "note: " & n & "\n"
+  for n in replaced:
+    result.add "note: the file of the library `" & n & "` is another one now, and the program keeps " &
+               "the one it loaded; a library with another name is loaded\n"
 
 proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
   var c = start(s.exe, args)
+  discard replacedLibs(c, s)
   while not c.ended:
     if serve(c): discard
     elif fileExists(s.request):

@@ -111,6 +111,11 @@ type
                               ## what the program has executed of the code that runs once:
                               ## a global -> digest of its initial value, the init proc of
                               ## a module -> digest of its body
+    computed*: OrderedTable[string, string]
+                              ## not in the record: a global that module-level code
+                              ## assigns to -> what the value is made from
+    ranges*: OrderedTable[string, seq[string]]
+                              ## a global or a type -> the bounds of the ranges in it
     libs*: OrderedTable[string, seq[string]]
                               ## a `bindingOf` -> the names of the library to try, then the
                               ## name of the proc in it
@@ -506,6 +511,17 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   mix d, decl, h
   result = $(!$h)
 
+proc mixUsed*(procs: OrderedTable[string, LiveProc]; names: string; h: var Hash;
+              seen: var OrderedTable[string, bool]) =
+  ## All the procs in `names` and those they use in turn.
+  for part in names.split(' '):
+    let name = part.substr(part.find(':') + 1)
+    if procs.hasKey(name) and not seen.hasKey(name):
+      seen[name] = true
+      let p = procs.getOrDefault(name)
+      h = h !& hash(p.body)
+      mixUsed procs, p.uses.substr(p.uses.find('|') + 1), h, seen
+
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
@@ -522,6 +538,7 @@ proc save*(s: LiveState; path: string) =
   for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
   for k in s.gone.keys: f.writeLine "o\t" & k
   for k, v in s.libs: f.writeLine "b\t" & k & "\t" & v.join("\t")
+  for k, v in s.ranges: f.writeLine "r\t" & k & "\t" & v.join("\t")
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
@@ -554,6 +571,7 @@ proc load*(path: string): LiveState =
     of "i": result.started[c[1]] = c[2]
     of "o": result.gone[c[1]] = true
     of "b": result.libs[c[1]] = c[2 .. ^1]
+    of "r": result.ranges[c[1]] = c[2 .. ^1]
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))

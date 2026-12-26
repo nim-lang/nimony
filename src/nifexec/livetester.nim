@@ -313,6 +313,8 @@ proc tRecord() =
   s.casts["c"] = true
   s.gone["p"] = true
   s.libs["1xk"] = @["a.so", "b.so", "f"]
+  s.ranges["R"] = @["0", "9"]
+  s.started["g"] = "1+2"
   s.types["y"] = "object{}"
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
   s.externs["x"] = 12'u64
@@ -325,7 +327,7 @@ proc tRecord() =
     "the numbers of the record"
   check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
     r.types == s.types and r.enums == s.enums and r.externs == s.externs and
-    r.gone == s.gone and r.libs == s.libs, "the tables of the record"
+    r.gone == s.gone and r.libs == s.libs and r.ranges == s.ranges and r.started == s.started, "the tables of the record"
 
 proc tMoves() =
   # Whether a global can move, without a program: positions are relative to the proc.
@@ -774,6 +776,23 @@ proc tStartsOtherwise() =
   let (c2, a2) = x.reload(src("v6", "var limit = 5"))
   check c2 == 0 and note notin a2, "a note after it went back: " & a2
   x.expect(src("v7", "var limit = 5\nn = 0"), 0, "v7 5 ", "module-level code of `", "does not run again")
+  x.stop
+
+proc tComputed() =
+  # The initial value of a global comes from a proc, which has changed; a range is smaller.
+  proc src(v: string; base: int; bounds: string): string =
+    program("echo \"" & v & " \", limit, \" \", level, \" \", n",
+            "proc base(): int {.noinline.} = " & $base & "\nproc compute(): int {.noinline.} = base() + 1\n" &
+            "var limit = compute()\nvar level: Level = 50\n", "type Level = range[" & bounds & "]\n")
+  const
+    note = "global variable `limit.0."
+    range = "` has other bounds now: values the program already has are not checked"
+  let x = start("computed", src("v1", 5, "0..100"))
+  let (c, a) = x.reload(src("v2", 5, "0..100"))
+  check c == 0 and note notin a and range notin a, "a note without need: " & a
+  x.expect(src("v3", 9, "0..100"), 0, "v3 6 50 ", note)
+  let (c2, a2) = x.reload(src("v4", 5, "0..60"))
+  check c2 == 0 and note notin a2 and "note: `Level.0." in a2 and range in a2, a2
   x.stop
 
 proc tRenumbered() =
@@ -1574,6 +1593,26 @@ when defined(macosx):
              0, "v9 true ", Again)
     x.stop
 
+  proc tReplacedLib() =
+    # A path that is relative to where the program is, and another library under the same path.
+    proc library(dir: string; answer: int) =
+      writeFile dir / "own.c", "int answer(void) { return " & $answer & "; }\n"
+      let (o, code) = execCmdEx("cc -shared -o " & quoteShell(dir / "new") & " " & quoteShell(dir / "own.c"))
+      if code != 0: quit "FAILURE replacedlib: " & o
+      moveFile dir / "new", dir / "own.dylib"
+    let dir = getCurrentDir() / "nimcache" / "live"
+    library dir, 1
+    let rel = "./nimcache/live/own.dylib"
+    let decl = "proc answer(): cint {.importc, cdecl, dynlib: \"" & rel & "\".}\n"
+    const note = "is another one now, and the program keeps the one it loaded"
+    let x = start("replacedlib", program("""echo "v1 ", n"""))
+    x.expect(program("""echo "v2 ", answer(), " ", n""", decl), 0, "v2 1 ")
+    let (c, a) = x.reload(program("""echo "v3 ", answer(), " ", n""", decl))
+    check c == 0 and note notin a, "a note without need: " & a
+    library dir, 2
+    x.expect(program("""echo "v4 ", answer(), " ", n""", decl), 0, "v4 1 ", "the file of the library `" & rel & "` " & note)
+    x.stop
+
 proc tNoLinking() =
   # The build of a reload makes all that nifasm reads and leaves the program to it.
   testName = "nolinking"
@@ -1730,6 +1769,7 @@ tHolders()
 tDropped()
 tMethods()
 tStartsOtherwise()
+tComputed()
 tRenumbered()
 tClosureBack()
 tDroppedLater()
@@ -1762,6 +1802,7 @@ tParallelLoop()
 when defined(macosx):
   tImports()
   tDynlib()
+  tReplacedLib()
 tNoLinking()
 tOptions()
 tExit()
