@@ -260,6 +260,9 @@ proc placeF(g: var CodeGen; src: Location; dest: FReg; bits: int) =
   of Glob:
     let b = g.takeBridge(); g.emAdr(b, g.prog.gvarRefName(src.name))
     g.emFLoad(dest, b, bits); g.dropBridge b
+  of Tvar:
+    let b = g.takeBridge(); g.genTlvAddr(src.name, b)
+    g.emFLoad(dest, b, bits); g.dropBridge b
   of Mem:
     g.prematLval(src.cur)
     g.ab.tree FldrA64: (g.emFReg(dest, bits); g.ab.tree MemX: g.emLvalAddr(src.cur))
