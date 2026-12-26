@@ -23,6 +23,7 @@ import core/layout               # the --layout: board file
 import core/temps                # `dumpTempStats`, under -d:arkhamTempDbg only —
                                 # which is why it reads as an unused import
 import risc/driver               # every load/store target: AArch64 (Darwin/Linux),
+import risc/machine_rv32
                                 # Cortex-M, RV32. One emitter, one machine model each.
 import x64/driver                # x86-64 / Linux backend
 import avr/driver                # AVR / avr5, bare metal
@@ -170,10 +171,6 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
   # decoding) line up across modules.
   let tags = createLengTagPool()
   var buf = parseFromFile(input, sharedTags = tags)
-  if arch notin ["riscv32", "rv32"] and extensions.len > 0:
-    for kind in extensions:
-      quit("arkham: --cpuExtension:" & $kind &
-           " is a known CPU extension but arkham has no lowering for it", QuitFailure)
   let code = case arch
              of "x64", "x86_64", "amd64": generateX64(buf, input, tags, crtEntry = crt, facts = facts, strict = strict)
              of "win_x64", "windows_x64": generateX64(buf, input, tags, windows = true, crtEntry = crt, facts = facts, strict = strict)
@@ -257,10 +254,16 @@ proc main() =
        "elf_x64", "efi_x64": cpuAmd64
     of "arm64", "aarch64", "linux_arm64", "linux_aarch64": cpuArm64
     else: cpuNone
+  let honored = case arch
+    of "riscv32", "rv32": machine_rv32.rv32HonoredExtensions
+    else: {}
   for kind in extensions:
     if archCpu == cpuNone or kind notin CPU[archCpu].extensions:
       quit("arkham: --cpuExtension:" & $kind &
            " is not defined for arch " & arch, QuitFailure)
+    if kind notin honored:
+      quit("arkham: --cpuExtension:" & $kind &
+           " is a known CPU extension but arkham has no lowering for it", QuitFailure)
   run(input, output, arch, board, crt, facts, strict, extensions)
   when defined(arkhamTempDbg): dumpTempStats()
 

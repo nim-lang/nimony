@@ -133,6 +133,10 @@ const
 
   BridgeRegs* = IntBridgeRegs
 
+const rv32HonoredExtensions* = {cekZbb}
+  ## Kinds rv32Machine turns into capabilities; anything else requested
+  ## for RV32 is refused by name before codegen (arkham.nim).
+
 proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
   ## The RV32IMAFD machine description handed to the register allocator,
   ## plus whatever caps the caller's extensions buy (`zbb` -> `Zbb`): the
@@ -237,12 +241,7 @@ proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
     abiCalleeSaved: @IntCalleeSaved,
     intCallerSavedSet: {R1, R5, R6, R7, R10..R17, R28, R29, R30},
     convClobbersGpr: @ConvClobbersGpr)
-  for kind in extensions:
-    case kind
-    of cekZbb: result.caps.incl Zbb
-    else:
-      quit "arkham: --cpuExtension:" & $kind &
-        " is a known CPU extension but arkham has no lowering for it"
+  if cekZbb in extensions: result.caps.incl Zbb
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —
