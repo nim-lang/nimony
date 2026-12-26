@@ -1600,8 +1600,57 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
+      # Derived `-march`/feature toggles from the target's cpuExtensions:
+      # the extensions are the source of truth, emitted BEFORE passC so an
+      # explicit `-march` there still overrides (the last `-march` wins).
       if c.config.x86Level >= 2:
         ccArgs.add "-march=x86-64-v" & $c.config.x86Level
+      if c.config.targetCPU in {cpuAmd64, cpuI386}:
+        for kind in c.config.cpuExtensions:
+          var flag = ""
+          case kind
+          of cekCmpxchg16b: flag = "-mcx16"
+          of cekSahf: flag = "-msahf"
+          of cekPopcnt: flag = "-mpopcnt"
+          of cekSse3: flag = "-msse3"
+          of cekSsse3: flag = "-mssse3"
+          of cekSse41: flag = "-msse4.1"
+          of cekSse42: flag = "-msse4.2"
+          of cekAvx: flag = "-mavx"
+          of cekAvx2: flag = "-mavx2"
+          of cekBmi1: flag = "-mbmi"
+          of cekBmi2: flag = "-mbmi2"
+          of cekF16c: flag = "-mf16c"
+          of cekFma: flag = "-mfma"
+          of cekLzcnt: flag = "-mlzcnt"
+          of cekMovbe: flag = "-mmovbe"
+          of cekOsxsave: flag = "-mxsave"
+          of cekAvx512f: flag = "-mavx512f"
+          of cekAvx512bw: flag = "-mavx512bw"
+          of cekAvx512cd: flag = "-mavx512cd"
+          of cekAvx512dq: flag = "-mavx512dq"
+          of cekAvx512vl: flag = "-mavx512vl"
+          of cekAes: flag = "-maes"
+          of cekPclmulqdq: flag = "-mpclmulqdq"
+          of cekRdrand: flag = "-mrdrand"
+          of cekRdseed: flag = "-mrdseed"
+          of cekSha: flag = "-msha"
+          of cekAdx: flag = "-madx"
+          of cekGfni: flag = "-mgfni"
+          of cekVaes: flag = "-mvaes"
+          of cekVpclmulqdq: flag = "-mvpclmulqdq"
+          else: discard
+          if flag.len > 0: ccArgs.add flag
+      elif c.config.targetCPU in {cpuRiscV32, cpuRiscV64}:
+        var march = if c.config.targetCPU == cpuRiscV32: "-march=rv32imafdc"
+                    else: "-march=rv64imafdc"
+        var anyRiscvExt = false
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          if kind in c.config.cpuExtensions and
+             kind in CPU[cpuRiscV32].extensions:
+            march.add "_" & $kind
+            anyRiscvExt = true
+        if anyRiscvExt: ccArgs.add march
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:
