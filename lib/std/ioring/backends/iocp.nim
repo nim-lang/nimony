@@ -395,6 +395,14 @@ when defined(windows):
       let r = wsaSend(s, addr a.wsabuf, 1'u32, addr n, 0'u32, addr a.wov.ov, nil)
       if r == SocketError and wsaGetLastError() != WSA_IO_PENDING:
         abortIssue(slot, ai, -1)
+    of opSend:
+      # A completion port has no writability to wait for: the send is the
+      # socket's write.
+      a.wsabuf = WsaBuf(len: clampLen(op.send.len), buf: op.send.buf)
+      var n = 0'u32
+      let r = wsaSend(s, addr a.wsabuf, 1'u32, addr n, 0'u32, addr a.wov.ov, nil)
+      if r == SocketError and wsaGetLastError() != WSA_IO_PENDING:
+        abortIssue(slot, ai, -1)
     of opSendTo:
       # SENDMSG has no IOCP form, WSASendTo does; the target address is read
       # at submission time, straight from the slot's op.

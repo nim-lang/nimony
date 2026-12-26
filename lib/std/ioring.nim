@@ -17,7 +17,7 @@
 ## ## Descriptors and `-EAGAIN`
 ##
 ## - **Readiness backends (epoll, kqueue):** the descriptors of reads, writes,
-##   accepts, `recvfrom` and `sendto` must be `O_NONBLOCK` (see
+##   sends, accepts, `recvfrom` and `sendto` must be `O_NONBLOCK` (see
 ##   `submitSetNonBlocking`; accepted sockets do not inherit it everywhere).
 ##   The transfer is a plain `read`/`write`/`accept`/`recvfrom`/`sendto`, and a
 ##   blocking descriptor would block the polling thread. A wake that finds
@@ -451,6 +451,31 @@ proc submitSendTo*(fd: cint; buf: pointer; len: int; sa: Sockaddr_storage;
   result = nextSeqNum()
   var op = OpContext(kind: opSendTo, fd: fd, seqnum: result,
     sendto: SendToArgs(buf: buf, len: len, sockAddr: sa, sockAddrLen: saLen),
+    cont: cont, res: cast[int](resPtr), deadline: deadline)
+  enqueueOp(op)
+
+proc submitSend*(fd: cint; buf: pointer; len: int; deadline: Deadline;
+                 cont = Continuation(fn: nil, env: nil);
+                 resPtr: nil ptr int = nil): SeqNum =
+  ## Send up to `len` bytes from `buf` on a connected stream socket once the
+  ## socket reports writable. Completes with the byte count, which may be less
+  ## than `len`, or a negated error. A send to a peer that has gone completes
+  ## with `-EPIPE` and raises no SIGPIPE on Linux and FreeBSD. On the readiness
+  ## backends `fd` must be `O_NONBLOCK`.
+  ##
+  ## Unlike `submitWrite`, this waits for writability on every backend. The
+  ## readiness backends wait before any transfer, but io_uring issues a write
+  ## at once, and a TCP socket takes bytes whenever its send buffer has any
+  ## room, whereas it reports writable only once a third of it is free. A
+  ## writer that paces itself by the send buffer (so that urgent data does not
+  ## queue behind bulk data) therefore keeps the buffer fuller, and its latency
+  ## worse, on io_uring than on epoll. Here io_uring issues `IORING_OP_SEND`
+  ## with `IORING_RECVSEND_POLL_FIRST` (Linux 5.19+), which polls before it
+  ## sends, in one SQE. IOCP has no readiness to wait for and sends as
+  ## `submitWrite` does.
+  result = nextSeqNum()
+  var op = OpContext(kind: opSend, fd: fd, seqnum: result,
+    send: OpBuf(buf: buf, len: len),
     cont: cont, res: cast[int](resPtr), deadline: deadline)
   enqueueOp(op)
 

@@ -195,7 +195,7 @@ proc eventPortPoll(timeoutMs: int): bool {.nimcall.} =
       if flags < 0: complete(s, -int(errno()))
       elif (flags and O_NONBLOCK) == 0: complete(s, -int(EINVAL))
       elif startConnect(pending[i].fd, s): submitForPoll(pending[i].fd)
-    of opAccept, opRecvFrom, opSendTo:
+    of opAccept, opRecvFrom, opSendTo, opSend:
       submitStream(lane, s)
     of opPollAdd:
       if pending[i].fd < 0: complete(s, -int(EBADF))
