@@ -1229,7 +1229,7 @@ proc preScanLoop(c: Context; start: Cursor; frame: var LoopFrame) =
       else:
         frame.memStoreRoots.incl rootOf(lhs)
         frame.memStorePaths.add pathOfLvalue(lhs)
-  if sk == CallS or ek == CallC:
+  if sk in {CallS, InstrS} or ek in {CallC, InstrC}:
     frame.callPos.add cursorToPosition(c.orig[], start)
   if sk == LabS:
     let l = child0(start)
@@ -1836,7 +1836,9 @@ proc trExpr(c: var Context; n: var Cursor) =
         let s = rootOf(inner)
         if s != SymId(0): markAddrTaken(c, s)
         skip n
-    of CallC:
+    of CallC, InstrC:
+      # An `instr` has a summary like any other callee: without effects when it
+      # is pure, unknown otherwise.
       let call = n
       n.into:
         if n.hasMore: skip n               # callee
