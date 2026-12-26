@@ -126,23 +126,23 @@ const
     # pass through the C backend, so each is a gap in the native path rather
     # than in the test. What fails on Windows only is `NativeTestSkipWindows`.
     #
-    # `std/encodings` binds `iconv` through `dynlib`; a static native
-    # executable has no dynamic loader to bind it with.
-    "tests/nimony/stdlib/tencodings",
     # Installs its SIGALRM handler through libc `sigaction` (a C header type);
     # arkham's syscall table has no `rt_sigaction`.
     "tests/nimony/stdlib/treadline_eintr"
   ]
 
-  NativeTestSkipWindows*: array[0, string] = [
+  NativeTestSkipWindows* = [
     # Native gaps seen on Windows only (they pass on Linux amd64, so they are
-    # not in `NativeTestSkip`). Empty since 2026-12-09: every entry was rerun
+    # not in `NativeTestSkip`). On 2026-12-09 every entry was rerun
     # natively on Windows against nativenif d66214a and now passes. That
     # includes `tioringwin`, whose hang after the real-TLS fix no longer
     # reproduces (6 runs out of 6). The last nifasm gap was
     # `tzero_sized_array_default`, where a frame of zero-sized slots opened
     # with `sub rsp, 0`, which the PE unwind encoder had no op for. arkham now
     # emits no frame for such a proc (nim-lang/nativenif#260).
+    #
+    # Not tried on Windows since it left `NativeTestSkip`.
+    "tests/nimony/stdlib/tencodings"
   ]
 
   NativeBlacklistLinuxX64* = [
@@ -174,6 +174,7 @@ const
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
     "tests/nimony/sysbasics/tdynlibs2",
+    "tests/nimony/stdlib/tencodings",
     # Its directory builds the page allocator on libc's malloc/free (see its
     # nimony.args), which the libc-free static executable has no way to bind.
     "tests/nimony/allocpagesmalloc/tallocpagesmalloc",
@@ -195,7 +196,17 @@ const
     # AArch64: an integer after an object that went to the stack is there as well.
     "tests/nimony/foreignnarrow/tstackobject",
     # AArch64: the upper bits of a narrow stack parameter come from C, undefined.
-    "tests/nimony/foreignnarrow/tnarrowstack"
+    "tests/nimony/foreignnarrow/tnarrowstack",
+    # planetis-m/nimony-bugs-llms#1000: a `dynlib` library next to libc.
+    "tests/nimony/dynliblibc/tdynliblibc"
+  ]
+
+  NativeTestFilesMacos* = [
+    # A `dynlib` proc is bound by `dlopen`, which a static Linux executable lacks.
+    "tests/nimony/sysbasics/tdynlibs2",
+    "tests/nimony/stdlib/tdynlib",
+    # Also reads libc's `errno`, which is no symbol but a macro over a call.
+    "tests/nimony/stdlib/tencodings"
   ]
 
   NativeTestFiles* = [

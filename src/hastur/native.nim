@@ -280,6 +280,8 @@ proc nativeSuiteFiles*(): seq[string] =
   for f in NativeTestFiles: add(result, seen, f.addFileExt(".nim"))
   when not defined(windows):
     for f in NativeTestFilesPosix: add(result, seen, f.addFileExt(".nim"))
+  when defined(macosx):
+    for f in NativeTestFilesMacos: add(result, seen, f.addFileExt(".nim"))
   when nativeSuiteDiscovers:
     var found: seq[string] = @[]
     discoverNativeSuite(NativeSuiteRoot, found)
