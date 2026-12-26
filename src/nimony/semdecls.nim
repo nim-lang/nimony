@@ -1714,6 +1714,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     var fwdExported = false
     var implementsFwd = false
     var lacksBody = false
+    var nestedFwd = false
     let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
@@ -1884,7 +1885,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # Forward declarations: a toplevel routine is declared in the signature
       # phase, a nested one in the body phase. `OkNew` is its first sem.
       if status == OkNew and pass in {checkSignatures, checkBody} and it.n.isDotToken:
-        registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
+        nestedFwd = c.routine.parent.kind != NoSym and needsImplementation(kind, crucial)
+        if not nestedFwd: registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
 
       # A forward declaration checked again (at toplevel, in the body phase)
       # must not replace its implementation; `writeOutput` strips it.
@@ -1950,6 +1952,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         c.buildErr dest, info, "'method' is only allowed at top level"
       if attachErr.len > 0:
         c.buildErr dest, info, attachErr
+      if nestedFwd:
+        c.buildErr dest, info, "forward declarations are not supported inside a routine"
       if publicImplOfPrivateFwd:
         c.buildErr dest, nameInfo, "public implementation of a non-public forward declaration"
     finally:

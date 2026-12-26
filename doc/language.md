@@ -2355,6 +2355,9 @@ routine declared without a body (`proc p(x: int): int`) and implemented later
 in the same module, are supported **only for backwards compatibility** with
 existing Nim code. New code should not use them.
 
+A forward declaration inside another routine is not supported and is a
+compile-time error.
+
 A forward declaration must eventually be implemented: a forward declaration
 that has no implementation in the same module is a compile-time error.
 This does not apply to routines that have no body by design, such as
