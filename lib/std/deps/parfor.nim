@@ -19,7 +19,7 @@
 ##           (stmts
 ##             (let pforI . (pragmas (used)) . (infix + pforA (infix * pforIt pforStep)))
 ##             (pragmas (call linearObligation X pforI "reason"))*
-##             <BODY[i→pforI]> (asgn pforIt (infix + pforIt 1))))
+##             (asgn pforIt (infix + pforIt 1)) <BODY[i→pforI]>))
 ##         (call parChunkDone (call addr pforJ))))
 ##     (var pforK … 0)
 ##     (while (infix < pforK pforTotal)
@@ -258,7 +258,7 @@ proc transform(n: NifCursor): NifBuilder =
       # var pforIt = pforLo
       result.beginVar("var", "pforIt"); result.addIdent("pforLo"); result.closeTree()
       # while pforIt < pforHi:
-      #   let pforI = pforA + pforIt * pforStep; <body>; pforIt = pforIt + 1
+      #   let pforI = pforA + pforIt * pforStep; pforIt = pforIt + 1; <body>
       result.openTree("while")
       result.emitInfix("<", "pforIt", "pforHi")
       result.withTree StmtsS, info:
@@ -285,9 +285,10 @@ proc transform(n: NifCursor): NifBuilder =
           result.addStrLit(reason)
           result.closeTree()
           result.closeTree()
+        # before the body, so a `continue` in it moves to the next iteration
+        result.emitIncr("pforIt")
         var body = forLoopBody(n)
         emitBody(result, body, loopSym)
-        result.emitIncr("pforIt")
       result.closeTree()                 # /while
       # parChunkDone(addr pforJ)
       result.beginCall("parChunkDone")
