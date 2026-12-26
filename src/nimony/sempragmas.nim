@@ -496,10 +496,10 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       # spliced around the value at construction time.
       dest.addParLe(pk, n.info)
       toPragmaArgs()
+      dest.addParRi()
     else:
       buildErr c, dest, n.info, "pragma only allowed on local variables or object fields"
       toPragmaArgs()
-    dest.addParRi()
   of VarargsP:
     if kind == IteratorY:
       buildErr c, dest, n.info, "`varargs` pragma is only allowed on procs, proc types and templates"
