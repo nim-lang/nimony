@@ -111,6 +111,9 @@ type
                               ## what the program has executed of the code that runs once:
                               ## a global -> digest of its initial value, the init proc of
                               ## a module -> digest of its body
+    gone*: OrderedTable[string, bool]
+                              ## procs that the newest version of the program does not
+                              ## have; a value in memory can still lead to one
     moves*: seq[LiveMove]
 
 proc liveName*(name: string): string =
@@ -193,6 +196,156 @@ proc render*(t: Type; res: var string) =
     let clobbers = t.clobbers
     for r in clobbers: res.add " " & $ord(r)
     res.add ")"
+
+proc splitNumber(name: string; family: var string; number: var int): bool =
+  ## `f.1.m` -> `f. .m` and 1: how many things called `f` come before it in its module.
+  let last = name.rfind('.')
+  if last <= 0: return false
+  var first = name.rfind('.', 0, last - 1)
+  var stop = last
+  if last + 1 < name.len and name[last+1] in {'0'..'9'}:    # `main.0`: no module
+    first = last
+    stop = name.len
+  if first < 0 or stop == first + 1 or stop - first > 9: return false
+  number = 0
+  for i in first + 1 ..< stop:
+    if name[i] notin {'0'..'9'}: return false
+    number = number * 10 + ord(name[i]) - ord('0')
+  family = name.substr(0, first) & " " & name.substr(stop)
+  result = true
+
+proc numbered(family: string; number: int): string =
+  let at = family.find(' ')
+  family.substr(0, at - 1) & $number & family.substr(at + 1)
+
+proc sameKind*(a, b: string): bool =
+  ## Whether a call cannot tell the two signatures apart. The frame of a `.passive` proc
+  ## has the number of the proc in its name, so there it does not count.
+  const Frame = "`coro."
+  if a == b: return true
+  var i = 0
+  var k = 0
+  while i < a.len and k < b.len:
+    if a[i] != b[k]: return false
+    let isFrame = a.continuesWith(Frame, i) and b.continuesWith(Frame, k)
+    inc i
+    inc k
+    if isFrame:
+      while i + 1 < a.len and k + 1 < b.len and a[i] == b[k] and
+          not (a[i] == '.' and a[i+1] in {'0'..'9'}):
+        inc i
+        inc k
+      if i < a.len and k < b.len and a[i] == '.' and b[k] == '.':
+        inc i
+        inc k
+        while i < a.len and a[i] in {'0'..'9'}: inc i
+        while k < b.len and b[k] in {'0'..'9'}: inc k
+  result = i == a.len and k == b.len
+
+proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[string, string] =
+  ## Procs with the same name in a module are told apart by a number, and so are procs
+  ## without a name. One more in front of them moves all the numbers, and the number of a
+  ## proc then belongs to another one. The running program can hold the address of any of
+  ## them, so an old proc must lead to its own new version.
+  ##
+  ## Gives the procs in `new` that go by another name in the record: a proc keeps the name
+  ## it had first. What is in a proc tells which one it is; those that changed are paired in
+  ## their order, provided that there are as many as before.
+  result = initOrderedTable[string, string]()
+  var before = initOrderedTable[string, seq[string]]()
+  var now = initOrderedTable[string, seq[string]]()
+  var family = ""
+  var number = 0
+  for name in old.procs.keys:
+    if not isCoroState(name) and splitNumber(name, family, number):
+      before.mgetOrPut(family, @[]).add name
+  for name in new.procs.keys:
+    if not isCoroState(name) and splitNumber(name, family, number):
+      now.mgetOrPut(family, @[]).add name
+  for fam, names in now:
+    let was = before.getOrDefault(fam)
+    if was.len == 0 or (was.len == 1 and names.len == 1 and was[0] == names[0]): continue
+    var partner = newSeq[string](names.len)
+    var taken = newSeq[bool](was.len)
+    # Unchanged ones, best under the same name; first those the program still had.
+    for round in 0 .. 3:
+      for i in 0 ..< names.len:
+        let p = new.procs.getOrDefault(names[i])
+        for k in 0 ..< was.len:
+          if partner[i].len == 0 and not taken[k] and (round mod 2 == 1 or was[k] == names[i]) and
+              old.gone.hasKey(was[k]) == (round >= 2):
+            let o = old.procs.getOrDefault(was[k])
+            if o.body == p.body and o.sig == p.sig:
+              partner[i] = was[k]
+              taken[k] = true
+    # Then the changed ones, for each signature.
+    for i in 0 ..< names.len:
+      if partner[i].len > 0: continue
+      let sig = new.procs.getOrDefault(names[i]).sig
+      var mine: seq[int] = @[]
+      var theirs: seq[int] = @[]
+      for j in 0 ..< names.len:
+        if partner[j].len == 0 and sameKind(new.procs.getOrDefault(names[j]).sig, sig): mine.add j
+      for k in 0 ..< was.len:
+        if not taken[k] and not old.gone.hasKey(was[k]) and
+            sameKind(old.procs.getOrDefault(was[k]).sig, sig): theirs.add k
+      if theirs.len == mine.len:
+        for j in 0 ..< mine.len:
+          partner[mine[j]] = was[theirs[j]]
+          taken[theirs[j]] = true
+      elif theirs.len > 0:
+        let problem = "cannot tell which of the procs called `" & fam.substr(0, fam.find(' ') - 2) &
+          "` is which: " & $theirs.len & " of them changed or went away, and " & $mine.len &
+          " are new or changed. Add or remove one in a reload of its own"
+        if problem notin problems: problems.add problem
+    # What is left has another signature, or is new. A name that was in use is only taken
+    # again if there never was a second proc it could have meant.
+    for i in 0 ..< names.len:
+      if partner[i].len > 0: continue
+      for k in 0 ..< was.len:
+        if partner[i].len == 0 and was[k] == names[i] and not taken[k] and
+            (was.len == 1 or not sameKind(old.procs.getOrDefault(was[k]).sig,
+                                          new.procs.getOrDefault(names[i]).sig)):
+          partner[i] = was[k]
+          taken[k] = true
+    var used = was
+    for i in 0 ..< names.len:
+      if partner[i].len == 0:
+        var name = names[i]
+        var next = 0
+        while name in used:
+          name = numbered(fam, next)
+          inc next
+        partner[i] = name
+        used.add name
+      if partner[i] != names[i]: result[names[i]] = partner[i]
+
+proc rename(text: string; names: OrderedTable[string, string]): string =
+  ## `text`: names, or numbers and names like `12:name`, separated by blanks.
+  result = ""
+  var first = true
+  for part in text.split(' '):
+    if not first: result.add ' '
+    first = false
+    let at = part.find(':')
+    let name = part.substr(at + 1)
+    result.add part.substr(0, at)
+    if names.hasKey(name): result.add names.getOrDefault(name)
+    else: result.add name
+
+proc renameProcs*(s: var LiveState; names: OrderedTable[string, string]) =
+  ## Everywhere in the record that a proc is mentioned by name.
+  if names.len == 0: return
+  var procs = initOrderedTable[string, LiveProc]()
+  for name, p in s.procs:
+    var q = p
+    let bar = p.uses.find('|')
+    if bar >= 0: q.uses = p.uses.substr(0, bar) & rename(p.uses.substr(bar + 1), names)
+    procs[rename(name, names)] = q
+  s.procs = procs
+  var classes = initOrderedTable[string, string]()
+  for name, content in s.classes: classes[name] = rename(content, names)
+  s.classes = classes
 
 proc rendered*(t: Type): string =
   result = ""
@@ -324,7 +477,7 @@ proc mix(d: var Digester; n: Cursor; h: var Hash) =
       let s = symName(n)
       d.names[id] = (count(s, '.') == 1, hash(liveName(s)))
     let name = d.names.getOrDefault(id)
-    if name.own:
+    if name.own or n.kind == SymbolDef or d.own.hasKey(id):
       let next = d.own.len
       h = h !& hash(d.own.mgetOrPut(id, next))
     else: h = h !& name.h
@@ -343,8 +496,8 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   ## A digest of a proc's asm-NIF that is the same for the same code.
   ## Temporaries and labels are numbered module-wide, so an edit elsewhere in the
   ## module renumbers them: a proc's own names (one dot; a global's has two) are
-  ## replaced by the order they first appear in. For instantiations (three dots)
-  ## see `liveName`.
+  ## replaced by the order they first appear in. So is the name of the proc itself,
+  ## see `matchProcs`. For instantiations (three dots) see `liveName`.
   d.own.clear
   var h: Hash = 0
   mix d, decl, h
@@ -353,7 +506,7 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
-  f.writeLine "live\t3"
+  f.writeLine "live\t4"
   f.writeLine "bss\t" & $s.bssVaddr
   f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
@@ -364,6 +517,7 @@ proc save*(s: LiveState; path: string) =
   for k in s.casts.keys: f.writeLine "c\t" & k
   for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
   for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
+  for k in s.gone.keys: f.writeLine "o\t" & k
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
@@ -376,7 +530,7 @@ proc load*(path: string): LiveState =
     let c = line.split('\t')
     case c[0]
     of "live":
-      if c[1] != "3": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      if c[1] != "4": quit "nifasm: " & path & ": unknown live-state version " & c[1]
       versionSeen = true
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
@@ -394,6 +548,7 @@ proc load*(path: string): LiveState =
     of "c": result.casts[c[1]] = true
     of "m": result.classes[c[1]] = c[2]
     of "i": result.started[c[1]] = c[2]
+    of "o": result.gone[c[1]] = true
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))

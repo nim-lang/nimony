@@ -269,6 +269,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   let area = liveArea(a)
   var new = collectLive(a, labelPos, codeVaddr)
   var problems = old.problems
+  renameProcs new, matchProcs(old, new, problems)
   compareVars("global variable", old.gvars, new.gvars, old.moves, problems)
   compareVars("thread-local variable", old.tvars, new.tvars, @[], problems)
   var changed: seq[string] = @[]
@@ -376,7 +377,9 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, v in old.tvars:
     if not new.tvars.hasKey(name): new.tvars[name] = v
   for name, v in old.procs:
-    if not new.procs.hasKey(name): new.procs[name] = v
+    if not new.procs.hasKey(name):
+      new.procs[name] = v
+      new.gone[name] = true
   for name, v in old.types:
     if not new.types.hasKey(name): new.types[name] = v
   for name, v in old.enums:

@@ -145,7 +145,7 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("live\t3\n", "live\t9\n")
+  writeFile state, good.replace("live\t4\n", "live\t9\n")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
   writeFile state, good
@@ -252,6 +252,8 @@ proc tRecord() =
   proc same(a, b, why: string) = check digest(a) == digest(b), "two digests: " & why
   proc differ(a, b, why: string) = check digest(a) != digest(b), "one digest: " & why
   same "(proc :f.0.m (mov x.1 y.2) (use x.1))", "(proc :f.0.m (mov x.7 y.9) (use x.7))", "other numbers of temporaries"
+  same "(proc :f.0.m (call f.0.m))", "(proc :f.1.m (call f.1.m))", "the number of the proc itself"
+  differ "(proc :f.0.m (call f.0.m))", "(proc :f.1.m (call f.0.m))", "a proc that calls the one before it"
   differ "(mov x.1 y.2) (use x.1)", "(mov x.1 y.2) (use y.2)", "another temporary"
   differ "(mov x.1 5)", "(mov x.1 6)", "another number"
   differ "(mov x.1 1.5)", "(mov x.1 2.5)", "another float"
@@ -274,12 +276,42 @@ proc tRecord() =
   check bindingOf("f`late1xk.0.m") == "1xk" and bindingOf("f.0.m") == "", "which external proc a name stands for"
   check liveName("f.0.Iab.m") == "f.0.Iab" and liveName("f.0.m") == "f.0.m", "the name of an instantiation"
 
+  # which proc of the record a new one is
+  proc matched(old, new: openArray[(string, string, string)]; gone = ""): string =
+    ## Name, signature and body of each.
+    var (a, b) = (LiveState(), LiveState())
+    for (n, sig, body) in old: a.procs[n] = LiveProc(sig: sig, body: body)
+    for (n, sig, body) in new: b.procs[n] = LiveProc(sig: sig, body: body)
+    if gone.len > 0: a.gone[gone] = true
+    var problems: seq[string] = @[]
+    let names = matchProcs(a, b, problems)
+    if problems.len > 0: return "?"
+    result = ""
+    for n in b.procs.keys: result.add names.getOrDefault(n, n) & " "
+  let (f0, f1) = ("f.0.m", "f.1.m")
+  check matched([(f0, "s", "A")], [(f0, "s", "B")]) == "f.0.m ", "a proc that changed"
+  check matched([(f0, "s", "A")], [(f1, "s", "A")]) == "f.0.m ", "another number"
+  check matched([(f0, "s", "A")], [(f0, "s", "B"), (f1, "s", "A")]) == "f.1.m f.0.m ", "one more in front"
+  check matched([(f0, "s", "A")], [(f0, "t", "B"), (f1, "s", "C")]) == "f.1.m f.0.m ", "a signature tells"
+  check matched([(f0, "s", "A")], [(f0, "s", "B"), (f1, "s", "C")]) == "?", "one more and a change"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C"), (f1, "s", "D")]) == "f.0.m f.1.m ", "two changes"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "A")]) == "f.1.m f.0.m ", "another order"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C")], f0) == "f.1.m ", "one is gone"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "C")], f0) == "f.1.m f.2.m ",
+    "the name of one that is gone is not taken"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "A")], f0) == "f.1.m f.0.m ", "it comes back"
+  check matched([("main.0", "s", "A")], [("main.0", "s", "B")]) == "main.0 ", "a name without a module"
+  check sameKind("proc(ptr `coro.f.0.m) x", "proc(ptr `coro.f.12.m) x") and
+    not sameKind("proc(ptr `coro.f.0.m)", "proc(ptr `coro.g.0.m)") and not sameKind("proc(T.0.m)", "proc(T.1.m)") and
+    not sameKind("a", "ab"), "signatures of the same kind"
+
   # what is written is read
   var s = LiveState(enabled: true, bssVaddr: 4096'u64, tlsBlockOff: 1, tlsUsed: 2, tlsEnd: 3, textNext: 8192'u64, dataNext: 5)
   s.gvars["g"] = LiveVar(off: 6, typ: "i64", binds: "1xk")
   s.tvars["t"] = LiveVar(off: 7, typ: "f64")
   s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u", frame: "0:8")
   s.casts["c"] = true
+  s.gone["p"] = true
   s.types["y"] = "object{}"
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
   s.externs["x"] = 12'u64
@@ -291,7 +323,8 @@ proc tRecord() =
   check (r.bssVaddr, r.tlsBlockOff, r.tlsUsed, r.tlsEnd, r.textNext, r.dataNext) == (4096'u64, 1, 2, 3, 8192'u64, 5),
     "the numbers of the record"
   check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
-    r.types == s.types and r.enums == s.enums and r.externs == s.externs, "the tables of the record"
+    r.types == s.types and r.enums == s.enums and r.externs == s.externs and
+    r.gone == s.gone, "the tables of the record"
 
 proc tMoves() =
   # Whether a global can move, without a program: positions are relative to the proc.
@@ -741,6 +774,34 @@ proc tStartsOtherwise() =
   check c2 == 0 and note notin a2, "a note after it went back: " & a2
   x.expect(src("v7", "var limit = 5\nn = 0"), 0, "v7 5 ", "module-level code of `", "does not run again")
   x.stop
+
+proc tRenumbered() =
+  # One more proc in front of others with the same name, or without one, takes their numbers.
+  # The program holds the addresses of some.
+  proc src(v, decls, more: string; last = "\"\""): string =
+    program("echo \"" & v & " \", h(), \" \", g(Meter(1)), \" \", " & last & ", \" \", n", decls & """
+var h: proc (): string {.nimcall.} = proc (): string {.nimcall.} = "first"
+var g: proc (a: Meter): string {.nimcall.} = f
+""" & more, "type\n  Meter = distinct int\n  Feet = distinct int\n")
+  const
+    meter = "proc f(a: Meter): string {.nimcall.} = \"meter\"\n"
+    meter2 = "proc f(a: Meter): string {.nimcall.} = \"METER\"\n"
+    feet = "proc f(a: Feet): string {.nimcall.} = \"feet\"\n"
+    front = "var k: proc (): string {.nimcall.} = proc (): string {.nimcall.} = \"other\"\n"
+    used = "k() & f(Feet(1))"
+  let x = start("renumbered", src("v1", meter, ""))
+  x.expect(src("v2", feet & meter & front, "", used), 0, "v2 first meter otherfeet ")
+  # the number of the one that changes is not the one it has in the record
+  x.expect(src("v3", feet & meter2 & front, "", used), 0, "v3 first METER otherfeet ")
+  x.expect(src("v4", meter2, ""), 0, "v4 first METER  ")
+  x.expect(src("v5", meter2 & feet & front, "", used), 0, "v5 first METER otherfeet ")
+  x.stop
+  # both at once: there is no telling
+  let y = start("renumbered2", src("v1", meter, ""))
+  y.expect(src("v2", feet & meter2, "", "f(Feet(1))"), 3, "v1 first meter  ", "cannot tell which of the procs called `f` is which")
+  y.expect(src("v3", feet & meter, "", "f(Feet(1))"), 0, "v3 first meter feet ")
+  y.expect(src("v4", feet & meter2, "", "f(Feet(1))"), 0, "v4 first METER feet ")
+  y.stop
 
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.
@@ -1661,6 +1722,7 @@ tHolders()
 tDropped()
 tMethods()
 tStartsOtherwise()
+tRenumbered()
 tClosureBack()
 tDroppedLater()
 tGenerations()

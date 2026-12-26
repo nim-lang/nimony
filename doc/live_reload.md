@@ -87,4 +87,9 @@ The program is stopped while its memory is read, which takes longer the more it 
   than zero is only seen by the main thread, as in any native program; on macOS a
   new one always starts zeroed, and `reload` says so if that matters.
 - A proc that changed its signature is only called by new code.
+- Procs with the same name in a module, and those without a name, are only numbered. The
+  new version of one is found by what is in it, or by its signature. If one of them
+  changes while another with the same signature comes or goes this is not enough, and the
+  reload is refused; do it in two steps. When one is replaced by another they count as
+  one that changed.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.
