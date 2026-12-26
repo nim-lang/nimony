@@ -286,6 +286,31 @@ proc setupLinuxA64Entry(ctx: var GenContext) =
   arm64.emitAddImm(ctx.buf.data, arm64.X2, arm64.X2, 8'u16)   # x2 = &envp[0]
   arm64.emitB(ctx.buf, LabelId(ctx.entrySym.offset))          # → real entry
 
+proc setupDynamicEntry(ctx: var GenContext) =
+  ## The `_start` of a dynamic executable: what crt1.o has in a program that the
+  ## system linker makes. libc sets itself up and calls `main`.
+  if ctx.live.patching:
+    # Where libc has put the block of each thread is not known here.
+    if ctx.tlsInits.len > 0:
+      ctx.live.problems.add "a new thread-local variable with an initial value needs a restart " &
+                            "in a program that uses libc"
+    return
+  if ctx.entrySym == nil: return
+  let start = ctx.useExtern("__libc_start_main")
+  ctx.entryStubOffset = ctx.buf.data.len
+  for b in [0x31'u8, 0xED,              # xor ebp, ebp: the outermost frame
+            0x49, 0x89, 0xD1,           # mov r9, rdx: rtld_fini
+            0x5E,                       # pop rsi: argc
+            0x48, 0x89, 0xE2,           # mov rdx, rsp: argv
+            0x48, 0x83, 0xE4, 0xF0,     # and rsp, -16
+            0x50, 0x54,                 # push rax; push rsp: stack_end, and 16 bytes in all
+            0x45, 0x31, 0xC0,           # xor r8d, r8d: no fini
+            0x31, 0xC9]:                # xor ecx, ecx: no init
+    ctx.buf.data.add b
+  x86.emitLea(ctx.buf, x86.RDI, LabelId(ctx.entrySym.offset))
+  x86.emitIatCall(ctx.buf, start)
+  ctx.buf.data.add 0xF4'u8              # hlt: it does not return
+
 proc setupTls(ctx: var GenContext) =
   ## nifasm owns the per-thread TLS. After every bundled tvar has an FS offset
   ## (`ctx.tlsOffset`), reserve the unified `arkham.tls.0` block in `.bss` (sized
@@ -793,7 +818,8 @@ proc assemble*(filename, outfile: string; symMap = false; emitObj = false;
   if not ctx.emitObj:
     # A relocatable object has no entry stub: crt's `_start` calls `main`, and
     # libc, not nifasm, points the thread pointer at the static TLS block.
-    setupTls(ctx)
+    if ctx.isDynamic: setupDynamicEntry(ctx)
+    else: setupTls(ctx)
     setupLinuxA64Entry(ctx)
     # Nor a TLS directory or a PE entry: on Windows the crt owns both (`_tls_used`,
     # `_tls_index`; `mainCRTStartup`), and the object supplies a `main` for it.

@@ -24,6 +24,7 @@ type
 var
   failures = 0
   testName = ""
+  allOpts = ""              ## for every program that is started
 
 proc check(cond: bool; msg: string) =
   if not cond:
@@ -81,7 +82,7 @@ proc start(name, src: string; opts = ""; args = ""): Live =
   let dir = getCurrentDir() / "nimcache" / "live" / name
   removeDir dir
   createDir dir
-  result = Live(dir: dir, opts: opts)
+  result = Live(dir: dir, opts: allOpts & " " & opts)
   writeFile result.source, src
   let (o, code) = execCmdEx(result.buildCmd)
   if code != 0: quit "FAILURE " & name & ": cannot build:\n" & o
@@ -1611,68 +1612,87 @@ proc tParallelLoop() =
     x.expect(src("v3", "i"), 0, "v3 124750 ")
   x.stop
 
-when defined(macosx):
-  proc tImports() =
-    # A patch may call a proc of the system library the program was not linked with.
-    proc src(v, name: string): string =
-      program("echo \"" & v & " \", " & name & "(-7.0) == 7.0, \" \", n",
-              "proc " & name & "(x: float): float {.importc: \"" & name & "\", nodecl.}\n")
-    let x = start("imports", program("""echo "v1 ", n"""))
-    x.expect(src("v2", "fabs"), 0, "v2 true ")
-    x.expect(src("v3", "nosuchproc"), 3, "v2 true ", "refused: cannot find the external proc `_nosuchproc`")
-    x.expect(src("v4", "fabs"), 0, "v4 true ")
-    x.stop
+proc tImports() =
+  # A patch may call a proc of the system library the program was not linked with.
+  proc src(v, name: string): string =
+    program("echo \"" & v & " \", " & name & "(-7.0) == 7.0, \" \", n",
+            "proc " & name & "(x: float): float {.importc: \"" & name & "\", nodecl.}\n")
+  const prefix = when defined(macosx): "_" else: ""
+  let x = start("imports", program("""echo "v1 ", n"""))
+  x.expect(src("v2", "fabs"), 0, "v2 true ")
+  x.expect(src("v3", "nosuchproc"), 3, "v2 true ", "refused: cannot find the external proc `" & prefix & "nosuchproc`")
+  x.expect(src("v4", "fabs"), 0, "v4 true ")
+  x.stop
 
-when defined(macosx):
-  proc tDynlib() =
-    # A library that only the new version uses. The init proc, which binds it in a program
-    # that starts, does not run again.
-    const crc = "proc crc32(crc: culong; s: cstring; len: cuint): culong {.importc, cdecl, " &
-                "dynlib: \"/usr/lib/libz.1.dylib\".}\n"
-    const version = crc & "proc zlibVersion(): cstring {.importc, cdecl, dynlib: \"/usr/lib/libz.1.dylib\".}\n"
-    let x = start("dynlib", program("""echo "v1 ", n"""))
-    x.expect(program("""echo "v2 ", crc32(0, "a", 1), " ", n""", crc), 0, "v2 3904355907 ", "applied")
-    x.expect(program("""echo "v3 ", crc32(0, "a", 1), " ", zlibVersion()[0] == '1', " ", n""", version),
-             0, "v3 3904355907 true ", "applied")
-    # One that it has called already is bound again when its library or its name in there
-    # changes, and only then.
-    proc named(name, lib: string): string =
-      "proc about(): cstring {.importc: \"" & name & "\", cdecl, dynlib: \"/usr/lib/" & lib & "\".}\n"
-    const
-      Zlib = "libz.1.dylib"
-      Bzip = "libbz2.1.0.dylib"
-      Again = "is another external proc now"
-    x.expect(program("""echo "v4 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v4 false ", "applied")
-    x.expect(program("""echo "v5 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", Bzip)), 0, "v5 true ", Again)
-    x.expect(program("""echo "v6 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v6 false ", Again)
-    # The call would end the program, so it is found out before.
-    x.expect(program("""echo "v7 ", about()[5] == ',', " ", n""", named("noSuchProc", Zlib)), 3, "v6 false ",
-             "the library `/usr/lib/libz.1.dylib` has no proc `noSuchProc`")
-    x.expect(program("""echo "v8 ", about()[5] == ',', " ", n""", named("zlibVersion", "libnone.dylib")), 3, "v6 false ",
-             "cannot load the library `/usr/lib/libnone.dylib` for the proc `zlibVersion`")
-    x.expect(program("""echo "v9 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", "(libnone|libbz2.1.0).dylib")),
-             0, "v9 true ", Again)
-    x.stop
+proc tLibraries() =
+  # The program opens a library, and code that comes later opens another build of it.
+  proc src(v, lib: string): string =
+    program("if v != " & lib & ": lib = loadLib(\"./libengine." & lib & ".so\"); v = " & lib & "\n" &
+            "let f = cast[proc (): cint {.cdecl.}](symAddr(lib, \"answer\"))\necho \"" & v & " \", f(), \" \", n",
+            "var lib = cast[LibHandle](nil)\nvar v = 0\n").replace("std / [syncio, os]", "std / [syncio, os, dynlib]")
+  let dir = getCurrentDir() / "nimcache" / "live"
+  createDir dir
+  writeFile dir / "engine.c", "int answer(void) { return VERSION; }\n"
+  for v in ["1", "2"]:
+    let (o, code) = execCmdEx("cc -shared -fPIC -DVERSION=" & v & " -o " & quoteShell(getCurrentDir() / "libengine." & v & ".so") &
+                              " " & quoteShell(dir / "engine.c"))
+    check code == 0, o
+  let x = start("libraries", src("v1", "1"))
+  x.expect(src("v2", "1"), 0, "v2 1 ")
+  x.expect(src("v3", "2"), 0, "v3 2 ")
+  x.stop
+  for v in ["1", "2"]: removeFile "libengine." & v & ".so"
 
-  proc tReplacedLib() =
-    # A path that is relative to where the program is, and another library under the same path.
-    proc library(dir: string; answer: int) =
-      writeFile dir / "own.c", "int answer(void) { return " & $answer & "; }\n"
-      let (o, code) = execCmdEx("cc -shared -o " & quoteShell(dir / "new") & " " & quoteShell(dir / "own.c"))
-      if code != 0: quit "FAILURE replacedlib: " & o
-      moveFile dir / "new", dir / "own.dylib"
-    let dir = getCurrentDir() / "nimcache" / "live"
-    library dir, 1
-    let rel = "./nimcache/live/own.dylib"
-    let decl = "proc answer(): cint {.importc, cdecl, dynlib: \"" & rel & "\".}\n"
-    const note = "is another one now, and the program keeps the one it loaded"
-    let x = start("replacedlib", program("""echo "v1 ", n"""))
-    x.expect(program("""echo "v2 ", answer(), " ", n""", decl), 0, "v2 1 ")
-    let (c, a) = x.reload(program("""echo "v3 ", answer(), " ", n""", decl))
-    check c == 0 and note notin a, "a note without need: " & a
-    library dir, 2
-    x.expect(program("""echo "v4 ", answer(), " ", n""", decl), 0, "v4 1 ", "the file of the library `" & rel & "` " & note)
-    x.stop
+proc tDynlib() =
+  # A library that only the new version uses. The init proc, which binds it in a program
+  # that starts, does not run again.
+  const
+    Dir = when defined(macosx): "/usr/lib/" else: ""
+    Zlib = when defined(macosx): "libz.1.dylib" else: "libz.so.1"
+    Bzip = when defined(macosx): "libbz2.1.0.dylib" else: "libbz2.so.1.0"
+  const crc = "proc crc32(crc: culong; s: cstring; len: cuint): culong {.importc, cdecl, " &
+              "dynlib: \"" & Dir & Zlib & "\".}\n"
+  const version = crc & "proc zlibVersion(): cstring {.importc, cdecl, dynlib: \"" & Dir & Zlib & "\".}\n"
+  let x = start("dynlib", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", crc32(0, "a", 1), " ", n""", crc), 0, "v2 3904355907 ", "applied")
+  x.expect(program("""echo "v3 ", crc32(0, "a", 1), " ", zlibVersion()[0] == '1', " ", n""", version),
+           0, "v3 3904355907 true ", "applied")
+  # One that it has called already is bound again when its library or its name in there
+  # changes, and only then.
+  proc named(name, lib: string): string =
+    "proc about(): cstring {.importc: \"" & name & "\", cdecl, dynlib: \"" & Dir & lib & "\".}\n"
+  const Again = "is another external proc now"
+  x.expect(program("""echo "v4 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v4 false ", "applied")
+  x.expect(program("""echo "v5 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", Bzip)), 0, "v5 true ", Again)
+  x.expect(program("""echo "v6 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v6 false ", Again)
+  # The call would end the program, so it is found out before.
+  x.expect(program("""echo "v7 ", about()[5] == ',', " ", n""", named("noSuchProc", Zlib)), 3, "v6 false ",
+           "the library `" & Dir & Zlib & "` has no proc `noSuchProc`")
+  x.expect(program("""echo "v8 ", about()[5] == ',', " ", n""", named("zlibVersion", "libnone.dylib")), 3, "v6 false ",
+           "cannot load the library `" & Dir & "libnone.dylib` for the proc `zlibVersion`")
+  x.expect(program("""echo "v9 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", "(libnone.dylib|" & Bzip & ")")),
+           0, "v9 true ", Again)
+  x.stop
+
+proc tReplacedLib() =
+  # A path that is relative to where the program is, and another library under the same path.
+  proc library(dir: string; answer: int) =
+    writeFile dir / "own.c", "int answer(void) { return " & $answer & "; }\n"
+    let (o, code) = execCmdEx("cc -shared -fPIC -o " & quoteShell(dir / "new") & " " & quoteShell(dir / "own.c"))
+    if code != 0: quit "FAILURE replacedlib: " & o
+    moveFile dir / "new", dir / "own.dylib"
+  let dir = getCurrentDir() / "nimcache" / "live"
+  library dir, 1
+  let rel = "./nimcache/live/own.dylib"
+  let decl = "proc answer(): cint {.importc, cdecl, dynlib: \"" & rel & "\".}\n"
+  const note = "is another one now, and the program keeps the one it loaded"
+  let x = start("replacedlib", program("""echo "v1 ", n"""))
+  x.expect(program("""echo "v2 ", answer(), " ", n""", decl), 0, "v2 1 ")
+  let (c, a) = x.reload(program("""echo "v3 ", answer(), " ", n""", decl))
+  check c == 0 and note notin a, "a note without need: " & a
+  library dir, 2
+  x.expect(program("""echo "v4 ", answer(), " ", n""", decl), 0, "v4 1 ", "the file of the library `" & rel & "` " & note)
+  x.stop
 
 proc tNoLinking() =
   # The build of a reload makes all that nifasm reads and leaves the program to it.
@@ -1864,6 +1884,7 @@ tPool()
 tParallelLoop()
 when defined(macosx):
   tImports()
+  tLibraries()
   tDynlib()
   tReplacedLib()
 tNoLinking()
@@ -1874,5 +1895,20 @@ tOwnGroup()
 when defined(linux):
   tFirstThread()
   tInRegister()
+  # with libc, which owns the threads then
+  allOpts = "-d:useLibc"
+  tImports()
+  tLibraries()
+  tDynlib()
+  tReplacedLib()
+  tCode()
+  tGlobals()
+  tThreads()
+  tNewborn()
+  tThreadLocals()
+  tSignals()
+  tSuspended()
+  tPool()
+  tExit()
 if failures > 0: quit $failures & " failures"
 echo "live reload tests successful"

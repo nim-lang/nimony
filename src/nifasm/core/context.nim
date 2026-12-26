@@ -588,14 +588,24 @@ proc reservesShadowSpace*(t: Target): bool {.inline.} =
   ## (`pass2Proc` here, `emitStackParamLoadsX64` in arkham).
   t.win64Abi or t.efiApp
 
+proc isDynamic*(ctx: GenContext): bool =
+  ## Whether the image is an ELF executable that the system's dynamic linker
+  ## completes: one that says which libraries its externs are in (`(imp …)`, from
+  ## `arkham --crt`). As in a relocatable object, libc owns the thread pointer and
+  ## calls `main`; the addresses are nifasm's as in a static executable.
+  ctx.declaredLibs.len > 0 and not ctx.emitObj and ctx.target.cpu == Cpu.Amd64 and
+    ctx.target.os == TargetOS.Linux and ctx.target.format == ImageFormat.Elf
+
 proc tlsRelocated*(ctx: GenContext; sym: Symbol): bool =
-  ## Whether an x86-64 thread-local operand's offset is left to the SYSTEM linker
-  ## (an `R_X86_64_TPOFF32`): in a relocatable object libc owns the thread pointer
+  ## Whether an x86-64 thread-local operand's offset is not known when it is encoded:
+  ## in a relocatable object (an `R_X86_64_TPOFF32` for the SYSTEM linker) and in a
+  ## dynamic executable (`writeElf` fills it in) libc owns the thread pointer
   ## and the program's thread-locals are one module of ITS static TLS block. The
   ## self-pointer slot is the exception: `fs:[0]` is the psABI's TCB pointer, which
   ## holds the thread pointer under libc exactly as it does in nifasm's own block.
   ## (Windows: see `winTlsDelta`.)
-  ctx.emitObj and ctx.target.cpu == Cpu.Amd64 and ctx.target.format == ImageFormat.Elf and
+  (ctx.emitObj or ctx.isDynamic) and ctx.target.cpu == Cpu.Amd64 and
+    ctx.target.format == ImageFormat.Elf and
     sym != ctx.tlsSelfSym and
     not sym.gsFixedSlot
 

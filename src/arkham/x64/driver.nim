@@ -379,6 +379,11 @@ proc generateX64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
       # object or of libc. After the types, like the Windows externs above.
       # (A UEFI image declares none: a call to one is refused where it is
       # generated, see `checkImportLib`.)
+      if crtEntry and not freebsd:
+        # For an executable that nifasm makes itself. The system linker has its own
+        # list, and nifasm's object does not mention these.
+        g.ab.tree ImpD: g.ab.str "libc.so.6"
+        g.ab.tree ImpD: g.ab.str "libm.so.6"
       for i in 0 ..< g.prog.externOrder.len:
         let ex = g.prog.externOrder[i]
         g.emitSysvExtproc(ex)

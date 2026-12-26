@@ -79,6 +79,8 @@ The program is stopped while its memory is read, which takes longer the more it 
   be loaded, or has no such proc, is refused: `nifexec` tries it in a process of its own
   first, which runs the library's initialization code there once. A library whose file
   was replaced under the same name is not loaded again; `reload` says so. Put the version in the name.
+  On Linux all this takes a program that is built with `-d:useLibc`; the default one is
+  static and cannot load a library.
 - A call in progress finishes in the code it was started in, unless it is in a loop: the
   next round of that can be in the new version, with the local variables as they are. This
   takes the same code before the loop and a frame of the same size, which has some room

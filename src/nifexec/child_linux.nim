@@ -9,7 +9,7 @@
 ## writes go through `/proc/PID/mem`, which reaches pages the child itself may only
 ## execute. `child_macos` offers the same procs.
 
-import std / [sets, tables, os, posix, strutils, syncio]
+import std / [sets, tables, os, posix, strutils, dynlib, syncio]
 import "../nifasm/core" / livestate
 import "../nifasm/image" / framewalk
 
@@ -294,5 +294,38 @@ proc workDir*(c: Child): string =
     let n = readlink(cstring("/proc/" & $t & "/cwd"), cstring(buf), buf.len)
     if n > 0: return buf.substr(0, n - 1)
 
-proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool = false
-  ## A static executable has no dynamically linked procs.
+proc libraryAt(maps: string; address: uint64): (string, uint64) =
+  ## The file mapped at `address`, and where its first part is.
+  result = ("", 0'u64)
+  for line in lines(maps):
+    let f = line.splitWhitespace(5)
+    if f.len == 6:
+      let r = f[0].split('-')
+      let first = uint64(parseHexInt(r[0]))
+      if f[5] != result[0]: result = (f[5], first)
+      if first <= address and address < uint64(parseHexInt(r[1])): return
+  result = ("", 0'u64)
+
+proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool =
+  ## Fill the slot of an extern. The program has the address already if it was linked
+  ## with `name`. Otherwise ours tells it: the C library is the same file in both, only
+  ## at another place. (A static executable has no externs.)
+  var bytes = default(array[8, byte])
+  if known != 0: readMem c, known, bytes
+  else:
+    var address = symAddr(loadLib(), cstring(name))
+    if address == nil:
+      let libm = loadLib("libm.so.6")
+      if libm != nil: address = symAddr(libm, cstring(name))
+    if address == nil: return false
+    let ours = cast[uint64](address)               # cast: only the number is of use, for another process
+    let (path, base) = libraryAt("/proc/self/maps", ours)
+    var there = 0'u64
+    for line in lines(procFile(c, "maps")):
+      let f = line.splitWhitespace(5)
+      if there == 0 and f.len == 6 and f[5] == path: there = uint64(parseHexInt(f[0].split('-')[0]))
+    if path.len == 0 or there == 0: return false
+    let value = ours - base + there
+    for i in 0 ..< 8: bytes[i] = byte((value shr (8 * i)) and 0xFF)
+  writeMem c, slot, bytes
+  result = true
