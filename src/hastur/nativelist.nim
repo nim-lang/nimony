@@ -197,6 +197,8 @@ const
     "tests/nimony/foreignnarrow/tstackobject",
     # AArch64: the upper bits of a narrow stack parameter come from C, undefined.
     "tests/nimony/foreignnarrow/tnarrowstack",
+    # Thread-local variables in an object for the system linker.
+    "tests/nimony/foreigntls/tforeigntls",
     # planetis-m/nimony-bugs-llms#1000: a `dynlib` library next to libc.
     "tests/nimony/dynliblibc/tdynliblibc"
   ]

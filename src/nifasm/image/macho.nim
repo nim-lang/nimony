@@ -168,7 +168,9 @@ type
   # indices) and hands these simple records to `writeMachOObject`, which keeps the
   # standalone-executable `writeMachO` path completely untouched.
   MachOSecKind* = enum
-    moText, moData        # which output section a *defined* symbol lives in
+    moText, moData,       # which output section a *defined* symbol lives in
+    moThreadVars,         # the 24-byte descriptors of the thread-local variables
+    moThreadData          # what a new thread's copy of them starts with
 
   MachOSym* = object
     name*: string         # final Mach-O symbol name (already mangled by the caller)
@@ -181,6 +183,8 @@ type
     mrBranch26            # BL/B target          (ARM64_RELOC_BRANCH26)
     mrPage21              # ADRP page            (ARM64_RELOC_PAGE21)
     mrPageoff12           # ADD/LDR low 12 bits  (ARM64_RELOC_PAGEOFF12)
+    mrTlvPage21           # ADRP page of a thread-local (ARM64_RELOC_TLVP_LOAD_PAGE21)
+    mrTlvPageoff12        # LDR of it            (ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
 
   MachORel* = object
     address*: int         # offset of the fixup within its section
@@ -240,6 +244,8 @@ const
   ARM64_RELOC_BRANCH26* = 2'u32
   ARM64_RELOC_PAGE21* = 3'u32
   ARM64_RELOC_PAGEOFF12* = 4'u32
+  ARM64_RELOC_TLVP_LOAD_PAGE21* = 8'u32
+  ARM64_RELOC_TLVP_LOAD_PAGEOFF12* = 9'u32
 
   # Section types for thread-local storage (macOS TLV)
   S_THREAD_LOCAL_REGULAR* = 0x11'u32       # __thread_data: initialized TLV template
@@ -934,12 +940,14 @@ proc encodeRelInfo(symIdx: int; kind: MachORelKind): uint32 =
   of mrBranch26:  pcrel = 1; length = 2; typ = ARM64_RELOC_BRANCH26
   of mrPage21:    pcrel = 1; length = 2; typ = ARM64_RELOC_PAGE21
   of mrPageoff12: pcrel = 0; length = 2; typ = ARM64_RELOC_PAGEOFF12
+  of mrTlvPage21:    pcrel = 1; length = 2; typ = ARM64_RELOC_TLVP_LOAD_PAGE21
+  of mrTlvPageoff12: pcrel = 0; length = 2; typ = ARM64_RELOC_TLVP_LOAD_PAGEOFF12
   result = (uint32(symIdx) and 0x00FFFFFF'u32) or (pcrel shl 24) or
            (length shl 25) or (1'u32 shl 27) or (typ shl 28)
 
-proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
+proc writeMachOObject*(code: Bytes; dataImage, threadVars, threadData: seq[byte];
                        syms: seq[MachOSym]; nDefined: int;
-                       textRels, dataRels: seq[MachORel];
+                       textRels, dataRels, threadVarRels: seq[MachORel];
                        cputype, cpusubtype: uint32; outfile: string) {.canRaise.} =
   ## Emit a relocatable `MH_OBJECT` for the system linker to finish (the path used
   ## when the program links against foreign `.o`s / frameworks, e.g. Objective-C).
@@ -947,7 +955,8 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   ## info or codesigning — undefined symbols stay undefined and references become
   ## relocations. `syms` is ordered defined-first; `nDefined` splits the two halves.
   let hasData = dataImage.len > 0
-  let nsects = if hasData: 2 else: 1
+  let hasTlv = threadVars.len > 0
+  let nsects = 1 + ord(hasData) + (if hasTlv: 2 else: 0)
 
   # Load-command sizes (one segment with all sections, plus symtab + dysymtab).
   let segCmdSize = sizeof(MachO_Segment64) + nsects * sizeof(MachO_Section64)
@@ -968,9 +977,18 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     dataFileOff = alignUp(afterText, 8)
     dataAddr = dataFileOff - textFileOff
     afterData = dataFileOff + dataImage.len
+  # The two thread-local sections, laid out like data. ld takes the offset of a
+  # variable in a thread's block from where its initial value is in the second.
+  var tvarsFileOff = afterData
+  var tdataFileOff = afterData
+  if hasTlv:
+    tvarsFileOff = alignUp(afterData, 8)
+    tdataFileOff = alignUp(tvarsFileOff + threadVars.len, 16)
+    afterData = tdataFileOff + threadData.len
   let textRelOff = alignUp(afterData, 4)
   let dataRelOff = textRelOff + textRels.len * sizeof(MachO_RelocInfo)
-  let afterRels = dataRelOff + dataRels.len * sizeof(MachO_RelocInfo)
+  let tvarsRelOff = dataRelOff + dataRels.len * sizeof(MachO_RelocInfo)
+  let afterRels = tvarsRelOff + threadVarRels.len * sizeof(MachO_RelocInfo)
   let symOff = alignUp(afterRels, 8)
   let strOff = symOff + syms.len * sizeof(MachO_Nlist64)
   let segFileSize = afterData - textFileOff
@@ -1009,6 +1027,18 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     dataSection.reloff = uint32(dataRelOff)
     dataSection.nreloc = uint32(dataRels.len)
 
+  var tvarsSection = default(MachO_Section64)
+  var tdataSection = default(MachO_Section64)
+  if hasTlv:
+    tvarsSection = initSection64("__thread_vars", "__DATA", uint64(tvarsFileOff - textFileOff),
+                                 uint64(threadVars.len), uint32(tvarsFileOff), 3,
+                                 S_THREAD_LOCAL_VARIABLES)
+    tvarsSection.reloff = uint32(tvarsRelOff)
+    tvarsSection.nreloc = uint32(threadVarRels.len)
+    tdataSection = initSection64("__thread_data", "__DATA", uint64(tdataFileOff - textFileOff),
+                                 uint64(threadData.len), uint32(tdataFileOff), 4,
+                                 S_THREAD_LOCAL_REGULAR)
+
   var symtab = default(MachO_Symtab)
   symtab.cmd = LC_SYMTAB
   symtab.cmdsize = uint32(sizeof(MachO_Symtab))
@@ -1031,6 +1061,9 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   f.write(segment)
   f.write(textSection)
   if hasData: f.write(dataSection)
+  if hasTlv:
+    f.write(tvarsSection)
+    f.write(tdataSection)
   f.write(symtab)
   f.write(dysymtab)
 
@@ -1040,6 +1073,12 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
   if hasData:
     for _ in afterText ..< dataFileOff: f.write(0'u8)   # pad text→data
     f.writeData(unsafeAddr dataImage[0], dataImage.len)
+  if hasTlv:
+    let afterDataImage = if hasData: dataFileOff + dataImage.len else: afterText
+    for _ in afterDataImage ..< tvarsFileOff: f.write(0'u8)
+    f.writeData(unsafeAddr threadVars[0], threadVars.len)
+    for _ in tvarsFileOff + threadVars.len ..< tdataFileOff: f.write(0'u8)
+    if threadData.len > 0: f.writeData(unsafeAddr threadData[0], threadData.len)
 
   # Relocations.
   for _ in afterData ..< textRelOff: f.write(0'u8)
@@ -1047,6 +1086,9 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     f.write(MachO_RelocInfo(r_address: int32(r.address),
                             r_info: encodeRelInfo(r.symIdx, r.kind)))
   for r in dataRels:
+    f.write(MachO_RelocInfo(r_address: int32(r.address),
+                            r_info: encodeRelInfo(r.symIdx, r.kind)))
+  for r in threadVarRels:
     f.write(MachO_RelocInfo(r_address: int32(r.address),
                             r_info: encodeRelInfo(r.symIdx, r.kind)))
 
@@ -1057,8 +1099,13 @@ proc writeMachOObject*(code: Bytes; dataImage: seq[byte];
     nl.n_strx = strx[i]
     if s.defined:
       nl.n_type = N_SECT or N_EXT
-      nl.n_sect = if s.sec == moText: 1'u8 else: 2'u8
-      nl.n_value = (if s.sec == moData: uint64(dataAddr) else: 0'u64) + s.value
+      let (sect, start) = case s.sec
+        of moText: (1, 0)
+        of moData: (2, dataAddr)
+        of moThreadVars: (2 + ord(hasData), tvarsFileOff - textFileOff)
+        of moThreadData: (3 + ord(hasData), tdataFileOff - textFileOff)
+      nl.n_sect = uint8(sect)
+      nl.n_value = uint64(start) + s.value
     else:
       nl.n_type = N_UNDF or N_EXT
       nl.n_sect = 0

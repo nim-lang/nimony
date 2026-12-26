@@ -232,15 +232,19 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
   fillTraceTable(a)
   finalize(a.buf)
   finalize(a.bssBuf)
+  # ld takes a thread-local through a load that it may relax to an `add`, and only
+  # that: `add x0, x0, desc@PAGEOFF` becomes `ldr x0, [x0, desc@TLVPPAGEOFF]`.
+  for (pos, _) in a.tlvSites:
+    a.buf.data[pos + 4] = 0x00'u8
+    a.buf.data[pos + 5] = 0x00'u8
+    a.buf.data[pos + 6] = 0x40'u8
+    a.buf.data[pos + 7] = 0xF9'u8
   let code = a.buf.data
 
   let (cputype, cpusubtype) = case a.target.cpu
     of Cpu.Arm64: (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL)
     else:
       quit "nifasm: --emit-obj is only supported for macOS arm64"
-
-  if a.tlvSyms.len > 0:
-    quit "nifasm: --emit-obj does not yet support thread-local variables"
 
   var labelPos = initTable[int, int]()
   for ld in a.buf.labels: labelPos[int(ld.id)] = ld.position
@@ -276,7 +280,9 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
     of skGvar:
       # A data symbol must point inside the emitted `__data` region; a zero-size
       # region (`bssOffset == 0`) emits no `__data` section, so skip it then.
-      if sym.size < dataRegionSize: addDef(machoName(symString(mpool, sym.name)), macho.moData, uint64(sym.size))
+      # One that this target has no place for (`arkham.tlsindex.0` is for Windows) is at -1.
+      if sym.size >= 0 and sym.size < dataRegionSize:
+        addDef(machoName(symString(mpool, sym.name)), macho.moData, uint64(sym.size))
       else: -1
     else: -1
 
@@ -327,6 +333,20 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
       dataRels.add macho.MachORel(address: it.owner.size + it.blobOff,
                                   symIdx: si, kind: macho.mrUnsigned)
 
+  # Thread-local variables: a descriptor of three words each, the thunk (dyld puts
+  # in `__tlv_bootstrap`'s), a key, and the address of the initial value.
+  var threadVars = newSeq[byte](a.tlvSyms.len * 24)
+  var threadVarRels: seq[macho.MachORel] = @[]
+  var tlvIndex: seq[int] = @[]
+  for i, sym in a.tlvSyms:
+    let name = machoName(symString(mpool, sym.name))
+    tlvIndex.add addDef(name, macho.moThreadVars, uint64(i * 24))
+    let init = addDef(name & "$tlv$init", macho.moThreadData, uint64(sym.size))
+    threadVarRels.add macho.MachORel(address: i * 24 + 16, symIdx: init, kind: macho.mrUnsigned)
+  for (pos, sym) in a.tlvSites:
+    textRels.add macho.MachORel(address: pos, symIdx: tlvIndex[sym.offset], kind: macho.mrTlvPage21)
+    textRels.add macho.MachORel(address: pos + 4, symIdx: tlvIndex[sym.offset], kind: macho.mrTlvPageoff12)
+
   let nDefined = syms.len  # everything added so far is defined; undefs come next
 
   # Undefined symbols: one per external proc (deduplicated by external name).
@@ -344,6 +364,11 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
     for cs in ext.callSites:
       textRels.add macho.MachORel(address: cs, symIdx: si, kind: macho.mrBranch26)
 
+  if a.tlvSyms.len > 0:
+    let thunk = undefOf(macho.TlvBootstrapSym)
+    for i in 0 ..< a.tlvSyms.len:
+      threadVarRels.add macho.MachORel(address: i * 24, symIdx: thunk, kind: macho.mrUnsigned)
+
   # --- __data image: the whole globals region, with constant initializers baked ---
   # (Symbol-address slots stay zero; their relocations above supply the address.)
   var dataImage: seq[byte] = @[]
@@ -355,7 +380,7 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
           dataImage[it.off.int + i] = byte((it.val shr (8 * i)) and 0xFF)
 
   try:
-    macho.writeMachOObject(code, dataImage, syms, nDefined, textRels, dataRels,
-                           cputype, cpusubtype, outfile)
+    macho.writeMachOObject(code, dataImage, threadVars, a.tlvData, syms, nDefined,
+                           textRels, dataRels, threadVarRels, cputype, cpusubtype, outfile)
   except:
     quit "nifasm: cannot write " & outfile
