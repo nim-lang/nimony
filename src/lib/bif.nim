@@ -85,7 +85,7 @@
 when defined(nimony):
   {.feature: "lenientnils".}
 
-import std / [syncio, assertions, strutils, varints]
+import std / [syncio, assertions, strutils, varints, bitops]
 import nifcore
 import vfs
 
@@ -256,14 +256,6 @@ proc readU64(f: File): uint64 =
 # Everything else is a varint. `varintLen` recovers a varint's total byte length
 # from its first byte (mirrors `readVu64`'s `int(z[0]-246)` length check), so a
 # file reader can pull the first byte, then the remaining `n-1`, then decode.
-func reverseBytes(x: uint64): uint64 =
-  ## Byte order reversed, for a stdlib without the intrinsic (host Nim).
-  result = ((x and 0x00FF00FF00FF00FF'u64) shl 8) or
-           ((x shr 8) and 0x00FF00FF00FF00FF'u64)
-  result = ((result and 0x0000FFFF0000FFFF'u64) shl 16) or
-           ((result shr 16) and 0x0000FFFF0000FFFF'u64)
-  result = (result shl 32) or (result shr 32)
-
 func varintLen(b0: byte): int =
   if b0 <= 240: 1
   elif b0 <= 248: 2
@@ -559,7 +551,7 @@ func rVarint(r: var BifReader): uint64 =
   if r.pos + 9 <= r.size:
     let x = cast[ptr uint64](cast[uint](p) + 1)[]
     # the n-1 payload bytes are the most significant ones of the big-endian word
-    let be = when declared(byteSwap): byteSwap(x) else: reverseBytes(x)
+    let be = byteSwap(x)
     result = (be shr ((9 - n) * 8)) + (if n == 3: 2288'u64 else: 0'u64)
   else:
     var buf = default(array[maxVarIntLen, byte])
