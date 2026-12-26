@@ -1726,7 +1726,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
       of AssumeS, AssertS, InvariantS:
         # A proposition, not code. Dropped before the duplifier and `xelim` hoist
         # copies and temps out of it that would outlive the statement.
-        skip n
+        skip n, SkipFull
       of TypeS:
         if isTopScope:
           takeTree dest, n
