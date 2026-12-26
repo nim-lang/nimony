@@ -75,9 +75,8 @@ Options:
                             a path selects a module that ports the runtime to
                             a kernel of your own (e.g. `--os:rt/mykernel.nim`)
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
-                            repeatable: `zbb`/`zfa` on `--cpu:riscv32`
-                            (front end sees `-d:NAME`, arkham sees
-                            `--cpuExtension:NAME`)
+                            repeatable (front end sees `-d:NAME`, arkham
+                            sees `--cpuExtension:NAME`)
   --cpuPreset:NAME          target CPU preset (bundle of extensions),
                             repeatable: `x86-64-v3` on `--cpu:amd64`
                             (expands to AVX2+FMA and friends; v2/v4
@@ -490,8 +489,8 @@ proc compileProgram(c: var CmdOptions) =
   # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names
-  # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
-  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); the x86 presets
+  # so stdlib `when defined(<ext>)` gates fire (deps forwards those defines
+  # to arkham as `--cpuExtension:<name>`); the x86 presets
   # define nothing and only raise `x86Level`.
   for presetKind in uncheckedBorrow(c.config.cpuPresets):
     if presetKind notin CPU[c.config.targetCPU].presets:

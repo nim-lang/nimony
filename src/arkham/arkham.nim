@@ -46,9 +46,8 @@ Options:
                            (repeatable). `--os:x` and `--cpu:x` imply the fact
                            `x`; Nimony passes the rest (`posix`, `bsd`, ...)
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
-                            validated by name (`zbb` on RV32 selects `cpop`/
-                            `clz` over the SWAR fallback). Baseline
-                            embedded/riscv32 remains RV32IMAFD
+                            validated by name; machines apply the kinds
+                            they have capabilities for
   --cpuPreset:NAME          target CPU preset (bundle of extensions),
                             validated by name; expands to its member
                             extensions
@@ -75,7 +74,7 @@ Supported --os/--cpu combinations (same symbols as Nimony's flags):
   embedded/avr  embedded/riscv32  embedded/amd64
   (embedded/arm32 is bare-metal Cortex-M4; see doc/internals/cortex_m.md.
    embedded/avr is bare-metal avr5; see doc/internals/avr.md.
-   embedded/riscv32 is bare-metal RV32IMAFD; add `--cpuExtension:zbb` for Zbb.)
+   embedded/riscv32 is bare-metal RV32IMAFD; extensions are opt-in via --cpuExtension.)
    embedded/amd64 is a UEFI application; see doc/internals/x64_efi.md)
 """
 

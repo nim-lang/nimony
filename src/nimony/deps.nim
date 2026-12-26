@@ -1468,11 +1468,10 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
-        # Target ISA extensions: projected to `-d:` defines by the driver
+        # Target CPU extensions: projected to `-d:` defines by the driver
         # (compileProgram), and forwarded here so arkham's machine model
-        # gains the same capabilities the front end gated on. RV32 only,
-        # like the extensions themselves.
-        for kind in CPU[cpuRiscV32].extensions:
+        # gains the same capabilities the front end gated on.
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
           if c.config.isDefined(cpuExtensionDefine(kind)):
             b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
@@ -1614,7 +1613,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         var anyRiscvExt = false
         for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
           if kind in c.config.cpuExtensions and
-             kind in CPU[cpuRiscV32].extensions:
+             kind in CPU[c.config.targetCPU].extensions:
             march.add "_" & $kind
             anyRiscvExt = true
         if anyRiscvExt: ccArgs.add march

@@ -402,15 +402,25 @@ proc nameToOS*(name: string): TSystemOS =
   result = res
 
 func findCPU*(name: string; res: var TSystemCPU): bool =
-  ## `true` and sets `res` when `name` is a CPU this compiler knows. `arm` is
-  ## accepted for `arm32`: the canonical name changed, the spelling people have
-  ## already written did not.
+  ## `true` and sets `res` when `name` is a CPU this compiler knows. `arm`,
+  ## `rv32`, `x64` and `aarch64` are accepted for `arm32`, `riscv32`, `amd64`
+  ## and `arm64`: the canonical names changed, the spellings people (and
+  ## arkham's `--arch:` forms) already wrote did not.
   for i in succ(cpuNone)..high(TSystemCPU):
     if cmpIgnoreStyle(name, CPU[i].name) == 0:
       res = i
       return true
   if cmpIgnoreStyle(name, "arm") == 0:
     res = cpuArm
+    return true
+  if cmpIgnoreStyle(name, "rv32") == 0:
+    res = cpuRiscV32
+    return true
+  if cmpIgnoreStyle(name, "x64") == 0:
+    res = cpuAmd64
+    return true
+  if cmpIgnoreStyle(name, "aarch64") == 0:
+    res = cpuArm64
     return true
   result = false
 
