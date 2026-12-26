@@ -355,7 +355,8 @@ proc incrementalTests*() =
   var phases = 10  # cold, noop, touch, edit, inline-dep, body-dep, generic-dep, options, dce-local, live-edit
   let arkham = "bin" / "arkham".addFileExt(ExeExt)
   let nifasm = "bin" / "nifasm".addFileExt(ExeExt)
-  if fileExists(arkham) and fileExists(nifasm):
+  let haveNative = fileExists(arkham) and fileExists(nifasm)
+  if haveNative:
     inc phases
     block:
       let before = mainHexedPerBackend(cache)
@@ -379,16 +380,40 @@ proc incrementalTests*() =
         expect cBefore.len == 1 and cBefore[0][1] == before[0][1],
                "backend-switch: the native build rewrote the C backend's main .x.nif"
 
-    when defined(amd64):
-      # Dropping x86v3 must undo both -march and AVX2 vectorization (#3628).
-      # Compile only: the host may lack AVX2.
-      for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
-        let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
-                  cache.quoteShell & " "
-        discard run(backend & "-x86v3", cmd & "--cpuExtension:x86v3 " & src.quoteShell)
-        let r = run(backend & "-baseline", cmd & src.quoteShell)
-        expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
-               backend & "-baseline: expected only the backend to re-run " & tool
+  when defined(amd64):
+    # Dropping x86v3 must undo both -march and AVX2 vectorization (#3628).
+    # Compile only: the host may lack AVX2.
+    for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
+      if backend == "n" and not haveNative: continue
+      let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
+                cache.quoteShell & " "
+      discard run(backend & "-x86v3", cmd & "--cpuExtension:x86v3 " & src.quoteShell)
+      let r = run(backend & "-baseline", cmd & src.quoteShell)
+      expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
+             backend & "-baseline: expected only the backend to re-run " & tool
+
+  # A dependency absent during a change of --passC misses --rerun. Its
+  # generated C is unchanged when it returns, but its object must reflect
+  # the new flags. Check the value in the dependency, not just cc counts.
+  block:
+    inc phases
+    let root = "nimcache" / "incremental-cc"
+    removeDir root
+    createDir root
+    writeFile root / "dep.nim", """
+let fromC {.importc: "NIMONY_TEST_VALUE", nodecl.}: cint
+proc value*(): cint {.noinline.} = fromC
+"""
+    let app = "import std/syncio, dep\necho \"value \", value()\n"
+    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache --passC:-DNIMONY_TEST_VALUE="
+    for (label, source, flag, expected) in [
+        ("cc-first", app, "11", "value 11"),
+        ("cc-switch", "", "22", "value 22"),
+        ("cc-absent", "import std/syncio\necho \"absent\"\n", "11", "absent"),
+        ("cc-restore", app, "11", "value 11")]:
+      if source.len > 0: writeFile root / "app.nim", source
+      let (output, ec) = execCmdEx(cmd & flag & " app.nim", workingDir = root)
+      expect ec == 0 and output.strip == expected, label & ": expected " & expected & ", got: " & output.strip
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`

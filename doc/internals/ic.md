@@ -195,8 +195,15 @@ whenever their outputs legitimately came out the same.
       <main>.dce.nif,      dceLive
       M.live.nif
       M.c.nif, M.c.idx.nif dceEmit
-      M.oc.nif, ...        optimize, lengc/arkham, objects, executable
+      M.oc.nif, ...        optimize, lengc/arkham, executable
+      cc-<key>/M.o         C/LLVM objects, keyed by the compiler command
 ```
+
+A change of compiler flags reruns the backend, but only for the modules
+still in the program. A module dropped for that build might return later
+with its generated `.c` or `.ll` unchanged. The compiler command (including
+`-march`) names the object directory, so an object compiled with other
+flags cannot be reused then.
 
 A backend's artifacts depend on the backend itself — hexer runs with or
 without `--native` — and nifmake cannot see that. With one directory per

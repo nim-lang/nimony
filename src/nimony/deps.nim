@@ -1752,6 +1752,13 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
     if c.cmd in {DoCompile, DoRun}:
       let backend = c.config.backendDirName(c.rootNode.files[0])
       let backendDir = c.config.nifcachePath / backend
+      # A module absent when the options changed missed --rerun. Its generated
+      # C/LLVM file can be unchanged when it returns, so key the objects by the
+      # compiler command, just like .compile objects. Keep archive member names
+      # stable by putting the key in the directory, not the basename.
+      let objDir = backend / ("cc-" & uhashBase36(ccKey))
+      if not native and not wholeProgram:
+        onRaiseQuit createDir(path(c.config.nifcachePath / objDir))
 
       # Split DCE — phase 1: collect the `(dce …)` section every module's
       # `.x.nif` carries, compute the global live set + generic-instance
@@ -1877,7 +1884,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
             let o = sharedObjFile(c.config, cfile, ccKey)
             if not seenObjs.containsOrIncl(o): objs.add o
           for v in c.nodes:
-            let o = c.config.objFile(v.files[0], backend)
+            let o = c.config.objFile(v.files[0], objDir)
             if not seenObjs.containsOrIncl(o): objs.add o
           # `{.link.}` files last: a static library must follow the objects
           # that reference it.
@@ -1894,7 +1901,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         for o in objs:
           var ff: seq[string] = @[]
           for bt in c.backendTools:
-            if bt.linkFlags.len > 0 and c.config.objFile(bt.modFile, backend) == o:
+            if bt.linkFlags.len > 0 and c.config.objFile(bt.modFile, objDir) == o:
               for fl in splitWhitespace(bt.linkFlags): ff.add fl
           mfiles.add ManifestFile(path: o, kind: "obj", flags: ff)
         for a in artifacts:
@@ -2017,7 +2024,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
 
       for i, v in pairs c.nodes:
         if not native and not wholeProgram:
-          let obj = c.config.objFile(v.files[0], backend)
+          let obj = c.config.objFile(v.files[0], objDir)
           if not objFiles.containsOrIncl(obj):
             b.withTree "do":
               b.addIdent "cc"
