@@ -221,6 +221,7 @@ type
     derivedRoots: seq[SymId]           # derived VarId -> the variable it hangs
                                        # off, which is what a write invalidates
     accessors: Table[SymId, AccessorInfo] # routines that are just `result = path`
+    heapReaders: Table[SymId, bool]    # cache for `readsUnowned`
     lifter: ref LiftingCtx             # asks a type for its `=destroy`
     rereading: bool                    # a store reads facts off a value that
                                        # was analysed already (`storeValue`):
@@ -1343,7 +1344,7 @@ func keyUnder(derived, written: string): bool =
   ## of the whole value, which any write may change.
   if derived.startsWith(written):
     result = derived.len == written.len or derived[written.len] in {'.', '-'}
-  elif derived.len > 0 and derived[0] == 'c':
+  elif derived.len > 0 and derived[0] in {'c', 'h'}:
     # `c<fn>(<arg>)` is a function of the location `arg` alone: stale when the
     # write reaches into `arg` or lands on something `arg` lies within, not
     # when it hits a sibling — `p.kind = k` leaves `len(p.current)` alone.
@@ -1355,6 +1356,24 @@ func keyUnder(derived, written: string): bool =
       result = keyUnder(arg, written) or keyUnder(written, arg)
   else:
     result = false
+
+proc typeDeclOf(c: var FirContext; s: SymId): Cursor =
+  ## The declaration of the type `s`; a nil cursor if it does not load.
+  result = default(Cursor)
+  if c.moduleTypes.hasKey(s):
+    result = c.moduleTypes.getOrQuit(s)
+  else:
+    let sym = tryLoadSym(s)
+    if sym.status == LacksNothing and sym.decl.symKind == TypeY: result = sym.decl
+
+proc hasDestroyHook(td: TypeDecl): bool =
+  result = false
+  var p = td.pragmas
+  if p.isTagLit:
+    p = sub(p)
+    while p.hasMore:
+      if p.isTagLit and p.cursorTagId == TagId(DestroyH): result = true
+      skip p
 
 proc typeBody(c: var FirContext; typ: Cursor; t: var Cursor): bool =
   ## Follows the type names in `typ` to the body they stand for, into `t`.
@@ -1448,7 +1467,9 @@ proc forgetShared(c: var FirContext; spared: openArray[SymId] = []) =
   ## A barrier: what is known about every shared variable, and about what is
   ## derived from it, goes; what the facts connected through it stays
   ## (`projectOut`). The `spared` variables are the ones the barrier writes by
-  ## name, which is accounted for where the write is made.
+  ## name, which is accounted for where the write is made. That says nothing
+  ## about what a variable only refers to, so no call that reads behind a
+  ## `ref` is spared (`readsUnowned`).
   var vars = initHashSet[VarId]() # collected first: `projectOut` edits the facts
   for i in 0 ..< c.facts.len:
     for v in [c.facts[i].a, c.facts[i].b]:
@@ -1460,9 +1481,15 @@ proc forgetShared(c: var FirContext; spared: openArray[SymId] = []) =
     for v in [n.a, n.b]:
       if int(v) > 0 or int(v) <= FirstDerivedVarId: vars.incl v
   for v in vars:
-    let root = if int(v) > 0: SymId(int(v))
-               else: c.derivedRoots[FirstDerivedVarId - int(v)]
-    if root != NoSymId and root notin spared and isShared(c, root):
+    var root = NoSymId
+    var unowned = false
+    if int(v) > 0:
+      root = SymId(int(v))
+    else:
+      let i = FirstDerivedVarId - int(v)
+      root = c.derivedRoots[i]
+      unowned = 'h' in c.derivedKeys[i]
+    if root != NoSymId and (unowned or root notin spared and isShared(c, root)):
       projectOut(c.facts, v)
 
 proc destroyIsBarrier(c: var FirContext; kind: SymKind; typ: Cursor): bool {.inline.} =
@@ -1480,14 +1507,72 @@ proc killIsBarrier(c: var FirContext; kill: Cursor): bool =
         if destroyIsBarrier(c, li.kind, li.typ): result = true
       skip r
 
+proc reachesUnowned(c: var FirContext; t: Cursor; owned: bool; depth: int): bool =
+  ## Does a value of type `t` lead to memory that it does not own? A `ref`, a
+  ## view and a bare `ptr` do. The pointer inside a type that has a `=destroy`
+  ## of its own (`owned`) is taken as that type's block: `string`, `seq`.
+  ## Conservative: anything not understood does.
+  if depth > 24: return true
+  if t.isSymbol:
+    if isViewType(t): return true
+    let decl = typeDeclOf(c, t.symId)
+    if cursorIsNil(decl): return true
+    let td = asTypeDecl(decl)
+    return reachesUnowned(c, td.body, owned or hasDestroyHook(td), depth+1)
+  case t.typeKind
+  of IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT, RangetypeT, SetT, VoidT:
+    result = false
+  of PointerT, CstringT:
+    result = not owned
+  of PtrT:
+    result = not owned or reachesUnowned(c, t.childCursor, owned, depth+1)
+  of SinkT, LentT, MutT, OutT, DistinctT, ArrayT, UarrayT:
+    result = reachesUnowned(c, t.childCursor, owned, depth+1)
+  of TupleT:
+    result = false
+    var f = sub(t)
+    while not result and f.hasMore:
+      result = reachesUnowned(c, getTupleFieldType(f), owned, depth+1)
+      skip f
+  of ObjectT:
+    var f = sub(t)
+    result = f.kind != DotToken and reachesUnowned(c, f, owned, depth+1)
+    skip f
+    while not result and f.hasMore:
+      if isLocal(f.symKind):
+        let fld = takeLocal(f, SkipFinalParRi)
+        result = reachesUnowned(c, fld.typ, owned, depth+1)
+      else:
+        result = true # `case` of a variant object and the like
+  else:
+    result = true
+
+proc readsUnowned(c: var FirContext; fnSym: SymId): bool =
+  ## Can the value of a call to the unary `fnSym` change although nobody
+  ## writes the argument? `func count(x: Node): int = x.n` of a `ref` can: any
+  ## other name of the node will do. What is known about such a call lasts
+  ## until the next barrier, like what is known about a shared variable
+  ## (`forgetShared`).
+  if c.heapReaders.hasKey(fnSym): return c.heapReaders.getOrDefault(fnSym)
+  result = true
+  let s = tryLoadSym(fnSym)
+  if s.status == LacksNothing and isRoutine(s.decl.symKind):
+    var p = asRoutine(s.decl).params
+    if not cursorIsNil(p) and p.isParamsTag:
+      p = sub(p)
+      if p.hasMore:
+        result = reachesUnowned(c, takeLocal(p, SkipFinalParRi).typ, false, 0)
+  c.heapReaders[fnSym] = result
+
 proc isKeyableCall(fnSym: SymId): bool =
   ## May a call to `fnSym` stand for a location of its own?
   ##
   ## Two conditions. It must be side-effect free, which in Nimony means it
   ## "does not access global or thread-local variables and does not call any
   ## routine that has side effects" (doc/language.md) — that is what makes its
-  ## value a function of its argument alone, so that invalidating the argument's
-  ## root invalidates the call. And it must return an integer, which keeps this
+  ## value a function of its argument and of what the argument refers to. A
+  ## write to the argument's root invalidates the call; for what lies behind a
+  ## `ref` see `readsUnowned`. And it must return an integer, which keeps this
   ## escape hatch to the arithmetic facts it exists for (`len`) instead of
   ## quietly asserting that two calls returning fresh objects are the same
   ## object.
@@ -1713,7 +1798,7 @@ proc locationKey(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor];
       return locationKey(c, accessorValue(acc, vbuf), inner, root, key, steps, depth+1)
     if not isKeyableCall(fnSym): return false
     if not locationKey(c, arg, subst, root, key, steps, depth+1): return false
-    key = "c" & $uint32(fnSym) & "(" & key & ")"
+    key = (if readsUnowned(c, fnSym): "h" else: "c") & $uint32(fnSym) & "(" & key & ")"
     inc steps
     result = true
   of ConvX, HconvX:
@@ -4584,22 +4669,10 @@ proc ownsNoHeap(c: var FirContext; t: Cursor; depth: int): bool =
   result = false
   if depth > 8: return false
   if t.isSymbol:
-    var decl = default(Cursor)
-    if c.moduleTypes.hasKey(t.symId):
-      decl = c.moduleTypes.getOrQuit(t.symId)
-    else:
-      let sym = tryLoadSym(t.symId)
-      if sym.status == LacksNothing and sym.decl.symKind == TypeY: decl = sym.decl
+    let decl = typeDeclOf(c, t.symId)
     if not cursorIsNil(decl):
       let td = asTypeDecl(decl)
-      var hasDestroy = false
-      var p = td.pragmas
-      if p.isTagLit:
-        p = sub(p)
-        while p.hasMore:
-          if p.isTagLit and p.cursorTagId == TagId(DestroyH): hasDestroy = true
-          skip p
-      result = not hasDestroy and ownsNoHeap(c, td.body, depth+1)
+      result = not hasDestroyHook(td) and ownsNoHeap(c, td.body, depth+1)
     return
   case t.typeKind
   of IntT, UIntT, FloatT, BoolT, CharT, EnumT, HoleyEnumT, RangetypeT,

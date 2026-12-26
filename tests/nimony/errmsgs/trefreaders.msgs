@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/trefreaders.nim(47, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trefreaders.nim(53, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trefreaders.nim(59, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trefreaders.nim(65, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trefreaders.nim(71, 18) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trefreaders.nim(77, 29) Error: cannot prove '`x' is in range 0..9 [pass --verbose for the Final IR]
