@@ -438,9 +438,10 @@ proc writeMachO*(code: Bytes; bssSize: int;
                  bssInits: seq[tuple[off: int64, val: int64, size: int]] = @[];
                  rebases: seq[RodataRebase] = @[];
                  symMap: seq[(int, string)] = @[];
-                 unwind: seq[ProcUnwind] = @[]): MachOLayout {.canRaise.} =
+                 unwind: seq[ProcUnwind] = @[];
+                 baseAddr = 0x1_0000_0000'u64): MachOLayout {.canRaise.} =
+  ## `baseAddr`: macOS starts programs at the default one.
   let pageSize = 0x4000.uint64  # 16KB page size for arm64 macOS
-  let baseAddr = 0x100000000.uint64  # macOS default base address
 
   # Handle external procs - generate stubs and patch BL instructions
   var modifiedCode = code

@@ -199,7 +199,8 @@ proc writeMachO*(a: var GenContext; outfile: string) =
   try:
     let layout = macho.writeMachO(code, a.bssOffset, cputype, cpusubtype, outfile, dynlink,
                                   gsites, tlv, a.bssInits, rebases, symMapRows,
-                                  (if a.debugInfo: a.unwind else: @[]))
+                                  (if a.debugInfo: a.unwind else: @[]),
+                                  (if a.live.enabled: MacLiveImage else: 0x1_0000_0000'u64))
     if a.live.enabled:
       for sym in a.tlvSyms: sym.offset = int(layout.tvarsVmaddr) + sym.offset * 24
       a.live.tlsUsed = int(layout.tvarsVmaddr) + a.tlvSyms.len * 24

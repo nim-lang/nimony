@@ -1033,6 +1033,19 @@ var state = make()
     x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
     x.stop
 
+when defined(macosx):
+  proc tLookAlikes() =
+    # Small numbers next to a 1, as the tables of the system libraries have them, are no
+    # addresses.
+    proc src(v, fields: string): string =
+      program("if n == 1:\n  for i in 0 ..< 0x22000: pairs.add((1'u64 shl 32) or uint64(8 * i))\n" &
+              "echo \"" & v & " \", state.a, \" \", n",
+              "var state = State(a: 3)\nvar pairs: seq[uint64] = @[]\n",
+              "type State = object\n" & fields.indent(2) & "\n")
+    let x = start("lookalikes", src("v1", "a: int"))
+    x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
+    x.stop
+
 proc tCalledTwice() =
   # The second call of `f` still needs the register that the first one named.
   proc src(v: string): string =
@@ -1619,6 +1632,7 @@ tDeadStack()
 when defined(linux): tDeadReturns()
 tProcValue()
 tInitRegister()
+when defined(macosx): tLookAlikes()
 tCalledTwice()
 tEnums()
 tWaiting()

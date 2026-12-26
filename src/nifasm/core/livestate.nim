@@ -39,9 +39,13 @@ const
   MacLiveArea* = LiveArea(textBase: 0x1_2000_0000'u64, textSize: 0x2800_0000'u64,
                           dataBase: 0x1_4800_0000'u64, dataSize: 0x1000_0000'u64,
                           page: 0x4000'u64)
-    ## Within reach of an `adrp` from the image at 0x1_0000_0000 and below the main
-    ## thread's stack, which ends at 0x1_7000_0000: the runner starts the program
-    ## without address randomization.
+    ## Within reach of an `adrp` from the image and below the main thread's stack,
+    ## which ends at 0x1_7000_0000: the runner starts the program without address
+    ## randomization.
+  MacLiveImage* = 0x1_1000_0000'u64
+    ## Where the image is. The runner takes every word for an address. At the usual
+    ## 0x1_0000_0000 a pair of a small number and a 1 is one, and the tables of the system
+    ## libraries are full of characters with a 1 next to them. No character is above 0x10FFFF.
   LiveTlsReserve* = 4096
     ## Room in every thread's block for the thread-locals of later generations:
     ## the blocks of running threads cannot grow.
