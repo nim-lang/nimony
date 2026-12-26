@@ -1845,8 +1845,27 @@ proc semTypeExpr(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: 
       var buf = createTokenBuf(4)
       buf.addSubtree typeValueExpr(emitted)
       dest.replace cursorAt(buf, 0), start
-  exprToType c, dest, it.typ, start, context, info
+  # A plugin can fail while producing the expression used as a type. In that
+  # case semExpr has already emitted its `(err ...)` node, but the fallback
+  # expression type may still be `auto`; converting that type would replace
+  # the plugin's diagnostic with the misleading "not a type".
+  let emitted = cursorAt(dest, start)
+  if not (emitted.isTagLit and emitted.cursorTagId == nifpools.ErrT):
+    exprToType c, dest, it.typ, start, context, info
   swap c.phase, phase
+
+proc reexpandDeferredType*(c: var SemContext; parked: Cursor; output: var TokenBuf) =
+  ## Re-run a type plugin after signature matching has bound its generic
+  ## inputs. The ordinary type-semantic path preserves plugin diagnostics and
+  ## checks the produced type; signature matching only consumes that checked
+  ## type tree. The plugin itself decides whether remaining generic inputs are
+  ## sufficient or whether it must defer again.
+  var n = parked
+  let info = n.info
+  var callBuf = pluginCallToCall(n, info)
+  var call = beginRead(callBuf)
+  semTypeExpr c, output, call, InLocalDecl, info
+  endRead call
 
 proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo; start: int; context: TypeDeclContext) =
   if s.kind in {TypeY, TypevarY}:
