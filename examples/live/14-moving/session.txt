@@ -1,0 +1,13 @@
+step1
+> Ada 12 euros
+> Bob 7 euros
+step2 3
+# refused: what a seq points to stays as it is
+> Ada 12 euros
+step3
+> moved 2
+> Ada 1200 cents
+> Bob 700 cents
+step4
+> Ada 1200 cents
+> Bob 700 cents

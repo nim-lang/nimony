@@ -1,0 +1,8 @@
+step1
+> 40 cases, rules 1
+step2
+changed: allowed.0.
+> rules 2: asked 10 again, 0 changed
+> age 30, amount 100: true -> false
+> rules 2: asked 10 again, 1 changed
+> 40 cases, rules 2

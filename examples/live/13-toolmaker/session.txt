@@ -1,0 +1,11 @@
+step1
+# all of this without anybody from outside
+> 2 + 3 = 5 (answer 1)
+> 6 * 7: I cannot do that yet
+> applied in
+> 6 * 7 = 42 (answer 2)
+> 9 - 4: I cannot do that yet
+> applied in
+> 9 - 4 = 5 (answer 3)
+> 5 * 5 = 25 (answer 4)
+> answers: 5 42 5 25

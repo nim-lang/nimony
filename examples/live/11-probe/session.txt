@@ -1,0 +1,9 @@
+step1
+> served 
+step2
+changed: handle.0.
+slow.0.
+> slow ones, modulo 7: 3 3 3
+step3
+changed: handle.0.
+> served 

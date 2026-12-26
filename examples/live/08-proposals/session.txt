@@ -1,0 +1,13 @@
+step1
+> error 158529, prepared 1 time
+step2 1
+# does not compile, try something else
+> error 158529, prepared 1 time
+step3
+changed: guess.0.
+> error 8137, prepared 1 time
+step4
+# worse: go back to the one before, and on from there
+> error 41470, prepared 1 time
+step5
+> error 195, prepared 1 time
