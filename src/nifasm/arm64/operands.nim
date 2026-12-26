@@ -434,6 +434,13 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext; takesAddress = false):
             if argOff.kind != okImm:
               error("(arg ...) in mem must denote a stack argument", n)
             offset = int32(argOff.immVal)
+            # The slot IS the parameter, so it carries the parameter's declared type —
+            # mirrors the x64 `mem` handler, which says why. An AGGREGATE keeps the
+            # word type: `(arg pN k)` addresses one eightbyte of it, not the object.
+            if argOff.typ != nil:
+              let pt = if argOff.typ.kind == StackOffT: argOff.typ.offType else: argOff.typ
+              if pt != nil and pt.kind notin {TypeKind.ObjectT, TypeKind.ArrayT, TypeKind.UnionT}:
+                stackVarType = pt
           elif n.hasMore and (n.kind == IntLit or n.kind == Symbol or
                               (n.kind == TagLit and rawTagIsA64Reg(n.tag))):
             if n.kind == IntLit:

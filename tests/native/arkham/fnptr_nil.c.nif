@@ -53,6 +53,39 @@
      (i 64)x.0
      (add
       (i 64)x.0 x.0)))))
+ (proc :ninth.0
+  (params
+   (param :a.0 .
+    (ptr
+     (void)))
+   (param :b.0 .
+    (ptr
+     (void)))
+   (param :c.0 .
+    (ptr
+     (void)))
+   (param :d.0 .
+    (ptr
+     (void)))
+   (param :e.0 .
+    (ptr
+     (void)))
+   (param :f.0 .
+    (ptr
+     (void)))
+   (param :g.0 .
+    (ptr
+     (void)))
+   (param :h.0 .
+    (ptr
+     (void)))
+   (param :i.0 .
+    (ptr
+     (void))))
+  (ptr
+   (void)).
+  (stmts
+   (ret i.0)))
  (proc :main.0
   (params)
   (i 32)
@@ -112,4 +145,20 @@
       (nil))
      (stmts
       (call exit.0 16))))
+   (if
+    (elif
+     (neq
+      (call ninth.0
+       (nil)
+       (nil)
+       (nil)
+       (nil)
+       (nil)
+       (nil)
+       (nil)
+       (nil)
+       (nil))
+      (nil))
+     (stmts
+      (call exit.0 17))))
    (call exit.0 42))))
