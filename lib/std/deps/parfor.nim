@@ -19,7 +19,7 @@
 ##           (stmts
 ##             (let pforI . (pragmas (used)) . (infix + pforA (infix * pforIt pforStep)))
 ##             (pragmas (call linearObligation X pforI "reason"))*
-##             (asgn pforIt (infix + pforIt 1)) <BODY[i→pforI]>))
+##             <BODY[i→pforI]> (asgn pforIt (infix + pforIt 1))))
 ##         (call parChunkDone (call addr pforJ))))
 ##     (var pforK … 0)
 ##     (while (infix < pforK pforTotal)
@@ -117,6 +117,33 @@ proc collectShared(n: var NifCursor; loopSym: SymId; locals: seq[SymId];
 
 # ── body rewriting ──────────────────────────────────────────────────────────
 
+proc checkExits(n: NifCursor; inLoop: bool): NifBuilder =
+  ## `continue` skips the increment; `return` and `raise` can skip parChunkDone.
+  ## The plugin runs before `derefs` resolves which handlers catch a raise.
+  result = default(NifBuilder)
+  case n.stmtKind
+  of ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
+    return
+  of ForS:
+    let loop = asForStmt(n)
+    result = checkExits(loop.iter, inLoop)
+    if result.isEmpty: result = checkExits(loop.body, true)
+  of WhileS:
+    let loop = asWhileStmt(n)
+    result = checkExits(loop.cond, inLoop)
+    if result.isEmpty: result = checkExits(loop.body, true)
+  of ContinueS:
+    if not inLoop:
+      return errorTree("`continue` is not allowed in a `||<` loop body", n)
+  of RetS:
+    return errorTree("`return` is not allowed in a `||<` loop body", n)
+  of RaiseS:
+    return errorTree("`raise` is not allowed in a `||<` loop body", n)
+  else:
+    for child in n.children:
+      result = checkExits(child, inLoop)
+      if not result.isEmpty: return
+
 proc emitBody(o: var NifBuilder; n: var NifCursor; loopSym: SymId) =
   ## Copy the typed body, replacing each use of `loopSym` with `(ident pforI)`.
   if n.kind == TagLit:
@@ -179,6 +206,9 @@ proc transform(n: NifCursor): NifBuilder =
   let args = collectArgs(n)
   if args.len < 5:
     return errorTree("`||<` parallel-for expects `a || b` (optionally with step / chunkSize / workload)", info)
+
+  let err = checkExits(forLoopBody(n), false)
+  if not err.isEmpty: return err
 
   var locals: seq[SymId] = @[]
   var lb = forLoopBody(n)
@@ -258,7 +288,7 @@ proc transform(n: NifCursor): NifBuilder =
       # var pforIt = pforLo
       result.beginVar("var", "pforIt"); result.addIdent("pforLo"); result.closeTree()
       # while pforIt < pforHi:
-      #   let pforI = pforA + pforIt * pforStep; pforIt = pforIt + 1; <body>
+      #   let pforI = pforA + pforIt * pforStep; <body>; pforIt = pforIt + 1
       result.openTree("while")
       result.emitInfix("<", "pforIt", "pforHi")
       result.withTree StmtsS, info:
@@ -285,10 +315,9 @@ proc transform(n: NifCursor): NifBuilder =
           result.addStrLit(reason)
           result.closeTree()
           result.closeTree()
-        # before the body, so a `continue` in it moves to the next iteration
-        result.emitIncr("pforIt")
         var body = forLoopBody(n)
         emitBody(result, body, loopSym)
+        result.emitIncr("pforIt")
       result.closeTree()                 # /while
       # parChunkDone(addr pforJ)
       result.beginCall("parChunkDone")
