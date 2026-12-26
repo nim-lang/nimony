@@ -231,6 +231,8 @@ type
     deps: seq[int] # index into c.nodes
     id, parent: int
     active: int
+    includeStack: seq[string] ## the include files being traversed. Per module, like
+                              ## sem's: an imported module may include the same file
     isSystem: bool
     plugin: string
     cyclicFiles: seq[int] ## indices into `files` that are cyclic module members (need separate outputs)
@@ -298,7 +300,6 @@ type
                          ## (`optionKey`)
     nodes: seq[Node]
     rootNode: Node
-    includeStack: seq[string]
     processedModules: Table[string, int] # modname -> index to c.nodes
     pairs: Table[string, FilePair] ## source path -> its pair: an import edge names
                                    ## a module again for every importer, and naming one
@@ -362,8 +363,8 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
                                  c.config.expandMM(f1.path))
           # check for recursive include files:
           var isRecursive = false
-          for a in c.includeStack:
-            if a == f2:
+          for i in 0 ..< current.includeStack.len:
+            if current.includeStack[i] == f2:
               isRecursive = true
               break
 
@@ -371,10 +372,10 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
             let oldActive = current.active
             current.active = current.files.len
             current.files.add c.toPair(f2)
+            current.includeStack.add f2
             traverseDeps(c, c.toPair(f2), current)
-            c.includeStack.add f2
+            current.includeStack.setLen current.includeStack.len - 1
             current.active = oldActive
-            c.includeStack.setLen c.includeStack.len - 1
           else:
             discard "ignore recursive include"
 
@@ -2515,7 +2516,7 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
   # `--docs` is nifler's alone: it attaches `##` comments the way Nim's parser
   # does, and nifler2 has no such mode
   let nifler = if cmd == DoDoc: findTool("nifler") else: parserTool()
-  result = DepContext(nifler: nifler, config: config, rootNode: nil, includeStack: @[],
+  result = DepContext(nifler: nifler, config: config, rootNode: nil,
     forceRebuild: forceRebuild, moduleFlags: moduleFlags, nimsem: findTool("nimsem"),
     cmd: cmd, isGeneratingFinal: isFinal)
   var p = result.modulePair(project)
