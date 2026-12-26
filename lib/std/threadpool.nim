@@ -471,6 +471,12 @@ proc initPool*(count = 0) =
     while atomicLoad(poolState, moAcquire) != 2:
       discard
 
+proc runsPoolTask*(): bool {.inline.} =
+  ## True while this thread runs a task of the pool: a worker, but also any other
+  ## thread that helps, in `poolHelp`, in `submit` or while it waits for a
+  ## `.passive` call.
+  inTrampoline
+
 proc isPoolWorker*(): bool {.inline.} =
   ## True on a thread created by `initPool`. `threadIdx` is only meaningful as
   ## an identity on those: it is a threadvar defaulting to 0, so every foreign

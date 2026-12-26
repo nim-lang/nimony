@@ -137,6 +137,16 @@ proc shutdown*() =
 proc nextSeqNum(): SeqNum =
   SeqNum(atomicFetchAdd(gNextSeq, 1'u32, moRelaxed))
 
+proc submitLane(op: OpContext): int {.inline.} =
+  ## The lane to put `op` on: this thread's own, which it polls. A thread that is
+  ## not a worker polls only as long as it waits for something itself, though, so
+  ## a task it has taken over from the pool must not wait on its lane: nobody
+  ## would wake it up any more. A worker's lane is always polled.
+  if op.cont.fn != nil and runsPoolTask() and not isPoolWorker():
+    result = int(op.seqnum) mod workerCount
+  else:
+    result = ioLane()
+
 proc enqueueOp(op: OpContext) =
   ## Non-lossy backpressure mirroring the task queue's "caller-runs"
   ## (threadpool.nim:69-95). When this thread's stripe is full, help drain it
@@ -153,7 +163,7 @@ proc enqueueOp(op: OpContext) =
     # lock-protected, so a foreign lane can enqueue; it then wakes the owner
     # out of its completion wait. The first op for a socket claims it for the
     # submitting lane.
-    var lane = ioLane()
+    var lane = submitLane(op)
     if op.fd >= 0 and not op.positioned:
       let owner = iocpOwnerLane(op.fd)
       if owner >= 0: lane = owner
@@ -168,7 +178,8 @@ proc enqueueOp(op: OpContext) =
     if foreign:
       iocpWake(lane)
   else:
-    while not gOpQueues[ioLane()].tryEnqueue(op, MaxOpQueue):
+    let lane = submitLane(op)
+    while not gOpQueues[lane].tryEnqueue(op, MaxOpQueue):
       discard backendRelays.poll(0)
 
 proc submitNop*(deadline: Deadline; cont = Continuation(fn: nil, env: nil);
