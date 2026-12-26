@@ -298,9 +298,16 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
           dest.addSymUse(convMatch.fn.sym, info)
           dest.add convMatch.typeArgs
           dest.addParRi()
-      # ignore refineArgType case, probably environment is generic
       dest.add convMatch.args
       dest.addParRi()
+      if convMatch.refineArgType:
+        # an empty literal: semcheck the call to instantiate the converter and
+        # `@`, as `addArgsInstConverters` does
+        var callBuf = createTokenBuf(16)
+        callBuf.addSubtree cursorAt(dest, argBegin)
+        dest.shrink argBegin
+        var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
+        semCall c, dest, call, {}
       it.typ = expected
     else:
       endRead arg.n
@@ -779,6 +786,20 @@ proc sameIdent(a, b: SymId): bool =
   # not used yet
   result = pool.symNameId(a) == pool.symNameId(b)
 
+proc semInstParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## The substituted parameters with their types instantiated: `(at seq (i 64))`
+  ## is no type a reader of the signature knows. The default values are only
+  ## substituted: a call that uses one checks it (`addArgsInstConverters`).
+  if n.isDotToken:
+    takeTree dest, n
+  else:
+    takeInto dest, n:
+      while n.hasMore:
+        takeInto dest, n:
+          for _ in 0 ..< LocalTypePos: takeTree dest, n
+          semLocalTypeImpl c, dest, n, InLocalDecl
+          takeTree dest, n # default value
+
 proc requestRoutineInstance*(c: var SemContext; origin: SymId;
                             typeArgs: TokenBuf;
                             inferred: Table[SymId, Cursor];
@@ -823,15 +844,19 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
         signature.addSymUse(origin, info)
         signature.add typeArgs
       var sc = SubsContext(params: addr inferred)
-      subs(c, signature, sc, decl.params)
+      var types = createTokenBuf(30)
+      subs(c, types, sc, decl.params)
+      subs(c, types, sc, decl.retType)
+      var typ = beginRead(types)
+      semInstParams(c, signature, typ)
       let beforeRetType = signature.len
-      subs(c, signature, sc, decl.retType)
+      semLocalTypeImpl c, signature, typ, InReturnTypeDecl
       subs(c, signature, sc, decl.pragmas)
       subs(c, signature, sc, decl.effects)
       addFreshSyms(c, sc)
       signature.addDotToken() # no body
 
-    result = ProcInstance(targetSym: targetSym, procType: cursorAt(signature, 0),
+    result = ProcInstance(targetSym: targetSym,
       returnType: cursorAt(signature, beforeRetType))
 
     # rebuild inferred as cursors to params in signature invocation
@@ -867,7 +892,7 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
     assert res.status == LacksNothing
     var n = res.decl
     skipToReturnType n
-    result = ProcInstance(targetSym: targetSym, procType: res.decl,
+    result = ProcInstance(targetSym: targetSym,
       returnType: n)
   assert result.returnType.kind != UnknownToken
 
@@ -2133,10 +2158,7 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   assert dest.len > beforeMode
   let modeTok = dest[beforeMode]
   if modeTok.isTagLit and modeTok.tagId == nifpools.ErrT:
-    dest.insert it.n, beforeMode
-    skip it.n
-    skip it.n
-    dest.addParRi(it.n.endInfo)
+    # the mode's error takes the place of the whole `typeof`
     it.n = typeofStart; skip it.n
     return
   assert modeTok.isSymbol
@@ -6525,8 +6547,8 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
     dest.shrink exprStart
     let inst = c.requestRoutineInstance(addrMatch.fn.sym, addrMatch.typeArgs, addrMatch.inferred, info)
     dest.addSymUse(inst.targetSym, info)
-    it.typ = inst.procType
-    it.kind = addrMatch.fn.kind
+    it.typ = c.types.autoType
+    semExprSym c, dest, it, fetchSym(c, inst.targetSym), exprStart, {}
     it.n = argRead
     result = true
   elif c.inGenericDefinition == 0:
