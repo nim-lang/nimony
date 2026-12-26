@@ -12,6 +12,11 @@ globals and the heap stay as they are, the code is replaced.
 build failed). In the last two cases the program runs on, unchanged. It works on
 Linux x86-64 and macOS arm64.
 
+The machine that runs the program needs neither the source nor a compiler, only `nifexec`
+and `nifasm`. Build elsewhere, for the same system, and copy the `.asm.nif`, `.c.nif` and
+`.s.nif` files of `nimcache`. There, start the program without `--build`. For a new version
+copy its files over the old ones, and then call `nifexec reload`.
+
 ## How it works
 
 The passes up to the `.asm.nif` files know nothing about this. `nifasm
@@ -88,7 +93,8 @@ The program is stopped while its memory is read, which takes longer the more it 
   effect`, and the changed procs that go on with an old version as `NOT in effect yet`.
   So keep what comes before a loop that never returns small. `--noLinking` makes a proc with a
   loop save all registers at its start, or a change in the loop that needs one more would
-  change the code before it. A proc that was inlined
+  change the code before it. Files that an earlier build without it left in `nimcache` are not made
+  again, so do the first build with `-f` then. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That

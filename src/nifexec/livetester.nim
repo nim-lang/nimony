@@ -68,10 +68,11 @@ proc nextLine(x: Live): string =
     sleep 5
   result = "<the program does not print any more>"
 
-proc launch(x: var Live; args = "") =
-  ## `args`: what the program gets.
-  x.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run --build:" &
-    quoteShell(x.buildCmd) & " " & quoteShell(x.nif) & args & " >" &
+proc launch(x: var Live; args = ""; build = true) =
+  ## `args`: what the program gets. `build`: a reload compiles the source first.
+  let how = if build: " --build:" & quoteShell(x.buildCmd) else: ""
+  x.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run" & how & " " &
+    quoteShell(x.nif) & args & " >" &
     quoteShell(x.dir / "out.txt") & " 2>" & quoteShell(x.dir / "err.txt")])
   while not fileExists(x.dir / "out.txt") or x.output.len == 0:
     if x.p.peekExitCode != -1: break
@@ -1730,6 +1731,42 @@ proc tNoLinking() =
   (output, code) = execCmdEx(build & "-r " & quoteShell(dir / "prog.nim"))
   check code == 0 and output.contains("it runs"), "an ordinary build after it: " & output
 
+proc tShipped() =
+  # The program runs where there is neither its source nor a compiler: every version is
+  # built elsewhere, and what `nifasm` reads is copied over the files of the one before.
+  let dev = start("shipped", program("""echo "v1 ", n"""))
+  dev.stop
+  let cache = dev.dir / "nimcache"
+  var x = dev
+  x.dir = dev.dir / "app"
+  x.nif = x.dir / dev.nif.relativePath(cache)
+  proc ship() =
+    for f in walkDirRec(cache):
+      if f.endsWith(".asm.nif") or f.endsWith(".c.nif") or f.endsWith(".s.nif"):
+        let to = x.dir / f.relativePath(cache)
+        createDir to.parentDir
+        copyFile f, to
+    removeFile dev.source
+    moveDir cache, cache & ".away"
+  proc update(src, line: string; answers: varargs[string]) =
+    moveDir cache & ".away", cache
+    writeFile dev.source, src
+    let (built, failed) = execCmdEx(dev.buildCmd)
+    check failed == 0, "cannot build: " & built
+    ship()
+    let (answer, code) = execCmdEx(bin("nifexec") & " reload " & quoteShell(x.nif))
+    check code == 0, "exit code " & $code & "\n" & answer
+    for a in answers: check a in answer, "expected in the answer: " & a & "\ngot: " & answer
+    let got = x.nextLine
+    check got.startsWith(line), "expected: " & line & "\ngot: " & got
+  ship()
+  launch x, build = false
+  update program("""echo "v2 ", r, " ", n""", "var r: Small = 3\n", "type Small = range[0..5]"), "v2 3 ", "applied"
+  # what `nifasm` reads the `.s.nif` files for
+  update program("""echo "v3 ", r, " ", n""", "var r: Small = 3\n", "type Small = range[0..4]"), "v3 3 ", "applied", "Small"
+  update program("""echo "v4 ", n"""), "v4 ", "applied"
+  x.stop
+
 proc tOptions() =
   # What the assembler refuses before it looks at the program.
   let x = start("options", program("""echo "v1 ", n"""))
@@ -1906,6 +1943,7 @@ when defined(macosx):
   tDynlib()
   tReplacedLib()
 tNoLinking()
+tShipped()
 tOptions()
 tExit()
 tEndsMeanwhile()
