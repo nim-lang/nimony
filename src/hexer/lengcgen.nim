@@ -21,6 +21,7 @@ import ".." / finalir / finalir_model
 import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig]
 import hexer_context, pipeline, dce1, lifter
 import  ".." / lib / [stringtrees]
+from ".." / gear2 / modnames import uhashBase36
 
 proc skipExportMarker(c: var EContext; n: var Cursor) =
   if n.isDotToken:
@@ -2787,9 +2788,13 @@ proc addLateBinding(c: var EContext; dest: var TokenBuf; decl: Cursor; prag: Col
   ## before anybody calls. One that gets this module by `nifexec reload` does not run the
   ## init proc again, so there the first call does it.
   # Named after the external proc: a reload finds the new version of a proc by its name.
+  # With another library or another name in it this is another proc, and `nifasm`
+  # (`bindingOf`) then has `varName` start again.
   let name = pool.syms[varName]
   let dot = name.find('.')
-  result = pool.symId(name.substr(0, dot-1) & "`late" & name.substr(dot))
+  result = pool.symId(name.substr(0, dot-1) & "`late" &
+                      uhashBase36(pool.strings[prag.dynlib] & "\n" & pool.strings[prag.extern]) &
+                      name.substr(dot))
   let info = decl.info
   var n = sub(decl)
   skip n # name

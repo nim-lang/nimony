@@ -28,6 +28,13 @@ proc symDecl*(ctx: var GenContext; sym: Symbol): Cursor =
 proc isZeroInit(lc: Local): bool {.inline.} =
   not lc.hasVal or (lc.val.kind == IntLit and getInt(lc.val) == 0)
 
+proc bindingOf*(gvar: Cursor): string =
+  ## The external proc a global starts out bound to, if any.
+  var n = gvar
+  let lc = takeLocal(n)
+  if lc.hasVal and lc.val.kind == Symbol: bindingOf(symName(lc.val))
+  else: ""
+
 const EagerMaxBytes = 16
   ## Largest global `layoutGvarNow` places early. An early one cannot go to the
   ## ELF zero region, so a zero arena laid out early would land on disk; a scalar
@@ -52,14 +59,20 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
     if ctx.live.gvars.hasKey(name):
       let was = ctx.live.gvars.getOrQuit(name)
       var move = LiveMove()
-      if rendered(sym.typ) == was.typ or not moveOf(name, was, sym.typ, move):
+      let binds = bindingOf(n)
+      if binds.len > 0 and binds != was.binds:
+        # The source now takes the proc from another library, or another proc. It gets a
+        # new place, so its first call binds it; the old code goes on with the old one.
+        ctx.live.notes.add "`" & name & "` is another external proc now: its next call loads it"
+      elif rendered(sym.typ) == was.typ or not moveOf(name, was, sym.typ, move):
         # Alive in the running program: same address, and its initializer has long
         # been applied.
         sym.size = was.off
         return
-      # It gets a new place, laid out and initialized like that of a new one. Then
-      # the value it has moves there.
-      ctx.live.moves.add move
+      else:
+        # It gets a new place, laid out and initialized like that of a new one. Then
+        # the value it has moves there.
+        ctx.live.moves.add move
     elif not lc.hasVal: ctx.live.unset.add name
   if allowSink and ctx.sinkZeroGvars and isZeroInit(lc):
     # A zero global goes to the zero region, which `placeZeroGvars` puts

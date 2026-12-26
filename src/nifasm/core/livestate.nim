@@ -67,6 +67,7 @@ type
     off*: int                 ## globals: relative to `bssVaddr`; tvars: to FS, or
                               ## the address of the descriptor (macOS)
     typ*: string
+    binds*: string            ## the external proc whose address it holds, see `bindingOf`
   LiveProc* = object
     vaddr*: uint64
     size*: int
@@ -122,6 +123,14 @@ proc isCoroState*(procName: string): bool =
   ## One of the pieces such a proc is cut into at its suspension points.
   let i = procName.find("`s")
   result = i >= 0 and i + 2 < procName.len and procName[i+2] in {'0'..'9'}
+
+proc bindingOf*(procName: string): string =
+  ## Tells the external procs apart that hexer's `addLateBinding` binds: the part of the
+  ## name that stands for the library and the name in it. Empty for any other proc.
+  const Late = "`late"
+  let i = procName.find(Late)
+  if i < 0: return ""
+  result = procName.substr(i + Late.len, procName.find('.', i) - 1)
 
 proc coroOf*(name: string): string =
   ## What the source calls the proc that a frame or a state belongs to.
@@ -340,11 +349,11 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
-  f.writeLine "live\t2"
+  f.writeLine "live\t3"
   f.writeLine "bss\t" & $s.bssVaddr
   f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
-  for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
+  for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ & "\t" & v.binds
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
                                    v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame
@@ -362,7 +371,7 @@ proc load*(path: string): LiveState =
     let c = line.split('\t')
     case c[0]
     of "live":
-      if c[1] != "2": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      if c[1] != "3": quit "nifasm: " & path & ": unknown live-state version " & c[1]
       versionSeen = true
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
@@ -372,7 +381,7 @@ proc load*(path: string): LiveState =
     of "next":
       result.textNext = uint64(number(c[1]))
       result.dataNext = number(c[2])
-    of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
+    of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3], binds: c[4])
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
                                                 size: number(c[3]), body: c[4], sig: c[5], uses: c[6],

@@ -145,7 +145,7 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("live\t2\n", "live\t9\n")
+  writeFile state, good.replace("live\t3\n", "live\t9\n")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
   writeFile state, good
@@ -271,11 +271,12 @@ proc tRecord() =
   check not isCoroState("f`s") and not isCoroState("f`sx") and not isCoroState("fs0"), "not a state"
   check coroOf("f`s0.1.m") == "f" and coroOf("f`coro.0.m") == "f", "the proc of a state and of a frame"
   check isCoroFrame("`coro.f.0.m") and not isCoroFrame("coro.f.0.m"), "the frame of a coroutine"
+  check bindingOf("f`late1xk.0.m") == "1xk" and bindingOf("f.0.m") == "", "which external proc a name stands for"
   check liveName("f.0.Iab.m") == "f.0.Iab" and liveName("f.0.m") == "f.0.m", "the name of an instantiation"
 
   # what is written is read
   var s = LiveState(enabled: true, bssVaddr: 4096'u64, tlsBlockOff: 1, tlsUsed: 2, tlsEnd: 3, textNext: 8192'u64, dataNext: 5)
-  s.gvars["g"] = LiveVar(off: 6, typ: "i64")
+  s.gvars["g"] = LiveVar(off: 6, typ: "i64", binds: "1xk")
   s.tvars["t"] = LiveVar(off: 7, typ: "f64")
   s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u", frame: "0:8")
   s.casts["c"] = true
@@ -1475,6 +1476,17 @@ when defined(macosx):
     x.expect(program("""echo "v2 ", crc32(0, "a", 1), " ", n""", crc), 0, "v2 3904355907 ", "applied")
     x.expect(program("""echo "v3 ", crc32(0, "a", 1), " ", zlibVersion()[0] == '1', " ", n""", version),
              0, "v3 3904355907 true ", "applied")
+    # One that it has called already is bound again when its library or its name in there
+    # changes, and only then.
+    proc named(name, lib: string): string =
+      "proc about(): cstring {.importc: \"" & name & "\", cdecl, dynlib: \"/usr/lib/" & lib & "\".}\n"
+    const
+      Zlib = "libz.1.dylib"
+      Bzip = "libbz2.1.0.dylib"
+      Again = "is another external proc now"
+    x.expect(program("""echo "v4 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v4 false ", "applied")
+    x.expect(program("""echo "v5 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", Bzip)), 0, "v5 true ", Again)
+    x.expect(program("""echo "v6 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v6 false ", Again)
     x.stop
 
 proc tNoLinking() =

@@ -66,8 +66,10 @@ The program is stopped while its memory is read, which takes longer the more it 
   there may be new classes; a new method, or an override where there was none, is refused.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which. A proc from a `dynlib` that
-  the program did not use before is bound when it is called for the first time, unless
-  it is `.varargs`.
+  the program did not use before is bound when it is called for the first time. So is
+  one whose library or whose name in it is another one now; the old library stays
+  loaded, with the state it has. Neither is done for a `.varargs` proc: a new one must
+  not be called, and one that is bound stays bound to what it was.
 - A call in progress finishes in the code it was started in. A loop that never
   returns therefore never changes; keep it small and have it call procs. `reload`
   names the changed procs that still execute an old version. The same goes for a

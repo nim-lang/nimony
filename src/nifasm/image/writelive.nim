@@ -150,7 +150,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     of skGvar:
       # The synthetic ones (`arkham.tls.0`, …) carry no label.
       if id in a.generatedSymbols and sym.offset != -1:
-        result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ))
+        result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ),
+                                     binds: bindingOf(symDecl(a, sym)))
     of skTvar:
       if id in a.generatedSymbols and not sym.gsFixedSlot and sym != a.tlsSelfSym:
         result.tvars[name] = LiveVar(off: sym.offset, typ: rendered(sym.typ))
