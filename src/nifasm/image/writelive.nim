@@ -61,6 +61,20 @@ proc collectCasts(n: Cursor; casts: var OrderedTable[string, bool]) =
       collectCasts k, casts
       skip k
 
+proc collectNames(n: Cursor; res: var string) =
+  ## The symbols and numbers in `n`, as text.
+  case n.kind
+  of TagLit:
+    var k = n
+    k.into:
+      while k.hasMore:
+        collectNames k, res
+        skip k
+  of Symbol: res.add " " & liveName(symName(n))
+  of IntLit: res.add " " & $getInt(n)
+  of UIntLit: res.add " " & $uintVal(n)
+  else: discard
+
 proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string]) =
   ## What asm-NIF no longer tells about the types: the values of the enums, which
   ## names are only another name of a type (an alias or a `distinct`), and what
@@ -98,6 +112,18 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
           elif t.kind == Symbol:
             aliases.incl name
         elif n.tagIs("proc"): collectCasts n, res.casts
+        elif n.tagIs("const"):
+          # hexer's vtables_backend makes two for every class: "vt" has the methods, "dy"
+          # the classes it inherits from.
+          var t = n.childCursor
+          let name = liveName(symName(t))
+          if name.find("`vt.") >= 0 or name.find("`dy.") >= 0:
+            skip t                              # name
+            skip t                              # pragmas
+            skip t                              # type
+            var content = ""
+            if t.kind != DotToken: collectNames t, content
+            if content.len > 0: res.classes[name] = content
         skip n
 
 proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64): LiveState =
@@ -206,6 +232,26 @@ proc compareTypes(old, new: LiveState; changed, problems: var seq[string]) =
                    difference(old.types.getOrQuit(name), new.types.getOrQuit(name)) &
                    ". The program can have a `ref` to it"
 
+proc compareClasses(old, new: LiveState; problems: var seq[string]) =
+  ## An object points to the table its class had when it was made, and the new code
+  ## looks for a method at the place it has in the new table.
+  for name, now in new.classes:
+    if old.classes.hasKey(name) and old.classes.getOrQuit(name) != now:
+      let was = old.classes.getOrQuit(name).splitWhitespace
+      let entries = now.splitWhitespace
+      let class = name.substr(0, name.find('`') - 1)
+      if name.find("`dy.") >= 0:
+        problems.add "class `" & class & "` inherits from other classes now, and an object keeps those it was made with"
+      else:
+        var parts: seq[string] = @[]
+        for e in entries:
+          if e notin was and e.find('.') >= 0: parts.add "`" & e & "` is new"
+        for e in was:
+          if e notin entries and e.find('.') >= 0: parts.add "`" & e & "` is gone"
+        if parts.len == 0: parts.add "they are in another order"
+        problems.add "class `" & class & "` has other methods now: " & parts.join(", ") &
+                     ". An object keeps the methods it was made with"
+
 proc passiveOf(name: string): string =
   if isCoroState(name): coroOf(name) else: ""
 
@@ -224,6 +270,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   compareVars("thread-local variable", old.tvars, new.tvars, @[], problems)
   var changed: seq[string] = @[]
   compareTypes(old, new, changed, problems)
+  compareClasses old, new, problems
   # A suspended call holds its frame and the address of the state to go on with.
   # States are numbered by position, so state 2 of the new version can be another
   # place in the proc: such a call finishes in the code it was started with, and
@@ -316,6 +363,9 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if not new.types.hasKey(name): new.types[name] = v
   for name, v in old.enums:
     if not new.enums.hasKey(name): new.enums[name] = v
+
+  for name, v in old.classes:
+    if not new.classes.hasKey(name): new.classes[name] = v
 
   for name in old.casts.keys: new.casts[name] = true
 

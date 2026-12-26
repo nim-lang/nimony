@@ -703,6 +703,28 @@ proc again() {.noinline.} =
            "is being executed and goes on to use")
   x.stop
 
+proc tMethods() =
+  # An object keeps pointing to the table of methods its class had when it was made.
+  proc src(v, base, derived: string; call = "a.speak"; more = ""; parent = "Animal"): string =
+    program("echo \"" & v & " \", " & call & ", \" \", n",
+            "method speak(a: Animal): string {.base.} = \"" & base & "\"\n" & derived & "var a: Animal = Cat()\n",
+            "type\n  Animal = ref object of RootObj\n  Pet = ref object of Animal\n" & more &
+            "  Cat = ref object of " & parent & "\n")
+  const
+    cat = "method speak(c: Cat): string = \"meow\"\n"
+    legs = "method legs(a: Animal): string {.base.} = \"4\"\n"
+  let x = start("methods", src("v1", "?", ""))
+  x.expect(src("v2", "??", ""), 0, "v2 ?? ")
+  x.expect(src("v3", "??", cat), 3, "v2 ?? ", "class `Cat.", "is new")
+  x.expect(src("v4", "??", legs, "a.legs"), 3, "v2 ?? ", "class `Cat.", "`legs.0.")
+  x.expect(src("v5", "??", "", parent = "Pet"), 3, "v2 ?? ", "class `Cat.", "inherits from other classes")
+  x.expect(src("v6", "??", "method speak(d: Dog): string = \"woof\"\n", "Animal(Dog()).speak",
+               "  Dog = ref object of Animal\n"), 0, "v6 woof ")
+  # The class goes out of the source; objects of it may still be there when it comes back.
+  x.expect(src("v7", "??", ""), 0, "v7 ?? ")
+  x.expect(src("v8", "??", "", "Animal(Dog()).speak", "  Dog = ref object of Animal\n"), 3, "v7 ?? ", "class `Dog.")
+  x.stop
+
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.
   proc src(v, fields: string; hello = true): string =
@@ -1583,6 +1605,7 @@ tLayoutThreads()
 tParts()
 tHolders()
 tDropped()
+tMethods()
 tClosureBack()
 tDroppedLater()
 tGenerations()

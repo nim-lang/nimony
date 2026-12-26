@@ -61,6 +61,9 @@ The program is stopped while its memory is read, which takes longer the more it 
   An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
   no pointer changes its type with it.
 - An enum may get new values, but the ones it had must keep their ordinals.
+- A class keeps its methods and the classes it inherits from, as an object points to
+  the method table its class had when it was made. A method may get another body, and
+  there may be new classes; a new method, or an override where there was none, is refused.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none; `reload` says which.
 - A call in progress finishes in the code it was started in. A loop that never

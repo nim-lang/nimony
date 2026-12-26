@@ -100,6 +100,8 @@ type
     casts*: OrderedTable[string, bool]
                               ## types the source casts a pointer to: a value of one
                               ## can be where no type says so
+    classes*: OrderedTable[string, string]
+                              ## the method table of a class -> what is in it
     moves*: seq[LiveMove]
 
 proc liveName*(name: string): string =
@@ -343,6 +345,7 @@ proc save*(s: LiveState; path: string) =
   for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
                                    v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame
   for k in s.casts.keys: f.writeLine "c\t" & k
+  for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
@@ -371,6 +374,7 @@ proc load*(path: string): LiveState =
                                                 size: number(c[3]), body: c[4], sig: c[5], uses: c[6],
                                                 frame: c[7])
     of "c": result.casts[c[1]] = true
+    of "m": result.classes[c[1]] = c[2]
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))
