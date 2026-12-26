@@ -23,7 +23,6 @@ import core/layout               # the --layout: board file
 import core/temps                # `dumpTempStats`, under -d:arkhamTempDbg only —
                                 # which is why it reads as an unused import
 import risc/driver               # every load/store target: AArch64 (Darwin/Linux),
-import risc/machine_rv32
                                 # Cortex-M, RV32. One emitter, one machine model each.
 import x64/driver                # x86-64 / Linux backend
 import avr/driver                # AVR / avr5, bare metal
@@ -51,8 +50,8 @@ Options:
                             `clz` over the SWAR fallback). Baseline
                             embedded/riscv32 remains RV32IMAFD
   --cpuPreset:NAME          target CPU preset (bundle of extensions),
-                            validated by name; arkham currently has no
-                            lowering for presets
+                            validated by name; expands to its member
+                            extensions
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and
                            their thread-local reservation, and the heap. A `(layout …)` NIF tree; see doc/layout.md.
@@ -216,11 +215,12 @@ proc main() =
                " (supported: " & cpuExtensionNames() & ")", QuitFailure)
         else: extensions.incl kind
       of "cpupreset":
-        if cpuPresetKind(val.normalize) != cpkNone:
-          quit("arkham: --cpuPreset:" & val & " is a known CPU preset " &
-               "but arkham has no lowering for it", QuitFailure)
-        quit("arkham: unknown --cpuPreset:" & val &
-             " (supported: " & cpuPresetNames() & ")", QuitFailure)
+        let presetKind = cpuPresetKind(val.normalize)
+        if presetKind == cpkNone:
+          quit("arkham: unknown --cpuPreset:" & val &
+               " (supported: " & cpuPresetNames() & ")", QuitFailure)
+        for member in CpuPresets[presetKind]:
+          extensions.incl member
       of "crt": crt = true
       of "strict": strict = true
       of "layout":
@@ -248,22 +248,6 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
-  let archCpu = case arch
-    of "riscv32", "rv32": cpuRiscV32
-    of "amd64", "x64", "x86_64", "win_x64", "windows_x64", "freebsd_x64",
-       "elf_x64", "efi_x64": cpuAmd64
-    of "arm64", "aarch64", "linux_arm64", "linux_aarch64": cpuArm64
-    else: cpuNone
-  let honored = case arch
-    of "riscv32", "rv32": machine_rv32.rv32HonoredExtensions
-    else: {}
-  for kind in extensions:
-    if archCpu == cpuNone or kind notin CPU[archCpu].extensions:
-      quit("arkham: --cpuExtension:" & $kind &
-           " is not defined for arch " & arch, QuitFailure)
-    if kind notin honored:
-      quit("arkham: --cpuExtension:" & $kind &
-           " is a known CPU extension but arkham has no lowering for it", QuitFailure)
   run(input, output, arch, board, crt, facts, strict, extensions)
   when defined(arkhamTempDbg): dumpTempStats()
 

@@ -133,10 +133,6 @@ const
 
   BridgeRegs* = IntBridgeRegs
 
-const rv32HonoredExtensions* = {cekZbb}
-  ## Kinds rv32Machine turns into capabilities; anything else requested
-  ## for RV32 is refused by name before codegen (arkham.nim).
-
 proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
   ## The RV32IMAFD machine description handed to the register allocator,
   ## plus whatever caps the caller's extensions buy (`zbb` -> `Zbb`): the
