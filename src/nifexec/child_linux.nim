@@ -11,6 +11,7 @@
 
 import std / [sets, tables, os, posix, strutils, syncio]
 import "../nifasm/core" / livestate
+import "../nifasm/image" / framewalk
 
 type
   UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
@@ -195,8 +196,8 @@ proc procFile(c: Child; name: string): string =
   result = "/proc/" & $c.pid & "/" & name
   for t in keys(c.stopped): return "/proc/" & $t & "/" & name
 
-proc codeAddresses*(c: Child): seq[uint64] =
-  ## What the stopped threads execute, and every word of their stacks.
+proc stacks*(c: Child): seq[StoppedStack] =
+  ## Of the stopped threads.
   var maps: seq[(uint64, uint64)] = @[]
   for line in lines(procFile(c, "maps")):
     let r = line.split(' ', 1)[0].split('-')
@@ -205,7 +206,7 @@ proc codeAddresses*(c: Child): seq[uint64] =
   for t in keys(c.stopped):
     var regs = default(UserRegs)
     check ptraceRegs(PTRACE_GETREGS, t, 0, regs), "PTRACE_GETREGS"
-    result.add uint64(regs.rip)
+    var s = StoppedStack(pc: uint64(regs.rip))
     let sp = uint64(regs.rsp)
     for (first, last) in maps:
       if first <= sp and sp < last:
@@ -218,7 +219,8 @@ proc codeAddresses*(c: Child): seq[uint64] =
         for i in countup(0, stack.len - 8, 8):
           var w = 0'u64
           for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
-          result.add w
+          s.words.add w
+    result.add s
 
 proc registers*(c: Child): seq[uint64] =
   result = @[]

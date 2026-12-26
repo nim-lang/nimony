@@ -215,6 +215,11 @@ type
                                   # code and is not one of those (a zero-byte node — a slot
                                   # declaration, a `kill` — is transparent).
     prologueOp*: bool              # the instruction just dispatched recorded a CFI step
+    spFrom*: int                   # x86-64: where the instruction just dispatched
+                                   # starts to change SP, or -1
+    procLeft*: bool                # x86-64: it does not go on to the next one: it
+                                   # returned or jumped to another proc
+    spSeen*: int                   # the code position up to which `trackSp` has looked
     argBaseReg*: x86.Register      # x64 prologue only: the callee-saved register a
                                   # `mov <reg>, rsp` is capturing the incoming stack-args
                                   # base into. That capture and the `add <reg>, imm` that

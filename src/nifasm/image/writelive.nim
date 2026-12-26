@@ -16,12 +16,13 @@
 ##
 ##   w  vaddr  hex         write these bytes
 ##   j  old  new  name     make the proc at `old` jump to `new`
-##   v  old  size  digest  newdigest  name  uses  passive
+##   v  old  size  digest  newdigest  name  uses  passive  frame
 ##                         the version of a proc this patch supersedes; a call in
 ##                         progress runs on in the `size` bytes at `old` and may still
 ##                         see what `uses` says (`core/liveuses`). Without a
 ##                         `newdigest` the program no longer has such a proc.
-##                         `passive`: the `.passive` proc it is a state of, if any
+##                         `passive`: the `.passive` proc it is a state of, if any.
+##                         `frame`: where its return address is (`image/framewalk`)
 ##   m  old  size  new  from:to:bytes,…  name
 ##                         copy these parts of the `size` bytes of a global at `old` to
 ##                         `new`, provided that nobody uses the old place any more
@@ -35,7 +36,7 @@
 import std / [tables, sets, os, strutils, syncio]
 import nifcore, nifcoreparse
 import "../core" / [context, sem, livestate, gvarlayout, cursors, liveuses]
-import dwarf
+import dwarf, framewalk, writecommon
 
 include compat2   # canRaise, getOrQuit
 
@@ -110,7 +111,10 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
   collectDecls(a, result, aliases)
   var digester = Digester()
   var sizes = initTable[string, int]()
-  for p in a.unwind: sizes[liveName(p.name)] = p.stop - p.start
+  var frames = initTable[string, string]()
+  for p in a.unwind:
+    sizes[liveName(p.name)] = p.stop - p.start
+    frames[liveName(p.name)] = encode(frameRows(p, dwarfArchOf(a.target)))
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
   for id, sym in syms:
     let name = liveName(a.nameOf(id))
@@ -130,7 +134,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                                       size: sizes.getOrDefault(name),
                                       body: bodyDigest(digester, symDecl(a, sym)),
                                       sig: rendered(sym.typ),
-                                      uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)))
+                                      uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)),
+                                      frame: frames.getOrDefault(name))
     else: discard
   a.rootScope.syms = move syms
 
@@ -246,7 +251,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if old.procs.hasKey(name):
       let was = old.procs.getOrQuit(name)
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t" &
-                   p.body & "\t" & name & "\t" & was.uses & "\t" & passiveOf(name)
+                   p.body & "\t" & name & "\t" & was.uses & "\t" & passiveOf(name) & "\t" & was.frame
       var keepsOld = isCoroState(name)
       if keepsOld and was.body != p.body: passive[coroOf(name)] = true
       for f in newFrames:
@@ -260,7 +265,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, was in old.procs:
     if not new.procs.hasKey(name):
       versions.add "v\t" & $was.vaddr & "\t" & $was.size & "\t" & was.body & "\t\t" & name &
-                   "\t" & was.uses & "\t" & passiveOf(name)
+                   "\t" & was.uses & "\t" & passiveOf(name) & "\t" & was.frame
   for m in old.moves:
     var parts = ""
     for (src, dest, size) in m.parts:

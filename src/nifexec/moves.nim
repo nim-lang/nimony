@@ -12,8 +12,9 @@
 ## that can still run mentions it, or a type that got another layout. `nifasm` says
 ## what a proc mentions after which instruction (`core/liveuses` there).
 ##
-## Every word is taken for an address, so a number can be mistaken for one. That
-## makes a reload wait or be refused without need; it never lets one through.
+## Every word that may be in use (`nifasm/image/framewalk`) is taken for an address, so
+## a number can be mistaken for one. That makes a reload wait or be refused without
+## need; it never lets one through.
 
 import std / [tables, strutils, algorithm]
 
@@ -24,6 +25,7 @@ type
     digest*, name*: string
     passive*: string          ## the `.passive` proc it is a state of, "": of none
     uses*: string             ## where it still sees what
+    frame*: string            ## where its return address is
     next*: uint64             ## the version that callers of this one get; 0: this one
     generation*: int
   Move* = object
@@ -114,7 +116,7 @@ proc whenResumed(c: var Checker; i: int): string =
   result.add ", which uses `" & what & "`"
 
 proc onStack*(c: var Checker; words: seq[uint64]): string =
-  ## `words`: the registers and the stacks. "" if a global can move as far as they
+  ## `words`: the registers and what is in use of the stacks. "" if a global can move as far as they
   ## are concerned.
   c.visited.clear
   result = ""

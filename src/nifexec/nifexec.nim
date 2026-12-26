@@ -24,6 +24,7 @@
 
 import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio]
 import moves
+import "../nifasm/image" / framewalk
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
 else: {.error: "nifexec is implemented for Linux x86-64 and macOS arm64 only".}
@@ -46,6 +47,7 @@ type
     known: Table[uint64, int]        ## start of an old proc -> index in `old`
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
+    frames: FrameTable               ## all the procs the program has had
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
@@ -65,16 +67,21 @@ proc ended(s: Session; code: int) =
   if fileExists(s.request): respond s, "1\nthe program ended\n"
   exitnow cint(code)
 
+proc wordsInUse(c: Child; s: Session): seq[uint64] =
+  ## Of the stacks of all threads.
+  result = @[]
+  for stack in stacks(c): result.add wordsInUse(s.frames, stack)
+
 proc stillRunning(c: Child; s: Session): seq[string] =
   ## The procs a stopped thread executes in a version that differs from the
   ## newest one. A new version is reached by CALLING it, so a loop that never
   ## returns goes on as it was; the user has to hear about that instead of a
-  ## plain "applied". Every word of a stack that points into old code counts as a
+  ## plain "applied". Every word in use that points into old code counts as a
   ## return address: a stale one can cause a needless note, never hide a needed
   ## one. The start of a proc is something else: its value, or a suspended call on
   ## its way through the scheduler, and nifasm has a note about those.
   result = @[]
-  let words = codeAddresses(c)
+  let words = wordsInUse(c, s)
   for o in s.old:
     if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result:
       for w in words:
@@ -96,7 +103,7 @@ proc readPatch(s: Session): Patch =
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
       result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
-                             name: f[5], uses: f[6], passive: f[7],
+                             name: f[5], uses: f[6], passive: f[7], frame: f[8],
                              generation: s.generation)
       result.current.add f[4]
     of "m":
@@ -116,10 +123,10 @@ proc readPatch(s: Session): Patch =
   for i, o in result.old: index[o.start] = i
   for (old, new) in result.jumps: result.old[index[old]].next = new
 
-proc obstacle(c: Child; k: var Checker; dataEnd: uint64): tuple[why: string, lasting: bool] =
+proc obstacle(c: Child; s: Session; k: var Checker; dataEnd: uint64): tuple[why: string, lasting: bool] =
   ## Why the globals cannot move now, "" if they can. The child is stopped.
   ## `lasting`: it is not a proc that will have returned a moment later.
-  result = (onStack(k, registers(c) & codeAddresses(c)), false)
+  result = (onStack(k, registers(c) & wordsInUse(c, s)), false)
   if result.why.len == 0:
     for words in writableMemory(c, dataEnd):
       result.why = if words.len > 0: inMemory(k, words) else: "not all of its memory can be read"
@@ -152,7 +159,7 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): str
     let stopped = getMonoTime()
     stopAll c
     if c.ended: return
-    let o = obstacle(c, k, p.dataEnd)
+    let o = obstacle(c, s, k, p.dataEnd)
     if o.why.len == 0:
       paused = paused + (getMonoTime() - stopped)
       return ""
@@ -227,6 +234,8 @@ proc handle(c: var Child; s: var Session): string =
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
   let patch = readPatch(s)
+  for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
+  s.frames.finish
   let t2 = getMonoTime()
   var paused = initDuration()
   if patch.moves.len > 0 or patch.types.len > 0:

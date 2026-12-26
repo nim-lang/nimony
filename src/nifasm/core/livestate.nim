@@ -69,6 +69,7 @@ type
     body*: string             ## digest of its asm-NIF, to tell which procs changed
     sig*: string
     uses*: string             ## see `core/liveuses`
+    frame*: string            ## where its return address is, see `image/framewalk`
   LiveMove* = object
     ## A global of the running program whose type got new fields.
     name*: string
@@ -178,7 +179,7 @@ proc rendered*(t: Type): string =
   result = ""
   render(t, result)
 
-proc number(s: string): int =
+proc number*(s: string): int =
   try: result = parseInt(s)
   except: quit "nifasm: malformed number in the live state: " & s
 
@@ -340,7 +341,7 @@ proc save*(s: LiveState; path: string) =
   for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
   for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
-                                   v.body & "\t" & v.sig & "\t" & v.uses
+                                   v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame
   for k in s.casts.keys: f.writeLine "c\t" & k
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
@@ -367,7 +368,8 @@ proc load*(path: string): LiveState =
     of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
     of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
-                                                size: number(c[3]), body: c[4], sig: c[5], uses: c[6])
+                                                size: number(c[3]), body: c[4], sig: c[5], uses: c[6],
+                                                frame: c[7])
     of "c": result.casts[c[1]] = true
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])

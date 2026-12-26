@@ -165,6 +165,9 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
       else:
         for b in LiveEntryNop: ctx.buf.data.add b
     ctx.inPrologue = true
+    ctx.spFrom = -1
+    ctx.procLeft = false
+    ctx.spSeen = ctx.buf.data.len
     ctx.argBaseReg = NoArgBaseReg
     # CFA at entry: on x86-64 the `call` pushed the return address (SP+8); on
     # AArch64, Cortex-M and RV32 it is still in the link register (`lr`, `ra`),
@@ -413,6 +416,8 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
         ctx.unwind[^1].steps[k].ssizeSlot = false
       ctx.unwind[^1].steps[k].cfaOff += carry
     ctx.unwind[^1].stop = ctx.buf.data.len
+    for (_, stop) in ctx.unwind[^1].moved:
+      if stop < 0: ctx.unwind[^1].irregular = true
   ctx.inPrologue = false
   ctx.argBaseReg = NoArgBaseReg
   ctx.hasGp = false

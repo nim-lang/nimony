@@ -46,7 +46,10 @@ again, for up to two seconds; then the reload is refused and says what was in th
 way. A `main` that keeps such a value in a local across its loop is always in the way.
 
 Every word is taken for an address, so a number that looks like one can cause a
-refusal without need. The search does not know about addresses the program hides, as
+refusal without need. So can what a call that is over left on the stack, with one
+exception: on Linux `nifasm` also records how large the frame of every proc is, and
+return addresses count only where the calls in progress keep theirs. On macOS the
+frames of the system libraries are in between, and all of them count. The search does not know about addresses the program hides, as
 in the low bits of a word, at an address that is not a multiple of 8, or in a file.
 The program is stopped while its memory is read, which takes longer the more it uses.
 

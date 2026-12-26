@@ -16,6 +16,7 @@
 
 import std / [os, posix, strutils, syncio, dynlib, exitprocs]
 import "../nifasm/core" / livestate
+import "../nifasm/image" / framewalk
 
 const
   MachH = "<mach/mach.h>"
@@ -260,8 +261,8 @@ proc stopAll*(c: var Child) =
 
 proc resumeAll*(c: var Child) = check task_resume(c.task), "task_resume"
 
-proc codeAddresses*(c: Child): seq[uint64] =
-  ## What the stopped threads execute, and every word of their stacks.
+proc stacks*(c: Child): seq[StoppedStack] =
+  ## Of the stopped threads.
   result = @[]
   var threads: ptr UncheckedArray[Port] = nil
   var count: cuint = 0
@@ -271,8 +272,7 @@ proc codeAddresses*(c: Child): seq[uint64] =
     var words = cuint(state.len)
     check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
     proc reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
-    result.add reg(32)                             # pc
-    result.add reg(30)                             # lr
+    var s = StoppedStack(pc: reg(32), link: reg(30))
     let sp = reg(31)
     var first = sp
     var size = 0'u64
@@ -287,7 +287,8 @@ proc codeAddresses*(c: Child): seq[uint64] =
       for i in countup(0, stack.len - 8, 8):
         var w = 0'u64
         for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
-        result.add w
+        s.words.add w
+    result.add s
     check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
 
 proc registers*(c: Child): seq[uint64] =

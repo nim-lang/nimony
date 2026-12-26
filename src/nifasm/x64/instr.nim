@@ -54,6 +54,7 @@ proc genPopframeX64(ctx: var GenContext) =
   ## is what makes the `jmp` a tail call: the callee is entered in a normal callee's
   ## state and its `ret` returns to OUR caller.
   if ctx.unwind.len == 0: return
+  ctx.movesSp
   let steps = ctx.unwind[^1].steps
   for i in countdown(steps.len - 1, 0):
     let st = steps[i]
@@ -297,6 +298,7 @@ proc genTailcallMarkerX64(n: var Cursor; ctx: var GenContext) =
   else:
     labId = LabelId(sym.offset)
   ctx.buf.emitJmp(labId)
+  ctx.procLeft = true
   ctx.callContext.callEmitted = true
   inc n                   # past the `(tailcall)` head
 
@@ -870,7 +872,7 @@ proc parseDefReg(n: var Cursor; ctx: var GenContext; mnemonic: string): x86.Regi
   else:
     error(mnemonic & " destination must be a register", n)
 
-proc genInstX64(n: var Cursor; ctx: var GenContext) =
+proc emitInstX64(n: var Cursor; ctx: var GenContext) =
   if n.kind != TagLit: error("Expected instruction", n)
   let instTag = tagToX64Inst(n.tag)
   let start = n
@@ -1794,6 +1796,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   # Stack
   of PushX64:
     inc n
+    ctx.movesSp
     if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
       # A raw r11 is refused everywhere else (`parseOperand`): there it would be
       # a value left untracked in the staging bridge. A push SAVES the register
@@ -1816,6 +1819,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
 
   of PopX64:
     inc n
+    ctx.movesSp
     if n.kind == TagLit and rawTagIsX64Reg(n.tag) and n.tag == R11TagId:
       x86.emitPop(ctx.buf.data, x86.R11)      # the restore of the save above
       inc n
@@ -1987,6 +1991,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
         else:
           labId = LabelId(tsym.offset)
         ctx.buf.emitJmp(labId)
+        ctx.procLeft = true
         return
     let op = parseOperand(n, ctx, takesAddress = true)
     if op.kind == okMem:
@@ -2148,6 +2153,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of RetX64:
     inc n
     x86.emitRet(ctx.buf.data)
+    ctx.procLeft = true
   of LabX64:
     # (lab :label)
     inc n
@@ -2825,6 +2831,10 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
                 of Prefetcht2X64: 3
                 else: 0
     x86.emit0FGroupMem(ctx.buf.data, 0x18, digit, op.mem)
+
+proc genInstX64(n: var Cursor; ctx: var GenContext) =
+  emitInstX64(n, ctx)
+  trackSp ctx
 
 proc genInstNodeX64*(n: var Cursor; ctx: var GenContext) =
   withListingRow(ctx, n): genInstX64(n, ctx)

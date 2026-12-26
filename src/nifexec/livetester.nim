@@ -13,6 +13,7 @@
 import std / [os, osproc, strutils, syncio, streams, tables, algorithm, monotimes, times]
 import ".." / nifasm / core / livestate
 import ".." / lib / [nifcore, nifcoreparse]
+import ".." / nifasm / image / [dwarf, framewalk]
 import moves
 
 type
@@ -276,7 +277,7 @@ proc tRecord() =
   var s = LiveState(enabled: true, bssVaddr: 4096'u64, tlsBlockOff: 1, tlsUsed: 2, tlsEnd: 3, textNext: 8192'u64, dataNext: 5)
   s.gvars["g"] = LiveVar(off: 6, typ: "i64")
   s.tvars["t"] = LiveVar(off: 7, typ: "f64")
-  s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u")
+  s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u", frame: "0:8")
   s.casts["c"] = true
   s.types["y"] = "object{}"
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
@@ -932,6 +933,59 @@ proc deep() {.noinline.} =
   x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
   x.stop
 
+proc tFrames() =
+  # Three procs of 100 bytes: `1000` calls `1100`, which calls `1200`.
+  testName = "frames"
+  var t = FrameTable()
+  let p = ProcUnwind(start: 40, stop: 140, moved: @[(110, 120)],
+                     steps: @[CfiStep(at: 46, cfaOff: 16), CfiStep(at: 50, cfaOff: 32)])
+  let rows = encode(frameRows(p, dwX64))
+  check rows == "0:8 6:16 10:32 70:0 80:32", rows
+  check frameRows(p, dwA64).len == 0, "AArch64"
+  check frameRows(ProcUnwind(start: 40, stop: 140, irregular: true), dwX64).len == 0, "irregular"
+  t.add 1200, 100, rows
+  t.add 1000, 100, rows
+  t.add 1100, 100, rows
+  t.finish
+  proc inUse(what, expected: string; pc: int; words: varargs[int]) =
+    var s = StoppedStack(pc: uint64(pc))
+    for w in words: s.words.add uint64(w)
+    var got = ""
+    for w in wordsInUse(t, s): got.add $w & " "
+    check got == expected, what & ": " & got
+  # 1201, 1050 and 1150 are left over where no return address is
+  inUse "three calls", "1250 7 8 1120 1100 9 1030 2 3 4 ", 1250, 7, 1201, 8, 1120, 1150, 1100, 9, 1030, 1050, 2, 3, 4
+  inUse "at the start", "1200 1120 1 2 1030 ", 1200, 1120, 1201, 1, 2, 1030
+  inUse "in the prologue", "1206 1120 ", 1206, 1201, 1120
+  inUse "after a call that takes the frame down next", "1250 1 2 3 1170 2 3 1030 ", 1250, 1, 2, 3, 1170, 1201, 2, 3, 1030
+  # From here on nothing is known, so every word counts.
+  inUse "in the epilogue", "1270 1201 1202 ", 1270, 1201, 1202
+  inUse "in code of others", "5000 1201 1202 ", 5000, 1201, 1202
+  inUse "called by code of others", "1250 1 2 3 5000 1201 ", 1250, 1, 2, 3, 5000, 1201
+  inUse "called at the very end of a proc", "1250 1 2 3 1100 1201 ", 1250, 1, 2, 3, 1100, 1201
+  inUse "the stack is too short", "1250 1201 2 ", 1250, 1201, 2
+
+proc tDeadReturns() =
+  # Nor is the return address of a call that is over: `hold` leaves its array alone.
+  proc src(v, fields: string): string =
+    program("dig(20)\necho \"" & v & " \", state.a, \" \", n\nhold()", """
+var state = State(a: 3)
+proc dig(depth: int) {.noinline.} =
+  {.cast(assumeSync).}:
+    if depth > 0: dig(depth - 1)
+    if state.a < depth - 100: quit 6
+proc hold() {.noinline.} =
+  {.cast(assumeSync).}:
+    var all {.noinit.}: array[1000, uint]
+    sleep 100
+    if n < 0:
+      for i in 0 ..< 1000: all[i] = uint(i)
+      if all[n + 100] == 7'u: quit 7
+""", "type State = object\n" & fields.indent(2) & "\n").replace("    sleep 5\nmain()", "main()")
+  let x = start("deadreturns", src("v1", "a: int"))
+  x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
+  x.stop
+
 proc tProcValue() =
   # `main` has the address of `step` in a variable all the time. That does not mean that it runs.
   proc src(v, fields: string): string =
@@ -1516,6 +1570,7 @@ proc hold(p {.register: "rdi".}: pointer) {.assembler, naked.} =
 tRecord()
 tMoves()
 tUses()
+tFrames()
 tCode()
 tBroken()
 tGlobals()
@@ -1538,6 +1593,7 @@ tFarPointers()
 tUnreadable()
 tSelfPointer()
 tDeadStack()
+when defined(linux): tDeadReturns()
 tProcValue()
 tInitRegister()
 tCalledTwice()
