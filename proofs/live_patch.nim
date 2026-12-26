@@ -7,9 +7,14 @@
 ## signals, reports, SIGSTOPs) and what the threads execute (an ordinary proc that
 ## updates a global, a passive proc that suspends).
 ##
+## What nifexec decides about a thread is not written here: tracedthreads.nim has it,
+## and `table` runs that code on every input. A guard of it is switched off by changing
+## what goes in or comes out.
+##
 ## Prints the model:
 ##   live_patch [guard to switch off, or none [threads patches refusals signals calls]]
 import std/[os, strutils]
+import ../src/nifexec/tracedthreads
 
 type
   Guard = enum
@@ -86,6 +91,15 @@ func each(sets: seq[string]; body: Expr): Expr =
   for i in countdown(sets.high, 0):
     result = node("funof", binder(["x", "y"][i]), v(sets[i]), result)
 
+func table(given: seq[Expr]; answer: proc (given: seq[bool]): Expr {.noSideEffect.}): Expr =
+  # What `answer` says for all values of `given`, as nested conditions.
+  func rest(known: seq[bool]): Expr =
+    if known.len == given.len: return answer(known)
+    let yes = rest(known & true)
+    let no = rest(known & false)
+    if $yes == $no: yes else: ifElse(given[known.len], yes, no)
+  rest(@[])
+
 # ---- the model ----
 
 func livePatch(s: Sizes; off: Guard): string =
@@ -151,7 +165,7 @@ func livePatch(s: Sizes; off: Guard): string =
     perThread("stopped", boolean, fls()),
     perBoth("held", "Threads", "Signals", boolean, fls()),
     perThread("due", boolean, fls()),                        # our SIGSTOP is on its way
-    perThread("toDo", boolean, fls()),
+    perThread("toDo", boolean, fls()),                       # to stop; then: was stopped
     # the program
     single("gen", versions, num(0)),
     single("tries", among(0, s.refusals), num(0)),
@@ -283,40 +297,65 @@ func livePatch(s: Sizes; off: Guard): string =
         lt(v("done"), stepCount(state))),
     set("now", state), set("done", position), setAt("log", position, step(state, position)))
 
-  # ---- the runner: serve ----
+  # ---- the runner: the procs of tracedthreads.nim, run on all they can be given ----
+  const
+    Held = 1.cint             # stands for the signal the thread was stopped with
+    New = 2.cint              # and for the one it reports
   let
     report = at("report", t)
-    waits = all(any(rpc("idle"), rpc("drain")), neq(report, num(noReport)))
-    served = setAt("report", t, num(noReport))
-    goOn = setAt("os", t, lit("run"))
-    stays = all(v("stopping"), isOn(gNewborn))
-    isKnown = at("known", t)
-    isSignal = all(gt(report, num(Stop)), lt(report, num(noReport)), eq(report, sg))
-  action("ServeBirth", ["t"], all(waits, neg(isKnown)),
-    served, setAt("known", t, tru()),
-    setAt("stopped", t, ifElse(stays, tru(), at("stopped", t))),
-    setAt("os", t, ifElse(stays, at("os", t), lit("run"))))
-  action("ServeClone", ["t"], all(waits, isKnown, eq(report, num(clone))), served, goOn)
-  action("ServeStop", ["t"], all(waits, isKnown, eq(report, num(Stop)), at("due", t)),
-    served, setAt("due", t, fls()),
-    setAt("stopped", t, ifElse(v("stopping"), tru(), at("stopped", t))),
-    setAt("os", t, ifElse(v("stopping"), at("os", t), lit("run"))))
-  action("HoldSignal", ["t", "s"], all(waits, isKnown, isSignal, v("stopping")),
-    served, setAt("stopped", t, tru()), setAt("held", t, sg, tru()))
-  action("DeliverSignal", ["t", "s"],
-    all(waits, isKnown, isSignal, neg(v("stopping")), lt(at("delivered", sg), num(2))),
-    served, goOn, setAt("delivered", sg, plus(at("delivered", sg), num(1))))
+    ofThread = @[at("known", t), at("due", t), at("stopped", t),
+                 exists("w", "Signals", at("held", t, w))]
+    ofReport = @[v("stopping"), eq(report, num(clone)),
+                 any(eq(report, num(Stop)), eq(report, num(birth)))]
+  func thread(given: seq[bool]): TracedThread =
+    TracedThread(known: given[0], due: given[1], stopped: given[2],
+                 signal: if given[3]: Held else: 0)
+  func truth(b: bool): Expr = (if b: tru() else: fls())
+  func signalled(signal: cint): Expr =            # whether it is y
+    case signal
+    of Held: at("held", t, y)
+    of New: eq(report, y)
+    else: fls()
+  func arrives(signal: Expr): Expr =              # the new number of times that x arrived
+    ifElse(all(signal, lt(at("delivered", x), num(2))),
+           plus(at("delivered", x), num(1)), at("delivered", x))
+
+  type Served = tuple[thread: TracedThread; answer: Answer]
+  func serve(given: seq[bool]): Served =
+    result.thread = thread(given)
+    let what = if given[5]: hasStarted elif given[6]: gotStop else: gotSignal
+    let stopping = given[4] and (result.thread.known or off != gNewborn)
+    result.answer = reported(result.thread, what, New, stopping)
+  func served(field: proc (r: Served): Expr {.noSideEffect.}): Expr =
+    table(ofThread & ofReport, proc (given: seq[bool]): Expr = field(serve(given)))
+  action("Serve", ["t"], all(any(rpc("idle"), rpc("drain")), neq(report, num(noReport))),
+    setAt("report", t, num(noReport)),
+    setAt("known", t, served(proc (r: Served): Expr = truth(r.thread.known))),
+    setAt("due", t, served(proc (r: Served): Expr = truth(r.thread.due))),
+    setAt("stopped", t, served(proc (r: Served): Expr = truth(r.thread.stopped))),
+    set("held", ifElse(eq(x, t),
+      served(proc (r: Served): Expr = signalled(r.thread.signal)), at("held", x, y))),
+    setAt("os", t, served(proc (r: Served): Expr =
+      (if r.answer == stay: at("os", t) else: lit("run")))),
+    set("delivered", arrives(all(eq(report, x),
+      served(proc (r: Served): Expr = truth(r.answer == goOnWithSignal))))))
 
   # ---- the runner: stopAll ----
   action("BeginStop", [],
     all(rpc("idle"), any(lt(gen, num(s.patches)), lt(v("tries"), num(s.refusals)))),
-    set("rpc", lit("kill")), set("stopping", tru()), set("stopped", fls()),
+    set("rpc", lit("kill")), set("stopping", tru()),
     set("toDo", at("known", x)))
+  let isSent = table(ofThread, proc (given: seq[bool]): Expr =
+    var th = thread(given)
+    truth(needsStop(th) or off == gSendAgain))
+  let isDue = table(ofThread, proc (given: seq[bool]): Expr =
+    var th = thread(given)
+    discard needsStop(th)
+    truth(th.due))
   action("Kill", ["t"], all(rpc("kill"), at("toDo", t)),
     setAt("toDo", t, fls()),
-    setAt("due", t, any(at("due", t), live(t))),
-    setAt("pending", t, num(Stop), any(at("pending", t, num(Stop)),
-      all(live(t), any(neg(at("due", t)), isOff(gSendAgain))))),
+    setAt("due", t, ifElse(live(t), isDue, at("due", t))),
+    setAt("pending", t, num(Stop), any(at("pending", t, num(Stop)), all(live(t), isSent))),
     set("rpc", ifElse(exists("w", "Threads", all(neq(w, t), at("toDo", w))),
                       lit("kill"), lit("drain"))))
   func now(name: string): Expr =
@@ -355,14 +394,26 @@ func livePatch(s: Sizes; off: Guard): string =
       jumpIf("jumpS", isOff(gStateJumps))] & toResume)
 
   # ---- the runner: resumeAll ----
-  action("ResumeOne", ["t"], all(rpc("resume"), at("toDo", t)),
-    setAt("toDo", t, fls()), goOn,                # with the signal that stopped it
-    set("delivered", ifElse(all(isOn(gGiveBack), at("held", t, x), lt(at("delivered", x), num(2))),
-                            plus(at("delivered", x), num(1)), at("delivered", x))),
-    set("held", all(at("held", x, y), any(neq(x, t), isOff(gKeepsHeld)))))
-  var forget = @[set("rpc", lit("idle")), set("stopped", fls())]
+  type Resumed = tuple[thread: TracedThread; signal: cint]
+  func resumed(field: proc (r: Resumed): Expr {.noSideEffect.}): Expr =
+    table(ofThread, proc (given: seq[bool]): Expr =
+      var r: Resumed
+      r.thread = thread(given)
+      let before = r.thread.signal
+      r.signal = resume(r.thread)
+      if off == gGiveBack: r.signal = 0
+      if off == gKeepsHeld: r.thread.signal = before
+      field(r))
+  action("ResumeOne", ["t"], all(rpc("resume"), at("stopped", t)),
+    setAt("os", t, lit("run")),
+    setAt("stopped", t, resumed(proc (r: Resumed): Expr = truth(r.thread.stopped))),
+    set("held", ifElse(eq(x, t),
+      resumed(proc (r: Resumed): Expr = signalled(r.thread.signal)), at("held", x, y))),
+    set("delivered", arrives(all(at("held", t, x),
+      resumed(proc (r: Resumed): Expr = truth(r.signal == Held))))))
+  var forget = @[set("rpc", lit("idle")), set("toDo", fls())]
   for name in Copied: forget.add set(name & "Was", num(0))
-  action("Resumed", [], all(rpc("resume"), neg(exists("w", "Threads", at("toDo", w)))), forget)
+  action("Resumed", [], all(rpc("resume"), neg(exists("w", "Threads", at("stopped", w)))), forget)
 
   # ---- what has to hold ----
   func everyThread(body: Expr): Expr = forall("t", "Threads", body)
@@ -380,10 +431,10 @@ func livePatch(s: Sizes; off: Guard): string =
 
   # 1. While the runner decides and writes, no thread runs.
   lines.add def("NobodyRuns", implies(any(rpc("decide"), rpc("jump")), everyThread(neg(isRunning))))
-  # 1b. A thread that is not stopped yet will be: a SIGSTOP or a report is on its
-  #     way. Without it stopAll waits for ever.
+  # 1b. A thread that is not stopped yet will be: it runs and a SIGSTOP is on its
+  #     way, or it has something to report. Without it stopAll waits for ever.
   lines.add def("WillStop", implies(rpc("drain"), everyThread(implies(live(t),
-    any(at("stopped", t), stopPending, neq(report, num(noReport)))))))
+    any(at("stopped", t), all(isRunning, stopPending), neq(report, num(noReport)))))))
   # A SIGSTOP that nobody waits for would reach the program and stop it for good.
   lines.add def("NoStrayStop", everyThread(implies(live(t), all(
     implies(any(stopPending, stopReported), at("due", t)),

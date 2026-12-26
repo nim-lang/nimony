@@ -6,7 +6,8 @@
 #
 
 ## What `child_linux` knows about a thread, and what it decides when the thread has
-## something to report. The system calls are not here.
+## something to report. The system calls are not here: `proofs/live_patch.nim` runs
+## these procs on every input there is, and what they answer is that part of its model.
 
 type
   TracedThread* = object

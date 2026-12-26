@@ -391,12 +391,23 @@ prints it with that guard switched off, and five more numbers set the bounds.
 | `Spawn`, `Exit`, `Send`, `SeeSignal` | the kernel: `PTRACE_O_TRACECLONE` stops both threads, a signal stops its thread |
 | `EnterF`, `LeaveF` | the program: an ordinary proc that reads a global, and writes it when it returns |
 | `StartPassive`, `ResumePassive` | the program: a `.passive` proc up to its next suspension, the state taken from its frame |
-| `ServeBirth`, `ServeClone`, `ServeStop`, `HoldSignal`, `DeliverSignal` | the branches of `serve` (`child_linux.nim`) |
-| `BeginStop`, `Kill`, `AllStopped` | `stopAll` with `liveThreads` (`child_linux.nim`) |
+| `Serve` | `serve` (`child_linux.nim`); **runs** `reported` (`tracedthreads.nim`) |
+| `BeginStop`, `Kill`, `AllStopped` | `stopAll` with `liveThreads` (`child_linux.nim`); `Kill` **runs** `needsStop` |
 | `Refuse` | `handle`: `stopForMoves` finds an `obstacle`, or `bindImport` fails (`nifexec.nim`) |
 | `Apply`, `ApplyMove` | `apply`, without and with `moveGlobals` (`nifexec.nim`) |
 | `Redirect` | `redirect` (`child_linux.nim`); which entries get a jump is decided in `nifasm --live-patch` |
-| `ResumeOne`, `Resumed` | `resumeAll` (`child_linux.nim`) |
+| `ResumeOne`, `Resumed` | `resumeAll` (`child_linux.nim`); `ResumeOne` **runs** `resume` |
+
+What `nifexec` decides about a thread is not written a second time here. `live_patch.nim`
+imports `src/nifexec/tracedthreads.nim`, calls its procs with every value of a thread's
+flags and of what it reports, and prints the answers as conditions of the action. A change
+there is a change of the model: without `t.signal = signal` in that file `SignalsKept`
+breaks, and nobody has touched `proofs/`. A signal has no fixed number of values, so two
+numbers stand for the one a thread was stopped with and the one it reports; the procs may
+pass a signal on, but not ask which one it is.
+
+The rest is written by hand: the kernel and the program, which are not in the source at
+all, the order of the steps in `stopAll`, `handle` and `resumeAll`, and the invariants.
 
 Not modelled:
 
