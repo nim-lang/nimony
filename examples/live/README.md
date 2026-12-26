@@ -44,7 +44,7 @@ First what happens in a reload:
 | `02-garden` | a type gets new fields, the values stay |
 | `03-voices` | two versions side by side, each changed on its own |
 | `04-promise` | an order that has begun is finished by its old recipe |
-| `05-refused` | three reloads that fail, and the program runs on |
+| `05-refused` | two reloads that fail, and the program runs on |
 | `06-surgery` | REPL: a new field in objects that point to each other |
 | `07-rescue` | REPL: stop an endless search, repair it, go on from there |
 
