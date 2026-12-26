@@ -150,8 +150,9 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     of skGvar:
       # The synthetic ones (`arkham.tls.0`, …) carry no label.
       if id in a.generatedSymbols and sym.offset != -1:
-        result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ),
-                                     binds: bindingOf(symDecl(a, sym)))
+        let binds = bindingOf(symDecl(a, sym))
+        result.gvars[name] = LiveVar(off: sym.size, typ: rendered(sym.typ), binds: binds)
+        if binds.len == 0: result.started[name] = bodyDigest(digester, symDecl(a, sym))
     of skTvar:
       if id in a.generatedSymbols and not sym.gsFixedSlot and sym != a.tlsSelfSym:
         result.tvars[name] = LiveVar(off: sym.offset, typ: rendered(sym.typ))
@@ -163,6 +164,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                                       sig: rendered(sym.typ),
                                       uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)),
                                       frame: frames.getOrDefault(name))
+        if name.startsWith("`ini."): result.started[name] = result.procs.getOrQuit(name).body
     else: discard
   a.rootScope.syms = move syms
 
@@ -338,6 +340,21 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       else:
         notes.add "new global variable `" & name & "` starts at its initial value"
 
+  # A program that starts from this source would have run other code. This is measured
+  # against what the running one did when it started, not against the source before: two
+  # programs with the same source can have come there by different versions.
+  for name, digest in new.started:
+    if old.started.hasKey(name) and old.started.getOrQuit(name) != digest:
+      if name.startsWith("`ini."):
+        notes.add "module-level code of `" & name.substr(name.rfind('.') + 1) &
+                  "` is not what this program ran when it started, and does not run again"
+      else:
+        var moved = false
+        for m in old.moves:
+          if m.name == name: moved = true
+        if not moved:
+          notes.add "global variable `" & name & "` keeps its value: a program that starts gets another one"
+
   var textEnd = codeVaddr
   for w in writes:
     if w.vaddr >= codeVaddr and w.vaddr < area.textBase + area.textSize:
@@ -368,6 +385,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, v in old.classes:
     if not new.classes.hasKey(name): new.classes[name] = v
 
+  for name, v in old.started: new.started[name] = v
   for name in old.casts.keys: new.casts[name] = true
 
   new.externs = old.externs

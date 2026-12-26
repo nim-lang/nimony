@@ -65,7 +65,10 @@ The program is stopped while its memory is read, which takes longer the more it 
   the method table its class had when it was made. A method may get another body, and
   there may be new classes; a new method, or an override where there was none, is refused.
 - Module-level code does not run again. A new global starts at its constant initial
-  value, or zeroed if it has none; `reload` says which. A proc from a `dynlib` that
+  value, or zeroed if it has none; `reload` says which. It also says when the source has
+  another constant initial value for a global, or other module-level code, than what the
+  program ran when it started. It does not see that a proc called there has changed.
+- A proc from a `dynlib` that
   the program did not use before is bound when it is called for the first time. So is
   one whose library or whose name in it is another one now; the old library stays
   loaded, with the state it has. Neither is done for a `.varargs` proc: a new one must

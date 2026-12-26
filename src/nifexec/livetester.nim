@@ -726,6 +726,22 @@ proc tMethods() =
   x.expect(src("v8", "??", "", "Animal(Dog()).speak", "  Dog = ref object of Animal\n"), 3, "v7 ?? ", "class `Dog.")
   x.stop
 
+proc tStartsOtherwise() =
+  # The same source in two programs, one of which got there by way of another version.
+  proc src(v, decls: string): string =
+    program("echo \"" & v & " \", limit, \" \", n", decls & "\n")
+  const note = "` keeps its value: a program that starts gets another one"
+  let x = start("startsotherwise", src("v1", "var limit = 5"))
+  x.expect(src("v2", "var limit = 5"), 0, "v2 5 ")
+  let (c, a) = x.reload(src("v3", "var limit = 5"))
+  check c == 0 and note notin a and "module-level" notin a, "a note without need: " & a
+  x.expect(src("v4", "var limit = 9"), 0, "v4 5 ", "note: global variable `limit.0.", note)
+  x.expect(src("v5", "var limit = 9"), 0, "v5 5 ", "note: global variable `limit.0.", note)
+  let (c2, a2) = x.reload(src("v6", "var limit = 5"))
+  check c2 == 0 and note notin a2, "a note after it went back: " & a2
+  x.expect(src("v7", "var limit = 5\nn = 0"), 0, "v7 5 ", "module-level code of `", "does not run again")
+  x.stop
+
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.
   proc src(v, fields: string; hello = true): string =
@@ -1644,6 +1660,7 @@ tParts()
 tHolders()
 tDropped()
 tMethods()
+tStartsOtherwise()
 tClosureBack()
 tDroppedLater()
 tGenerations()

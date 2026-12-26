@@ -107,6 +107,10 @@ type
                               ## can be where no type says so
     classes*: OrderedTable[string, string]
                               ## the method table of a class -> what is in it
+    started*: OrderedTable[string, string]
+                              ## what the program has executed of the code that runs once:
+                              ## a global -> digest of its initial value, the init proc of
+                              ## a module -> digest of its body
     moves*: seq[LiveMove]
 
 proc liveName*(name: string): string =
@@ -359,6 +363,7 @@ proc save*(s: LiveState; path: string) =
                                    v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame
   for k in s.casts.keys: f.writeLine "c\t" & k
   for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
+  for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
@@ -388,6 +393,7 @@ proc load*(path: string): LiveState =
                                                 frame: c[7])
     of "c": result.casts[c[1]] = true
     of "m": result.classes[c[1]] = c[2]
+    of "i": result.started[c[1]] = c[2]
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))
