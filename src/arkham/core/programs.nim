@@ -118,6 +118,8 @@ type
   Program* = object
     strictLeng*: bool                       ## `arkham --strict`: reject implicit integer
                                             ## conversions in the input (`lengcheck`)
+    reloadable*: bool                       ## `arkham --reloadable`: the prologue of a proc
+                                            ## with a loop does not depend on its body
     facts*: seq[string]                     ## platform facts (`--os`/`--cpu`/`--plat`):
                                             ## an `(ite (defined "a" ...) T E)` is only
                                             ## its taken arm (`nifcdecl.platformArm`)

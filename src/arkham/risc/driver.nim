@@ -410,7 +410,7 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
 
 proc generateA64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                   linux = false; crtEntry = false; facts: seq[string] = @[];
-                  strict = false): string =
+                  strict = false; reloadable = false): string =
   ## Compile a parsed Leng module to AArch64 asm-NIF text — Darwin/Mach-O by
   ## default, or Linux/ELF when `linux` (svc-based syscalls, static, no dyld/TLV),
   ## which `nifasm`'s `linux_arm64` target assembles to a qemu-runnable ELF.
@@ -430,6 +430,7 @@ proc generateA64*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   g.prog = collect(buf, inputPath, tags, darwin = not linux, crtEntry = crt,
                    facts = facts)
   g.prog.strictLeng = strict
+  g.prog.reloadable = reloadable
   g.adoptProgram()
   g.ab.tree StmtsA64:
     g.ab.tree ArchD: g.ab.ident (if linux: "linux_arm64" else: "arm64")

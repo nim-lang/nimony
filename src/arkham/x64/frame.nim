@@ -485,8 +485,9 @@ proc computeFrameX64*(g: var CodeGen; isEntry, hasCall: bool) =
   ## picked up front (`pickStackArgBaseX64`) and is pushed with the frame regs.
   g.frameRegs = @[]
   for r in g.md.intCalleeSaved:
-    if r in g.plan.usedCallee: g.frameRegs.add r
-  if g.stackArgBaseReg != NoReg:
+    if r in g.plan.usedCallee or g.wholeFrame: g.frameRegs.add r
+  if g.wholeFrame: g.plan.hasStackVars = true
+  if g.stackArgBaseReg != NoReg and g.stackArgBaseReg notin g.frameRegs:
     g.frameRegs.add g.stackArgBaseReg
   if g.win64Entry:
     # Win64's callee-saved set is SysV's PLUS rdi and rsi, and this proc's body was

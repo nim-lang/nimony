@@ -1487,6 +1487,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # and every `importc` is libc's (see `linuxLibc` above).
         if linuxLibc:
           b.addStrLit "--crt"
+        # For `nifexec`, on the platforms it knows.
+        if c.config.noLinking and
+           ((c.config.targetOS == osLinux and c.config.targetCPU == cpuAmd64) or
+            (c.config.targetOS == osMacosx and c.config.targetCPU == cpuArm64)):
+          b.addStrLit "--reloadable"
         b.withTree "output":
           b.addStrLit "-o:"
         b.addKeyw "input"

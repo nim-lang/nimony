@@ -1246,6 +1246,23 @@ proc tWaiting() =
   check "changed: main.0." in b and waiting notin b, b
   x.stop
 
+proc tLoopNeedsMore() =
+  # What the new body of a loop needs, registers and a place on the stack, does not keep
+  # the program from going on in it.
+  proc src(body: string): string =
+    "{.feature: \"assumeSync\".}\nimport std / [syncio, os]\nvar n = 0\n" &
+    "proc twice(x: int): int {.noinline.} = 2 * x\nproc half(x: float): float {.noinline.} = x / 2.0\n" &
+    "proc spin(k: int) =\n  while true:\n    n += k\n" & body.indent(4) & ", \" \", n\n    flushFile stdout\n    sleep 2\n" &
+    "spin 1\n"
+  let x = start("loopneedsmore", src("echo \"v1\""))
+  const soon = "soon in effect: `spin.0."
+  x.expect(src("let a = twice(n)\nlet b = twice(a)\necho \"v2 \", b == 2 * a, \" \", a == 2 * n"), 0, "v2 true true ", soon)
+  x.expect(src("var sum = 0\nfor i in 0 .. 3: sum += twice(i)\necho \"v3 \", sum"), 0, "v3 12 ", soon)
+  x.expect(src("let a = half(float(n))\nlet b = half(a)\necho \"v4 \", a == b * 2.0"), 0, "v4 true ", soon)
+  x.expect(src("var all = default(array[9, int])\nfor i in 0 .. 8: all[i] = twice(i)\necho \"v5 \", all[8]"), 0, "v5 16 ", soon)
+  x.expect(src("echo \"v6\""), 0, "v6 ", soon)
+  x.stop
+
 proc tSignature() =
   # `main` never returns, but the next round of its loop calls `step` the new way.
   let x = start("signature", program("""echo "v1 ", n"""))
@@ -1871,6 +1888,7 @@ when defined(macosx): tLookAlikes()
 tCalledTwice()
 tEnums()
 tWaiting()
+tLoopNeedsMore()
 tSignature()
 tOutOfUse()
 tNoRoom()

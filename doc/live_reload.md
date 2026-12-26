@@ -86,7 +86,9 @@ The program is stopped while its memory is read, which takes longer the more it 
   takes the same code before the loop and a frame of the same size, which has some room
   for new variables in the loop. `reload` names the procs where this is so as `soon in
   effect`, and the changed procs that go on with an old version as `NOT in effect yet`.
-  So keep what comes before a loop that never returns small. A proc that was inlined
+  So keep what comes before a loop that never returns small. `--noLinking` makes a proc with a
+  loop save all registers at its start, or a change in the loop that needs one more would
+  change the code before it. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That

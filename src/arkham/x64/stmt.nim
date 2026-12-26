@@ -474,6 +474,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     if bottom and not rotateDisabled:
       g.killAllMirrors()                             # the head is a merge point (`emitLoop`)
       var tag = JmpX64
+      g.hasLoop = true
       g.ab.tree LoopX64:
         g.ab.tree StmtsX64:
           var cc = c.childCursor
@@ -1018,6 +1019,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   g.rawHomeRegs = {}
   if g.stackArgBaseReg != NoReg: g.rawHomeRegs.incl g.stackArgBaseReg
   when not defined(arkhamNoNarrowHomes): g.narrowHomes = nhEnabledFor(g.curProcName)
+  g.hasLoop = false
   var side = g.ab.sideBuf()
   swap(g.ab, side)                        # emit into the side buffer; `side` holds main
   g.enterScope()
@@ -1079,7 +1081,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
                      " maskSize=" & $maskN
   # The body is emitted — `plan.usedCallee` / `hasStackVars` are final. Finalize the
   # frame and write the prologue, then splice the body after it.
-  g.computeFrameX64(info.isEntry, frameHasCall)
+  g.computeFrameX64(info.isEntry, frameHasCall or g.wholeFrame)
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)
