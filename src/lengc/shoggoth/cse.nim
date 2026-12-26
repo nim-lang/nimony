@@ -696,9 +696,10 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
 const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
 
 func isExternal(c: var Context; s: SymId): bool =
-  ## Is `s` a parameter or a global, or in their class? The caller can hand
-  ## all of them pointers to the same memory, so external classes may alias
-  ## one another although no assignment in the body joined them.
+  ## Is `s` a parameter, a global or bound from a call (`Aliasing.foreign`), or
+  ## in their class? The caller or a callee can hand all of them pointers to
+  ## the same memory, so external classes may alias one another although no
+  ## assignment in the body joined them.
   result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
     c.aa.find(s) in c.externalReps
 
@@ -826,11 +827,17 @@ func reachableByPointer(c: var Context; root: SymId): bool =
   if root notin c.bodyLocals and root notin c.paramSyms: return true
   result = c.aa.find(root) in c.storageTaken
 
+func isExposed(c: var Context; s: SymId): bool {.inline.} =
+  ## External, or in the class of a local whose own address was taken: that
+  ## address may have left through a callee, and a callee or an `instr` handed
+  ## it may have put a pointer of its own there.
+  isExternal(c, s) or c.aa.find(s) in c.storageTaken
+
 func classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
   ## information feeds. Unknown roots alias everything.
   if a == SymId(0) or b == SymId(0): return true
-  result = c.aa.find(a) == c.aa.find(b) or (isExternal(c, a) and isExternal(c, b))
+  result = c.aa.find(a) == c.aa.find(b) or (isExposed(c, a) and isExposed(c, b))
 
 func mayOverlap(c: var Context; p, w: AccessPath): bool =
   ## Can a write to `w` change what a read of `p` reads?
@@ -2268,6 +2275,7 @@ proc runCSE*(buf: var TokenBuf;
   var external: seq[SymId] = @[]   # `find` compresses paths: collect first
   for s in ctx.aa.members:
     if s in ctx.paramSyms or not buf.pool.symIsLocal(s): external.add s
+  for s in ctx.aa.foreign: external.add s
   for s in external: ctx.externalReps.incl ctx.aa.find(s)
   block:
     var wn = beginRead(buf)
