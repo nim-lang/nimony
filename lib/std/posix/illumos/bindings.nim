@@ -16,6 +16,7 @@ proc mkdir*(path: cstring; mode: Mode): cint {.importc: "mkdir", sideEffect.}
 proc rmdir*(path: cstring): cint {.importc: "rmdir", sideEffect.}
 proc unlink*(path: cstring): cint {.importc: "unlink", sideEffect.}
 proc pipe*(fds: ptr cint): cint {.importc: "pipe", sideEffect.}
+proc pipe2*(fds: ptr cint; flags: cint): cint {.importc: "pipe2", sideEffect.}
 proc dup2*(oldfd, newfd: cint): cint {.importc: "dup2", sideEffect.}
 proc fork*(): Pid {.importc: "fork", sideEffect.}
 proc posix_fallocate*(fd: cint; offset, len: Off): cint {.importc: "posix_fallocate".}
