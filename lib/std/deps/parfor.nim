@@ -80,14 +80,35 @@ proc displayName(s: SymId): string =
   ## Source name of `s` for an error message, without the `.N.module` suffix.
   result = symBasename(s)
 
-proc collectLocals(locals: var seq[SymId]; n: var NifCursor) =
+type BodyScope = enum parallelBody, innerLoop, innerRoutine
+
+proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): NifCursor =
+  ## Return the first invalid exit, or an exhausted cursor on success.
+  result = default(NifCursor)
   if n.kind == SymbolDef:
     locals.add n.symId
     skip n
   elif n.kind == TagLit:
+    let kind = n.stmtKind
+    var childScope = scope
+    if scope != innerRoutine:
+      # `continue` skips the increment; `return` and `raise` can skip parChunkDone.
+      case kind
+      of ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
+        childScope = innerRoutine
+      of ContinueS:
+        if scope == parallelBody: return n
+      of RetS, RaiseS: return n
+      else: discard
     n.into:
+      var i = 0
       while n.hasMore:
-        collectLocals(locals, n)
+        # Only the body, not the iterator or condition, targets the inner loop.
+        if scope == parallelBody and ((kind == ForS and i == 2) or (kind == WhileS and i == 1)):
+          childScope = innerLoop
+        result = collectLocals(locals, n, childScope)
+        if result.hasMore: return
+        inc i
   else:
     skip n
 
@@ -116,33 +137,6 @@ proc collectShared(n: var NifCursor; loopSym: SymId; locals: seq[SymId];
     skip n
 
 # ── body rewriting ──────────────────────────────────────────────────────────
-
-proc checkExits(n: NifCursor; inLoop: bool): NifBuilder =
-  ## `continue` skips the increment; `return` and `raise` can skip parChunkDone.
-  ## The plugin runs before `derefs` resolves which handlers catch a raise.
-  result = default(NifBuilder)
-  case n.stmtKind
-  of ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
-    return
-  of ForS:
-    let loop = asForStmt(n)
-    result = checkExits(loop.iter, inLoop)
-    if result.isEmpty: result = checkExits(loop.body, true)
-  of WhileS:
-    let loop = asWhileStmt(n)
-    result = checkExits(loop.cond, inLoop)
-    if result.isEmpty: result = checkExits(loop.body, true)
-  of ContinueS:
-    if not inLoop:
-      return errorTree("`continue` is not allowed in a `||<` loop body", n)
-  of RetS:
-    return errorTree("`return` is not allowed in a `||<` loop body", n)
-  of RaiseS:
-    return errorTree("`raise` is not allowed in a `||<` loop body", n)
-  else:
-    for child in n.children:
-      result = checkExits(child, inLoop)
-      if not result.isEmpty: return
 
 proc emitBody(o: var NifBuilder; n: var NifCursor; loopSym: SymId) =
   ## Copy the typed body, replacing each use of `loopSym` with `(ident pforI)`.
@@ -207,12 +201,12 @@ proc transform(n: NifCursor): NifBuilder =
   if args.len < 5:
     return errorTree("`||<` parallel-for expects `a || b` (optionally with step / chunkSize / workload)", info)
 
-  let err = checkExits(forLoopBody(n), false)
-  if not err.isEmpty: return err
-
   var locals: seq[SymId] = @[]
   var lb = forLoopBody(n)
-  collectLocals(locals, lb)
+  let invalid = collectLocals(locals, lb, parallelBody)
+  if invalid.hasMore:
+    let keyword = if invalid.stmtKind == RetS: "return" else: invalid.tagText
+    return errorTree("`" & keyword & "` is not allowed in a `||<` loop body", invalid)
   var shared: seq[SymId] = @[]
   var sb = forLoopBody(n)
   collectShared(sb, loopSym, locals, shared)
