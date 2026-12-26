@@ -752,6 +752,7 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
     # foreign-symbol pragmas are not for it (nimony-bugs-llms#900).
     let routineLocal = kind in {VarY, LetY} and c.currentScope.kind != ToplevelScope and
       {GlobalP, ThreadvarP} * crucial.flags == {}
+    var foreignDecl: seq[Cursor] = @[]
     for i in 0 ..< c.pragmaStack.len:
       var n2 = beginRead(c.pragmaStack[i])
       while n2.hasMore:
@@ -764,11 +765,20 @@ proc semPragmas*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: 
                                      HeaderP, DynlibP, NodeclP}) or
             checkedPragmas.isChecked(n2, kind):
           skip n2
+        elif pk in {NodeclP, HeaderP} and kind in {TypeY, FldY, GfldY}:
+          if kind == TypeY: foreignDecl.add n2
+          skip n2
         else:
           if not pragmaOpen:
             dest.addParLe PragmasU, info
             pragmaOpen = true
           semPragma c, dest, n2, crucial, kind, checkedPragmas
+    # A pushed `nodecl` or `header` is for the types that C code declares, the
+    # imported ones. A field is part of its object's declaration.
+    if {ImportcP, ImportcppP, ImportjsP} * crucial.flags != {}:
+      # the import pragma has opened the list
+      for pragma in mitems(foreignDecl):
+        semPragma c, dest, pragma, crucial, kind, checkedPragmas
     # `{.feature: "untyped".}` applies only within the current module, but the
     # relaxed semcheck it enables is needed at every instantiation site. Stamp
     # `UntypedP` onto generics/templates here so the flag travels with the

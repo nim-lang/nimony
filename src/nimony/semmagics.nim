@@ -134,6 +134,21 @@ proc isDeclaredInModule(c: var SemContext; dot: Cursor; found: var bool): bool =
   else:
     result = false
 
+proc isBoundDecl(c: var SemContext; n: Cursor): bool =
+  ## `n` was bound to a declaration when an `{.untyped.}` template was declared:
+  ## to a local of the template that the expansion has checked by now, or to a
+  ## symbol of another module. The scope at the expansion can see neither.
+  result = false
+  if n.isSymbol:
+    let owner = pool.symModule(n.symId)
+    result = knowsSym(n.symId) or (owner != "" and owner != c.thisModuleSuffix)
+  elif n.exprKind in {OchoiceX, CchoiceX}:
+    var it = n
+    it.into:
+      while it.hasMore:
+        if isBoundDecl(c, it): result = true
+        skip it
+
 proc semDeclared*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   var info = NoLineInfo
   var orig = default(Cursor)
@@ -152,6 +167,10 @@ proc semDeclared*(c: var SemContext; dest: var TokenBuf; it: var Item) =
       skip it.n
     elif it.n.isTagLit and it.n.exprKind == DotX:
       valid = isDeclaredInModule(c, it.n, found)
+      skip it.n
+    elif isBoundDecl(c, it.n):
+      found = true
+      valid = true
       skip it.n
     else:
       nameId = takeIdent(it.n)

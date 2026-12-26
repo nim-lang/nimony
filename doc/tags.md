@@ -182,7 +182,7 @@
 | `(unpacktup ...)` | NimonyOther, NiflerKind | unpack tuple |
 | `(callargs X*)` | NimonyOther | grouped call arguments in a for-loop plugin input |
 | `(forcall <name> (callargs X*) (unpackflat ...) S)` | NimonyOther | for-loop plugin input: the iterator name, grouped call arguments, loop variables, and the loop body |
-| `(unpackdecl S+)` | NimonyStmt, NiflerKind | unpack var/let/const declaration |
+| `(unpackdecl .X (unpacktup ...) T?)` | NimonyStmt, NiflerKind | unpack var/let/const declaration |
 | `(except .X X)` | NimonyOther, NiflerKind | except subsection |
 | `(fin S)` | NimonyOther, NiflerKind | finally subsection |
 | `(tuple (fld ...)* <or> T*)` | NimonyType, NiflerKind | `tuple` type |

@@ -626,7 +626,10 @@ proc toNif*(n, parent: PNode; c: var TranslationContext; allowEmpty = false) =
       assert n[0].kind == nkEmpty
       c.b.addEmpty # base type
       for i in 1..<n.len:
-        let it = n[i]
+        # a pragma statement on the line after the enum leaves the last field
+        # wrapped with an empty pragma
+        let it = if n[i].kind == nkPragmaExpr and n[i][1].kind == nkEmpty: n[i][0]
+                 else: n[i]
 
         var name: PNode
         var val: PNode

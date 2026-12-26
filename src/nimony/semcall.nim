@@ -256,9 +256,9 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
         m.returnType
       else:
         instantiateType(c, m.returnType, m.inferred)
-    if returnType.typeKind == UntypedT:
-      # An `untyped` expansion stands where the call was written, so it is
-      # checked against what the call site expects, as written code would be.
+    if returnType.typeKind in {UntypedT, TypedT}:
+      # An `untyped` or `typed` expansion stands where the call was written, so
+      # it is checked against what the call site expects, as written code would be.
       a.typ = it.typ
     elif returnType.typeKind == VoidT:
       # The expansion of a template that returns nothing is a statement, as the
@@ -290,8 +290,8 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
       semExpr c, dest, a, flags
     discard c.templCallInfos.pop()
     case returnType.typeKind
-    of UntypedT:
-      # untyped return type ignored, maybe could be handled in commonType
+    of UntypedT, TypedT:
+      # meta return type ignored, maybe could be handled in commonType
       discard
     of VoidT:
       typecheck(c, dest, aInfo, a.typ, returnType)
@@ -1301,9 +1301,13 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         matchAdded = true
     if matchAdded: # m.len != L
       idx = pickBestMatch(c, m, cs.flags)
-    if idx < 0 and cs.hasNamedArgs:
-      # restore original args for error message generation:
-      cs.args = csArgsOrig
+    if cs.hasNamedArgs:
+      # the loop left the order of the last candidate it tried
+      if idx >= 0:
+        cs.args = orderArgs(m[idx], skipProcTypeToParams(m[idx].fn.typ), csArgsOrig)
+      else:
+        # restore original args for error message generation:
+        cs.args = csArgsOrig
 
   if idx >= 0:
     dest.addParLe(cs.callNode.tagId, cs.callNodeInfo)

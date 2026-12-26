@@ -12,3 +12,21 @@ iter1
 2
 11
 252 3v
+before
+in 1
+in 2
+after
+keep 2
+case
+twice
+twice
+before
+keep 1
+after
+generic
+3
+before
+keep 1
+after
+generic
+s

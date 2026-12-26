@@ -744,7 +744,7 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
       readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
     c.hasStartupCode = true
   if it.typ.kind != Symbol and
-      classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
+      classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT, TypedT}:
     discard "ok"
   else:
     # analyze the expression that was just produced:
@@ -990,6 +990,9 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
       dest.addSubtree arg.n
     else:
       c.buildErr dest, info, "Only string literals and const strings can be converted to cstring. Use `toCString` for safe conversion."
+  elif isStringType(destBase) and srcBase.typeKind == CstringT:
+    # a `cstring` has no conversion to `string`, `$` copies its text
+    c.typeMismatch dest, info, arg.typ, destType
   elif (skipRangeBase(destBase).typeKind in IntegralTypes and
         skipRangeBase(srcBase).typeKind in IntegralTypes) or
      (destBase.isSomeStringType and srcBase.isSomeStringType) or
