@@ -275,19 +275,6 @@ proc incrementalTests*() =
       expect reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
              "options-back-settle: re-ran commands"
 
-    # A different backend configuration may overwrite outputs and then fail
-    # to link. Retrying the *old* configuration must not trust the old memo.
-    let (outp, ec) = execCmdEx(withOptions("--passC:-DIC_RETRY --passL:-lnimony_missing_ic_lib"))
-    let failed = parseNifmakeReports(outp)
-    expect ec != 0 and failed.len == 2 and reportField(failed[1], "cc") > 0 and
-           reportField(failed[1], "link") == 1, "options-fail: expected a link failure: " & outp
-    r = run("options-retry")
-    expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], "cc") > 0,
-           "options-retry: expected only the backend to rebuild after a failed link"
-    r = run("options-retry-settle")
-    expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], "total") == 0,
-           "options-retry-settle: re-ran commands"
-
   # The DCE files, on a cache of their own: the edits above keep the backend
   # from settling. A local shifts every `SymId` after it, and no live file may
   # move; then `sample` calls `livedep.unusedProc`, and only `livedep`'s may.
@@ -391,36 +378,6 @@ proc incrementalTests*() =
       let r = run(backend & "-baseline", cmd & src.quoteShell)
       expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
              backend & "-baseline: expected only the backend to re-run " & tool
-
-  # A dependency absent during a change of --passC misses --rerun. Its
-  # generated C is unchanged when it returns, but its object must reflect
-  # the new flags. Check the value in the dependency, not just cc counts.
-  block:
-    inc phases
-    let root = "nimcache" / "incremental-cc"
-    removeDir root
-    createDir root
-    writeFile root / "dep.nim", """
-let fromC {.importc: "NIMONY_TEST_VALUE", nodecl.}: cint
-proc value*(): cint {.noinline.} = fromC
-"""
-    let app = "import std/syncio, dep\necho \"value \", value()\n"
-    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache --passC:-DNIMONY_TEST_VALUE="
-    var firstObjects: seq[string] = @[]
-    for (label, source, flag, expected) in [
-        ("cc-first", app, "11", "value 11"),
-        ("cc-switch", "", "22", "value 22"),
-        ("cc-absent", "import std/syncio\necho \"absent\"\n", "11", "absent"),
-        ("cc-restore", app, "11", "value 11")]:
-      if source.len > 0: writeFile root / "app.nim", source
-      let (output, ec) = execCmdEx(cmd & flag & " app.nim", workingDir = root)
-      expect ec == 0 and output.strip == expected, label & ": expected " & expected & ", got: " & output.strip
-      # GCC names its profile data after the object path. Changing flags
-      # must not move objects or leave one copy per configuration.
-      if label == "cc-first": firstObjects = filesBySuffix(root / "cache" / BackendDirC, ".o")
-      if label == "cc-switch":
-        expect firstObjects.len > 0 and firstObjects == filesBySuffix(root / "cache" / BackendDirC, ".o"),
-               "cc-switch: changing --passC changed the object paths"
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`

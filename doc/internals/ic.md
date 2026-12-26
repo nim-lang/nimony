@@ -168,10 +168,7 @@ another build made them.
   spare their dependents. Since the memo contains the frontend's key, a
   changed define reruns the backend too, even when the sem results came out
   the same, and even when another main module's build was the one that
-  changed them. The driver removes a mismatched memo before it runs the
-  backend and writes the new one only on success. A failed or interrupted
-  build may already have overwritten some outputs, so even a retry with
-  the old options has to rerun the backend.
+  changed them. It is written after the backend succeeded.
 
 Neither memo is an input of any node: an mtime cannot express "already built
 against this", and a file that every node depended on kept nodes stale
@@ -195,18 +192,8 @@ whenever their outputs legitimately came out the same.
       <main>.dce.nif,      dceLive
       M.live.nif
       M.c.nif, M.c.idx.nif dceEmit
-      M.oc.nif, ...        optimize, lengc/arkham, executable
-      M.o, cc.keys         C/LLVM objects and the object reuse memo
+      M.oc.nif, ...        optimize, lengc/arkham, objects, executable
 ```
-
-A change of compiler flags reruns the backend, but only for the modules
-still in the program. A module dropped for that build might return later
-with its generated `.c` or `.ll` unchanged. The per-main `cc.keys` records
-the compiler command key and the modules seen since that key last changed.
-Before adding a module to the list the driver removes its generated object,
-so even a failed build cannot leave an object from a different configuration
-under the new key. The paths stay stable between `-fprofile-generate` and
-`-fprofile-use`, as required by GCC. Shared `.compile` objects are separate.
 
 A backend's artifacts depend on the backend itself — hexer runs with or
 without `--native` — and nifmake cannot see that. With one directory per

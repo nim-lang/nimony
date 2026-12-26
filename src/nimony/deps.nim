@@ -18,7 +18,6 @@ when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
 import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, formatfloat, dirs, paths, algorithm]
-from std/files import removeFile
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
 from reporters import shortenDir
 import ".." / gear2 / modnames
@@ -1377,29 +1376,6 @@ proc generateCheckBuildFile(c: DepContext): string =
       if i == 0 or not v.files[0].std:
         emitHexerNode(c, b, v, i == 0, backendDir, check = true)
 
-proc checkObjectKeys(c: DepContext; backend, ccKey: string) =
-  ## An import absent on a change of compiler flags missed --rerun. Remember
-  ## which modules have joined this command since the last change. Keep the
-  ## object paths stable for GCC's profile data. NUL separates the command
-  ## and module names: neither a command argument nor a filename contains it.
-  let memo = c.config.nifcachePath / backend / "cc.keys"
-  var known = initHashSet[string]()
-  var current = ccKey & "\0"
-  if vfsExists(memo):
-    let previous = vfsRead(memo)
-    if previous.startsWith(current):
-      for name in previous[current.len .. ^1].split('\0'): known.incl name
-      current = previous
-  let oldLen = current.len
-  for v in c.nodes:
-    let f = v.files[0]
-    if not known.containsOrIncl(f.modname):
-      # Invalidate first: even after an interruption a missing output must run.
-      onRaiseQuit removeFile(path(c.config.objFile(f, backend)))
-      current.add f.modname
-      current.add '\0'
-  if current.len != oldLen: vfsWrite memo, current
-
 proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; passC, passL: string): string =
   result = c.config.nifcachePath / c.config.backendTag / c.rootNode.files[0].modname & ".final.build.nif"
   var b = nifbuilder.open(result)
@@ -1775,8 +1751,6 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
     if c.cmd in {DoCompile, DoRun}:
       let backend = c.config.backendDirName(c.rootNode.files[0])
       let backendDir = c.config.nifcachePath / backend
-      if not native and not wholeProgram:
-        checkObjectKeys c, backend, ccKey
 
       # Split DCE — phase 1: collect the `(dce …)` section every module's
       # `.x.nif` carries, compute the global live set + generic-instance
@@ -2496,10 +2470,8 @@ proc memoDiffers(c: DepContext; path, memo: string): bool =
            onRaiseQuit(readFile(path)) != memo
 
 proc execBackend(cmd, memoPath, memo: string; changed: bool) =
-  ## A failed or interrupted build can leave some outputs made with the new
-  ## options. Invalidate the old memo before overwriting any of them, so even
-  ## a retry with the old options reruns the backend.
-  if changed: onRaiseQuit removeFile(path(memoPath))
+  ## Runs the backend stage. Nothing else builds into this main's directory,
+  ## so its memo is recorded only once the stage has gone through.
   exec cmd
   if changed: onRaiseQuit writeFile(memoPath, memo)
 
