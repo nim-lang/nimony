@@ -9,39 +9,49 @@
 ## writes go through `/proc/PID/mem`, which reaches pages the child itself may only
 ## execute. `child_macos` offers the same procs.
 
-import std / [tables, os, posix, strutils, dynlib, syncio]
+when defined(nimony):
+  {.feature: "lenientnils".}
+
+import std / [tables, os, posix, strutils, dynlib, syncio, dirs]
+from std / paths import `$`
 import "../nifasm/core" / livestate
 import "../nifasm/image" / framewalk
-import tracedthreads
+import tracedthreads, hostcalls
+
+include ".." / lib / compat2          # path
+
+# Nothing here comes from a C header, so that the native backend compiles it, too.
+# `livetester` compares the layout and the values with the headers.
 
 type
-  UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
-    rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15: culonglong
-    rip, orig_rax, fs_base: culonglong
+  UserRegs = object           ## `struct user_regs_struct`
+    r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi: uint64
+    orig_rax, rip, cs, eflags, rsp, ss, fs_base, gs_base, ds, es, fs, gs: uint64
 
-var
-  PTRACE_TRACEME {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_CONT {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_SINGLESTEP {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_GETREGS {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_SETREGS {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_SETOPTIONS {.importc, header: "<sys/ptrace.h>".}: cint
-  PTRACE_O_EXITKILL {.importc, header: "<sys/ptrace.h>".}: clong
-  PTRACE_O_TRACECLONE {.importc, header: "<sys/ptrace.h>".}: clong
-  WALL {.importc: "__WALL", header: "<sys/wait.h>".}: cint
-  MAP_FIXED_NOREPLACE {.importc, header: "<sys/mman.h>".}: cint
-  MAP_NORESERVE {.importc, header: "<sys/mman.h>".}: cint
+const
+  PTRACE_TRACEME = 0.cint
+  PTRACE_CONT = 7.cint
+  PTRACE_SINGLESTEP = 9.cint
+  PTRACE_GETREGS = 12.cint
+  PTRACE_SETREGS = 13.cint
+  PTRACE_SETOPTIONS = 0x4200.cint
+  PTRACE_O_TRACECLONE = 0x8.clong
+  PTRACE_O_EXITKILL = 0x100000.clong
+  WALL = 0x40000000.cint      ## `__WALL`
+  MAP_FIXED_NOREPLACE = 0x100000.cint
+  MAP_NORESERVE = 0x4000.cint
 
-proc ptrace(req: cint; pid: Pid; a, data: clong): clong {.importc, header: "<sys/ptrace.h>".}
-proc ptraceRegs(req: cint; pid: Pid; a: clong; regs: var UserRegs): clong {.
-  importc: "ptrace", header: "<sys/ptrace.h>".}
+proc ptrace(req: cint; pid: Pid; a, data: clong): clong {.importc.}
+template ptraceRegs(req: cint; pid: Pid; a: clong; regs: var UserRegs): clong =
+  ptrace(req, pid, a, cast[clong](addr regs))      # cast: the last argument is a number or an address
 
-proc tgkill(process, thread: Pid; sig: cint): cint {.importc, header: "<signal.h>".}
+proc tgkill(process, thread: Pid; sig: cint): cint {.importc.}
 
 proc die*(msg: string) {.noreturn.} = quit "nifexec: " & msg
 
-proc check(r: clong; what: string) =
-  if r == -1: die what & ": " & osErrorMsg(osLastError())
+template check(call: clong; what: string) =
+  let r = pcall(call)
+  if r < 0: die what & ": " & errorText(r)
 
 type
   Child* = object
@@ -57,18 +67,19 @@ type
 proc writeMem*(c: Child; vaddr: uint64; data: openArray[byte]) =
   var done = 0
   while done < data.len:
-    let n = pwrite(c.mem, addr data[done], data.len - done, Off(vaddr) + Off(done))
-    if n <= 0: die "cannot write to the program at 0x" & toHex(vaddr) & ": " & osErrorMsg(osLastError())
-    done += n
+    let n = pcall pwrite(c.mem, addr data[done], data.len - done, Off(vaddr) + Off(done))
+    if n <= 0: die "cannot write to the program at 0x" & toHex(vaddr) & ": " & errorText(n)
+    done += int(n)
 
 proc readMem*(c: Child; vaddr: uint64; data: var openArray[byte]) =
-  if pread(c.mem, addr data[0], data.len, Off(vaddr)) != data.len:
-    die "cannot read the program at 0x" & toHex(vaddr) & ": " & osErrorMsg(osLastError())
+  let n = pcall pread(c.mem, addr data[0], data.len, Off(vaddr))
+  if n != data.len: die "cannot read the program at 0x" & toHex(vaddr) & ": " & errorText(n)
 
 proc waitStop(c: Child; what: string): cint =
   ## The signal the child stopped with.
   var status: cint = 0
-  if waitpid(c.pid, status, 0) != c.pid: die what & ": " & osErrorMsg(osLastError())
+  let r = pcall waitpid(c.pid, status, 0)
+  if r < 0: die what & ": " & errorText(r)
   if not WIFSTOPPED(status): die what & ": the program ended"
   result = WSTOPSIG(status)
 
@@ -80,14 +91,14 @@ proc reserve(c: Child; vaddr, size: uint64; prot: cint) =
   readMem c, uint64(saved.rip), code
   writeMem c, uint64(saved.rip), [0x0F'u8, 0x05'u8]      # syscall
   regs = saved
-  regs.rax = culonglong(9)                               # mmap
-  regs.rdi = culonglong(vaddr)
-  regs.rsi = culonglong(size)
-  regs.rdx = culonglong(prot)
-  regs.r10 = culonglong(MAP_PRIVATE or MAP_ANONYMOUS or MAP_FIXED_NOREPLACE or MAP_NORESERVE)
-  regs.r8 = high(culonglong)
+  regs.rax = uint64(9)                               # mmap
+  regs.rdi = uint64(vaddr)
+  regs.rsi = uint64(size)
+  regs.rdx = uint64(prot)
+  regs.r10 = uint64(MAP_PRIVATE or MAP_ANONYMOUS or MAP_FIXED_NOREPLACE or MAP_NORESERVE)
+  regs.r8 = high(uint64)
   regs.r9 = 0
-  regs.orig_rax = high(culonglong)
+  regs.orig_rax = high(uint64)
   check ptraceRegs(PTRACE_SETREGS, c.pid, 0, regs), "PTRACE_SETREGS"
   check ptrace(PTRACE_SINGLESTEP, c.pid, 0, 0), "PTRACE_SINGLESTEP"
   discard waitStop(c, "reserving memory")
@@ -98,18 +109,19 @@ proc reserve(c: Child; vaddr, size: uint64; prot: cint) =
   check ptraceRegs(PTRACE_SETREGS, c.pid, 0, saved), "PTRACE_SETREGS"
 
 proc start*(exe: string; args: seq[string]): Child =
-  let argv = allocCStringArray(@[exe] & args)
-  let pid = fork()
-  if pid < 0: die "fork: " & osErrorMsg(osLastError())
+  var argv = initArgList(exe, args)
+  var path = exe
+  let pid = Pid(pcall fork())
+  if pid < 0: die "fork: " & errorText(clong(pid))
   if pid == 0:
-    if ptrace(PTRACE_TRACEME, 0, 0, 0) != -1: discard execv(cstring(exe), argv)
+    if pcall(ptrace(PTRACE_TRACEME, 0, 0, 0)) == 0: discard execv(path.toCString, raw(argv))
     exitnow 127
-  deallocCStringArray argv
   result = Child(pid: pid, mem: -1, threads: toTable({pid: TracedThread(known: true)}))
   discard waitStop(result, "starting " & exe)            # the exec itself
   check ptrace(PTRACE_SETOPTIONS, pid, 0, PTRACE_O_EXITKILL or PTRACE_O_TRACECLONE), "PTRACE_SETOPTIONS"
-  result.mem = open(cstring("/proc/" & $pid & "/mem"), O_RDWR or O_CLOEXEC)
-  if result.mem < 0: die "cannot open the program's memory: " & osErrorMsg(osLastError())
+  var memory = "/proc/" & $pid & "/mem"
+  result.mem = cint(pcall open(memory.toCString, O_RDWR or O_CLOEXEC))
+  if result.mem < 0: die "cannot open the program's memory: " & errorText(clong(result.mem))
   reserve result, LinuxLiveArea.textBase, LinuxLiveArea.textSize, PROT_READ or PROT_EXEC
   reserve result, LinuxLiveArea.dataBase, LinuxLiveArea.dataSize, PROT_READ or PROT_WRITE
   check ptrace(PTRACE_CONT, pid, 0, 0), "PTRACE_CONT"
@@ -118,8 +130,8 @@ proc serve*(c: var Child): bool =
   ## Deal with one thing that happened to the program, if there is any. This has
   ## to go on during a build: a thread that has something to report waits for us.
   var status: cint = 0
-  let pid = waitpid(Pid(-1), status, WNOHANG or WALL)
-  if pid < 0: die "waitpid: " & osErrorMsg(osLastError())
+  let pid = Pid(pcall waitpid(Pid(-1), status, WNOHANG or WALL))
+  if pid < 0: die "waitpid: " & errorText(clong(pid))
   if pid == 0: return false
   result = true
   if WIFSTOPPED(status):
@@ -148,13 +160,16 @@ proc serve*(c: var Child): bool =
 proc liveThreads(c: Child): seq[Pid] =
   ## Without the ones that have ended and only wait for the rest of the process.
   result = @[]
-  for _, dir in walkDir("/proc/" & $c.pid & "/task"):
-    var stat = ""
-    try: stat = readFile(dir / "stat")
-    except IOError: continue                       # gone in the meantime
-    # `tid (name) state …`, and the name may contain anything
-    if stat.substr(stat.rfind(')') + 2, stat.rfind(')') + 2) notin ["Z", "X"]:
-      result.add Pid(parseInt(dir.extractFilename))
+  try:
+    for _, entry in walkDir(path("/proc/" & $c.pid & "/task")):
+      let dir = $entry
+      var stat = ""
+      try: stat = readFile(dir / "stat")
+      except: continue                               # gone in the meantime
+      # `tid (name) state …`, and the name may contain anything
+      if stat.substr(stat.rfind(')') + 2, stat.rfind(')') + 2) notin ["Z", "X"]:
+        result.add Pid(parseInt(dir.extractFilename))
+  except: die "cannot list the threads of the program"
 
 proc stopAll*(c: var Child) =
   c.stopping = true
@@ -190,7 +205,7 @@ proc stacks*(c: Child): seq[StoppedStack] =
   var maps: seq[(uint64, uint64)] = @[]
   for line in lines(procFile(c, "maps")):
     let r = line.split(' ', 1)[0].split('-')
-    maps.add (uint64(parseHexInt(r[0])), uint64(parseHexInt(r[1])))
+    maps.add (hexNumber(r[0]), hexNumber(r[1]))
   result = @[]
   for t in stoppedThreads(c):
     var regs = default(UserRegs)
@@ -223,7 +238,8 @@ proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.
   result = newSeq[bool](pages)
   var entries = newSeq[uint64](pages)
-  let f = open(cstring(procFile(c, "pagemap")), O_RDONLY)
+  var pagemap = procFile(c, "pagemap")
+  let f = open(pagemap.toCString, O_RDONLY)
   var got = 0
   if f >= 0:
     got = pread(f, addr entries[0], pages * 8, Off(at div 4096 * 8))
@@ -232,7 +248,7 @@ proc touched(c: Child; at: uint64; pages: int): seq[bool] =
     # Bit 63: present, bit 62: swapped out. Without an answer a page counts as used.
     result[i] = got < (i + 1) * 8 or (entries[i] shr 62) != 0
 
-iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
+iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] {.sideEffect.} =
   ## All the program can write to, without what is reserved for later (from `dataEnd`
   ## on), what is below the end of the first stack and what was never used. Nothing
   ## at all stands for a part that cannot be read.
@@ -242,8 +258,8 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
     let f = line.splitWhitespace
     if f[1].startsWith("rw"):
       let r = f[0].split('-')
-      var at = uint64(parseHexInt(r[0]))
-      var last = uint64(parseHexInt(r[1]))
+      var at = hexNumber(r[0])
+      var last = hexNumber(r[1])
       if at >= LinuxLiveArea.dataBase and at < LinuxLiveArea.dataBase + LinuxLiveArea.dataSize:
         last = min(last, dataEnd)
       if uint64(regs.rsp) >= at and uint64(regs.rsp) < last: at = uint64(regs.rsp) and not 7'u64
@@ -278,10 +294,14 @@ proc workDir*(c: Child): string =
   ## Where the program looks for a file with a relative path; empty if it is about to end.
   ## All threads share it, and the first one may be gone.
   result = ""
-  var buf = newString(4096)
+  var buf {.noinit.}: array[4096, char]
   for t in keys(c.threads):
-    let n = readlink(cstring("/proc/" & $t & "/cwd"), cstring(buf), buf.len)
-    if n > 0: return buf.substr(0, n - 1)
+    var link = "/proc/" & $t & "/cwd"
+    # cast: a buffer of bytes, which `readlink` does not terminate
+    let n = readlink(link.toCString, cast[cstring](addr buf[0]), buf.len)
+    if n > 0:
+      for i in 0 ..< n: result.add buf[i]
+      return
 
 proc libraryAt(maps: string; address: uint64): (string, uint64) =
   ## The file mapped at `address`, and where its first part is.
@@ -290,9 +310,9 @@ proc libraryAt(maps: string; address: uint64): (string, uint64) =
     let f = line.splitWhitespace(5)
     if f.len == 6:
       let r = f[0].split('-')
-      let first = uint64(parseHexInt(r[0]))
+      let first = hexNumber(r[0])
       if f[5] != result[0]: result = (f[5], first)
-      if first <= address and address < uint64(parseHexInt(r[1])): return
+      if first <= address and address < hexNumber(r[1]): return
   result = ("", 0'u64)
 
 proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool =
@@ -302,17 +322,18 @@ proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool =
   var bytes = default(array[8, byte])
   if known != 0: readMem c, known, bytes
   else:
-    var address = symAddr(loadLib(), cstring(name))
+    var symbol = name
+    var address = symAddr(loadLib(), symbol.toCString)
     if address == nil:
       let libm = loadLib("libm.so.6")
-      if libm != nil: address = symAddr(libm, cstring(name))
+      if libm != nil: address = symAddr(libm, symbol.toCString)
     if address == nil: return false
     let ours = cast[uint64](address)               # cast: only the number is of use, for another process
     let (path, base) = libraryAt("/proc/self/maps", ours)
     var there = 0'u64
     for line in lines(procFile(c, "maps")):
       let f = line.splitWhitespace(5)
-      if there == 0 and f.len == 6 and f[5] == path: there = uint64(parseHexInt(f[0].split('-')[0]))
+      if there == 0 and f.len == 6 and f[5] == path: there = hexNumber(f[0].split('-')[0])
     if path.len == 0 or there == 0: return false
     let value = ours - base + there
     for i in 0 ..< 8: bytes[i] = byte((value shr (8 * i)) and 0xFF)

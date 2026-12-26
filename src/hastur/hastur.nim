@@ -53,7 +53,7 @@ Commands:
                        `bin/`. Extra args are forwarded to every
                        `nimony c` invocation. On a 64-bit host every stage
                        also compiles the back-end tools (jorogumo,
-                       arkham, nifasm, ghast) into `binN/nativenif/` so they
+                       arkham, nifasm, ghast, nifexec) into `binN/nativenif/` so they
                        keep building with Nimony; they join the stage
                        comparison from stage 1.
                        Every stage is compiled with `-d:release` by default

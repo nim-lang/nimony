@@ -14,18 +14,25 @@
 ## which also tells the kernel that its code is going to change; after that it is
 ## an ordinary child, with its signals and its exit code to itself.
 
+when defined(nimony):
+  {.feature: "lenientnils".}
+  {.feature: "assumeSync".}  # `programPid`: there is one thread
+
 import std / [os, posix, strutils, syncio, dynlib, exitprocs]
+import hostcalls
 import "../nifasm/core" / livestate
 import "../nifasm/image" / framewalk
 
+# Nothing here comes from a C header, so that the native backend compiles it, too.
+# `livetester` compares the layouts with the headers.
+
 const
-  MachH = "<mach/mach.h>"
   PtTraceMe = 0.cint
   PtDetach = 11.cint
   PtSigExc = 12.cint
   PtThUpdate = 13.cint
-  SpawnSetExec = 0x0040.cint
-  SpawnDisableAslr = 0x0100.cint
+  SpawnSetExec = 0x0040.cshort
+  SpawnDisableAslr = 0x0100.cshort
   VmFlagsFixed = 0.cint
   VmProtRead = 1.cint
   VmProtWrite = 2.cint
@@ -50,14 +57,14 @@ const
 type
   Port = cuint
   Kern = cint                 ## `kern_return_t`
-  MsgHeader {.importc: "mach_msg_header_t", header: MachH.} = object
+  MsgHeader = object          ## `mach_msg_header_t`
     msgh_bits, msgh_size, msgh_remote_port, msgh_local_port, msgh_voucher_port: cuint
     msgh_id: cint
-  MsgBody {.importc: "mach_msg_body_t", header: MachH.} = object
+  MsgBody = object            ## `mach_msg_body_t`
     msgh_descriptor_count: cuint
-  PortDescriptor {.importc: "mach_msg_port_descriptor_t", header: MachH.} = object
-    name: cuint
-  NdrRecord {.importc: "NDR_record_t", header: MachH.} = object
+  PortDescriptor = object     ## `mach_msg_port_descriptor_t`
+    name, pad, kind: cuint
+  NdrRecord = array[8, byte]  ## `NDR_record_t`
   ExcRequest = object
     ## `exception_raise`
     head: MsgHeader
@@ -72,34 +79,39 @@ type
     ## `arm_thread_state64_t`: x0 .. x28, fp, lr, sp, pc as pairs of words, cpsr.
 
 type
-  VnodeInfoPath {.importc: "struct vnode_info_path", header: "<sys/proc_info.h>".} = object
+  VnodeInfoPath = object      ## `struct vnode_info_path`
+    vip_vi: array[19, uint64]
     vip_path: array[1024, char]
-  VnodePathInfo {.importc: "struct proc_vnodepathinfo", header: "<sys/proc_info.h>".} = object
-    pvi_cdir: VnodeInfoPath
+  VnodePathInfo = object      ## `struct proc_vnodepathinfo`
+    pvi_cdir, pvi_rdir: VnodeInfoPath
 
-var ndrRecord {.importc: "NDR_record", header: MachH.}: NdrRecord
+const NdrLittleEndian: NdrRecord = [0'u8, 0, 0, 0, 1, 0, 0, 0] ## `NDR_record`
 
-proc machTaskSelf(): Port {.importc: "mach_task_self", header: MachH.}
-proc mach_port_allocate(task: Port; right: cuint; name: var Port): Kern {.importc, header: MachH.}
-proc mach_port_insert_right(task, name, right: Port; kind: cuint): Kern {.importc, header: MachH.}
-proc mach_msg(msg: var MsgHeader; option: cint; sendSize, rcvSize: cuint; rcvName: Port;
-              timeout: cuint; notify: Port): Kern {.importc, header: MachH.}
+proc machTaskSelf(): Port {.importc: "mach_task_self".}
+proc mach_port_allocate(task: Port; right: cuint; name: var Port): Kern {.importc.}
+proc mach_port_insert_right(task, name, right: Port; kind: cuint): Kern {.importc.}
+when defined(nimony):
+  {.pragma: machMsg, importc.}
+else:
+  # The modules of Nim include this header, and there the message has another type.
+  {.pragma: machMsg, importc, header: "<mach/message.h>".}
+proc mach_msg(msg: pointer; option: cint; sendSize, rcvSize: cuint; rcvName: Port;
+              timeout: cuint; notify: Port): Kern {.machMsg.}
 proc task_swap_exception_ports(task: Port; mask: cuint; port: Port; behavior, flavor: cint;
                                masks: ptr cuint; count: var cuint; ports: ptr Port;
-                               behaviors, flavors: ptr cint): Kern {.importc, header: MachH.}
+                               behaviors, flavors: ptr cint): Kern {.importc.}
 proc task_set_exception_ports(task: Port; mask: cuint; port: Port;
-                              behavior, flavor: cint): Kern {.importc, header: MachH.}
-proc task_suspend(task: Port): Kern {.importc, header: MachH.}
-proc task_resume(task: Port): Kern {.importc, header: MachH.}
+                              behavior, flavor: cint): Kern {.importc.}
+proc task_suspend(task: Port): Kern {.importc.}
+proc task_resume(task: Port): Kern {.importc.}
 proc task_threads(task: Port; list: var ptr UncheckedArray[Port]; count: var cuint): Kern {.
-  importc, header: MachH.}
+  importc.}
 proc thread_get_state(thread: Port; flavor: cint; state: ptr cuint; count: var cuint): Kern {.
-  importc, header: MachH.}
-proc mach_port_deallocate(task, name: Port): Kern {.importc, header: MachH.}
+  importc.}
+proc mach_port_deallocate(task, name: Port): Kern {.importc.}
 proc vm_machine_attribute(task: Port; address, size: culong; attribute: cuint;
-                          value: var cint): Kern {.importc, header: MachH.}
-proc mach_error_string(e: Kern): cstring {.importc, header: "<mach/mach_error.h>".}
-# Not in `mach.h`:
+                          value: var cint): Kern {.importc.}
+proc mach_error_string(e: Kern): cstring {.importc.}
 proc mach_vm_allocate(task: Port; address: var uint64; size: uint64; flags: cint): Kern {.importc.}
 proc mach_vm_protect(task: Port; address, size: uint64; setMaximum, protection: cint): Kern {.importc.}
 proc mach_vm_write(task: Port; address: uint64; data: pointer; count: cuint): Kern {.importc.}
@@ -111,8 +123,8 @@ proc mach_vm_page_range_query(task: Port; address, size: uint64; dispositions: p
                               count: var uint64): Kern {.importc.}
 proc ptrace(req: cint; pid: Pid; address: int; data: cint): cint {.importc.}
 proc proc_pidinfo(pid, flavor: cint; arg: uint64; buffer: pointer; size: cint): cint {.
-  importc, header: "<libproc.h>".}
-proc nsGetEnviron(): ptr cstringArray {.importc: "_NSGetEnviron", header: "<crt_externs.h>".}
+  importc.}
+proc nsGetEnviron(): ptr ExecArgs {.importc: "_NSGetEnviron".}
 
 proc die*(msg: string) {.noreturn.} = quit "nifexec: " & msg
 
@@ -166,7 +178,7 @@ proc readMem*(c: Child; vaddr: uint64; data: var openArray[byte]) =
 
 proc receive(port: Port; request: var ExcRequest) =
   request = default(ExcRequest)
-  check mach_msg(request.head, MachRcvMsg or MachRcvTimeout, 0, cuint(sizeof(request)), port,
+  check mach_msg(addr request.head, MachRcvMsg or MachRcvTimeout, 0, cuint(sizeof(request)), port,
                  10_000, 0), "the program did not start"
 
 proc reply(request: ExcRequest) =
@@ -175,13 +187,13 @@ proc reply(request: ExcRequest) =
   answer.head.msgh_size = cuint(sizeof(answer))
   answer.head.msgh_remote_port = request.head.msgh_remote_port
   answer.head.msgh_id = request.head.msgh_id + 100
-  answer.ndr = ndrRecord
-  check mach_msg(answer.head, MachSendMsg, cuint(sizeof(answer)), 0, 0, 0, 0), "mach_msg"
+  answer.ndr = NdrLittleEndian
+  check mach_msg(addr answer.head, MachSendMsg, cuint(sizeof(answer)), 0, 0, 0, 0), "mach_msg"
 
 proc dropSignal(pid: Pid; request: ExcRequest) =
   ## The program shall not see the signal `request` reports.
-  if ptrace(PtThUpdate, pid, int(request.thread.name), 0) != 0:
-    die "PT_THUPDATE: " & osErrorMsg(osLastError())
+  let r = pcall ptrace(PtThUpdate, pid, int(request.thread.name), 0)
+  if r < 0: die "PT_THUPDATE: " & errorText(r)
 
 proc start*(exe: string; args: seq[string]): Child =
   let self = machTaskSelf()
@@ -192,24 +204,28 @@ proc start*(exe: string; args: seq[string]): Child =
   var
     masks {.noinit.}: array[32, cuint]
     ports {.noinit.}: array[32, Port]
-    behaviors, flavors {.noinit.}: array[32, cint]
+    behaviors {.noinit.}, flavors {.noinit.}: array[32, cint]
     count = 32.cuint
   check task_swap_exception_ports(self, ExcMaskSoftware, port, ExceptionDefault, ArmThreadState64,
                                   addr masks[0], count, addr ports[0], addr behaviors[0],
                                   addr flavors[0]), "task_swap_exception_ports"
-  let argv = allocCStringArray(@[exe] & args)
+  var argv = initArgList(exe, args)
+  var path = exe
   let env = nsGetEnviron()[]
-  let pid = fork()
-  if pid < 0: die "fork: " & osErrorMsg(osLastError())
+  let pid = Pid(pcall fork())
+  if pid < 0: die "fork: " & errorText(clong(pid))
   if pid == 0:
     if ptrace(PtTraceMe, 0, 0, 0) != -1 and ptrace(PtSigExc, 0, 0, 0) != -1:
-      var attr = default(Tposix_spawnattr)
-      var actions = default(Tposix_spawn_file_actions)
+      var attr = default(SpawnAttr)
       var ignored: Pid = 0
       discard posix_spawnattr_init(attr)
-      discard posix_spawn_file_actions_init(actions)
       discard posix_spawnattr_setflags(attr, SpawnSetExec or SpawnDisableAslr)
-      discard posix_spawn(ignored, cstring(exe), actions, attr, argv, env)
+      when defined(nimony):
+        discard posix_spawn(ignored, path.toCString, nil, addr attr, raw(argv), env)
+      else:
+        var actions = default(Tposix_spawn_file_actions)
+        discard posix_spawn_file_actions_init(actions)
+        discard posix_spawn(ignored, path.toCString, actions, attr, raw(argv), env)
     exitnow 127
   programPid = pid
   addExitProc endProgram
@@ -217,7 +233,6 @@ proc start*(exe: string; args: seq[string]): Child =
   for i in 0 ..< int(count):
     check task_set_exception_ports(self, masks[i], ports[i], behaviors[i], flavors[i]),
           "task_set_exception_ports"
-  deallocCStringArray argv
 
   # The `exec` itself. Nothing is mapped yet but the image, so the addresses are free.
   var request {.noinit.}: ExcRequest
@@ -233,7 +248,8 @@ proc start*(exe: string; args: seq[string]): Child =
   dropSignal pid, request
   reply request
   receive port, request
-  if ptrace(PtDetach, pid, 1, 0) != 0: die "PT_DETACH: " & osErrorMsg(osLastError())
+  let detached = pcall ptrace(PtDetach, pid, 1, 0)
+  if detached < 0: die "PT_DETACH: " & errorText(detached)
   check task_set_exception_ports(result.task, ExcMaskSoftware, 0, ExceptionDefault,
                                  ArmThreadState64), "task_set_exception_ports"
   reply request
@@ -246,8 +262,8 @@ proc start*(exe: string; args: seq[string]): Child =
 proc serve*(c: var Child): bool =
   ## Note that the program or the helper has ended, if one has.
   var status: cint = 0
-  let pid = waitpid(Pid(-1), status, WNOHANG)
-  if pid < 0: die "waitpid: " & osErrorMsg(osLastError())
+  let pid = Pid(pcall waitpid(Pid(-1), status, WNOHANG))
+  if pid < 0: die "waitpid: " & errorText(clong(pid))
   if pid == 0: return false
   result = true
   let code = if WIFEXITED(status): int(WEXITSTATUS(status)) else: 128 + int(WTERMSIG(status))
@@ -279,7 +295,7 @@ proc stacks*(c: Child): seq[StoppedStack] =
     var state = default(ThreadState)
     var words = cuint(state.len)
     check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
-    proc reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
+    template reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
     var s = StoppedStack(pc: reg(32), link: reg(30))
     let sp = reg(31)
     var first = sp
@@ -333,7 +349,7 @@ proc touched(c: Child; at: uint64; pages: int): seq[bool] =
     # Without an answer a page counts as used.
     result[i] = r != 0 or uint64(i) >= got or (states[i] and (PagePresent or PagePagedOut)) != 0
 
-iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
+iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] {.sideEffect.} =
   ## All the program can write to, without what is reserved for later (from `dataEnd`
   ## on), what is below the end of a stack and what was never used. Nothing at all
   ## stands for a part that cannot be read.
@@ -376,6 +392,7 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
     at = regionEnd
 
 proc instr(x: uint32): array[4, byte] =
+  result = default(array[4, byte])
   for i in 0 ..< 4: result[i] = byte((x shr (8 * i)) and 0xFF)
 
 proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
@@ -393,7 +410,7 @@ proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
   for (old, new) in jumps:
     let veneer = old - uint64(LiveVeneerSize)
     let distance = int64(new shr 12) - int64(veneer shr 12)
-    var code: array[16, byte]
+    var code = default(array[16, byte])
     let words = [0x90000010'u32 or (uint32(distance and 3) shl 29) or
                    (uint32((distance shr 2) and 0x7FFFF) shl 5),    # adrp x16, new@PAGE
                  0x91000210'u32 or (uint32(new and 0xFFF) shl 10),  # add x16, x16, new@PAGEOFF
@@ -408,7 +425,7 @@ proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
 proc workDir*(c: Child): string =
   ## Where the program looks for a file with a relative path; empty if it is about to end.
   const PidVnodePathInfo = 9.cint            # `PROC_PIDVNODEPATHINFO`
-  var info: VnodePathInfo
+  var info {.noinit.}: VnodePathInfo
   result = ""
   if proc_pidinfo(cint(c.pid), PidVnodePathInfo, 0, addr info, cint(sizeof(info))) <= 0: return
   for ch in info.pvi_cdir.vip_path:
@@ -422,7 +439,8 @@ proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool =
   var bytes = default(array[8, byte])
   if known != 0: readMem c, known, bytes
   else:
-    let address = symAddr(loadLib(), cstring(name.substr(1)))   # without the `_`
+    var symbol = name.substr(1)                                 # without the `_`
+    let address = symAddr(loadLib(), symbol.toCString)
     if address == nil: return false
     copyMem addr bytes[0], addr address, 8
   writeRaw c, slot, bytes

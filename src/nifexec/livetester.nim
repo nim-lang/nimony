@@ -15,6 +15,8 @@ import ".." / nifasm / core / livestate
 import ".." / lib / [nifcore, nifcoreparse]
 import ".." / nifasm / image / [dwarf, framewalk]
 import moves
+when defined(linux): import child_linux {.all.}
+elif defined(macosx): import child_macos {.all.}
 
 type
   Live = object
@@ -1885,6 +1887,55 @@ proc tEndsMeanwhile() =
     check ("killed by signal 9" in readFile(x.dir / "err.txt")) == (code == 137), name & ": what is told about a signal"
     x.p.close
 
+proc tHeaders() =
+  ## What `child_linux` and `child_macos` say about the system, compared with its C headers.
+  testName = "headers"
+  var src = ""
+  template same(c: string; value: untyped) =
+    src.add "_Static_assert((long long)(" & c & ") == " & $int64(value) & "LL, \"" & c & "\");\n"
+  template layout(c: string; T: typedesc; ours: openArray[string] = []) =
+    ## Without padding, so each field starts where the one before it ends. `ours`: the
+    ## fields that have other names in C.
+    same "sizeof(" & c & ")", sizeof(T)
+    var at = 0
+    for name, value in fieldPairs(default(T)):
+      if name notin ours:
+        same "offsetof(" & c & ", " & name & ")", at
+        same "sizeof(((" & c & "*)0)->" & name & ")", sizeof(value)
+      at += sizeof(value)
+  when defined(linux):
+    src.add "#define _GNU_SOURCE\n#include <stddef.h>\n#include <sys/ptrace.h>\n#include <sys/user.h>\n" &
+            "#include <sys/wait.h>\n#include <sys/mman.h>\n#include <linux/mman.h>\n"
+    layout "struct user_regs_struct", UserRegs
+    same "PTRACE_TRACEME", PTRACE_TRACEME
+    same "PTRACE_CONT", PTRACE_CONT
+    same "PTRACE_SINGLESTEP", PTRACE_SINGLESTEP
+    same "PTRACE_GETREGS", PTRACE_GETREGS
+    same "PTRACE_SETREGS", PTRACE_SETREGS
+    same "PTRACE_SETOPTIONS", PTRACE_SETOPTIONS
+    same "PTRACE_O_TRACECLONE", PTRACE_O_TRACECLONE
+    same "PTRACE_O_EXITKILL", PTRACE_O_EXITKILL
+    same "__WALL", WALL
+    same "MAP_FIXED_NOREPLACE", MAP_FIXED_NOREPLACE
+    same "MAP_NORESERVE", MAP_NORESERVE
+  else:
+    src.add "#include <stddef.h>\n#include <mach/mach.h>\n#include <libproc.h>\n#include <spawn.h>\n"
+    layout "mach_msg_header_t", MsgHeader
+    layout "mach_msg_body_t", MsgBody
+    layout "mach_msg_port_descriptor_t", PortDescriptor, ["pad", "kind"]
+    layout "struct vnode_info_path", VnodeInfoPath
+    layout "struct proc_vnodepathinfo", VnodePathInfo
+    same "sizeof(NDR_record_t)", sizeof(NdrRecord)
+    same "offsetof(NDR_record_t, int_rep)", NdrLittleEndian.find(1'u8)
+    same "NDR_INT_LITTLE_ENDIAN", 1
+    same "sizeof(arm_thread_state64_t)", sizeof(ThreadState)
+    same "POSIX_SPAWN_SETEXEC", SpawnSetExec
+  let file = getTempDir() / "nifexec_headers.c"
+  writeFile file, src
+  let (output, code) = execCmdEx("cc -fsyntax-only " & quoteShell(file))
+  check code == 0, output
+  removeFile file
+
 proc tOwnGroup() =
   # A program that leaves the process group it was started in.
   proc src(v: string): string =
@@ -1928,6 +1979,7 @@ proc hold(p {.register: "rdi".}: pointer) {.assembler, naked.} =
     x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
     x.stop
 
+tHeaders()
 tRecord()
 tMoves()
 tUses()

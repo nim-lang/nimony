@@ -22,14 +22,19 @@
 ## is the nop it starts with. How to do that is up to `child_linux` and
 ## `child_macos`.
 
-import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
-import moves
+when defined(nimony):
+  {.feature: "lenientnils".}
+
+import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib, files]
+import moves, hostcalls
 import "../nifasm/image" / framewalk
 import "../nifasm/core" / livestate
 import "../lib" / [nifcore, nifcoreparse]
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
 else: {.error: "nifexec is implemented for Linux x86-64 and macOS arm64 only".}
+
+include ".." / lib / compat2          # onRaiseQuit, path
 
 type
   Patch = object
@@ -69,10 +74,14 @@ proc session(mainNif, build: string): Session =
 
 proc nifasm(): string = getAppDir() / "nifasm"
 
+proc remove(file: string) = onRaiseQuit removeFile(path(file))
+
+proc move(source, dest: string) = onRaiseQuit moveFile(path(source), path(dest))
+
 proc respond(s: Session; answer: string) =
-  writeFile s.response & ".tmp", answer
-  removeFile s.request
-  moveFile s.response & ".tmp", s.response
+  onRaiseQuit writeFile(s.response & ".tmp", answer)
+  remove s.request
+  move s.response & ".tmp", s.response
 
 proc ended(s: Session; code: int) =
   ## Ends with the exit code of the program, which `quit` would not let exceed 127.
@@ -82,7 +91,8 @@ proc ended(s: Session; code: int) =
 proc wordsInUse(c: Child; s: Session): seq[uint64] =
   ## Of the stacks of all threads.
   result = @[]
-  for stack in stacks(c): result.add wordsInUse(s.frames, stack)
+  for stack in stacks(c):
+    for w in wordsInUse(s.frames, stack): result.add w
 
 proc leaves(s: Session; address: uint64): bool =
   ## Whether the code at `address` is in a loop whose next round is in the newest version.
@@ -175,7 +185,7 @@ proc readPatch(s: Session): Patch =
     skip n
   var index = initTable[uint64, int]()
   for i, o in result.old: index[o.start] = i
-  for (old, new) in result.jumps: result.old[index[old]].next = new
+  for (old, new) in result.jumps: result.old[index.getOrQuit(old)].next = new
 
 proc obstacle(c: Child; s: Session; k: var Checker; dataEnd: uint64): tuple[why: string, lasting: bool] =
   ## Why the globals cannot move now, "" if they can. The child is stopped.
@@ -188,10 +198,10 @@ proc obstacle(c: Child; s: Session; k: var Checker; dataEnd: uint64): tuple[why:
         result.lasting = true
         return
 
-proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): string =
+proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string =
   ## Stop the child where the globals can move. What is in the way is mostly a
   ## proc that will have returned a moment later. `paused` is how long all the
-  ## attempts together held it. Of the reasons a lasting one is told, else the one that
+  ## attempts together held it, in nanoseconds. Of the reasons a lasting one is told, else the one that
   ## was in the way most often: at the last attempt it can be a proc that runs for a moment.
   result = ""
   var code = p.old
@@ -215,13 +225,13 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var Duration): str
     if c.ended: return
     let o = obstacle(c, s, k, p.dataEnd)
     if o.why.len == 0:
-      paused = paused + (getMonoTime() - stopped)
+      paused += (getMonoTime() - stopped).inNanoseconds
       return ""
     if o.lasting: lasting = o.why
     reasons.inc o.why
     result = if lasting.len > 0: lasting else: reasons.largest.key
     resumeAll c
-    paused = paused + (getMonoTime() - stopped)
+    paused += (getMonoTime() - stopped).inNanoseconds
     if (getMonoTime() - start).inMilliseconds > 2000: return
     inc tries
     let next = getMonoTime() + initDuration(milliseconds = 1 + tries mod 13)
@@ -242,7 +252,7 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: se
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
   moveGlobals c, p
   for i, o in p.old:
-    if s.known.hasKey(o.start): s.old[s.known[o.start]].next = o.next
+    if s.known.hasKey(o.start): s.old[s.known.getOrQuit(o.start)].next = o.next
     else:
       s.known[o.start] = s.old.len
       s.old.add o
@@ -253,7 +263,7 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: se
   var jumps = p.jumps
   for l in p.loops: jumps.add (l.start, l.next)
   redirect c, jumps
-  s.loops.add p.loops
+  for l in p.loops: s.loops.add l
   (result.waiting, result.soon) = stillRunning(c, s)
 
 proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
@@ -263,14 +273,14 @@ proc ms(a, b: MonoTime): string = ms(b - a)
 proc exec(c: var Child; cmd, log: string): (string, int) =
   ## Run a shell command, with its output in `log`, while the program keeps running.
   ## If that ends first the rest is of no interest, and there may be no log yet.
-  let p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
+  let p = onRaiseQuit startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
                        options = {poParentStreams})
   c.helper = Pid(p.processID)
   while c.helper != 0 and not c.ended:
     if not serve(c): sleep 1
   if c.ended: return ("", 1)
-  result = (readFile(log), c.helperExit)
-  removeFile log
+  result = (onRaiseQuit readFile(log), c.helperExit)
+  remove log
 
 proc inImage(path, exe: string): string =
   ## A path that the loader takes relative to the program.
@@ -288,8 +298,8 @@ proc probe(exe: string; wanted: seq[string]) =
     if w != "--":
       names.add w
       continue
-    let symbol = names.pop
-    var lib: LibHandle = nil
+    var symbol = names.pop
+    var lib = LibHandle(nil)
     var found = ""
     for n in names:
       if lib == nil:
@@ -298,7 +308,7 @@ proc probe(exe: string; wanted: seq[string]) =
     if lib == nil:
       missing = true
       echo "refused: cannot load the library `", names.join("` or `"), "` for the proc `", symbol, "`"
-    elif symAddr(lib, cstring(symbol)) == nil:
+    elif symAddr(lib, symbol.toCString) == nil:
       missing = true
       echo "refused: the library `", found, "` has no proc `", symbol, "`"
     names.setLen 0
@@ -307,7 +317,8 @@ proc probe(exe: string; wanted: seq[string]) =
 proc librariesOf(state: string): seq[string] =
   ## Every name the program may load a library by.
   result = @[]
-  for names in load(state).libs.values:
+  let record = load(state)
+  for _, names in record.libs:
     for i in 0 ..< names.len - 1:
       if names[i] notin result: result.add names[i]
 
@@ -319,12 +330,14 @@ proc replacedLibs(c: Child; s: var Session): seq[string] =
   let dir = workDir(c)
   if dir.len == 0: return                       # the program is about to end
   for name in s.libs:
-    let path = dir / inImage(name, s.exe)
-    if '/' in name and fileExists(path):
-      let info = getFileInfo(path)
-      let file = $info.id & " " & $info.size & " " & $info.lastWriteTime.toUnix & " " & $info.lastWriteTime.nanosecond
-      if not s.files.hasKey(path): s.files[path] = file
-      elif s.files[path] != file: result.add name
+    var path = dir / inImage(name, s.exe)
+    var info {.noinit.}: Stat
+    if '/' in name and stat(path.toCString, info) == 0:
+      let file = $info.st_dev & " " & $info.st_ino & " " & $info.st_size & " " &
+                 $int64(info.st_mtim.tv_sec) & " " & $info.st_mtim.tv_nsec
+      let known = s.files.getOrDefault(path)
+      if known.len == 0: s.files[path] = file
+      elif known != file: result.add name
 
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
@@ -345,7 +358,9 @@ proc handle(c: var Child; s: var Session): string =
     let dir = workDir(c)
     if dir.len == 0: return "1\nthe program is about to end\n"
     var cmd = @[getAppFilename(), "probe", s.exe]
-    for names in patch.libs: cmd.add names & "--"
+    for names in patch.libs:
+      for n in names: cmd.add n
+      cmd.add "--"
     let (o, code) = exec(c, "cd " & quoteShell(dir) & " && " & quoteShellCommand(cmd), s.response & ".log")
     if c.ended: return ""
     if code == 3: return "3\n" & o
@@ -353,7 +368,7 @@ proc handle(c: var Child; s: var Session): string =
   for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
   s.frames.finish
   let t2 = getMonoTime()
-  var paused = initDuration()
+  var paused = 0'i64                            # nanoseconds
   if patch.moves.len > 0 or patch.types.len > 0:
     let why = stopForMoves(c, s, patch, paused)
     if c.ended: return ""
@@ -373,14 +388,14 @@ proc handle(c: var Child; s: var Session): string =
       return "3\nrefused: cannot find the external proc `" & name & "`\n"
   let r = apply(c, s, patch)
   let replaced = replacedLibs(c, s)
-  moveFile s.state & ".new", s.state
+  move s.state & ".new", s.state
   s.libs = libs
   discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
-  paused = paused + (t4 - t3)
+  paused += (t4 - t3).inNanoseconds
   result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
-           ", link " & ms(t1, t2) & ", program stopped " & ms(paused) & ")\n"
+           ", link " & ms(t1, t2) & ", program stopped " & ms(initDuration(nanoseconds = paused)) & ")\n"
   if r.changed.len == 0: result.add "no code changed\n"
   for n in r.changed: result.add "changed: " & n & "\n"
   for n in r.waiting:
@@ -396,8 +411,8 @@ proc handle(c: var Child; s: var Session): string =
 
 proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
-  if execCmd(link) != 0: die "failed: " & link
-  removeFile s.request
+  if (onRaiseQuit execCmd(link)) != 0: die "failed: " & link
+  remove s.request
   s.libs = librariesOf(s.state)
   var c = start(s.exe, args)
   discard replacedLibs(c, s)
@@ -411,16 +426,16 @@ proc run(s: var Session; args: seq[string]) =
 
 proc reload(s: Session) =
   if not fileExists(s.state): die "not running: " & s.mainNif
-  removeFile s.response
-  writeFile s.request, ""
+  remove s.response
+  onRaiseQuit writeFile(s.request, "")
   let start = getMonoTime()
   while not fileExists(s.response):
     if (getMonoTime() - start).inSeconds > 120: die "no answer; is `nifexec run` still running?"
     sleep 2
-  let answer = readFile(s.response)
+  let answer = onRaiseQuit readFile(s.response)
   let nl = answer.find('\n')
   stdout.write answer.substr(nl + 1)
-  quit parseInt(answer.substr(0, nl - 1))
+  quit onRaiseQuit parseInt(answer.substr(0, nl - 1))
 
 proc main() =
   var cmd, mainNif, build = ""
@@ -439,7 +454,7 @@ proc main() =
   if cmd == "probe" and args.len > 0: probe args[0], args[1 .. ^1]
   if mainNif.len == 0 or cmd notin ["run", "reload"]:
     quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
-  var s = session(absolutePath(mainNif), build)
+  var s = session(onRaiseQuit absolutePath(mainNif), build)
   if cmd == "run": run(s, args) else: reload(s)
 
 main()

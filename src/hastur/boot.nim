@@ -35,7 +35,10 @@ const BootCarryTools = ["nifler", "niflink", "nifmake", "validator"]
   ## bootstrap purposes (host-Nim-built throughout) but `nimony c` shells
   ## to them, so each stage dir needs its own copy.
 
-const BootNativenifTools = ["jorogumo", "arkham", "nifasm", "ghast"]
+const NifexecTool: seq[string] =
+  when (defined(linux) and defined(amd64)) or (defined(macosx) and defined(arm64)): @["nifexec"]
+  else: @[]                 ## it runs on these two only
+const BootNativenifTools = @["jorogumo", "arkham", "nifasm", "ghast"] & NifexecTool
   ## The native and web back ends' tools, compiled at every stage although the
   ## next stage does not use them: they compile with Nimony and nothing else
   ## would notice when they stop doing so. They go to `binN/nativenif/`, out of
@@ -244,8 +247,12 @@ proc compileBootStage*(stage: int; cacheBase, args: string; withValgrind: bool):
   for tool in bootStageTools():
     let outBin = bootOutBin(result, tool)
     outBins.add outBin
+    var toolArgs = args
+    if bootNative and defined(linux) and tool in NifexecTool:
+      # it asks the loader for the procs of libraries, which a static executable has not
+      toolArgs.add " -d:useLibc"
     cmds.add bootToolCmd(prevNimony, bootSourceFor(tool), outBin, cacheBase,
-                         args, withValgrind)
+                         toolArgs, withValgrind)
     echo "[boot] stage ", stage, ": ", cmds[^1]
 
   let t0 = epochTime()
