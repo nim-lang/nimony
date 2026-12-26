@@ -158,6 +158,7 @@ type
     tempCounter: int
     vecSuffix: string       ## suffix of the module-level intrinsic decls
     allowSub: bool          ## may a lane tree contain `sub`? False on the SSE
+    armsOnly: bool         ## only the arms of an unswitched loop, no plain guard
                             ## path: `vfsub` has no x86-64 lowering, because the
                             ## nifasm tag space is full and there was no id left
                             ## for `subpd`/`subps` (see `doc/instructions.md`).
@@ -205,10 +206,11 @@ proc typedLeafBits(m: ptr MainModule; n: Cursor): int =
   result = floatBitsOfType(m[].getType(n))
 
 proc createContext(orig: ptr TokenBuf; vecSuffix: string; m: ptr MainModule;
-                   allowSub, twoAddress, wide: bool): Context =
+                   allowSub, twoAddress, wide, armsOnly: bool): Context =
   Context(orig: orig, patchset: initPatchset(orig), synth: @[],
           tempCounter: 0, vecSuffix: vecSuffix,
-          allowSub: allowSub, twoAddress: twoAddress, wide: wide, m: m)
+          allowSub: allowSub, twoAddress: twoAddress, wide: wide,
+          armsOnly: armsOnly, m: m)
 
 func vecTag(tag: string; wide: bool): string =
   ## The row name for `tag` at the chosen width: the 128-bit rows are the
@@ -1648,6 +1650,12 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
 
   # load usage + deref counts, for emitSlot and fmla in-place fusion
   for v in plan.values: scanLoads(e, v.rhsCur)
+  # a value whose load defined it has no tree holding the `pat` for scanLoads
+  for v in plan.values:
+    if v.patKey >= 0:
+      let k = e.patPtr.getOrQuit(v.patKey)
+      e.ptrs[k].hasLoad = true
+      inc e.ptrs[k].derefCount
   if plan.hasStore: scanLoads(e, plan.storeSrc)
   for r in plan.reductions: scanLoads(e, r.treeCur)
 
@@ -1902,6 +1910,32 @@ proc registerDecl(c: var Context; n: Cursor) =
   if name.kind == SymbolDef and typ.kind != DotToken:
     c.m[].registerLocal(name.symId, typ)
 
+proc tryLoop(c: var Context; plan: var LoopPlan; d: DetectedLoop;
+             keepGuard: bool; pos: int): bool =
+  ## Match `d` and, when it does, substitute the emitted replacement at `pos`.
+  result = false
+  if d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
+     matchLoop(c, d, plan):
+    var nb = emitReplacement(c, plan, d, keepGuard)
+    let idx = c.synth.len
+    c.synth.add ensureMove(nb)
+    c.patchset.addSubst(pos, cursorAt(c.synth[idx], 0))
+    c.vectorized = true
+    result = true
+
+func armLoop(arm0: Cursor): Cursor =
+  ## The `(loop …)` under an unswitched `if` arm's `(stmts …)`/`(scope …)`
+  ## wrappers, or an empty cursor.
+  result = arm0
+  while result.kind == TagLit and result.stmtKind in {StmtsS, ScopeS}:
+    var it = result.childCursor
+    if not it.hasMore: return default(Cursor)
+    result = it
+    skip it
+    if it.hasMore: return default(Cursor)
+  if not (result.kind == TagLit and result.stmtKind == LoopS):
+    result = default(Cursor)
+
 proc tr(c: var Context; n: var Cursor) =
   if not n.hasMore: return
   if n.kind != TagLit:
@@ -1911,24 +1945,36 @@ proc tr(c: var Context; n: var Cursor) =
     registerDecl(c, n)
   var matched = false
   if n.stmtKind == IteS:
-    var plan = LoopPlan()
-    var d = detectGuardedLoop(n)
-    var keepGuard = false
-    if d.kind == NoLoop:
-      # an entry guard not provably the loop's own trip check: match the
-      # loop anyway, and keep the guard around the result
-      d = detectEntryLoop(n)
-      keepGuard = d.kind != NoLoop
-    if d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
-       matchLoop(c, d, plan):
-      let pos = cursorToPosition(c.orig[], n)
-      var nb = emitReplacement(c, plan, d, keepGuard)
-      let idx = c.synth.len
-      c.synth.add ensureMove(nb)
-      c.patchset.addSubst(pos, cursorAt(c.synth[idx], 0))
-      c.vectorized = true
+    if not c.armsOnly:
+      var plan = LoopPlan()
+      var d = detectGuardedLoop(n)
+      var keepGuard = false
+      if d.kind == NoLoop:
+        # an entry guard not provably the loop's own trip check: match the
+        # loop anyway, and keep the guard around the result
+        d = detectEntryLoop(n)
+        keepGuard = d.kind != NoLoop
+      matched = tryLoop(c, plan, d, keepGuard, cursorToPosition(c.orig[], n))
+    if not matched:
+      # the copies of an unswitched loop: each arm is replaced in place, so
+      # its `C` still surrounds it
+      var cc = sub(n)
+      skip cc                                  # the condition
+      let thenArm = cc
+      skip cc
+      if cc.hasMore and cc.kind != DotToken:
+        let loop1 = armLoop(thenArm)
+        if not cursorIsNil(loop1):
+          var plan1 = LoopPlan()
+          if tryLoop(c, plan1, detectLoop(loop1), false, cursorToPosition(c.orig[], thenArm)):
+            matched = true
+        let loop2 = armLoop(cc)
+        if not cursorIsNil(loop2):
+          var plan2 = LoopPlan()
+          if tryLoop(c, plan2, detectLoop(loop2), false, cursorToPosition(c.orig[], cc)):
+            matched = true
+    if matched:
       skip n                              # matched: body has no inner loops
-      matched = true
   if not matched:
     n.loopInto:
       tr(c, n)
@@ -2030,7 +2076,8 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
     dest.closeTag()
 
 proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
-                    allowSub = true; twoAddress = false; wide = false): bool =
+                    allowSub = true; twoAddress = false; wide = false;
+                    armsOnly = false): bool =
   ## Vectorize every matching innermost loop of one proc body. Returns true
   ## when something was vectorized — the caller then appends the intrinsic
   ## declarations once per module via `addVecIntrinsicDecls`.
@@ -2038,7 +2085,8 @@ proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
   ## `m` is the typenav context; the caller's current scope must already hold
   ## the proc's params. The body locals this pass registers point into `buf`,
   ## so they live in a scope of its own that is closed before `buf` is replaced.
-  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress, wide)
+  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress,
+                          wide, armsOnly)
   m.openScope()
   var n = beginRead(buf)
   tr(ctx, n)
