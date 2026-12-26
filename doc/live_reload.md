@@ -72,7 +72,9 @@ The program is stopped while its memory is read, which takes longer the more it 
   the program did not use before is bound when it is called for the first time. So is
   one whose library or whose name in it is another one now; the old library stays
   loaded, with the state it has. Neither is done for a `.varargs` proc: a new one must
-  not be called, and one that is bound stays bound to what it was.
+  not be called, and one that is bound stays bound to what it was. A library that cannot
+  be loaded, or has no such proc, is refused: `nifexec` tries it in a process of its own
+  first, which runs the library's initialization code there once.
 - A call in progress finishes in the code it was started in. A loop that never
   returns therefore never changes; keep it small and have it call procs. `reload`
   names the changed procs that still execute an old version. The same goes for a

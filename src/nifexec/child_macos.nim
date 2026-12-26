@@ -71,6 +71,12 @@ type
   ThreadState = array[68, cuint]
     ## `arm_thread_state64_t`: x0 .. x28, fp, lr, sp, pc as pairs of words, cpsr.
 
+type
+  VnodeInfoPath {.importc: "struct vnode_info_path", header: "<sys/proc_info.h>".} = object
+    vip_path: array[1024, char]
+  VnodePathInfo {.importc: "struct proc_vnodepathinfo", header: "<sys/proc_info.h>".} = object
+    pvi_cdir: VnodeInfoPath
+
 var ndrRecord {.importc: "NDR_record", header: MachH.}: NdrRecord
 
 proc machTaskSelf(): Port {.importc: "mach_task_self", header: MachH.}
@@ -104,6 +110,8 @@ proc mach_vm_region(task: Port; address, size: var uint64; flavor: cint; info: p
 proc mach_vm_page_range_query(task: Port; address, size: uint64; dispositions: ptr cint;
                               count: var uint64): Kern {.importc.}
 proc ptrace(req: cint; pid: Pid; address: int; data: cint): cint {.importc.}
+proc proc_pidinfo(pid, flavor: cint; arg: uint64; buffer: pointer; size: cint): cint {.
+  importc, header: "<libproc.h>".}
 proc nsGetEnviron(): ptr cstringArray {.importc: "_NSGetEnviron", header: "<crt_externs.h>".}
 
 proc die*(msg: string) {.noreturn.} = quit "nifexec: " & msg
@@ -396,6 +404,16 @@ proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
       for k in 0 ..< 4: code[4*i + k] = b[k]
     writeRaw c, veneer, code
   for (first, last) in pages: makeExecutable c, first, last
+
+proc workDir*(c: Child): string =
+  ## Where the program looks for a file with a relative path; empty if it is about to end.
+  const PidVnodePathInfo = 9.cint            # `PROC_PIDVNODEPATHINFO`
+  var info: VnodePathInfo
+  result = ""
+  if proc_pidinfo(cint(c.pid), PidVnodePathInfo, 0, addr info, cint(sizeof(info))) <= 0: return
+  for ch in info.pvi_cdir.vip_path:
+    if ch == '\0': break
+    result.add ch
 
 proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool =
   ## Fill a GOT slot. The program has the address already if it was linked with

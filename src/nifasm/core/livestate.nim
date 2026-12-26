@@ -111,6 +111,9 @@ type
                               ## what the program has executed of the code that runs once:
                               ## a global -> digest of its initial value, the init proc of
                               ## a module -> digest of its body
+    libs*: OrderedTable[string, seq[string]]
+                              ## a `bindingOf` -> the names of the library to try, then the
+                              ## name of the proc in it
     gone*: OrderedTable[string, bool]
                               ## procs that the newest version of the program does not
                               ## have; a value in memory can still lead to one
@@ -518,6 +521,7 @@ proc save*(s: LiveState; path: string) =
   for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
   for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
   for k in s.gone.keys: f.writeLine "o\t" & k
+  for k, v in s.libs: f.writeLine "b\t" & k & "\t" & v.join("\t")
   for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
   for k, values in s.enums:
     for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
@@ -549,6 +553,7 @@ proc load*(path: string): LiveState =
     of "m": result.classes[c[1]] = c[2]
     of "i": result.started[c[1]] = c[2]
     of "o": result.gone[c[1]] = true
+    of "b": result.libs[c[1]] = c[2 .. ^1]
     of "y": result.types[c[1]] = c[2]
     of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
     of "x": result.externs[c[1]] = uint64(number(c[2]))

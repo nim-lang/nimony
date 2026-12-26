@@ -22,7 +22,7 @@
 ## is the nop it starts with. How to do that is up to `child_linux` and
 ## `child_macos`.
 
-import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio]
+import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
 import moves
 import "../nifasm/image" / framewalk
 when defined(linux) and defined(amd64): import child_linux
@@ -41,6 +41,7 @@ type
     dataEnd: uint64           ## of the globals before this patch
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
+    libs: seq[seq[string]]    ## the names of a library to try, then a proc in it
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
@@ -117,6 +118,7 @@ proc readPatch(s: Session): Patch =
     of "d": result.dataEnd = uint64(parseBiggestUInt(f[1]))
     of "x":
       result.imports.add (uint64(parseBiggestUInt(f[1])), f[2], uint64(parseBiggestUInt(f[3])))
+    of "l": result.libs.add f[1 .. ^1]
     of "n": result.notes.add f[1]
     else: die s.patch & ": malformed patch: " & line
   var index = initTable[uint64, int]()
@@ -215,6 +217,38 @@ proc exec(c: var Child; cmd, log: string): (string, int) =
   result = (readFile(log), c.helperExit)
   removeFile log
 
+proc inImage(path, exe: string): string =
+  ## A path that the loader takes relative to the program.
+  result = path
+  for name in ["@executable_path", "@loader_path", "$ORIGIN"]:
+    if path.startsWith(name): return exe.parentDir & path.substr(name.len)
+
+proc probe(exe: string; wanted: seq[string]) =
+  ## `nifexec probe EXE library… proc -- library… proc --`, a process of its own: loading a
+  ## library runs code in it. The program would do the same in the middle of a call, and
+  ## end if it fails.
+  var missing = false
+  var names: seq[string] = @[]
+  for w in wanted:
+    if w != "--":
+      names.add w
+      continue
+    let symbol = names.pop
+    var lib: LibHandle = nil
+    var found = ""
+    for n in names:
+      if lib == nil:
+        lib = loadLib(inImage(n, exe))
+        found = n
+    if lib == nil:
+      missing = true
+      echo "refused: cannot load the library `", names.join("` or `"), "` for the proc `", symbol, "`"
+    elif symAddr(lib, cstring(symbol)) == nil:
+      missing = true
+      echo "refused: the library `", found, "` has no proc `", symbol, "`"
+    names.setLen 0
+  quit(if missing: 3 else: 0)
+
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
@@ -229,6 +263,15 @@ proc handle(c: var Child; s: var Session): string =
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
   let patch = readPatch(s)
+  if patch.libs.len > 0:
+    let dir = workDir(c)
+    if dir.len == 0: return "1\nthe program is about to end\n"
+    var cmd = @[getAppFilename(), "probe", s.exe]
+    for names in patch.libs: cmd.add names & "--"
+    let (o, code) = exec(c, "cd " & quoteShell(dir) & " && " & quoteShellCommand(cmd), s.response & ".log")
+    if c.ended: return ""
+    if code == 3: return "3\n" & o
+    if code != 0: return "3\nrefused: loading the libraries that the new version needs fails\n" & o
   for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
   s.frames.finish
   let t2 = getMonoTime()
@@ -299,9 +342,12 @@ proc main() =
     elif p == "--": rest = true
     elif p.startsWith("--build:"): build = p.substr(len("--build:"))
     elif p.startsWith("-"): die "unknown option: " & p
-    elif cmd.len == 0: cmd = p
+    elif cmd.len == 0:
+      cmd = p
+      rest = cmd == "probe"
     elif mainNif.len == 0: mainNif = p
     else: die "unexpected argument: " & p
+  if cmd == "probe" and args.len > 0: probe args[0], args[1 .. ^1]
   if mainNif.len == 0 or cmd notin ["run", "reload"]:
     quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
   var s = session(absolutePath(mainNif), build)

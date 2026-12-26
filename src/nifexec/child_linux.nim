@@ -285,5 +285,14 @@ proc redirect*(c: Child; jumps: openArray[(uint64, uint64)]) =
     for i in 0 ..< 4: jmp[i + 1] = byte((disp shr (8 * i)) and 0xFF)
     writeMem c, old, jmp
 
+proc workDir*(c: Child): string =
+  ## Where the program looks for a file with a relative path; empty if it is about to end.
+  ## All threads share it, and the first one may be gone.
+  result = ""
+  var buf = newString(4096)
+  for t in c.threads:
+    let n = readlink(cstring("/proc/" & $t & "/cwd"), cstring(buf), buf.len)
+    if n > 0: return buf.substr(0, n - 1)
+
 proc bindImport*(c: Child; slot: uint64; name: string; known: uint64): bool = false
   ## A static executable has no dynamically linked procs.

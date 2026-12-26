@@ -31,6 +31,8 @@
 ##                         progress works with a value of the old one
 ##   x  vaddr  name  old   write the address of the dynamically linked `name`; it is
 ##                         also at `old` unless that is 0 (macOS)
+##   l  library …  proc    the program will load `proc` from the first of these libraries
+##                         that there is, and end if it cannot
 ##   n  text               worth telling the user, no reason to refuse
 
 import std / [tables, sets, os, strutils, syncio]
@@ -59,6 +61,18 @@ proc collectCasts(n: Cursor; casts: var OrderedTable[string, bool]) =
       if t.kind == Symbol: casts[liveName(symName(t))] = true
     while k.hasMore:
       collectCasts k, casts
+      skip k
+
+proc collectArgs(n: Cursor; res: var seq[string]) =
+  ## The string literals that are passed to a proc.
+  if n.kind != TagLit: return
+  let isCall = n.tagIs("call")
+  var k = n
+  k.into:
+    while k.hasMore:
+      if k.kind == StrLit:
+        if isCall: res.add strVal(k)
+      else: collectArgs k, res
       skip k
 
 proc collectNames(n: Cursor; res: var string) =
@@ -111,7 +125,17 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
             res.enums[name] = values
           elif t.kind == Symbol:
             aliases.incl name
-        elif n.tagIs("proc"): collectCasts n, res.casts
+        elif n.tagIs("proc"):
+          collectCasts n, res.casts
+          let binding = bindingOf(symName(n.childCursor))
+          if binding.len > 0:
+            # made by hexer's `addLateBinding`: the names to try, the pattern they are from,
+            # the name of the proc
+            var strings: seq[string] = @[]
+            collectArgs n, strings
+            if strings.len < 3: quit "nifasm: " & path & ": no library in " & symName(n.childCursor)
+            strings.delete strings.len - 2
+            res.libs[binding] = strings
         elif n.tagIs("const"):
           # hexer's vtables_backend makes two for every class: "vt" has the methods, "dy"
           # the classes it inherits from.
@@ -389,6 +413,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     if not new.classes.hasKey(name): new.classes[name] = v
 
   for name, v in old.started: new.started[name] = v
+  for name, v in old.libs:
+    if not new.libs.hasKey(name): new.libs[name] = v
   for name in old.casts.keys: new.casts[name] = true
 
   new.externs = old.externs
@@ -406,6 +432,11 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     f.writeLine "w\t" & $w.vaddr & "\t" & hex
   for (vaddr, name) in imports:
     f.writeLine "x\t" & $vaddr & "\t" & name & "\t" & $old.externs.getOrDefault(name)
+  for name, v in new.gvars:
+    # What the init proc binds in a program that starts is bound by the first call here.
+    if v.binds.len > 0 and new.libs.hasKey(v.binds) and
+        (not old.gvars.hasKey(name) or old.gvars.getOrQuit(name).binds != v.binds):
+      f.writeLine "l\t" & new.libs.getOrQuit(v.binds).join("\t")
   for j in jumps: f.writeLine "j\t" & $j[0] & "\t" & $j[1] & "\t" & j[2]
   for v in versions: f.writeLine v
   for n in notes: f.writeLine "n\t" & n

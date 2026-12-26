@@ -312,6 +312,7 @@ proc tRecord() =
   s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u", frame: "0:8")
   s.casts["c"] = true
   s.gone["p"] = true
+  s.libs["1xk"] = @["a.so", "b.so", "f"]
   s.types["y"] = "object{}"
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
   s.externs["x"] = 12'u64
@@ -324,7 +325,7 @@ proc tRecord() =
     "the numbers of the record"
   check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
     r.types == s.types and r.enums == s.enums and r.externs == s.externs and
-    r.gone == s.gone, "the tables of the record"
+    r.gone == s.gone and r.libs == s.libs, "the tables of the record"
 
 proc tMoves() =
   # Whether a global can move, without a program: positions are relative to the proc.
@@ -1564,6 +1565,13 @@ when defined(macosx):
     x.expect(program("""echo "v4 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v4 false ", "applied")
     x.expect(program("""echo "v5 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", Bzip)), 0, "v5 true ", Again)
     x.expect(program("""echo "v6 ", about()[5] == ',', " ", n""", named("zlibVersion", Zlib)), 0, "v6 false ", Again)
+    # The call would end the program, so it is found out before.
+    x.expect(program("""echo "v7 ", about()[5] == ',', " ", n""", named("noSuchProc", Zlib)), 3, "v6 false ",
+             "the library `/usr/lib/libz.1.dylib` has no proc `noSuchProc`")
+    x.expect(program("""echo "v8 ", about()[5] == ',', " ", n""", named("zlibVersion", "libnone.dylib")), 3, "v6 false ",
+             "cannot load the library `/usr/lib/libnone.dylib` for the proc `zlibVersion`")
+    x.expect(program("""echo "v9 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", "(libnone|libbz2.1.0).dylib")),
+             0, "v9 true ", Again)
     x.stop
 
 proc tNoLinking() =
