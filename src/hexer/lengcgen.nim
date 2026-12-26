@@ -739,7 +739,8 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
       dest.addParRi()
       let ptrStart = n
       n = sub(n)
-      skipNilAnnotation n
+      if n.hasMore and isNilAnnotation(n): skip n, SkipFull
+      while n.hasMore: takeTree dest, n # importc, header
       takeParRi dest, n, ptrStart
     of CstringT:
       # `(aptr (c 8))`, not `(ptr (c 8))`: a cstring is indexed (`s[i]`, and every
@@ -751,7 +752,8 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
       dest.addParRi()
       let ptrStart = n
       n = sub(n)
-      skipNilAnnotation n
+      if n.hasMore and isNilAnnotation(n): skip n, SkipFull
+      while n.hasMore: takeTree dest, n # importc, header
       takeParRi dest, n, ptrStart
     of StaticT, SinkT, OwnedT, DistinctT:
       n.into:

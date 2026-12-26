@@ -364,7 +364,8 @@ proc atomPointer(c: var GeneratedCode; n: var Cursor; name: string; isConst: boo
     elem = n
     skip n # element type
     while n.hasMore:
-      c.add getPtrQualifier(c, n, isCppRef)
+      if n.pragmaKind notin {ImportcP, ImportcppP, HeaderP}: # see `genSigType`
+        c.add getPtrQualifier(c, n, isCppRef)
       skip n
   if elem.typeKind == FlexarrayT:
     # `ptr (flexarray T)` must use the parenthesised declarator form
@@ -390,6 +391,32 @@ proc atomPointer(c: var GeneratedCode; n: var Cursor; name: string; isConst: boo
       c.add Star
     maybeAddName(c, name, isConst)
 
+func isImportedPointer(t: Cursor): bool =
+  ## `(ptr T (importc …) …)` or `(aptr T (importc …) …)`.
+  result = false
+  if t.typeKind in {PtrT, AptrT}:
+    var attr = t.firstSon
+    skip attr
+    result = attr.hasMore and attr.pragmaKind in {ImportcP, ImportcppP}
+
+proc genSigType(c: var GeneratedCode; n: var Cursor; name = "") =
+  ## A parameter or return type. Only here does an imported pointer
+  ## (`const char*`) go by its C name, for C prototypes to match. Everywhere
+  ## else it is the pointer its Leng type states: Nimony takes the alias and
+  ## its base type for one type, C has no conversion from `const char**` to
+  ## `NC8**`, and a `char` of C may be signed.
+  if isImportedPointer(n):
+    n.into:
+      skip n # element type
+      while n.hasMore:
+        if n.pragmaKind == HeaderP: inclHeader c, n.firstSon.litId
+        else:
+          let cname = c.m.pool.strings[n.firstSon.litId]
+          atom(c, cname, name, false)
+        skip n
+  else:
+    genType c, n, name
+
 proc genProcType(c: var GeneratedCode; n: var Cursor; name = ""; isConst = false) =
   let decl = takeProcType(n)
   var lastCallConv = NoCallConv
@@ -409,7 +436,7 @@ proc genProcType(c: var GeneratedCode; n: var Cursor; name = ""; isConst = false
       c.add "void"
     else:
       var ret = decl.returnType
-      genType c, ret
+      genSigType c, ret
     c.add Comma
     var pragmas = decl.pragmas
     genProcTypePragmas c, pragmas
@@ -420,7 +447,7 @@ proc genProcType(c: var GeneratedCode; n: var Cursor; name = ""; isConst = false
       c.add "void"
     else:
       var ret = decl.returnType
-      genType c, ret
+      genSigType c, ret
     c.add Space
     c.add ParLe
     var pragmas = decl.pragmas
@@ -436,7 +463,7 @@ proc genProcType(c: var GeneratedCode; n: var Cursor; name = ""; isConst = false
       while p.hasMore:
         var param = takeParamDecl(p)
         if i > 0: c.add Comma
-        genType c, param.typ
+        genSigType c, param.typ
         inc i
 
   if i == 0:

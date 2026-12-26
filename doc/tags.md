@@ -118,10 +118,10 @@
 | `(c INTLIT (importc/importcpp STR)? (header STR)?)` | LengType, NimonyType | `char` builtin type |
 | `(bool)` | LengType, NimonyType | `bool` builtin type |
 | `(void)` | LengType, NimonyType | `void` return type |
-| `(ptr T (unchecked)?)`; `(ptr T)` | LengType, NimonyType, NiflerKind | `ptr` type contructor; the `(unchecked)` pragma relaxes nil checking on deref |
+| `(ptr T (unchecked)?)`; `(ptr T (importc/importcpp STR)? (header STR)?)` | LengType, NimonyType, NiflerKind | `ptr` type contructor; the `(unchecked)` pragma relaxes nil checking on deref |
 | `(array T T)` | LengType, NimonyType | `array` type constructor (element type, index type/range) |
 | `(flexarray T)` | LengType | `flexarray` type constructor |
-| `(aptr T TQC*)` | LengType | "pointer to array of" type constructor |
+| `(aptr T TQC* (importc/importcpp STR)? (header STR)?)` | LengType | "pointer to array of" type constructor |
 | `(cdecl)` | CallConv | `cdecl` calling convention |
 | `(stdcall)` | CallConv | `stdcall` calling convention |
 | `(safecall)` | CallConv | `safecall` calling convention |

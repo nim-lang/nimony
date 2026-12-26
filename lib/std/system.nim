@@ -639,20 +639,31 @@ type
 template `^`*(x: int): BackwardsIndex = BackwardsIndex(x)
   ## Builtin `roof`:idx: operator. `a[^x]` is a shortcut for `a[a.len - x]`.
 
-template `[]`*[T](s: seq[T]; i: BackwardsIndex): var T =
-  s[s.len - int(i)]
+func `[]`*[T](s: seq[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  result = s[k]
 
-template `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T =
-  s[s.len - int(i)]
+func `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  result = s[k]
 
-template `[]`*(s: string; i: BackwardsIndex): var char =
-  s[s.len - int(i)]
+func `[]`*(s: string; i: BackwardsIndex): char {.requires: (int(i) <= s.len and int(i) >= 1), alwaysInline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  result = s[k]
 
-template `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: T) =
-  s[s.len - int(i)] = x
+func `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: sink T) {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  s[k] = x
 
-template `[]=`*(s: var string; i: BackwardsIndex; x: char) =
-  s[s.len - int(i)] = x
+func `[]=`*(s: var string; i: BackwardsIndex; x: char) {.requires: (int(i) <= s.len and int(i) >= 1),
+    ensures: s.len == old(s.len), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  s[k] = x
 
 template `..^`*(a, b: untyped): untyped =
   ## A shortcut for `a .. ^b`. Note that `a .. ^b` would be tokenized as

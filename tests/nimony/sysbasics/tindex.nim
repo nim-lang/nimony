@@ -45,3 +45,45 @@ proc backwards() =
   assert oa[1] == 5
 
 backwards()
+
+# `x[^i]` and `x[^i] = v` evaluate `x` once
+type Counted = object
+  calls: int
+  s: seq[int]
+  str: string
+
+proc take(q: var seq[seq[int]]): seq[int] = q.pop()
+proc items(o: var Counted): var seq[int] =
+  inc o.calls
+  result = o.s
+proc text(o: var Counted): var string =
+  inc o.calls
+  result = o.str
+proc triple(calls: var int): array[3, int] =
+  inc calls
+  result = [1, 2, 3]
+
+proc backwardsOnce() =
+  var q = @[@[1], @[2, 3, 4]]
+  assert take(q)[^1] == 4
+  assert q.len == 1
+
+  var o = Counted(calls: 0, s: @[1, 2, 3], str: "abc")
+  o.items()[^1] = 5
+  assert o.calls == 1
+  assert o.s[2] == 5
+
+  o.calls = 0
+  o.text()[^1] = 'z'
+  assert o.calls == 1
+  assert o.str == "abz"
+
+  o.calls = 0
+  assert o.text()[^2] == 'b'
+  assert o.calls == 1
+
+  var calls = 0
+  assert triple(calls)[^3] == 1
+  assert calls == 1
+
+backwardsOnce()
