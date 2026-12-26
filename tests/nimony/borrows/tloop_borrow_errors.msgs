@@ -1,0 +1,4 @@
+tests/nimony/borrows/tloop_borrow_errors.nim(12, 3) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tloop_borrow_errors.nim(21, 5) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tloop_borrow_errors.nim(37, 3) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tloop_borrow_errors.nim(51, 3) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]

@@ -2695,6 +2695,11 @@ pointer — but the proc can invalidate that pointer:
   gotcha(myseq, myseq[0])  # Error: mutable argument aliases with immutable parameter
   ```
 
+Two `var T` results of the same routine for the same container are taken as
+elements next to each other, so `swap(s[i], s[j])` is fine. A routine that may
+return a node of a tree as well as a node below it breaks this assumption; that
+is not detected.
+
 Disjoint fields of the same object are fine:
 
   ```nim
@@ -2759,6 +2764,16 @@ conversion of it. A call whose result is a view or holds one borrows its
 A first argument that is a `ptr`, `ref`, `pointer` or `cstring` is not
 borrowed: the view refers to what it points to, which the pointer variable
 does not own.
+
+A view of a location behind a `ref` or `ptr` borrows its path like any other:
+
+  ```nim
+  let v = toOpenArray(n.names)  # borrows 'n.names', `n` is a `ref`
+  n.names.add "x"               # Error: 'n' is borrowed and cannot be mutated
+  ```
+
+A mutation under a different path, through another `ref` to the same object, is
+not detected.
 
 ### `establishesBorrow` pragma
 

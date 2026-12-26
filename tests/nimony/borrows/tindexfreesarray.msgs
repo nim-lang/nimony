@@ -1,0 +1,3 @@
+tests/nimony/borrows/tindexfreesarray.nim(27, 23) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tindexfreesarray.nim(31, 14) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/tindexfreesarray.nim(35, 33) Error: 'g' is borrowed and cannot be mutated [pass --verbose for the Final IR]
