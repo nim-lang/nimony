@@ -605,60 +605,91 @@ proc writtenRoot(c: var FirContext; n: Cursor): SymId =
 func isSelector(n: Cursor): bool {.inline.} =
   n.isTagLit and n.exprKind in {DotX, DdotX, TupatX, ArratX, AtX, PatX}
 
-proc nextSelector(c: var FirContext; n: Cursor; follow: bool): Cursor =
-  ## The outermost field or index selection of the location `n`, or its root
-  ## when there is none.
-  result = n
+proc locSteps(c: var FirContext; n: Cursor; follow: bool): seq[Cursor] =
+  ## The selections and the calls on the way from the location `n` to its root,
+  ## in this order.
+  result = @[]
+  var r = n
   var guard = 0
-  while not isSelector(result) and guard < 64:
-    let inner = locInner(c, result, follow)
+  while guard < 64:
+    let inner = locInner(c, r, follow)
     if cursorIsNil(inner): break
-    result = inner
+    if isSelector(r) or r.exprKind in CallKinds: result.add r
+    r = inner
     inc guard
 
-proc selectorDepth(c: var FirContext; n: Cursor; follow: bool): int =
-  result = 0
-  var r = nextSelector(c, n, follow)
-  while isSelector(r):
-    inc result
-    r = nextSelector(c, r.childCursor, follow)
+proc typeBody(c: var FirContext; typ: Cursor; t: var Cursor): bool
 
-proc selectorsDisjoint(a, b: Cursor): bool =
-  ## Do the two selections of one value certainly pick different parts?
+proc endsBranchOf(c: var FirContext; objType: Cursor; tag, field: SymId): bool =
+  ## Is `tag` the discriminator of a `case` section that holds `field`? A
+  ## store to it ends the branch, and the storage of `field` with it.
+  var t = default(Cursor)
+  if not typeBody(c, objType, t): return false
+  if t.typeKind in {PtrT, RefT, MutT, OutT, LentT, SinkT, OwnedT}:
+    return endsBranchOf(c, t.childCursor, tag, field)
+  if t.typeKind != ObjectT: return false
+  var f = sub(t)
+  let parent = f
+  skip f
+  var iter = initObjFieldIter()
+  while nextField(iter, f):
+    if f.childCursor.symId == field:
+      for s in iter.scopes:
+        if s.substructureKind == CaseU and s.childCursor.childCursor.symId == tag: return true
+      return false
+    skip f
+  result = not parent.isDotToken and endsBranchOf(c, parent, tag, field)
+
+proc selectorsDisjoint(c: var FirContext; a, b: Cursor): bool =
+  ## Does a write to the selection `a` certainly leave the selection `b` of
+  ## the same value alone?
   var x = a.childCursor
   var y = b.childCursor
   skip x # the value selected from
   skip y
   if a.exprKind in {DotX, DdotX} and b.exprKind in {DotX, DdotX}:
-    result = x.isSymbol and y.isSymbol and x.symId != y.symId
+    result = x.isSymbol and y.isSymbol and x.symId != y.symId and
+      not endsBranchOf(c, getType(c.typeCache, a.childCursor), x.symId, y.symId)
   elif a.exprKind notin {DotX, DdotX} and b.exprKind notin {DotX, DdotX}:
     result = x.isIntLit and y.isIntLit and x.intVal != y.intVal
   else:
     result = false
 
+proc sameArgs(a, b: Cursor): bool =
+  ## Do two steps agree in all but the location they start from, as written?
+  var x = a.childCursor
+  var y = b.childCursor
+  if not isSelector(a):
+    skip x # fn
+    skip y
+  skip x
+  skip y
+  while x.hasMore and y.hasMore and sameTrees(x, y):
+    skip x
+    skip y
+  result = not x.hasMore and not y.hasMore
+
 proc overlaps(c: var FirContext; a: Cursor; followA: bool;
-              b: Cursor; followB: bool): bool =
+              b: Cursor; followB: bool; siblings = false): bool =
   ## Can the locations `a` and `b` share storage? Rooted at the same variable,
-  ## one lies within the other unless a field or index selection on the way
+  ## one lies within the other unless the first step from the root that differs
   ## tells them apart: `a.b` and `a.c` do not overlap, `s[0]` and `s[1]` do not
-  ## either, `s[i]` and `s[j]` may.
+  ## either, `s[i]` and `s[j]` may. What a routine returned may lie anywhere in
+  ## its argument. `siblings`: two elements whose indexes are written differently
+  ## are taken for separate ones, so `swap(s[i], s[j])` is fine.
   let ra = locRootSym(c, a, followA)
   if ra == NoSymId or ra != locRootSym(c, b, followB): return false
-  var x = nextSelector(c, a, followA)
-  var y = nextSelector(c, b, followB)
-  var dx = selectorDepth(c, x, followA)
-  var dy = selectorDepth(c, y, followB)
-  while dx > dy:
-    x = nextSelector(c, x.childCursor, followA)
-    dec dx
-  while dy > dx:
-    y = nextSelector(c, y.childCursor, followB)
-    dec dy
+  let xs = locSteps(c, a, followA)
+  let ys = locSteps(c, b, followB)
+  for i in 1 .. min(xs.len, ys.len):
+    let x = xs[xs.len - i]
+    let y = ys[ys.len - i]
+    if isSelector(x) != isSelector(y) or
+        not isSelector(x) and not sameTrees(x.childCursor, y.childCursor):
+      return true
+    if isSelector(x) and selectorsDisjoint(c, x, y) or siblings and not sameArgs(x, y):
+      return false
   result = true
-  while isSelector(x) and isSelector(y):
-    if selectorsDisjoint(x, y): return false
-    x = nextSelector(c, x.childCursor, followA)
-    y = nextSelector(c, y.childCursor, followB)
 
 proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
   ## Is the location `n` read through a hoisted call's temp? Sinking it copies.
@@ -4531,7 +4562,8 @@ type
   ArgMode = enum
     amByValue       ## a copy: it cannot alias anything the callee mutates
     amByPointer     ## immutable, but the callee reads it through a pointer
-    amForwardedMut  ## a `var` parameter passed on to a `var`/`out` formal
+    amForwardedMut  ## a `var` parameter or a `var T` result passed on to a
+                    ## `var`/`out` formal
 
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   ## `modes[i]` is how argument `i` is passed. A forwarded `var` parameter is
@@ -4563,16 +4595,17 @@ proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
 
     skip n
     inc i
-  # Check aliasing: a mutable argument must not overlap with any other argument:
+  # Check aliasing: a mutable argument must not overlap with any other argument.
+  # Only a `var T` result is a symbol with steps behind it: it may be a sibling.
   for i in 0 ..< muts.len:
     for j in 0 ..< imms.len:
-      if overlaps(c, muts[i], true, imms[j], false):
+      if overlaps(c, muts[i], true, imms[j], false, siblings = muts[i].isSymbol):
         buildErr c, muts[i].info, "mutable argument aliases with immutable parameter"
         break
   # Mutable argument must not overlap with any other mutable argument:
   for i in 0 ..< muts.len:
     for j in 0 ..< muts.len:
-      if i != j and overlaps(c, muts[i], true, muts[j], true):
+      if i != j and overlaps(c, muts[i], true, muts[j], true, siblings = muts[i].isSymbol):
         buildErr c, muts[i].info, "mutable argument aliases with mutable parameter"
         break
 
@@ -4761,11 +4794,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
         let tracked = borrowMode(c, n).isTracked
         if tracked:
           checkBorrowConflict(c, n, n.info)
-        # ... and against the other arguments of this call. Only a forwarded
-        # parameter: an inline temp holding a `var T` call result (`s[i]`)
-        # was never judged as a location for a local either.
-        if n.kind == Symbol and
-            isParamLike(getLocalInfo(c.typeCache, n.symId).kind) and tracked:
+          # ... and against the other arguments of this call.
           needsBorrowCheck = true
           modes[modes.len-1] = amForwardedMut
       if root != NoSymId and isVarOpenArray(c, param.typ) and
@@ -5194,7 +5223,7 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
     var mutated: seq[Cursor] = @[]
     collectMutatedArgs(c, value, mutated)
     for m in mutated:
-      if overlaps(c, dest, true, m, true):
+      if overlaps(c, m, true, dest, true):
         buildErr c, dest.info, "the right-hand side may mutate '" & asNimCode(locRootSym(c, m)) &
           "', which the destination's address was taken from; " &
           "assign the right-hand side to a temporary first"
@@ -6013,6 +6042,13 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   ## rounds, which multiplies in the worst case; a re-analysis happens only
   ## for a step nothing bounds, which is rare.
   ##
+  ## **Borrows** are the other thing only the traversal can tell. What the body
+  ## leaves borrowed is borrowed at the head of the next iteration, thus also
+  ## where the guard leaves the loop: `while i < n: v = toOpenArray(s); inc i`
+  ## ends with `v` borrowing `s`. If the back-edge holds a borrow that the head
+  ## did not, the body is analysed again with it. A round adds at least one of
+  ## the borrows that the body writes down, so this ends, too.
+  ##
   ## Only an assumption some fact kept across the back-edge rests on is made
   ## at all (`factsMention`): without such a fact, the monotonicity of the
   ## location changes nothing and its step need not be judged.
@@ -6039,7 +6075,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   c.brokenSteps = initHashSet[VarId]()
   var demoted = initHashSet[VarId]()
   var added: seq[VarId] = @[]   # this loop's own `assumedSteps`, undone after
-  var cp = base
+  var headBorrows: seq[BorrowInfo] = @[] # what earlier rounds left borrowed
   while true:
     # Before the checkpoint, not after: the rollback below restores the state
     # the checkpoint captured, so an invalidation made after it would be undone
@@ -6063,7 +6099,8 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
             factsMention(c, v):
           added.add v
     for v in added: c.assumedSteps.incl v
-    cp = c.p.flow.checkpoint()
+    c.p.flow.inclBorrows headBorrows
+    let cp = c.p.flow.checkpoint()
     traverseStmt c, n, call        # the body `(stmts ...)`; ends by leaving
     for v in added: c.assumedSteps.excl v
     var broken = false
@@ -6072,8 +6109,19 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
         demoted.incl v
         broken = true
     added.setLen 0
-    if not broken: break
-    # A step an assumption rests on may wrap: undo the round, try again.
+    # The body never falls through; reset the working state to the loop's head.
+    # A following `(lab loopExit)` joins the states its exits jumped with like
+    # any other label: the body was analysed only under the facts no iteration
+    # can break (`restrictFactsToLoopInvariants`), so what holds where a `break`
+    # or the guard jumps out holds on *every* iteration's exit, the guard's
+    # negation included.
+    let backEdge = backEdgeBorrows(c.p.tr)
+    c.p.flow.rollbackTo cp
+    let late = c.p.flow.notHeld(backEdge)
+    if not broken and late.len == 0: break
+    # A step an assumption rests on may wrap, or the head holds more borrows:
+    # undo the round, try again.
+    for b in late: headBorrows.add b
     c.brokenSteps.clear()
     c.errors.shrink errMark
     revokeProofs(c, proofMark)
@@ -6088,20 +6136,7 @@ proc analyseLoopBody(c: var FirContext; n: var Cursor; iterBarrier = false;
   dec c.loopDepth
   # Outside every loop no assumption can be taken back any more.
   if c.assumedSteps.len == 0: c.proofLog.setLen proofMark
-  let backEdge = backEdgeBorrows(c.p.tr)
   dropContinue(c.p.tr)       # the loop header consumes the back-edge
-  # The body never falls through; reset the working state to the loop's head.
-  # A following `(lab loopExit)` joins the states its exits jumped with like
-  # any other label: the body was analysed only under the facts no iteration
-  # can break (`restrictFactsToLoopInvariants`), so what holds where a `break`
-  # or the guard jumps out holds on *every* iteration's exit, the guard's
-  # negation included.
-  c.p.flow.rollbackTo cp
-  # Borrows are the exception to the pre-loop base: what the body leaves
-  # borrowed stays borrowed when the loop stops (see `backEdgeBorrows`).
-  # Borrows of the body's own locals are not among them, their `kill`
-  # ends them before the back-edge.
-  c.p.flow.inclBorrows backEdge
 
 proc traverseLoop(c: var FirContext; n: var Cursor) =
   ## `(loop body)` — infinite; the body ends in `(continue .)` and exits
