@@ -9,9 +9,10 @@
 ## writes go through `/proc/PID/mem`, which reaches pages the child itself may only
 ## execute. `child_macos` offers the same procs.
 
-import std / [sets, tables, os, posix, strutils, dynlib, syncio]
+import std / [tables, os, posix, strutils, dynlib, syncio]
 import "../nifasm/core" / livestate
 import "../nifasm/image" / framewalk
+import tracedthreads
 
 type
   UserRegs {.importc: "struct user_regs_struct", header: "<sys/user.h>".} = object
@@ -48,10 +49,8 @@ type
     exitCode*: int            ## once it has ended
     pid: Pid
     mem: cint                 ## `/proc/PID/mem`
-    threads: HashSet[Pid]     ## the ones that have reported in
+    threads: Table[Pid, TracedThread] ## the ones that have reported in
     stopping: bool            ## a stopped thread is to stay so
-    stopped: Table[Pid, cint] ## with the signal that stopped it, to go on with; 0 is none
-    due: HashSet[Pid]         ## a SIGSTOP of ours has not been reported yet
     helper*: Pid              ## the build command, while there is one
     helperExit*: int
 
@@ -106,7 +105,7 @@ proc start*(exe: string; args: seq[string]): Child =
     if ptrace(PTRACE_TRACEME, 0, 0, 0) != -1: discard execv(cstring(exe), argv)
     exitnow 127
   deallocCStringArray argv
-  result = Child(pid: pid, mem: -1, threads: toHashSet([pid]))
+  result = Child(pid: pid, mem: -1, threads: toTable({pid: TracedThread(known: true)}))
   discard waitStop(result, "starting " & exe)            # the exec itself
   check ptrace(PTRACE_SETOPTIONS, pid, 0, PTRACE_O_EXITKILL or PTRACE_O_TRACECLONE), "PTRACE_SETOPTIONS"
   result.mem = open(cstring("/proc/" & $pid & "/mem"), O_RDWR or O_CLOEXEC)
@@ -125,27 +124,14 @@ proc serve*(c: var Child): bool =
   result = true
   if WIFSTOPPED(status):
     let sig = WSTOPSIG(status)
-    let isEvent = (status shr 16) != 0             # it has started a thread
-    var deliver = 0.cint
-    if not c.threads.containsOrIncl(pid):
-      # A new thread is born stopped.
-      if c.stopping:
-        c.stopped[pid] = 0
-        return
-    elif isEvent: discard
-    elif sig == SIGSTOP and pid in c.due:
-      # Late, if a signal of the program had stopped the thread already.
-      c.due.excl pid
-      if c.stopping:
-        c.stopped[pid] = 0
-        return
-    elif c.stopping:
-      # It stays where it is: going on with the signal is the only way to pass on
-      # who sent it and the value that came with it.
-      c.stopped[pid] = sig
-      return
-    else: deliver = sig                            # the program's own business
-    check ptrace(PTRACE_CONT, pid, 0, clong(deliver)), "PTRACE_CONT"
+    let what =
+      if (status shr 16) != 0: hasStarted          # PTRACE_EVENT_CLONE
+      elif sig == SIGSTOP: gotStop
+      else: gotSignal
+    case reported(c.threads.mgetOrPut(pid, TracedThread()), what, sig, c.stopping)
+    of stay: discard
+    of goOn: check ptrace(PTRACE_CONT, pid, 0, 0), "PTRACE_CONT"
+    of goOnWithSignal: check ptrace(PTRACE_CONT, pid, 0, clong(sig)), "PTRACE_CONT"
   else:
     let code = if WIFEXITED(status): int(WEXITSTATUS(status)) else: 128 + int(WTERMSIG(status))
     if pid == c.helper:
@@ -157,8 +143,7 @@ proc serve*(c: var Child): bool =
       c.ended = true
       c.exitCode = code
     else:
-      c.threads.excl pid
-      c.due.excl pid
+      c.threads.del pid
 
 proc liveThreads(c: Child): seq[Pid] =
   ## Without the ones that have ended and only wait for the rest of the process.
@@ -173,28 +158,32 @@ proc liveThreads(c: Child): seq[Pid] =
 
 proc stopAll*(c: var Child) =
   c.stopping = true
-  c.stopped.clear
   # One that has not reported in yet is stopped already, or about to be born so.
-  for t in c.threads:
-    if not c.due.containsOrIncl(t): discard tgkill(c.pid, t, SIGSTOP)
+  for pid, t in mpairs(c.threads):
+    if needsStop(t): discard tgkill(c.pid, pid, SIGSTOP)
   while true:
     while not c.ended and serve(c): discard
     if c.ended: return
     var all = true
     for t in liveThreads(c):
-      if t notin c.stopped: all = false
+      if not c.threads.getOrDefault(t).stopped: all = false
     if all: break
     sleep 0
 
 proc resumeAll*(c: var Child) =
   c.stopping = false
-  for t, sig in c.stopped: check ptrace(PTRACE_CONT, t, 0, clong(sig)), "PTRACE_CONT"
+  for pid, t in mpairs(c.threads):
+    if t.stopped: check ptrace(PTRACE_CONT, pid, 0, clong(resume(t))), "PTRACE_CONT"
+
+iterator stoppedThreads(c: Child): Pid =
+  for pid, t in c.threads:
+    if t.stopped: yield pid
 
 proc procFile(c: Child; name: string): string =
   ## Of the stopped program. It is asked for by way of a thread that is there:
   ## once the first one has ended, `/proc/PID` shows no memory any more.
   result = "/proc/" & $c.pid & "/" & name
-  for t in keys(c.stopped): return "/proc/" & $t & "/" & name
+  for t in stoppedThreads(c): return "/proc/" & $t & "/" & name
 
 proc stacks*(c: Child): seq[StoppedStack] =
   ## Of the stopped threads.
@@ -203,7 +192,7 @@ proc stacks*(c: Child): seq[StoppedStack] =
     let r = line.split(' ', 1)[0].split('-')
     maps.add (uint64(parseHexInt(r[0])), uint64(parseHexInt(r[1])))
   result = @[]
-  for t in keys(c.stopped):
+  for t in stoppedThreads(c):
     var regs = default(UserRegs)
     check ptraceRegs(PTRACE_GETREGS, t, 0, regs), "PTRACE_GETREGS"
     var s = StoppedStack(pc: uint64(regs.rip))
@@ -224,7 +213,7 @@ proc stacks*(c: Child): seq[StoppedStack] =
 
 proc registers*(c: Child): seq[uint64] =
   result = @[]
-  for t in keys(c.stopped):
+  for t in stoppedThreads(c):
     var r = default(UserRegs)
     check ptraceRegs(PTRACE_GETREGS, t, 0, r), "PTRACE_GETREGS"
     for x in [r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12,
@@ -248,7 +237,7 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] =
   ## on), what is below the end of the first stack and what was never used. Nothing
   ## at all stands for a part that cannot be read.
   var regs = default(UserRegs)                     # all 0 when the first thread has ended
-  if c.stopped.hasKey(c.pid): check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
+  if c.threads.getOrDefault(c.pid).stopped: check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
   for line in lines(procFile(c, "maps")):
     let f = line.splitWhitespace
     if f[1].startsWith("rw"):
@@ -290,7 +279,7 @@ proc workDir*(c: Child): string =
   ## All threads share it, and the first one may be gone.
   result = ""
   var buf = newString(4096)
-  for t in c.threads:
+  for t in keys(c.threads):
     let n = readlink(cstring("/proc/" & $t & "/cwd"), cstring(buf), buf.len)
     if n > 0: return buf.substr(0, n - 1)
 
