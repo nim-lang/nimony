@@ -138,7 +138,9 @@ proc isLeafLit*(n: Cursor): bool {.inline.} =
 proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   ## `(haddr L)` / `(addr L)` over a *stable spine*: a projection chain whose
   ## address is computed from slot values alone — symbols, field offsets,
-  ## constant or symbol indices, a `deref`/`pat` step through a pointer symbol.
+  ## constant or symbol indices, a `deref`/`pat` step through a pointer held in
+  ## a slot. A `deref`/`pat` whose *value* is needed (the pointer of an outer
+  ## step, as in `addr p.next[]`, or an index) loads memory and is refused.
   ## Evaluating such an expression reads no memory beyond the named slots in
   ## `deps`, so the address stays valid exactly as long as none of `deps` is
   ## assigned — the invalidation copyprop already tracks. This is the compound
@@ -146,9 +148,10 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   ## splices as `(var :p (ptr T) (haddr (dot (deref st) tags)))` and the temp
   ## must be propagated here for the rewriter's `deref_addr` rule to fold it.
   if c.kind != TagLit or c.exprKind notin AddrKinds: return false
-  proc spine(n: var Cursor; deps: var seq[SymId]): bool =
-    ## Consume exactly one value node; false on any shape whose evaluation
-    ## could read memory or have effects.
+  proc spine(n: var Cursor; deps: var seq[SymId]; loaded: bool): bool =
+    ## Consume exactly one node; false on any shape whose evaluation could read
+    ## memory beyond a named slot or have effects. `loaded`: the node's value is
+    ## read, not only its address.
     case n.kind
     of Symbol:
       deps.add symId(n)
@@ -162,29 +165,33 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
       of DotC:
         result = true
         n.into:
-          if n.hasMore: result = spine(n, deps)   # base
+          if n.hasMore: result = spine(n, deps, loaded)   # base
           while n.hasMore: skip n                 # field selector, inheritance
       of DerefC:
         result = false
         n.into:
-          if n.hasMore: result = spine(n, deps)   # pointer value: a slot read
+          if n.hasMore: result = spine(n, deps, true)   # the pointer value
           while n.hasMore:
             skip n
             result = false
+        if loaded: result = false
       of AtC, PatC:
+        let isPat = n.exprKind == PatC
         result = false
         n.into:
-          if n.hasMore: result = spine(n, deps)   # base
+          if n.hasMore:                           # base: an array or a pointer
+            result = spine(n, deps, loaded or isPat)
           if n.hasMore:                           # index is a value too
-            if not spine(n, deps): result = false
+            if not spine(n, deps, true): result = false
           while n.hasMore:
             skip n
             result = false
+        if isPat and loaded: result = false
       of ConvC, CastC:
         result = false
         n.into:
           if n.hasMore: skip n                    # the type
-          if n.hasMore: result = spine(n, deps)
+          if n.hasMore: result = spine(n, deps, loaded)
           while n.hasMore:
             skip n
             result = false
@@ -195,7 +202,7 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
         n.into:
           if n.hasMore: skip n                    # the type
           while n.hasMore:
-            if not spine(n, deps): result = false
+            if not spine(n, deps, true): result = false
       else:
         skip n
         result = false
@@ -203,7 +210,7 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
       inc n
       result = false
   var op = child0(c)
-  result = spine(op, deps)
+  result = spine(op, deps, false)
 
 proc isPureValueExpr(c: Cursor): bool =
   ## True for an expression whose evaluation has no effect and cannot fault:
