@@ -126,7 +126,8 @@ proc onStack*(c: var Checker; words: seq[uint64]): string =
     let i = find(c, w)
     if i >= 0:
       let last = waiting(c, i, w)
-      if last >= 0 and (last != i or c.code[i].passive.len > 0): result = whenResumed(c, last)
+      if last >= 0: result = whenResumed(c, last)
+      elif w == c.code[i].start: discard "whoever calls it or is about to start it gets the new version"
       else:
         let (user, what) = sees(c, i, int(w - c.code[i].start))
         if what.len > 0:

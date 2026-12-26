@@ -322,7 +322,7 @@ proc tMoves() =
   # calls: to the newest version, unless there is none
   proc calls(code: varargs[OldCode]): string =
     var k = checker(code)
-    onStack(k, @[1000'u64])
+    onStack(k, @[1001'u64])
   let f = code(1000, "f", "|10:f 20:h 30:k")
   check calls(f, code(1200, "h", "|0:g")) == "`h` " & inUse & "`g`", "a callee"
   check calls(f, code(1200, "h", "|5:f"), code(1400, "k", "|0:g")) != "", "the second callee"
@@ -334,7 +334,7 @@ proc tMoves() =
   check calls(f, code(800, "h", "|0:g")) != "", "a callee at the lowest address"
   block:
     var last = initChecker(@[f, code(1200, "h", "|0:g")], @[Move(old: 5000, size: 16, name: "g")], @[])
-    check onStack(last, @[1000'u64]) != "", "a callee at the highest address"
+    check onStack(last, @[1001'u64]) != "", "a callee at the highest address"
 
   # pointers
   const held = "a proc that is being executed holds a pointer to "
@@ -348,6 +348,10 @@ proc tMoves() =
   const old = "`f` can still be called in its old version, which "
   check inMemory(k, [1000'u64]) == old & "uses `g`", "a closure"
   check inMemory(k, [999'u64, 1001, 1200]) == "", "no closure of the old version"
+  # on the stack it is the same as long as it does not run
+  check onStack(k, @[1000'u64]) == old & "uses `g`", "a proc as a value"
+  check onStack(k, @[1200'u64]) == "", "a proc with a new version as a value"
+  check onStack(k, @[1201'u64]) == "`h` " & inUse & "`g`", "a proc with a new version that runs"
   k = checker(f, code(1200, "h", "|0:g"))
   check inMemory(k, [1000'u64]) == old & "gets to `h`, which uses `g`", "a closure and a callee"
 
@@ -926,6 +930,18 @@ proc deep() {.noinline.} =
 """, "type State = object\n" & fields.indent(2) & "\n")
   let x = start("deadstack", src("v1", "a: int"))
   x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
+  x.stop
+
+proc tProcValue() =
+  # `main` has the address of `step` in a variable all the time. That does not mean that it runs.
+  proc src(v, fields: string): string =
+    program("echo \"" & v & " \", state.a, \" \", n", "var state = State(a: 3)\nproc other() {.noinline.} = discard\n",
+            "type State = object\n" & fields.indent(2) & "\n", main = "f()").
+      replace("proc main() =\n", "proc main() =\n  var f = step\n  if n < 0: f = other\n")
+  let x = start("procvalue", src("v1", "a: int"))
+  let (_, a) = x.reload(src("v2", "a: int"))
+  check "changed: step.0." in a and "NOT in effect" notin a, a
+  x.expect(src("v3", "b: int\na: int"), 0, "v3 3 ", "keeps its value")
   x.stop
 
 proc tInitRegister() =
@@ -1522,6 +1538,7 @@ tFarPointers()
 tUnreadable()
 tSelfPointer()
 tDeadStack()
+tProcValue()
 tInitRegister()
 tCalledTwice()
 tEnums()

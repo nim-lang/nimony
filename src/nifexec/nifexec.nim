@@ -71,15 +71,14 @@ proc stillRunning(c: Child; s: Session): seq[string] =
   ## returns goes on as it was; the user has to hear about that instead of a
   ## plain "applied". Every word of a stack that points into old code counts as a
   ## return address: a stale one can cause a needless note, never hide a needed
-  ## one. The start of a state is a suspended call on its way through the scheduler
-  ## instead, and nifasm has a note about those.
+  ## one. The start of a proc is something else: its value, or a suspended call on
+  ## its way through the scheduler, and nifasm has a note about those.
   result = @[]
   let words = codeAddresses(c)
   for o in s.old:
     if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result:
-      let first = if o.passive.len > 0: o.start + 1 else: o.start
       for w in words:
-        if w >= first and w < o.stop:
+        if w > o.start and w < o.stop:
           result.add shown(o)
           break
 
