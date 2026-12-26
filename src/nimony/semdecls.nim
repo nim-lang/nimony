@@ -1464,6 +1464,14 @@ func needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
     {ImportcP, ImportcppP, ImportjsP, ErrorP, BorrowP, PluginP,
      IntrinsicP, InstructionP} * crucial.flags == {}
 
+func hasForeignBody(kind: SymKind; crucial: CrucialPragma): bool =
+  ## Is the routine implemented by foreign code, whatever is written as its
+  ## body? The back ends declare it only and refuse a body, except for an
+  ## `.inline` one.
+  kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY} and
+    {ImportcP, ImportcppP, ImportjsP} * crucial.flags != {} and
+    InlineP notin crucial.flags
+
 proc registerForwardDecl(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
                          symId: SymId; kind: SymKind; crucial: CrucialPragma) =
   ## A routine without a body that needs one is a forward declaration. Its
@@ -1903,7 +1911,12 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # a bodyless template is only valid as a custom pragma, a plugin's entry or a borrow
       lacksBody = it.n.isDotToken and (kind == MacroY or
         kind == TemplateY and crucial.flags * {PragmaP, PluginP, BorrowP} == {})
-      if not it.n.isDotToken:
+      if not it.n.isDotToken and pass != checkConceptProc and hasForeignBody(kind, crucial):
+        # A doc comment, `runnableExamples` or a fallback: Nim drops it too.
+        dest.addDotToken()
+        skip it.n
+        c.closeScope() # close parameter scope
+      elif not it.n.isDotToken:
         var list = createTokenBuf(0)
         let body = it.n
         it.n = bodyAsList(body, list)
