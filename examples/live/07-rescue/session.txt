@@ -1,0 +1,33 @@
+# A search that never ends. Stop it, look where it is, repair it, and go on from
+# there: what it has found so far is not lost.
+nim> import std/syncio
+nim> var left = 0.0
+nim> var right = 1000.0
+nim> var steps = 0
+nim> proc search() =
+...>   echo "searching for the square root of 2000"
+...>   flushFile stdout
+...>   while right - left > 0.0:
+...>     let mid = (left + right) / 2.0
+...>     if mid * mid < 2000.0: left = mid
+...>     else: right = mid
+...>     steps += 1
+...>
+nim> search()
+> searching
+^C
+> interrupted
+nim> right - left < 0.001
+> true
+nim> steps > 100
+> true
+# two neighbours have nothing between them, so the difference never becomes 0
+nim> proc search() =
+...>   while right - left > 0.000001:
+...>     let mid = (left + right) / 2.0
+...>     if mid * mid < 2000.0: left = mid
+...>     else: right = mid
+...>
+nim> search()
+nim> int(left * 1000.0)
+> 44721

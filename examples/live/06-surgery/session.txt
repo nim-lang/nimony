@@ -1,0 +1,31 @@
+# Give the parts of a living data structure a new field. Two parts point to each
+# other and a list points to one of them: after it, they still do.
+nim> type Part = ref object
+...>   name: string
+...>   next: nil Part
+...>
+nim> var heart = Part(name: "heart", next: nil)
+nim> var lung = Part(name: "lung", next: heart)
+nim> heart.next = lung
+nim> var ill = @[lung]
+nim> type Part = ref object
+...>   name: string
+...>   beats: int
+...>   next: nil Part
+...>
+nim> heart.beats = 60
+nim> heart.beats + lung.beats
+> 60
+nim> lung.next == heart
+> true
+nim> ill[0] == lung
+> true
+nim> heart.next == lung
+> true
+# a `let` cannot be changed, but declared again, with the old value if you like
+nim> let (first, second) = (heart.name, lung.name)
+nim> first = "liver"
+> Error: invalid reassignment to `let`
+nim> let first = first & " and " & second
+nim> first
+> heart and lung

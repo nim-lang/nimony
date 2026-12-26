@@ -1,0 +1,16 @@
+step1
+> alto sings verse 1, bass verse 0
+step2
+# the new voice joins, the old one goes on
+> alto sings verse 1, bass verse 1
+step3
+# only the old one changes
+soon in effect: `singAlto.0.
+> alto sings verse 2, bass verse 1
+step4
+# only the new one changes
+soon in effect: `singBass.0.
+> alto sings verse 2, bass verse 2
+step5
+# the new one is ready, so the old one leaves
+> alto sings verse 0, bass verse 3

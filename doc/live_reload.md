@@ -120,7 +120,10 @@ The program is stopped while its memory is read, which takes longer the more it 
   So keep what comes before a loop that never returns small. `--noLinking` makes a proc with a
   loop save all registers at its start, or a change in the loop that needs one more would
   change the code before it. Files that an earlier build without it left in `nimcache` are not made
-  again, so do the first build with `-f` then. A proc that was inlined
+  again, so do the first build with `-f` then. A loop that does
+  nothing but call a proc for each round gets every change of that proc.
+  To keep an old version on purpose, leave it in the source and give the new one another name.
+  Both can be changed from then on, see `examples/live/03-voices`. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That
@@ -128,6 +131,8 @@ The program is stopped while its memory is read, which takes longer the more it 
   that such a call uses cannot change as long as its address is found in memory, and
   that can be long after it has finished, as memory that is out of use is searched,
   too. Give the changed type a new name instead: then the old calls keep the old type.
+  A loop in such a call stays in the old version, too. It gets the changes if it calls another
+  `.passive` proc for each round.
 - There are 4 KB for new thread-local variables. On Linux an initial value other
   than zero is only seen by the main thread, as in any native program; on macOS a
   new one always starts zeroed, and `reload` says so if that matters.

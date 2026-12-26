@@ -1996,6 +1996,73 @@ proc hold(p {.register: "rdi".}: pointer) {.assembler, naked.} =
     x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
     x.stop
 
+proc replExample(dir: string) =
+  ## `nim>` and `...>`: what is entered. `>`: how the next line of the answer starts. `^C`: Ctrl-C.
+  let p = startProcess(bin("nifexec"), args = ["repl"], options = {poStdErrToStdOut})
+  for line in lines(dir / "session.txt"):
+    if line.startsWith("nim>") or line.startsWith("...>"):
+      p.inputStream.write line.substr(5) & "\n"
+      p.inputStream.flush
+    elif line == "^C":
+      discard kill(Pid(p.processID), SIGINT)
+    elif line.startsWith("> "):
+      var got = ""
+      discard p.outputStream.readLine(got)
+      check got.startsWith(line.substr(2)), "expected: " & line.substr(2) & "\ngot: " & got
+  p.inputStream.write ":quit\n"
+  p.inputStream.flush
+  let rest = p.outputStream.readAll
+  check rest.len == 0, "more than was expected: " & rest
+  check p.waitForExit == 0, "exit code of the REPL"
+  p.close
+
+proc reloadExample(dir: string) =
+  ## `step2 1`: a reload with this exit code, 0 if there is none. `>`: how a line starts that the
+  ## program prints from then on. Everything else is in the answer of the reload.
+  var x = Live()
+  var answer = ""
+  var at = 0                    # the first line of the output that was not looked at
+  for line in lines(dir / "session.txt"):
+    if line.startsWith("step"):
+      let words = line.splitWhitespace
+      let src = readFile(dir / words[0] & ".nim")
+      let want = if words.len > 1: parseInt(words[1]) else: 0
+      if x.p == nil:
+        x = start("example-" & dir.extractFilename, src, "--opt:none", 
+                  " -- " & bin("nifexec") & " " & quoteShell(getCurrentDir() / "nimcache" / "live" / "example-" & dir.extractFilename / "prog.nim"))
+      elif x.p.peekExitCode != -1: break
+      else:
+        at = x.output.len
+        let (code, a) = x.reload(src)
+        answer = a
+        check code == want, words[0] & ": exit code " & $code & "\n" & a
+        if want != 0: at = x.output.len
+    elif line.startsWith("> "):
+      var found = false
+      for _ in 0 ..< 1000:
+        let now = x.output
+        while at < now.len and not found:
+          found = now[at].startsWith(line.substr(2))
+          inc at
+        if found or x.p.peekExitCode != -1: break
+        sleep 5
+      check found, "no line that starts with: " & line.substr(2) & "\ngot: " & x.output[^1]
+    elif line.len > 0 and line[0] != '#':
+      check line in answer, "expected in the answer: " & line & "\ngot: " & answer
+  check x.p.peekExitCode == -1, "the program ended by itself: " & readFile(x.dir / "err.txt")
+  x.p.terminate
+  discard x.p.waitForExit
+  x.p.close
+
+proc tExamples() =
+  var found = 0
+  for dir in walkDirs("examples" / "live" / "*"):
+    testName = dir
+    inc found
+    if fileExists(dir / "step1.nim"): reloadExample dir
+    else: replExample dir
+  check found > 0, "no examples"
+
 tRecord()
 tMoves()
 tUses()
@@ -2046,6 +2113,7 @@ tThreadLocals()
 when defined(linux): tSignals()
 tRepl()
 tReplInterrupt()
+tExamples()
 tSuspended()
 tPool()
 tParallelLoop()

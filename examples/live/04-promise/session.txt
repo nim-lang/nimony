@@ -1,0 +1,6 @@
+step1
+> old recipe: bake, cool, pack
+step2
+passive proc `order` changed
+> old recipe: bake, cool, pack
+> new recipe: mix, bake, glaze, pack

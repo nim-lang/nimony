@@ -1,0 +1,14 @@
+step1
+> one: 
+step2 1
+# exit code 1: it does not compile
+length
+> one: 
+step3 3
+# exit code 3: refused. A coin can be anywhere on the heap
+refused: type
+`Coin
+> one: 
+step4
+changed: earn.0.
+> one: 

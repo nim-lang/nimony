@@ -1,0 +1,12 @@
+step1
+> fern 
+step2
+fern.0.
+keeps its value
+# green, unless a height of 10, 20, ... comes first
+> fern yellow 
+> fern red 
+step3
+# still red, and as high as before
+keeps its value
+> fern red 
