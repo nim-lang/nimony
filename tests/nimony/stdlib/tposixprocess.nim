@@ -1,9 +1,10 @@
-## The calls that a program that runs and stops others needs. Silent on success.
+## `import std/posix`, as in Nim 2, and the calls that a program that runs and stops
+## others needs. Silent on success.
 
 import std/[assertions, syncio]
 
 when defined(posix):
-  import std/posix/posix
+  import std/posix
 
   let me = getpid()
   assert me > 0

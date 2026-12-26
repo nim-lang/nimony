@@ -106,6 +106,7 @@ import std/parseutils
 import std/parsexml
 import std/pathnorm
 import std/paths
+import std/posix
 import std/random
 import std/rationals
 import std/repr
