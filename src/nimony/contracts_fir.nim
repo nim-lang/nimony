@@ -2209,7 +2209,7 @@ proc impliesHere(c: var FirContext; fact: LeXplusC): bool =
   if implies(c.facts, fact): return true
   if fact.a == VarId(0) and c.declaredRange.hasKey(fact.b):
     # `0 <= b + k` holds when the declared `lo` is at least `-k`.
-    return c.declaredRange.getOrQuit(fact.b).lo >= -fact.c
+    if c.declaredRange.getOrQuit(fact.b).lo >= -fact.c: return true
   if fact.b == VarId(0) and c.declaredRange.hasKey(fact.a):
     # `a <= 0 + k` holds when the declared `hi` is at most `k`.
     if c.declaredRange.getOrQuit(fact.a).hi <= fact.c: return true
@@ -4943,9 +4943,12 @@ proc addBoundFacts(c: var FirContext; dest: VarId; value: Cursor) =
         c.facts.add query(dest, mv, mk)
       skip r
 
-proc cannotBeNil(c: var FirContext; n: Cursor): bool {.inline.} =
+proc cannotBeNil(c: var FirContext; n: Cursor): bool =
+  ## In a `.raises` routine a failed allocation raises, so there a `newobj` is
+  ## not nil even where its type allows it.
   let t = getType(c.typeCache, n)
-  result = markedAs(t, NotnilU) or isNonNilExpr(c, n)
+  result = markedAs(t, NotnilU) or isNonNilExpr(c, n) or
+    n.exprKind == NewobjX and c.p.procCanRaise
 
 proc storeTargetType(c: var FirContext, n: Cursor): Cursor {.inline.} =
   var target = n
@@ -5333,7 +5336,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       addBoundFacts c, fact.a, valueFacts
 
     # Check if the rhs is known to be not nil
-    if (valueStart.exprKind == NewobjX and c.p.procCanRaise) or cannotBeNil(c, valueStart):
+    if cannotBeNil(c, valueStart):
       c.facts.add isNotNil(fact.a)
     else:
       # Also check: the destination type might have notnil (e.g. proctype)
@@ -6606,6 +6609,11 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
       # a local declared in a loop body is a new value on every iteration
       invalidateDerivedFrom(c, name)
       storeFieldFacts c, name, initStart
+      # `let x: nil T = y` is as non-nil as `y`. Not for a `var T` temp: its
+      # address is never nil, which says nothing about what is stored there.
+      if localType.typeKind in {PtrT, RefT, CstringT, PointerT, ProctypeT, ItertypeT} and
+          cannotBeNil(c, initStart):
+        c.facts.add isNotNil(getVarId(c, name))
     assumeEnsures c, initStart, getVarId(c, name), call.olds, name
 
 proc traverseAssume(c: var FirContext; n: var Cursor) =

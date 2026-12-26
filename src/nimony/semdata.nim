@@ -209,7 +209,7 @@ type
   ClassEntry* = object
     methods*: seq[MethodIndexEntry]
 
-  Classes* = Table[SymId, ClassEntry]
+  Classes* = OrderedTable[SymId, ClassEntry]
 
   SemContext* = object
     #dest*: TokenBuf

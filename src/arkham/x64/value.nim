@@ -854,14 +854,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
-    # The blob is NUL-TERMINATED. A Leng string literal reaches a call as a bare
-    # address, and nothing downstream says whether the callee reads it as a `cstring`
-    # (`nimGetProcAddr("WriteFile")`, `nimLoadLibrary("kernel32")`) or as the payload of
-    # a length-carrying `string` — so the terminator the C backend gets for free from
-    # its C literal has to be here. It is invisible to the length-carrying use, whose
-    # size travels separately.
-    g.rodata.add (nm, strVal(c) & '\0')
+    let nm = g.strLitBlob(strVal(c))
     if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
     g.ab.tree LeaX64: (g.emReg dest.r; g.ab.sym nm)
   of TagLit:
@@ -3914,8 +3907,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.emitFValue(inner, fv)
     let f = g.fregOperand(fv, fbits, "a spilled float→int operand")
     if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
-    if isCast:
+    if isCast:                                           # the low bits, as wide as the target
+      let tslot = slotOf(g.prog, tc)
       g.fmovToGpr(res.r, f, fbits)
+      g.extendTo(res.r, tslot.size * 8, signed = tslot.kind == AInt)
     elif toBool:                                         # the bits but the sign
       g.fmovToGpr(res.r, f, fbits)
       g.binImm(ShlX64, res.r, 65 - fbits)
@@ -4051,15 +4046,16 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     # foldable literal stays an Imm (returned above), a memory home loads.
     iv = regOrImm(dest.typ)
   if iv.typ.cls in {ABool, AInt, AUInt} and iv.typ.size < 8 and not isPtrType(tc) and
-     (iv.kind in {NeedsReg, RegOrImm} or
-      (iv.kind == InReg and iv.isTemp and not g.rb.isBoundTemp(iv.r))):
+     (iv.kind in {NeedsReg, RegOrImm} or (iv.kind == InReg and iv.isTemp)):
     # An int↔int re-representation happens IN a register and is FINISHED by the
     # explicit `extendTo` below, so the register that receives the source must be
     # bound at the canonical 64-bit width. Binding it at the TARGET's narrow width
     # instead made `(mov u8tmp 4000)` — a literal that does not fit `(u 8)`, which
     # nifasm rejects, even though the very next `movzx` is what performs the
-    # narrowing. Mirrors the a64 twin.
+    # narrowing. Mirrors the a64 twin. A scratch the caller bound already (the
+    # THEN value of a `cmov`) is widened the same way.
     iv.typ = ScalarSlot
+    if iv.kind == InReg and g.rb.isBoundTemp(iv.r): g.bindTemp(iv.r, ScalarSlot)
   g.emitValue(inner, iv)
   dest = iv
   if dest.kind == Imm:
@@ -4110,6 +4106,8 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     if ptrTarget and not srcPtr and srcW < 64 and
        not g.arrivesNormalized(inner, srcW, signed = false):
       g.extendTo(res2.r, srcW, signed = false)
+    elif not ptrTarget:                                  # an address cut to a narrower integer
+      g.extendTo(res2.r, intTypeWidth(tc), isSignedType(tc))
   else:
     let targetW = intTypeWidth(tc)
     let srcSgn = (not isCast) and srcSigned
@@ -5068,7 +5066,9 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     let resSlot = slotOf(g.prog, instrTargetOf(g.prog, sub(c).symId).retType)
     let ta = g.takeMemTmp("a memory compare")
     let tb = g.takeMemTmp("a memory compare")
-    if scalar and n <= slot.size:
+    if n == 0:
+      g.movImm(ta, 0)                           # no byte differs
+    elif scalar and n <= slot.size:
       for (t, v) in [(ta, l0), (tb, l1)]:
         if slot.isFloat:
           var fv = Location(kind: Undef, typ: slot)
@@ -5099,7 +5099,6 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
       let pb = g.pickStagingSealed("a memory-compare address", AddrSlot, avoid = pa)
       g.memAddrInto(l1, pb)
       let done = g.freshLabel()
-      if n == 0: g.movImm(ta, 0)
       for i in 0 ..< n:
         g.ab.tree MovX64: (g.emReg ta; g.emByteAtImm(pa, i))
         g.ab.tree MovX64: (g.emReg tb; g.emByteAtImm(pb, i))

@@ -1,0 +1,41 @@
+(.nif27)
+(stmts
+ (type :Names.0 .
+  (array
+   (aptr
+    (c 8))2))
+ (const :names.0 . Names.0
+  (aconstr Names.0 "\01\02" "\28\07"))
+ (gvar :gnames.0 . Names.0
+  (aconstr Names.0 "\09\09"
+"\04\03"))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :s.0 .
+    (aptr
+     (c 8))
+    (at names.0 1))
+   (var :t.0 .
+    (aptr
+     (c 8))
+    (at gnames.0 1))
+   (call exit.0
+    (add
+     (i 32)
+     (conv
+      (i 32)
+      (pat s.0 0))
+     (conv
+      (i 32)
+      (pat t.0 1)))))))

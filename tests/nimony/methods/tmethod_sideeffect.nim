@@ -27,3 +27,19 @@ method g[T](x: G[T]) {.base, noSideEffect.} = discard
 method g(h: H) = echo "x"              # the base is generic
 
 method m[T](k: K[T]) = echo "x"        # the override is generic
+
+# the parameter is a type variable in the method it overrides
+type I[T] = ref object of G[T]
+
+method p[T](x: G[T]; y: T): T {.base, noSideEffect.} = y
+method p(h: H; y: int): int = (echo "p"; y)
+
+method q[T](x: G[T]; y: T): T {.base, noSideEffect.} = y
+method q[T](x: I[T]; y: T): T = (echo "q"; y)
+discard I[float](x: 1.0)
+
+# called directly, so a call requests the instances; `m` does not involve `T`
+discard q(I[int](x: 1), 2)
+discard q(I[string](x: "a"), "b")
+m K[int]()
+m K[string]()

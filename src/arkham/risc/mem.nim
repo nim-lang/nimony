@@ -494,6 +494,8 @@ proc reReprCast*(g: var CodeGen; res: var Location; inner, targetCur, tc: Cursor
     if ptrTarget and not srcPtr and srcW < 64 and
        not g.arrivesNormalized(inner, srcW, signed = false):
       g.extendTo(res.r, srcW, signed = false)
+    elif not ptrTarget:                                 # an address cut to a narrower integer
+      g.extendTo(res.r, intTypeWidth(tc), isSignedType(tc))
   else:
     let targetW = intTypeWidth(tc)
     let srcSgn = (not isCast) and srcSigned

@@ -421,12 +421,23 @@ proc requestMethods(c: var SemContext; dest: var TokenBuf; s: SymId; decl: Curso
     # Instantiate the method for this type instance
     let instantiatedSym = instantiateMethodForType(c, dest, baseMethod.fn, s)
     if instantiatedSym != SymId(0):
-      # Use the instantiated symbol, not the base symbol
-      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: baseMethod.signature)
+      # Use the instantiated symbol, not the base symbol. It is only requested
+      # here, not checked: `keyInstanceMethods` adds the signature.
+      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: StrId(0))
 
   # Store the ClassEntry for this instance
   if instanceMethods.len > 0:
     c.classes[s] = ClassEntry(methods: instanceMethods)
+
+proc keyInstanceMethods(c: var SemContext) =
+  ## The signature of an instance's method is that of the checked instance, as
+  ## the generic method's names type variables, which no override's does.
+  for s in c.typeInstDecls:
+    if c.classes.hasKey(s):
+      for m in mitems(c.classes.getOrQuit(s).methods):
+        if m.signature == StrId(0):
+          let decl = getProcDecl(m.fn)
+          m.signature = pool.strings.getOrIncl(methodKey(pool.symBasename(m.fn), decl.params))
 
 proc addSelfModuleSym(c: var SemContext; path: string) =
   let name = moduleNameFromPath(path)
@@ -644,6 +655,8 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
   # the next round check them as written code (nim-lang/nimony#3105).
   if not c.hasPendingPlugins:
     instantiateRequests c, dest
+    keyInstanceMethods c
+    checkOverrideEffects c, dest
     checkForwardDeclsImplemented c, dest
     checkDestroysHaveWasMoved c, dest
   dest.addParRi()
@@ -725,7 +738,9 @@ proc resolveCyclicImports(c: var SemContext) =
       # importer's scope, where it shadows the system one and makes each plain
       # `seq[T]` ambiguous. The base declaration is what the importer needs;
       # it instantiates from that itself.
-      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId):
+      # Nor are its module symbols, the ones for itself and for its imports.
+      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId) and
+          tryLoadSym(symId).decl.symKind != ModuleY:
         let nameId = pool.symNameId(symId)
         c.importTab.mgetOrPut(nameId, @[]).addIfAbsent(moduleSym)
         module.iface.mgetOrPut(nameId, @[]).addIfAbsent(symId)

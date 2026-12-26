@@ -1114,9 +1114,9 @@ proc isRefSubtype(x, t: Cursor): bool =
   let xs = objKeyOf(x)
   let ts = objKeyOf(t)
   if xs == NoSymId or ts == NoSymId: return true # a generic instance: sem's call
-  if xs == ts: return true
+  if pool.symSameEntity(xs, ts): return true
   for p in inheritanceChain(xs):
-    if objKeyOf(p) == ts: return true
+    if pool.symSameEntity(objKeyOf(p), ts): return true
   result = false
 
 proc raisesTypeOf(c: var Context; value: Cursor): Cursor =

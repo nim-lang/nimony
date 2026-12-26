@@ -875,6 +875,7 @@ type
   DotExprState = enum
     MatchedDotField ## matched a dot field, i.e. result is a dot expression
     MatchedDotSym ## matched a qualified identifier
+    UndeclaredInModule ## the lhs is a module and does not have the name
     FailedDot
     InvalidDot
 
@@ -1375,7 +1376,7 @@ proc tryBuiltinDot(c: var SemContext; dest: var TokenBuf; it: var Item; lhs: Ite
         # resolution fail later with no name left to report, i.e. the
         # "undeclared identifier: ''" of nim-lang/nimony#2308.
         dest.shrink exprStart
-        return FailedDot
+        return UndeclaredInModule
       semExprSym c, dest, it, s, exprStart, flags
       return
     let t = skipModifierAndOwned(lhs.typ)
@@ -1516,7 +1517,7 @@ proc semDot(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[SemF
   it.n = dotStart; skip it.n
   # now interpret the dot expression:
   let state = tryBuiltinDot(c, dest, it, lhs, fieldName, info, innerFlags, accessToken)
-  if state == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
+  if state == UndeclaredInModule:
     dest.shrink exprStart
     c.buildErr dest, info, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
   elif state == FailedDot:
@@ -2198,7 +2199,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
     # them through `semCaseOfValueImpl` would try to convert `int -> E` and
     # fail with a spurious type mismatch whose info points back into the
     # imported enum's declaration. Take the ordinals directly, emit them as
-    # case labels into `dest`, and track them in `seen`.
+    # case labels into `dest`, and track them in `seen`. Only a set that a
+    # sub-compile returned still spells its elements as fields or conversions.
     inc value # skip (setconstr
     skip value # skip element type
     while value.hasMore:
@@ -2206,8 +2208,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
         let rInfo = value.info
         var r = value
         inc r
-        let a = getConstOrdinalValue(r); skip r
-        let b = getConstOrdinalValue(r); skip r
+        let a = evalOrdinal(c, r); skip r
+        let b = evalOrdinal(c, r); skip r
         if a.isNaN or b.isNaN:
           buildErr c, dest, rInfo, "expected constant ordinal value"
           skip value   # the error path must still consume the element
@@ -2216,7 +2218,7 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
             buildErr c, dest, rInfo, "overlapping values"
           dest.takeTree value
       else:
-        let x = getConstOrdinalValue(value)
+        let x = evalOrdinal(c, value)
         let vInfo = value.info
         if x.isNaN:
           buildErr c, dest, vInfo, "expected constant ordinal value"
@@ -2427,7 +2429,12 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
         n = beginRead(procTypeBuf)
       elif s.kind == ModuleY:
         if AllowModuleSym notin flags:
-          c.buildErr dest, readonlyCursorAt(dest, start).info, "module symbol '" & pool.symString(s.name) & "' not allowed in this context"
+          # A module is not a value: the error takes the place of the symbol.
+          let info = readonlyCursorAt(dest, start).info
+          dest.shrink start
+          c.buildErr dest, info, "module symbol '" & pool.symBasename(s.name) & "' not allowed in this context"
+          it.typ = c.types.autoType
+          return
       else:
         assert false, "not implemented"
       it.typ = n
@@ -2524,7 +2531,7 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
   let dotLhsOrig = dot.n
   var dotLhsBuf = createTokenBuf(4)
   var dotLhs = Item(n: dot.n, typ: c.types.autoType)
-  semExpr c, dotLhsBuf, dotLhs, {KeepMagics}
+  semExpr c, dotLhsBuf, dotLhs, {KeepMagics, AllowModuleSym}
   dot.n = dotLhs.n
   dotLhs.n = cursorAt(dotLhsBuf, 0)
   let fieldName = takeIdent(dot.n)
@@ -2539,9 +2546,13 @@ proc semDotAsgn(c: var SemContext; dest: var TokenBuf; it: var Item; info: NifLi
     inc dot.n
   dot.n = dotStart; skip dot.n
   var dotBuf = createTokenBuf(8)
-  let builtin = tryBuiltinDot(c, dotBuf, dot, dotLhs, fieldName, dotInfo,
-                               dotFlags, dotAccessToken) != FailedDot
-  if builtin:
+  let state = tryBuiltinDot(c, dotBuf, dot, dotLhs, fieldName, dotInfo,
+                            dotFlags, dotAccessToken)
+  if state == UndeclaredInModule:
+    c.buildErr dest, dotInfo, "undeclared identifier in module: '" & pool.strings[fieldName] & "'"
+    it.n = asgnStart; skip it.n
+    it.typ = c.types.autoType
+  elif state != FailedDot:
     # build regular assignment:
     dest.addParLe(AsgnS, info)
     dest.add dotBuf
@@ -5255,7 +5266,7 @@ type
     runtimeCases: seq[RuntimeCase]
     branchOf: Table[SymId, int]
       ## selector -> index of the branch it filled; -1 for none
-    fieldTypes: Table[SymId, Cursor]
+    fields: Table[SymId, Local]
     forced: Table[SymId, int]
 
 proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitState; field: Local;
@@ -5264,8 +5275,8 @@ proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitS
                          isUnion = false) =
   let fieldSym = field.name.symId
   if st.recording:
-    # the parameter type `lowerToObjInit` gives this field, uninstantiated
-    st.fieldTypes[fieldSym] = field.typ
+    # `lowerToObjInit` derives this field's parameter from the declaration
+    st.fields[fieldSym] = field
   if setFields.hasKey(fieldSym):
     dest.addSubtree setFields.getOrQuit(fieldSym)
   elif isUnion:
@@ -5676,11 +5687,12 @@ proc lowerToObjInit(c: var SemContext; dest: var TokenBuf; start: int; typ: Curs
       decl.addDotToken() # export marker
       decl.addDotToken() # pragmas
       # `sink`: the arms move the arguments into the object, as the
-      # constructor they replace does
-      decl.addParLe(SinkT, info)
-      let ftyp = rec.fieldTypes.getOrQuit(p.field)
-      decl.addSubtree(if bindings.len != 0: instantiateType(c, ftyp, bindings) else: ftyp)
-      decl.addParRi()
+      # constructor they replace does. A `.cursor` field only borrows its value.
+      let field = rec.fields.getOrQuit(p.field)
+      let owns = not hasPragma(field.pragmas, CursorP)
+      if owns: decl.addParLe(SinkT, info)
+      decl.addSubtree(if bindings.len != 0: instantiateType(c, field.typ, bindings) else: field.typ)
+      if owns: decl.addParRi()
       decl.addDotToken() # default value
       decl.addParRi()
     decl.addParRi() # params

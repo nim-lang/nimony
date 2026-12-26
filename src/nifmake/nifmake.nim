@@ -333,15 +333,20 @@ type
       ## per `Dag.phases`: the newest mtimes among its files, computed once
       ## and recomputed only after one of its producers wrote or bumped them
 
-  Bumped = Table[string, int64]
-    ## The outputs this nifmake run left untouched and re-stamped, with the
-    ## mtime it gave them. A file whose mtime still is that one has the very
-    ## content its consumers last read.
+  Bump = object
+    ## A file whose mtime still is `stamp` has the content it had at `before`:
+    ## a consumer whose outputs are older than that never read it (its last run
+    ## failed, say).
+    stamp: int64           ## the mtime this nifmake run gave the file
+    before: int64          ## the mtime it had
+
+  Bumped = Table[string, Bump]
+    ## The outputs this nifmake run left untouched and re-stamped.
 
   PhaseStamp = object
     known: bool
     newest: int64          ## newest mtime among the phase's files
-    newestUnbumped: int64  ## newest among those not at their `bumped` mtime
+    newestContent: int64   ## newest `contentMtime` among them
 
 proc initStatCache(dag: Dag): StatCache =
   StatCache(entries: initTable[string, StatEntry](), bumped: default(Bumped),
@@ -360,15 +365,19 @@ proc invalidate(sc: var StatCache; node: Node) =
   for phaseId in node.feeds:
     sc.phases[phaseId].known = false
 
+proc contentMtime(sc: StatCache; path: string; mtime: int64): int64 =
+  ## `mtime`, or what it was before this run bumped the file.
+  let b = sc.bumped.getOrDefault(path, Bump(stamp: mtime, before: mtime))
+  result = if b.stamp == mtime: b.before else: mtime
+
 proc phaseStamp(sc: var StatCache; dag: Dag; phaseId: int): PhaseStamp =
   if not sc.phases[phaseId].known:
-    var r = PhaseStamp(known: true, newest: low(int64), newestUnbumped: low(int64))
+    var r = PhaseStamp(known: true, newest: low(int64), newestContent: low(int64))
     for f in dag.phases[phaseId].files:
       let e = sc.stat(f)
       if e.exists:
         r.newest = max(r.newest, e.mtime)
-        if sc.bumped.getOrDefault(f, low(int64)) != e.mtime:
-          r.newestUnbumped = max(r.newestUnbumped, e.mtime)
+        r.newestContent = max(r.newestContent, sc.contentMtime(f, e.mtime))
     sc.phases[phaseId] = r
   result = sc.phases[phaseId]
 
@@ -450,13 +459,12 @@ proc staleness(sc: var StatCache; dag: Dag; node: Node): Staleness =
   for input in node.inputs:
     let i = sc.stat(input)
     if i.exists and i.mtime > freshestOutput:
-      if sc.bumped.getOrDefault(input, low(int64)) == i.mtime:
-        result = OnlyBumped
-      else:
+      if sc.contentMtime(input, i.mtime) > freshestOutput:
         return Stale
+      result = OnlyBumped
   for phaseId in node.phases:
     let p = sc.phaseStamp(dag, phaseId)
-    if p.newestUnbumped > freshestOutput:
+    if p.newestContent > freshestOutput:
       return Stale
     if p.newest > freshestOutput:
       result = OnlyBumped
@@ -528,7 +536,7 @@ proc bumpOutputs(sc: var StatCache; node: Node; stamp: int64) =
   for output in node.outputs:
     let o = sc.stat(output)
     if o.exists and o.mtime < stamp and setMtimeNs(output, stamp):
-      sc.bumped[output] = stamp
+      sc.bumped[output] = Bump(stamp: stamp, before: o.mtime)
       sc.entries[output] = (true, stamp)
       for phaseId in node.feeds:
         sc.phases[phaseId].known = false

@@ -1529,11 +1529,16 @@ proc deleteDeadLocals(c: var Context) =
   # The reads of the address's own operands the splice added stay counted
   # (`addedReads`), which can only keep a symbol alive that is now unread —
   # never delete one that is read.
-  for holder, positions in c.nonFoldSplices.pairs:
+  let splices = move c.nonFoldSplices
+  for holder, positions in splices.pairs:
     if holder notin deleted:
       for pos in positions:
         c.patchset.dropSubst(pos)
-        c.substPos.excl pos
+        # A read of a copy of `holder` becomes a read of `holder`: the copy's
+        # decl may be deleted already, on the count of its rewritten reads.
+        let use = cursorAt(c.orig[], pos)
+        if symId(use) != holder: substituteSym(c, use, holder)
+        else: c.substPos.excl pos
 
 proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
                   summaries: ptr FunctionSummaryTable = nil;
@@ -1948,6 +1953,20 @@ when isMainModule:
       "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
       "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
       "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block dropped_splice_reads_the_holder:
+    # `x` survives (the last `use` reads it), so it is not spliced into the
+    # branch; `b` is deleted, so the branch must read `x`.
+    chk(
+      "(stmts (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(var :x.0.M . (i 64) (add (i 64) a.0.M 1)) " &
+      "(var :b.0.M . (i 64) x.0.M) " &
+      "(ite c.0.M (stmts (call use.0.M b.0.M) (asgn a.0.M (call g.0.M))) .) " &
+      "(call use.0.M b.0.M))",
+      "(stmts (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(var :x.0.M . (i 64) (add (i 64) a.0.M 1)) " &
+      "(ite c.0.M (stmts (call use.0.M x.0.M) (asgn a.0.M (call g.0.M))) .) " &
+      "(call use.0.M x.0.M))")
 
   block affine_value_operand_write_blocks:
     # An operand changes between the binding and the use.

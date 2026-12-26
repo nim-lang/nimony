@@ -380,11 +380,11 @@ func len*(a: cstring): int {.inline, ensures: (0 <= result and result <= MaxCont
     {.assume: 0 <= result and result <= MaxContainerLen.}
 
 func allocLong(cap: int): ptr LongString {.inline.} =
-  ## A block for a long string of capacity `cap`, nil on failure. A capacity past
-  ## `MaxContainerLen` fails like an exhausted heap: that is what bounds `len`
-  ## (and keeps the header offset from wrapping).
+  ## A block for a long string of capacity `cap`, nil on failure. There is always
+  ## room for the inline prefix, which `endStore`, `add` and `setLen` copy whole.
+  ## A `cap` past `MaxContainerLen` fails like an exhausted heap: that bounds `len`.
   if cap > MaxContainerLen: result = nil
-  else: result = cast[ptr LongString](alloc(LongStringDataOffset + cap))
+  else: result = cast[ptr LongString](alloc(LongStringDataOffset + max(cap, AlwaysAvail)))
 
 func growCap(newLen, grown: int): int {.inline.} =
   ## `grown` (a growth policy's answer, at least `newLen`) without letting the
