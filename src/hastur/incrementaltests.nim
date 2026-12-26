@@ -406,6 +406,7 @@ proc value*(): cint {.noinline.} = fromC
 """
     let app = "import std/syncio, dep\necho \"value \", value()\n"
     let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache --passC:-DNIMONY_TEST_VALUE="
+    var firstObjects: seq[string] = @[]
     for (label, source, flag, expected) in [
         ("cc-first", app, "11", "value 11"),
         ("cc-switch", "", "22", "value 22"),
@@ -414,6 +415,12 @@ proc value*(): cint {.noinline.} = fromC
       if source.len > 0: writeFile root / "app.nim", source
       let (output, ec) = execCmdEx(cmd & flag & " app.nim", workingDir = root)
       expect ec == 0 and output.strip == expected, label & ": expected " & expected & ", got: " & output.strip
+      # GCC names its profile data after the object path. Changing flags
+      # must not move objects or leave one copy per configuration.
+      if label == "cc-first": firstObjects = filesBySuffix(root / "cache" / BackendDirC, ".o")
+      if label == "cc-switch":
+        expect firstObjects.len > 0 and firstObjects == filesBySuffix(root / "cache" / BackendDirC, ".o"),
+               "cc-switch: changing --passC changed the object paths"
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`

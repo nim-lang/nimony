@@ -1377,6 +1377,29 @@ proc generateCheckBuildFile(c: DepContext): string =
       if i == 0 or not v.files[0].std:
         emitHexerNode(c, b, v, i == 0, backendDir, check = true)
 
+proc checkObjectKeys(c: DepContext; backend, ccKey: string) =
+  ## An import absent on a change of compiler flags missed --rerun. Remember
+  ## which modules have joined this command since the last change. Keep the
+  ## object paths stable for GCC's profile data. NUL separates the command
+  ## and module names: neither a command argument nor a filename contains it.
+  let memo = c.config.nifcachePath / backend / "cc.keys"
+  var known = initHashSet[string]()
+  var current = ccKey & "\0"
+  if vfsExists(memo):
+    let previous = vfsRead(memo)
+    if previous.startsWith(current):
+      for name in previous[current.len .. ^1].split('\0'): known.incl name
+      current = previous
+  let oldLen = current.len
+  for v in c.nodes:
+    let f = v.files[0]
+    if not known.containsOrIncl(f.modname):
+      # Invalidate first: even after an interruption a missing output must run.
+      onRaiseQuit removeFile(path(c.config.objFile(f, backend)))
+      current.add f.modname
+      current.add '\0'
+  if current.len != oldLen: vfsWrite memo, current
+
 proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; passC, passL: string): string =
   result = c.config.nifcachePath / c.config.backendTag / c.rootNode.files[0].modname & ".final.build.nif"
   var b = nifbuilder.open(result)
@@ -1752,13 +1775,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
     if c.cmd in {DoCompile, DoRun}:
       let backend = c.config.backendDirName(c.rootNode.files[0])
       let backendDir = c.config.nifcachePath / backend
-      # A module absent when the options changed missed --rerun. Its generated
-      # C/LLVM file can be unchanged when it returns, so key the objects by the
-      # compiler command, just like .compile objects. Keep archive member names
-      # stable by putting the key in the directory, not the basename.
-      let objDir = backend / ("cc-" & uhashBase36(ccKey))
       if not native and not wholeProgram:
-        onRaiseQuit createDir(path(c.config.nifcachePath / objDir))
+        checkObjectKeys c, backend, ccKey
 
       # Split DCE — phase 1: collect the `(dce …)` section every module's
       # `.x.nif` carries, compute the global live set + generic-instance
@@ -1884,7 +1902,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
             let o = sharedObjFile(c.config, cfile, ccKey)
             if not seenObjs.containsOrIncl(o): objs.add o
           for v in c.nodes:
-            let o = c.config.objFile(v.files[0], objDir)
+            let o = c.config.objFile(v.files[0], backend)
             if not seenObjs.containsOrIncl(o): objs.add o
           # `{.link.}` files last: a static library must follow the objects
           # that reference it.
@@ -1901,7 +1919,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         for o in objs:
           var ff: seq[string] = @[]
           for bt in c.backendTools:
-            if bt.linkFlags.len > 0 and c.config.objFile(bt.modFile, objDir) == o:
+            if bt.linkFlags.len > 0 and c.config.objFile(bt.modFile, backend) == o:
               for fl in splitWhitespace(bt.linkFlags): ff.add fl
           mfiles.add ManifestFile(path: o, kind: "obj", flags: ff)
         for a in artifacts:
@@ -2024,7 +2042,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
 
       for i, v in pairs c.nodes:
         if not native and not wholeProgram:
-          let obj = c.config.objFile(v.files[0], objDir)
+          let obj = c.config.objFile(v.files[0], backend)
           if not objFiles.containsOrIncl(obj):
             b.withTree "do":
               b.addIdent "cc"

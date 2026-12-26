@@ -196,14 +196,17 @@ whenever their outputs legitimately came out the same.
       M.live.nif
       M.c.nif, M.c.idx.nif dceEmit
       M.oc.nif, ...        optimize, lengc/arkham, executable
-      cc-<key>/M.o         C/LLVM objects, keyed by the compiler command
+      M.o, cc.keys         C/LLVM objects and the object reuse memo
 ```
 
 A change of compiler flags reruns the backend, but only for the modules
 still in the program. A module dropped for that build might return later
-with its generated `.c` or `.ll` unchanged. The compiler command (including
-`-march`) names the object directory, so an object compiled with other
-flags cannot be reused then.
+with its generated `.c` or `.ll` unchanged. The per-main `cc.keys` records
+the compiler command key and the modules seen since that key last changed.
+Before adding a module to the list the driver removes its generated object,
+so even a failed build cannot leave an object from a different configuration
+under the new key. The paths stay stable between `-fprofile-generate` and
+`-fprofile-use`, as required by GCC. Shared `.compile` objects are separate.
 
 A backend's artifacts depend on the backend itself — hexer runs with or
 without `--native` — and nifmake cannot see that. With one directory per
