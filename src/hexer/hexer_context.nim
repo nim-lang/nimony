@@ -23,7 +23,7 @@ export RcField, DataField, RootIdxField
 type
   EContext* = object
     dir*, main*, ext*: string
-    dynlibs*: Table[StrId, seq[(SymId, StrId, SymId)]]
+    dynlibs*: Table[StrId, seq[(SymId, StrId, SymId, SymId)]]
     strLits*: Table[string, SymId]
     newTypes*: Table[string, SymId]
     pending*: TokenBuf

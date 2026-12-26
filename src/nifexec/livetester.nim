@@ -1464,6 +1464,19 @@ when defined(macosx):
     x.expect(src("v4", "fabs"), 0, "v4 true ")
     x.stop
 
+when defined(macosx):
+  proc tDynlib() =
+    # A library that only the new version uses. The init proc, which binds it in a program
+    # that starts, does not run again.
+    const crc = "proc crc32(crc: culong; s: cstring; len: cuint): culong {.importc, cdecl, " &
+                "dynlib: \"/usr/lib/libz.1.dylib\".}\n"
+    const version = crc & "proc zlibVersion(): cstring {.importc, cdecl, dynlib: \"/usr/lib/libz.1.dylib\".}\n"
+    let x = start("dynlib", program("""echo "v1 ", n"""))
+    x.expect(program("""echo "v2 ", crc32(0, "a", 1), " ", n""", crc), 0, "v2 3904355907 ", "applied")
+    x.expect(program("""echo "v3 ", crc32(0, "a", 1), " ", zlibVersion()[0] == '1', " ", n""", version),
+             0, "v3 3904355907 true ", "applied")
+    x.stop
+
 proc tNoLinking() =
   # The build of a reload makes all that nifasm reads and leaves the program to it.
   testName = "nolinking"
@@ -1647,7 +1660,9 @@ when defined(linux): tSignals()
 tSuspended()
 tPool()
 tParallelLoop()
-when defined(macosx): tImports()
+when defined(macosx):
+  tImports()
+  tDynlib()
 tNoLinking()
 tOptions()
 tExit()
