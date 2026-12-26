@@ -156,25 +156,21 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
-    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
-                       ## may assume: 0 = baseline (SSE2), 2/3/4 =
-                       ## `--cpuExtension:x86-64-vN` presets. Everything
-                       ## but the code generators sees plain `amd64`.
     cpuExtensions*: set[CpuExtensionKind] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
-                                ## model (`zbb`, `zfa` on RV32; `x86-64-v*`
-                                ## presets and their primitives on amd64).
-                                ## The one place they are named:
+                                ## model (`zbb`, `zfa` on RV32; the x86
+                                ## primitives on amd64, preset members
+                                ## included). The one place they are named:
                                 ## compileProgram validates them against the
-                                ## target, projects the define-carrying ones
+                                ## target and projects the define-carrying ones
                                 ## to `-d:NAME` for the front end (deps
-                                ## forwards the RISC-V ones to arkham as
-                                ## `--cpuExtension:NAME`), and turns presets
-                                ## into `x86Level`. Empty means baseline.
+                                ## forwards them to arkham as
+                                ## `--cpuExtension:NAME`). Empty means baseline.
     cpuPresets*: set[CpuPresetKind] ## preset kinds the user named via
-                                    ## `--cpuExtension:` (expanded into
-                                    ## `cpuExtensions` at parse); kept for
-                                    ## validation and level derivation
+                                    ## `--cpuPreset:` (expanded into
+                                    ## `cpuExtensions` at parse); kept so
+                                    ## compileProgram can refuse a preset the
+                                    ## target does not define, by its own name
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -317,7 +313,6 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  config.x86Level = 0
   result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize

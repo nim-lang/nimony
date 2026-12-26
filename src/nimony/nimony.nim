@@ -490,17 +490,11 @@ proc compileProgram(c: var CmdOptions) =
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names
   # so stdlib `when defined(<ext>)` gates fire (deps forwards those defines
-  # to arkham as `--cpuExtension:<name>`); the x86 presets
-  # define nothing and only raise `x86Level`.
+  # to arkham as `--cpuExtension:<name>`); presets themselves define nothing.
   for presetKind in uncheckedBorrow(c.config.cpuPresets):
     if presetKind notin CPU[c.config.targetCPU].presets:
       quit "nimony: --cpuPreset:" & $presetKind &
         " is not defined for target CPU " & CPU[c.config.targetCPU].name
-    case presetKind
-    of cpkX86_64v2: c.config.x86Level = max(c.config.x86Level, 2)
-    of cpkX86_64v3: c.config.x86Level = max(c.config.x86Level, 3)
-    of cpkX86_64v4: c.config.x86Level = max(c.config.x86Level, 4)
-    else: discard
   for kind in uncheckedBorrow(c.config.cpuExtensions):
     if kind notin CPU[c.config.targetCPU].extensions:
       quit "nimony: --cpuExtension:" & $kind &

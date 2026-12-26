@@ -1522,7 +1522,9 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
           var vecFlag = "--vectorize"
           if cpuName == "amd64":
             vecFlag = "--vectorize:sse"
-            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
+            if cekAvx2 in c.config.cpuExtensions and
+               cekFma in c.config.cpuExtensions:
+              vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1602,8 +1604,15 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
       # Derived `-march`/feature toggles from the target's cpuExtensions:
       # the extensions are the source of truth, emitted BEFORE passC so an
       # explicit `-march` there still overrides (the last `-march` wins).
-      if c.config.x86Level >= 2:
-        ccArgs.add "-march=x86-64-v" & $c.config.x86Level
+      # The psABI level is derived, never stored: the highest preset whose
+      # member kinds are all in the extension set (named as a preset or
+      # spelled out primitively - either way the set is the truth).
+      if CpuPresets[cpkX86_64v4] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v4"
+      elif CpuPresets[cpkX86_64v3] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v3"
+      elif CpuPresets[cpkX86_64v2] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v2"
       if c.config.targetCPU in {cpuAmd64, cpuI386}:
         for kind in c.config.cpuExtensions:
           ccArgs.add "-m" & $kind

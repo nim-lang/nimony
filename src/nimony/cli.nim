@@ -155,8 +155,8 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
   of "cpupreset":
     forwardArgHost = false
     # Bundles, not extensions: naming one enables its member kinds (and
-    # records the preset kind for validation and level derivation in
-    # compileProgram, where the full triple is settled).
+    # records the preset kind so compileProgram can validate it by name
+    # once the full triple is settled).
     for name in val.split(','):
       let presetKind = cpuPresetKind(normalize(name))
       if presetKind != cpkNone:

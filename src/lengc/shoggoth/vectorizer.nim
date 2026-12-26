@@ -149,7 +149,7 @@ type
     ## mode names the back end that will lower them, which is where the two will
     ## diverge (a wider AVX2 lane count has nothing to say to AdvSIMD).
     vecOff, vecNeon, vecSse,
-    vecAvx2   ## 256-bit AVX2 + FMA3 rows (`fldry`, `vfmlay`, …), `--cpu:amd64 --cpuExtension:x86-64-v3`
+    vecAvx2   ## 256-bit AVX2 + FMA3 rows (`fldry`, `vfmlay`, …), `--cpu:amd64 --cpuPreset:x86-64-v3`
 
   Context = object
     orig: ptr TokenBuf
@@ -2123,7 +2123,7 @@ when isMainModule:
     doAssert flat.contains("(haddr(at(derefb.0)i.0))"), s
 
   block axpy_avx2:
-    # the same axpy on the 256-bit rows (`--cpu:amd64 --cpuExtension:x86-64-v3`): 4 doubles a vector,
+    # the same axpy on the 256-bit rows (`--cpu:amd64 --cpuPreset:x86-64-v3`): 4 doubles a vector,
     # slot 1 at +32, a real fused `vfmlay`, and `vzeroupper` closing the region
     var buf = parse("""
 (stmts
