@@ -851,6 +851,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of AdrA64:
     inc n
+    ownValue(ctx, n)
     let dest = parseDestA64(n, ctx)
     let op = parseOperandA64(n, ctx, takesAddress = true)
     if dest.kind == okMem: error("ADR destination must be register", n)

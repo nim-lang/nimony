@@ -1838,6 +1838,7 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     # raw register node is accepted whether or not it is bound (unlike a use,
     # which parseDest would reject); a named local resolves to its register.
     inc n
+    ownValue(ctx, n)
     let dest = parseDefReg(n, ctx, "lea")
 
     # Check if next is a label or register

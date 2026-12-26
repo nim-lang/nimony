@@ -928,6 +928,19 @@ proc deep() {.noinline.} =
   x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
   x.stop
 
+proc tInitRegister() =
+  # The start of the module, which goes on for as long as `main` does, had the address of
+  # `state` in a register that everybody keeps.
+  proc src(v, fields: string): string =
+    program("echo \"" & v & " \", state.a, \" \", n", """
+proc make(): State {.noinline.} = State(a: 3 + n)
+var state = make()
+""", "type State = object\n" & fields.indent(2) & "\n")
+  for opt in ["--opt:none", "--opt:speed"]:
+    let x = start("initregister", src("v1", "a: int"), opt)
+    x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
+    x.stop
+
 proc tCalledTwice() =
   # The second call of `f` still needs the register that the first one named.
   proc src(v: string): string =
@@ -1509,6 +1522,7 @@ tFarPointers()
 tUnreadable()
 tSelfPointer()
 tDeadStack()
+tInitRegister()
 tCalledTwice()
 tEnums()
 tWaiting()

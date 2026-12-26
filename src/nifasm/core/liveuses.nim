@@ -18,7 +18,7 @@
 
 import std / [tables, strutils]
 import nifcore, nifmodules
-import context, cursors, decls, tags, diagnostics, livestate, relocs
+import context, cursors, decls, tags, diagnostics, livestate, relocs, sem, model
 
 proc isGlobalName(ctx: var GenContext; id: SymId): bool =
   if ctx.uses.isGlobal.hasKey(id): return ctx.uses.isGlobal.getOrDefault(id)
@@ -116,6 +116,13 @@ proc noteUses*(ctx: var GenContext; n: Cursor) =
     var names: seq[SymId] = @[]
     collect ctx, n, names
     ctx.uses.pending = names
+
+proc ownValue*(ctx: var GenContext; dest: Cursor) =
+  ## An address is about to be made under the name `dest`: whatever its register held
+  ## for another name is gone, so `(kill dest)` may clear it.
+  if ctx.live.enabled and dest.kind == Symbol:
+    let sym = ctx.scope.lookup(getSymId(dest))
+    if sym != nil and sym.kind == skVar and sym.reg != InvalidTagId: sym.ownsReg = true
 
 template inLoop*(ctx: var GenContext; body: untyped) =
   let outermost = ctx.uses.active and ctx.uses.loopStart < 0

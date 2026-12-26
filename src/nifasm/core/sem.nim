@@ -129,9 +129,10 @@ type
     reg*: TagEnum     # For var/param in register (e.g. RaxTagId)
     offset*: int      # Stack offset, label position, or field offset
     size*: int        # For stack slots
-    ownsReg*: bool    # skVar in a register only: declared by `(var ...)`, so the value
-                      # ends with the name. A name from `(rebind ...)` or `(withreg ...)`
-                      # can be a second one for a value that is still needed.
+    ownsReg*: bool    # skVar in a register only: declared by `(var ...)`, or an address
+                      # was made under this name, so the value ends with the name. Else a
+                      # name from `(rebind ...)` or `(withreg ...)` can be a second one
+                      # for a value that is still needed.
     gsFixedSlot*: bool ## skTvar only, Windows only: this is not a slot in a block
                        ## nifasm lays out but a FIXED field of the TEB, reached
                        ## through GS instead of FS. The one instance is
