@@ -1257,6 +1257,14 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           skip param # the slot is done; the parameters after it follow
           continue
         var arg = cs.args[ai]
+        if not isVarargs and arg.typ.typeKind notin {AutoT, ErrT} and not containsGenericParams(f):
+          # A converter needed by a different argument must not wrap this one.
+          var direct = createMatch(addr c)
+          typematch(direct, f, Item(n: arg.n, typ: arg.typ))
+          if not direct.err:
+            newArgs.add arg
+            inc ai
+            continue
         var convMatch = createMatch(addr c)
         if isVarargs:
           # Converters do not apply to a `varargs` slot's arguments: only the
