@@ -19,6 +19,7 @@ import "../core" / [context, sem, gvarlayout, cursors, diagnostics, typecheck, t
                     tagpool, stackslots, relocs, buffers, liveuses]
 import encoder as arm64
 import regs, operands
+from "../core/livestate" import LiveVeneerSize, LiveClearA64
 
 include compat2   # getOrQuit on host Nim
 
@@ -345,7 +346,19 @@ proc genLoopA64(n: var Cursor; ctx: var GenContext) =
   # the x64 `genLoopX64`). The legacy `(loop <pre> <condflag> <body>)` form below is unused.
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
+    if ctx.live.enabled:
+      # The room for clearing the spare part of the frame; an inner loop needs that only
+      # when it is entered from another version. Then, like at the entry of a proc, the
+      # room for the way there, and the nop.
+      if isInnerLoop(ctx): ctx.buf.emitB(lStart)
+      let enter = ctx.buf.createLabel()
+      ctx.buf.defineLabel(enter)
+      ctx.loops.add ("", int(enter), int(lStart), -1, ctx.buf.data.len, "")
+      for _ in 0 ..< LiveClearA64 div 4: emitNop(ctx.buf.data)
+      ctx.buf.emitB(lStart)
+      for _ in 0 ..< LiveVeneerSize div 4: emitNop(ctx.buf.data)
     ctx.buf.defineLabel(lStart)
+    if ctx.live.enabled: emitNop(ctx.buf.data)
     genStmtA64(n, ctx)                 # the body (contains the forward break/exit branch)
     # `(loop (stmts …) (blt))`: bottom-tested, see the x64 twin.
     var kids = sub(loopNode)
@@ -721,7 +734,12 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of IteA64:
     genIteA64(n, ctx)
   of LoopA64:
+    let at = ctx.loops.len
     inLoop(ctx): genLoopA64(n, ctx)
+    if ctx.loops.len > at:
+      let last = ctx.buf.createLabel()
+      ctx.buf.defineLabel(last)
+      ctx.loops[at].stop = int(last)
   of JtrueA64:
     genJtrueA64(n, ctx)
   of KillA64:

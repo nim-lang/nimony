@@ -16,6 +16,10 @@
 ##
 ##   w  vaddr  hex         write these bytes
 ##   j  old  new  name     make the proc at `old` jump to `new`
+##   o  old  size  room  new  name
+##                         a thread that comes to the start of the loop at `old`, which
+##                         is `size` bytes long, goes on with the one at `new`; whoever is
+##                         in the `room` bytes before it comes there, too
 ##   v  old  size  digest  newdigest  name  uses  passive  frame
 ##                         the version of a proc this patch supersedes; a call in
 ##                         progress runs on in the `size` bytes at `old` and may still
@@ -218,6 +222,8 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
   for p in a.unwind:
     sizes[liveName(p.name)] = p.stop - p.start
     frames[liveName(p.name)] = encode(frameRows(p, dwarfArchOf(a.target)))
+  var loops = initTable[string, seq[int]]()
+  for i in 0 ..< a.loops.len: loops.mgetOrPut(liveName(a.loops[i].owner), @[]).add i
   var syms = move a.rootScope.syms   # iterated as a local: it is reached through a `ref`
   for id, sym in syms:
     let name = liveName(a.nameOf(id))
@@ -241,6 +247,15 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
                                       sig: rendered(sym.typ),
                                       uses: usesOf(a, id, labelPos, labelPos.getOrQuit(sym.offset)),
                                       frame: frames.getOrDefault(name))
+        let own = loops.getOrDefault(name)
+        if own.len == digester.loops.len:
+          for k, i in own:
+            let first = labelPos.getOrQuit(a.loops[i].first)
+            result.procs.getOrQuit(name).loops.add LiveLoop(
+              first: first - labelPos.getOrQuit(sym.offset),
+              size: labelPos.getOrQuit(a.loops[i].stop) - first,
+              room: first - labelPos.getOrQuit(a.loops[i].enter),
+              state: digester.loops[k] & "/" & a.loops[i].frame)
         if name.startsWith("`ini."): result.started[name] = result.procs.getOrQuit(name).body
     else: discard
   a.rootScope.syms = move syms
@@ -426,6 +441,13 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       if keepsOld: discard "called only by code of its own generation"
       elif was.sig == p.sig:
         jumps.add (was.vaddr, p.vaddr, name)
+        # Also when nothing changed: whoever is in an older version finds the next one
+        # by way of this one.
+        for l in was.loops:
+          for k in p.loops:
+            if l.state == k.state:
+              versions.add "o\t" & $(was.vaddr + uint64(l.first)) & "\t" & $l.size & "\t" & $l.room & "\t" &
+                           $(p.vaddr + uint64(k.first - k.room)) & "\t" & name
       else:
         notes.add "proc `" & name & "` changed its signature: code that is already " &
                   "running keeps calling the old one"

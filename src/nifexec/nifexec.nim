@@ -34,6 +34,7 @@ type
     ## What `nifasm --live-patch` wrote, see `image/writelive`.
     writes: seq[(uint64, seq[byte])]
     jumps: seq[(uint64, uint64)]
+    loops: seq[Loop]
     old: seq[OldCode]
     current: seq[string]      ## for each of `old`: the digest of the new version, if any
     moves: seq[Move]
@@ -42,9 +43,15 @@ type
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
     libs: seq[seq[string]]    ## the names of a library to try, then a proc in it
+  Loop = object
+    ## Who comes to the start of this one goes on with the one that is entered at `next`.
+    ## `enter`: where this one is entered.
+    enter, start, stop, next: uint64
+    generation: int           ## of the version that `next` belongs to
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
+    loops: seq[Loop]
     known: Table[uint64, int]        ## start of an old proc -> index in `old`
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
@@ -74,7 +81,15 @@ proc wordsInUse(c: Child; s: Session): seq[uint64] =
   result = @[]
   for stack in stacks(c): result.add wordsInUse(s.frames, stack)
 
-proc stillRunning(c: Child; s: Session): seq[string] =
+proc leaves(s: Session; address: uint64): bool =
+  ## Whether the code at `address` is in a loop whose next round is in the newest version.
+  ## From each version one gets to the next one only.
+  result = false
+  for l in s.loops:
+    if address >= l.enter and address < l.stop:
+      if l.generation == s.generation or leaves(s, l.next): return true
+
+proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
   ## The procs a stopped thread executes in a version that differs from the
   ## newest one. A new version is reached by CALLING it, so a loop that never
   ## returns goes on as it was; the user has to hear about that instead of a
@@ -82,14 +97,18 @@ proc stillRunning(c: Child; s: Session): seq[string] =
   ## return address: a stale one can cause a needless note, never hide a needed
   ## one. The start of a proc is something else: its value, or a suspended call on
   ## its way through the scheduler, and nifasm has a note about those.
-  result = @[]
+  ## `soon`: in a loop that goes on with the new version when it comes to its start.
+  result = (@[], @[])
   let words = wordsInUse(c, s)
   for o in s.old:
-    if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result:
+    if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result.waiting:
       for w in words:
         if w > o.start and w < o.stop:
-          result.add shown(o)
-          break
+          if leaves(s, w):
+            if shown(o) notin result.soon: result.soon.add shown(o)
+          else:
+            result.waiting.add shown(o)
+            break
 
 proc readPatch(s: Session): Patch =
   ## Done while the program still runs: the text of a large one takes a while.
@@ -102,6 +121,11 @@ proc readPatch(s: Session): Patch =
       for i in 0 ..< data.len: data[i] = byte(parseHexInt(f[2][2*i .. 2*i+1]))
       result.writes.add (uint64(parseBiggestUInt(f[1])), data)
     of "j": result.jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
+    of "o":
+      let start = uint64(parseBiggestUInt(f[1]))
+      result.loops.add Loop(enter: start - uint64(parseInt(f[3])), start: start,
+                            stop: start + uint64(parseInt(f[2])),
+                            next: uint64(parseBiggestUInt(f[4])), generation: s.generation + 1)
     of "v":
       let start = uint64(parseBiggestUInt(f[1]))
       result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
@@ -185,9 +209,9 @@ proc moveGlobals(c: Child; p: Patch) =
     for (src, dest, size) in m.parts:
       writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
-proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[string]] =
+proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: seq[string]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
-  result = (@[], @[])
+  result = (@[], @[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
   moveGlobals c, p
   for i, o in p.old:
@@ -199,8 +223,11 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting: seq[stri
     s.current[o.name] = p.current[i]
     if o.digest != p.current[i] and shown(o) notin result.changed: result.changed.add shown(o)
   inc s.generation
-  redirect c, p.jumps
-  result.waiting = stillRunning(c, s)
+  var jumps = p.jumps
+  for l in p.loops: jumps.add (l.start, l.next)
+  redirect c, jumps
+  s.loops.add p.loops
+  (result.waiting, result.soon) = stillRunning(c, s)
 
 proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
@@ -326,6 +353,9 @@ proc handle(c: var Child; s: var Session): string =
   for n in r.waiting:
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"
+  for n in r.soon:
+    if n notin r.waiting:
+      result.add "soon in effect: `" & n & "` goes on in its new version with the next round of its loop\n"
   for n in patch.notes: result.add "note: " & n & "\n"
   for n in replaced:
     result.add "note: the file of the library `" & n & "` is another one now, and the program keeps " &

@@ -109,6 +109,32 @@ proc scanStackArgArea(n: var Cursor; ctx: var GenContext; scope: sink Scope; acc
   else:
     inc n
 
+proc clearSpare(ctx: var GenContext; room, first, last: int) =
+  ## Fill the room before a loop with stores of 0 to these bytes of the frame, and a jump
+  ## over what is left of it. Neither the flags nor a register that is in use changes.
+  var code = default(typeof(ctx.buf.data))
+  var size = 0
+  if ctx.target.cpu == Cpu.Arm64:
+    size = LiveClearA64
+    if last > first:
+      arm64.emitAddImmShifted12(code, arm64.X16, arm64.SP, uint16(first shr 12))
+      arm64.emitAddImm(code, arm64.X16, arm64.X16, uint16(first and 0xFFF))
+      for i in 0 ..< (last - first) div 16:
+        code.addUint32 0xA9007E1F'u32 or (uint32(2 * i) shl 15)     # stp xzr, xzr, [x16, #16*i]
+    let left = size - code.len
+    if left > 0: code.addUint32 0x14000000'u32 or uint32(left div 4)
+  else:
+    size = LiveClearX64
+    for at in countup(first, last - 8, 8):
+      for b in [0x48'u8, 0xC7, 0x84, 0x24]: code.add b             # mov qword [rsp+at], 0
+      code.addt32 int32(at)
+      code.addt32 0'i32
+    let left = size - code.len
+    if left > 0:
+      code.add 0xE9'u8
+      code.addt32 int32(left - 5)
+  for i in 0 ..< code.len: ctx.buf.data[room + i] = code[i]
+
 proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   let oldScope = ctx.scope
   ctx.scope = newScope(oldScope)
@@ -310,7 +336,16 @@ proc pass2Proc*(n: var Cursor; ctx: var GenContext) =
   # waste the RAM of a part that has kilobytes of it and burn the `adiw`
   # immediate that carries the frame size, which reaches 63.
   let frameAlign = if ctx.target.cpu == Cpu.Avr: 1 else: 16
-  let alignedStackSize = (peakStackSize + frameAlign - 1) and not (frameAlign - 1)
+  var alignedStackSize = (peakStackSize + frameAlign - 1) and not (frameAlign - 1)
+  if ctx.loops.len > 0 and ctx.loops[^1].owner.len == 0:
+    # A frame cannot grow while it is in use, so there is room for the variables of a
+    # later version of the loop.
+    alignedStackSize = (alignedStackSize + LiveFrameGrain - 1) and not (LiveFrameGrain - 1)
+  for k in countdown(ctx.loops.len - 1, 0):
+    if ctx.loops[k].owner.len > 0: break
+    ctx.loops[k].owner = ctx.unwind[^1].name
+    ctx.loops[k].frame = $alignedStackSize & "/" & $ctx.reservedArgArea
+    clearSpare ctx, ctx.loops[k].room, (peakStackSize + frameAlign - 1) and not (frameAlign - 1), alignedStackSize
   let isA64 = ctx.target.cpu == Cpu.Arm64
   let isM = ctx.target.cpu == Cpu.CortexM
   var deadFrameAdjusts: seq[int] = @[]   ## frame `add`/`sub` halves that patch to #0

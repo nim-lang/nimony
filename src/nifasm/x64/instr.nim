@@ -20,6 +20,7 @@ import "../core" / [context, sem, cursors, diagnostics, typecheck, typesem, modu
                     tagpool, stackslots, relocs, buffers, liveuses]
 import encoder as x86
 import regs, operands
+from "../core/livestate" import LiveEntryNop, LiveClearX64
 
 include compat2   # getOrQuit on host Nim
 
@@ -538,7 +539,17 @@ proc genLoopX64(n: var Cursor; ctx: var GenContext) =
   # `loop`" true. (The legacy `(loop <pre> <condflag> <body>)` cfvar form below is unused.)
   if atTag(n, StmtsTagId):
     let lStart = ctx.buf.createLabel()
+    if ctx.live.enabled:
+      # Room for clearing the spare part of the frame; an inner loop needs that only when
+      # it is entered from another version.
+      if isInnerLoop(ctx): ctx.buf.emitJmp(lStart)
+      let enter = ctx.buf.createLabel()
+      ctx.buf.defineLabel(enter)
+      ctx.loops.add ("", int(enter), int(lStart), -1, ctx.buf.data.len, "")
+      for _ in 0 ..< LiveClearX64: ctx.buf.data.add 0x90
     ctx.buf.defineLabel(lStart)
+    if ctx.live.enabled:
+      for b in LiveEntryNop: ctx.buf.data.add b
     genStmtX64(n, ctx)                 # the body (contains the forward break/exit jmp)
     # `(loop (stmts …) (jl))`: a BOTTOM-TESTED loop. The back-edge is the named
     # conditional jump, on the flags the body's last instruction left; falling
@@ -996,7 +1007,12 @@ proc emitInstX64(n: var Cursor; ctx: var GenContext) =
   of IteX64:
     genIteX64(n, ctx)
   of LoopX64:
+    let at = ctx.loops.len
     inLoop(ctx): genLoopX64(n, ctx)
+    if ctx.loops.len > at:
+      let last = ctx.buf.createLabel()
+      ctx.buf.defineLabel(last)
+      ctx.loops[at].stop = int(last)
   of JtrueX64:
     genJtrueX64(n, ctx)
   of KillX64:

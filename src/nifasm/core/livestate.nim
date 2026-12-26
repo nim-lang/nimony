@@ -52,6 +52,14 @@ const
   LiveTlsGrain* = 16
     ## macOS reaches a thread-local through a descriptor only dyld can set up. So
     ## the reserve comes with its descriptors, one per this many bytes.
+  LiveFrameGrain* = 256
+    ## Of the frame of a proc with a loop. What returned calls left in the part that is
+    ## only there for later versions would look like pointers that are in use, so it is
+    ## cleared before the loop. How large it is turns out at the end of the proc: there is
+    ## room for the longest code. That is before the loop and not behind the proc because
+    ## `liveuses` relies on the order of the text.
+  LiveClearA64* = 4 * (2 + LiveFrameGrain div 16 - 1)
+  LiveClearX64* = 12 * (LiveFrameGrain div 8 - 2)
   LiveVeneerSize* = 12
     ## AArch64: the entry is ONE nop too, which becomes a `b`. That does not reach
     ## far enough, so it goes to the room for `adrp; add; br` every proc has right
@@ -68,6 +76,12 @@ type
                               ## the address of the descriptor (macOS)
     typ*: string
     binds*: string            ## the external proc whose address it holds, see `bindingOf`
+  LiveLoop* = object
+    ## A loop of a proc. A thread that comes to its first instruction can go on with
+    ## another version of the proc if both got there in the same way.
+    first*, size*: int        ## within the proc
+    room*: int                ## bytes before `first` where it is entered from outside
+    state*: string            ## digest of all code before the loop, and the frame
   LiveProc* = object
     vaddr*: uint64
     size*: int
@@ -75,6 +89,7 @@ type
     sig*: string
     uses*: string             ## see `core/liveuses`
     frame*: string            ## where its return address is, see `image/framewalk`
+    loops*: seq[LiveLoop]
   LiveMove* = object
     ## A global of the running program whose type got new fields.
     name*: string
@@ -465,6 +480,7 @@ type
     names: Table[SymId, tuple[own: bool, h: Hash]]
     tags: Table[int, Hash]
     own: Table[SymId, int]      ## the own names of the proc at hand
+    loops*: seq[string]         ## its loops in the order of the text: what is before them
 
 proc mix(d: var Digester; n: Cursor; h: var Hash) =
   h = h !& hash(ord(n.kind))
@@ -472,6 +488,7 @@ proc mix(d: var Digester; n: Cursor; h: var Hash) =
   of TagLit:
     let t = int(n.cursorTagId)
     if not d.tags.hasKey(t): d.tags[t] = hash(n.tags.tagName(n.cursorTagId))
+    if n.tags.tagName(n.cursorTagId) == "loop": d.loops.add $(!$h)
     h = h !& d.tags.getOrDefault(t)
     var k = n
     k.into:
@@ -507,6 +524,7 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   ## replaced by the order they first appear in. So is the name of the proc itself,
   ## see `matchProcs`. For instantiations (three dots) see `liveName`.
   d.own.clear
+  d.loops.setLen 0
   var h: Hash = 0
   mix d, decl, h
   result = $(!$h)
@@ -525,14 +543,19 @@ proc mixUsed*(procs: OrderedTable[string, LiveProc]; names: string; h: var Hash;
 proc save*(s: LiveState; path: string) =
   var f = open(path, fmWrite)
   defer: f.close()
-  f.writeLine "live\t4"
+  f.writeLine "live\t5"
   f.writeLine "bss\t" & $s.bssVaddr
   f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
   f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
   for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ & "\t" & v.binds
   for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
-  for k, v in s.procs: f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
-                                   v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame
+  for k, v in s.procs:
+    var loops = ""
+    for i, l in v.loops:
+      if i > 0: loops.add ','
+      loops.add $l.first & ":" & $l.size & ":" & $l.room & ":" & l.state
+    f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
+                v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame & "\t" & loops
   for k in s.casts.keys: f.writeLine "c\t" & k
   for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
   for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
@@ -551,7 +574,7 @@ proc load*(path: string): LiveState =
     let c = line.split('\t')
     case c[0]
     of "live":
-      if c[1] != "4": quit "nifasm: " & path & ": unknown live-state version " & c[1]
+      if c[1] != "5": quit "nifasm: " & path & ": unknown live-state version " & c[1]
       versionSeen = true
     of "bss": result.bssVaddr = uint64(number(c[1]))
     of "tls":
@@ -563,9 +586,14 @@ proc load*(path: string): LiveState =
       result.dataNext = number(c[2])
     of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3], binds: c[4])
     of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
-    of "p": result.procs[c[1]] = LiveProc(vaddr: uint64(number(c[2])),
-                                                size: number(c[3]), body: c[4], sig: c[5], uses: c[6],
-                                                frame: c[7])
+    of "p":
+      var p = LiveProc(vaddr: uint64(number(c[2])), size: number(c[3]), body: c[4],
+                       sig: c[5], uses: c[6], frame: c[7])
+      if c[8].len > 0:
+        for l in c[8].split(','):
+          let f = l.split(':')
+          p.loops.add LiveLoop(first: number(f[0]), size: number(f[1]), room: number(f[2]), state: f[3])
+      result.procs[c[1]] = p
     of "c": result.casts[c[1]] = true
     of "m": result.classes[c[1]] = c[2]
     of "i": result.started[c[1]] = c[2]

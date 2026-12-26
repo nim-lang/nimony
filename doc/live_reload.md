@@ -79,10 +79,13 @@ The program is stopped while its memory is read, which takes longer the more it 
   be loaded, or has no such proc, is refused: `nifexec` tries it in a process of its own
   first, which runs the library's initialization code there once. A library whose file
   was replaced under the same name is not loaded again; `reload` says so. Put the version in the name.
-- A call in progress finishes in the code it was started in. A loop that never
-  returns therefore never changes; keep it small and have it call procs. `reload`
-  names the changed procs that still execute an old version. The same goes for a
-  proc that was inlined into such a loop, which `--opt:none` prevents.
+- A call in progress finishes in the code it was started in, unless it is in a loop: the
+  next round of that can be in the new version, with the local variables as they are. This
+  takes the same code before the loop and a frame of the same size, which has some room
+  for new variables in the loop. `reload` names the procs where this is so as `soon in
+  effect`, and the changed procs that go on with an old version as `NOT in effect yet`.
+  So keep what comes before a loop that never returns small. A proc that was inlined
+  changes together with the code it was inlined into; `--opt:none` prevents inlining.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That
   includes one that is queued in the thread pool or waits for the I/O ring. A type

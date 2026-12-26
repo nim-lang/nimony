@@ -400,6 +400,10 @@ type
                                   # so the existing segment-operand path encodes it
                                   # (`Symbol.gsFixedSlot`).
     uses*: UsesState
+    loops*: seq[tuple[owner: string, enter, first, stop, room: int, frame: string]]
+                                  # with `--live-state`: the labels of every loop, the
+                                  # position of the room before it (`livestate`), and
+                                  # the frame of its proc, in the order of the text
     live*: LiveState              # the "execute" step: the running program this
                                   # assembly is for (inert unless `--live-state`)
     entrySym*: Symbol             # the entry proc (`_start`/`main.0`) — prologue jumps here

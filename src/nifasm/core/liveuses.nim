@@ -124,6 +124,13 @@ proc ownValue*(ctx: var GenContext; dest: Cursor) =
     let sym = ctx.scope.lookup(getSymId(dest))
     if sym != nil and sym.kind == skVar and sym.reg != InvalidTagId: sym.ownsReg = true
 
+proc isInnerLoop*(ctx: GenContext): bool =
+  ## Whether the loop that begins here is in another one of the same proc.
+  result = false
+  for k in countdown(ctx.loops.len - 1, 0):
+    if ctx.loops[k].owner.len > 0: break
+    if ctx.loops[k].stop < 0: return true
+
 template inLoop*(ctx: var GenContext; body: untyped) =
   let outermost = ctx.uses.active and ctx.uses.loopStart < 0
   if outermost:

@@ -145,7 +145,7 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("live\t4\n", "live\t9\n")
+  writeFile state, good.replace("live\t5\n", "live\t9\n")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
   writeFile state, good
@@ -947,7 +947,7 @@ proc tStillInside() =
   # a loop without a call: only the place it executes tells about it
   const spin = "proc spin() {.noinline.} =\n  {.cast(assumeSync).}:\n    while true: go += 1\n"
   let y = start("spin", src("v1", one, spin, "spin()"))
-  y.expect(src("v2", one, spin.replace("+= 1", "+= 2"), "spin()"), 0, "v2 3 ", "NOT in effect yet: `spin.0.")
+  y.expect(src("v2", one, spin.replace("+= 1", "+= 2"), "spin()"), 0, "v2 3 ", "soon in effect: `spin.0.")
   y.stop
   # an address in a local, for a global of one byte
   proc flag(v, fields: string): string =
@@ -959,6 +959,47 @@ proc tStillInside() =
   z.expect(flag("v2", "more: int\non: bool"), 3, "v1 true ", "holds a pointer to `state.0.")
   z.stop
 
+proc tLoops() =
+  # The loop that never returns is itself replaced, and its variables live on.
+  proc src(v: string; before = ""; body = ""; keep = "names.add v"; total = "total: int = 0"; add = "1"): string =
+    "import std / [syncio, os]\nvar n = 0\nproc main() =\n  {.cast(assumeSync).}:\n    var " & total &
+      "\n    var names: seq[string] = @[]\n    let v = \"x\"\n" & before.indent(4) &
+      "\n    while true:\n      n += 1\n      total += " & add & "\n      if names.len < 3: " & keep & "\n" & body.indent(6) &
+      "\n      echo \"" & v & " \", total > 1000000, \" \", names.len, \" \", n\n      flushFile stdout\n      sleep 5\nmain()\n"
+  let x = start("loops", src("v1"), "--opt:none")
+  while x.nextLine[0..<10] != "v1 false 3": discard
+  # `total` keeps its value, and so does what `names` owns
+  x.expect(src("v2", add = "1000000"), 0, "v2 true 3 ", "soon in effect: `main.0.")
+  # another variable in the loop
+  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"),
+           0, "v3 true 3 ", "soon in effect")
+  # the same code once more: the next version has to be found from there, too
+  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"), 0, "v3 true 3 ")
+  x.expect(src("v4"), 0, "v4 true 3 ", "soon in effect")
+  # what the running loop does not have, or has in another form
+  const waits = "NOT in effect yet: `main.0."
+  x.expect(src("v5", before = "var fresh = 5", body = "if fresh != 5: quit 6"), 0, "v4 true 3 ", waits)
+  x.expect(src("v6", total = "total: int32 = 0"), 0, "v4 true 3 ", waits)
+  x.expect(src("v7", total = "total: float = 0.0", add = "1.0"), 0, "v4 true 3 ", waits)
+  x.expect(src("v8", before = "while n < 0:\n  n += 1"), 0, "v4 true 3 ", waits)
+  # one more register to save at the entry is also another way to the loop
+  x.expect(src("v9", body = "var more = n * 2\nwhile more > n: more -= 1"), 0, "v4 true 3 ", waits)
+  x.stop
+
+  # An inner loop whose outer one changed after it: the round of the inner one ends in the
+  # new version, and so does everything after it.
+  proc nested(v, after: string): string =
+    "import std / [syncio, os]\nvar n = 0\nproc main() =\n  {.cast(assumeSync).}:\n    var outer = 7\n    while true:\n" &
+      "      var i = 0\n      while i < 3:\n        i += 1\n        n += 1\n        echo \"" & v & " \", outer, \" \", n\n" &
+      "        flushFile stdout\n        sleep 5\n" & after.indent(6) & "\nmain()\n"
+  let y = start("loopsnested", nested("v1", "sleep 1"), "--opt:none")
+  y.expect(nested("v2", "outer = 8"), 0, "v2 ", "soon in effect")
+  sleep 100
+  y.expect(nested("v3", "outer = 9"), 0, "v3 ", "soon in effect")
+  sleep 100
+  check y.nextLine.startsWith("v3 9 "), "the outer loop: " & y.nextLine
+  y.stop
+
 proc tLocalLayout() =
   # No global has the type, but `main` goes on to use a value of it. Then the same with a
   # version of `main` that is not the last one.
@@ -969,7 +1010,7 @@ proc tLocalLayout() =
             "{.cast(assumeSync).}:\n  var mine = make(n)\n  step()\n  if mine.a < 0: quit " & $code)
   let x = start("locallayout", src("v1", "a: int"))
   x.expect(src("v2", "b: int\na: int"), 3, "v1 ", "layout of type `Local.0.", "`main.0.")
-  x.expect(src("v3", "a: int", 6), 0, "v3 ", "NOT in effect yet: `main.0.")
+  x.expect(src("v3", "a: int", 6), 0, "v3 ", "soon in effect: `main.0.")
   x.expect(src("v4", "b: int\na: int", 6), 3, "v3 ", "layout of type `Local.0.", "`main.0.")
   x.stop
 
@@ -1187,14 +1228,17 @@ proc tEnums() =
   x.stop
 
 proc tWaiting() =
+  # `main` changes before its loop, so it cannot go on in the new version.
   const waiting = "NOT in effect yet: `main.0."
+  proc src(v: string): string =
+    program("echo \"" & v & " \", n").replace("proc main() =\n", "proc main() =\n  if n < 0: quit 1\n")
   let x = start("waiting", program("""echo "v1 ", n"""))
   let (_, a) = x.reload(program("""echo "v2 ", n"""))
   check "changed: step.0." in a and "main.0." notin a and waiting notin a, a
-  x.expect(program("""echo "v2 ", n""", main = "step()\nif n < 0: quit 1"), 0, "v2 ",
+  x.expect(src("v2"), 0, "v2 ",
            "changed: main.0.", waiting)
   # an older generation than the last one
-  x.expect(program("""echo "v3 ", n""", main = "step()\nif n < 0: quit 1"), 0, "v3 ",
+  x.expect(src("v3"), 0, "v3 ",
            "changed: step.0.", waiting)
   # back to what it executes
   let (_, b) = x.reload(program("""echo "v3 ", n"""))
@@ -1202,10 +1246,10 @@ proc tWaiting() =
   x.stop
 
 proc tSignature() =
-  # `main` never returns, so it goes on calling `step` the way it was compiled to.
+  # `main` never returns, but the next round of its loop calls `step` the new way.
   let x = start("signature", program("""echo "v1 ", n"""))
   x.expect(program("""echo "v2 ", k, " ", n""", main = "step(41)").replace("proc step()", "proc step(k: int)"),
-           0, "v1 ", "proc `step.0.", "changed its signature")
+           0, "v2 41 ", "proc `step.0.", "changed its signature", "soon in effect: `main.0.")
   x.stop
   # a parameter on the stack, and whether it returns at all
   proc src(v, last, value, fail: string): string =
@@ -1217,14 +1261,14 @@ proc tSignature() =
     y.expect(src("v2", "int", "9", "{.noinline.} = discard"), 0, "v2 45 ", "proc `fail.0.", "changed its signature")
   else:
     y.expect(src("v2", "int", "9", "{.noreturn, noinline.} = quit 5"), 0, "v2 45 ")
-  y.expect(src("v3", "uint", "9'u", "{.noreturn, noinline.} = quit 5"), 0, "v2 45 ", "proc `step.0.", "changed its signature")
+  y.expect(src("v3", "uint", "9'u", "{.noreturn, noinline.} = quit 5"), 0, "v3 45 ", "proc `step.0.", "changed its signature")
   y.stop
 
 proc tOutOfUse() =
-  # `main` still runs the old code: when the `step` it calls is back in the source,
-  # it is the new one that has to run.
+  # When the `step` that an older `main` called is back in the source, it is the new one
+  # that has to run.
   let x = start("outofuse", program("""echo "v1 ", n"""))
-  x.expect(program("""echo "v2 ", n""").replace("step()", "other()"), 0, "v1 ", "NOT in effect yet: `main.0.")
+  x.expect(program("""echo "v2 ", n""").replace("step()", "other()"), 0, "v2 ", "soon in effect: `main.0.")
   x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
   x.stop
 
@@ -1238,7 +1282,7 @@ proc tNoRoom() =
 proc tInlined() =
   proc src(v: string): string = program("echo \"" & v & " \", n", pragma = "")
   let x = start("inlined", src("v1"))
-  x.expect(src("v2"), 0, "v1 ", "NOT in effect yet: `main.0.")
+  x.expect(src("v2"), 0, "v2 ", "soon in effect: `main.0.")
   x.stop
   let y = start("optnone", src("v1"), "--opt:none")
   let (_, a) = y.reload(src("v2"))
@@ -1482,8 +1526,8 @@ proc tick() {.noinline.} =
     let got = line.split(' ')[1]
     check got in ["none", "abcd", "xabcd", "yabcd"], "a task went through " & got
   x.stop
-  # `main` never returns and makes the frame of `task` itself, in the size it was
-  # compiled with, so it must not reach a version that needs a bigger one.
+  # `main` makes the frame of `task` itself, in the size it was compiled with. So it gets
+  # to a version that needs a bigger one only together with the code that makes that.
   proc direct(v, stages: string): string =
     src(v, stages, "step()\n{.cast(assumeSync).}:\n  if parkedAt.fn == nil: run delay(task())\n  else: run parkedAt").
       replace("tick()\n", "discard\n")
@@ -1495,7 +1539,7 @@ proc tick() {.noinline.} =
   check c4 == 0, a4
   for _ in 0 ..< 20:
     let got = y.nextLine
-    check got.startsWith("v2 ab "), "expected: v2 ab \ngot: " & got
+    check got.startsWith("v2 ab ") or got.startsWith("v2 yz "), "expected: v2 ab or yz\ngot: " & got
   y.stop
 
 proc tPool() =
@@ -1751,7 +1795,7 @@ proc leave(code {.register: "rdi".}: int) {.assembler, naked.} =
                "sleep 50\nwhile true:\n  step()\n  sleep " & $pause)
     let x = start("firstthread", src("v1", "a: int"))
     x.expect(src("v2", "a: int"), 0, "v2 3 ", "changed: step.0.")
-    x.expect(src("v3", "a: int", 6), 0, "v3 3 ", "changed: worker.0.", "NOT in effect yet: `worker.0.")
+    x.expect(src("v3", "a: int", 6), 0, "v3 3 ", "changed: worker.0.", "soon in effect: `worker.0.")
     x.expect(src("v4", "b: int\na: int", 6), 0, "v4 3 ", "keeps its value")
     x.stop
 
@@ -1793,6 +1837,7 @@ tClosureBack()
 tDroppedLater()
 tGenerations()
 tStillInside()
+tLoops()
 tLocalLayout()
 tVarParam()
 tFarPointers()
