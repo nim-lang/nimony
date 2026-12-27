@@ -692,6 +692,20 @@ proc rewriteToZero(c: var Context; loopPos: int; ivSym: SymId; incPos: int;
   let condIdx = addZeroCond(c, cond, j)
   c.patchset.addSubst(cursorToPosition(c.orig[], cond), cursorAt(c.synth[condIdx], 0))
 
+proc hasAggregateAccess(c: var Context; stable: seq[AccessInfo]): bool =
+  ## True when a reducible access indexes an aggregate element (`object`,
+  ## `union`, or nested `array`). Neither x64 SIB (`scale in {1, 2, 4, 8}`)
+  ## nor AArch64 scaled-register addressing (`scale == accessWidth`) folds an
+  ## aggregate stride plus field offset into one operand, so walking a pointer
+  ## per array avoids recomputing `base + idx * sizeof(T)` on every field read
+  ## and write.
+  if c.m == nil: return false
+  for acc in stable:
+    let elemT = navigateToObjectBody(c.m[], getType(c.m[], acc.atCursor))
+    if elemT.kind == TagLit and elemT.typeKind in {ObjectT, UnionT, ArrayT}:
+      return true
+  result = false
+
 proc transformLoop(c: var Context; n: var Cursor) =
   let loopPos = cursorToPosition(c.orig[], n)
   let body = loopBodyCursor(n)
@@ -708,9 +722,10 @@ proc transformLoop(c: var Context; n: var Cursor) =
       if baseIsStable(c, acc.base, facts) and operandIsInvariant(c, acc.inv, facts):
         stable.add acc
     if stable.len > 0:
-      if not c.scaledIndex:
-        # A RISC addresses `a[i]` with a shift and an add on every access; a
-        # pointer bumped once per iteration is cheaper there.
+      if not c.scaledIndex or hasAggregateAccess(c, stable):
+        # A RISC addresses `a[i]` with a shift and an add on every access, and
+        # neither x64 nor AArch64 folds an aggregate stride + field offset into
+        # one operand; a pointer bumped once per iteration is cheaper there.
         rewriteToPointers(c, loopPos, ivInfo.incPos, stable)
       else:
         # x86/ARM fold `a[i]` into the operand, so a pointer walk only adds a
