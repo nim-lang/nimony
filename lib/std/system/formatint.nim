@@ -34,30 +34,39 @@ func fmtInner(x: uint64; buf: var array[MaxDecN, char]): Natural {.ensures: resu
   ## of the first one. The `offset >= n` tests always hold, since 20 digits fit
   ## any `uint64`; they are what proves the stores in bounds.
   var offset: Natural = buf.len
-  var remain = x
+  var big = x
   # Four digits per round from the pair table.
-  while offset >= 4 and remain > 999'u64:
+  while offset >= 4 and big > 999'u64:
     offset = offset - 4
-    let quad = remain mod 10000'u64
-    remain = remain div 10000'u64
-    let pair1 = int(quad div 100'u64)
-    let pair2 = int(quad mod 100'u64)
+    var quad: uint
+    if big <= uint64(high(uint)):
+      # Always the case on a 64-bit target. On smaller ones dividing a `uint64`
+      # is a library call, so stop doing that once the rest fits a word.
+      let word = uint(big)
+      quad = word mod 10000'u
+      big = uint64(word div 10000'u)
+    else:
+      quad = uint(big mod 10000'u64)
+      big = big div 10000'u64
+    let pair1 = int(quad div 100'u)
+    let pair2 = int(quad mod 100'u)
     buf[offset + 0] = DecimalPairs[pair1 * 2 + 0]
     buf[offset + 1] = DecimalPairs[pair1 * 2 + 1]
     buf[offset + 2] = DecimalPairs[pair2 * 2 + 0]
     buf[offset + 3] = DecimalPairs[pair2 * 2 + 1]
+  var remain = uint(big) # < 1000
   # Two digits from the pair table.
-  if offset >= 2 and remain > 9'u64:
+  if offset >= 2 and remain > 9'u:
     offset = offset - 2
-    let pair = int(remain mod 100'u64)
-    remain = remain div 100'u64
+    let pair = int(remain mod 100'u)
+    remain = remain div 100'u
     buf[offset + 0] = DecimalPairs[pair * 2 + 0]
     buf[offset + 1] = DecimalPairs[pair * 2 + 1]
   # The last digit, if any; zero is the one number with a leading zero.
-  if offset >= 1 and (remain != 0'u64 or x == 0'u64):
+  if offset >= 1 and (remain != 0'u or x == 0'u64):
     offset = offset - 1
     # `remain < 10` here; the mask is what lets the prover bound the index.
-    let last = int(remain and 15'u64)
+    let last = int(remain and 15'u)
     buf[offset] = DecimalPairs[last * 2 + 1]
   result = offset
 
