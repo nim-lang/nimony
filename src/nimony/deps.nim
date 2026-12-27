@@ -231,6 +231,8 @@ type
     deps: seq[int] # index into c.nodes
     id, parent: int
     active: int
+    includeStack: seq[string] ## the include files being traversed. Per module, like
+                              ## sem's: an imported module may include the same file
     isSystem: bool
     plugin: string
     cyclicFiles: seq[int] ## indices into `files` that are cyclic module members (need separate outputs)
@@ -298,7 +300,6 @@ type
                          ## (`optionKey`)
     nodes: seq[Node]
     rootNode: Node
-    includeStack: seq[string]
     processedModules: Table[string, int] # modname -> index to c.nodes
     pairs: Table[string, FilePair] ## source path -> its pair: an import edge names
                                    ## a module again for every importer, and naming one
@@ -362,8 +363,8 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
                                  c.config.expandMM(f1.path))
           # check for recursive include files:
           var isRecursive = false
-          for a in c.includeStack:
-            if a == f2:
+          for i in 0 ..< current.includeStack.len:
+            if current.includeStack[i] == f2:
               isRecursive = true
               break
 
@@ -371,10 +372,10 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
             let oldActive = current.active
             current.active = current.files.len
             current.files.add c.toPair(f2)
+            current.includeStack.add f2
             traverseDeps(c, c.toPair(f2), current)
-            c.includeStack.add f2
+            current.includeStack.setLen current.includeStack.len - 1
             current.active = oldActive
-            c.includeStack.setLen c.includeStack.len - 1
           else:
             discard "ignore recursive include"
 
@@ -1467,14 +1468,12 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
-        # Target ISA extensions: projected to `-d:` defines by the driver
+        # Target CPU extensions: projected to `-d:` defines by the driver
         # (compileProgram), and forwarded here so arkham's machine model
-        # gains the same capabilities the front end gated on. RV32 only,
-        # like the extensions themselves.
-        for ext in CpuExtensions:
-          if ext.cpu == "riscv32" and ext.define and
-             c.config.isDefined(ext.name):
-            b.addStrLit "--cpuExtension:" & ext.name
+        # gains the same capabilities the front end gated on.
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          if c.config.isDefined(cpuExtensionDefine(kind)):
+            b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham
         # forwards it into the asm-NIF so nifasm places segments from the same
@@ -1514,17 +1513,18 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         b.addStrLit "--cpu:" & cpuName
         b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
-          # the 128-bit loop vectorizer: emits (instr ...) rows only the native
-          # back ends lower — AArch64 via AdvSIMD, x86-64 via SSE2 — so it stays
-          # target-gated. (The flag is part of the command line, so nifmake's
-          # cache key separates vectorized .oc.nif files from C-backend ones.)
+          # Only the native back ends lower the vectorizer's (instr ...) rows:
+          # AdvSIMD on AArch64, SSE2 or AVX2 on x86-64. Both x86 variants share
+          # a backend directory, so addBackendKey records the extension sets.
           # Spelled with a plain local rather than an `if` expression: nimony
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
           var vecFlag = "--vectorize"
           if cpuName == "amd64":
             vecFlag = "--vectorize:sse"
-            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
+            if cekAvx2 in c.config.cpuExtensions and
+               cekFma in c.config.cpuExtensions:
+              vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1601,7 +1601,31 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
-      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
+      # Derived `-march`/feature toggles from the target's cpuExtensions:
+      # the extensions are the source of truth, emitted BEFORE passC so an
+      # explicit `-march` there still overrides (the last `-march` wins).
+      # The psABI level is derived, never stored: the highest preset whose
+      # member kinds are all in the extension set (named as a preset or
+      # spelled out primitively - either way the set is the truth).
+      if CpuPresets[cpkX86_64v4] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v4"
+      elif CpuPresets[cpkX86_64v3] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v3"
+      elif CpuPresets[cpkX86_64v2] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v2"
+      if c.config.targetCPU in {cpuAmd64, cpuI386}:
+        for kind in c.config.cpuExtensions:
+          ccArgs.add "-m" & $kind
+      elif c.config.targetCPU in {cpuRiscV32, cpuRiscV64}:
+        var march = if c.config.targetCPU == cpuRiscV32: "-march=rv32imafdc"
+                    else: "-march=rv64imafdc"
+        var anyRiscvExt = false
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          if kind in c.config.cpuExtensions and
+             kind in CPU[c.config.targetCPU].extensions:
+            march.add "_" & $kind
+            anyRiscvExt = true
+        if anyRiscvExt: ccArgs.add march
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:
@@ -2393,6 +2417,14 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
   b.withTree "backend":
     b.withTree "opt":
       b.addStrLit $c.config.optLevel
+    b.withTree "cpuextensions":
+      for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+        if kind in c.config.cpuExtensions:
+          b.addStrLit $kind
+    b.withTree "cpupresets":
+      for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+        if kind in c.config.cpuPresets:
+          b.addStrLit $kind
     b.withTree "cc":
       b.addStrLit c.config.cc
     b.withTree "linker":
@@ -2515,7 +2547,7 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
   # `--docs` is nifler's alone: it attaches `##` comments the way Nim's parser
   # does, and nifler2 has no such mode
   let nifler = if cmd == DoDoc: findTool("nifler") else: parserTool()
-  result = DepContext(nifler: nifler, config: config, rootNode: nil, includeStack: @[],
+  result = DepContext(nifler: nifler, config: config, rootNode: nil,
     forceRebuild: forceRebuild, moduleFlags: moduleFlags, nimsem: findTool("nimsem"),
     cmd: cmd, isGeneratingFinal: isFinal)
   var p = result.modulePair(project)

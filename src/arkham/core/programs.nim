@@ -212,6 +212,8 @@ type
                                             ## owner), so no separate buffer must be stored.
     voidPtr*: Cursor                        ## a synthesized `(ptr (void))` — the structural
                                             ## type of a `nil` literal (a generic pointer).
+    strLitType*: Cursor                     ## synthesized `(aptr (c 8))` — type of a bare
+                                            ## StrLit, the type hexer gives a `cstring`
     nilLit*: Cursor                         ## a synthesized Leng `(nil)` — the slot `typ` of
                                             ## a nil value, so its register binds to the asm
                                             ## `(nil)` type (not `(i 64)`) and emits `(nil)`.
@@ -993,6 +995,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     result.procPtr = beginRead(ptBuf)
     var npBuf = parseFromBuffer("(ptr (void))", "", sharedTags = tags)
     result.voidPtr = beginRead(npBuf)
+    var slBuf = parseFromBuffer("(aptr (c 8))", "", sharedTags = tags)
+    result.strLitType = beginRead(slBuf)
     var nilBuf = parseFromBuffer("(nil)", "", sharedTags = tags)
     result.nilLit = beginRead(nilBuf)
     # The synthesized types a LITERAL gets. Target-width, not a fixed 64: an
@@ -2194,6 +2198,7 @@ proc canHomeInRegPair*(p: var Program; typeSym: SymId): bool =
   ## `int64`s). Those can live in the incoming GPR pair; a packed `{int32; int32}`
   ## still goes through a stack slot so sub-word field access has a memory
   ## operand, and a float field stays on the stack (it travels in SIMD regs).
+  ## On a 32-bit target no field qualifies: an 8-byte integer has no register there.
   let sz = aggrByteSize(p, typeSym)
   if sz != 8 and sz != 16: return false
   var d = lookupType(p, typeSym)
@@ -2220,7 +2225,8 @@ proc canHomeInRegPair*(p: var Program; typeSym: SymId): bool =
     # value: Elem)` is two 8-byte fields at 8-byte offsets, so the size/offset
     # test alone admitted it, and the synthesized `=destroy` then tripped
     # `address of InRegPair local dest.0`.
-    if slotOf(p, fieldType(p, body, f.name)).kind in {AFloat, AMem}: return false
+    let slot = slotOf(p, fieldType(p, body, f.name))
+    if slot.kind == AFloat or not slot.inRegClass: return false
   true
 
 # ── compile-time integer constant evaluation ────────────────────────────────

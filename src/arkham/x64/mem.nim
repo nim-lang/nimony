@@ -20,7 +20,7 @@ import std / [assertions, tables, sets]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
-                    mirrors, exprpred, typenav, regbind]
+                    mirrors, temps, exprpred, typenav, regbind]
 import "../../nifasm/image/tracetable"
 import machine as machine_x64
 import emit
@@ -865,6 +865,19 @@ proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         lengError argCurs[1], "unsupported source operand for `" &
                   IntrinsicNames[op] & "`", lengInfo(c)
 
+proc emIndexReg(g: var CodeGen; idx: Cursor) =
+  ## The register index `idx` of an `(at …)`/`(pat …)`. A spilled index that was
+  ## reloaded into the destination of the access (`reloadMemBase`) sits in a register
+  ## that is already named for the value to come, possibly a pointer. So it is read
+  ## through a cast, like the base.
+  let pos = cursorToPosition(g.buf[], idx)
+  let r = g.plan.planned(pos).r
+  if pos in g.lvalStrideBorrowed:
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  else: g.emReg r
+
 proc emLvalAddr*(g: var CodeGen; c: Cursor) =
   ## Emit the nifasm address sub-tree for lvalue `c` (the operand of a `(mem …)` /
   ## `(lea …)`), reading any embedded value register from its pre-allocated `locs`.
@@ -940,7 +953,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(atPos):
             g.emReg g.lvalStride.getOrQuit(atPos)       # 3-operand form: non-SIB stride scratch
@@ -973,7 +986,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(patPos):
             g.emReg g.lvalStride.getOrQuit(patPos)      # 3-operand form: non-SIB stride scratch
@@ -1133,6 +1146,92 @@ proc emByteAt*(g: var CodeGen; e: AggrEnd; off: int) =
   if e.slot != NoSymId: g.emByteAtSlot(e.slot, off)
   else: g.emByteAtImm(e.reg, off)
 
+proc copyAggrLoop(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg): bool =
+  ## `copyAggr` for a big `size`: a loop, so that the code does not grow with the
+  ## object. Two registers are enough whatever the ends are, the cursor `d` into the
+  ## destination and `tmp`: between a store and the next load `tmp` is dead, so it
+  ## also carries the source address, and the loop bound where the target cannot
+  ## compare with memory. What else is live sits in frame slots:
+  ##
+  ##   delta = &src - d;  last = d + bulk
+  ##   loop: tmp = delta; tmp += d; tmp = [tmp]; [d] = tmp;  d += word;  until d == last
+  ##
+  ## `delta` is the fallback: a source that is in a register already, or for which one
+  ## is free, is advanced along with `d` instead. A register end may be a live local
+  ## or the hidden result pointer, so it gets its value back. False, with nothing emitted, if `dst` is a slot and there is
+  ## no register for `d`: the caller then copies word by word.
+  ##
+  ## An end may be bound as a typed pointer, on which nifasm has no arithmetic: `lea`
+  ## advances it and a cast reads it as the integer it is.
+  const Unroll = 8
+  template asInt(r: Reg) =
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  template advance(r: Reg; by: int) =
+    g.ab.tree LeaX64: (g.emReg r; g.emReg r; g.ab.intLit by.int64)
+  if dst.slot == NoSymId and src.slot == NoSymId and dst.reg == src.reg:
+    return true                                          # a copy onto itself
+  var d = dst.reg
+  if dst.slot != NoSymId:
+    d = g.pickStagingScratch(avoid = tmp)
+    if d == NoReg: return false
+    g.plan.seal d
+    g.bindTemp(d, AddrSlot)
+    g.emStackAddr(d, dst.slot)
+  let bulk = size div (8 * Unroll) * (8 * Unroll)
+  var s = src.reg
+  if src.slot != NoSymId:
+    s = g.pickTempReg(avoid = {tmp, d})
+    if s != NoReg:
+      g.pickedRegs.incl s
+      g.bindTemp(s, AddrSlot)
+      g.emStackAddr(s, src.slot)
+  var delta = NoSymId
+  if s == NoReg:
+    delta = g.mintSpillName("etmp")
+    g.declSpillSlot(delta, ScalarSlot, isFloat = false)
+    g.emStackAddr(tmp, src.slot)
+    g.ab.tree SubX64: (g.emReg tmp; asInt d)
+    g.ab.tree MovX64: (g.emStackMem(delta); g.emReg tmp)
+  let last = g.mintSpillName("etmp")
+  g.declSpillSlot(last, ScalarSlot, isFloat = false)
+  g.movImm(tmp, bulk)
+  g.ab.tree AddX64: (g.emReg tmp; asInt d)
+  g.ab.tree MovX64: (g.emStackMem(last); g.emReg tmp)
+
+  template source(): Reg =
+    if delta != NoSymId:
+      g.ab.tree MovX64: (g.emReg tmp; g.emStackMem(delta))
+      g.ab.tree AddX64: (g.emReg tmp; asInt d)
+      tmp
+    else:
+      s
+  template copyWord(i: int) =
+    let p = source()
+    g.ab.tree MovX64: (g.emReg tmp; g.emWordThroughPtr(p, i))
+    g.ab.tree MovX64: (g.emWordThroughPtr(d, i); g.emReg tmp)
+
+  let done = g.freshLabel()
+  g.emitLoop:
+    for i in 0 ..< Unroll: copyWord i
+    advance d, 8 * Unroll
+    if s != NoReg: advance s, 8 * Unroll
+    g.ab.tree CmpX64: (g.emStackMem(last); asInt d)
+    g.emJcc(JeX64, done)
+  g.emLab(done)
+  let words = (size - bulk) div 8
+  for i in 0 ..< words: copyWord i
+  for off in words * 8 ..< size - bulk:
+    let p = source()
+    g.ab.tree MovX64: (g.emReg tmp; g.emByteAtImm(p, off))
+    g.ab.tree MovX64: (g.emByteAtImm(d, off); g.emReg tmp)
+  if dst.slot != NoSymId: g.giveBack d
+  else: advance d, -bulk
+  if src.slot == NoSymId: advance s, -bulk
+  elif s != NoReg: g.giveBack s
+  result = true
+
 proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## Copy `size` bytes from `src` to `dst` through the bound scratch `tmp` — 8-byte words
   ## for the aligned bulk, then a sized byte tail. Layout-agnostic and byte-accurate, so it
@@ -1151,6 +1250,7 @@ proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## so there is no static split. gcc -O3 copies aggregates with movdqu profitably
   ## only because it vectorizes the CONSTRUCTION side too, so its wide loads forward
   ## from wide stores. Revisit only together with SIMD-building constructors.
+  if size > MaxStraightLineCopy and g.copyAggrLoop(dst, src, size, tmp): return
   let words = size div 8
   for i in 0 ..< words:
     g.ab.tree MovX64: (g.emReg tmp; g.emWordAt(src, i))

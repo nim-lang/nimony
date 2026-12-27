@@ -1,0 +1,36 @@
+(.nif27)
+(stmts
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :pass.0
+  (params
+   (param :c.0 .
+    (c 8)))
+  (i 32).
+  (stmts
+   (ret
+    (conv
+     (i 32)c.0))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :c.1 .
+    (c 8)
+    (pat "\03\05" 1))
+   (var :r.0 .
+    (i 32)
+    (call pass.0
+     (pat "\28\07" 0)))
+   (call exit.0
+    (add
+     (i 32)r.0
+     (conv
+      (i 32)c.1))))))

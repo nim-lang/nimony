@@ -119,7 +119,7 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     forwardArgHost = false
     if not config.setTargetCPU(val):
       if cmpIgnoreStyle(val, "x86v3") == 0:
-        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuExtension:x86v3)"
+        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuPreset:x86-64-v3)"
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
@@ -143,12 +143,28 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # Named for the CPU, not `--feature`: that spelling is the
     # `.feature` pragma's, which means something else entirely.
     for name in val.split(','):
-      let n = normalize(name)
-      var ext = CpuExtension()
-      if findCpuExtension(n, ext):
-        if n notin config.cpuExtensions: config.cpuExtensions.add n
-      else: quit "unknown --cpuExtension:" & name &
-                 " (supported: zbb, zfa, x86v3)"
+      let kind = cpuExtensionKind(normalize(name))
+      if kind != cekNone:
+        config.cpuExtensions.incl kind
+      else:
+        if cpuPresetKind(normalize(name)) != cpkNone:
+          quit "unknown --cpuExtension:" & name &
+               " (did you mean --cpuPreset:" & name & "?)"
+        quit "unknown --cpuExtension:" & name &
+             " (supported: " & cpuExtensionNames() & ")"
+  of "cpupreset":
+    forwardArgHost = false
+    # Bundles, not extensions: naming one enables its member kinds (and
+    # records the preset kind so compileProgram can validate it by name
+    # once the full triple is settled).
+    for name in val.split(','):
+      let presetKind = cpuPresetKind(normalize(name))
+      if presetKind != cpkNone:
+        config.cpuPresets.incl presetKind
+        for member in CpuPresets[presetKind]:
+          config.cpuExtensions.incl member
+      else: quit "unknown --cpuPreset:" & name &
+                 " (supported: " & cpuPresetNames() & ")"
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true

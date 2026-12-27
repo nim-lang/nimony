@@ -1,0 +1,5 @@
+tests/nimony/threads/tparfor_exits.nim(5, 16) Error: `continue` is not allowed in a `||<` loop body
+tests/nimony/threads/tparfor_exits.nim(10, 7) Error: `return` is not allowed in a `||<` loop body
+tests/nimony/threads/tparfor_exits.nim(14, 16) Error: `raise` is not allowed in a `||<` loop body
+tests/nimony/threads/tparfor_exits.nim(19, 18) Error: `raise` is not allowed in a `||<` loop body
+tests/nimony/threads/tparfor_exits.nim(25, 28) Error: `continue` is not allowed in a `||<` loop body

@@ -947,7 +947,9 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
 proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   ## `opnd` is the operand before evaluation: a cast is a bit reinterpretation,
   ## so the widths on both sides matter, not only the values.
-  let targetType = toTypeImpl(typ)
+  var targetType = toTypeImpl(typ)
+  while targetType.typeKind == DistinctT:
+    targetType = toTypeImpl(targetType.childCursor)
   let dtk = targetType.typeKind
   if dtk == FloatT:
     let tb = typeBits(targetType, c.bits)
@@ -1090,7 +1092,12 @@ proc eval*(c: var EvalContext; n: var Cursor): Cursor =
   of InfX: result = floatValue(c, Inf, result.info)
   of NeginfX: result = floatValue(c, -Inf, result.info)
   of NanX: result = floatValue(c, NaN, result.info)
-  else: discard
+  else:
+    if (result.kind == Symbol and not c.keepEnumFields) or result.exprKind in {ConvX, HconvX}:
+      # a sub-compile spells an enum value as its field, and a value of a
+      # range or distinct type as a conversion
+      var value = result
+      result = evalImpl(c, value)
 
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
   result = default(Cursor)

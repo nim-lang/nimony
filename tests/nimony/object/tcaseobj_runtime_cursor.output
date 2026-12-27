@@ -1,0 +1,10 @@
+  dup 2
+param 1 2
+  destroy 2
+temporary 3
+  destroy 3
+generic 1
+ref 1
+end
+  destroy 2
+  destroy 1

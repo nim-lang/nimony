@@ -294,7 +294,7 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
       # init — emitGlobalInits skips ConstS).
       var bytes = ""
       var relocs: seq[(int, SymId)] = @[]
-      constToBytes(g.prog, typeCur, c, bytes, relocs)
+      constToBytes(g, typeCur, c, bytes, relocs)
       g.ab.tree RodataD:
         g.ab.symDef name
         g.ab.str bytes

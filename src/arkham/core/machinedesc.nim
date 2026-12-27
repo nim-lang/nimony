@@ -24,6 +24,11 @@
 import std / assertions
 import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
+import "../../lib/platform"  # `CpuExtensionKind`, for `MachineDesc.extensions`
+
+const MaxStraightLineCopy* = 128
+  ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
+  ## load and a store per word: its code must not grow with the object.
 
 const SynthMark* = "`"
   ## Prefix of every asm-NIF symbol arkham MINTS itself: the positional
@@ -40,7 +45,7 @@ const SynthMark* = "`"
   ## in Nim source" (hexer mints `` `x.N ``, `` `tc.N ``, `` `cse.N `` …), so it
   ## rules out any collision with user code. Inside that namespace arkham owns
   ## the tags `p` `ret` `tmp` `ftmp` `fntmp` `L` `etmp` `eftmp` `held` `aggtmp`
-  ## `nctmp` `botmp` `rettmp`, none of which hexer mints — and all but `ret` and
+  ## `nctmp` `botmp` `rettmp` `msg` `fc`, none of which hexer mints — and all but `ret` and
   ## `L` carry a counter *in the name*, so even a same-tag hexer symbol (`` `tmp.N ``
   ## from the duplifier) stays a different string from `` `tmpN.0 ``.
 
@@ -129,17 +134,13 @@ type
     Freestanding      ## no OS: the image owns the machine, so a board layout — not
                       ## a system call — answers where memory is.
     BitScanOps        ## the assembler has `clz`/`rbit`/`rev`. Arm does; RV32I does
-                      ## NOT — counting and reversing bits is the Zbb extension
-                      ## there, and the baseline has no encoding for any of the
-                      ## three. Asked by the `{.assembler.}` intrinsic lowering,
+                      ## NOT at baseline — counting and reversing bits is the
+                      ## Zbb extension there, and `rv32Machine` incls this cap
+                      ## when the caller asserts `cekZbb`. Asked by the
+                      ## `{.assembler.}` intrinsic lowering,
                       ## which is the one place they are written down, so a target
                       ## without them refuses the intrinsic BY NAME rather than
                       ## emitting a tag its selector will not recognise.
-    Zbb               ## the selected RV32 target includes the Zbb extension. It is
-                      ## NOT part of the baseline RV32IMAFD model: the user opts in
-                      ## with `--cpuExtension:zbb`, which is what makes `(cpop …)` and
-                      ## `(clz …)` legal instead of a trap on a core that only
-                      ## implements the base.
     FloatConvert      ## a one-instruction convert BETWEEN float precisions
                       ## (`fcvt`). Reachable only where `Float64` is also present —
                       ## with one precision there is nothing to convert to — but it
@@ -353,6 +354,11 @@ type
                                      ## `stressed` leaves this field alone.
     abiFloatCalleeSaved*: seq[FReg]  ## the float twin of `abiCalleeSaved`.
     caps*: set[TargetFeature]        ## what this target's vocabulary offers
+    extensions*: set[CpuExtensionKind]  ## `--cpuExtension:` kinds asserted for THIS
+                      ## invocation. Invocation data, not a machine fact -
+                      ## that is what `caps` is for - so extension-derived
+                      ## checks ask `cekZbb in md.extensions` directly.
+                      ## Empty on every const machine model.
     frameStyle*: FrameStyle          ## the prologue/epilogue shape
     immStyle*: ImmStyle              ## which constants are ALU immediates here
     gprRangeText*: string            ## the general-purpose registers a

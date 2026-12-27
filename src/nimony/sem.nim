@@ -298,9 +298,16 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
           dest.addSymUse(convMatch.fn.sym, info)
           dest.add convMatch.typeArgs
           dest.addParRi()
-      # ignore refineArgType case, probably environment is generic
       dest.add convMatch.args
       dest.addParRi()
+      if convMatch.refineArgType:
+        # an empty literal: semcheck the call to instantiate the converter and
+        # `@`, as `addArgsInstConverters` does
+        var callBuf = createTokenBuf(16)
+        callBuf.addSubtree cursorAt(dest, argBegin)
+        dest.shrink argBegin
+        var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
+        semCall c, dest, call, {}
       it.typ = expected
     else:
       endRead arg.n
@@ -779,6 +786,20 @@ proc sameIdent(a, b: SymId): bool =
   # not used yet
   result = pool.symNameId(a) == pool.symNameId(b)
 
+proc semInstParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+  ## The substituted parameters with their types instantiated: `(at seq (i 64))`
+  ## is no type a reader of the signature knows. The default values are only
+  ## substituted: a call that uses one checks it (`addArgsInstConverters`).
+  if n.isDotToken:
+    takeTree dest, n
+  else:
+    takeInto dest, n:
+      while n.hasMore:
+        takeInto dest, n:
+          for _ in 0 ..< LocalTypePos: takeTree dest, n
+          semLocalTypeImpl c, dest, n, InLocalDecl
+          takeTree dest, n # default value
+
 proc requestRoutineInstance*(c: var SemContext; origin: SymId;
                             typeArgs: TokenBuf;
                             inferred: Table[SymId, Cursor];
@@ -823,15 +844,19 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
         signature.addSymUse(origin, info)
         signature.add typeArgs
       var sc = SubsContext(params: addr inferred)
-      subs(c, signature, sc, decl.params)
+      var types = createTokenBuf(30)
+      subs(c, types, sc, decl.params)
+      subs(c, types, sc, decl.retType)
+      var typ = beginRead(types)
+      semInstParams(c, signature, typ)
       let beforeRetType = signature.len
-      subs(c, signature, sc, decl.retType)
+      semLocalTypeImpl c, signature, typ, InReturnTypeDecl
       subs(c, signature, sc, decl.pragmas)
       subs(c, signature, sc, decl.effects)
       addFreshSyms(c, sc)
       signature.addDotToken() # no body
 
-    result = ProcInstance(targetSym: targetSym, procType: cursorAt(signature, 0),
+    result = ProcInstance(targetSym: targetSym,
       returnType: cursorAt(signature, beforeRetType))
 
     # rebuild inferred as cursors to params in signature invocation
@@ -867,7 +892,7 @@ proc requestRoutineInstance*(c: var SemContext; origin: SymId;
     assert res.status == LacksNothing
     var n = res.decl
     skipToReturnType n
-    result = ProcInstance(targetSym: targetSym, procType: res.decl,
+    result = ProcInstance(targetSym: targetSym,
       returnType: n)
   assert result.returnType.kind != UnknownToken
 
@@ -2065,6 +2090,26 @@ proc addRoutineTypePragmas(dest: var TokenBuf; pragmas: Cursor; info: NifLineInf
     dest.addParPair Nimcall, info
     dest.addParRi()
 
+proc procType(routine: Routine): TypeCursor =
+  ## The type of `routine` used as a value.
+  # Closure iterators surface as a first-class `itertype` value. Same
+  # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
+  # lengcgen route both through the same paths.
+  let isClosureIter =
+    routine.kind == IteratorY and hasPragma(routine.pragmas, ClosureP)
+  var buf = createTokenBuf()
+  buf.addParLe (if isClosureIter: ItertypeT else: ProctypeT)
+  buf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
+  buf.addSubtree routine.params
+  buf.addSubtree routine.retType
+  if isClosureIter: buf.addSubtree routine.pragmas
+  else: addRoutineTypePragmas buf, routine.pragmas, routine.params.info
+  buf.addParRi() # end of (proc|iter)type
+  result = beginRead(buf)
+
+proc procType(inst: ProcInstance): TypeCursor =
+  procType(getProcDecl(inst.targetSym))
+
 proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; info: NifLineInfo) =
   ## The enclosing routine tree must still be open when this runs:
   ## `insert`/`replace` maintain the open-tag bookkeeping but cannot widen
@@ -2133,10 +2178,7 @@ proc semTypeof(c: var SemContext; dest: var TokenBuf; it: var Item) =
   assert dest.len > beforeMode
   let modeTok = dest[beforeMode]
   if modeTok.isTagLit and modeTok.tagId == nifpools.ErrT:
-    dest.insert it.n, beforeMode
-    skip it.n
-    skip it.n
-    dest.addParRi(it.n.endInfo)
+    # the mode's error takes the place of the whole `typeof`
     it.n = typeofStart; skip it.n
     return
   assert modeTok.isSymbol
@@ -2199,7 +2241,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
     # them through `semCaseOfValueImpl` would try to convert `int -> E` and
     # fail with a spurious type mismatch whose info points back into the
     # imported enum's declaration. Take the ordinals directly, emit them as
-    # case labels into `dest`, and track them in `seen`.
+    # case labels into `dest`, and track them in `seen`. Only a set that a
+    # sub-compile returned still spells its elements as fields or conversions.
     inc value # skip (setconstr
     skip value # skip element type
     while value.hasMore:
@@ -2207,8 +2250,8 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
         let rInfo = value.info
         var r = value
         inc r
-        let a = getConstOrdinalValue(r); skip r
-        let b = getConstOrdinalValue(r); skip r
+        let a = evalOrdinal(c, r); skip r
+        let b = evalOrdinal(c, r); skip r
         if a.isNaN or b.isNaN:
           buildErr c, dest, rInfo, "expected constant ordinal value"
           skip value   # the error path must still consume the element
@@ -2217,7 +2260,7 @@ proc evalConstCaseBranch(c: var SemContext; dest: var TokenBuf; it: var Item; ex
             buildErr c, dest, rInfo, "overlapping values"
           dest.takeTree value
       else:
-        let x = getConstOrdinalValue(value)
+        let x = evalOrdinal(c, value)
         let vInfo = value.info
         if x.isNaN:
           buildErr c, dest, vInfo, "expected constant ordinal value"
@@ -2412,20 +2455,7 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
           mustBeCalled c, dest, info, thisProc, s.name
           it.typ = c.types.autoType
           return
-        # Closure iterators surface as a first-class `itertype` value. Same
-        # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
-        # lengcgen route both through the same paths.
-        let isClosureIter =
-          s.kind == IteratorY and hasPragma(thisProc.pragmas, ClosureP)
-        var procTypeBuf = createTokenBuf()
-        procTypeBuf.addParLe (if isClosureIter: ItertypeT else: ProctypeT)
-        procTypeBuf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
-        procTypeBuf.addSubtree thisProc.params
-        procTypeBuf.addSubtree thisProc.retType
-        if isClosureIter: procTypeBuf.addSubtree thisProc.pragmas
-        else: addRoutineTypePragmas procTypeBuf, thisProc.pragmas, thisProc.params.info
-        procTypeBuf.addParRi() # end of (proc|iter)type
-        n = beginRead(procTypeBuf)
+        n = procType(thisProc)
       elif s.kind == ModuleY:
         if AllowModuleSym notin flags:
           # A module is not a value: the error takes the place of the symbol.
@@ -5265,7 +5295,7 @@ type
     runtimeCases: seq[RuntimeCase]
     branchOf: Table[SymId, int]
       ## selector -> index of the branch it filled; -1 for none
-    fieldTypes: Table[SymId, Cursor]
+    fields: Table[SymId, Local]
     forced: Table[SymId, int]
 
 proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitState; field: Local;
@@ -5274,8 +5304,8 @@ proc buildObjConstrField(c: var SemContext; dest: var TokenBuf; st: var ObjInitS
                          isUnion = false) =
   let fieldSym = field.name.symId
   if st.recording:
-    # the parameter type `lowerToObjInit` gives this field, uninstantiated
-    st.fieldTypes[fieldSym] = field.typ
+    # `lowerToObjInit` derives this field's parameter from the declaration
+    st.fields[fieldSym] = field
   if setFields.hasKey(fieldSym):
     dest.addSubtree setFields.getOrQuit(fieldSym)
   elif isUnion:
@@ -5686,11 +5716,12 @@ proc lowerToObjInit(c: var SemContext; dest: var TokenBuf; start: int; typ: Curs
       decl.addDotToken() # export marker
       decl.addDotToken() # pragmas
       # `sink`: the arms move the arguments into the object, as the
-      # constructor they replace does
-      decl.addParLe(SinkT, info)
-      let ftyp = rec.fieldTypes.getOrQuit(p.field)
-      decl.addSubtree(if bindings.len != 0: instantiateType(c, ftyp, bindings) else: ftyp)
-      decl.addParRi()
+      # constructor they replace does. A `.cursor` field only borrows its value.
+      let field = rec.fields.getOrQuit(p.field)
+      let owns = not hasPragma(field.pragmas, CursorP)
+      if owns: decl.addParLe(SinkT, info)
+      decl.addSubtree(if bindings.len != 0: instantiateType(c, field.typ, bindings) else: field.typ)
+      if owns: decl.addParRi()
       decl.addDotToken() # default value
       decl.addParRi()
     decl.addParRi() # params
@@ -6525,8 +6556,10 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
     dest.shrink exprStart
     let inst = c.requestRoutineInstance(addrMatch.fn.sym, addrMatch.typeArgs, addrMatch.inferred, info)
     dest.addSymUse(inst.targetSym, info)
+    let expected = it.typ
     it.typ = inst.procType
     it.kind = addrMatch.fn.kind
+    commonType c, dest, it, exprStart, expected
     it.n = argRead
     result = true
   elif c.inGenericDefinition == 0:
