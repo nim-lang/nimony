@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/twidening_bounds.nim(12, 14) Error: cannot prove contract: i < s.len and 0 <= i [pass --verbose for the Final IR]
