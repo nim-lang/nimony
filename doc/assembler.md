@@ -27,6 +27,10 @@ else:
 (`nimony n`). Everything below is x86-64; the AArch64, Cortex-M and RV32
 backends implement a subset of the same mode.
 
+The LLVM backend (`nimony l`) defines `nimLlvmBackend`. Test it before an
+`{.emit.}` of C: that backend drops the emit, and `defined(gcc)` can be true
+there too.
+
 
 ## Locations
 
