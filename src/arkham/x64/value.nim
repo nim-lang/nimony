@@ -1353,12 +1353,17 @@ proc aggrAddrInto*(g: var CodeGen; lv: Cursor; dest: Reg; aslot: AsmSlot; doBind
     else: raiseAssert "arkham x64n: aggrAddr of local " & g.spelling(lv.symId) & " home " & $home.kind
   else:
     if doBind: g.bindTemp(dest, aslot)                  # bind first: a global base leas &g into dest
+    let resultName = g.rb.boundName(dest)
     var bound: seq[Reg] = @[]
     g.bindLvalGlobalBases(lv, bound)                    # bind any UNBOUND global-base reg first
     g.prematLval(lv, hint = dest)                       # `dest` is still empty: it may host the stride
     g.ab.tree LeaX64:
       g.emReg dest
       g.emLvalAddr(lv)
+    # A spilled index can borrow dest and rebind it as an integer. Keep that
+    # type through the address read; only the result of lea is a pointer.
+    if doBind and g.rb.boundName(dest) != resultName:
+      g.bindTemp(dest, aslot)
     g.unbindLvalTemps(lv)
     for r in bound: g.unbindTemp(r)
 
@@ -5753,7 +5758,7 @@ proc floatConst*(g: var CodeGen; pattern: int64; bits: int): SymId =
   let key = (bits, pattern)
   result = g.floatPool.getOrDefault(key, SymId(0))
   if result == SymId(0):
-    result = g.lengSym("fc." & $g.floatPool.len & "." & g.prog.thisModuleSuffix)
+    result = g.lengSym(synth("fc") & $g.floatPool.len & ".0." & g.prog.thisModuleSuffix)
     var bytes = newString(bits div 8)
     for i in 0 ..< bits div 8:
       bytes[i] = char((cast[uint64](pattern) shr (8*i)) and 0xFF)

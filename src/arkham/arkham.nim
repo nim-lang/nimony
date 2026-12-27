@@ -46,9 +46,11 @@ Options:
                            (repeatable). `--os:x` and `--cpu:x` imply the fact
                            `x`; Nimony passes the rest (`posix`, `bsd`, ...)
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
-                            validated by name (`zbb` on RV32 selects `cpop`/
-                            `clz` over the SWAR fallback). Baseline
-                            embedded/riscv32 remains RV32IMAFD
+                            validated by name; machines apply the kinds
+                            they have capabilities for
+  --cpuPreset:NAME          target CPU preset (bundle of extensions),
+                            validated by name; expands to its member
+                            extensions
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and
                            their thread-local reservation, and the heap. A `(layout …)` NIF tree; see doc/layout.md.
@@ -75,7 +77,7 @@ Supported --os/--cpu combinations (same symbols as Nimony's flags):
   embedded/avr  embedded/riscv32  embedded/amd64
   (embedded/arm32 is bare-metal Cortex-M4; see doc/internals/cortex_m.md.
    embedded/avr is bare-metal avr5; see doc/internals/avr.md.
-   embedded/riscv32 is bare-metal RV32IMAFD; add `--cpuExtension:zbb` for Zbb.)
+   embedded/riscv32 is bare-metal RV32IMAFD; extensions are opt-in via --cpuExtension.)
    embedded/amd64 is a UEFI application; see doc/internals/x64_efi.md)
 """
 
@@ -164,7 +166,7 @@ proc archOf(os, cpu: string): string =
          QuitFailure)
 
 proc run(input, output, arch: string; board: layout.Layout; crt: bool;
-         facts: seq[string]; strict, zbb, reloadable: bool) =
+         facts: seq[string]; strict, reloadable: bool; extensions: set[CpuExtensionKind]) =
   # One shared tag pool across the main module and any foreign modules the
   # program model loads on demand, so tag ordinals (hence stmtKind/typeKind
   # decoding) line up across modules.
@@ -183,7 +185,7 @@ proc run(input, output, arch: string; board: layout.Layout; crt: bool;
                generateCortexM(buf, input, tags, board, facts, strict)
              of "avr": generateAvr(buf, input, tags, facts, strict)
              of "riscv32", "rv32":
-               generateRv32(buf, input, tags, board, facts, strict, zbb)
+               generateRv32(buf, input, tags, board, facts, strict, extensions)
              else: quit("arkham: unknown --arch:" & arch, QuitFailure)
   onRaiseQuit writeFile(output, code)
 
@@ -194,7 +196,7 @@ proc main() =
   var crt = false
   var strict = false
   var reloadable = false
-  var zbb = false
+  var extensions: set[CpuExtensionKind] = {}
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -207,20 +209,22 @@ proc main() =
       of "cpu": cpu = val
       of "plat": facts.add val
       of "cpuextension":
-        var ext = CpuExtension()
-        if findCpuExtension(val.normalize, ext):
-          if ext.name == "zbb":
-            zbb = true
-          else:
-            quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
-                 "but arkham has no lowering for it", QuitFailure)
-        else:
-          var supported = ""
-          for known in CpuExtensions:
-            if supported.len > 0: supported.add ", "
-            supported.add known.name
+        let kind = cpuExtensionKind(val.normalize)
+        case kind
+        of cekNone:
+          if cpuPresetKind(val.normalize) != cpkNone:
+            quit("arkham: unknown --cpuExtension:" & val &
+                 " (did you mean --cpuPreset:" & val & "?)", QuitFailure)
           quit("arkham: unknown --cpuExtension:" & val &
-               " (supported: " & supported & ")", QuitFailure)
+               " (supported: " & cpuExtensionNames() & ")", QuitFailure)
+        else: extensions.incl kind
+      of "cpupreset":
+        let presetKind = cpuPresetKind(val.normalize)
+        if presetKind == cpkNone:
+          quit("arkham: unknown --cpuPreset:" & val &
+               " (supported: " & cpuPresetNames() & ")", QuitFailure)
+        for member in CpuPresets[presetKind]:
+          extensions.incl member
       of "crt": crt = true
       of "strict": strict = true
       of "reloadable": reloadable = true
@@ -249,14 +253,9 @@ proc main() =
     # `--os:x`/`--cpu:x` imply the platform fact `x`
     facts.add os
     facts.add cpu
-  if zbb and arch notin ["riscv32", "rv32"]:
-    var ext = CpuExtension()
-    discard findCpuExtension("zbb", ext)
-    quit("arkham: --cpuExtension:" & ext.name &
-         " is only valid for target CPU " & ext.cpu, QuitFailure)
   if reloadable and arch notin ["x64", "x86_64", "amd64", "arm64", "aarch64", ""]:
     quit("arkham: --reloadable is only supported for linux/amd64 and macosx/arm64", QuitFailure)
-  run(input, output, arch, board, crt, facts, strict, zbb, reloadable)
+  run(input, output, arch, board, crt, facts, strict, reloadable, extensions)
   when defined(arkhamTempDbg): dumpTempStats()
 
 when isMainModule:

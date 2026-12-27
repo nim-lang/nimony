@@ -185,7 +185,7 @@ proc mirrorAddrStored*(g: var CodeGen; r: Reg; asmName: SymId): bool =
   ## `r` holds `&asmName` and is being released with the address still in it.
   ## Keep it: on AArch64 a global's address costs `adrp`+`add` EVERY time it is
   ## needed (there is no PC-relative memory operand), so the second access to the
-  ## same global in a straight-line region becomes a single `mov` off this.
+  ## same global in a straight-line region becomes a single `lea` off this.
   ##
   ## Unlike a value mirror this one survives a store to the global — an object
   ## does not move — so only a register event or a whole-map clear ends it.

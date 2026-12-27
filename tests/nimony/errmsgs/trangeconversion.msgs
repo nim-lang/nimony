@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/trangeconversion.nim(24, 79) Error: cannot prove value is in range 0..200 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trangeconversion.nim(28, 79) Error: cannot prove value is in range 5..255 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trangeconversion.nim(32, 79) Error: cannot prove value is in range 0..200 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/trangeconversion.nim(36, 79) Error: cannot prove value is in range 5..255 [pass --verbose for the Final IR]

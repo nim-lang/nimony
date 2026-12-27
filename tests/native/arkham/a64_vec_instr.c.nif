@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 2472           )
+(.indexat 2895           )
 (stmts
  (proc :exit.0
   (params
@@ -154,4 +154,31 @@
      (i 64)
      (sub
       (f 64)sum.0 100.0)))
+   (var :sng.0 .
+    (array
+     (f 32)4).)
+   (var :s.1 .
+    (ptr
+     (f 64))
+    (cast
+     (ptr
+      (f 64))
+     (addr
+      (at sng.0 0))))
+   (var :vl.0 .
+    (f 128)
+    (instr vdup.0
+     (suf 0.1 "f32")32))
+   (instr fstrq.0 s.1 0 vl.0)
+   (if
+    (elif
+     (or
+      (neq
+       (at sng.0 0)
+       (suf 0.1 "f32"))
+      (neq
+       (at sng.0 3)
+       (suf 0.1 "f32")))
+     (stmts
+      (call exit.0 1))))
    (call exit.0 (conv (i 32) r.0)))))(.index)

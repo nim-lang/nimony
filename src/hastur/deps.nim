@@ -109,12 +109,14 @@ proc downloadNimFile(pin, inRepo, dest: string): bool =
   ## One file over HTTPS, by exact commit — the whole Nim repo is a ~400 MB
   ## clone to reach 90 KB, and `git archive --remote` is not something github.com
   ## serves. Written through a temporary so a failed transfer cannot leave a
-  ## truncated file behind for the next build to compile.
+  ## truncated file behind for the next build to compile. `--retry` tries
+  ## again after 1, 2, 4, ... seconds when the server says "503 Service Unavailable"
+  ## or the like; a file it does not have fails at once.
   let curl = findExe("curl")
   if curl.len == 0: return false
   let url = "https://raw.githubusercontent.com/nim-lang/Nim/" & pin & "/" & inRepo
   let tmp = dest & ".tmp"
-  let code = execCmd(curl.quoteShell & " -sSL --fail -o " & tmp.quoteShell & " " & url.quoteShell)
+  let code = execCmd(curl.quoteShell & " -sSL --fail --retry 5 -o " & tmp.quoteShell & " " & url.quoteShell)
   if code != 0 or not fileExists(tmp) or getFileSize(tmp) == 0:
     removeFile tmp
     return false
@@ -140,7 +142,8 @@ proc fetchNimFiles(what, pin: string; files: openArray[(string, string)]): bool 
   echo "[deps] ", what, ": fetching ", pin[0 ..< min(pin.len, 12)], " from ", NimRepoUrl
   result = true
   for (inRepo, dest) in files:
-    if not downloadNimFile(pin, inRepo, dest): result = false
+    # the first failure ends it: without a network every file would wait for its retries
+    if not downloadNimFile(pin, inRepo, dest): return false
 
 var nimParserChecked = false
 

@@ -865,6 +865,19 @@ proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         lengError argCurs[1], "unsupported source operand for `" &
                   IntrinsicNames[op] & "`", lengInfo(c)
 
+proc emIndexReg(g: var CodeGen; idx: Cursor) =
+  ## The register index `idx` of an `(at …)`/`(pat …)`. A spilled index that was
+  ## reloaded into the destination of the access (`reloadMemBase`) sits in a register
+  ## that is already named for the value to come, possibly a pointer. So it is read
+  ## through a cast, like the base.
+  let pos = cursorToPosition(g.buf[], idx)
+  let r = g.plan.planned(pos).r
+  if pos in g.lvalStrideBorrowed:
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  else: g.emReg r
+
 proc emLvalAddr*(g: var CodeGen; c: Cursor) =
   ## Emit the nifasm address sub-tree for lvalue `c` (the operand of a `(mem …)` /
   ## `(lea …)`), reading any embedded value register from its pre-allocated `locs`.
@@ -940,7 +953,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(atPos):
             g.emReg g.lvalStride.getOrQuit(atPos)       # 3-operand form: non-SIB stride scratch
@@ -973,7 +986,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(patPos):
             g.emReg g.lvalStride.getOrQuit(patPos)      # 3-operand form: non-SIB stride scratch
