@@ -486,3 +486,46 @@ block: # parseInt and parseUInt reject what does not fit in an `int`
   assert parseUInt("18446744073709551616", u) == -20
   assert i == 7
   assert u == 7'u
+
+block: # integers: signs, `_`, leading zeros and the ends of the range
+  var i = 7'i64
+  var u = 7'u64
+  for s in ["", "+", "-", "+-1", "-+1", "--1", "_1", "-_1", " 1", "x1", "/", ":"]:
+    assert parseBiggestInt(s, i) == 0
+    assert parseBiggestUInt(s, u) == 0
+  assert i == 7'i64
+  assert u == 7'u64
+  assert parseBiggestInt("+42", i) == 3
+  assert i == 42
+  assert parseBiggestInt("1__0_ x", i) == 5       # any `_`s after a digit
+  assert i == 10
+  assert parseBiggestInt("12/", i) == 2           # the characters next to
+  assert parseBiggestInt("12:", i) == 2           # `0` and `9`
+  assert i == 12
+  # 9 digits fit 32 bits and 19 fit 64 bits whatever they are; one more may not
+  for s in ["999999999", "4294967295", "4294967296", "9999999999",
+            "999999999999999999", "9223372036854775807"]:
+    assert parseBiggestInt(s, i) == s.len
+    assert $i == s
+    assert parseBiggestInt("-" & s, i) == s.len + 1
+    assert $i == "-" & s
+    assert parseBiggestInt("000000000000000000000" & s, i) == s.len + 21
+    assert $i == s
+  for s in ["9999999999999999999", "10000000000000000000", "18446744073709551615"]:
+    assert parseBiggestUInt(s, u) == s.len
+    assert $u == s
+    assert parseBiggestUInt("0_" & s & "_", u) == s.len + 3
+    assert $u == s
+  assert parseBiggestInt("-9_223_372_036_854_775_808", i) == 26
+  assert i == low(int64)
+  i = 7
+  u = 7
+  assert parseBiggestInt("9_223_372_036_854_775_808 x", i) == -25
+  assert parseBiggestInt("-9223372036854775809", i) == -20
+  for s in ["18446744073709551616", "18446744073709551619", "18446744073709551620",
+            "99999999999999999999", "100000000000000000000", "36893488147419103232"]:
+    assert parseBiggestInt(s, i) == -s.len
+    assert parseBiggestUInt(s, u) == -s.len
+  assert parseBiggestUInt("-0", u) == -2          # a `-` is out of range, even for 0
+  assert i == 7'i64
+  assert u == 7'u64
