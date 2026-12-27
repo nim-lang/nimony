@@ -249,7 +249,8 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     # `{.assembler.}` — every construct in the body maps one-to-one to assembler.
     # The checking is delegated to the back end (arkham), which is where the
     # machine model lives; NIF carries precise line info, so its diagnostics are
-    # as good as a front-end pass would give. Sem only records the flag.
+    # as good as a front-end pass would give. Sem only records the flag; derefs
+    # refuses a `for`, which is gone by the time the back end runs.
     crucial.flags.incl pk
     if not kind.isRoutine:
       buildErr c, dest, n.info, "`assembler` pragma is only allowed on routines"
