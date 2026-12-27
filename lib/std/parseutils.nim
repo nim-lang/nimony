@@ -66,18 +66,16 @@ func parseHex*[T: SomeInteger](s: openArray[char], number: var T, maxLen = 0): i
   if i + 1 < last and s[i] == '0' and (s[i+1] in {'x', 'X'}): inc(i, 2)
   elif i < last and s[i] == '#': inc(i)
   while i < last:
-    case s[i]
-    of '_': discard
-    of '0'..'9':
-      appendDigit(output, 4, ord(s[i]) - ord('0'))
+    let c = uint32(ord(s[i]))
+    if c != uint32(ord('_')):
+      # Digit or letter is a coin toss, so no branch decides it: both ranges are
+      # tested with arithmetic (bit 5 makes a letter lower case, and what is
+      # below a range wraps), and bit 6 is set for letters only.
+      let isDigit = uint32(ord(c - uint32(ord('0')) < 10'u32))
+      let isLetter = uint32(ord((c or 32'u32) - uint32(ord('a')) < 6'u32))
+      if (isDigit or isLetter) == 0'u32: break
+      appendDigit(output, 4, int((c and 15'u32) + 9'u32 * (c shr 6)))
       foundDigit = true
-    of 'a'..'f':
-      appendDigit(output, 4, ord(s[i]) - ord('a') + 10)
-      foundDigit = true
-    of 'A'..'F':
-      appendDigit(output, 4, ord(s[i]) - ord('A') + 10)
-      foundDigit = true
-    else: break
     inc(i)
   if foundDigit:
     number = output

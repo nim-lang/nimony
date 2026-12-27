@@ -529,3 +529,21 @@ block: # integers: signs, `_`, leading zeros and the ends of the range
   assert parseBiggestUInt("-0", u) == -2          # a `-` is out of range, even for 0
   assert i == 7'i64
   assert u == 7'u64
+
+block: # parseHex: every character
+  const Digits = "0123456789abcdef"
+  for c in 0 .. 255:
+    var n = 7
+    var expected = 0
+    var found = false
+    for k in 0 .. 15:
+      if Digits[k] == chr(c) or (k >= 10 and chr(c) == chr(ord('A') + k - 10)):
+        expected = k
+        found = true
+    let len = parseHex($chr(c), n)
+    if found:
+      assert len == 1
+      assert n == expected
+    else:
+      assert len == 0                             # `_` and `#` alone are no number
+      assert n == 7
