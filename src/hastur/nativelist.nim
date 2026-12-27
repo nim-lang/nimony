@@ -267,6 +267,7 @@ const
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.
+    "tests/nimony/opt/topt_big_copies",
     "tests/nimony/opt/topt_memset_fill",
     "tests/nimony/opt/topt_memcpy_copy",
     # `copyMem`/`zeroMem` on `addr` of a scalar local: arkham lowers the call as a
