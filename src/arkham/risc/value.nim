@@ -36,6 +36,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     context, diag, typeutil, constdata,
                     mirrors, temps, exprpred, typenav, regbind, abi,
                     layout, stress]
+import "../../lib/platform"
 import machine_a64 as machine
 from machine_cortexm import nil
   # Fully qualified: `machine_cortexm` names its own `LR`/`IP`/`IntCalleeSaved` for the
@@ -947,7 +948,7 @@ proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
   ## `__builtin_clz`/`__builtin_clzll`, a call-like leaf. AArch64 and Cortex-M
   ## have `clz` directly. RV32 uses it under Zbb and a SWAR fallback on the
   ## baseline, where the instruction does not exist.
-  let sw = g.md.arch == Rv32 and Zbb notin g.md.caps
+  let sw = g.md.arch == Rv32 and cekZbb notin g.md.extensions
   let arg = g.md.intArgRegs[0]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
   if bits == 64 and wordBits() == 32:
@@ -1011,7 +1012,7 @@ proc emitCtz32(g: var CodeGen; dst, scratch, mask: Reg) =
     g.movReg(scratch, dst)
     g.emNeg(scratch)
     g.binReg3(AndA64, dst, dst, scratch)
-    if Zbb in g.md.caps:
+    if cekZbb in g.md.extensions:
       g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
     else:
       g.emitClz32Sw(dst, scratch, mask)
@@ -1092,7 +1093,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
   let scratch = g.md.intArgRegs[1]
   let mask = g.md.intArgRegs[2]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  let useZbb = g.md.arch == Rv32 and Zbb in g.md.caps
+  let useZbb = g.md.arch == Rv32 and cekZbb in g.md.extensions
   if bits == 64 and wordBits() == 32:
     # A 64-bit argument lives in two words on a 32-bit target. Materialize it
     # once, count each half, and add the two counts. `arg` is the low word and
@@ -4941,7 +4942,7 @@ proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
   let s2 = scratch[2]
   g.wideLoad(res.r, wide, 0)
   g.wideLoad(high, wide, 1)
-  if g.md.arch == Rv32 and Zbb in g.md.caps:
+  if g.md.arch == Rv32 and cekZbb in g.md.extensions:
     g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
     g.ab.tree CpopRv: (g.emReg high; g.emReg high)
   else:
@@ -5210,12 +5211,12 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
   of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and Zbb notin g.md.caps:
+    if g.md.arch == Rv32 and cekZbb notin g.md.extensions:
       lengError c, "`" & IntrinsicNames[tgt.op] &
         "` on RV32 requires the Zbb extension; pass --cpuExtension:zbb"
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
-    if g.md.arch == Rv32 and Zbb in g.md.caps:
+    if g.md.arch == Rv32 and cekZbb in g.md.extensions:
       g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
     elif g.md.arch == Arm64 and
          not g.rb.isBoundFTmp(g.md.floatBridgeReg):
