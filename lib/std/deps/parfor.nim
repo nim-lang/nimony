@@ -82,9 +82,9 @@ proc displayName(s: SymId): string =
 
 type BodyScope = enum parallelBody, innerLoop, innerRoutine
 
-proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): NifCursor =
-  ## Return the first invalid exit, or an exhausted cursor on success.
-  result = default(NifCursor)
+proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): string =
+  ## Return the first invalid keyword and leave `n` there, or "" on success.
+  result = ""
   if n.kind == SymbolDef:
     locals.add n.symId
     skip n
@@ -97,8 +97,9 @@ proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): 
       of ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
         childScope = innerRoutine
       of ContinueS:
-        if scope == parallelBody: return n
-      of RetS, RaiseS: return n
+        if scope == parallelBody: return "continue"
+      of RetS: return "return"
+      of RaiseS: return "raise"
       else: discard
     n.into:
       var i = 0
@@ -107,7 +108,7 @@ proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): 
         if scope == parallelBody and ((kind == ForS and i == 2) or (kind == WhileS and i == 1)):
           childScope = innerLoop
         result = collectLocals(locals, n, childScope)
-        if result.hasMore: return
+        if result.len > 0: return
         inc i
   else:
     skip n
@@ -203,10 +204,9 @@ proc transform(n: NifCursor): NifBuilder =
 
   var locals: seq[SymId] = @[]
   var lb = forLoopBody(n)
-  let invalid = collectLocals(locals, lb, parallelBody)
-  if invalid.hasMore:
-    let keyword = if invalid.stmtKind == RetS: "return" else: invalid.tagText
-    return errorTree("`" & keyword & "` is not allowed in a `||<` loop body", invalid)
+  let keyword = collectLocals(locals, lb, parallelBody)
+  if keyword.len > 0:
+    return errorTree("`" & keyword & "` is not allowed in a `||<` loop body", lb)
   var shared: seq[SymId] = @[]
   var sb = forLoopBody(n)
   collectShared(sb, loopSym, locals, shared)
