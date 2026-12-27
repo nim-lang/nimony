@@ -8,6 +8,40 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :convarm.0
+  (params
+   (param :q.0 .
+    (i 64))
+   (param :b.0 .
+    (i 64)))
+  (i 32)
+  (pragmas)
+  (stmts
+   (var :l.0 .
+    (i 64)
+    (add
+     (i 64)b.0 1))
+   (var :k.0 .
+    (i 64)
+    (add
+     (i 64)q.0 1))
+   (var :r.0 .
+    (i 32).)
+   (if
+    (elif
+     (lt q.0 10)
+     (stmts
+      (asgn r.0
+       (conv
+        (i 32)l.0))))
+    (else
+     (stmts
+      (asgn r.0
+       (mul
+        (i 32)
+        (conv
+         (i 32)k.0)70001)))))
+   (ret r.0)))
  (proc :main.0
   (params)
   (i 32)
@@ -64,12 +98,17 @@
     (else
      (stmts
       (asgn s.0 200))))
+   (var :v.0 .
+    (i 32)
+    (call convarm.0 3 99))
    (call exit.0
-    (conv (i 32) (add
-     (i 64)
-     (add
+    (add
+     (i 32)
+     (conv (i 32) (add
       (i 64)
       (add
-       (i 64)mn.0 mx.0)
-      r.0)
-     s.0))))))(.index)
+       (i 64)
+       (add
+        (i 64)mn.0 mx.0)
+       r.0)
+      s.0))v.0)))))(.index)

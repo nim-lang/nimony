@@ -576,7 +576,7 @@ proc strLitBlob*(g: var CodeGen; s: string): SymId =
   ## of a length-carrying `string` — so the terminator the C backend gets for free
   ## from its C literal has to be here. It is invisible to the length-carrying use,
   ## whose size travels separately.
-  result = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
+  result = g.lengSym(synth("msg") & $g.rodata.len & ".0." & g.prog.thisModuleSuffix)
   g.rodata.add (result, s & '\0')
 
 proc spelling*(g: CodeGen; sym: SymId): string {.inline.} =

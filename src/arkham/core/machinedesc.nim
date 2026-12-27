@@ -40,7 +40,7 @@ const SynthMark* = "`"
   ## in Nim source" (hexer mints `` `x.N ``, `` `tc.N ``, `` `cse.N `` …), so it
   ## rules out any collision with user code. Inside that namespace arkham owns
   ## the tags `p` `ret` `tmp` `ftmp` `fntmp` `L` `etmp` `eftmp` `held` `aggtmp`
-  ## `nctmp` `botmp` `rettmp`, none of which hexer mints — and all but `ret` and
+  ## `nctmp` `botmp` `rettmp` `msg` `fc`, none of which hexer mints — and all but `ret` and
   ## `L` carry a counter *in the name*, so even a same-tag hexer symbol (`` `tmp.N ``
   ## from the duplifier) stays a different string from `` `tmpN.0 ``.
 

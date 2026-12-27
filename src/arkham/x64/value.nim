@@ -5758,7 +5758,7 @@ proc floatConst*(g: var CodeGen; pattern: int64; bits: int): SymId =
   let key = (bits, pattern)
   result = g.floatPool.getOrDefault(key, SymId(0))
   if result == SymId(0):
-    result = g.lengSym("fc." & $g.floatPool.len & "." & g.prog.thisModuleSuffix)
+    result = g.lengSym(synth("fc") & $g.floatPool.len & ".0." & g.prog.thisModuleSuffix)
     var bytes = newString(bits div 8)
     for i in 0 ..< bits div 8:
       bytes[i] = char((cast[uint64](pattern) shr (8*i)) and 0xFF)
