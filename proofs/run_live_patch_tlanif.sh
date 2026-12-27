@@ -13,6 +13,9 @@ elif command -v tlanif >/dev/null 2>&1; then TLANIF=tlanif
 else echo "tlanif not found: build it with 'nim c -d:release -o:bin/tlanif src/tlanif.nim' in ../../tlanif" >&2; exit 1; fi
 "$TLANIF" --help | grep -q -- --check: || { echo "this tlanif has no --check" >&2; exit 1; }
 
+# The rows after none:LOOPS make the proc a loop (the last size), without signals and
+# refusals: with them the model has 21,483,888 states and takes 38 minutes.
+LOOPS=2,2,0,0,1,1 LOOPSTATES=484912
 ALL=TypeOK,NobodyRuns,WillStop,NoStrayStop,SignalsOnce,SignalsKept,PassiveFinishes,RefusedIsUnchanged,NewCallsAreNew,CountersRight
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 nim c --hints:off --nimcache:"$TMP/nimcache" -o:"$TMP/live_patch" live_patch.nim || exit 1
@@ -23,17 +26,20 @@ for row in none:776756 newborn:WillStop knownOnly:791564 giveBack:SignalsKept \
            noObstacle:CountersRight refuseLate:RefusedIsUnchanged sendAgain:NoStrayStop \
            noWait:NobodyRuns noPassiveJump:NewCallsAreNew \
            probe:NoBirthInStop probe:NoSignalInStop probe:NoLateStop probe:NoMove \
-           probe:NoOldPassive probe:NoOldF probe:NoRefusal probe:NoNewPassive; do
-  IFS=: read -r name want <<<"$row"
+           probe:NoOldPassive probe:NoOldF probe:NoRefusal probe:NoNewPassive \
+           none:LOOPS:$LOOPS loopUnseen:CountersRight:$LOOPS noObstacle:CountersRight:$LOOPS \
+           probe:NoLoopOn:$LOOPS; do
+  IFS=: read -r name want sizes <<<"$row"
   off=$name; checks=$ALL
   [ "$name" = probe ] && { off=none; checks=$want; }
-  "$TMP/live_patch" "$off" > "$TMP/m.nif" || exit 1
+  [ "$want" = LOOPS ] && want=$LOOPSTATES
+  "$TMP/live_patch" "$off" ${sizes//,/ } > "$TMP/m.nif" || exit 1
   start=$SECONDS
   "$TLANIF" --jobs:0 --max-states:5000000 --check:$checks "$TMP/m.nif" > "$TMP/out" 2>&1
-  [ -z "${TRACES:-}" ] || cp "$TMP/out" "$TRACES/$name-$want.txt"
+  [ -z "${TRACES:-}" ] || cp "$TMP/out" "$TRACES/$name-$want${sizes:+-$sizes}.txt"
   got="$(sed -n -e 's/^ok — explored \([0-9]*\) states$/\1/p' -e 's/^invariant violated: //p' "$TMP/out")"
   mark=ok
   [ "$got" = "$want" ] || { mark=MISMATCH; status=1; tail -3 "$TMP/out"; }
-  printf '%-13s expected %-19s got %-19s %3ss  %s\n' "$name" "$want" "${got:-ERROR}" $((SECONDS - start)) "$mark"
+  printf '%-13s expected %-19s got %-19s %4ss  %s %s\n' "$name" "$want" "${got:-ERROR}" $((SECONDS - start)) "$mark" "$sizes"
 done
 exit $status

@@ -12,7 +12,7 @@
 ## what goes in or comes out.
 ##
 ## Prints the model:
-##   live_patch [guard to switch off, or none [threads patches refusals signals calls]]
+##   live_patch [guard to switch off, or none [threads patches refusals signals calls [loops]]]
 import std/[os, strutils]
 import ../src/nifexec/tracedthreads
 
@@ -29,10 +29,12 @@ type
     gRefuseLate = "refuseLate"  ## the refusal comes after the first jump was written
     gSendAgain = "sendAgain"    ## a SIGSTOP is sent although one is still on its way
     gNoWait = "noWait"          ## the stop does not wait for the threads at all
+    gLoopUnseen = "loopUnseen"  ## the move does not look where a loop goes on
     gNoPassiveJump = "noPassiveJump" ## the entry of a passive proc gets no jump
 
   Sizes = object
     threads, patches, refusals, signals, calls: int
+    loops: int                  ## 1: the proc is a loop, and versions that do not use the global
 
   Expr = distinct string        ## NIF text
   Var = object
@@ -143,6 +145,9 @@ func livePatch(s: Sizes; off: Guard): string =
     boolean = Expr("(bool)")
     versions = among(0, s.patches)
     counts = among(0, s.calls)
+    # A round of the loop adds 1 to the global; a call has one round per version it
+    # gets to by way of its loop.
+    sums = among(0, s.calls * (s.patches + 1))
     isFirst = eq(x, num(1))
   func single(name: string; domain, init: Expr): Var =
     Var(name: name, sets: @[], domain: domain, init: init)
@@ -173,18 +178,22 @@ func livePatch(s: Sizes; off: Guard): string =
     single("tries", among(0, s.refusals), num(0)),
     perVersion("jumpF", x), perVersion("jumpP", x), perVersion("jumpS", x),
     perVersion("loc", num(0)),
-    perBoth("mem", "Versions", "Threads", counts, num(0)),
+    perVersion("jumpL", x),                                  # the loop of the proc
+    Var(name: "uses", sets: @["Versions"], domain: boolean, init: (if s.loops == 0: tru() else: fls())),
+    perBoth("mem", "Versions", "Threads", sums, num(0)),
     # the code and the globals from when the program was stopped
     single("genWas", versions, num(0)),
     perVersion("jumpFWas", num(0)), perVersion("jumpPWas", num(0)),
     perVersion("jumpSWas", num(0)), perVersion("locWas", num(0)),
-    perBoth("memWas", "Versions", "Threads", counts, num(0)),
+    perBoth("memWas", "Versions", "Threads", sums, num(0)),
     # what the threads do
     perThread("inF", boolean, fls()),
     perThread("ver", versions, num(0)),
     perThread("entered", versions, num(0)),
-    perThread("reg", counts, num(0)),
+    perThread("began", versions, num(0)),
+    perThread("reg", sums, num(0)),
     perThread("calls", counts, num(0)),
+    perThread("adds", sums, num(0)),
     single("started", boolean, fls()),                       # the one passive call
     single("since", versions, num(0)),
     single("first", versions, num(0)),
@@ -278,15 +287,33 @@ func livePatch(s: Sizes; off: Guard): string =
     all(isRunning, at("pending", t, sg)),
     setAt("os", t, lit("trap")), setAt("report", t, sg), setAt("pending", t, sg, fls()))
 
+  # F is a loop, one round in each version it gets to. A version that uses the global
+  # reads it when the round starts and writes it when the round ends, at the place that
+  # its code was built for (loc).
   let entry = follow("jumpF", num(0))             # callers have the first address
+  func usesG(version: Expr): Expr = at("uses", version)
   action("EnterF", ["t"],
     all(isRunning, neg(at("inF", t)), lt(at("calls", t), num(s.calls))),
     setAt("inF", t, tru()), setAt("ver", t, entry), setAt("entered", t, gen),
-    setAt("reg", t, at("mem", at("loc", entry), t)))
+    setAt("began", t, entry),
+    setAt("reg", t, ifElse(usesG(entry), at("mem", at("loc", entry), t), num(0))))
+  let ver = at("ver", t)
+  let wrote = all(usesG(ver), eq(x, at("loc", ver)), eq(y, t))   # where the round ends
+  let afterRound = ifElse(wrote, plus(at("reg", t), num(1)), at("mem", x, y))
+  let added = ifElse(usesG(ver), plus(at("adds", t), num(1)), at("adds", t))
   action("LeaveF", ["t"], all(isRunning, at("inF", t)),
     setAt("inF", t, fls()),
-    setAt("mem", at("loc", at("ver", t)), t, plus(at("reg", t), num(1))),
+    set("mem", afterRound), setAt("adds", t, added),
     setAt("calls", t, plus(at("calls", t), num(1))))
+  # At the head of its loop a thread goes on in the next version, and right there on
+  # to the one after it if that has a jump at its head as well (enters in moves.nim).
+  let onward = follow("jumpL", ver)
+  func memAfter(place: Expr): Expr =              # of t, once the round has ended
+    ifElse(all(usesG(ver), eq(place, at("loc", ver))), plus(at("reg", t), num(1)),
+           at("mem", place, t))
+  action("LoopF", ["t"], all(isRunning, at("inF", t), neq(at("jumpL", ver), ver)),
+    set("mem", afterRound), setAt("adds", t, added), setAt("ver", t, onward),
+    setAt("reg", t, ifElse(usesG(onward), memAfter(at("loc", onward)), num(0))))
   let passive = follow("jumpP", num(0))
   action("StartPassive", ["t"],                   # up to its first suspension
     all(isRunning, neg(v("started"))),
@@ -380,14 +407,33 @@ func livePatch(s: Sizes; off: Guard): string =
     @[set("tries", plus(v("tries"), num(1))),
       set("jumpF", ifElse(all(isOff(gRefuseLate), eq(x, gen), lt(gen, num(s.patches))),
                           next, at("jumpF", x)))] & toResume)
-  let obstacle = exists("w", "Threads", all(at("stopped", w), at("inF", w)))
-  action("Apply", [],                             # the global stays where it is
-    all(rpc("decide"), lt(gen, num(s.patches))),
-    set("rpc", lit("jump")), set("gen", next), setAt("loc", next, at("loc", gen)))
-  action("ApplyMove", [],                         # its type changed: moveGlobals
-    all(rpc("decide"), lt(gen, num(s.patches)), any(neg(obstacle), isOff(gNoObstacle))),
-    set("rpc", lit("jump")), set("gen", next), setAt("loc", next, next),
-    set("mem", ifElse(eq(x, next), at("mem", at("loc", gen), y), at("mem", x, y))))
+  # Whether the new version uses the global, and whether the loop of the version before
+  # leads to it (a loop of the same state), is up to the source.
+  func obstacle(loopOn: bool): Expr =
+    # Checker.sees: the version a stopped thread is in uses the global, or the one
+    # where its loop goes on, if that is old. The loop of the newest one leads to the
+    # new version when loopOn, which is new code.
+    let wv = at("ver", w)
+    var onward = wv
+    for i in 1 .. s.patches:
+      onward = if loopOn: ifElse(eq(onward, gen), next, at("jumpL", onward))
+               else: at("jumpL", onward)
+    let reached = all(isOn(gLoopUnseen), neq(onward, wv), le(onward, gen), usesG(onward))
+    exists("w", "Threads", all(at("stopped", w), at("inF", w), any(usesG(wv), reached)))
+  for usesNew in [false, true]:
+    for loopOn in [false, true]:
+      if s.loops == 0 and (loopOn or not usesNew): continue
+      let suffix = (if usesNew: "" else: "Unused") & (if loopOn: "Loop" else: "")
+      let code = @[setAt("uses", next, truth(usesNew)),
+                   setAt("jumpL", gen, if loopOn: next else: gen)]
+      action("Apply" & suffix, [],                # the global stays where it is
+        all(rpc("decide"), lt(gen, num(s.patches))),
+        @[set("rpc", lit("jump")), set("gen", next), setAt("loc", next, at("loc", gen))] & code)
+      action("ApplyMove" & suffix, [],            # its type changed: moveGlobals
+        all(rpc("decide"), lt(gen, num(s.patches)),
+            any(neg(obstacle(loopOn)), isOff(gNoObstacle))),
+        @[set("rpc", lit("jump")), set("gen", next), setAt("loc", next, next),
+          set("mem", ifElse(eq(x, next), at("mem", at("loc", gen), y), at("mem", x, y)))] & code)
   func jumpIf(name: string; cond: Expr): Update =
     # The entry of the version before the newest one becomes a jump to the newest.
     set(name, ifElse(all(cond, eq(plus(x, num(1)), gen)), gen, at(name, x)))
@@ -459,11 +505,11 @@ func livePatch(s: Sizes; off: Guard): string =
     all(same)))
   # 5. A call that starts after a patch runs the new version.
   lines.add def("NewCallsAreNew", all(
-    everyThread(implies(at("inF", t), eq(at("ver", t), at("entered", t)))),
+    everyThread(implies(at("inF", t), eq(at("began", t), at("entered", t)))),
     implies(v("started"), eq(v("first"), v("since")))))
   # A global keeps its value when it moves, and no update gets lost.
   lines.add def("CountersRight", everyThread(implies(neg(at("inF", t)),
-    eq(at("mem", at("loc", gen), t), at("calls", t)))))
+    eq(at("mem", at("loc", gen), t), at("adds", t)))))
 
   # ---- probes: each has to break, or the model never gets there ----
   lines.add def("NoBirthInStop", implies(rpc("drain"),
@@ -475,6 +521,7 @@ func livePatch(s: Sizes; off: Guard): string =
     eq(v("done"), stepCount(v("first"))))))
   lines.add def("NoOldF", everyThread(neg(all(at("inF", t), lt(at("ver", t), gen), isRunning))))
   lines.add def("NoRefusal", eq(v("tries"), num(0)))
+  lines.add def("NoLoopOn", everyThread(neg(lt(at("began", t), at("ver", t)))))
   lines.add def("NoNewPassive", neg(all(v("started"), lt(num(0), v("since")))))
 
   lines.add def("Next", any(actions))
@@ -484,16 +531,17 @@ func livePatch(s: Sizes; off: Guard): string =
 
 proc main() =
   var off = gNone
-  var sizes = Sizes(threads: 2, patches: 2, refusals: 1, signals: 1, calls: 1)
+  var sizes = Sizes(threads: 2, patches: 2, refusals: 1, signals: 1, calls: 1, loops: 0)
   try:
-    if paramCount() notin [0, 1, 6]: raise newException(ValueError, "wrong number of arguments")
+    if paramCount() notin [0, 1, 6, 7]: raise newException(ValueError, "wrong number of arguments")
     if paramCount() >= 1: off = parseEnum[Guard](paramStr(1))
-    if paramCount() == 6:
+    if paramCount() >= 6:
       sizes = Sizes(threads: parseInt(paramStr(2)), patches: parseInt(paramStr(3)),
                     refusals: parseInt(paramStr(4)), signals: parseInt(paramStr(5)),
                     calls: parseInt(paramStr(6)))
+    if paramCount() == 7: sizes.loops = parseInt(paramStr(7))
   except ValueError as e:
-    quit "live_patch: " & e.msg & "\nusage: live_patch [guard [threads patches refusals signals calls]]"
+    quit "live_patch: " & e.msg & "\nusage: live_patch [guard [threads patches refusals signals calls [loops]]]"
   echo livePatch(sizes, off)
 
 main()

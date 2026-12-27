@@ -22,7 +22,7 @@ program writes it; the others are TLC-only so far.
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
-./proofs/run_live_patch_tlanif.sh     # 20 rows: 11 injections, 8 probes, 2 to 5 min
+./proofs/run_live_patch_tlanif.sh     # 24 rows: 13 injections, 9 probes, 5 to 8 min
 ```
 
 The TLC runners use `tlc` from `PATH`, `../yrc-proof/tlc`,
@@ -390,11 +390,12 @@ prints it with that guard switched off, and five more numbers set the bounds.
 |---|---|
 | `Spawn`, `Exit`, `Send`, `SeeSignal` | the kernel: `PTRACE_O_TRACECLONE` stops both threads, a signal stops its thread |
 | `EnterF`, `LeaveF` | the program: an ordinary proc that reads a global, and writes it when it returns |
+| `LoopF` | the program: the head of the loop of that proc, where the next round goes on in the next version (`loop` in the patch, `enters` in `moves.nim`) |
 | `StartPassive`, `ResumePassive` | the program: a `.passive` proc up to its next suspension, the state taken from its frame |
 | `Serve` | `serve` (`child_linux.nim`); **runs** `reported` (`tracedthreads.nim`) |
 | `BeginStop`, `Kill`, `AllStopped` | `stopAll` with `liveThreads` (`child_linux.nim`); `Kill` **runs** `needsStop` |
 | `Refuse` | `handle`: `stopForMoves` finds an `obstacle`, or `bindImport` fails (`nifexec.nim`) |
-| `Apply`, `ApplyMove` | `apply`, without and with `moveGlobals` (`nifexec.nim`) |
+| `Apply…`, `ApplyMove…` | `apply`, without and with `moveGlobals` (`nifexec.nim`); `ApplyMove` only if `obstacle` finds nothing, as `Checker.sees` does: the version a stopped thread is in, and the one its loop goes on in, must not use the global. The suffixes say whether the new version uses the global and whether the loop of the one before leads to it |
 | `Redirect` | `redirect` (`child_linux.nim`); which entries get a jump is decided in `nifasm --live-patch` |
 | `ResumeOne`, `Resumed` | `resumeAll` (`child_linux.nim`); `ResumeOne` **runs** `resume` |
 
@@ -414,8 +415,6 @@ Not modelled:
 - macOS (`child_macos.nim`): Mach suspends the whole task;
 - how `obstacle` finds a proc in progress (registers, stacks, memory). The model knows
   which thread is in the proc, `moves.nim` has to find out;
-- a loop that goes on in the next version of its proc. `moves.nim` has to look for the
-  global there, too (`tLoopThenMove` in `livetester.nim`);
 - a jump that is left out on purpose: a proc whose signature changed, and one that mentions
   the frame of a `.passive` proc whose layout changed, keep being called in their old
   version by old code (`writeLivePatch` in `nifasm/image/writelive.nim`). The model always
@@ -457,13 +456,24 @@ Each row switches off one guard:
 | `sendAgain` | `stopAll` sends no SIGSTOP while one is still `due` | **FAIL** `NoStrayStop` | 12 |
 | `noWait` | `stopAll` waits until all threads have stopped | **FAIL** `NobodyRuns` | 3 |
 | `noPassiveJump` | the entry of a `.passive` proc gets a jump | **FAIL** `NewCallsAreNew` | 9 |
+| `loopUnseen` (with a loop) | `obstacle` looks at the version where a loop goes on, too | **FAIL** `CountersRight` | 20 |
+| `noObstacle` (with a loop) | as above | **FAIL** `CountersRight` | 19 |
 
 `knownOnly` was expected to fail. It passes because a thread that has not been reported
 yet is still stopped by the kernel: within the model `/proc` is a margin.
 
-Eight probes assert that the situations are reached at all: a birth and a signal during the
+Nine probes assert that the situations are reached at all: a birth and a signal during the
 stop, a SIGSTOP that is reported after the program went on, a global that moves, a refusal, an old proc and an old `.passive` call that go on
-after a reload, and a `.passive` call that starts after one.
+after a reload, a `.passive` call that starts after one, and (with a loop) a call that goes on
+in a newer version than the one it started in.
+
+The last size, `loops`, makes the proc a loop and lets a version leave the global alone (a
+loop goes on in a newer version that does use it). It is 0 for the rows above and 1 for the
+last four rows of `run_live_patch_tlanif.sh`, which have no signals and no refusals: with
+them the default bounds have 21,483,888 states and take 38 minutes. `loopUnseen` is what
+`nifexec` did before a global stopped moving under the next version of a loop: a thread
+in a version that does not use the global, a reload that adds one that does and whose
+loop the thread goes on in, and a reload that moves the global.
 
 The same guards in the code: without `giveBack`, `stateJumps` or `newborn` a test in
 `livetester.nim` fails (`tSignals`, `tSuspended`, `tNewborn`), without `keepsHeld` it hangs.
@@ -479,10 +489,12 @@ was missing.
 | 3 | 2 | 0 | 0 | 1 | 455,812 |
 | 3 | 1 | 1 | 1 | 1 | 3,533,764 (200 s, 1.2 GB) |
 | 3 | 2 | 1 | 1 | 1 | 23,912,034 (23 min with 6 workers, 4.8 GB) |
+| 2 | 2 | 0 | 0 | 1 | 484,912 with a loop (`loops` 1) |
+| 2 | 2 | 1 | 1 | 1 | 21,483,888 with a loop (38 min) |
 
 There is one `.passive` call and one global. The last two need a tlanif that was built with
 a current `src/lib`: before nimony's `TokenBuf` freed its `openTags`, tlanif lost about
-1.5 KB per state. TLC gives the same number of states for the default bounds, and the same verdict
+1.5 KB per state. TLC gives the same number of states for the default bounds and for the loop, and the same verdict
 and length of the counterexample for each guard.
 
 ## Candidates for further models
