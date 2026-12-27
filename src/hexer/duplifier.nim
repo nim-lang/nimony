@@ -38,7 +38,7 @@ include ".." / lib / compat2
 import ".." / lib / [nifindexes, symparser, treemangler]
 import lifter, mover, hexer_context, passes, closuretypes, defaultvalues
 import ".." / finalir / finalir_model
-import ".." / nimony / [nimony_model, programs, decls, typenav, renderer, reporters, builtintypes, typekeys]
+import ".." / nimony / [nimony_model, programs, decls, typenav, renderer, reporters, builtintypes, typekeys, aliasing]
 include ".." / nimony / nif_annotations
 
 type
@@ -268,13 +268,29 @@ proc readTwice(n: Cursor; d: SymId): bool =
   countSym(n, d, count)
   result = count > 1
 
-proc potentialAliasing(le, ri: Cursor): bool =
+proc containsBarrierCall(c: var Context; n: Cursor): bool =
+  ## Does `n` call something that may access a global?
+  result = false
+  if n.isTagLit:
+    result = n.exprKind in CallKinds and isBarrierCallee(c.typeCache, n.childCursor)
+    var it = sub(n)   # peek only, never left
+    while it.hasMore and not result:
+      result = containsBarrierCall(c, it)
+      skip it
+
+proc potentialAliasing(c: var Context; le, ri: Cursor): bool =
+  ## May evaluating `ri` read what `le` holds?
   var destHdrefs = false
   let d = lvalueRoot(le, destHdrefs)
   if d == NoSymId:
     result = true # too bad, cannot analyse
+  elif containsSym(ri, d):
+    result = true
+  elif c.typeCache.fetchSymKind(d) in {GvarY, TvarY, GletY, TletY}:
+    # `g = f()`: `f` can read `g` without `ri` mentioning it.
+    result = containsBarrierCall(c, ri)
   else:
-    result = containsSym(ri, d)
+    result = false
 
 # -----------------------------------------------------------
 
@@ -748,7 +764,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
       aliasRi = aliasLe
       skip aliasRi
     if constructsValue(ri, derefConstructs = false):
-      if not potentialAliasing(aliasLe, aliasRi):
+      if not potentialAliasing(c, aliasLe, aliasRi):
         # `x = f()` is turned into `=destroy(x); x =bitcopy f()`.
         if isNotFirstAsgn:
           callDestroy(c, destructor, lhs, leType)
@@ -766,7 +782,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
           skip n # ri
     elif isLastRead(c, ri):
       if isNotFirstAsgn and (potentialSelfAsgn(aliasLe, aliasRi) or
-                             potentialAliasing(aliasLe, aliasRi)):
+                             potentialAliasing(c, aliasLe, aliasRi)):
         # `let tmp = y; =wasMoved(y); =destroy(x); x =bitcopy tmp`
         let tmp = tempOfTrArg(c, ri, leType)
         callWasMoved c, ri, leType
@@ -786,7 +802,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
     else:
       # XXX We should really prefer to simply call `=copy(x, y)` here.
       if isNotFirstAsgn and (potentialSelfAsgn(aliasLe, aliasRi) or
-                             potentialAliasing(aliasLe, aliasRi)):
+                             potentialAliasing(c, aliasLe, aliasRi)):
         # `let tmp = x; x =bitcopy =dup(y); =destroy(tmp)`
         let tmp = tempOfTrArg(c, le, leType)
         copyIntoKind c.dest, AsgnS, info:
