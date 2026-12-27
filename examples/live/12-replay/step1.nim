@@ -20,7 +20,7 @@ proc decide(age, amount: int) =
   cases.add Case(age: age, amount: amount, allowed: allowed(age, amount), by: rules)
 
 proc review(): bool =
-  ## Ask some again, so that new questions need not wait. Whether there were any.
+  ## Ask some again, a few per round, so that no round takes long. Whether there were any.
   var asked = 0
   var changed = 0
   for c in mitems(cases):
