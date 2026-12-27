@@ -1934,6 +1934,89 @@ proc emByteAt(g: var CodeGen; e: AggrEnd; off: int) =
   if e.slot != NoSymId: g.emByteAtSlot(e.slot, off)
   else: g.emByteAtImm(e.reg, off)
 
+proc copyAggrLoop(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg): bool =
+  ## `copyAggr` for a big `size`: a loop, so that the code does not grow with the
+  ## object. Two registers are enough whatever the ends are, the cursor `d` into the
+  ## destination and `tmp`: between a store and the next load `tmp` is dead, so it
+  ## also carries the source address, and the loop bound where the target cannot
+  ## compare with memory. What else is live sits in frame slots:
+  ##
+  ##   delta = &src - d;  last = d + bulk
+  ##   loop: tmp = delta; tmp += d; tmp = [tmp]; [d] = tmp;  d += word;  until d == last
+  ##
+  ## `delta` is the fallback: a source that is in a register already, or for which one
+  ## is free, is advanced along with `d` instead. A register end may be a live local
+  ## or the hidden result pointer, so it gets its value back. False, with nothing emitted, if `dst` is a slot and there is
+  ## no register for `d`: the caller then copies word by word.
+  const Unroll = 8
+  if dst.slot == NoSymId and src.slot == NoSymId and dst.reg == src.reg:
+    return true                                          # a copy onto itself
+  let w = wordSize()
+  var d = dst.reg
+  if dst.slot != NoSymId:
+    d = g.pickTempReg(avoid = {tmp})
+    if d == NoReg: d = g.pickHeldReg()
+    if d == NoReg: d = g.pickUnboundReg()
+    if d == NoReg: return false
+    g.pickedRegs.incl d
+    g.bindTemp(d, ScalarSlot)
+    g.ab.tree LeaA64: (g.emReg d; g.ab.sym dst.slot)
+  let bulk = size div (w * Unroll) * (w * Unroll)
+  var s = src.reg
+  if src.slot != NoSymId:
+    s = g.pickTempReg(avoid = {tmp, d})
+    if s != NoReg:
+      g.pickedRegs.incl s
+      g.bindTemp(s, ScalarSlot)
+      g.ab.tree LeaA64: (g.emReg s; g.ab.sym src.slot)
+  var delta = NoSymId
+  if s == NoReg:
+    delta = g.mintSpillName("etmp")
+    g.declSpillSlot(delta, ScalarSlot, isFloat = false)
+    g.ab.tree LeaA64: (g.emReg tmp; g.ab.sym src.slot)
+    g.binReg(SubA64, tmp, d)
+    g.emScalarStore(delta, tmp)
+  let last = g.mintSpillName("etmp")
+  g.declSpillSlot(last, ScalarSlot, isFloat = false)
+  g.movImm(tmp, bulk)
+  g.binReg(AddA64, tmp, d)
+  g.emScalarStore(last, tmp)
+
+  template source(): Reg =
+    if delta != NoSymId:
+      g.emScalarLoad(tmp, delta)
+      g.binReg(AddA64, tmp, d)
+      tmp
+    else:
+      s
+  template copyWord(i: int) =
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emWordThroughPtr(p, i))
+    g.ab.tree MovA64: (g.emWordThroughPtr(d, i); g.emReg tmp)
+
+  let done = g.freshLabel()
+  g.emitLoop:
+    for i in 0 ..< Unroll: copyWord i
+    g.binImm(AddA64, d, w * Unroll)
+    if s != NoReg: g.binImm(AddA64, s, w * Unroll)
+    g.emScalarLoad(tmp, last)
+    g.ab.tree CmpA64: (g.emReg d; g.emReg tmp)
+    g.emBr(BeqA64, done)
+  g.emLab(done)
+  let words = (size - bulk) div w
+  for i in 0 ..< words: copyWord i
+  for off in words * w ..< size - bulk:
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emByteAtImm(p, off))
+    g.ab.tree MovA64: (g.emByteAtImm(d, off); g.emReg tmp)
+  # `bulk` need not fit an immediate operand, but `tmp` is free now.
+  if dst.slot == NoSymId or src.slot == NoSymId: g.movImm(tmp, bulk)
+  if dst.slot != NoSymId: g.unbindTemp(d)
+  else: g.binReg(SubA64, d, tmp)
+  if src.slot == NoSymId: g.binReg(SubA64, s, tmp)
+  elif s != NoReg: g.unbindTemp(s)
+  result = true
+
 proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## THE one aggregate memcpy (a struct/array `store`): copy `size` bytes from `src` to
   ## `dst` through the bound scratch `tmp` — whole WORDS for the aligned bulk, then a
@@ -1943,6 +2026,7 @@ proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## stride: that node emits `(aptr (u W))` and nifasm strides by the element
   ## width, so counting 8-byte words while it strides 4 copies exactly half the
   ## aggregate and reports no error at all.
+  if size > MaxStraightLineCopy and g.copyAggrLoop(dst, src, size, tmp): return
   let w = wordSize()
   let words = size div w
   for i in 0 ..< words:

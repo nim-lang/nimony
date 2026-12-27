@@ -495,6 +495,11 @@ proc compileProgram(c: var CmdOptions) =
       # define it also keeps the modules of the stdlib apart from those of other builds.
       c.config.addDefine "nimReloadable"
       c.commandLineArgs.add "--define:nimReloadable"
+  # `nimLlvmBackend`: there is no C compiler, so an `{.emit.}` of C is out. The C
+  # compiler's own define cannot say so: `gcc` is set for this backend too.
+  if c.config.backend == backendLLVM:
+    c.config.addDefine "nimLlvmBackend"
+    c.commandLineArgs.add "--define:nimLlvmBackend"
   # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names
