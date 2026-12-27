@@ -28,6 +28,7 @@ type
     gNoObstacle = "noObstacle"  ## a proc in progress does not stop the move of a global
     gRefuseLate = "refuseLate"  ## the refusal comes after the first jump was written
     gSendAgain = "sendAgain"    ## a SIGSTOP is sent although one is still on its way
+    gNoWait = "noWait"          ## the stop does not wait for the threads at all
 
   Sizes = object
     threads, patches, refusals, signals, calls: int
@@ -366,8 +367,8 @@ func livePatch(s: Sizes; off: Guard): string =
   var keep = @[set("rpc", lit("decide"))]
   for name in Copied: keep.add set(name & "Was", now(name))
   action("AllStopped", [],                        # the end of its loop, by /proc/pid/task
-    all(rpc("drain"), forall("w", "Threads",
-      implies(all(live(w), any(isOn(gKnownOnly), at("known", w))), at("stopped", w)))),
+    all(rpc("drain"), any(isOff(gNoWait), forall("w", "Threads",
+      implies(all(live(w), any(isOn(gKnownOnly), at("known", w))), at("stopped", w))))),
     keep)
 
   # ---- the runner: refuse, or apply and redirect ----

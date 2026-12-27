@@ -414,6 +414,8 @@ Not modelled:
 - macOS (`child_macos.nim`): Mach suspends the whole task;
 - how `obstacle` finds a proc in progress (registers, stacks, memory). The model knows
   which thread is in the proc, `moves.nim` has to find out;
+- a loop that goes on in the next version of its proc. `moves.nim` has to look for the
+  global there, too (`tLoopThenMove` in `livetester.nim`);
 - the sender and the value of a signal. The model has numbers only, and passed while
   `resumeAll` sent the number again with `tgkill` and lost the rest;
 - several signals of one number that merge, and a SIGSTOP that does not come from `nifexec`;
@@ -449,6 +451,7 @@ Each row switches off one guard:
 | `noObstacle` | a proc in progress keeps the global where it is | **FAIL** `CountersRight` | 10 |
 | `refuseLate` | everything that can refuse comes before the first write | **FAIL** `RefusedIsUnchanged` | 6 |
 | `sendAgain` | `stopAll` sends no SIGSTOP while one is still `due` | **FAIL** `NoStrayStop` | 12 |
+| `noWait` | `stopAll` waits until all threads have stopped | **FAIL** `NobodyRuns` | 3 |
 
 `knownOnly` was expected to fail. It passes because a thread that has not been reported
 yet is still stopped by the kernel: within the model `/proc` is a margin.
@@ -460,7 +463,8 @@ after a reload.
 The same guards in the code: without `giveBack`, `stateJumps` or `newborn` a test in
 `livetester.nim` fails (`tSignals`, `tSuspended`, `tNewborn`), without `keepsHeld` it hangs.
 Without `sendAgain` all of them pass: the window is too short to be hit, only the model
-shows what it is for.
+shows what it is for. Neither did 1,600 reloads of programs with threads show that `noWait`
+was missing.
 
 ### Bounds
 

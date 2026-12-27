@@ -21,6 +21,7 @@ status=0
 for row in none:776756 newborn:WillStop knownOnly:791564 giveBack:SignalsKept \
            keepsHeld:SignalsOnce stateJumps:PassiveFinishes noJump:NewCallsAreNew \
            noObstacle:CountersRight refuseLate:RefusedIsUnchanged sendAgain:NoStrayStop \
+           noWait:NobodyRuns \
            probe:NoBirthInStop probe:NoSignalInStop probe:NoLateStop probe:NoMove \
            probe:NoOldPassive probe:NoOldF probe:NoRefusal; do
   IFS=: read -r name want <<<"$row"
