@@ -435,7 +435,13 @@ func parseInt*(s: openArray[char], number: var int): int =
   var res = BiggestInt(0)
   result = parseBiggestInt(s, res)
   if result > 0:
-    number = int(res)
+    when sizeof(int) < sizeof(BiggestInt):
+      if res < BiggestInt(low(int)) or res > BiggestInt(high(int)):
+        result = -result
+      else:
+        number = int(res)
+    else:
+      number = int(res)
 
 func parseInt*(s: string, number: var int, start = 0): int =
   ## Parses an integer starting at `start` and stores it in `number`.

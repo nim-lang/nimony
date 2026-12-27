@@ -387,7 +387,7 @@ block: # parseUInt
   assert value == 3450'u
   assert parseUInt("xx3450", value, start = 2) == 4
   assert value == 3450'u
-  assert parseUInt("18446744073709551615", value) == 20
+  assert parseUInt($high(uint), value) == len($high(uint))
   assert value == high(uint)
   value = uint(7)
   assert parseUInt("18446744073709551616", value) == -20
@@ -465,3 +465,24 @@ block: # interpolatedFragments
   except ErrorCode as e:
     raised = e == ValueError
   assert raised
+
+block: # parseInt and parseUInt reject what does not fit in an `int`
+  var i = 7
+  var u = 7'u
+  assert parseInt($high(int), i) == len($high(int))
+  assert i == high(int)
+  assert parseInt($low(int), i) == len($low(int))
+  assert i == low(int)
+  assert parseUInt($high(uint), u) == len($high(uint))
+  assert u == high(uint)
+  i = 7
+  u = 7'u
+  when sizeof(int) == 4:
+    assert parseInt("2147483648", i) == -10
+    assert parseInt("-2147483649", i) == -11
+    assert parseInt("4294967298 x", i) == -10     # 2 if it were truncated
+    assert parseUInt("4294967296", u) == -10
+  assert parseInt("9223372036854775808", i) == -19
+  assert parseUInt("18446744073709551616", u) == -20
+  assert i == 7
+  assert u == 7'u
