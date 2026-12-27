@@ -1923,6 +1923,8 @@ proc tHeaders() =
     layout "mach_msg_header_t", MsgHeader
     layout "mach_msg_body_t", MsgBody
     layout "mach_msg_port_descriptor_t", PortDescriptor, ["pad", "kind"]
+    layout "mach_task_basic_info_data_t", TaskInfo
+    same "MACH_TASK_BASIC_INFO", MachTaskBasicInfo
     layout "struct vnode_info_path", VnodeInfoPath
     layout "struct proc_vnodepathinfo", VnodePathInfo
     same "sizeof(NDR_record_t)", sizeof(NdrRecord)

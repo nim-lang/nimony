@@ -51,6 +51,7 @@ const
   RightReceive = 1.cuint
   TypeMakeSend = 20.cuint
   MattrCache = 1.cuint
+  MachTaskBasicInfo = 20.cint
   CacheFlush = 6.cint         ## `MATTR_VAL_CACHE_FLUSH`
   PageSize = MacLiveArea.page
 
@@ -75,6 +76,10 @@ type
     head: MsgHeader
     ndr: NdrRecord
     ret: Kern
+  TaskInfo = object           ## `mach_task_basic_info_data_t`
+    virtual_size, resident_size, resident_size_max: uint64
+    user_time, system_time: array[2, cint]
+    policy, suspend_count: cint
   ThreadState = array[68, cuint]
     ## `arm_thread_state64_t`: x0 .. x28, fp, lr, sp, pc as pairs of words, cpsr.
 
@@ -104,6 +109,7 @@ proc task_set_exception_ports(task: Port; mask: cuint; port: Port;
                               behavior, flavor: cint): Kern {.importc.}
 proc task_suspend(task: Port): Kern {.importc.}
 proc task_resume(task: Port): Kern {.importc.}
+proc task_info(task: Port; flavor: cint; info: ptr TaskInfo; count: var cuint): Kern {.importc.}
 proc task_threads(task: Port; list: var ptr UncheckedArray[Port]; count: var cuint): Kern {.
   importc.}
 proc thread_get_state(thread: Port; flavor: cint; state: ptr cuint; count: var cuint): Kern {.
@@ -195,6 +201,12 @@ proc dropSignal(pid: Pid; request: ExcRequest) =
   let r = pcall ptrace(PtThUpdate, pid, int(request.thread.name), 0)
   if r < 0: die "PT_THUPDATE: " & errorText(r)
 
+proc isSuspended(task: Port): bool =
+  var info = default(TaskInfo)
+  var words = cuint(sizeof(info) div sizeof(cuint))
+  check task_info(task, MachTaskBasicInfo, addr info, words), "task_info"
+  result = info.suspend_count > 0
+
 proc start*(exe: string; args: seq[string]): Child =
   let self = machTaskSelf()
   var port: Port = 0
@@ -253,10 +265,12 @@ proc start*(exe: string; args: seq[string]): Child =
   check task_set_exception_ports(result.task, ExcMaskSoftware, 0, ExceptionDefault,
                                  ArmThreadState64), "task_set_exception_ports"
   reply request
-  # Now the signal takes effect. A SIGCONT that is sent before is lost.
+  # Now the signal takes effect. A SIGCONT that is sent before is lost, and `waitpid`
+  # tells about the stop a moment before the kernel suspends the task.
   var status: cint = 0
   if waitpid(pid, status, WUNTRACED) != pid or not WIFSTOPPED(status):
     die "the program did not start"
+  while not isSuspended(result.task): sleep 1
   check kill(pid, SIGCONT), "SIGCONT"
 
 proc serve*(c: var Child): bool =
