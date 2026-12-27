@@ -541,8 +541,8 @@ func parseUInt*(s: string, number: var uint, start = 0): int =
   ## Parses an unsigned integer starting at `start` and stores it in `number`.
   parseUInt(s.toOpenArray(start, s.high), number)
 
-# Float parsing is `private/dec2flt`, a port of Rust's `core::num::dec2flt`:
-# Clinger's fast path, then Eisel–Lemire, then an exact big-decimal fallback.
+# Float parsing is `private/dec2flt`: Clinger's fast path, then Eisel–Lemire,
+# then, for more than 19 digits, an exact comparison with the midpoint.
 # It is correctly rounded (to nearest, ties to even) for float32 and float64
 # alike and needs no `strtod`, so a float reads the same on every backend,
 # including the libc-free ones.
