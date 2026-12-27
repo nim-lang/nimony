@@ -147,9 +147,15 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("live\t5\n", "live\t9\n")
+  writeFile state, good.replace("(live 6)", "(live 9)")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
+  writeFile state, good.replace("(tls ", "(tls x ")
+  x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
+           "malformed live state")
+  writeFile state, "live\t5\n"
+  x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
+           "not a live state")
   writeFile state, good
   x.expect(program("""echo "v5 ", n"""), 0, "v5 ")
   x.stop
@@ -158,7 +164,7 @@ proc tGlobals() =
   const keep = "var keep = 7\n"
   let x = start("globals", program("""keep += 1; echo "v1 ", keep > 7, " ", n""", keep))
   x.expect(program("""keep += 1; echo "v2 ", keep, " ", n""", "var keep = 7.0\n"), 3, "v1 true ",
-           "refused: global variable `keep.0.", "was i64, now f64")
+           "refused: global variable `keep.0.", "was (i 64), now (f 64)")
   x.expect(program("""keep += 1; echo "v3 ", keep > 8, " ", extra, " ", n""", keep & "var extra = 40\n"),
            0, "v3 true 40 ", "new global variable `extra.0.", "starts at its initial value")
   x.expect(program("""keep += 1; echo "v4 ", keep > 9, " ", extra, " ", late, " ", n""",
@@ -186,17 +192,17 @@ proc tChangedTypes() =
   # What is refused is told, one variable at a time.
   const
     rows = [
-      ("bool", "false", "int8", "0'i8", "was bool, now i8"),
-      ("uint32", "0'u32", "int32", "0'i32", "was u32, now i32"),
-      ("uint32", "0'u32", "uint64", "0'u64", "was u32, now u64"),
-      ("float32", "0'f32", "float", "0.0", "was f32, now f64"),
-      ("array[3, int]", "[1, 2, 3]", "array[4, int]", "[1, 2, 3, 4]", "was array[3, i64], now array[4, i64]"),
-      ("array[3, int]", "[1, 2, 3]", "array[3, float]", "[1.0, 2.0, 3.0]", "was array[3, i64], now array[3, f64]"),
-      ("nil ptr int", "nil", "nil ptr float", "nil", "was ptr i64, now ptr f64"),
-      ("nil ptr int", "nil", "nil pointer", "nil", "was ptr i64, now ptr void"),
-      ("proc (x: int): int {.nimcall.}", "one", "proc (x, y: int): int {.nimcall.}", "two", " i64) result("),
-      ("proc (x: int): int {.nimcall.}", "one", "proc (x: int): float {.nimcall.}", "other", " f64) clobber(true"),
-      ("(int, bool)", "(1, true)", "(int, int8)", "(1, 1'i8)", "field `fld.1`: was bool, now i8")]
+      ("bool", "false", "int8", "0'i8", "was (bool), now (i 8)"),
+      ("uint32", "0'u32", "int32", "0'i32", "was (u 32), now (i 32)"),
+      ("uint32", "0'u32", "uint64", "0'u64", "was (u 32), now (u 64)"),
+      ("float32", "0'f32", "float", "0.0", "was (f 32), now (f 64)"),
+      ("array[3, int]", "[1, 2, 3]", "array[4, int]", "[1, 2, 3, 4]", "was (array (i 64)3), now (array (i 64)4)"),
+      ("array[3, int]", "[1, 2, 3]", "array[3, float]", "[1.0, 2.0, 3.0]", "was (array (i 64)3), now (array (f 64)3)"),
+      ("nil ptr int", "nil", "nil ptr float", "nil", "was (ptr (i 64)), now (ptr (f 64))"),
+      ("nil ptr int", "nil", "nil pointer", "nil", "was (ptr (i 64)), now (ptr (void))"),
+      ("proc (x: int): int {.nimcall.}", "one", "proc (x, y: int): int {.nimcall.}", "two", "(i 64))) (result"),
+      ("proc (x: int): int {.nimcall.}", "one", "proc (x: int): float {.nimcall.}", "other", "(f 64))) (clobber"),
+      ("(int, bool)", "(1, true)", "(int, int8)", "(1, 1'i8)", "field `fld.1`: was (bool), now (i 8)")]
     procs = "proc one(x: int): int {.nimcall, noinline.} = x\n" &
             "proc two(x, y: int): int {.nimcall, noinline.} = x\n" &
             "proc other(x: int): float {.nimcall, noinline.} = 1.0\n"
@@ -215,35 +221,46 @@ proc tChangedTypes() =
   x.expect(src("v3", -1), 0, "v3 " & $rows.len & " ")
   x.stop
 
+proc tree(code: string): Cursor =
+  var b = parseFromBuffer(code, "m")
+  result = beginRead(b)
+
 proc tRecord() =
-  # The parts of the record that are text, without a program.
+  # The parts of the record, without a program.
   testName = "record"
-  const pair = "object{a.0@0: i64; f.0@8: proc(r1 object{x.0@0: u8; y.0@1: u8}) result() clobber(true); z.0@16: ptr N.0.m}"
-  check fieldsOf(pair) == @[("a.0", 0, "i64"),
-    ("f.0", 8, "proc(r1 object{x.0@0: u8; y.0@1: u8}) result() clobber(true)"), ("z.0", 16, "ptr N.0.m")],
-    "fieldsOf: " & $fieldsOf(pair)
-  check fieldsOf("object{}").len == 0 and fieldsOf("union{a.0@0: i64}").len == 0, "fields of something else"
+  const f = "(proctype (params (param (regs 1) (object (fld x.0 0 (u 8)) (fld y.0 1 (u 8))))) (result) (clobber))"
+  let pair = fieldsOf(tree("(object (fld a.0 0 (i 64)) (fld f.0 8 " & f & ") (fld z.0 16 (ptr N.0.m)))"))
+  check pair.len == 3 and pair[0][0] == "a.0" and pair[0][1] == 0 and sameType(pair[0][2], tree("(i 64)")) and
+    pair[1][0] == "f.0" and pair[1][1] == 8 and sameType(pair[1][2], tree(f)) and
+    pair[2][0] == "z.0" and pair[2][1] == 16 and sameType(pair[2][2], tree("(ptr N.0.m)")), "fieldsOf: " & $pair.len
+  check fieldsOf(tree("(object)")).len == 0 and fieldsOf(tree("(union (fld a.0 0 (i 64)))")).len == 0, "fields of something else"
+  check mentions(tree(f.replace("(u 8)", "(ptr N.0.m)")), "N.0.m") and not mentions(tree(f), "N.0.m") and
+    not mentions(tree("(ptr N.0.m)"), "N.0"), "the names in a type"
 
-  check difference("i64", "f64") == "was i64, now f64", difference("i64", "f64")
-  check difference("object{a.0@0: i64}", "i64") == "was object{a.0@0: i64}, now i64", "an object and a number"
-  check difference("i64", "object{a.0@0: i64}") == "was i64, now object{a.0@0: i64}", "a number and an object"
-  let d = difference("object{a.0@0: i64; b.0@8: object{x.0@0: u8}; c.0@16: i64}",
-                     "object{b.0@0: object{x.0@0: i8}; c.0@8: i64; d.0@16: i64}")
-  check d == "field `b.0`: field `x.0`: was u8, now i8, field `d.0` is new, field `a.0` is gone", d
-  check difference("object{a.0@0: i64; b.0@8: i64}", "object{b.0@0: i64; a.0@8: i64}") ==
-    "its fields are in another order", "another order"
+  proc told(was, now, expected: string) =
+    let d = difference(tree(was), tree(now))
+    check d == expected, "difference: " & d
+  told "(i 64)", "(f 64)", "was (i 64), now (f 64)"
+  told "(object (fld a.0 0 (i 64)))", "(i 64)", "was (object (fld a.0 0 (i 64))), now (i 64)"
+  told "(i 64)", "(object (fld a.0 0 (i 64)))", "was (i 64), now (object (fld a.0 0 (i 64)))"
+  told "(object (fld a.0 0 (i 64)) (fld b.0 8 (object (fld x.0 0 (u 8)))) (fld c.0 16 (i 64)))",
+       "(object (fld b.0 0 (object (fld x.0 0 (i 8)))) (fld c.0 8 (i 64)) (fld d.0 16 (i 64)))",
+       "field `b.0`: field `x.0`: was (u 8), now (i 8), field `d.0` is new, field `a.0` is gone"
+  told "(object (fld a.0 0 (i 64)) (fld b.0 8 (i 64)))", "(object (fld b.0 0 (i 64)) (fld a.0 8 (i 64)))",
+       "its fields are in another order"
 
-  proc held(typ: string): string =
+  proc held(typ, expected, why: string) =
     var all = initOrderedTable[string, bool]()
-    pointees typ, all
-    result = ""
-    for k in all.keys: result.add k & ","
-  check held("ptr A.0.m") == "A.0.m,", held("ptr A.0.m")
-  check held("object{a.0@0: ptr A.0.m; b.0@8: array[2, ptr B.0.m]; c.0@24: aptr C.0.m}") ==
-    "A.0.m,B.0.m,C.0.m,", "in an object"
+    pointees tree(typ), all
+    var got = ""
+    for k in all.keys: got.add k & ","
+    check got == expected, "held " & why & ": " & got
+  held "(ptr A.0.m)", "A.0.m,", "by a pointer"
+  held "(object (fld a.0 0 (ptr A.0.m)) (fld b.0 8 (array (ptr B.0.m) 2)) (fld c.0 24 (aptr C.0.m)))",
+       "A.0.m,B.0.m,C.0.m,", "in an object"
   # what a proc takes and returns is not held; what comes after it is
-  check held("object{f.0@0: proc(r1 ptr A.0.m; r2 proc(r1 ptr B.0.m) result() clobber(true)) " &
-             "result(r1 ptr C.0.m) clobber(true 1 2); d.0@8: ptr D.0.m}") == "D.0.m,", "after a proc"
+  held "(object (fld f.0 0 (proctype (params (param (regs 1) (ptr A.0.m))) (result (param (regs 1) (ptr C.0.m))) " &
+       "(clobber 1 2))) (fld d.0 8 (ptr D.0.m)))", "D.0.m,", "after a proc"
 
   # one digester for all of them, as in nifasm: what it remembers must not matter
   var digester = Digester()
@@ -282,8 +299,8 @@ proc tRecord() =
   proc matched(old, new: openArray[(string, string, string)]; gone = ""): string =
     ## Name, signature and body of each.
     var (a, b) = (LiveState(), LiveState())
-    for (n, sig, body) in old: a.procs[n] = LiveProc(sig: sig, body: body)
-    for (n, sig, body) in new: b.procs[n] = LiveProc(sig: sig, body: body)
+    for (n, sig, body) in old: a.procs[n] = LiveProc(sig: tree("(" & sig & ")"), body: body)
+    for (n, sig, body) in new: b.procs[n] = LiveProc(sig: tree("(" & sig & ")"), body: body)
     if gone.len > 0: a.gone[gone] = true
     var problems: seq[string] = @[]
     let names = matchProcs(a, b, problems)
@@ -303,88 +320,112 @@ proc tRecord() =
     "the name of one that is gone is not taken"
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "A")], f0) == "f.1.m f.0.m ", "it comes back"
   check matched([("main.0", "s", "A")], [("main.0", "s", "B")]) == "main.0 ", "a name without a module"
-  check sameKind("proc(ptr `coro.f.0.m) x", "proc(ptr `coro.f.12.m) x") and
-    not sameKind("proc(ptr `coro.f.0.m)", "proc(ptr `coro.g.0.m)") and not sameKind("proc(T.0.m)", "proc(T.1.m)") and
-    not sameKind("a", "ab"), "signatures of the same kind"
+  proc kinds(a, b: string): bool = sameKind(tree(a), tree(b))
+  check kinds("(params (ptr `coro.f.0.m) (i 8))", "(params (ptr `coro.f.12.m) (i 8))") and
+    not kinds("(ptr `coro.f.0.m)", "(ptr `coro.g.0.m)") and not kinds("(ptr T.0.m)", "(ptr T.1.m)") and
+    not kinds("(ptr `coro.f.0.m)", "(ptr `coro.f.0.k)") and not kinds("(a)", "(a 1)") and not kinds("(a 1)", "(a)") and
+    not kinds("(a)", "(b)") and not kinds("(a 1)", "(a 2)") and not kinds("(a \"x\")", "(a \"y\")") and
+    not kinds("(a \"1\")", "(a 1)"), "signatures of the same kind"
+  check not sameType(tree("(ptr `coro.f.0.m)"), tree("(ptr `coro.f.12.m)")), "a frame is a type"
 
   # what is written is read
   var s = LiveState(enabled: true, bssVaddr: 4096'u64, tlsBlockOff: 1, tlsUsed: 2, tlsEnd: 3, textNext: 8192'u64, dataNext: 5)
-  s.gvars["g"] = LiveVar(off: 6, typ: "i64", binds: "1xk")
-  s.tvars["t"] = LiveVar(off: 7, typ: "f64")
-  s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: "s", uses: "u", frame: "0:8")
+  s.gvars["g"] = LiveVar(off: 6, typ: tree("(i 64)"), binds: "1xk")
+  s.tvars["t"] = LiveVar(off: 7, typ: tree("(ptr N.0.m)"))
+  s.procs["p"] = LiveProc(vaddr: 9'u64, size: 10, body: "b", sig: tree("(proctype (params) (result) (clobber 1))"),
+                          uses: LiveUses(loops: @[(1, 5)], names: @[(3, "p"), (9, "f.0.m")]),
+                          frame: @[FrameRow(at: 0, cfaOff: 8), FrameRow(at: 4, cfaOff: 0)],
+                          loops: @[LiveLoop(first: 1, size: 4, room: 2, state: "7/8")])
+  # what C calls something can be anything, and some of it is not a symbol in NIF
+  for name in ["`ini.0.m", "f.0.Iab", "main.0", "a.", ".b", "a b.c", "x@@GLIBC_2.14", "(\"\\\n", "7.1", "-1.5"]:
+    s.procs[name] = LiveProc(body: name)
+  s.classes["k"] = @["f.0.m", "12"]
   s.casts["c"] = true
   s.gone["p"] = true
   s.libs["1xk"] = @["a.so", "b.so", "f"]
   s.ranges["R"] = @["0", "9"]
   s.started["g"] = "1+2"
-  s.types["y"] = "object{}"
+  s.types["y"] = tree("(object)")
+  s.types["z"] = tree("(void)")
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
   s.externs["x"] = 12'u64
-  let path = getCurrentDir() / "nimcache" / "live" / "record.txt"
+  let path = getCurrentDir() / "nimcache" / "live" / "record.nif"
   createDir path.parentDir
   save s, path
   let r = load(path)
   check r.enabled and r.patching and r.path == path, "what a loaded record is for"
   check (r.bssVaddr, r.tlsBlockOff, r.tlsUsed, r.tlsEnd, r.textNext, r.dataNext) == (4096'u64, 1, 2, 3, 8192'u64, 5),
     "the numbers of the record"
-  check r.gvars == s.gvars and r.tvars == s.tvars and r.procs == s.procs and r.casts == s.casts and
-    r.types == s.types and r.enums == s.enums and r.externs == s.externs and
+  proc same(a, b: LiveVar): bool = a.off == b.off and a.binds == b.binds and sameType(a.typ, b.typ)
+  proc same(a, b: LiveProc): bool =
+    a.vaddr == b.vaddr and a.size == b.size and a.body == b.body and a.uses == b.uses and a.frame == b.frame and
+      a.loops == b.loops and (if cursorIsNil(b.sig): a.sig.kind == DotToken else: sameType(a.sig, b.sig))
+  proc same(a, b: Cursor): bool = sameType(a, b)
+  proc same[T](a, b: OrderedTable[string, T]): bool =
+    result = a.len == b.len
+    for k, v in b:
+      if not a.hasKey(k) or not same(a.getOrDefault(k), v): return false
+  check same(r.gvars, s.gvars) and same(r.tvars, s.tvars) and same(r.types, s.types), "the types of the record"
+  check same(r.procs, s.procs), "the procs of the record"
+  check r.casts == s.casts and r.enums == s.enums and r.externs == s.externs and r.classes == s.classes and
     r.gone == s.gone and r.libs == s.libs and r.ranges == s.ranges and r.started == s.started, "the tables of the record"
 
 proc tMoves() =
   # Whether a global can move, without a program: positions are relative to the proc.
   testName = "moves"
   const inUse = "is being executed and goes on to use "
-  proc code(start: int; name, uses: string; next = 0; generation = 0): OldCode =
+  proc sees(stop: int; name: string; loops: seq[(int, int)] = @[]): LiveUses =
+    LiveUses(loops: loops, names: @[(stop, name)])
+  proc code(start: int; name: string; uses: LiveUses; next = 0; generation = 0): OldCode =
     OldCode(start: uint64(start), stop: uint64(start + 100), name: name, uses: uses,
             next: uint64(next), generation: generation)
   proc checker(code: varargs[OldCode]): Checker =
     # something else on both sides, so that every address in between is looked at
     initChecker(@code & @[OldCode(start: 7000, stop: 7100, name: "last")],
                 @[Move(old: 500, size: 8, name: "low"), Move(old: 5000, size: 16, name: "g")], @["T"])
-  proc stopped(uses: string; at: int): string =
+  proc stopped(uses: LiveUses; at: int): string =
     var k = checker(code(1000, "f", uses))
     onStack(k, @[uint64(1000 + at)])
 
-  check stopped("|60:g", 59) == "`f` " & inUse & "`g`", "a use to come: " & stopped("|60:g", 59)
-  check stopped("|60:g", 60) == "", "a use that is over"
-  check stopped("|5:g", 4) != "" and stopped("|60:T", 0) != "", "a short position, a type"
-  check stopped("|60:h", 0) == "" and stopped("", 0) == "", "nothing that changes"
+  check stopped(sees(60, "g"), 59) == "`f` " & inUse & "`g`", "a use to come: " & stopped(sees(60, "g"), 59)
+  check stopped(sees(60, "g"), 60) == "", "a use that is over"
+  check stopped(sees(5, "g"), 4) != "" and stopped(sees(60, "T"), 0) != "", "a short position, a type"
+  check stopped(sees(60, "h"), 0) == "" and stopped(LiveUses(), 0) == "", "nothing that changes"
   # in a loop all of its uses are to come, but not what is before it
-  for at in [11, 30, 50]: check stopped("10:50|11:g", at - 1) != "", "in the loop at " & $(at - 1)
-  check stopped("10:50|11:g", 50) != "" and stopped("10:50|11:g", 51) == "", "the end of a loop"
-  check stopped("10:50|10:g", 30) == "" and stopped("10:50|5:g", 30) == "", "a use before the loop"
-  check stopped("1:5|3:g", 4) != "" and stopped("0:5 10:50|11:g", 30) != "", "a short loop, the second loop"
+  for at in [11, 30, 50]: check stopped(sees(11, "g", @[(10, 50)]), at - 1) != "", "in the loop at " & $(at - 1)
+  check stopped(sees(11, "g", @[(10, 50)]), 50) != "" and stopped(sees(11, "g", @[(10, 50)]), 51) == "", "the end of a loop"
+  check stopped(sees(10, "g", @[(10, 50)]), 30) == "" and stopped(sees(5, "g", @[(10, 50)]), 30) == "", "a use before the loop"
+  check stopped(sees(3, "g", @[(1, 5)]), 4) != "" and stopped(sees(11, "g", @[(0, 5), (10, 50)]), 30) != "", "a short loop, the second loop"
   # what belongs to the proc
-  check stopped("|200:g", 0) != "" and stopped("|200:g", 99) != "", "the ends of a proc"
-  check stopped("|200:g", -1) == "" and stopped("|200:g", 100) == "", "next to a proc"
+  check stopped(sees(200, "g"), 0) != "" and stopped(sees(200, "g"), 99) != "", "the ends of a proc"
+  check stopped(sees(200, "g"), -1) == "" and stopped(sees(200, "g"), 100) == "", "next to a proc"
 
   # calls: to the newest version, unless there is none
   proc calls(code: varargs[OldCode]): string =
     var k = checker(code)
     onStack(k, @[1001'u64])
-  let f = code(1000, "f", "|10:f 20:h 30:k")
-  check calls(f, code(1200, "h", "|0:g")) == "`h` " & inUse & "`g`", "a callee"
-  check calls(f, code(1200, "h", "|5:f"), code(1400, "k", "|0:g")) != "", "the second callee"
-  check calls(f, code(1200, "h", "|0:g", next = 9000)) == "", "a callee with a new version"
-  check calls(f, code(1200, "h", "|5:f", next = 1400), code(1400, "h", "|0:g", generation = 1)) != "",
+  let f = code(1000, "f", LiveUses(names: @[(10, "f"), (20, "h"), (30, "k")]))
+  check calls(f, code(1200, "h", sees(0, "g"))) == "`h` " & inUse & "`g`", "a callee"
+  check calls(f, code(1200, "h", sees(5, "f")), code(1400, "k", sees(0, "g"))) != "", "the second callee"
+  check calls(f, code(1200, "h", sees(0, "g"), next = 9000)) == "", "a callee with a new version"
+  check calls(f, code(1200, "h", sees(5, "f"), next = 1400), code(1400, "h", sees(0, "g"), generation = 1)) != "",
     "a callee whose newer version is old, too"
-  check calls(f, code(1200, "h", "|0:g", generation = 1)) == "", "a proc of another generation"
+  check calls(f, code(1200, "h", sees(0, "g"), generation = 1)) == "", "a proc of another generation"
 
-  check calls(f, code(800, "h", "|0:g")) != "", "a callee at the lowest address"
+  check calls(f, code(800, "h", sees(0, "g"))) != "", "a callee at the lowest address"
   block:
-    var last = initChecker(@[f, code(1200, "h", "|0:g")], @[Move(old: 5000, size: 16, name: "g")], @[])
+    var last = initChecker(@[f, code(1200, "h", sees(0, "g"))], @[Move(old: 5000, size: 16, name: "g")], @[])
     check onStack(last, @[1001'u64]) != "", "a callee at the highest address"
 
   # pointers
   const held = "a proc that is being executed holds a pointer to "
-  var k = checker(code(1000, "f", "|60:h"), code(1200, "h", "|60:g"), code(1400, "k", "|60:g", next = 9000))
+  var k = checker(code(1000, "f", sees(60, "h")), code(1200, "h", sees(60, "g")), code(1400, "k", sees(60, "g"), next = 9000))
   for (w, name) in [(500, "low"), (507, "low"), (5000, "g"), (5015, "g")]:
     check onStack(k, @[1099'u64, uint64(w)]) == held & "`" & name & "`", "on the stack: " & $w
     check inMemory(k, [1001'u64, uint64(w)]) == "there is a pointer to `" & name & "` in memory", "in memory: " & $w
   for w in [0, 499, 508, 4999, 5016, 8000]:
     check onStack(k, @[uint64(w)]) == "" and inMemory(k, [uint64(w)]) == "", "not a pointer to a global: " & $w
-  k = checker(code(1000, "f", "|0:g"), code(1200, "h", "|60:g", next = 9000))
+  k = checker(code(1000, "f", sees(0, "g")), code(1200, "h", sees(60, "g"), next = 9000))
   const old = "`f` can still be called in its old version, which "
   check inMemory(k, [1000'u64]) == old & "uses `g`", "a closure"
   check inMemory(k, [999'u64, 1001, 1200]) == "", "no closure of the old version"
@@ -392,20 +433,20 @@ proc tMoves() =
   check onStack(k, @[1000'u64]) == old & "uses `g`", "a proc as a value"
   check onStack(k, @[1200'u64]) == "", "a proc with a new version as a value"
   check onStack(k, @[1201'u64]) == "`h` " & inUse & "`g`", "a proc with a new version that runs"
-  k = checker(f, code(1200, "h", "|0:g"))
+  k = checker(f, code(1200, "h", sees(0, "g")))
   check inMemory(k, [1000'u64]) == old & "gets to `h`, which uses `g`", "a closure and a callee"
 
   # a state of a `.passive` proc: the call is suspended there, or it runs
-  proc state(start: int; uses: string): OldCode =
+  proc state(start: int; uses: LiveUses): OldCode =
     result = code(start, "p`s1.0.m", uses)
     result.passive = "p"
   const suspended = "a suspended call of `p` can still go on in its old version, which "
-  k = checker(state(1000, "|60:g"))
+  k = checker(state(1000, sees(60, "g")))
   check inMemory(k, [1000'u64]) == suspended & "uses `g`", "a suspended call"
   check onStack(k, @[1000'u64]) == suspended & "uses `g`", "a suspended call on its way"
   check onStack(k, @[1001'u64]) == "`p` " & inUse & "`g`", "a state that runs"
   check inMemory(k, [1001'u64]) == "", "no suspended call"
-  k = checker(state(1000, "|60:h"), code(1200, "h", "|0:g"))
+  k = checker(state(1000, sees(60, "h")), code(1200, "h", sees(0, "g")))
   check inMemory(k, [1000'u64]) == suspended & "gets to `h`, which uses `g`", "a suspended call and a callee"
 
 proc record(x: Live): LiveState =
@@ -464,15 +505,10 @@ proc twoLoops(): int {.noinline.} =
     result = (@[], initOrderedTable[string, int]())
     for full, p in r.procs:
       if not full.startsWith(name & ".0."): continue
-      let bar = p.uses.find('|')
-      for part in p.uses.substr(0, bar - 1).splitWhitespace:
-        let ab = part.split(':')
-        result[0].add (parseInt(ab[0]), parseInt(ab[1]))
-      for part in p.uses.substr(bar + 1).splitWhitespace:
-        let colon = part.find(':')
-        let stop = parseInt(part.substr(0, colon - 1))
-        check stop > 0 and stop <= p.size, name & ": a use outside of it: " & p.uses
-        result[1][part.substr(colon + 1).split('.')[0]] = stop
+      result[0].add p.uses.loops
+      for (stop, used) in p.uses.names:
+        check stop > 0 and stop <= p.size, name & ": a use outside of it: " & $p.uses.names
+        result[1][used.split('.')[0]] = stop
   proc names(name: string): string =
     var all: seq[string] = @[]
     for k in usesOf(name)[1].keys: all.add k
@@ -882,24 +918,29 @@ proc checkPlaces(x: Live) =
   ## Every proc of the last patch starts with what the next one overwrites, and the
   ## next generation goes behind all of this one, to a page of its own.
   const
-    entry = when defined(arm64): "1f2003d5" else: "0f1f440000"
-    before = when defined(arm64): "1f2003d5".repeat(LiveVeneerSize div 4) else: ""
+    entry = when defined(arm64): "\x1f\x20\x03\xd5" else: "\x0f\x1f\x44\x00\x00"
+    before = when defined(arm64): entry.repeat(LiveVeneerSize div 4) else: ""
     page = when defined(macosx): MacLiveArea.page else: LinuxLiveArea.page
   let r = x.record
   check r.textNext mod page == 0, "the next generation does not start with a page: " & $r.textNext
   var found = 0
-  for line in lines(x.base & ".live.patch"):
-    let f = line.split('\t')
-    if f[0] != "w": continue
-    let first = uint64(parseBiggestUInt(f[1]))
-    let last = first + uint64(f[2].len div 2)
+  var b = parseFromFile(x.base & ".live.patch")
+  var n = sub(beginRead(b))
+  while n.hasMore:
+    var w = sub(n)
+    let isWrite = isNode(n, "write")
+    skip n
+    if not isWrite: continue
+    let first = uint64(takeInt(w))
+    let bytes = takeText(w)
+    let last = first + uint64(bytes.len)
     for name, p in r.procs:
       if p.vaddr < first or p.vaddr >= last: continue
       check last <= r.textNext, "the next generation overwrites this one"
       inc found
-      let at = int(p.vaddr - first) * 2 - before.len
-      if at < 0 or not f[2].continuesWith(before & entry, at):
-        check false, name & " cannot be replaced: " & f[2].substr(max(at, 0), at + before.len + entry.len - 1)
+      let at = int(p.vaddr - first) - before.len
+      if at < 0 or not bytes.continuesWith(before & entry, at):
+        check false, name & " cannot be replaced: " & bytes.substr(max(at, 0), at + before.len + entry.len - 1).toHex
         return
   check found > 10, "the procs of the patch: " & $found
 
@@ -1119,8 +1160,9 @@ proc tFrames() =
   var t = FrameTable()
   let p = ProcUnwind(start: 40, stop: 140, moved: @[(110, 120)],
                      steps: @[CfiStep(at: 46, cfaOff: 16), CfiStep(at: 50, cfaOff: 32)])
-  let rows = encode(frameRows(p, dwX64))
-  check rows == "0:8 6:16 10:32 70:0 80:32", rows
+  let rows = frameRows(p, dwX64)
+  check rows == @[FrameRow(at: 0, cfaOff: 8), FrameRow(at: 6, cfaOff: 16), FrameRow(at: 10, cfaOff: 32),
+                  FrameRow(at: 70, cfaOff: 0), FrameRow(at: 80, cfaOff: 32)], "the rows of a proc: " & $rows.len
   check frameRows(p, dwA64).len == 0, "AArch64"
   check frameRows(ProcUnwind(start: 40, stop: 140, irregular: true), dwX64).len == 0, "irregular"
   t.add 1200, 100, rows
@@ -1796,7 +1838,7 @@ proc tOptions() =
   check code2 == 0, "a lenient proc: " & o2
   if code2 == 0:
     for name, p in load(raw & ".state").procs:
-      check p.uses == "0:" & $p.size & "|", "a lenient proc: " & p.uses & " of " & $p.size
+      check p.uses == LiveUses(loops: @[(0, p.size)]), "a lenient proc: " & $p.uses.loops & " of " & $p.size
   x.stop
 
 proc tExit() =

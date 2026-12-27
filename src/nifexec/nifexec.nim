@@ -25,6 +25,8 @@
 import std / [tables, os, osproc, posix, strutils, monotimes, times, syncio, dynlib]
 import moves
 import "../nifasm/image" / framewalk
+import "../nifasm/core" / livestate
+import "../lib" / [nifcore, nifcoreparse]
 when defined(linux) and defined(amd64): import child_linux
 elif defined(macosx) and defined(arm64): import child_macos
 else: {.error: "nifexec is implemented for Linux x86-64 and macOS arm64 only".}
@@ -56,6 +58,7 @@ type
     current: Table[string, string]   ## proc -> digest of its newest version
     generation: int
     frames: FrameTable               ## all the procs the program has had
+    libs: seq[string]                ## those the newest version loads itself
     files: Table[string, string]     ## a library -> what tells its file from another one
 
 proc session(mainNif, build: string): Session =
@@ -113,39 +116,63 @@ proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
 proc readPatch(s: Session): Patch =
   ## Done while the program still runs: the text of a large one takes a while.
   result = Patch()
-  for line in lines(s.patch):
-    let f = line.split('\t')
-    case f[0]
-    of "w":
-      var data = newSeq[byte](f[2].len div 2)
-      for i in 0 ..< data.len: data[i] = byte(parseHexInt(f[2][2*i .. 2*i+1]))
-      result.writes.add (uint64(parseBiggestUInt(f[1])), data)
-    of "j": result.jumps.add (uint64(parseBiggestUInt(f[1])), uint64(parseBiggestUInt(f[2])))
-    of "o":
-      let start = uint64(parseBiggestUInt(f[1]))
-      result.loops.add Loop(enter: start - uint64(parseInt(f[3])), start: start,
-                            stop: start + uint64(parseInt(f[2])),
-                            next: uint64(parseBiggestUInt(f[4])), generation: s.generation + 1)
-    of "v":
-      let start = uint64(parseBiggestUInt(f[1]))
-      result.old.add OldCode(start: start, stop: start + uint64(parseInt(f[2])), digest: f[3],
-                             name: f[5], uses: f[6], passive: f[7], frame: f[8],
-                             generation: s.generation)
-      result.current.add f[4]
-    of "m":
-      var m = Move(old: uint64(parseBiggestUInt(f[1])), size: parseInt(f[2]),
-                   new: uint64(parseBiggestUInt(f[3])), name: f[5])
-      for part in f[4].split(','):
-        let p = part.split(':')
-        m.parts.add (parseInt(p[0]), parseInt(p[1]), parseInt(p[2]))
+  var b = parseFromFile(s.patch)
+  var n = beginRead(b)
+  if not n.hasMore or not isNode(n, "stmts"): die s.patch & ": malformed patch"
+  n.loopInto:
+    if n.kind != TagLit: malformed()
+    var c = sub(n)
+    case n.tags.tagName(n.cursorTagId)
+    of "write":
+      let vaddr = uint64(takeInt(c))
+      let bytes = takeText(c)
+      var data = newSeq[byte](bytes.len)
+      for i in 0 ..< data.len: data[i] = byte(bytes[i])
+      result.writes.add (vaddr, data)
+    of "jump":
+      let old = uint64(takeInt(c))
+      result.jumps.add (old, uint64(takeInt(c)))
+    of "loop":
+      let start = takeInt(c)
+      let size = takeInt(c)
+      let room = takeInt(c)
+      result.loops.add Loop(enter: uint64(start - room), start: uint64(start),
+                            stop: uint64(start + size), next: uint64(takeInt(c)),
+                            generation: s.generation + 1)
+    of "version":
+      let start = takeInt(c)
+      var o = OldCode(start: uint64(start), stop: uint64(start + takeInt(c)),
+                      generation: s.generation)
+      o.digest = takeText(c)
+      result.current.add takeText(c)
+      o.name = takeText(c)
+      o.uses = takeUses(c)
+      o.passive = takeText(c)
+      o.frame = takeFrame(c)
+      result.old.add o
+    of "move":
+      var m = Move(old: uint64(takeInt(c)))
+      m.size = takeInt(c)
+      m.new = uint64(takeInt(c))
+      m.name = takeText(c)
+      while c.hasMore:
+        if not isNode(c, "part"): malformed()
+        var p = sub(c)
+        let src = takeInt(p)
+        let dest = takeInt(p)
+        m.parts.add (src, dest, takeInt(p))
+        skip c
       result.moves.add m
-    of "c": result.types.add f[1]
-    of "d": result.dataEnd = uint64(parseBiggestUInt(f[1]))
-    of "x":
-      result.imports.add (uint64(parseBiggestUInt(f[1])), f[2], uint64(parseBiggestUInt(f[3])))
-    of "l": result.libs.add f[1 .. ^1]
-    of "n": result.notes.add f[1]
-    else: die s.patch & ": malformed patch: " & line
+    of "changed": result.types.add takeText(c)
+    of "dataend": result.dataEnd = uint64(takeInt(c))
+    of "import":
+      let vaddr = uint64(takeInt(c))
+      let name = takeText(c)
+      result.imports.add (vaddr, name, uint64(takeInt(c)))
+    of "library": result.libs.add takeTexts(c)
+    of "note": result.notes.add takeText(c)
+    else: malformed()
+    skip n
   var index = initTable[uint64, int]()
   for i, o in result.old: index[o.start] = i
   for (old, new) in result.jumps: result.old[index[old]].next = new
@@ -277,23 +304,27 @@ proc probe(exe: string; wanted: seq[string]) =
     names.setLen 0
   quit(if missing: 3 else: 0)
 
+proc librariesOf(state: string): seq[string] =
+  ## Every name the program may load a library by.
+  result = @[]
+  for names in load(state).libs.values:
+    for i in 0 ..< names.len - 1:
+      if names[i] notin result: result.add names[i]
+
 proc replacedLibs(c: Child; s: var Session): seq[string] =
   ## The loader gives the program the library it has when the path is the same, whatever
   ## is in the file now. Libraries met for the first time are only taken note of.
   result = @[]
-  var dir = ""
-  for line in lines(s.state):
-    if not line.startsWith("b\t"): continue
-    if dir.len == 0: dir = workDir(c)
-    if dir.len == 0: return                     # the program is about to end
-    let names = line.split('\t')
-    for i in 2 ..< names.len - 1:
-      let path = dir / inImage(names[i], s.exe)
-      if '/' in names[i] and fileExists(path):
-        let info = getFileInfo(path)
-        let file = $info.id & " " & $info.size & " " & $info.lastWriteTime.toUnix & " " & $info.lastWriteTime.nanosecond
-        if not s.files.hasKey(path): s.files[path] = file
-        elif s.files[path] != file and names[i] notin result: result.add names[i]
+  if s.libs.len == 0: return
+  let dir = workDir(c)
+  if dir.len == 0: return                       # the program is about to end
+  for name in s.libs:
+    let path = dir / inImage(name, s.exe)
+    if '/' in name and fileExists(path):
+      let info = getFileInfo(path)
+      let file = $info.id & " " & $info.size & " " & $info.lastWriteTime.toUnix & " " & $info.lastWriteTime.nanosecond
+      if not s.files.hasKey(path): s.files[path] = file
+      elif s.files[path] != file: result.add name
 
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
@@ -309,6 +340,7 @@ proc handle(c: var Child; s: var Session): string =
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
   let patch = readPatch(s)
+  let libs = librariesOf(s.state & ".new")
   if patch.libs.len > 0:
     let dir = workDir(c)
     if dir.len == 0: return "1\nthe program is about to end\n"
@@ -342,6 +374,7 @@ proc handle(c: var Child; s: var Session): string =
   let r = apply(c, s, patch)
   let replaced = replacedLibs(c, s)
   moveFile s.state & ".new", s.state
+  s.libs = libs
   discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
@@ -365,6 +398,7 @@ proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if execCmd(link) != 0: die "failed: " & link
   removeFile s.request
+  s.libs = librariesOf(s.state)
   var c = start(s.exe, args)
   discard replacedLibs(c, s)
   while not c.ended:

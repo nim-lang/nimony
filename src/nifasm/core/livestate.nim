@@ -16,11 +16,14 @@
 ## The entry of each old proc then becomes a jump to the new one.
 ##
 ## The record names things by their qualified NIF names. It is private to nifasm
-## and the runner, so it is plain tab-separated text.
+## and the runner; `save` shows what is in it. A type is written like in asm-NIF, see
+## `addType`.
 
 import std / [tables, strutils, hashes, syncio]
-import "../../lib" / [symparser, nifcore]
+import "../../lib" / [symparser, nifcore, nifcoreparse]
 import sem
+
+include compat2   # canRaise
 
 type
   LiveArea* = object
@@ -74,8 +77,17 @@ type
   LiveVar* = object
     off*: int                 ## globals: relative to `bssVaddr`; tvars: to FS, or
                               ## the address of the descriptor (macOS)
-    typ*: string
+    typ*: Cursor              ## see `addType`
     binds*: string            ## the external proc whose address it holds, see `bindingOf`
+  LiveUses* = object
+    ## What a proc still gets to see, see `core/liveuses`. All positions are relative to it.
+    loops*: seq[(int, int)]   ## where the outermost ones start and stop
+    names*: seq[(int, string)]
+                              ## the globals, types and procs, each after the position behind
+                              ## the last instruction that mentions it
+  FrameRow* = object
+    at*: int                  ## from this byte of the proc on …
+    cfaOff*: int              ## … its return address is at SP + this - 8; 0: not known
   LiveLoop* = object
     ## A loop of a proc. A thread that comes to its first instruction can go on with
     ## another version of the proc if both got there in the same way.
@@ -86,9 +98,9 @@ type
     vaddr*: uint64
     size*: int
     body*: string             ## digest of its asm-NIF, to tell which procs changed
-    sig*: string
-    uses*: string             ## see `core/liveuses`
-    frame*: string            ## where its return address is, see `image/framewalk`
+    sig*: Cursor              ## its type, see `addType`
+    uses*: LiveUses
+    frame*: seq[FrameRow]     ## see `image/framewalk`
     loops*: seq[LiveLoop]
   LiveMove* = object
     ## A global of the running program whose type got new fields.
@@ -101,6 +113,8 @@ type
     enabled*: bool            ## record the state (and emit the entry nops)
     patching*: bool           ## the tables describe a running program
     path*: string
+    pool*: Pool               ## of the types, like `tags`
+    tags*: TagPool
     bssVaddr*: uint64
     tlsBlockOff*: int
     tlsUsed*, tlsEnd*: int    ## the thread-local block: taken so far, and its size;
@@ -109,7 +123,7 @@ type
     dataNext*: int            ## next free offset for a new global
     gvars*, tvars*: OrderedTable[string, LiveVar]
     procs*: OrderedTable[string, LiveProc]
-    types*: OrderedTable[string, string]
+    types*: OrderedTable[string, Cursor]
     enums*: OrderedTable[string, OrderedTable[string, int64]]
                               ## enum -> value name -> ordinal
     externs*: OrderedTable[string, uint64]
@@ -120,13 +134,13 @@ type
     casts*: OrderedTable[string, bool]
                               ## types the source casts a pointer to: a value of one
                               ## can be where no type says so
-    classes*: OrderedTable[string, string]
+    classes*: OrderedTable[string, seq[string]]
                               ## the method table of a class -> what is in it
     started*: OrderedTable[string, string]
                               ## what the program has executed of the code that runs once:
                               ## a global -> digest of its initial value, the init proc of
                               ## a module -> digest of its body
-    computed*: OrderedTable[string, string]
+    computed*: OrderedTable[string, seq[string]]
                               ## not in the record: a global that module-level code
                               ## assigns to -> what the value is made from
     ranges*: OrderedTable[string, seq[string]]
@@ -166,59 +180,115 @@ proc coroOf*(name: string): string =
   ## What the source calls the proc that a frame or a state belongs to.
   name.substr(0, name.find('`') - 1)
 
-proc render*(t: Type; res: var string) =
-  ## `t` as text, structurally, stopping at NAMED pointees: those are compared
+template node*(b: var TokenBuf; tag: string; body: untyped) =
+  b.buildTree(b.tags.registerTag(tag)):
+    body
+
+proc addInts*(b: var TokenBuf; tag: string; numbers: openArray[int]) =
+  b.node tag:
+    for x in numbers: b.addIntLit x
+
+proc isNode*(n: Cursor; tag: string): bool =
+  not cursorIsNil(n) and n.kind == TagLit and n.tags.tagName(n.cursorTagId) == tag
+
+proc addText*(b: var TokenBuf; s: string) =
+  if s.len == 0: b.addDotToken
+  else: b.addStrLit s
+
+proc addName*(b: var TokenBuf; s: string) =
+  ## What an external thing is called need not be a symbol in NIF.
+  if s.find('.') > 0 and s[s.len-1] != '.': b.addSymUse s
+  else: b.addText s
+
+proc malformed*() {.noreturn.} =
+  quit "nifasm: malformed live state or patch"
+
+proc takeText*(n: var Cursor): string =
+  ## What `addText` or `addName` wrote.
+  result = ""
+  if not n.hasMore: malformed()
+  case n.kind
+  of Symbol: result = symName(n)
+  of StrLit: result = strVal(n)
+  of DotToken: discard
+  else: malformed()
+  skip n
+
+proc takeInt*(n: var Cursor): int =
+  if not n.hasMore or n.kind != IntLit: malformed()
+  result = int(intVal(n))
+  skip n
+
+proc takeTexts*(n: var Cursor): seq[string] =
+  ## All there are from here on.
+  result = @[]
+  while n.hasMore: result.add takeText(n)
+
+proc addType(b: var TokenBuf; t: Type) =
+  ## `t` structurally, stopping at NAMED pointees: those are compared
   ## on their own (`LiveState.types`), which also ends every recursion. No
   ## pointee is an alias or a `distinct`: nimony has replaced those by the type
-  ## they stand for.
+  ## they stand for. Unlike in asm-NIF, a field comes with its offset and a register is
+  ## a number.
   if t == nil:
-    res.add "?"
+    b.addDotToken
     return
   case t.kind
-  of ErrorT: res.add "error"
-  of VoidT: res.add "void"
-  of BoolT: res.add "bool"
-  of NilT: res.add "nil"
-  of IntT: res.add "i" & $t.bits
-  of UIntT: res.add "u" & $t.bits
-  of FloatT: res.add "f" & $t.bits
-  of IntLitT: res.add "lit"
+  of ErrorT: b.addInts "err", []
+  of VoidT: b.addInts "void", []
+  of BoolT: b.addInts "bool", []
+  of NilT: b.addInts "nil", []
+  of IntT: b.addInts "i", [t.bits]
+  of UIntT: b.addInts "u", [t.bits]
+  of FloatT: b.addInts "f", [t.bits]
+  of IntLitT: b.addInts "lit", []
   of PtrT, AptrT:
-    res.add(if t.kind == PtrT: "ptr " else: "aptr ")
-    if t.baseName.len > 0: res.add liveName(t.baseName)
-    else: render(t.base, res)
+    b.node(if t.kind == PtrT: "ptr" else: "aptr"):
+      if t.baseName.len > 0: b.addName liveName(t.baseName)
+      else: addType b, t.base
   of ArrayT:
-    res.add "array[" & $t.len & ", "
-    render(t.elem, res)
-    res.add "]"
+    b.node "array":
+      addType b, t.elem
+      b.addIntLit t.len
   of ObjectT, UnionT:
-    res.add(if t.kind == ObjectT: "object{" else: "union{")
-    for i in 0 ..< t.fields.len:
-      if i > 0: res.add "; "
-      res.add t.fields[i][0] & "@" & $t.fields[i][2] & ": "
-      render(t.fields[i][1], res)
-    res.add "}"
-  of RegisterT: res.add "reg" & $t.regBits
+    b.node(if t.kind == ObjectT: "object" else: "union"):
+      for i in 0 ..< t.fields.len:
+        b.node "fld":
+          b.addName $t.fields[i][0]
+          b.addIntLit t.fields[i][2]
+          addType b, t.fields[i][1]
+  of RegisterT: b.addInts "reg", [t.regBits]
   of StackOffT:
-    res.add "stack "
-    render(t.offType, res)
+    b.node "s": addType b, t.offType
   of ProcT:
     template list(title: string; xs: seq[Param]) =
-      res.add title & "("
-      for i in 0 ..< xs.len:
-        if i > 0: res.add "; "
-        if xs[i].regs.len == 0: res.add "r" & $ord(xs[i].reg) & " "
-        for k in 0 ..< xs[i].regs.len: res.add "r" & $ord(xs[i].regs[k]) & " "
-        render(xs[i].typ, res)
-      res.add ")"
-    list "proc", t.params
-    list " result", t.results
-    # What a call destroys is part of the contract too: the old callers were
-    # compiled against the old list.
-    res.add " clobber(" & $t.hasClobberDecl
-    let clobbers = t.clobbers
-    for r in clobbers: res.add " " & $ord(r)
-    res.add ")"
+      b.node title:
+        for i in 0 ..< xs.len:
+          b.node "param":
+            b.node "regs":
+              if xs[i].regs.len == 0: b.addIntLit ord(xs[i].reg)
+              for k in 0 ..< xs[i].regs.len: b.addIntLit ord(xs[i].regs[k])
+            addType b, xs[i].typ
+    b.node "proctype":
+      list "params", t.params
+      list "result", t.results
+      # What a call destroys is part of the contract too: the old callers were
+      # compiled against the old list.
+      b.node(if t.hasClobberDecl: "clobber" else: "noclobber"):
+        let clobbers = t.clobbers
+        for r in clobbers: b.addIntLit ord(r)
+
+proc typeTree*(t: Type; pool: Pool; tags: TagPool): Cursor =
+  var b = createTokenBuf(16, pool, tags)
+  addType b, t
+  result = beginRead(b)
+
+proc inOneLine*(n: Cursor): string =
+  ## For the user.
+  result = ""
+  for part in toString(n, includeLineInfo = false).splitWhitespace:
+    if result.len > 0: result.add ' '
+    result.add part
 
 proc splitNumber*(name: string; family: var string; number: var int): bool =
   ## `f.1.m` -> `f. .m` and 1: how many things called `f` come before it in its module.
@@ -241,9 +311,9 @@ proc numbered(family: string; number: int): string =
   let at = family.find(' ')
   family.substr(0, at - 1) & $number & family.substr(at + 1)
 
-proc sameKind*(a, b: string): bool =
-  ## Whether a call cannot tell the two signatures apart. The frame of a `.passive` proc
-  ## has the number of the proc in its name, so there it does not count.
+proc isSameFrame(a, b: string): bool =
+  ## The frame of a `.passive` proc has the number of the proc in its name. Whether two
+  ## names are the same but for that.
   const Frame = "`coro."
   if a == b: return true
   var i = 0
@@ -264,6 +334,48 @@ proc sameKind*(a, b: string): bool =
         while i < a.len and a[i] in {'0'..'9'}: inc i
         while k < b.len and b[k] in {'0'..'9'}: inc k
   result = i == a.len and k == b.len
+
+proc sameTree(a, b: Cursor; anyFrame: bool): bool =
+  if cursorIsNil(a) or cursorIsNil(b): return cursorIsNil(a) and cursorIsNil(b)
+  if a.kind != b.kind: return false
+  result = true
+  case a.kind
+  of TagLit:
+    if a.tags.tagName(a.cursorTagId) != b.tags.tagName(b.cursorTagId): return false
+    var x = sub(a)
+    var y = sub(b)
+    while x.hasMore and y.hasMore:
+      if not sameTree(x, y, anyFrame): return false
+      skip x
+      skip y
+    result = not x.hasMore and not y.hasMore
+  of Symbol:
+    let x = symName(a)
+    let y = symName(b)
+    result = x == y or (anyFrame and isSameFrame(x, y))
+  of StrLit: result = strVal(a) == strVal(b)
+  of IntLit: result = intVal(a) == intVal(b)
+  of DotToken: discard
+  else: malformed()
+
+proc sameType*(a, b: Cursor): bool = sameTree(a, b, anyFrame = false)
+
+proc sameKind*(a, b: Cursor): bool =
+  ## Whether a call cannot tell the two signatures apart.
+  sameTree(a, b, anyFrame = true)
+
+proc isStill*(now: Type; was: Cursor): bool =
+  sameType(typeTree(now, was.pool, was.tags), was)
+
+proc mentions*(typ: Cursor; name: string): bool =
+  result = false
+  if cursorIsNil(typ): return
+  if typ.kind == Symbol: result = symName(typ) == name
+  elif typ.kind == TagLit:
+    var n = sub(typ)
+    while n.hasMore:
+      if mentions(n, name): return true
+      skip n
 
 proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[string, string] =
   ## Procs with the same name in a module are told apart by a number, and so are procs
@@ -298,7 +410,7 @@ proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[s
           if partner[i].len == 0 and not taken[k] and (round mod 2 == 1 or was[k] == names[i]) and
               old.gone.hasKey(was[k]) == (round >= 2):
             let o = old.procs.getOrDefault(was[k])
-            if o.body == p.body and o.sig == p.sig:
+            if o.body == p.body and sameType(o.sig, p.sig):
               partner[i] = was[k]
               taken[k] = true
     # Then the changed ones, for each signature.
@@ -343,69 +455,41 @@ proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[s
         used.add name
       if partner[i] != names[i]: result[names[i]] = partner[i]
 
-proc rename(text: string; names: OrderedTable[string, string]): string =
-  ## `text`: names, or numbers and names like `12:name`, separated by blanks.
-  result = ""
-  var first = true
-  for part in text.split(' '):
-    if not first: result.add ' '
-    first = false
-    let at = part.find(':')
-    let name = part.substr(at + 1)
-    result.add part.substr(0, at)
-    if names.hasKey(name): result.add names.getOrDefault(name)
-    else: result.add name
-
 proc renameProcs*(s: var LiveState; names: OrderedTable[string, string]) =
   ## Everywhere in the record that a proc is mentioned by name.
   if names.len == 0: return
   var procs = initOrderedTable[string, LiveProc]()
   for name, p in s.procs:
     var q = p
-    let bar = p.uses.find('|')
-    if bar >= 0: q.uses = p.uses.substr(0, bar) & rename(p.uses.substr(bar + 1), names)
-    procs[rename(name, names)] = q
+    for i in 0 ..< q.uses.names.len:
+      q.uses.names[i][1] = names.getOrDefault(q.uses.names[i][1], q.uses.names[i][1])
+    procs[names.getOrDefault(name, name)] = q
   s.procs = procs
-  var classes = initOrderedTable[string, string]()
-  for name, content in s.classes: classes[name] = rename(content, names)
-  s.classes = classes
+  for content in s.classes.mvalues:
+    for i in 0 ..< content.len: content[i] = names.getOrDefault(content[i], content[i])
 
-proc rendered*(t: Type): string =
-  result = ""
-  render(t, result)
-
-proc number*(s: string): int =
-  try: result = parseInt(s)
-  except: quit "nifasm: malformed number in the live state: " & s
-
-proc fieldsOf*(typ: string): seq[(string, int, string)] =
-  ## Name, offset and type of the fields of a rendered object.
+proc fieldsOf*(typ: Cursor): seq[(string, int, Cursor)] =
+  ## Name, offset and type of the fields of an object.
   result = @[]
-  if not typ.startsWith("object{"): return
-  var i = len("object{")
-  while i < typ.len and typ[i] != '}':
-    let start = i
-    var depth = 0
-    while i < typ.len and (depth > 0 or typ[i] notin {';', '}'}):
-      if typ[i] in {'{', '(', '['}: inc depth
-      elif typ[i] in {'}', ')', ']'}: dec depth
-      inc i
-    let at = typ.find('@', start)
-    if at < 0: quit "nifasm: malformed type in the live state: " & typ
-    let colon = typ.find(": ", at)
-    result.add (typ.substr(start, at - 1), number(typ.substr(at + 1, colon - 1)),
-                typ.substr(colon + 2, i - 1))
-    if i < typ.len and typ[i] == ';': inc i, 2
+  if not isNode(typ, "object"): return
+  var n = sub(typ)
+  while n.hasMore:
+    if not isNode(n, "fld"): malformed()
+    var f = sub(n)
+    let name = takeText(f)
+    let off = takeInt(f)
+    result.add (name, off, f)
+    skip n
 
-proc convert(was: string; now: Type; fromOff, toOff: int; m: var LiveMove): bool =
-  if rendered(now) == was:
+proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove): bool =
+  if isStill(now, was):
     let size = asmSizeOf(now)
     if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
        m.parts[^1][1] + m.parts[^1][2] == toOff:
       m.parts[^1][2] += size
     elif size > 0: m.parts.add (fromOff, toOff, size)
     return true
-  if now.kind != ObjectT or not was.startsWith("object{"): return false
+  if now.kind != ObjectT or not isNode(was, "object"): return false
   var found = 0
   let old = fieldsOf(was)
   for i in 0 ..< now.fields.len:
@@ -429,9 +513,9 @@ proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
   for (first, _, size) in res.parts: res.size = max(res.size, first + size)
   result = res.parts.len > 0
 
-proc difference*(was, now: string): string =
+proc difference*(was, now: Cursor): string =
   ## What to tell about a type that changed.
-  if was.startsWith("object{") and now.startsWith("object{"):
+  if isNode(was, "object") and isNode(now, "object"):
     let old = fieldsOf(was)
     let new = fieldsOf(now)
     var parts: seq[string] = @[]
@@ -440,7 +524,7 @@ proc difference*(was, now: string): string =
       for (name2, _, typ2) in old:
         if name == name2:
           known = true
-          if typ != typ2: parts.add "field `" & name & "`: " & difference(typ2, typ)
+          if not sameType(typ, typ2): parts.add "field `" & name & "`: " & difference(typ2, typ)
       if not known: parts.add "field `" & name & "` is new"
     for (name, _, _) in old:
       var known = false
@@ -450,28 +534,17 @@ proc difference*(was, now: string): string =
     if parts.len == 0: result = "its fields are in another order"
     else: result = parts.join(", ")
   else:
-    result = "was " & was & ", now " & now
+    result = "was " & inOneLine(was) & ", now " & inOneLine(now)
 
-proc pointees*(typ: string; res: var OrderedTable[string, bool]) =
+proc pointees*(typ: Cursor; res: var OrderedTable[string, bool]) =
   ## The named types `typ` holds pointers to. What a proc takes is not held.
-  var i: Natural = 0
-  while i < typ.len:
-    if typ.continuesWith("proc(", i):
-      for part in ["(", " result(", " clobber("]:
-        let at = typ.find(part, i)
-        if at < 0: return
-        i = at + part.len
-        var depth = 1
-        while i < typ.len and depth > 0:
-          if typ[i] == '(': inc depth
-          elif typ[i] == ')': dec depth
-          inc i
-    elif typ.continuesWith("ptr ", i):
-      i += 4
-      let start = i
-      while i < typ.len and typ[i] notin {';', '}', ']', ')', ' ', ','}: inc i
-      res[typ.substr(start, i - 1)] = true
-    else: inc i
+  if cursorIsNil(typ) or typ.kind != TagLit or isNode(typ, "proctype"): return
+  let isPtr = isNode(typ, "ptr") or isNode(typ, "aptr")
+  var n = sub(typ)
+  while n.hasMore:
+    if isPtr and n.kind == Symbol: res[symName(n)] = true
+    else: pointees n, res
+    skip n
 
 type
   Digester* = object
@@ -529,79 +602,202 @@ proc bodyDigest*(d: var Digester; decl: Cursor): string =
   mix d, decl, h
   result = $(!$h)
 
-proc mixUsed*(procs: OrderedTable[string, LiveProc]; names: string; h: var Hash;
+proc mixUsed*(procs: OrderedTable[string, LiveProc]; name: string; h: var Hash;
               seen: var OrderedTable[string, bool]) =
-  ## All the procs in `names` and those they use in turn.
-  for part in names.split(' '):
-    let name = part.substr(part.find(':') + 1)
-    if procs.hasKey(name) and not seen.hasKey(name):
-      seen[name] = true
-      let p = procs.getOrDefault(name)
-      h = h !& hash(p.body)
-      mixUsed procs, p.uses.substr(p.uses.find('|') + 1), h, seen
+  ## The proc `name`, if it is one, and those it uses in turn.
+  if procs.hasKey(name) and not seen.hasKeyOrPut(name, true):
+    let p = procs.getOrDefault(name)
+    h = h !& hash(p.body)
+    for (_, used) in p.uses.names: mixUsed procs, used, h, seen
 
-proc save*(s: LiveState; path: string) =
-  var f = open(path, fmWrite)
-  defer: f.close()
-  f.writeLine "live\t5"
-  f.writeLine "bss\t" & $s.bssVaddr
-  f.writeLine "tls\t" & $s.tlsBlockOff & "\t" & $s.tlsUsed & "\t" & $s.tlsEnd
-  f.writeLine "next\t" & $s.textNext & "\t" & $s.dataNext
-  for k, v in s.gvars: f.writeLine "g\t" & k & "\t" & $v.off & "\t" & v.typ & "\t" & v.binds
-  for k, v in s.tvars: f.writeLine "t\t" & k & "\t" & $v.off & "\t" & v.typ
-  for k, v in s.procs:
-    var loops = ""
-    for i, l in v.loops:
-      if i > 0: loops.add ','
-      loops.add $l.first & ":" & $l.size & ":" & $l.room & ":" & l.state
-    f.writeLine "p\t" & k & "\t" & $v.vaddr & "\t" & $v.size & "\t" &
-                v.body & "\t" & v.sig & "\t" & v.uses & "\t" & v.frame & "\t" & loops
-  for k in s.casts.keys: f.writeLine "c\t" & k
-  for k, v in s.classes: f.writeLine "m\t" & k & "\t" & v
-  for k, v in s.started: f.writeLine "i\t" & k & "\t" & v
-  for k in s.gone.keys: f.writeLine "o\t" & k
-  for k, v in s.libs: f.writeLine "b\t" & k & "\t" & v.join("\t")
-  for k, v in s.ranges: f.writeLine "r\t" & k & "\t" & v.join("\t")
-  for k, v in s.types: f.writeLine "y\t" & k & "\t" & v
-  for k, values in s.enums:
-    for name, ord in values: f.writeLine "e\t" & k & "\t" & name & "\t" & $ord
-  for k, v in s.externs: f.writeLine "x\t" & k & "\t" & $v
+proc addUses*(b: var TokenBuf; u: LiveUses) =
+  b.node "uses":
+    for (start, stop) in u.loops:
+      b.addInts "loop", [start, stop]
+    for (stop, name) in u.names:
+      b.node "use":
+        b.addIntLit stop
+        b.addName name
+
+proc takeUses*(n: var Cursor): LiveUses =
+  result = LiveUses()
+  if not n.hasMore or not isNode(n, "uses"): malformed()
+  n.loopInto:
+    var u = sub(n)
+    let pos = takeInt(u)
+    if isNode(n, "loop"): result.loops.add (pos, takeInt(u))
+    elif isNode(n, "use"): result.names.add (pos, takeText(u))
+    else: malformed()
+    skip n
+
+proc addFrame*(b: var TokenBuf; rows: seq[FrameRow]) =
+  b.node "frame":
+    for r in rows:
+      b.addInts "at", [r.at, r.cfaOff]
+
+proc takeFrame*(n: var Cursor): seq[FrameRow] =
+  result = @[]
+  if not n.hasMore or not isNode(n, "frame"): malformed()
+  n.loopInto:
+    if not isNode(n, "at"): malformed()
+    var r = sub(n)
+    let at = takeInt(r)
+    result.add FrameRow(at: at, cfaOff: takeInt(r))
+    skip n
+
+proc writeNif*(b: var TokenBuf; path: string) {.canRaise.} =
+  writeFile path, "(.nif27)\n" & toString(b, includeLineInfo = false) & "\n"
+
+const LiveVersion = 6
+
+proc addTree(b: var TokenBuf; typ: Cursor) =
+  if cursorIsNil(typ): b.addDotToken
+  else: b.addSubtree typ
+
+proc save*(s: LiveState; path: string) {.canRaise.} =
+  var b = createTokenBuf(1000, s.pool, s.tags)
+  template entry(tag, name: string; body: untyped) =
+    b.node tag:
+      b.addName name
+      body
+  b.node "stmts":
+    b.addInts "live", [LiveVersion]
+    b.addInts "bss", [int(s.bssVaddr)]
+    b.addInts "tls", [s.tlsBlockOff, s.tlsUsed, s.tlsEnd]
+    b.addInts "next", [int(s.textNext), s.dataNext]
+    for k, v in s.gvars:
+      entry "gvar", k:
+        b.addIntLit v.off
+        b.addTree v.typ
+        b.addText v.binds
+    for k, v in s.tvars:
+      entry "tvar", k:
+        b.addIntLit v.off
+        b.addTree v.typ
+    for k, v in s.procs:
+      entry "proc", k:
+        b.addIntLit int64(v.vaddr)
+        b.addIntLit v.size
+        b.addText v.body
+        b.addTree v.sig
+        b.addUses v.uses
+        b.addFrame v.frame
+        for l in v.loops:
+          b.node "loop":
+            b.addIntLit l.first
+            b.addIntLit l.size
+            b.addIntLit l.room
+            b.addText l.state
+    for k in s.casts.keys:
+      entry "cast", k: discard
+    for k, v in s.classes:
+      entry "class", k:
+        for x in v: b.addName x
+    for k, v in s.started:
+      entry "started", k: b.addText v
+    for k in s.gone.keys:
+      entry "gone", k: discard
+    for k, v in s.libs:
+      entry "library", k:
+        for x in v: b.addText x
+    for k, v in s.ranges:
+      entry "range", k:
+        for x in v: b.addName x
+    for k, v in s.types:
+      entry "type", k: b.addTree v
+    for k, values in s.enums:
+      entry "enum", k:
+        for name, ord in values:
+          b.node "efld":
+            b.addName name
+            b.addIntLit ord
+    for k, v in s.externs:
+      entry "extern", k: b.addIntLit int64(v)
+  writeNif b, path
 
 proc load*(path: string): LiveState =
-  result = LiveState(enabled: true, patching: true, path: path)
-  var versionSeen = false
-  for line in lines(path):
-    let c = line.split('\t')
-    case c[0]
-    of "live":
-      if c[1] != "5": quit "nifasm: " & path & ": unknown live-state version " & c[1]
-      versionSeen = true
-    of "bss": result.bssVaddr = uint64(number(c[1]))
+  var b = parseFromFile(path)
+  result = LiveState(enabled: true, patching: true, path: path, pool: b.pool, tags: b.tags)
+  var n = beginRead(b)
+  if not n.hasMore or not isNode(n, "stmts"): quit "nifasm: " & path & ": not a live state"
+  n = sub(n)
+  if not n.hasMore or not isNode(n, "live"): quit "nifasm: " & path & ": not a live state"
+  var version = sub(n)
+  let v = takeInt(version)
+  if v != LiveVersion: quit "nifasm: " & path & ": unknown live-state version " & $v
+  skip n
+  while n.hasMore:
+    if n.kind != TagLit: malformed()
+    var c = sub(n)
+    case n.tags.tagName(n.cursorTagId)
+    of "bss": result.bssVaddr = uint64(takeInt(c))
     of "tls":
-      result.tlsBlockOff = number(c[1])
-      result.tlsUsed = number(c[2])
-      result.tlsEnd = number(c[3])
+      result.tlsBlockOff = takeInt(c)
+      result.tlsUsed = takeInt(c)
+      result.tlsEnd = takeInt(c)
     of "next":
-      result.textNext = uint64(number(c[1]))
-      result.dataNext = number(c[2])
-    of "g": result.gvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3], binds: c[4])
-    of "t": result.tvars[c[1]] = LiveVar(off: number(c[2]), typ: c[3])
-    of "p":
-      var p = LiveProc(vaddr: uint64(number(c[2])), size: number(c[3]), body: c[4],
-                       sig: c[5], uses: c[6], frame: c[7])
-      if c[8].len > 0:
-        for l in c[8].split(','):
-          let f = l.split(':')
-          p.loops.add LiveLoop(first: number(f[0]), size: number(f[1]), room: number(f[2]), state: f[3])
-      result.procs[c[1]] = p
-    of "c": result.casts[c[1]] = true
-    of "m": result.classes[c[1]] = c[2]
-    of "i": result.started[c[1]] = c[2]
-    of "o": result.gone[c[1]] = true
-    of "b": result.libs[c[1]] = c[2 .. ^1]
-    of "r": result.ranges[c[1]] = c[2 .. ^1]
-    of "y": result.types[c[1]] = c[2]
-    of "e": result.enums.mgetOrPut(c[1], initOrderedTable[string, int64]())[c[2]] = number(c[3])
-    of "x": result.externs[c[1]] = uint64(number(c[2]))
-    else: quit "nifasm: " & path & ": malformed live state: " & line
-  if not versionSeen: quit "nifasm: " & path & ": not a live state"
+      result.textNext = uint64(takeInt(c))
+      result.dataNext = takeInt(c)
+    of "gvar":
+      let name = takeText(c)
+      var v = LiveVar(off: takeInt(c))
+      v.typ = c
+      skip c
+      v.binds = takeText(c)
+      result.gvars[name] = v
+    of "tvar":
+      let name = takeText(c)
+      var v = LiveVar(off: takeInt(c))
+      v.typ = c
+      result.tvars[name] = v
+    of "proc":
+      let name = takeText(c)
+      var p = LiveProc(vaddr: uint64(takeInt(c)))
+      p.size = takeInt(c)
+      p.body = takeText(c)
+      p.sig = c
+      skip c
+      p.uses = takeUses(c)
+      p.frame = takeFrame(c)
+      while c.hasMore:
+        if not isNode(c, "loop"): malformed()
+        var f = sub(c)
+        var l = LiveLoop(first: takeInt(f))
+        l.size = takeInt(f)
+        l.room = takeInt(f)
+        l.state = takeText(f)
+        p.loops.add l
+        skip c
+      result.procs[name] = p
+    of "cast": result.casts[takeText(c)] = true
+    of "class":
+      let name = takeText(c)
+      result.classes[name] = takeTexts(c)
+    of "started":
+      let name = takeText(c)
+      result.started[name] = takeText(c)
+    of "gone": result.gone[takeText(c)] = true
+    of "library":
+      let binding = takeText(c)
+      result.libs[binding] = takeTexts(c)
+    of "range":
+      let name = takeText(c)
+      result.ranges[name] = takeTexts(c)
+    of "type":
+      let name = takeText(c)
+      result.types[name] = c
+    of "enum":
+      let name = takeText(c)
+      var values = initOrderedTable[string, int64]()
+      while c.hasMore:
+        if not isNode(c, "efld"): malformed()
+        var f = sub(c)
+        let value = takeText(f)
+        values[value] = int64(takeInt(f))
+        skip c
+      result.enums[name] = values
+    of "extern":
+      let name = takeText(c)
+      result.externs[name] = uint64(takeInt(c))
+    else: malformed()
+    skip n

@@ -7,7 +7,7 @@
 
 ## The third reader of `dwarf.ProcUnwind`: `.eh_frame` is for a debugger and
 ## `tracetable` for the program itself, this is for `nifexec`, which stops a program
-## and has to know what its calls in progress still refer to. It gets the facts as text,
+## and has to know what its calls in progress still refer to. It gets the facts
 ## through the record of the running program (`core/livestate`).
 ##
 ## A stack is full of what earlier calls left in the parts of a frame that nothing was
@@ -18,13 +18,12 @@
 ## Unlike a stack trace, which starts at a call, this starts wherever a thread was
 ## stopped. So the prologue and the epilogue matter here, for the innermost proc.
 
-import std / [tables, strutils, algorithm]
-from "../core/livestate" import number
+import std / [tables, algorithm]
+from "../core/livestate" import FrameRow
+
+export FrameRow
 
 type
-  FrameRow* = object
-    at*: int                  ## from this byte of the proc on …
-    cfaOff*: int              ## … its return address is at SP + this - 8; 0: not known
   StoppedStack* = object
     ## That of a stopped thread.
     pc*: uint64
@@ -37,22 +36,10 @@ type
     procs: seq[FrameProc]     ## by address
     known: Table[uint64, bool]
 
-proc encode*(rows: seq[FrameRow]): string =
-  result = ""
-  for r in rows:
-    if result.len > 0: result.add ' '
-    result.add $r.at & ":" & $r.cfaOff
-
-proc decode(rows: string): seq[FrameRow] =
-  result = @[]
-  for r in rows.splitWhitespace:
-    let colon = r.find(':')
-    result.add FrameRow(at: number(r.substr(0, colon - 1)), cfaOff: number(r.substr(colon + 1)))
-
-proc add*(t: var FrameTable; start: uint64; size: int; rows: string) =
-  ## A proc of the program, with its `encode`d rows. `finish` has to follow.
+proc add*(t: var FrameTable; start: uint64; size: int; rows: seq[FrameRow]) =
+  ## A proc of the program. `finish` has to follow.
   if not t.known.hasKeyOrPut(start, true):
-    t.procs.add FrameProc(start: start, stop: start + uint64(size), rows: decode(rows))
+    t.procs.add FrameProc(start: start, stop: start + uint64(size), rows: rows)
 
 proc finish*(t: var FrameTable) =
   t.procs.sort(proc (a, b: FrameProc): int = cmp(a.start, b.start))

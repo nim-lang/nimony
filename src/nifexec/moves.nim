@@ -16,7 +16,8 @@
 ## a number can be mistaken for one. That makes a reload wait or be refused without
 ## need; it never lets one through.
 
-import std / [tables, strutils, algorithm]
+import std / [tables, algorithm]
+import "../nifasm/core" / livestate
 
 type
   OldCode* = object
@@ -24,8 +25,8 @@ type
     start*, stop*: uint64
     digest*, name*: string
     passive*: string          ## the `.passive` proc it is a state of, "": of none
-    uses*: string             ## where it still sees what
-    frame*: string            ## where its return address is
+    uses*: LiveUses
+    frame*: seq[FrameRow]
     next*: uint64             ## the version that callers of this one get; 0: this one
     generation*: int
   Move* = object
@@ -73,18 +74,12 @@ proc sees(c: var Checker; i: int; at: int): tuple[user: int, what: string] =
   ## What is in the way when the proc `i` goes on from `at`, "" if nothing, and
   ## who uses it: `i` or a proc that gets called from there.
   result = (i, "")
-  let bar = c.code[i].uses.find('|')
-  if bar < 0: return
   var start = at
-  for part in c.code[i].uses.substr(0, bar - 1).split(' '):
-    let colon = part.find(':')
-    if colon > 0:
-      let first = parseInt(part.substr(0, colon - 1))
-      if first <= at and at <= parseInt(part.substr(colon + 1)): start = min(start, first)
-  for part in c.code[i].uses.substr(bar + 1).split(' '):
-    let colon = part.find(':')
-    if colon <= 0 or parseInt(part.substr(0, colon - 1)) <= start: continue
-    let name = part.substr(colon + 1)
+  for (first, stop) in c.code[i].uses.loops:
+    if first <= at and at <= stop: start = min(start, first)
+  let names = c.code[i].uses.names
+  for (stop, name) in names:
+    if stop <= start: continue
     if c.gone.hasKey(name):
       return (i, name)
     # A call lands in new code, unless there is none that could take it.

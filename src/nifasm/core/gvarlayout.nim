@@ -64,7 +64,7 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
         # The source now takes the proc from another library, or another proc. It gets a
         # new place, so its first call binds it; the old code goes on with the old one.
         ctx.live.notes.add "`" & name & "` is another external proc now: its next call loads it"
-      elif rendered(sym.typ) == was.typ or not moveOf(name, was, sym.typ, move):
+      elif isStill(sym.typ, was.typ) or not moveOf(name, was, sym.typ, move):
         # Alive in the running program: same address, and its initializer has long
         # been applied.
         sym.size = was.off

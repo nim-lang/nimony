@@ -12,9 +12,7 @@
 ## only reach what comes after the start of the outermost loop around P, and the
 ## LAST mention of each name is all there is to record.
 ##
-## The record of a proc is `loops|uses`: the outermost loops as `start:stop` and the
-## names as `end:name`, where `end` is behind the last instruction that mentions it.
-## All positions are relative to the proc, separated by blanks.
+## `LiveUses` is the record of a proc.
 
 import std / [tables, strutils]
 import nifcore, nifmodules
@@ -144,17 +142,12 @@ template inLoop*(ctx: var GenContext; body: untyped) =
     ctx.uses.current.loops.add (ctx.uses.loopStart, int(stop))
     ctx.uses.loopStart = -1
 
-proc usesOf*(ctx: GenContext; id: SymId; labelPos: Table[int, int]; start: int): string =
-  result = ""
+proc usesOf*(ctx: GenContext; id: SymId; labelPos: Table[int, int]; start: int): LiveUses =
+  result = LiveUses()
   if not ctx.uses.procs.hasKey(id): return
   let u = ctx.uses.procs.getOrDefault(id)
   for (a, b) in u.loops:
-    if result.len > 0: result.add ' '
-    result.add $(if a < 0: 0 else: labelPos.getOrDefault(a) - start) & ":" &
-               $(labelPos.getOrDefault(b) - start)
-  result.add '|'
-  var first = true
+    result.loops.add ((if a < 0: 0 else: labelPos.getOrDefault(a) - start),
+                      labelPos.getOrDefault(b) - start)
   for g, lab in u.last:
-    if not first: result.add ' '
-    first = false
-    result.add $(labelPos.getOrDefault(lab) - start) & ":" & liveName(ctx.nameOf(g))
+    result.names.add (labelPos.getOrDefault(lab) - start, liveName(ctx.nameOf(g)))
