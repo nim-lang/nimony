@@ -21,9 +21,9 @@ status=0
 for row in none:776756 newborn:WillStop knownOnly:791564 giveBack:SignalsKept \
            keepsHeld:SignalsOnce stateJumps:PassiveFinishes noJump:NewCallsAreNew \
            noObstacle:CountersRight refuseLate:RefusedIsUnchanged sendAgain:NoStrayStop \
-           noWait:NobodyRuns \
+           noWait:NobodyRuns noPassiveJump:NewCallsAreNew \
            probe:NoBirthInStop probe:NoSignalInStop probe:NoLateStop probe:NoMove \
-           probe:NoOldPassive probe:NoOldF probe:NoRefusal; do
+           probe:NoOldPassive probe:NoOldF probe:NoRefusal probe:NoNewPassive; do
   IFS=: read -r name want <<<"$row"
   off=$name; checks=$ALL
   [ "$name" = probe ] && { off=none; checks=$want; }
@@ -34,6 +34,6 @@ for row in none:776756 newborn:WillStop knownOnly:791564 giveBack:SignalsKept \
   got="$(sed -n -e 's/^ok — explored \([0-9]*\) states$/\1/p' -e 's/^invariant violated: //p' "$TMP/out")"
   mark=ok
   [ "$got" = "$want" ] || { mark=MISMATCH; status=1; tail -3 "$TMP/out"; }
-  printf '%-11s expected %-19s got %-19s %3ss  %s\n' "$name" "$want" "${got:-ERROR}" $((SECONDS - start)) "$mark"
+  printf '%-13s expected %-19s got %-19s %3ss  %s\n' "$name" "$want" "${got:-ERROR}" $((SECONDS - start)) "$mark"
 done
 exit $status

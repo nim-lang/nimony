@@ -22,7 +22,7 @@ program writes it; the others are TLC-only so far.
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
-./proofs/run_live_patch_tlanif.sh     # 17 rows: 9 injections, 7 probes, 2 to 5 min
+./proofs/run_live_patch_tlanif.sh     # 20 rows: 11 injections, 8 probes, 2 to 5 min
 ```
 
 The TLC runners use `tlc` from `PATH`, `../yrc-proof/tlc`,
@@ -416,6 +416,10 @@ Not modelled:
   which thread is in the proc, `moves.nim` has to find out;
 - a loop that goes on in the next version of its proc. `moves.nim` has to look for the
   global there, too (`tLoopThenMove` in `livetester.nim`);
+- a jump that is left out on purpose: a proc whose signature changed, and one that mentions
+  the frame of a `.passive` proc whose layout changed, keep being called in their old
+  version by old code (`writeLivePatch` in `nifasm/image/writelive.nim`). The model always
+  writes the jump, so `NewCallsAreNew` does not cover them;
 - the sender and the value of a signal. The model has numbers only, and passed while
   `resumeAll` sent the number again with `tgkill` and lost the rest;
 - several signals of one number that merge, and a SIGSTOP that does not come from `nifexec`;
@@ -452,13 +456,14 @@ Each row switches off one guard:
 | `refuseLate` | everything that can refuse comes before the first write | **FAIL** `RefusedIsUnchanged` | 6 |
 | `sendAgain` | `stopAll` sends no SIGSTOP while one is still `due` | **FAIL** `NoStrayStop` | 12 |
 | `noWait` | `stopAll` waits until all threads have stopped | **FAIL** `NobodyRuns` | 3 |
+| `noPassiveJump` | the entry of a `.passive` proc gets a jump | **FAIL** `NewCallsAreNew` | 9 |
 
 `knownOnly` was expected to fail. It passes because a thread that has not been reported
 yet is still stopped by the kernel: within the model `/proc` is a margin.
 
-Seven probes assert that the situations are reached at all: a birth and a signal during the
+Eight probes assert that the situations are reached at all: a birth and a signal during the
 stop, a SIGSTOP that is reported after the program went on, a global that moves, a refusal, an old proc and an old `.passive` call that go on
-after a reload.
+after a reload, and a `.passive` call that starts after one.
 
 The same guards in the code: without `giveBack`, `stateJumps` or `newborn` a test in
 `livetester.nim` fails (`tSignals`, `tSuspended`, `tNewborn`), without `keepsHeld` it hangs.

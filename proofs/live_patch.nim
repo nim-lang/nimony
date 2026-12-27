@@ -29,6 +29,7 @@ type
     gRefuseLate = "refuseLate"  ## the refusal comes after the first jump was written
     gSendAgain = "sendAgain"    ## a SIGSTOP is sent although one is still on its way
     gNoWait = "noWait"          ## the stop does not wait for the threads at all
+    gNoPassiveJump = "noPassiveJump" ## the entry of a passive proc gets no jump
 
   Sizes = object
     threads, patches, refusals, signals, calls: int
@@ -391,7 +392,7 @@ func livePatch(s: Sizes; off: Guard): string =
     # The entry of the version before the newest one becomes a jump to the newest.
     set(name, ifElse(all(cond, eq(plus(x, num(1)), gen)), gen, at(name, x)))
   action("Redirect", [], rpc("jump"),             # none between the states of a passive proc
-    @[jumpIf("jumpF", isOn(gNoJump)), jumpIf("jumpP", tru()),
+    @[jumpIf("jumpF", isOn(gNoJump)), jumpIf("jumpP", isOn(gNoPassiveJump)),
       jumpIf("jumpS", isOff(gStateJumps))] & toResume)
 
   # ---- the runner: resumeAll ----
@@ -474,6 +475,7 @@ func livePatch(s: Sizes; off: Guard): string =
     eq(v("done"), stepCount(v("first"))))))
   lines.add def("NoOldF", everyThread(neg(all(at("inF", t), lt(at("ver", t), gen), isRunning))))
   lines.add def("NoRefusal", eq(v("tries"), num(0)))
+  lines.add def("NoNewPassive", neg(all(v("started"), lt(num(0), v("since")))))
 
   lines.add def("Next", any(actions))
   lines.add $node("spec", node("always-stutter", v("Init"), v("Next"), node("tuple", uses)))
