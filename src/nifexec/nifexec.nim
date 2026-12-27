@@ -50,11 +50,6 @@ type
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
     libs: seq[seq[string]]    ## the names of a library to try, then a proc in it
-  Loop = object
-    ## Who comes to the start of this one goes on with the one that is entered at `next`.
-    ## `enter`: where this one is entered.
-    enter, start, stop, next: uint64
-    generation: int           ## of the version that `next` belongs to
   Session = object
     mainNif, exe, state, patch, request, response, build: string
     old: seq[OldCode]
@@ -214,7 +209,7 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string
           code[i].generation = o.generation
           again = true
     if not again: code.add o
-  var k = initChecker(code, p.moves, p.types)
+  var k = initChecker(code, p.moves, p.types, s.loops & p.loops)
   let start = getMonoTime()
   var tries = 0
   var lasting = ""

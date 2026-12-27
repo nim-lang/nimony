@@ -426,6 +426,22 @@ proc tMoves() =
     var last = initChecker(@[f, code(1200, "h", sees(0, "g"))], @[Move(old: 5000, size: 16, name: "g")], @[])
     check onStack(last, @[1001'u64]) != "", "a callee at the highest address"
 
+  # The next round of a loop is in the next version of the proc: `f` from 40 on, which is
+  # in its loop there. That one is old by now, unless its loop leads on.
+  proc goesOn(at: int; uses: LiveUses; further: varargs[Loop]): string =
+    let first = Loop(enter: 1008, start: 1010, stop: 1050, next: 1240, generation: 1)
+    var k = initChecker(@[code(1000, "f", LiveUses(loops: @[(10, 50)]), next = 1200),
+                          code(1200, "f", uses, next = 9000, generation = 1), code(7000, "last", LiveUses())],
+                        @[Move(old: 5000, size: 16, name: "g")], @[], @[first] & @further)
+    onStack(k, @[uint64(1000 + at)])
+  for at in [5, 30, 50]:
+    check goesOn(at, sees(60, "g")) == "`f` " & inUse & "`g`", "the next version of the loop, from " & $at
+  check goesOn(51, sees(60, "g")) == "", "after the loop"
+  check goesOn(30, sees(39, "g")) == "" and goesOn(30, sees(60, "h")) == "", "what the next version does not get to"
+  check goesOn(30, sees(39, "g", @[(35, 60)])) != "", "the next version comes there again"
+  check goesOn(30, sees(60, "g"), Loop(enter: 1240, start: 1242, stop: 1260, next: 9040, generation: 2)) == "",
+    "the loop leads to the newest version"
+
   # pointers
   const held = "a proc that is being executed holds a pointer to "
   var k = checker(code(1000, "f", sees(60, "h")), code(1200, "h", sees(60, "g")), code(1400, "k", sees(60, "g"), next = 9000))
@@ -1051,6 +1067,27 @@ proc tLoops() =
   sleep 100
   check y.nextLine.startsWith("v3 9 "), "the outer loop: " & y.nextLine
   y.stop
+
+proc tLoopThenMove() =
+  # While the program waits in the loop of the first version the second one comes, which
+  # the next round runs, and then a third one that it does not get to: the loop of the
+  # second one is still ahead, and what that uses cannot move.
+  let gate = getCurrentDir() / "nimcache" / "live" / "loopthenmove" / "gate"
+  proc src(v, fields, body: string; before = "discard"): string =
+    "import std / [syncio, os]\ntype State = object\n" & fields.indent(2) & "\nvar n = 0\nvar state = State(a: 3)\n" &
+      "proc pause() {.noinline.} =\n  {.cast(assumeSync).}:\n    if n > 2:\n      while not fileExists(" & escape(gate) & "): sleep 5\n" &
+      "proc show() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n    echo \"" & v & " \", state.a - n, \" \", n\n    flushFile stdout\n    sleep 5\n" &
+      "proc main() =\n  {.cast(assumeSync).}:\n" & before.indent(4) & "\n    while true:\n      pause()\n      if n < 0: quit 5\n" & body.indent(6) & "\n      show()\nmain()\n"
+  let x = start("loopthenmove", src("v1", "a: int", "discard"), "--opt:none")
+  while x.output.len < 3: sleep 5
+  let (c2, a2) = x.reload(src("v2", "a: int", "state.a += 1"))
+  check c2 == 0 and "soon in effect: `main.0." in a2, a2
+  let (c3, a3) = x.reload(src("v3", "b: int\na: int", "state.a += 1", "var more = n\nif more < 0: quit 5"))
+  writeFile gate, ""
+  check c3 == 3 and "`main.0." in a3 and "goes on to use `state.0." in a3, "exit code " & $c3 & "\n" & a3
+  let got = x.nextLine
+  check got.startsWith("v2 -1 "), "expected: v2 -1\ngot: " & got
+  x.stop
 
 proc tLocalLayout() =
   # No global has the type, but `main` goes on to use a value of it. Then the same with a
@@ -2015,6 +2052,7 @@ tDroppedLater()
 tGenerations()
 tStillInside()
 tLoops()
+tLoopThenMove()
 tLocalLayout()
 tVarParam()
 tFarPointers()
