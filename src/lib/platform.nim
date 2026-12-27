@@ -234,26 +234,31 @@ type
   Endianness* = enum
     littleEndian, bigEndian
   CpuExtensionKind* = enum
-    cekNone, cekZbb = "zbb", cekZfa = "zfa", cekCx16 = "cx16",
-    cekSahf = "sahf", cekPopcnt = "popcnt", cekSse3 = "sse3",
-    cekSsse3 = "ssse3", cekSse41 = "sse4.1", cekSse42 = "sse4.2",
-    cekAvx = "avx", cekAvx2 = "avx2", cekBmi = "bmi", cekBmi2 = "bmi2",
-    cekF16c = "f16c", cekFma = "fma", cekLzcnt = "lzcnt",
-    cekMovbe = "movbe", cekXsave = "xsave", cekAvx512f = "avx512f",
+    # Grouped by CPU (riscv, x86, arm), alphabetical by spelling within a group.
+    cekNone,
+
+    cekV = "v", cekZaamo = "zaamo", cekZabha = "zabha",
+    cekZacas = "zacas", cekZalrsc = "zalrsc", cekZawrs = "zawrs",
+    cekZba = "zba", cekZbb = "zbb", cekZbc = "zbc", cekZbkb = "zbkb",
+    cekZbkc = "zbkc", cekZbkx = "zbkx", cekZbs = "zbs", cekZfa = "zfa",
+    cekZfbfmin = "zfbfmin", cekZfh = "zfh", cekZfhmin = "zfhmin",
+    cekZicbom = "zicbom", cekZicboz = "zicboz", cekZicond = "zicond"
+
+    cekAdx = "adx", cekAes = "aes", cekAvx = "avx", cekAvx2 = "avx2",
     cekAvx512bw = "avx512bw", cekAvx512cd = "avx512cd",
-    cekAvx512dq = "avx512dq", cekAvx512vl = "avx512vl",
-    cekZba = "zba", cekZbs = "zbs", cekZbc = "zbc", cekZbkb = "zbkb",
-    cekZbkc = "zbkc", cekZbkx = "zbkx", cekZicond = "zicond",
-    cekZfh = "zfh", cekZfhmin = "zfhmin", cekZfbfmin = "zfbfmin",
-    cekZawrs = "zawrs", cekZabha = "zabha", cekZacas = "zacas",
-    cekZaamo = "zaamo", cekZalrsc = "zalrsc", cekZicbom = "zicbom",
-    cekZicboz = "zicboz", cekV = "v", cekAes = "aes",
-    cekPclmulqdq = "pclmulqdq", cekRdrand = "rdrand", cekRdseed = "rdseed",
-    cekSha = "sha", cekAdx = "adx", cekGfni = "gfni", cekVaes = "vaes",
-    cekVpclmulqdq = "vpclmulqdq", cekCrc = "crc", cekDotprod = "dotprod",
-    cekFp16 = "fp16", cekBf16 = "bf16", cekSve = "sve", cekSve2 = "sve2",
-    cekLse = "lse", cekI8mm = "i8mm", cekFhm = "fhm", cekSha1 = "sha1",
-    cekSha2 = "sha2", cekPmull = "pmull"
+    cekAvx512dq = "avx512dq", cekAvx512f = "avx512f",
+    cekAvx512vl = "avx512vl", cekBmi = "bmi", cekBmi2 = "bmi2",
+    cekCx16 = "cx16", cekF16c = "f16c", cekFma = "fma", cekGfni = "gfni",
+    cekLzcnt = "lzcnt", cekMovbe = "movbe", cekPclmulqdq = "pclmulqdq",
+    cekPopcnt = "popcnt", cekRdrand = "rdrand", cekRdseed = "rdseed",
+    cekSahf = "sahf", cekSha = "sha", cekSse3 = "sse3",
+    cekSse41 = "sse4.1", cekSse42 = "sse4.2", cekSsse3 = "ssse3",
+    cekVaes = "vaes", cekVpclmulqdq = "vpclmulqdq", cekXsave = "xsave"
+
+    cekBf16 = "bf16", cekCrc = "crc", cekDotprod = "dotprod",
+    cekFhm = "fhm", cekFp16 = "fp16", cekI8mm = "i8mm", cekLse = "lse",
+    cekPmull = "pmull", cekSha1 = "sha1", cekSha2 = "sha2",
+    cekSve = "sve", cekSve2 = "sve2"
       ## `cekNone` is the not-found sentinel `cpuExtensionKind` answers for
       ## an unknown name, never a member of any CPU's `extensions` set (the
       ## `cpuNone` shape): a miss stays distinguishable from every real
@@ -264,10 +269,14 @@ type
       ## machine capabilities it buys is arkham's own table (`Capability`
       ## in arkham/core/machinedesc.nim) and is NOT implied here.
   CpuPresetKind* = enum
-    cpkNone, cpkX86_64v2 = "x86-64-v2", cpkX86_64v3 = "x86-64-v3",
-    cpkX86_64v4 = "x86-64-v4",
+    # Grouped by CPU (riscv, x86), alphabetical by spelling within a group.
+    cpkNone,
+
     cpkRva20u64 = "rva20u64", cpkRva22u64 = "rva22u64",
     cpkRva23u64 = "rva23u64"
+
+    cpkX86_64v2 = "x86-64-v2", cpkX86_64v3 = "x86-64-v3",
+    cpkX86_64v4 = "x86-64-v4"
       ## `cpkNone` is the not-found sentinel `cpuPresetKind` answers for an
       ## unknown name. Presets are kinds too: named bundles (psABI levels)
       ## expanded into member kinds at parse time; naming one never puts
@@ -322,6 +331,10 @@ const
 ## enables every member kind. Which CPU may enable a preset is stated
 ## on the CPU's own row (`TInfoCPU.presets`); presets define nothing.
 const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), set[CpuExtensionKind]] = [
+  {},
+  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin},
+  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin, cekV, cekZicond,
+   cekZfa, cekZawrs},
   {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42},
   {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt,
@@ -329,11 +342,7 @@ const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), set[CpuE
   {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
              cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt,
              cekMovbe, cekXsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-             cekAvx512dq, cekAvx512vl},
-  {},
-  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin},
-  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin, cekV, cekZicond,
-   cekZfa, cekZawrs}]
+             cekAvx512dq, cekAvx512vl}]
 
 func cpuExtensionKind*(name: string): CpuExtensionKind =
   ## The kind `name` names, or `cekNone` when it names none. The `findCPU`
