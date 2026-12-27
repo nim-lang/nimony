@@ -69,3 +69,12 @@ proc unsafeGet*[T, E](r: Result[T, E]): T {.raises.} =
   case r
   of Ok(val): result = val
   of Err(_): raise BugError
+
+## `?`, which hands a `Result`'s error straight back to the caller.
+
+template `?`*(r: untyped): untyped {.untyped.} =
+  ## The value of the `Result` `r`, moved out of it; on an error, the
+  ## enclosing proc returns that error.
+  case r
+  of Ok(x): move(x)
+  of Err(e): return err(e)

@@ -209,7 +209,7 @@ type
   ClassEntry* = object
     methods*: seq[MethodIndexEntry]
 
-  Classes* = Table[SymId, ClassEntry]
+  Classes* = OrderedTable[SymId, ClassEntry]
 
   SemContext* = object
     #dest*: TokenBuf
@@ -296,15 +296,18 @@ type
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
     usedTypevars*: int
+    genericLocalTypes*: HashSet[SymId]
+      ## types declared in the body of a generic routine: like a typevar, each
+      ## one stands for a different type in every instance
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int
     inUncheckedAccess*: int
     templateInstCounter*: int
     instDepth*: int ## `depth` of the generic routine instance being checked
-    commandLineArgs*: string # for IC we make nimony `exec` itself. Thus it is important
+    commandLineArgs*: seq[string] # for IC we make nimony `exec` itself. Thus it is important
                              # to forward command line args properly.
-    hostCommandLineArgs*: string # the same minus the target triple, for
+    hostCommandLineArgs*: seq[string] # the same minus the target triple, for
                                  # macro-plugin host compiles
     #fieldsCache: Table[SymId, Table[StrId, ObjField]]
     meta*: MetaInfo

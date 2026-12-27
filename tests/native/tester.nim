@@ -147,6 +147,9 @@ const arkhamA64Unsupported: seq[string] = @[
   # version is the different `when` branch the user writes, and it exists:
   # `assembler_a64`, with `x0`/`x9`/`x19` in it.
   "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64",
+  # More vectors live than there are registers: the SSE rows and their AVX2 twins
+  # read a spilled operand from its slot, the AdvSIMD rows cannot yet.
+  "x64_vec128_spill", "x64_vec256_spill",
   # `{.naked.}` — the same story as `assembler_x64` (it may only accompany it),
   # plus the `TraceTable` row, whose `targets` is x86-64 alone until the AArch64
   # stack walk exists. The table itself IS emitted on every target; what is
@@ -178,7 +181,16 @@ const arkhamA64Unsupported: seq[string] = @[
   "bintrin",
 ] & (if popcountA64: @[] else: @["popcount_intrinsic"])
 
-const arkhamX64Unsupported: seq[string] = @[
+proc hostHasAvx2(): bool =
+  ## Can this host run the 256-bit rows (`x64_vec256_spill`)? An emulated x86-64
+  ## is taken at its word: qemu has implemented AVX2 and FMA since 7.2.
+  when defined(linux) and defined(amd64):
+    let info = readFile("/proc/cpuinfo")
+    result = " avx2" in info and " fma" in info
+  else:
+    result = true
+
+let arkhamX64Unsupported: seq[string] = (if hostHasAvx2(): @[] else: @["x64_vec256_spill"]) & @[
   # The mirror of `arkhamA64Unsupported`: a fixture whose `{.register: "…".}`
   # pins name ARM registers has no x86-64 reading either, and the native pass
   # targets x86-64 everywhere except macOS (where it targets arm64 and this
@@ -757,7 +769,7 @@ const webUnsupported: seq[string] = @[
   #    The web targets have no flags, no register ties and no named machine
   #    instructions, so these cannot lower — and the back end says so by name
   #    rather than emitting something plausible.
-  "a64_vec_instr", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
+  "a64_vec_instr", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
   "err_flag_outside_asm", "err_flag_value", "err_inout_dest", "err_inout_value",
   "err_naked_alone", "err_naked_callee", "err_naked_stack", "err_nonflag_cond",
   "err_unannotated_local", "err_wrong_param_reg",
@@ -1039,13 +1051,6 @@ proc arkhamPlatfactsTests(arch = (when defined(macosx): "arm64" else: "x64")) =
 const arkhamStressKnown: seq[string] = @[
   # Real defects found by this pass at x86-64's level, parked so that any NEW
   # failure is fatal. Remove an entry with its fix.
-  # Six 128-bit vector locals live at once. On x86-64 those can only come from
-  # the VOLATILE xmm pool — SysV has no callee-saved xmm at all — and the stress
-  # pass shrinks that pool until they no longer fit. The failure is the intended
-  # one: a loud `no SIMD register home` at compile time, never a miscompile. It
-  # goes away when a vector local can spill (which needs memory-operand forms of
-  # the SSE rows) or when the pool is not artificially squeezed.
-  "a64_vec_instr",
   # (`aggr_arg_parked` and `aggr_arg_parked_manual` sat here for "`takeHeld`
   # with `canSpill = false` asserts instead of evicting a live local". A call
   # argument's park is now `takeParked` — callee-saved, pool temp outside the
@@ -1059,28 +1064,6 @@ const arkhamStressKnown: seq[string] = @[
   # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
   # callee-saved register and under `k=2` stress there was nothing left to go to.
   # Widening it to the idle volatiles fixed them outright.
-  # NO LONGER A SILENT MISCOMPILE. The comment here used to read "SILENT MISCOMPILE
-  # (71 -> 95)": `produceIntoMem` hands the produce bridge to the WHOLE node on the
-  # claim that it is "not held across the recursion" — true for a leaf or a load,
-  # false for a binop, whose left partial sits in the bridge while the other side is
-  # Verified 2026-08-09 across k=2..5: the fixture either returns the correct 71
-  # (k>=5) or ASSERTS (k<=4). It never answers wrong. What remains is a totality
-  # gap, not a correctness one: at the failing pick every register is either SEALED
-  # (a live partial the emitting step still needs) or a named local's home. Closing
-  # it means needing fewer live values there — not a second allocator inside the
-  # emitter, which is what the removed emergency borrow was.
-  "addr_chain_depth",
-  # Rax became a local's home (the death-point exemption, 8b94ff5), and rax was
-  # `StagingCandidates[1]` — the FIRST opportunistic fallback after the one
-  # guaranteed bridge. So this is x86-64's capacity-vs-guarantee gap, named in
-  # design.md and counted by `tightCompositions`, cashing in: the target GUARANTEES
-  # one transient (R11) and this composition needs a second while an enclosing step
-  # holds the first. It was reaching that second one by luck — an ABI volatile that
-  # happened to be free — and the allocator has now spent that luck on a prologue
-  # push it removes. `needs 1 of 0` is the loud form: never a wrong answer, and
-  # unstressed the fixture passes. Closing it means the enclosing step releasing
-  # across the recursion (design.md, I1), not withholding rax.
-  "array2d",
   # The x64 division miscompile it pins (rax staged the divisor over the
   # dividend) needs R11 held by the enclosing store's address while the
   # computed index is produced into a spill; at k=2 that composition trips the
@@ -2105,7 +2088,7 @@ proc rv32CodegenTests() =
 
 proc rv32ZbbTests() =
   ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
-  ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
+  ## RV32IMAFD run must use the SWAR fallback, and `--cpuExtension:zbb` must select
   ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
   ## fixtures then check both directions too: baseline selects the SWAR
   ## fallback, Zbb selects `clz`.
@@ -2120,7 +2103,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
@@ -2152,7 +2135,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
@@ -2184,7 +2167,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))
@@ -2843,7 +2826,7 @@ const cortexMUnsupported: seq[string] = @[
   # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
   # a softfloat library nobody asked for. `a64_fcsel_select` additionally names
   # `fcsel`, which is A64-only.
-  "a64_fcsel_select", "a64_vec_instr", "addrfloat", "float_array_index", "float_global_field",
+  "a64_fcsel_select", "a64_vec_instr", "x64_vec128_spill", "x64_vec256_spill", "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
   "fparith", "fparith2", "fparray", "fpasgn", "fpasgn2", "fpcall", "fpcmp", "fmadd",
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",
@@ -3200,6 +3183,7 @@ when defined(linux) and defined(amd64):
 # anything else failing is new breakage.
 const arkhamDarwinAssembleKnown: seq[string] = @[
   "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "intrinsics_x64", "naked_stacktrace_x64",   # x86-64-pinned
+  "x64_vec256_spill",
   # This pass consults only its own list — it is the one that does not honour
   # `arkhamA64Unsupported`, and the stems quarantined there for a MISSING
   # CONSTRUCT (not a Darwin gap) have to be named here too or they read as new

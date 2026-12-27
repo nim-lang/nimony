@@ -205,7 +205,7 @@ proc getType*(tc: TypeCtx; c: Cursor): Cursor =
   of UIntLit:  result = tc.prog[].uintType
   of CharLit:  result = tc.prog[].charType
   of FloatLit: result = tc.prog[].floatType
-  of StrLit:   result = tc.prog[].voidPtr     # a string literal is a pointer
+  of StrLit:   result = tc.prog[].strLitType  # a string literal is a `cstring`
   else: raiseAssert "arkham: getType — literal has no stored type"
 
 proc exprSlot*(tc: TypeCtx; c: Cursor): AsmSlot =

@@ -363,14 +363,20 @@ else:
     CTime {.importc: "time_t", header: "<time.h>".} = int64
       ## `localtime_r` takes a pointer to one, so the width must be C's.
     Tm {.importc: "struct tm", header: "<time.h>".} = object
-      ## Only the fields read here; C owns the layout.
+      ## Every field, in C's order: `localtime_r` fills in the whole struct,
+      ## and the native and LLVM backends take its layout from here.
       tm_sec: cint
       tm_min: cint
       tm_hour: cint
       tm_mday: cint
       tm_mon: cint      ## 0..11
       tm_year: cint     ## years since 1900
+      tm_wday: cint
+      tm_yday: cint
       tm_isdst: cint
+      when defined(linux) or defined(macosx) or defined(bsd) or defined(haiku):
+        tm_gmtoff: clong  ## this and `tm_zone` are a GNU/BSD extension
+        tm_zone: nil pointer
 
   when defined(windows):
     proc localtimeS(res: ptr Tm; t: ptr CTime): cint {.

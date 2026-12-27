@@ -23,6 +23,7 @@
 {.feature: "lenientnils".}
 
 import std / [atomics, threadpool]
+from ioring/core/types import monoNow, afterMs, never, `<`
 
 type
   Workload* = enum
@@ -118,6 +119,10 @@ proc parChunkDone*(j: ptr ParJoin) =
   ## chunk runner the plugin emits.
   discard atomicFetchSub(j.remaining, 1, moAcquireRelease)
 
+const JoinGraceMs = 50
+  ## How long an idle joiner spins before it uses `passiveWait`, which notices
+  ## the last chunk later than a spin does: a short join must not pay for that.
+
 proc parWait*(j: var ParJoin; workload = MixedBound) =
   ## Block until every chunk runner has finished. While waiting the thread acts
   ## as a temporary worker: it first *helps* drain pool tasks (`poolHelp`) so a
@@ -129,13 +134,22 @@ proc parWait*(j: var ParJoin; workload = MixedBound) =
   ##
   ## `CpuBound` skips the I/O poll: such chunks never park, so there is nothing
   ## in the event loop and the joiner just spins for the in-flight CPU work.
+  ## The others spin only for `JoinGraceMs` and then wait like `passiveWait`.
+  var idle = 0
+  var graceEnd = never
   while atomicLoad(j.remaining, moAcquire) > 0:
     if not poolHelp() and workload != CpuBound:
       # `gReactor`, not `poolPollIo`: the latter is only the do-nothing default
       # the pool starts with. `std/ioring` installs the real backend poller into
       # `gReactor`, so calling `poolPollIo` here would silently never advance any
       # parked I/O and this loop would spin forever.
-      discard reactorPoll(0.cint)
+      if idle < 1024 or monoNow() < graceEnd:
+        discard reactorPoll(0.cint)
+        inc idle
+        # The clock is read only from here on: a fine-grained join ends sooner.
+        if idle == 1024: graceEnd = afterMs(JoinGraceMs)
+      else:
+        passiveWait()
 
 proc parSubmit*(c: Continuation; hint = 0) {.inline.} =
   ## Hand a chunk runner's continuation to the worker pool. Re-exported so the

@@ -55,6 +55,21 @@ proc fchmodat(dirfd: cint; path: cstring; mode: Mode; flags: cint): cint {.
   importc: "fchmodat", sideEffect.}
 proc chmod*(path: cstring, mode: Mode): cint {.inline, sideEffect.} =
   fchmodat(AT_FDCWD, path, mode, cint(0))
+proc faccessat(dirfd: cint; path: cstring; mode: cint; flags: cint): cint {.
+  importc: "faccessat", sideEffect.}
+proc access*(path: cstring, mode: cint): cint {.inline, sideEffect.} =
+  faccessat(AT_FDCWD, path, mode, cint(0))
+
+proc ppoll(fds: ptr PollFd; nfds: cuint; timeout: nil ptr Timespec;
+           sigmask: nil pointer): cint {.importc: "ppoll", sideEffect.}
+proc poll*(fds: ptr PollFd; nfds: cuint; timeout: cint): cint {.
+  inline, sideEffect.} =
+  if timeout < 0:
+    ppoll(fds, nfds, nil, nil)
+  else:
+    var ts = Timespec(tv_sec: Time(timeout div 1000),
+                      tv_nsec: clong((timeout mod 1000) * 1_000_000))
+    ppoll(fds, nfds, addr ts, nil)
 
 proc pipe2*(a: ptr cint; flags: cint): cint {.importc: "pipe2", sideEffect.}
 proc dup3(oldfd, newfd, flags: cint): cint {.importc: "dup3", sideEffect.}

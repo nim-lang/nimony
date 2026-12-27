@@ -360,6 +360,8 @@ proc semConceptType(c: var SemContext; dest: var TokenBuf; n: var Cursor; ownerS
   onConceptDeclSem(c, ownerSym, dest, conceptStart)
 
 proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =
+  ## An instance has its own hooks and `(methods)`; those of an imported
+  ## generic type are generic and have no code.
   var n = pragmas
   if n.isDotToken:
     dest.addDotToken()
@@ -369,7 +371,7 @@ proc copyPragmasWithoutHooks(dest: var TokenBuf; pragmas: Cursor) =
     return
   dest.takeInto n: # pragmas tag
     while n.hasMore:
-      if n.isTagLit and hookKind(n.cursorTagId) != NoHook:
+      if n.isTagLit and (hookKind(n.cursorTagId) != NoHook or n.pragmaKind == MethodsP):
         skip n
       else:
         dest.takeTree n
@@ -661,7 +663,8 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       # a head without generic parameters gives its arguments no meaning:
       # checking them would only report errors in them, or instantiate
       skip n
-  let isConcrete = usedTypevarsInitial == c.usedTypevars # no generic params were used
+  # no generic params were used:
+  let isConcrete = usedTypevarsInitial == c.usedTypevars and headId notin c.genericLocalTypes
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n

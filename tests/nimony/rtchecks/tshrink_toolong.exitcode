@@ -1,0 +1,1 @@
+lib/std/system/seqimpl.nim(301, 45): newLen <= len(s) [AssertionDefect]

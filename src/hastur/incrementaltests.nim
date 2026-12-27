@@ -342,7 +342,8 @@ proc incrementalTests*() =
   var phases = 10  # cold, noop, touch, edit, inline-dep, body-dep, generic-dep, options, dce-local, live-edit
   let arkham = "bin" / "arkham".addFileExt(ExeExt)
   let nifasm = "bin" / "nifasm".addFileExt(ExeExt)
-  if fileExists(arkham) and fileExists(nifasm):
+  let haveNative = fileExists(arkham) and fileExists(nifasm)
+  if haveNative:
     inc phases
     block:
       let before = mainHexedPerBackend(cache)
@@ -365,6 +366,18 @@ proc incrementalTests*() =
         let cBefore = after.filterIt(it[0] == before[0][0])
         expect cBefore.len == 1 and cBefore[0][1] == before[0][1],
                "backend-switch: the native build rewrote the C backend's main .x.nif"
+
+  when defined(amd64):
+    # Dropping x86v3 must undo both -march and AVX2 vectorization (#3628).
+    # Compile only: the host may lack AVX2.
+    for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
+      if backend == "n" and not haveNative: continue
+      let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
+                cache.quoteShell & " "
+      discard run(backend & "-x86v3", cmd & "--cpuExtension:x86v3 " & src.quoteShell)
+      let r = run(backend & "-baseline", cmd & src.quoteShell)
+      expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
+             backend & "-baseline: expected only the backend to re-run " & tool
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`
@@ -626,6 +639,32 @@ proc incrementalTests*() =
             expect genOutput.contains("generic true"),
                    "generic-readd: expected 'generic true' after restoring the `.requires`"
     writeFile(genDep, originalGenDep)
+
+  # Phase 14c: a declaration a plugin reads from a module it names. The plugin
+  # of `foreignuser` prints the pragmas of `foreignLog`, which are in
+  # `foreigndep` and nowhere in the plugin's input. Its output is memoized on
+  # that input, so `loadForeignModule` has to record the file it read.
+  let forDep = "tests/incremental/foreigndep.nim"
+  let forUser = "tests/incremental/foreignuser.nim"
+  let forCache = "nimcache" / "incremental-foreign"
+  if fileExists(forDep) and fileExists(forUser):
+    inc phases
+    let originalForDep = readFile(forDep)
+    removeDir forCache
+    proc runFor(label, expected: string) =
+      let (output, ec) = execCmdEx(nimony.quoteShell &
+        " c -r --silentMake --nimcache:" & forCache.quoteShell & " " &
+        forUser.quoteShell)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip.splitLines[^1]
+      else:
+        expect output.contains(expected), label & ": expected '" & expected & "'"
+    runFor("foreign-cold", "foreign tagged")
+    let plain = originalForDep.replace(" {.tags: [LogEffect].}", "")
+    expect plain != originalForDep, "foreign-edit: the edit no longer applies to " & forDep
+    writeFile(forDep, plain)
+    runFor("foreign-edit", "foreign plain")
+    writeFile(forDep, originalForDep)
 
   # Phase 15: options of a module that the build in between did not import.
   # `optionuser` is built with a define, then `optionother`, which does not

@@ -9,8 +9,8 @@ type
     st_ino*: Ino
     st_mode*: Mode
     st_nlink: uint32
-    st_uid: uint32
-    st_gid: uint32
+    st_uid*: Uid
+    st_gid*: Gid
     st_rdev: Dev
     st_size*: Off
     st_atim: Timespec

@@ -8,12 +8,22 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :gcd.0
+  (params (param :a.0 . (i 64)) (param :b.0 . (i 64)))
+  (i 64) (pragmas (noinline))
+  (stmts
+   (while (neq b.0 0) (stmts
+    (var :t.0 . (i 64) b.0)
+    (asgn b.0 (mod (i 64) a.0 b.0))
+    (asgn a.0 t.0)))
+   (ret a.0)))
  (proc :main.0
   (params)
   (i 32)
   (pragmas
    (exportc "main"))
   (stmts
+   (if (elif (neq (call gcd.0 84 36) 12) (stmts (call exit.0 (suf 1 "i32")))))
    (var :a.0 .
     (i 64)17)
    (var :b.0 .

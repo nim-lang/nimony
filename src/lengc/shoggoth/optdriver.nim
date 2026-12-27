@@ -499,7 +499,8 @@ when isMainModule:
     # `c[i] = c[i] + av * b[i]` over a `var seq` and a `seq`, as the inliner
     # leaves it: the loads go through `[]`'s by-address parameter.
     var b = parseFromBuffer(
-      "(stmts (var :i.0 . (i 64) 0) " &
+      "(stmts (var :c.0 . (ptr (object . (fld :data.0.t . (ptr (f 64))))) .) " &
+      "(var :i.0 . (i 64) 0) " &
       "(ite (lt i.0 n.0) (stmts (loop (stmts (stmts (scope " &
       "(var :p.0 . (ptr (f 64)) .) " &
       "(scope (stmts (asgn p.0 (haddr (pat (dot (deref (haddr (deref (haddr " &

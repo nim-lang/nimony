@@ -357,6 +357,11 @@ var inp = loadPluginInput()
 saveTree transform(inp)
 ```
 
+A module plugin sees the routines of imported modules as symbols only. To read
+their declarations, for instance the pragmas of a callee, load the module that
+defines the symbol with `loadForeignModule` (see
+[Reading other modules](#reading-other-modules)).
+
 Plugins can be hidden inside imported modules so that callers don't see the
 `.plugin` pragma:
 
@@ -725,6 +730,54 @@ whether to rerun the plugin, and writes the list into the module's
 `.s.deps.nif`, where the next build picks it up as extra inputs of the
 module's `nimsem` node.
 
+
+### Reading other modules
+
+```nim
+type ForeignModule*
+proc loadForeignModule*(s: SymId): ForeignModule      # the module that defines `s`
+proc loadForeignModule*(suffix: string): ForeignModule
+func found*(m: ForeignModule): bool
+proc findDecl*(m: ForeignModule; s: SymId): NifCursor
+func symModule*(s: SymId): string                       # the suffix in `logIt.0.modxyz`
+```
+
+A plugin sees the module it runs on and nothing else: a call to a routine of an
+imported module reaches it as a symbol, and the routine's declaration (its
+pragmas, its parameters, its body) is not in the input. `loadForeignModule` reads
+it from where the compiler keeps it, the semchecked `.s.nif` of the module that
+defines the symbol. It reads **that one module**, the one the plugin names, and
+not the modules it imports. A symbol of the module the plugin runs on needs no
+loading, and nor does a type that arrives in the input expanded.
+
+`findDecl` finds the declaration of a routine (with its body) or a type among
+the top-level declarations of the module, and gives an exhausted cursor when
+there is none. Use `asRoutine` and `asTypeDecl` to read what it found.
+
+```nim
+proc isTagged(s: SymId): bool =
+  let m = loadForeignModule(s)
+  let d = findDecl(m, s)
+  result = d.hasMore and asRoutine(d).pragmas.kind == TagLit
+```
+
+`loadForeignModule` calls `dependsOn` for the file it reads, so the compiler
+semchecks the plugin's module again and reruns the plugin when the other module
+changes. Any change to that module reruns it, because the file holds its whole
+semchecked tree, line information included, and not only the declaration that
+was asked for.
+
+Two limits:
+
+* The file is looked for in the nimcache of the build, the directory of the
+  plugin's input file. A module of the **standard library** is in the stdlib's
+  cache and is not found, and so is a module the build has not semchecked.
+  `found` is then false and nothing is recorded as a dependency. Treat that as
+  "cannot tell", not as "has no such declaration": a plugin that reports an
+  error for what it did not find reports one for every call into the standard
+  library.
+* Only a symbol reaches a module through its suffix. A symbol that is local to a
+  routine has no module (`symModule` gives `""`) and is not found.
 
 ### Error reporting
 

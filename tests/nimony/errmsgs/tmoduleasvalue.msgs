@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/tmoduleasvalue.nim(8, 9) Error: module symbol 'strutils' not allowed in this context
+tests/nimony/errmsgs/tmoduleasvalue.nim(9, 15) Error: module symbol 'strutils' not allowed in this context
+tests/nimony/errmsgs/tmoduleasvalue.nim(10, 9) Error: module symbol 'strutils' not allowed in this context
+tests/nimony/errmsgs/tmoduleasvalue.nim(11, 1) Error: module symbol 'strutils' not allowed in this context
+tests/nimony/errmsgs/tmoduleasvalue.nim(12, 10) Error: module symbol 'strutils' not allowed in this context

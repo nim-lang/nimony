@@ -4,7 +4,20 @@ func find(k: string): Opt[int] =
   if k == "x": result = some(1)
   else: result = none[int]()
 
+type Token = object
+  id: int
+
+proc `=copy`(dest: var Token; src: Token) {.error.}
+proc `=dup`(src: Token): Token {.error.}
+
 proc main {.raises.} =
+  # The last use can move directly into Some, even for a move-only T.
+  let token = Token(id: 42)
+  let wrapped = some(token)
+  case wrapped
+  of Some(x): assert x.id == 42
+  of None(): assert false
+
   # Some case
   let a = find("x")
   assert a.isSome

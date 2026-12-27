@@ -244,8 +244,6 @@ type
     freeVol, freeCallee: set[Reg]
     freeVolF: set[FReg]               ## caller-saved SIMD/FP scratch pool (v16–v31)
     freeCalleeF: set[FReg]            ## callee-saved SIMD pool (v8–v15)
-    borrowedF: seq[SymId]             ## float locals homed in the emitter's scratch
-                                      ## pool (`settleFloatBorrows` may take them back)
     scopeVars: seq[seq[SymId]]        ## register-eligible locals per open scope
                                       ## (steal candidates; freed by current loc)
     pendingFree: seq[tuple[pos: int; name: SymId]]  ## locals to free at their
@@ -393,17 +391,8 @@ const GpMinUses = 3
   ## access counts 4): below it the adrp+add and the save/restore cost what the
   ## folded accesses save.
 
-const FloatScratchReserve = 5
-  ## float scratch registers a borrowing local must leave to the emitter
-
-proc countFree(pool: set[FReg]; cands: openArray[FReg]): int =
-  result = 0
-  for f in cands:
-    if f in pool: inc result
-
 proc takeFRegFromTop(pool: var set[FReg]; cands: openArray[FReg]): FReg =
-  ## Take the LAST free register of `cands`: the emitter picks its scratch
-  ## from the front, so borrowed homes stay out of its way.
+  ## Take the LAST free register of `cands`.
   for i in countdown(cands.len - 1, 0):
     let f = cands[i]
     if f in pool:
@@ -461,60 +450,28 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
   ## keyed by POSITION, and with no undo — by the time they run, everything this door
   ## decided is final.
   if slot.isFloat:
-    # A float local lives only in a callee-saved register (saved in the prologue),
-    # or it spills. The volatile float pool (v16–v31 on arm64, xmm8–15 on x64) is
-    # reserved as the emitter's expression scratch — handing it to a long-lived
-    # local starves that scratch (`out of SIMD scratch` on arm64, an unbound-pool
-    # register reaching `emFReg` on x64). Unlike the integer side, there is no spare
-    # volatile pool to lend out: every volatile xmm is needed to evaluate float
-    # trees. So `AllRegs` is moot for floats. On x86-64 there are NO callee-saved
-    # xmm regs at all (SysV), so a float local always spills there — exactly the
-    # behavior before precise `AllRegs`, when the empty callee pool forced a spill.
+    # A float local prefers a callee-saved register (saved in the prologue). On
+    # x86-64 there are none at all (SysV), so a float that lives across a call
+    # always spills there, a vector included.
     if AddrTaken in props: return b.spillTo(name, slot)
     var f = takeFReg(b.freeCalleeF, b.md.floatCalleeSaved)
     if f != NoFReg:
       b.plan.usedCalleeF.incl f
       return fregLoc(f, slot)
-    if slot.size in [16, 32] and AllRegs in props:
-      # A 128-bit VECTOR local — the loop vectorizer's `(f 128)` values, or
-      # their 256-bit `(f 256)` twins under `--cpu:x86v3` (a ymm register is
-      # an xmm register's full width: the same pool, the same rule). The
-      # rule above would spill every one of them on x86-64, where the
-      # callee-saved float pool is empty, and a spilled vector value has no
-      # lowering at all: the SSE rows address registers, not memory. `AllRegs`
-      # is precisely "never live across a call", which is the condition under
-      # which a caller-saved register is safe to hand to a local — so the
-      # volatile pool can be lent out here and only here. It is NOT recorded in
-      # `usedCalleeF`: a caller-saved register needs no prologue save. The
-      # emitter's own float scratch shrinks by one per vector local; when it
-      # runs dry the vector rows fail loudly ("out of SIMD registers") rather
-      # than miscompiling.
-      f = takeFReg(b.freeVolF, b.md.floatTempRegs)
-      if f != NoFReg: return fregLoc(f, slot)
-    if AllRegs in props and slot.size <= 8:
+    if AllRegs in props:
       # The float twin of the `intLocalTempRegs` grant below: no call in this
-      # local's interval, so a volatile ARGUMENT register keeps it. These are
-      # outside the emitter's float scratch (`floatTempRegs`), so lending one out
-      # starves nothing — which is what rules the scratch pool out above.
-      f = takeFReg(b.freeVolF, b.md.floatLocalTempRegs)
+      # local's interval, so a volatile register keeps it. None of these is the
+      # emitter's scratch (`floatTempRegs`), so homing a local starves nothing.
+      # Vectors draw from the far end, away from the argument registers scalars
+      # prefer.
+      let isVector = slot.size > 8
+      f = if isVector: takeFRegFromTop(b.freeVolF, b.md.floatLocalTempRegs)
+          else: takeFReg(b.freeVolF, b.md.floatLocalTempRegs)
+      if f == NoFReg and isVector and b.md.arch != X86:
+        # The RISC vector rows cannot read a spilled operand, so there a vector may
+        # take the scratch pool down to its last register, and fails loudly after.
+        f = takeFReg(b.freeVolF, b.md.floatTempRegs)
       if f != NoFReg: return fregLoc(f, slot)
-      # Out of argument registers: borrow from the emitter's float scratch, as
-      # a vector local does, but leave `FloatScratchReserve` of it untouched.
-      # The scratch pool is seven wide on SysV and an expression peaks at two
-      # or three; a float-heavy leaf (a ray-sphere test) otherwise spilled its
-      # seventh local to the stack and reloaded it on every use while half the
-      # pool sat idle. `pickFTempReg` already skips a register that homes a
-      # local (`fregHoldsHome`), so lending one out needs no emitter change.
-      # Only where there is no callee-saved float pool to take first (SysV x64):
-      # the RISC emitter stages every spilled float result through its one
-      # bridge (v31), which is not re-entrant, so a scratch pool shrunk by
-      # borrowing turns a deep nest into a clobbered bridge there.
-      if b.md.floatCalleeSaved.len == 0 and
-         countFree(b.freeVolF, b.md.floatTempRegs) > FloatScratchReserve:
-        f = takeFRegFromTop(b.freeVolF, b.md.floatTempRegs)
-        if f != NoFReg:
-          b.borrowedF.add name
-          return fregLoc(f, slot)
     return b.spillTo(name, slot)
   if AddrTaken in props or not slot.inRegClass:
     return b.spillTo(name, slot)
@@ -752,6 +709,8 @@ proc coldestVictim(b: var Builder; maxW, ceilLen, thiefDepth: int;
       let vloc = b.homeOf(v)
       if wantFloat:
         if vloc.kind != InFReg: continue
+        # xmm0/xmm1 home leaf params only: they carry the float result
+        if vloc.f notin b.md.floatLocalTempRegs: continue
       else:
         if vloc.kind != InReg: continue
         if vloc.r in b.plan.sealed: continue      # pinned to an in-flight ABI call
@@ -841,6 +800,26 @@ proc trySteal(b: var Builder; curName: SymId; curSlot: AsmSlot;
       ",dld=" & $b.an.vars.getOrDefault(bestV).declLoopDepth & ")"
   if bestReg in b.md.intCalleeSavedSet: b.plan.usedCallee.incl bestReg
   result = regLoc(bestReg, curSlot)
+
+proc tryStealF(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps;
+               fallback: Location): Location =
+  ## The SIMD twin of `trySteal`: a vector found no register, so a strictly colder
+  ## float or vector local moves to the stack and hands over its own. Without it
+  ## registers go to whoever is declared first, and the scalars set up before a
+  ## vectorized loop keep them while the loop's vectors reload every iteration.
+  ##
+  ## x86-64 only. All its xmm registers are volatile, so a value that lives across
+  ## a call cannot use the register of any victim; and only its vector rows can
+  ## read an evicted vector back. And only a VECTOR steals: scalar code keeps the
+  ## homes it always had, whether or not a vector in the proc had to spill.
+  if b.md.arch != X86 or AllRegs notin props or slot.size <= 8: return fallback
+  let victim = b.coldestVictim(b.weightOf(name), b.rangeLen(name),
+                               b.an.vars.getOrDefault(name).declLoopDepth,
+                               calleeOnly = false, wantFloat = true)
+  if victim == NoSymId: return fallback
+  let f = b.homeOf(victim).f
+  b.demoteToStack victim
+  result = fregLoc(f, slot)
 
 # A computed temporary NEVER steals a live local. codegen.c proves ~2 registers
 # suffice for all computation; temps draw from the volatile/callee-saved scratch the
@@ -1110,6 +1089,8 @@ proc allocVarDecl(b: var Builder; n: var Cursor) =
       if loc.kind == NamedStack and AddrTaken notin props and
          slot.inRegClass and not slot.isFloat:
         loc = b.trySteal(name, slot, props, loc)  # hot var evicts a colder one
+      elif loc.kind == NamedStack and AddrTaken notin props and slot.isFloat:
+        loc = b.tryStealF(name, slot, props, loc)
       if loc.kind == NamedStack:
         b.plan.hasStackVars = true
       when defined(arkhamSSAStats):
@@ -1256,6 +1237,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
   # register param spills cleanly (its value arrives in an arg register that
   # emitParamMoves stores into the slot once the frame is set up).
   var spillableRegParams: seq[tuple[pos: int; name: SymId; r: Reg; effSlot: AsmSlot]] = @[]
+  var stealableFParams: seq[SymId] = @[]      # leaf float params homed in their argument register
   params.into:
     while params.hasMore:
       let pl = plan.args[pIdx]
@@ -1377,6 +1359,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
                 let f = b.entryMd.floatArgRegs[pl.fpIndex]
                 b.freeVolF.excl f              # persistently occupied: not a local home
                 loc = fregLoc(f, effSlot)
+                stealableFParams.add name
             else:
               loc = b.spillTo(name, effSlot)     # >8 float args: stack-passed (TODO)
           elif not effSlot.inRegClass:
@@ -1515,6 +1498,10 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
   # `coldestVictim` skips it (it tests `vloc.kind == InReg`) — harmless to list.
   for p in spillableRegParams:
     b.scopeVars[^1].add p.name
+  # The same for a leaf's float params (`tryStealF`): `emitParamMoves` stores the
+  # incoming register of a demoted one to its slot.
+  for name in stealableFParams:
+    b.scopeVars[^1].add name
 
 proc seedPools(b: var Builder) =
   ## Fill the four register pools to their full target capacity. As locals are
@@ -1581,101 +1568,6 @@ proc findReturnedVar(body: Cursor): SymId =
   findReturnedVarImpl(c)
 
 proc locationOfSym*(plan: Plan; name: SymId; pos: int): Location {.inline.}
-
-proc foldableFloatLeaf(b: Builder; c: Cursor): bool =
-  ## The emitter's `foldableFloatLeaf`, asked of the finished plan.
-  c.kind == Symbol and b.plan.symPos.hasKey(c.symId) and
-    b.plan.locationOfSym(c.symId, cursorToPosition(b.buf[], c)).kind in {InFReg, NamedStack}
-
-proc floatInReg(b: Builder; c: Cursor): bool =
-  ## A local whose home is a float register: it folds in place, costing nothing.
-  c.kind == Symbol and b.plan.symPos.hasKey(c.symId) and
-    b.plan.locationOfSym(c.symId, cursorToPosition(b.buf[], c)).kind == InFReg
-
-proc floatHome(b: Builder; c: Cursor): FReg =
-  ## The float register `c` (a local's name or a use of it) is homed in.
-  result = NoFReg
-  if c.kind in {Symbol, SymbolDef} and b.plan.symPos.hasKey(c.symId):
-    let loc = b.plan.locationOfSym(c.symId, cursorToPosition(b.buf[], c))
-    if loc.kind == InFReg: result = loc.f
-
-proc readsFHome(b: Builder; n: Cursor; f: FReg): bool =
-  ## The planner's `exprReadsFReg`.
-  if n.kind == Symbol: return b.floatHome(n) == f
-  if n.kind != TagLit: return false
-  var c = n
-  c.into:
-    while c.hasMore:
-      if b.readsFHome(c, f): return true
-      skip c
-  result = false
-
-proc floatRegsNeeded(b: Builder; n: Cursor): int =
-  ## How many float registers evaluating `n` holds at once, following
-  ## `emitFBin`: `(op T a b)` computes `a` into the result register and `b` into
-  ## one more, unless `b` is a register-homed local, which folds in place; an
-  ## `add`/`mul` whose `a` is a foldable leaf and whose `b` is not computes `b`
-  ## into the result instead and folds `a`, staging it when it is spilled. A
-  ## Horner polynomial therefore costs one or two, not its depth.
-  result = 0
-  if n.kind != TagLit: return
-  var c = n
-  let ek = c.exprKind
-  c.into:
-    if ek in {AddC, SubC, MulC, DivC} and c.kind == TagLit and c.typeKind == FT:
-      skip c                             # the type
-      let lhs = c
-      skip c
-      let rhs = c
-      while c.hasMore: skip c
-      let ra = max(1, b.floatRegsNeeded(lhs))
-      let rb = max(1, b.floatRegsNeeded(rhs))
-      if ek in {AddC, MulC} and b.foldableFloatLeaf(lhs) and not b.foldableFloatLeaf(rhs):
-        result = if b.floatInReg(lhs): rb else: max(rb, 2)
-      elif b.floatInReg(rhs):
-        result = ra
-      else:
-        result = max(ra, 1 + rb)
-    elif n.stmtKind in {VarS, AsgnS}:
-      # A value stored into a float register home is computed straight into that
-      # home, which the capacity does not count, unless it reads the home itself.
-      let target = c
-      if n.stmtKind == VarS:
-        skip c; skip c                   # name, pragmas → type
-      skip c                             # → value
-      let h = b.floatHome(target)
-      while c.hasMore:
-        let v = b.floatRegsNeeded(c)
-        result = max(result, if h != NoFReg and not b.readsFHome(c, h): v - 1 else: v)
-        skip c
-    else:
-      while c.hasMore:
-        result = max(result, b.floatRegsNeeded(c))
-        skip c
-
-proc floatStagingCapacity(b: var Builder): int =
-  ## The float registers a nest can occupy at once: the scratch pool and the
-  ## argument registers the emitter may stage through, minus every register that
-  ## homes a local ANYWHERE in the proc (both picks are flow-insensitive, see
-  ## `fregHoldsHome` and `regHoldsLiveFLoc`), plus the reserved staging bridge.
-  rebuildHomes(b.plan)
-  result = 1
-  for f in b.md.floatTempRegs:
-    if f notin b.plan.homeFRegs: inc result
-  for f in b.md.floatArgRegs:
-    if f notin b.plan.homeFRegs: inc result
-
-proc settleFloatBorrows(b: var Builder; procDecl: Cursor) =
-  ## A borrowed scratch register is one fewer for the emitter, and when the
-  ## argument registers are homes too a deep float nest has nowhere left to stage
-  ## (`pickFStagingSealed`). Give borrowed registers back, latest first, until the
-  ## most demanding expression fits.
-  let need = b.floatRegsNeeded(procDecl)
-  var i = b.borrowedF.len - 1
-  while i >= 0 and need > b.floatStagingCapacity():
-    let name = b.borrowedF[i]
-    if name notin b.inheritedHomes: b.demoteToStack name
-    dec i
 
 proc planDonations(b: var Builder; an: ProcAnalysis) =
   ## Which reads give their register away (`donates`): the one or two mentions of a
@@ -1853,7 +1745,6 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
       b.returnedVar = findReturnedVar(n)
     planStmt(b, n)                                # body
   b.closeScope()
-  if b.borrowedF.len > 0: b.settleFloatBorrows(procDecl)
   # A data-base register for a proc that touches globals enough: one leftover
   # callee-saved GPR, set once at body entry; nifasm then folds every global access
   # into `[gp, #off]`. Costs a save/restore and an adrp+add, saves an instruction

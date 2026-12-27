@@ -867,10 +867,6 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let h = wrapperScopes.pop(); arg = h; skip arg
             else:
               takeTree dest, arg
-      elif m.refineArgType and arg.exprKind == HconvX:
-        var item = Item(n: arg, typ: c.types.autoType)
-        semConv c, dest, item
-        arg = item.n
       else:
         takeTree dest, arg
       skip f # should not be parri
@@ -1626,7 +1622,7 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
                                   dotFlags, dotAccessToken)
     if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
       cs.sumType = lhs.typ.childCursor
-    if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
+    if dotState == UndeclaredInModule:
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the
       # rest of the call machinery on an `(err ...)` callee, which buries this
