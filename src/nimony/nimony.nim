@@ -75,10 +75,12 @@ Options:
                             a path selects a module that ports the runtime to
                             a kernel of your own (e.g. `--os:rt/mykernel.nim`)
   --cpuExtension:NAME       target CPU extension beyond the baseline model,
-                            repeatable: `zbb`/`zfa` on `--cpu:riscv32`
-                            (front end sees `-d:NAME`, arkham sees
-                            `--cpuExtension:NAME`), `x86v3` on `--cpu:amd64`
-                            (assumes AVX2+FMA, x86-64-v3)
+                            repeatable (front end sees `-d:NAME`, arkham
+                            sees `--cpuExtension:NAME`)
+  --cpuPreset:NAME          target CPU preset (bundle of extensions),
+                            repeatable: `x86-64-v3` on `--cpu:amd64`
+                            (expands to AVX2+FMA and friends; v2/v4
+                            likewise)
   --browser                 JS backend: emit for a browser host (same as
                             `--target:browser`; `--target:node` is the
                             default). No Node `fs`/`process` in the preamble,
@@ -487,27 +489,25 @@ proc compileProgram(c: var CmdOptions) =
   # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names
-  # so stdlib `when defined(zfa)` gates fire (deps forwards those defines
-  # to arkham as `--cpuExtension:zbb`/`--cpuExtension:zfa`); `x86v3` defines nothing
-  # and only raises `x86Level`.
-  for extension in uncheckedBorrow(c.config.cpuExtensions):
-    var ext = CpuExtension()
-    discard findCpuExtension(extension, ext)  # cli.nim refused unknown names
-    if platform.CPU[c.config.targetCPU].name != ext.cpu:
-      quit "nimony: --cpuExtension:" & extension &
-        " is only valid for target CPU " & ext.cpu
-    if ext.define:
-      c.config.addDefine extension
-      c.commandLineArgs.add "--define:" & extension
-      # Host compiles (macro plugins) execute on this machine: they may see
-      # the extension only when the host CPU is the one it requires, so
-      # `defined(<ext>)` in compile-time code never pairs a foreign
-      # extension with the host CPU. Cross compiles degrade to the
-      # portable expansion in macros; templates still see the target.
-      if platform.CPU[hostCPUKind()].name == ext.cpu:
-        c.hostCommandLineArgs.add "--define:" & extension
-    else:
-      c.config.x86Level = 3
+  # so stdlib `when defined(<ext>)` gates fire (deps forwards those defines
+  # to arkham as `--cpuExtension:<name>`); presets themselves define nothing.
+  for presetKind in uncheckedBorrow(c.config.cpuPresets):
+    if presetKind notin CPU[c.config.targetCPU].presets:
+      quit "nimony: --cpuPreset:" & $presetKind &
+        " is not defined for target CPU " & CPU[c.config.targetCPU].name
+  for kind in uncheckedBorrow(c.config.cpuExtensions):
+    if kind notin CPU[c.config.targetCPU].extensions:
+      quit "nimony: --cpuExtension:" & $kind &
+        " is not defined for target CPU " & CPU[c.config.targetCPU].name
+    c.config.addDefine cpuExtensionDefine(kind)
+    c.commandLineArgs.add "--define:" & cpuExtensionDefine(kind)
+    # Host compiles (macro plugins) execute on this machine: they may see
+    # the extension only when the host CPU is the one it requires, so
+    # `defined(<ext>)` in compile-time code never pairs a foreign
+    # extension with the host CPU. Cross compiles degrade to the
+    # portable expansion in macros; templates still see the target.
+    if kind in CPU[hostCPUKind()].extensions:
+      c.hostCommandLineArgs.add "--define:" & cpuExtensionDefine(kind)
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
     c.config.addDefine "nimNoLibc"
