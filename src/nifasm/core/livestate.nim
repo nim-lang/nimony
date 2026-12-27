@@ -19,7 +19,7 @@
 ## and the runner; `save` shows what is in it. A type is written like in asm-NIF, see
 ## `addType`.
 
-import std / [tables, strutils, hashes, syncio]
+import std / [tables, strutils, hashes, syncio, os]
 import "../../lib" / [symparser, nifcore, nifcoreparse]
 import sem
 
@@ -646,7 +646,11 @@ proc takeFrame*(n: var Cursor): seq[FrameRow] =
     skip n
 
 proc writeNif*(b: var TokenBuf; path: string) {.canRaise.} =
-  writeFile path, "(.nif27)\n" & toString(b, includeLineInfo = false) & "\n"
+  let text = "(.nif27)\n" & toString(b, includeLineInfo = false) & "\n"
+  writeFile path, text
+  # On a full disk the end can be missing without an error: it is written when the file is
+  # closed. The runner would trust the file, and end together with the program.
+  if getFileSize(path) != int64(text.len): quit "nifasm: cannot write all of " & path
 
 const LiveVersion = 6
 

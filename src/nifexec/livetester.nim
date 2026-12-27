@@ -159,6 +159,13 @@ proc tBroken() =
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "not a live state")
   writeFile state, good
+  # or because the disk is full: what is written here is gone, without an error
+  let patch = x.base & ".live.patch"
+  removeFile patch
+  createSymlink "/dev/null", patch
+  x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
+           "cannot write all of")
+  removeFile patch
   x.expect(program("""echo "v5 ", n"""), 0, "v5 ")
   x.stop
 
