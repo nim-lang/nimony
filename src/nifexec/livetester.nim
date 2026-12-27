@@ -1424,6 +1424,35 @@ except: quit 8
     x.expect(src(v), 0, v & " worker-" & v & " ", "changed: step.0.", "changed: work.0.")
   x.stop
 
+proc tThreadsEnd() =
+  # Threads end all the time while the program is stopped again and again, as `main` never
+  # lets go of the global that is to move.
+  proc src(v, fields: string): string =
+    program("echo \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+proc brief(p: pointer) {.nimcall.} = discard
+proc spawner(p: pointer) {.nimcall.} =
+  while true:
+    var t {.noinit.}: RawThread
+    try: create t, brief, nil
+    except: quit 9
+    t.join()
+var ws {.noinit.}: array[4, RawThread]
+for i in 0 ..< 4:
+  try: create ws[i], spawner, nil
+  except: quit 8
+proc place(): ptr State {.noinline.} =
+  {.cast(assumeSync).}: result = addr state
+proc look(p: ptr State) {.noinline.} = (if p.a != 3: quit 7)
+""", "type State = object\n" & fields.indent(2) & "\n", main = "step()\nlook p").
+      replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]").
+      replace("proc main() =\n", "proc main() =\n  let p = place()\n")
+  let x = start("threadsend", src("v0", "a: int"))
+  for i in 1 .. 5:
+    x.expect(src("v" & $i, "b: int\na: int"), 3, "v0 3 ", "refused: no moment was found")
+  x.expect(src("v6", "a: int"), 0, "v6 3 ", "changed: step.0.")
+  x.stop
+
 proc tNewborn() =
   # Threads that live for a while, one is born per step. One that is born while the
   # program is being stopped has to stop, too: if it runs on, the others wait for
@@ -2072,6 +2101,7 @@ tOutOfUse()
 tNoRoom()
 tInlined()
 tThreads()
+tThreadsEnd()
 tNewborn()
 tThreadLocals()
 when defined(linux): tSignals()

@@ -45,6 +45,8 @@ const
   ExcMaskSoftware = 1'u32 shl 5
   ExceptionDefault = 1.cint
   ArmThreadState64 = 6.cint
+  KernTerminated = 37.cint
+  MachSendInvalidDest = 0x10000003.cint
   MachSendMsg = 1.cint
   MachRcvMsg = 2.cint
   MachRcvTimeout = 0x100.cint
@@ -299,16 +301,26 @@ proc stopAll*(c: var Child) =
 
 proc resumeAll*(c: var Child) = check task_resume(c.task), "task_resume"
 
-proc stacks*(c: Child): seq[StoppedStack] =
-  ## Of the stopped threads.
-  result = @[]
+iterator threadStates(c: Child): ThreadState =
+  ## Of the stopped threads. One that was about to end when the program was stopped is
+  ## listed, but can be gone by the time it is asked. It runs none of the program's code
+  ## any more, so it is left out.
   var threads: ptr UncheckedArray[Port] = nil
   var count: cuint = 0
   check task_threads(c.task, threads, count), "task_threads"
   for t in 0 ..< int(count):
     var state = default(ThreadState)
     var words = cuint(state.len)
-    check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
+    let r = thread_get_state(threads[t], ArmThreadState64, addr state[0], words)
+    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+    if r != MachSendInvalidDest and r != KernTerminated:
+      check r, "thread_get_state"
+      yield state
+
+proc stacks*(c: Child): seq[StoppedStack] =
+  ## Of the stopped threads.
+  result = @[]
+  for state in threadStates(c):
     template reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
     var s = StoppedStack(pc: reg(32), link: reg(30))
     let sp = reg(31)
@@ -327,31 +339,15 @@ proc stacks*(c: Child): seq[StoppedStack] =
         for k in 0 ..< 8: w = w or (uint64(stack[i + k]) shl (8 * k))
         s.words.add w
     result.add s
-    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
 
 proc registers*(c: Child): seq[uint64] =
   result = @[]
-  var threads: ptr UncheckedArray[Port] = nil
-  var count: cuint = 0
-  check task_threads(c.task, threads, count), "task_threads"
-  for t in 0 ..< int(count):
-    var state = default(ThreadState)
-    var words = cuint(state.len)
-    check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
+  for state in threadStates(c):
     for i in 0 .. 29: result.add uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
-    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
 
 proc stackPointers(c: Child): seq[uint64] =
   result = @[]
-  var threads: ptr UncheckedArray[Port] = nil
-  var count: cuint = 0
-  check task_threads(c.task, threads, count), "task_threads"
-  for t in 0 ..< int(count):
-    var state = default(ThreadState)
-    var words = cuint(state.len)
-    check thread_get_state(threads[t], ArmThreadState64, addr state[0], words), "thread_get_state"
-    result.add uint64(state[62]) or (uint64(state[63]) shl 32)
-    check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
+  for state in threadStates(c): result.add uint64(state[62]) or (uint64(state[63]) shl 32)
 
 proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.
