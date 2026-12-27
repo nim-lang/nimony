@@ -298,15 +298,15 @@ proc setupDynamicEntry(ctx: var GenContext) =
   if ctx.entrySym == nil: return
   let start = ctx.useExtern("__libc_start_main")
   ctx.entryStubOffset = ctx.buf.data.len
-  for b in [0x31'u8, 0xED,              # xor ebp, ebp: the outermost frame
-            0x49, 0x89, 0xD1,           # mov r9, rdx: rtld_fini
-            0x5E,                       # pop rsi: argc
-            0x48, 0x89, 0xE2,           # mov rdx, rsp: argv
-            0x48, 0x83, 0xE4, 0xF0,     # and rsp, -16
-            0x50, 0x54,                 # push rax; push rsp: stack_end, and 16 bytes in all
-            0x45, 0x31, 0xC0,           # xor r8d, r8d: no fini
-            0x31, 0xC9]:                # xor ecx, ecx: no init
-    ctx.buf.data.add b
+  x86.emitXor(ctx.buf.data, x86.RBP, x86.RBP)   # the outermost frame
+  x86.emitMov(ctx.buf.data, x86.R9, x86.RDX)    # rtld_fini
+  x86.emitPop(ctx.buf.data, x86.RSI)            # argc
+  x86.emitMov(ctx.buf.data, x86.RDX, x86.RSP)   # argv
+  x86.emitAndImm(ctx.buf.data, x86.RSP, -16)
+  x86.emitPush(ctx.buf.data, x86.RAX)           # 16 bytes in all, with the next one
+  x86.emitPush(ctx.buf.data, x86.RSP)           # stack_end
+  x86.emitXor(ctx.buf.data, x86.R8, x86.R8)     # no fini
+  x86.emitXor(ctx.buf.data, x86.RCX, x86.RCX)   # no init
   x86.emitLea(ctx.buf, x86.RDI, LabelId(ctx.entrySym.offset))
   x86.emitIatCall(ctx.buf, start)
   ctx.buf.data.add 0xF4'u8              # hlt: it does not return
