@@ -191,7 +191,7 @@ proc main() =
   var board = Layout()
   var crt = false
   var strict = false
-  var extensions: set[CpuExtensionKind]
+  var extensions: set[CpuExtensionKind] = {}
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
