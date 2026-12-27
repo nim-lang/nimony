@@ -947,7 +947,9 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
 proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   ## `opnd` is the operand before evaluation: a cast is a bit reinterpretation,
   ## so the widths on both sides matter, not only the values.
-  let targetType = toTypeImpl(typ)
+  var targetType = toTypeImpl(typ)
+  while targetType.typeKind == DistinctT:
+    targetType = toTypeImpl(targetType.childCursor)
   let dtk = targetType.typeKind
   if dtk == FloatT:
     let tb = typeBits(targetType, c.bits)
