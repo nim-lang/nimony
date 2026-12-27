@@ -2084,6 +2084,26 @@ proc addRoutineTypePragmas(dest: var TokenBuf; pragmas: Cursor; info: NifLineInf
     dest.addParPair Nimcall, info
     dest.addParRi()
 
+proc procType(routine: Routine): TypeCursor =
+  ## The type of `routine` used as a value.
+  # Closure iterators surface as a first-class `itertype` value. Same
+  # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
+  # lengcgen route both through the same paths.
+  let isClosureIter =
+    routine.kind == IteratorY and hasPragma(routine.pragmas, ClosureP)
+  var buf = createTokenBuf()
+  buf.addParLe (if isClosureIter: ItertypeT else: ProctypeT)
+  buf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
+  buf.addSubtree routine.params
+  buf.addSubtree routine.retType
+  if isClosureIter: buf.addSubtree routine.pragmas
+  else: addRoutineTypePragmas buf, routine.pragmas, routine.params.info
+  buf.addParRi() # end of (proc|iter)type
+  result = beginRead(buf)
+
+proc procType(inst: ProcInstance): TypeCursor =
+  procType(getProcDecl(inst.targetSym))
+
 proc addVarargsParameter(c: var SemContext; dest: var TokenBuf; paramsAt: int; info: NifLineInfo) =
   ## The enclosing routine tree must still be open when this runs:
   ## `insert`/`replace` maintain the open-tag bookkeeping but cannot widen
@@ -2428,20 +2448,7 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
           mustBeCalled c, dest, info, thisProc, s.name
           it.typ = c.types.autoType
           return
-        # Closure iterators surface as a first-class `itertype` value. Same
-        # shape as proctype (nilTag, params, retType, pragmas) — sigmatch /
-        # lengcgen route both through the same paths.
-        let isClosureIter =
-          s.kind == IteratorY and hasPragma(thisProc.pragmas, ClosureP)
-        var procTypeBuf = createTokenBuf()
-        procTypeBuf.addParLe (if isClosureIter: ItertypeT else: ProctypeT)
-        procTypeBuf.addDotToken() # nilability tag (none — `nil`/`notnil` set later)
-        procTypeBuf.addSubtree thisProc.params
-        procTypeBuf.addSubtree thisProc.retType
-        if isClosureIter: procTypeBuf.addSubtree thisProc.pragmas
-        else: addRoutineTypePragmas procTypeBuf, thisProc.pragmas, thisProc.params.info
-        procTypeBuf.addParRi() # end of (proc|iter)type
-        n = beginRead(procTypeBuf)
+        n = procType(thisProc)
       elif s.kind == ModuleY:
         if AllowModuleSym notin flags:
           c.buildErr dest, readonlyCursorAt(dest, start).info, "module symbol '" & pool.symString(s.name) & "' not allowed in this context"
@@ -6532,8 +6539,10 @@ proc tryExplicitRoutineInst(c: var SemContext; dest: var TokenBuf; syms: Cursor;
     dest.shrink exprStart
     let inst = c.requestRoutineInstance(addrMatch.fn.sym, addrMatch.typeArgs, addrMatch.inferred, info)
     dest.addSymUse(inst.targetSym, info)
-    it.typ = c.types.autoType
-    semExprSym c, dest, it, fetchSym(c, inst.targetSym), exprStart, {}
+    let expected = it.typ
+    it.typ = inst.procType
+    it.kind = addrMatch.fn.kind
+    commonType c, dest, it, exprStart, expected
     it.n = argRead
     result = true
   elif c.inGenericDefinition == 0:
