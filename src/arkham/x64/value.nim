@@ -3817,6 +3817,15 @@ proc isFloatLitTree(c: Cursor): bool =
   while cc.kind == TagLit and cc.exprKind in {SufC, ParC}: inc cc
   result = cc.kind == FloatLit
 
+proc emitVecConv(g: var CodeGen; c, inner: Cursor; vecSlot: AsmSlot; dest: var Location) =
+  ## `(conv|cast Vec inner)`: a vector converts to its own width only, which
+  ## relabels the value. So `inner` is produced straight into `dest`.
+  let src = g.exprSlot(inner)
+  if not isVecSlot(src) or src.size != vecSlot.size:
+    lengError c, "a SIMD vector converts only from a vector of the same width"
+  if dest.kind != NamedStack: dest.typ = vecSlot         # a consumer's generic slot is a double
+  g.emitFValue(inner, dest)
+
 proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED `(conv|cast Type inner)`. Decisions inline (allocValue CastC/ConvC):
   ## float targets/sources force the SIMD/GPR shapes; a NARROWING cast whose
@@ -3833,6 +3842,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
       inner = cc; skip cc
       while cc.hasMore: skip cc
   let toBool = not isCast and slotOf(g.prog, tc).kind == ABool   # `x != 0`
+  let targetSlot = slotOf(g.prog, targetCur)
+  if isVecSlot(targetSlot):
+    g.emitVecConv(c, inner, targetSlot, dest)
+    return
   if g.isFloatExpr(c):
     # conversion TO float: the result is an xmm (int source → cvtsi2sd; float
     # source → precision convert).

@@ -1,0 +1,7 @@
+(.nif27)
+(stmts
+ (gvar :src.0 . (f 64) .)
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
+  (stmts
+   (var :v.0 . (f 128) (conv (f 128) src.0))
+   (ret 0))))
