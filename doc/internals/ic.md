@@ -157,7 +157,7 @@ another build made them.
   program builds are passed the outer build's options, so they compute the
   same digest for the stdlib's modules, which is all they share with it.
 * `<nimcache>/<backend>/<main>/config.nif` is the backend's memo: the
-  frontend's key plus `--opt`, the target CPU extensions (`--cpuPreset:x86v3`),
+  frontend's key plus `--opt`, the target CPU extensions (`--cpuPreset:x86-64-v3`),
   the C compiler and linker, `--passC`/`--passL` and `.passc` pragmas,
   `--layout`, `--browser`. One file is enough here,
   because only this main module's builds write this directory. The shared

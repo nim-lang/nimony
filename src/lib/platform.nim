@@ -354,8 +354,6 @@ func cpuExtensionDefine*(kind: CpuExtensionKind): string =
 
 func cpuPresetKind*(name: string): CpuPresetKind =
   ## The preset kind `name` names, or `cpkNone` when it names none.
-  ## `x86v3` is kept as the v3 preset's pre-preset spelling.
-  if cmpIgnoreStyle(name, "x86v3") == 0: return cpkX86_64v3
   for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
     if cmpIgnoreStyle(name, $kind) == 0:
       return kind

@@ -119,7 +119,7 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     forwardArgHost = false
     if not config.setTargetCPU(val):
       if cmpIgnoreStyle(val, "x86v3") == 0:
-        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuExtension:x86v3)"
+        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuPreset:x86-64-v3)"
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
