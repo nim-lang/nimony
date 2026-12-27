@@ -615,6 +615,13 @@ expression evaluator:
   change that unblocked it, that one CHANGES the emitted code, so it wants its own
   measurement rather than a byte-identity gate.
 
+  Above `MaxStraightLineCopy` bytes the copy is a loop (`copyAggrLoop`), so that the code
+  does not grow with the object. It is not a call point, and it needs two registers in
+  every tier: a cursor into the destination and the transfer register, which is dead
+  between a store and the next load and so also carries the source address. The distance
+  between the two ends and the loop bound sit in frame slots. A register that is free
+  holds the source cursor instead, which saves a load per word.
+
 - **Aggregate results.** A ≤16-byte aggregate is returned by value in the result
   registers (x0:x1 / rax:rdx); a larger one is returned through a hidden pointer
   (x8 on AArch64 / a synthetic first parameter in rdi on x86-64), which the

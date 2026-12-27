@@ -26,6 +26,10 @@ import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
 import "../../lib/platform"  # `CpuExtensionKind`, for `MachineDesc.extensions`
 
+const MaxStraightLineCopy* = 128
+  ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
+  ## load and a store per word: its code must not grow with the object.
+
 const SynthMark* = "`"
   ## Prefix of every asm-NIF symbol arkham MINTS itself: the positional
   ## parameters, the result binding, scratch/spill bindings, labels and the
