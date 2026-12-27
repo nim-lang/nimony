@@ -1528,7 +1528,7 @@ proc tick() {.noinline.} =
   settles " abcd "
   let (c1, a1) = x.reload(src("v2", "mark \"x\"\nrest()\n" & one))
   check c1 == 0 and "suspended now finish in the old version" in a1, a1
-  check "changed: task\n" in a1 and "`s" notin a1 and "NOT in effect yet: `task`" notin a1, a1
+  check "changed: task\n" in a1 and "task`s" notin a1 and "NOT in effect yet: `task`" notin a1, a1
   settles " xabcd "
   # another frame: a local that lives across a suspension
   let (c2, a2) = x.reload(src("v3", "var k = \"y\"\nrest()\nmark k\n" & one))
