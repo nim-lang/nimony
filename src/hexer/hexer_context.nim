@@ -41,6 +41,8 @@ type
     crtEntry*: bool       ## native, linked with libc by the system linker: crt's
                           ## `_start` calls `main`, which returns like the C
                           ## backend's instead of terminating through `cExit`.
+    reloadable*: bool     ## `nifexec` may give the running program another version of
+                          ## this module: see `addNoZero`.
     isWindows*: bool      ## target OS is Windows: the entry point receives no
                           ## argc/argv/envp, and `dynlib` names an import
                           ## library rather than something to load at runtime.
@@ -50,6 +52,9 @@ type
     instId*: int # per forStmt
     tmpId*: int # per module
     resultSym*: SymId
+    typeSym*: SymId       ## the type whose declaration is being lowered
+    sourceTypes*: Table[SymId, Cursor]  ## `reloadable`: the types of the module as nimsem
+                          ## has them; a lowered closure does not say whether it may be nil
 
     localDeclCounters*: int
     activeChecks*: set[CheckMode]

@@ -175,6 +175,9 @@ proc zeroedStorage*(moduleTypes: Table[SymId, Cursor]; typ: Cursor; depth = 0): 
     var e = t
     e = sub(e)
     result = zeroedStorage(moduleTypes, e, depth+1)
+  of ClosureTupleT:
+    # What hexer makes of a closure. It does not say any more whether it may be nil.
+    result = IsNil
   of TupleT:
     var f = t
     f = sub(f)

@@ -65,6 +65,7 @@ Options:
   --check                   (c) stop once the lowering has reported its errors;
                             writes <module>.chk.nif instead of <module>.x.nif
   --native                  target the native backend (arkham+nifasm, no C)
+  --reloadable              (c) say in the module what `nifexec` has to know about it
   --app:TYPE                application type: console, gui, lib, staticlib (default: console)
   --noinline                (c) keep every call a call (`--opt:none`)
   --flags:FLAGS             undocumented flags
@@ -86,6 +87,7 @@ proc hexerMain() =
   var isMain = false
   var checkOnly = false
   var native = false
+  var reloadable = false
   var crt = false
   var cycles = false
   var inlining = true
@@ -129,6 +131,8 @@ proc hexerMain() =
         checkOnly = true
       of "native":
         native = true
+      of "reloadable":
+        reloadable = true
       of "crt":
         crt = true
       of "cycles":
@@ -156,7 +160,7 @@ proc hexerMain() =
     case action
     of "c":
       expand files[0], bits, bigEndian, flags, isMain, outdir, appType, native, isWindows, crt,
-             isMacos, cycles, inlining, checkOnly
+             isMacos, cycles, inlining, checkOnly, reloadable
     of "d":
       deadCodeElimination(files, outdir)
     of "dl":

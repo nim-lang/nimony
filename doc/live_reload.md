@@ -38,8 +38,8 @@ also turns address randomization off for the program.
 A global keeps its value when its object type, or the type of an object inside of it,
 gets new fields or another order of fields. It gets a new place that starts with the
 initial value the source gives it; then the fields it had are copied there by name.
-A new field is therefore zeroed, even one of a type that has no nil, unless the
-initial value is a constant. A field that is gone or has another type is refused, and
+A new field is therefore zeroed, unless the initial value is a constant. If zero is no
+value of its type (see below) and there is no constant, it is refused. A field that is gone or has another type is refused, and
 so is another type for the elements of an array.
 
 This is only possible while nobody looks at the old place. `nifasm` records for every
@@ -58,6 +58,30 @@ frames of the system libraries are in between, and all of them count. The search
 in the low bits of a word, at an address that is not a multiple of 8, or in a file.
 The program is stopped while its memory is read, which takes longer the more it uses.
 
+## Values that are not zero
+
+After a reload every variable and every field still has a value of its type, or the new code
+would trust the type and crash. What is new starts zeroed, as no code runs that could give it a
+value. This is refused if zero is no value of the type:
+
+- a `ref`, `ptr`, `cstring` or proc type that is not `nil`;
+- a range without 0, such as `range[1..5]`;
+- an enum without a value that has the ordinal 0;
+- an object, tuple or array that has one of these in it. A `seq` is fine, it is empty.
+
+These are the types nimony wants an initial value for when a global has none. `reload` names the
+field or the variable. Make it a `nil ref`, or give a new global, or the global that has the new
+field, a constant initial value: that one is there. A default value of the field does not count.
+An element of a tuple that is a `nil` closure is refused, too: after the lowering it cannot be told
+from one that is not `nil`.
+
+A pointer that may be nil cannot become one that is not, wherever it is in a type, as it can be nil
+already: `nil Leaf` cannot become `Leaf`. The other way is possible, and `reload` says so, as code
+that is already running does not check for it. The bounds of a range are not compared like this,
+see below. Neither are local variables of a proc that is being executed, nor what a proc takes and
+returns: if a loop goes on in the new version with a local that is nil, or older code passes nil,
+the new code gets it.
+
 ## What a reload does not do
 
 - A type may only change while all its values are in globals, see above. If a `ref`,
@@ -70,7 +94,7 @@ The program is stopped while its memory is read, which takes longer the more it 
   the method table its class had when it was made. A method may get another body, and
   there may be new classes; a new method, or an override where there was none, is refused.
 - Module-level code does not run again. A new global starts at its constant initial
-  value, or zeroed if it has none; `reload` says which. It also says when the source has
+  value, or zeroed if it has none and zero is a value of its type; `reload` says which. It also says when the source has
   another constant initial value for a global, or other module-level code, than what the
   program ran when it started. For a value
   that module-level code assigns to a global, the procs that compute it count, too.

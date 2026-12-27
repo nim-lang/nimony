@@ -109,6 +109,13 @@ type
     size*: int                ## of the old value
     parts*: seq[(int, int, int)]   ## what to copy: from, to (within the value), bytes
     added*: seq[string]
+    unset*: bool              ## it has no constant initial value: the new fields are zero
+  LiveField* = object
+    typ*: string              ## the name of its type, "" if it has none
+    nozero*: string           ## why zero is no value of it, "" if it is one
+  LiveFields* = object
+    base*: string             ## the type it inherits from or is another name of
+    fields*: OrderedTable[string, LiveField]
   LiveState* = object
     enabled*: bool            ## record the state (and emit the entry nops)
     patching*: bool           ## the tables describe a running program
@@ -144,7 +151,11 @@ type
                               ## not in the record: a global that module-level code
                               ## assigns to -> what the value is made from
     ranges*: OrderedTable[string, seq[string]]
-                              ## a global or a type -> the bounds of the ranges in it
+                              ## a global or a type -> what its type says about the values
+                              ## and asm-NIF does not know: see `compareMarks`
+    fields*: OrderedTable[string, LiveFields]
+                              ## not in the record: a type -> what is in it; "" has the
+                              ## variables
     libs*: OrderedTable[string, seq[string]]
                               ## a `bindingOf` -> the names of the library to try, then the
                               ## name of the proc in it
@@ -481,7 +492,11 @@ proc fieldsOf*(typ: Cursor): seq[(string, int, Cursor)] =
     result.add (name, off, f)
     skip n
 
-proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove): bool =
+proc shown*(field: string): string =
+  ## `i.0/leaf.0` is `leaf.0` within `i.0`.
+  field.substr(field.rfind('/') + 1)
+
+proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove; within = ""): bool =
   if isStill(now, was):
     let size = asmSizeOf(now)
     if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
@@ -497,13 +512,87 @@ proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove): bool
     var isNew = true
     for (name, off, typ) in old:
       if name == field:
-        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m):
+        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m,
+                       within & field & "/"):
           return false
         isNew = false
         inc found
-    if isNew: m.added.add field
+    if isNew: m.added.add within & field
   # A field that is gone may own memory, and there is no code to free it.
   result = found == old.len
+
+proc whyNoZero*(s: LiveState; typ, path: string): string =
+  ## Why zero is no value of the field that `path` leads to from `typ`, "" if it is one.
+  var typ = typ
+  result = ""
+  for part in path.split('/'):
+    var found = false
+    var guard = 0
+    while not found:
+      if not s.fields.hasKey(typ) or guard > 100: return "its type is not known"
+      let t = s.fields.getOrDefault(typ)
+      if t.fields.hasKey(part):
+        let f = t.fields.getOrDefault(part)
+        result = f.nozero
+        typ = f.typ
+        found = true
+      else: typ = t.base
+      inc guard
+
+type
+  MarkChange* = object
+    where*: string            ## the declaration and the way to it from there
+    was*, now*: string
+    called*: bool             ## only what a proc takes or returns
+
+proc marksOf(ranges: OrderedTable[string, seq[string]]; name: string): OrderedTable[string, string] =
+  result = initOrderedTable[string, string]()
+  if ranges.hasKey(name):
+    for entry in ranges.getOrDefault(name):
+      let i = entry.find(' ')
+      result[entry.substr(0, i - 1)] = entry.substr(i + 1)
+
+proc expand(m: var OrderedTable[string, string]; other: OrderedTable[string, string];
+            ranges: OrderedTable[string, seq[string]]): bool =
+  ## Put what is in a named type where `m` has the name and `other` has something else.
+  result = false
+  var res = initOrderedTable[string, string]()
+  for path, mark in m:
+    var inside = false
+    if mark.startsWith("=") and not other.getOrDefault(path).startsWith("="):
+      for p in other.keys:
+        if p.startsWith(path): inside = true
+    if inside:
+      result = true
+      for p, k in marksOf(ranges, mark.substr(1)): res[path & p] = k
+    else: res[path] = mark
+  m = res
+
+proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
+                   seen: var OrderedTable[string, bool]; res: var seq[MarkChange]; called = false) =
+  ## Where the types `a` of the old version and `b` of the new one allow other values. Each
+  ## entry of `ranges` is the way to a part of the type and what is there: the bounds of a
+  ## range, whether a pointer may be `nil` or is `notnil`, or `=` and the name of a type,
+  ## which has entries of its own. Parts only one of them has are not looked at.
+  let pair = a & " " & b & " " & $called
+  if seen.hasKey(pair): return
+  seen[pair] = true
+  var was = marksOf(old, a)
+  var now = marksOf(new, b)
+  # A type refers to itself by way of a pointer only, so this ends unless there is another
+  # name on both sides all the time.
+  for _ in 0 ..< 8:
+    let more = expand(was, now, old)
+    if not expand(now, was, new) and not more: break
+  for path, mark in now:
+    let before = was.getOrDefault(path)
+    if before.len == 0 or before == mark: continue
+    if mark.startsWith("=") and before.startsWith("="):
+      # The same name is compared where it is declared.
+      let first = res.len
+      compareMarks old, new, before.substr(1), mark.substr(1), seen, res, called or '(' in path
+      for i in first ..< res.len: res[i].where = path & res[i].where
+    else: res.add MarkChange(where: path, was: before, now: mark, called: called or '(' in path)
 
 proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
   ## Whether a value of type `was.typ` can become one of type `now` by copying its
@@ -652,7 +741,7 @@ proc writeNif*(b: var TokenBuf; path: string) {.canRaise.} =
   # closed. The runner would trust the file, and end together with the program.
   if getFileSize(path) != int64(text.len): quit "nifasm: cannot write all of " & path
 
-const LiveVersion = 6
+const LiveVersion = 7
 
 proc addTree(b: var TokenBuf; typ: Cursor) =
   if cursorIsNil(typ): b.addDotToken
@@ -706,7 +795,7 @@ proc save*(s: LiveState; path: string) {.canRaise.} =
         for x in v: b.addText x
     for k, v in s.ranges:
       entry "range", k:
-        for x in v: b.addName x
+        for x in v: b.addText x
     for k, v in s.types:
       entry "type", k: b.addTree v
     for k, values in s.enums:

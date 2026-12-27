@@ -72,6 +72,7 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
       else:
         # It gets a new place, laid out and initialized like that of a new one. Then
         # the value it has moves there.
+        move.unset = not lc.hasVal
         ctx.live.moves.add move
     elif not lc.hasVal: ctx.live.unset.add name
   if allowSink and ctx.sinkZeroGvars and isZeroInit(lc):

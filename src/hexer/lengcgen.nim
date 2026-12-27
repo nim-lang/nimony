@@ -18,7 +18,7 @@ include ".." / lib / compat2
 import ".." / lib / [symparser, intrinsics, nifindexes]
 import ".." / models / tags
 import ".." / finalir / finalir_model
-import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig]
+import ".." / nimony / [nimony_model, programs, typenav, expreval, xints, decls, builtintypes, sizeof, typeprops, langmodes, typekeys, nifconfig, zerostorage]
 import hexer_context, pipeline, dce1, lifter
 import  ".." / lib / [stringtrees]
 from ".." / gear2 / modnames import uhashBase36
@@ -105,6 +105,44 @@ proc closeGenPragmas(dest: var TokenBuf; g: GenPragmas) =
     dest.addParRi()
   else:
     dest.addDotToken()
+
+proc addNoZero(c: EContext; dest: var TokenBuf; g: var GenPragmas; typ: Cursor; info: NifLineInfo) =
+  ## What a reload adds to a running program starts zeroed: no code runs that could give it
+  ## a value. Leng cannot say any more whether that is a value of the type, so `(nozero
+  ## "why not")` does.
+  if c.reloadable:
+    let zeroed = zeroedStorage(c.sourceTypes, typ)
+    if zeroed != IsAValue:
+      dest.addKeyVal g, "nozero", pool.strings.getOrIncl(reason(zeroed)), info
+
+proc declaredType(n: Cursor; field: SymId): Cursor =
+  ## The type of `field` in the type declaration `n`, a nil cursor if it is not there.
+  result = default(Cursor)
+  if n.substructureKind in {FldU, GfldU}:
+    let fld = asLocal(n)
+    if fld.name.symId == field: result = fld.typ
+  elif n.isTagLit:
+    var son = sub(n)
+    while son.hasMore and cursorIsNil(result):
+      result = declaredType(son, field)
+      skip son
+
+proc fieldType(c: EContext; field: SymId; lowered: Cursor): Cursor =
+  ## The one the source gives it, see `sourceTypes`.
+  result = default(Cursor)
+  if c.sourceTypes.hasKey(c.typeSym):
+    result = declaredType(c.sourceTypes.getOrQuit(c.typeSym), field)
+  if cursorIsNil(result): result = lowered
+
+proc collectTypes(n: Cursor; res: var Table[SymId, Cursor]) =
+  var n = n
+  n.into:
+    while n.hasMore:
+      if n.stmtKind == StmtsS: collectTypes n, res
+      elif n.stmtKind == TypeS:
+        let name = n.childCursor
+        res[name.symId] = n
+      skip n
 
 type
   TraverseMode = enum
@@ -260,6 +298,7 @@ proc trField(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[Type
       dest.addKeyVal genPragmas, "align", prag.align, pinfo
     if prag.bits != 0:
       dest.addKeyVal genPragmas, "bits", prag.bits, pinfo
+    addNoZero c, dest, genPragmas, fieldType(c, s, n), pinfo
     closeGenPragmas dest, genPragmas
 
     trType c, dest, n, flags
@@ -276,7 +315,9 @@ proc genTupleField(c: var EContext; dest: var TokenBuf; typ: var Cursor; counter
   dest.addParLe("fld", typ.info)
   let name = ithTupleField(c, counter, typ)
   dest.addSymDef(name, typ.info)
-  dest.addDotToken() # pragmas
+  var genPragmas = openGenPragmas()
+  addNoZero c, dest, genPragmas, typ, typ.info
+  closeGenPragmas dest, genPragmas
   c.trType(dest, typ, {})
   dest.addParRi() # "fld"
 
@@ -1265,7 +1306,9 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
       flags.incl IsUnion
     if {ImportcP, ImportcppP} * prag.flags != {}:
       flags.incl IsImportExternal
+    c.typeSym = s
     trType c, dest, n, flags
+    c.typeSym = SymId(0)
   takeParRi dest, n, typeStart
   swap dst, dest
   if isGeneric:
@@ -2051,6 +2094,8 @@ proc trLocal(c: var EContext; dest: var TokenBuf; n: var Cursor; tag: SymKind; m
       c.resultSym = s
     skipExportMarker c, n
     let pinfo = n.info
+    # The program sees to these itself, see `contracts_fir`.
+    let ownsValue = hasPragma(n, NoinitP) or hasPragma(n, ImportcP) or hasPragma(n, ImportcppP)
     let prag = parsePragmas(c, dest, n)
 
     dest.addSymDef(s, sinfo)
@@ -2075,6 +2120,10 @@ proc trLocal(c: var EContext; dest: var TokenBuf; n: var Cursor; tag: SymKind; m
       dest.addKey genPragmas, "stack", pinfo
     if constRef:
       dest.addKey genPragmas, "constref", pinfo
+    if symKind == GvarY and not ownsValue:
+      let res = tryLoadSym(s0)
+      addNoZero c, dest, genPragmas,
+                (if res.status == LacksNothing: asLocal(res.decl).typ else: n), pinfo
     closeGenPragmas dest, genPragmas
 
     let typAt = n
@@ -3349,7 +3398,7 @@ proc trToplevel(c: var EContext; dest: var TokenBuf; n: var Cursor) =
         swap dest, c.initBody
 
 proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; isMain: bool; outdir: string; appType = appConsole; native = false; isWindows = defined(windows); crt = false;
-             isMacos = defined(macosx); cycles = false; inlining = true; checkOnly = false) =
+             isMacos = defined(macosx); cycles = false; inlining = true; checkOnly = false; reloadable = false) =
   let mp = splitModulePath(infile)
   let dir =
     if outdir.len > 0: outdir
@@ -3365,6 +3414,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
     bits: bits,
     bigEndian: bigEndian,
     nativeBackend: native,
+    reloadable: reloadable,
     crtEntry: crt,
     isWindows: isWindows,
     isMacos: isMacos,
@@ -3378,6 +3428,7 @@ proc expand*(infile: string; bits: int; bigEndian: bool; flags: set[CheckMode]; 
 
   var c0 = setupProgram(infile, infile.changeModuleExt ".x.nif", owningBuf, true)
   let cBits = c.bits
+  if reloadable: collectTypes c0, c.sourceTypes
   var dest = transform(c, c0, mp.name, cBits, checkOnly)
   if checkOnly:
     # nifmake needs the node's output to exist; `.x.nif` is the finished module

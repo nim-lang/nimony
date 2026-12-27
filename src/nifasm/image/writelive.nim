@@ -108,37 +108,139 @@ proc collectComputed(n: Cursor; res: var OrderedTable[string, seq[string]]) =
       collectComputed k, res
       skip k
 
-proc collectBounds(n: Cursor; res: var seq[string]) =
+proc boundText(n: Cursor): string =
+  case n.kind
+  of IntLit: $getInt(n)
+  of UIntLit: $uintVal(n)
+  of FloatLit: $hash(floatVal(n))
+  of CharLit: $ord(charLit(n))
+  else:
+    var names: seq[string] = @[]
+    collectNames n, names
+    names.join(",")
+
+proc nilMark(n: Cursor): string =
+  if n.isNode("notnil"): "notnil"
+  elif n.isNode("nil") or n.isNode("unchecked"): "nil"
+  else: ""
+
+proc collectMarks(n: Cursor; path: string; res: var seq[string]) =
+  ## The entries of `LiveState.ranges` for the type `n`.
+  if n.kind == Symbol: res.add path & " =" & liveName(symName(n))
+  if n.kind != TagLit or n.isNode("enum") or n.isNode("onum") or n.isNode("anum"): return
+  var k = n
+  if n.isNode("rangetype"):
+    k.into:
+      skip k                                    # the base type
+      var bounds: seq[string] = @[]
+      while k.hasMore:
+        bounds.add boundText(k)
+        skip k
+      res.add path & " " & bounds.join("..")
+  elif n.isNode("fld") or n.isNode("gfld"):
+    k = n.childCursor
+    let name = symName(k)
+    skip k                                      # name
+    skip k                                      # export marker
+    skip k                                      # pragmas
+    collectMarks k, path & "/" & name, res
+  elif n.isNode("proctype") or n.isNode("itertype"):
+    k.into:
+      let mark = nilMark(k)
+      if mark.len > 0: res.add path & " " & mark
+      skip k
+      if k.isNode("params"):
+        var i = 0
+        var p = k
+        p.into:
+          while p.hasMore:
+            var t = p.childCursor
+            for _ in 0 ..< 3: skip t            # name, export marker, pragmas
+            collectMarks t, path & "/(" & $i, res
+            inc i
+            skip p
+      skip k
+      collectMarks k, path & "/()", res         # what it returns
+      while k.hasMore: skip k
+  elif n.isNode("distinct"): collectMarks n.childCursor, path, res
+  elif n.isNode("object") or n.isNode("case") or n.isNode("of") or n.isNode("else") or n.isNode("stmts"):
+    # The fields in the branches of an object are its fields, too.
+    k.into:
+      if n.isNode("object"):
+        collectMarks k, path & "/0", res        # what it inherits from
+        skip k
+      while k.hasMore:
+        if k.isNode("fld") or k.isNode("gfld") or k.isNode("case") or k.isNode("of") or k.isNode("else") or k.isNode("stmts"):
+          collectMarks k, path, res
+        skip k
+  else:
+    var i = 0
+    k.into:
+      while k.hasMore:
+        let mark = nilMark(k)
+        if mark.len > 0: res.add path & " " & mark
+        else: collectMarks k, path & "/" & $i, res
+        inc i
+        skip k
+
+proc collectRanges(n: Cursor; res: var OrderedTable[string, seq[string]]) =
+  ## Of all the types and variables that are declared in `n`.
   if n.kind != TagLit: return
   var k = n
-  let isRange = n.isNode("rangetype")
-  k.into:
-    if isRange and k.hasMore: skip k            # the base type
-    while k.hasMore:
-      if isRange:
-        case k.kind
-        of IntLit: res.add $getInt(k)
-        of UIntLit: res.add $uintVal(k)
-        of FloatLit: res.add $hash(floatVal(k))
-        of CharLit: res.add $ord(charLit(k))
-        else: collectNames k, res
-      else: collectBounds k, res
-      skip k
+  let isType = n.isNode("type")
+  if isType or n.isNode("gvar") or n.isNode("glet") or n.isNode("tvar") or n.isNode("tlet"):
+    k = n.childCursor
+    let name = liveName(symName(k))
+    skip k                                      # name
+    skip k                                      # export marker
+    if isType: skip k                           # generic parameters
+    skip k                                      # pragmas
+    var marks: seq[string] = @[]
+    collectMarks k, "", marks
+    if marks.len > 0: res[name] = marks
+  else:
+    k.into:
+      while k.hasMore:
+        collectRanges k, res
+        skip k
 
 proc collectRanges(path: string; res: var OrderedTable[string, seq[string]]) =
-  ## Leng has no ranges any more, only what sem wrote has them. The modules of the
-  ## standard library are in a cache of their own; they do not change.
+  ## Leng has no ranges any more and does not know which pointers may be nil, only what sem
+  ## wrote has that. The modules of the standard library are in a cache of their own; they
+  ## do not change.
   if not fileExists(path): return
   var buf = parseFromFile(path)
   var n = beginRead(buf)
-  if not n.isNode("stmts"): return
-  n.into:
-    while n.hasMore:
-      if n.isNode("type") or n.isNode("gvar") or n.isNode("tvar"):
-        var bounds: seq[string] = @[]
-        collectBounds n, bounds
-        if bounds.len > 0: res[liveName(symName(n.childCursor))] = bounds
-      skip n
+  if n.isNode("stmts"): collectRanges n, res
+
+proc noZero(pragmas: Cursor): string =
+  ## What hexer's `addNoZero` says about a field or a variable.
+  result = ""
+  if pragmas.kind == TagLit:
+    var k = pragmas
+    k.into:
+      while k.hasMore:
+        if k.isNode("nozero"): result = strVal(k.childCursor)
+        skip k
+
+proc collectFields(n: Cursor; res: var LiveFields) =
+  ## Of the object `n` and its branches. A field is `(fld name pragmas type)`, a variable
+  ## `(gvar name pragmas type value)`.
+  if n.kind != TagLit: return
+  if n.isNode("fld") or n.isNode("gvar"):
+    var k = n.childCursor
+    let name = symName(k)
+    skip k
+    let why = noZero(k)
+    skip k
+    res.fields[if n.isNode("fld"): name else: liveName(name)] =
+      LiveField(typ: if k.kind == Symbol: liveName(symName(k)) else: "", nozero: why)
+  else:
+    var k = n
+    k.into:
+      while k.hasMore:
+        collectFields k, res
+        skip k
 
 proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string]) =
   ## What asm-NIF no longer tells about the types: the values of the enums, which
@@ -163,6 +265,13 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
           let name = liveName(symName(t))
           skip t                                # name
           skip t                                # pragmas
+          var inside = LiveFields()
+          if t.kind == Symbol: inside.base = liveName(symName(t))
+          elif t.isNode("object") or t.isNode("union"):
+            let first = t.childCursor
+            if first.kind == Symbol: inside.base = liveName(symName(first))
+            collectFields t, inside
+          res.fields[name] = inside
           if t.isNode("enum"):
             var values = initOrderedTable[string, int64]()
             t.into:
@@ -177,6 +286,7 @@ proc collectDecls(a: GenContext; res: var LiveState; aliases: var HashSet[string
             res.enums[name] = values
           elif t.kind == Symbol:
             aliases.incl name
+        elif n.isNode("gvar"): collectFields n, res.fields.mgetOrPut("", LiveFields())
         elif n.isNode("proc"):
           collectCasts n, res.casts
           if symName(n.childCursor).startsWith("`ini."): collectComputed n, res.computed
@@ -320,6 +430,12 @@ proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; moves: s
       if not moved:
         problems.add what & " `" & name & "` changed its type: " &
                      difference(old.getOrQuit(name).typ, v.typ)
+
+const ZeroAdvice = ". Give it a type that has a value for zero, such as a pointer that may be `nil`"
+
+proc noZeroIn(what, why: string): string =
+  ## No code runs that could give it a value.
+  what & " and would be zero, which is no value of its type: " & why
 
 proc isBox(t: Cursor): bool =
   ## Whether it is what a `ref T` points to: the counter and a `T`.
@@ -480,7 +596,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         patch.addInts "part", [src, dest, size]
     var note = "global variable `" & m.name & "` has a new layout and keeps its value"
     for i, f in m.added:
-      note.add (if i == 0: "; new: " else: ", ") & "`" & f & "`"
+      note.add (if i == 0: "; new: " else: ", ") & "`" & shown(f) & "`"
     notes.add note
   patch.addInts "dataend", [int(old.bssVaddr) + old.dataNext]
   for name in changed:
@@ -488,9 +604,20 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   for name, _ in passive:
     notes.add "passive proc `" & name & "` changed: calls that are suspended now finish " &
               "in the old version"
+  for m in old.moves:
+    for f in m.added:
+      let why = if m.unset: whyNoZero(new, "", m.name & "/" & f) else: ""
+      if why.len > 0:
+        problems.add noZeroIn("field `" & shown(f) & "` of global variable `" & m.name & "` is new", why) &
+                     ZeroAdvice & ", or the variable a constant initial value"
+  # A thread-local variable cannot have an initial value, so nimsem takes none that needs one.
   for name, v in new.gvars:
     if not old.gvars.hasKey(name):
-      if name in old.unset:
+      let why = if name in old.unset: whyNoZero(new, "", name) else: ""
+      if why.len > 0:
+        problems.add noZeroIn("global variable `" & name & "` is new", why) & ZeroAdvice &
+                     ", or a constant initial value"
+      elif name in old.unset:
         notes.add "new global variable `" & name & "` starts zeroed: it has no constant " &
                   "initial value, and module-level code does not run again"
       else:
@@ -511,9 +638,26 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         if not moved:
           notes.add "global variable `" & name & "` keeps its value: a program that starts gets another one"
 
-  for name, now in new.ranges:
-    let was = old.ranges.getOrDefault(name)
-    if was.len > 0 and was != now:
+  for name in new.ranges.keys:
+    if not old.ranges.hasKey(name): continue
+    var seen = initOrderedTable[string, bool]()
+    var changes: seq[MarkChange] = @[]
+    compareMarks old.ranges, new.ranges, name, name, seen, changes
+    var bounds, mayBeNil, noNil = false
+    var where = ""
+    for c in changes:
+      if c.now == "notnil" and not c.called:
+        if not noNil:
+          for part in c.where.split('/'):
+            if part.find('.') > 0: where.add " in `" & part & "`"
+        noNil = true
+      elif c.now == "nil" or c.was == "nil": mayBeNil = true
+      else: bounds = true
+    if noNil:
+      problems.add "`" & name & "` may not be nil any more" & where &
+                   ", but the program can have a nil there. Leave it `nil`, or use another name"
+    if mayBeNil: notes.add "`" & name & "` allows nil in other places now: code that is already running does not check for it"
+    if bounds:
       notes.add "`" & name & "` has other bounds now: values the program already has are not checked"
 
   var textEnd = codeVaddr

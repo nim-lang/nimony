@@ -488,6 +488,11 @@ proc compileProgram(c: var CmdOptions) =
   if nativeBackend:
     c.config.addDefine "nimNativeBackend"
     c.commandLineArgs.add "--define:nimNativeBackend"
+    if c.config.noLinking:
+      # `nifexec` may give the program another version, see hexer's `addNoZero`. As a
+      # define it also keeps the modules of the stdlib apart from those of other builds.
+      c.config.addDefine "nimReloadable"
+      c.commandLineArgs.add "--define:nimReloadable"
   # Target CPU extensions (`--cpuExtension:NAME`): validated here, where
   # the target triple is settled, against the registry in platform.nim.
   # The RISC-V ones are projected to `-d:` defines under the same names

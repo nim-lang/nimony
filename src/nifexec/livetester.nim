@@ -149,7 +149,7 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("(live 6)", "(live 9)")
+  writeFile state, good.replace("(live 7)", "(live 9)")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
   writeFile state, good.replace("(tls ", "(tls x ")
@@ -766,6 +766,146 @@ proc viaCast(a: var array[4, int]): int {.noinline.} =
     x.expect(src("v2", i), 3, "v1 6 ", "refused: type `" & names[i] & ".0.", why[i])
   # the last `ref` goes out of use together with the change
   x.expect(src("v3", 5, node = false), 3, "v1 6 ", "refused: type `")
+  x.stop
+
+const
+  ZeroTypes = """
+type
+  Leaf = ref object
+    q: int
+  MayLeaf = nil Leaf
+  Other = distinct nil Leaf
+  R = range[1..5]
+  R0 = range[0..5]
+  E = enum
+    e1 = 1, e2
+  E0 = enum
+    z0, z1
+  P = proc (x: int) {.nimcall.}
+  C = proc (x: int) {.closure.}
+  In = object
+    a: int
+    leaf: Leaf
+  In0 = object
+    a: int
+    leaf: nil Leaf
+  Box[T] = object
+    a: int
+    t: T
+"""
+  ZeroProcs = """
+var number = 5
+proc mk(): Leaf {.noinline.} = Leaf(q: 3)
+proc place(): ptr int {.noinline.} =
+  {.cast(assumeSync).}: result = addr number
+proc hello(x: int) {.nimcall.} = discard
+proc hi(x: int) {.closure.} = discard
+proc pickP(): P {.noinline.} = hello
+proc pickC(): C {.noinline.} = hi
+proc three(): R {.noinline.} = R(3)
+proc one(): E {.noinline.} = e1
+"""
+  # a type that zero is no value of, a value made by code, and why
+  NoZeros = [("Leaf", "mk()", "a not-nil pointer"), ("ptr int", "place()", "a not-nil pointer"),
+             ("P", "pickP()", "a not-nil pointer"), ("C", "pickC()", "a not-nil pointer"),
+             ("R", "three()", "a range that excludes 0"), ("E", "one()", "an enum without a field of ordinal 0"),
+             ("In", "In(a: 1, leaf: mk())", "a not-nil pointer"), ("array[2, R]", "[three(), three()]", "a range that excludes 0"),
+             ("array[2, Leaf]", "[mk(), mk()]", "a not-nil pointer"), ("(int, Leaf)", "(1, mk())", "a not-nil pointer"),
+             ("Box[Leaf]", "Box[Leaf](a: 1, t: mk())", "a not-nil pointer")]
+  Zeros = ["nil Leaf", "MayLeaf", "nil ptr int", "nil P", "R0", "E0", "nil C", "In0", "Box[nil Leaf]"]
+
+proc tMarks() =
+  # What two versions of a type allow, without a program.
+  testName = "marks"
+  proc changes(old, new: openArray[(string, seq[string])]): string =
+    var seen = initOrderedTable[string, bool]()
+    var res: seq[MarkChange] = @[]
+    compareMarks old.toOrderedTable, new.toOrderedTable, "v", "v", seen, res
+    result = ""
+    for c in res: result.add c.where & ":" & c.was & ":" & c.now & (if c.called: ":called " else: " ")
+  check changes({"v": @[" nil"]}, {"v": @[" notnil"]}) == ":nil:notnil ", "the variable itself"
+  check changes({"v": @["/a.0 nil"]}, {"v": @["/b.0 notnil", "/a.0 nil"]}) == "", "one more in front"
+  check changes({"v": @["/a.0 =A"], "A": @["/x.0 nil"]}, {"v": @["/a.0 =B"], "B": @["/x.0 notnil"]}) ==
+    "/a.0/x.0:nil:notnil ", "another name"
+  check changes({"v": @["/a.0 =A"], "A": @["/x.0 nil"]}, {"v": @["/a.0 =A"], "A": @["/x.0 notnil"]}) == "",
+    "the same name, which is compared on its own"
+  check changes({"v": @["/a.0 =A"], "A": @["/x.0 nil"]}, {"v": @["/a.0/x.0 notnil"]}) == "/a.0/x.0:nil:notnil ", "a name no more"
+  check changes({"v": @["/a.0/x.0 nil"]}, {"v": @["/a.0 =A"], "A": @["/x.0 notnil"]}) == "/a.0/x.0:nil:notnil ", "a name now"
+  check changes({"v": @["/(0 =A", "/a.0 =A"], "A": @[" nil"]}, {"v": @["/(0 =B", "/a.0 =B"], "B": @[" notnil"]}) ==
+    "/(0:nil:notnil:called /a.0:nil:notnil ", "what a proc takes, and the same in a field"
+  check changes({"v": @[" =A"], "A": @["/n.0 =A"]}, {"v": @[" =B"], "B": @["/n.0 =B"]}) == "", "a type that leads to itself"
+
+proc tNoZero() =
+  # No code gives what is new a value, so zero has to be one.
+  proc global(v, fields, values: string; start = "place()[]"): string =
+    program("echo \"" & v & " \", st.val, \" \", n", ZeroProcs & "var st = St(val: " & start & values & ")\n",
+            ZeroTypes & "  St = object\n    val: int\n" & fields.indent(4) & "\n")
+  let y = start("nozeroglobal", global("v1", "", ""))
+  for (t, value, why) in NoZeros:
+    y.expect(global("v2", "f: " & t, ", f: " & value), 3, "v1 5 ", "refused: field `f.0` of global variable `st.0.",
+             "is new and would be zero", why)
+  var zeros = ""
+  for i, t in Zeros: zeros.add "f" & $i & ": " & t & "\n"
+  y.expect(global("v3", zeros, ""), 0, "v3 5 ", "applied", "`f0.0`")
+  y.stop
+  # a constant initial value is there
+  let z = start("nozeroconst", global("v1", "", "", "6"))
+  z.expect(global("v2", "f: R\ng: E", ", f: 3, g: e2", "6").replace("st.val, ", "st.val, \" \", int(st.f), ord(st.g), "),
+           0, "v2 6 32 ", "applied")
+  z.stop
+  # a tuple
+  proc pair(v, more, values: string): string =
+    program("echo \"" & v & " \", tp[0], \" \", n", ZeroProcs & "var tp: (int, int" & more & ") = (place()[], 2" & values & ")\n", ZeroTypes)
+  let q = start("nozerotuple", pair("v1", "", ""))
+  for (more, value) in [(", Leaf", ", mk()"), (", C", ", hi"), (", R", ", three()")]:
+    q.expect(pair("v2", more, value), 3, "v1 5 ", "refused: field `fld.2` of global variable `tp.0.")
+  q.expect(pair("v3", ", nil Leaf", ", nil"), 0, "v3 5 ", "applied")
+  q.stop
+
+  proc variable(v, decls: string; show = "7"): string =
+    program("echo \"" & v & " \", " & show & ", \" \", n", ZeroProcs & decls, ZeroTypes)
+  let u = start("nozerovar", variable("v1", ""))
+  for (t, value, why) in NoZeros:
+    u.expect(variable("v2", "var g: " & t & " = " & value & "\n"), 3, "v1 7 ",
+             "refused: global variable `g.0.", "is new and would be zero", why)
+    # it cannot have an initial value, so nimony does not take it
+    u.expect(variable("v3", "var t {.threadvar.}: " & t & "\n"), 1, "v1 7 ", "has no default value")
+  var decls = "var g: R = 3\nvar h: P = hello\nvar t {.threadvar.}: nil Leaf\n"
+  for i, t in Zeros: decls.add "var ok" & $i & ": " & t & "\n"
+  u.expect(variable("v4", decls, "int(g), cast[int](h) != 0, t == nil"), 0, "v4 3truetrue ", "applied")
+  u.stop
+
+proc tNilGone() =
+  # A pointer that may be nil cannot become one that is not: it can be nil already.
+  const rows = [
+    ("nil Leaf", "nil", "Leaf", "mk()"), ("nil ptr int", "nil", "ptr int", "place()"), ("nil P", "nil", "P", "hello"),
+    ("nil C", "nil", "C", "hi"), ("array[2, nil Leaf]", "[nil, nil]", "array[2, Leaf]", "[mk(), mk()]"),
+    ("seq[nil Leaf]", "@[]", "seq[Leaf]", "@[]"), ("(int, nil Leaf)", "(1, nil)", "(int, Leaf)", "(1, mk())"),
+    ("MayLeaf", "nil", "Leaf", "mk()"), ("Other", "Other(nil)", "Leaf", "mk()"), ("Box[nil Leaf]", "Box[nil Leaf](a: 1)", "Box[Leaf]", "Box[Leaf](a: 1, t: mk())"),
+    ("seq[nil ptr int]", "@[]", "seq[ptr int]", "@[]"), ("In0", "In0(a: 1)", "In0", "In0(a: 1, leaf: mk())")]
+  proc src(v: string; changed: int; back = -1; node = "nil Leaf"; takes = "nil Leaf"): string =
+    var decls = ZeroProcs
+    var uses = "var used = 0\n"
+    for i in 0 ..< rows.len:
+      let (a, x, b, y) = rows[i]
+      decls.add "var g" & $i & ": " & (if i == changed: b & " = " & y else: a & " = " & x) & "\n"
+      uses.add "if addr(g" & $i & ") != nil: used += 1\n"
+    decls.add "var full: " & (if back == 0: "nil Leaf" else: "Leaf") & " = mk()\n" &
+              "proc takes(x: " & takes & ") {.nimcall, noinline.} = discard\nvar call: proc (x: " & takes & ") {.nimcall.} = takes\n" &
+              "var node = Node(m: mk())\n"
+    uses.add "if addr(full) != nil and addr(call) != nil: used += node.v\n"
+    let types = ZeroTypes & "  Node = ref object\n    v: int\n    m: " & node & "\n"
+    program(uses & "echo \"" & v & " \", used, \" \", n", decls,
+            if changed == rows.len - 1: types.replace("    leaf: nil Leaf\n", "    leaf: Leaf\n") else: types)
+  let x = start("nilgone", src("v1", -1))
+  for i in 0 ..< rows.len:
+    let what = if i == rows.len - 1: "refused: `In0.0." else: "refused: `g" & $i & ".0."
+    x.expect(src("v2", i), 3, "v1 " & $rows.len & " ", what, "may not be nil any more")
+  x.expect(src("v3", -1, node = "Leaf"), 3, "v1 ", "refused: `Node.Obj.0.", "may not be nil any more in `m.0`")
+  # the other way, and what is only taken by a proc
+  x.expect(src("v4", -1, back = 0), 0, "v4 ", "applied", "note: `full.0.", "allows nil in other places now")
+  x.expect(src("v5", -1), 3, "v4 ", "refused: `full.0.")
+  x.expect(src("v6", -1, back = 0, takes = "Leaf"), 0, "v6 ", "applied")
   x.stop
 
 proc tDropped() =
@@ -2070,6 +2210,9 @@ tLayoutSeen()
 tLayoutThreads()
 tParts()
 tHolders()
+tMarks()
+tNoZero()
+tNilGone()
 tDropped()
 tMethods()
 tStartsOtherwise()

@@ -1006,7 +1006,7 @@ proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; share
 
 proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
                      targetOS: TSystemOS; checkFlags: string; native, cycles: bool;
-                     crt = false; stdcache = ""; inlining = true) =
+                     crt = false; stdcache = ""; inlining = true; reloadable = false) =
   let cpuFlag = if bigEndian: "--cpu:be" else: "--cpu:le"
   b.withTree "cmd":
     b.addSymbolDef "hexer"
@@ -1018,6 +1018,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     # no argc/argv/envp, so `main` takes none there.
     b.addStrLit "--os:" & platform.OS[targetOS].name
     if native: b.addStrLit "--native"
+    if reloadable: b.addStrLit "--reloadable"
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
     if cycles: b.addStrLit "--cycles"
@@ -1347,7 +1348,8 @@ proc defineHexerCmds(c: DepContext; b: var Builder) =
                   platform.CPU[c.config.targetCPU].endian == bigEndian,
                   c.config.targetOS, c.config.checkFlags, c.config.backend == backendNative,
                   c.config.cycles, crt = c.linuxLibc, stdcache = c.config.stdcachePath,
-                  inlining = c.config.optLevel != optNone)
+                  inlining = c.config.optLevel != optNone,
+                  reloadable = c.config.isDefined("nimReloadable"))
 
 proc generateStdBackendBuildFile(c: DepContext): string =
   ## The stdlib's `.x.nif`, built in `stdBackendDir` before the backend's own
@@ -2595,7 +2597,8 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
 
     defineHexerCmds(b, findTool("shoggoth"), config.bits, platform.CPU[config.targetCPU].endian == bigEndian,
                     config.targetOS, config.checkFlags, config.backend == backendNative,
-                    config.cycles, inlining = config.optLevel != optNone)
+                    config.cycles, inlining = config.optLevel != optNone,
+                    reloadable = config.isDefined("nimReloadable"))
 
     b.withTree "cmd":
       b.addSymbolDef "cc"
