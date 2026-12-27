@@ -1,0 +1,32 @@
+# Video 04, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | old recipe: bake, cool, pack
+  0.91 | old recipe: bake, cool, pack
+  1.81 | old recipe: bake, cool, pack
+  2.73 | old recipe: bake, cool, pack
+  3.62 | old recipe: bake, cool, pack
+  4.53 | old recipe: bake, cool, pack
+  5.43 | old recipe: bake, cool, pack
+  6.33 | old recipe: bake, cool, pack
+  7.24 | old recipe: bake, cool, pack
+  8.14 | old recipe: bake, cool, pack
+  9.05 | old recipe: bake, cool, pack
+  9.95 | old recipe: bake, cool, pack
+ 10.86 | old recipe: bake, cool, pack
+ 11.02   the changed source is saved
+ 11.57 $ nifexec reload nimcache/n/prowzjoja1/prowzjoja1.asm.nif
+         applied in 539.2 ms (build 399.9 ms, link 134.6 ms, program stopped 4.6 ms)
+         changed: takeOrder.0.prowzjoja1
+         changed: order
+         changed: order.0.prowzjoja1
+         note: passive proc `order` changed: calls that are suspended now finish in the old version
+         exit code 0
+ 11.76 | old recipe: bake, cool, pack
+ 12.67 | old recipe: bake, cool, pack
+ 14.37 | new recipe: mix, bake, glaze, pack
+ 15.27 | new recipe: mix, bake, glaze, pack
+ 16.18 | new recipe: mix, bake, glaze, pack
+ 17.09 | new recipe: mix, bake, glaze, pack
+ 17.99 | new recipe: mix, bake, glaze, pack
+ 18.89 | new recipe: mix, bake, glaze, pack

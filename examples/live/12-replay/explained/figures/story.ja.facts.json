@@ -1,0 +1,13 @@
+{
+ "labels": [
+  "1. 40 件を規則 1 で判定した",
+  "40 cases, rules 1",
+  "2. 規則 2: 100 未満だけ",
+  "age >= 18 and amount < 100",
+  "適用",
+  "age 30, amount 100: true -> false",
+  "40 cases, rules 2",
+  "コード",
+  "データ"
+ ]
+}

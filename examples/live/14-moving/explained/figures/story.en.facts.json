@@ -1,0 +1,18 @@
+{
+ "labels": [
+  "1. Accounts in euros",
+  "Ada 12 euros",
+  "Bob 7 euros",
+  "2. Change the field",
+  "cents: int",
+  "refused",
+  "3. New type, and move",
+  "proc move() =",
+  "applied",
+  "moved 2",
+  "Ada 1200 cents",
+  "4. Remove the old type",
+  "code",
+  "data"
+ ]
+}

@@ -1,0 +1,80 @@
+# Video 05, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | one: 1
+  0.50 | one: 2
+  1.01 | one: 3
+  1.51 | one: 4
+  2.01 | one: 5
+  2.51 | one: 6
+  3.02 | one: 7
+  3.52 | one: 8
+  4.02 | one: 9
+  4.53 | one: 10
+  5.03 | one: 11
+  5.54 | one: 12
+  6.04 | one: 13
+  6.51   the changed source is saved
+  6.55 | one: 14
+  6.64 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         the build failed, the program runs on unchanged
+         refused.nim(11, 17) Error: undeclared field: 'length' for type seq[ref Coin.Obj not nil]
+         [left out here: 2 lines with the commands of the build]
+         exit code 1
+  7.05 | one: 15
+  7.55 | one: 16
+  8.06 | one: 17
+  8.56 | one: 18
+  9.06 | one: 19
+  9.57 | one: 20
+ 10.07 | one: 21
+ 10.57 | one: 22
+ 11.08 | one: 23
+ 11.58 | one: 24
+ 12.08 | one: 25
+ 12.59 | one: 26
+ 13.09 | one: 27
+ 13.60 | one: 28
+ 14.10 | one: 29
+ 14.60 | one: 30
+ 14.65   the changed source is saved
+ 15.05 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         refused: type `Coin.Obj.0.ref8smyu` changed: field `shiny.0` is new. There can be values of it on the heap, as the program has a `ref` to it
+         exit code 3
+ 15.10 | one: 31
+ 15.61 | one: 32
+ 16.11 | one: 33
+ 16.62 | one: 34
+ 17.12 | one: 35
+ 17.62 | one: 36
+ 18.13 | one: 37
+ 18.63 | one: 38
+ 19.13 | one: 39
+ 19.64 | one: 40
+ 20.14 | one: 41
+ 20.64 | one: 42
+ 21.14 | one: 43
+ 21.65 | one: 44
+ 22.15 | one: 45
+ 22.65 | one: 46
+ 23.15 | one: 47
+ 23.66 | one: 48
+ 24.16 | one: 49
+ 24.55   the changed source is saved
+ 24.67 | one: 50
+ 24.92 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         applied in 356.9 ms (build 304.2 ms, link 51.1 ms, program stopped 1.6 ms)
+         changed: earn.0.ref8smyu
+         exit code 0
+ 25.17 | one: 255
+ 25.68 | one: 260
+ 26.18 | one: 265
+ 26.68 | one: 270
+ 27.18 | one: 275
+ 27.69 | one: 280
+ 28.20 | one: 285
+ 28.70 | one: 290
+ 29.21 | one: 295
+ 29.71 | one: 300
+ 30.22 | one: 305
+ 30.72 | one: 310

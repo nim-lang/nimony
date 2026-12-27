@@ -1,0 +1,17 @@
+{
+ "labels": [
+  "1. Two parts point to each other",
+  "heart.next = lung",
+  "2. Declare the type again",
+  "beats: int",
+  "applied",
+  "3. The new field is there",
+  "heart.beats",
+  "60",
+  "4. So is the cycle",
+  "lung.next == heart",
+  "true",
+  "code",
+  "data"
+ ]
+}

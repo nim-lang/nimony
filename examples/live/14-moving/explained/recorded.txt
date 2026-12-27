@@ -1,0 +1,175 @@
+# Video 14, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | Ada 12 euros
+  0.00 | Bob 7 euros
+  0.50 | Ada 12 euros
+  0.50 | Bob 7 euros
+  1.00 | Ada 12 euros
+  1.00 | Bob 7 euros
+  1.51 | Ada 12 euros
+  1.51 | Bob 7 euros
+  2.01 | Ada 12 euros
+  2.01 | Bob 7 euros
+  2.52 | Ada 12 euros
+  2.52 | Bob 7 euros
+  3.02 | Ada 12 euros
+  3.02 | Bob 7 euros
+  3.52 | Ada 12 euros
+  3.52 | Bob 7 euros
+  4.03 | Ada 12 euros
+  4.03 | Bob 7 euros
+  4.53 | Ada 12 euros
+  4.53 | Bob 7 euros
+  5.04 | Ada 12 euros
+  5.04 | Bob 7 euros
+  5.54 | Ada 12 euros
+  5.54 | Bob 7 euros
+  6.04 | Ada 12 euros
+  6.04 | Bob 7 euros
+  6.54 | Ada 12 euros
+  6.54 | Bob 7 euros
+  7.05 | Ada 12 euros
+  7.05 | Bob 7 euros
+  7.55 | Ada 12 euros
+  7.55 | Bob 7 euros
+  8.02   the changed source is saved
+  8.05 | Ada 12 euros
+  8.05 | Bob 7 euros
+  8.39 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         refused: type `Account.0.movg2pf3` changed: field `cents.0` is new, field `euros.0` is gone. There can be values of it on the heap, as global variable `accounts.0.movg2pf3` points to it
+         exit code 3
+  8.56 | Ada 12 euros
+  8.56 | Bob 7 euros
+  9.06 | Ada 12 euros
+  9.06 | Bob 7 euros
+  9.57 | Ada 12 euros
+  9.57 | Bob 7 euros
+ 10.07 | Ada 12 euros
+ 10.07 | Bob 7 euros
+ 10.57 | Ada 12 euros
+ 10.57 | Bob 7 euros
+ 11.08 | Ada 12 euros
+ 11.08 | Bob 7 euros
+ 11.58 | Ada 12 euros
+ 11.58 | Bob 7 euros
+ 12.08 | Ada 12 euros
+ 12.08 | Bob 7 euros
+ 12.59 | Ada 12 euros
+ 12.59 | Bob 7 euros
+ 13.10 | Ada 12 euros
+ 13.10 | Bob 7 euros
+ 13.60 | Ada 12 euros
+ 13.60 | Bob 7 euros
+ 14.10 | Ada 12 euros
+ 14.10 | Bob 7 euros
+ 14.61 | Ada 12 euros
+ 14.61 | Bob 7 euros
+ 15.11 | Ada 12 euros
+ 15.11 | Bob 7 euros
+ 15.62 | Ada 12 euros
+ 15.62 | Bob 7 euros
+ 16.12 | Ada 12 euros
+ 16.12 | Bob 7 euros
+ 16.62 | Ada 12 euros
+ 16.62 | Bob 7 euros
+ 17.13 | Ada 12 euros
+ 17.13 | Bob 7 euros
+ 17.63 | Ada 12 euros
+ 17.63 | Bob 7 euros
+ 18.13 | Ada 12 euros
+ 18.13 | Bob 7 euros
+ 18.63 | Ada 12 euros
+ 18.63 | Bob 7 euros
+ 19.14 | Ada 12 euros
+ 19.14 | Bob 7 euros
+ 19.64 | Ada 12 euros
+ 19.64 | Bob 7 euros
+ 19.90   the changed source is saved
+ 20.15 | Ada 12 euros
+ 20.15 | Bob 7 euros
+ 20.65 | Ada 12 euros
+ 20.65 | Bob 7 euros
+ 20.85 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 940.6 ms (build 720.3 ms, link 218.7 ms, program stopped 1.6 ms)
+         changed: `ini.0.movg2pf3
+         changed: open.0.movg2pf3
+         changed: step.0.movg2pf3
+         changed: show.0.movg2pf3
+         note: new global variable `purses.0.movg2pf3` starts zeroed: it has no constant initial value, and module-level code does not run again
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 21.16 | moved 2
+ 21.16 | Ada 1200 cents
+ 21.16 | Bob 700 cents
+ 21.66 | Ada 1200 cents
+ 21.66 | Bob 700 cents
+ 22.17 | Ada 1200 cents
+ 22.17 | Bob 700 cents
+ 22.67 | Ada 1200 cents
+ 22.67 | Bob 700 cents
+ 23.17 | Ada 1200 cents
+ 23.17 | Bob 700 cents
+ 23.68 | Ada 1200 cents
+ 23.68 | Bob 700 cents
+ 24.18 | Ada 1200 cents
+ 24.18 | Bob 700 cents
+ 24.68 | Ada 1200 cents
+ 24.68 | Bob 700 cents
+ 25.19 | Ada 1200 cents
+ 25.19 | Bob 700 cents
+ 25.69 | Ada 1200 cents
+ 25.69 | Bob 700 cents
+ 26.20 | Ada 1200 cents
+ 26.20 | Bob 700 cents
+ 26.70 | Ada 1200 cents
+ 26.70 | Bob 700 cents
+ 27.20 | Ada 1200 cents
+ 27.20 | Bob 700 cents
+ 27.70 | Ada 1200 cents
+ 27.70 | Bob 700 cents
+ 28.21 | Ada 1200 cents
+ 28.21 | Bob 700 cents
+ 28.71 | Ada 1200 cents
+ 28.71 | Bob 700 cents
+ 29.21 | Ada 1200 cents
+ 29.21 | Bob 700 cents
+ 29.71 | Ada 1200 cents
+ 29.71 | Bob 700 cents
+ 30.22 | Ada 1200 cents
+ 30.22 | Bob 700 cents
+ 30.72 | Ada 1200 cents
+ 30.72 | Bob 700 cents
+ 31.23 | Ada 1200 cents
+ 31.23 | Bob 700 cents
+ 31.36   the changed source is saved
+ 31.73 | Ada 1200 cents
+ 31.73 | Bob 700 cents
+ 31.92 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 549.4 ms (build 490.5 ms, link 57.7 ms, program stopped 1.2 ms)
+         changed: step.0.movg2pf3
+         changed: `ini.0.movg2pf3
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 32.23 | Ada 1200 cents
+ 32.23 | Bob 700 cents
+ 32.74 | Ada 1200 cents
+ 32.74 | Bob 700 cents
+ 33.24 | Ada 1200 cents
+ 33.24 | Bob 700 cents
+ 33.74 | Ada 1200 cents
+ 33.74 | Bob 700 cents
+ 34.24 | Ada 1200 cents
+ 34.24 | Bob 700 cents
+ 34.74 | Ada 1200 cents
+ 34.74 | Bob 700 cents
+ 35.25 | Ada 1200 cents
+ 35.25 | Bob 700 cents
+ 35.75 | Ada 1200 cents
+ 35.75 | Bob 700 cents
+ 36.25 | Ada 1200 cents
+ 36.25 | Bob 700 cents
+ 36.76 | Ada 1200 cents
+ 36.76 | Bob 700 cents
+ 37.26 | Ada 1200 cents
+ 37.26 | Bob 700 cents

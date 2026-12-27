@@ -1,0 +1,127 @@
+# Video 11, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | served 1
+  0.25 | served 2
+  0.50 | served 3
+  0.76 | served 4
+  1.01 | served 5
+  1.26 | served 6
+  1.52 | served 7
+  1.77 | served 8
+  2.03 | served 9
+  2.28 | served 10
+  2.53 | served 11
+  2.79 | served 12
+  3.05 | served 13
+  3.30 | served 14
+  3.55 | served 15
+  3.81 | served 16
+  4.06 | served 17
+  4.31 | served 18
+  4.57 | served 19
+  4.82 | served 20
+  5.07 | served 21
+  5.33 | served 22
+  5.58 | served 23
+  5.83 | served 24
+  6.09 | served 25
+  6.34 | served 26
+  6.59 | served 27
+  6.85 | served 28
+  7.10 | served 29
+  7.36 | served 30
+  7.61 | served 31
+  7.87 | served 32
+  8.12 | served 33
+  8.38 | served 34
+  8.63 | served 35
+  8.88 | served 36
+  9.01   the changed source is saved
+  9.14 | served 37
+  9.39 | served 38
+  9.45 $ nifexec reload nimcache/n/probc0a6t1/probc0a6t1.asm.nif
+         applied in 432.6 ms (build 377.1 ms, link 54.0 ms, program stopped 1.5 ms)
+         changed: `ini.0.probc0a6t1
+         changed: handle.0.probc0a6t1
+         note: new global variable `slow.0.probc0a6t1` starts zeroed: it has no constant initial value, and module-level code does not run again
+         note: module-level code of `probc0a6t1` is not what this program ran when it started, and does not run again
+         exit code 0
+  9.64 | served 39
+  9.89 | served 40
+ 10.15 | served 41
+ 10.40 | served 42
+ 10.65 | served 43
+ 10.91 | served 44
+ 11.16 | served 45
+ 11.42 | served 46
+ 11.67 | served 47
+ 11.92 | served 48
+ 12.18 | served 49
+ 12.43 | served 50
+ 12.68 | served 51
+ 12.94 | served 52
+ 13.19 | served 53
+ 13.44 | served 54
+ 13.69 | served 55
+ 13.95 | served 56
+ 14.20 | served 57
+ 14.45 | served 58
+ 14.71 | slow ones, modulo 7: 3 3 3
+ 14.71 | served 59
+ 14.96 | served 60
+ 15.21 | served 61
+ 15.47 | served 62
+ 15.73 | served 63
+ 15.98 | served 64
+ 16.23 | served 65
+ 16.49 | served 66
+ 16.74 | served 67
+ 16.99 | served 68
+ 17.26 | served 69
+ 17.50 | served 70
+ 17.76 | served 71
+ 18.01 | served 72
+ 18.27 | served 73
+ 18.52 | served 74
+ 18.78 | served 75
+ 19.03 | served 76
+ 19.29 | served 77
+ 19.55 | served 78
+ 19.80 | served 79
+ 20.05 | served 80
+ 20.31 | served 81
+ 20.56 | served 82
+ 20.82 | served 83
+ 21.08 | served 84
+ 21.33 | served 85
+ 21.46   the changed source is saved
+ 21.59 | served 86
+ 21.84 | served 87
+ 22.01 $ nifexec reload nimcache/n/probc0a6t1/probc0a6t1.asm.nif
+         applied in 535.1 ms (build 469.6 ms, link 64.1 ms, program stopped 1.4 ms)
+         changed: `ini.0.probc0a6t1
+         changed: handle.0.probc0a6t1
+         exit code 0
+ 22.10 | served 88
+ 22.35 | served 89
+ 22.61 | served 90
+ 22.86 | served 91
+ 23.11 | served 92
+ 23.36 | served 93
+ 23.62 | served 94
+ 23.87 | served 95
+ 24.13 | served 96
+ 24.38 | served 97
+ 24.64 | served 98
+ 24.89 | served 99
+ 25.15 | served 100
+ 25.40 | served 101
+ 25.65 | served 102
+ 25.91 | served 103
+ 26.16 | served 104
+ 26.42 | served 105
+ 26.67 | served 106
+ 26.93 | served 107
+ 27.18 | served 108
+ 27.43 | served 109

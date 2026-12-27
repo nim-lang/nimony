@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can a call that never ends be repaired without losing what it has found?</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>Can a call that never ends be repaired without losing what it has found?</h1>
+<blockquote>
+<p>Written for: someone who can read Nim and has seen the video, or only its title, but has not read the code of the live reload (assumed, not asked). Left out: how a reload works inside, which is in <code>doc/live_reload.md</code> of the pull request. Time: 3 minutes.</p>
+</blockquote>
+<p><a href="index.ja.html">日本語</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098186573">Video 07</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/07-rescue">Source</a></p>
+<p><strong>Yes. Ctrl-C ends the call, not the program. The variables stay as the call left them, and the repaired proc goes on from there.</strong></p>
+<h2>On one page</h2>
+<figure role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 578" width="520" height="578" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="578" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="530" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="530" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="509" r="11" fill="#0550ae"/>
+<text x="30" y="514" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. The search does not end</text>
+<rect x="96" y="84" width="241.75" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="103" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.0:</text>
+<line x1="80" y1="137" x2="92" y2="137" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="142" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">searching</text>
+<line x1="96" y1="162" x2="504" y2="162" stroke="#d0d7de"/>
+<text x="96" y="188" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Stop it with Ctrl-C</text>
+<rect x="96" y="202" width="60" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="221" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">^C</text>
+<line x1="150" y1="249" x2="91" y2="249" stroke="#9a6700" stroke-width="2"/>
+<line x1="150" y1="230" x2="150" y2="250" stroke="#9a6700" stroke-width="2"/>
+<path d="M82 244 l10 10 m0 -10 l-10 10" stroke="#9a6700" stroke-width="3" fill="none"/>
+<text x="160" y="254" font-size="15" fill="#9a6700" font-weight="700" xml:space="preserve">stopped</text>
+<line x1="80" y1="279" x2="92" y2="279" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="284" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">interrupted</text>
+<line x1="96" y1="304" x2="504" y2="304" stroke="#d0d7de"/>
+<text x="96" y="330" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. Look at what it has found</text>
+<rect x="96" y="344" width="196.6" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="363" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">right - left &lt; 0.001</text>
+<line x1="80" y1="397" x2="92" y2="397" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="402" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">true</text>
+<line x1="96" y1="422" x2="504" y2="422" stroke="#d0d7de"/>
+<text x="96" y="448" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. Repair it and go on</text>
+<rect x="96" y="462" width="286.9" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="481" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.000001:</text>
+<line x1="150" y1="509" x2="47" y2="509" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="490" x2="150" y2="510" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 504 L40 509 L48 514 Z" fill="#1a7f37"/>
+<text x="160" y="514" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="539" x2="92" y2="539" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="544" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">44721</text>
+</svg>
+<figcaption>The steps from top to bottom, beside two lanes that never break: the code in use and the data</figcaption></figure>
+<p>The left lane is the code: the number is the step in which a proc or a type was last declared. The right lane is the data. Both belong to one process, which runs from top to bottom.</p>
+<table>
+<thead>
+<tr>
+<th>What changes</th>
+<th>What stays</th>
+<th>Why it can stay</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>search</code>: the condition of its loop; it also no longer prints or counts its steps</td>
+<td><code>left</code> and <code>right</code>: the interval that was reached</td>
+<td>They are variables of the REPL, not of the call that was stopped</td>
+</tr>
+</tbody></table>
+<h2>Step by step</h2>
+<h3>1. The search does not end</h3>
+<pre><code>nim&gt; import std/syncio
+nim&gt; var left = 0.0
+nim&gt; var right = 1000.0
+nim&gt; var steps = 0
+nim&gt; proc search() =
+...&gt;   echo &quot;searching for the square root of 2000&quot;
+...&gt;   flushFile stdout
+...&gt;   while right - left &gt; 0.0:
+...&gt;     let mid = (left + right) / 2.0
+...&gt;     if mid * mid &lt; 2000.0: left = mid
+...&gt;     else: right = mid
+...&gt;     steps += 1
+...&gt;
+nim&gt; search()
+&gt; searching
+</code></pre>
+<h3>2. Stop it with Ctrl-C</h3>
+<pre><code>^C
+&gt; interrupted
+</code></pre>
+<h3>3. Look at what it has found</h3>
+<pre><code>nim&gt; right - left &lt; 0.001
+&gt; true
+</code></pre>
+<h3>4. Repair it and go on</h3>
+<pre><code>nim&gt; proc search() =
+...&gt;   while right - left &gt; 0.000001:
+...&gt;     let mid = (left + right) / 2.0
+...&gt;     if mid * mid &lt; 2000.0: left = mid
+...&gt;     else: right = mid
+...&gt;
+nim&gt; search()
+nim&gt; int(left * 1000.0)
+&gt; 44721
+</code></pre>
+<h2>Why it goes on</h2>
+<p>The search halves an interval. In the end <code>left</code> and <code>right</code> are two neighbouring numbers with nothing between them, so their difference never becomes 0. The new condition is content with less than a millionth.</p>
+<h2>Where it ends</h2>
+<ul>
+<li>What the stopped call had in local variables of its own is gone.</li>
+<li>You cannot choose where the call stops, and a value that is being assigned at that moment can be lost. So look at the variables before you go on. If no safe place to stop is found within two seconds, another Ctrl-C ends the program.</li>
+<li>The REPL is not part of the pull request. It is in the branch <code>live-examples</code>.</li>
+</ul>
+<p>Numbers such as 05 or 16 are other examples: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01 to 14</a>, <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15 to 22</a>.</p>
+<h2>Check yourself</h2>
+<ol>
+<li>Why does the first <code>search</code> never end?</li>
+</ol>
+<details><summary>Answer</summary>Between two neighbouring floating-point numbers there is no other. The difference stays above 0.</details><ol start="2">
+<li><code>left</code> and <code>right</code> are local variables of <code>search</code> instead. What is left after Ctrl-C?</li>
+</ol>
+<details><summary>Answer</summary>Nothing. The second search would start from the beginning.</details><ol start="3">
+<li>How much is left to do for the repaired search?</li>
+</ol>
+<details><summary>Answer</summary>Next to nothing. The interval is already smaller than a thousandth, and probably down to two neighbours.</details><h2>Run it</h2>
+<p>Linux x86-64 or macOS arm64, with Nim, a C compiler, git and curl:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+bin/nifexec repl
+</code></pre>
+<p>Then type what stands after <code>nim&gt;</code> and <code>...&gt;</code> above. An empty line ends a block, <code>^C</code> is Ctrl-C. The REPL itself shows <code>&gt;&gt;&gt;</code> and <code>...</code> there.</p>
+
+
+</main></body>
+</html>

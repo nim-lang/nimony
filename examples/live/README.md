@@ -60,6 +60,10 @@ Then what it is good for:
 | `13-toolmaker` | a program that adds what it cannot do yet, and reloads itself |
 | `14-moving` | move data to a new type when a reload alone cannot |
 
+In each directory `explained/` has one page about the example, with a figure and what the program printed
+in the video, in [English](01-clock/explained/README.md) and [Japanese](01-clock/explained/README.ja.md).
+`explained/dist/` has the same as HTML files that need nothing else.
+
 In each directory `session.txt` says what to expect. `step2 1` is a reload that ends with exit
 code 1, a line with `>` is how a line of the program starts, a line without it is part of what the
 reload answers. For the two REPL examples, type what follows `nim>` and `...>`; `^C` is Ctrl-C.

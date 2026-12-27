@@ -1,0 +1,12 @@
+{
+ "labels": [
+  "1. It counts",
+  "tick 18",
+  "2. Show it as a clock",
+  "echo \"clock \", hands()",
+  "applied",
+  "clock 0:19",
+  "code",
+  "data"
+ ]
+}

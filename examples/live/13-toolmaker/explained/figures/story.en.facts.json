@@ -1,0 +1,18 @@
+{
+ "labels": [
+  "1. It can only add",
+  "of '+': $(a + b)",
+  "2 + 3 = 5 (answer 1)",
+  "2. It writes the line for *",
+  "of '*': $(a * b)",
+  "applied",
+  "6 * 7 = 42 (answer 2)",
+  "3. The same for minus",
+  "of '-': $(a - b)",
+  "9 - 4 = 5 (answer 3)",
+  "4. Now it knows both",
+  "5 * 5 = 25 (answer 4)",
+  "code",
+  "data"
+ ]
+}

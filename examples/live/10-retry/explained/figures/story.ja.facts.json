@@ -1,0 +1,12 @@
+{
+ "labels": [
+  "1. 4 件のうち 1 件が待つ",
+  "total 12, waiting 1",
+  "2. 「a dozen」を教える",
+  "if job.startsWith(\"a dozen \"): return 12",
+  "適用",
+  "total 24, waiting 0",
+  "コード",
+  "データ"
+ ]
+}

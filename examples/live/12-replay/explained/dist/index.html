@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When a rule changes, do the old decisions change with it?</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>When a rule changes, do the old decisions change with it?</h1>
+<blockquote>
+<p>Written for: someone who can read Nim and has seen the video, or only its title, but has not read the code of the live reload (assumed, not asked). Left out: how a reload works inside, which is in <code>doc/live_reload.md</code> of the pull request. Time: 3 minutes.</p>
+</blockquote>
+<p><a href="index.ja.html">日本語</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">Video 12</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/12-replay">Source</a></p>
+<p><strong>No. Stored data does not know which code made it. So each case keeps the number of its rules, and the program asks the outdated ones again.</strong></p>
+<h2>On one page</h2>
+<figure role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 304" width="520" height="304" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="304" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="256" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="256" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="213" r="11" fill="#0550ae"/>
+<text x="30" y="218" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 40 cases, decided by rules 1</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">40 cases, rules 1</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Below 100, as rules 2</text>
+<rect x="96" y="166" width="250.78" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">age &gt;= 18 and amount &lt; 100</text>
+<line x1="150" y1="213" x2="47" y2="213" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 208 L40 213 L48 218 Z" fill="#1a7f37"/>
+<text x="160" y="218" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">age 30, amount 100: true -&gt; false</text>
+<line x1="80" y1="265" x2="92" y2="265" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="270" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">40 cases, rules 2</text>
+</svg>
+<figcaption>The steps from top to bottom, beside two lanes that never break: the code in use and the data</figcaption></figure>
+<p>The left lane is the code: the number is the step whose code new calls reach. The right lane is the data. Both belong to one process, which runs from top to bottom.</p>
+<table>
+<thead>
+<tr>
+<th>What changes</th>
+<th>What stays</th>
+<th>Why it can stay</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>rules</code> and <code>allowed</code>: exactly 100 is no longer allowed</td>
+<td>The 40 cases, with their old answers</td>
+<td>The value of a <code>const</code> is compiled into the code, so every proc that uses it is replaced</td>
+</tr>
+</tbody></table>
+<h2>Step by step</h2>
+<h3>1. 40 cases, decided by rules 1</h3>
+<p>40 cases were decided by rules 1. Each case remembers which rules decided it.</p>
+<h3>2. Below 100, as rules 2</h3>
+<p>Exactly 100 is no longer allowed. This is rules 2.</p>
+<pre><code class="language-diff">&lt; const rules = 1        # count this up with every change of allowed
+&gt; const rules = 2        # count this up with every change of allowed
+...
+&lt;   age &gt;= 18 and amount &lt;= 100
+&gt;   age &gt;= 18 and amount &lt; 100
+</code></pre>
+<p>Ten at a time are asked again. One of them is decided differently now.</p>
+<pre><code>  8.89 | 40 cases, rules 1
+  8.95 $ nifexec reload nimcache/n/reprju7tb1/reprju7tb1.asm.nif
+         applied in 418.9 ms (build 342.1 ms, link 75.7 ms, program stopped 1.1 ms)
+         changed: step.0.reprju7tb1
+         changed: allowed.0.reprju7tb1
+         changed: decide.0.reprju7tb1
+         changed: review.0.reprju7tb1
+         exit code 0
+  9.29 | rules 2: asked 10 again, 0 changed
+  9.69 | rules 2: asked 10 again, 0 changed
+ 10.09 | age 30, amount 100: true -&gt; false
+</code></pre>
+<pre><code> 10.50 | rules 2: asked 10 again, 0 changed
+ 10.90 | 40 cases, rules 2
+</code></pre>
+<h2>Why it goes on</h2>
+<p><code>review</code> compares the number in each case with <code>rules</code> and asks up to ten outdated cases per round, so that no single round takes long. New cases are decided once none is outdated. Of the cases it prints only those that are decided differently now, and one line of totals per round.</p>
+<h2>Where it ends</h2>
+<ul>
+<li>Somebody has to raise <code>rules</code> with every change of <code>allowed</code>. If it is forgotten, the old answers stay and nothing says so.</li>
+<li>The outputs are from the recording of the video (macOS arm64). Its pauses are longer than in the published source, so that one can follow. The time at <code>$</code> is when the answer came, not when the command was given. Times and counts differ from run to run.</li>
+</ul>
+<p>Numbers such as 05 or 16 are other examples: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01 to 14</a>, <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15 to 22</a>.</p>
+<h2>Check yourself</h2>
+<ol>
+<li>Which of the 40 cases changes, and why only that one?</li>
+</ol>
+<details><summary>Answer</summary>Age 30, amount 100. It is the only case with exactly 100.</details><ol start="2">
+<li>You change <code>allowed</code> and forget <code>rules</code>. What do you see?</li>
+</ol>
+<details><summary>Answer</summary><code>40 cases, rules 1</code>, as before. The old answers stay. New cases would follow the new rule, but this example stops at 40.</details><ol start="3">
+<li>How many rounds does it take to ask all 40 again?</li>
+</ol>
+<details><summary>Answer</summary>Four, ten cases in each.</details><h2>Run it</h2>
+<p>Linux x86-64 or macOS arm64, with Nim, a C compiler, git and curl:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 12-replay
+</code></pre>
+<p>In a second terminal, in the same directory:</p>
+<pre><code>examples/live/try.sh step 12-replay 2
+</code></pre>
+
+
+</main></body>
+</html>

@@ -1,0 +1,12 @@
+{
+ "labels": [
+  "1. One of four jobs waits",
+  "total 12, waiting 1",
+  "2. Teach it the dozen",
+  "if job.startsWith(\"a dozen \"): return 12",
+  "applied",
+  "total 24, waiting 0",
+  "code",
+  "data"
+ ]
+}

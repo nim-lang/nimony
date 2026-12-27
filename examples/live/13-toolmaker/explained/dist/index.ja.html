@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>できないことを、プログラムが自分で足せるか</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>できないことを、プログラムが自分で足せるか</h1>
+<blockquote>
+<p>想定読者: Nim を読めて、動画か題名だけを見た人。live reload のコードは読んでいない (聞いて確かめたのではなく、そう想定した)。省いたもの: 差し替えの内部のしくみ (PR の <code>doc/live_reload.md</code> にある)。目安: 3 分。</p>
+</blockquote>
+<p><a href="index.html">English</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">動画 13</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/13-toolmaker">ソース</a></p>
+<p><strong>足せる。<code>nifexec reload</code> は普通のコマンドなので、自分のソースを直し、自分に向けて実行し、もう一度尋ねればよい。</strong></p>
+<h2>一枚で</h2>
+<figure role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 542" width="520" height="542" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="542" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="494" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="494" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="249" r="11" fill="#0550ae"/>
+<text x="30" y="254" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<circle cx="30" cy="391" r="11" fill="#0550ae"/>
+<text x="30" y="396" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 足し算しかできない</text>
+<rect x="96" y="84" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="103" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '+': $(a + b)</text>
+<line x1="80" y1="137" x2="92" y2="137" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="142" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">2 + 3 = 5 (answer 1)</text>
+<line x1="96" y1="162" x2="504" y2="162" stroke="#d0d7de"/>
+<text x="96" y="188" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 「*」の行を自分で書く</text>
+<rect x="96" y="202" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="221" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '*': $(a * b)</text>
+<line x1="150" y1="249" x2="47" y2="249" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="230" x2="150" y2="250" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 244 L40 249 L48 254 Z" fill="#1a7f37"/>
+<text x="160" y="254" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="279" x2="92" y2="279" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="284" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">6 * 7 = 42 (answer 2)</text>
+<line x1="96" y1="304" x2="504" y2="304" stroke="#d0d7de"/>
+<text x="96" y="330" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 引き算でも同じ</text>
+<rect x="96" y="344" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="363" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '-': $(a - b)</text>
+<line x1="150" y1="391" x2="47" y2="391" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="372" x2="150" y2="392" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 386 L40 391 L48 396 Z" fill="#1a7f37"/>
+<text x="160" y="396" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="421" x2="92" y2="421" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="426" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">9 - 4 = 5 (answer 3)</text>
+<line x1="96" y1="446" x2="504" y2="446" stroke="#d0d7de"/>
+<text x="96" y="472" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. もう両方できる</text>
+<line x1="80" y1="503" x2="92" y2="503" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="508" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">5 * 5 = 25 (answer 4)</text>
+</svg>
+<figcaption>上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)</figcaption></figure>
+<p>左の帯はコードで、数字は「これから呼ぶと、どの段のコードに届くか」。右の帯はデータ。どちらも、上から下まで動き続ける 1 つのプロセスのもの。</p>
+<table>
+<thead>
+<tr>
+<th>変わるもの</th>
+<th>残るもの</th>
+<th>なぜ残せるか</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>solve</code>。1 回に演算子が 1 つ増える</td>
+<td><code>answers</code> と、途中の <code>ask</code> の呼び出し</td>
+<td><code>learn</code> と <code>ask</code> は古いコードのまま終わるが、次に呼ぶ <code>solve</code> は新しい版に届く</td>
+</tr>
+</tbody></table>
+<h2>順に見る</h2>
+<h3>1. 足し算しかできない</h3>
+<pre><code>  0.00 | 2 + 3 = 5 (answer 1)
+</code></pre>
+<h3>2. 「*」の行を自分で書く</h3>
+<p>足りない行を書き、自分を差し替えるところ:</p>
+<pre><code class="language-nim">    let source = readFile(paramStr(2))
+    writeFile paramStr(2), source.replace(place, &quot;  of &#39;&quot; &amp; op &amp; &quot;&#39;: $(a &quot; &amp; op &amp; &quot; b)\n&quot; &amp; place)
+    let (said, code) = execCmdEx(quoteShell(paramStr(1)) &amp; &quot; reload &quot; &amp;
+                                 quoteShell(paramStr(0).changeFileExt(&quot;asm.nif&quot;)))
+    echo said.splitLines[0]
+    result = code == 0
+</code></pre>
+<pre><code>  2.50 | 6 * 7: I cannot do that yet
+  5.51 | applied in 484.6 ms (build 357.3 ms, link 124.4 ms, program stopped 2.9 ms)
+  7.02 | 6 * 7 = 42 (answer 2)
+</code></pre>
+<h3>3. 引き算でも同じ</h3>
+<pre><code>  9.52 | 9 - 4: I cannot do that yet
+ 12.63 | applied in 584.9 ms (build 343.8 ms, link 238.7 ms, program stopped 2.4 ms)
+ 14.13 | 9 - 4 = 5 (answer 3)
+</code></pre>
+<h3>4. もう両方できる</h3>
+<pre><code> 16.63 | 5 * 5 = 25 (answer 4)
+ 19.14 | answers: 5 42 5 25
+</code></pre>
+<h2>なぜ続けられるか</h2>
+<p>プログラムが自分で始めたコマンドを待っている間に、そのコードが替わる。書き足す行はプログラムに決め打ちしてあり、人やモデルが書く分の代わりである。</p>
+<h2>どこまでできるか</h2>
+<ul>
+<li>書いた行は、すぐにそのプログラムの中で動く。モデルに書かせるなら、先に確かめること。</li>
+<li>差し替えに失敗すると <code>learn</code> は <code>false</code> を返し、答えは空のままになる。</li>
+<li>出力は動画の収録そのもの (macOS arm64)。目で追えるように、公開しているソースより間隔を長くしてある。時間や回数は、動かすたびに変わる。</li>
+</ul>
+<p>05 や 16 のような番号は、ほかの例を指す: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01〜14</a>、<a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15〜22</a>。</p>
+<h2>理解度チェック</h2>
+<ol>
+<li><code>6 * 7 = 42</code> を表示するのは、どの版の <code>ask</code> か。</li>
+</ol>
+<details><summary>答え</summary>問いを受けたときの版。まだ途中で、新しく呼ばれたのは <code>solve</code> だけ。</details><ol start="2">
+<li><code>5 * 5</code> で差し替えが要らないのはなぜか。</li>
+</ol>
+<details><summary>答え</summary>「*」の行は、2 つめの問いのときに足してあるから。</details><ol start="3">
+<li>プログラムが終わったあと、書き足した行はどこにあるか。</li>
+</ol>
+<details><summary>答え</summary>ソースのファイルにある。メモリーにあった答えは消える。</details><h2>動かしてみる</h2>
+<p>Linux x86-64 か macOS arm64 で、Nim・C コンパイラ・git・curl を使う:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 13-toolmaker
+</code></pre>
+<p>自分で自分を差し替えるので、ほかに打つものは無い。</p>
+
+
+</main></body>
+</html>

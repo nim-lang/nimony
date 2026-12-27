@@ -1,0 +1,12 @@
+{
+ "labels": [
+  "1. Ada がログインして尋ねる",
+  "hello Ada",
+  "2. 答えを変える",
+  "\", welcome to version 2\"",
+  "適用",
+  "hello Ada, welcome to version 2",
+  "コード",
+  "データ"
+ ]
+}

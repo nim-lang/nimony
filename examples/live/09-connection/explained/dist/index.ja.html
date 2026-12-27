@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サーバーを替えると、つながっているクライアントは気づくか</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>サーバーを替えると、つながっているクライアントは気づくか</h1>
+<blockquote>
+<p>想定読者: Nim を読めて、動画か題名だけを見た人。live reload のコードは読んでいない (聞いて確かめたのではなく、そう想定した)。省いたもの: 差し替えの内部のしくみ (PR の <code>doc/live_reload.md</code> にある)。目安: 3 分。</p>
+</blockquote>
+<p><a href="index.html">English</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">動画 09</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/09-connection">ソース</a></p>
+<p><strong>返ってくる答えは新しくなるが、接続は同じまま。つなぎ直しもログインし直しもいらない。</strong></p>
+<h2>一枚で</h2>
+<figure role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 282" width="520" height="282" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="282" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="234" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="234" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="213" r="11" fill="#0550ae"/>
+<text x="30" y="218" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. Ada がログインして尋ねる</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">hello Ada</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 答えを変える</text>
+<rect x="96" y="166" width="232.72" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">", welcome to version 2"</text>
+<line x1="150" y1="213" x2="47" y2="213" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 208 L40 213 L48 218 Z" fill="#1a7f37"/>
+<text x="160" y="218" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">hello Ada, welcome to version 2</text>
+</svg>
+<figcaption>上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)</figcaption></figure>
+<p>左の帯はコードで、数字は「これから呼ぶと、どの段のコードに届くか」。右の帯はデータ。どちらも、上から下まで動き続ける 1 つのプロセスのもの。</p>
+<table>
+<thead>
+<tr>
+<th>変わるもの</th>
+<th>残るもの</th>
+<th>なぜ残せるか</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>answer</code></td>
+<td>接続と、ログインした人の名前 <code>name</code></td>
+<td><code>serve</code> は待っているので古いまま。ただし <code>answer</code> を呼ぶので、その呼び出しは最新の版に届く</td>
+</tr>
+</tbody></table>
+<h2>順に見る</h2>
+<h3>1. Ada がログインして尋ねる</h3>
+<p>クライアントが Ada としてログインし、1 本の接続で何度も尋ねている。</p>
+<h3>2. 答えを変える</h3>
+<p>サーバーの答えを変える。</p>
+<pre><code class="language-diff">&lt;   result = &quot;hello &quot; &amp; name
+&gt;   result = &quot;hello &quot; &amp; name &amp; &quot;, welcome to version 2&quot;
+</code></pre>
+<p>接続は同じまま、Ada も覚えている。ログインし直していない。</p>
+<pre><code>  9.58 | hello Ada
+  9.81 $ nifexec reload nimcache/n/conm5rge41/conm5rge41.asm.nif
+         applied in 780.3 ms (build 467.7 ms, link 304.7 ms, program stopped 8.0 ms)
+         changed: answer.0.conm5rge41
+         exit code 0
+ 10.09 | hello Ada, welcome to version 2
+ 10.59 | hello Ada, welcome to version 2
+</code></pre>
+<h2>なぜ続けられるか</h2>
+<p>04 で見たとおり、待っている呼び出しは版が変わらない。そこで、待つ部分は小さくし、残りは普通の手続きを呼ぶ。ソケットはプロセスのもので、プロセスは同じままなので、閉じない。</p>
+<h2>どこまでできるか</h2>
+<ul>
+<li><code>serve</code> 自体は、この接続が続く限り古い版のまま。</li>
+<li><code>answer</code> の引数と戻り値の型は変えないこと。変えても差し替えは通るが、古い <code>serve</code> は古い <code>answer</code> を呼び続ける。</li>
+<li>例を短くするため、ここではクライアントとサーバーが 1 つのプロセスにある。16 では 2 つに分かれる。</li>
+<li>出力は動画の収録そのもの (macOS arm64)。目で追えるように、公開しているソースより間隔を長くしてある。<code>$</code> の行の時刻は、打った時でなく、答えが出た時。時間や回数は、動かすたびに変わる。</li>
+</ul>
+<p>05 や 16 のような番号は、ほかの例を指す: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01〜14</a>、<a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15〜22</a>。</p>
+<h2>理解度チェック</h2>
+<ol>
+<li>サーバーが Ada を覚えているのはなぜか。</li>
+</ol>
+<details><summary>答え</summary>名前は大域変数にあり、差し替えはそれに触らないから。</details><ol start="2">
+<li>代わりに <code>serve</code> のループを変えたら、この接続にはいつ効くか。</li>
+</ol>
+<details><summary>答え</summary>効かない。古い版で待っていて、そのまま終わる。新しい版で走るのは差し替えのあとに始めた <code>serve</code> だけで、この例では 1 つしか始めない。</details><ol start="3">
+<li><code>answer</code> に引数を 1 つ足したら、古い <code>serve</code> は何を呼ぶか。</li>
+</ol>
+<details><summary>答え</summary>古い <code>answer</code>。引数の型の並びが違うので、別の手続きとして扱われる。</details><h2>動かしてみる</h2>
+<p>Linux x86-64 か macOS arm64 で、Nim・C コンパイラ・git・curl を使う:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 09-connection
+</code></pre>
+<p>2 つ目の端末で、同じフォルダから:</p>
+<pre><code>examples/live/try.sh step 09-connection 2
+</code></pre>
+
+
+</main></body>
+</html>

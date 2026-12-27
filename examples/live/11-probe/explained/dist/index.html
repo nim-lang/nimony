@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can you look into a program that must not be restarted?</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>Can you look into a program that must not be restarted?</h1>
+<blockquote>
+<p>Written for: someone who can read Nim and has seen the video, or only its title, but has not read the code of the live reload (assumed, not asked). Left out: how a reload works inside, which is in <code>doc/live_reload.md</code> of the pull request. Time: 3 minutes.</p>
+</blockquote>
+<p><a href="index.ja.html">日本語</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">Video 11</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/11-probe">Source</a></p>
+<p><strong>Yes. One reload puts a probe in, the next one takes it out. The program does not stop counting in between.</strong></p>
+<h2>On one page</h2>
+<figure role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 396" width="520" height="396" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="396" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="348" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="348" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="213" r="11" fill="#0550ae"/>
+<text x="30" y="218" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<circle cx="30" cy="327" r="11" fill="#0550ae"/>
+<text x="30" y="332" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. Some requests are slow</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">served 38</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Put a probe in</text>
+<rect x="96" y="166" width="304.96" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">if result &gt; 50 and slow.len &lt; 3:</text>
+<line x1="150" y1="213" x2="47" y2="213" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 208 L40 213 L48 218 Z" fill="#1a7f37"/>
+<text x="160" y="218" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">slow ones, modulo 7: 3 3 3</text>
+<line x1="96" y1="268" x2="504" y2="268" stroke="#d0d7de"/>
+<text x="96" y="294" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. Take it out again</text>
+<line x1="150" y1="327" x2="47" y2="327" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 322 L40 327 L48 332 Z" fill="#1a7f37"/>
+<text x="160" y="332" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="357" x2="92" y2="357" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="362" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">served 88</text>
+</svg>
+<figcaption>The steps from top to bottom, beside two lanes that never break: the code in use and the data</figcaption></figure>
+<p>The left lane is the code: the number is the step whose code new calls reach. The right lane is the data. Both belong to one process, which runs from top to bottom.</p>
+<table>
+<thead>
+<tr>
+<th>What changes</th>
+<th>What stays</th>
+<th>Why it can stay</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>handle</code>, and for a while the global <code>slow</code></td>
+<td><code>requests</code>, and the state you want to look into</td>
+<td>New code may bring new globals. They start zeroed, or at a constant initial value</td>
+</tr>
+</tbody></table>
+<h2>Step by step</h2>
+<h3>1. Some requests are slow</h3>
+<p>Suppose some requests are slow, but only in the program that has run for days.</p>
+<h3>2. Put a probe in</h3>
+<p>Put a probe into it.</p>
+<pre><code class="language-diff">&gt; var slow: seq[int] = @[]
+...
+&gt;   if result &gt; 50 and slow.len &lt; 3:
+&gt;     slow.add request mod 7
+&gt;     if slow.len == 3: echo &quot;slow ones, modulo 7: &quot;, slow[0], &quot; &quot;, slow[1], &quot; &quot;, slow[2]
+</code></pre>
+<p>It collects the slow ones: every time the number is 3 modulo 7.</p>
+<pre><code>  9.39 | served 38
+  9.45 $ nifexec reload nimcache/n/probc0a6t1/probc0a6t1.asm.nif
+         applied in 432.6 ms (build 377.1 ms, link 54.0 ms, program stopped 1.5 ms)
+         changed: `ini.0.probc0a6t1
+         changed: handle.0.probc0a6t1
+         note: new global variable `slow.0.probc0a6t1` starts zeroed: it has no constant initial value, and module-level code does not run again
+         note: module-level code of `probc0a6t1` is not what this program ran when it started, and does not run again
+         exit code 0
+  9.64 | served 39
+  9.89 | served 40
+</code></pre>
+<pre><code> 14.45 | served 58
+ 14.71 | slow ones, modulo 7: 3 3 3
+</code></pre>
+<h3>3. Take it out again</h3>
+<p>Take the probe out again.</p>
+<pre><code class="language-diff">&lt; var slow: seq[int] = @[]
+...
+&lt;   if result &gt; 50 and slow.len &lt; 3:
+&lt;     slow.add request mod 7
+&lt;     if slow.len == 3: echo &quot;slow ones, modulo 7: &quot;, slow[0], &quot; &quot;, slow[1], &quot; &quot;, slow[2]
+</code></pre>
+<p>The count goes on. Nothing was restarted.</p>
+<pre><code> 21.84 | served 87
+ 22.01 $ nifexec reload nimcache/n/probc0a6t1/probc0a6t1.asm.nif
+         applied in 535.1 ms (build 469.6 ms, link 64.1 ms, program stopped 1.4 ms)
+         changed: `ini.0.probc0a6t1
+         changed: handle.0.probc0a6t1
+         exit code 0
+ 22.10 | served 88
+ 22.35 | served 89
+</code></pre>
+<h2>Why it goes on</h2>
+<p>The probe keeps the numbers of three slow requests, modulo 7, and prints them once. All are 3, so the slow requests are not random. The program that shows the problem is the one that is measured, in the state it is in.</p>
+<h2>Where it ends</h2>
+<ul>
+<li>The probe is code like any other: a mistake in it is a mistake in the running program.</li>
+<li><code>slow</code> stays in memory after step 3. The same probe put in again finds it full and prints nothing; give the global a new name then.</li>
+<li>The outputs are from the recording of the video (macOS arm64). Its pauses are longer than in the published source, so that one can follow. The time at <code>$</code> is when the answer came, not when the command was given. Times and counts differ from run to run.</li>
+</ul>
+<p>Numbers such as 05 or 16 are other examples: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01 to 14</a>, <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15 to 22</a>.</p>
+<h2>Check yourself</h2>
+<ol>
+<li><code>slow</code> is declared as <code>@[]</code>, but module-level code does not run again. Why does it work?</li>
+</ol>
+<details><summary>Answer</summary>A new global starts zeroed, and a zeroed <code>seq</code> is an empty one. <code>reload</code> says so in a note.</details><ol start="2">
+<li>What does <code>slow.len &lt; 3</code> do for the running program?</li>
+</ol>
+<details><summary>Answer</summary>The probe collects three numbers and then costs only a comparison.</details><ol start="3">
+<li>Would a restart with the probe in it have found the same?</li>
+</ol>
+<details><summary>Answer</summary>Perhaps not. The point is a problem that shows only in the state this program has reached.</details><h2>Run it</h2>
+<p>Linux x86-64 or macOS arm64, with Nim, a C compiler, git and curl:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 11-probe
+</code></pre>
+<p>In a second terminal, in the same directory:</p>
+<pre><code>examples/live/try.sh step 11-probe 2
+examples/live/try.sh step 11-probe 3
+</code></pre>
+
+
+</main></body>
+</html>

@@ -1,0 +1,16 @@
+{
+ "labels": [
+  "1. 2 本の草が育つ",
+  "fern 28, rose 82",
+  "2. 高さの前に色を足す",
+  "color: Color",
+  "適用",
+  "fern green 29, rose green 85",
+  "3. 実を足し、順番も変える",
+  "fruits: int",
+  "fern red 68 with 1 fruits, rose red 202 with",
+  "  1 fruits",
+  "コード",
+  "データ"
+ ]
+}

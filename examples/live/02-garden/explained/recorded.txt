@@ -1,0 +1,109 @@
+# Video 02, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | fern 2, rose 4
+  0.35 | fern 3, rose 7
+  0.71 | fern 4, rose 10
+  1.06 | fern 5, rose 13
+  1.42 | fern 6, rose 16
+  1.77 | fern 7, rose 19
+  2.12 | fern 8, rose 22
+  2.48 | fern 9, rose 25
+  2.83 | fern 10, rose 28
+  3.19 | fern 11, rose 31
+  3.54 | fern 12, rose 34
+  3.90 | fern 13, rose 37
+  4.25 | fern 14, rose 40
+  4.60 | fern 15, rose 43
+  4.96 | fern 16, rose 46
+  5.31 | fern 17, rose 49
+  5.67 | fern 18, rose 52
+  6.03 | fern 19, rose 55
+  6.38 | fern 20, rose 58
+  6.73 | fern 21, rose 61
+  7.08 | fern 22, rose 64
+  7.43 | fern 23, rose 67
+  7.79 | fern 24, rose 70
+  8.14 | fern 25, rose 73
+  8.49 | fern 26, rose 76
+  8.84 | fern 27, rose 79
+  9.02   the changed source is saved
+  9.19 | fern 28, rose 82
+  9.84 | fern green 29, rose green 85
+  9.84 $ nifexec reload nimcache/n/garry91ny1/garry91ny1.asm.nif
+         applied in 814.7 ms (build 278.3 ms, link 111.1 ms, program stopped 425.2 ms)
+         changed: day.0.garry91ny1
+         changed: grow.0.garry91ny1
+         changed: draw.0.garry91ny1
+         note: proc `draw.0.garry91ny1` changed its signature: code that is already running keeps calling the old one
+         note: global variable `fern.0.garry91ny1` has a new layout and keeps its value; new: `color.0`
+         note: global variable `rose.0.garry91ny1` has a new layout and keeps its value; new: `color.0`
+         exit code 0
+ 10.20 | fern yellow 30, rose green 88
+ 10.55 | fern yellow 31, rose green 91
+ 10.90 | fern yellow 32, rose green 94
+ 11.26 | fern yellow 33, rose green 97
+ 11.61 | fern yellow 34, rose yellow 100
+ 11.97 | fern yellow 35, rose yellow 103
+ 12.32 | fern yellow 36, rose yellow 106
+ 12.68 | fern yellow 37, rose yellow 109
+ 13.03 | fern yellow 38, rose yellow 112
+ 13.38 | fern yellow 39, rose yellow 115
+ 13.73 | fern red 40, rose yellow 118
+ 14.09 | fern red 41, rose yellow 121
+ 14.44 | fern red 42, rose yellow 124
+ 14.80 | fern red 43, rose yellow 127
+ 15.15 | fern red 44, rose red 130
+ 15.51 | fern red 45, rose red 133
+ 15.86 | fern red 46, rose red 136
+ 16.22 | fern red 47, rose red 139
+ 16.57 | fern red 48, rose red 142
+ 16.93 | fern red 49, rose red 145
+ 17.28 | fern red 50, rose red 148
+ 17.63 | fern red 51, rose red 151
+ 17.99 | fern red 52, rose red 154
+ 18.34 | fern red 53, rose red 157
+ 18.69 | fern red 54, rose red 160
+ 19.05 | fern red 55, rose red 163
+ 19.40 | fern red 56, rose red 166
+ 19.75 | fern red 57, rose red 169
+ 20.11 | fern red 58, rose red 172
+ 20.46 | fern red 59, rose red 175
+ 20.82 | fern red 60, rose red 178
+ 21.17 | fern red 61, rose red 181
+ 21.52 | fern red 62, rose red 184
+ 21.88 | fern red 63, rose red 187
+ 22.24 | fern red 64, rose red 190
+ 22.59 | fern red 65, rose red 193
+ 22.85   the changed source is saved
+ 22.95 | fern red 66, rose red 196
+ 23.30 | fern red 67, rose red 199
+ 23.64 $ nifexec reload nimcache/n/garry91ny1/garry91ny1.asm.nif
+         applied in 774.6 ms (build 385.1 ms, link 57.2 ms, program stopped 332.0 ms)
+         changed: day.0.garry91ny1
+         changed: grow.0.garry91ny1
+         changed: draw.0.garry91ny1
+         note: proc `draw.0.garry91ny1` changed its signature: code that is already running keeps calling the old one
+         note: global variable `fern.0.garry91ny1` has a new layout and keeps its value; new: `fruits.0`
+         note: global variable `rose.0.garry91ny1` has a new layout and keeps its value; new: `fruits.0`
+         exit code 0
+ 23.66 | fern red 68 with 1 fruits, rose red 202 with 1 fruits
+ 24.01 | fern red 69 with 2 fruits, rose red 205 with 2 fruits
+ 24.36 | fern red 70 with 3 fruits, rose red 208 with 3 fruits
+ 24.71 | fern red 71 with 4 fruits, rose red 211 with 4 fruits
+ 25.07 | fern red 72 with 5 fruits, rose red 214 with 5 fruits
+ 25.43 | fern red 73 with 6 fruits, rose red 217 with 6 fruits
+ 25.79 | fern red 74 with 7 fruits, rose red 220 with 7 fruits
+ 26.14 | fern red 75 with 8 fruits, rose red 223 with 8 fruits
+ 26.49 | fern red 76 with 9 fruits, rose red 226 with 9 fruits
+ 26.85 | fern red 77 with 10 fruits, rose red 229 with 10 fruits
+ 27.20 | fern red 78 with 11 fruits, rose red 232 with 11 fruits
+ 27.56 | fern red 79 with 12 fruits, rose red 235 with 12 fruits
+ 27.91 | fern red 80 with 13 fruits, rose red 238 with 13 fruits
+ 28.27 | fern red 81 with 14 fruits, rose red 241 with 14 fruits
+ 28.62 | fern red 82 with 15 fruits, rose red 244 with 15 fruits
+ 28.98 | fern red 83 with 16 fruits, rose red 247 with 16 fruits
+ 29.33 | fern red 84 with 17 fruits, rose red 250 with 17 fruits
+ 29.69 | fern red 85 with 18 fruits, rose red 253 with 18 fruits
+ 30.04 | fern red 86 with 19 fruits, rose red 256 with 19 fruits
+ 30.40 | fern red 87 with 20 fruits, rose red 259 with 20 fruits

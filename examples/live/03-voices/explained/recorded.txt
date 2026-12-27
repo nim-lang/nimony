@@ -1,0 +1,88 @@
+# Video 03, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | alto sings verse 0, bass verse 0
+  0.41 | alto sings verse 1, bass verse 0
+  0.81 | alto sings verse 1, bass verse 0
+  1.22 | alto sings verse 1, bass verse 0
+  1.62 | alto sings verse 1, bass verse 0
+  2.02 | alto sings verse 1, bass verse 0
+  2.42 | alto sings verse 1, bass verse 0
+  2.83 | alto sings verse 1, bass verse 0
+  3.23 | alto sings verse 1, bass verse 0
+  3.63 | alto sings verse 1, bass verse 0
+  4.04 | alto sings verse 1, bass verse 0
+  4.44 | alto sings verse 1, bass verse 0
+  4.84 | alto sings verse 1, bass verse 0
+  5.25 | alto sings verse 1, bass verse 0
+  5.65 | alto sings verse 1, bass verse 0
+  6.05 | alto sings verse 1, bass verse 0
+  6.46 | alto sings verse 1, bass verse 0
+  6.86 | alto sings verse 1, bass verse 0
+  7.26 | alto sings verse 1, bass verse 0
+  7.67 | alto sings verse 1, bass verse 0
+  8.02   the changed source is saved
+  8.07 | alto sings verse 1, bass verse 0
+  8.39 $ nifexec reload nimcache/n/voi6xh7ss1/voi6xh7ss1.asm.nif
+         applied in 360.1 ms (build 313.5 ms, link 45.0 ms, program stopped 1.5 ms)
+         changed: main.0.voi6xh7ss1
+         soon in effect: `main.0.voi6xh7ss1` goes on in its new version with the next round of its loop
+         exit code 0
+  8.48 | alto sings verse 1, bass verse 0
+  8.88 | alto sings verse 1, bass verse 1
+  9.29 | alto sings verse 1, bass verse 1
+  9.69 | alto sings verse 1, bass verse 1
+ 10.10 | alto sings verse 1, bass verse 1
+ 10.50 | alto sings verse 1, bass verse 1
+ 10.90 | alto sings verse 1, bass verse 1
+ 11.31 | alto sings verse 1, bass verse 1
+ 11.71 | alto sings verse 1, bass verse 1
+ 12.12 | alto sings verse 1, bass verse 1
+ 12.52 | alto sings verse 1, bass verse 1
+ 12.93 | alto sings verse 1, bass verse 1
+ 13.33 | alto sings verse 1, bass verse 1
+ 13.73 | alto sings verse 1, bass verse 1
+ 14.14 | alto sings verse 1, bass verse 1
+ 14.54 | alto sings verse 1, bass verse 1
+ 14.95 | alto sings verse 1, bass verse 1
+ 15.35 | alto sings verse 1, bass verse 1
+ 15.39   the changed source is saved
+ 15.70 $ nifexec reload nimcache/n/voi6xh7ss1/voi6xh7ss1.asm.nif
+         applied in 296.5 ms (build 240.0 ms, link 54.7 ms, program stopped 1.7 ms)
+         changed: singAlto.0.voi6xh7ss1
+         soon in effect: `singAlto.0.voi6xh7ss1` goes on in its new version with the next round of its loop
+         exit code 0
+ 15.75 | alto sings verse 2, bass verse 1
+ 16.15 | alto sings verse 2, bass verse 1
+ 16.56 | alto sings verse 2, bass verse 1
+ 16.96 | alto sings verse 2, bass verse 1
+ 17.36 | alto sings verse 2, bass verse 1
+ 17.77 | alto sings verse 2, bass verse 1
+ 18.17 | alto sings verse 2, bass verse 1
+ 18.58 | alto sings verse 2, bass verse 1
+ 18.98 | alto sings verse 2, bass verse 1
+ 19.38 | alto sings verse 2, bass verse 1
+ 19.78 | alto sings verse 2, bass verse 1
+ 20.19 | alto sings verse 2, bass verse 1
+ 20.59 | alto sings verse 2, bass verse 1
+ 21.00 | alto sings verse 2, bass verse 1
+ 21.40 | alto sings verse 2, bass verse 1
+ 21.81 | alto sings verse 2, bass verse 1
+ 22.22 | alto sings verse 2, bass verse 1
+ 22.62 | alto sings verse 2, bass verse 1
+ 22.71   the changed source is saved
+ 23.03 | alto sings verse 2, bass verse 1
+ 23.05 $ nifexec reload nimcache/n/voi6xh7ss1/voi6xh7ss1.asm.nif
+         applied in 325.1 ms (build 265.5 ms, link 58.3 ms, program stopped 1.4 ms)
+         changed: singBass.0.voi6xh7ss1
+         soon in effect: `singBass.0.voi6xh7ss1` goes on in its new version with the next round of its loop
+         exit code 0
+ 23.43 | alto sings verse 2, bass verse 2
+ 23.84 | alto sings verse 2, bass verse 2
+ 24.24 | alto sings verse 2, bass verse 2
+ 24.65 | alto sings verse 2, bass verse 2
+ 25.05 | alto sings verse 2, bass verse 2
+ 25.45 | alto sings verse 2, bass verse 2
+ 25.85 | alto sings verse 2, bass verse 2
+ 26.26 | alto sings verse 2, bass verse 2
+ 26.66 | alto sings verse 2, bass verse 2

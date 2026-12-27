@@ -1,0 +1,18 @@
+{
+ "labels": [
+  "1. 1 本のスレッドが歌う",
+  "alto sings verse 1, bass verse 0",
+  "2. 2 つめの声を足す",
+  "join 2, singBass",
+  "適用",
+  "alto sings verse 1, bass verse 1",
+  "3. アルトだけを変える",
+  "atomicStore(alto, 2)",
+  "alto sings verse 2, bass verse 1",
+  "4. バスだけを変える",
+  "atomicStore(bass, 2)",
+  "alto sings verse 2, bass verse 2",
+  "コード",
+  "データ"
+ ]
+}

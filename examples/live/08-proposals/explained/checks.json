@@ -1,0 +1,36 @@
+{
+ "checks": [
+  {
+   "name": "diff2",
+   "cmd": "diff ../step1.nim ../step2.nim; true",
+   "expect": [
+    "<   x",
+    ">   x - x ^ 3 / 6.0"
+   ]
+  },
+  {
+   "name": "diff3",
+   "cmd": "diff ../step2.nim ../step3.nim; true",
+   "expect": [
+    "<   x - x ^ 3 / 6.0",
+    ">   x - x * x * x / 6.0"
+   ]
+  },
+  {
+   "name": "diff4",
+   "cmd": "diff ../step3.nim ../step4.nim; true",
+   "expect": [
+    "<   x - x * x * x / 6.0",
+    ">   x - x * x * x / 5.0"
+   ]
+  },
+  {
+   "name": "diff5",
+   "cmd": "diff ../step4.nim ../step5.nim; true",
+   "expect": [
+    "<   x - x * x * x / 5.0",
+    ">   let q = x * x"
+   ]
+  }
+ ]
+}

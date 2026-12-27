@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What if the type of values on the heap has to change?</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>What if the type of values on the heap has to change?</h1>
+<blockquote>
+<p>Written for: someone who can read Nim and has seen the video, or only its title, but has not read the code of the live reload (assumed, not asked). Left out: how a reload works inside, which is in <code>doc/live_reload.md</code> of the pull request. Time: 3 minutes.</p>
+</blockquote>
+<p><a href="index.ja.html">日本語</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">Video 14</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/14-moving">Source</a></p>
+<p><strong>Move them. Add a new type next to the old one, convert once, and remove the old type with the next reload.</strong></p>
+<h2>On one page</h2>
+<figure role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 582" width="520" height="582" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="582" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="534" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="534" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="377" r="11" fill="#0550ae"/>
+<text x="30" y="382" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<circle cx="30" cy="513" r="11" fill="#0550ae"/>
+<text x="30" y="518" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. Accounts in euros</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="80" y1="123" x2="92" y2="123" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="128" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Bob 7 euros</text>
+<line x1="96" y1="148" x2="504" y2="148" stroke="#d0d7de"/>
+<text x="96" y="174" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Change the field</text>
+<rect x="96" y="188" width="106.3" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="207" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">cents: int</text>
+<line x1="150" y1="235" x2="91" y2="235" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="216" x2="150" y2="236" stroke="#b42318" stroke-width="2"/>
+<path d="M82 230 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="240" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">refused</text>
+<line x1="80" y1="265" x2="92" y2="265" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="270" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="96" y1="290" x2="504" y2="290" stroke="#d0d7de"/>
+<text x="96" y="316" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. New type, and move</text>
+<rect x="96" y="330" width="133.39" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="349" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">proc move() =</text>
+<line x1="150" y1="377" x2="47" y2="377" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="358" x2="150" y2="378" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 372 L40 377 L48 382 Z" fill="#1a7f37"/>
+<text x="160" y="382" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="407" x2="92" y2="407" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="412" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">moved 2</text>
+<line x1="80" y1="429" x2="92" y2="429" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="434" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+<line x1="96" y1="454" x2="504" y2="454" stroke="#d0d7de"/>
+<text x="96" y="480" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. Remove the old type</text>
+<line x1="150" y1="513" x2="47" y2="513" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 508 L40 513 L48 518 Z" fill="#1a7f37"/>
+<text x="160" y="518" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="543" x2="92" y2="543" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="548" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+</svg>
+<figcaption>The steps from top to bottom, beside two lanes that never break: the code in use and the data</figcaption></figure>
+<p>The left lane is the code: the number is the step whose code new calls reach. The right lane is the data. Both belong to one process, which runs from top to bottom.</p>
+<table>
+<thead>
+<tr>
+<th>What changes</th>
+<th>What stays</th>
+<th>Why it can stay</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Account</code> in euros becomes <code>Purse</code> in cents</td>
+<td>Both accounts and their value</td>
+<td>A new type under a new name is always possible. The conversion is a proc that the compiler checks</td>
+</tr>
+</tbody></table>
+<h2>Step by step</h2>
+<h3>1. Accounts in euros</h3>
+<p>Accounts in a seq, counted in euros. We want cents.</p>
+<h3>2. Change the field</h3>
+<p>Change the field.</p>
+<pre><code class="language-diff">&lt;   euros: int
+&gt;   cents: int
+...
+&lt;   accounts.add Account(name: name, euros: amount)
+&gt;   accounts.add Account(name: name, cents: amount * 100)
+...
+&lt;   for a in accounts: echo a.name, &quot; &quot;, a.euros, &quot; euros&quot;
+&gt;   for a in accounts: echo a.name, &quot; &quot;, a.cents, &quot; cents&quot;
+</code></pre>
+<p>Refused: the values are behind a seq, on the heap. Even directly in a global this change would be refused, as the field <code>euros</code> is gone.</p>
+<pre><code>  8.05 | Bob 7 euros
+  8.39 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         refused: type `Account.0.movg2pf3` changed: field `cents.0` is new, field `euros.0` is gone. There can be values of it on the heap, as global variable `accounts.0.movg2pf3` points to it
+         exit code 3
+  8.56 | Ada 12 euros
+  8.56 | Bob 7 euros
+</code></pre>
+<h3>3. New type, and move</h3>
+<p>So add a new type and a step that moves everything over once.</p>
+<pre><code class="language-diff">&lt;   cents: int
+&gt;   euros: int
+...
+&gt; type Purse = object
+&gt;   name: string
+&gt;   cents: int
+&gt; var purses: seq[Purse] = @[]
+&gt; proc move() =
+&gt;   for a in accounts: purses.add Purse(name: a.name, cents: a.euros * 100)
+&gt;   echo &quot;moved &quot;, accounts.len
+&gt;   accounts.setLen 0
+...
+&lt;   accounts.add Account(name: name, cents: amount * 100)
+&gt;   purses.add Purse(name: name, cents: amount * 100)
+...
+&lt;   for a in accounts: echo a.name, &quot; &quot;, a.cents, &quot; cents&quot;
+&gt;   for p in purses: echo p.name, &quot; &quot;, p.cents, &quot; cents&quot;
+...
+&lt;   if accounts.len == 0:
+&gt;   if accounts.len &gt; 0: move()
+&gt;   if purses.len == 0:
+</code></pre>
+<p>Both accounts were moved: 1200 and 700 cents.</p>
+<pre><code> 20.65 | Bob 7 euros
+ 20.85 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 940.6 ms (build 720.3 ms, link 218.7 ms, program stopped 1.6 ms)
+         changed: `ini.0.movg2pf3
+         changed: open.0.movg2pf3
+         changed: step.0.movg2pf3
+         changed: show.0.movg2pf3
+         note: new global variable `purses.0.movg2pf3` starts zeroed: it has no constant initial value, and module-level code does not run again
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 21.16 | moved 2
+ 21.16 | Ada 1200 cents
+</code></pre>
+<h3>4. Remove the old type</h3>
+<p>The old home is empty. Take it away.</p>
+<pre><code class="language-diff">&lt; type Account = object
+&lt;   name: string
+&lt;   euros: int
+&lt; var accounts: seq[Account] = @[]
+...
+&lt; proc move() =
+&lt;   for a in accounts: purses.add Purse(name: a.name, cents: a.euros * 100)
+&lt;   echo &quot;moved &quot;, accounts.len
+&lt;   accounts.setLen 0
+...
+&lt;   if accounts.len &gt; 0: move()
+</code></pre>
+<p>Done, and the data is still there.</p>
+<pre><code> 31.73 | Bob 700 cents
+ 31.92 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 549.4 ms (build 490.5 ms, link 57.7 ms, program stopped 1.2 ms)
+         changed: step.0.movg2pf3
+         changed: `ini.0.movg2pf3
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 32.23 | Ada 1200 cents
+ 32.23 | Bob 700 cents
+</code></pre>
+<h2>Why it goes on</h2>
+<p>Only the program knows that a euro has 100 cents. So the conversion is not something a tool could guess: <code>move</code> says it. It empties <code>accounts</code>, and <code>step</code> calls it only while there is something in it, so it runs once.</p>
+<h2>Where it ends</h2>
+<ul>
+<li>This takes two globals, and the program has to call <code>move</code> itself. In 15 there is one <code>Slot</code> and the library sees when to convert, but the state has to be in it from the start, and the library is not part of the pull request.</li>
+<li>The REPL (06) carries over fields that keep their name, without a <code>move</code>. Here the name changes: as long as <code>open</code> and <code>show</code> use <code>euros</code>, the REPL refuses the new type. Without them <code>cents</code> would start at 0 and the amount would be gone.</li>
+<li>The outputs are from the recording of the video (macOS arm64). Its pauses are longer than in the published source, so that one can follow. The time at <code>$</code> is when the answer came, not when the command was given. Times and counts differ from run to run.</li>
+</ul>
+<p>Numbers such as 05 or 16 are other examples: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01 to 14</a>, <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15 to 22</a>.</p>
+<h2>Check yourself</h2>
+<ol>
+<li>Step 2 looks like the simplest way. What would go wrong if it were applied?</li>
+</ol>
+<details><summary>Answer</summary><code>cents</code> is where <code>euros</code> was, so the code would read 12 euros as 12 cents. So it is refused.</details><ol start="2">
+<li><code>step</code> runs again and again. Why are the accounts moved only once?</li>
+</ol>
+<details><summary>Answer</summary><code>move</code> empties <code>accounts</code>, and it is called only while that is not empty.</details><ol start="3">
+<li>Could step 4 be loaded right after step 1?</li>
+</ol>
+<details><summary>Answer</summary>It would be applied, but nothing would be moved: <code>purses</code> is empty, so <code>step</code> opens new accounts. Here they happen to show the same amounts, so you would not notice. The old accounts stay in memory, but no code uses them any more.</details><h2>Run it</h2>
+<p>Linux x86-64 or macOS arm64, with Nim, a C compiler, git and curl:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 14-moving
+</code></pre>
+<p>In a second terminal, in the same directory:</p>
+<pre><code>examples/live/try.sh step 14-moving 2
+examples/live/try.sh step 14-moving 3
+examples/live/try.sh step 14-moving 4
+</code></pre>
+
+
+</main></body>
+</html>

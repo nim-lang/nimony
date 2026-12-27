@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 542" width="520" height="542" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="542" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="494" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="494" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="249" r="11" fill="#0550ae"/>
+<text x="30" y="254" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<circle cx="30" cy="391" r="11" fill="#0550ae"/>
+<text x="30" y="396" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 足し算しかできない</text>
+<rect x="96" y="84" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="103" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '+': $(a + b)</text>
+<line x1="80" y1="137" x2="92" y2="137" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="142" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">2 + 3 = 5 (answer 1)</text>
+<line x1="96" y1="162" x2="504" y2="162" stroke="#d0d7de"/>
+<text x="96" y="188" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 「*」の行を自分で書く</text>
+<rect x="96" y="202" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="221" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '*': $(a * b)</text>
+<line x1="150" y1="249" x2="47" y2="249" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="230" x2="150" y2="250" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 244 L40 249 L48 254 Z" fill="#1a7f37"/>
+<text x="160" y="254" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="279" x2="92" y2="279" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="284" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">6 * 7 = 42 (answer 2)</text>
+<line x1="96" y1="304" x2="504" y2="304" stroke="#d0d7de"/>
+<text x="96" y="330" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 引き算でも同じ</text>
+<rect x="96" y="344" width="160.48" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="363" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">of '-': $(a - b)</text>
+<line x1="150" y1="391" x2="47" y2="391" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="372" x2="150" y2="392" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 386 L40 391 L48 396 Z" fill="#1a7f37"/>
+<text x="160" y="396" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="421" x2="92" y2="421" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="426" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">9 - 4 = 5 (answer 3)</text>
+<line x1="96" y1="446" x2="504" y2="446" stroke="#d0d7de"/>
+<text x="96" y="472" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. もう両方できる</text>
+<line x1="80" y1="503" x2="92" y2="503" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="508" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">5 * 5 = 25 (answer 4)</text>
+</svg>

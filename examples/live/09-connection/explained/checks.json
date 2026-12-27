@@ -1,0 +1,12 @@
+{
+ "checks": [
+  {
+   "name": "diff2",
+   "cmd": "diff ../step1.nim ../step2.nim; true",
+   "expect": [
+    "<   result = \"hello \" & name",
+    ">   result = \"hello \" & name & \", welcome to version 2\""
+   ]
+  }
+ ]
+}

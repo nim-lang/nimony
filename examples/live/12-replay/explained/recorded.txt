@@ -1,0 +1,54 @@
+# Video 12, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | 40 cases, rules 1
+  0.40 | 40 cases, rules 1
+  0.81 | 40 cases, rules 1
+  1.21 | 40 cases, rules 1
+  1.61 | 40 cases, rules 1
+  2.02 | 40 cases, rules 1
+  2.42 | 40 cases, rules 1
+  2.83 | 40 cases, rules 1
+  3.23 | 40 cases, rules 1
+  3.63 | 40 cases, rules 1
+  4.04 | 40 cases, rules 1
+  4.44 | 40 cases, rules 1
+  4.85 | 40 cases, rules 1
+  5.25 | 40 cases, rules 1
+  5.65 | 40 cases, rules 1
+  6.06 | 40 cases, rules 1
+  6.46 | 40 cases, rules 1
+  6.87 | 40 cases, rules 1
+  7.27 | 40 cases, rules 1
+  7.68 | 40 cases, rules 1
+  8.08 | 40 cases, rules 1
+  8.48 | 40 cases, rules 1
+  8.52   the changed source is saved
+  8.89 | 40 cases, rules 1
+  8.95 $ nifexec reload nimcache/n/reprju7tb1/reprju7tb1.asm.nif
+         applied in 418.9 ms (build 342.1 ms, link 75.7 ms, program stopped 1.1 ms)
+         changed: step.0.reprju7tb1
+         changed: allowed.0.reprju7tb1
+         changed: decide.0.reprju7tb1
+         changed: review.0.reprju7tb1
+         exit code 0
+  9.29 | rules 2: asked 10 again, 0 changed
+  9.69 | rules 2: asked 10 again, 0 changed
+ 10.09 | age 30, amount 100: true -> false
+ 10.09 | rules 2: asked 10 again, 1 changed
+ 10.50 | rules 2: asked 10 again, 0 changed
+ 10.90 | 40 cases, rules 2
+ 11.31 | 40 cases, rules 2
+ 11.71 | 40 cases, rules 2
+ 12.12 | 40 cases, rules 2
+ 12.52 | 40 cases, rules 2
+ 12.93 | 40 cases, rules 2
+ 13.33 | 40 cases, rules 2
+ 13.73 | 40 cases, rules 2
+ 14.13 | 40 cases, rules 2
+ 14.54 | 40 cases, rules 2
+ 14.94 | 40 cases, rules 2
+ 15.34 | 40 cases, rules 2
+ 15.75 | 40 cases, rules 2
+ 16.15 | 40 cases, rules 2
+ 16.56 | 40 cases, rules 2

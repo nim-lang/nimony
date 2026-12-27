@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヒープにある値の型を、どうしても変えたいときは</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>ヒープにある値の型を、どうしても変えたいときは</h1>
+<blockquote>
+<p>想定読者: Nim を読めて、動画か題名だけを見た人。live reload のコードは読んでいない (聞いて確かめたのではなく、そう想定した)。省いたもの: 差し替えの内部のしくみ (PR の <code>doc/live_reload.md</code> にある)。目安: 3 分。</p>
+</blockquote>
+<p><a href="index.html">English</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098281118">動画 14</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/14-moving">ソース</a></p>
+<p><strong>移す。古い型の横に新しい型を足し、一度だけ変換し、次の差し替えで古い型を外す。</strong></p>
+<h2>一枚で</h2>
+<figure role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 582" width="520" height="582" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="582" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="534" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="534" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="377" r="11" fill="#0550ae"/>
+<text x="30" y="382" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<circle cx="30" cy="513" r="11" fill="#0550ae"/>
+<text x="30" y="518" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 単位はユーロ</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="80" y1="123" x2="92" y2="123" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="128" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Bob 7 euros</text>
+<line x1="96" y1="148" x2="504" y2="148" stroke="#d0d7de"/>
+<text x="96" y="174" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 欄を変えてみる</text>
+<rect x="96" y="188" width="106.3" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="207" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">cents: int</text>
+<line x1="150" y1="235" x2="91" y2="235" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="216" x2="150" y2="236" stroke="#b42318" stroke-width="2"/>
+<path d="M82 230 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="240" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">断られた</text>
+<line x1="80" y1="265" x2="92" y2="265" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="270" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="96" y1="290" x2="504" y2="290" stroke="#d0d7de"/>
+<text x="96" y="316" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 新しい型を足して移す</text>
+<rect x="96" y="330" width="133.39" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="349" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">proc move() =</text>
+<line x1="150" y1="377" x2="47" y2="377" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="358" x2="150" y2="378" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 372 L40 377 L48 382 Z" fill="#1a7f37"/>
+<text x="160" y="382" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="407" x2="92" y2="407" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="412" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">moved 2</text>
+<line x1="80" y1="429" x2="92" y2="429" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="434" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+<line x1="96" y1="454" x2="504" y2="454" stroke="#d0d7de"/>
+<text x="96" y="480" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. 古い型を外す</text>
+<line x1="150" y1="513" x2="47" y2="513" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 508 L40 513 L48 518 Z" fill="#1a7f37"/>
+<text x="160" y="518" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="543" x2="92" y2="543" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="548" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+</svg>
+<figcaption>上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)</figcaption></figure>
+<p>左の帯はコードで、数字は「これから呼ぶと、どの段のコードに届くか」。右の帯はデータ。どちらも、上から下まで動き続ける 1 つのプロセスのもの。</p>
+<table>
+<thead>
+<tr>
+<th>変わるもの</th>
+<th>残るもの</th>
+<th>なぜ残せるか</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>ユーロの <code>Account</code> が、セントの <code>Purse</code> になる</td>
+<td>2 つの口座と、その値打ち</td>
+<td>別の名前の新しい型は、いつでも足せる。変換は手続きなので、コンパイラが確かめる</td>
+</tr>
+</tbody></table>
+<h2>順に見る</h2>
+<h3>1. 単位はユーロ</h3>
+<p>seq の中の口座。単位はユーロ。これをセントにしたい。</p>
+<h3>2. 欄を変えてみる</h3>
+<p>欄を変えてみる。</p>
+<pre><code class="language-diff">&lt;   euros: int
+&gt;   cents: int
+...
+&lt;   accounts.add Account(name: name, euros: amount)
+&gt;   accounts.add Account(name: name, cents: amount * 100)
+...
+&lt;   for a in accounts: echo a.name, &quot; &quot;, a.euros, &quot; euros&quot;
+&gt;   for a in accounts: echo a.name, &quot; &quot;, a.cents, &quot; cents&quot;
+</code></pre>
+<p>断られる。値が seq の先、ヒープにあるため。大域変数に直接あっても、<code>euros</code> が消えるので断られる。</p>
+<pre><code>  8.05 | Bob 7 euros
+  8.39 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         refused: type `Account.0.movg2pf3` changed: field `cents.0` is new, field `euros.0` is gone. There can be values of it on the heap, as global variable `accounts.0.movg2pf3` points to it
+         exit code 3
+  8.56 | Ada 12 euros
+  8.56 | Bob 7 euros
+</code></pre>
+<h3>3. 新しい型を足して移す</h3>
+<p>そこで新しい型を足し、一度だけ全部を移す。</p>
+<pre><code class="language-diff">&lt;   cents: int
+&gt;   euros: int
+...
+&gt; type Purse = object
+&gt;   name: string
+&gt;   cents: int
+&gt; var purses: seq[Purse] = @[]
+&gt; proc move() =
+&gt;   for a in accounts: purses.add Purse(name: a.name, cents: a.euros * 100)
+&gt;   echo &quot;moved &quot;, accounts.len
+&gt;   accounts.setLen 0
+...
+&lt;   accounts.add Account(name: name, cents: amount * 100)
+&gt;   purses.add Purse(name: name, cents: amount * 100)
+...
+&lt;   for a in accounts: echo a.name, &quot; &quot;, a.cents, &quot; cents&quot;
+&gt;   for p in purses: echo p.name, &quot; &quot;, p.cents, &quot; cents&quot;
+...
+&lt;   if accounts.len == 0:
+&gt;   if accounts.len &gt; 0: move()
+&gt;   if purses.len == 0:
+</code></pre>
+<p>2 つの口座が移った。1200 セントと 700 セント。</p>
+<pre><code> 20.65 | Bob 7 euros
+ 20.85 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 940.6 ms (build 720.3 ms, link 218.7 ms, program stopped 1.6 ms)
+         changed: `ini.0.movg2pf3
+         changed: open.0.movg2pf3
+         changed: step.0.movg2pf3
+         changed: show.0.movg2pf3
+         note: new global variable `purses.0.movg2pf3` starts zeroed: it has no constant initial value, and module-level code does not run again
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 21.16 | moved 2
+ 21.16 | Ada 1200 cents
+</code></pre>
+<h3>4. 古い型を外す</h3>
+<p>古い入れ物は空になった。消す。</p>
+<pre><code class="language-diff">&lt; type Account = object
+&lt;   name: string
+&lt;   euros: int
+&lt; var accounts: seq[Account] = @[]
+...
+&lt; proc move() =
+&lt;   for a in accounts: purses.add Purse(name: a.name, cents: a.euros * 100)
+&lt;   echo &quot;moved &quot;, accounts.len
+&lt;   accounts.setLen 0
+...
+&lt;   if accounts.len &gt; 0: move()
+</code></pre>
+<p>終わり。データは残っている。</p>
+<pre><code> 31.73 | Bob 700 cents
+ 31.92 $ nifexec reload nimcache/n/movg2pf3/movg2pf3.asm.nif
+         applied in 549.4 ms (build 490.5 ms, link 57.7 ms, program stopped 1.2 ms)
+         changed: step.0.movg2pf3
+         changed: `ini.0.movg2pf3
+         note: module-level code of `movg2pf3` is not what this program ran when it started, and does not run again
+         exit code 0
+ 32.23 | Ada 1200 cents
+ 32.23 | Bob 700 cents
+</code></pre>
+<h2>なぜ続けられるか</h2>
+<p>1 ユーロが 100 セントだと知っているのは、プログラムだけ。道具には推測できないので、<code>move</code> に書く。<code>move</code> は <code>accounts</code> を空にし、<code>step</code> は中身があるときだけ呼ぶので、走るのは 1 回だけ。</p>
+<h2>どこまでできるか</h2>
+<ul>
+<li>大域変数が 2 つ要り、<code>move</code> を呼ぶのもプログラム自身になる。15 では <code>Slot</code> が 1 つで、いつ変換するかはライブラリが見分ける。ただし、状態を初めから <code>Slot</code> に入れておく必要があり、そのライブラリは PR には入っていない。</li>
+<li>REPL (06) なら、名前の同じ欄は <code>move</code> を書かなくても引き継がれる。ここでは名前が変わる。<code>open</code> と <code>show</code> が <code>euros</code> を使っている間は、REPL も新しい型を断る。それらが無ければ <code>cents</code> は 0 から始まり、金額は消える。</li>
+<li>出力は動画の収録そのもの (macOS arm64)。目で追えるように、公開しているソースより間隔を長くしてある。<code>$</code> の行の時刻は、打った時でなく、答えが出た時。時間や回数は、動かすたびに変わる。</li>
+</ul>
+<p>05 や 16 のような番号は、ほかの例を指す: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01〜14</a>、<a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15〜22</a>。</p>
+<h2>理解度チェック</h2>
+<ol>
+<li>step 2 がいちばん簡単に見える。もし適用されていたら、何が起きるか。</li>
+</ol>
+<details><summary>答え</summary><code>cents</code> は <code>euros</code> と同じ位置にあるので、12 ユーロを 12 セントと読む。だから断られる。</details><ol start="2">
+<li><code>step</code> は何度も走る。口座が一度しか移らないのはなぜか。</li>
+</ol>
+<details><summary>答え</summary><code>move</code> が <code>accounts</code> を空にし、空でないときだけ呼ばれるから。</details><ol start="3">
+<li>step 1 の次に、いきなり step 4 を入れたら。</li>
+</ol>
+<details><summary>答え</summary>適用はされるが、何も移らない。<code>purses</code> が空なので、<code>step</code> が新しい口座を開く。この例では金額がたまたま同じなので、表示では気づけない。前の口座はメモリーに残るが、使うコードが無くなる。</details><h2>動かしてみる</h2>
+<p>Linux x86-64 か macOS arm64 で、Nim・C コンパイラ・git・curl を使う:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 14-moving
+</code></pre>
+<p>2 つ目の端末で、同じフォルダから:</p>
+<pre><code>examples/live/try.sh step 14-moving 2
+examples/live/try.sh step 14-moving 3
+examples/live/try.sh step 14-moving 4
+</code></pre>
+
+
+</main></body>
+</html>

@@ -1,0 +1,12 @@
+{
+ "labels": [
+  "1. 注文を何段かで焼く",
+  "old recipe: bake, cool, pack",
+  "2. 手順を変える",
+  "let topping = \", glaze\"",
+  "適用",
+  "new recipe: mix, bake, glaze, pack",
+  "コード",
+  "データ"
+ ]
+}

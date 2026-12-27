@@ -1,0 +1,20 @@
+{
+ "checks": [
+  {
+   "name": "diff2",
+   "cmd": "diff ../step1.nim ../step2.nim; true",
+   "expect": [
+    "> var slow: seq[int] = @[]",
+    ">   if result > 50 and slow.len < 3:"
+   ]
+  },
+  {
+   "name": "diff3",
+   "cmd": "diff ../step2.nim ../step3.nim; true",
+   "expect": [
+    "< var slow: seq[int] = @[]",
+    "<   if result > 50 and slow.len < 3:"
+   ]
+  }
+ ]
+}

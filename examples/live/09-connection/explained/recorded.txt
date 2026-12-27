@@ -1,0 +1,43 @@
+# Video 09, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | hello Ada
+  0.50 | hello Ada
+  1.01 | hello Ada
+  1.51 | hello Ada
+  2.02 | hello Ada
+  2.52 | hello Ada
+  3.03 | hello Ada
+  3.53 | hello Ada
+  4.04 | hello Ada
+  4.54 | hello Ada
+  5.04 | hello Ada
+  5.55 | hello Ada
+  6.05 | hello Ada
+  6.56 | hello Ada
+  7.06 | hello Ada
+  7.57 | hello Ada
+  8.07 | hello Ada
+  8.58 | hello Ada
+  9.01   the changed source is saved
+  9.08 | hello Ada
+  9.58 | hello Ada
+  9.81 $ nifexec reload nimcache/n/conm5rge41/conm5rge41.asm.nif
+         applied in 780.3 ms (build 467.7 ms, link 304.7 ms, program stopped 8.0 ms)
+         changed: answer.0.conm5rge41
+         exit code 0
+ 10.09 | hello Ada, welcome to version 2
+ 10.59 | hello Ada, welcome to version 2
+ 11.10 | hello Ada, welcome to version 2
+ 11.60 | hello Ada, welcome to version 2
+ 12.11 | hello Ada, welcome to version 2
+ 12.61 | hello Ada, welcome to version 2
+ 13.12 | hello Ada, welcome to version 2
+ 13.62 | hello Ada, welcome to version 2
+ 14.13 | hello Ada, welcome to version 2
+ 14.63 | hello Ada, welcome to version 2
+ 15.14 | hello Ada, welcome to version 2
+ 15.64 | hello Ada, welcome to version 2
+ 16.15 | hello Ada, welcome to version 2
+ 16.65 | hello Ada, welcome to version 2
+ 17.16 | hello Ada, welcome to version 2

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 708" width="520" height="708" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="708" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="660" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="660" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="355" r="11" fill="#0550ae"/>
+<text x="30" y="360" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<circle cx="30" cy="497" r="11" fill="#0550ae"/>
+<text x="30" y="502" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<circle cx="30" cy="639" r="11" fill="#0550ae"/>
+<text x="30" y="644" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">5</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. まだ案が無い</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">error 158529, prepared 1 time</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 最初の案</text>
+<rect x="96" y="166" width="151.45" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">x - x ^ 3 / 6.0</text>
+<line x1="150" y1="213" x2="91" y2="213" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#b42318" stroke-width="2"/>
+<path d="M82 208 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="218" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">ビルド失敗</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">error 158529, prepared 1 time</text>
+<line x1="96" y1="268" x2="504" y2="268" stroke="#d0d7de"/>
+<text x="96" y="294" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 書き方を変える</text>
+<rect x="96" y="308" width="187.57" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="327" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">x - x * x * x / 6.0</text>
+<line x1="150" y1="355" x2="47" y2="355" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="336" x2="150" y2="356" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 350 L40 355 L48 360 Z" fill="#1a7f37"/>
+<text x="160" y="360" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="385" x2="92" y2="385" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="390" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">error 8137, prepared 1 time</text>
+<line x1="96" y1="410" x2="504" y2="410" stroke="#d0d7de"/>
+<text x="96" y="436" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. 数を変える</text>
+<rect x="96" y="450" width="187.57" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="469" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">x - x * x * x / 5.0</text>
+<line x1="150" y1="497" x2="47" y2="497" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="478" x2="150" y2="498" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 492 L40 497 L48 502 Z" fill="#1a7f37"/>
+<text x="160" y="502" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="527" x2="92" y2="527" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="532" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">error 41470, prepared 1 time</text>
+<line x1="96" y1="552" x2="504" y2="552" stroke="#d0d7de"/>
+<text x="96" y="578" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">5. 項を 1 つ増やす</text>
+<rect x="96" y="592" width="359.14" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="611" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">x * (1.0 - q / 6.0 * (1.0 - q / 20.0))</text>
+<line x1="150" y1="639" x2="47" y2="639" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="620" x2="150" y2="640" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 634 L40 639 L48 644 Z" fill="#1a7f37"/>
+<text x="160" y="644" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="669" x2="92" y2="669" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="674" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">error 195, prepared 1 time</text>
+</svg>

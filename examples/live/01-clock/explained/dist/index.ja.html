@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>まわりのコードを替えると、数えていた値はどうなるか</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>まわりのコードを替えると、数えていた値はどうなるか</h1>
+<blockquote>
+<p>想定読者: Nim を読めて、動画か題名だけを見た人。live reload のコードは読んでいない (聞いて確かめたのではなく、そう想定した)。省いたもの: 差し替えの内部のしくみ (PR の <code>doc/live_reload.md</code> にある)。目安: 3 分。</p>
+</blockquote>
+<p><a href="index.html">English</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098186573">動画 01</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/01-clock">ソース</a></p>
+<p><strong>そのまま続く。プロセスもメモリーも同じで、変わるのは <code>show</code> のすることだけ。</strong></p>
+<h2>一枚で</h2>
+<figure role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 282" width="520" height="282" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="282" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="234" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="234" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="213" r="11" fill="#0550ae"/>
+<text x="30" y="218" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 数えている</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">tick 18</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 表示を時計にする</text>
+<rect x="96" y="166" width="214.66" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">echo "clock ", hands()</text>
+<line x1="150" y1="213" x2="47" y2="213" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 208 L40 213 L48 218 Z" fill="#1a7f37"/>
+<text x="160" y="218" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">clock 0:19</text>
+</svg>
+<figcaption>上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)</figcaption></figure>
+<p>左の帯はコードで、数字は「これから呼ぶと、どの段のコードに届くか」。右の帯はデータ。どちらも、上から下まで動き続ける 1 つのプロセスのもの。</p>
+<table>
+<thead>
+<tr>
+<th>変わるもの</th>
+<th>残るもの</th>
+<th>なぜ残せるか</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>show</code> と、新しい手続き <code>hands</code></td>
+<td><code>ticks</code> と、プロセス</td>
+<td>古い <code>show</code> の先頭が、新しい <code>show</code> への jump になる。<code>ticks</code> には何も書かない</td>
+</tr>
+</tbody></table>
+<h2>順に見る</h2>
+<h3>1. 数えている</h3>
+<p>止まらない時計。起動してから数え続けている。</p>
+<h3>2. 表示を時計にする</h3>
+<p>表示のしかたを書き換えて、保存して、差し替える。</p>
+<pre><code class="language-diff">&gt; proc hands(): string =
+&gt;   $(ticks div 60) &amp; &quot;:&quot; &amp; $(ticks mod 60)
+...
+&lt;   echo &quot;tick &quot;, ticks
+&gt;   echo &quot;clock &quot;, hands()
+</code></pre>
+<p>同じプロセスのまま、数も続いている。替わったのはコードだけ。</p>
+<pre><code>  8.57 | tick 18
+  8.87 $ nifexec reload nimcache/n/clo8qd7k91/clo8qd7k91.asm.nif
+         applied in 348.0 ms (build 298.5 ms, link 48.0 ms, program stopped 1.5 ms)
+         changed: show.0.clo8qd7k91
+         exit code 0
+  9.07 | clock 0:19
+  9.58 | clock 0:20
+</code></pre>
+<h2>なぜ続けられるか</h2>
+<p>どの手続きも nop で始まる。差し替えは、新しいプログラムのコード全体を古いものの横に写し、古い手続きの nop を新しい版への jump に変える。ループの先頭にも nop があるので、<code>main</code> も次の周から新しいコードで続く。呼ぶ側を書き換える必要は無い。</p>
+<h2>どこまでできるか</h2>
+<ul>
+<li>既にある大域変数は値を保ち、モジュールの直下のコードはもう一度は走らない。<code>ticks</code> の初期値を書き換えても、動いているプログラムには届かない。</li>
+<li>実行中の呼び出しは、古いコードのまま最後まで進む。ただし、新しい版に移れるループの中なら、次の周から移る (03)。</li>
+<li>出力は動画の収録そのもの (macOS arm64)。目で追えるように、公開しているソースより間隔を長くしてある。<code>$</code> の行の時刻は、打った時でなく、答えが出た時。時間や回数は、動かすたびに変わる。</li>
+</ul>
+<p>05 や 16 のような番号は、ほかの例を指す: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01〜14</a>、<a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15〜22</a>。</p>
+<h2>理解度チェック</h2>
+<ol>
+<li><code>var ticks = 0</code> を <code>var ticks = 100</code> に変えて差し替える。数は 100 に飛ぶか。</li>
+</ol>
+<details><summary>答え</summary>飛ばない。既にある大域変数は値を保つので、今の数から続く。今から起動すれば別の値になることは、<code>reload</code> が知らせる。</details><ol start="2">
+<li>新しい <code>show</code> に届くように、<code>main</code> も直す必要はあるか。</li>
+</ol>
+<details><summary>答え</summary>無い。古い <code>show</code> を呼んでも、先頭の jump で新しい <code>show</code> に着く。</details><ol start="3">
+<li>返事には合計の時間と、括弧の中に内訳が 3 つ出ている。プログラムが止まっていたのは、内訳のどれか。</li>
+</ol>
+<details><summary>答え</summary>最後の <code>program stopped</code> だけ。コンパイルとリンクの間も、プログラムは動き続けている。</details><h2>動かしてみる</h2>
+<p>Linux x86-64 か macOS arm64 で、Nim・C コンパイラ・git・curl を使う:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 01-clock
+</code></pre>
+<p>2 つ目の端末で、同じフォルダから:</p>
+<pre><code>examples/live/try.sh step 01-clock 2
+</code></pre>
+
+
+</main></body>
+</html>

@@ -1,0 +1,18 @@
+{
+ "labels": [
+  "1. One thread sings",
+  "alto sings verse 1, bass verse 0",
+  "2. Add a second voice",
+  "join 2, singBass",
+  "applied",
+  "alto sings verse 1, bass verse 1",
+  "3. Change only the alto",
+  "atomicStore(alto, 2)",
+  "alto sings verse 2, bass verse 1",
+  "4. Change only the bass",
+  "atomicStore(bass, 2)",
+  "alto sings verse 2, bass verse 2",
+  "code",
+  "data"
+ ]
+}

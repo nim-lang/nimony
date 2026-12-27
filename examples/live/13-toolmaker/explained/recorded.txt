@@ -1,0 +1,18 @@
+# Video 13, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | 2 + 3 = 5 (answer 1)
+  2.50 | 6 * 7: I cannot do that yet
+  5.51 | applied in 484.6 ms (build 357.3 ms, link 124.4 ms, program stopped 2.9 ms)
+  7.02 | 6 * 7 = 42 (answer 2)
+  9.52 | 9 - 4: I cannot do that yet
+ 12.63 | applied in 584.9 ms (build 343.8 ms, link 238.7 ms, program stopped 2.4 ms)
+ 14.13 | 9 - 4 = 5 (answer 3)
+ 16.63 | 5 * 5 = 25 (answer 4)
+ 19.14 | answers: 5 42 5 25
+ 19.84 | answers: 5 42 5 25
+ 20.54 | answers: 5 42 5 25
+ 21.24 | answers: 5 42 5 25
+ 21.95 | answers: 5 42 5 25
+ 22.65 | answers: 5 42 5 25
+ 23.35 | answers: 5 42 5 25

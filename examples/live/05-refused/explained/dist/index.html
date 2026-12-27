@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens to the program when a reload goes wrong?</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>What happens to the program when a reload goes wrong?</h1>
+<blockquote>
+<p>Written for: someone who can read Nim and has seen the video, or only its title, but has not read the code of the live reload (assumed, not asked). Left out: how a reload works inside, which is in <code>doc/live_reload.md</code> of the pull request. Time: 3 minutes.</p>
+</blockquote>
+<p><a href="index.ja.html">日本語</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098186573">Video 05</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/05-refused">Source</a></p>
+<p><strong>Nothing. A change is checked before anything is written, and the exit code says how it ended.</strong></p>
+<h2>On one page</h2>
+<figure role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 566" width="520" height="566" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="566" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="518" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="518" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="497" r="11" fill="#0550ae"/>
+<text x="30" y="502" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. A purse fills with coins</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">one: 14</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. A typo</text>
+<rect x="96" y="166" width="205.63" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">result = purse.length</text>
+<line x1="150" y1="213" x2="91" y2="213" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#b42318" stroke-width="2"/>
+<path d="M82 208 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="218" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">build failed</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">one: 15</text>
+<line x1="96" y1="268" x2="504" y2="268" stroke="#d0d7de"/>
+<text x="96" y="294" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. A field for coins on the heap</text>
+<rect x="96" y="308" width="115.33" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="327" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">shiny: bool</text>
+<line x1="150" y1="355" x2="91" y2="355" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="336" x2="150" y2="356" stroke="#b42318" stroke-width="2"/>
+<path d="M82 350 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="360" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">refused</text>
+<line x1="80" y1="385" x2="92" y2="385" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="390" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">one: 31</text>
+<line x1="96" y1="410" x2="504" y2="410" stroke="#d0d7de"/>
+<text x="96" y="436" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. A change that can be done</text>
+<rect x="96" y="450" width="313.99" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="469" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">for c in purse: result += c.value</text>
+<line x1="150" y1="497" x2="47" y2="497" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="478" x2="150" y2="498" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 492 L40 497 L48 502 Z" fill="#1a7f37"/>
+<text x="160" y="502" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="527" x2="92" y2="527" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="532" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">one: 255</text>
+</svg>
+<figcaption>The steps from top to bottom, beside two lanes that never break: the code in use and the data</figcaption></figure>
+<p>The left lane is the code: the number is the step whose code new calls reach. The right lane is the data. Both belong to one process, which runs from top to bottom.</p>
+<table>
+<thead>
+<tr>
+<th>What changes</th>
+<th>What stays</th>
+<th>Why it can stay</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Only <code>earn</code>, by the last of three edits</td>
+<td>The purse with all its coins, also through the two edits that fail</td>
+<td>0: applied. 1: the build failed. 3: refused; here because there may be coins in the old layout, which the new code could not read</td>
+</tr>
+</tbody></table>
+<h2>Step by step</h2>
+<h3>1. A purse fills with coins</h3>
+<p>A purse fills with coins on the heap.</p>
+<h3>2. A typo</h3>
+<p>First a typo.</p>
+<pre><code class="language-diff">&lt;   result = purse.len
+&gt;   result = purse.length
+...
+&lt;     echo &quot;one: &quot;, earn()
+&gt;     echo &quot;two: &quot;, earn()
+</code></pre>
+<p>It does not compile. The program runs on.</p>
+<pre><code>  6.55 | one: 14
+  6.64 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         the build failed, the program runs on unchanged
+         refused.nim(11, 17) Error: undeclared field: &#39;length&#39; for type seq[ref Coin.Obj not nil]
+         [left out here: 2 lines with the commands of the build]
+         exit code 1
+  7.05 | one: 15
+  7.55 | one: 16
+</code></pre>
+<h3>3. A field for coins on the heap</h3>
+<p>Then a new field for coins that are already on the heap.</p>
+<pre><code class="language-diff">&gt;   shiny: bool
+...
+&lt;   result = purse.length
+&gt;   result = purse.len
+...
+&lt;     echo &quot;two: &quot;, earn()
+&gt;     echo &quot;one: &quot;, earn()
+</code></pre>
+<p>Refused, with the reason. Nothing is broken, nothing is lost.</p>
+<pre><code> 14.60 | one: 30
+ 14.65   the changed source is saved
+ 15.05 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         refused: type `Coin.Obj.0.ref8smyu` changed: field `shiny.0` is new. There can be values of it on the heap, as the program has a `ref` to it
+         exit code 3
+ 15.10 | one: 31
+ 15.61 | one: 32
+</code></pre>
+<h3>4. A change that can be done</h3>
+<p>A change that can be done.</p>
+<pre><code class="language-diff">&lt;   shiny: bool
+...
+&lt;   result = purse.len
+&gt;   result = 0
+&gt;   for c in purse: result += c.value
+</code></pre>
+<p>It applies, and the purse is still full.</p>
+<pre><code> 24.67 | one: 50
+ 24.92 $ nifexec reload nimcache/n/ref8smyu/ref8smyu.asm.nif
+         applied in 356.9 ms (build 304.2 ms, link 51.1 ms, program stopped 1.6 ms)
+         changed: earn.0.ref8smyu
+         exit code 0
+ 25.17 | one: 255
+ 25.68 | one: 260
+</code></pre>
+<h2>Why it goes on</h2>
+<p>The new version is compiled first; that finds the typo. Then the types of the old and the new version are compared. <code>Coin</code> is a <code>ref object</code>, so there can be coins anywhere on the heap, still in the old layout. That is enough to refuse.</p>
+<h2>Where it ends</h2>
+<ul>
+<li>It is refused because such values can exist. Whether there are any at the moment is not looked at.</li>
+<li>The type can still change: under a new name with a conversion (14), or in the REPL (06).</li>
+<li>The outputs are from the recording of the video (macOS arm64). Its pauses are longer than in the published source, so that one can follow. The time at <code>$</code> is when the answer came, not when the command was given. Times and counts differ from run to run.</li>
+</ul>
+<p>Numbers such as 05 or 16 are other examples: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01 to 14</a>, <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15 to 22</a>.</p>
+<h2>Check yourself</h2>
+<ol>
+<li>A script reloads and gets exit code 3. Does it have to undo anything?</li>
+</ol>
+<details><summary>Answer</summary>No. The program is as it was. The edit is only in the source and in the files built from it.</details><ol start="2">
+<li>In 02 a type got a new field. Why not here?</li>
+</ol>
+<details><summary>Answer</summary>There all values were in globals. Here they are behind a <code>ref</code>, and nobody has a list of them.</details><ol start="3">
+<li>After the last edit the number is about five times as large. Did the coins change?</li>
+</ol>
+<details><summary>Answer</summary>No. <code>earn</code> now adds up their values, and a coin is worth 5.</details><h2>Run it</h2>
+<p>Linux x86-64 or macOS arm64, with Nim, a C compiler, git and curl:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+examples/live/try.sh run 05-refused
+</code></pre>
+<p>In a second terminal, in the same directory:</p>
+<pre><code>examples/live/try.sh step 05-refused 2
+examples/live/try.sh step 05-refused 3
+examples/live/try.sh step 05-refused 4
+</code></pre>
+
+
+</main></body>
+</html>

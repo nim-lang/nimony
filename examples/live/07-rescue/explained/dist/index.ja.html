@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>終わらない計算を、途中の結果を残したまま直せるか</title>
+<style>:root { --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --line: #d0d7de; --code: #f6f8fa; --accent: #0550ae; --fig: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+}
+:root[data-theme="dark"] { --bg: #0d1117; --fg: #e6edf3; --muted: #9da7b3; --line: #30363d; --code: #161b22; --accent: #79c0ff; --fig: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 96px; }
+h1 { font-size: 1.8rem; line-height: 1.35; }
+h2 { margin-top: 2.6em; padding-top: .6em; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8em; font-size: 1.1rem; }
+a { color: var(--accent); }
+code { background: var(--code); padding: .1em .3em; border-radius: 4px; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .93rem; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+blockquote { margin: 1em 0; padding: .2em 1em; border-left: 4px solid var(--line); color: var(--muted); }
+figure { margin: 1.5em 0; }
+figure svg { display: block; max-width: 100%; max-height: 720px; width: auto; height: auto; margin: 0 auto; background: var(--fig); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: .4em; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: .6em 0; }
+summary { cursor: pointer; font-weight: 600; }
+nav.book { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .93rem; }
+</style>
+</head>
+<body><main>
+
+<h1>終わらない計算を、途中の結果を残したまま直せるか</h1>
+<blockquote>
+<p>想定読者: Nim を読めて、動画か題名だけを見た人。live reload のコードは読んでいない (聞いて確かめたのではなく、そう想定した)。省いたもの: 差し替えの内部のしくみ (PR の <code>doc/live_reload.md</code> にある)。目安: 3 分。</p>
+</blockquote>
+<p><a href="index.html">English</a> · <a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8098186573">動画 07</a> · <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live/07-rescue">ソース</a></p>
+<p><strong>直せる。Ctrl-C で終わるのは呼び出しだけで、プログラムは終わらない。変数は途中の値のまま残り、直した手続きがそこから続ける。</strong></p>
+<h2>一枚で</h2>
+<figure role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 578" width="520" height="578" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="578" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="530" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="530" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="509" r="11" fill="#0550ae"/>
+<text x="30" y="514" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 探索が終わらない</text>
+<rect x="96" y="84" width="241.75" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="103" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.0:</text>
+<line x1="80" y1="137" x2="92" y2="137" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="142" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">searching</text>
+<line x1="96" y1="162" x2="504" y2="162" stroke="#d0d7de"/>
+<text x="96" y="188" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Ctrl-C で止める</text>
+<rect x="96" y="202" width="60" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="221" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">^C</text>
+<line x1="150" y1="249" x2="91" y2="249" stroke="#9a6700" stroke-width="2"/>
+<line x1="150" y1="230" x2="150" y2="250" stroke="#9a6700" stroke-width="2"/>
+<path d="M82 244 l10 10 m0 -10 l-10 10" stroke="#9a6700" stroke-width="3" fill="none"/>
+<text x="160" y="254" font-size="15" fill="#9a6700" font-weight="700" xml:space="preserve">止めた</text>
+<line x1="80" y1="279" x2="92" y2="279" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="284" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">interrupted</text>
+<line x1="96" y1="304" x2="504" y2="304" stroke="#d0d7de"/>
+<text x="96" y="330" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 見つけたものを確かめる</text>
+<rect x="96" y="344" width="196.6" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="363" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">right - left &lt; 0.001</text>
+<line x1="80" y1="397" x2="92" y2="397" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="402" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">true</text>
+<line x1="96" y1="422" x2="504" y2="422" stroke="#d0d7de"/>
+<text x="96" y="448" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. 直して続ける</text>
+<rect x="96" y="462" width="286.9" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="481" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.000001:</text>
+<line x1="150" y1="509" x2="47" y2="509" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="490" x2="150" y2="510" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 504 L40 509 L48 514 Z" fill="#1a7f37"/>
+<text x="160" y="514" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="539" x2="92" y2="539" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="544" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">44721</text>
+</svg>
+<figcaption>上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)</figcaption></figure>
+<p>左の帯はコードで、数字は、手続きや型を最後に宣言した段。右の帯はデータ。どちらも、上から下まで動き続ける 1 つのプロセスのもの。</p>
+<table>
+<thead>
+<tr>
+<th>変わるもの</th>
+<th>残るもの</th>
+<th>なぜ残せるか</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>search</code>。ループの条件が変わり、表示と回数の記録も無くなる</td>
+<td><code>left</code> と <code>right</code>。たどり着いた範囲</td>
+<td>止めた呼び出しの変数でなく、REPL の変数だから</td>
+</tr>
+</tbody></table>
+<h2>順に見る</h2>
+<h3>1. 探索が終わらない</h3>
+<pre><code>nim&gt; import std/syncio
+nim&gt; var left = 0.0
+nim&gt; var right = 1000.0
+nim&gt; var steps = 0
+nim&gt; proc search() =
+...&gt;   echo &quot;searching for the square root of 2000&quot;
+...&gt;   flushFile stdout
+...&gt;   while right - left &gt; 0.0:
+...&gt;     let mid = (left + right) / 2.0
+...&gt;     if mid * mid &lt; 2000.0: left = mid
+...&gt;     else: right = mid
+...&gt;     steps += 1
+...&gt;
+nim&gt; search()
+&gt; searching
+</code></pre>
+<h3>2. Ctrl-C で止める</h3>
+<pre><code>^C
+&gt; interrupted
+</code></pre>
+<h3>3. 見つけたものを確かめる</h3>
+<pre><code>nim&gt; right - left &lt; 0.001
+&gt; true
+</code></pre>
+<h3>4. 直して続ける</h3>
+<pre><code>nim&gt; proc search() =
+...&gt;   while right - left &gt; 0.000001:
+...&gt;     let mid = (left + right) / 2.0
+...&gt;     if mid * mid &lt; 2000.0: left = mid
+...&gt;     else: right = mid
+...&gt;
+nim&gt; search()
+nim&gt; int(left * 1000.0)
+&gt; 44721
+</code></pre>
+<h2>なぜ続けられるか</h2>
+<p>探索は範囲を半分にしていく。最後には <code>left</code> と <code>right</code> が隣どうしの数になり、間には何も無い。だから差は 0 にならない。新しい条件は、差が 100 万分の 1 より小さければよしとする。</p>
+<h2>どこまでできるか</h2>
+<ul>
+<li>止めた呼び出しの、手元の変数にあったものは失われる。</li>
+<li>どこで止まるかは選べず、その瞬間に代入していた値は失われることがある。続ける前に、変数の中身を見ること。2 秒待っても安全に止められる場所が無ければ、もう一度の Ctrl-C でプログラムごと終わる。</li>
+<li>REPL は PR には入っていない。枝 <code>live-examples</code> にある。</li>
+</ul>
+<p>05 や 16 のような番号は、ほかの例を指す: <a href="https://github.com/jasagiri/nimony/tree/live-examples/examples/live">01〜14</a>、<a href="https://github.com/nim-lang/nimony/pull/3651#issuecomment-8109041263">15〜22</a>。</p>
+<h2>理解度チェック</h2>
+<ol>
+<li>最初の <code>search</code> が終わらないのはなぜか。</li>
+</ol>
+<details><summary>答え</summary>隣どうしの浮動小数点数の間には、ほかの数が無い。差は 0 より大きいままになる。</details><ol start="2">
+<li><code>left</code> と <code>right</code> が <code>search</code> の手元の変数だったら、Ctrl-C のあとに何が残るか。</li>
+</ol>
+<details><summary>答え</summary>何も残らない。2 回目の探索は最初からになる。</details><ol start="3">
+<li>直した探索に残っている仕事はどれくらいか。</li>
+</ol>
+<details><summary>答え</summary>ほとんど無い。範囲はもう 1000 分の 1 より小さく、おそらく隣どうしの数まで縮んでいる。</details><h2>動かしてみる</h2>
+<p>Linux x86-64 か macOS arm64 で、Nim・C コンパイラ・git・curl を使う:</p>
+<pre><code>git clone -b live-examples https://github.com/jasagiri/nimony
+cd nimony
+nim c -r src/hastur/hastur build all
+bin/hastur build nifexec
+bin/nifexec repl
+</code></pre>
+<p>あとは、上の <code>nim&gt;</code> と <code>...&gt;</code> の後ろを順に打つ。空の行でブロックが終わる。<code>^C</code> は Ctrl-C。REPL の画面では、印は <code>&gt;&gt;&gt;</code> と <code>...</code> になる。</p>
+
+
+</main></body>
+</html>

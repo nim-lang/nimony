@@ -1,0 +1,40 @@
+# Video 01, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | tick 1
+  0.50 | tick 2
+  1.01 | tick 3
+  1.51 | tick 4
+  2.01 | tick 5
+  2.52 | tick 6
+  3.02 | tick 7
+  3.53 | tick 8
+  4.03 | tick 9
+  4.54 | tick 10
+  5.04 | tick 11
+  5.54 | tick 12
+  6.05 | tick 13
+  6.55 | tick 14
+  7.06 | tick 15
+  7.56 | tick 16
+  8.07 | tick 17
+  8.51   the changed source is saved
+  8.57 | tick 18
+  8.87 $ nifexec reload nimcache/n/clo8qd7k91/clo8qd7k91.asm.nif
+         applied in 348.0 ms (build 298.5 ms, link 48.0 ms, program stopped 1.5 ms)
+         changed: show.0.clo8qd7k91
+         exit code 0
+  9.07 | clock 0:19
+  9.58 | clock 0:20
+ 10.08 | clock 0:21
+ 10.58 | clock 0:22
+ 11.08 | clock 0:23
+ 11.59 | clock 0:24
+ 12.09 | clock 0:25
+ 12.60 | clock 0:26
+ 13.10 | clock 0:27
+ 13.61 | clock 0:28
+ 14.11 | clock 0:29
+ 14.61 | clock 0:30
+ 15.12 | clock 0:31
+ 15.62 | clock 0:32

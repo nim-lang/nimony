@@ -1,0 +1,13 @@
+{
+ "labels": [
+  "1. 40 cases, decided by rules 1",
+  "40 cases, rules 1",
+  "2. Below 100, as rules 2",
+  "age >= 18 and amount < 100",
+  "applied",
+  "age 30, amount 100: true -> false",
+  "40 cases, rules 2",
+  "code",
+  "data"
+ ]
+}

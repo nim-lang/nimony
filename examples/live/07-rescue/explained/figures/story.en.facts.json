@@ -1,0 +1,20 @@
+{
+ "labels": [
+  "1. The search does not end",
+  "while right - left > 0.0:",
+  "searching",
+  "2. Stop it with Ctrl-C",
+  "^C",
+  "stopped",
+  "interrupted",
+  "3. Look at what it has found",
+  "right - left < 0.001",
+  "true",
+  "4. Repair it and go on",
+  "while right - left > 0.000001:",
+  "applied",
+  "44721",
+  "code",
+  "data"
+ ]
+}

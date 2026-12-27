@@ -1,0 +1,98 @@
+# Video 08, as it was recorded on macOS arm64. Seconds since the first line of output.
+# "|" is what the program printed, "$" is a command, below it its answer.
+
+  0.00 | error 158529, prepared 1 time
+  0.50 | error 158529, prepared 1 time
+  1.01 | error 158529, prepared 1 time
+  1.51 | error 158529, prepared 1 time
+  2.02 | error 158529, prepared 1 time
+  2.52 | error 158529, prepared 1 time
+  3.03 | error 158529, prepared 1 time
+  3.53 | error 158529, prepared 1 time
+  4.03 | error 158529, prepared 1 time
+  4.53 | error 158529, prepared 1 time
+  5.04 | error 158529, prepared 1 time
+  5.54 | error 158529, prepared 1 time
+  6.04 | error 158529, prepared 1 time
+  6.55 | error 158529, prepared 1 time
+  7.01   the changed source is saved
+  7.05 | error 158529, prepared 1 time
+  7.15 $ nifexec reload nimcache/n/pro0hpm831/pro0hpm831.asm.nif
+         the build failed, the program runs on unchanged
+         proposals.nim(8, 9) Error: Type mismatch at [position]
+         x ^ 3
+         [left out here: 3 lines with the commands of the build]
+         exit code 1
+  7.56 | error 158529, prepared 1 time
+  8.06 | error 158529, prepared 1 time
+  8.56 | error 158529, prepared 1 time
+  9.06 | error 158529, prepared 1 time
+  9.56 | error 158529, prepared 1 time
+ 10.06 | error 158529, prepared 1 time
+ 10.57 | error 158529, prepared 1 time
+ 11.07 | error 158529, prepared 1 time
+ 11.57 | error 158529, prepared 1 time
+ 12.08 | error 158529, prepared 1 time
+ 12.58 | error 158529, prepared 1 time
+ 13.09 | error 158529, prepared 1 time
+ 13.59 | error 158529, prepared 1 time
+ 14.10 | error 158529, prepared 1 time
+ 14.16   the changed source is saved
+ 14.53 $ nifexec reload nimcache/n/pro0hpm831/pro0hpm831.asm.nif
+         applied in 357.9 ms (build 307.7 ms, link 49.1 ms, program stopped 1.1 ms)
+         changed: guess.0.pro0hpm831
+         exit code 0
+ 14.59 | error 8137, prepared 1 time
+ 15.10 | error 8137, prepared 1 time
+ 15.60 | error 8137, prepared 1 time
+ 16.10 | error 8137, prepared 1 time
+ 16.60 | error 8137, prepared 1 time
+ 17.11 | error 8137, prepared 1 time
+ 17.61 | error 8137, prepared 1 time
+ 18.12 | error 8137, prepared 1 time
+ 18.62 | error 8137, prepared 1 time
+ 19.12 | error 8137, prepared 1 time
+ 19.63 | error 8137, prepared 1 time
+ 20.13 | error 8137, prepared 1 time
+ 20.63 | error 8137, prepared 1 time
+ 21.14 | error 8137, prepared 1 time
+ 21.64 | error 8137, prepared 1 time
+ 22.04   the changed source is saved
+ 22.14 | error 8137, prepared 1 time
+ 22.34 $ nifexec reload nimcache/n/pro0hpm831/pro0hpm831.asm.nif
+         applied in 284.0 ms (build 233.0 ms, link 49.7 ms, program stopped 1.3 ms)
+         changed: guess.0.pro0hpm831
+         exit code 0
+ 22.64 | error 41470, prepared 1 time
+ 23.15 | error 41470, prepared 1 time
+ 23.65 | error 41470, prepared 1 time
+ 24.16 | error 41470, prepared 1 time
+ 24.66 | error 41470, prepared 1 time
+ 25.17 | error 41470, prepared 1 time
+ 25.67 | error 41470, prepared 1 time
+ 26.17 | error 41470, prepared 1 time
+ 26.67 | error 41470, prepared 1 time
+ 27.17 | error 41470, prepared 1 time
+ 27.68 | error 41470, prepared 1 time
+ 28.18 | error 41470, prepared 1 time
+ 28.69 | error 41470, prepared 1 time
+ 29.19 | error 41470, prepared 1 time
+ 29.69 | error 41470, prepared 1 time
+ 30.19 | error 41470, prepared 1 time
+ 30.35   the changed source is saved
+ 30.62 $ nifexec reload nimcache/n/pro0hpm831/pro0hpm831.asm.nif
+         applied in 264.0 ms (build 216.1 ms, link 46.8 ms, program stopped 1.1 ms)
+         changed: guess.0.pro0hpm831
+         exit code 0
+ 30.70 | error 195, prepared 1 time
+ 31.20 | error 195, prepared 1 time
+ 31.71 | error 195, prepared 1 time
+ 32.21 | error 195, prepared 1 time
+ 32.72 | error 195, prepared 1 time
+ 33.22 | error 195, prepared 1 time
+ 33.73 | error 195, prepared 1 time
+ 34.24 | error 195, prepared 1 time
+ 34.74 | error 195, prepared 1 time
+ 35.24 | error 195, prepared 1 time
+ 35.74 | error 195, prepared 1 time
+ 36.25 | error 195, prepared 1 time

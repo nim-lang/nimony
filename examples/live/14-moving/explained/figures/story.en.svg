@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 582" width="520" height="582" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="The steps from top to bottom, beside two lanes that never break: the code in use and the data"><rect width="520" height="582" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">code</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">data</text>
+<rect x="16" y="34" width="28" height="534" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="534" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="377" r="11" fill="#0550ae"/>
+<text x="30" y="382" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<circle cx="30" cy="513" r="11" fill="#0550ae"/>
+<text x="30" y="518" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. Accounts in euros</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="80" y1="123" x2="92" y2="123" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="128" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Bob 7 euros</text>
+<line x1="96" y1="148" x2="504" y2="148" stroke="#d0d7de"/>
+<text x="96" y="174" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Change the field</text>
+<rect x="96" y="188" width="106.3" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="207" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">cents: int</text>
+<line x1="150" y1="235" x2="91" y2="235" stroke="#b42318" stroke-width="2"/>
+<line x1="150" y1="216" x2="150" y2="236" stroke="#b42318" stroke-width="2"/>
+<path d="M82 230 l10 10 m0 -10 l-10 10" stroke="#b42318" stroke-width="3" fill="none"/>
+<text x="160" y="240" font-size="15" fill="#b42318" font-weight="700" xml:space="preserve">refused</text>
+<line x1="80" y1="265" x2="92" y2="265" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="270" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 12 euros</text>
+<line x1="96" y1="290" x2="504" y2="290" stroke="#d0d7de"/>
+<text x="96" y="316" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. New type, and move</text>
+<rect x="96" y="330" width="133.39" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="349" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">proc move() =</text>
+<line x1="150" y1="377" x2="47" y2="377" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="358" x2="150" y2="378" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 372 L40 377 L48 382 Z" fill="#1a7f37"/>
+<text x="160" y="382" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="407" x2="92" y2="407" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="412" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">moved 2</text>
+<line x1="80" y1="429" x2="92" y2="429" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="434" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+<line x1="96" y1="454" x2="504" y2="454" stroke="#d0d7de"/>
+<text x="96" y="480" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. Remove the old type</text>
+<line x1="150" y1="513" x2="47" y2="513" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 508 L40 513 L48 518 Z" fill="#1a7f37"/>
+<text x="160" y="518" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">applied</text>
+<line x1="80" y1="543" x2="92" y2="543" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="548" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">Ada 1200 cents</text>
+</svg>

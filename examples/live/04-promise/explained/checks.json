@@ -1,0 +1,12 @@
+{
+ "checks": [
+  {
+   "name": "diff2",
+   "cmd": "diff ../step1.nim ../step2.nim; true",
+   "expect": [
+    "<   var done = \"old recipe: bake\"",
+    ">   var done = \"new recipe: mix\""
+   ]
+  }
+ ]
+}

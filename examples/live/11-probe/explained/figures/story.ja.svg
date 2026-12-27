@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 396" width="520" height="396" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="396" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="348" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="348" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="213" r="11" fill="#0550ae"/>
+<text x="30" y="218" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">2</text>
+<circle cx="30" cy="327" r="11" fill="#0550ae"/>
+<text x="30" y="332" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">3</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 遅い要求がある</text>
+<line x1="80" y1="101" x2="92" y2="101" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="106" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">served 38</text>
+<line x1="96" y1="126" x2="504" y2="126" stroke="#d0d7de"/>
+<text x="96" y="152" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. 調べるコードを入れる</text>
+<rect x="96" y="166" width="304.96" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="185" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">if result &gt; 50 and slow.len &lt; 3:</text>
+<line x1="150" y1="213" x2="47" y2="213" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="194" x2="150" y2="214" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 208 L40 213 L48 218 Z" fill="#1a7f37"/>
+<text x="160" y="218" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="243" x2="92" y2="243" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="248" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">slow ones, modulo 7: 3 3 3</text>
+<line x1="96" y1="268" x2="504" y2="268" stroke="#d0d7de"/>
+<text x="96" y="294" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 外す</text>
+<line x1="150" y1="327" x2="47" y2="327" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 322 L40 327 L48 332 Z" fill="#1a7f37"/>
+<text x="160" y="332" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="357" x2="92" y2="357" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="362" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">served 88</text>
+</svg>

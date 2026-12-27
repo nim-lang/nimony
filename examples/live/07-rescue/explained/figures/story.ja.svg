@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 578" width="520" height="578" font-family="Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', sans-serif" role="img" aria-label="上から下へ順に並べた手順と、途切れない 2 本の帯 (使っているコードと、データ)"><rect width="520" height="578" fill="#ffffff"/>
+<text x="46" y="24" font-size="15" fill="#0550ae" text-anchor="end">コード</text>
+<text x="52" y="24" font-size="15" fill="#7d4e00">データ</text>
+<rect x="16" y="34" width="28" height="530" fill="#ddf4ff" stroke="#0550ae"/>
+<rect x="52" y="34" width="28" height="530" fill="#fff8c5" stroke="#9a6700"/>
+<circle cx="30" cy="64" r="11" fill="#0550ae"/>
+<text x="30" y="69" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">1</text>
+<circle cx="30" cy="509" r="11" fill="#0550ae"/>
+<text x="30" y="514" font-size="15" fill="#ffffff" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="70" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">1. 探索が終わらない</text>
+<rect x="96" y="84" width="241.75" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="103" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.0:</text>
+<line x1="80" y1="137" x2="92" y2="137" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="142" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">searching</text>
+<line x1="96" y1="162" x2="504" y2="162" stroke="#d0d7de"/>
+<text x="96" y="188" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">2. Ctrl-C で止める</text>
+<rect x="96" y="202" width="60" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="221" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">^C</text>
+<line x1="150" y1="249" x2="91" y2="249" stroke="#9a6700" stroke-width="2"/>
+<line x1="150" y1="230" x2="150" y2="250" stroke="#9a6700" stroke-width="2"/>
+<path d="M82 244 l10 10 m0 -10 l-10 10" stroke="#9a6700" stroke-width="3" fill="none"/>
+<text x="160" y="254" font-size="15" fill="#9a6700" font-weight="700" xml:space="preserve">止めた</text>
+<line x1="80" y1="279" x2="92" y2="279" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="284" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">interrupted</text>
+<line x1="96" y1="304" x2="504" y2="304" stroke="#d0d7de"/>
+<text x="96" y="330" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">3. 見つけたものを確かめる</text>
+<rect x="96" y="344" width="196.6" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="363" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">right - left &lt; 0.001</text>
+<line x1="80" y1="397" x2="92" y2="397" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="402" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">true</text>
+<line x1="96" y1="422" x2="504" y2="422" stroke="#d0d7de"/>
+<text x="96" y="448" font-size="17" fill="#1f2328" font-weight="700" xml:space="preserve">4. 直して続ける</text>
+<rect x="96" y="462" width="286.9" height="28" fill="#f6f8fa" stroke="#57606a"/>
+<text x="104" y="481" font-size="15" fill="#1f2328" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">while right - left &gt; 0.000001:</text>
+<line x1="150" y1="509" x2="47" y2="509" stroke="#1a7f37" stroke-width="2"/>
+<line x1="150" y1="490" x2="150" y2="510" stroke="#1a7f37" stroke-width="2"/>
+<path d="M48 504 L40 509 L48 514 Z" fill="#1a7f37"/>
+<text x="160" y="514" font-size="15" fill="#1a7f37" font-weight="700" xml:space="preserve">適用</text>
+<line x1="80" y1="539" x2="92" y2="539" stroke="#0550ae" stroke-width="1.5"/>
+<text x="96" y="544" font-size="15" fill="#0550ae" font-family="ui-monospace, Menlo, monospace"  xml:space="preserve">44721</text>
+</svg>

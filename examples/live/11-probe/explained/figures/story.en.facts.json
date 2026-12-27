@@ -1,0 +1,14 @@
+{
+ "labels": [
+  "1. Some requests are slow",
+  "served 38",
+  "2. Put a probe in",
+  "if result > 50 and slow.len < 3:",
+  "applied",
+  "slow ones, modulo 7: 3 3 3",
+  "3. Take it out again",
+  "served 88",
+  "code",
+  "data"
+ ]
+}

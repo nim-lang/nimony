@@ -1,0 +1,20 @@
+{
+ "labels": [
+  "1. 探索が終わらない",
+  "while right - left > 0.0:",
+  "searching",
+  "2. Ctrl-C で止める",
+  "^C",
+  "止めた",
+  "interrupted",
+  "3. 見つけたものを確かめる",
+  "right - left < 0.001",
+  "true",
+  "4. 直して続ける",
+  "while right - left > 0.000001:",
+  "適用",
+  "44721",
+  "コード",
+  "データ"
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "labels": [
+  "1. No idea yet",
+  "error 158529, prepared 1 time",
+  "2. First proposal",
+  "x - x ^ 3 / 6.0",
+  "build failed",
+  "3. Written another way",
+  "x - x * x * x / 6.0",
+  "applied",
+  "error 8137, prepared 1 time",
+  "4. Another number",
+  "x - x * x * x / 5.0",
+  "error 41470, prepared 1 time",
+  "5. One more term",
+  "x * (1.0 - q / 6.0 * (1.0 - q / 20.0))",
+  "error 195, prepared 1 time",
+  "code",
+  "data"
+ ]
+}

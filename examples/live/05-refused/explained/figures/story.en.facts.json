@@ -1,0 +1,20 @@
+{
+ "labels": [
+  "1. A purse fills with coins",
+  "one: 14",
+  "2. A typo",
+  "result = purse.length",
+  "build failed",
+  "one: 15",
+  "3. A field for coins on the heap",
+  "shiny: bool",
+  "refused",
+  "one: 31",
+  "4. A change that can be done",
+  "for c in purse: result += c.value",
+  "applied",
+  "one: 255",
+  "code",
+  "data"
+ ]
+}
