@@ -231,6 +231,8 @@ type
     deps: seq[int] # index into c.nodes
     id, parent: int
     active: int
+    includeStack: seq[string] ## the include files being traversed. Per module, like
+                              ## sem's: an imported module may include the same file
     isSystem: bool
     plugin: string
     cyclicFiles: seq[int] ## indices into `files` that are cyclic module members (need separate outputs)
@@ -259,6 +261,7 @@ type
     Profile        ## ask nifmake to print its timing profile
     Report         ## ask nifmake to print machine-readable invocation counts
     Stats          ## after build, print total LOC + module count across the dep graph
+    FullCheck      ## `check --fullCheck`: also run hexer over the project's modules
 
   CFile = object
     name: string        ## the source, relative to the cwd
@@ -297,7 +300,6 @@ type
                          ## (`optionKey`)
     nodes: seq[Node]
     rootNode: Node
-    includeStack: seq[string]
     processedModules: Table[string, int] # modname -> index to c.nodes
     pairs: Table[string, FilePair] ## source path -> its pair: an import edge names
                                    ## a module again for every importer, and naming one
@@ -361,8 +363,8 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
                                  c.config.expandMM(f1.path))
           # check for recursive include files:
           var isRecursive = false
-          for a in c.includeStack:
-            if a == f2:
+          for i in 0 ..< current.includeStack.len:
+            if current.includeStack[i] == f2:
               isRecursive = true
               break
 
@@ -370,10 +372,10 @@ proc processInclude(c: var DepContext; it: var Cursor; current: Node) =
             let oldActive = current.active
             current.active = current.files.len
             current.files.add c.toPair(f2)
+            current.includeStack.add f2
             traverseDeps(c, c.toPair(f2), current)
-            c.includeStack.add f2
+            current.includeStack.setLen current.includeStack.len - 1
             current.active = oldActive
-            c.includeStack.setLen c.includeStack.len - 1
           else:
             discard "ignore recursive include"
 
@@ -956,7 +958,7 @@ proc sharedObjFile(config: NifConfig; cfile: CFile; ccKey: string): string =
   let key = toAbsolutePath(cfile.name) & "\0" & cfile.customArgs & "\0" & ccKey
   sharedObjDir(config) / cfile.objStem & "_" & uhashBase36(key) & ".o"
 
-proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcache: string) =
+proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs: seq[string]; nimcache: string) =
   ## Emit the shared `--base:` plus the forwarded `commandLineArgs` for a
   ## frontend tool command (`nimsem`/`idetools`), de-duplicating as we go.
   ## `--base:` is always written explicitly from `baseDir`, so any `--base:`
@@ -973,11 +975,11 @@ proc emitFrontendArgs(b: var Builder; config: NifConfig; commandLineArgs, nimcac
   ## is (`--stdcachedir`), and under which root the sub-builds' are (`--stdcache`).
   var seen: seq[string] = @[]
   if config.baseDir.len > 0:
-    let baseArg = "--base:" & quoteShell(config.baseDir)
+    let baseArg = "--base:" & config.baseDir
     b.addStrLit baseArg
     seen.add baseArg
-  for arg in commandLineArgs.split(' '):
-    if arg.len > 0 and not arg.startsWith("--base:") and
+  for arg in commandLineArgs:
+    if not arg.startsWith("--base:") and
         not arg.startsWith("--nimcache:") and arg notin seen:
       b.addStrLit arg
       seen.add arg
@@ -1282,12 +1284,22 @@ proc writeStdBuildFile(c: DepContext; content: string): string =
     vfsWrite(tmp, content)
     publishShared tmp, result
 
-proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backendDir: string) =
+proc checkStamp(x: string): string =
+  ## `check --fullCheck` writes this instead of the module's `.x.nif`, which `c` must
+  ## not mistake for a finished module.
+  assert x.endsWith(".x.nif")
+  result = x[0 ..< x.len - ".x.nif".len] & ".chk.nif"
+
+proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backendDir: string;
+                   check = false) =
   ## For the root module the output is main-specific so that its --isMain
   ## version does not overwrite the shared .x.nif that other compilations
   ## produce when this module is a non-main dependency.
   b.withTree "do":
     b.addIdent "hexer"
+    if check:
+      b.withTree "args":
+        b.addStrLit "--check"
     if isMain:
       b.withTree "args":
         b.addStrLit "--isMain"
@@ -1317,9 +1329,10 @@ proc emitHexerNode(c: DepContext; b: var Builder; v: Node; isMain: bool; backend
       if not seenImports.containsOrIncl(idxFile):
         b.withTree "input":
           b.addStrLit idxFile
+    let outFile = if isMain: backendDir / v.files[0].modname & ".x.nif"
+                  else: c.config.hexedFile(v.files[0])
     b.withTree "output":
-      b.addStrLit(if isMain: backendDir / v.files[0].modname & ".x.nif"
-                  else: c.config.hexedFile(v.files[0]))
+      b.addStrLit(if check: checkStamp(outFile) else: outFile)
 
 func linuxLibc(c: DepContext): bool =
   ## On Linux `-d:useLibc` makes a native program a libc program (see
@@ -1347,7 +1360,24 @@ proc generateStdBackendBuildFile(c: DepContext): string =
         emitHexerNode(c, b, v, false, "")
   result = writeStdBuildFile(c, b.extract())
 
-proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, passL: string): string =
+proc generateCheckBuildFile(c: DepContext): string =
+  ## What `nimony check --fullCheck` runs after the frontend: hexer over the project's own
+  ## modules, so that `check` reports what `c` reports before it calls a C
+  ## compiler. The stdlib's modules are not run: their errors are not the
+  ## project's, and they are built by `generateStdBackendBuildFile`.
+  result = c.config.nifcachePath / c.config.backendTag / c.rootNode.files[0].modname & ".check.build.nif"
+  var b = nifbuilder.open(result)
+  defer: b.close()
+  let backendDir = c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0])
+  b.addHeader()
+  b.withTree "stmts":
+    defineHexerCmds(c, b)
+    for i in 0 ..< c.nodes.len:
+      let v = c.nodes[i]
+      if i == 0 or not v.files[0].std:
+        emitHexerNode(c, b, v, i == 0, backendDir, check = true)
+
+proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; passC, passL: string): string =
   result = c.config.nifcachePath / c.config.backendTag / c.rootNode.files[0].modname & ".final.build.nif"
   var b = nifbuilder.open(result)
   defer: b.close()
@@ -1438,6 +1468,12 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
+        # Target CPU extensions: projected to `-d:` defines by the driver
+        # (compileProgram), and forwarded here so arkham's machine model
+        # gains the same capabilities the front end gated on.
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          if c.config.isDefined(cpuExtensionDefine(kind)):
+            b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
         # much RAM it may have, so the layout file is that answer — and arkham
         # forwards it into the asm-NIF so nifasm places segments from the same
@@ -1462,10 +1498,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         for fact in platformFacts(c.config):
           b.addStrLit "--plat:" & fact
         b.addKeyw "args"
-        if commandLineArgsLengc.len > 0:
-          for arg in commandLineArgsLengc.split(' '):
-            if arg.len > 0:
-              b.addStrLit arg
+        for arg in commandLineArgsLengc:
+          b.addStrLit arg
         b.addKeyw "input"
 
     # Command for the tree optimizer: `shoggoth opt <input.c.nif> <output.oc.nif>`.
@@ -1479,17 +1513,18 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
         b.addStrLit "--cpu:" & cpuName
         b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
-          # the 128-bit loop vectorizer: emits (instr ...) rows only the native
-          # back ends lower — AArch64 via AdvSIMD, x86-64 via SSE2 — so it stays
-          # target-gated. (The flag is part of the command line, so nifmake's
-          # cache key separates vectorized .oc.nif files from C-backend ones.)
+          # Only the native back ends lower the vectorizer's (instr ...) rows:
+          # AdvSIMD on AArch64, SSE2 or AVX2 on x86-64. Both x86 variants share
+          # a backend directory, so addBackendKey records the extension sets.
           # Spelled with a plain local rather than an `if` expression: nimony
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
           var vecFlag = "--vectorize"
           if cpuName == "amd64":
             vecFlag = "--vectorize:sse"
-            if c.config.x86Level >= 3: vecFlag = "--vectorize:avx2"
+            if cekAvx2 in c.config.cpuExtensions and
+               cekFma in c.config.cpuExtensions:
+              vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
           # arkham's AVR emitter has no lowering for the `zeroMemIns` row (nor for a
@@ -1566,7 +1601,31 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: string; passC, 
       of optNone:  ccArgs.add "-O0"
       of optSize:  ccArgs.add "-Os"
       of optSpeed: ccArgs.add "-O3"
-      if c.config.x86Level >= 3: ccArgs.add "-march=x86-64-v3"
+      # Derived `-march`/feature toggles from the target's cpuExtensions:
+      # the extensions are the source of truth, emitted BEFORE passC so an
+      # explicit `-march` there still overrides (the last `-march` wins).
+      # The psABI level is derived, never stored: the highest preset whose
+      # member kinds are all in the extension set (named as a preset or
+      # spelled out primitively - either way the set is the truth).
+      if CpuPresets[cpkX86_64v4] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v4"
+      elif CpuPresets[cpkX86_64v3] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v3"
+      elif CpuPresets[cpkX86_64v2] <= c.config.cpuExtensions:
+        ccArgs.add "-march=x86-64-v2"
+      if c.config.targetCPU in {cpuAmd64, cpuI386}:
+        for kind in c.config.cpuExtensions:
+          ccArgs.add "-m" & $kind
+      elif c.config.targetCPU in {cpuRiscV32, cpuRiscV64}:
+        var march = if c.config.targetCPU == cpuRiscV32: "-march=rv32imafdc"
+                    else: "-march=rv64imafdc"
+        var anyRiscvExt = false
+        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+          if kind in c.config.cpuExtensions and
+             kind in CPU[c.config.targetCPU].extensions:
+            march.add "_" & $kind
+            anyRiscvExt = true
+        if anyRiscvExt: ccArgs.add march
       if passC.len > 0:
         for arg in passC.split(' '):
           if arg.len > 0:
@@ -2179,7 +2238,7 @@ proc generatePluginSemInstructions(c: DepContext; v: Node; b: var Builder) =
     b.withTree "output":
       b.addStrLit c.config.indexFile(v.files[0], v.plugin)
 
-proc generateFrontendBuildFile(c: DepContext; commandLineArgs: string; cmd: Command;
+proc generateFrontendBuildFile(c: DepContext; commandLineArgs: seq[string]; cmd: Command;
                                std: bool): string =
   ## The frontend's build file: with `std` the part of the graph that is the
   ## stdlib's, built in `stdcachePath` before this build's own part runs. In
@@ -2358,6 +2417,14 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
   b.withTree "backend":
     b.withTree "opt":
       b.addStrLit $c.config.optLevel
+    b.withTree "cpuextensions":
+      for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+        if kind in c.config.cpuExtensions:
+          b.addStrLit $kind
+    b.withTree "cpupresets":
+      for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+        if kind in c.config.cpuPresets:
+          b.addStrLit $kind
     b.withTree "cc":
       b.addStrLit c.config.cc
     b.withTree "linker":
@@ -2480,7 +2547,7 @@ proc initDepContext(config: sink NifConfig; project: string; isFinal, forceRebui
   # `--docs` is nifler's alone: it attaches `##` comments the way Nim's parser
   # does, and nifler2 has no such mode
   let nifler = if cmd == DoDoc: findTool("nifler") else: parserTool()
-  result = DepContext(nifler: nifler, config: config, rootNode: nil, includeStack: @[],
+  result = DepContext(nifler: nifler, config: config, rootNode: nil,
     forceRebuild: forceRebuild, moduleFlags: moduleFlags, nimsem: findTool("nimsem"),
     cmd: cmd, isGeneratingFinal: isFinal)
   var p = result.modulePair(project)
@@ -2524,7 +2591,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       b.addSymbolDef "nimsem"
       b.addStrLit findTool("nimsem")
       if config.baseDir.len > 0:
-        b.addStrLit "--base:" & quoteShell(config.baseDir)
+        b.addStrLit "--base:" & config.baseDir
       # Match the outer frontend build file's `--cc:VAL` so nifmake's
       # per-cmd staleness check sees the same argv on both sides — without
       # this the static-eval helper's nifmake decides the existing
@@ -2532,7 +2599,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       # the open fails because the outer (paused) nimsem still has the
       # file mmap'd via nifreader.
       if config.ccKey.len > 0:
-        b.addStrLit "--cc:" & quoteShell(config.cc)
+        b.addStrLit "--cc:" & config.cc
       if config.cycles: b.addStrLit "--cycles"
       b.addStrLit "m"
       b.addKeyw "args"
@@ -2720,7 +2787,7 @@ func progArg(flags: set[BuildFlag]; lo, hi: int; closes = true): string =
 
 proc buildGraph*(config: sink NifConfig; project: string;
     flags: set[BuildFlag];
-    commandLineArgs, commandLineArgsLengc: string; moduleFlags: set[ModuleFlag]; cmd: Command;
+    commandLineArgs, commandLineArgsLengc: seq[string]; moduleFlags: set[ModuleFlag]; cmd: Command;
     passC, passL: string, executableArgs: string) =
   let nifmake = findTool("nifmake")
   let forceRebuild = ForceRebuild in flags
@@ -2774,10 +2841,12 @@ proc buildGraph*(config: sink NifConfig; project: string;
     " --lock:" & quoteShell(config.stdcachePath / "lock") & jobsArg(config) & " run "
 
   # `nimony c` drives nifmake for the frontend (0..50%) and the backend or
-  # docs (51..100%); `DoCheck` stops after the frontend (0..100%). Within a
+  # docs (51..100%); `DoCheck` stops after the frontend (0..100%), or with
+  # `--fullCheck` runs hexer over the project's modules in the second half. Within a
   # phase the stdlib's run and the project's run share the range, and only
   # the project's run (`--done`) closes the line.
-  let frontHi = if cmd != DoCheck: 50 else: 100
+  let fullCheck = cmd == DoCheck and FullCheck in flags
+  let frontHi = if cmd != DoCheck or fullCheck: 50 else: 100
 
   if c.hasStdNodes:
     exec stdCommand & progArg(flags, 0, frontHi, closes = false) &
@@ -2835,6 +2904,16 @@ proc buildGraph*(config: sink NifConfig; project: string;
         jobsArg(config) & " run " & progArg(flags, 51, 100) & quoteShell(buildFinalFilename),
       beMemoFile, beMemo, backendChanged
 
+  if fullCheck:
+    # `check --fullCheck` reports what `c` reports before it calls a C compiler, and some
+    # of that comes from hexer (e.g. a type without `=dup`/`=copy` that is
+    # copied). Hexer needs only the frontend's output; lengc, the C compiler
+    # and the linker are not run.
+    c = initDepContext(config, project, true, forceRebuild, moduleFlags, cmd)
+    onRaiseQuit createDir(path(c.config.nifcachePath / c.config.backendDirName(c.rootNode.files[0])))
+    let buildCheckFilename = generateCheckBuildFile(c)
+    exec nifmakeCommand & progArg(flags, 51, 100) & quoteShell(buildCheckFilename)
+
   if Stats in flags:
     # Walk every source module in the dep graph and sum line counts. Counting
     # `\n` bytes in each `.nim` is cheap (sub-millisecond per file at this
@@ -2883,4 +2962,5 @@ proc buildGraph*(config: sink NifConfig; project: string;
         exec "node " &
              quoteShell(c.config.jsFile(c.rootNode.files[0], backend)) & executableArgs
       else:
-        exec c.config.exeFile(c.rootNode.files[0], backend) & executableArgs
+        # absolute: a bare `--out:name` is no path to the shell
+        exec quoteShell(onRaiseQuit(absolutePath(c.config.exeFile(c.rootNode.files[0], backend)))) & executableArgs

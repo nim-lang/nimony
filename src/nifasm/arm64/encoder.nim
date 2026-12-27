@@ -919,6 +919,15 @@ const
 proc emitFcmp*(dest: var Bytes; rn, rm: FloatRegister; single = false) =
   dest.addUint32(fp2(0x1E602000'u32, single) or (encodeFReg(rm) shl 16) or (encodeFReg(rn) shl 5))
 
+proc emitFcsel*(dest: var Bytes; rd, rn, rm: FloatRegister; cond: Condition;
+                single = false) =
+  ## Emit FCSEL: FCSEL Dd, Dn, Dm, cond (rd = cond ? rn : rm)
+  dest.addUint32(fp2(0x1E600C00'u32, single) or
+              (encodeFReg(rm) shl 16) or
+              (uint32(ord(cond)) shl 12) or
+              (encodeFReg(rn) shl 5) or
+              encodeFReg(rd))
+
 proc emitScvtf*(dest: var Bytes; rd: FloatRegister; rn: Register; single = false) =  # SCVTF Dd/Sd, Xn
   dest.addUint32(fp2(0x9E620000'u32, single) or (encodeReg(rn) shl 5) or encodeFReg(rd))
 

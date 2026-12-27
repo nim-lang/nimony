@@ -16,7 +16,7 @@
 
 import std / envvars
 import std / syncio
-import std / [strutils, os]
+import std / [strutils, os, algorithm, sets]
 import std / tables   # `-d:arkhamHomeAudit` walks `plan.symPos`; the rest of this
                       # file asks the plan about ONE register at a time
 
@@ -248,16 +248,25 @@ proc tempPoolDry*(g: var CodeGen): bool =
     if regFreeForTemp(g, r): return false
   true
 
+proc fregFreeForTemp(g: var CodeGen; f: FReg): bool =
+  ## The SIMD twin of `regFreeForTemp`.
+  f notin g.pickedFRegs and not g.rb.isSealedF(f) and
+    (g.rb.boundFName(f) == NoSymId or g.rb.isFMirror(f)) and
+    not g.rb.isBoundFTmp(f) and not g.fregHoldsHome(f)
+
 proc pickFTempReg*(g: var CodeGen): FReg =
   ## The SIMD twin of `pickTempReg`: volatile float pool first, then the
   ## callee-saved float pool (empty on x86-64 SysV).
   for i in 0 ..< g.md.floatTempRegs.len:
     let f = g.md.floatTempRegs[i]
-    if f notin g.pickedFRegs and not g.rb.isSealedF(f) and
-       (g.rb.boundFName(f) == NoSymId or g.rb.isFMirror(f)) and
-       not g.rb.isBoundFTmp(f) and not g.fregHoldsHome(f):
+    if g.fregFreeForTemp(f):
       if f in g.md.floatCalleeSavedSet: g.plan.usedCalleeF.incl f
       return f
+  # A local's register that homes none in this proc. Not an argument register: a
+  # call in flight marshals into those.
+  for i in countdown(g.md.floatLocalTempRegs.len - 1, 0):
+    let f = g.md.floatLocalTempRegs[i]
+    if f notin g.md.floatArgRegs and g.fregFreeForTemp(f): return f
   NoFReg
 
 proc pickHeldReg*(g: var CodeGen): Reg =
@@ -282,3 +291,44 @@ proc mintSpillName*(g: var CodeGen; prefix: string): SymId =
   result = g.lengSym(synth(prefix) & $g.emitTmpSpills & ".0")
   inc g.emitTmpSpills
   g.plan.hasStackVars = true
+
+# ── last-use register donation (#3563) ──────────────────────────────────────
+# MODEL: proofs/donation_emit.tla. The plan lists the reads that may give their
+# variable's register away (`Plan.donates`); whether one does is decided at the
+# read, because leaf operands are read lazily and the textually last mention is
+# not the last read. Each backend's `takeDying` binds the temp.
+
+proc mayDonate*(g: CodeGen; name: SymId; home: Location; pos: int): bool =
+  ## May the read of `name` at `pos`, whose home is the register `home`, hand that
+  ## register to its consumer now? Only a read the plan lists, once the other
+  ## mention it waits on has been read (`donateDone`), and only while the register
+  ## holds `name` and nothing else claims it.
+  if home.kind != InReg or g.plan.callerSaveActive.len > 0: return false
+  let other = g.plan.donates.getOrDefault(pos, -2)     # -1: no other mention
+  if other == -2: return false
+  if other >= 0 and other notin g.donateDone: return false  # still to be read
+  let r = home.r
+  result = r notin g.pickedRegs and not g.plan.isSealed(r) and
+           not g.rb.isBoundTemp(r) and
+           (g.rb.boundName(r) == name or not g.rb.isBound(r))
+
+proc markDonateDone*(g: var CodeGen; c: Cursor; dest: Location; pinned: bool) =
+  ## `emitValue(c)` returned. If the value is now COMPUTED — in a temp, in the
+  ## register the caller pinned, an immediate, a spill slot it was produced into —
+  ## every symbol under `c` has been read: nothing is left to read lazily later.
+  ## (A bare home, or a memory location, could still be read through.) Record the
+  ## mentions `donates` waits on that lie under `c`.
+  let done = case dest.kind
+             of InReg, InFReg: dest.isTemp or pinned
+             of Imm: true
+             of NamedStack: dest.spillTemp
+             else: false
+  if not done: return
+  let lo = cursorToPosition(g.buf[], c)
+  var i = lowerBound(g.plan.donateOthers, lo)
+  if i >= g.plan.donateOthers.len: return
+  var e = c; skip e
+  let hi = cursorToPosition(g.buf[], e)
+  while i < g.plan.donateOthers.len and g.plan.donateOthers[i] < hi:
+    g.donateDone.incl g.plan.donateOthers[i]
+    inc i

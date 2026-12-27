@@ -101,6 +101,31 @@ on such a register, which is the only thing marshalling would trip over. When th
 callee-saved pool is exhausted, `reserveHeldScratch`/the steal logic demotes the
 coldest register-homed local to a stack slot and reuses its register.
 
+### SIMD registers on x86-64
+
+SysV has no callee-saved xmm register, so a float or vector local that lives across
+a call is a stack slot, and every other one competes for volatiles. The split is the
+one the GPRs have:
+
+* xmm8, xmm9 and the bridge xmm15 are the emitter's and **never home a local**, like
+  r10 and r11. A vector row needs at most two scratches beside its result
+  (`proofs/vector_rows.tla`), so it always finds them.
+* xmm2–xmm7 and xmm10–xmm14 home call-free locals, scalars from the front of the list
+  and vectors from the back. One of xmm10–xmm14 that homes nothing in the proc serves
+  as an expression temp too (`pickFTempReg`).
+* A vector that finds no register evicts a strictly colder float or vector
+  (`tryStealF`) or spills; every vector row can read its operands from slots.
+
+A float expression runs in however few registers are left: when none is free for a
+right operand, the left one waits in a slot while its register computes the right one
+(`emitFBinSpilled`). So the planner need not predict what an expression will use. The
+price is a store and a reload per level in a right-nested expression that is
+evaluated while all eleven homes are taken.
+
+The AdvSIMD rows still cannot read a spilled operand. AArch64 has eight more
+callee-saved registers and a wider pool, so it only reaches that with more than
+twenty vectors live, and then it fails loudly.
+
 ### How many registers the emitter actually needs
 
 The budget above is a claim about *values*. The steps that overrun it are the ones
@@ -249,6 +274,19 @@ What remains non-total is the step that wants a third register while holding two
 *sealed* addresses — `genAggrCopyStore`'s per-word transfer register. It has no
 eligible victim by construction; making it total means giving that step a way to
 release one of its two ends, not a bigger pool.
+
+What keeps a step inside its budget is mostly ORDER. The rules an addressing step
+follows, on every target:
+
+- A computed index comes before the base. Reloading a spilled pointer or deriving
+  `&global` has no inputs, so it can always wait.
+- A load's destination is empty until the load. The address may use it: for the base
+  (`lateBaseSpare`, x64's `hint`), or while a 64-bit operand is being built.
+- A symbol that is already in a slot is reloaded from that slot, never copied to
+  another one first.
+- An accumulator is sealed until the instruction that folds the other operand.
+- The produce bridge may be reserved twice (it is empty until the value lands), but
+  never reused once it is BOUND.
 
 ### Making the reservation a bound instead of a measurement
 
@@ -577,6 +615,13 @@ expression evaluator:
   change that unblocked it, that one CHANGES the emitted code, so it wants its own
   measurement rather than a byte-identity gate.
 
+  Above `MaxStraightLineCopy` bytes the copy is a loop (`copyAggrLoop`), so that the code
+  does not grow with the object. It is not a call point, and it needs two registers in
+  every tier: a cursor into the destination and the transfer register, which is dead
+  between a store and the next load and so also carries the source address. The distance
+  between the two ends and the loop bound sit in frame slots. A register that is free
+  holds the source cursor instead, which saves a load per word.
+
 - **Aggregate results.** A ≤16-byte aggregate is returned by value in the result
   registers (x0:x1 / rax:rdx); a larger one is returned through a hidden pointer
   (x8 on AArch64 / a synthetic first parameter in rdi on x86-64), which the
@@ -592,8 +637,9 @@ expression evaluator:
 
 - **Stack-passed arguments and parameters** appear once the integer arg registers
   are exhausted. An argument that does not fit the *remaining* arg registers goes
-  entirely on the stack and consumes none (the AAPCS64 skip rule), so a later,
-  smaller argument can still take a free register. On the callee side a
+  entirely on the stack. On x86-64 a later, smaller argument can still take a
+  register it left free (SysV); on AArch64 every later integer argument goes on the
+  stack too (AAPCS64 rule C.13). On the callee side a
   stack-passed scalar or >16-byte aggregate (a pointer) is loaded from the
   incoming-args region above the frame into its callee-saved home in the
   prologue, before SP moves; a stack-passed ≤16-byte by-value aggregate is left

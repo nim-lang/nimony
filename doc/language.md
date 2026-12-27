@@ -2355,11 +2355,16 @@ routine declared without a body (`proc p(x: int): int`) and implemented later
 in the same module, are supported **only for backwards compatibility** with
 existing Nim code. New code should not use them.
 
+A forward declaration inside another routine is not supported and is a
+compile-time error.
+
 A forward declaration must eventually be implemented: a forward declaration
 that has no implementation in the same module is a compile-time error.
 This does not apply to routines that have no body by design, such as
 `importc`, `importcpp`, `importjs`, `magic`, `error`, `borrow` or `plugin`
-routines.
+routines. If an `importc`, `importcpp` or `importjs` routine is written with a
+body, such as a doc comment, the body is ignored, unless the routine is
+`.inline`.
 
 A forward declaration and its implementation are matched by **tokens**, not
 by types: the generic parameters, the parameters (including their names and
@@ -3446,6 +3451,14 @@ Two module pragmas move the default:
   module as the prover grows.
 * `{.feature: "runtimeContracts".}` — no call site in this module is judged at
   all, and the run-time guard is the only check. It wins if both are given.
+
+A third one is for modules proven by an external verifier, which reads the
+module's Shoggoth IR (`.s.nif`) and proves every contract itself; `std/leanspec`
+provides specification functions for it:
+
+* `{.feature: "externalProofs".}` — an `ensures`, `{.invariant.}` or
+  `{.assert.}` that the compiler leaves undecided is no error, but an
+  obligation for the verifier. A violated one is still an error.
 
 A postcondition, stated with `ensures`, is judged in the routine itself, at
 every exit, and a caller takes it without looking. No run-time check backs it,

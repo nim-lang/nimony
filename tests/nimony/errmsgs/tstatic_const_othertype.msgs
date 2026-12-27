@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tstatic_const_othertype.nim(16, 21) Error: otherMask does not match constraint Mask

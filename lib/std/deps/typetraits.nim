@@ -78,6 +78,23 @@ proc genericHead(defs, arg: NifCursor; o: var NifBuilder): bool =
   o.addSubtree firstChild(typevars)
   result = true
 
+proc isNamedTuple(defs, arg: NifCursor; missing: var seq[SymId]): bool =
+  ## Follows aliases and generic instances to the tuple they stand for. The
+  ## fields of a named tuple are `(kv name type)`, those of an unnamed one types.
+  result = false
+  var t = arg
+  var fuel = 100
+  while fuel > 0 and t.kind == Symbol:
+    dec fuel
+    let decl = findTypeDecl(defs, t.symId)
+    if not decl.hasMore:
+      missing.add t.symId
+      return
+    t = asTypeDecl(decl).body
+  if t.typeKind == TupleT:
+    let field = firstChild(t)
+    result = field.hasMore and field.otherKind == KvU
+
 proc tr(n: NifCursor; defs: NifCursor): NifBuilder =
   let trait = pluginName(n)
   var arg = unwrap(callArgs(n))
@@ -110,6 +127,14 @@ proc tr(n: NifCursor; defs: NifCursor): NifBuilder =
         result.addSubtree arg
       else:
         result = errorTree("'genericHead' expects an instantiated generic type", n)
+  of "isNamedTuple":
+    var wanted: seq[SymId] = @[]
+    let named = isNamedTuple(defs, arg, wanted)
+    if wanted.len > 0:
+      return needTypes(wanted)
+    result = createTree()
+    result.withTree (if named: TrueX else: FalseX), n.info:
+      discard
   of "name", "$":
     # Rendering needs the declarations of a generic instance's arguments too.
     var wanted: seq[SymId] = @[]

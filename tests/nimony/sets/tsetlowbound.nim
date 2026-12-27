@@ -22,6 +22,12 @@ proc mkF(): set[F] =
 const ce = mkE()
 const cf = mkF()
 
+# a range has fewer values than its set has bits
+proc mkR(): set[R] =
+  result = {R(-5), R(5)}
+
+const cr = mkR()
+
 proc main =
   # a 13-byte set: the element's byte was indexed with cast[uint](-2) shr 3
   var e = ea
@@ -42,6 +48,7 @@ proc main =
   echo card(n), " ", card({x..y}), " ", {x..y} == {RN(-5) .. RN(-3)}
   # the result of a call evaluated at compile time
   echo card(ce), " ", ea in ce, " ", ec in ce, " ", eb in ce
+  echo card(cr), " ", R(-5) in cr, " ", R(5) in cr, " ", R(0) in cr
   # no negative value: layout unchanged
   echo card(cf), " ", f2 in cf, " ", f1 in cf, " ", sizeof(set[F]), " ", sizeof(set[Lower])
 main()

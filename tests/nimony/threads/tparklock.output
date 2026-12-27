@@ -1,3 +1,4 @@
 counter 10050 overlaps 0
+waiter got the lock
 tryAcquire free true
 tryAcquire held false

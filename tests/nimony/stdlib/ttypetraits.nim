@@ -121,3 +121,26 @@ block supportsCopyMemTuples:
   echo supportsCopyMem(Unnamed)
   echo supportsCopyMem(Holder)
   echo supportsCopyMem(Owning)
+
+type
+  NamedAlias = tuple[name: string, age: int]
+  GenTuple[T] = tuple[value: T]
+  GenPair[T] = (T, T)
+  Fields = object
+    a: int
+
+func describe[T](x: T): string =
+  when isNamedTuple(T): "named" else: "not named"
+
+block namedTuples:
+  echo isNamedTuple(tuple[a: int])
+  echo isNamedTuple(NamedAlias)
+  echo isNamedTuple(GenTuple[Foo[int]])
+  echo isNamedTuple((string, int))
+  echo isNamedTuple(GenPair[int])
+  echo isNamedTuple(tuple[])
+  echo isNamedTuple(Fields)
+  echo isNamedTuple(int)
+  echo describe((a: 1, b: "x"))
+  echo describe((1, "x"))
+  echo describe(Fields(a: 1))

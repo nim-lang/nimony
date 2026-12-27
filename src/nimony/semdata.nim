@@ -209,7 +209,7 @@ type
   ClassEntry* = object
     methods*: seq[MethodIndexEntry]
 
-  Classes* = Table[SymId, ClassEntry]
+  Classes* = OrderedTable[SymId, ClassEntry]
 
   SemContext* = object
     #dest*: TokenBuf
@@ -296,15 +296,18 @@ type
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
     usedTypevars*: int
+    genericLocalTypes*: HashSet[SymId]
+      ## types declared in the body of a generic routine: like a typevar, each
+      ## one stands for a different type in every instance
     phase*: SemPhase
     canSelfExec*: bool
     inWhen*: int
     inUncheckedAccess*: int
     templateInstCounter*: int
     instDepth*: int ## `depth` of the generic routine instance being checked
-    commandLineArgs*: string # for IC we make nimony `exec` itself. Thus it is important
+    commandLineArgs*: seq[string] # for IC we make nimony `exec` itself. Thus it is important
                              # to forward command line args properly.
-    hostCommandLineArgs*: string # the same minus the target triple, for
+    hostCommandLineArgs*: seq[string] # the same minus the target triple, for
                                  # macro-plugin host compiles
     #fieldsCache: Table[SymId, Table[StrId, ObjField]]
     meta*: MetaInfo
@@ -399,6 +402,12 @@ type
       ## produces it: an executable toplevel statement (`semStmt`), a global
       ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
       ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
+    valuelessGlobals*: seq[SymId]
+      ## The globals declared without a value, collected while `hasStartupCode`
+      ## is unset. One of them is startup code if its type gets a `=wasMoved`
+      ## call. `semmain.initProcSections` asks that when the module is checked
+      ## and not `semLocal` at the declaration: a hook can be registered after
+      ## the global, by a template that expands to it.
     deferredCyclicImports*: seq[(string, SymId)] # (module suffix, module sym) for cyclic imports to resolve after phase1
     cycleGroup*: HashSet[string]
       ## Module suffixes of this `{.cyclic.}` group, including this module.
@@ -474,9 +483,9 @@ proc typeToCanonAux(result: var string; c: var Cursor) =
     elif c.isCharLit:
       result.add " c"; result.addInt c.uoperand.int
     elif c.isIntLit:
-      result.add " i"; result.addInt c.intVal.int
+      result.add " i"; result.addInt c.intVal
     elif c.isUIntLit:
-      result.add " u"; result.addInt c.uintVal.int
+      result.add " u"; result.addInt c.uintVal
     skip c
 
 proc typeToCanon*(buf: TokenBuf; start: int): string =

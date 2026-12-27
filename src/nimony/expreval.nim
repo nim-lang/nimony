@@ -922,8 +922,9 @@ proc typeBits(typ: Cursor; bits: int): int =
   ## the platform-width `-1`.
   result = -1
   var typ = typ
-  while typ.typeKind == DistinctT: typ = toTypeImpl(typ.childCursor)
-  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT}:
+  while typ.typeKind in {DistinctT, RangetypeT, EnumT, HoleyEnumT, AnumT}:
+    typ = toTypeImpl(typ.childCursor) # the base type holds the bits
+  if typ.kind == TagLit and typ.typeKind in {FloatT, IntT, UIntT, CharT}:
     var b = typ
     inc b
     if b.kind == IntLit:
@@ -937,7 +938,7 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
   if n.kind == Symbol:
     result = -1
     let res = tryLoadSym(n.symId)
-    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY}:
+    if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY, EfldY}:
       result = typeBits(toTypeImpl(asLocal(res.decl).typ), c.bits)
   else:
     var types = createTypeCache(c.bits)
@@ -1019,16 +1020,14 @@ proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
             if err: cannotEval nOrig
             else: result = uintValue(c, u, nOrig.info)
   elif dtk == CharT:
-    let x = getConstOrdinalValue(val)
-    if isNaN(x):
-      cannotEval nOrig
-    else:
-      var err = false
-      let ch = asUnsigned(x, err)
-      if err or ch >= 256u:
-        cannotEval nOrig
-      else:
-        result = charValue(c, char(ch), nOrig.info)
+    # the low byte, as a cast to `uint8` keeps it
+    var byteType = createTokenBuf(3)
+    byteType.addParLe(UT, nOrig.info)
+    byteType.addIntLit(8, nOrig.info)
+    byteType.addParRi()
+    result = evalCast(c, cursorAt(byteType, 0), val, opnd, nOrig)
+    if result.kind == UIntLit:
+      result = charValue(c, char(result.uintVal and 0xff'u64), nOrig.info)
   elif dtk == BoolT:
     let x = getConstOrdinalValue(val)
     if isNaN(x):
@@ -1091,7 +1090,12 @@ proc eval*(c: var EvalContext; n: var Cursor): Cursor =
   of InfX: result = floatValue(c, Inf, result.info)
   of NeginfX: result = floatValue(c, -Inf, result.info)
   of NanX: result = floatValue(c, NaN, result.info)
-  else: discard
+  else:
+    if (result.kind == Symbol and not c.keepEnumFields) or result.exprKind in {ConvX, HconvX}:
+      # a sub-compile spells an enum value as its field, and a value of a
+      # range or distinct type as a conversion
+      var value = result
+      result = evalImpl(c, value)
 
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
   result = default(Cursor)
@@ -2000,8 +2004,14 @@ proc annotateConstantType*(buf: var TokenBuf; typ, n: Cursor) =
         buf.addParRi()
       else: err = true
     of OconstrX:
-      if typ.typeKind == ObjectT and not cursorIsNil(symType):
-        # expect object sym type for object constructor.
+      var slot = n
+      inc slot # the constructor's own type
+      if typ.typeKind == ObjectT and not cursorIsNil(symType) and
+          (not slot.isSymbol or pool.symSameEntity(slot.symId, symType.symId)):
+        # expect object sym type for object constructor. A constructor that
+        # names its type already must name this one: matching fields by name
+        # would turn an `Other` into a `Mask` with the same layout (#3585).
+        # Only a placeholder, such as `seqValue`'s `(at seq T)`, is retyped.
         # The field's declared type is read from the object body via
         # `findObjectField` because field syms are nested inside their
         # owning type and not loadable through `tryLoadSym`.

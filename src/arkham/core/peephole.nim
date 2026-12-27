@@ -30,9 +30,9 @@
 ## "From the whole PROC" is load-bearing and was not free: the scratch names are
 ## `tmpN.0`, and the counter behind them RESTARTS in every proc, so one SymId is
 ## every proc's `tmp0.0` at once. Answered from the whole buffer, `deadAfter`
-## reads the next proc's `(rebind :tmp0.0 …)` — a definition, therefore benign —
-## as proof that THIS proc's `tmp0.0` is dead, and folds away a store the value
-## is still read from. `procLimit` is what confines the answer; see it for what
+## read the next proc's `(rebind :tmp0.0 …)` — a definition, then taken as benign —
+## as proof that THIS proc's `tmp0.0` was dead, and folded away a store the value
+## was still read from. `procLimit` is what confines the answer; see it for what
 ## that miscompiled.
 
 import std / [tables, assertions]
@@ -46,21 +46,25 @@ when defined(arkhamPeepDbg):
 type
   Occ = object
     pos: int         ## token index of a mention of the symbol
-    benign: bool     ## a `(kill …)` operand or a definition — i.e. NOT a read
+    benign: bool     ## a `(kill …)` operand — i.e. NOT a read
 
   Occs = Table[SymId, seq[Occ]]
 
 proc collectOccs(buf: var TokenBuf; c: var Cursor; parentIsKill: bool; occs: var Occs) =
   ## Every mention of every symbol, in token order, tagged with whether it is a
-  ## READ. `(kill x)` and a definition are not reads, and they are what lets a
-  ## value be declared dead without a liveness analysis of our own: arkham kills
-  ## each scratch binding at its last use, so the kill IS the liveness statement.
+  ## READ. `(kill x)` is not one, and it is what lets a value be declared dead
+  ## without a liveness analysis of our own: arkham kills each scratch binding at
+  ## its last use, so the kill IS the liveness statement.
+  ##
+  ## A definition proves nothing: `(rebind :x T (reg))` names the register and
+  ## leaves its value alone. A local is rebound to its own home that way inside a
+  ## loop body, where the next instruction reads the value from before the loop.
   case c.kind
   of Symbol:
     occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), benign: parentIsKill)
     inc c
   of SymbolDef:
-    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), benign: true)
+    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), benign: false)
     inc c
   of TagLit:
     let isKill = c.tag == KillTagId

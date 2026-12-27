@@ -196,8 +196,8 @@ func addDecls(dest: var string; values: string) =
 
 func buildPosixProcs(rows: seq[seq[string]]; values: OrderedTable[string, string]): string =
   ## The two POSIX maps for a single baked OS, using its cached errno literals.
-  var fwd = "proc posixToErrorCode*(err: int32): ErrorCode =\n"
-  var rev = "proc errorCodeToPosix*(err: ErrorCode): int32 =\n  case err\n"
+  var fwd = "func posixToErrorCode*(err: int32): ErrorCode =\n"
+  var rev = "func errorCodeToPosix*(err: ErrorCode): int32 =\n  case err\n"
   var sections = 0
   for parts in rows:
     fwd.elifSection rev, mapPosixCell(parts[1], values), parts[0].strip, sections
@@ -222,24 +222,25 @@ type
 
   var errnoDecls = ""
 
+  # `proc`, not `func`: these two read the `importc` errno `let`s, a side effect in Nim 2.
   var fromPosix = """proc posixToErrorCode*(err: int32): ErrorCode =
 """
 
-  var fromWindows = """proc windowsToErrorCode*(err: int32): ErrorCode =
+  var fromWindows = """func windowsToErrorCode*(err: int32): ErrorCode =
 """
 
-  var fromHttp = """proc httpToErrorCode*(err: int): ErrorCode =
+  var fromHttp = """func httpToErrorCode*(err: int): ErrorCode =
 """
 
   var toPosix = """proc errorCodeToPosix*(err: ErrorCode): int32 =
   case err
 """
 
-  var toHttp = """proc errorCodeToHttp*(err: ErrorCode): int =
+  var toHttp = """func errorCodeToHttp*(err: ErrorCode): int =
   case err
 """
 
-  var toWindows = """proc errorCodeToWindows*(err: ErrorCode): int32 =
+  var toWindows = """func errorCodeToWindows*(err: ErrorCode): int32 =
   case err
 """
 

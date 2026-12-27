@@ -493,7 +493,7 @@ func parseEntity(buf: openArray[char]; pos: int; dest: var string;
     if result == nameStart:
       err = errNameExpected
       state = stateError
-    elif err != errNameExpected and charAt(buf, result) == ';':
+    if err != errNameExpected and charAt(buf, result) == ';':
       kind = xmlEntity
     else:
       add(dest, '&')

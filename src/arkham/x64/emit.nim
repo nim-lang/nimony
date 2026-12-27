@@ -119,6 +119,11 @@ const StagingGuaranteed* = 1
   ## `tightCompositions` is that measurement — it counts every step whose declared
   ## demand exceeded this number.
 
+const AddressDemand = 2
+  ## What an access needs when nothing it reads is in a register: one for the pointer
+  ## and one for the index. The loaded value overwrites one of them. An expression
+  ## temp leaves this many free (`takeTmp`): it can wait in a slot, an address cannot.
+
 proc heldStagingNames*(g: CodeGen): string =
   result = ""
   for r in StagingCandidates:
@@ -206,14 +211,35 @@ proc unbindFTmp*(g: var CodeGen; f: FReg) =
   if dead != NoSymId:
     g.ab.tree KillX64: g.ab.sym dead
 
-proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # movss/movsd d, s
+proc fmovInst*(bits: int): X64Inst {.inline.} =
+  ## The SIMD move of a `bits` wide value, register or memory on either side. The
+  ## vector ones are the unaligned forms: a spill slot is only 8-aligned.
+  case bits
+  of 32: MovssX64
+  of 128: MovupsX64
+  of 256: VmovupsX64
+  else: MovsdX64
+
+proc fmovBits*(typ: AsmSlot): int {.inline.} =
+  ## The width to move a value of slot `typ` at. A slot with no float width of its
+  ## own (a dont-care placeholder) is a double.
+  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
+
+proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # d ← s
   if d == s: return
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc fbin*(g: var CodeGen; op32, op64: X64Inst; d, s: FReg; bits: int) =  # d = d op s
   let op = if bits == 32: op32 else: op64
   g.ab.tree op: g.emFReg d; g.emFReg s
+
+proc fbinMem*(g: var CodeGen; op32, op64: X64Inst; d: FReg; slot: SymId; bits: int) =
+  ## `d = d op [slot]`, which needs no register for the right operand.
+  let op = if bits == 32: op32 else: op64
+  g.ab.tree op:
+    g.emFReg d
+    g.ab.tree MemX: g.ab.sym slot
 
 proc emFcvt*(g: var CodeGen; d, s: FReg; dstBits, srcBits: int) =   # precision convert
   if dstBits == srcBits: (g.fmovF(d, s, dstBits); return)
@@ -221,13 +247,13 @@ proc emFcvt*(g: var CodeGen; d, s: FReg; dstBits, srcBits: int) =   # precision 
   g.ab.tree op: g.emFReg d; g.emFReg s
 
 proc emFloatScalarLoad*(g: var CodeGen; dest: FReg; name: SymId; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.emFReg dest
     g.ab.tree MemX: g.ab.sym name
 
 proc emFloatScalarStore*(g: var CodeGen; name: SymId; src: FReg; bits: int) =
-  let op = if bits == 32: MovssX64 else: MovsdX64
+  let op = fmovInst(bits)
   g.ab.tree op:
     g.ab.tree MemX: g.ab.sym name
     g.emFReg src
@@ -623,9 +649,12 @@ proc pickStagingScratch*(g: var CodeGen; avoid: Reg = NoReg): Reg =
       g.releaseStaleName(r)
       return r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if r != avoid and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r != avoid and r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
+      # not `pickedRegs`: reserved for a value that is not computed yet. The stride
+      # scratch of `a[i][j]` took the register `j` was about to be put in.
+      #
       # not `isBoundTemp`: a register holding a live scratch temp (`bindTemp`'d)
       # must not be handed out as staging — that would clobber the temp's value.
       #
@@ -685,7 +714,7 @@ proc stagingFreeNow*(g: var CodeGen; exclude: set[Reg]): int =
     let r = g.md.intTempRegs[i]
     if regFreeForTemp(g, r) and not g.regHoldsLiveLocal(r): free.incl r
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
-    if not g.plan.isSealed(r) and not g.rb.isAccum(r) and
+    if r notin g.pickedRegs and not g.plan.isSealed(r) and not g.rb.isAccum(r) and
        not g.rb.isBoundTemp(r) and not g.regHoldsLiveLocal(r) and
        r notin g.rawHomeRegs:
       free.incl r
@@ -751,10 +780,20 @@ proc stagingCensus*(g: var CodeGen; avoid: Reg): string =
         stderr.writeLine "--- " & $r & " sealed at:"
         stderr.writeLine dbgRegSite.getOrDefault(ord(r), "  <no record>")
   result = ""
+  for i in 0 ..< g.md.intTempRegs.len:
+    let r = g.md.intTempRegs[i]
+    result.add "\n    " & $r & ": "
+    if r == avoid: result.add "avoid"
+    elif r in g.pickedRegs: result.add "picked"
+    elif g.plan.isSealed(r): result.add "sealed"
+    elif g.rb.isBound(r): result.add "bound " & g.spelling(g.rb.boundName(r))
+    else: result.add "FREE (unreachable)"
   for r in StagingCandidates.toOpenArray(0, stressLimit(StagingCandidates.len) - 1):
     result.add "\n    " & $r & ": "
     if r == avoid: result.add "avoid"
-    elif g.plan.isSealed(r): result.add "sealed (" & g.spelling(g.rb.boundName(r)) & ")"
+    elif g.plan.isSealed(r):
+      result.add "sealed"
+      if g.rb.isBound(r): result.add " (" & g.spelling(g.rb.boundName(r)) & ")"
     elif g.rb.isAccum(r): result.add "liveAccum"
     elif g.rb.isBoundTemp(r): result.add "boundTemp " & g.spelling(g.rb.boundName(r))
     elif g.regHoldsLiveLocal(r): result.add "live local " & g.spelling(g.rb.boundName(r))
@@ -792,16 +831,15 @@ proc regHoldsLiveFLoc(g: var CodeGen; f: FReg): bool =
     let loc = g.plan.planned(pos)
     if loc.kind == InFReg and loc.f == f: return true
 
-proc pickFStaging(g: var CodeGen; avoid: FReg = NoFReg): FReg =
+proc pickFStaging*(g: var CodeGen; avoid: FReg = NoFReg): FReg =
   ## The float analogue of `pickStagingScratch`: the first SIMD arg register
   ## (xmm0–7) that is not the scratch pool (xmm8–15, exhausted by the time we get
   ## here), not an in-flight float arg / held staging reg (`sealedF`), not a live
   ## float local/param home, and not `avoid`. Clobbering it transiently is then safe.
   ## `FloatStagingBridge` (xmm15) is tried FIRST and is the RESERVED float bridge:
   ## it is kept out of the allocator's float temp pool (`floatTempRegs`), so it is
-  ## never a live float local/temp home — always pickable. That guarantees
-  ## `pickFStaging` never fails, making `produceIntoFMem` total (every spilled float
-  ## value position has a staging xmm). The arg registers follow for nested staging.
+  ## never a live float local/temp home. The arg registers follow for nested staging;
+  ## `NoFReg` when those are taken too (`holdFScratch` copes).
   if FloatStagingBridge != avoid and not g.rb.isSealedF(FloatStagingBridge):
     return FloatStagingBridge
   for i in 0 ..< g.md.floatArgRegs.len:
@@ -823,7 +861,7 @@ proc takeTmp*(g: var CodeGen; slot: AsmSlot): Location =
   ## spill-slot Location when the pools are dry (the produce-into path
   ## materializes into it via the staging bridge).
   let r = g.pickTempReg()
-  if r == NoReg:
+  if r == NoReg or g.stagingFreeNow({r}) < AddressDemand:
     let nm = g.mintSpillName("etmp")
     when defined(arkhamTempDbg):
       stderr.writeLine "ETMP " & g.curProcName & " " & g.spelling(nm) & g.tempCensus()
@@ -1093,7 +1131,8 @@ proc releaseRetRegs*(g: var CodeGen) =
   ##
   ## Dead by construction on both sides: a call destroys rax/rdx (anything live there
   ## was parked by the caller-save window first), and at a `ret` nothing outlives the
-  ## return. Same treatment `dropStaleBinding(RDI)` gives the hidden result pointer and
+  ## return — on the returning path, that is: `genStmt`'s `RetS` re-establishes the
+  ## names for the statements after a mid-body `ret`. Same treatment `dropStaleBinding(RDI)` gives the hidden result pointer and
   ## `releaseStaleName(divRemReg)` gives rdx at a div — this was the third fixed-role
   ## use of a register that had not got it.
   for r in x64RetRegs: g.releaseStaleName(r)
@@ -1565,6 +1604,12 @@ proc emitNullaryIntrinsicX64*(g: var CodeGen; op: IntrinsicOp) =
   of WrmsrOp: g.ab.keyword WrmsrX64
   of XgetbvOp: g.ab.keyword XgetbvX64
   of XsetbvOp: g.ab.keyword XsetbvX64
+  of VmrunOp: g.ab.keyword VmrunX64
+  of VmloadOp: g.ab.keyword VmloadX64
+  of VmsaveOp: g.ab.keyword VmsaveX64
+  of ClgiOp: g.ab.keyword ClgiX64
+  of StgiOp: g.ab.keyword StgiX64
+  of InvlpgaOp: g.ab.keyword InvlpgaX64
   of In8Op: g.ab.keyword In8X64
   of In16Op: g.ab.keyword In16X64
   of In32Op: g.ab.keyword In32X64
@@ -1768,7 +1813,8 @@ proc fbinOps*(ek: LengExpr): (X64Inst, X64Inst) =
 proc restoreMemBase*(g: var CodeGen; pos: int) =
   ## Undo `reloadMemBase`: release the staging reg and restore the local's stack home.
   if g.savedHomes.hasKey(pos):
-    g.giveBack g.plan.planned(pos).r
+    if pos in g.lvalStrideBorrowed: g.lvalStrideBorrowed.excl pos  # its owner frees it
+    else: g.giveBack g.plan.planned(pos).r
     g.plan.planAtEmitTime(pos, g.savedHomes.getOrQuit(pos))
     g.savedHomes.del pos
 
@@ -1776,11 +1822,12 @@ proc lvalUsesReg*(g: var CodeGen; c: Cursor; r: Reg): bool =
   ## Does any already-materialized part of lvalue `c`'s ADDRESS occupy `r`? Used
   ## to keep a borrowed stride scratch off the base register (nifasm rejects
   ## `scratch == base`: the scratch is written before the base is read).
+  let folded = g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg)
+  if folded != NoReg: return folded == r            # all of `c` sits in one register
   case c.kind
   of Symbol:                                        # a global base's `lea` register
     let l = g.plan.planned(cursorToPosition(g.buf[], c))
-    result = (l.kind == InReg and l.r == r) or
-             g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg) == r
+    result = l.kind == InReg and l.r == r
   of TagLit:
     case c.exprKind
     of DotC, BaseobjC:
@@ -1813,26 +1860,29 @@ proc lvalUsesReg*(g: var CodeGen; c: Cursor; r: Reg): bool =
     else: result = false
   else: result = false
 
-proc lvalGlobBaseReg*(g: var CodeGen; c: Cursor): Reg =
-  ## The emit-time staging register `prematLval` parked for a TRANSIENT global
-  ## base (`lea s, &global`), or `NoReg` when this lvalue has no such base. The
-  ## address it holds is dead once the consuming `mov` has read it, so `s` can
-  ## double as that `mov`'s destination when nothing else is free. Only a base
-  ## reached through `dot`/`at` qualifies: a `deref`/`pat` pointer is a VALUE the
-  ## allocator homed, not a transient this walk owns.
+proc takeLvalReg*(g: var CodeGen; c: Cursor): Reg =
+  ## A staging register `prematLval` took for this lvalue's ADDRESS, handed over to
+  ## the caller: a transient global base (`lea s, &global`) or a spilled pointer or
+  ## index it reloaded. What it holds is dead once the consuming `mov` has read it, so
+  ## the register can be that `mov`'s destination when nothing else is free. `NoReg`
+  ## when there is none: a register the allocator homed a value in is not a transient
+  ## this walk owns. The caller `giveBack`s it; `unbindLvalTemps` no longer does.
   result = NoReg
-  case c.kind
-  of Symbol:
-    result = g.lvalGlobBase.getOrDefault(cursorToPosition(g.buf[], c), NoReg)
-  of TagLit:
-    case c.exprKind
-    of DotC, AtC:
-      var cc = c
-      cc.into:
-        result = g.lvalGlobBaseReg(cc)
-        while cc.hasMore: skip cc
-    else: discard
-  else: discard
+  let pos = cursorToPosition(g.buf[], c)
+  if pos notin g.lvalStrideBorrowed:
+    if g.savedHomes.hasKey(pos): result = g.plan.planned(pos).r
+    else: result = g.lvalGlobBase.getOrDefault(pos, NoReg)
+    if result != NoReg:
+      g.lvalStrideBorrowed.incl pos
+      return
+  if c.kind == TagLit and c.exprKind in {DotC, AtC, BaseobjC, DerefC, PatC}:
+    var cc = c
+    cc.into:
+      if c.exprKind == BaseobjC: (skip cc; skip cc)     # base type, depth
+      result = g.takeLvalReg(cc)
+      skip cc
+      if result == NoReg and c.exprKind in {AtC, PatC}: result = g.takeLvalReg(cc)
+      while cc.hasMore: skip cc
 
 proc dropLvalStride*(g: var CodeGen; atPos: int) =
   ## Release a `takeLvalStride` scratch after the consuming `(mem …)`/`(lea …)`.
@@ -2082,7 +2132,9 @@ proc takeInstrReg*(g: var CodeGen; slot: AsmSlot): Location =
   if s == NoReg:
     raiseAssert "arkham x64n: out of registers for an intrinsic operand in proc " &
                 g.curProcName & g.stagingCensus(NoReg)
-  g.plan.seal {s}
+  # Picked, not sealed: `freeVal` releases a pick. As a seal it outlived the value, and
+  # every intrinsic under pressure cost the rest of the proc a register.
+  g.pickedRegs.incl s
   result = regLoc(s, slot, isTemp = true)
 
 proc instrOperandInPlace*(g: var CodeGen; a: Cursor; avoid: set[Reg]): Location =

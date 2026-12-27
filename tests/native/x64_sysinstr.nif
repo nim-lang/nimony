@@ -17,4 +17,5 @@
    (rdcr0 (rax)) (rdcr2 (rbx)) (rdcr3 (r12)) (rdcr4 (rcx)) (rdcr8 (r8))
    (wrcr0 (rax)) (wrcr3 (r12)) (wrcr4 (rcx)) (wrcr8 (rdx))
    (wrds (rax)) (wres (rax)) (wrss (r9)) (wrfs (rax)) (wrgs (rax))
+   (vmrun) (vmload) (vmsave) (clgi) (stgi) (invlpga)
    (ret))))

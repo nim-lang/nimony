@@ -118,9 +118,26 @@ else:
   from std / os import sleep
   proc vfsSleepMs*(ms: uint32) = sleep(int(ms))
 
+proc isTransientMoveError(code: int32): bool =
+  ## Windows refuses `MoveFileEx(REPLACE_EXISTING)` while either file is open
+  ## without `FILE_SHARE_DELETE`: 5 (access denied, e.g. a running
+  ## executable), 32 (sharing violation, e.g. a scanner holding the fresh
+  ## temp), 33 (lock violation). All three can clear on their own. POSIX
+  ## `rename` has no transient failure here (the temp is a sibling, so no
+  ## `EXDEV` either), so nothing retries there.
+  when defined(windows):
+    # An array, not a set: a `set[int32]` is rejected when this file is
+    # recompiled for a Windows target.
+    result = code in [5'i32, 32, 33]
+  else:
+    result = false
+
 when defined(nimony):
   import std / [os, dirs, paths]
   import std / private / oscommons
+  when defined(windows):
+    import std / windows / winlean
+    import std / widestrs
   # Nimony's stdlib procs are `.raises`. Wrap them so vfs.nim stays
   # non-raising (the rest of the compiler is wired that way).
   proc unixModTime(p: string): int64 =
@@ -133,7 +150,37 @@ when defined(nimony):
   proc rmPath(p: string) =
     try: removeFile(path(p)) except: discard
   proc moveIntoImpl(src, dst: string): bool =
-    try: tryMoveFSObject(src, dst, false) except: false
+    # Retry while the failure may clear on its own (see
+    # `isTransientMoveError`); POSIX `rename` cannot fail transiently here.
+    # Windows moves directly instead of via `tryMoveFSObject`: its
+    # `ErrorCode` mapping has no entry for 32, so the exact code is read
+    # from `getLastError` instead.
+    result = false
+    var delayMs = 10'u32
+    for attempt in 1 .. 13:
+      var code = 0'i32
+      when defined(windows):
+        var source = src
+        var dest = dst
+        let s = newWideCString(source)
+        let d = newWideCString(dest)
+        if (int32 moveFileExW(s.toWideCString, d.toWideCString,
+                              MOVEFILE_COPY_ALLOWED or
+                              MOVEFILE_REPLACE_EXISTING)) != 0'i32:
+          result = true
+        else:
+          code = int32(getLastError())
+      else:
+        try:
+          result = tryMoveFSObject(src, dst, false)
+        except:
+          result = false
+      if result:
+        break
+      if attempt == 13 or not isTransientMoveError(code):
+        break
+      vfsSleepMs(delayMs)
+      delayMs = min(delayMs * 2, 200'u32)
   proc removeTreeImpl(d: string) =
     try:
       for it in walkDir(path(d)):
@@ -174,7 +221,22 @@ else:
     toUnix(t) * nanosPerSec + int64(t.nanosecond)
   proc rmPath(path: string) = removeFile(path)
   proc moveIntoImpl(src, dst: string): bool =
-    try: moveFile(src, dst); true except CatchableError: false
+    # Retry while the failure may clear on its own (see
+    # `isTransientMoveError`); POSIX `rename` cannot fail transiently here.
+    result = false
+    var delayMs = 10'u32
+    for attempt in 1 .. 13:
+      try:
+        moveFile(src, dst)
+        result = true
+        break
+      except OSError as e:
+        if attempt == 13 or not isTransientMoveError(e.errorCode):
+          break
+      except CatchableError:
+        break
+      vfsSleepMs(delayMs)
+      delayMs = min(delayMs * 2, 200'u32)
   proc removeTreeImpl(d: string) =
     try: removeDir(d) except CatchableError: discard
   proc readBytes(p: string): string = readFile(p)
@@ -233,6 +295,10 @@ proc vfsMoveInto*(src, dst: string): bool =
   ## at once. Writing one in place is not: a concurrent `execve` of a partially
   ## written executable fails with ETXTBSY ("Text file busy"), and so does
   ## writing one that somebody else is executing.
+  ##
+  ## A Windows sharing violation clears on its own (the fresh temp being
+  ## scanned, say), so a transient failure is retried here with backoff.
+  ## Whether an already-published `dst` may stand in for ours is the caller's policy.
   moveIntoImpl(src, dst)
 
 proc vfsTryLock*(lock: string): bool =

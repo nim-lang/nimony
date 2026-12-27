@@ -547,9 +547,9 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
   ## `(stmts …)` child is slot k's branch body; the bodies are emitted
   ## back-to-back and NOP-padded to the measured uniform slot size N:
   ##     adr  T, slots
-  ##     movz X16, #N
-  ##     mul  X16, S, X16
-  ##     add  T, T, X16
+  ##     movz X17, #N
+  ##     mul  X17, S, X17
+  ##     add  T, T, X17
   ##     br   T
   ## so the dispatch is pure arithmetic, no lookup table and no memory load.
   ## Every body must end in a terminating jump (arkham emits `b lEnd`), so the
@@ -569,9 +569,9 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
     let slotsLab = ctx.buf.createLabel()
     arm64.emitAdr(ctx.buf, baseOp.reg, slotsLab)
     let movzAt = ctx.buf.data.len
-    arm64.emitMovz(ctx.buf.data, arm64.X16, 0)         # N patched below
-    arm64.emitMul(ctx.buf.data, arm64.X16, selOp.reg, arm64.X16)
-    arm64.emitAdd(ctx.buf.data, baseOp.reg, baseOp.reg, arm64.X16)
+    arm64.emitMovz(ctx.buf.data, arm64.X17, 0)         # N patched below
+    arm64.emitMul(ctx.buf.data, arm64.X17, selOp.reg, arm64.X17)
+    arm64.emitAdd(ctx.buf.data, baseOp.reg, baseOp.reg, arm64.X17)
     arm64.emitBr(ctx.buf.data, baseOp.reg)
     ctx.clobberedA64.excl(selOp.reg)                   # both are freshly written here
     ctx.clobberedA64.excl(baseOp.reg)
@@ -607,7 +607,7 @@ proc genCasejmpA64(n: var Cursor; ctx: var GenContext) =
     # rebased ──
     ctx.padSlotsUniform(bounds, slotSize, 0xD503201F'u32)   # NOP
     # patch the measured slot size into the movz (movzAt precedes the region)
-    arm64.patchMovz(ctx.buf.data, movzAt, arm64.X16, uint16(slotSize))
+    arm64.patchMovz(ctx.buf.data, movzAt, arm64.X17, uint16(slotSize))
     ctx.buf.fixedRanges.add (slotsStart, slotsStart + bounds.len * slotSize)
 
 proc genInstA64(n: var Cursor; ctx: var GenContext) =
@@ -772,8 +772,8 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         else:
           var base = m.base
           if m.offset != 0:
-            emitAddOffsetA64(ctx, arm64.X16, base, m.offset, arm64.X16)
-            base = arm64.X16
+            emitAddOffsetA64(ctx, arm64.X17, base, m.offset, arm64.X17)
+            base = arm64.X17
           arm64.emitLoadStoreReg(ctx.buf.data, op.reg, base, m.index, size, opc, m.shift)
       else:
         let (size, opc) = memWidthOpc(dest.typ, isLoad = false)
@@ -797,8 +797,8 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         else:
           var base = m.base
           if m.offset != 0:
-            emitAddOffsetA64(ctx, arm64.X16, base, m.offset, arm64.X16)
-            base = arm64.X16
+            emitAddOffsetA64(ctx, arm64.X17, base, m.offset, arm64.X17)
+            base = arm64.X17
           arm64.emitLoadStoreReg(ctx.buf.data, dest.reg, base, m.index, size, opc, m.shift)
       elif op.kind == okMem:
         let (size, opc) = memWidthOpc(op.typ, isLoad = true)
@@ -844,7 +844,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
   of AdrA64:
     inc n
     let dest = parseDestA64(n, ctx)
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if dest.kind == okMem: error("ADR destination must be register", n)
     if op.tlvSym != nil and ctx.target.format == ImageFormat.Elf:
       # Thread-local variable (Linux/arm64, linked with libc — `--emit-obj`): the
@@ -923,7 +923,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     let isLoad = instTag == GloadA64
     inc n
     let dreg = parseDestA64(n, ctx)
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if dreg.kind != okReg: error((if isLoad: "gload" else: "gstore") & " needs a register", n)
     if op.gvarSym == nil: error((if isLoad: "gload" else: "gstore") & " source must be a global", n)
     # Size the access from the global's own scalar type (byte/half/word/dword).
@@ -1507,6 +1507,18 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
         typeError(dest.typ, src.typ, start)
     arm64.emitCsel(ctx.buf.data, dest.reg, s1.reg, s2.reg, a64CondOf(instTag))
 
+  of FcseleqA64, FcselneA64, FcselltA64, FcselleA64:
+    # (fcsel<cc> D S1 S2): D = S1 if <cc> else S2, reading the NZCV flags of the
+    # preceding `fcmp`. Same shape as the integer `csel` above, but the operands
+    # are float registers; the baked condition is the IEEE-ordered one (mi for
+    # less, ls for less-or-equal) because `fcmp` reports unordered as C=1 V=1.
+    inc n
+    let single = isA64FpSingle(n, ctx)
+    let rd = parseFloatOperandA64(n, ctx)
+    let s1 = parseFloatOperandA64(n, ctx)
+    let s2 = parseFloatOperandA64(n, ctx)
+    arm64.emitFcsel(ctx.buf.data, rd, s1, s2, a64CondOf(instTag), single)
+
   of CseteqA64, CsetneA64, CsetltA64, CsetleA64, CsetgtA64, CsetgeA64,
      CsetloA64, CsetlsA64, CsethiA64, CsethsA64:
     # (cset<cc> D): D = 1 if <cc> else 0 — materializes the NZCV flags of the
@@ -1892,13 +1904,13 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of BA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitB(ctx.buf, op.label)
   of BlA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     arm64.emitBL(ctx.buf, op.label)
 
@@ -1913,7 +1925,7 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     let src = parseOperandA64(n, ctx)
     if src.kind != okReg: error("CBZ/CBNZ source must be a register", n)
     checkComparable(src.typ, (if isZero: "cbz" else: "cbnz"), start)
-    let lab = parseOperandA64(n, ctx)
+    let lab = parseOperandA64(n, ctx, takesAddress = true)
     if lab.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, lab.label, n)
     if isZero: arm64.emitCbz(ctx.buf, src.reg, lab.label)
@@ -1921,70 +1933,70 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of BeqA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBeq(ctx.buf, op.label)
 
   of BneA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBne(ctx.buf, op.label)
 
   of BltA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBlt(ctx.buf, op.label)
 
   of BleA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBle(ctx.buf, op.label)
 
   of BgtA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBgt(ctx.buf, op.label)
 
   of BgeA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBge(ctx.buf, op.label)
 
   of BloA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBlo(ctx.buf, op.label)
 
   of BlsA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBls(ctx.buf, op.label)
 
   of BhiA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBhi(ctx.buf, op.label)
 
   of BhsA64:
     inc n
-    let op = parseOperandA64(n, ctx)
+    let op = parseOperandA64(n, ctx, takesAddress = true)
     if op.typ.kind != UIntT: error("Branch target must be label", n)
     checkForwardJump(ctx, op.label, n)
     arm64.emitBhs(ctx.buf, op.label)

@@ -2064,8 +2064,10 @@ proc gsub(g: var SrcGen, n: var Cursor, c: Context, fromStmtList = false, isTopL
         gsub(g, n)
         put(g, tkParRi, ")")
 
-    of IsmainmoduleX, InstantiationinfoX,
-        DoX, InternalTypeNameX, InternalFieldPairsX, FailedX:
+    of InstantiationinfoX:
+      gcallsystem(g, n, "instantiationInfo")
+
+    of IsmainmoduleX, DoX, InternalTypeNameX, InternalFieldPairsX, FailedX:
       raiseAssert "todo"
 
   of IntLit:

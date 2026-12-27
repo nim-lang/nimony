@@ -183,8 +183,8 @@ type
                                        # parameters: shared
     destroysAtExit: bool               # a local whose `=destroy` is a barrier
                                        # was declared: `return` runs it
-    fins: seq[LoopWrites]              # what the `fin`s a `return` here
-                                       # leaves through may write
+    fins: seq[Cursor]                  # the `fin`s a `return` here leaves
+                                       # through
     ownEnsures: Cursor
       ## The `.ensures` of the routine being analysed, proven at every exit
       ## (`verifyEnsures`); nil when it has none.
@@ -905,6 +905,12 @@ proc arithType(typ: Cursor): Cursor =
     else:
       break
 
+proc comparesFloats(n: Cursor): bool =
+  ## Is `n` a comparison of floats? A fact is `a <= b + c` over the integers,
+  ## where `a < b` is `a <= b - 1` and one of `a <= b` and `b < a` holds. For
+  ## floats neither is so: `0 < 0.5`, and NaN is in no order with anything.
+  n.exprKind in {LeX, LtX, EqX} and arithType(sub(n)).typeKind == FloatT
+
 proc typeWraps(typ: Cursor): bool =
   ## Does `+`, `-`, `*` or `shl` of type `typ` turn a result outside the type
   ## into a *different value* of it? That is what unsigned arithmetic does, at
@@ -1331,9 +1337,8 @@ proc invalidateDerivedFrom(c: var FirContext; root: SymId) =
       projectOut(c.facts, VarId(FirstDerivedVarId - i))
 
 func isElementWrite(n: Cursor): bool {.inline.} =
-  ## A write to one element of an array or of a pointer's target: it changes
-  ## that element and nothing else. No derived location is keyed through an
-  ## element, so none can be its target.
+  ## A write to one element of an array or of a pointer's target. No derived
+  ## location is keyed through an element, so none can be its target.
   n.exprKind in {ArratX, PatX, AtX}
 
 func keyUnder(derived, written: string): bool =
@@ -1396,6 +1401,36 @@ proc hasOverlappingFields(c: var FirContext; objType: Cursor): bool =
   while f.hasMore:
     if f.substructureKind == CaseU: return true
     skip f
+
+proc sharesStorage(c: var FirContext; objType: Cursor; field: SymId): bool =
+  ## May a write to this field change another one? So for a field of a union and
+  ## for one of a `case` section: whatever is not found as a plain field of the
+  ## object or of one it inherits from.
+  var t = default(Cursor)
+  if not typeBody(c, skipModifier(objType), t) or t.typeKind != ObjectT: return true
+  var f = sub(t)
+  let parent = f
+  skip f
+  while f.hasMore:
+    if f.substructureKind in {FldU, GfldU} and f.childCursor.symId == field: return false
+    skip f
+  result = parent.isDotToken or sharesStorage(c, parent, field)
+
+proc storedLocation(c: var FirContext; dest: Cursor): Cursor =
+  ## The smallest location that holds everything a store to `dest` can change:
+  ## for a field that shares its storage, the object it is a field of. No
+  ## location is keyed through an element, so for a part of one, `s.a[i].v`, it
+  ## is the array `s.a`.
+  result = dest
+  var r = dest
+  while r.exprKind in {DotX, TupatX, ArratX, AtX}:
+    let part = r
+    r = sub(r)
+    if part.exprKind in {ArratX, AtX}: result = r
+    elif part.exprKind == DotX:
+      var field = r
+      skip field
+      if sharesStorage(c, getType(c.typeCache, r), field.symId): result = r
 
 proc invalidateAllDerived(c: var FirContext) =
   ## A write we cannot attribute to a root (through a pointer, say) may have hit
@@ -1697,28 +1732,28 @@ proc locationKey(c: var FirContext; n: Cursor; subst: Table[SymId, Cursor];
   else:
     result = false
 
-proc invalidateWrittenPath(c: var FirContext; dest: Cursor; root: SymId) =
-  ## A write to the location `dest`, rooted at `root`: what lies under it goes
-  ## stale, its siblings do not — `a.trunc = true` says nothing about `a.nd`.
-  ## Coarse for a variant object or a union, whose fields overlap.
+proc staleAfter(c: var FirContext; dest: Cursor; root: SymId): seq[VarId] =
+  ## The derived locations a write to the location `dest`, rooted at `root`,
+  ## may change: what lies under it, not its siblings — `a.trunc = true` says
+  ## nothing about `a.nd`.
   var r = NoSymId
   var key = ""
   var steps = 0
   let noSubst = initTable[SymId, Cursor]()
-  var precise = dest.exprKind in {DotX, DdotX} and
-    locationKey(c, dest, noSubst, r, key, steps, 0) and r == root and steps > 0
-  if precise:
-    var obj = dest
-    obj = sub(obj)
-    precise = not hasOverlappingFields(c, getType(c.typeCache, obj))
-  if precise:
-    for i in 0 ..< c.derivedRoots.len:
-      if c.derivedRoots[i] == root and keyUnder(c.derivedKeys[i], key):
-        # projected, not dropped: `let L = s.len - 1; s.len = L` must still
-        # relate `L` to what `s.len` was
-        projectOut(c.facts, VarId(FirstDerivedVarId - i))
-  else:
-    invalidateDerivedFrom(c, root)
+  # A loop's pre-scan runs before the body's locals are registered: the type of
+  # a path rooted at one of them cannot be asked for yet.
+  let precise = localInfoOf(c, root).kind != NoSym and
+    locationKey(c, storedLocation(c, dest), noSubst, r, key, steps, 0) and
+    r == root and steps > 0
+  result = @[]
+  for i in 0 ..< c.derivedRoots.len:
+    if c.derivedRoots[i] == root and (not precise or keyUnder(c.derivedKeys[i], key)):
+      result.add VarId(FirstDerivedVarId - i)
+
+proc invalidateWrittenPath(c: var FirContext; dest: Cursor; root: SymId) =
+  # projected, not dropped: `let L = s.len - 1; s.len = L` must still
+  # relate `L` to what `s.len` was
+  for v in staleAfter(c, dest, root): projectOut(c.facts, v)
 
 proc noteDeclaredRange(c: var FirContext; v: VarId; typ: Cursor) =
   if v == InvalidVarId or v == VarId(0) or c.declaredRange.hasKey(v): return
@@ -1752,6 +1787,7 @@ proc resultBound(c: var FirContext; r: Cursor; resultSyms: seq[SymId]; lo, hi: v
     skip x
     resultBound(c, x, resultSyms, lo, hi)
   of LeX, LtX:
+    if comparesFloats(r): return
     let strict = if r.exprKind == LtX: createXint(1'i64) else: zero()
     var x = r
     x = sub(x)
@@ -2185,7 +2221,7 @@ proc impliesHere(c: var FirContext; fact: LeXplusC): bool =
   if implies(c.facts, fact): return true
   if fact.a == VarId(0) and c.declaredRange.hasKey(fact.b):
     # `0 <= b + k` holds when the declared `lo` is at least `-k`.
-    return c.declaredRange.getOrQuit(fact.b).lo >= -fact.c
+    if c.declaredRange.getOrQuit(fact.b).lo >= -fact.c: return true
   if fact.b == VarId(0) and c.declaredRange.hasKey(fact.a):
     # `a <= 0 + k` holds when the declared `hi` is at most `k`.
     if c.declaredRange.getOrQuit(fact.a).hi <= fact.c: return true
@@ -2444,12 +2480,18 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     var lin = value
     var linLo = zero()
     var linHi = zero()
+    var askLo = needLo
+    var askHi = needHi
     while lin.exprKind in {HconvX, ConvX}:
       var d = lin
       d = sub(d)
       if integerTypeBounds(c.bits, d, linLo, linHi) and linLo <= lo and hi <= linHi:
         skip d
         lin = d
+        # An end that is the target type's own is vacuous for the converted
+        # value, but not for the operand: outside it the conversion wraps.
+        askLo = true
+        askHi = true
       else:
         break
     var offset = zero()
@@ -2486,15 +2528,17 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
         var aLo = zero()
         var aHi = zero()
         # the type-given lower bound only counts once the upper one rules out a wrap
-        let typeLow = needHi and
+        let typeLow = askHi and
           integerTypeBounds(c.bits, getType(c.typeCache, operand), aLo, aHi) and minA <= aLo
-        if (not needLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
-           (not needHi or impliesHere(c, query(loc, VarId(0), maxA))):
+        if (not askLo or typeLow or impliesHere(c, query(VarId(0), loc, -minA))) and
+           (not askHi or impliesHere(c, query(loc, VarId(0), maxA))):
           return
 
   # `-a`: `lo <= -a <= hi` is `-hi <= a <= -lo`, which is what binds
   # `NegTen[int(-x)]` under `if x < 0: if x > -10:`.
   var negValue = value
+  var negLo = needLo
+  var negHi = needHi
   block:
     var tLo = zero()
     var tHi = zero()
@@ -2504,6 +2548,9 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
       if integerTypeBounds(c.bits, d, tLo, tHi) and tLo <= lo and hi <= tHi:
         skip d
         negValue = d
+        # as above: a wrapped operand is not what the ends are asked of
+        negLo = true
+        negHi = true
   if sym == NoSymId and negValue.exprKind == NegX:
     var d = negValue
     d = sub(d)
@@ -2522,8 +2569,8 @@ proc checkInRange(c: var FirContext; value: Cursor; lo, hi: xint;
     skip d # the type operand
     let operand = plainLocationVarId(c, d)
     if negFits and operand != InvalidVarId and
-       (not needLo or impliesHere(c, query(operand, VarId(0), -lo))) and
-       (not needHi or impliesHere(c, query(VarId(0), operand, hi))):
+       (not negLo or impliesHere(c, query(operand, VarId(0), -lo))) and
+       (not negHi or impliesHere(c, query(VarId(0), operand, hi))):
       return
 
   # `a shr k` (arithmetic or logical) and `a and k`, answered structurally:
@@ -3013,6 +3060,9 @@ proc translateCond(c: var FirContext; pc: var Cursor; kind: var CondKind;
       let h = notScopes.pop(); r = h; skip r
 
   let xk = r.exprKind
+  if comparesFloats(r):
+    traverseExpr c, pc, call
+    return result
   var cmpStart = default(Cursor)
   if xk in {LeX, LtX}:
     cmpStart = r; r = sub(r)
@@ -3149,7 +3199,13 @@ proc strictDisequality(c: var FirContext; eq: LeXplusC): LeXplusC =
 
 proc assumeDisequality(c: var FirContext; eq: LeXplusC) =
   ## `eq`, an equality, is false: a fact of its own, and strict in a direction
-  ## a bound is already known in.
+  ## a bound is already known in. `x != nil` belongs to the facts about nil,
+  ## which are a set of their own.
+  if eq.a == NilVarId or eq.b == NilVarId:
+    var notNil = if eq.b == NilVarId: eq else: eq.geXplusC
+    negateFact(notNil)
+    if notNil.isValid: c.facts.add notNil
+    return
   let strict = strictDisequality(c, eq)
   if strict.isValid: c.facts.add strict
   c.facts.addNe eq
@@ -3716,6 +3772,7 @@ proc pureCompare(c: var FirContext; n: Cursor; rd: Reading;
     if pureOperand(c, n, rd, v, k) and v != VarId(0) and k == createXint(0'i32):
       result = isNotNil(v)
     return result
+  if comparesFloats(n): return result
   wasEquality = xk == EqX
   var r = n
   r = sub(r)
@@ -3928,6 +3985,7 @@ proc proveCond(c: var FirContext; n: Cursor; rd: Reading): ProofRes =
       while r.hasMore and not isLastSon(r): skip r
     result = proveCond(c, r, rd)
   else:
+    if comparesFloats(n): return Unprovable
     var wasEquality = false
     let fact = pureCompare(c, n, rd, wasEquality)
     if fact.isValid:
@@ -3976,6 +4034,7 @@ proc assumeCond(c: var FirContext; n: Cursor; rd: Reading) =
       while r.hasMore and not isLastSon(r): skip r
     assumeCond(c, r, rd)
   else:
+    if comparesFloats(n): return # no fact can hold it
     var wasEquality = false
     let assumable = assumableCompare(c, n, rd)
     let fact = pureCompare(c, n, rd, wasEquality)
@@ -4052,7 +4111,8 @@ proc verifyEnsures(c: var FirContext; resultVar: VarId; info: NifLineInfo;
       # callee carries, nothing checks a postcondition at run time: every
       # caller simply assumes it. Undecided is therefore an error whatever the
       # module's contract features, exactly as for `{.assert}`.
-      buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, info, "cannot prove postcondition: " & asNimCode(cond)
 
 proc assumeOwnContract(c: var FirContext; n: Cursor) =
   assumeCond(c, n, plainReading())
@@ -4647,7 +4707,9 @@ proc checkMovedOut(c: var FirContext; value: Cursor; action: string;
     if not isTrivial(c.lifter[], typ): # a bitwise copy moves nothing
       checkBorrowConflict(c, value, value.info, action, temps, held)
 
-proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
+proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
+                     named: openArray[SymId]) =
+  ## `named`: the variables the call writes by name (`isBarrierCall`).
   let callCursor = n
   let tt = getType(c.typeCache, n)
   var fnType = skipProcTypeToParams(tt)
@@ -4826,6 +4888,12 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext) =
       invalidateDerivedFrom(c, root)
   if mutatesUnknown:
     invalidateAllDerived(c)
+  # An argument that is an inline temp is a root of its own above, but the
+  # callee can write the rest of the shared variable it lies in, as in
+  # `scanLoopWrites`.
+  if not c.rereading and isBarrierCallee(c.typeCache, callCursor):
+    for s in named:
+      if s notin viewRoots and isShared(c, s): invalidateDerivedFrom(c, s)
   for root in viewRoots:
     invalidateViewElements(c, root)
   for root in viewRoots: call.views.add root
@@ -4858,7 +4926,7 @@ proc analyseCall(c: var FirContext; n: var Cursor; call: var CallContext) =
         skip pragmas # params
         skip pragmas # return type
         isNoReturn = hasPragma(pragmas, NoreturnP)
-    analyseCallArgs(c, n, call)
+    analyseCallArgs(c, n, call, named)
   if barrier and not c.rereading: forgetShared(c, named)
   if isNoReturn:
     c.p.tr.live = false
@@ -4918,9 +4986,12 @@ proc addBoundFacts(c: var FirContext; dest: VarId; value: Cursor) =
         c.facts.add query(dest, mv, mk)
       skip r
 
-proc cannotBeNil(c: var FirContext; n: Cursor): bool {.inline.} =
+proc cannotBeNil(c: var FirContext; n: Cursor): bool =
+  ## In a `.raises` routine a failed allocation raises, so there a `newobj` is
+  ## not nil even where its type allows it.
   let t = getType(c.typeCache, n)
-  result = markedAs(t, NotnilU) or isNonNilExpr(c, n)
+  result = markedAs(t, NotnilU) or isNonNilExpr(c, n) or
+    n.exprKind == NewobjX and c.p.procCanRaise
 
 proc storeTargetType(c: var FirContext, n: Cursor): Cursor {.inline.} =
   var target = n
@@ -5010,13 +5081,8 @@ proc locationIsComputed(c: var FirContext; n: Cursor): bool =
     case n.exprKind
     of DerefX, DdotX, PatX, AtX, CallKinds:
       result = true
-    of DotX, TupatX, ArratX, HaddrX, HderefX:
-      result = locationIsComputed(c, n.childCursor)
-    of ConvKinds, BaseobjX:
-      var r = n
-      inc r
-      skip r # type
-      result = locationIsComputed(c, r)
+    of DotX, TupatX, ArratX, HaddrX, HderefX, ConvKinds, BaseobjX:
+      result = locationIsComputed(c, locInner(c, n, follow = false))
     else:
       discard
 
@@ -5189,12 +5255,10 @@ proc invalidateStoreTo(c: var FirContext; n: Cursor) =
   if viaResult != NoSymId:
     invalidateFactsAbout(c.facts, getVarId(c, viaResult))
     invalidateDerivedFrom(c, viaResult)
-  elif isElementWrite(n):
-    discard
   elif destRoot != NoSymId:
     invalidateFactsAbout(c.facts, getVarId(c, destRoot))
     invalidateWrittenPath(c, n, destRoot)
-  else:
+  elif not isElementWrite(n):
     invalidateAllDerived(c)
 
 proc checkLetStore(c: var FirContext; symId: SymId; info: NifLineInfo) =
@@ -5308,7 +5372,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       addBoundFacts c, fact.a, valueFacts
 
     # Check if the rhs is known to be not nil
-    if (valueStart.exprKind == NewobjX and c.p.procCanRaise) or cannotBeNil(c, valueStart):
+    if cannotBeNil(c, valueStart):
       c.facts.add isNotNil(fact.a)
     else:
       # Also check: the destination type might have notnil (e.g. proctype)
@@ -5426,7 +5490,8 @@ proc judgeInvariant(c: var FirContext; inv: Cursor; where: string) =
     of Disproven:
       buildErr c, inv.info, "loop invariant violated " & where & ": " & asNimCode(cond)
     of Unprovable:
-      buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
+      if ExternalProofsFeature notin c.features:
+        buildErr c, inv.info, "cannot prove loop invariant " & where & ": " & asNimCode(cond)
 
 proc assumeInvariants(c: var FirContext) =
   ## The induction hypothesis: at the head of the loop every invariant holds,
@@ -5683,31 +5748,13 @@ proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Curs
       noteWriteTo(c, w, e, default(Cursor))
       skip e
     return
-  if isElementWrite(dest): return
   let root = writtenRoot(c, dest)
   if root == NoSymId:
-    w.opaque = true
+    if not isElementWrite(dest): w.opaque = true
     return
   let loc = plainLocationVarId(c, dest)
-  var precise = false
-  # The pre-scan runs before the body's locals are registered: the type of a
-  # path rooted at one of them cannot be asked for yet, so such a write stays
-  # coarse.
-  if loc != InvalidVarId and dest.exprKind == DotX and
-     getLocalInfo(c.typeCache, root).kind != NoSym:
-    var obj = dest
-    obj = sub(obj)
-    precise = not hasOverlappingFields(c, getType(c.typeCache, obj))
-  if precise:
-    # the `invalidateWrittenPath` rule: what lies under the field, not its siblings
-    let destKey = c.derivedKeys[FirstDerivedVarId - int(loc)]
-    for i in 0 ..< c.derivedRoots.len:
-      let v = VarId(FirstDerivedVarId - i)
-      if c.derivedRoots[i] == root and v != loc and v notin w.preserved and
-         keyUnder(c.derivedKeys[i], destKey):
-        noteWrite(w, v, ivUnknown)
-  else:
-    noteDerivedOf(c, w, root, loc)
+  for v in staleAfter(c, dest, root):
+    if v != loc and v notin w.preserved: noteWrite(w, v, ivUnknown)
   if loc == InvalidVarId:
     noteWrite(w, getVarId(c, root), ivUnknown)
     return
@@ -5795,9 +5842,8 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     return
   if n.exprKind in CallKinds:
     w.preserved.setLen 0
-    block:
-      var named: seq[SymId] = @[]
-      if isBarrierCall(c.typeCache, n, c.p.aliasInits, named): noteBarrier(w, named)
+    var named: seq[SymId] = @[]
+    if isBarrierCall(c.typeCache, n, c.p.aliasInits, named): noteBarrier(w, named)
     var stepLoc = InvalidVarId
     var delta = createNaN()
     var mayWrap = false
@@ -5812,10 +5858,12 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
     fnOf = sub(fnOf)
     var params = default(Cursor)
     let fnSym = extractSymId(fnOf)
+    var isIter = false
     if fnSym != NoSymId:
       let routine = tryLoadSym(fnSym)
       if routine.status == LacksNothing and isRoutine(routine.decl.symKind):
         params = asRoutine(routine.decl).params
+        isIter = routine.decl.symKind == IteratorY
     # A `var`/`out` argument that is already a location takes no `(haddr …)`
     # and so gets no `(unknown …)` — see `analyseCallArgs`. Judged by the
     # formal parameter where the callee is known: a `var openArray` passed on
@@ -5848,7 +5896,15 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
         if not cursorIsNil(info.typ) and info.typ.typeKind in {MutT, OutT}:
           noteWrite(w, getVarId(c, sym), ivUnknown)
           noteDerivedOf(c, w, sym, InvalidVarId)
+      if isIter and r.exprKind == HaddrX:
+        # no `(unknown …)` follows the call of a `for`
+        noteWriteTo(c, w, r.childCursor, default(Cursor))
       skip r
+    # A callee that is a barrier can write the rest of a shared variable it is
+    # handed a part of, and the barrier spares the variable.
+    if isBarrierCallee(c.typeCache, fnOf):
+      for s in named:
+        if isShared(c, s): noteDerivedOf(c, w, s, InvalidVarId)
   elif isLocal(n.symKind):
     # A local declared inside the body is rebound every iteration.
     w.preserved.setLen 0
@@ -6179,14 +6235,36 @@ proc traverseJmp(c: var FirContext; n: var Cursor) =
     inc n # symuse
   leaveToLabel(c, label)
 
+proc scanWrites(c: var FirContext; n: Cursor; w: var LoopWrites) =
+  ## Adds what `n` may write to `w`, as `scanLoopWrites` finds it for a loop
+  ## body, but without a direction: a point in the middle of `n` has seen only
+  ## part of a step.
+  var scan = n
+  let wasPrescanning = c.prescanning
+  c.prescanning = true
+  scanLoopWrites(c, scan, w)
+  c.prescanning = wasPrescanning
+  var written: seq[VarId] = @[]
+  for v in w.kinds.keys: written.add v
+  for v in written: w.kinds[v] = ivUnknown
+
+proc forgetWritesOf(c: var FirContext; fin: Cursor) =
+  ## Drops the facts that running `fin` may break. `fin` is read where they are
+  ## dropped, not at the `try`: a write to `result` covers the paths below it
+  ## that are known by then, and `return T(f: v)` may be the first to name
+  ## `result.f`.
+  var w = initLoopWrites()
+  scanWrites(c, fin, w)
+  forgetWrites(c, w)
+
 proc verifyEnsuresPastFins(c: var FirContext; resultVar: VarId; info: NifLineInfo;
                            resultSym: SymId) =
   ## A `return` runs the `fin`s it leaves through before the routine is left:
   ## its `.ensures` is judged without what they may write.
   let here = c.p.flow.checkpoint()
   for i in 0 ..< c.p.fins.len:
-    let w = c.p.fins[i]
-    forgetWrites(c, w)
+    let fin = c.p.fins[i]
+    forgetWritesOf(c, fin)
   verifyEnsures c, resultVar, info, resultSym
   c.p.flow.rollbackTo here
 
@@ -6338,19 +6416,6 @@ proc traverseCase(c: var FirContext; n: var Cursor) =
     c.p.tr.live = false
     c.p.flow.rollbackTo cp
 
-proc scanWrites(c: var FirContext; n: Cursor; w: var LoopWrites) =
-  ## Adds what `n` may write to `w`, as `scanLoopWrites` finds it for a loop
-  ## body, but without a direction: a point in the middle of `n` has seen only
-  ## part of a step.
-  var scan = n
-  let wasPrescanning = c.prescanning
-  c.prescanning = true
-  scanLoopWrites(c, scan, w)
-  c.prescanning = wasPrescanning
-  var written: seq[VarId] = @[]
-  for v in w.kinds.keys: written.add v
-  for v in written: w.kinds[v] = ivUnknown
-
 proc enterAfterRaise(c: var FirContext; cp: FlowCp; live: bool; w: LoopWrites;
                      borrows: seq[BorrowInfo]) =
   ## The state a raise in a `try` hands its `except` or `fin`. A raise can
@@ -6386,10 +6451,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
   var fin = n
   skip fin
   while fin.substructureKind == ExceptU: skip fin
-  if fin.substructureKind == FinU:
-    var wFin = initLoopWrites()
-    scanWrites(c, fin, wFin)
-    c.p.fins.add wFin
+  if fin.substructureKind == FinU: c.p.fins.add fin
 
   traverseStmt c, n, call # try body
   # A handler may run after any point of the body, so it starts with what was
@@ -6429,7 +6491,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
         haveMerged = true
 
   if n.substructureKind == FinU:
-    let wFin = c.p.fins.pop()
+    discard c.p.fins.pop()
     var entry = merged
     var haveEntry = haveMerged
     # The exits the `try` took run the `fin` on the way out.
@@ -6439,7 +6501,7 @@ proc traverseTry(c: var FirContext; n: var Cursor) =
       haveEntry = true
       let here = c.p.flow.checkpoint()
       setTo(c.p.flow, here, e[1])
-      forgetWrites(c, wFin)
+      forgetWritesOf(c, n)
       e[1] = snapshot(c.p.flow)
       c.p.flow.rollbackTo here
     restoreExits(c.p.tr, taken)
@@ -6584,6 +6646,11 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
       # a local declared in a loop body is a new value on every iteration
       invalidateDerivedFrom(c, name)
       storeFieldFacts c, name, initStart
+      # `let x: nil T = y` is as non-nil as `y`. Not for a `var T` temp: its
+      # address is never nil, which says nothing about what is stored there.
+      if localType.typeKind in {PtrT, RefT, CstringT, PointerT, ProctypeT, ItertypeT} and
+          cannotBeNil(c, initStart):
+        c.facts.add isNotNil(getVarId(c, name))
     assumeEnsures c, initStart, getVarId(c, name), call.olds, name
 
 proc traverseAssume(c: var FirContext; n: var Cursor) =
@@ -6640,7 +6707,8 @@ proc traverseAssert(c: var FirContext; n: var Cursor) =
         of Disproven:
           buildErr c, info, "assertion violated: " & asNimCode(cond)
         of Unprovable:
-          buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
+          if ExternalProofsFeature notin c.features:
+            buildErr c, info, "cannot prove assertion: " & asNimCode(cond)
         assumeCond(c, cond, rd)
 
 proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =

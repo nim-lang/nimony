@@ -12,7 +12,7 @@
 ## and leaves the ordinary path to it when the shape is not exactly right, which
 ## is what keeps the recogniser honest about what it does not handle.
 
-import std / [assertions, tables, envvars]
+import std / [assertions, tables, sets, envvars]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, constdata, exprpred,
@@ -92,17 +92,46 @@ proc cselTagFor(branchTag: RiscInst): RiscInst =
   of BhsA64: CselhsA64
   else: raiseAssert "arkham a64n: no csel for " & $branchTag
 
+proc fcselTagFor(branchTag: RiscInst): RiscInst =
+  ## The `fcsel<cc>` whose condition matches float branch tag `branchTag`.
+  ## `emitFloatCmp` answers in the unsigned vocabulary (`lo` = lt, `ls` = le),
+  ## which is exactly how `fcmp` orders: unordered is C=1 V=1 Z=0 N=0, so both
+  ## read false for it (see `a64CondOf`).
+  case branchTag
+  of BeqA64: FcseleqA64
+  of BneA64: FcselneA64
+  of BloA64: FcselltA64
+  of BlsA64: FcselleA64
+  else: raiseAssert "arkham a64n: no fcsel for " & $branchTag
+
 proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
   ## Lower a select diamond (see `matchSelectDiamond`) branchlessly to
-  ## `cmp; csel<cc> DST, A, B` — no forward jumps, no label. Returns false for
-  ## anything that does not fit; the caller then falls back to branch lowering.
+  ## `cmp; csel<cc> DST, A, B` (or `fcmp; fcsel<cc>` for floats) — no forward
+  ## jumps, no label. Returns false for anything that does not fit; the caller
+  ## then falls back to branch lowering.
   var sd = default(SelectDiamond)
   if not g.matchSelectDiamond(c, sd): return false
-  # ── emit: cmp (sets NZCV) → THEN→bridge → ELSE→DST → csel DST, bridge, DST ──
+  # ── emit: cmp (sets NZCV) → THEN→scratch → ELSE→DST → csel DST, scratch, DST ──
   # The cmp reads the condition operands at their ORIGINAL values (DST not yet
-  # written). THEN is captured into a fresh bridge before ELSE overwrites DST, so
+  # written). THEN is captured into a scratch register (a bridge for an integer, a pool
+  # temp for a float) before ELSE overwrites DST, so
   # `if c: x = x …` style self-reads stay correct; both stores are mov/ldr-only, so
   # the flags survive to the csel.
+  if g.isFloatExpr(sd.a):
+    # Not the float bridge: there is only one, and the ELSE arm loads a stack
+    # operand through it.
+    let fT = g.takeFTmp(g.selectStagingSlot(sd))
+    if fT.kind != InFReg: return false
+    let bits = fT.typ.size * 8
+    let ct = fcselTagFor(g.emitFloatCmp(sd.a, sd.b, sd.ek, whenTrue = true))
+    g.genStore(sd.thenRhs, fT)
+    g.genStore(sd.elseRhs, sd.dst)
+    g.ab.tree ct:
+      g.emFReg(sd.dst.f, bits)
+      g.emFReg(fT.f, bits)
+      g.emFReg(sd.dst.f, bits)
+    g.freeVal(fT)
+    return true
   let ct = cselTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   let rT = g.takeBridge(g.selectStagingSlot(sd))
   g.genStore(sd.thenRhs, regLoc(rT, sd.dst.typ))
@@ -146,6 +175,7 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return
+  if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # Tail position, as the x64 twin tracks it. `TailStmt` is "falls THROUGH to the
   # epilogue" and travels only to the last child of a straight-line `stmts`/`scope`;
   # `TailPos` is the weaker "control LEAVES the proc after this" and travels through
@@ -429,8 +459,10 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           if g.retIsFloat:
             let fb = g.retFloatBits
             g.genStore(cc, fregLoc(g.md.floatRetReg, AsmSlot(cls: AFloat, size: fb div 8, align: fb div 8)))
-          elif g.isWideExpr(cc):
-            g.wideRet(cc)                    # 64-bit result: r0:r1, read raw
+          elif g.retIsWide or g.isWideExpr(cc):
+            # 64-bit result: r0:r1, read raw. By the RESULT type: the literal of
+            # `(ret 1)` says nothing about its width.
+            g.wideRet(cc)
           else:
             g.genStore(cc, regLoc(g.md.intRetReg, ScalarSlot))
         # A tail call has left the proc for good: no branch to the epilogue, and
@@ -581,13 +613,13 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
         # is no division, no `INT64_MIN·-1` special case, and only the two bridges +
         # dest are ever live (no stack snapshot of `a`):
         #   unsigned: ovf ⟺ umulh(a,b) != 0
-        #   signed:   ovf ⟺ smulh(a,b) != (d asr 63)   (the low result's sign extension)
+        #   signed:   ovf ⟺ smulh(a,b) != (d asr wordBits-1)   (the low result's sign extension)
         g.movReg(rD, rA)                                    # d := a
         g.binReg(MulA64, rD, rB)                            # d := a * b (low 64)
         if g.ovfSigned:
           g.binReg(SmulhA64, rA, rB)                        # rA := high(a*b); `a` now dead
           g.movReg(rB, rD)                                  # rB := d
-          g.ab.splice ("(asr " & g.emOp(rB) & " 63)")             # rB := d asr 63 (expected high)
+          g.binImm(AsrA64, rB, wordBits() - 1)              # rB := the sign of d (expected high)
           g.binReg(EorA64, rA, rB)                          # rA := high ^ expected (0 ⟺ no ovf)
         else:
           g.binReg(UmulhA64, rA, rB)                        # rA := high(a*b) (0 ⟺ no ovf)
@@ -782,9 +814,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.
-  # `helperCalls` is only known now: the 64-bit divider is reached from an
-  # expression the analyser sees as arithmetic, and its `bl` overwrites lr.
-  g.computeFrame(frameHasCall or g.helperCalls)
+  g.computeFrame(frameHasCall)
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)

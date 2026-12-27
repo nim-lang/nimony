@@ -247,30 +247,45 @@ proc sameTest(g, cond: Cursor; s: SymId; start: Cursor): bool =
   else:
     result = g.load == cond.load
 
-proc detectGuardedLoop*(guard: Cursor; prev = default(Cursor)): DetectedLoop =
-  ## `(ite TEST' (stmts (loop …)) .)`, the rotated loop with its entry test.
-  ## `prev` is the statement before the `ite` when there is one: where `start`
-  ## comes from.
-  result = DetectedLoop(kind: NoLoop)
+proc loopUnderGuard(guard: Cursor; d: var DetectedLoop): bool =
+  ## The counted loop an `(ite G (stmts (loop …)) .)` wraps, without judging
+  ## G. `d.guard` is left unset for the caller.
+  result = false
   if guard.kind != TagLit or guard.stmtKind != IteS: return
   var c = guard.childCursor
-  let g = c
-  skip c
+  skip c                                      # the condition
   var arm = c
   skip c
-  if c.hasMore and c.kind != DotToken: return    # an else arm
+  if c.hasMore and c.kind != DotToken: return  # an else arm
   while arm.kind == TagLit and arm.stmtKind in {StmtsS, ScopeS}:
     var it = arm.childCursor
     if not it.hasMore: return
     arm = it
     skip it
-    if it.hasMore: return                        # more than the loop
-  var d = detectLoop(arm)
-  if d.kind == NoLoop: return
-  d.start = startValue(prev, d.counterSym)
-  if sameTest(g, d.cond, d.counterSym, d.start):
-    d.guard = guard
-    result = d
+    if it.hasMore: return                     # more than the loop
+  d = detectLoop(arm)
+  result = d.kind != NoLoop
+
+proc detectGuardedLoop*(guard: Cursor; prev = default(Cursor)): DetectedLoop =
+  ## `(ite TEST' (stmts (loop …)) .)`, the rotated loop with its entry test.
+  ## `prev` is the statement before the `ite` when there is one: where `start`
+  ## comes from.
+  result = DetectedLoop(kind: NoLoop)
+  if not loopUnderGuard(guard, result): return
+  result.start = startValue(prev, result.counterSym)
+  if sameTest(guard.childCursor, result.cond, result.counterSym, result.start):
+    result.guard = guard
+  else:
+    result = DetectedLoop(kind: NoLoop)
+
+proc detectEntryLoop*(guard: Cursor): DetectedLoop =
+  ## `(ite G (stmts (loop …)) .)` for ANY entry guard G: the loop is matched,
+  ## but G is not proven to be its trip check.  The result carries `guard`, and
+  ## a caller that cannot prove G equivalent to the loop's own test must keep G
+  ## around whatever it emits (the vectorizer nests its remainder inside it).
+  result = DetectedLoop(kind: NoLoop)
+  if loopUnderGuard(guard, result):
+    result.guard = guard
 
 proc addBodyStmts(n: Cursor; dest: var seq[Cursor]) =
   if n.kind == TagLit and n.stmtKind in {StmtsS, ScopeS}:

@@ -1192,12 +1192,17 @@ proc genSymValue(g: var WebGen; c: Cursor) =
 
 proc constrSize(g: var WebGen; c: Cursor): int =
   ## The bytes a constructor occupies. The node names its own type, so the size
-  ## never depends on what typenav makes of the enclosing expression.
+  ## never depends on what typenav makes of the enclosing expression. Zero is a
+  ## size: an empty object or an `array[0, T]` occupies no bytes, and
+  ## `planFrame` still gives its temporary a slot (#3429). Only a flexarray has
+  ## no size to give.
   var t = c
   t.into:
+    let rt = resolveType(g.prog, t)
+    if rt.kind == TagLit and rt.typeKind == FlexarrayT:
+      err g, "constructor of unknown size"
     result = byteSize(g, t)
     while t.hasMore: skip t
-  if result <= 0: err g, "constructor of unknown size"
 
 proc copyToSlot(g: var WebGen; dstOff: int; src: Cursor; size: int) =
   ## `memcopy(fp+dstOff, <src's address>, size)` — an EXPRESSION, so a

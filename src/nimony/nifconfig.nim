@@ -57,6 +57,9 @@ const
 proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
   ## The OS this compiler runs on, the default target OS.
 
+proc hostCPUKind*(): TSystemCPU = platform.nameToCPU(hostCPU)
+  ## The CPU this compiler runs on, the default target CPU.
+
 const
   DefaultCC* = when defined(freebsd): "clang" else: "gcc"
     ## The compiler family selected when `--cc` is not given. The matching
@@ -153,11 +156,21 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
-    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
-                       ## may assume: 0 = baseline (SSE2), 3 = `--cpu:x86v3`
-                       ## (AVX2, FMA3, BMI1/2). Everything but the code
-                       ## generators sees plain `amd64`: `x86v3` is a spelling
-                       ## of `--cpu:amd64` that also unlocks wider vectors.
+    cpuExtensions*: set[CpuExtensionKind] ## `--cpuExtension:NAME` (repeatable):
+                                ## target CPU extensions beyond the baseline
+                                ## model (`zbb`, `zfa` on RV32; the x86
+                                ## primitives on amd64, preset members
+                                ## included). The one place they are named:
+                                ## compileProgram validates them against the
+                                ## target and projects the define-carrying ones
+                                ## to `-d:NAME` for the front end (deps
+                                ## forwards them to arkham as
+                                ## `--cpuExtension:NAME`). Empty means baseline.
+    cpuPresets*: set[CpuPresetKind] ## preset kinds the user named via
+                                    ## `--cpuPreset:` (expanded into
+                                    ## `cpuExtensions` at parse); kept so
+                                    ## compileProgram can refuse a preset the
+                                    ## target does not define, by its own name
     targetOS*: TSystemOS
     toTrack*: TrackPosition
     cc*: string
@@ -229,12 +242,15 @@ func executableName*(config: NifConfig; name: string; native: bool): string =
     name.addFileExt(ExeExt)
 
 func targetDriverFlags*(config: NifConfig): seq[string] =
-  # On SunOS-drived platforms on x86, compilers default to 32-bit output on
-  # 64-bit systems. This function adds the necessary compiler flags for this
-  # (and potentially other) platforms in the future.
+  # The compiler and linker must agree on the target ABI, including for
+  # programs built to evaluate constants during semantic checking.
   result = @[]
   if config.targetOS in {osSolaris, osIllumos} and config.targetCPU == cpuAmd64:
+    # On x86 these platforms default to 32-bit output even on 64-bit systems.
     result.add "-m64"
+  elif config.targetOS == osLinux and config.targetCPU == cpuI386:
+    # An x86-64 host's driver produces 64-bit output unless told otherwise.
+    result.add "-m32"
 
 func defineKey*(d: string): string =
   ## The name half of a `-d:` entry: `maxMem` for both `maxMem` and `maxMem=10`.
@@ -297,13 +313,7 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  config.x86Level = 0
-  if cmpIgnoreStyle(symbol, "x86v3") == 0:
-    config.targetCPU = cpuAmd64
-    config.x86Level = 3
-    result = true
-  else:
-    result = platform.findCPU(symbol, config.targetCPU)
+  result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
     config.bits = platform.CPU[config.targetCPU].intSize
 

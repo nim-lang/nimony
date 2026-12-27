@@ -26,7 +26,7 @@ import ".." / models / nifindex_tags
 import nimony_model, symtabs, builtintypes, decls, programs, sigmatch, conceptcache,
   reporters, nifconfig, xints, semdata, sembasics,
   semos, langmodes, derefs, vtables_frontend,
-  contracts_fir, exprexec, semimport, module_plugins, sem, templates
+  contracts_fir, exprexec, semimport, module_plugins, sem, templates, typeprops
 import ".." / finalir / finalir
 when not defined(nimony):
   import ".." / validator / phase_validator
@@ -172,6 +172,15 @@ proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
   endRead(n)
   dest = ensureMove res
 
+proc valuelessGlobalIsStartupCode(c: var SemContext): bool =
+  ## Whether a global of `c.valuelessGlobals` gets a `=wasMoved` call. Asked
+  ## when the module is checked: every hook of its types is registered by now.
+  result = false
+  var walk = HookWalk(kind: WasMovedHooks)
+  for sym in c.valuelessGlobals:
+    let res = tryLoadSym(sym)
+    if res.status != LacksNothing or walk.needsHooks(c, asLocal(res.decl).typ): return true
+
 proc initProcSections(c: var SemContext; sections: var IndexSections) =
   ## The module's init proc entry of its index (`InitProcInfo`). The init procs
   ## to call are those of the imports, in import order, except that an import
@@ -194,8 +203,10 @@ proc initProcSections(c: var SemContext; sections: var IndexSections) =
       if not forwards and not seen.containsOrIncl(suffix):
         sections.initCalls.add suffix
   sections.initInfo =
-    if cyclic.len > 0 or c.hasStartupCode: InitOwnProc
-    else: InitForwards
+    if cyclic.len > 0 or c.hasStartupCode or valuelessGlobalIsStartupCode(c):
+      InitOwnProc
+    else:
+      InitForwards
 
 proc writeOutput(c: var SemContext; dest: var TokenBuf; outfile: string) =
   importPluginImports c
@@ -410,12 +421,23 @@ proc requestMethods(c: var SemContext; dest: var TokenBuf; s: SymId; decl: Curso
     # Instantiate the method for this type instance
     let instantiatedSym = instantiateMethodForType(c, dest, baseMethod.fn, s)
     if instantiatedSym != SymId(0):
-      # Use the instantiated symbol, not the base symbol
-      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: baseMethod.signature)
+      # Use the instantiated symbol, not the base symbol. It is only requested
+      # here, not checked: `keyInstanceMethods` adds the signature.
+      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: StrId(0))
 
   # Store the ClassEntry for this instance
   if instanceMethods.len > 0:
     c.classes[s] = ClassEntry(methods: instanceMethods)
+
+proc keyInstanceMethods(c: var SemContext) =
+  ## The signature of an instance's method is that of the checked instance, as
+  ## the generic method's names type variables, which no override's does.
+  for s in c.typeInstDecls:
+    if c.classes.hasKey(s):
+      for m in mitems(c.classes.getOrQuit(s).methods):
+        if m.signature == StrId(0):
+          let decl = getProcDecl(m.fn)
+          m.signature = pool.strings.getOrIncl(methodKey(pool.symBasename(m.fn), decl.params))
 
 proc addSelfModuleSym(c: var SemContext; path: string) =
   let name = moduleNameFromPath(path)
@@ -618,29 +640,8 @@ proc instantiateRequests(c: var SemContext; dest: var TokenBuf) =
     c.pendingObjInits = createTokenBuf()
     if c.procRequests.len == 0: break
 
-proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
-  ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
-  ## which `dest` holds. It keeps the toplevel scope of the round before: its
-  ## input declares the module's symbols as `SymbolDef`s, which are not
-  ## entered into a scope again, and the instances built in this round look
-  ## the module's routines up there (nim-lang/nimony#3206).
-  if firstRound:
-    c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
-
-    assert n0.stmtKind == StmtsS
-    let path = getFile(n0.info) # gets current module path, maybe there is a better way
-    addSelfModuleSym(c, path)
-
-    if {SkipSystem, IsSystem} * c.moduleFlags == {}:
-      let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
-      importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
-
-    runPhases(c, dest, n0)
-  else:
-    var input = move dest
-    dest = createTokenBuf(input.len)
-    runPhases(c, dest, beginRead(input))
-
+proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
+  ## Post-processing after phase3: generics, contracts, derefs.
   if c.expanded.len > 0:
     dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
     dest.add c.expanded
@@ -654,6 +655,8 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
   # the next round check them as written code (nim-lang/nimony#3105).
   if not c.hasPendingPlugins:
     instantiateRequests c, dest
+    keyInstanceMethods c
+    checkOverrideEffects c, dest
     checkForwardDeclsImplemented c, dest
     checkDestroysHaveWasMoved c, dest
   dest.addParRi()
@@ -677,6 +680,44 @@ proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound:
   else:
     quit 1
 
+proc semcheckCore(c: var SemContext; dest: var TokenBuf; n0: Cursor; firstRound: bool) =
+  ## A plugin round (`firstRound == false`) semchecks what the plugin returned,
+  ## which `dest` holds. It keeps the toplevel scope of the round before: its
+  ## input declares the module's symbols as `SymbolDef`s, which are not
+  ## entered into a scope again, and the instances built in this round look
+  ## the module's routines up there (nim-lang/nimony#3206).
+  if firstRound:
+    c.currentScope = Scope(tab: initTable[StrId, seq[Sym]](), kind: ToplevelScope)
+
+    assert n0.stmtKind == StmtsS
+    let path = getFile(n0.info) # gets current module path, maybe there is a better way
+    addSelfModuleSym(c, path)
+
+    if {SkipSystem, IsSystem} * c.moduleFlags == {}:
+      let systemFile = ImportedFilename(path: stdlibFile("std/system"), name: "system", isSystem: true)
+      importSingleFile(c, dest, systemFile, "", ImportFilter(kind: ImportAll), n0.info)
+
+    runPhases(c, dest, n0)
+  else:
+    var input = move dest
+    dest = createTokenBuf(input.len)
+    runPhases(c, dest, beginRead(input))
+
+  semcheckPostProcess c, dest
+
+proc runPluginRounds(c: var SemContext; dest: var TokenBuf; n0: Cursor) =
+  ## Runs the plugin rounds that follow a semchecked round until none is pending.
+  ## Terminates: a plugin is queued only when its path is not in `pluginBlacklist`
+  ## and `handleTypePlugins` adds it before running it, so every round that has
+  ## something pending grows the blacklist, which only finitely many paths can
+  ## do. A round that did not grow it is a bug and ends with an error.
+  while c.hasPendingPlugins:
+    let known = c.pluginBlacklist.len
+    handleTypePlugins c, dest
+    if c.pluginBlacklist.len == known:
+      quit "BUG: a plugin round ran no new plugin but plugins are pending"
+    semcheckCore c, dest, n0, false
+
 proc addIfAbsent[T](s: var seq[T]; x: T) =
   for y in s:
     if y == x: return
@@ -697,13 +738,15 @@ proc resolveCyclicImports(c: var SemContext) =
       # importer's scope, where it shadows the system one and makes each plain
       # `seq[T]` ambiguous. The base declaration is what the importer needs;
       # it instantiates from that itself.
-      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId):
+      # Nor are its module symbols, the ones for itself and for its imports.
+      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId) and
+          tryLoadSym(symId).decl.symKind != ModuleY:
         let nameId = pool.symNameId(symId)
         c.importTab.mgetOrPut(nameId, @[]).addIfAbsent(moduleSym)
         module.iface.mgetOrPut(nameId, @[]).addIfAbsent(symId)
 
 proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[ModuleFlag];
-                    commandLineArgs, hostCommandLineArgs: string; canSelfExec: bool): SemContext =
+                    commandLineArgs, hostCommandLineArgs: seq[string]; canSelfExec: bool): SemContext =
   result = SemContext(
     types: createBuiltinTypes(config.config.bits),
     thisModuleSuffix: suffix,
@@ -739,31 +782,6 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
   for magic in ["typeof", "compiles", "defined", "declared"]:
     result.unoverloadableMagics.incl(pool.strings.getOrIncl(magic))
 
-proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
-  ## Post-processing after phase3: generics, contracts, derefs.
-  if c.expanded.len > 0:
-    dest.addParLe CommentS, readonlyCursorAt(c.expanded, 0).info
-    dest.add c.expanded
-    dest.addParRi()
-
-  instantiateRequests c, dest
-  checkForwardDeclsImplemented c, dest
-  checkDestroysHaveWasMoved c, dest
-  dest.addParRi()
-
-  if reportErrors(dest) == 0:
-    var afterSem = move dest
-    if c.genericInnerProcs.len > 0:
-      reorderInnerGenericInstances(c, afterSem)
-    if c.hasPendingPlugins:
-      dest = move afterSem
-    else:
-      pruneMatchedForwardDecls(c, afterSem)
-      dest = derefsOf(c, move afterSem)
-      lowerAndProve(c, dest)
-  else:
-    quit 1
-
 proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
   ## Validate that `dest` conforms to the published subset of `doc/tags.md`:
   ## the post-sem vocabulary plus the Final IR's control flow.
@@ -785,7 +803,7 @@ proc maybeValidatePostSem(dest: var TokenBuf; moduleName: string) =
 
 proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
                         moduleFlags: set[ModuleFlag];
-                        commandLineArgs, hostCommandLineArgs: string; canSelfExec: bool) =
+                        commandLineArgs, hostCommandLineArgs: seq[string]; canSelfExec: bool) =
   ## Semantic check multiple modules that form a cycle group.
   ## All modules are processed through each phase together:
   ## phase1(all) -> resolve cyclic imports -> phase2(all) ->
@@ -864,6 +882,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
   # Post-processing and output for each module.
   for i in 0..<modules.len:
     semcheckPostProcess modules[i].c, modules[i].dest
+    runPluginRounds modules[i].c, modules[i].dest, modules[i].n0
     if reportErrors(modules[i].dest) == 0:
       maybeValidatePostSem modules[i].dest, modules[i].outfile
       writeOutput modules[i].c, modules[i].dest, modules[i].outfile
@@ -871,7 +890,7 @@ proc semcheckCycleGroup(infiles, outfiles: seq[string]; config: sink NifConfig;
       quit 1
 
 proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFlags: set[ModuleFlag];
-               commandLineArgs, hostCommandLineArgs: sink string; canSelfExec: bool) =
+               commandLineArgs, hostCommandLineArgs: sink seq[string]; canSelfExec: bool) =
   ## Semantic check one or more modules.
   ## For single modules (len=1), this is the normal case.
   ## For multiple modules, they form a cycle group and are processed together.
@@ -896,12 +915,8 @@ proc semcheck*(infiles, outfiles: seq[string]; config: sink NifConfig; moduleFla
 
   var dest = createTokenBuf()
 
-  var firstRound = true
-  while true:
-    semcheckCore c, dest, n0, firstRound
-    if not c.hasPendingPlugins: break
-    handleTypePlugins c, dest
-    firstRound = false
+  semcheckCore c, dest, n0, true
+  runPluginRounds c, dest, n0
 
   if reportErrors(dest) == 0:
     maybeValidatePostSem dest, outfile

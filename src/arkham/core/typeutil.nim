@@ -70,8 +70,9 @@ proc binResultSlot*(g: var CodeGen; resTypeC: Cursor): AsmSlot =
 
 proc bindTypeDiffers*(prog: var Program; a, b: Cursor): bool =
   ## Would nifasm see two different BINDING types for `a` and `b`? Compares exactly
-  ## what a register binding declares — pointer-ness, width, signedness — so a
-  ## caller can skip a retype that would emit the same type it already has.
+  ## what a register binding declares — pointer-ness, width, signedness,
+  ## bool-ness — so a caller can skip a retype that would emit the same type it
+  ## already has.
   ## Two pointers always count as differing: the pointee drives field/element
   ## typing, and a retype between them is free (zero machine code).
   let ra = resolveType(prog, a)
@@ -86,9 +87,13 @@ proc bindTypeDiffers*(prog: var Program; a, b: Cursor): bool =
     # by its BASE, and `(u 16)` vs `(u 8)` is exactly the mismatch that reached it:
     # `(cast NimonyType e)` out of a `TagEnum` skipped the pre-retype in `emitCast`
     # and emitted a bare narrowing move. The SLOT does carry the base width.
+    # nifasm also keeps `(bool)` apart from every integer of its size, and an
+    # enum's base is one: `bool(e)` moved a `(u 8)` parameter into a bool result.
     var ac = a
     var bc = b
-    result = slotOf(prog, ac).size != slotOf(prog, bc).size
+    let sa = slotOf(prog, ac)
+    let sb = slotOf(prog, bc)
+    result = sa.size != sb.size or (sa.kind == ABool) != (sb.kind == ABool)
 
 proc slotTypeDiffers*(prog: var Program; s: AsmSlot; t: Cursor): bool =
   ## `bindTypeDiffers` for a slot that may carry no cursor at all. A dont-care slot

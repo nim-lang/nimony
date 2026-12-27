@@ -544,22 +544,12 @@ proc checkDeclaredType(c: var SemContext; dest: var TokenBuf; written, typ: Type
     checkLocalTypeAllowed c, dest, result, typeStart, info, kind
 
 proc hasStaticInit(n: Cursor): bool =
-  ## Whether the global declared at `n` starts out as static data and needs no
-  ## code at startup. A conservative subset of `lengcgen.isStaticInitValue`: a
-  ## scalar literal, or no value for a type of the backend's own, which has no
-  ## hooks (one that has them gets a `=wasMoved` call).
-  var n = n
-  inc n    # the tag
-  skip n   # name
-  skip n   # export marker
-  skip n   # pragmas
-  let typ = n
-  skip n   # type
+  ## Whether a global with the initializer `n` starts out as static data and
+  ## needs no code at startup. A conservative subset of
+  ## `lengcgen.isStaticInitValue`: a scalar literal.
   case n.kind
   of IntLit, UIntLit, FloatLit, CharLit:
     result = true
-  of DotToken:
-    result = typ.typeKind in {IT, UT, FT, CT, BoolT, PtrT, PointerT, CstringT}
   of TagLit:
     result = n.exprKind in {TrueX, FalseX}
   else:
@@ -804,11 +794,20 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
   if c.phase == SemcheckBodies and not c.hasStartupCode and
-      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS} and
-      not hasStaticInit(readonlyCursorAt(dest, declStart)):
-    # hexer moves the initializer into the init proc, of a routine's
-    # `.global` too (xelim hoists it to module scope)
-    c.hasStartupCode = true
+      c.inGenericDefinition == 0 and
+      readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS}:
+    # The `.global` of a generic routine or a template belongs to the module
+    # that instantiates it, and this check runs again there for the instance.
+    let value = asLocal(readonlyCursorAt(dest, declStart)).val
+    if value.kind == DotToken:
+      # static data, unless its type gets a `=wasMoved` call. That is asked
+      # when the module is checked (`semmain.initProcSections`): the hooks
+      # of the type can still be registered after this declaration.
+      c.valuelessGlobals.add delayed.s.name
+    elif not hasStaticInit(value):
+      # hexer moves the initializer into the init proc, of a routine's
+      # `.global` too (xelim hoists it to module scope)
+      c.hasStartupCode = true
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 
@@ -1348,39 +1347,40 @@ proc classHead(cls: SymId): SymId =
       inc inv
       if inv.isSymbol: result = inv.symId
 
-proc overriddenMethod(c: var SemContext; root: SymId; signature: StrId): SymId =
+proc overriddenMethod(c: SemContext; root: SymId; signature: StrId): SymId =
   ## The method that a method of `root` with `signature` overrides: the one
   ## with that signature on the nearest ancestor, or `NoSymId`.
   result = NoSymId
   for inh in inheritanceChain(root):
     for m in loadVTable(inh):
       if m.signature == signature: return m.fn
-    for cls in [inh, classHead(inh)]:
-      if c.classes.hasKey(cls):
-        for m in c.classes.getOrQuit(cls).methods:
-          if m.signature == signature: return m.fn
+    if c.classes.hasKey(inh):
+      for m in c.classes.getOrQuit(inh).methods:
+        if m.signature == signature: return m.fn
 
-proc overrideEffectError(c: var SemContext; symId: SymId; pragmas: Cursor): string =
+proc checkOverrideEffects*(c: var SemContext; dest: var TokenBuf) =
   ## A call is judged by the method it resolves to statically, so an override
   ## may have fewer side effects than the method it overrides, never more.
-  ## Asked once every signature of the module is known, so the order of the
-  ## declarations does not matter.
-  result = ""
-  var root = SymId(0)
-  var signature = StrId(0)
-  if whichEffect(MethodS, pragmas) == HasSideEffect:
-    for cls, entry in c.classes:
-      for m in entry.methods:
-        if m.fn == symId:
-          root = cls
-          signature = m.signature
-  let overridden = if root != SymId(0): overriddenMethod(c, root, signature) else: NoSymId
-  if overridden != NoSymId:
-    let res = tryLoadSym(overridden)
-    if res.status == LacksNothing and
-        whichEffect(res.decl.stmtKind, asRoutine(res.decl).pragmas) == HasNoSideEffect:
-      result = "'" & pool.symBasename(symId) &
-        "' overrides a `noSideEffect` method and must be `noSideEffect` too"
+  ## Asked once the methods of every generic instance are known: the method an
+  ## override of a generic one overrides is the instance. An instance is
+  ## reported as the generic method, once: its own position is a call's.
+  var bad: seq[SymId] = @[]
+  for cls, entry in c.classes:
+    for m in entry.methods:
+      if pool.symModule(m.fn) == c.thisModuleSuffix:
+        let fn = tryLoadSym(m.fn)
+        let overridden = overriddenMethod(c, cls, m.signature)
+        if fn.status == LacksNothing and overridden != NoSymId and
+            whichEffect(MethodS, asRoutine(fn.decl).pragmas) == HasSideEffect:
+          let base = tryLoadSym(overridden)
+          if base.status == LacksNothing and
+              whichEffect(base.decl.stmtKind, asRoutine(base.decl).pragmas) == HasNoSideEffect:
+            let typevars = asRoutine(fn.decl).typevars
+            let written = if typevars.typeKind == InvokeT: typevars.childCursor.symId else: m.fn
+            if written notin bad: bad.add written
+  for fn in bad:
+    buildErr c, dest, tryLoadSym(fn).decl.info, "'" & pool.symBasename(fn) &
+      "' overrides a `noSideEffect` method and must be `noSideEffect` too"
 
 proc attachMethod(c: var SemContext; dest: var TokenBuf; symId: SymId;
                   beforeParams, beforeGenericParams: int): string =
@@ -1463,6 +1463,14 @@ func needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
     crucial.magic.len == 0 and
     {ImportcP, ImportcppP, ImportjsP, ErrorP, BorrowP, PluginP,
      IntrinsicP, InstructionP} * crucial.flags == {}
+
+func hasForeignBody(kind: SymKind; crucial: CrucialPragma): bool =
+  ## Is the routine implemented by foreign code, whatever is written as its
+  ## body? The back ends declare it only and refuse a body, except for an
+  ## `.inline` one.
+  kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY} and
+    {ImportcP, ImportcppP, ImportjsP} * crucial.flags != {} and
+    InlineP notin crucial.flags
 
 proc registerForwardDecl(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
                          symId: SymId; kind: SymKind; crucial: CrucialPragma) =
@@ -1714,6 +1722,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     var fwdExported = false
     var implementsFwd = false
     var lacksBody = false
+    var nestedFwd = false
     let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
@@ -1856,8 +1865,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # `(err …)`, so the tree stays positionally intact.
       # `{.interrupt.}` is checked in the same place and lands in the same slot:
       # its rule is also about the params and the return type, and also cannot be
-      # stated until they are in `dest`. So is an override with more side
-      # effects than the method it overrides, asked in the body pass.
+      # stated until they are in `dest`.
       let intrinsicErr =
         if nestedExport:
           NestedExportErr
@@ -1865,8 +1873,6 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
           intrinsicSignatureError(c, dest, beforeParams, crucial.intrinsic)
         elif InterruptP in crucial.flags:
           interruptSignatureError(dest, beforeParams)
-        elif kind == MethodY and pass == checkBody:
-          overrideEffectError(c, symId, cursorAt(dest, beforePragmas))
         else:
           ""
       if it.n.isDotToken:
@@ -1887,7 +1893,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # Forward declarations: a toplevel routine is declared in the signature
       # phase, a nested one in the body phase. `OkNew` is its first sem.
       if status == OkNew and pass in {checkSignatures, checkBody} and it.n.isDotToken:
-        registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
+        nestedFwd = c.routine.parent.kind != NoSym and needsImplementation(kind, crucial)
+        if not nestedFwd: registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
 
       # A forward declaration checked again (at toplevel, in the body phase)
       # must not replace its implementation; `writeOutput` strips it.
@@ -1906,7 +1913,12 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # a bodyless template is only valid as a custom pragma, a plugin's entry or a borrow
       lacksBody = it.n.isDotToken and (kind == MacroY or
         kind == TemplateY and crucial.flags * {PragmaP, PluginP, BorrowP} == {})
-      if not it.n.isDotToken:
+      if not it.n.isDotToken and pass != checkConceptProc and hasForeignBody(kind, crucial):
+        # A doc comment, `runnableExamples` or a fallback: Nim drops it too.
+        dest.addDotToken()
+        skip it.n
+        c.closeScope() # close parameter scope
+      elif not it.n.isDotToken:
         var list = createTokenBuf(0)
         let body = it.n
         it.n = bodyAsList(body, list)
@@ -1953,6 +1965,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         c.buildErr dest, info, "'method' is only allowed at top level"
       if attachErr.len > 0:
         c.buildErr dest, info, attachErr
+      if nestedFwd:
+        c.buildErr dest, info, "forward declarations are not supported inside a routine"
       if publicImplOfPrivateFwd:
         c.buildErr dest, nameInfo, "public implementation of a non-public forward declaration"
     finally:
@@ -2468,6 +2482,8 @@ proc semTypeSectionImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     let prevGenericDefinition = c.inGenericDefinition
     let prevInst = c.routine.inInst
     let prevVisOwner = c.visOwner.len
+    if prevGenericDefinition > 0 and c.currentScope.kind == NormalScope:
+      c.genericLocalTypes.incl delayed.s.name
     if n.isDotToken:
       takeTree dest, n
       isGeneric = false

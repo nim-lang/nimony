@@ -308,6 +308,7 @@ let rotateDisabled = existsEnv("ARKHAM_NO_ROTATE")
 
 proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   if c.kind == DotToken: return                 # an empty statement (e.g. `(stmts .)`)
+  if g.donateDone.len > 0: g.donateDone.clear()  # donation's "read already" is per statement
   # `flags` is OUR tail position; children get whatever `listFlags`/`armFlags` says
   # travels to them, which for every nested compound is nothing at all — so a
   # mid-body `ret` still jumps.
@@ -582,6 +583,14 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           skip cc
       g.emLab(lEnd)
   of RetS:
+    # Marshalling the result surrenders the names on the ABI registers it writes
+    # (`releaseRetRegs`, the `rep movs` of a big copy, …), which is right for the
+    # returning path only. The statements emitted after a mid-body `ret` are reached
+    # by NOT returning: every register still holds what it held before, so the names
+    # must still be there — else a live home counts as free. The same reasoning, and
+    # the same remedy, as a diverging call's (`emitCall`).
+    var savedBinds: seq[tuple[r: Reg, name: SymId]] = @[]
+    if TailStmt notin flags: savedBinds = g.namedBindings()
     var cc = c
     cc.into:
       let hasVal = cc.hasMore and cc.kind != DotToken
@@ -672,6 +681,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
           if not g.emReturnHere():
             g.emJmp(g.retLabel2); g.retLabelUsed2 = true
       while cc.hasMore: skip cc
+    g.restoreBindings(savedBinds)
   of CaseS:
     # A dense single-value case lowers to the computed-goto dispatch (issue #32);
     # anything else falls through to the compare-chain lowering below.

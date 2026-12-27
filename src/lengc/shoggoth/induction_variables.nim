@@ -46,6 +46,8 @@ type
     m: ptr MainModule  ## module type context; nil ⇒ emit `.` and let the backend
                        ## re-infer (what the self-tests, which parse a body in
                        ## isolation, still do)
+    procAddrTaken: HashSet[SymId]  ## locals whose address is taken anywhere
+                                   ## in the body (`collectProcAddrTaken`)
 
 func createContext(orig: ptr TokenBuf;
                    m: ptr MainModule; scaledIndex: bool; intBits: int): Context =
@@ -53,7 +55,7 @@ func createContext(orig: ptr TokenBuf;
           patchset: initPatchset(orig),
           synth: @[],
           tempCounter: 0,
-          m: m)
+          m: m, procAddrTaken: initHashSet[SymId]())
 
 func freshTempName(c: var Context; role = "p"): string =
   inc c.tempCounter
@@ -165,6 +167,25 @@ proc slotRoot(n: Cursor): SymId =
         skip c
       else: done = true
     else: done = true
+
+proc collectProcAddrTaken(n: Cursor; acc: var HashSet[SymId]) =
+  ## Every local whose address is taken anywhere in the body. A loop-local scan
+  ## is not enough: `let p = addr i` before the loop and `p[] += 1` inside it
+  ## step the counter where no `(asgn i …)` shows it. `(deref (addr x))` is
+  ## the inliner's spelling of a plain access of `x`, not an escape.
+  if n.kind != TagLit: return
+  if n.exprKind == DerefC:
+    let a = n.childCursor
+    if a.kind == TagLit and a.exprKind in AddrKinds:
+      collectProcAddrTaken(a.childCursor, acc)
+      return
+  elif n.exprKind in AddrKinds:
+    let s = slotRoot(n.childCursor)
+    if s != SymId(0): acc.incl s
+  var c = n
+  c.loopInto:
+    collectProcAddrTaken(c, acc)
+    skip c
 
 type
   LoopFacts = object
@@ -340,7 +361,8 @@ proc findIV(c: var Context; body: Cursor): tuple[ivSym: SymId, incPos: int, foun
 
   if candidates.len != 1: return
   let (ivSym, incPos) = candidates[0]
-  if ivSym in addrTaken: return              # IV's address escapes — unsafe
+  if ivSym in addrTaken or ivSym in c.procAddrTaken:
+    return                                   # IV's address escapes — unsafe
 
   var writes = 0
   countWritesOf(body, ivSym, writes)
@@ -786,6 +808,7 @@ proc runInductionVariables*(buf: var TokenBuf; m: ptr MainModule;
   result = false
   var ctx = createContext(addr buf, m, scaledIndex, intBits)
   ctx.tempCounter = temps
+  collectProcAddrTaken(beginRead(buf), ctx.procAddrTaken)
   var n = beginRead(buf)
   tr(ctx, n)
   temps = ctx.tempCounter
@@ -802,6 +825,8 @@ proc runInductionVariables*(buf: var TokenBuf;
 # ---- self-tests ----------------------------------------------------------
 
 when isMainModule:
+  import std / strutils
+
   proc parse(src: string): TokenBuf =
     parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
 
@@ -893,6 +918,24 @@ when isMainModule:
     assertUnchanged(
       "(stmts (while (lt (i 32) i.0.M 10) (stmts (call use.0.M (addr i.0.M)) (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))")
 
+  block iv_addr_taken_before_loop_disqualifies:
+    # `let p = addr i` before the loop, `p[] += 1` inside it: the counter is
+    # stepped twice per iteration, and a pointer bumped once would fall behind.
+    assertUnchanged(
+      "(stmts (var :p.0.M . (ptr (i 32)) (addr i.0.M)) " &
+      "(while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) " &
+      "(asgn (deref p.0.M) (add (i 32) (deref p.0.M) 1)) " &
+      "(asgn i.0.M (add (i 32) i.0.M 1)))))")
+
+  block iv_deref_addr_outside_loop_is_an_access:
+    # the inliner's `(deref (haddr i))` for `inc i` is a plain access of `i`
+    var buf = parse(
+      "(stmts (asgn (deref (haddr i.0.M)) 0) (while (lt (i 32) i.0.M 10) " &
+      "(stmts (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))")
+    runInductionVariables buf
+    let got = toString(buf)
+    doAssert got.contains("`iv.p.1"), got
+
   block nested_loops_inner_only:
     var buf = parse(
       "(stmts (while c.0.M (stmts (while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) (asgn i.0.M (add (i 32) i.0.M 1)))))))")
@@ -918,7 +961,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block count_to_zero_needs_natural_start:
     # `i - n` may overflow when `i` starts below 0 or at an unknown value.
@@ -943,7 +986,7 @@ when isMainModule:
       "(var :`iv.q.5 . . (addr (pat `iv.p.4 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) (pat `iv.q.5 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block count_to_zero_not_eq:
     # `while i != n` is `(not (eq i n))`: the inner `eq` becomes `(eq j 0)`.
@@ -975,7 +1018,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block count_to_zero_field_base:
     # A seq's payload, `(pat (dot b data) i)` of a local copy `b`.
@@ -991,7 +1034,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn x.0.M (pat `iv.q.3 `iv.j.1)) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block deref_base_own_payload_store:
     # The only store goes into `(*c).data`'s own payload: it cannot rebind
@@ -1008,7 +1051,7 @@ when isMainModule:
       "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
       "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) x.0.M) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
-      "(continue (lt `iv.j.1 0))))) .))")
+      "(continue (neq `iv.j.1 0))))) .))")
 
   block deref_base_foreign_store_left_alone:
     # A store through another pointer could hit `(*c).data`: not hoisted.

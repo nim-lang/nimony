@@ -50,6 +50,16 @@ proc runJob(job, dir: string) =
     if fileExists(other): writeFile(dir / "overlap", "")
     writeFile(dir / "x", "")
     writeFile(dir / "y", "")
+  of "gen":
+    # Like the compiler's tools: writes its output only when it changed.
+    let src = readFile(dir / "src")
+    if not fileExists(dir / "gen") or readFile(dir / "gen") != src:
+      writeFile(dir / "gen", src)
+    return
+  of "use":
+    if fileExists(dir / "kill"): quit 7
+    writeFile(dir / "use", readFile(dir / "gen"))
+    return
   of "first", "blocked", "after": discard
   else: quit "FAILURE: unknown job " & job
   writeFile(dir / job, "done\n")
@@ -177,3 +187,33 @@ block:
   require(fileExists(dir / "groupA") xor fileExists(dir / "groupB"),
           "the build that waited did not find the outputs current")
   echo "nifmake: builds sharing outputs under --lock passed"
+
+for (scenario, dependency) in [("bump-input", "(input \"gen\")"),
+                               ("bump-phase", "(input) (inputsof gen)")]:
+  # `use` fails on a new `gen`. When `gen` then runs again and leaves its file
+  # as it was, `use` still has to run: it never read that content.
+  let dir = cache / scenario
+  if dirExists(dir): removeDir(dir)
+  createDir(dir)
+  var graph = "(.nif27)\n(stmts\n"
+  graph.addJob(dir, "gen", "src")
+  graph.addJob(dir, "use", "gen")
+  graph = graph.replace("(do use (input " & nifString(dir / "gen") & ")",
+    "(do use " & dependency.replace("\"gen\"", nifString(dir / "gen")))
+  graph.add ")\n"
+  writeFile(dir / "build.nif", graph)
+  proc build(src: string): (string, int) =
+    sleep 20 # a new mtime
+    writeFile(dir / "src", src)
+    execCmdEx(nifmake & " --report run " & quoteShell(dir / "build.nif"))
+  require(build("v1")[1] == 0, scenario & ": the first build failed")
+  writeFile(dir / "kill", "")
+  require(build("v2")[1] != 0, scenario & ": the failing job succeeded")
+  removeFile(dir / "kill")
+  let (output, code) = build("v2")
+  require(code == 0 and readFile(dir / "use") == "v2",
+          scenario & ": the failed job's old output passed for current:\n" & output)
+  let (healthy, _) = build("v2")
+  require(healthy.contains("total=1"),
+          scenario & ": a job ran again on content it had read:\n" & healthy)
+  echo "nifmake: ", scenario, " after a failure passed"

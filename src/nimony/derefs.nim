@@ -58,7 +58,7 @@ type
     WantForwarding
 
   RoutineProp = enum
-    IsNoSideEffect, IsClosure
+    IsNoSideEffect, IsClosure, IsAssembler
 
   RaisedType = object
     family: RaisesFamily
@@ -336,9 +336,10 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
-      if callIsReadonlyView(c, n):
+      if not c.r.resultIsLent and callIsReadonlyView(c, n):
         # a `.readonlyView` result, such as a `string` as an `openArray`,
         # never allows a write: a `var T` cannot be derived from it (#2924).
+        # A `lent T` never writes, so it borrows from the first argument.
         break
       n = sub(n)
       let fn = n
@@ -720,6 +721,9 @@ proc trProcPragmas(c: var Context; n: var Cursor) =
         elif pk == ClosureP:
           c.r.props.incl IsClosure
           takeTree c.dest, n
+        elif pk == AssemblerP:
+          c.r.props.incl IsAssembler
+          takeTree c.dest, n
         else:
           takeTree c.dest, n
 
@@ -733,6 +737,7 @@ proc genericPragmaProps(c: var Context; n: Cursor) =
         case n.pragmaKind
         of NoSideEffectP: c.r.props.incl IsNoSideEffect
         of SideEffectP: c.r.props.excl IsNoSideEffect
+        of AssemblerP: c.r.props.incl IsAssembler
         else: discard
         skip n
 
@@ -799,13 +804,21 @@ proc reportUnusedLocals(c: var Context; bodyStart: int) =
         "' is declared but not used; mark it `{.used.}` if that is intended"
   if reopened: c.dest.addParRi()
 
+proc checkFor(c: var Context; n: Cursor) =
+  ## Every statement of an `.assembler` body is one instruction, and a `for`
+  ## is whatever its iterator expands to.
+  if n.stmtKind == ForS and IsAssembler in c.r.props:
+    buildLocalErr c.dest, n.info, "an `.assembler` proc cannot contain a " &
+      "`for` loop; use `while true` and `break`"
+
 proc trGenericBody(c: var Context; n: var Cursor) =
   ## Copies the body of a generic routine. It notes its locals and what they
   ## reference: the instances are checked in full, but an unused local is
   ## reported once, at the generic. For a `.noSideEffect` routine it reports
   ## what violates `.noSideEffect` independently of the type parameters:
   ## calls of bound side-effecting routines and uses of global variables, so
-  ## that the error does not depend on the generic being instantiated.
+  ## that the error does not depend on the generic being instantiated. For an
+  ## `.assembler` routine it reports every `for` for the same reason.
   let noSideEffect = IsNoSideEffect in c.r.props
   case n.kind
   of Symbol:
@@ -826,12 +839,16 @@ proc trGenericBody(c: var Context; n: var Cursor) =
     else:
       if n.symKind in {LetY, VarY, ConstY, CursorY} and n.childCursor.isSymbolDef:
         noteLocal c, asLocal(n)
+      checkFor c, n
       let outerLoopVars = c.inLoopVars
+      let outerProps = c.r.props
       if n.substructureKind in {UnpackflatU, UnpacktupU}: c.inLoopVars = true
+      if n.symKind == ConstY: c.r.props.excl IsAssembler # evaluated at compile time
       takeInto c.dest, n:
         while n.hasMore:
           trGenericBody c, n
       c.inLoopVars = outerLoopVars
+      c.r.props = outerProps
   else:
     takeTree c.dest, n
 
@@ -1113,9 +1130,9 @@ proc isRefSubtype(x, t: Cursor): bool =
   let xs = objKeyOf(x)
   let ts = objKeyOf(t)
   if xs == NoSymId or ts == NoSymId: return true # a generic instance: sem's call
-  if xs == ts: return true
+  if pool.symSameEntity(xs, ts): return true
   for p in inheritanceChain(xs):
-    if objKeyOf(p) == ts: return true
+    if pool.symSameEntity(objKeyOf(p), ts): return true
   result = false
 
 proc raisesTypeOf(c: var Context; value: Cursor): Cursor =
@@ -1340,10 +1357,9 @@ proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
   ## it is rejected at the end of the routine, wherever it is.
   if isPlainView(expected):
     if le.kind == SymbolDef or le.isSymbol:
-      var root = ri
-      while root.exprKind in {HconvX, ConvX, DconvX}:
-        root = sub(root)
-        skip root # the type
+      # the walk sees through conversions, field accesses and a template's
+      # `(expr ...)`, as a write does (#3576)
+      let root = skipToRoot(c, ri)
       if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
           (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
             (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
@@ -2531,6 +2547,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
       of LocalDecls:
         trLocal c, n
       of ForS:
+        checkFor c, n
         trFor c, n
       of TryS:
         trTry c, n

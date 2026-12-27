@@ -25,3 +25,15 @@ echo atLS(@[11, 12])
 let pd: proc (x: openArray[int]): var int {.nimcall.} = first
 pd(va) = 12
 echo va[0]
+
+# a `lent T` never writes, so it may borrow from a `.readonlyView` call, a
+# `string` passed as `openArray` (a `var T` may not, see the errors test)
+func firstC(x: openArray[char]): lent char = x[0]
+func atString(s: string): lent char = firstC(s)
+func viaResult(s: string): lent char =
+  result = firstC(s)
+type Name = object
+  s: string
+func head(n: Name): lent char = firstC(n.s)
+func mid(s: string): lent char = toOpenArray(s, 1, 2)[0]
+echo atString("abc"), viaResult("def"), head(Name(s: "hello")), mid("xyz")

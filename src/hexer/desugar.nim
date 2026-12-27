@@ -1789,6 +1789,10 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
         ExportS, CommentS,
         PragmasS, LabS, JmpS:
         takeTree dest, n
+      of AssumeS, AssertS, InvariantS:
+        # A proposition, not code. Dropped before the duplifier and `xelim` hoist
+        # copies and temps out of it that would outlive the statement.
+        skip n, SkipFull
       of TypeS:
         if isTopScope:
           takeTree dest, n
@@ -1830,7 +1834,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
           trSons(c, dest, n)
       of CallS, CmdS, BlockS, IfS, WhenS, WhileS, CoroforS, RetS,
           PragmaxS, ImportasS, ExportexceptS, DiscardS,
-          TryS, RaiseS, UnpackdeclS, AssumeS, AssertS, InvariantS,
+          TryS, RaiseS, UnpackdeclS,
           CallstrlitS, InfixS, PrefixS, HcallS, StaticstmtS,
           BindS, MixinS, UsingS, AsmS, EmitS, DeferS:
         trSons(c, dest, n)

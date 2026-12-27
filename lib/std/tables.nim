@@ -70,6 +70,8 @@ func rebuildHashPart[K: Keyable, V](t: var Table[K, V]) =
     var size = HashThreshold * 2
     while size < t.data.len * 2:
       size = size * 2
+    # doubled from a positive start and only until it outgrows `data`
+    {.assume: size > 0.}
     t.hashes = newSeq[HashEntry](size)
     if t.hashes.len == 0: return
     for i in 0 ..< t.data.len:
@@ -87,6 +89,8 @@ func fillHashPart[K: Keyable, V](t: var Table[K, V]) =
   ## `emptySlot` with no free slot to find.
   var cap = HashThreshold*2
   while mustRehash(cap, t.data.len): cap = cap * 2
+  # doubled from a positive start and only until it outgrows `data`
+  {.assume: cap > 0.}
   t.hashes = newSeq[HashEntry](cap)
   if t.hashes.len == 0: return
   for i in 0 ..< t.data.len:
@@ -345,7 +349,7 @@ func shiftDel[K: Keyable, V](t: var Table[K, V]; k: K) =
     let next = t.data[j+1]
     t.data[j] = next
     inc j
-  t.data.shrink(t.data.len - 1)
+  if t.data.len > 0: t.data.shrink(t.data.len - 1)
   rebuildHashPart(t)
 
 func initTable*[K, V](initialSize = defaultInitialSize): Table[K, V] =
@@ -394,12 +398,14 @@ func `==`*[K: Keyable, V: Equatable](s, t: Table[K, V]): bool =
 
 # --------------------------- OrderedTable --------------------------------
 
-func nextPowerOfTwo(x: int): int {.inline.} =
+func nextPowerOfTwo(x: int): int {.inline, ensures: result > 0.} =
   result = 1
   while result < x:
     result = result shl 1
+  # `x` is a container size, so the power of two above it fits `int`
+  {.assume: result > 0.}
 
-func slotsNeeded(count: int): int {.inline.} =
+func slotsNeeded(count: int): int {.inline, ensures: result > 0.} =
   ## Capacity for `count` entries, keeping at least four free slots. This is
   ## the same sizing rule as `mustRehash`.
   let wanted = if count < 0: 4 else: count div 2 + count + 4

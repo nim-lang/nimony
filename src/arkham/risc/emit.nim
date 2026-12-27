@@ -98,29 +98,6 @@ const ThreeOpInsts* = {AddA64, SubA64, MulA64, AndA64, OrrA64, EorA64,
                        LslA64, LsrA64, AsrA64}
   ## Ops with a native 3-operand `(op D A B)` nifasm encoding (see parseArith3A64).
 
-const
-  UDivMod64Base* = "`udivmod64.0"
-    ## `(N: r0:r1, D: r2:r3)` → quotient in r0:r1, remainder in r2:r3.
-  SDivMod64Base* = "`sdivmod64.0"
-    ## The signed wrapper: |N| div |D| through the unsigned routine, then the
-    ## signs put back. Truncating toward zero, and the remainder takes the
-    ## DIVIDEND's sign — C's rule, and Leng's.
-
-# The names of the two software-division helpers. Only the NAMES: the bodies
-# are `risc/runtime`'s, but a call site is far below it, so the two would
-# otherwise be a cycle.
-proc uDivMod64Proc*(g: CodeGen): string {.inline.} =
-  ## The divider routines, MODULE-QUALIFIED — the same rule the semihosting
-  ## globals follow, and for the same reason: a one-dot symbol is module-LOCAL,
-  ## so the render compresses it out of the embedded index and nothing outside
-  ## the module can resolve it. These are emitted once per module that divides,
-  ## and any OTHER module that imports such a proc has to be able to name the
-  ## routine it calls.
-  UDivMod64Base & "." & thisModuleSuffix(g.prog)
-
-proc sDivMod64Proc*(g: CodeGen): string {.inline.} =
-  SDivMod64Base & "." & thisModuleSuffix(g.prog)
-
 proc releaseStaleName*(g: var CodeGen; r: Reg)
 
 proc isWideSlot*(g: CodeGen; s: AsmSlot): bool {.inline.}
@@ -802,13 +779,18 @@ proc emGlobalAddr*(g: var CodeGen; dest: Reg; name: SymId) =
   ##
   ## THE read side of the ADDRESS mirrors: when a register in this straight-line
   ## region still holds `&name`, the two-instruction materialization collapses to
-  ## one `mov`. This is the whole reason address mirrors exist on AArch64 and not
+  ## one `lea`. This is the whole reason address mirrors exist on AArch64 and not
   ## on x86-64, where the address is a single RIP-relative `lea` and copying one
   ## register to another would save nothing.
   let asmName = g.prog.gvarRefName(name)
   g.killMirror(dest)                            # `dest` is written either way
   let m = g.rb.addrMirror(asmName)
-  if m != NoReg and m != dest: g.movReg(dest, m)
+  if m != NoReg and m != dest:
+    # `lea`, not `mov`: a load donates its own destination here, bound at the type
+    # of the VALUE, and nifasm refuses to `mov` an address into a narrow name.
+    g.ab.tree LeaA64:
+      g.emReg dest
+      g.ab.tree MemX: g.emReg m
   else: g.emAdr(dest, asmName)
 
 proc rebindLocalAs*(g: var CodeGen; name: SymId; r: Reg; typeCur: Cursor) =
@@ -917,8 +899,10 @@ proc genProctypeSig*(g: var CodeGen; c: var Cursor) =
                     # the same `(regs …)` form and for the same reason.
                     g.ab.tree ParamD:
                       g.ab.symDef g.paramName(pl.ord)
-                      g.ab.tree RegsD:
-                        for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
+                      if pl.onStack: g.ab.keyword SO
+                      else:
+                        g.ab.tree RegsD:
+                          for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
                       if pl.byRef:
                         g.ab.ptrType: g.genPointee(c)
                       else:
@@ -1535,7 +1519,8 @@ proc globalAddrSlot*(g: var CodeGen; name: SymId): AsmSlot =
 
 proc restoreMemBase*(g: var CodeGen; pos: int) =
   if g.savedHomes.hasKey(pos):
-    g.dropBridge g.plan.planned(pos).r
+    if pos in g.lateBaseBorrowedAt: g.lateBaseBorrowedAt.excl pos
+    else: g.dropBridge g.plan.planned(pos).r
     g.plan.planAtEmitTime(pos, g.savedHomes.getOrQuit(pos))
     g.savedHomes.del pos
 
@@ -1681,12 +1666,14 @@ proc strideRecycle*(g: CodeGen; idxCur, baseCur: Cursor): Reg =
   ## result; an index left in its allocator-assigned home is a named local whose
   ## value outlives the access. And it must not be the BASE's register: nifasm
   ## allows `scratch == index` (it stages the stride constant in its own reserved
-  ## x16, so `scratch = idx*stride` reads the index in the very instruction that
+  ## x17, so `scratch = idx*stride` reads the index in the very instruction that
   ## overwrites it) but rejects `scratch == base`, which the following
   ## `add scratch, base, scratch` would destroy before reading.
   if idxCur.kind in {IntLit, UIntLit}: return NoReg
-  let l = g.plan.planned(g.posOf(idxCur))
-  if l.kind != InReg or not l.isTemp or not g.rb.isBoundTemp(l.r): return NoReg
+  let pos = g.posOf(idxCur)
+  let l = g.plan.planned(pos)
+  if l.kind != InReg or not (l.isTemp or g.savedHomes.hasKey(pos)) or
+     not g.rb.isBoundTemp(l.r): return NoReg
   var baseRegs: set[Reg] = {}
   g.lvalMaterializedRegs(baseCur, baseRegs)
   if l.r in baseRegs: NoReg else: l.r
@@ -1735,8 +1722,11 @@ proc lateSpilledBase*(g: var CodeGen; c: Cursor): bool =
   ## no callee can reach it. A named local's home would need `Plan.aliasable`
   ## consulted, and address-taken locals are exactly what arkham has no points-to
   ## analysis to bound; the temps are where the demand actually is.
+  ##
+  ## A spilled SYMBOL's own slot counts too (`getExpr`): it stands in for such a temp,
+  ## which was filled from it at this same late point.
   let loc = g.plan.planned(g.posOf(c))
-  loc.kind == NamedStack and loc.spillTemp
+  loc.kind == NamedStack and (loc.spillTemp or c.kind == Symbol)
 
 proc binInst*(g: var CodeGen; c: Cursor): RiscInst =
   ## The a64 opcode for a binary-arith node; div/shift signedness from the result type.
@@ -1943,6 +1933,89 @@ proc emByteAt(g: var CodeGen; e: AggrEnd; off: int) =
   if e.slot != NoSymId: g.emByteAtSlot(e.slot, off)
   else: g.emByteAtImm(e.reg, off)
 
+proc copyAggrLoop(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg): bool =
+  ## `copyAggr` for a big `size`: a loop, so that the code does not grow with the
+  ## object. Two registers are enough whatever the ends are, the cursor `d` into the
+  ## destination and `tmp`: between a store and the next load `tmp` is dead, so it
+  ## also carries the source address, and the loop bound where the target cannot
+  ## compare with memory. What else is live sits in frame slots:
+  ##
+  ##   delta = &src - d;  last = d + bulk
+  ##   loop: tmp = delta; tmp += d; tmp = [tmp]; [d] = tmp;  d += word;  until d == last
+  ##
+  ## `delta` is the fallback: a source that is in a register already, or for which one
+  ## is free, is advanced along with `d` instead. A register end may be a live local
+  ## or the hidden result pointer, so it gets its value back. False, with nothing emitted, if `dst` is a slot and there is
+  ## no register for `d`: the caller then copies word by word.
+  const Unroll = 8
+  if dst.slot == NoSymId and src.slot == NoSymId and dst.reg == src.reg:
+    return true                                          # a copy onto itself
+  let w = wordSize()
+  var d = dst.reg
+  if dst.slot != NoSymId:
+    d = g.pickTempReg(avoid = {tmp})
+    if d == NoReg: d = g.pickHeldReg()
+    if d == NoReg: d = g.pickUnboundReg()
+    if d == NoReg: return false
+    g.pickedRegs.incl d
+    g.bindTemp(d, ScalarSlot)
+    g.ab.tree LeaA64: (g.emReg d; g.ab.sym dst.slot)
+  let bulk = size div (w * Unroll) * (w * Unroll)
+  var s = src.reg
+  if src.slot != NoSymId:
+    s = g.pickTempReg(avoid = {tmp, d})
+    if s != NoReg:
+      g.pickedRegs.incl s
+      g.bindTemp(s, ScalarSlot)
+      g.ab.tree LeaA64: (g.emReg s; g.ab.sym src.slot)
+  var delta = NoSymId
+  if s == NoReg:
+    delta = g.mintSpillName("etmp")
+    g.declSpillSlot(delta, ScalarSlot, isFloat = false)
+    g.ab.tree LeaA64: (g.emReg tmp; g.ab.sym src.slot)
+    g.binReg(SubA64, tmp, d)
+    g.emScalarStore(delta, tmp)
+  let last = g.mintSpillName("etmp")
+  g.declSpillSlot(last, ScalarSlot, isFloat = false)
+  g.movImm(tmp, bulk)
+  g.binReg(AddA64, tmp, d)
+  g.emScalarStore(last, tmp)
+
+  template source(): Reg =
+    if delta != NoSymId:
+      g.emScalarLoad(tmp, delta)
+      g.binReg(AddA64, tmp, d)
+      tmp
+    else:
+      s
+  template copyWord(i: int) =
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emWordThroughPtr(p, i))
+    g.ab.tree MovA64: (g.emWordThroughPtr(d, i); g.emReg tmp)
+
+  let done = g.freshLabel()
+  g.emitLoop:
+    for i in 0 ..< Unroll: copyWord i
+    g.binImm(AddA64, d, w * Unroll)
+    if s != NoReg: g.binImm(AddA64, s, w * Unroll)
+    g.emScalarLoad(tmp, last)
+    g.ab.tree CmpA64: (g.emReg d; g.emReg tmp)
+    g.emBr(BeqA64, done)
+  g.emLab(done)
+  let words = (size - bulk) div w
+  for i in 0 ..< words: copyWord i
+  for off in words * w ..< size - bulk:
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emByteAtImm(p, off))
+    g.ab.tree MovA64: (g.emByteAtImm(d, off); g.emReg tmp)
+  # `bulk` need not fit an immediate operand, but `tmp` is free now.
+  if dst.slot == NoSymId or src.slot == NoSymId: g.movImm(tmp, bulk)
+  if dst.slot != NoSymId: g.unbindTemp(d)
+  else: g.binReg(SubA64, d, tmp)
+  if src.slot == NoSymId: g.binReg(SubA64, s, tmp)
+  elif s != NoReg: g.unbindTemp(s)
+  result = true
+
 proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## THE one aggregate memcpy (a struct/array `store`): copy `size` bytes from `src` to
   ## `dst` through the bound scratch `tmp` — whole WORDS for the aligned bulk, then a
@@ -1952,6 +2025,7 @@ proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## stride: that node emits `(aptr (u W))` and nifasm strides by the element
   ## width, so counting 8-byte words while it strides 4 copies exactly half the
   ## aggregate and reports no error at all.
+  if size > MaxStraightLineCopy and g.copyAggrLoop(dst, src, size, tmp): return
   let w = wordSize()
   let words = size div w
   for i in 0 ..< words:
@@ -2080,7 +2154,7 @@ proc freeLvalTemps*(g: var CodeGen; c: Cursor; addrIntact = false) =
   ## `addrIntact` says the consuming instruction only READ this address — a
   ## STORE through it, where the `(mem …)` is the destination operand. Then the
   ## global-base register still holds `&g` and is kept as an address mirror
-  ## instead of being killed, so the next access to the same global is a `mov`
+  ## instead of being killed, so the next access to the same global is a `lea`
   ## rather than another `adrp`+`add`. A LOAD must never pass it: `mov base,
   ## [base]` reuses the base register as its destination.
   case c.kind

@@ -6,7 +6,7 @@
   (result)
   (clobber)
   (stmts
-   (mov
+   (lea
     (rax)shared.0.mod_gvar)
    (mov
     (rax)60)

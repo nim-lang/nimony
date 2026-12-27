@@ -18,6 +18,8 @@ proc test(a, b: uint64) {.instruction: "test".}
 proc dec(d: var int) {.instruction: "dec".}
 proc test(a, b: int) {.instruction: "test".}
 proc zf(): bool {.instruction: "zf".}
+proc neg(d: var uint64) {.instruction: "neg".}
+proc cf(): bool {.instruction: "cf".}
 
 proc add2(r {.register: "rdi".}: Words; a {.register: "rsi".}: Words;
           b {.register: "rdx".}: Words) {.assembler.} =
@@ -64,6 +66,17 @@ proc sumWords(p {.register: "rdi".}: Words; n {.register: "rsi".}: int): uint64 
     if zf(): break
   result = acc
 
+proc negBelow(a {.register: "rdi".}: uint64; b {.register: "rsi".}: uint64): uint64 {.assembler.} =
+  ## `-a` if `a < b` else `a`, plus the carry of whichever of `cmp`/`neg` ran
+  ## last: the two paths after the `if` set CF by different carry producers
+  var x {.register: "rax".}: uint64
+  x = a
+  cmp(a, b)
+  if cf():
+    neg(x)
+  adc(x, 0)
+  result = x
+
 proc main =
   var r = [0'u64, 0'u64]
   var a = [0xFFFFFFFFFFFFFFFF'u64, 1'u64]
@@ -77,4 +90,5 @@ proc main =
   echo select(1, 10, 20), " ", select(0, 10, 20)
   var w = [1'u64, 2, 3, 4, 5]
   echo sumWords(cast[Words](addr w), 5)
+  echo negBelow(1, 2), " ", negBelow(0, 1), " ", negBelow(5, 2)
 main()

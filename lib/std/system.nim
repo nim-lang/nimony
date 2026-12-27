@@ -680,6 +680,12 @@ template `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T =
 template `[]`*(s: string; i: BackwardsIndex): var char =
   s[s.len - int(i)]
 
+template `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: T) =
+  s[s.len - int(i)] = x
+
+template `[]=`*(s: var string; i: BackwardsIndex; x: char) =
+  s[s.len - int(i)] = x
+
 template `..^`*(a, b: untyped): untyped =
   ## A shortcut for `a .. ^b`. Note that `a .. ^b` would be tokenized as
   ## `a` `..^` `b` anyway, so this operator must exist for that to parse.
@@ -706,6 +712,7 @@ func `[]`*[T](s: seq[T]; x: HSlice[int, int]): seq[T] {.nodestroy.} =
   let a = max(x.a, 0)
   let b = min(x.b, s.len - 1)
   let n = if b >= a: (b - a) + 1 else: 0
+  {.assume: n >= 0.} # `0 <= a <= b < s.len`, or 0
   result = newSeqUninit[T](n)
   # `result.len`, not `n`: it is 0 when the allocation was refused.
   var i = 0

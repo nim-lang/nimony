@@ -711,6 +711,15 @@ proc considerTypeboundOps(c: var SemContext; m: var seq[Match]; fnName: StrId; a
       m.add createMatch(addr c, expected)
       sigmatchNamedArgs(m[^1], candidate, args, genericArgs, hasNamedArgs)
 
+proc signatureInProgress(c: var SemContext; fn: SymId): bool =
+  ## `fn` is a routine whose signature is being checked, here or around the
+  ## proc literal being checked
+  result = false
+  var r = c.routine
+  while r != nil and not result:
+    result = fn != SymId(0) and r.sym == fn and r.returnType == default(Cursor)
+    r = r.parent
+
 proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg]) =
   if not (m.genericConverter or m.refineArgType or m.insertedParam):
     dest.add m.args
@@ -724,8 +733,7 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken and m.fn.sym == c.routine.sym and
-          c.routine.returnType == default(Cursor):
+      if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
         # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
         c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
         inc arg
@@ -859,10 +867,6 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let h = wrapperScopes.pop(); arg = h; skip arg
             else:
               takeTree dest, arg
-      elif m.refineArgType and arg.exprKind == HconvX:
-        var item = Item(n: arg, typ: c.types.autoType)
-        semConv c, dest, item
-        arg = item.n
       else:
         takeTree dest, arg
       skip f # should not be parri
@@ -1618,7 +1622,7 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
                                   dotFlags, dotAccessToken)
     if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
       cs.sumType = lhs.typ.childCursor
-    if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
+    if dotState == UndeclaredInModule:
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the
       # rest of the call machinery on an `(err ...)` callee, which buries this

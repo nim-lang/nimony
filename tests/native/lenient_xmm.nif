@@ -72,6 +72,13 @@
    (add
     (rax)
     (rdx))
+   (movsd (xmm3) (lab k.0))
+   (movfq (rcx) (xmm3))
+   (mov (r8) 3694171492931123529)
+   (sub (rcx) (r8))
+   (add (rax) (rcx))
    (add
     (rsp)32)
-   (ret))))
+   (ret)
+   (lab :k.0)
+   (mov (r9) 1234605616436508552))))

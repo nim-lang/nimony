@@ -1,0 +1,15 @@
+(.nif27)
+(stmts
+ (proc :main.0
+  (params)
+  (result)
+  (clobber)
+  (stmts
+   (mov
+    (rbx) (lab L.0))
+   (lab :L.0)
+   (mov
+    (rdi)0)
+   (mov
+    (rax)60)
+   (syscall))))

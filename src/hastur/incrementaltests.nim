@@ -5,6 +5,7 @@ import std / [syncio, os, osproc, strutils, times, algorithm, sequtils]
 
 import context
 import ".." / gear2 / modnames
+from ".." / lib / nifindexes import readIndex, InitOwnProc, InitForwards
 
 # ---- Incremental-build regression test ------------------------------------
 # `nifmake --report` prints a machine-readable summary of which commands
@@ -341,7 +342,8 @@ proc incrementalTests*() =
   var phases = 10  # cold, noop, touch, edit, inline-dep, body-dep, generic-dep, options, dce-local, live-edit
   let arkham = "bin" / "arkham".addFileExt(ExeExt)
   let nifasm = "bin" / "nifasm".addFileExt(ExeExt)
-  if fileExists(arkham) and fileExists(nifasm):
+  let haveNative = fileExists(arkham) and fileExists(nifasm)
+  if haveNative:
     inc phases
     block:
       let before = mainHexedPerBackend(cache)
@@ -364,6 +366,21 @@ proc incrementalTests*() =
         let cBefore = after.filterIt(it[0] == before[0][0])
         expect cBefore.len == 1 and cBefore[0][1] == before[0][1],
                "backend-switch: the native build rewrote the C backend's main .x.nif"
+
+  when defined(amd64):
+    # Dropping the v3 preset must undo both -march and AVX2 vectorization
+    # (#3628): the backend must re-run. The frontend re-runs too - unlike
+    # the old define-nothing `x86v3`, a preset's members project defines
+    # (`defined(avx2)` can change frontend output, so they are in the
+    # frontend key). Compile only: the host may lack AVX2.
+    for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
+      if backend == "n" and not haveNative: continue
+      let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
+                cache.quoteShell & " "
+      discard run(backend & "-x86v3", cmd & "--cpuPreset:x86-64-v3 " & src.quoteShell)
+      let r = run(backend & "-baseline", cmd & src.quoteShell)
+      expect r.len == 2 and reportField(r[1], tool) > 0,
+             backend & "-baseline: expected the backend to re-run " & tool
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`
@@ -625,6 +642,32 @@ proc incrementalTests*() =
             expect genOutput.contains("generic true"),
                    "generic-readd: expected 'generic true' after restoring the `.requires`"
     writeFile(genDep, originalGenDep)
+
+  # Phase 14c: a declaration a plugin reads from a module it names. The plugin
+  # of `foreignuser` prints the pragmas of `foreignLog`, which are in
+  # `foreigndep` and nowhere in the plugin's input. Its output is memoized on
+  # that input, so `loadForeignModule` has to record the file it read.
+  let forDep = "tests/incremental/foreigndep.nim"
+  let forUser = "tests/incremental/foreignuser.nim"
+  let forCache = "nimcache" / "incremental-foreign"
+  if fileExists(forDep) and fileExists(forUser):
+    inc phases
+    let originalForDep = readFile(forDep)
+    removeDir forCache
+    proc runFor(label, expected: string) =
+      let (output, ec) = execCmdEx(nimony.quoteShell &
+        " c -r --silentMake --nimcache:" & forCache.quoteShell & " " &
+        forUser.quoteShell)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip.splitLines[^1]
+      else:
+        expect output.contains(expected), label & ": expected '" & expected & "'"
+    runFor("foreign-cold", "foreign tagged")
+    let plain = originalForDep.replace(" {.tags: [LogEffect].}", "")
+    expect plain != originalForDep, "foreign-edit: the edit no longer applies to " & forDep
+    writeFile(forDep, plain)
+    runFor("foreign-edit", "foreign plain")
+    writeFile(forDep, originalForDep)
 
   # Phase 15: options of a module that the build in between did not import.
   # `optionuser` is built with a define, then `optionother`, which does not
@@ -1019,16 +1062,46 @@ proc incrementalTests*() =
   # call the init procs it would have called (#3540). That is in its index,
   # so a module that gains or loses startup code must reach every importer:
   # `initmain` imports `inittop`, which has none, and `inittop` imports
-  # `initmid`, which is edited.
+  # `initmid`, which is edited. A global without a value is startup code only
+  # when its type has a `=wasMoved` to call (#3555): `initplain` has none,
+  # `inithooked` has it for an object with RTTI that is held in an array.
+  # `initmany` has two globals of one deep graph of plain types. A type that
+  # is nested deeper than nimsem follows it keeps the init proc, whatever was
+  # declared before it: `initdeep`.
+  # The `.global` of a generic routine is startup code of the module that
+  # instantiates the routine, not of `initgeneric`, which defines it.
   block:
     inc phases
     let initRoot = "nimcache" / "incremental-init"
     removeDir initRoot
     createDir initRoot
     writeFile initRoot / "initleaf.nim", "import std/syncio\necho \"leaf\"\n"
-    writeFile initRoot / "inittop.nim", "import initmid\nproc initTopProc*(): int = initMidProc()\n"
+    writeFile initRoot / "inittop.nim",
+      "import initmid, initmany, initdeep\n" &
+      "proc initTopProc*(): int = initMidProc() + initManyProc() + initDeepProc()\n"
+    copyFile "tests" / "incremental" / "deps" / "initplain.nim", initRoot / "initplain.nim"
+    var shapes = "type Shape0* = object\n  value*: char\n"
+    for level in 1..30:
+      let fields = if level <= 8: "left*, right*" else: "left*"
+      shapes.add "type Shape" & $level & "* = object\n  " & fields & ": Shape" & $(level - 1) & "\n"
+    writeFile initRoot / "initshapes.nim", shapes
+    writeFile initRoot / "initmany.nim",
+      "import initshapes\nvar first, second: Shape20\n" &
+      "proc initManyProc*(): int = sizeof(first) - sizeof(second)\n"
+    writeFile initRoot / "initdeep.nim",
+      "import initshapes\nvar shared: Shape8\nvar deep: Shape30\n" &
+      "proc initDeepProc*(): int = sizeof(deep) - sizeof(shared)\n"
+    writeFile initRoot / "inithooked.nim",
+      "type\n  Shape {.inheritable.} = object\n  Holder = object\n    shape: Shape\n" &
+      "var held: array[2, Holder]\n" &
+      "proc initHookedProc*(): bool =\n  {.cast(assumeSync).}: result = held[1].shape of Shape\n"
+    writeFile initRoot / "initgeneric.nim",
+      "proc initGenericProc*(): int = 5\nproc initGenericTally*[T](x: T): int =\n" &
+      "  var seen {.global.} = initGenericProc()\n" &
+      "  {.cast(assumeSync).}:\n    inc seen\n    result = seen\n"
     writeFile initRoot / "initmain.nim",
-      "import std/syncio\nimport inittop\necho \"main \", initTopProc()\n"
+      "import std/syncio\nimport inittop, initplain, inithooked, initgeneric\n" &
+      "echo \"main \", initTopProc() + initPlainProc(), \" \", initHookedProc(), \" \", initGenericTally('c')\n"
     let midCode = "import initleaf\nproc initMidProc*(): int = 3\n"
     let initCmd = nimony.quoteShell & " c -r --silentMake --nimcache:" &
                   (initRoot / "cache").quoteShell & " " & (initRoot / "initmain.nim").quoteShell
@@ -1037,6 +1110,7 @@ proc incrementalTests*() =
       for f in filesBySuffix(initRoot / "cache", ".x.nif"):
         let content = readFile(f)
         if content.contains(":" & procName & "."): return content
+      failures.add "init: missing .x.nif containing " & procName
     proc runInit(label, mid, expected: string; midHasInit: bool) =
       writeFile initRoot / "initmid.nim", mid
       let (output, ec) = execCmdEx(initCmd)
@@ -1047,14 +1121,71 @@ proc incrementalTests*() =
              "init-" & label & ": expected '" & expected & "', got: " & output.strip
       expect not hexedOf("initTopProc").contains("iniGuard"),
              "init-" & label & ": inittop has an init proc"
+      expect not hexedOf("initPlainProc").contains("iniGuard"),
+             "init-" & label & ": initplain has an init proc"
+      expect not hexedOf("initManyProc").contains("iniGuard"),
+             "init-" & label & ": globals with shared plain types have an init proc"
+      expect hexedOf("initDeepProc").contains("iniGuard"),
+             "init-" & label & ": initdeep's init proc is missing"
+      expect hexedOf("initHookedProc").contains("iniGuard"),
+             "init-" & label & ": inithooked's init proc is missing"
+      expect not hexedOf("initGenericProc").contains("iniGuard"),
+             "init-" & label & ": initgeneric has an init proc"
       expect hexedOf("initMidProc").contains("iniGuard") == midHasInit,
              "init-" & label & ": initmid's init proc " &
              (if midHasInit: "is missing" else: "is there")
-    runInit("cold", midCode, "leaf\nmain 3", false)
+    runInit("cold", midCode, "leaf\nmain 3 true 6", false)
     sleep 1100
-    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3", true)
+    runInit("gain", midCode & "import std/syncio\necho \"mid\"\n", "leaf\nmid\nmain 3 true 6", true)
     sleep 1100
-    runInit("lose", midCode, "leaf\nmain 3", false)
+    runInit("lose", midCode, "leaf\nmain 3 true 6", false)
+
+  # Phase 22: a `=wasMoved` that an imported module gains or loses changes
+  # which modules have startup code, without an edit of theirs (#3555).
+  # `model` gets the hook for the type of a field and loses it again. The
+  # field is inherited through a `ref` alias, which embeds the base object.
+  # `holder` expands a template with a `.global` of that type: it has an init
+  # proc only while the hook is there. `templateowner`, which only defines the
+  # template, never has one.
+  block:
+    inc phases
+    let root = absolutePath("nimcache" / "incremental-init-hook")
+    removeDir root
+    createDir root
+    writeFile root / "templateowner.nim",
+      "import model\ntemplate stored*(dest: var int) =\n" &
+      "  var data {.global.}: array[2, Data]\n  dest = data[1].marker.value\n"
+    writeFile root / "holder.nim",
+      "import templateowner\nproc getValue*(): int =\n  {.cast(assumeSync).}: stored(result)\n"
+    writeFile root / "app.nim", "import std/syncio, holder\necho getValue()\n"
+    let model = """type
+  Marker = object
+    value*: int
+  Base {.pure, inheritable.} = object
+    marker*: Marker
+  BaseRef = ref Base
+  Data* = object of BaseRef
+"""
+    let hook = "proc `=wasMoved`(marker: var Marker) = marker.value = 23\n"
+    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache app.nim"
+    for (label, definition, value, holderInit) in [
+        ("hook-cold", model, 0, InitForwards),
+        ("hook-add", model & hook, 23, InitOwnProc),
+        ("hook-remove", model, 0, InitForwards)]:
+      if label != "hook-cold": sleep 1100
+      writeFile root / "model.nim", definition
+      let (output, ec) = execCmdEx(cmd, workingDir = root)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip
+        break
+      expect output.strip == $value, label & ": expected " & $value & ", got: " & output.strip
+      for (name, expected) in [("holder", holderInit), ("templateowner", InitForwards)]:
+        let index = root / "cache" / (moduleSuffix(root / (name & ".nim"), [root]) & ".s.idx.nif")
+        if fileExists(index):
+          let actual = readIndex(index).initInfo
+          expect actual == expected, label & ": " & name & " has " & $actual & ", expected " & $expected
+        else:
+          failures.add label & ": missing index: " & index
 
   let dt = epochTime() - t0
   if failures.len > 0:

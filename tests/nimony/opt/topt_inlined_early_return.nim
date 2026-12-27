@@ -4,6 +4,7 @@
 # Expected (see .output):
 #     /A/x
 #     true false
+#     127.0.0.1
 #
 # An inlined callee with early `return`s lowers to `… (jmp ret) … (lab ret) …`
 # *inside* one arm of the caller's `if`. `trackers.gotoLabel` used to CLOSE the
@@ -47,10 +48,29 @@ proc expand(s: string; reps: openArray[(string, string)]): string =
       result.add s[i]
       inc(i)
 
+func parseIpv4(text: string): array[4, uint8] =
+  # Issue #3601, native back end: after the `return` in the loop arkham x64 took
+  # the register of the still-live loop counter for a temporary.
+  result = default(array[4, uint8])
+  var octet = 0
+  var value = 0
+  for c in text:
+    if c in {'0'..'9'}:
+      value = value * 10 + (ord(c) - ord('0'))
+      if value > 255:
+        return default(array[4, uint8])
+    elif c == '.' and octet < 3:
+      result[octet] = uint8(value)
+      inc octet
+      value = 0
+  result[3] = uint8(value)
+
 proc main =
   echo expand("${p}/x", [("${p}", "/A")])
   # Directly: the guarded call's result must survive the join with the `false`
   # the unguarded arm assigns.
   echo continuesAt("abc", "ab", 0), " ", continuesAt("abc", "bc", 0)
+  let ip = parseIpv4("127.0.0.1")
+  echo int(ip[0]), ".", int(ip[1]), ".", int(ip[2]), ".", int(ip[3])
 
 main()

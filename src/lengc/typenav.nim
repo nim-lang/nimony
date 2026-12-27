@@ -222,6 +222,19 @@ proc navigateToObjectBody*(c: var MainModule; n: Cursor): Cursor =
     else:
       break
 
+proc inheritedType*(c: var MainModule; typ: Cursor; depth: int): Cursor =
+  ## The object type `depth` levels up `typ`'s inheritance chain: the type
+  ## that declares a field reached through `depth` `.Q` hops.
+  result = typ
+  var d = depth
+  while d > 0:
+    let body = navigateToObjectBody(c, result)
+    if body.typeKind != ObjectT: break
+    let base = firstChild(body)
+    if base.kind != Symbol: break
+    result = base
+    dec d
+
 proc fixedArrayLen*(c: var MainModule; n: Cursor): int =
   ## The length of the `(array T N)` that `n` names, or -1 if `n` is not one.
   result = -1

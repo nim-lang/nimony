@@ -72,6 +72,35 @@
     (r10)65535)
    (jne fail.0)
    (mov
+    (rbx)4294967295)
+   (mov
+    (cast
+     (u 64)
+     (mem
+      (rsp)slot.0))
+    (rbx))
+   (lock
+    (add
+     (cast
+      (u 32)
+      (mem
+       (rsp)slot.0))1))
+   (lock
+    (xor
+     (cast
+      (u 16)
+      (mem
+       (rsp)slot.0))-1))
+   (mov
+    (r10)
+    (cast
+     (u 64)
+     (mem
+      (rsp)slot.0)))
+   (cmp
+    (r10)65535)
+   (jne fail.0)
+   (mov
     (rdi)0)
    (jmp exit.0)
    (lab :fail.0)

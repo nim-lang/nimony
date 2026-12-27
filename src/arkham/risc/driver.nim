@@ -27,6 +27,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     layout, stress]
 import machine_a64 as machine
 import "../core" / lengcheck
+import "../../lib/platform"
 from machine_cortexm import nil
 from machine_rv32 import nil
 import emit, value, frame, stmt, asmproc
@@ -63,6 +64,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
   g.varType.clear()
   g.symType.clear()
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
+  g.retIsWide = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
   g.rb.resetProc(); g.aliasToDecl.clear()
@@ -82,6 +84,8 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     elif rc.kind == TagLit and rc.typeKind == FT:
       g.retIsFloat = true
       g.retFloatBits = if slotOf(g.prog, rc).size == 4: 32 else: 64
+    elif not g.retIsVoid:
+      g.retIsWide = g.isWideSlot(slotOf(g.prog, rc))
   # The register reserved for a hidden result POINTER. AArch64 parks it in x19,
   # the first callee-saved; Cortex-M's first callee-saved is r4. Reading it off
   # `g.md` rather than naming a constant is what keeps the two in step.
@@ -134,7 +138,6 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     if g.plan.planned(pos).kind == NamedStack:
       g.frameIsAddressable = true
       break
-  g.helperCalls = false
   g.isInterrupt = info.irqName.len > 0 and g.md.arch == Rv32
   when defined(arkhamBridgeDbg):
     dbgPeakBridges = 0
@@ -186,7 +189,7 @@ proc genGlobal*(g: var CodeGen; nifName: SymId; decl: Cursor) =
     if isConst and hasValue:
       var bytes = ""
       var relocs: seq[(int, SymId)] = @[]
-      constToBytes(g.prog, typeCur, c, bytes, relocs)
+      constToBytes(g, typeCur, c, bytes, relocs)
       g.ab.tree RodataD:
         g.ab.symDef name
         g.ab.str bytes
@@ -329,11 +332,6 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    # AFTER the bodies: whether anything divides is only known once they are
-    # emitted. A firmware image has no `libgcc` to borrow `__aeabi_ldivmod`
-    # from, so it carries its own — once, and only if used.
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:
@@ -343,11 +341,11 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
 
 proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    board = layout.Layout(); facts: seq[string] = @[];
-                   strict = false; zbb = false): string =
+                   strict = false; extensions: set[CpuExtensionKind] = {}): string =
   ## Compile a parsed Leng module to RV32IMAFD asm-NIF, which nifasm's `riscv32`
-  ## target assembles into a bare-metal firmware image. `zbb` enables the
-  ## optional Zbb instructions (currently `cpop` and `clz`); the default stays
-  ## the RV32IMAFD baseline.
+  ## target assembles into a bare-metal firmware image. `extensions` are
+  ## the optional CPU extensions the caller asserted (`zbb` for `cpop`/
+  ## `clz`); the default stays the RV32IMAFD baseline.
   ##
   ## The same emitter again, driven by a fourth machine model — which is what the
   ## whole `risc/` directory exists to make possible. 75 of the mnemonics it
@@ -355,7 +353,7 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
   ## genuinely disagree about is a `TargetFeature` this model answers rather than
   ## a branch on which target is being emitted.
   setTargetWord Word32             # 4-byte pointers, 4-byte platform int
-  let md = if zbb: machine_rv32.rv32MachineZbb() else: machine_rv32.rv32Machine
+  let md = machine_rv32.rv32Machine(extensions)
   var g = newCodeGen(buf, stressed(md),
                      machine_rv32.regName)      # `(x0)`..`(x30)`/`(sp)`
   g.entryExits = true              # bare metal: the entry cannot RETURN, because
@@ -403,8 +401,6 @@ proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     for i in 0 ..< g.prog.procs.len:
       let info = g.prog.procs[i]
       genProc(g, info)
-    if g.needsUDiv64: g.emitUDivMod64()
-    if g.needsSDiv64: g.emitSDivMod64()
     for i in 0 ..< g.rodata.len:
       let (nm, bytes) = g.rodata[i]
       g.ab.tree RodataD:

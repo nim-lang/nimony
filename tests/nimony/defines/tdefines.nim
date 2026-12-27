@@ -6,6 +6,8 @@ const
   tdefInt {.intdefine.}: int = 0
   tdefBool {.booldefine.} = false
   tdefStr {.strdefine.} = "unset"
+  tdefSpaced {.strdefine.} = "unset"
+  tdefQuote {.strdefine.} = "unset"
   tdefColon {.intdefine.}: int32 = 0
   tdefOff {.booldefine.} = true
   custom {.intdefine: "my.key".}: int = 0
@@ -24,3 +26,5 @@ echo untouchedInt
 echo untouchedStr
 echo untouchedBool
 echo defined(tdefInt)  # `-d:key=value` still defines `key`
+echo tdefSpaced        # a value with a space stays one option
+echo tdefQuote         # and a quote inside it too

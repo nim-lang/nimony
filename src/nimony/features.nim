@@ -44,6 +44,11 @@ type
       ## followed by `s[0]` is undecided and demanding proof everywhere still
       ## rejects a seventh of the test suite. Loops are no longer the obstacle.
       ## `runtimeContracts` wins over it if both are given.
+    ExternalProofsFeature
+      ## An `ensures`, `{.invariant.}` or `{.assert.}` the prover leaves
+      ## undecided is no error: it is an obligation for an external verifier,
+      ## which reads the Shoggoth IR and proves every contract itself. A
+      ## *disproven* one is still an error.
     AnonBlockBreaksFeature
       ## Nim-2-style `break`: without a label it leaves the innermost loop *or*
       ## `block`. Without the feature an unlabeled `break` only ever leaves a
@@ -106,6 +111,7 @@ func parseFeatures*(s: string): set[Feature] =
   of "lenientaliasing": {LenientAliasingFeature}
   of "runtimecontracts": {RuntimeContractsFeature}
   of "staticcontracts": {StaticContractsFeature}
+  of "externalproofs": {ExternalProofsFeature}
   of "anonblockbreaks": {AnonBlockBreaksFeature}
   of "assumesync": {AssumeSyncFeature}
   of "staticoverloads": {StaticOverloadsFeature}
