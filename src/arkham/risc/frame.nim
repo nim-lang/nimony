@@ -567,6 +567,8 @@ proc emitStackParamLoads*(g: var CodeGen; decl: Cursor) =
       case loc.kind
       of InReg:
         g.emLoadIncomingArg(loc.r, pl.byteOff)           # home ← [base + byteOff]
+        if loc.typ.kind in {AInt, AUInt, ABool}:         # C leaves the upper bits undefined
+          g.extendTo(loc.r, loc.typ.size * 8, signed = loc.typ.kind == AInt)
       of NamedStack:
         # A spilled / address-taken scalar: declare its `(s)` slot before filling it,
         # or the store — and every later body reference — names a slot nifasm never

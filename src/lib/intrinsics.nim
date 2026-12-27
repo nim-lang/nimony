@@ -139,7 +139,7 @@ type
     Vhadd64Op    # u64 = vhadd64(v: vec)            — horizontal 64-bit add
     VdupiOp      # vec = vdupi(x: int)              — broadcast a GPR to every lane
     # ── the same vocabulary 256 bits wide: AVX2 + FMA3 (x86-64 only, behind
-    #    `--cpu:x86v3`). The value type is the opaque `(f 256)` (`ptVec256`).
+    #    `--cpu:amd64 --cpuExtension:x86v3`). The value type is the opaque `(f 256)` (`ptVec256`).
     #    VEX is three-address, so none of these needs the copies the SSE
     #    lowering of the 128-bit rows does, and `vfmlay` is a real fused
     #    multiply-add: ONE rounding, like AArch64's `fmla`.
@@ -375,6 +375,12 @@ type
     WrssOp
     WrfsOp
     WrgsOp
+    VmrunOp      # efFixedRegs: RAX in (the VMCB); every other GPR the guest's
+    VmloadOp     # efFixedRegs: RAX in
+    VmsaveOp     # efFixedRegs: RAX in
+    ClgiOp
+    StgiOp
+    InvlpgaOp    # efFixedRegs: RAX, ECX in
     # ── the firmware's arguments (`{.intrinsic: "EfiArgs".}`). A UEFI application
     #    is called by the firmware with its ImageHandle and the SystemTable
     #    pointer, Win64-style, and the entry stub nifasm writes stores both in a
@@ -576,6 +582,7 @@ const
     "rdcr0", "rdcr2", "rdcr3", "rdcr4", "rdcr8",
     "wrcr0", "wrcr3", "wrcr4", "wrcr8",
     "wrds", "wres", "wrss", "wrfs", "wrgs",
+    "vmrun", "vmload", "vmsave", "clgi", "stgi", "invlpga",
     "EfiArgs"]
 
   Imm8 = [ptImmLit, ptNone, ptNone, ptNone, ptNone, ptNone]
@@ -1065,7 +1072,7 @@ const
                  params: Un, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
-    # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:x86v3`) ───────────────
+    # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:amd64 --cpuExtension:x86v3`) ───────────────
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # fldry
                  params: VecLoad, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
@@ -1536,6 +1543,24 @@ const
     IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrgs
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmrun
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmload
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmsave
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # clgi
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # stgi
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # invlpga
+                 params: NoOps, roles: AllIn, ret: ptVoid,
+                 widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # `efPure`, as for `TraceTable`: the address of a cell the image owns. What is
     # IN the cell is written once, by the entry stub, before any Nimony code runs.
     IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,       # EfiArgs

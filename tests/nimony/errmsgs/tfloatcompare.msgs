@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tfloatcompare.nim(6, 7) Error: cannot prove assertion: 1 <= d [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfloatcompare.nim(10, 5) Error: cannot prove assertion: 0 <= d [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfloatcompare.nim(14, 5) Error: cannot prove assertion: a == b [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tfloatcompare.nim(19, 13) Error: cannot prove contract: 1 <= d [pass --verbose for the Final IR]

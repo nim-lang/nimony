@@ -248,16 +248,25 @@ proc tempPoolDry*(g: var CodeGen): bool =
     if regFreeForTemp(g, r): return false
   true
 
+proc fregFreeForTemp(g: var CodeGen; f: FReg): bool =
+  ## The SIMD twin of `regFreeForTemp`.
+  f notin g.pickedFRegs and not g.rb.isSealedF(f) and
+    (g.rb.boundFName(f) == NoSymId or g.rb.isFMirror(f)) and
+    not g.rb.isBoundFTmp(f) and not g.fregHoldsHome(f)
+
 proc pickFTempReg*(g: var CodeGen): FReg =
   ## The SIMD twin of `pickTempReg`: volatile float pool first, then the
   ## callee-saved float pool (empty on x86-64 SysV).
   for i in 0 ..< g.md.floatTempRegs.len:
     let f = g.md.floatTempRegs[i]
-    if f notin g.pickedFRegs and not g.rb.isSealedF(f) and
-       (g.rb.boundFName(f) == NoSymId or g.rb.isFMirror(f)) and
-       not g.rb.isBoundFTmp(f) and not g.fregHoldsHome(f):
+    if g.fregFreeForTemp(f):
       if f in g.md.floatCalleeSavedSet: g.plan.usedCalleeF.incl f
       return f
+  # A local's register that homes none in this proc. Not an argument register: a
+  # call in flight marshals into those.
+  for i in countdown(g.md.floatLocalTempRegs.len - 1, 0):
+    let f = g.md.floatLocalTempRegs[i]
+    if f notin g.md.floatArgRegs and g.fregFreeForTemp(f): return f
   NoFReg
 
 proc pickHeldReg*(g: var CodeGen): Reg =

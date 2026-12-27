@@ -2,9 +2,7 @@ when defined(posix):
   import std/[syncio, assertions]
 
   type
-    CodePage = distinct int32
-    EncodingConverter = object
-      dest, src: CodePage
+    EncodingConverter = pointer
 
   when defined(macosx):
     const libiconv = "libiconv.dylib"

@@ -137,7 +137,7 @@ type
                       ## emitting a tag its selector will not recognise.
     Zbb               ## the selected RV32 target includes the Zbb extension. It is
                       ## NOT part of the baseline RV32IMAFD model: the user opts in
-                      ## with `--feature:zbb`, which is what makes `(cpop …)` and
+                      ## with `--cpuExtension:zbb`, which is what makes `(cpop …)` and
                       ## `(clz …)` legal instead of a trap on a core that only
                       ## implements the base.
     FloatConvert      ## a one-instruction convert BETWEEN float precisions
@@ -244,7 +244,7 @@ type
     intCalleeSaved*: seq[Reg]        ## callee-saved (locals live across a call)
     floatTempRegs*: seq[FReg]        ## caller-saved FP scratch
     floatLocalTempRegs*: seq[FReg]   ## the float twin of `intLocalTempRegs`: volatile
-                                     ## ARGUMENT registers a call-free (`AllRegs`) float
+                                     ## registers a call-free (`AllRegs`) float
                                      ## local may be homed in. Disjoint from
                                      ## `floatTempRegs` (the emitter's scratch) and from
                                      ## the float return registers. Empty where the

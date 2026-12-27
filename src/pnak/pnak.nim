@@ -35,6 +35,12 @@ bare package name:
   requires "<git-url>[#<commit>] [<ignored version constraint>]"
   requires "<name>[#<commit>] [<ignored version constraint>]"
 
+As in Nimble, `#head` means the tip of the default branch, and a URL that
+ends in `?subdir=<dir>` names a package in a subdirectory of its repository.
+
+Only `requires` lines at the top level are used. One inside a `when` or `if`
+is reported and skipped, and so are the features in `requires "foo[feature]"`.
+
 URL form is used as-is. Bare names are resolved via Nim's official
 `packages.json` (downloaded once into the user cache directory),
 following `alias` entries. If that misses, a GitHub `language:nim`
@@ -181,6 +187,7 @@ type
     name: string   ## canonical key — derived from URL or supplied name
     url: string    ## git URL, "" if input was a bare name (resolved later)
     commit: string ## commit/branch/tag, "" for HEAD
+    features: string ## the `a, b` of `name[a, b]`, which pnak does not support
 
   NimbleSpec = object
     srcDir: string
@@ -198,20 +205,54 @@ proc deriveName(url: string): string =
   if u.endsWith(".git"): u.setLen u.len - len(".git")
   result = u
 
+const SubdirQuery = "?subdir="
+
+proc repoUrl(url: string): string =
+  ## `url` without Nimble's `?subdir=<dir>`: what git can clone.
+  let q = url.find(SubdirQuery)
+  result = if q >= 0: url.substr(0, q - 1) else: url
+
+proc repoSubdir(url: string): string =
+  ## The `<dir>` of `<repo>?subdir=<dir>`, or "".
+  let q = url.find(SubdirQuery)
+  result = if q >= 0: url.substr(q + len(SubdirQuery)) else: ""
+
+proc nameFromUrl(url: string): string =
+  ## Canonical package key of `url`. Packages that share a repository get
+  ## distinct keys, so each has its own entry in the deps directory.
+  result = deriveName(repoUrl(url))
+  for part in repoSubdir(url).split('/'):
+    if part.len > 0: result.add "-" & part
+
+proc cutFeatures(s: string; features: var string): string =
+  ## Splits Nimble's `name[feature, ...]` off a requirement. The `]` must end
+  ## the name, which leaves the brackets of an IPv6 URL alone.
+  result = s
+  let first = s.find('[')
+  if first <= 0: return
+  let last = s.find(']', first)
+  if last < 0: return
+  if last == s.high or s[last + 1] in {' ', '\t', '#'}:
+    features = s.substr(first + 1, last - 1)
+    result = s.substr(0, first - 1) & s.substr(last + 1)
+
 proc parseRequirement(spec: string): Requirement =
   ## Parse `<url-or-name>[#<commit>][ <ignored constraint>]`. Bare names
   ## are kept as-is in `name` with empty `url`; the resolver fills in
   ## `url` later.
   result = Requirement(spec: spec)
-  var s = spec.strip()
+  let s = cutFeatures(spec.strip(), result.features)
   let sp = s.find({' ', '\t'})
   let head = if sp >= 0: s.substr(0, sp - 1) else: s
   let hash = head.find('#')
   let stem = if hash >= 0: head.substr(0, hash - 1) else: head
-  if hash >= 0: result.commit = head.substr(hash + 1)
+  if hash >= 0:
+    result.commit = head.substr(hash + 1)
+    # Nimble's name for the tip of the default branch, not a branch `head`.
+    if cmpIgnoreCase(result.commit, "head") == 0: result.commit = ""
   if isUrl(stem):
     result.url = stem
-    result.name = deriveName(stem)
+    result.name = nameFromUrl(stem)
   else:
     result.name = stem
 
@@ -233,6 +274,8 @@ type
     CmdT      = (2, "cmd")
     CallT     = (3, "call")
     RequiresT = (4, "requires")
+    WhenT     = (5, "when")
+    IfT       = (6, "if")
 
 # Boundary shims: BiTable ids start at 1 (0 is the "unused" sentinel), so
 # `tagId`/`pnakKind` bridge the gap with a +/-1 that folds to one add/sub.
@@ -287,7 +330,7 @@ proc readStrLit(n: var Cursor; dest: var string): bool =
     dest = strVal(n)
     inc n
 
-proc parseRequiresCmd(n: var Cursor; spec: var NimbleSpec) =
+proc parseRequiresCmd(n: var Cursor; spec: var NimbleSpec; nimbleFile: string) =
   ## Enters a `(cmd ...)` or `(call ...)` whose first child is `requires`.
   ## Each remaining string-literal child becomes one requirement (nimble
   ## allows `requires "a", "b"`).
@@ -298,9 +341,35 @@ proc parseRequiresCmd(n: var Cursor; spec: var NimbleSpec) =
       if readStrLit(n, s):
         let r = parseRequirement(s)
         if r.name.len > 0 and r.name != "nim":
+          if r.features.len > 0:
+            say mWarn, nimbleFile, ": ignoring the features [", r.features,
+                       "] of ", r.name
           spec.requires.add r
       else:
+        say mWarn, nimbleFile,
+                   ": skipping a `requires` that is not a string literal"
         skip n
+
+proc isRequires(n: Cursor): bool =
+  ## Is the `(cmd ...)` or `(call ...)` at `n` a `requires`?
+  var probe = n
+  inc probe
+  result = probe.kind == Ident and strVal(probe) == "requires"
+
+proc countRequires(n: var Cursor): int =
+  ## Skips the tree at `n` and counts the `requires` in it. Calls are not
+  ## entered: a `requires` in a `feature` or `task` block is optional.
+  result = 0
+  if n.kind == TagLit:
+    case n.pnakTag
+    of CmdT, CallT:
+      if isRequires(n): result = 1
+      skip n
+    else:
+      n.loopInto:
+        result += countRequires(n)
+  else:
+    skip n
 
 proc parseAsgn(n: var Cursor; spec: var NimbleSpec) =
   ## `(asgn <ident> <value>)` — pick out scalars we care about.
@@ -330,12 +399,15 @@ proc parseNimble(nimbleFile: string): NimbleSpec =
       of AsgnT:
         parseAsgn(n, result)
       of CmdT, CallT:
-        var probe = n
-        inc probe
-        if probe.kind == Ident and strVal(probe) == "requires":
-          parseRequiresCmd(n, result)
+        if isRequires(n):
+          parseRequiresCmd(n, result, nimbleFile)
         else:
           skip n
+      of WhenT, IfT:
+        let skipped = countRequires(n)
+        if skipped > 0:
+          say mWarn, nimbleFile, ": skipping ", skipped,
+                     " conditional `requires`"
       else:
         skip n
     else:
@@ -403,6 +475,13 @@ proc checkPkgName(name: string) =
   if name.len == 0 or name == "." or name == ".." or name.startsWith("-") or
       name.contains({'/', '\\', '\0'}):
     fatal "refusing package name: ", name
+
+proc checkSubdir(url: string) =
+  ## The `?subdir=` of a URL must stay inside the clone.
+  let subdir = repoSubdir(url)
+  if subdir.startsWith("/") or subdir.contains({'\\', ':', '\0'}) or
+      ".." in subdir.split('/'):
+    fatal "refusing subdir: ", url
 
 proc gitFetch(pkgDir, url: string) =
   if not run("git -C " & quoteShell(pkgDir) & " fetch --tags origin"):
@@ -747,7 +826,7 @@ proc resolveUrl(c: var Context; r: var Requirement): bool =
   let url = resolveNameToUrl(c, r.name)
   if url.len == 0: return false
   r.url = url
-  let canonical = deriveName(url)
+  let canonical = nameFromUrl(url)
   if canonical.len > 0: r.name = canonical
   return true
 
@@ -792,7 +871,7 @@ proc startGitClone(req: Requirement; pkgDir: string; shallow: bool): Process =
       args.add "--branch"
       args.add req.commit
   args.add "--"
-  args.add req.url
+  args.add repoUrl(req.url)
   args.add pkgDir
   startProcess("git", args = args, options = {poUsePath, poStdErrToStdOut})
 
@@ -856,6 +935,7 @@ proc tryDispatch(c: var Context; queue: var Deque[PendingNode];
     if dedupHit(c, p): continue
 
     checkPkgName(p.req.name)
+    checkSubdir(p.req.url)
     let entry = c.depsDir / p.req.name
     if fileExists(entry):
       let target = readLinkFile(entry)
@@ -906,13 +986,16 @@ proc reap(c: var Context; queue: var Deque[PendingNode];
   if outp.len > 0:
     stdout.write outp
   gitSync(slots[slot].pkgDir, slots[slot].req.commit)
+  let packageDir = slots[slot].pkgDir / repoSubdir(slots[slot].req.url)
+  if not dirExists(packageDir):
+    fatal "no such subdir: ", slots[slot].req.url
   let head = gitCurrentCommit(slots[slot].pkgDir)
   var info = Resolved(
     url: slots[slot].req.url,
     commit: if slots[slot].req.commit.len > 0:
               slots[slot].req.commit else: head,
     depth: slots[slot].depth,
-    dir: slots[slot].pkgDir,
+    dir: packageDir,
     isLink: false)
   let p = PendingNode(parent: slots[slot].parent, req: slots[slot].req,
                       depth: slots[slot].depth)
@@ -1099,15 +1182,16 @@ proc translateCmd(c: var Context; pkg, version: string) =
   var req = Requirement(name: pkg, spec: pkg)
   if isUrl(pkg):
     req.url = pkg
-    req.name = deriveName(pkg)
+    req.name = nameFromUrl(pkg)
   if not resolveUrl(c, req):
     fatal "cannot resolve ", pkg
 
   checkPkgName(req.name)
+  checkSubdir(req.url)
   let repo = lookupRepoDir(req.name)
   if not dirExists(repo):
     say mInfo, "cloning ", req.url, " -> ", repo
-    gitClone(req.url, repo, "", shallow = false)
+    gitClone(repoUrl(req.url), repo, "", shallow = false)
   else:
     say mInfo, "updating ", repo
     gitFetch(repo, req.url)
@@ -1117,9 +1201,10 @@ proc translateCmd(c: var Context; pkg, version: string) =
       if not run("git -C " & quoteShell(repo) & " fetch --unshallow"):
         say mWarn, "could not unshallow ", repo, "; history may be incomplete"
 
-  let nimbleFile = findNimbleFile(repo)
+  let packageDir = repo / repoSubdir(req.url)
+  let nimbleFile = findNimbleFile(packageDir)
   if nimbleFile.len == 0:
-    fatal "no .nimble file in ", repo
+    fatal "no .nimble file in ", packageDir
   let rel = relativePath(nimbleFile, repo, '/')
 
   let (logOut, code) = execCmdEx(
@@ -1225,6 +1310,13 @@ proc handleCmdLine() =
       say mInfo, "using lockfile ", pnakNif
       rootSpec = parsePnakNif(pnakNif)
       cfgAnchor = baseDir
+      # The lockfile lists dependencies only; the project's own `srcDir`
+      # still comes from its `.nimble`.
+      let nimbleFile =
+        if explicitNimble.len > 0: explicitNimble
+        else: findNimbleFile(cfgAnchor)
+      if fileExists(nimbleFile):
+        rootSpec.srcDir = parseNimble(nimbleFile).srcDir
     else:
       let nimbleFile =
         if explicitNimble.len > 0: explicitNimble

@@ -1158,7 +1158,6 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
   g.retAggrSym = NoTypeSym; g.retIndirect = false; g.retIsFloat = false
   g.indirectReg = NoReg
   g.isEntryProc = info.isEntry
-  g.helperCalls = false
   g.plan = Plan(gpReg: NoReg)
   if info.isEntry:
     lengError info.decl, "the program entry point cannot be an `.assembler` proc", g.asmInfo

@@ -14,7 +14,7 @@ from std / osproc import execCmdEx, startProcess, waitForExit, close,
 
 include ".." / lib / nifprelude
 include ".." / lib / compat2
-import ".." / lib / [nifchecksums, nifindexes, tooldirs, argsfinder, symparser, vfs]
+import ".." / lib / [nifchecksums, nifindexes, platform, tooldirs, argsfinder, symparser, vfs]
 import ".." / lib / nifreader as rd
 from ".." / lib / nifcoreparse import parse
 # qualified-only: the private-pool plugin-input copy must not fight the
@@ -195,17 +195,14 @@ func stdcacheArg*(root: string): string =
   ## same root (`deps.stdCacheDir`).
   if root.len > 0: " --stdcache:" & quoteShell(root) else: ""
 
-func shellArgs*(args: string): string =
-  ## `args` -- a forwarded `commandLineArgs` string: raw, space separated
-  ## options -- as shell words, each one quoted. The values are the user's
-  ## (`-d:name=value`) and must reach the sub-compile verbatim, not be
-  ## interpreted by the shell a second time. Split exactly like
-  ## `deps.emitFrontendArgs` splits them for the `.build.nif`.
+func shellArgs*(args: openArray[string]): string =
+  ## `args` as shell words, each one quoted and with a leading space. The
+  ## values are the user's (`-d:name=value`) and must reach the sub-compile
+  ## verbatim.
   result = ""
-  for arg in args.split(' '):
-    if arg.len > 0:
-      result.add ' '
-      result.add quoteShell(arg)
+  for arg in args:
+    result.add ' '
+    result.add quoteShell(arg)
 
 ## Whether a macro-plugin host program can be built by arkham + nifasm. Kept
 ## to the targets arkham implements; other hosts fall back to the C backend
@@ -250,10 +247,7 @@ func hostBuildArgs*(): string =
 
 func renderCmd(exe: string; args: openArray[string]): string =
   ## Diagnostics only. `execArgs` never hands this string to a shell.
-  result = quoteShell(exe)
-  for i in 0 ..< args.len:
-    result.add ' '
-    result.add quoteShell(args[i])
+  result = quoteShell(exe) & shellArgs(args)
 
 proc execArgs*(exe: string; args: openArray[string]) =
   ## `exec` without a shell in between: `execShellCmd` runs the command
@@ -1117,7 +1111,7 @@ proc runPlugin*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
   runPlugin(c, dest, info, pluginName, input, noAdditional)
 
 proc runProgram(file: string; nimcachePath, stdcachePath, stdcacheRoot: string; usedModules: HashSet[string];
-                commandLineArgs: string; native: bool; exeName: string;
+                commandLineArgs: seq[string]; native: bool; exeName: string;
                 sourceDir = ""): tuple[output: string, exitCode: int] =
   # Compile the .p.nif through the full pipeline, then run the resulting
   # binary. Compilation must keep the outer cwd (nimcache paths are relative
@@ -1218,23 +1212,28 @@ proc runEval*(c: var SemContext; dest: var TokenBuf; srcName: string; src: Token
     let depsFile = evalCache / srcName & ".p.deps.nif"
     writeFile(depsFile, toString(deps, true))
     # A native target's evaluator is a host program too: build it with the
-    # native backend so it is libc-free like the target. Keep the target
-    # command line, though: constant evaluation follows the target's word size
-    # and CPU semantics -- a cross-CPU evaluator runs under an emulator. The
-    # host can neither link nor run a program for another OS, so for a
-    # cross-OS target the evaluator is built like a macro plugin, for the host
-    # OS and CPU with the host's toolchain: constant evaluation then sees
-    # the host's OS (`defined(windows)`, `DirSep`), unlike the run time. A
-    # cross-OS target whose word size differs from the host's (win32, 32-bit
-    # ARM, ...) cannot evaluate consts that use `int` yet.
+    # native backend so it is libc-free like the target. Ordinarily the
+    # evaluator keeps the target command line, so constant evaluation
+    # follows the target's word size and CPU semantics. The host can
+    # neither link nor run a program for another OS or CPU, though, so for
+    # a cross-OS or cross-CPU target the evaluator is built like a macro
+    # plugin, for the host OS and CPU with the host's toolchain: constant
+    # evaluation then sees the host's OS (`defined(windows)`, `DirSep`),
+    # unlike the run time, and -- when the word sizes differ (arm32 on
+    # x86_64) -- evaluating `int`-dependent consts fails rather than
+    # silently using the host's word size. Pinning `--bits:` to the
+    # target on the host CPU does not work either (32-bit-truncated
+    # pointers in LP64 C do not compile).
     let crossOS = c.g.config.targetOS != hostOSKind()
-    var evalArgs = if crossOS: c.hostCommandLineArgs else: c.commandLineArgs
+    let crossCPU = c.g.config.targetCPU != hostCPUKind()
+    var evalArgs = if crossOS or crossCPU: c.hostCommandLineArgs
+                   else: c.commandLineArgs
     # the modules waiting for this build, ours included (`c.commandLineArgs`
     # forwards the ones further out)
-    evalArgs.add " --evaluating:" & c.thisModuleSuffix
+    evalArgs.add "--evaluating:" & c.thisModuleSuffix
     let nativeEval = c.g.config.isDefined("nimNativeBackend")
     if nativeEval:
-      evalArgs.add " --native"
+      evalArgs.add "--native"
     let exeName = hostExeName(splitFile(progfile).name)
     let (output, exitCode) = runProgram(progfile, evalCache,
                                         (if isStd: evalCache else: ""),

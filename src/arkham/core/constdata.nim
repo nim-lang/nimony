@@ -259,7 +259,7 @@ proc constScalarBits(p: var Program; typ, val: Cursor): uint64 =
   if rt.kind == TagLit and rt.typeKind == FT and typeSizeAlign(p, rt)[0] == 4:
     result = uint64(cast[uint32](float32(cast[float64](result))))
 
-proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
+proc constToBytes*(g: var CodeGen; typ, val: Cursor; buf: var string;
                    relocs: var seq[(int, SymId)]) =
   ## Append the in-memory bytes of constant `val` (of Leng type `typ`) to `buf`.
   ## A pointer/proc field whose value is a *symbol address* (e.g. a vtable/RTTI
@@ -269,30 +269,36 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
   ## children of the `(rodata …)` blob and nifasm bakes the resolved address into
   ## `.text` in `writeElf`. `relocs` offsets are relative to the blob start, so the
   ## top-level caller must pass a `buf` that begins empty (the blob).
-  let rt = resolveType(p, typ)
+  ##
+  ## A string literal in a pointer slot (a `cstring` element or field) is the address
+  ## of its characters, which get a blob of their own (`strLitBlob`).
+  let rt = resolveType(g.prog, typ)
   if rt.kind != TagLit: raiseAssert "arkham const: unresolved type"
-  let val = peelAggrConv(p, val)
+  let val = peelAggrConv(g.prog, val)
   let core = peelWrappers(val)
-  if core.kind == Symbol and not isProcSym(p, core.symId):
-    let name = symString(p.pool, core.symId)
-    if cursorIsNil(constValue(p, core.symId)):
+  if core.kind == Symbol and not isProcSym(g.prog, core.symId):
+    let name = symString(g.prog.pool, core.symId)
+    if cursorIsNil(constValue(g.prog, core.symId)):
       lengError core, "`" & name & "` is a variable: its value is not known before " &
         "the program runs, so it cannot be static data. For its address write `(addr " &
         name & ")`"
-    elif staticAddrSym(p, val) == NoSymId:
+    elif staticAddrSym(g.prog, val) == NoSymId:
       # `resolveConsts` already replaced a bare const by its value, so this one sits
       # under a cast/conv of a scalar — which hexer folds (it inlines scalar consts).
       lengError core, "a `cast`/`conv` of the const `" & name & "` in static data is " &
         "not folded here; write the value, or `(addr " & name & ")` for its address"
   case rt.typeKind
   of IT, UT, CT, BoolT, FT, EnumT:
-    let (sz, _) = typeSizeAlign(p, rt)
-    appendLE(buf, constScalarBits(p, rt, val), sz)
+    let (sz, _) = typeSizeAlign(g.prog, rt)
+    appendLE(buf, constScalarBits(g.prog, rt, val), sz)
   of PtrT, AptrT, ProctypeT:
-    let addrSym = staticAddrSym(p, val)
+    let addrSym = staticAddrSym(g.prog, val)
     if addrSym != NoSymId:
       relocs.add (buf.len, addrSym)          # link-time address (baked by nifasm)
       for i in 0 ..< wordSize(): buf.add '\0'  # placeholder for the address
+    elif core.kind == StrLit:
+      relocs.add (buf.len, g.strLitBlob(strVal(core)))
+      for i in 0 ..< wordSize(): buf.add '\0'
     else:
       appendLE(buf, constLitBits(val), wordSize())  # nil / integer-encoded address
   of FlexarrayT:
@@ -303,18 +309,18 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
       var vc = val                           # (aconstr T elem*)
       vc.into:
         skip vc                              # the constructed type
-        while vc.hasMore: (constToBytes(p, et, vc, buf, relocs); skip vc)
+        while vc.hasMore: (constToBytes(g, et, vc, buf, relocs); skip vc)
   of ArrayT:
     var et = rt; inc et                      # element type
     let elemType = et
     skip et                                  # past element type → length
     let n = if et.kind == IntLit: int(intVal(et)) else: 0
-    let (esz, _) = typeSizeAlign(p, elemType)
+    let (esz, _) = typeSizeAlign(g.prog, elemType)
     var count = 0
     var vc = val                             # (aconstr T elem*)
     vc.into:
       skip vc                                # the constructed type
-      while vc.hasMore: (constToBytes(p, elemType, vc, buf, relocs); skip vc; inc count)
+      while vc.hasMore: (constToBytes(g, elemType, vc, buf, relocs); skip vc; inc count)
     for k in count ..< n:                    # zero-fill trailing elements
       for i in 0 ..< esz: buf.add '\0'
   of ObjectT:
@@ -323,8 +329,8 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
     # active branch's fields, so position says nothing. Fields it omits stay zero.
     # A trailing `flexarray` field (size 0) extends the bytes past the fixed part.
     let startLen = buf.len
-    let lay = aggrLayout(p, typ.symId)       # an object type is always named
-    for i in 0 ..< typeSizeAlign(p, typ)[0]: buf.add '\0'
+    let lay = aggrLayout(g.prog, typ.symId)  # an object type is always named
+    for i in 0 ..< typeSizeAlign(g.prog, typ)[0]: buf.add '\0'
     var vc = val
     vc.into:
       skip vc                                # the constructed type
@@ -337,7 +343,7 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
           # A nested constructor initializes the base subobject at offset zero
           valueType = sub(rt)
           if valueType.kind != Symbol or sub(vc).kind != Symbol or
-              resolveType(p, sub(vc)).toUniqueId != resolveType(p, valueType).toUniqueId:
+              resolveType(g.prog, sub(vc)).toUniqueId != resolveType(g.prog, valueType).toUniqueId:
             raiseAssert "arkham: nested object constant does not construct its base"
         else:
           var idx = posIdx
@@ -352,10 +358,10 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
             inc posIdx
           if idx >= lay.len: raiseAssert "arkham: no such field in object constant"
           at += lay[idx].off
-          valueType = fieldType(p, rt, lay[idx].name)
+          valueType = fieldType(g.prog, rt, lay[idx].name)
         var fbuf = ""
         var frel: seq[(int, SymId)] = @[]
-        constToBytes(p, valueType, value, fbuf, frel)
+        constToBytes(g, valueType, value, fbuf, frel)
         while buf.len < at + fbuf.len: buf.add '\0'
         for i in 0 ..< fbuf.len: buf[at + i] = fbuf[i]
         for (o, s) in frel: relocs.add (at + o, s)
@@ -370,7 +376,7 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
     # being the case in hand: `var s = default(Sqe)` is a gvar whose initializer
     # is one of these, and without this arm arkham refused the module outright.
     let startLen = buf.len
-    let (usz, _) = typeSizeAlign(p, rt)
+    let (usz, _) = typeSizeAlign(g.prog, rt)
     var vals: seq[Cursor] = @[]
     var vc = val
     vc.into:
@@ -398,7 +404,7 @@ proc constToBytes*(p: var Program; typ, val: Cursor; buf: var string;
             inc mi
           skip mc
       if memberType != default(Cursor):
-        constToBytes(p, memberType, vals[0], buf, relocs)
+        constToBytes(g, memberType, vals[0], buf, relocs)
     while (buf.len - startLen) < usz: buf.add '\0'
   else:
     raiseAssert "arkham const: unsupported const type " & $rt.typeKind
@@ -430,7 +436,7 @@ proc genGlobalInitValue*(g: var CodeGen; name: SymId; typ, val: Cursor; hasValue
     elif isStaticConstInit(g.prog, val):
       var bytes = ""
       var relocs: seq[(int, SymId)] = @[]
-      constToBytes(g.prog, typ, val, bytes, relocs)
+      constToBytes(g, typ, val, bytes, relocs)
       g.ab.str bytes
       for (off, sym) in relocs:
         g.ab.tree RelocX:

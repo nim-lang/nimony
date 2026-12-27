@@ -1,6 +1,6 @@
-# std/files: copyFile, copyFileWithPermissions, copyFileToDir, moveFile and
-# the Path permission accessors. The cross-device (EXDEV) fallback of
-# moveFile is not exercised: it needs two filesystems.
+# std/files: open, readFile, writeFile, copyFile, copyFileWithPermissions,
+# copyFileToDir, moveFile and the Path permission accessors. The cross-device
+# (EXDEV) fallback of moveFile is not exercised: it needs two filesystems.
 
 import std/[assertions, os, syncio, dirs, symlinks]
 import std/files
@@ -138,7 +138,34 @@ proc main() {.raises.} =
     removeDir(base)
   echo "tfiles: ok"
 
+proc readWrite() {.raises.} =
+  ## The `Path` versions of the `std/syncio` procs.
+  let file = path(getTempDir()) / path("nimony_tfiles_rw.tmp")
+  removeFile(file)
+  var f: File
+  assert not open(f, file)
+  var err = Success
+  try:
+    discard readFile(file)
+  except ErrorCode as e:
+    err = e
+  assert err == IOError
+
+  writeFile(file, "hello\n")
+  assert readFile(file) == "hello\n"
+  assert open(f, file, fmAppend)
+  f.write "world\n"
+  close(f)
+  f = open(file)
+  assert f.readLine() == "hello"
+  assert f.readLine() == "world"
+  close(f)
+  writeFile(file, [byte 1, 0, 2])
+  assert readFile(file) == "\x01\x00\x02"
+  removeFile(file)
+
 try:
+  readWrite()
   main()
 except:
   quit "tfiles: unexpected error"

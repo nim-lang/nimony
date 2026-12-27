@@ -179,6 +179,18 @@ block: # splitWhitespace skips whitespace runs and the ends, as in Nim 2
   # a truncated sequence at the end is kept, not read past
   assert splitWhitespace("a \xE2") == @["a", "\xE2"]
 
+block: # split keeps a truncated sequence at the end, as in Nim 2
+  assert split("a\xE2") == @["a\xE2"]
+  assert split("a b\xF0\x9F") == @["a", "b\xF0\x9F"]
+  assert split("a;\xE2", ";".runeAt(0)) == @["a", "\xE2"]
+  assert split("ab\xE2\x82", @[Rune(0x20AC)]) == @["ab\xE2\x82"]
+  assert split("a b\xF0\x9F", maxsplit = 2) == @["a", "b\xF0\x9F"]
+  let big = "a b\xF0\x9FSECRET"
+  assert split(big.toOpenArray(0, 4)) == @["a", "b\xF0\x9F"]
+  var words: seq[string] = @[]
+  for w in splitWhitespace("a \xE2"): words.add w
+  assert words == @["a", "\xE2"]
+
 block stripTests:
   assert(strip("") == "")
   assert(strip(" ") == "")

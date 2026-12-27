@@ -177,18 +177,22 @@ proc importPluginImports*(c: var SemContext) =
 proc importSingleFileConsiderExports(c: var SemContext; dest: var TokenBuf; f1: ImportedFilename; origin: string; filter: ImportFilter; info: NifLineInfo) =
   var exports: seq[ExportEntry] = @[]
   discard importSingleFile(c, dest, f1, origin, filter, exports, info)
+  # cyclic modules can export each other; a filter only narrows along a chain,
+  # so the pairs run out:
+  var followed: seq[(string, ImportFilter)] = @[]
   while exports.len != 0:
     var newExports: seq[ExportEntry] = @[]
     for ex in exports:
       let file = ImportedFilename(path: ex.path, name: "")
-      let forward = importSingleFile(c, dest, file, origin, ex.filter, newExports, info)
+      var found: seq[ExportEntry] = @[]
+      let forward = importSingleFile(c, dest, file, origin, ex.filter, found, info)
       # qualified lookup (`outer.hello`) finds a forwarded module through the
-      # module that exports it:
-      let modEntry = addr c.importedModules.getOrQuit(ex.module)
-      if modEntry[].exports.hasKey(forward):
-        unionFilter(modEntry[].exports.getOrQuit(forward), ex.filter)
-      else:
-        modEntry[].exports[forward] = ex.filter
+      # module that exports it, whatever the `import` filters:
+      c.importedModules.getOrQuit(ex.module).exports[forward] = ex.offered
+      let step = (ex.path, ex.filter)
+      if step notin followed:
+        followed.add step
+        for f in found: newExports.add f
     exports = newExports
 
 proc cyclicImport(c: var SemContext; dest: var TokenBuf; x: var Cursor) =
@@ -442,28 +446,6 @@ proc semExport*(c: var SemContext; dest: var TokenBuf; it: var Item) =
 
   producesVoid c, dest, info, it.typ
 
-proc doExportExcept(c: var SemContext; dest: var TokenBuf; moduleSym, sym: SymId; info: NifLineInfo) =
-  let suffix = pool.symModule(sym)
-  if not c.processedModules.hasKey(suffix) or
-      c.processedModules.getOrQuit(suffix) != moduleSym:
-    # doesn't belong to exported module, no need to consider
-    return
-  var basename = pool.symBasename(sym)
-  let strId = pool.strings.getOrIncl(basename)
-  if c.exports.hasKey(moduleSym):
-    let entry = addr c.exports.getOrQuit(moduleSym)
-    case entry[].kind
-    of ImportAll:
-      entry[] = ImportFilter(kind: ImportExcept, list: initHashSet[StrId]())
-      entry[].list.incl strId
-    of FromImport:
-      entry[].list.excl strId
-    of ImportExcept:
-      entry[].list.incl strId
-  else:
-    c.exports[moduleSym] = ImportFilter(kind: ImportExcept, list: initHashSet[StrId]())
-    c.exports.getOrQuit(moduleSym).list.incl strId
-
 proc semExportExcept*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
   var x = it.n
@@ -479,6 +461,8 @@ proc semExportExcept*(c: var SemContext; dest: var TokenBuf; it: var Item) =
       c.buildErr dest, info, "expected module for `export except`"
       return
 
+    # the list holds names, whatever module declares them:
+    var excluded = ImportFilter(kind: ImportExcept, list: initHashSet[StrId]())
     while x.hasMore:
       let info = x.info
       var symBuf = createTokenBuf(8)
@@ -486,9 +470,9 @@ proc semExportExcept*(c: var SemContext; dest: var TokenBuf; it: var Item) =
       var syms = beginRead(symBuf)
       case syms.kind
       of Ident:
-        c.buildErr dest, info, "undeclared identifier: " & pool.strings[syms.strId]
+        excluded.list.incl syms.strId
       of Symbol:
-        doExportExcept(c, dest, moduleSym, syms.symId, info)
+        excluded.list.incl pool.symNameId(syms.symId)
       of TagLit:
         case syms.exprKind
         of ErrX:
@@ -497,11 +481,15 @@ proc semExportExcept*(c: var SemContext; dest: var TokenBuf; it: var Item) =
           syms.into:
             while syms.hasMore:
               assert syms.isSymbol
-              doExportExcept(c, dest, moduleSym, syms.symId, info)
+              excluded.list.incl pool.symNameId(syms.symId)
               inc syms, AnyExpr
         else:
           c.buildErr dest, info, "not an identifier for `export`"
       else:
         c.buildErr dest, info, "not an identifier for `export`"
+    if c.exports.hasKey(moduleSym):
+      unionFilter(c.exports.getOrQuit(moduleSym), excluded)
+    else:
+      c.exports[moduleSym] = excluded
 
   producesVoid c, dest, info, it.typ

@@ -235,6 +235,10 @@ proc `=dup`(src: FileObj): FileObj {.error.}
 
 proc writeBytes(fo: var FileObj; p: pointer; n: int) =
   if n <= 0: return
+  if n > MaxContainerLen:
+    # no buffer holds that much, and the sum below must not wrap
+    fo.flags.incl ffError
+    return
   let oldLen = fo.wbuf.len
   fo.wbuf.setLen(oldLen + n)
   if oldLen >= fo.wbuf.len:

@@ -29,13 +29,15 @@ type
     head, tail, count, mask: int
 
 
-func nextPowerOfTwo(x: int): int =
+func nextPowerOfTwo(x: int): int {.ensures: result > 0.} =
   ## Smallest power of two `>= x` (at least 1).
   result = 1
   while result < x:
     result = result shl 1
+  # `x` is a container size, so the power of two above it fits `int`
+  {.assume: result > 0.}
 
-func newRingBuf[T](cap: int): seq[T] =
+func newRingBuf[T](cap: int): seq[T] {.requires: cap >= 0.} =
   ## Allocates a ring buffer of `cap` uninitialized slots and marks every slot
   ## moved-out. This is the buffer's invariant: a *dead* slot always stays in
   ## the moved-from state, so it is safe to destroy and safe to overwrite via

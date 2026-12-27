@@ -236,7 +236,7 @@ let
 proc rv32MachineZbb*(): MachineDesc =
   ## The opt-in RV32 variant that also has Zbb. Everything else is the baseline
   ## model above; the capability changes only which instructions the emitter may
-  ## select, and `--feature:zbb` is the user's assertion that the core has them.
+  ## select, and `--cpuExtension:zbb` is the user's assertion that the core has them.
   result = rv32Machine
   result.caps.incl Zbb
 

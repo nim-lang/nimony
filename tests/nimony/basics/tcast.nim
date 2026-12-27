@@ -81,6 +81,18 @@ assert kch == -1
 assert ken == -56
 assert krn == -44
 
+# A `char` target keeps the low byte of any operand.
+const chWide = cast[char](300)
+const chNeg = cast[char](-1)
+const chFloat = cast[char](1.1)
+const chPtr = cast[char](cp)
+const chFits = cast[char](255)
+assert chWide == char(44)
+assert chNeg == char(255)
+assert chFloat == char(0x9A) # the low byte of 0x3FF199999999999A
+assert chPtr == char(1)
+assert chFits == char(255)
+
 # A cast to a larger type zeroes the remaining memory: a signed source is not
 # sign-extended (planetis-m/nimony-bugs-llms#203).
 type Neg = enum

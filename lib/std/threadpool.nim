@@ -221,6 +221,11 @@ proc submit*(c: Continuation; hint = -1) {.inline.} =
     discard flushStaged(threadIdx)
     discard stageTask(toTask(c))
 
+template spawn*(call: untyped) =
+  ## Starts the `.passive` call as a task of its own on the pool: an alias for
+  ## `submit(delay call)`.
+  submit(delay(call))
+
 var dequeTicks {.threadvar.}: int
 
 proc tryBulkDequeue(stripe: int; buf: var array[BulkSize, Task]): int =
@@ -354,12 +359,13 @@ proc workCycle(stripe: int): bool =
   else:
     idleSleepUs = 1
 
-proc passiveWait() {.nimcall.} =
+proc passiveWait*() {.nimcall.} =
   ## `system.setPassiveWaitHook`: a thread waiting for a parked `.passive` call
   ## to finish does a worker's turn. It must: a non-worker's I/O ops sit on a
   ## lane that only its own poll drains (`ioLane`), so the op its callee parked
   ## on completes nowhere else — and a worker that waited idly could be the one
   ## the pool needed to resume the callee.
+  ## `parfor.parWait` uses it too, for a join that takes long.
   discard workCycle(if isWorker: threadIdx else: 0)
 
 proc workerLoop(arg: pointer) {.nimcall.} =
@@ -391,7 +397,7 @@ proc workerLoop(arg: pointer) {.nimcall.} =
 # --- Heap collection ---
 
 when declared(requestHeapCollect):
-  proc collectHeaps*(timeoutMs = 1000): bool =
+  proc collectHeaps*(timeoutMs = 1000; releasePages = false): bool =
     ## Makes every thread's heap take in the blocks other threads freed into
     ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
     ## process's live heap and `getOccupiedMem` on any thread is exact, the
@@ -404,7 +410,13 @@ when declared(requestHeapCollect):
     ## `heapSafepoint`. Answers false if some heap was still not collected
     ## after `timeoutMs` (negative: no limit), which only a participant that
     ## broke its promise causes.
-    let ticket = requestHeapCollect()
+    ##
+    ## With `releasePages` each collected heap also hands its free pages back
+    ## to the OS (`releaseFreePages`), which is how a server drops the memory
+    ## its workers needed at peak. That is work to do once a burst is over, not
+    ## per task: a worker that wakes up while its heap is being worked on waits
+    ## for that, and pages used again cost page faults.
+    let ticket = requestHeapCollect(releasePages)
     var waitedUs = 0
     result = heapCollectDone(ticket)
     while not result and (timeoutMs < 0 or waitedUs < timeoutMs * 1000):

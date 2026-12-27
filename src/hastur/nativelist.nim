@@ -168,12 +168,8 @@ const
     "tests/nimony/times/ttimeslocal",
     # arkham: "aggregate sym store rhs baseobj".
     "tests/nimony/methods/tmof",
-    # arkham: "aggregate call-arg of non-nominal type".
-    "tests/nimony/const/tconstcstring",
     # arkham: "malformed type".
     "tests/nimony/cps/tclosure_iter_bare_yield",
-    # nifasm: "Operation 'cmp' requires a comparable type, got void".
-    "tests/nimony/opt/topt_cstring_literal_index",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
     # dynamic loader. Not a gap to close in this backend's static mode.
     "tests/nimony/stdlib/tdynlib",
@@ -181,9 +177,6 @@ const
     # Its directory builds the page allocator on libc's malloc/free (see its
     # nimony.args), which the libc-free static executable has no way to bind.
     "tests/nimony/allocpagesmalloc/tallocpagesmalloc",
-    # Its directory builds with `-d:useLibc`, which links libc through the
-    # system linker; the native build segfaults at startup.
-    "tests/nimony/timeslibc/ttimeslibc",
     # A C function through an inline `importc` that `usesCBackend` cannot see:
     # the pragma is in its imported `deps/minlineimportc`.
     "tests/nimony/ffi/tinlineimportc"
@@ -198,7 +191,11 @@ const
     # A C callee owes only the low 32 bits of an `int` (#3304): the result of a
     # call through a `cdecl` proc pointer read -9996 as 4294957300, and a `cdecl`
     # callback's narrow parameters arrived with their upper half zeroed.
-    "tests/nimony/foreignnarrow/tforeignnarrow"
+    "tests/nimony/foreignnarrow/tforeignnarrow",
+    # AArch64: an integer after an object that went to the stack is there as well.
+    "tests/nimony/foreignnarrow/tstackobject",
+    # AArch64: the upper bits of a narrow stack parameter come from C, undefined.
+    "tests/nimony/foreignnarrow/tnarrowstack"
   ]
 
   NativeTestFiles* = [
@@ -264,6 +261,9 @@ const
     # `low(T) div -1` / `low(T) mod -1` at every signed width: x64 `idiv` traps
     # there, and the A64 `sdiv` quotient of a narrow type left its range.
     "tests/nimony/basicarith/tdivmod_min",
+    # Conversions and casts to a narrower type: arkham narrows them in a register,
+    # where the C compiler does it under `nimony c`.
+    "tests/nimony/typeconversions/tnarrowcasts",
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.

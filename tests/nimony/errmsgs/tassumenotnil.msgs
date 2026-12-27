@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tassumenotnil.nim(11, 18) Error: cannot prove expression is not nil: b [pass --verbose for the Final IR]

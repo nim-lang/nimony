@@ -18,3 +18,18 @@ proc u32(x: uint32) =
   of 4294967295'u32: echo "u32 max"
   else: echo "u32 other"
 i8(-128); u8(255); i16(-300); u32(4294967295'u32); i8(0)
+
+# Exercise both expanded and range-checked labels above high(int64).
+func bucket(x: uint64): int =
+  case x
+  of 0'u64 .. 0x8000000000000001'u64: 1
+  of 0xfffffffffffffffd'u64 .. 0xffffffffffffffff'u64: 2
+  else: 0
+echo bucket(0x8000000000000001'u64), bucket(0x8000000000000002'u64), bucket(high(uint64))
+
+# Distance is computed unsigned even for signed ranges crossing zero.
+func nearZero(x: int64): bool =
+  case x
+  of -2'i64 .. 1'i64: true
+  else: false
+echo nearZero(-2), nearZero(0), nearZero(2)

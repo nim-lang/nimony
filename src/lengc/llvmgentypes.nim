@@ -476,8 +476,7 @@ proc searchFieldIdx(c: var LLVMCode; body: var Cursor; fldSym: SymId;
         let unionIdx = access.index
         var unionBody = body
         skip unionBody
-        var search = body
-        inc search
+        var search = sub(body)
         while search.hasMore:
           if search.substructureKind == FldU:
             let fdecl = takeFieldDecl(search)
@@ -707,6 +706,13 @@ proc isPackedType(c: var LLVMCode; typeSym: Cursor): bool =
             result = true
           skip p
 
+func specialFloat(k: LengExpr; typ: LLType): LLValue =
+  case k
+  of InfC: result = llFloatText("0x7FF0000000000000", typ)
+  of NeginfC: result = llFloatText("0xFFF0000000000000", typ)
+  of NanC: result = llFloatText("0x7FF8000000000000", typ)
+  else: raiseAssert "expected a non-finite float"
+
 proc operandStr(v: LLValue): string {.inline.} =
   ## Typed operand text "<type> <value>" for one constant-initializer element
   result = ""
@@ -730,7 +736,10 @@ proc genGlobalConstr(c: var LLVMCode; n: var Cursor;
     inc n
   of FloatLit:
     let typ = genTypeLLVMReadOnly(c, declaredType)
-    result = llFloatText(llFloatHexText(floatVal(n)), typ)
+    # LLVM spells a float as the double encoding of the rounded value.
+    let v = floatVal(n)
+    let rounded = if typ.kind == llFloat and typ.floatBits == 32: float(float32(v)) else: v
+    result = llFloatText(llFloatHexText(rounded), typ)
     inc n
   of CharLit:
     let typ = genTypeLLVMReadOnly(c, declaredType)
@@ -765,6 +774,9 @@ proc genGlobalConstr(c: var LLVMCode; n: var Cursor;
     inc n
   else:
     case n.exprKind
+    of InfC, NeginfC, NanC:
+      result = specialFloat(n.exprKind, genTypeLLVMReadOnly(c, declaredType))
+      skip n
     of FalseC:
       result = llIntText("0", c.prim.i8)
       skip n
@@ -892,7 +904,7 @@ proc genGlobalConstr(c: var LLVMCode; n: var Cursor;
       if needsAnon:
         var sfields: seq[LLStructField] = @[]
         for ft in typeParts: sfields.add LLStructField(typ: ft)
-        let anonTyp = newLLStructType(sfields)
+        let anonTyp = newLLStructType(sfields, packed)
         if packed:
           resultTyp = anonTyp
           resultVal = "<{ " & valStr & " }>"

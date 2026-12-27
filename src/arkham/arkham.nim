@@ -16,6 +16,7 @@
 ## models, and RV32 joins them over a fourth.
 
 import std / [parseopt, syncio, strutils]
+import ".." / lib / platform
 import nifcoreparse              # parseFromFile + nifcore
 import core/lengdecl             # createLengTagPool
 import core/layout               # the --layout: board file
@@ -44,9 +45,10 @@ Options:
   --plat:FACT              add a platform fact for Leng `(defined ...)`
                            (repeatable). `--os:x` and `--cpu:x` imply the fact
                            `x`; Nimony passes the rest (`posix`, `bsd`, ...)
-  --feature:zbb            RV32 only: the target implements the Zbb extension, so
-                           Arkham may use instructions such as `cpop` and `clz`. Baseline
-                           embedded/riscv32 remains RV32IMAFD
+  --cpuExtension:NAME       target CPU extension beyond the baseline model,
+                            validated by name (`zbb` on RV32 selects `cpop`/
+                            `clz` over the SWAR fallback). Baseline
+                            embedded/riscv32 remains RV32IMAFD
   --layout:FILE            bare-metal targets only: the BOARD — its memory regions, which
                            region each section lives in, the stack slots and
                            their thread-local reservation, and the heap. A `(layout …)` NIF tree; see doc/layout.md.
@@ -70,7 +72,7 @@ Supported --os/--cpu combinations (same symbols as Nimony's flags):
   embedded/avr  embedded/riscv32  embedded/amd64
   (embedded/arm32 is bare-metal Cortex-M4; see doc/internals/cortex_m.md.
    embedded/avr is bare-metal avr5; see doc/internals/avr.md.
-   embedded/riscv32 is bare-metal RV32IMAFD; add `--feature:zbb` for Zbb.)
+   embedded/riscv32 is bare-metal RV32IMAFD; add `--cpuExtension:zbb` for Zbb.)
    embedded/amd64 is a UEFI application; see doc/internals/x64_efi.md)
 """
 
@@ -199,10 +201,21 @@ proc main() =
       of "os": os = val
       of "cpu": cpu = val
       of "plat": facts.add val
-      of "feature":
-        case val.normalize
-        of "zbb": zbb = true
-        else: quit("arkham: unknown --feature:" & val & " (supported: zbb)", QuitFailure)
+      of "cpuextension":
+        var ext = CpuExtension()
+        if findCpuExtension(val.normalize, ext):
+          if ext.name == "zbb":
+            zbb = true
+          else:
+            quit("arkham: --cpuExtension:" & val & " is a known CPU extension " &
+                 "but arkham has no lowering for it", QuitFailure)
+        else:
+          var supported = ""
+          for known in CpuExtensions:
+            if supported.len > 0: supported.add ", "
+            supported.add known.name
+          quit("arkham: unknown --cpuExtension:" & val &
+               " (supported: " & supported & ")", QuitFailure)
       of "crt": crt = true
       of "strict": strict = true
       of "layout":
@@ -231,7 +244,10 @@ proc main() =
     facts.add os
     facts.add cpu
   if zbb and arch notin ["riscv32", "rv32"]:
-    quit("arkham: --feature:zbb is only valid for an RV32 target", QuitFailure)
+    var ext = CpuExtension()
+    discard findCpuExtension("zbb", ext)
+    quit("arkham: --cpuExtension:" & ext.name &
+         " is only valid for target CPU " & ext.cpu, QuitFailure)
   run(input, output, arch, board, crt, facts, strict, zbb)
   when defined(arkhamTempDbg): dumpTempStats()
 

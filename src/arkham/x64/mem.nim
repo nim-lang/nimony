@@ -865,11 +865,32 @@ proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         lengError argCurs[1], "unsupported source operand for `" &
                   IntrinsicNames[op] & "`", lengInfo(c)
 
+proc emIndexReg(g: var CodeGen; idx: Cursor) =
+  ## The register index `idx` of an `(at …)`/`(pat …)`. A spilled index that was
+  ## reloaded into the destination of the access (`reloadMemBase`) sits in a register
+  ## that is already named for the value to come, possibly a pointer. So it is read
+  ## through a cast, like the base.
+  let pos = cursorToPosition(g.buf[], idx)
+  let r = g.plan.planned(pos).r
+  if pos in g.lvalStrideBorrowed:
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  else: g.emReg r
+
 proc emLvalAddr*(g: var CodeGen; c: Cursor) =
   ## Emit the nifasm address sub-tree for lvalue `c` (the operand of a `(mem …)` /
   ## `(lea …)`), reading any embedded value register from its pre-allocated `locs`.
   ## v1 slice: a stack-var base (`(rsp) name`), a `dot` field over such a base or a
   ## `deref`, and a pointer `deref` (`(cast (ptr pointee) ptrReg)`).
+  if c.kind == TagLit and g.lvalGlobBase.hasKey(cursorToPosition(g.buf[], c)):
+    var ty = g.getType(c)                               # see `foldLvalAddr`
+    g.ab.tree CastX:
+      g.ab.ptrType:
+        if ty.kind == Symbol: g.ab.sym ty.symId
+        else: g.genTypeBody(ty)
+      g.emReg g.lvalGlobBase.getOrQuit(cursorToPosition(g.buf[], c))
+    return
   case c.kind
   of Symbol:
     let nm = c.symId
@@ -932,7 +953,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(atPos):
             g.emReg g.lvalStride.getOrQuit(atPos)       # 3-operand form: non-SIB stride scratch
@@ -965,7 +986,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(patPos):
             g.emReg g.lvalStride.getOrQuit(patPos)      # 3-operand form: non-SIB stride scratch
@@ -1053,13 +1074,12 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
   ## stack-homed pointer reloaded for a `deref`/`pat`), AFTER the consuming
   ## (mem …)/(lea …) instruction. A reg-homed base sits in its own home (not a temp)
   ## ⇒ no-op. The load/store RESULT temp is separate (the consumer unbinds it).
-  if c.kind == Symbol:
-    let pos = cursorToPosition(g.buf[], c)
-    if g.lvalGlobBase.hasKey(pos):                    # transient global-base staging reg
-      let s = g.lvalGlobBase.getOrQuit(pos)
-      g.unbindTemp(s)
-      g.plan.unseal s
-      g.lvalGlobBase.del pos
+  let pos = cursorToPosition(g.buf[], c)
+  if g.lvalGlobBase.hasKey(pos):                      # an address in one staging reg
+    let s = g.lvalGlobBase.getOrQuit(pos)
+    if pos in g.lvalStrideBorrowed: g.lvalStrideBorrowed.excl pos  # see `takeLvalReg`
+    else: g.giveBack s
+    g.lvalGlobBase.del pos
     return
   if c.kind == TagLit:
     case c.exprKind
@@ -1361,11 +1381,21 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
         else: g.getExpr(n, false, "")                # register index (folds via scale)
         while n.hasMore: skip n
     of PatC:
+      let patC = n
       n.into:
         var idxPeek = n; skip idxPeek                # same base-vs-calling-index hazard
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
         let clob = g.sealIndexClobbers(idxPeek)
-        g.getExpr(n, held, "a pat base held across an index call")        # the pointer
+        let home = if n.kind == Symbol and not held and lvalHasComputedPart(patC):
+                     g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))
+                   else: noLoc
+        if home.kind == NamedStack:
+          # A spilled pointer beside a computed index: `prematLval` reloads it after the
+          # index. A temp here would be held across the index's evaluation instead.
+          g.plan.planAtEmitTime(cursorToPosition(g.buf[], n), home)
+          skip n
+        else:
+          g.getExpr(n, held, "a pat base held across an index call")      # the pointer
         g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index
         else: g.getExpr(n, false, "")
@@ -1389,4 +1419,8 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
 proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
   g.bridgeStep("`emitLvalue`")
   var n = c
-  g.emitLvalWalk(n, globBase, isStore)
+  # A global's address may not wait in a register that computing the index overwrites.
+  let base = if globBase.kind == InReg and not isStore and
+                globBase.r in g.fixedRegsClobberedBy(c): dontCare
+             else: globBase
+  g.emitLvalWalk(n, base, isStore)

@@ -51,7 +51,7 @@ else:
     let xl = x.len
     for j in i.int..xl-2:
       x[j] = move x[j+1]
-    shrink(x, xl-1)
+    if x.len > 0: shrink(x, x.len-1)
 
   const useWinEnv = defined(windows) and not defined(nimscript)
     ## Read and write the environment through kernel32 alone. No libc is

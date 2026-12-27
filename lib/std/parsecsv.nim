@@ -333,7 +333,8 @@ proc readRow*(self: var CsvParser; columns = 0): bool {.raises.} =
   let rowCol = getColNumber(self, self.bufpos + 1)
   while charAt(self.buf, self.bufpos) != '\0':
     if self.row.len <= col:
-      setLen(self.row, col + 1)
+      # `col` grows in steps of one, so one more slot is what it needs
+      setLen(self.row, self.row.len + 1)
     if col >= 0 and col < self.row.len:
       parseField(self, col)
     else:

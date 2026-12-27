@@ -1,5 +1,6 @@
-## This module implements file handling on `Path`: removing, copying and
-## moving files, and querying or changing their permissions.
+## This module implements file handling on `Path`: opening, reading, writing,
+## removing, copying and moving files, and querying or changing their
+## permissions.
 ##
 ## **See also:**
 ## * `paths module <paths.html>`_ for path manipulation
@@ -8,6 +9,8 @@
 
 import std/paths  # separate import for better symbol resolution
 import std/[commonio, symlinks]
+from private/oscommons import fileExists
+from std/syncio import File, open, readFile, writeFile
 
 export paths.Path, paths.path, paths.`/`, paths.`$`
 export FilePermission
@@ -41,6 +44,39 @@ when defined(posix):
   template posixError(r: clong): ErrorCode =
     ## The `ErrorCode` for a negative `pcall` result.
     posixToErrorCode(cint(-r))
+
+proc fileExists*(filename: Path): bool {.inline, tags: [ReadDirEffect], sideEffect.} =
+  ## Returns true if `filename` exists and is a regular file or symlink.
+  ##
+  ## Directories, device files, named pipes and sockets return false.
+  result = fileExists($filename)
+
+proc open*(f: out File; filename: Path; mode: FileMode = fmRead;
+           bufSize: int = -1): bool {.inline.} =
+  ## Opens the file `filename` with the given `mode`. Returns whether the open
+  ## succeeded. `File` and its operations are in `std/syncio`.
+  result = open(f, $filename, mode, bufSize)
+
+proc open*(filename: Path; mode: FileMode = fmRead; bufSize: int = -1): File {.inline.} =
+  ## Opens the file `filename` with the given `mode`. Like the `string` version
+  ## in `std/syncio`, it quits the program if the file cannot be opened.
+  result = open($filename, mode, bufSize)
+
+proc readFile*(filename: Path): string {.inline, raises.} =
+  ## Returns the entire contents of the file `filename`.
+  ## Raises `IOError` if the file cannot be opened.
+  result = readFile($filename)
+
+proc writeFile*(filename: Path; content: string) {.inline, raises.} =
+  ## Replaces the contents of the file `filename` with `content`, creating the
+  ## file if needed. Raises `IOError` if the file cannot be opened.
+  writeFile($filename, content)
+
+proc writeFile*(filename: Path; content: openArray[byte]) {.inline, raises.} =
+  ## Replaces the contents of the file `filename` with the bytes of `content`,
+  ## creating the file if needed. Raises `IOError` if the file cannot be opened
+  ## or fully written.
+  writeFile($filename, content)
 
 proc tryRemoveFile*(file: Path): ErrorCode =
   ## Tries to remove the file `file`. A symlink is removed itself, never its

@@ -1061,7 +1061,7 @@ template splitCommon(s: untyped #[openArray[char]]#, sep: untyped#[openArray[Run
       while last < sLen and not stringHasSep(s, last, sep):
         inc(last, runeLenAt(s, last))
       if splits == 0: last = sLen
-      yield substr(s.toOpenArray(first, (last - 1)))
+      yield substr(s.toOpenArray(first, min(last, sLen) - 1))
       if splits == 0: break
       # `last >= sLen`: the step would end the loop anyway. Leaving here tells
       # the prover `last < sLen`, which the inner `while` made it forget.

@@ -1,0 +1,4 @@
+load volatile i8,
+store volatile i8
+load volatile i32,
+store volatile i32

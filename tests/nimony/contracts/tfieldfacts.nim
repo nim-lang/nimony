@@ -57,6 +57,39 @@ func keepsN(o: Outer; x: int): Outer {.ensures: result.n == o.n.} =
 func use(h: Hit): int {.requires: h.thing >= 0 and h.thing < 3.} =
   things[h.thing]
 
+# A plain field beside a `case` shares no storage: the other fields keep their facts.
+type
+  Tagged = object
+    hit: Hit
+    n: int
+    case flag: bool
+    of true: a: int
+    of false: b: int
+
+proc storeBesideCase(t: var Tagged): int =
+  result = 0
+  if t.n >= 0 and t.n < 3:
+    t.hit.thing = 7
+    result = things[t.n]
+
+proc storeInSink(o: sink Outer): int =    # ... nor does a part of a `sink` parameter
+  result = 0
+  if o.n >= 0 and o.n < 3:
+    o.inner.thing = 7
+    result = things[o.n]
+
+# A store to a part of an array element leaves the array's siblings alone, so the
+# bound held by the `range` field `n` is still known at the store and after it.
+type
+  Counted = object
+    a: array[4, Hit]
+    n: range[0..4]
+
+proc storePart(s: var Counted; i: int) =
+  if i >= 0 and i < s.n:
+    s.a[i].thing = 1
+    inc s.a[i].thing
+
 let h = viaLocal(1.0)
 if h.thing != -1:
   echo use(h)
@@ -64,3 +97,9 @@ echo viaJoin(1.0).thing, " ", probe(0, -1.0).thing, " ", copySurvives(7).thing,
   " ", nested(2).inner.thing
 let o = Outer(inner: Hit(thing: 2, dist: 0.0), n: 4)
 echo copyParam(o).n, " ", keepsN(o, 7).n, " ", keepsN(o, 7).inner.thing
+var tagged = Tagged(n: 1, flag: true, a: 5)
+echo storeBesideCase(tagged), " ", storeInSink(Outer(n: 2))
+var counted = Counted(n: 3)
+storePart(counted, 2)
+storePart(counted, 3)
+echo counted.a[2].thing, " ", counted.a[3].thing

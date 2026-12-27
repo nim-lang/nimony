@@ -2710,6 +2710,12 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
   of WrmsrX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x30]))
   of XgetbvX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xD0]))
   of XsetbvX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xD1]))
+  of VmrunX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xD8]))
+  of VmloadX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xDA]))
+  of VmsaveX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xDB]))
+  of StgiX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xDC]))
+  of ClgiX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xDD]))
+  of InvlpgaX64: (inc n; x86.emitFixed(ctx.buf.data, [0x0F'u8, 0x01, 0xDF]))
   of In8X64: (inc n; x86.emitFixed(ctx.buf.data, [0xEC'u8]))           # in al, dx
   of In16X64: (inc n; x86.emitFixed(ctx.buf.data, [0x66'u8, 0xED]))    # in ax, dx
   of In32X64: (inc n; x86.emitFixed(ctx.buf.data, [0xED'u8]))          # in eax, dx
