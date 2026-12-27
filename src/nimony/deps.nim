@@ -1515,7 +1515,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         if native and cpuName in ["arm64", "amd64"]:
           # Only the native back ends lower the vectorizer's (instr ...) rows:
           # AdvSIMD on AArch64, SSE2 or AVX2 on x86-64. Both x86 variants share
-          # a backend directory, so addBackendKey records the x86 level.
+          # a backend directory, so addBackendKey records the extension sets.
           # Spelled with a plain local rather than an `if` expression: nimony
           # compiles this file, and its initialization analysis cannot prove a
           # temp bound by a branch expression is initialized here.
@@ -2417,8 +2417,14 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
   b.withTree "backend":
     b.withTree "opt":
       b.addStrLit $c.config.optLevel
-    b.withTree "x86level":
-      b.addIntLit c.config.x86Level
+    b.withTree "cpuextensions":
+      for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+        if kind in c.config.cpuExtensions:
+          b.addStrLit $kind
+    b.withTree "cpupresets":
+      for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+        if kind in c.config.cpuPresets:
+          b.addStrLit $kind
     b.withTree "cc":
       b.addStrLit c.config.cc
     b.withTree "linker":

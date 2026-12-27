@@ -374,7 +374,7 @@ proc incrementalTests*() =
       if backend == "n" and not haveNative: continue
       let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
                 cache.quoteShell & " "
-      discard run(backend & "-x86v3", cmd & "--cpuExtension:x86v3 " & src.quoteShell)
+      discard run(backend & "-x86v3", cmd & "--cpuPreset:x86v3 " & src.quoteShell)
       let r = run(backend & "-baseline", cmd & src.quoteShell)
       expect r.len == 2 and reportField(r[0], "total") == 0 and reportField(r[1], tool) > 0,
              backend & "-baseline: expected only the backend to re-run " & tool
