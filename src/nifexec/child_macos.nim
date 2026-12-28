@@ -45,7 +45,9 @@ const
   ExcMaskSoftware = 1'u32 shl 5
   ExceptionDefault = 1.cint
   ArmThreadState64 = 6.cint
+  KernInvalidArgument = 4.cint
   KernTerminated = 37.cint
+  MigServerDied = -308.cint
   MachSendInvalidDest = 0x10000003.cint
   MachSendMsg = 1.cint
   MachRcvMsg = 2.cint
@@ -304,7 +306,9 @@ proc resumeAll*(c: var Child) = check task_resume(c.task), "task_resume"
 iterator threadStates(c: Child): ThreadState {.sideEffect.} =
   ## Of the stopped threads. One that was about to end when the program was stopped is
   ## listed, but can be gone by the time it is asked. It runs none of the program's code
-  ## any more, so it is left out.
+  ## any more, so it is left out. The answer tells how far its end has got: it is marked
+  ## as terminated, its port stands for no thread, the port died before the answer, or
+  ## the port is dead.
   var threads: ptr UncheckedArray[Port] = nil
   var count: cuint = 0
   check task_threads(c.task, threads, count), "task_threads"
@@ -313,7 +317,7 @@ iterator threadStates(c: Child): ThreadState {.sideEffect.} =
     var words = cuint(state.len)
     let r = thread_get_state(threads[t], ArmThreadState64, addr state[0], words)
     check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
-    if r != MachSendInvalidDest and r != KernTerminated:
+    if r notin [KernTerminated, KernInvalidArgument, MigServerDied, MachSendInvalidDest]:
       check r, "thread_get_state"
       yield state
 
