@@ -33,11 +33,9 @@ proc intact(b: int): bool =
     if bytes[i] != patternAt(b, i): result = false
 
 proc runningOwner(arg: pointer) {.nimcall.} =
-  heapParticipate()
   allocAll()
   atomicStoreN(addr phase, 1, ATOMIC_RELEASE)
-  while atomicLoadN(addr phase, ATOMIC_ACQUIRE) != 2:
-    heapSafepoint()
+  while atomicLoadN(addr phase, ATOMIC_ACQUIRE) != 2: discard
 
 proc offlineOwner(arg: pointer) {.nimcall.} =
   allocAll()

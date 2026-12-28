@@ -1,9 +1,9 @@
 own heap ok
 running ok
+continues ok
 offline ok
 waits for a lock ok
 waits for a condition ok
 sleeps ok
 exited ok
-bystander ok
-stalled participant ok
+stalled ok

@@ -7,13 +7,16 @@
 #    distribution, for details about the copyright.
 #
 
-## Dead code elimination and generic instance merging.
+## Dead code elimination and generic instance merging. It also puts safepoints
+## into loops, for which it takes to know what is live (`HeapSafepoint`).
 
 import std / [os, tables, hashes, sets, assertions, syncio, algorithm]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 
 import ".." / lib / [symparser, lengiface]
+from ".." / nimony / builtintypes import SystemModuleSuffix, HeapSafepoint
+from ".." / models / tags import CallTagId, StmtsTagId
 import dce1
 import ".." / lengc / [leng_model]
 
@@ -40,8 +43,17 @@ proc translate(resolved: ResolveTable; sym: SymId): SymId =
   else:
     result = sym
 
+const
+  CollectRequest = "requestHeapCollect.0." & SystemModuleSuffix
+    ## A collection of all heaps waits for every running thread, so in a program
+    ## that can ask for one every round of a loop passes a safepoint. Which
+    ## programs can is a question of liveness: `markLive` answers it, and `tr` puts
+    ## the calls in.
+
 proc markLive(moduleGraphs: Table[string, ModuleAnalysis]; resolved: ResolveTable): Table[string, HashSet[SymId]] =
   var worklist = newSeq[SymId](0)
+  let request = pool.symId(CollectRequest)
+  let safepoint = pool.symId(HeapSafepoint)
 
   result = initTable[string, HashSet[SymId]]()
 
@@ -57,6 +69,7 @@ proc markLive(moduleGraphs: Table[string, ModuleAnalysis]; resolved: ResolveTabl
 
     # Check if symbol is already live in its owning module
     if not result.getOrQuit(moduleName).containsOrIncl(sym):
+      if sym == request: worklist.add safepoint
       # Process dependencies from the symbol's own module
       if moduleName in moduleGraphs:
         # Immutable view to avoid deepcopy of the graphs
@@ -71,9 +84,17 @@ proc markLive(moduleGraphs: Table[string, ModuleAnalysis]; resolved: ResolveTabl
             if sowner.len > 0 and s notin result.getOrQuit(sowner):
               worklist.add(s)
 
+  if SystemModuleSuffix in result and safepoint in result.getOrQuit(SystemModuleSuffix):
+    # every module calls it
+    for live in mvalues(result): live.incl safepoint
+
 template toLengName(sym: SymId): SymId = sym
 
-proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: ResolveTable) =
+proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: ResolveTable;
+        safepoint: SymId) =
+  ## `safepoint` is called at the start of every round of a loop, where
+  ## `countedloops` still finds the step and the test at its end; `SymId(0)` for
+  ## no calls.
   case n.kind
   of TagLit:
     let stmtKind = n.stmtKind
@@ -90,11 +111,11 @@ proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: Reso
           dest.addSymDef t.toLengName, n.info
           skip n # skip symbol def (atom)
           while n.hasMore:
-            tr dest, n, alive, resolved
+            tr dest, n, alive, resolved, safepoint
         else:
           # let errors propagate:
           while n.hasMore:
-            tr dest, n, alive, resolved
+            tr dest, n, alive, resolved, safepoint
       dest.addParRi()
 
     of ProcS, VarS, ConstS, GvarS, TvarS:
@@ -108,7 +129,7 @@ proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: Reso
             dest.addSymDef def.toLengName, n.info
             inc n # skip symbol def
             while n.hasMore:
-              tr dest, n, alive, resolved
+              tr dest, n, alive, resolved, safepoint
             dest.addParRi()
           elif alive.contains(def):
             let t = translate(resolved, def)
@@ -122,7 +143,7 @@ proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: Reso
               var untilBody = if stmtKind == ProcS: 3 else: 2 # pragmas type (for procs: return type)
               while n.hasMore and untilBody > 0:
                 dec untilBody
-                tr dest, n, alive, resolved
+                tr dest, n, alive, resolved, safepoint
               skip n # skip the body
               # replace it with an empty body:
               dest.addDotToken()
@@ -133,7 +154,7 @@ proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: Reso
               dest.addSymDef def.toLengName, n.info
               inc n # skip symbol def
               while n.hasMore:
-                tr dest, n, alive, resolved
+                tr dest, n, alive, resolved, safepoint
               dest.addParRi()
           else:
             # skip it, it's dead
@@ -143,13 +164,24 @@ proc tr(dest: var TokenBuf; n: var Cursor; alive: HashSet[SymId]; resolved: Reso
           # let errors propagate:
           dest.addParLe(headTag, headInfo)
           while n.hasMore:
-            tr dest, n, alive, resolved
+            tr dest, n, alive, resolved, safepoint
           dest.addParRi()
     else:
       dest.addParLe(n.cursorTagId, n.info)
       n.into:
+        if stmtKind == LoopS and safepoint != SymId(0):
+          assert n.stmtKind == StmtsS, "loop body expected"
+          let info = n.info
+          dest.addParLe(TagId(StmtsTagId), info)
+          dest.addParLe(TagId(CallTagId), info)
+          dest.addSymUse safepoint, info
+          dest.addParRi()
+          n.into:
+            while n.hasMore:
+              tr dest, n, alive, resolved, safepoint
+          dest.addParRi()
         while n.hasMore:
-          tr dest, n, alive, resolved
+          tr dest, n, alive, resolved, safepoint
       dest.addParRi()
   of Symbol:
     let t = translate(resolved, n.symId)
@@ -166,6 +198,11 @@ proc rewriteModule(file: string; live: HashSet[SymId]; resolved: ResolveTable; o
   var buf = parseFromFile(file)
   var n = beginRead(buf)
   var dest = createTokenBuf(buf.len)
+  # Not in system: the allocator has loops of its own, and a safepoint works on
+  # the heap.
+  var safepoint = pool.symId(HeapSafepoint)
+  if safepoint notin live or splitModulePath(file).name == SystemModuleSuffix:
+    safepoint = SymId(0)
   # `(stmts` is opened here rather than by `tr` so the leading `(dce …)` can be
   # dropped: it is hexer's analysis section for `dceLive`, not code, and the
   # back end must never see it. Only the head statement can be one, so this
@@ -175,7 +212,7 @@ proc rewriteModule(file: string; live: HashSet[SymId]; resolved: ResolveTable; o
     if n.isTagLit and n.cursorTagId == globalTags.registerTag(dceName):
       skip n
     while n.hasMore:
-      tr dest, n, live, resolved
+      tr dest, n, live, resolved, safepoint
   dest.addParRi()
   let outPath =
     if outdir.len > 0:

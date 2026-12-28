@@ -97,6 +97,14 @@ are copy-on-write internally.
   (`nimNativeAlloc`) configuration and a `-d:useMimalloc` build ignores them.
   That keeps them free: the check rides on occupancy the allocator already
   tracks, with no second layer of accounting per allocation.
+- `threadpool.collectHeaps` makes the heap of every thread take in what other
+  threads freed into it. A program that uses it passes a `heapSafepoint` in every
+  round of its loops, put there by the compiler, so a thread in a long loop takes
+  part. Loops get slower by that; other programs have no such calls. The standard library's waits (locks, conditions,
+  `sleep`, `join`, reading a file, `waitForExit`) are offline: wrap a C function
+  that can block in `heapBlocking`, or `collectHeaps` waits for it until its time
+  runs out. A signal handler with a loop does not go with it: a safepoint works on
+  the heap, which the signal may have interrupted.
 
 #### Strategies (`--mm:`)
 

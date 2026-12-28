@@ -26,6 +26,8 @@ const
 
 const
   SystemModuleSuffix* = "sysvq0asl" # "sys9azlf"
+  HeapSafepoint* = "heapSafepoint.0." & SystemModuleSuffix
+    ## what a loop calls in every round (`hexer/dce2`)
   StringName* = "string.0." & SystemModuleSuffix
 
 when sso:

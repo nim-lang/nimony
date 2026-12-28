@@ -329,9 +329,6 @@ proc workCycle(stripe: int): bool =
   ## One turn of a worker: run the queued tasks, drive this thread's I/O lane,
   ## and nap when neither had anything. Answers whether tasks ran.
   if idleSleepUs == 0: idleSleepUs = 1
-  # 0. Collect this thread's heap if a collection asked for it (`collectHeaps`).
-  when declared(heapSafepoint):
-    heapSafepoint()
   # 1. Bulk-drain tasks: probe the stripes from this one, for locality.
   #    Trampolines each continuation, re-submitting any that yield more work.
   result = drainOnce(stripe)
@@ -367,10 +364,6 @@ proc passiveWait*() {.nimcall.} =
 proc workerLoop(arg: pointer) {.nimcall.} =
   threadIdx = cast[int](arg)
   isWorker = true
-  # `workCycle` passes a safepoint every turn and naps offline: a collection
-  # may wait for this worker's heap.
-  when declared(heapParticipate):
-    heapParticipate()
   var idleTicks {.used.} = 0
   dequeTicks = 0
   var sinceCollect {.used.} = 0
@@ -396,16 +389,15 @@ when declared(requestHeapCollect):
   proc collectHeaps*(timeoutMs = 1000; releasePages = false): bool =
     ## Makes every thread's heap take in the blocks other threads freed into
     ## it, and waits until all have: afterwards `collectedOccupiedMem` is the
-    ## process's live heap and `getOccupiedMem` on any thread is exact, the
-    ## heaps of running threads that do not participate aside.
+    ## process's live heap and `getOccupiedMem` on any thread is exact.
     ##
-    ## Pool workers participate (`heapParticipate`) and collect their own
-    ## heaps between tasks; idle ones, exited threads and threads waiting in
-    ## `join` have theirs collected by the caller. Other running threads are
-    ## skipped unless they participate, and then they must pass a
-    ## `heapSafepoint`. Answers false if some heap was still not collected
-    ## after `timeoutMs` (negative: no limit), which only a participant that
-    ## broke its promise causes.
+    ## A running thread collects its own heap, at the start of the next round of
+    ## the loop it is in: a program that uses this proc has a `heapSafepoint` in
+    ## every loop, which makes loops slower. Threads that have exited or
+    ## wait (`join`, a lock, `sleep`) have theirs collected by the caller.
+    ## Answers false if some heap was still not collected after `timeoutMs`
+    ## (negative: no limit), which a thread causes that is inside a C function
+    ## for longer; wrap a call that blocks in `heapBlocking`.
     ##
     ## With `releasePages` each collected heap also hands its free pages back
     ## to the OS (`releaseFreePages`), which is how a server drops the memory
