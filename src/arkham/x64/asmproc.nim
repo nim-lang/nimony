@@ -15,6 +15,7 @@
 
 import std / [tables, sets]
 import nifcore, nifcdecl
+import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
 import "../core" / [abi, asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, asmcommon, 
                     mirrors, regbind, exprpred, typeutil, typenav]

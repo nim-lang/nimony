@@ -26,9 +26,11 @@
 ##   `emitInstr`, and nifasm (a typed assembler) is the backstop that catches a
 ##   row which is wrong or too loose.
 ##
-## The file is deliberately dependency-free (plain data, no NIF API), so both
-## the nifstreams-based front end and the nifcore-based back end can use it
-## without dragging in the other's cursor type.
+## The file is deliberately plain data (no NIF API; `platform` only for
+## the extension kind), so both the front end and the back end can use
+## it without dragging in the other's cursor type.
+
+import platform
 
 type
   IntrinsicOp* = enum
@@ -412,6 +414,7 @@ type
                  ## the volatile rows, and the `cmp`/flag-read rows the
                  ## `{.assembler.}` mode needs to branch.
     tgRv32       ## RV32IMAFD, bare metal.
+    tgAvr        ## AVR (no row claims it yet).
 
   OperandRole* = enum
     roIn         ## a pure source

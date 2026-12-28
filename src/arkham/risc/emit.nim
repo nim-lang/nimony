@@ -24,6 +24,7 @@
 import std / syncio
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
+import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     stress, context, typeutil, bridges, 
                     mirrors, temps, typenav, regbind, abi]
@@ -212,16 +213,7 @@ proc hereTarget*(g: CodeGen): IntrinsicTarget {.inline.} =
   ## The tag the SHARED intrinsic row table uses for the target being emitted.
   ## This emitter serves both Arm profiles, and reading `tgA64` for both was a
   ## proxy that held only while no row distinguished them; the volatile rows do.
-  case g.md.arch
-  of X86: tgX64
-  of Arm64: tgA64
-  of ThumbM: tgThumbM
-  of Avr:
-    # Unreachable: AVR has its own emitter. Named rather than folded into an arm
-    # with a plausible substitute — a wrong intrinsic target silently selects a
-    # row written for another machine.
-    raiseAssert "arkham: this target does not reach the load/store intrinsic table"
-  of Rv32: tgRv32
+  g.md.arch
 
 proc hasHereLowering*(g: CodeGen; targets: set[IntrinsicTarget]): bool {.inline.} =
   ## Whether the intrinsic table claims a lowering for the target being emitted.

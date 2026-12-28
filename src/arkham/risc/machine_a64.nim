@@ -13,6 +13,8 @@
 ## `machine`.
 
 import ../core/[machinedesc]
+import "../../lib/intrinsics"  # `IntrinsicTarget`, for `arch`
+import "../../lib/platform"  # `TSystemCPU`, for `cpu`
 import nifcore   # `SymId`: a `Location` names symbols by pool id
 export machinedesc
 
@@ -119,7 +121,8 @@ let
   ## The AArch64 / AAPCS64 register file and calling convention, as the
   ## arch-neutral register allocator consumes it.
   aarch64Machine* = MachineDesc(
-    arch: Arm64,
+    arch: tgA64,
+    cpu: cpuArm64,
     intRetReg: R0,
     floatRetReg: F0,
     divRemReg: NoReg,                # aarch64 sdiv/msub use ordinary scratch — no fixed reg
@@ -167,7 +170,8 @@ let
   ## (v31) are withheld from the allocator's temp pools, so the emitter can always draw
   ## a free transient (see `IntBridgeRegs`/`FloatBridgeReg`).
   aarch64MachineN* = MachineDesc(
-    arch: Arm64,
+    arch: tgA64,
+    cpu: cpuArm64,
     intRetReg: R0,
     floatRetReg: F0,
     divRemReg: NoReg,

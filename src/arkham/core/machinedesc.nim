@@ -25,6 +25,7 @@ import std / assertions
 import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
 import "../../lib/platform"  # `CpuExtensionKind`, for `MachineDesc.extensions`
+import "../../lib/intrinsics"  # `IntrinsicRow`, for `missingExts`
 
 const MaxStraightLineCopy* = 128
   ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
@@ -64,31 +65,6 @@ type
     F16, F17, F18, F19, F20, F21, F22, F23, F24, F25, F26, F27, F28, F29, F30, F31,
     NoFReg
 
-  TargetArch* = enum
-    ## Which ISA the `MachineDesc` describes. The register allocator is otherwise
-    ## arch-neutral, but a few instruction-selection quirks (x86's destructive
-    ## 2-operand RMW, `div` clobbering RDX, variable shift via RCX) are handled by
-    ## `if md.arch == X86` branches in the expression walk rather than a callback.
-    ##
-    ## `ThumbM` (Cortex-M) shares AArch64's shape wherever those branches ask —
-    ## 3-operand ALU, no fixed div or shift-count register — so it groups with
-    ## `Arm64` at every one of them. What differs between the two is the word
-    ## size and the register file, and both of those are already values.
-    ##
-    ## `Avr` groups with `X86` at every one of them, and for the reason the user
-    ## of this backend gave: its ALU is destructive and two-operand, so the
-    ## question those branches are really asking — "does the destination have to
-    ## BE one of the sources" — has x86's answer. It parts company only at
-    ## `scratchDemand`, where it answers like the ARM targets because it has no
-    ## store-immediate and no PC-relative data operand either.
-    ##
-    ## `Rv32` groups with `Arm64`/`ThumbM` at every one of those branches too: it
-    ## is a three-operand ALU with no fixed division or shift-count register, and
-    ## the questions the planner asks are exactly the ones that separates from
-    ## x86. What differs between it and the two Arm targets is the word size, the
-    ## register file and a handful of capabilities — and all three are already
-    ## values rather than branches.
-    X86, Arm64, ThumbM, Avr, Rv32
 
   TargetFeature* = enum
     ## What this target's asm-NIF vocabulary OFFERS. Read as `X in md.caps` in
@@ -211,7 +187,8 @@ type
     ## A target's register file + calling convention, as the allocator needs it.
     ## All registers are slots from a *subset* of `Reg`/`FReg` (a narrower ISA
     ## like x86-64 leaves the high slots unused).
-    arch*: TargetArch                ## the ISA, for the few arch-specific walk branches
+    arch*: IntrinsicTarget                ## the ISA, for the few arch-specific walk branches
+    cpu*: TSystemCPU                      ## the platform CPU this machine is
     intRetReg*: Reg                  ## integer/pointer return register (rax / x0 = R0;
                                      ## a0 = R10 on RV32, which is what makes reading
                                      ## it from HERE rather than from a module-level
@@ -661,13 +638,13 @@ proc memToMemBridgeDemand*(md: MachineDesc; dst, v: Location): ScratchDemand =
   if dst.kind != NamedStack: return ScratchDemand()
   if dst.typ.isFloat:
     let fromMem = (case md.arch
-                   of X86: v.kind in {NamedStack, Mem}
-                   of Arm64, ThumbM, Avr, Rv32: v.kind in {NamedStack, Mem, Glob})
+                   of tgX64: v.kind in {NamedStack, Mem}
+                   of tgA64, tgThumbM, tgAvr, tgRv32: v.kind in {NamedStack, Mem, Glob})
     if fromMem: ScratchDemand(fregs: 1) else: ScratchDemand()
   else:
     let needsBridge = (case md.arch
-                       of X86: v.kind in {NamedStack, Mem}
-                       of Arm64, ThumbM, Avr, Rv32:
+                       of tgX64: v.kind in {NamedStack, Mem}
+                       of tgA64, tgThumbM, tgAvr, tgRv32:
                          v.kind in {NamedStack, Mem, Glob, Tvar, Imm})
                        # Cortex-M answers like AArch64 and for the same reasons:
                        # no store-immediate, no PC-relative data operand, so an
@@ -677,7 +654,7 @@ proc memToMemBridgeDemand*(md: MachineDesc; dst, v: Location): ScratchDemand =
                        # x86-64. RV32 too: `lui`+`addi` is two instructions, so a
                        # constant does not ride into a store here either.
     if needsBridge:
-      ScratchDemand(gprs: 1, slot: (if md.arch == X86: v.typ else: dst.typ))
+      ScratchDemand(gprs: 1, slot: (if md.arch == tgX64: v.typ else: dst.typ))
     else:
       ScratchDemand()
 

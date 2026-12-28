@@ -14,6 +14,7 @@
 
 import std / [assertions, tables, sets, envvars]
 import nifcore, nifcdecl
+import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, constdata, exprpred,
                     mirrors, select, casejmp]
@@ -261,7 +262,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     var isFloat = false
     var whenTrue = true
     block bottomTest:
-      if g.md.arch != Arm64: break bottomTest
+      if g.md.arch != tgA64: break bottomTest
       var last = default(Cursor)
       var it = c.childCursor.childCursor
       while it.hasMore: (last = it; skip it)
@@ -729,9 +730,9 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool =
   result = matchCaseJmp(c, CaseJmpMinBranches, shape)
   if result:
     case g.md.arch
-    of Arm64: g.emitCaseJmp(c, shape, flags, CasejmpA64, StmtsA64, withBase = true)
-    of ThumbM: g.emitCaseJmp(c, shape, flags, CasejmpM, StmtsM, withBase = false)
-    of Rv32: g.emitCaseJmp(c, shape, flags, CasejmpRv, StmtsRv, withBase = true)
+    of tgA64: g.emitCaseJmp(c, shape, flags, CasejmpA64, StmtsA64, withBase = true)
+    of tgThumbM: g.emitCaseJmp(c, shape, flags, CasejmpM, StmtsM, withBase = false)
+    of tgRv32: g.emitCaseJmp(c, shape, flags, CasejmpRv, StmtsRv, withBase = true)
     else: result = false
 
 proc recordVarType*(g: var CodeGen; c: Cursor) =
@@ -783,7 +784,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   # It is live for the whole body, so no emit-time picker may hand it out: the
   # `regHoldsHome` union carries it (`rebuildHomes`), and `rawHomeRegs` covers the
   # last-resort pickers that judge by live bindings (`takeHeld`, `pickUnboundReg`).
-  if g.md.arch == Arm64 and g.plan.gpReg != NoReg:
+  if g.md.arch == tgA64 and g.plan.gpReg != NoReg:
     g.ab.tree GpbaseA64: g.emReg g.plan.gpReg
     g.rawHomeRegs.incl g.plan.gpReg
   g.retLabel2 = g.freshLabel()
@@ -839,9 +840,9 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
         # RV32 goes first with `sp` and the FPU, because unlike Cortex-M it is
         # handed neither, and the copy loop below is itself a stack-free but
         # register-using sequence that wants a valid `sp` for anything after it.
-        if g.md.arch == Rv32: rv32.emitResetPath(g, g.rvStackTop)
+        if g.md.arch == tgRv32: rv32.emitResetPath(g, g.rvStackTop)
         g.emStartupInit()
-        if g.md.arch == ThumbM: cortexm.emitEnableFpu(g)
+        if g.md.arch == tgThumbM: cortexm.emitEnableFpu(g)
       if g.hasFrame: framePush(g)
       if g.plan.hasStackVars:
         g.ab.tree SubA64: g.ab.rawReg SP; g.ab.keyword SsizeX
