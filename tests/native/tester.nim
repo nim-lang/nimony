@@ -2357,6 +2357,26 @@ proc arkhamAvrRejections() =
   echo passed, " / ", cases.len, " arkham AVR rejection tests successful"
 
 
+proc undeclaredStaticAddrTests() =
+  ## A bare-metal image has no extern to bind: arkham declares none there, and
+  ## nifasm must refuse static data that holds the address of one. Skipping the
+  ## initializer would leave a nil proc in the image. The three fixtures are a
+  ## scalar global, a field of an object global and a field of a const.
+  let bin = "tests" / "native" / "bin"
+  let arkhamExe = (bin / "arkham").addFileExt(ExeExt)
+  let nifasmExe = (bin / "nifasm").addFileExt(ExeExt)
+  var passed = 0
+  for cpu in ["arm32", "riscv32", "amd64"]:
+    for form in ["gvar", "field", "const"]:
+      let asmFile = getTempDir() / ("static_extern_" & form & "." & cpu & ".asm.nif")
+      exec quoteShell(arkhamExe) & " --os:embedded --cpu:" & cpu & " -o:" & quoteShell(asmFile) &
+           " " & quoteShell("tests" / "native" / ("static_extern_" & form & ".c.nif"))
+      execExpectFailure(quoteShell(nifasmExe) & " -o:" & quoteShell(asmFile & ".out") & " " &
+                        quoteShell(asmFile), "`memcmpv.0` is not declared for this target")
+      removeFile asmFile
+      inc passed
+  echo passed, " / 9 undeclared static address tests successful"
+
 proc cortexMAsmTests() =
   ## Assemble hand-written Cortex-M asm-NIF with nifasm and run the resulting
   ## firmware under QEMU. This is the END-TO-END gate for the instruction
@@ -3102,6 +3122,7 @@ avrAsmTests()
 
 arkhamAvrTests()
 arkhamAvrRejections()
+undeclaredStaticAddrTests()
 
 # arkham native-codegen tests: arkham emits the host arch (x86-64 on Linux,
 # AArch64/Darwin on macOS), so we run them only where the binaries execute.

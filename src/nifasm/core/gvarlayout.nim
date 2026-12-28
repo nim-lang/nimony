@@ -12,7 +12,7 @@
 
 import std / [tables, sets]
 import nifcore, nifmodules
-import context, sem, typesem, modules, decls, tagpool, stackslots, cursors, relocs
+import context, sem, typesem, modules, decls, tagpool, stackslots, cursors, relocs, diagnostics
 
 include compat2   # getOrQuit on host Nim
 
@@ -32,6 +32,14 @@ const EagerMaxBytes = 16
   ## Largest global `layoutGvarNow` places early. An early one cannot go to the
   ## ELF zero region, so a zero arena laid out early would land on disk; a scalar
   ## costs at most these few bytes of file.
+
+proc staticAddrTarget*(ctx: var GenContext; n: Cursor): Symbol =
+  ## The symbol `n`, whose address static data holds, marked as used. One that no
+  ## module declares has no address: skipping it would leave a nil in the image.
+  result = lookupWithAutoImport(ctx, ctx.scope, getSymId(n), n)
+  if result == nil:
+    error("`" & getSym(n) & "` is not declared for this target, so static data " &
+          "cannot hold its address", n)
 
 proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
   ## Give `sym` its `.bss` byte offset (`sym.size`) and record its initializer.
@@ -77,11 +85,9 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
     # Symbol-address initializer (a function-pointer hook, or a gvar pointing
     # at another global). Resolve+mark the target (so its body/storage is
     # generated) and record the slot for address baking in writeElf.
-    let initName = getSym(lc.val)
-    let initSym = lookupWithAutoImport(ctx, ctx.scope, initName, lc.val)
-    if initSym != nil:
-      ctx.bssSymInits.add (off: sym.size.int64, sym: initSym,
-                           size: asmSizeOf(sym.typ))
+    let initSym = staticAddrTarget(ctx, lc.val)
+    ctx.bssSymInits.add (off: sym.size.int64, sym: initSym,
+                         size: asmSizeOf(sym.typ))
   elif lc.hasVal and lc.val.kind == StrLit:
     # An AGGREGATE constant initializer — an object/array constructor or a
     # string, laid out by arkham's `constToBytes` as the raw little-endian
@@ -103,13 +109,12 @@ proc layoutGvar*(ctx: var GenContext; sym: Symbol; n: Cursor; allowSink: bool) =
         var relc = rc
         into relc:
           let blobOff = getInt(relc); skip relc
-          let tsym = lookupWithAutoImport(ctx, ctx.scope, getSymId(relc), relc)
+          let tsym = staticAddrTarget(ctx, relc)
           skip relc                       # past the target symbol
-          if tsym != nil:
-            # One WORD, matching the placeholder arkham reserved — the same
-            # rule as the rodata relocation above.
-            ctx.bssSymInits.add (off: int64(sym.size) + blobOff, sym: tsym,
-                                 size: asmWordSize())
+          # One WORD, matching the placeholder arkham reserved — the same
+          # rule as the rodata relocation above.
+          ctx.bssSymInits.add (off: int64(sym.size) + blobOff, sym: tsym,
+                               size: asmWordSize())
         skip rc
   ctx.bssOffset += size
 
