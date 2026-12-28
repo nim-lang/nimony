@@ -15,7 +15,10 @@ import ".." / nifasm / core / livestate
 import ".." / lib / [nifcore, nifcoreparse]
 import ".." / nifasm / image / [dwarf, framewalk]
 import moves
-when defined(linux): import child_linux {.all.}
+when defined(linux):
+  import std / importutils
+  from std / posix import nil
+  import child_linux {.all.}
 elif defined(macosx): import child_macos {.all.}
 
 type
@@ -333,6 +336,11 @@ proc tRecord() =
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C"), (f1, "s", "D"), ("f.2.m", "s", "A"), ("f.3.m", "s", "B")]) ==
     "f.2.m f.3.m f.0.m f.1.m ", "two more in front"
   check matched([(f0, "s", "A"), (f1, "t", "B")], [(f0, "u", "C"), (f1, "t", "B")]) == "f.0.m f.1.m ", "another signature"
+  let f2 = "f.2.m"
+  check matched([(f0, "s", "A"), (f1, "t", "B"), (f2, "t", "C")], [(f0, "t", "D"), (f1, "t", "B"), (f2, "t", "C")]) ==
+    "f.0.m f.1.m f.2.m ", "one more with the signature of others, under a number whose proc is gone"
+  check matched([(f0, "s", "A"), (f1, "t", "B")], [(f0, "s", "A"), (f1, "u", "C")]) == "f.0.m f.1.m ",
+    "the last one gets a signature of its own"
   var renamed = LiveState()
   renamed.procs["a"] = LiveProc(uses: LiveUses(names: @[(3, "a"), (5, "b"), (7, "c")]))
   renamed.classes["k"] = @["a", "b"]
@@ -2011,6 +2019,29 @@ proc tLibraries() =
   x.stop
   for v in ["1", "2"]: removeFile "libengine." & v & ".so"
 
+proc tLibraryEnds() =
+  # A library that came with a reload gets to clean up when the program ends. On macOS none
+  # does: such a program ends without libc.
+  let dir = getCurrentDir() / "nimcache" / "live"
+  let (lib, trace) = (dir / "libends.so", dir / "ends.txt")
+  removeFile trace
+  writeFile dir / "ends.c", "#include <stdio.h>\n__attribute__((destructor)) static void bye(void) {\n" &
+    "  FILE *f = fopen(\"" & trace & "\", \"w\"); if (f) fclose(f); }\n"
+  let (o, code) = execCmdEx("cc -shared -fPIC -o " & quoteShell(lib) & " " & quoteShell(dir / "ends.c"))
+  check code == 0, o
+  # `quit` ends it without libc here, too, so `main` returns.
+  proc version(step: string): string =
+    program(step, "var over = false\nvar lib = cast[LibHandle](nil)\n", main = "step()\nif over: return").
+      replace("std / [syncio, os]", "std / [syncio, os, dynlib]")
+  let x = start("libraryends", version("""echo "v1 ", n"""))
+  x.expect(version("if lib == cast[LibHandle](nil): lib = loadLib(\"" & lib & "\")\n" &
+                   "echo \"v2 \", lib != cast[LibHandle](nil), \" \", n"), 0, "v2 true ")
+  check not fileExists(trace), "it ends too early"
+  discard x.reload(version("over = true"))
+  check x.p.waitForExit == 0, "the exit code"
+  x.p.close
+  check fileExists(trace), "the library was not told that the program ends"
+
 proc tDynlib() =
   # A library that only the new version uses. The init proc, which binds it in a program
   # that starts, does not run again.
@@ -2186,6 +2217,10 @@ proc tExit() =
   for args in ["", " run", " start prog.asm.nif"]:
     let (o3, code3) = execCmdEx(bin("nifexec") & args)
     check code3 == 1 and o3.startsWith("usage: "), "nifexec" & args & ": " & $code3 & " " & o3
+  for (args, answer) in [(" run --nothing prog.asm.nif", "unknown option: --nothing"),
+                         (" reload prog.asm.nif other.asm.nif", "unexpected argument: other.asm.nif")]:
+    let (o3, code3) = execCmdEx(bin("nifexec") & args)
+    check code3 == 1 and answer in o3, "nifexec" & args & ": " & $code3 & " " & o3
 
 proc tEndsMeanwhile() =
   # The program ends during the build of a reload.
@@ -2207,6 +2242,36 @@ proc tEndsMeanwhile() =
     check got == code, "the exit code of the program: " & $got
     check ("killed by signal 9" in readFile(x.dir / "err.txt")) == (code == 137), name & ": what is told about a signal"
     x.p.close
+
+when defined(linux):
+  proc tFromKernel() =
+    ## What `child_linux` reads from the files in `/proc`.
+    testName = "fromkernel"
+    let maps = getTempDir() / "nifexec_maps"
+    writeFile maps, "00400000-00401000 r-xp 00000000 08:01 1 /bin/prog\n" &
+      "7f0000001000-7f0000002000 r--p 00000000 08:01 2 /lib/one lib.so.6\n" &
+      "7f0000002000-7f0000004000 r-xp 00001000 08:01 2 /lib/one lib.so.6\n" &
+      "7f0000004000-7f0000005000 r--p 00000000 08:01 3 /lib/two.so\n" &
+      "7f0000005000-7f0000006000 rw-p 00000000 00:00 0 \n"
+    const one = ("/lib/one lib.so.6", 0x7f0000001000'u64)
+    for (address, expected) in {0x7f0000000fff'u64: ("", 0'u64), 0x7f0000001000'u64: one, 0x7f0000002000'u64: one,
+                                0x7f0000003fff'u64: one, 0x7f0000004000'u64: ("/lib/two.so", 0x7f0000004000'u64),
+                                0x7f0000005000'u64: ("", 0'u64), 0x7f0000006000'u64: ("", 0'u64)}:
+      check libraryAt(maps, address) == expected, "the library at 0x" & toHex(address) & ": " & $libraryAt(maps, address)
+    removeFile maps
+    # which pages were used
+    let area = posix.mmap(nil, 4 * 4096, posix.PROT_READ or posix.PROT_WRITE, posix.MAP_PRIVATE or posix.MAP_ANONYMOUS, -1, 0)
+    let bytes = cast[ptr UncheckedArray[byte]](area)      # cast: memory from the system has no type
+    bytes[0] = 1
+    bytes[2 * 4096 + 5] = 1
+    let at = cast[uint64](area)                           # cast: only the number is of use
+    privateAccess Child
+    let self = Child(pid: posix.getpid(), mem: -1)
+    check touched(self, at, 4) == @[true, false, true, false], "the pages that were used"
+    check touched(self, at + 4096, 2) == @[false, true], "the pages that were used, from the second one on"
+    # There is no such process, so nobody can tell.
+    check touched(Child(pid: posix.Pid(high(int32)), mem: -1), at, 2) == @[true, true], "without an answer"
+    discard posix.munmap(area, 4 * 4096)
 
 proc tHeaders() =
   ## What `child_linux` and `child_macos` say about the system, compared with its C headers.
@@ -2380,6 +2445,7 @@ proc hold(s: var State) {.noinline.} =
   z.stop
 
 tHeaders()
+when defined(linux): tFromKernel()
 tRecord()
 tMoves()
 tUses()
@@ -2457,6 +2523,7 @@ when defined(linux):
   allOpts = "-d:useLibc"
   tImports()
   tLibraries()
+  tLibraryEnds()
   tDynlib()
   tReplacedLib()
   tCode()
