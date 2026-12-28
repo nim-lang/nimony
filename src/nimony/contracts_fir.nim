@@ -5403,7 +5403,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     storeFieldFacts c, symId, valueStart
     # ... and whatever the callee promised about what it just returned.
     assumeEnsures c, valueStart, getVarId(c, symId), call.olds, symId
-    if call.olds.len > 0: call.ensured.add call.mutated
+    if call.olds.len > 0:
+      for root in call.mutated: call.ensured.add root
     if written.barrier: forgetShared(c, [written.sym])
 
     skip n
@@ -6673,7 +6674,8 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
         c.facts.add isNotNil(getVarId(c, name))
     assumeEnsures c, initStart, getVarId(c, name), call.olds, name
     # the `(unknown …)` that follows must not drop what was just established
-    if call.olds.len > 0: call.ensured.add call.mutated
+    if call.olds.len > 0:
+      for root in call.mutated: call.ensured.add root
 
 proc traverseAssume(c: var FirContext; n: var Cursor) =
   ## `{.assume: cond.}`: the programmer's word, taken. The one statement that
@@ -7042,8 +7044,8 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
       skip n
   if c.p.lentTemps.len > 0: readTemps c, start
 
-proc traverseToplevel(c: var FirContext; n: var Cursor) =
-  var call = freshCall()
+proc traverseToplevel(c: var FirContext; n: var Cursor; call: var CallContext) =
+  ## `call` as for `traverseStmt`.
   # Remember where at module level we are, so `buildErr` has somewhere to pin an
   # error that a template expanded into this statement from another file.
   if n.info.isValid: c.p.stmtContext = n.info
@@ -7051,7 +7053,7 @@ proc traverseToplevel(c: var FirContext; n: var Cursor) =
   of StmtsS:
     n.into:
       while n.hasMore:
-        traverseToplevel c, n
+        traverseToplevel c, n, call
   of PragmaxS:
     n.into:
       skip n # pragmas
@@ -7059,7 +7061,7 @@ proc traverseToplevel(c: var FirContext; n: var Cursor) =
       # not a single statement — traverse every child before closing, as the
       # non-toplevel `traverseStmt` already does.
       while n.hasMore:
-        traverseToplevel c, n
+        traverseToplevel c, n, call
   of ProcS, FuncS, IteratorS, ConverterS, MethodS:
     inc c.nestedProcs
     traverseProc c, n, false
@@ -7340,7 +7342,8 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
   block:
     var fin = beginRead(finalBuf)
     c.root = fin
-    traverseToplevel c, fin
+    var call = freshCall()
+    traverseToplevel c, fin, call
     endRead(fin)
 
   c.typeCache.closeScope()

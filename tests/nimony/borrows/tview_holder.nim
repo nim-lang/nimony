@@ -40,12 +40,15 @@ proc main =
   assert v == 2
   assert rd.pos == 2
 
-  var a = [0, 0]
-  var b = Box[MutOpenArray[int]](x: a.toMutOpenArray(0, 1), n: 5)
-  bump b
-  assert b.n == 6
-  assert a[0] == 6
+  block:
+    var a = [0, 0]
+    var b = Box[MutOpenArray[int]](x: a.toMutOpenArray(0, 1), n: 5)
+    bump b
+    assert b.n == 6
+    assert b.x[0] == 6
+    assert a[0] == 6
 
+  var a = [0, 0]
   var t = (10, a.toMutOpenArray(0, 1))
   bumpTup t
   assert t[0] == 11
