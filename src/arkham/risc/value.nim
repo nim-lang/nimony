@@ -3570,8 +3570,7 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
   let countArg = memRowCountArg(ops, op)
   let present = not cursorIsNil(countArg)
   if present and not isConstCount(countArg):
-    # A runtime count: the inline loop a call to the importc'd C function of that
-    # name gets (the `memIntrin` arm of `emitCall`) — the analyser records it as a
+    # A runtime count: the inline loop below — the analyser records it as a
     # call point for that reason.
     g.killAllMirrors()
     var lits = createTokenBuf(4, sharedPool = c.pool, sharedTags = c.tags)
@@ -3872,13 +3871,6 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
       else:
         g.callTarget[fsym] = foreignCallTarget(g.prog, fsym)
     tgt = g.callTarget.getOrQuit(fsym)
-    if tgt.memIntrin.len > 0:
-      g.emitMemIntrin(argCurs, tgt.memIntrin)    # (fused arg emission inside)
-      if not (dest.kind == InReg and not dest.isTemp):
-        dest = regLoc(g.md.intRetReg, ScalarSlot, isTemp = true)
-      elif dest.r != g.md.intRetReg:
-        g.movReg(dest.r, g.md.intRetReg)
-      return
   let hasResult = not retIsVoid(tgt.retType)
   let resSlot = if hasResult: slotOf(g.prog, tgt.retType) else: ScalarSlot
   let resultIsFloat = hasResult and resSlot.kind == AFloat
@@ -3899,8 +3891,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # the prologue it builds is not the one `(popframe)` knows how to walk back.
   var doTail = tail and TailCall in g.md.caps and
                not indirect and not tgt.extern and not tgt.syscall and
-               not tgt.indirect and not resultByRef and
-               tgt.memIntrin.len == 0
+               not tgt.indirect and not resultByRef
   # AAPCS64 passes a composite LARGER than `aggrByRefThreshold` indirectly: the
   # caller allocates the copy in its OWN frame and hands the callee a pointer to
   # it. `(popframe)` gives that frame back before the branch, and the callee's

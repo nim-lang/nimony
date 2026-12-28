@@ -49,7 +49,6 @@ type
     sysNr*: int              ## x86-64 Linux syscall number (when `syscall`)
     sysNrA64*: int           ## AArch64 Linux syscall number (when `syscall`); `-1` if
                              ## the name has no syscall on that arch
-    memIntrin*: string       ## non-empty → a mem* intrinsic (memcpy/…) lowered inline
     retFloat*: bool          ## true → returns a float (in v0)
     retType*: Cursor         ## the proc's return-type cursor (for `getType`)
     sigType*: Cursor         ## the proc's SIGNATURE as a `(proctype …)` — the type of the
@@ -1065,9 +1064,6 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
           # `(instr …)`, which never routes through `callTarget`.
           result.instrTarget[pname] = InstrTarget(op: intrinsic, retType: retType,
                                                   argBits: firstIntParamBits(procStart))
-        elif importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-          # C mem* intrinsic: lowered inline (no libc dependency) — see genMemIntrin.
-          result.callTarget[pname] = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1267,14 +1263,12 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
     while d.hasMore: skip d                    # body
   let sigType = procSigType(declCur)
   # A cross-module call must classify the foreign decl EXACTLY as the owning
-  # module's pass 0 did (see `collect`): an `importc`'d syscall / mem*
-  # intrinsic / bit builtin is lowered inline (or to a `<name>.sys.<mod>` syproc
-  # the foreign module emits), NOT called by its plain `<name>.0.<mod>` symbol —
-  # which would be an unresolved extern. The asm symbol for a foreign syscall is
-  # the foreign module's `<importc>.sys.<that module>` (its suffix is `s.module`).
-  if importcN in ["memcpy", "memmove", "memset", "memcmp"]:
-    result = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-  elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
+  # module's pass 0 did (see `collect`): an `importc`'d syscall is lowered
+  # to a `<name>.sys.<mod>` syproc the foreign module emits, NOT called by
+  # its plain `<name>.0.<mod>` symbol — which would be an unresolved extern.
+  # The asm symbol for a foreign syscall is the foreign module's
+  # `<importc>.sys.<that module>` (its suffix is `s.module`).
+  if p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,
                         syscall: true, sysNr: x64Nr, sysNrA64: a64Nr,

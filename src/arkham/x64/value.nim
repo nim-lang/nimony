@@ -4245,10 +4245,6 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
                        foreignResult: foreignResult)
   else:
     tgt = g.directCallTarget(fsym)
-    if tgt.memIntrin.len > 0:                      # C mem* intrinsic → inline loop
-      g.emitMemIntrin(argCurs, tgt.memIntrin)      # (fused arg emission inside)
-      g.settleResultReg(dest, RAX)
-      return
   let isSyscall = tgt.syscall
   let hasResult = not retIsVoid(tgt.retType)
   let resSlot = if hasResult: slotOf(g.prog, tgt.retType) else: AsmSlot(cls: AInt, size: 8, align: 8)
