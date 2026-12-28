@@ -1,0 +1,8 @@
+tests/nimony/overload/tambiguous_order.nim(17, 2) Error: ambiguous call: 'f'
+proc (x: T, y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(8, 1))
+proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(9, 1))
+proc (x: Box[T], y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(10, 1))
+tests/nimony/overload/tambiguous_order.nim(18, 2) Error: ambiguous call: 'g'
+proc (x: Box[T], y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(12, 1))
+proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(13, 1))
+proc (x: T, y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(14, 1))
