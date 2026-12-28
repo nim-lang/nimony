@@ -771,7 +771,7 @@ const webUnsupported: seq[string] = @[
   #    The web targets have no flags, no register ties and no named machine
   #    instructions, so these cannot lower — and the back end says so by name
   #    rather than emitting something plausible.
-  "a64_vec_instr", "vec128_conv", "err_vec_conv_width", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
+  "a64_vec_instr", "vec128_conv", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
   "err_flag_outside_asm", "err_flag_value", "err_inout_dest", "err_inout_value",
   "err_naked_alone", "err_naked_callee", "err_naked_stack", "err_nonflag_cond",
   "err_unannotated_local", "err_wrong_param_reg",
