@@ -3578,19 +3578,13 @@ proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
       return FirstWins
     elif aInh > bInh:
       return SecondWins
-    # Compare the formals before falling back to the inferred-typevar count:
-    # a concrete formal like `Box[A, B]` is more specific than a constrained
-    # typevar like `T: object`, even though the latter infers fewer typevars.
+    # The number of inferred typevars is deliberately not a criterion: it does
+    # not measure specificity (`Box[A, B]` is more specific than `T: object`)
+    # and as a tie-break after this partial order it produced cycles.
     if a.fn.typ.typeKind in RoutineTypes and b.fn.typ.typeKind in RoutineTypes:
       result = mutualGenericMatch(a, b)
     else:
       result = NobodyWins
-    if result == NobodyWins:
-      let diff = a.inferred.len - b.inferred.len
-      if diff < 0:
-        result = FirstWins
-      elif diff > 0:
-        result = SecondWins
     if result == NobodyWins and a.context != nil and
         StaticOverloadsFeature in a.context.features:
       # Nim 2's preference for the more-constant candidate. Applied last so

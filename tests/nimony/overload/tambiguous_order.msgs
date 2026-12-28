@@ -6,3 +6,7 @@ tests/nimony/overload/tambiguous_order.nim(18, 2) Error: ambiguous call: 'g'
 proc (x: Box[T], y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(12, 1))
 proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(13, 1))
 proc (x: T, y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(14, 1))
+tests/nimony/overload/tambiguous_order.nim(31, 2) Error: ambiguous call: 'h'
+proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(27, 1))
+proc (x: T, y: U, z: Box[V]) (declared in tests/nimony/overload/tambiguous_order.nim(28, 1))
+proc (x: Tri[K,V,W], y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(29, 1))
