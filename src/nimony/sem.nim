@@ -266,6 +266,8 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
   var m = createMatch(addr c)
   let info = arg.n.info
   typematch m, expected, arg
+  if expected.typeKind == VarargsT and not m.bundledVarargs and not inTemplateBody(c):
+    m.err = true # the value of a `varargs` parameter, not a slot for one argument
   if m.err:
     # try converter
     var convMatch = createMatch(addr c)
@@ -1954,8 +1956,9 @@ proc semTypeSym(c: var SemContext; dest: var TokenBuf; s: Sym; info: NifLineInfo
     exprToType c, dest, it.typ, start, context, info
     swap c.phase, phase
 
-proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor)
-proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind)
+proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor; ofProcType = false)
+proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind;
+              ofProcType = false)
 
 type
   WhenMode = enum
@@ -2049,23 +2052,9 @@ proc addImpliedPragma[T: PragmaKind | CallConv](c: var SemContext; dest: var Tok
   ## `pragmasAt`. The enclosing routine tree must still be open: `replace` /
   ## `insert` maintain the open-tag bookkeeping but cannot widen the sealed
   ## jump of an enclosing scope (see `sem.addVarargsParameter`).
-  if dest[pragmasAt].kind == DotToken:
-    var tmp = createTokenBuf(4)
-    tmp.addParLe(PragmasU, info)
-    tmp.addParPair(pk, info)
-    tmp.addParRi(info)
-    dest.replace cursorAt(tmp, 0), pragmasAt
-  else:
-    var pragmaBuf = createTokenBuf(2)
-    pragmaBuf.addParPair(pk, info)
-    var n = cursorAt(dest, pragmasAt)
-    assert n.substructureKind == PragmasU
-    n = sub(n)
-    while n.hasMore: skip n
-    let insertPos = cursorToPosition(dest, n)
-    let before = dest.len
-    dest.insert pragmaBuf, insertPos
-    widenSealed(dest, pragmasAt, dest.len - before)
+  var pragma = createTokenBuf(2)
+  pragma.addParPair(pk, info)
+  addToPragmas dest, pragmasAt, pragma, info
 
 proc hasCallConv(pragmas: Cursor): bool =
   result = false
@@ -2435,6 +2424,7 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
       var n = res.decl
       if s.kind.isLocal or s.kind == EfldY:
         skipToLocalType n
+        if s.kind == ParamY: n = varargsValueType(c, res.decl, n)
         if s.kind in {ParamY, StaticParamY} and c.paramDefaultScope != nil and
             (AllowOverloads notin flags or skipModifierAndOwned(n).typeKind in RoutineTypes) and
             isDeclaredIn(c.paramDefaultScope, s.name):
@@ -4844,6 +4834,7 @@ proc semBracket(c: var SemContext; dest: var TokenBuf, it: var Item; flags: set[
   )
 
   semArrayConstrElem(c, dest, elem, it, ctx)
+  refuseVarargsValue c, dest, elem, typeInsertPos
   if freshElemType:
     # do not save modifier in array type unless it was annotated as such
     # also do not expect it from subsequent elements
@@ -5174,7 +5165,9 @@ proc semTup(c: var SemContext; dest: var TokenBuf, it: var Item) =
         # happens if expected tuple type has less fields than constructor
         doExpected = false
     let elemInfo = elem.n.info
+    let elemStart = dest.len
     semExpr c, dest, elem
+    refuseVarargsValue c, dest, elem, elemStart
     it.n = elem.n
     if freshElemType:
       # do not save modifier in tuple type unless it was annotated as such

@@ -111,7 +111,7 @@ type
     ArrayT = (ord(ArrayTagId), "array")  ## `array` type constructor (element type, index type/range)
     FlexarrayT = (ord(FlexarrayTagId), "flexarray")  ## `flexarray` type constructor
     AptrT = (ord(AptrTagId), "aptr")  ## "pointer to array of" type constructor
-    VarargsT = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: Nimony carries the element type and an optional transformer symbol (e.g. `` `$` ``); Leng keeps only the element type
+    VarargsT = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: the Nimony type, of a template or macro parameter, carries the element type and an optional transformer symbol (e.g. `` `$` ``); the Nimony pragma marks a parameter of another routine, whose type is `openArray[T]`, and carries the transformer symbol; Leng keeps only the element type
 
 func rawTagIsLengType*(raw: TagEnum): bool {.inline.} =
   raw in {ParamsTagId, UnionTagId, ObjectTagId, EnumTagId, ProctypeTagId, ITagId, UTagId, FTagId, CTagId, BoolTagId, VoidTagId, PtrTagId, ArrayTagId, FlexarrayTagId, AptrTagId, VarargsTagId}

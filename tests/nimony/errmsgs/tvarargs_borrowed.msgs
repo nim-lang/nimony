@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tvarargs_borrowed.nim(4, 3) Error: cannot mutate ys; binding created here: tests/nimony/errmsgs/tvarargs_borrowed.nim(3, 28)

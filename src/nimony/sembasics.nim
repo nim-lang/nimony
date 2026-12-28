@@ -692,6 +692,22 @@ proc publish*(c: var SemContext; dest: var TokenBuf; s: SymId; start: int) =
 
 # -------------------------------------------------------------------------------------------------
 
+proc addToPragmas*(dest: var TokenBuf; pragmasAt: int; pragma: var TokenBuf; info: NifLineInfo) =
+  if dest[pragmasAt].kind == DotToken:
+    var tmp = createTokenBuf(4)
+    tmp.buildTree PragmasU, info:
+      tmp.addSubtree cursorAt(pragma, 0)
+    dest.replace cursorAt(tmp, 0), pragmasAt
+  else:
+    var n = cursorAt(dest, pragmasAt)
+    assert n.substructureKind == PragmasU
+    n = sub(n)
+    while n.hasMore: skip n
+    let insertPos = cursorToPosition(dest, n)
+    let before = dest.len
+    dest.insert pragma, insertPos
+    widenSealed(dest, pragmasAt, dest.len - before)
+
 iterator callArgs*(arg: Cursor): Cursor =
   ## The arguments in `arg`, one tree of a matched call: those of a varargs
   ## slot, a `(callargs …)`, or `arg` itself.

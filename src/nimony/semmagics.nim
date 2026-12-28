@@ -493,7 +493,7 @@ proc semIsMainModule*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   it.typ = c.types.boolType
   commonType c, dest, it, beforeExpr, expected
 
-proc inTemplateBody(c: SemContext): bool =
+proc inTemplateBody*(c: SemContext): bool =
   ## Whether a template's own body is being checked, also when the code sits in
   ## a routine that the template declares.
   result = false

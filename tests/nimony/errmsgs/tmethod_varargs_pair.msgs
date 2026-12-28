@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tmethod_varargs_pair.nim(10, 1) Error: redefinition of method 'm' for ref C.Obj not nil
+tests/nimony/errmsgs/tmethod_varargs_pair.nim(12, 1) Error: redefinition of method 'n' for ref C.Obj not nil

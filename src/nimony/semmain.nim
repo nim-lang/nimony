@@ -656,7 +656,7 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
   if not c.hasPendingPlugins:
     instantiateRequests c, dest
     keyInstanceMethods c
-    checkOverrideEffects c, dest
+    checkOverrides c, dest
     checkForwardDeclsImplemented c, dest
     checkDestroysHaveWasMoved c, dest
   dest.addParRi()

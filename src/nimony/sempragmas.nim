@@ -502,7 +502,15 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       buildErr c, dest, n.info, "pragma only allowed on local variables or object fields"
       toPragmaArgs()
   of VarargsP:
-    if kind == IteratorY:
+    if kind == ParamY and n.isTagLit:
+      # a checked `varargs[T, conv]` parameter, see `lowerVarargsParam`
+      dest.takeInto n:
+        if n.hasMore: # a qualified `conv` is resolved in the body phase only
+          var conv = Item(n: n, typ: c.types.autoType)
+          c.semExprCB(c, dest, conv, {KeepMagics, AllowOverloads})
+          n = conv.n
+      return
+    elif kind in {IteratorY, ParamY}:
       buildErr c, dest, n.info, "`varargs` pragma is only allowed on procs, proc types and templates"
     else:
       crucial.hasVarargs = n.info

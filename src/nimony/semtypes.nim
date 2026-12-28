@@ -1301,18 +1301,12 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       dest.takeInto n:
         if n.hasMore:
           semLocalTypeImpl c, dest, n, InLocalDecl
-          if n.hasMore and n.kind != StrLit:
+          if n.hasMore:
             # optional converter
             var it = Item(n: n, typ: c.types.autoType)
             semExpr c, dest, it, {KeepMagics, AllowOverloads}
             # XXX Check the expression is a symchoice or a sym
             n = it.n
-          if n.isStringLit:
-            # openArray mangle hint from `compatAnnotateVarargsParam`. Re-emit
-            # verbatim so the published signature keeps it; hexer reads the
-            # hint and resolves the openArray instance Sym at codegen time.
-            dest.addSubtree n
-            inc n
     of ObjectT:
       if tryTypeClass(c, dest, n):
         discard
@@ -1397,7 +1391,7 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         for _ in 0..3: skip n # name, export marker, pattern, generics
       let beforeParams = dest.len
       c.openScope()
-      semParams c, dest, n
+      semParams c, dest, n, ofProcType = true
       semLocalTypeImpl c, dest, n, InReturnTypeDecl
       var crucial = default CrucialPragma
       let beforePragmas = dest.len

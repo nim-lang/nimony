@@ -1,0 +1,15 @@
+tests/nimony/errmsgs/tvarargs_forwarded.nim(6, 45) Error: ambiguous call: 'pick'
+func (x: openArray[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(3, 1))
+func (x: varargs[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(4, 1))
+tests/nimony/errmsgs/tvarargs_forwarded.nim(8, 7) Error: ambiguous call: 'pick'
+func (x: openArray[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(3, 1))
+func (x: varargs[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(4, 1))
+tests/nimony/errmsgs/tvarargs_forwarded.nim(10, 30) Error: ambiguous call: 'pick'
+func (x: openArray[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(3, 1))
+func (x: varargs[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(4, 1))
+tests/nimony/errmsgs/tvarargs_forwarded.nim(13, 46) Error: ambiguous call: 'pick'
+func (x: openArray[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(3, 1))
+func (x: varargs[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(4, 1))
+tests/nimony/errmsgs/tvarargs_forwarded.nim(16, 53) Error: ambiguous call: 'pick'
+func (x: openArray[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(3, 1))
+func (x: varargs[int64]): string (declared in tests/nimony/errmsgs/tvarargs_forwarded.nim(4, 1))

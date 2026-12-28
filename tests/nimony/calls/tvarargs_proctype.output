@@ -1,0 +1,3 @@
+openArray varargs varargs
+varargs 2, openArray 3
+false

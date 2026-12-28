@@ -1004,23 +1004,11 @@ proc conceptConvertedType*(c: var SemContext; f: Cursor; argN, argTyp: Cursor): 
     if tryConverterMatch(c, convMatch, f, CallArg(n: argN, typ: argTyp)):
       result = convMatch.returnType
 
-func varargsHasConverter(t: Cursor): bool =
-  var t = t
-  assert t.typeKind == VarargsT
-  inc t
-  skip t
-  # Trailing StrLit is the openArray mangle hint planted by
-  # `semcompat.compatRewriteParam`, not a converter.
-  result = t.hasMore and t.kind != StrLit
-
-proc tryVarargsConverter(c: var SemContext; convMatch: var Match; f: TypeCursor, arg: CallArg): bool =
+proc tryVarargsConverter(c: var SemContext; convMatch: var Match; param: Local, arg: CallArg): bool =
   result = false
-  var baseType = f
-  assert baseType.typeKind == VarargsT
-  inc baseType
-  var conv = baseType
-  skip conv
-  assert conv.hasMore
+  let conv = varargsConv(param)
+  if not conv.hasMore: return
+  let baseType = varargsElem(param)
 
   var callBuf = createTokenBuf(16)
   callBuf.addParLe(HcallX, arg.n.info)
@@ -1253,8 +1241,9 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       var slotEnd = -1
       while param.hasMore:
         if ai >= cs.args.len: break
-        let f = asLocal(param).typ
-        let isVarargs = f.typeKind == VarargsT
+        let formal = asLocal(param)
+        let f = formal.typ
+        let isVarargs = isVarargsParam(formal)
         if not isVarargs:
           skip param
         elif slotStart < 0:
@@ -1268,13 +1257,12 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
         if isVarargs:
           # Converters do not apply to a `varargs` slot's arguments: only the
           # slot's own `varargs[T, conv]` conversion does.
-          if varargsHasConverter(f) and tryVarargsConverter(c, convMatch, f, arg):
+          if tryVarargsConverter(c, convMatch, formal, arg):
             inc converted
             # match already built call, just use it
             let bufPos = newArgBufs.len
             newArgBufs.add ensureMove(convMatch.args)
-            var baseType = f
-            inc baseType
+            var baseType = varargsElem(formal)
             if convMatch.genericConverter:
               # can just instantiate here
               baseType = instantiateType(c, baseType, convMatch.inferred)

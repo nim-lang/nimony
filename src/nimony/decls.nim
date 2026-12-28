@@ -413,3 +413,25 @@ func asForStmt*(c: Cursor): ForStmt =
     result.vars = c
     skip c
     result.body = c
+
+proc varargsPragma*(param: Local): Cursor =
+  ## The `(varargs conv?)` of a parameter declared `varargs[T, conv]`, whose
+  ## type is `openArray[T]`, or nil.
+  if param.pragmas.substructureKind == PragmasU:
+    var p = sub(param.pragmas)
+    while p.hasMore:
+      if p.pragmaKind == VarargsP: return p
+      skip p
+  result = default(Cursor)
+
+proc varargsConv*(param: Local): Cursor =
+  ## The `conv` of a varargs parameter; at its end without one.
+  let pragma = varargsPragma(param)
+  if cursorIsNil(pragma):
+    result = sub(param.typ)
+    if result.hasMore: skip result
+  else:
+    result = sub(pragma)
+
+proc isVarargsParam*(param: Local): bool =
+  param.typ.typeKind == VarargsT or not cursorIsNil(varargsPragma(param))

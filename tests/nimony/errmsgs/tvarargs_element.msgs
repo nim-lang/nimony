@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/tvarargs_element.nim(3, 51) Error: type mismatch: got: int64 but wanted: openArray[int64]
+tests/nimony/errmsgs/tvarargs_element.nim(4, 63) Error: type mismatch: got: int64 but wanted: varargs[int64]

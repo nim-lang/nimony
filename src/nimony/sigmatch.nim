@@ -1105,7 +1105,7 @@ proc conceptCandidateMatchesConverted(m: var Match; candSym: SymId; candDecl: Cu
     var i = 0
     # surplus arguments and `varargs` are beyond what a conversion can fix
     while viable and i < args.len:
-      if p.hasMore and asLocal(p).typ.typeKind != VarargsT:
+      if p.hasMore and not isVarargsParam(asLocal(p)):
         let f = asLocal(p).typ
         skip p
         var direct = createMatch(m.context)
@@ -1772,6 +1772,8 @@ proc procTypeMatch(m: var Match; f, a: var Cursor) =
       var aParam = takeLocal(a, SkipFinalParRi)
       assert isParamLike(fParam.kind)
       assert isParamLike(aParam.kind)
+      if isVarargsParam(fParam) != isVarargsParam(aParam):
+        m.error FormalParamsMismatch, fParam.typ, aParam.typ
       linearMatch m, fParam.typ, aParam.typ
     if not f.hasMore:
       if not a.hasMore:
@@ -2505,14 +2507,11 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
   ## `singleArgImpl`, never directly back here.
   var fElem = default(Cursor)
   if arg.typ.typeKind == VarargsT and isSomeOpenArrayType(f, fElem):
-    # a forwarded `varargs[U]` parameter is an `openArray[U]`, whether the
-    # formal is spelled `(invoke openArray T)` or is an instance symbol
+    # a `varargs[U]` parameter used as a value is an `openArray[U]`
     var aElem = arg.typ
     aElem = sub(aElem) # bounded: nothing remains at a bare `(varargs)`
     if aElem.hasMore:
       linearMatch m, fElem, aElem
-      # as in `varargsMatch`: an overload taking the slot as `varargs` wins
-      inc m.convertedArgs
     else:
       m.error InvalidMatch, f, arg.typ
     skip f
@@ -2972,7 +2971,13 @@ func slotIsEmpty(m: Match): bool {.inline.} =
 
 func hasVarargsSlot*(m: Match): bool {.inline.} = m.firstVarargPosition >= 0
 
-proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
+proc slotError(m: var Match; elem: Cursor; arg: CallArg) =
+  var expected = createTokenBuf(8)
+  expected.buildTree VarargsT, arg.n.info:
+    if elem.hasMore: expected.addSubtree elem
+  m.error(InvalidMatch, typeToCursor(m.context[], expected, 0), arg.typ)
+
+proc varargsMatch(m: var Match; elem: Cursor; arg: CallArg) =
   # `(varargs T [conv])` — match each call-site arg against the element
   # type T. `sigmatchLoop` keeps `f` parked on the varargs param across
   # successive args, so this proc is reached once per varargs arg.
@@ -2988,10 +2993,8 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   # converter-retry path in `resolveOverloads` — it kicks in only when
   # the direct element match below has set `m.err`
   if m.bundledVarargs:
-    m.error(InvalidMatch, f, arg.typ)
+    slotError(m, elem, arg)
     return
-  var elem = f
-  elem = sub(elem) # bounded: nothing remains at a bare `(varargs)`
   if not elem.hasMore or elem.typeKind in {UntypedT, TypedT}:
     m.useArg arg, elem
   else:
@@ -2999,7 +3002,7 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
     var aElem = default(Cursor)
     var wholeSlot = isSomeOpenArrayType(argTyp, aElem)
     if argTyp.typeKind == VarargsT:
-      # a forwarded `varargs[T']` parameter is an `openArray[T']`
+      # a `varargs[T']` parameter, passed on
       aElem = argTyp
       inc aElem
       wholeSlot = aElem.kind != ParRi
@@ -3012,7 +3015,7 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       linearMatch m, fElem, aElem
       if not m.err:
         if not slotIsEmpty(m):
-          m.error(InvalidMatch, f, arg.typ)
+          slotError(m, elem, arg)
           return
         m.bundledVarargs = true
         if argTyp.typeKind != VarargsT:
@@ -3033,7 +3036,7 @@ proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
       let argsSave = m.args.len
       linearMatch m, fElem, aElem
       if not m.err:
-        m.error(InvalidMatch, f, arg.typ)
+        slotError(m, elem, arg)
         return
       m.args.shrink argsSave
       m.err = false
@@ -3094,7 +3097,7 @@ proc singleArg(m: var Match; f: var Cursor; arg: CallArg) =
     # sem's diagnostics where the user's own tree belongs. `varargsMatch`
     # re-dispatches on the element type, which brings the `auto` handling
     # below back for every element type that is not `untyped`/`typed`.
-    varargsMatch(m, f, arg)
+    varargsMatch(m, sub(f), arg)
   elif arg.typ.typeKind == AutoT:
     if isEmptyContainer(arg.n):
       matchEmptyContainer(m, f, arg)
@@ -3190,14 +3193,15 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
     var ftyp = param.typ
     # This is subtle but only this order of `i >= args.len` checks
     # is correct for all cases (varargs/too few args/too many args)
-    if ftyp.tagEnum != VarargsTagId:
+    let isSlot = isVarargsParam(param)
+    if not isSlot:
       if i >= args.len: break
       skip f
     else:
       if slotEnd < 0:
         if slotSeen:
           # a second varargs parameter: no call fills two slots
-          m.error(InvalidMatch, ftyp, if i < args.len: args[i].typ else: ftyp)
+          slotError(m, varargsElem(param), if i < args.len: args[i] else: CallArg(n: emptyNode(m.context[]), typ: ftyp))
           break
         slotSeen = true
         slotEnd = varargsSlotEnd(f, i, args.len)
@@ -3220,7 +3224,8 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
     else:
       m.argInfo = args[i].n.info
       m.slotLastArg = i == slotEnd - 1
-      singleArg m, ftyp, args[i]
+      if isSlot: varargsMatch m, varargsElem(param), args[i]
+      else: singleArg m, ftyp, args[i]
       if m.err: break
       if param.kind == StaticParamY:
         # matching used the plain element type; the static-ness is only the
@@ -3616,7 +3621,7 @@ proc buildParamsInfo(params: Cursor): ParamsInfo =
   while f.hasMore:
     assert isParamLike(f.symKind)
     var param = takeLocal(f, SkipFinalParRi)
-    let isVarargs = param.typ.tagEnum == VarargsTagId
+    let isVarargs = isVarargsParam(param)
     result.isVarargs.add isVarargs
     let name = getIdent(param.name)
     result.names[name] = result.len

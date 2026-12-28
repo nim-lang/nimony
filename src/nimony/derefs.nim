@@ -239,10 +239,7 @@ proc typeForNil*(typ: Cursor): Cursor =
   result = default(Cursor)
   if cursorIsNil(typ) or typ.kind in {DotToken, UnknownToken, EofToken}:
     return
-  var t = skipModifier(typ)
-  if t.typeKind == VarargsT:
-    t = t.childCursor
-    if not t.hasMore: return
+  let t = skipModifier(typ)
   if resolvedTypeKind(t) in NilableTypes:
     result = t
 

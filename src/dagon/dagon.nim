@@ -167,9 +167,10 @@ proc emitPrim(b: var HtmlBuilder; name: string) =
   emitClass(b, "prim"):
     emitText(b, name)
 
-proc typeExprSrcGen(n: var Cursor): SrcGen =
-  typeToSrcGen(n, {renderNoComments, renderDocComments,
-                   renderExpandUsing, renderNoPostfix, renderSyms})
+const TypeExprFlags = {renderNoComments, renderDocComments,
+                       renderExpandUsing, renderNoPostfix, renderSyms}
+
+proc typeExprSrcGen(n: var Cursor): SrcGen = typeToSrcGen(n, TypeExprFlags)
 
 proc isMultiline(g: SrcGen): bool =
   '\n' in g.buf
@@ -333,8 +334,7 @@ proc renderRoutine(b: var HtmlBuilder; idx: var seq[DocIdxEntry];
           let local = asLocal(p)
           emitText(b, basename(local.name.symId))
           emitOp(b, ": ")
-          var typ = local.typ
-          renderTypeExpr(b, ctx,typ)
+          emitSrcGen b, ctx, paramTypeToSrcGen(local, TypeExprFlags)
           skip p
       emitOp(b, ")")
       var rt = r.retType

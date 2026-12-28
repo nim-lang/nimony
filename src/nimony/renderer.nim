@@ -7,7 +7,7 @@
 import ".." / lib / [bitabs, nifpools, filelinecache, symparser]
 import ".." / finalir / finalir_model
 
-import nimony_model, decls, programs
+import nimony_model, decls, programs, staticmatches
 
 
 import std/[strutils, assertions, formatfloat]
@@ -553,6 +553,29 @@ proc takeTypeVars(g: var SrcGen, n: var Cursor) =
   else:
     skip n
 
+proc gparamType(g: var SrcGen; param: Local; typ: var Cursor; c: Context) =
+  let slot = varargsPragma(param)
+  if param.kind == StaticParamY:
+    put(g, tkSymbol, "static")
+    put(g, tkBracketLe, "[")
+    gtype(g, typ, c)
+    put(g, tkBracketRi, "]")
+  elif not cursorIsNil(slot):
+    # nimsem's `openArray[T]` with `(varargs conv?)`, as it was written
+    put(g, tkSymbol, "varargs")
+    put(g, tkBracketLe, "[")
+    var elem = staticOpenArrayElemType(typ)
+    gtype(g, elem, c)
+    var conv = sub(slot)
+    if conv.hasMore:
+      put(g, tkComma, ",")
+      put(g, tkSpaces, Space)
+      gsub(g, conv, c)
+    put(g, tkBracketRi, "]")
+    skip typ
+  else:
+    gtype(g, typ, c)
+
 proc gproc(g: var SrcGen, n: var Cursor) =
   var c: Context = initContext()
 
@@ -584,13 +607,7 @@ proc gproc(g: var SrcGen, n: var Cursor) =
         putWithSpace(g, tkColon, ":")
 
         var typ = param.typ
-        if param.kind == StaticParamY:
-          put(g, tkSymbol, "static")
-          put(g, tkBracketLe, "[")
-          gtype(g, typ, emptyContext)
-          put(g, tkBracketRi, "]")
-        else:
-          gtype(g, typ, emptyContext)
+        gparamType(g, param, typ, emptyContext)
 
   put(g, tkParRi, ")")
 
@@ -1102,13 +1119,7 @@ proc gtype(g: var SrcGen, n: var Cursor, c: Context) =
 
               if not typ.isDotToken:
                 putWithSpace(g, tkColon, ":")
-                if decl.kind == StaticParamY:
-                  put(g, tkSymbol, "static")
-                  put(g, tkBracketLe, "[")
-                  gtype(g, typ, c)
-                  put(g, tkBracketRi, "]")
-                else:
-                  gtype(g, typ, c)
+                gparamType(g, decl, typ, c)
 
               if not value.isDotToken:
                 put(g, tkSpaces, Space)
@@ -2198,3 +2209,10 @@ proc typeToSrcGen*(n: Cursor; renderFlags: RenderFlags = {}): SrcGen =
   gtype(result, n, c)
   if result.buf.len == 0:
     result.buf = toString(n, false)
+
+proc paramTypeToSrcGen*(param: Local; renderFlags: RenderFlags): SrcGen =
+  ## The type of a parameter as it was written, see `gparamType`.
+  result = initSrcGen(renderFlags)
+  var typ = param.typ
+  let c = initContext()
+  gparamType(result, param, typ, c)

@@ -67,10 +67,13 @@ assert forwardToOpenArray(1, 2) == 2
 
 func pick(x: openArray[int]): string = "oa"
 func pick(x: varargs[int]): string = "va"
-func forwardPick(xs: varargs[int]): string = pick(xs)
+func pickView(xs: openArray[int]): string = pick(xs)
+func pickSlice(xs: varargs[int]): string = pick(xs.toOpenArray(0, xs.len - 1))
 
-# the `varargs` overload still takes a forwarded `varargs` parameter
-assert forwardPick(1, 2) == "va"
+# `errmsgs/tvarargs_forwarded.nim` has the parameter itself, which is ambiguous
+assert pick(1, 2) == "va"
+assert pickView([1, 2].toOpenArray(0, 1)) == "oa"
+assert pickSlice(1, 2) == "oa"
 
 type Named = object
   name: string

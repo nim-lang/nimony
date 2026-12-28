@@ -555,7 +555,8 @@ proc hasStaticInit(n: Cursor): bool =
   else:
     result = false
 
-proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind) =
+proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKind;
+              ofProcType = false) =
   var kind = kind
   if kind == TypevarY:
     # `N: static[int]` declares a *value* generic parameter. Detect the
@@ -683,6 +684,7 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
           it.typ = typeToCursor(c, errBuf, 0)
         else:
           semLocalValue c, dest, it, crucial, kind # 4
+          refuseVarargsValue c, dest, it, beforeType
         n = it.n
         let typ = skipModifier(it.typ)
         if classifyType(c, typ) == VoidT:
@@ -748,7 +750,8 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
           if kind != PatternvarY and typ.typeKind != ErrT:
             patchType c, dest, it.typ, beforeType
       if kind == ParamY:
-        compatAnnotateVarargsParam c, dest, beforeType
+        if ofProcType or c.routine.kind notin {MacroY, TemplateY}:
+          lowerVarargsParam c, dest, beforePragmas, beforeType
       if routineGlobal and c.routine.kind notin {TemplateY, MacroY}:
         # a template's parameters are substituted at its expansion
         checkRoutineGlobalInit c, dest, beforeType
@@ -1077,9 +1080,9 @@ proc semGenericParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   else:
     buildErr c, dest, n.info, "expected '.' or 'typevars'"
 
-proc semParam(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+proc semParam(c: var SemContext; dest: var TokenBuf; n: var Cursor; ofProcType: bool) =
   if n.substructureKind == ParamU:
-    semLocal c, dest, n, ParamY
+    semLocal c, dest, n, ParamY, ofProcType
   elif n.substructureKind == StaticParamU:
     # re-semming an already desugared constant parameter
     semLocal c, dest, n, StaticParamY
@@ -1087,13 +1090,13 @@ proc semParam(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     buildErr c, dest, n.info, "expected 'param'"
     skip n
 
-proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
+proc semParams(c: var SemContext; dest: var TokenBuf; n: var Cursor; ofProcType = false) =
   if n.isDotToken:
     takeTree dest, n
   elif n.substructureKind == ParamsU:
     takeInto dest, n:
       while n.hasMore:
-        semParam c, dest, n
+        semParam c, dest, n, ofProcType
   else:
     buildErr c, dest, n.info, "expected '.' or 'params'"
     skip n
@@ -1358,29 +1361,45 @@ proc overriddenMethod(c: SemContext; root: SymId; signature: StrId): SymId =
       for m in c.classes.getOrQuit(inh).methods:
         if m.signature == signature: return m.fn
 
-proc checkOverrideEffects*(c: var SemContext; dest: var TokenBuf) =
+proc sameVarargs(a, b: Cursor): bool =
+  ## Do two methods with the same signature agree on which parameters are
+  ## `varargs`? The signature has the type, an `openArray` in either case.
+  result = true
+  var a = sub(a)
+  var b = sub(b)
+  while result and a.hasMore and b.hasMore:
+    result = isVarargsParam(takeLocal(a, SkipFinalParRi)) ==
+             isVarargsParam(takeLocal(b, SkipFinalParRi))
+
+proc checkOverrides*(c: var SemContext; dest: var TokenBuf) =
   ## A call is judged by the method it resolves to statically, so an override
-  ## may have fewer side effects than the method it overrides, never more.
+  ## may have fewer side effects than the method it overrides, never more, and
+  ## its `varargs` parameters are the same.
   ## Asked once the methods of every generic instance are known: the method an
   ## override of a generic one overrides is the instance. An instance is
   ## reported as the generic method, once: its own position is a call's.
-  var bad: seq[SymId] = @[]
+  var bad: seq[(SymId, string)] = @[]
   for cls, entry in c.classes:
     for m in entry.methods:
       if pool.symModule(m.fn) == c.thisModuleSuffix:
         let fn = tryLoadSym(m.fn)
         let overridden = overriddenMethod(c, cls, m.signature)
-        if fn.status == LacksNothing and overridden != NoSymId and
-            whichEffect(MethodS, asRoutine(fn.decl).pragmas) == HasSideEffect:
-          let base = tryLoadSym(overridden)
-          if base.status == LacksNothing and
-              whichEffect(base.decl.stmtKind, asRoutine(base.decl).pragmas) == HasNoSideEffect:
-            let typevars = asRoutine(fn.decl).typevars
-            let written = if typevars.typeKind == InvokeT: typevars.childCursor.symId else: m.fn
-            if written notin bad: bad.add written
-  for fn in bad:
-    buildErr c, dest, tryLoadSym(fn).decl.info, "'" & pool.symBasename(fn) &
-      "' overrides a `noSideEffect` method and must be `noSideEffect` too"
+        if fn.status != LacksNothing or overridden == NoSymId: continue
+        let base = tryLoadSym(overridden)
+        if base.status == LacksNothing:
+          let decl = asRoutine(fn.decl)
+          let baseDecl = asRoutine(base.decl)
+          let written = if decl.typevars.typeKind == InvokeT: decl.typevars.childCursor.symId else: m.fn
+          var problems: seq[string] = @[]
+          if whichEffect(MethodS, decl.pragmas) == HasSideEffect and
+              whichEffect(base.decl.stmtKind, baseDecl.pragmas) == HasNoSideEffect:
+            problems.add "' overrides a `noSideEffect` method and must be `noSideEffect` too"
+          if not sameVarargs(decl.params, baseDecl.params):
+            problems.add "' and the method it overrides must have the same `varargs` parameters"
+          for problem in problems:
+            if (written, problem) notin bad: bad.add (written, problem)
+  for (fn, problem) in bad:
+    buildErr c, dest, tryLoadSym(fn).decl.info, "'" & pool.symBasename(fn) & problem
 
 proc attachMethod(c: var SemContext; dest: var TokenBuf; symId: SymId;
                   beforeParams, beforeGenericParams: int): string =
@@ -1434,6 +1453,11 @@ proc attachMethod(c: var SemContext; dest: var TokenBuf; symId: SymId;
     # Also add to c.classes for vtable generation
     let methodEntry = MethodIndexEntry(fn: symToRegister, signature: signature)
     if c.classes.hasKey(root):
+      for m in c.classes.getOrQuit(root).methods:
+        if m.signature == signature and m.fn != symToRegister:
+          # `varargs[T]` and `openArray[T]` are one type here, whatever the
+          # conversion: the two would share a vtable slot
+          return "redefinition of method '" & pool.symBasename(symId) & "' for " & typeToString(params)
       c.classes.getOrQuit(root).methods.add methodEntry
     else:
       c.classes[root] = ClassEntry(methods: @[methodEntry])

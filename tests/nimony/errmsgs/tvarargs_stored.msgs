@@ -1,0 +1,11 @@
+tests/nimony/errmsgs/tvarargs_stored.nim(4, 12) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(7, 12) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(10, 12) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(12, 40) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(13, 48) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(14, 40) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(16, 12) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(19, 16) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(24, 51) Trace: instantiation from here
+tests/nimony/errmsgs/tvarargs_stored.nim(24, 52) Error: a variable, tuple or array cannot get its type from a `varargs` parameter
+tests/nimony/errmsgs/tvarargs_stored.nim(25, 47) Error: a variable, tuple or array cannot get its type from a `varargs` parameter

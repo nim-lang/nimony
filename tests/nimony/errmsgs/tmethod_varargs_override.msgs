@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tmethod_varargs_override.nim(10, 1) Error: 'm' and the method it overrides must have the same `varargs` parameters
+tests/nimony/errmsgs/tmethod_varargs_override.nim(12, 1) Error: 'n' and the method it overrides must have the same `varargs` parameters
+tests/nimony/errmsgs/tmethod_varargs_override.nim(14, 1) Error: 'g' and the method it overrides must have the same `varargs` parameters

@@ -235,7 +235,7 @@ type
     VoidT = (ord(VoidTagId), "void")  ## `void` return type
     PtrT = (ord(PtrTagId), "ptr")  ## `ptr` type contructor; the `(unchecked)` pragma relaxes nil checking on deref
     ArrayT = (ord(ArrayTagId), "array")  ## `array` type constructor (element type, index type/range)
-    VarargsT = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: Nimony carries the element type and an optional transformer symbol (e.g. `` `$` ``); Leng keeps only the element type
+    VarargsT = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: the Nimony type, of a template or macro parameter, carries the element type and an optional transformer symbol (e.g. `` `$` ``); the Nimony pragma marks a parameter of another routine, whose type is `openArray[T]`, and carries the transformer symbol; Leng keeps only the element type
     StaticT = (ord(StaticTagId), "static")  ## `static` type or annotation; as an expression, `static(expr)` evaluates `expr` at compile time
     TupleT = (ord(TupleTagId), "tuple")  ## `tuple` type
     ClosureTupleT = (ord(ClosureTupleTagId), "closureTuple")  ## internal lifted-closure tuple type: `(closureTuple <proctype> (ref RootObj))`. Structurally a two-element tuple — a function pointer plus its environment — but tagged distinctly so lambda lifting and the coroutine transform can recognize an *already lifted* closure/iterator value by its tag instead of by probing a plain `(tuple ...)`. Produced by `hexer`'s `lambdalifting`/`coro_transform`/`cps` only; `lengcgen` lowers it to an ordinary Leng `(tuple ...)`
@@ -318,7 +318,7 @@ type
     InlineP = (ord(InlineTagId), "inline")  ## `inline` proc annotation
     NoinlineP = (ord(NoinlineTagId), "noinline")  ## `noinline` proc annotation
     ClosureP = (ord(ClosureTagId), "closure")  ## `closure` proc annotation; not a calling convention anymore, simply annotates a proc as a closure
-    VarargsP = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: Nimony carries the element type and an optional transformer symbol (e.g. `` `$` ``); Leng keeps only the element type
+    VarargsP = (ord(VarargsTagId), "varargs")  ## `varargs` type/proc annotation: the Nimony type, of a template or macro parameter, carries the element type and an optional transformer symbol (e.g. `` `$` ``); the Nimony pragma marks a parameter of another routine, whose type is `openArray[T]`, and carries the transformer symbol; Leng keeps only the element type
     SelectanyP = (ord(SelectanyTagId), "selectany")
     AlignP = (ord(AlignTagId), "align")
     BitsP = (ord(BitsTagId), "bits")

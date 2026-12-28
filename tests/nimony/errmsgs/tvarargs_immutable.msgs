@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tvarargs_immutable.nim(6, 12) Error: cannot pass c to var/out T parameter

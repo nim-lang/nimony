@@ -665,30 +665,8 @@ proc trType(c: var EContext; dest: var TokenBuf; n: var Cursor; flags: set[TypeF
     of IntT, UIntT, FloatT, CharT, BoolT, AutoT, SymkindT:
       takeTree dest, n
     of VarargsT:
-      # `(varargs T conv? "openArray.0.I<key>.<mod>")` — Nim 2 typed
-      # varargs. The trailing string literal is a mangle hint planted by
-      # `semcompat.compatRewriteParam` naming the openArray instance Sym
-      # for T. Emit that Sym directly so NIFC sees an openArray-shaped
-      # value in the param's type slot; sem instantiates the instance,
-      # so the hint resolves to a real decl in `.s.nif`.
-      #
-      # Bare `(varargs)` — `{.varargs.}` proc pragma form on C importc
-      # procs — passes through unchanged so NIFC's `...` ellipsis fires.
-      let info = n.info
-      var probe = n
-      probe = sub(probe)  # throwaway copy; bounds the walk under vpr
-      var hint = default(Cursor)
-      while probe.hasMore:
-        if probe.isStringLit:
-          hint = probe
-          break
-        skip probe
-      if cursorIsNil(hint):
-        takeTree dest, n
-      else:
-        let hintSym = pool.symId(pool.strings[hint.strId])
-        dest.addSymUse(hintSym, info)
-        skip n
+      # C's `...`
+      takeTree dest, n
     of MutT, LentT:
       let ptrPos = dest.len
       dest.addParLe(pointerTag(n), n.info)

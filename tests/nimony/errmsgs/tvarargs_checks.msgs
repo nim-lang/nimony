@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tvarargs_checks.nim(11, 43) Error: cannot prove expression is not nil: r [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tvarargs_checks.nim(16, 13) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tvarargs_checks.nim(23, 14) Error: cannot prove contract: 0 <= idx and idx < x.len [pass --verbose for the Final IR]

@@ -164,6 +164,11 @@ proc staticOpenArrayElemType*(t: Cursor): Cursor =
     if t.hasMore:
       result = t
 
+proc varargsElem*(param: Local): Cursor =
+  ## The element type of a varargs parameter; at its end for a bare `(varargs)`.
+  if param.typ.typeKind == VarargsT: result = sub(param.typ)
+  else: result = staticOpenArrayElemType(param.typ)
+
 proc staticValueTypeMatches*(elemType, valueType: Cursor): bool =
   ## Whether a static value of type `valueType` may bind a value parameter whose
   ## declared element type is `elemType`, including `static[openArray[T]]`/
