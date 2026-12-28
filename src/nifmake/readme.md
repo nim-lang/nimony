@@ -135,7 +135,7 @@ After the indexes a suffix can be written: `(input 0 -1 ".nim")` produces `<inpu
 
 `(args)` stands for all arguments that are passed to the command via `(args)`. These are separated by spaces.
 
-`(argsext)` is the file extension that the tool supports so that additional command line arguments can be provided to the tool as long as the `--base` command line option of `nifmake` is used. `(argsext)` defaults to `.args` but for linkers is typically set to `.linker.args`.
+`(argsext)` is the file extension that the tool supports so that additional command line arguments can be provided to the tool as long as the `--base` command line option of `nifmake` is used. `(argsext)` defaults to `.args` but for linkers is typically set to `.linker.args`. Such a file is line-based NIF; its lines have the form `args "-flag" ...`.
 
 
 ## Build File Format
