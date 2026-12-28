@@ -82,14 +82,16 @@ proc raiseIndexError3[T: HasWriteErr](i, a, b: T) {.noinline.} =
   writeErr "\n"
   die 1'i32
 
-proc raiseViewIndexError(first, last, len: int) {.noinline, noreturn.} =
-  ## `toOpenArray(x, first, last)` left `0 ..< len`.
+proc raiseViewIndexError(first, last, a, b: int) {.noinline, noreturn.} =
+  ## `toOpenArray(x, first, last)` left `a .. b`.
   writeErr "index out of bounds: "
   writeErr int64(first)
   writeErr ".."
   writeErr int64(last)
-  writeErr " notin 0.."
-  writeErr int64(len - 1)
+  writeErr " notin "
+  writeErr int64(a)
+  writeErr ".."
+  writeErr int64(b)
   writeErr "\n"
   die 1'i32
 

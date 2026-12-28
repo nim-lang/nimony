@@ -349,6 +349,21 @@ block: # pow
   assert pow(-Inf.float32, -2.0'f32) == 0.0'f32
   assert pow(-2.0'f32, 0.5'f32).isNaN
 
+  block: # issue #3681: x just below 1 and |y| just above 2^27
+    let y = cast[float32](0xCD000001'u32)   # -(2^27 + 16)
+    # (x, pow(x, y), pow(x, -y)) as bits
+    const cases = [
+      (0x3F7FFFF3'u32, 0x7F800000'u32, 0x00000000'u32),
+      (0x3F7FFFF4'u32, 0x7F800000'u32, 0x000005A9'u32),
+      (0x3F7FFFF5'u32, 0x7EF88538'u32, 0x0041ED1A'u32),
+      (0x3F7FFFF6'u32, 0x792ABD43'u32, 0x05BFEB17'u32),
+      (0x3F7FFFF7'u32, 0x736A9A99'u32, 0x0B8BAC79'u32)]
+    for c in cases:
+      let x = cast[float32](c[0])
+      # within 1 ulp
+      assert abs(int64(cast[uint32](pow(x, y))) - int64(c[1])) <= 1
+      assert abs(int64(cast[uint32](pow(x, -y))) - int64(c[2])) <= 1
+
   # C99 power special cases, including sign preservation for odd powers.
   assert pow(-1.0, Inf) == 1.0
   assert pow(-1.0, -Inf) == 1.0
