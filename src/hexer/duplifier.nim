@@ -468,30 +468,6 @@ func isSimpleExpression(n: var Cursor): bool =
 proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
             isFirstAsgn: bool)
 
-proc trReturn(c: var Context; n: var Cursor) =
-  let retVal = n.childCursor
-  var exp = retVal
-  if isResultUsage(c, retVal) or retVal.kind == DotToken:
-    takeTree c.dest, n
-  elif c.resultSym == NoSymId or
-      (c.resultSym in c.unassigned and isSimpleExpression(exp)):
-    # no old `result` to destroy:
-    copyInto(c.dest, n):
-      tr c, n, WantOwner
-  else:
-    # `return expr` is `result = expr; return result` (language.md):
-    let info = n.info
-    var res = createTokenBuf(1)
-    res.addSymUse(c.resultSym, info)
-    let le = beginRead(res)
-    n.into:
-      c.dest.addParLe StmtsS, info
-      trAsgn c, le, n, info, isFirstAsgn(c, le, n)
-      c.dest.addParLe(RetS, info)
-      c.dest.addSymUse(c.resultSym, info)
-      c.dest.addParRi() # end of RetS
-      c.dest.addParRi() # end of StmtsS
-
 proc hoistTail(c: var Context; pos: int) =
   ## Move `c.dest[pos ..< ^0]` — a sequence of complete statements — to the
   ## front of the statement under construction.
@@ -1198,6 +1174,38 @@ proc finishOwningTemp(c: var Context; ow: OwningTemp) =
     c.dest.addParRi() # finish the VarS
     hoistTail c, ow.pos
     c.dest.copyIntoSymUse ow.s, ow.info
+
+proc trReturn(c: var Context; n: var Cursor) =
+  let retVal = n.childCursor
+  var exp = retVal
+  if isResultUsage(c, retVal) or retVal.kind == DotToken:
+    takeTree c.dest, n
+  elif c.resultSym == NoSymId and not isSimpleExpression(exp):
+    # A captured `result` is a field of the environment, which the destroyer
+    # frees in front of the `return`: read the value before that.
+    let info = n.info
+    copyInto(c.dest, n):
+      let ow = bindToTemp(c, getType(c.typeCache, n), info, CursorS)
+      tr c, n, WantOwner
+      finishOwningTemp c, ow
+  elif c.resultSym == NoSymId or
+      (c.resultSym in c.unassigned and isSimpleExpression(exp)):
+    # no old `result` to destroy:
+    copyInto(c.dest, n):
+      tr c, n, WantOwner
+  else:
+    # `return expr` is `result = expr; return result` (language.md):
+    let info = n.info
+    var res = createTokenBuf(1)
+    res.addSymUse(c.resultSym, info)
+    let le = beginRead(res)
+    n.into:
+      c.dest.addParLe StmtsS, info
+      trAsgn c, le, n, info, isFirstAsgn(c, le, n)
+      c.dest.addParLe(RetS, info)
+      c.dest.addSymUse(c.resultSym, info)
+      c.dest.addParRi() # end of RetS
+      c.dest.addParRi() # end of StmtsS
 
 proc trCall(c: var Context; n: var Cursor; e: Expects)
     {.ensuresNif: addedAny(c.dest).} =
