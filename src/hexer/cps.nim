@@ -69,7 +69,7 @@ include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, builtintypes, typeprops]
 import passes
 include ".." / nimony / nif_annotations
-import coro_transform, lifter
+import coro_transform
 
 # ---------------------------------------------------------------------
 # `.passive`-specific predicates
@@ -106,7 +106,7 @@ proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
 
 proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
   if c.currentProc.isClosureIter:
-    refusePassiveInClosureIter n, "call a `.passive` routine"
+    refusePassiveInClosureIter n
   let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
   let retType = getType(c.typeCache, n)
   if not isVoidType(retType):
@@ -450,12 +450,9 @@ func passiveHooks(): Hooks =
     trCoroutine: transformCoroutineDecl
   )
 
-proc transformToCps*(pass: var Pass; lifter: ref LiftingCtx) =
-  ## `lifter`: where the hooks of a frame's parameters (`paramOwner`)
-  ## are looked up. The duplifier and the destroyer requested them, so nothing
-  ## is lifted here.
+proc transformToCps*(pass: var Pass) =
   var n = pass.n  # Extract cursor locally
-  var c = Context(thisModuleSuffix: pass.moduleSuffix, lifter: lifter,
+  var c = Context(thisModuleSuffix: pass.moduleSuffix,
     typeCache: createTypeCache(pass.bits), coroTypes: createTokenBuf(10),
     continuationProcImpl: generateContinuationProcImpl(),
     hooks: passiveHooks(), nextTemp: pass.nextTemp,
@@ -509,4 +506,4 @@ when isMainModule:
   # A standalone debug driver: no target, so the host's width is stated.
   var pass = Pass(n: beginRead(buf), dest: createTokenBuf(10),
                   moduleSuffix: "slaldpees1", bits: sizeof(int)*8)
-  transformToCps(pass, createLiftingCtx("slaldpees1", sizeof(int)*8))
+  transformToCps(pass)

@@ -1,8 +1,7 @@
-# A `.closure` or `.passive` iterator keeps its parameters in its frame while
-# the caller runs on, so the frame owns them: it takes a copy of a parameter
-# the caller lends (a `sink` one moves in), its body destroys that copy once,
-# on whatever way it leaves, and an iterator value is handed the arguments of
-# every call again, replacing the old ones.
+# A `.closure` iterator keeps its parameters while the caller runs on, so it owns
+# them: it takes a copy of a parameter the caller lends (a `sink` one moves in),
+# its body destroys that copy once, on whatever way it leaves, and an iterator
+# value is handed the arguments of every call again, replacing the old ones.
 import std/syncio
 
 type Tracked = object
@@ -19,20 +18,12 @@ iterator lens(s: seq[string]): int {.closure.} =
   yield s.len
   yield s[0].len
 
-iterator lensP(s: seq[string]): int {.passive.} =
-  yield s.len
-  yield s[0].len
-
 proc callerReassigns() =
   # the loop body replaces (and frees) what the iterator was called with
   var a = @["hello long heap string", "world"]
   for x in lens(a):
     echo x
     a = @["zz"]
-  var b = @["hello long heap string", "world"]
-  for x in lensP(b):
-    echo x
-    b = @["zz"]
 
 iterator holds(t: Tracked; s: string): int {.closure, sideEffect.} =
   yield 1
@@ -60,18 +51,18 @@ proc copies() =
     echo x
   echo "copies done"
 
-iterator sinks(s: sink seq[string]): int {.closure, sideEffect.} =
-  yield s.len
-  echo "  resumed ", s[0]
+iterator sinks(t: sink Tracked): int {.closure, sideEffect.} =
+  yield t.name.len
+  echo "  resumed ", t.name
 
 proc sinkRedelivered() =
   let v = sinks
-  for x in v(@["a long heap string, not inline 3"]):
+  for x in v(Tracked(name: "sink 1")):
     break
-  for x in v(@["a long heap string, not inline 4"]):
+  for x in v(Tracked(name: "sink 2")):
     echo x
-  # finished: the argument is not delivered, and destroyed
-  for x in v(@["a long heap string, not inline 5"]):
+  # finished: the argument is not delivered, but destroyed
+  for x in v(Tracked(name: "sink 3")):
     echo x
   echo "sinkRedelivered done"
 

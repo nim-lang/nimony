@@ -1,6 +1,6 @@
-# A `.closure` or `.passive` iterator's frame keeps a `=dup` of a by-value
-# parameter while the caller runs on; a type that has none is refused there,
-# as a `sink` parameter (which moves) would not be.
+# A `.closure` iterator keeps a `=dup` of a by-value parameter while the caller
+# runs on; a type that has none is refused there, as a `sink` parameter (which
+# moves) is not.
 type
   U = object
     p: int
@@ -13,16 +13,13 @@ proc `=dup`(s: U): U {.error.}
 
 iterator c(u: U): int {.closure, sideEffect.} =
   yield u.p
-iterator p(u: U): int {.passive, sideEffect.} =
-  yield u.p
-iterator w(x: W): int {.passive, sideEffect.} =
+iterator w(x: W): int {.closure, sideEffect.} =
   yield x.u.p
-iterator s(u: sink U): int {.passive, sideEffect.} =
+iterator s(u: sink U): int {.closure, sideEffect.} =
   yield u.p
 
 proc main =
   for x in c(U(p: 1)): discard x
-  for x in p(U(p: 2)): discard x
   for x in w(W(u: U(p: 3))): discard x
   for x in s(U(p: 4)): discard x
 main()

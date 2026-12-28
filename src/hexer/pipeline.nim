@@ -104,7 +104,6 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
     var hooks = createTokenBuf(c.liftingCtx[].dest.len + 2)
     hooks.addParLe StmtsS, NoLineInfo
     hooks.add move(c.liftingCtx[].dest)
-    c.liftingCtx[].dest = initTokenBuf() # cps must leave it empty, see below
     hooks.addParRi()
     var hookPass = initPass(ensureMove hooks, moduleSuffix, "finalir_hooks", bits,
                             pass.nextTemp)
@@ -133,11 +132,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
 
   # Pass 7: CPS transform (coroutines)
   pass.prepareForNext("cps")
-  transformToCps(pass, c.liftingCtx)
-  # cps only looks up the hooks of a frame's parameters (`paramOwner`);
-  # the duplifier and the destroyer requested them, so they were merged above.
-  genMissingHooks c.liftingCtx[]
-  assert c.liftingCtx[].dest.len == 0, "cps lifted a hook the destroyer did not request"
+  transformToCps(pass)
 
   # Pass 9: Transform VTables (Virtual Table Backend)
   var needsXelimAgain = false

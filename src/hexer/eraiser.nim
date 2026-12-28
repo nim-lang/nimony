@@ -75,7 +75,7 @@ import ".." / nimony / [nimony_model, decls, programs, typenav, sizeof, typeprop
                         builtintypes, reporters]
 import ".." / models / tags
 import ".." / finalir / finalir_model
-import passes
+import passes, closuretypes
 include ".." / nimony / nif_annotations
 
 type
@@ -105,6 +105,10 @@ type
     canRaise: bool
       ## Does the routine being translated raise? Decides whether `result` and
       ## the returns carry a tuple.
+    inCoroIter: bool
+      ## Is it a `.closure` or `.passive` iterator? See `refuseInFinally`.
+    isClosureIter: bool
+      ## Is it a `.closure` iterator? See `emitDroppedCheck`.
     resultSym: SymId
     retType: Cursor
       ## The routine's source-level return type, i.e. before
@@ -395,6 +399,16 @@ func catchingFrame(c: Context): int =
       return i
     dec i
 
+proc refuseInFinally(c: Context; stopAt: int; what: string; info: NifLineInfo) =
+  ## An iterator whose loop is left early returns from its `yield`, which runs
+  ## its `finally` sections: nobody is there to take a value from them, and a
+  ## jump would keep the iterator from returning. `stopAt`: the scopes that
+  ## `what` leaves.
+  if c.inCoroIter:
+    for i in stopAt ..< c.exits.len:
+      if c.exits[i].kind == LabelScope:
+        refuse info, "cannot " & what & " a `finally` section of a `.closure` or `.passive` iterator, which also runs when the iterator is closed"
+
 proc emitUnwind(c: var Context; dest: var TokenBuf; code: TokenBuf;
                 info: NifLineInfo) =
   ## The whole way out for one raise: hand the code to the catching handler's
@@ -625,6 +639,31 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
   trStmtList c, dest, n
   c.typeCache.closeScope()
 
+proc closesLoop(fin: Cursor): bool =
+  ## Is it the `finally` that lambdalifting puts around a loop over a `.closure`
+  ## iterator (`emitWhileEnd`)?
+  result = false
+  if not cursorIsNil(fin) and fin.stmtKind == StmtsS:
+    let call = fin.childCursor
+    if call.hasMore and call.exprKind in CallKinds:
+      let callee = call.childCursor
+      result = callee.kind == Symbol and
+               callee.symId == pool.symId("finalizeCoroutine.0." & SystemModuleSuffix)
+
+proc emitDroppedCheck(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
+  ## An iterator's body runs only while a loop drives it: the loop variable it
+  ## yields into and the arguments it borrows belong to that loop. A value that
+  ## is dropped while parked has no loop, so no statement of the body runs
+  ## anymore, no `finally` either: it closes the iterators of its own loops and
+  ## returns, which destroys the locals.
+  var leave = createTokenBuf(16)
+  for i in countdown(c.exits.len - 1, 0):
+    if closesLoop(c.exits[i].fin): replicateFin c, leave, i
+  copyIntoKind leave, RetS, info:
+    leave.addDotToken()
+  emitIterCheck dest, "`iterDropped." & $c.tmpCounter, "iterDropped", leave, info
+  inc c.tmpCounter
+
 proc trProcDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let decl = n
   var r = asRoutine(n)
@@ -632,6 +671,8 @@ proc trProcDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
                    hoisted: createTokenBuf(16),
                    tupleVars: initHashSet[SymId](),
                    canRaise: hasPragma(r.pragmas, RaisesP),
+                   inCoroIter: r.kind == IteratorY,
+                   isClosureIter: r.kind == IteratorY and hasPragma(r.pragmas, ClosureP),
                    retType: r.retType, resultSym: SymId(0),
                    errorCodeType: move(c.errorCodeType),
                    loopVarCalls: initTable[SymId, Cursor]())
@@ -866,6 +907,7 @@ proc trJmp(c: var Context; dest: var TokenBuf; n: var Cursor) =
         lab.symId in c.exits[i].labels:
       break
     dec i
+  refuseInFinally c, i + 1, "jump out of", n.info
   emitFinsDownTo c, dest, i + 1
   takeTree dest, n
 
@@ -997,6 +1039,13 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
         trLocal c, dest, n
       of ResultS:
         trResultDecl c, dest, n
+      of YldS:
+        let info = n.info
+        refuseInFinally c, 0, "`yield` in", info
+        copyInto dest, n:
+          while n.hasMore:
+            tr c, dest, n
+        if c.isClosureIter: emitDroppedCheck c, dest, info
       of ScopeS:
         trScope c, dest, n
       of StmtsS, AlwaysS:
@@ -1018,7 +1067,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor) =
       of MacroS, TemplateS, TypeS:
         takeTree dest, n
       of AsgnS, CallS, CmdS, EmitS, IfS, WhenS,
-         ContinueS, ForS, CaseS, YldS,
+         ContinueS, ForS, CaseS,
          PragmasS, PragmaxS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS,
          FromimportS, ImportexceptS, ExportS, ExportexceptS, CommentS,
          DiscardS, UnpackdeclS, AssumeS, AssertS, InvariantS, CallstrlitS,

@@ -149,7 +149,7 @@ type
       ## registers its cells with
     hoisted: TokenBuf
       ## Statements `genCall` and `emitIterValue` put in front of the current
-      ## statement (callee temp, iterator frame); the Final
+      ## statement (callee temp, iterator state); the Final
       ## IR has no `(expr …)`. `treStmt` splices them in.
     thunks: Table[SymId, SymId]
       ## routine -> its `cthunk`, see `nonClosureToClosure`
@@ -163,9 +163,6 @@ type
       ## its `(closureTuple ...)` shape, and that shape no longer says whether
       ## the iterator raises — a non-raising iterator yielding an
       ## `(ErrorCode, T)` has the same ABI — so the alias remembers it here.
-      ## Published at the end of pass 2 — publishing earlier would
-      ## flip `tryLoadSym(iterSym)` mid-pass and confuse the
-      ## iter-sym-as-value check.
 
 proc tr(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
@@ -332,7 +329,7 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## iter on the proc stack, open a proc scope for its params, walk the
   ## body — so a use of an enclosing proc's local inside the body is seen
   ## as the cross-proc capture it is and gets the `(envp …)` rewrite.
-  ## Pass 2 then routes that access through the iter's coroutine frame
+  ## Pass 2 then routes that access through the iter's environment
   ## (`transformClosureIter`).
   ##
   ## Unlike `trProc` this does not read `.closure` as "escapes": on an
@@ -352,7 +349,7 @@ proc trIterDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.parentOf[symId] = c.procStack[c.procStack.len-2]
       # participate in `propagateEnvNeed`: a routine that mentions a
       # capturing iter has to carry the environment to the point where the
-      # iter's value (and with it the env slot in its frame) is built.
+      # iter's value (and with it its `IterState`) is built.
       c.nestedProcs.incl symId
     var isConcrete = true # assume it is concrete
     for i in 0..<BodyPos:
@@ -812,18 +809,37 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor)
   {.ensuresNif: addedAny(dest).}
 proc treStmt(c: var Context; dest: var TokenBuf; n: var Cursor)
 
-proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo)
+proc refuseBorrowingIterValue(iterSym: SymId; info: NifLineInfo) =
+  ## An iterator value outlives the loops that call it, and its frame holds
+  ## their arguments. As for `delay`, one that only borrows an argument would
+  ## refer to a location that is gone. This is where every such value is made,
+  ## however it is spelled; a `for` loop that names the iterator makes none.
+  let res = tryLoadSym(iterSym)
+  assert res.status == LacksNothing
+  var params = asRoutine(res.decl).params
+  if params.substructureKind == ParamsU:
+    params = sub(params)
+    while params.hasMore:
+      let p = takeLocal(params, SkipFinalParRi)
+      if p.typ.typeKind in {MutT, OutT, VarargsT} or isViewType(p.typ.skipModifier):
+        refuse info, "an iterator value can outlive the `for` loop that calls it, so its parameter `" &
+          asNimCode(p.name.symId) & ": " & typeToString(p.typ) &
+          "` would alias a location that is already gone. Take it by value, or loop over the iterator directly"
+
+proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: NifLineInfo;
+                   loopOwned = false)
     {.ensuresNif: addedExpr(dest).} =
-  ## Emit the value of a `.closure` iter: the `(wrapper, frame)` tuple.
-  ## Each evaluation allocates its own frame, so two values of the same
-  ## iter have independent state (Nim's semantics).
+  ## Emit the value of a `.closure` iter: the `(wrapper, IterState)` tuple.
+  ## Each evaluation makes its own state, so two values of the same iter are
+  ## independent (Nim's semantics). `loopOwned`: it is made for one `for` loop,
+  ## which closes the iterator.
   ##
   ## This is also the one and only place where a capturing iter's
   ## environment is bound — the exact counterpart of the `(fn, env)`
   ## tuple a closure proc value gets. The env pointer cannot be handed
   ## over at the call site: `it()` is written where the value is
   ## *consumed*, which is typically another proc entirely. So it is
-  ## stored into the frame here, and the body's prologue loads it back
+  ## stored into the state here, and the body's prologue loads it back
   ## into its `ep.0 local (see `preLowerIter`).
   coro_transform.publishWrapperSignature(iterSym, c.thisModuleSuffix)
   let captures = c.closureProcs.contains(iterSym)
@@ -832,46 +848,29 @@ proc emitIterValue(c: var Context; dest: var TokenBuf; iterSym: SymId; info: Nif
     # environment. Loud beats a nil env at run time.
     bug "lambdalifting: no environment for the iterator " &
         pool.symString(iterSym) & " at " & infoToStr(info)
-  # The frame setup goes in front of the current statement (`treStmt`). The
-  # frame's type is cps's to lay out, after this pass and the destroyer: the
-  # `newobj` builds it as its placeholder type has it, and cps's `it`frame`
-  # (`generateFrameInit`) defaults every field cps adds before the capture
-  # slot is filled in.
-  coro_transform.publishFrameInitSignature(iterSym, c.thisModuleSuffix)
-  let frameSym = pool.symId("`iterFrame." & $c.counter & "." & c.thisModuleSuffix)
+  # In front of the current statement (`treStmt`): a `corofor`'s iterator call
+  # reaches cps as it is written here, so nothing in it may need the duplifier.
+  let state = pool.symId("`iterState." & $c.counter & "." & c.thisModuleSuffix)
   inc c.counter
-  let coroType = coro_transform.coroTypeForExternIter(iterSym)
   var setup = createTokenBuf(16)
   setup.copyIntoKind VarS, info:
-    setup.addSymDef frameSym, info
+    setup.addSymDef state, info
     setup.addDotToken() # no export marker
     setup.addDotToken() # no pragmas
-    setup.copyIntoKind RefT, info:
-      setup.addSymUse coroType, info
-    setup.copyIntoKind NewobjX, info:
-      setup.copyIntoKind RefT, info:
-        setup.addSymUse coroType, info
-  c.typeCache.registerLocal(frameSym, VarY, default(Cursor))
-  setup.copyIntoKind CallS, info:
-    setup.addSymUse coro_transform.coroFrameInitForExternIter(iterSym), info
-    setup.copyIntoKind AddrX, info:
-      setup.copyIntoKind DerefX, info:
-        setup.addSymUse frameSym, info
-  if captures:
-    setup.copyIntoKind AsgnS, info:
-      setup.copyIntoKind DotX, info:
-        setup.copyIntoKind DerefX, info:
-          setup.addSymUse frameSym, info
-        setup.addSymUse coro_transform.coroEnvFieldForIter(iterSym), info
-      emitEnvArg c, setup, iterSym, info
+    setup.addRootRef info
+    setup.copyIntoKind CallX, info:
+      setup.addSymUse pool.symId("newIterState.0." & SystemModuleSuffix), info
+      if captures:
+        emitEnvArg c, setup, iterSym, info
+      else:
+        setup.addParPair NilX, info
+      setup.addParPair (if loopOwned: TrueX else: FalseX), info
+  c.typeCache.registerLocal(state, VarY, default(Cursor))
   c.hoisted.add setup
   dest.copyIntoKind TupconstrX, info:
     emitIterTupleTypeFromSym(dest, iterSym, info)
     dest.addSymUse coro_transform.coroWrapperForExternIter(iterSym), info
-    dest.copyIntoKind CastX, info:
-      dest.copyIntoKind RefT, info:
-        dest.addSymUse pool.symId(BareRootObjName), info
-      dest.addSymUse frameSym, info
+    dest.addSymUse state, info
 
 proc genEnvLocal(c: var Context; dest: var TokenBuf; owner: SymId; needsHeap: bool;
                  name = pool.symId(EnvLocalName)) =
@@ -929,7 +928,7 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
   ##
   ## For that last one the body is lowered exactly like a closure proc
   ## body (`EnvIsParam`): the env pointer of a capturing iter lives in its
-  ## coroutine frame (`emitIterValue` puts it there when the iter value is
+  ## value's `IterState` (`emitIterValue` puts it there when the iter value is
   ## built), and the body-prologue below loads it once into an `ep.0
   ## local spelled like a closure's env param. From the coroutine
   ## transform's side that local is nothing special either: its own
@@ -963,12 +962,12 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
       init.addDotToken() # no export marker
       init.addDotToken() # no pragmas
       init.addRootRef info
-      # The frame holds it, and the frame is laid out only by `cps`, after
+      # The frame leads to it, and the frame is laid out only by `cps`, after
       # the destroyer: until then the slot is a placeholder, a borrowed
       # location the local copies from.
       init.copyIntoKind DerefX, info:
         init.copyIntoKind CallX, info:
-          init.addSymUse pool.symId(coro_transform.IterCapturedEnvName), info
+          init.addSymUse pool.symId("iterCaptured.0." & SystemModuleSuffix), info
   if c.createsEnv.contains(iterSym):
     genEnvLocal c, init, iterSym, needsHeap = true
   c.procStack.add iterSym
@@ -1032,42 +1031,13 @@ proc preLowerIter(c: var Context; n: var Cursor; iterSym: SymId;
   c.typeCache.closeScope()
   c.currentProc.env = oldEnv
 
-proc publishFramePlaceholder(iterSym: SymId; captures: bool) =
-  ## The frame type of a `.closure` iter as the passes before `cps` see it.
-  ## `cps` cuts the iter and lays the frame out after the destroyer, but an
-  ## iter value allocates its frame before that (`emitIterValue`), so the
-  ## duplifier and the lifter need the type now: an object of
-  ## `system.ClosureIterBase`, whose `=destroy` closes an abandoned iter, and
-  ## the capture slot, which the frame owns. The other fields are the body's
-  ## locals, which the body destroys itself; `cps` publishes the full type.
-  const info = NoLineInfo
-  let objType = coro_transform.coroTypeForExternIter(iterSym)
-  var buf = createTokenBuf(16)
-  buf.copyIntoKind TypeS, info:
-    buf.addSymDef objType, info
-    buf.addDotToken() # exported
-    buf.addDotToken() # typevars
-    buf.addDotToken() # pragmas
-    buf.copyIntoKind ObjectT, info:
-      buf.addSymUse pool.symId(coro_transform.ClosureIterBaseName), info
-      if captures:
-        let beforeField = buf.len
-        buf.copyIntoKind FldU, info:
-          buf.addSymDef coro_transform.coroEnvFieldForIter(iterSym), info
-          buf.addDotToken() # exported
-          buf.addDotToken() # pragmas
-          buf.addRootRef info
-          buf.addDotToken() # default value
-        programs.publish(coro_transform.coroEnvFieldForIter(iterSym), buf, beforeField)
-  programs.publish(objType, ensureMove buf)
-
 proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## A `.closure` iter decl: its body is lowered like a closure proc's
   ## (`preLowerIter`) and stays whole. The eraiser, the duplifier and the
   ## destroyer see it as they see a `.passive` iter, and `cps` cuts it into
   ## state procs after them. Its locals are the body's until the end: the
   ## destroyer puts their destructors on every way out, and an abandoned iter
-  ## is resumed to take one (`desugar`'s check after each `yield`).
+  ## is resumed to take one (`iterinliner.emitCancelCheck`).
   ##
   ## Both kinds of iter are pre-lowered (see `preLowerIter`); a capture-free
   ## one just gets the walk without the env prologue.
@@ -1080,10 +1050,8 @@ proc transformClosureIter(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let outermost = c.procStack.len == c.liftDepth
   if outermost: swap c.dest, dest
   var lowered = preLowerIter(c, n, iterSym, captures)   # consumes `n`
+  c.dest.add lowered
   if outermost: swap c.dest, dest
-  if asRoutine(beginRead(lowered)).typevars.substructureKind != TypevarsU:
-    publishFramePlaceholder(iterSym, captures)
-  dest.add lowered
 
 proc isIterValueType(typ: Cursor): bool {.inline.} =
   ## The type of a first-class `.closure` iterator value: the source-level
@@ -1113,12 +1081,12 @@ proc isClosureCoroFor(c: var Context; n: Cursor): bool =
   inc m  # past call tag
   if m.kind == Symbol and isClosureIterSym(m.symId):
     return true
-  # Inspect the target's type — covers iter-value locals (case 3) and any
-  # non-Symbol target that nonetheless has iter-shaped type (case 4).
+  # Inspect the target's type — covers iter-value locals and any
+  # non-Symbol target that nonetheless has iter-shaped type.
   # `capturedBaseType`, not `typeCache.getType`: a captured iter value has
   # already been rewritten by pass 1 to `(envp EnvType field)`, which typenav
   # cannot type at all (it answers `auto`) — the field's type lives only in
-  # `c.envFieldType`. `trClosureCoroFor`'s case 4 expands such a target.
+  # `c.envFieldType`. `trClosureCoroFor`'s case 3 expands such a target.
   result = isIterValueType(capturedBaseType(c, m))
 
 proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
@@ -1133,20 +1101,18 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
     assert n.exprKind in CallKinds, "corofor: expected iter call as first child"
     let callStart = n # past CallS tag
     n = sub(n)
-    # Extract the call target. Five shapes, in the order the branches
+    # Extract the call target. Four shapes, in the order the branches
     # below test for them:
     #   1. Symbol of a capturing iter decl — bound to a real iter value
     #      first, so the loop can hand the wrapper our environment.
     #   2. Symbol of a capture-free iter decl — direct call routed through
     #      its init wrapper.
-    #   3. Symbol of an iter-value local — pull fn-slot and env-slot
-    #      out via `(tupat g 0)` / `(tupat g 1)`. The env-slot becomes
-    #      the wrapper-call's `caller.env`, triggering the wrapper's
-    #      reuse branch so iter state persists across loops.
-    #   4. An iter-value expression that is not a symbol (a capture's
-    #      `(envp EnvType field)`, a call's result) — bound to a local,
-    #      then as case 3.
-    #   5. Pre-extracted expression (e.g. a `(tupat g 0)` already
+    #   3. An iter value: a local, a capture's `(envp EnvType field)`, a
+    #      call's result — bound to a local of the loop, whose fn-slot and
+    #      env-slot are read as `(tupat g 0)` / `(tupat g 1)`. The env-slot
+    #      becomes the wrapper-call's `caller.env`, triggering the
+    #      wrapper's reuse branch so iter state persists across loops.
+    #   4. Pre-extracted expression (e.g. a `(tupat g 0)` already
     #      emitted by upstream genCall) — use verbatim and look for
     #      the trailing tupat env-arg further down.
     # Track which branch we took for the target — this is the only
@@ -1154,16 +1120,15 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
     # Probing the last arg for TupatX is unsound: a regular arg like
     # `(tupat someTuple 0)` would falsely match.
     var targetBuf = createTokenBuf(4)
-    var valSymForEnv: SymId = SymId(0)  # cases 1/3/4: synthesize env-arg from this
+    var valSymForEnv: SymId = SymId(0)  # cases 1/3: synthesize env-arg from this
     var valInfoForEnv: NifLineInfo = default(NifLineInfo)
-    var upstreamEnvArg = false           # case 5: env-arg is penultimate arg
+    var upstreamEnvArg = false           # case 4: env-arg is penultimate arg
     if n.kind == Symbol and isClosureIterSym(n.symId) and
         c.closureProcs.contains(n.symId):
-      # A capturing iter called directly (`for x in nested()`). The
-      # fresh-frame branch of the wrapper allocates the frame itself,
-      # with no way to reach our environment; so bind a proper iter
-      # value here — env and all — and drive the loop through that,
-      # exactly as for an iter value that arrived from somewhere else.
+      # A capturing iter called directly (`for x in nested()`). Without a
+      # value there is no way to reach our environment; so bind a proper iter
+      # value here — env and all — and drive the loop through that. The loop
+      # owns it and closes the iterator, as in case 2.
       let valSym = pool.symId("`iterVal." & $c.counter & "." & c.thisModuleSuffix)
       inc c.counter
       valInfoForEnv = n.info
@@ -1172,7 +1137,7 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         dest.addDotToken() # no export marker
         dest.addDotToken() # no pragmas
         emitIterTupleTypeFromSym(dest, n.symId, valInfoForEnv)
-        emitIterValue c, dest, n.symId, valInfoForEnv
+        emitIterValue c, dest, n.symId, valInfoForEnv, loopOwned = true
       c.typeCache.registerLocal(valSym, LetY, default(Cursor))
       valSymForEnv = valSym
       targetBuf.copyIntoKind TupatX, valInfoForEnv:
@@ -1183,21 +1148,10 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
       targetBuf.addSymUse coro_transform.coroWrapperForExternIter(n.symId), n.info
       coro_transform.publishWrapperSignature(n.symId, c.thisModuleSuffix)
       inc n
-    elif n.kind == Symbol:
-      valSymForEnv = n.symId
-      valInfoForEnv = n.info
-      targetBuf.copyIntoKind TupatX, valInfoForEnv:
-        targetBuf.addSymUse valSymForEnv, valInfoForEnv
-        targetBuf.addIntLit 0, valInfoForEnv
-      inc n
     elif isIterValueType(capturedBaseType(c, n)):
-      # 4. An iter value that is not a plain symbol — typically one reached
-      #    through a capture, which pass 1 rewrote to `(envp EnvType field)`.
-      #    Same trampoline as case 3, but the target is an expression, so bind
-      #    it to a local first: it is read twice (fn slot and env slot) and
-      #    re-evaluating an env access per read would be wasteful at best.
-      #    The type test is what keeps case 5's already-extracted `(tupat g 0)`
-      #    out of here: that one is a bare proctype, not an iter value.
+      # 3. An iter value. The type test is what keeps case 4's
+      #    already-extracted `(tupat g 0)` out of here: that one is a bare
+      #    proctype, not an iter value.
       let typ = capturedBaseType(c, n)
       let valSym = pool.symId("`iterVal." & $c.counter & "." & c.thisModuleSuffix)
       inc c.counter
@@ -1211,7 +1165,15 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
           emitIterTupleTypeFromParams(dest, t, valInfoForEnv)
         else:
           dest.copyTree typ            # already the lifted `(closureTuple …)`
-        tre c, dest, n                 # the target, capture-rewritten
+        # The loop needs its own copy, whatever happens to the variable. A
+        # `(dup)`: a plain read would move it out of its last use, and the
+        # iterator would be closed before the end of the variable's scope.
+        if n.kind == Symbol or n.exprKind in {DotX, DdotX, AtX, ArratX, PatX,
+            TupatX, DerefX, HderefX, EnvpX}:
+          dest.copyIntoKind DupX, valInfoForEnv:
+            tre c, dest, n             # the target, capture-rewritten
+        else:
+          tre c, dest, n
       c.typeCache.registerLocal(valSym, LetY, default(Cursor))
       valSymForEnv = valSym
       targetBuf.copyIntoKind TupatX, valInfoForEnv:
@@ -1310,11 +1272,9 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         else:
           coro_transform.emitStopContinuation(dest, info)
 
-    # `myEnv` snapshot + try/while/finally — shared with cps's
-    # `.passive` expansion via `coro_transform.emitWhileBegin`/
-    # `emitWhileEnd`. The body walk uses `tre` (capture-rewriting), as
-    # opposed to cps's `tr` (passive-state-machine emission); that's the
-    # only behavioural difference between the two corofor expansions.
+    # `myEnv` snapshot + try/while/finally. Unlike the `Join` of a loop over a
+    # `.passive` iterator, the `finally` closes the iterator before an enclosing
+    # `finally` runs, which may free what the iterator borrows.
     let myEnvSym = pool.symId("`coroEnv." & $c.counter & "." & c.thisModuleSuffix)
     inc c.counter
     c.typeCache.registerLocal(myEnvSym, LetY, default(Cursor))
@@ -2043,24 +2003,16 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       # downstream passes (eraiser / duplifier / destroyer) can
       # resolve its type before cps would have generated it.
       #
-      # Env slot: eagerly allocate `(newobj (ref CoroType))` so the
-      # iter value owns its frame. Each evaluation of an iter-sym at
-      # a value position creates an independent frame. The wrapper's
-      # `caller.env != nil` reuse branch detects on first call (via
-      # `this.callee == nil`) that this is a fresh frame and inits
-      # it; subsequent calls dispatch via the resume slot
-      # (`caller.fn`). This is Nim's shared-state semantics:
-      # `let g = countup(1, 5); for x in g(): if x == 3: break; for x
+      # Env slot: a `system.IterState` of its own per evaluation, so two values
+      # of an iterator are independent while the copies of one share their
+      # position: `let g = countup(1, 5); for x in g(): if x == 3: break; for x
       # in g(): echo x` resumes at 4 instead of restarting at 1.
-      # The frame is wrapped in `(cast (ref RootObj) …)` because the
-      # tuple slot's declared type is `(ref RootObj)` — Nim's real
-      # `RootObj`, the base of the `CoroutineBase` hierarchy
-      # `CoroType` inherits from.
       #
       # Important: this must come before the generic closure-proc
       # branch because iter decls match `RoutineKinds`/`isClosure`
       # too, but the env-injection path below would feed them the
       # wrong shape.
+      refuseBorrowingIterValue n.symId, info
       emitIterValue c, dest, n.symId, info
       inc n
     elif origTyp.typeKind == MethodT:

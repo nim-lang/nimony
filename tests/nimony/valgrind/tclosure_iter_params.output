@@ -1,7 +1,5 @@
 2
 22
-2
-22
 direct
 1
   resumed t1' 32
@@ -16,8 +14,12 @@ value
   destroy t3'
   destroy t3
 finished value called again
+  destroy t4'
   destroy t4
 copies done
   destroy t1
-  resumed a long heap string, not inline 4
+  destroy sink 1
+  resumed sink 2
+  destroy sink 2
+  destroy sink 3
 sinkRedelivered done

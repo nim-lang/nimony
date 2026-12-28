@@ -407,10 +407,19 @@ func iterFinished(j: ptr Join): bool {.inline.} =
   ## Used by the compiler: did the step just taken end the iterator?
   result = j.resume.fn == nil
 
+proc iterStop(coro: ptr CoroutineBase): Continuation {.nimcall.} =
+  ## Not a state: a `.closure` iterator that is resumed only to return has this
+  ## in its resume slot (`closeIter`).
+  result = Continuation(fn: nil, env: nil)
+
 func iterCancelled(coro: ptr CoroutineBase): bool {.inline.} =
-  ## Used by the compiler: right after a `.passive` iterator's `yield`, is the
-  ## loop gone? The iterator's `caller` is its loop's `Join` (`attach`).
-  result = cast[ptr Join](coro.caller.env).done == -1
+  ## Used by the compiler: right after an iterator's `yield`, is the iterator
+  ## resumed only to return? The `caller` of a `.passive` one is its loop's
+  ## `Join` (`attach`).
+  if coro.caller.fn == ContinuationProc(joined):
+    result = cast[ptr Join](coro.caller.env).done == -1
+  else:
+    result = coro.caller.fn == ContinuationProc(iterStop)
 
 proc `=destroy`(j: Join) =
   ## A `for` loop left before its iterator finished, by whatever way out of
@@ -421,9 +430,9 @@ proc `=destroy`(j: Join) =
     # the frame's `caller` is `j` itself, addressable unlike the parameter
     let jp = cast[ptr Join](j.resume.env.caller.env)
     jp.caller = Continuation(fn: nil, env: nil) # not the loop's next state
-    jp.done = -1 # `joined` set it to 1 at the `yield`
-    # once: a `yield` on the way out ends the program (`iterCloseYielded`)
-    run(jp)
+    while jp.resume.env != nil: # a `yield` on the way out parks it again
+      jp.done = -1 # `joined` set it to 1 at that `yield`
+      run(jp)
 
 func `=wasMoved`(j: var Join) {.nodestroy, inline.} =
   ## No parked iterator to finish: `=destroy` has nothing to resume.
@@ -450,58 +459,123 @@ func finished*(c: Continuation): bool {.inline.} =
   ## `fn == nil` but a non-nil `env`.
   c.fn == nil and c.env == nil
 
-proc iterStop(coro: ptr CoroutineBase): Continuation {.nimcall.} =
-  ## Not a state: what a `.closure` iterator's resume slot (`caller.fn`) holds
-  ## once it has finished, and while it is being closed. Resumed, it is done.
-  result = Continuation(fn: nil, env: nil)
-
-func closureIterCancelled(coro: ptr CoroutineBase): bool {.inline.} =
-  ## Used by the compiler: right after a `.closure` iterator's `yield`, is the
-  ## iterator being closed (`closeClosureIter`)?
-  result = coro.caller.fn == ContinuationProc(iterStop)
-
-proc closeClosureIter(coro: ptr CoroutineBase) =
-  ## A `.closure` iterator nobody will resume any more. Parked at a `yield`, it
-  ## is resumed with `iterStop` in its resume slot: the check after the `yield`
-  ## returns, and the return destroys its locals like any other. A `yield` on
-  ## the way out ends the program (`iterCloseYielded`), so one resumption
-  ## finishes it. Not started or finished, there is nothing to do. A
-  ## wrapper-allocated frame is freed by that return, so `coro` is not read.
-  let fn = coro.caller.fn
-  if fn != nil:
+proc closeIter(coro: ptr CoroutineBase) =
+  ## Ends a `.closure` iterator: run with `iterStop` in its resume slot, it
+  ## returns from its `yield`, or from its start, destroying its locals like
+  ## any other return. As in `=destroy(Join)`, an error on the way out has no
+  ## one to go to, and a `yield` on the way out parks the iterator again.
+  var c = Continuation(fn: nil, env: coro)
+  while c.env != nil:
+    let next = coro.caller.fn
     coro.caller.fn = iterStop
-    discard fn(coro)
+    c = next(coro)
 
 type
-  ClosureIterBase* = object of CoroutineBase
-    ## The frame of a `.closure` iterator. The locals it holds belong to the
-    ## iterator's body, which destroys them on its way out; the frame of an
-    ## iterator value is closed when the last value naming it goes away.
+  IterState = object of RootObj
+    ## What the copies of a `.closure` iterator value share. It is to them what
+    ## the `Join` is to a `for` loop: the `caller` of the iterator's frame, and
+    ## its `=destroy` closes an iterator that is still parked.
+    ## Every loop over the value may still hold the frame when one of them ends
+    ## the iterator, so its memory lives as long as this object.
+    frame: ptr CoroutineBase ## nil before the first call
+    finished: bool
+    dropped: bool ## closed by `=destroy`, not by a loop
+    loopOwned: bool ## made for a single `for` loop, which closes it
+    restarted: bool ## a loop resumed the frame with new arguments
+    captured: ref RootObj ## the environment of a capturing iterator
 
-func `=wasMoved`(x: var ClosureIterBase) {.nodestroy, inline.} =
-  x.caller = Continuation(fn: nil, env: nil)
+func `=wasMoved`(s: var IterState) {.nodestroy, inline.} =
+  s.frame = nil
+  `=wasMoved`(s.captured)
 
-proc `=destroy`(x: ClosureIterBase) =
-  closeClosureIter(cast[ptr CoroutineBase](addr x))
+proc `=destroy`(s: IterState) =
+  if s.frame != nil:
+    if not s.finished:
+      # the frame's `caller` is `s` itself, addressable unlike the parameter
+      cast[ptr IterState](s.frame.caller.env).dropped = true
+      closeIter(s.frame)
+    deallocFrame(s.frame)
+  `=destroy`(s.captured)
 
-proc iterCapturedEnv(): ptr (ref RootObj) =
-  ## Used by the compiler: where a capturing `.closure` iterator's frame holds
-  ## its environment. A placeholder until `cps` lays the frame out, which
-  ## replaces the call.
-  result = cast[ptr (ref RootObj)](nil)
+proc `=copy`(dest: var IterState; src: IterState) {.error.}
+
+func newIterState(captured: ref RootObj; loopOwned: bool): ref RootObj =
+  ## Used by the compiler: the second half of a `.closure` iterator value.
+  result = (ref IterState)(captured: captured, loopOwned: loopOwned)
+
+func iterState(caller: Continuation): ptr IterState {.inline.} =
+  ## nil for an iterator that a loop calls directly.
+  cast[ptr IterState](caller.env)
+
+func iterFrame(caller: Continuation): ptr CoroutineBase =
+  ## Used by the compiler: the frame a call of a `.closure` iterator resumes,
+  ## nil when it starts a new one.
+  let s = iterState(caller)
+  result = if s != nil and not s.finished: s.frame else: nil
+
+proc iterStarted(c: Continuation): Continuation =
+  ## Used by the compiler: the first step of a new `.closure` iterator frame.
+  ## The call of an iterator value that has finished runs no loop, but only the
+  ## body destroys the arguments and frees the frame: it is closed instead.
+  let s = iterState(c.env.caller)
+  c.env.caller.fn = c.fn
+  result = c
+  if s != nil:
+    if s.finished:
+      closeIter(c.env)
+      result = Continuation(fn: nil, env: nil)
+    else:
+      s.frame = c.env
+
+proc iterResumed(coro: ptr CoroutineBase): Continuation =
+  ## Used by the compiler: the next step of an iterator value's frame, which
+  ## has been handed the arguments of a new call.
+  iterState(coro.caller).restarted = true
+  result = Continuation(fn: coro.caller.fn, env: coro)
+
+proc iterStep(c: Continuation): Continuation =
+  ## Used by the compiler: one step of a `for` loop over a `.closure` iterator.
+  ## It starts where the iterator is parked, which `c` does not know when
+  ## another loop over the same value has moved it on.
+  if c.env == nil: return c # the value has finished, see `iterStarted`
+  let next = c.env.caller.fn
+  result = scheduler(Continuation(fn: if next != nil: next else: c.fn, env: c.env))
+
+func iterDropped(coro: ptr CoroutineBase): bool =
+  ## Used by the compiler: after a `yield`, does the iterator end because its
+  ## value went away? Then no loop is left whose variable it could yield into.
+  let s = iterState(coro.caller)
+  result = s != nil and s.dropped
+
+proc iterRestarted(coro: ptr CoroutineBase): bool =
+  ## Used by the compiler: after a `yield`, are there new arguments to take?
+  let s = iterState(coro.caller)
+  result = s != nil and s.restarted
+  if result: s.restarted = false
+
+func iterCaptured(coro: ptr CoroutineBase): ptr (ref RootObj) =
+  ## Used by the compiler: a capturing iterator's environment.
+  result = addr iterState(coro.caller).captured
+
+proc iterDone(coro: ptr CoroutineBase): Continuation =
+  ## Used by the compiler: the last step of a `.closure` iterator.
+  let s = iterState(coro.caller)
+  if s != nil and s.frame == coro:
+    s.finished = true
+    coro.caller.fn = iterStop # for the other loops that hold the frame
+  else:
+    deallocFrame(coro)
+  result = Continuation(fn: nil, env: nil)
 
 proc finalizeCoroutine*(c: var Continuation) =
   ## The end of a `for` loop over a `.closure` iterator, however it was left.
-  ## Called from the `finally` clause of the closure-iterator trampoline. A
-  ## frame the wrapper allocated is closed if the iterator is still parked,
-  ## which frees it. One that an iterator value owns stays as it is: the next
-  ## loop over the value resumes it, and the value closes it when it goes away.
-  ## The ownership marker is `frame.caller.env`: nil ⇒ wrapper-allocated,
-  ## non-nil ⇒ value-owned.
+  ## Called from the `finally` clause of the closure-iterator trampoline. An
+  ## iterator that is still parked is closed, unless it belongs to an iterator
+  ## value: the next loop over the value resumes it.
   if c.env != nil:
     cancel(c.env)
-    if c.env.caller.env == nil:
-      closeClosureIter(c.env)
+    let s = iterState(c.env.caller)
+    if s == nil or s.loopOwned: closeIter(c.env)
     c.fn = nil
     c.env = nil
 
@@ -838,20 +912,3 @@ template uncheckedBorrow*(x: untyped): untyped =
   addr(x)[]
 
 include "system/dollars"
-
-proc iterCloseYielded() {.noinline, noreturn.} =
-  ## Used by the compiler: a `.closure` or `.passive` iterator reached a
-  ## `yield` while it was being closed. Nothing resumes it again, and the slot
-  ## for the value may belong to a loop that is gone: the program ends.
-  panic "an iterator yielded while it was being closed\n"
-
-proc iterCloseRaised(code: ErrorCode) {.noinline, noreturn.} =
-  ## Used by the compiler: an error escaped a `.closure` or `.passive` iterator
-  ## while it was being closed (a loop over it was left early, or the last
-  ## iterator value naming it went away), out of a `finally` the closing return
-  ## ran. Closing is a destructor's job, so nothing can take the error: the
-  ## program ends, reporting it.
-  if exc != nil:
-    panic "an error escaped an iterator while it was being closed: " & exc.msg & "\n"
-  else:
-    panic "an error escaped an iterator while it was being closed: " & $code & "\n"
