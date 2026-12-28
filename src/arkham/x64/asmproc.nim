@@ -331,7 +331,7 @@ proc asmCall(g: var CodeGen; c: Cursor; dst: Reg) =
     skip fc
     while fc.hasMore: (args.add asmAtom(fc); skip fc)
   let tgt = g.directCallTarget(fsym)
-  if tgt.extern or tgt.syscall or tgt.memIntrin.len > 0 or tgt.bitBuiltin.len > 0:
+  if tgt.extern or tgt.syscall or tgt.memIntrin.len > 0:
     lengError c, "an `.assembler` body calls only procs of this program — not an " &
               "import, a syscall wrapper or a C intrinsic", g.asmInfo
   if args.len > g.md.intArgRegs.len:

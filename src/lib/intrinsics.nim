@@ -1554,6 +1554,29 @@ func intrinsicOpByName*(name: string; cls: IntrinsicClass): IntrinsicOp =
     if IntrinsicNames[op] == name and IntrinsicRows[op].cls == cls:
       return op
 
+func builtinWrapper*(name: string): string =
+  ## The Nim wrapper a GCC bit builtin name forwards to, or "".
+  ## The frontend tags `importc` decls with these names with the wrapper's
+  ## name, so hexer rewrites calls to the definition in
+  ## `system/countbits_impl` and no backend ever sees a C builtin name.
+  result = case name
+    of "__builtin_popcount": "bitPopcount32"
+    of "__builtin_popcountll": "bitPopcount64"
+    of "__builtin_clz": "bitClz32"
+    of "__builtin_clzll": "bitClz64"
+    of "__builtin_ctz": "bitCtz32"
+    of "__builtin_ctzll": "bitCtz64"
+    of "__builtin_bswap16": "bitBswap16"
+    of "__builtin_bswap32": "bitBswap32"
+    of "__builtin_bswap64": "bitBswap64"
+    else: ""
+
+func isBitBuiltinWrapper*(name: string): bool =
+  ## Is `name` one of the wrapper names `builtinWrapper` returns?
+  result = name in ["bitPopcount32", "bitPopcount64", "bitClz32", "bitClz64",
+                    "bitCtz32", "bitCtz64", "bitBswap16", "bitBswap32",
+                    "bitBswap64"]
+
 func isFlagRead*(r: IntrinsicRow): bool {.inline.} =
   ## A row whose value is a machine flag rather than a register: `bool` result,
   ## no operands, and a `uses` naming the bit. Such a value cannot be stored,

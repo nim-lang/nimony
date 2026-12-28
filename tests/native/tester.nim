@@ -2110,26 +2110,28 @@ proc rv32CodegenTests() =
 
 
 proc rv32ZbbTests() =
-  ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
-  ## RV32IMAFD run must use the SWAR fallback, and `--cpuExtension:zbb` must select
-  ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
-  ## fixtures then check both directions too: baseline selects the SWAR
-  ## fallback, Zbb selects `clz`.
-  let qemu = requiredExe(rv32Qemu, "the RV32 bit-builtin tests")
+  ## The portable Popcount intrinsic on RV32, twice: baseline expands to
+  ## SWAR, `--cpuExtension:zbb` selects `cpop`; both run (exit per the
+  ## fixture's `.exitcode`), the Zbb run on a QEMU CPU that has it. The
+  ## portable Clz/Ctz rows claim no RV32 target at all.
+  let qemu = requiredExe(rv32Qemu, "the RV32 Zbb tests")
   if qemu.len == 0:
-    echo rv32Qemu, " not found - skipping the RV32 bit-builtin tests"
+    echo rv32Qemu, " not found - skipping the RV32 Zbb tests"
     return
   let arkhamExe = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   let nifasmExe = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
+  let src = "tests" / "native" / "arkham_rv32" / "popcount_intrinsic.c.nif"
+  let stem = "tests" / "native" / "arkham_rv32" / "popcount_intrinsic"
+  let want = try: parseInt(readFile(stem & ".exitcode").strip())
+             except CatchableError: 0
   for zbb in [false, true]:
     let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
     let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
+      " " & quoteShell(src))
     if ac != 0:
       quit "FAILURE (RV32 " & label & " codegen)\n" & ao
     let hasCpop = "(cpop" in readFile(asmNif)
@@ -2147,77 +2149,13 @@ proc rv32ZbbTests() =
       args.add "rv32,zbb=on"
     let (output, code) = runProgram(qemu, args)
     if code == timeoutExitCode:
-      quit "FAILURE (TIMEOUT) RV32 " & label & " popcount\n" & output
-    if code != 72:
-      quit "FAILURE (RV32 " & label & " popcount): exit code " & $code &
-           ", expected 72\n" & output
+      quit "FAILURE (TIMEOUT) RV32 " & label & "\n" & output
+    if code != want:
+      quit "FAILURE (RV32 " & label & "): exit code " & $code &
+           ", expected " & $want & "\n" & output
     removeFile asmNif
     removeFile elf
-  for zbb in [false, true]:
-    let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
-    let asmNif = stem & ".asm.nif"
-    let elf = stem & ".elf"
-    let feature = if zbb: " --cpuExtension:zbb" else: ""
-    let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
-      " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
-    if ac != 0:
-      quit "FAILURE (RV32 " & label & " clz codegen)\n" & ao
-    let hasClz = "(clz" in readFile(asmNif)
-    if hasClz != zbb:
-      quit "FAILURE (RV32 " & label & " clz codegen): clz selection was " & $hasClz
-    let (no, nc) = execCmdEx(quoteShell(nifasmExe) & " -o:" & quoteShell(elf) &
-                             " " & quoteShell(asmNif))
-    if nc != 0:
-      quit "FAILURE (RV32 " & label & " clz assemble)\n" & no
-    var args: seq[string] = @[]
-    for a in rv32Args: args.add a
-    args.add elf
-    if zbb:
-      args.add "-cpu"
-      args.add "rv32,zbb=on"
-    let (output, code) = runProgram(qemu, args)
-    if code == timeoutExitCode:
-      quit "FAILURE (TIMEOUT) RV32 " & label & " clz\n" & output
-    if code != 85:
-      quit "FAILURE (RV32 " & label & " clz): exit code " & $code &
-           ", expected 85\n" & output
-    removeFile asmNif
-    removeFile elf
-  for zbb in [false, true]:
-    let label = if zbb: "Zbb" else: "baseline"
-    let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
-    let asmNif = stem & ".asm.nif"
-    let elf = stem & ".elf"
-    let feature = if zbb: " --cpuExtension:zbb" else: ""
-    let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
-      " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
-      " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))
-    if ac != 0:
-      quit "FAILURE (RV32 " & label & " ctz codegen)\n" & ao
-    let hasClz = "(clz" in readFile(asmNif)
-    if hasClz != zbb:
-      quit "FAILURE (RV32 " & label & " ctz codegen): clz selection was " & $hasClz
-    let (no, nc) = execCmdEx(quoteShell(nifasmExe) & " -o:" & quoteShell(elf) &
-                             " " & quoteShell(asmNif))
-    if nc != 0:
-      quit "FAILURE (RV32 " & label & " ctz assemble)\n" & no
-    var args: seq[string] = @[]
-    for a in rv32Args: args.add a
-    args.add elf
-    if zbb:
-      args.add "-cpu"
-      args.add "rv32,zbb=on"
-    let (output, code) = runProgram(qemu, args)
-    if code == timeoutExitCode:
-      quit "FAILURE (TIMEOUT) RV32 " & label & " ctz\n" & output
-    if code != 137:
-      quit "FAILURE (RV32 " & label & " ctz): exit code " & $code &
-           ", expected 137\n" & output
-    removeFile asmNif
-    removeFile elf
-  echo "6 / 6 RV32 bit-builtin tests successful"
+  echo "RV32 Zbb tests successful"
 
 const rv32StressLevel = 2
   ## `ARKHAM_STRESS=k` for the RV32 pass below. TWO, and the number is

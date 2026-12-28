@@ -805,8 +805,7 @@ proc emitCall(g: var CodeGen; c: Cursor; dst: Reg; wantResult: bool;
   let target = g.callTarget.getOrDefault(callee)
   if target.asmName == NoSymId:
     refuse(c, "a call to `" & g.spelling(callee) & "`, which is not a known proc")
-  if target.extern or target.syscall or target.memIntrin.len > 0 or
-     target.bitBuiltin.len > 0:
+  if target.extern or target.syscall or target.memIntrin.len > 0:
     refuse(c, "a call to `" & g.spelling(callee) & "`: externs, syscalls and inlined " &
               "intrinsics have no meaning on a bare-metal target")
 

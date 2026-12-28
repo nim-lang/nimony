@@ -50,8 +50,6 @@ type
     sysNrA64*: int           ## AArch64 Linux syscall number (when `syscall`); `-1` if
                              ## the name has no syscall on that arch
     memIntrin*: string       ## non-empty → a mem* intrinsic (memcpy/…) lowered inline
-    bitBuiltin*: string      ## non-empty → a GCC bit builtin (`__builtin_ctzll`, …)
-                             ## lowered inline to a native bit instruction (bsf/bsr/…)
     retFloat*: bool          ## true → returns a float (in v0)
     retType*: Cursor         ## the proc's return-type cursor (for `getType`)
     sigType*: Cursor         ## the proc's SIGNATURE as a `(proctype …)` — the type of the
@@ -1070,18 +1068,6 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
         elif importcN in ["memcpy", "memmove", "memset", "memcmp"]:
           # C mem* intrinsic: lowered inline (no libc dependency) — see genMemIntrin.
           result.callTarget[pname] = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-        elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                          "__builtin_clzll", "__builtin_clz",
-                          "__builtin_popcountll", "__builtin_popcount",
-                          "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                          "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-          # GCC bit builtin (count-trailing/leading-zeros, popcount, byte-swap):
-          # lowered inline to a native bit instruction — no libc/extproc. See
-          # `emitBitBuiltin`. (nimony's `firstSetBit`/`countTrailingZeroBits`
-          # reach `ctz64` ⇒ `__builtin_ctzll` ⇒ a single `bsf`; clz and clzll
-          # share the path, splitting a 64-bit operand on 32-bit targets and
-          # using a SWAR fallback on baseline RV32.)
-          result.callTarget[pname] = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
         elif result.rawSyscalls and importcN.len > 0 and
             lookupSyscall(importcN, result.freebsd).found:
           # A Linux syscall: lowered to a raw kernel trap (no libc, no PLT). Emitted
@@ -1288,12 +1274,6 @@ proc foreignCallTarget*(p: var Program; sym: SymId): CallTarget =
   # the foreign module's `<importc>.sys.<that module>` (its suffix is `s.module`).
   if importcN in ["memcpy", "memmove", "memset", "memcmp"]:
     result = CallTarget(memIntrin: importcN, retType: retType, sigType: sigType)
-  elif importcN in ["__builtin_ctzll", "__builtin_ctz",
-                    "__builtin_clzll", "__builtin_clz",
-                    "__builtin_popcountll", "__builtin_popcount",
-                    "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64",
-                    "__builtin_wasm_memory_size", "__builtin_wasm_memory_grow"]:
-    result = CallTarget(bitBuiltin: importcN, retType: retType, sigType: sigType)
   elif p.rawSyscalls and importcN.len > 0 and lookupSyscall(importcN, p.freebsd).found:
     let (_, x64Nr, a64Nr) = lookupSyscall(importcN, p.freebsd)
     result = CallTarget(asmName: p.lengSym(syprocAsmName(importcN, s.module)), extern: false,

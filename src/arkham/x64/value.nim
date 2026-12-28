@@ -618,46 +618,6 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
 
 proc atomicValueIsImm(loc: Location): bool {.inline.} = loc.kind == Imm
 
-proc emitBitBuiltin(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
-  ## Value-core GCC bit builtin: the single integer argument goes to rdi (a
-  ## normal int-arg call), then the inline scan. Result → rax (moved to its
-  ## home by emitCall). The legacy twin is `genBitBuiltin`.
-  var aD = regLoc(RDI, AsmSlot(cls: AInt, size: 8, align: 8))
-  g.releaseArgDest(aD.r, (if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId))
-  g.emitValue(argCurs[0], aD)                         # → rdi
-  let ar = RDI
-  case builtin
-  of "__builtin_ctzll", "__builtin_ctz":
-    # count trailing zeros == index of the least-significant set bit == BSF.
-    # (x == 0 is UB in C and never reached: nimony callers guard the zero case.)
-    g.ab.tree BsfX64: (g.emReg RAX; g.emReg ar)
-  of "__builtin_bswap64":
-    # reverse all 8 bytes: move the arg into rax, BSWAP it in place (64-bit).
-    g.movReg(RAX, ar)
-    g.ab.tree BswapX64: (g.emReg RAX; g.ab.intLit 64)
-  of "__builtin_bswap32":
-    g.movReg(RAX, ar)
-    g.ab.tree BswapX64: (g.emReg RAX; g.ab.intLit 32)
-  of "__builtin_bswap16":
-    # x86 BSWAP r16 is undefined; reverse as a 32-bit bswap then take the high half
-    # back down (the two low bytes end up swapped in bits 0..15).
-    g.movReg(RAX, ar)
-    g.ab.tree BswapX64: (g.emReg RAX; g.ab.intLit 32)
-    g.ab.tree ShrX64: (g.emReg RAX; g.ab.intLit 16)
-  of "__builtin_popcountll":
-    g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 64)
-  of "__builtin_popcount":
-    g.ab.tree PopcntX64: (g.emReg RAX; g.emReg ar; g.ab.intLit 32)
-  of "__builtin_clzll", "__builtin_clz":
-    # BSR gives the index of the highest set bit; CLZ is (W-1) - BSR, which for
-    # a power-of-two W is BSR xor (W-1), including the C `x == 0`
-    # undefined case.
-    let bits = if builtin == "__builtin_clzll": 64 else: 32
-    g.ab.tree BsrX64: (g.emReg RAX; g.emReg ar)
-    g.ab.tree XorX64: (g.emReg RAX; g.ab.intLit(bits - 1))
-  else:
-    raiseAssert "arkham x64n: bit builtin not yet implemented: " & builtin
-
 proc produceIntoMem*(g: var CodeGen; c: Cursor; dst: Location) =
   ## Totality bridge of the FUSED core: `dst` is an `(s)` spill slot (`etmpN.0`,
   ## minted when `takeTmp` found the pools dry). Materialize the value into a
@@ -4287,10 +4247,6 @@ proc emitCallInner(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = fa
     tgt = g.directCallTarget(fsym)
     if tgt.memIntrin.len > 0:                      # C mem* intrinsic → inline loop
       g.emitMemIntrin(argCurs, tgt.memIntrin)      # (fused arg emission inside)
-      g.settleResultReg(dest, RAX)
-      return
-    if tgt.bitBuiltin.len > 0:                     # GCC bit builtin → inline bsf/…
-      g.emitBitBuiltin(argCurs, tgt.bitBuiltin)
       g.settleResultReg(dest, RAX)
       return
   let isSyscall = tgt.syscall
