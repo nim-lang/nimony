@@ -2244,6 +2244,11 @@ proc hold(s: var State) {.noinline.} =
   # refused: the program goes on
   x.expect(src("v4", "b: int\na: float"), 3, "v3 3 ", "refused: ")
   x.expect(src("v5", "b: int\na: int"), 0, "v5 3 ", "applied")
+  # the program waits in the module when a version without it comes, and goes on
+  x.expect(src("v6", "b: int\na: int").multiReplace((", livereload", ""), ("maybeHotCodeReload()", "discard")),
+           0, "v6 3 ", "applied")
+  x.expect(src("v7", "b: int\na: int"), 0, "v7 3 ", "applied")
+  x.expect(src("v8", "c: int\nb: int\na: int"), 0, "v8 3 ", "applied")
   x.stop
   # two threads use it, and both call
   proc threads(v, fields: string): string =
