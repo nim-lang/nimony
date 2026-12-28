@@ -4,7 +4,8 @@
 # of the shared pools plus the TokenBuf/Cursor destructors at scope exit.
 
 import nifcore
-import std / [assertions, syncio]
+import bitabs, stringviews
+import std / [assertions, hashes, syncio]
 
 proc main =
   let tp = newTagPool()
@@ -186,5 +187,55 @@ proc bigJumps =
     c.skip
     assert not c.hasMore
 
+proc stringViewHashAndBiTable =
+  let emptyNil = StringView(p: nil, len: 0)
+  assert hash(emptyNil) == hash("")
+
+  var tab = initBiTable[uint32, string]()
+  for n in [0, 1, 7, 8, 14, 15, 31, 52, 128]:
+    var s = newStringOfCap(n)
+    for i in 0 ..< n:
+      # Cover both ASCII and high-bit (>= 0x80) byte values across all SSO tiers.
+      let ch =
+        if (i and 7) == 7: char(0x80 + ((i * 13 + n) and 0x7F))
+        else: char(ord('a') + ((i * 7 + n) mod 26))
+      s.add ch
+    let sv =
+      if n == 0: StringView(p: nil, len: 0)
+      else: StringView(p: s.readRawData, len: s.len)
+    assert hash(sv) == hash(s)
+    assert hash(sv) == hash($sv)
+
+    let idFromStr = tab.getOrIncl(s)
+    assert tab.getOrInclFromView(sv) == idFromStr
+    assert tab.getKeyId(s) == idFromStr
+
+  # Keys inserted via `getOrInclFromView` must also be found by `getKeyId` / `getOrIncl`.
+  for n in [0, 1, 7, 8, 14, 15, 31, 52, 128]:
+    var s = "view_" & $n & "_"
+    while s.len < n:
+      s.add char(ord('A') + (s.len mod 26))
+    s.setLen(n)
+    let sv =
+      if n == 0: StringView(p: nil, len: 0)
+      else: StringView(p: s.readRawData, len: s.len)
+    let idFromView = tab.getOrInclFromView(sv)
+    assert tab.getKeyId(s) == idFromView
+    assert tab.getOrIncl(s) == idFromView
+
+  var ident52 = "identifier_with_fifty_two_bytes_for_zero_alloc_check"
+  assert ident52.len == 52
+  let sv52 = StringView(p: ident52.readRawData, len: ident52.len)
+  let expected52 = hash(ident52)
+  let memBefore = getOccupiedMem()
+  var acc: Hash = 0'u
+  for _ in 0 ..< 10_000:
+    acc = acc xor hash(sv52)
+  let memAfter = getOccupiedMem()
+  assert acc == 0'u # 10,000 is even, so XOR of 10,000 identical hashes is 0
+  assert hash(sv52) == expected52
+  assert memAfter == memBefore
+
+stringViewHashAndBiTable()
 bigJumps()
 main()
