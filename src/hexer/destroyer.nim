@@ -124,7 +124,7 @@ proc collectLabelsInto(result: var seq[SymId]; body: Cursor) =
       let sym = b.childCursor
       if sym.kind in {Symbol, SymbolDef}:
         result.add sym.symId
-    elif b.stmtKind in {StmtsS, AlwaysS}:
+    elif b.stmtKind in {StmtsS, AlwaysS, PragmaxS}:
       # transparent: its labels are this scope's
       collectLabelsInto result, b
     skip b

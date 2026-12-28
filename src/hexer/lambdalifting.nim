@@ -147,6 +147,10 @@ type
       ## are counter-minted per module, so this table is safely module-wide)
     iterStepType: TokenBuf ## `system.Join`: the type `trPassiveCoroFor`
       ## registers its cells with
+    capturedResult: SymId
+      ## The `result` of the routine being rewritten, if its environment holds it.
+    finallyDepth: int
+      ## How many `try`s with a `finally` of that routine we are in.
     hoisted: TokenBuf
       ## Statements `genCall` and `emitIterValue` put in front of the current
       ## statement (callee temp, iterator state); the Final
@@ -1282,8 +1286,10 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
     let exitLab = pool.symId("`coroExit." & $c.counter & "." & c.thisModuleSuffix)
     inc c.counter
     coro_transform.emitWhileBegin(dest, info, itSym, myEnvSym, exitLab)
+    inc c.finallyDepth # `emitWhileEnd`'s
     while n.hasMore:
       tre(c, dest, n)
+    dec c.finallyDepth
     coro_transform.emitWhileEnd(dest, info, itSym, exitLab)
     if raisingLoopVar != NoSymId:
       # A plain `raise` of the code: unwinding is the eraiser's job.
@@ -1430,11 +1436,47 @@ proc treType(c: var Context; dest: var TokenBuf; n: var Cursor)
   else:
     tre(c, dest, n)
 
+proc treRet(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `return x` is `result = x; return result`. In front of a `finally`, which
+  ## runs between the two, the eraiser needs it spelled out (`eraiser.trRet`).
+  ## It cannot do that itself for a captured `result`: there only a field of the
+  ## environment is left of it.
+  let info = n.info
+  let operand = n.childCursor
+  if c.finallyDepth > 0 and c.capturedResult != NoSymId and operand.kind != DotToken and
+      not (operand.kind == Symbol and operand.symId == c.capturedResult):
+    var res = createTokenBuf(1)
+    res.addSymUse c.capturedResult, info
+    copyIntoKind dest, StmtsS, info:
+      copyIntoKind dest, AsgnS, info:
+        var r = beginRead(res)
+        tre c, dest, r
+        endRead r
+        n.into:
+          tre c, dest, n
+      copyIntoKind dest, RetS, info:
+        var again = beginRead(res)
+        tre c, dest, again
+        endRead again
+  else:
+    treSons c, dest, n
+
+proc treTry(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  var hasFin = false
+  var part = sub(n) # peek only, never left
+  while part.hasMore:
+    if part.substructureKind == FinU: hasFin = true
+    skip part
+  if hasFin: inc c.finallyDepth
+  treSons c, dest, n
+  if hasFin: dec c.finallyDepth
+
 proc treLocal(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let s = n.childCursor.symId
   let fld = c.currentProc.localToEnv.getOrDefault((c.currentProc.env.typ, s))
   let kind = n.symKind
   if fld.field != SymId(0):
+    if kind == ResultY: c.capturedResult = s
     # the local is already a field of an environment object
     let info = n.info
     n.into: # into the decl
@@ -1586,7 +1628,13 @@ proc treProc(c: var Context; dest: var TokenBuf; n: var Cursor): SymId =
           takeTree dest, n
 
     if isConcrete:
+      let outerResult = c.capturedResult
+      let outerDepth = c.finallyDepth
+      c.capturedResult = NoSymId
+      c.finallyDepth = 0
       treProcBody(c, dest, init, n, sym, needsHeap)
+      c.capturedResult = outerResult
+      c.finallyDepth = outerDepth
       result = sym
     else:
       takeTree dest, n
@@ -2124,6 +2172,10 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       c.typeCache.closeScope()
     of StmtsS, AlwaysS:
       treStmts(c, dest, n)
+    of RetS:
+      treRet c, dest, n
+    of TryS:
+      treTry c, dest, n
     of CoroforS:
       # `.closure` iter corofors are owned by lambdalifting — we expand
       # them into the trampoline here so the body walk goes through
@@ -2134,8 +2186,8 @@ proc tre(c: var Context; dest: var TokenBuf; n: var Cursor) =
       else:
         trPassiveCoroFor c, dest, n
     of CallS, CmdS, BlockS, AsgnS, IfS, WhenS, WhileS,
-      CaseS, RetS, YldS, PragmaxS, InclS, ExclS, IncS, DecS, ImportasS,
-      ExportexceptS, DiscardS, TryS, RaiseS, UnpackdeclS,
+      CaseS, YldS, PragmaxS, InclS, ExclS, IncS, DecS, ImportasS,
+      ExportexceptS, DiscardS, RaiseS, UnpackdeclS,
       AssumeS, AssertS, InvariantS, CallstrlitS, InfixS, PrefixS, HcallS,
       StaticstmtS, BindS, MixinS, UsingS, AsmS, DeferS,
       NoStmt:
