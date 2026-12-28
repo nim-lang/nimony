@@ -72,3 +72,17 @@ proc items() =
   echo a[0], " ", a[1]
 
 items()
+
+type Tree = object
+  name: string
+  kids: seq[Tree]
+
+proc leaf(i: int): Tree = Tree(name: heap(i), kids: @[])
+
+proc insideElement() =
+  var a = @[Tree(name: "top", kids: @[leaf(7), leaf(8)])]
+  let p = addr a[0].kids
+  a = p[]                   # `a` owns what `p` points to
+  echo a.len, " ", a[0].name, " ", a[1].name
+
+insideElement()

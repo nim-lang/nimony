@@ -273,17 +273,39 @@ proc readTwice(n: Cursor; d: SymId): bool =
   countSym(n, d, count)
   result = count > 1
 
+proc collectAddrOperands(n: Cursor; inAddr: bool; inits: Table[SymId, Cursor];
+                         dest: var HashSet[SymId]) =
+  ## The variables named in the operand of an `addr`. Unlike the prover's
+  ## `collectAliased` this includes the `s` of `addr s[i]` for a `seq`: the
+  ## element is no part of the variable, but destroying `s` frees it. An
+  ## inline temp stands for its value (`inits`).
+  if n.kind == Symbol:
+    if inAddr and not dest.containsOrIncl(n.symId) and n.symId in inits:
+      collectAddrOperands inits.getOrQuit(n.symId), true, inits, dest
+  elif n.isTagLit:
+    let inAddr = inAddr or n.exprKind == AddrX
+    var it = sub(n)   # peek only, never left
+    while it.hasMore:
+      collectAddrOperands(it, inAddr, inits, dest)
+      skip it
+
 proc isAddrTaken(c: var Context; s: SymId): bool =
-  ## Is there a pointer to the local `s`, or does a nested routine name it?
+  ## Is there a pointer to the local `s` or to something it owns, or does a
+  ## nested routine name it?
   if not c.aliasedValid:
     c.aliasedValid = true
     var inits = initTable[SymId, Cursor]()
-    var n = c.routine
-    if n.symKind.isRoutine:
-      n = asRoutine(n, SkipInclBody).body
+    let isRoutine = c.routine.symKind.isRoutine
+    let body = if isRoutine: asRoutine(c.routine, SkipInclBody).body else: c.routine
+    var n = body
+    if isRoutine:
       collectAliased c.typeCache, n, inits, c.aliased
     else:
       collectAliasedToplevel c.typeCache, n, inits, c.aliased
+    # `collectAliased` may have added a temp without what it stands for
+    var operands = initHashSet[SymId]()
+    collectAddrOperands body, false, inits, operands
+    for s in operands: c.aliased.incl s
   result = s in c.aliased
 
 proc isScalar(typ: Cursor): bool =
