@@ -14,7 +14,7 @@
 ##
 ## Every word that may be in use (`nifasm/image/framewalk`) is taken for an address, so
 ## a number can be mistaken for one. That makes a reload wait or be refused without
-## need; it never lets one through.
+## need. An address that the program hides is missed: `doc/live_reload.md` says where.
 
 import std / [tables, algorithm]
 import "../nifasm/core" / livestate
