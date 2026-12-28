@@ -74,3 +74,37 @@ proc main =
   echo int(ip[0]), ".", int(ip[1]), ".", int(ip[2]), ".", int(ip[3])
 
 main()
+
+# The value of an early `return` is computed from a local of the scope the
+# `return` leaves: the caller must not compute it again after that scope.
+proc fresh(x: int): int {.noinline.} = x * 10
+
+proc pick(n: int): int {.inline.} =
+  if n > 2:
+    let a = fresh(n)
+    return a + 1
+  return fresh(n + 5)
+
+proc compared(n: int) =
+  let e = pick(n)
+  let p = fresh(7)
+  if e > 60: echo "big ", p
+  else: echo "small ", p
+
+proc printed(n: int) =
+  let e = pick(n)
+  let p = fresh(7)
+  echo p, " ", e
+
+proc leftByBreak(n: int) =
+  var e = 0
+  block outer:
+    let a = fresh(n)
+    e = a + 1
+    break outer
+  let p = fresh(7)
+  echo p, " ", e
+
+compared 3
+printed 3
+leftByBreak 3

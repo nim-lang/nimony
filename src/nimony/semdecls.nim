@@ -1450,7 +1450,8 @@ proc hookThatShouldBeMethod(c: var SemContext; dest: var TokenBuf; hk: HookKind;
         skip params, SkipName # name
         skip params, SkipExport # export marker
         skip params, SkipPragmas # pragmas
-        result = isInheritable(params, true)
+        # a `pure` hierarchy has no type header to dispatch through:
+        result = isInheritable(params, true) and hasRtti(getClass(params))
   else:
     result = false
 
