@@ -65,7 +65,7 @@ There are different files that manage different aspects of the configuration:
 
 `.args` files are processed before the real command line arguments are processed so that they can be overridden.
 
-The `.args` files use the line-based syntax of [NIF](https://github.com/nim-lang/nifspec). In `nimony.args` every line is the name of an option, without the leading dashes, followed by its value if it has one:
+The `.args` files use the line-based syntax of [NIF](https://github.com/nim-lang/nifspec). In `nimony.args` a line is the name of an option followed by its value if it has one:
 
 ```
 # comments have a line of their own
@@ -75,7 +75,7 @@ define "title=two words"
 mm orc
 ```
 
-In `$cc.args` and `$linker.linker.args` every line is `args` followed by any number of arguments, which are passed to the tool as they are:
+The arguments for a C compiler or linker are in the syntax of that tool, so `$cc.args` and `$linker.linker.args` have a single kind of line, `args` followed by any number of arguments:
 
 ```
 args "-Wall" "-mavx2"

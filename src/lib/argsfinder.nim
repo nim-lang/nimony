@@ -72,14 +72,15 @@ proc findArgs*(baseDir: string; argsFileName: string): string =
   return "" # not found
 
 type
-  ArgsFileKind* = enum
-    OptionArgs ## `nimony.args`: a line is `option` or `option value`
-    ToolArgs   ## `$cc.args`, `$cc.linker.args`: a line is `args "flag" ...`
+  ArgsRow* = object ## `(tag value*)`: what a line of an `.args` file says
+    tag*: string
+    values*: seq[string]
+    line*: int ## 1-based
 
   ArgsParser = object
     r: Reader
     tok: ExpandedToken
-    line: int ## 1-based
+    line: int
     filename: string
     error: string ## the first error; parsing stops there
 
@@ -87,9 +88,12 @@ const
   Whitespace = {' ', '\t', '\n', '\r'}
   UpperHex = {'0'..'9', 'A'..'F'}
 
+func argsError*(filename: string; line: int; msg: string): string =
+  result = filename & "(" & $line & ") Error: " & msg
+
 proc fail(p: var ArgsParser; msg: string) =
   if p.error.len == 0:
-    p.error = p.filename & "(" & $p.line & ") Error: " & msg
+    p.error = argsError(p.filename, p.line, msg)
 
 proc advance(p: var ArgsParser) = next p.r, p.tok
 
@@ -109,14 +113,14 @@ func hasValidEscapes(s: string): bool =
     else:
       inc i
 
-proc parseValue(p: var ArgsParser; args: var seq[string]; prefix: string) =
-  ## Appends `prefix` and the value at `p.tok` as one argument.
+proc parseValue(p: var ArgsParser; values: var seq[string]) =
+  ## Appends the value at `p.tok`.
   const QuoteIt = "; put the value in double quotes"
   if p.tok.tk notin {StringLit, Ident, Symbol, IntLit, UIntLit, FloatLit}:
     p.fail "invalid value" & QuoteIt
   else:
     let raw = $p.tok.data
-    # `parseArgs` ends the line with a newline, so there is a next character
+    # `parseRows` ends the line with a newline, so there is a next character
     # unless a string literal is not closed, and that one contains the newline.
     if raw.contains('\n'):
       p.fail "string literal is not closed"
@@ -130,41 +134,30 @@ proc parseValue(p: var ArgsParser; args: var seq[string]; prefix: string) =
         p.fail "unexpected '" & $after & "' after: " & raw & QuoteIt
       elif not quoted:
         if raw.contains('\\'): p.fail "unexpected '\\' in: " & raw & QuoteIt
-        else: args.add prefix & raw
+        else: values.add raw
       elif not hasValidEscapes(raw):
         p.fail "invalid escape in: \"" & raw & "\"; a backslash is written as \\|"
       else:
-        args.add prefix & decodeStr(p.r, p.tok)
+        values.add decodeStr(p.r, p.tok)
 
-proc parseNode(p: var ArgsParser; args: var seq[string]; kind: ArgsFileKind) =
+proc parseNode(p: var ArgsParser; rows: var seq[ArgsRow]) =
   ## Parses `(tag value*)`; `p.tok` is at the tag.
-  let tag = $p.tok.data
-  if tag.len == 0 or p.tok.data[tag.len] notin Whitespace + {')'}:
-    p.fail "invalid name: " & tag
-  elif kind == ToolArgs and tag != "args":
-    p.fail "expected `args \"flag\" ...` but got: " & tag
+  var row = ArgsRow(tag: $p.tok.data, values: @[], line: p.line)
+  if row.tag.len == 0 or p.tok.data[row.tag.len] notin Whitespace + {')'}:
+    p.fail "invalid name: " & row.tag
   else:
-    var values = 0
     advance p
     while p.error.len == 0 and p.tok.tk notin {ParRi, EofToken}:
-      if kind == ToolArgs:
-        parseValue p, args, ""
-      elif values == 0:
-        parseValue p, args, "--" & tag & ":"
-      else:
-        p.fail "`" & tag & "` takes a single value; put it in double quotes if it contains spaces"
-      inc values
+      parseValue p, row.values
       if p.error.len == 0: advance p
     if p.error.len == 0:
-      if p.tok.tk == EofToken:
-        p.fail "missing ')' for: " & tag
-      elif values == 0 and kind == OptionArgs:
-        args.add "--" & tag
+      if p.tok.tk == EofToken: p.fail "missing ')' for: " & row.tag
+      else: rows.add row
 
-proc parseLine(p: var ArgsParser; args: var seq[string]; kind: ArgsFileKind) =
+proc parseLine(p: var ArgsParser; rows: var seq[ArgsRow]) =
   advance p
   if p.tok.tk == ParLe:
-    parseNode p, args, kind
+    parseNode p, rows
     if p.error.len == 0:
       advance p
       if p.tok.tk != EofToken: p.fail "unexpected text at the end of the line"
@@ -172,16 +165,12 @@ proc parseLine(p: var ArgsParser; args: var seq[string]; kind: ArgsFileKind) =
       (p.tok.tk == UnknownToken and p.tok.data.startsWith("#")):
     discard "an empty line or a comment"
   elif p.tok.tk == UnknownToken and p.tok.data.startsWith("-"):
-    p.fail(
-      if kind == OptionArgs:
-        "command line syntax is not supported here; write `define foo` instead of `--define:foo`"
-      else:
-        "command line syntax is not supported here; write `args \"-flag\"` instead of `-flag`")
+    p.fail "command line syntax is not supported here; write `define foo` " &
+      "in `nimony.args` and `args \"-flag\"` in the file of a tool"
   else:
     p.fail "expected a name at the start of the line"
 
-proc parseArgs(content, filename: string; kind: ArgsFileKind;
-               args: var seq[string]): string =
+proc parseRows(content, filename: string; rows: var seq[ArgsRow]): string =
   ## Returns the error message, or "" if there was no error.
   # One reader per line: a string or `#comment#` that is not closed then ends
   # with its line, and errors have the right line number.
@@ -192,16 +181,25 @@ proc parseArgs(content, filename: string; kind: ArgsFileKind;
     if result.len == 0:
       var p = ArgsParser(r: openFromBuffer(text & "\n", "", lineBased = true),
                          line: line, filename: filename)
-      parseLine p, args, kind
+      parseLine p, rows
       result = p.error
 
-proc processArgsFile*(argsFile: string; args: var seq[string]; kind: ArgsFileKind) =
-  ## Reads an `.args` file, which is line-based NIF, and appends what it says
-  ## as command line arguments, one entry each.
-  if argsFile.len == 0: return
-  let content = try: readFile(argsFile) except: quit("cannot read: " & argsFile)
-  let error = parseArgs(content, argsFile, kind, args)
-  if error.len > 0: quit error
+proc readArgsFile*(argsFile: string): seq[ArgsRow] =
+  ## Reads an `.args` file, which is line-based NIF. What the tags mean is up to
+  ## the caller. An empty `argsFile` stands for a file that was not found.
+  result = @[]
+  if argsFile.len > 0:
+    let content = try: readFile(argsFile) except: quit("cannot read: " & argsFile)
+    let error = parseRows(content, argsFile, result)
+    if error.len > 0: quit error
+
+proc processToolArgsFile*(argsFile: string; args: var seq[string]) =
+  ## Appends the arguments a `$tool.args` file has for its tool. They are in the
+  ## tool's own syntax, so there is a single tag: `args "-Wall" "-mavx2"`.
+  for row in readArgsFile(argsFile):
+    if row.tag != "args":
+      quit argsError(argsFile, row.line, "expected `args \"-flag\" ...` but got: " & row.tag)
+    for v in row.values: args.add v
 
 proc processPathsFile*(pathsFile: string; paths: var seq[string]) =
   if pathsFile.len == 0: return
@@ -249,42 +247,45 @@ when isMainModule:
 
   assert extractArgsKey("'C:\\Program Files\\gcc\\bin\\gcc.exe' -Wall") == "gcc"
 
-  proc parsed(content: string; kind: ArgsFileKind): seq[string] =
+  proc parsed(content: string): seq[string] =
+    ## one entry per row: the tag and the values, separated by `|`
     result = @[]
-    let error = parseArgs(content, "x.args", kind, result)
+    var rows: seq[ArgsRow] = @[]
+    let error = parseRows(content, "x.args", rows)
     assert error == "", error
+    for row in rows:
+      var s = row.tag
+      for v in row.values: s.add "|" & v
+      result.add s
 
-  proc rejected(content: string; kind: ArgsFileKind; line: int; msg: string) =
-    var args: seq[string] = @[]
-    let error = parseArgs(content, "x.args", kind, args)
+  proc rejected(content: string; line: int; msg: string) =
+    var rows: seq[ArgsRow] = @[]
+    let error = parseRows(content, "x.args", rows)
     assert error.startsWith("x.args(" & $line & ") Error: "), error
     assert error.contains(msg), error
 
-  assert parsed("", OptionArgs).len == 0
-  assert parsed("# (a \"comment\n\n  \t\n  # indented\r\n", OptionArgs).len == 0
+  assert parsed("").len == 0
+  assert parsed("# (a \"comment\n\n  \t\n  # indented\r\n").len == 0
   assert parsed("define danger\r\n  define my.key=7 \t\ncompat\nbits 32\nmm rt/gc\nmm $RT/gc\n" &
-                "define a:10\ncc /usr/bin/gcc\n(define x)\ndefine \"a b\"", OptionArgs) ==
-    @["--define:danger", "--define:my.key=7", "--compat", "--bits:32", "--mm:rt/gc",
-      "--mm:$RT/gc", "--define:a:10", "--cc:/usr/bin/gcc", "--define:x", "--define:a b"]
-  assert parsed("args \"-Wno-#warnings\" \"-I\" \"C:\\|a b\"\nargs \"\" foo.o\nargs", ToolArgs) ==
-    @["-Wno-#warnings", "-I", "C:\\a b", "", "foo.o"]
+                "define a:10\ncc /usr/bin/gcc\n(define x)\ndefine \"a b\"") ==
+    @["define|danger", "define|my.key=7", "compat", "bits|32", "mm|rt/gc", "mm|$RT/gc",
+      "define|a:10", "cc|/usr/bin/gcc", "define|x", "define|a b"]
+  assert parsed("args \"-Wno-#warnings\" \"-I\" \"C:\\|a b\"\nargs \"\" foo.o\nargs") ==
+    @["args|-Wno-#warnings|-I|C:\\a b", "args||foo.o", "args"]
 
-  rejected "# old\n--define:danger", OptionArgs, 2, "write `define foo`"
-  rejected "-Wall", ToolArgs, 1, "write `args \"-flag\"`"
-  rejected "args -Wall", ToolArgs, 1, "double quotes"
-  rejected "cflags \"-Wall\"", ToolArgs, 1, "expected `args"
-  rejected "\nmm ../rt/gc", OptionArgs, 2, "double quotes"
-  rejected "define a b", OptionArgs, 1, "single value"
-  rejected "out a~b", OptionArgs, 1, "unexpected '~'"
-  rejected "out a#b#", OptionArgs, 1, "unexpected '#'"
-  rejected "cc C:\\gcc", OptionArgs, 1, "double quotes"
-  rejected "cc \"C:\\Program Files\\gcc\"\n", OptionArgs, 1, "invalid escape"
-  rejected "define x\ndefine \"abc\ndefine y\n", OptionArgs, 2, "not closed"
-  rejected "define \"abc", OptionArgs, 1, "not closed"
-  rejected "(define x\n", OptionArgs, 1, "missing ')'"
-  rejected "define x)\n", OptionArgs, 1, "end of the line"
-  rejected "define (x)", OptionArgs, 1, "invalid value"
-  rejected "define# x", OptionArgs, 1, "invalid name"
+  rejected "# old\n--define:danger", 2, "write `define foo`"
+  rejected "args -Wall", 1, "double quotes"
+  rejected "\nmm ../rt/gc", 2, "double quotes"
+  rejected "out a~b", 1, "unexpected '~'"
+  rejected "out a#b#", 1, "unexpected '#'"
+  rejected "cc C:\\gcc", 1, "double quotes"
+  rejected "cc \"C:\\Program Files\\gcc\"\n", 1, "invalid escape"
+  rejected "define x\ndefine \"abc\ndefine y\n", 2, "not closed"
+  rejected "define \"abc", 1, "not closed"
+  rejected "(define x\n", 1, "missing ')'"
+  rejected "define x)\n", 1, "end of the line"
+  rejected "define (x)", 1, "invalid value"
+  rejected "define# x", 1, "invalid name"
 
   echo findArgs(".", "gcc.args")
 

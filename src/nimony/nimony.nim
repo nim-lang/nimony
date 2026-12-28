@@ -206,8 +206,6 @@ proc dispatchBasicCommand(key: string; config: var NifConfig): Command =
     quit "invalid command, " & key
 
 type
-  CmdMode = enum
-    FromCmdLine, FromArgsFile
   CmdOptions = object
     args: seq[string]
     cmd: Command
@@ -250,7 +248,126 @@ proc createCmdOptions(baseDir: sink string): CmdOptions =
     executableArgs: ""
   )
 
-proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
+proc handleOption(c: var CmdOptions; key, val: string): bool =
+  ## Returns false if there is no option `key`.
+  result = true
+  var forwardArg = true
+  var forwardArgLengc = false
+  var forwardArgHost = true
+  # Handle special cases first, then try common parser
+  let keyNorm = normalize(key)
+  if keyNorm == "help":
+    echo Usage
+    quit(QuitSuccess)
+  elif keyNorm == "path" or keyNorm == "p":
+    c.config.paths.add val
+  elif (keyNorm == "define" or keyNorm == "d") and
+       (normalize(val) == "release" or normalize(val) == "danger"):
+    # `-d:release` / `-d:danger`: define the symbol (so `defined(release)`
+    # / `defined(danger)` work here and — via forwarding (forwardArg stays
+    # true) — in nimsem and the stdlib) and apply the implied build
+    # settings. Mirroring Nim, `release` only raises the optimization level
+    # while keeping runtime checks; `danger` additionally turns every
+    # runtime check off. Later explicit `--opt:`/`--boundchecks:` still win,
+    # since options are processed left to right.
+    c.config.addDefine val
+    c.config.optLevel = optSpeed
+    if normalize(val) == "danger":
+      c.checkModes = {}
+  elif parseCommonOption(key, val, c.config, c.moduleFlags, forwardArg, forwardArgLengc,
+                        forwardArgHost, helpMsg = Usage, versionMsg = Version & " " & HostPlatform & "\n"):
+    discard "handled by common CLI parser"
+  else:
+    # Handle nimony-specific options
+    case keyNorm
+    of "forcebuild", "f": c.buildFlags.incl ForceRebuild
+    of "ff":
+      c.fullRebuild = true
+      c.buildFlags.incl ForceRebuild
+    of "run", "r":
+      c.doRun = true
+      if c.cmd == FullProject and c.args.len >= 1:
+        c.forwardArgsToExecutable = true
+      forwardArg = false
+    of "boundchecks":
+      forwardArg = false
+      case val
+      of "on": c.checkModes.incl BoundCheck
+      of "off": c.checkModes.excl BoundCheck
+      else: quit "invalid value for --boundchecks"
+    of "silentmake":
+      c.buildFlags.incl SilentMake
+      forwardArg = false
+    of "profile":
+      c.buildFlags.incl Profile
+      forwardArg = false
+    of "report":
+      c.buildFlags.incl Report
+      forwardArg = false
+    of "stats":
+      c.buildFlags.incl Stats
+      forwardArg = false
+    of "fullcheck":
+      c.buildFlags.incl FullCheck
+      forwardArg = false
+    of "ischild":
+      # undocumented command line option, by design
+      c.isChild = true
+      forwardArg = false
+    of "noargsfile":
+      # undocumented, by design: see `skipsArgsFile`
+      forwardArg = false
+    of "native":
+      # Select the libc-free native backend (arkham + nifasm) for this build,
+      # without using the `n` *command*. Used by macro-plugin compilation (the
+      # `s` command) and native-target CTFE evaluator builds, where skipping
+      # the C-compiler round-trip is the biggest compile-time win. Mirrors
+      # `n`'s config in dispatchBasicCommand; the defines are forwarded to
+      # nimsem by compileProgram (the backendNative branch), so this flag
+      # itself need not propagate.
+      c.config.backend = backendNative
+      c.config.addDefine "nimNativeAlloc"
+      forwardArg = false
+    of "browser":
+      # JS backend: emit for a browser host instead of node. Consumed here
+      # and forwarded to jorogumo as --target:browser (see deps.nim).
+      c.config.jsBrowser = true
+      forwardArg = false
+    of "hostimports", "exportall":
+      var enable = false
+      case normalize(val)
+      of "", "on": enable = true
+      of "off": enable = false
+      else: quit "invalid value for --" & key & " (on|off)"
+      if normalize(key) == "hostimports": c.config.hostImports = enable
+      else: c.config.exportAll = enable
+      forwardArg = false
+    of "target":
+      case normalize(val)
+      of "browser": c.config.jsBrowser = true
+      of "node", "": c.config.jsBrowser = false
+      else: quit "invalid value for --target (browser|node)"
+      forwardArg = false
+    of "passc":
+      if c.passC.len > 0:
+        c.passC.add " "
+      c.passC.add val
+      forwardArg = false
+    of "passl":
+      if c.passL.len > 0:
+        c.passL.add " "
+      c.passL.add val
+      forwardArg = false
+    else: return false
+  let opt = if val.len > 0: "--" & key & ":" & val else: "--" & key
+  if forwardArg:
+    c.commandLineArgs.add opt
+    if forwardArgHost:
+      c.hostCommandLineArgs.add opt
+  if forwardArgLengc:
+    c.commandLineArgsLengc.add opt
+
+proc handleCmdLine(c: var CmdOptions; p: var OptParser) =
   for kind, key, val in getopt(p):
     case kind
     of cmdArgument:
@@ -270,126 +387,21 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
         if val.len > 0:
           c.executableArgs.add ":" & quoteShell(val)
       else:
-        var forwardArg = true
-        var forwardArgLengc = false
-        var forwardArgHost = true
-        # Handle special cases first, then try common parser
-        let keyNorm = normalize(key)
-        if keyNorm == "help":
-          echo Usage
-          quit(QuitSuccess)
-        elif keyNorm == "path" or keyNorm == "p":
-          # Special handling for --path due to FromArgsFile check
-          if mode == FromArgsFile:
-            quit "`path` in an `.args` file is forbidden. Use a `nimony.paths` file instead."
-          c.config.paths.add val
-        elif (keyNorm == "define" or keyNorm == "d") and
-             (normalize(val) == "release" or normalize(val) == "danger"):
-          # `-d:release` / `-d:danger`: define the symbol (so `defined(release)`
-          # / `defined(danger)` work here and — via forwarding (forwardArg stays
-          # true) — in nimsem and the stdlib) and apply the implied build
-          # settings. Mirroring Nim, `release` only raises the optimization level
-          # while keeping runtime checks; `danger` additionally turns every
-          # runtime check off. Later explicit `--opt:`/`--boundchecks:` still win,
-          # since options are processed left to right.
-          c.config.addDefine val
-          c.config.optLevel = optSpeed
-          if normalize(val) == "danger":
-            c.checkModes = {}
-        elif parseCommonOption(key, val, c.config, c.moduleFlags, forwardArg, forwardArgLengc,
-                              forwardArgHost, helpMsg = Usage, versionMsg = Version & " " & HostPlatform & "\n"):
-          discard "handled by common CLI parser"
-        else:
-          # Handle nimony-specific options
-          case keyNorm
-          of "forcebuild", "f": c.buildFlags.incl ForceRebuild
-          of "ff":
-            c.fullRebuild = true
-            c.buildFlags.incl ForceRebuild
-          of "run", "r":
-            c.doRun = true
-            if c.cmd == FullProject and c.args.len >= 1:
-              c.forwardArgsToExecutable = true
-            forwardArg = false
-          of "boundchecks":
-            forwardArg = false
-            case val
-            of "on": c.checkModes.incl BoundCheck
-            of "off": c.checkModes.excl BoundCheck
-            else: quit "invalid value for --boundchecks"
-          of "silentmake":
-            c.buildFlags.incl SilentMake
-            forwardArg = false
-          of "profile":
-            c.buildFlags.incl Profile
-            forwardArg = false
-          of "report":
-            c.buildFlags.incl Report
-            forwardArg = false
-          of "stats":
-            c.buildFlags.incl Stats
-            forwardArg = false
-          of "fullcheck":
-            c.buildFlags.incl FullCheck
-            forwardArg = false
-          of "ischild":
-            # undocumented command line option, by design
-            c.isChild = true
-            forwardArg = false
-          of "noargsfile":
-            # undocumented, by design: see `skipsArgsFile`
-            forwardArg = false
-          of "native":
-            # Select the libc-free native backend (arkham + nifasm) for this build,
-            # without using the `n` *command*. Used by macro-plugin compilation (the
-            # `s` command) and native-target CTFE evaluator builds, where skipping
-            # the C-compiler round-trip is the biggest compile-time win. Mirrors
-            # `n`'s config in dispatchBasicCommand; the defines are forwarded to
-            # nimsem by compileProgram (the backendNative branch), so this flag
-            # itself need not propagate.
-            c.config.backend = backendNative
-            c.config.addDefine "nimNativeAlloc"
-            forwardArg = false
-          of "browser":
-            # JS backend: emit for a browser host instead of node. Consumed here
-            # and forwarded to jorogumo as --target:browser (see deps.nim).
-            c.config.jsBrowser = true
-            forwardArg = false
-          of "hostimports", "exportall":
-            var enable = false
-            case normalize(val)
-            of "", "on": enable = true
-            of "off": enable = false
-            else: quit "invalid value for --" & key & " (on|off)"
-            if normalize(key) == "hostimports": c.config.hostImports = enable
-            else: c.config.exportAll = enable
-            forwardArg = false
-          of "target":
-            case normalize(val)
-            of "browser": c.config.jsBrowser = true
-            of "node", "": c.config.jsBrowser = false
-            else: quit "invalid value for --target (browser|node)"
-            forwardArg = false
-          of "passc":
-            if c.passC.len > 0:
-              c.passC.add " "
-            c.passC.add val
-            forwardArg = false
-          of "passl":
-            if c.passL.len > 0:
-              c.passL.add " "
-            c.passL.add val
-            forwardArg = false
-          else: writeHelp()
-        let opt = if val.len > 0: "--" & key & ":" & val else: "--" & key
-        if forwardArg:
-          c.commandLineArgs.add opt
-          if forwardArgHost:
-            c.hostCommandLineArgs.add opt
-        if forwardArgLengc:
-          c.commandLineArgsLengc.add opt
+        if not handleOption(c, key, val): writeHelp()
 
     of cmdEnd: assert false, "cannot happen"
+
+proc handleArgsFile(c: var CmdOptions; argsFile: string) =
+  ## `nimony.args`: a tag is the name of an option, `define foo` or `compat`.
+  for row in readArgsFile(argsFile):
+    let val = if row.values.len > 0: row.values[0] else: ""
+    if row.values.len > 1:
+      quit argsError(argsFile, row.line, "`" & row.tag &
+        "` takes a single value; put it in double quotes if it contains spaces")
+    elif normalize(row.tag) in ["path", "p"]:
+      quit argsError(argsFile, row.line, "`path` is not supported here; use a `nimony.paths` file instead")
+    elif not handleOption(c, row.tag, val):
+      quit argsError(argsFile, row.line, "unknown option: " & row.tag)
 
 proc compileProgram(c: var CmdOptions) =
   if c.config.backend == backendNative and c.config.appType notin {appConsole, appGui}:
@@ -569,15 +581,8 @@ when isMainModule:
   var c = createCmdOptions(determineBaseDir())
 
   if c.config.baseDir.len > 0 and not skipsArgsFile():
-    let argsFile = findArgs(c.config.baseDir, "nimony.args")
-    var args: seq[string] = @[]
-    processArgsFile argsFile, args, OptionArgs
-    if args.len > 0:
-      # Guarded because host Nim's `parseopt` reads the process argv for an
-      # empty list; ours does not.
-      var argsParser = initOptParser(args)
-      handleCmdLine(c, argsParser, FromArgsFile)
+    handleArgsFile(c, findArgs(c.config.baseDir, "nimony.args"))
 
   var osParser = initOptParser()
-  handleCmdLine(c, osParser, FromCmdLine)
+  handleCmdLine(c, osParser)
   compileProgram(c)
