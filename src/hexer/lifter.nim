@@ -1751,6 +1751,74 @@ proc destroyHasSideEffect*(c: var LiftingCtx; typ: TypeCursor): bool =
   var seen: seq[SymId] = @[]
   result = hasDestroyHook(c, typ) and destroyWrites(c, typ, seen)
 
+proc ownsContents(c: var LiftingCtx; typ: TypeCursor; hooked: bool; seen: var seq[(SymId, bool)]): bool
+
+proc ownsContentsFields(c: var LiftingCtx; body: Cursor; hooked: bool; seen: var seq[(SymId, bool)]): bool =
+  var n = body
+  n = sub(n) # skip `(object` token; bound the walk, `n` is a copy
+  result = n.kind == DotToken or ownsContents(c, n, hooked, seen)
+  skip n # basetype
+  if result and n.hasMore and n.kind != DotToken:
+    var iter = initObjFieldIter()
+    while result and nextField(iter, n):
+      let field = takeLocal(n, SkipFinalParRi)
+      if field.kind in {FldY, GfldY}:
+        result = not hasPragma(field.pragmas, CursorP) and
+          ownsContents(c, field.typ, hooked, seen)
+      else:
+        skip n
+
+proc ownsContents(c: var LiftingCtx; typ: TypeCursor; hooked: bool; seen: var seq[(SymId, bool)]): bool =
+  ## `hooked`: `typ` is part of a type with a written `=destroy`, which is then
+  ## what accounts for a `ptr` in it.
+  if typ.kind == Symbol:
+    let s = typ.symId
+    let res = tryLoadSym(s)
+    if res.status != LacksNothing or res.decl.symKind != TypeY: return false
+    let r = asTypeDecl(res.decl)
+    # an object of an inheritable type can be a derived one with more fields
+    if r.isGeneric or hasRtti(r.pragmas): return false
+    # never inherited through a `ref`: its target is a value of its own
+    let hooked = hooked or isWrittenHook(lookupHookSym(c, attachedDestroy, s))
+    if (s, hooked) in seen: return true
+    seen.add (s, hooked)
+    result = ownsContents(c, r.body, hooked, seen)
+  else:
+    case typ.typeKind
+    of IntT, UIntT, FloatT, BoolT, CharT, SetT, EnumT, HoleyEnumT, AnumT,
+       RangetypeT:
+      result = true
+    of RefT:
+      let target = typ.childCursor
+      result = if target.typeKind == ObjectT and target.kind != Symbol:
+                 ownsContentsFields(c, target, false, seen)
+               else:
+                 ownsContents(c, target, false, seen)
+    of PtrT:
+      result = hooked and ownsContents(c, typ.childCursor, false, seen)
+    of UarrayT, SinkT, ArrayT, OwnedT, DistinctT:
+      result = ownsContents(c, typ.childCursor, hooked, seen)
+    of ObjectT:
+      result = ownsContentsFields(c, typ, hooked, seen)
+    of TupleT:
+      var tup = typ
+      tup = sub(tup)
+      result = true
+      while result and tup.hasMore:
+        result = ownsContents(c, getTupleFieldType(tup), hooked, seen)
+        skip tup
+    else:
+      result = false
+
+proc ownsAllItReaches*(c: var LiftingCtx; typ: TypeCursor): bool =
+  ## Does a value of type `typ` own, alone or by a reference count, all the
+  ## memory that can be reached from it? A `ptr`, a view, a `{.cursor.}` field
+  ## and a closure can lead to the memory of somebody else; a `ptr` in a type
+  ## with a written `=destroy` is taken to be owned.
+  ## Strict: `false` for whatever is not understood.
+  var seen: seq[(SymId, bool)] = @[]
+  result = ownsContents(c, typ, false, seen)
+
 proc createLiftingCtx*(thisModuleSuffix: string, bits: int; frontendHooks: ref Table[SymId, HooksPerType] = nil;
                        cycles = false): ref LiftingCtx =
   (ref LiftingCtx)(dest: initTokenBuf(), op: attachedDestroy, info: NoLineInfo,

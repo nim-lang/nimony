@@ -86,3 +86,22 @@ proc insideElement() =
   echo a.len, " ", a[0].name, " ", a[1].name
 
 insideElement()
+
+proc viaCursor() =
+  var head = Node(name: "head", next: Node(name: heap(9)))
+  let c {.cursor.} = head.next
+  head = c                  # `head` keeps what `c` borrows alive
+  echo head.name
+
+viaCursor()
+
+proc fill(s: var seq[int]; x: var int) =
+  s = @[x, x]               # `x` can be an element of `s`
+
+proc viaElement() =
+  var s = @[11, 12, 13]
+  let p = addr s
+  fill(p[], s[2])
+  echo s[0], " ", s[1], " ", s.len
+
+viaElement()

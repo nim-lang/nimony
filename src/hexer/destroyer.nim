@@ -18,22 +18,9 @@ Statements
 Assignments and var bindings need to use `=dup`. In the first version, we don't
 emit `=copy`.
 
-`x = f()` is turned into `=destroy(x); x =bitcopy f()`.
-`x = lastUse y` is turned into either
-
-  `=destroy(x); x =bitcopy y; =wasMoved(y)` # no self assignments possible
-
-or
-
-  `let tmp = y; =wasMoved(y); =destroy(x); x =bitcopy tmp`  # safe for self assignments
-
-`x = someUse y` is turned into either
-
-  `=destroy(x); x =bitcopy =dup(y)` # no self assignments possible
-
-or
-
-  `let tmp = x; x =bitcopy =dup(y); =destroy(tmp)` # safe for self assignments
+How `x = f()`, `x = lastUse y` and `x = someUse y` are translated is described
+in `duplifier.trAsgn`: the old value of `x` is destroyed last, unless it is
+proven that it can be destroyed first.
 
 `var x = f()` is turned into `var x = f()`. There is nothing to do because the backend
 interprets this `=` as `=bitcopy`.

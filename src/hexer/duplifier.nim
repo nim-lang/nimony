@@ -215,32 +215,6 @@ proc lvalueRoot(n: Cursor; hdrefs: var bool): SymId =
   else:
     result = NoSymId
 
-proc potentialSelfAsgn(dest, src: Cursor): bool =
-  # if `x.fieldA` and `*.fieldB` it is not a self assignment.
-  # if `x` and `y` and `x != y` it is not a self assignment.
-  if src.exprKind in ConstructingExprs:
-    result = false
-  else:
-    result = true # true until proven otherwise
-    var destHdrefs = false
-    var srcHdrefs = false
-    let d = lvalueRoot(dest, destHdrefs)
-    let s = lvalueRoot(src, srcHdrefs)
-    if d != NoSymId or s != NoSymId:
-      # one of the expressions was analysable
-      if destHdrefs and srcHdrefs:
-        # two pointer derefs? can alias:
-        result = true
-      elif d == s:
-        # see if we can distinguish between `x.fieldA` and `x.fieldB` which
-        # cannot alias. We do know here that at least one expressions is free of
-        # pointer derefs, so we can simply use `sameValues` here.
-        result = sameTreesIgnoreArrayIndexes(dest, src)
-      else:
-        # different roots while we know that at least one expression has
-        # no harmful pointer deref:
-        result = false
-
 proc containsSym(n: Cursor; d: SymId): bool =
   var n = n
   case n.kind
@@ -308,65 +282,135 @@ proc isAddrTaken(c: var Context; s: SymId): bool =
     for s in operands: c.aliased.incl s
   result = s in c.aliased
 
-proc isScalar(typ: Cursor): bool =
-  ## A value of such a type owns nothing and points to nothing.
-  var t = typ
-  if t.typeKind in {MutT, OutT, LentT, SinkT}: inc t
-  result = t.typeKind in {IntT, UIntT, FloatT, CharT, BoolT}
+type
+  DestReach = enum ## who else can get at the destination of an assignment
+    OnlyByName,    ## a local without a pointer to it or into what it owns
+    ByOthers,      ## a global, any other local
+    Unnamed        ## a location of the caller (`var` parameter) or on the heap
 
-proc readsShared(c: var Context; n: Cursor): bool =
-  ## May evaluating `n` read a shared variable that `n` does not name? It can
-  ## through a pointer, a call that is not known to be free of side effects,
-  ## and a parameter: unless it is a `sink`, a parameter only borrows what the
-  ## caller passed, whether it is a `var` or not.
-  result = false
-  if n.kind == Symbol:
-    let li = getLocalInfo(c.typeCache, n.symId)
-    case li.kind
-    of ParamY:
-      result = li.typ.typeKind != SinkT and not isScalar(li.typ)
-    of LetY, VarY, CursorY:
-      result = li.typ.typeKind in {MutT, OutT, LentT, PtrT, PointerT}
-    else:
-      discard
-  elif n.isTagLit:
-    if n.exprKind in {DerefX, PatX}:
-      result = true
-    elif n.exprKind in CallKinds:
-      result = isBarrierCallee(c.typeCache, n.childCursor)
-    var it = sub(n)   # peek only, never left
-    while it.hasMore and not result:
-      result = readsShared(c, it)
-      skip it
+  DestroyFirst = object
+    ## The proof that `x = y` may destroy `x` before it evaluates `y`: that
+    ## `y` reads nothing that is a part of `x` or that `x` keeps alive.
+    root: SymId
+    reach: DestReach
+    quietDestroy: bool ## the `=destroy` of `x` changes nothing but `x`
 
-proc mentionsGlobal(c: var Context; n: Cursor): bool =
-  result = false
-  if n.kind == Symbol:
-    result = c.typeCache.fetchSymKind(n.symId) in {GvarY, TvarY, GletY, TletY}
-  elif n.isTagLit:
-    var it = sub(n)   # peek only, never left
-    while it.hasMore and not result:
-      result = mentionsGlobal(c, it)
-      skip it
+const
+  GlobalKinds = {GvarY, TvarY, GletY, TletY}
 
-proc potentialAliasing(c: var Context; le, ri: Cursor): bool =
-  ## May evaluating `ri` read what `le` holds? See doc/language.md, "Aliasing",
-  ## for what makes a variable shared.
-  var destHdrefs = false
-  let d = lvalueRoot(le, destHdrefs)
-  if d == NoSymId:
-    result = true # too bad, cannot analyse
-  elif containsSym(ri, d):
+proc isScalar(typ: Cursor): bool {.inline.} =
+  result = typ.typeKind in {IntT, UIntT, FloatT, CharT, BoolT}
+
+proc readsElsewhere(c: var Context; p: DestroyFirst; s: SymId): bool =
+  ## Is it proven that reading the variable `s` reads nothing of `p.root`?
+  if s == p.root: return false
+  let kind = c.typeCache.fetchSymKind(s)
+  case kind
+  of ProcY, FuncY, ConverterY, TypeY, EfldY, ConstY:
+    # A routine is judged where it is called. A constant is never destroyed.
     result = true
-  elif c.typeCache.fetchSymKind(d) in {GvarY, TvarY, GletY, TletY}:
-    # Another global is other storage, everything indirect may be `d`.
-    result = readsShared(c, ri)
-  elif destHdrefs:
-    # `d` stands for a variable of the caller, or a global.
-    result = readsShared(c, ri) or mentionsGlobal(c, ri)
+  of ParamY, VarY, LetY, ResultY, GvarY, TvarY, GletY, TletY:
+    var t = getLocalInfo(c.typeCache, s).typ
+    if cursorIsNil(t):
+      # not of the scopes we are in: a global that has to be loaded
+      let res = tryLoadSym(s)
+      if res.status == LacksNothing: t = asLocal(res.decl).typ
+    if cursorIsNil(t):
+      result = false
+    elif isScalar(t):
+      result = true
+    elif t.typeKind in {MutT, OutT, LentT}:
+      # A parameter names storage of the caller, which has no name for our
+      # locals. Any other such variable can stand for a part of `p.root`.
+      result = kind == ParamY and p.reach == OnlyByName and
+        ownsAllItReaches(c.lifter[], t.childCursor)
+    elif kind == ParamY and t.typeKind != SinkT:
+      # borrowed: what it holds can belong to the variable the caller passed
+      result = p.reach == OnlyByName and ownsAllItReaches(c.lifter[], t)
+    elif kind in GlobalKinds:
+      result = p.reach != Unnamed and p.quietDestroy and
+        ownsAllItReaches(c.lifter[], t)
+    else:
+      result = ownsAllItReaches(c.lifter[], t)
   else:
-    # Nothing but a pointer reaches a local that `ri` does not name.
-    result = readsShared(c, ri) and isAddrTaken(c, d)
+    # a `cursor` borrows; everything else is not understood
+    result = false
+
+proc readsElsewhere(c: var Context; p: DestroyFirst; n: Cursor): bool
+
+proc operandsReadElsewhere(c: var Context; p: DestroyFirst; n: Cursor; first: int): bool =
+  ## The operands of `n` from the `first` on.
+  var it = sub(n)   # peek only, never left
+  var i = 0
+  result = true
+  while it.hasMore and result:
+    if i >= first: result = readsElsewhere(c, p, it)
+    inc i
+    skip it
+
+proc readsElsewhere(c: var Context; p: DestroyFirst; n: Cursor): bool =
+  ## Is it proven that evaluating `n` reads nothing of `p.root`?
+  ## Strict: whatever is not listed is not proven.
+  case n.kind
+  of Symbol:
+    result = readsElsewhere(c, p, n.symId)
+  of IntLit, UIntLit, FloatLit, CharLit, StrLit:
+    result = true
+  of TagLit:
+    case n.exprKind
+    of NilX, TrueX, FalseX, InfX, NeginfX, NanX, SufX, SizeofX, AlignofX, OffsetofX:
+      result = true
+    of DotX, TupatX:
+      # object, field, inheritance depth
+      result = readsElsewhere(c, p, n.childCursor)
+    of ArratX, AtX, ParX, HaddrX, HderefX, AndX, OrX, XorX, NotX, EmoveX:
+      result = operandsReadElsewhere(c, p, n, 0)
+    of KvX:
+      result = operandsReadElsewhere(c, p, n, 1)
+    of CastX, ConvX, HconvX, DconvX, OconstrX, AconstrX, TupconstrX, SetconstrX,
+       NewobjX, AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX,
+       BitxorX, BitnotX, NegX, EqX, NeqX, LeX, LtX:
+      # a type comes first
+      result = operandsReadElsewhere(c, p, n, 1)
+    of BaseobjX:
+      result = operandsReadElsewhere(c, p, n, 2)
+    of DerefX:
+      # The cell of a `ref` lives as long as the count that the operand holds,
+      # but the cell can be where an unnamed destination is.
+      let r = n.childCursor
+      result = p.reach != Unnamed and p.quietDestroy and
+        skipTypeAliases(skipOwned(getType(c.typeCache, r, {SkipAliases}))).typeKind == RefT and
+        readsElsewhere(c, p, r)
+    of CallKinds:
+      # A `func` reads what it is passed, everything else can read globals and
+      # what a pointer leads to.
+      result = (not isBarrierCallee(c.typeCache, n.childCursor) or
+                (p.reach == OnlyByName and p.quietDestroy)) and
+        operandsReadElsewhere(c, p, n, 0)
+    else:
+      # an object constructor's fields are `(kv field value)`
+      result = n.substructureKind == KvU and operandsReadElsewhere(c, p, n, 1)
+  else:
+    result = false
+
+proc canDestroyFirst(c: var Context; le, ri: Cursor; leType: Cursor): bool =
+  ## May `le = ri` be `=destroy(le); le =bitcopy ri`? If in doubt the old value
+  ## has to live until `ri` is evaluated.
+  var hdrefs = false
+  let d = lvalueRoot(le, hdrefs)
+  if d == NoSymId or containsSym(ri, d):
+    result = false
+  else:
+    var p = DestroyFirst(root: d, reach: Unnamed,
+                         quietDestroy: not destroyHasSideEffect(c.lifter[], leType))
+    if not hdrefs:
+      case c.typeCache.fetchSymKind(d)
+      of GlobalKinds:
+        p.reach = ByOthers
+      of VarY, LetY, ResultY, ParamY:
+        p.reach = if isAddrTaken(c, d): ByOthers else: OnlyByName
+      else: discard
+    result = readsElsewhere(c, p, ri)
 
 # -----------------------------------------------------------
 
@@ -785,22 +829,19 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
             isFirstAsgn: bool) =
   ## `le = n`, emitted as `(asgn ...)` plus its hooks; `n` is consumed.
   #[
-  `x = f()` is turned into `let tmp = f(); =destroy(x); x =bitcopy tmp` #`f()` can read `x`
-  `x = lastUse y` is turned into either
+  The old value of `x` can be what `y` or `f` reads, so it lives until the new
+  one is there:
 
-    `=destroy(x); x =bitcopy y; =wasMoved(y)` # no self assignments possible
+    `x = f()`:       `let tmp = f(); =destroy(x); x =bitcopy tmp`
+    `x = lastUse y`: `let tmp = y; =wasMoved(y); =destroy(x); x =bitcopy tmp`
+    `x = someUse y`: `let tmp = x; x =bitcopy =dup(y); =destroy(tmp)`
 
-  or
+  Only if `canDestroyFirst` proves that they read nothing of `x`, or if `x`
+  holds nothing yet, it is destroyed first and there is no `tmp`:
 
-    `let tmp = x; x =bitcopy y; =wasMoved(y); =destroy(tmp)`  # safe for self assignments
-
-  `x = someUse y` is turned into either
-
-    `=destroy(x); x =bitcopy =dup(y)` # no self assignments possible
-
-  or
-
-    `let tmp = x; x =bitcopy =dup(y); =destroy(tmp)` # safe for self assignments
+    `x = f()`:       `=destroy(x); x =bitcopy f()`
+    `x = lastUse y`: `=destroy(x); x =bitcopy y; =wasMoved(y)`
+    `x = someUse y`: `=destroy(x); x =bitcopy =dup(y)`
 
   But we should really prefer to call `=copy(x, y)` here for some of these cases.
   ]#
@@ -840,7 +881,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
       aliasRi = aliasLe
       skip aliasRi
     if constructsValue(ri, derefConstructs = false):
-      if not potentialAliasing(c, aliasLe, aliasRi):
+      if isFirstAsgn or canDestroyFirst(c, aliasLe, aliasRi, leType):
         # `x = f()` is turned into `=destroy(x); x =bitcopy f()`.
         if isNotFirstAsgn:
           callDestroy(c, destructor, lhs, leType)
@@ -857,8 +898,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
           copyIntoSymUse c.dest, tmp, ri.info
           skip n # ri
     elif isLastRead(c, ri):
-      if isNotFirstAsgn and (potentialSelfAsgn(aliasLe, aliasRi) or
-                             potentialAliasing(c, aliasLe, aliasRi)):
+      if isNotFirstAsgn and not canDestroyFirst(c, aliasLe, aliasRi, leType):
         # `let tmp = y; =wasMoved(y); =destroy(x); x =bitcopy tmp`
         let tmp = tempOfTrArg(c, ri, leType)
         callWasMoved c, ri, leType
@@ -877,8 +917,7 @@ proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
         callWasMoved c, ri, leType
     else:
       # XXX We should really prefer to simply call `=copy(x, y)` here.
-      if isNotFirstAsgn and (potentialSelfAsgn(aliasLe, aliasRi) or
-                             potentialAliasing(c, aliasLe, aliasRi)):
+      if isNotFirstAsgn and not canDestroyFirst(c, aliasLe, aliasRi, leType):
         # `let tmp = x; x =bitcopy =dup(y); =destroy(tmp)`
         let tmp = tempOfTrArg(c, le, leType)
         copyIntoKind c.dest, AsgnS, info:
