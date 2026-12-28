@@ -301,7 +301,7 @@ proc stopAll*(c: var Child) =
 
 proc resumeAll*(c: var Child) = check task_resume(c.task), "task_resume"
 
-iterator threadStates(c: Child): ThreadState =
+iterator threadStates(c: Child): ThreadState {.sideEffect.} =
   ## Of the stopped threads. One that was about to end when the program was stopped is
   ## listed, but can be gone by the time it is asked. It runs none of the program's code
   ## any more, so it is left out.
