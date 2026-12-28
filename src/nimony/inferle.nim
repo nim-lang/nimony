@@ -344,11 +344,11 @@ proc boundsFrom*(facts: Facts; v: VarId; reverse = false): Table[VarId, xint] =
   ## converges — contradictory facts form a negative cycle.
   result = initTable[VarId, xint]()
   result[v] = createXint(0'i64)
-  var rounds = 0
-  # A tightest chain visits nothing twice, so after one round for each location
-  # reached only contradictory facts still improve a bound.
-  while rounds <= result.len:
-    inc rounds
+  let maxIter = max(facts.x.len, 1) * 2  # enough for longest path
+  for i in 0 ..< maxIter:
+    # A tightest chain visits nothing twice, so after one round for each location
+    # reached only contradictory facts still improve a bound.
+    if i > result.len: break
     var changed = false
     for f in facts.x:
       let src = if reverse: f.b else: f.a
