@@ -15,7 +15,7 @@ import std / [assertions, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, builtintypes, sizeof, xints]
-import passes, defaultvalues
+import passes
 import ".." / finalir / finalir_model
 import ".." / models / tags
 include ".." / nimony / nif_annotations
@@ -1490,6 +1490,18 @@ proc needsBitCast(destType: Cursor; srcType: Cursor): bool =
   ## bits, and C refuses one between a float and a pointer.
   result = (castKind(destType) == FloatT) != (castKind(srcType) == FloatT)
 
+proc isByteArray(t: Cursor; ptrSize: int): bool =
+  ## A set of 3, 5, 6, 7 or more than 8 bytes is a byte array, not an integer.
+  ## `desugar` has turned a literal of such a set into an array already.
+  result = castKind(t) in {SetT, ArrayT} and
+    getSize(t, ptrSize) notin [createXint(1'i64), createXint(2'i64), createXint(4'i64), createXint(8'i64)]
+
+proc needsByteCopy(destType, srcType: Cursor; ptrSize: int): bool =
+  ## A cast between such a set and a scalar or a set of another size: no back
+  ## end has a scalar cast for it. Between equal sizes there is nothing to do.
+  result = (isByteArray(destType, ptrSize) or isByteArray(srcType, ptrSize)) and
+    getSize(destType, ptrSize) != getSize(srcType, ptrSize)
+
 proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) =
   let info = n.info
   let castStart = n # skip "cast" tag
@@ -1503,7 +1515,8 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
   # float, so only a float destination needs its type.
   let srcType = if castKind(destType) == FloatT: getType(c, n)
                 else: getType(c.typeCache, n)
-  if c.bitCastsInBackend or not needsBitCast(destType, srcType):
+  if (c.bitCastsInBackend or not needsBitCast(destType, srcType)) and
+      not needsByteCopy(destType, srcType, c.ptrSize):
     # Same-family cast (e.g. int-to-int) - use plain C cast
     var srcTarget = initTarget(IsEmpty)
     trExpr c, dest, n, srcTarget
@@ -1516,7 +1529,7 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
 
   # Cross-family value type cast (e.g. int↔float):
   # lower to copyMem(addr dest, addr src, sizeof(SmallerType)). A larger dest
-  # starts zeroed: "the remaining memory is zeroed" (doc/language.md, "Type casts").
+  # is zeroed first: "the remaining memory is zeroed" (doc/language.md, "Type casts").
   let widens = getSize(srcType, c.ptrSize) < getSize(destType, c.ptrSize)
   var srcTarget = initTarget(IsEmpty)
   trExpr c, dest, n, srcTarget
@@ -1552,10 +1565,16 @@ proc trCast(c: var Context; dest: var TokenBuf; n: var Cursor; tar: var Target) 
     dest.copyIntoKind PragmasS, info:
       dest.copyIntoKind InlineP, info: discard
     dest.addSubtree destType
-    if widens:
-      dest.addDefaultValue destType, info, c.ptrSize
-    else:
-      dest.addDotToken() # no initializer
+    dest.addDotToken() # no initializer
+
+  if widens:
+    # Not `destType`'s default value: that of an enum or a range is its first one.
+    copyIntoKind dest, CallX, info:
+      dest.addSymUse pool.symId("zeroMem.0." & SystemModuleSuffix), info
+      dest.copyIntoKind AddrX, info:
+        dest.addSymUse dstSym, info
+      dest.copyIntoKind SizeofX, info:
+        dest.addSubtree destType
 
   # Emit: copyMem(addr dstSym, addr srcSym, sizeof(SmallerType))
   let copyMemSym = pool.symId("copyMem.0." & SystemModuleSuffix)

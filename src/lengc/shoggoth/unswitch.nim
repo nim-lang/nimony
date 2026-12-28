@@ -330,21 +330,20 @@ proc collectLoopDefs(c: var Context; whileCur: Cursor) =
     for s in multi: c.defs.del s
 
 proc expandCond(c: Context; dest: var TokenBuf; n: Cursor; bound: int;
-                depth: int; active: var HashSet[SymId]) =
+                depth: int) =
   ## Copy the expression at `n` into `dest`, replacing every chaseable symbol by
   ## its defining expression, so the result speaks only of symbols that exist
   ## outside the loop. `bound` is the position of the condition being
   ## canonicalized: a definition that comes after it did not produce the value
-  ## the test reads, so it is not substituted.
+  ## the test reads, so it is not substituted. A definition's own symbols are
+  ## read where it stands, so its position is the bound for them.
   case n.kind
   of Symbol:
     let s = symId(n)
     let dp = c.defs.getOrDefault(s, -1)
-    if dp >= 0 and dp < bound and depth < MaxSubstDepth and s notin active:
-      active.incl s
+    if dp >= 0 and dp < bound and depth < MaxSubstDepth:
       let d = cursorAt(c.orig[], dp)
-      expandCond(c, dest, d, bound, depth + 1, active)
-      active.excl s
+      expandCond(c, dest, d, dp, depth + 1)
     else:
       dest.addSubtree n
   of TagLit:
@@ -358,7 +357,7 @@ proc expandCond(c: Context; dest: var TokenBuf; n: Cursor; bound: int;
     var idx = 0
     it.loopInto:
       if not named or (idx == 0) == isSel:
-        expandCond(c, dest, it, bound, depth, active)
+        expandCond(c, dest, it, bound, depth)
       else:
         dest.addSubtree it
       inc idx
@@ -373,9 +372,8 @@ proc canonCond(c: Context; condPos: int): TokenBuf =
   ## reading two different inlined copies of the same accessor are the same
   ## test, and only the canonical form says so.
   result = createTokenBuf(32, c.orig[].pool, c.orig[].tags)
-  var active = initHashSet[SymId]()
   let cur = cursorAt(c.orig[], condPos)
-  expandCond(c, result, cur, condPos, 0, active)
+  expandCond(c, result, cur, condPos, 0)
 
 proc canonAt(c: Context; cond: Cursor): TokenBuf {.inline.} =
   canonCond(c, cursorToPosition(c.orig[], cond))
@@ -918,6 +916,15 @@ when isMainModule:
       "(stmts (while (lt i.0 n.0) (stmts " &
       "(var :x.1 . (i 64) (add (i 64) i.0 1)) " &
       "(if (elif (lt 14 x.1) (stmts (asgn a.0 1))) (else (stmts (asgn a.0 2)))) " &
+      "(asgn i.0 (add (i 64) i.0 1)))))"
+    doAssert unswitched(src) == canon(src)
+
+  block chased_temp_operand_reassigned_after_definition:
+    let src =
+      "(stmts (while (lt i.0 n.0) (stmts " &
+      "(asgn b.0 (mul (i 64) a.0 3)) " &
+      "(asgn a.0 (sub (i 64) y.0 x.0)) " &
+      "(if (elif (lt b.0 50) (stmts (asgn r.0 1)))) " &
       "(asgn i.0 (add (i 64) i.0 1)))))"
     doAssert unswitched(src) == canon(src)
 

@@ -1293,7 +1293,9 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
     dest.addKey genPragmas, "packed", pinfo
   closeGenPragmas dest, genPragmas
 
-  if n.typeKind in TypeclassKinds:
+  if n.typeKind in TypeclassKinds or n.typeKind == VoidT:
+    # sem writes the body of an alias of `void` where the alias is used, and
+    # Leng has no declaration for it
     isGeneric = true
   if isGeneric:
     skip n, SkipType
@@ -1593,7 +1595,8 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   let destType = n
   trType(c, dest, n)
   let srcType = getType(c.typeCache, n)
-  if destType.typeKind == CstringT and isStringType(srcType):
+  var isDistinct = false
+  if skipDistinct(destType, isDistinct).typeKind == CstringT and isStringType(srcType):
     var lit = n
     if lit.exprKind == SufX: inc lit
     lit = skipConstString(lit)

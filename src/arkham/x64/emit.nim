@@ -220,11 +220,6 @@ proc fmovInst*(bits: int): X64Inst {.inline.} =
   of 256: VmovupsX64
   else: MovsdX64
 
-proc fmovBits*(typ: AsmSlot): int {.inline.} =
-  ## The width to move a value of slot `typ` at. A slot with no float width of its
-  ## own (a dont-care placeholder) is a double.
-  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
-
 proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # d ← s
   if d == s: return
   let op = fmovInst(bits)

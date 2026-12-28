@@ -9,4 +9,4 @@
 # on the MinGW target, where earlier clangs didn't). The intrinsic header
 # being deprecated is not actionable from our side; the warning would
 # fail any `-Werror` policy and pollutes CI logs otherwise.
--Wno-#warnings
+args "-Wno-#warnings"

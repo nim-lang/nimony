@@ -1188,6 +1188,13 @@ func valueWidth*(c: Cursor): int {.inline.} =
   while c.rem > result and peekAhead(c, result).kind == ExtendedSuffix:
     inc result
 
+func sameAtom*(a, b: Cursor): bool {.inline.} =
+  ## Whether two atoms of the same pool are equal. A literal beyond 28 bits
+  ## spans several tokens, so comparing `load` alone is not enough: 268435457
+  ## and 1 start with the same token.
+  a.load == b.load and valueWidth(a) == valueWidth(b) and
+    combinedPayload(a) == combinedPayload(b)
+
 func intVal*(c: Cursor): int64 {.inline.} =
   assert c.kind == IntLit
   let width = uint32(valueWidth(c)) * PayloadBits      # 28, 56, or 84
