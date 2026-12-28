@@ -19,7 +19,7 @@
 ## and the runner; `save` shows what is in it. A type is written like in asm-NIF, see
 ## `addType`.
 
-import std / [tables, strutils, hashes, syncio, os]
+import std / [tables, strutils, hashes, algorithm, syncio, os]
 import "../../lib" / [symparser, nifcore, nifcoreparse]
 import sem
 
@@ -318,6 +318,22 @@ proc splitNumber*(name: string; family: var string; number: var int): bool =
   family = name.substr(0, first) & " " & name.substr(stop)
   result = true
 
+proc inSourceOrder*(procs: OrderedTable[string, LiveProc]): OrderedTable[string, LiveProc] =
+  ## Those with the same name by their numbers. `matchProcs` relies on this order, and the
+  ## record keeps it when a proc goes by an older name than its number tells.
+  var families = initTable[string, seq[(int, string)]]()
+  var family = ""
+  var number = 0
+  for name in procs.keys:
+    if splitNumber(name, family, number): families.mgetOrPut(family, @[]).add (number, name)
+  result = initOrderedTable[string, LiveProc]()
+  for name, p in procs:
+    if not splitNumber(name, family, number): result[name] = p
+    elif not result.hasKey(name):
+      var members = families.getOrDefault(family)
+      members.sort(proc (a, b: (int, string)): int = a[0] - b[0])
+      for (_, member) in members: result[member] = procs.getOrDefault(member)
+
 proc numbered(family: string; number: int): string =
   let at = family.find(' ')
   family.substr(0, at - 1) & $number & family.substr(at + 1)
@@ -396,7 +412,7 @@ proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[s
   ##
   ## Gives the procs in `new` that go by another name in the record: a proc keeps the name
   ## it had first. What is in a proc tells which one it is; those that changed are paired in
-  ## their order, provided that there are as many as before.
+  ## the order of the source, provided that there are as many as before.
   result = initOrderedTable[string, string]()
   var before = initOrderedTable[string, seq[string]]()
   var now = initOrderedTable[string, seq[string]]()

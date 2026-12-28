@@ -1025,6 +1025,23 @@ var g: proc (a: Meter): string {.nimcall.} = f
   y.expect(src("v3", feet & meter, "", "f(Feet(1))"), 0, "v3 first meter feet ")
   y.expect(src("v4", feet & meter2, "", "f(Feet(1))"), 0, "v4 first METER feet ")
   y.stop
+  # Several that change at once keep their order, however many other procs come and go, and
+  # also when they change only because what they call has another number.
+  proc order(v: string; tea, cake, others: int; front = ""): string =
+    var more = ""
+    for i in 0 ..< others:
+      more.add "proc more" & $i & "(a: int): int = a * 2\nvar added" & $i & " = more" & $i & "(3)\n"
+    program("echo \"" & v & " \", tea(), \" \", cake(), \" \", n", more & front &
+            "proc rate(cups: int): int = cups * 10\n" &
+            "var tea: proc (): int {.nimcall.} = proc (): int {.nimcall.} = rate(" & $tea & ")\n" &
+            "var cake: proc (): int {.nimcall.} = proc (): int {.nimcall.} = rate(" & $cake & ")\n")
+  let z = start("renumbered3", order("v1", 1, 2, 0))
+  for i in 1 .. 5:
+    let v = "v" & $(i + 1)
+    z.expect(order(v, 2*i + 1, 2*i + 2, i mod 5), 0, v & " " & $(20*i + 10) & " " & $(20*i + 20) & " ")
+  z.expect(order("v7", 11, 12, 0, "proc rate(free: bool): int = (if free: 0 else: 1)\nvar unused = rate(true)\n"),
+           0, "v7 110 120 ")
+  z.stop
 
 proc tSameNameGlobals() =
   # The variables called `mark` have a number each, in the order of the source.

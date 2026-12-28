@@ -146,8 +146,9 @@ the new code gets it.
   new one always starts zeroed, and `reload` says so if that matters.
 - A proc that changed its signature is only called by new code.
 - Procs with the same name in a module, and those without a name, are only numbered. The
-  new version of one is found by what is in it, or by its signature. If one of them
-  changes while another with the same signature comes or goes this is not enough, and the
+  new version of one is found by what is in it, or by its signature. If several with the
+  same signature change at once, they are paired in the order of the source, so do not
+  move them in the same reload. If one of them changes while another with the same signature comes or goes this is not enough, and the
   reload is refused; do it in two steps. When one is replaced by another they count as
   one that changed.
 - Variables with the same name in a module, such as the `{.global.}` ones of two procs, are

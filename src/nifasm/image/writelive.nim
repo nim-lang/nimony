@@ -370,6 +370,7 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
         if name.startsWith("`ini."): result.started[name] = result.procs.getOrQuit(name).body
     else: discard
   a.rootScope.syms = move syms
+  result.procs = inSourceOrder(result.procs)   # `syms` is a hash table
   for name, names in result.computed:
     if result.started.hasKey(name):
       var h: Hash = 0
