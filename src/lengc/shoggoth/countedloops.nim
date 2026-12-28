@@ -245,7 +245,7 @@ proc sameTest(g, cond: Cursor; s: SymId; start: Cursor): bool =
       skip b
     result = result and not a.hasMore and not b.hasMore
   else:
-    result = g.load == cond.load
+    result = sameAtom(g, cond)
 
 proc loopUnderGuard(guard: Cursor; d: var DetectedLoop): bool =
   ## The counted loop an `(ite G (stmts (loop …)) .)` wraps, without judging
@@ -374,6 +374,11 @@ when isMainModule:
 
   block guard_differs:
     var buf = parse(rotated("(lt i.0.M n.0.M)", "(lt i.0.M m.0.M)"))
+    doAssert guarded(buf).kind == NoLoop
+
+  block guard_differs_in_wide_literal:
+    # 2^28 + 1 takes two tokens, the first of which is that of `1`
+    var buf = parse(rotated("(lt i.0.M 268435457)", "(lt i.0.M 1)"))
     doAssert guarded(buf).kind == NoLoop
 
   block start_unknown:
