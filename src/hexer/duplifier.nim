@@ -387,9 +387,17 @@ proc readsElsewhere(c: var Context; p: DestroyFirst; n: Cursor): bool =
       result = (not isBarrierCallee(c.typeCache, n.childCursor) or
                 (p.reach == OnlyByName and p.quietDestroy)) and
         operandsReadElsewhere(c, p, n, 0)
-    else:
-      # an object constructor's fields are `(kv field value)`
-      result = n.substructureKind == KvU and operandsReadElsewhere(c, p, n, 1)
+    of ErrX, PatX, AddrX, CanFormCyclesX, SupportsCopyMemX, BracketX, CurlyX,
+       CurlyatX, OvfX, SuccX, PredX, CchoiceX, OchoiceX, PragmaxX, QuotedX,
+       DdotX, NewrefX, TupX, TabconstrX, CompilesX, StaticX, DeclaredX,
+       DefinedX, AstToStrX, BindSymX, BindSymNameX, InstanceofX, HighX, LowX,
+       TypeofX, UnpackX, FieldsX, FieldpairsX, EnumtostrX, IsmainmoduleX,
+       InstantiationinfoX, DefaultobjX, DefaulttupX, DefaultdistinctX,
+       Delay0X, SuspendX, ExprX, DoX, PlussetX, MinussetX, MulsetX, XorsetX,
+       EqsetX, LesetX, LtsetX, InsetX, CardX, DestroyX, DupX, CopyX, WasmovedX,
+       SinkhX, TraceX, InternalTypeNameX, InternalFieldPairsX, FailedX, IsX,
+       EnvpX, ToClosureX, PluginCallX, NoExpr:
+      result = false
   else:
     result = false
 
