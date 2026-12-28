@@ -84,6 +84,11 @@ proc isA64FpSingle*(n: Cursor; ctx: GenContext): bool =
   let sym = fpSymReg(ctx, n)
   result = sym != nil and sym.typ.kind == FloatT and sym.typ.bits == 32
 
+proc isA64FpVector*(n: Cursor; ctx: GenContext): bool =
+  ## A 128-bit vector? Only a binding can say so: a raw tag has no such view.
+  let sym = fpSymReg(ctx, n)
+  result = sym != nil and sym.typ.kind == FloatT and sym.typ.bits == 128
+
 proc parseFloatOperandA64*(n: var Cursor; ctx: var GenContext): arm64.FloatRegister =
   ## Binding-aware fp register *operand*: a raw `(dN)`/`(sN)` tag is accepted only if
   ## the register is not bound (a bound register must be named so the binding checker

@@ -2993,12 +2993,12 @@ proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location) =
       if dest.kind != InFReg:
         dest = home                                    # use the home in place
       elif home.f != dest.f:
-        let bits = if dest.typ.size == 4: 32 else: 64
+        let bits = fmovBits(dest.typ)
         if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, bits)
         g.fmovF(dest.f, home.f, bits)
       elif dest.isTemp and g.rb.isFMirror(dest.f):
         # the accumulator IS the mirroring register: take it over (see the GPR twin)
-        g.bindFTmp(dest.f, if dest.typ.size == 4: 32 else: 64)
+        g.bindFTmp(dest.f, fmovBits(dest.typ))
     else:
       if dest.kind != InFReg:
         dest = g.takeFTmp(if home.typ.kind == AFloat: home.typ else: g.exprSlot(c))
@@ -3388,6 +3388,17 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   if baseSealed: g.plan.unseal {res.r}
   dest = res
 
+proc emitVecConv(g: var CodeGen; c, inner: Cursor; vecSlot: AsmSlot; dest: var Location) =
+  ## `(conv|cast Vec inner)`: a vector converts to its own width only, which
+  ## relabels the value. So `inner` is produced straight into `dest`.
+  let src = g.exprSlot(inner)
+  if not isVecSlot(src) or src.size != vecSlot.size:
+    lengError c, "a SIMD vector converts only from a vector of the same width"
+  if dest.kind != NamedStack: dest.typ = vecSlot         # a consumer's generic slot is a double
+  g.emitFValue(inner, dest)
+  if dest.kind != InFReg:
+    lengError c, "out of SIMD registers for a 128-bit vector value"
+
 proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED `(conv|cast Type inner)` — the a64 twin: bit-reinterprets use fmov,
   ## a pointer-typed literal spells its cast out (075b051's placeImmTyped).
@@ -3409,6 +3420,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     # few lines down (`isWideSlot` is about INTEGERS, so a 64-bit float does not
     # answer to it and would otherwise fall in here).
     g.emitWideToNarrow(inner, targetCur, dest, toBool)
+    return
+  let targetSlot = slotOf(g.prog, targetCur)
+  if isVecSlot(targetSlot):
+    g.emitVecConv(c, inner, targetSlot, dest)
     return
   if g.isFloatExpr(c):                          # → float result
     if g.isWideExpr(inner):
