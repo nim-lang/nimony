@@ -1558,7 +1558,7 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
             var b = beginRead(body)
             var wrapped = false
             while b.hasMore:
-              if b.stmtKind == LabS and b.childCursor.kind == IntLit:
+              if b.stmtKind == LabS:
                 if wrapped:
                   dest.addParRi()                   # stmts
                   dest.addParRi()                   # pragmax
