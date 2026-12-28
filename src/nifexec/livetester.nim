@@ -329,12 +329,27 @@ proc tRecord() =
     "the name of one that is gone is not taken"
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "A")], f0) == "f.1.m f.0.m ", "it comes back"
   check matched([("main.0", "s", "A")], [("main.0", "s", "B")]) == "main.0 ", "a name without a module"
+  check matched([(f0, "s", "A")], [(f0, "s", "B"), (f1, "s", "C")], f0) == "f.0.m f.1.m ", "it was the only one"
+  check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C"), (f1, "s", "D"), ("f.2.m", "s", "A"), ("f.3.m", "s", "B")]) ==
+    "f.2.m f.3.m f.0.m f.1.m ", "two more in front"
+  check matched([(f0, "s", "A"), (f1, "t", "B")], [(f0, "u", "C"), (f1, "t", "B")]) == "f.0.m f.1.m ", "another signature"
+  var renamed = LiveState()
+  renamed.procs["a"] = LiveProc(uses: LiveUses(names: @[(3, "a"), (5, "b"), (7, "c")]))
+  renamed.classes["k"] = @["a", "b"]
+  renameProcs renamed, {"a": "x", "b": "y"}.toOrderedTable
+  check renamed.procs.getOrDefault("x").uses.names == @[(3, "x"), (5, "y"), (7, "c")] and
+    renamed.classes.getOrDefault("k") == @["x", "y"], "the new names everywhere"
+  check sharesPlace(tree("(object (fld a.0 0 (i 64)) (fld b.0 8 (object (fld x.0 0 (i 64)) (fld y.0 0 (i 64)))))")) and
+    not sharesPlace(tree("(object (fld a.0 0 (i 64)) (fld b.0 8 (object (fld x.0 0 (i 64)))))")), "fields over each other"
   proc kinds(a, b: string): bool = sameKind(tree(a), tree(b))
   check kinds("(params (ptr `coro.f.0.m) (i 8))", "(params (ptr `coro.f.12.m) (i 8))") and
     not kinds("(ptr `coro.f.0.m)", "(ptr `coro.g.0.m)") and not kinds("(ptr T.0.m)", "(ptr T.1.m)") and
     not kinds("(ptr `coro.f.0.m)", "(ptr `coro.f.0.k)") and not kinds("(a)", "(a 1)") and not kinds("(a 1)", "(a)") and
     not kinds("(a)", "(b)") and not kinds("(a 1)", "(a 2)") and not kinds("(a \"x\")", "(a \"y\")") and
     not kinds("(a \"1\")", "(a 1)"), "signatures of the same kind"
+  for (a, b) in [("f.0", "f.0.m"), ("`coro.f", "`coro.f.0.m"), ("`coro.f.0", "`coro.f.0.m"), ("`coro.f.0.m", "`coro.f.1.k")]:
+    check not kinds("(ptr " & a & ")", "(ptr " & b & ")") and not kinds("(ptr " & b & ")", "(ptr " & a & ")"),
+      a & " and " & b & " are the same kind"
   check not sameType(tree("(ptr `coro.f.0.m)"), tree("(ptr `coro.f.12.m)")), "a frame is a type"
 
   # what is written is read
@@ -425,6 +440,9 @@ proc tMoves() =
   block:
     var last = initChecker(@[f, code(1200, "h", sees(0, "g"))], @[Move(old: 5000, size: 16, name: "g")], @[])
     check onStack(last, @[1001'u64]) != "", "a callee at the highest address"
+  block:
+    var first = checker(code(1000, "f", LiveUses(), next = 1200), code(1200, "f", sees(60, "g"), generation = 1))
+    check onStack(first, @[1000'u64]) != "", "the address of the first proc, whose next version is old, too"
 
   # The next round of a loop is in the next version of the proc: `f` from 40 on, which is
   # in its loop there. That one is old by now, unless its loop leads on.
@@ -848,6 +866,10 @@ proc tMarks() =
     "the same name, which is compared on its own"
   check changes({"v": @["/a.0 =A"], "A": @["/x.0 nil"]}, {"v": @["/a.0/x.0 notnil"]}) == "/a.0/x.0:nil:notnil ", "a name no more"
   check changes({"v": @["/a.0/x.0 nil"]}, {"v": @["/a.0 =A"], "A": @["/x.0 notnil"]}) == "/a.0/x.0:nil:notnil ", "a name now"
+  check changes({"v": @["/a.0 =A"], "A": @["/x.0 =B"], "B": @["/y.0 nil"]}, {"v": @["/a.0/x.0/y.0 notnil"]}) ==
+    "/a.0/x.0/y.0:nil:notnil ", "a name in a name, both no more"
+  check changes({"v": @["/a.0/x.0/y.0 nil"]}, {"v": @["/a.0 =A"], "A": @["/x.0 =B"], "B": @["/y.0 notnil"]}) ==
+    "/a.0/x.0/y.0:nil:notnil ", "a name in a name now"
   check changes({"v": @["/(0 =A", "/a.0 =A"], "A": @[" nil"]}, {"v": @["/(0 =B", "/a.0 =B"], "B": @[" notnil"]}) ==
     "/(0:nil:notnil:called /a.0:nil:notnil ", "what a proc takes, and the same in a field"
   check changes({"v": @[" =A"], "A": @["/n.0 =A"]}, {"v": @[" =B"], "B": @["/n.0 =B"]}) == "", "a type that leads to itself"
@@ -909,8 +931,9 @@ proc tNilGone() =
       uses.add "if addr(g" & $i & ") != nil: used += 1\n"
     decls.add "var full: " & (if back == 0: "nil Leaf" else: "Leaf") & " = mk()\n" &
               "proc takes(x: " & takes & ") {.nimcall, noinline.} = discard\nvar call: proc (x: " & takes & ") {.nimcall.} = takes\n" &
+              "proc gives(): " & takes & " {.nimcall, noinline.} = mk()\nvar give: proc (): " & takes & " {.nimcall.} = gives\n" &
               "var node = Node(m: mk())\n"
-    uses.add "if addr(full) != nil and addr(call) != nil: used += node.v\n"
+    uses.add "if addr(full) != nil and addr(call) != nil and addr(give) != nil: used += node.v\n"
     let types = ZeroTypes & "  Node = ref object\n    v: int\n    m: " & node & "\n"
     program(uses & "echo \"" & v & " \", used, \" \", n", decls,
             if changed == rows.len - 1: types.replace("    leaf: nil Leaf\n", "    leaf: Leaf\n") else: types)
@@ -922,7 +945,7 @@ proc tNilGone() =
   # the other way, and what is only taken by a proc
   x.expect(src("v4", -1, back = 0), 0, "v4 ", "applied", "note: `full.0.", "allows nil in other places now")
   x.expect(src("v5", -1), 3, "v4 ", "refused: `full.0.")
-  x.expect(src("v6", -1, back = 0, takes = "Leaf"), 0, "v6 ", "applied")
+  x.expect(src("v6", -1, back = 0, takes = "Leaf"), 0, "v6 ", "applied", "note: `call.0.", "note: `give.0.")
   x.stop
 
 proc tDropped() =
@@ -1227,7 +1250,7 @@ proc tLoops() =
   x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"),
            0, "v3 true 3 ", "soon in effect")
   # the same code once more: the next version has to be found from there, too
-  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"), 0, "v3 true 3 ")
+  x.expect(src("v3", body = "var s = \"text\" & $n\nif s.len == 0: quit 6"), 0, "v3 true 3 ", "no code changed")
   x.expect(src("v4"), 0, "v4 true 3 ", "soon in effect")
   # what the running loop does not have, or has in another form
   const waits = "NOT in effect yet: `main.0."
@@ -1862,6 +1885,19 @@ proc tick() {.noinline.} =
     let got = y.nextLine
     check got.startsWith("v2 ab ") or got.startsWith("v2 yz "), "expected: v2 ab or yz\ngot: " & got
   y.stop
+  # one that cannot go on in the new version makes small frames as long as it runs
+  let z = start("suspendedold", direct("v1", "mark \"a\"\nrest()\nmark \"b\""))
+  for _ in 0 ..< 50:
+    if " ab " in z.nextLine: break
+  let (c7, a7) = z.reload(direct("v2", "var k = default(array[1000, int])\nk[1] = 1\nrest()\n" &
+                                       "if k[1] == 1: mark \"y\"\nrest()\nmark \"z\"").
+                          replace("proc main() =\n", "proc main() =\n  var more = 1\n").
+                          replace("step()\n    {.cast", "step()\n    more += 1\n    if more < 0: quit 6\n    {.cast"))
+  check c7 == 0 and "NOT in effect yet: `main.0." in a7, a7
+  for _ in 0 ..< 20:
+    let got = z.nextLine
+    check got.startsWith("v2 ab "), "expected: v2 ab\ngot: " & got
+  z.stop
 
 proc tPool() =
   # Tasks of the thread pool that are queued or wait for a timer in the I/O ring: none
@@ -1942,6 +1978,8 @@ proc tImports() =
   x.expect(src("v2", "fabs"), 0, "v2 true ")
   x.expect(src("v3", "nosuchproc"), 3, "v2 true ", "refused: cannot find the external proc `" & prefix & "nosuchproc`")
   x.expect(src("v4", "fabs"), 0, "v4 true ")
+  # it is not in libc on Linux
+  x.expect(src("v5", "erf").replace("(-7.0) == 7.0", "(0.0) == 0.0"), 0, "v5 true ")
   x.stop
 
 proc tLibraries() =
@@ -1992,6 +2030,10 @@ proc tDynlib() =
            "cannot load the library `" & Dir & "libnone.dylib` for the proc `zlibVersion`")
   x.expect(program("""echo "v9 ", about()[5] == ',', " ", n""", named("BZ2_bzlibVersion", "(libnone.dylib|" & Bzip & ")")),
            0, "v9 true ", Again)
+  # two that are new, each in a library of its own
+  x.expect(program("""echo "v10 ", first()[1] == '.', " ", second()[5] == ',', " ", n""",
+                   named("zlibVersion", Zlib).replace("about", "first") & named("BZ2_bzlibVersion", Bzip).replace("about", "second")),
+           0, "v10 true true ", "applied")
   x.stop
 
 proc tReplacedLib() =
@@ -2284,8 +2326,11 @@ proc hold(s: var State) {.noinline.} =
       replace("import std / [syncio, os]", "import std / [syncio, os, livereload]").
       replace("\n    sleep 5\nmain()", "\nmain()")
   let x = start("atcall", src("v1", "a: int"))
-  x.expect(src("v2", "a: int"), 0, "v2 3 ", "applied")
-  x.expect(src("v3", "b: int\na: int"), 0, "v3 3 ", "applied")
+  for (v, fields) in [("v2", "a: int"), ("v3", "b: int\na: int")]:
+    let (c, a) = x.reload(src(v, fields))
+    check c == 0 and "did not call" notin a, a
+    let got = x.nextLine
+    check got.startsWith(v & " 3 "), "expected: " & v & " 3\ngot: " & got
   # refused: the program goes on
   x.expect(src("v4", "b: int\na: float"), 3, "v3 3 ", "refused: ")
   x.expect(src("v5", "b: int\na: int"), 0, "v5 3 ", "applied")
