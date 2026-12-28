@@ -621,6 +621,23 @@ proc tLayout() =
            "refused: global variable `state.0.")
   x.stop
 
+proc tBranches() =
+  # The branches of a `case` lie over each other, and nobody knows which one is in use.
+  proc src(v, common, round, square: string): string =
+    program("echo \"" & v & " \", cake.width, \" \", other.height, \" \", n",
+            "var cake = Cake(shape: round, width: 7)\nvar other = Cake(shape: square, side: 1, height: 9)\n",
+            "type\n  Shape = enum round, square\n  Cake = object\n" & common.indent(4) & "\n    case shape: Shape\n    of round:\n" &
+            round.indent(6) & "\n    of square:\n" & square.indent(6) & "\n")
+  const why = "share their place"
+  let x = start("branches", src("v1", "price: int", "width: int", "side: int\nheight: int"))
+  x.expect(src("v2", "price: int", "layers: int\nwidth: int", "side: int\nheight: int"), 3, "v1 7 9 ", "refused: global variable", why)
+  x.expect(src("v3", "price: int", "width: int\nlayers: int", "side: int\nheight: int"), 3, "v1 7 9 ", why)
+  x.expect(src("v4", "price: int", "width: int", "height: int\nside: int"), 3, "v1 7 9 ", why)
+  # all of them move by the same distance, or the new one is behind all others
+  x.expect(src("v5", "weight: float\nprice: int", "width: int", "side: int\nheight: int"), 0, "v5 7 9 ", "new: `weight.0`")
+  x.expect(src("v6", "weight: float\nprice: int", "width: int", "side: int\nheight: int\ndepth: int"), 0, "v6 7 9 ", "new: `depth.0`")
+  x.stop
+
 proc tLayoutSeen() =
   # The layout can only change where nobody sees the old one.
   proc src(v, fields, decl, body: string; main = "step()"; tail = ""): string =
@@ -2308,6 +2325,7 @@ tTypes()
 tChangedTypes()
 tAliases()
 tLayout()
+tBranches()
 tLayoutSeen()
 tLayoutThreads()
 tParts()

@@ -452,7 +452,10 @@ proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; moves: s
         if m.name == name: moved = true
       if not moved:
         problems.add what & " `" & name & "` changed its type: " &
-                     difference(old.getOrQuit(name).typ, v.typ)
+                     difference(old.getOrQuit(name).typ, v.typ) &
+                     (if sharesPlace(old.getOrQuit(name).typ) or sharesPlace(v.typ):
+                        ". The fields in the branches of a `case` share their place, and which of them are in use is not known"
+                      else: "")
 
 const ZeroAdvice = ". Give it a type that has a value for zero, such as a pointer that may be `nil`"
 

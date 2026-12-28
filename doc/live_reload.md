@@ -41,6 +41,9 @@ initial value the source gives it; then the fields it had are copied there by na
 A new field is therefore zeroed, unless the initial value is a constant. If zero is no
 value of its type (see below) and there is no constant, it is refused. A field that is gone or has another type is refused, and
 so is another type for the elements of an array.
+The fields in the branches of a `case` share their place, and the record does not say which of
+them are in use. A new layout is refused if they would not all move by the same distance, or if
+a new field came to lie over an old one. A new field in front of the `case` is fine.
 
 This is only possible while nobody looks at the old place. `nifasm` records for every
 proc after which instruction it no longer mentions which globals and types.

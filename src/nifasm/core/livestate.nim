@@ -512,7 +512,31 @@ proc shown*(field: string): string =
   ## `i.0/leaf.0` is `leaf.0` within `i.0`.
   field.substr(field.rfind('/') + 1)
 
-proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove; within = ""): bool =
+proc sharesPlace*(typ: Cursor): bool =
+  ## Whether some of its fields lie over each other, as those of the branches of a `case`.
+  result = false
+  var last = -1
+  for (_, off, t) in fieldsOf(typ):
+    if off <= last or sharesPlace(t): return true
+    last = off
+
+proc overlap(a, sizeA, b, sizeB: int): bool = a < b + sizeB and b < a + sizeA
+
+proc isClear(parts: seq[(int, int, int)]; fresh: seq[(int, int)]): bool =
+  ## Which branch of a `case` is in use is not in the record, so its fields are copied
+  ## whether they are or not. That is right if what lies over each other goes to the same
+  ## place, and nothing else is there.
+  result = true
+  for i in 0 ..< parts.len:
+    let (a, a2, size) = parts[i]
+    for k in 0 ..< i:
+      let (b, b2, size2) = parts[k]
+      if a2 - a != b2 - b and (overlap(a, size, b, size2) or overlap(a2, size, b2, size2)): return false
+    for (b2, size2) in fresh:
+      if overlap(a2, size, b2, size2): return false
+
+proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove; fresh: var seq[(int, int)];
+             within = ""): bool =
   if isStill(now, was):
     let size = asmSizeOf(now)
     if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
@@ -528,12 +552,14 @@ proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove; withi
     var isNew = true
     for (name, off, typ) in old:
       if name == field:
-        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m,
+        if not convert(typ, now.fields[i][1], fromOff + off, toOff + now.fields[i][2], m, fresh,
                        within & field & "/"):
           return false
         isNew = false
         inc found
-    if isNew: m.added.add within & field
+    if isNew:
+      m.added.add within & field
+      fresh.add (toOff + now.fields[i][2], asmSizeOf(now.fields[i][1]))
   # A field that is gone may own memory, and there is no code to free it.
   result = found == old.len
 
@@ -614,7 +640,8 @@ proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
   ## Whether a value of type `was.typ` can become one of type `now` by copying its
   ## fields to where they are now. New ones keep what the initializer put there.
   res = LiveMove(name: name, old: was.off)
-  if not convert(was.typ, now, 0, 0, res): return false
+  var fresh: seq[(int, int)] = @[]
+  if not convert(was.typ, now, 0, 0, res, fresh) or not isClear(res.parts, fresh): return false
   for (first, _, size) in res.parts: res.size = max(res.size, first + size)
   result = res.parts.len > 0
 
