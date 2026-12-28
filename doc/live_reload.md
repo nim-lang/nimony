@@ -144,9 +144,7 @@ the new code gets it.
   that such a call uses cannot change as long as its address is found in memory, and
   that can be long after it has finished, as memory that is out of use is searched,
   too. Give the changed type a new name instead: then the old calls keep the old type.
-- There are 4 KB for new thread-local variables. On Linux an initial value other
-  than zero is only seen by the main thread, as in any native program; on macOS a
-  new one always starts zeroed, and `reload` says so if that matters.
+- There are 4 KB for new thread-local variables. They start zeroed.
 - A proc that changed its signature is only called by new code.
 - Procs with the same name in a module, and those without a name, are only numbered. The
   new version of one is found by what is in it, or by its signature. If several with the
