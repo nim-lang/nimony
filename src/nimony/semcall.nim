@@ -21,7 +21,7 @@ proc fetchCallableType(c: var SemContext; dest: var TokenBuf; n: Cursor; s: Sym)
 
 proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] = {}): int =
   result = -1
-  var other = -1
+  var other = -1 # a match that `result` does not beat
   for i in 0..<m.len:
     if not m[i].err:
       if result < 0:
@@ -36,6 +36,11 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
         of SecondWins:
           result = i
           other = -1
+          # If A and B tie and C beats A, then C can still tie with B. So the new
+          # best one has to beat all the earlier ones too, not only the old best.
+          for j in 0..<i:
+            if not m[j].err and cmpMatches(m[i], m[j], preferIterators = PreferIterators in flags) != FirstWins:
+              other = j
   if other >= 0: result = -2 # ambiguous
 
 type MagicCallKind = enum

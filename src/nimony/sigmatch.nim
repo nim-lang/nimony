@@ -3543,6 +3543,11 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
         if result == FirstWins: return NobodyWins
         result = SecondWins
 
+func fillsSlot(m: Match): bool =
+  ## Did an argument go into the `varargs` slot or after it, and the slot did
+  ## not take a whole `openArray`?
+  not slotIsEmpty(m) and not m.bundledVarargs
+
 proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
   assert not a.err
   assert not b.err
@@ -3604,6 +3609,10 @@ proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
       # Fewer converted arguments win a tie (nimony-bugs-llms#331).
       if a.convertedArgs < b.convertedArgs: result = FirstWins
       elif a.convertedArgs > b.convertedArgs: result = SecondWins
+    if result == NobodyWins and a.convertedArgs == 0:
+      # An exact match: `p(x: int)` beats `p(xs: varargs[int])` for `p(1)`.
+      if a.firstVarargPosition < 0 and not usesConversion(a) and fillsSlot(b): result = FirstWins
+      elif b.firstVarargPosition < 0 and not usesConversion(b) and fillsSlot(a): result = SecondWins
 
 type
   ParamsInfo = object

@@ -1,0 +1,8 @@
+tests/nimony/errmsgs/tvarargs_order.nim(5, 2) Error: ambiguous call: 'p'
+proc (x: int64) (declared in tests/nimony/errmsgs/tvarargs_order.nim(2, 1))
+proc (x: int64, rest: varargs[int64]) (declared in tests/nimony/errmsgs/tvarargs_order.nim(3, 1))
+proc (xs: varargs[int64]) (declared in tests/nimony/errmsgs/tvarargs_order.nim(4, 1))
+tests/nimony/errmsgs/tvarargs_order.nim(10, 2) Error: ambiguous call: 'q'
+proc (xs: varargs[int64]) (declared in tests/nimony/errmsgs/tvarargs_order.nim(7, 1))
+proc (x: int64, rest: varargs[int64]) (declared in tests/nimony/errmsgs/tvarargs_order.nim(8, 1))
+proc (x: int64) (declared in tests/nimony/errmsgs/tvarargs_order.nim(9, 1))
