@@ -25,9 +25,25 @@ type
   ExpansionContext = object
     newVars: Table[SymId, SymId]
     formalParams, typevars: Table[SymId, Cursor]
-    firstVarargMatch: Cursor
-    varargsCount: int ## the arguments in the varargs slot, from `firstVarargMatch` on
+    slot: Cursor ## the `(callargs …)` for the `varargs` parameter; nil
+                 ## without such a parameter
     inferred: ptr Table[SymId, Cursor]
+
+proc listStart(n: Cursor): int =
+  ## The first child of `n` that is one item of a list, so that any number of
+  ## arguments can stand in its place. An operand is not: it is one value, and
+  ## so is what a hidden conversion takes.
+  if n.exprKind in {CallX, CmdX, CallstrlitX, AtX}: 1
+  elif n.exprKind in {BracketX, CurlyX, TupX} or n.stmtKind == StmtsS or
+      n.substructureKind == RangesU: 0
+  else: high(int)
+
+proc isArgList(e: ExpansionContext; n: Cursor): bool =
+  ## Is `n` the `varargs` parameter?
+  result = false
+  if n.isSymbol:
+    let arg = e.formalParams.getOrDefault(n.symId)
+    result = arg != default(Cursor) and arg.substructureKind == CallargsU
 
 proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
                         e: var ExpansionContext; body: Cursor;
@@ -53,7 +69,16 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
     let s = body.symId
     let arg = e.formalParams.getOrDefault(s)
     if arg != default(Cursor):
-      dest.addSubtree arg
+      if arg.substructureKind != CallargsU:
+        dest.addSubtree arg
+      else:
+        var count = 0
+        for _ in callArgs(arg): inc count
+        if count == 1:
+          dest.addCallArgs arg
+        else:
+          c.buildErr dest, body.info, "'" & pool.symBasename(s) & "' stands for " &
+            $count & " arguments here, but one expression is needed"
     else:
       let nv = e.newVars.getOrDefault(s)
       if nv != SymId(0):
@@ -79,37 +104,36 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
   of TagLit:
     let forStmt = asForStmt(body)
     if forStmt.kind == ForS and forStmt.iter.exprKind == UnpackX:
-      # the loop body is expanded once per matched vararg; the `(for …)`
-      # tree itself produces no output
       assert forStmt.vars.substructureKind == UnpackflatU
-      var arg = e.firstVarargMatch
-      var fv = forStmt.vars
-      inc fv
-      inc fv
-      let vid = fv.symId
-      if e.varargsCount > 0 and not arg.isDotToken:
+      if cursorIsNil(e.slot):
+        discard "no varargs parameter: nothing to unpack"
+      else:
+        # the loop body is expanded once per argument; the `(for …)`
+        # tree itself produces no output
+        var fv = forStmt.vars
+        inc fv
+        inc fv
+        let vid = fv.symId
         # every copy of the body declares its locals afresh
         let outerVars = e.newVars
-        for _ in 0 ..< e.varargsCount:
+        for arg in callArgs(e.slot):
           e.newVars = outerVars
           e.formalParams[vid] = arg
           expandTemplateImpl c, dest, e, forStmt.body, atToplevel
-          skip arg
     elif body.exprKind == UnpackX:
-      var un = body
-      un = sub(un) # bounded: `kind` is ParRi for a bare `unpack()`
-      var arg = e.firstVarargMatch
-      if not un.hasMore:
-        # `unpack()` variant:
-        for _ in 0 ..< e.varargsCount:
-          dest.takeTree arg
-      else:
-        # `unpack(fn)` variant:
-        for _ in 0 ..< e.varargsCount:
-          dest.addParLe CallX, arg.info
-          dest.copyTree un # fn
-          dest.takeTree arg
-          dest.addParRi()
+      if not cursorIsNil(e.slot):
+        var un = body
+        un = sub(un) # bounded: `kind` is ParRi for a bare `unpack()`
+        if not un.hasMore:
+          # `unpack()` variant:
+          dest.addCallArgs e.slot
+        else:
+          # `unpack(fn)` variant:
+          for arg in callArgs(e.slot):
+            dest.addParLe CallX, arg.info
+            dest.copyTree un # fn
+            dest.addSubtree arg
+            dest.addParRi()
     else:
       dest.addParLe(body.cursorTagId, body.info)
       # Module scope survives a `(stmts …)` list, the branches of a `when` (only
@@ -133,12 +157,15 @@ proc expandTemplateImpl(c: var SemContext; dest: var TokenBuf;
       # In the body's own tree it has to stay: that check needs *a* type for
       # `n` or every use of it fails. Only what is emitted here is real code.
       let localy = body.stmtKind in LocalDecls
+      let argsFrom = listStart(body)
       var child = 0
       var first = true
       body.into:
         while body.hasMore:
           if localy and child == LocalTypePos and body.typeKind == UntypedT:
             dest.addDotToken(body.info)
+          elif child >= argsFrom and isArgList(e, body):
+            dest.addCallArgs e.slot
           else:
             expandTemplateImpl c, dest, e, body,
                                atToplevel and (listy or (first and body.kind == SymbolDef))
@@ -336,7 +363,8 @@ proc expandPlugin(c: var SemContext; dest: var TokenBuf; temp: Routine, args: Cu
     b.addIdent(symToIdent(temp.name.symId), inputInfo)
     var a = args
     while a.hasMore:
-      b.takeTree a
+      b.addCallArgs a
+      skip a
     b.addParRi()
 
     var types = buildTypeDefsInput(decls, inputInfo)
@@ -593,7 +621,7 @@ proc loadSymWithPhase*(c: var SemContext; symId: SymId; targetPhase: SemPhase): 
   result = tryLoadSym(symId)
 
 proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
-                     templateDecl, args, firstVarargMatch: Cursor; varargsCount: int;
+                     templateDecl, args: Cursor;
                      inferred: ptr Table[SymId, Cursor];
                      info: NifLineInfo; errMsg: var string): PluginOutcome =
   var templ = asRoutine(templateDecl, SkipInclBody)
@@ -605,8 +633,6 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
   var e = ExpansionContext(
     newVars: initTable[SymId, SymId](),
     formalParams: initTable[SymId, Cursor](),
-    firstVarargMatch: firstVarargMatch,
-    varargsCount: varargsCount,
     inferred: inferred)
 
   var a = args
@@ -615,14 +641,11 @@ proc expandTemplate*(c: var SemContext; dest: var TokenBuf;
     assert f.isParamsTag
     f.into ParamsU:
       while f.hasMore and a.hasMore:
-        var param = f
-        inc param
-        assert param.isSymbolDef
-        e.formalParams[param.symId] = a
-        if asLocal(f).typ.typeKind == VarargsT:
-          for _ in 0 ..< varargsCount: skip a # the slot's arguments
-        else:
-          skip a
+        let param = asLocal(f)
+        if param.typ.typeKind == VarargsT:
+          e.slot = a
+        e.formalParams[param.name.symId] = a
+        skip a
         skip f
       while f.hasMore: skip f  # mop-up if a ran out first
 

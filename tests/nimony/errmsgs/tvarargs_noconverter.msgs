@@ -7,3 +7,6 @@ total(@([1, 2, 3]))
 tests/nimony/errmsgs/tvarargs_noconverter.nim(12, 6) Error: Type mismatch at [position]
 count(@([1, 2, 3]))
 [1] expected: varargs[T] but got: seq[int64] (declared in tests/nimony/errmsgs/tvarargs_noconverter.nim(8, 1))
+tests/nimony/errmsgs/tvarargs_noconverter.nim(18, 5) Error: Type mismatch at [position]
+show(3)
+[1] expected: Total but got: int64 (declared in tests/nimony/errmsgs/tvarargs_noconverter.nim(17, 1))

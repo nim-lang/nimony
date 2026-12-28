@@ -692,6 +692,20 @@ proc publish*(c: var SemContext; dest: var TokenBuf; s: SymId; start: int) =
 
 # -------------------------------------------------------------------------------------------------
 
+iterator callArgs*(arg: Cursor): Cursor =
+  ## The arguments in `arg`, one tree of a matched call: those of a varargs
+  ## slot, a `(callargs …)`, or `arg` itself.
+  if arg.substructureKind == CallargsU:
+    var it = sub(arg)
+    while it.hasMore:
+      yield it
+      skip it
+  else:
+    yield arg
+
+proc addCallArgs*(dest: var TokenBuf; arg: Cursor) =
+  for a in callArgs(arg): dest.addSubtree a
+
 proc wantDot*(c: var SemContext; dest: var TokenBuf; n: var Cursor; msg: string) =
   if n.isDotToken:
     dest.takeTree n
