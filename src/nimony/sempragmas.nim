@@ -1011,6 +1011,20 @@ proc intrinsicSignatureError*(c: var SemContext; dest: var TokenBuf;
                  "instruction's destination"
   endRead n
 
+proc bareVarargsInside*(dest: TokenBuf; paramsAt: int): bool =
+  ## Does a parameter follow a `varargs` without an element type? That is C's
+  ## `...`, which ends a parameter list.
+  result = false
+  let n = readonlyCursorAt(dest, paramsAt)
+  if n.substructureKind == ParamsU:
+    var p = sub(n)
+    while p.hasMore and not result:
+      let typ = asLocal(p).typ
+      skip p
+      result = typ.typeKind == VarargsT and not sub(typ).hasMore and p.hasMore
+
+const BareVarargsErr* = "a `varargs` parameter without an element type must be the last one; write `varargs[T]`"
+
 proc interruptSignatureError*(dest: var TokenBuf; paramsAt: int): string =
   ## The mismatch message for `{.interrupt: "…".}`, or "" when the declaration
   ## is the shape a handler must have. Read through cursors only and emitted by

@@ -1438,9 +1438,13 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       if crucial.hasVarargs.isValid and not varargsIter:
         # while the routine tree is still open — see `addVarargsParameter`
         addVarargsParameter c, dest, beforeParams, crucial.hasVarargs
+      let bareInside = bareVarargsInside(dest, beforeParams)
       dest.addParRi(n.endInfo)
       n = routineStart; skip n
-      if varargsIter:
+      if bareInside:
+        dest.shrink typeStart
+        c.buildErr dest, info, BareVarargsErr
+      elif varargsIter:
         dest.shrink typeStart
         c.buildErr dest, crucial.hasVarargs, "`varargs` pragma is only allowed on procs, proc types and templates"
     of InvokeT:
