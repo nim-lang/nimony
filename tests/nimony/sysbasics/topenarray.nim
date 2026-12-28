@@ -95,9 +95,9 @@ block:
 # has to be passed by reference — inlined or not, called directly or through a
 # proc variable. Reading the characters back is not a reliable check (a dead
 # frame often still holds them), the address is.
-func head(s: string): openArray[char] = s.toOpenArray(0, 1)
+func head(s: string): openArray[char] {.readonlyView.} = s.toOpenArray(0, 1)
 
-func headAt(s: string; at: int): openArray[char] {.noinline.} =
+func headAt(s: string; at: int): openArray[char] {.noinline, readonlyView.} =
   result = s.toOpenArray(at, at + 1)
 
 proc viewsOfByValueParams =

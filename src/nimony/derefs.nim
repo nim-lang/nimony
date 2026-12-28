@@ -58,7 +58,7 @@ type
     WantForwarding
 
   RoutineProp = enum
-    IsNoSideEffect, IsClosure, IsAssembler
+    IsNoSideEffect, IsClosure, IsAssembler, IsReadonlyView
 
   RaisedType = object
     family: RaisesFamily
@@ -626,6 +626,18 @@ proc viewOrigin(c: var Context; n: Cursor): ViewOrigin =
         result = max(result, viewOrigin(c, value))
       skip elem
 
+proc returnsUnmarkedReadonlyView(c: var Context; dest, value: Cursor): bool =
+  ## Does storing `value` in `dest`, a part of the result, hand out a
+  ## read-only view the routine's signature does not tell the caller about?
+  result = c.r.inRoutine and IsReadonlyView notin c.r.props and
+    isPlainView(c.r.returnType) and isPlainView(getType(c.typeCache, value)) and
+    (cursorIsNil(dest) or rootOf(dest) == c.r.resultSym) and
+    viewOrigin(c, value) == ReadonlyView
+
+proc unmarkedReadonlyViewErr(c: var Context; n: Cursor) =
+  buildLocalErr c.dest, n.info, "cannot return the read-only view " & asNimCode(n) &
+    " from a routine that is not marked as `.readonlyView`", n
+
 proc varViewFromReadonly(c: var Context; n: Cursor): bool =
   ## A `var openArray` result is the view itself, so `validBorrowsFrom` does
   ## not see it; it must still not be made from a `.readonlyView` call, or
@@ -655,6 +667,9 @@ proc trReturn(c: var Context; n: var Cursor) =
         skip n
       elif c.r.returnExpects == WantVarTResult and varResultThroughPointer(c, n):
         varResultErr(c, n)
+        skip n
+      elif returnsUnmarkedReadonlyView(c, default(Cursor), n):
+        unmarkedReadonlyViewErr c, n
         skip n
       else:
         if n.exprKind == TupconstrX:
@@ -770,6 +785,9 @@ proc trProcPragmas(c: var Context; n: var Cursor) =
           takeTree c.dest, n
         elif pk == AssemblerP:
           c.r.props.incl IsAssembler
+          takeTree c.dest, n
+        elif pk == ReadonlyViewP:
+          c.r.props.incl IsReadonlyView
           takeTree c.dest, n
         else:
           takeTree c.dest, n
@@ -1487,6 +1505,10 @@ proc trAsgn(c: var Context; n: var Cursor) =
       err = LocationIsConst
     else:
       tr c, n, e
+    if not errAlreadyEmitted and err == Valid and returnsUnmarkedReadonlyView(c, le, n):
+      errAlreadyEmitted = true
+      unmarkedReadonlyViewErr c, n
+      skip n
     if not errAlreadyEmitted:
       case err
       of InvalidBorrow:

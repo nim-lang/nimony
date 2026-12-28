@@ -2919,6 +2919,14 @@ parameter. Its other fields stay writable:
   box.data[0] = 'X'            # Error: cannot mutate box.data
   ```
 
+A routine that returns such a view, or an object that holds one, must be marked
+as `readonlyView` too, so that its callers can rely on its signature:
+
+  ```nim
+  proc chars(s: string): openArray[char] = s.toOpenArray()  # Error
+  proc chars(s: string): openArray[char] {.readonlyView.} = s.toOpenArray()
+  ```
+
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
 

@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/treadonlyview_return.nim(8, 55) Error: cannot return the read-only view toOpenArray(s) from a routine that is not marked as `.readonlyView`
+tests/nimony/errmsgs/treadonlyview_return.nim(10, 46) Error: cannot return the read-only view s from a routine that is not marked as `.readonlyView`
+tests/nimony/errmsgs/treadonlyview_return.nim(12, 33) Error: cannot return the read-only view Box(data: toOpenArray(s), n: 0'i64) from a routine that is not marked as `.readonlyView`
+tests/nimony/errmsgs/treadonlyview_return.nim(17, 10) Error: cannot return the read-only view b from a routine that is not marked as `.readonlyView`
+tests/nimony/errmsgs/treadonlyview_return.nim(21, 30) Error: cannot return the read-only view toOpenArray(s) from a routine that is not marked as `.readonlyView`

@@ -634,7 +634,7 @@ func buffered*(r: Reader): int {.inline.} =
   ## Decoded bytes not yet consumed.
   r.buf.len - r.pos
 
-func peek*(r: Reader): openArray[char] =
+func peek*(r: Reader): openArray[char] {.readonlyView.} =
   ## A view of the decoded bytes not yet consumed. No I/O or copying.
   ## Reader mutations invalidate the view.
   toOpenArray(r.buf, r.pos, r.buf.len - 1)

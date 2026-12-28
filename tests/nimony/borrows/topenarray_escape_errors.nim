@@ -53,7 +53,7 @@ proc escapeViaSlice: openArray[int] =
 discard escapeViaSlice()
 
 # 7. A local string's payload dies with the proc just like an array's.
-proc escapeViaString: openArray[char] =
+proc escapeViaString: openArray[char] {.readonlyView.} =
   var s = "hello"
   result = toOpenArray(s)
 
@@ -89,7 +89,7 @@ escapeViaLoop()
 #     calling convention guarantees to be the caller's storage. A later
 #     by-value parameter can be the callee's copy — a short string keeps its
 #     characters inline — so the view would dangle (#2837).
-proc viewOfSecondParam(i: int; s: string): openArray[char] = s.toOpenArray(0, 1)
+proc viewOfSecondParam(i: int; s: string): openArray[char] {.readonlyView.} = s.toOpenArray(0, 1)
 
 discard viewOfSecondParam(0, "abc")
 
