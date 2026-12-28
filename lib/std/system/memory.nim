@@ -342,6 +342,14 @@ else:
     ## wraps around where `int` has 32 bits.
     result = atomicLoadN(addr gReleasedBytes, ATOMIC_RELAXED)
 
+template heapBlocking*(body: untyped) =
+  ## Runs `body`, a call that can block and neither allocates nor frees, with
+  ## the heap offline: a collection (`std/threadpool`'s `collectHeaps`) need not
+  ## wait for the calling thread meanwhile. `body` must not raise or jump out.
+  when declared(heapOffline): heapOffline()
+  body
+  when declared(heapOnline): heapOnline()
+
 # --- fixed-size allocation (emitted by the compiler for `ref` objects) -----
 func allocFixed*(size: int): pointer =
   ## Allocates `size` bytes of uninitialized memory (compiler `new`/ref hook).

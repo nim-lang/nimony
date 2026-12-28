@@ -317,17 +317,13 @@ var idleSleepUs {.threadvar.}: int
 proc napMicros(us: int) =
   ## Sleeps for about `us` microseconds (Windows: whole milliseconds, at least
   ## one). The heap is offline meanwhile, so a collection need not wait for us.
-  when declared(heapOffline):
-    heapOffline()
   when defined(windows):
-    sleep(max(1, us div 1000).uint32)
+    heapBlocking: sleep(max(1, us div 1000).uint32)
   else:
     var ts = Timespec(tv_sec: Time(us div 1_000_000),
                        tv_nsec: clong((us mod 1_000_000) * 1_000))
     var rem = Timespec()
-    discard nanosleep(ts, rem)
-  when declared(heapOnline):
-    heapOnline()
+    heapBlocking: discard nanosleep(ts, rem)
 
 proc workCycle(stripe: int): bool =
   ## One turn of a worker: run the queued tasks, drive this thread's I/O lane,

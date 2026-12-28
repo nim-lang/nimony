@@ -1683,7 +1683,10 @@ when usesRegionHandles:
     if handle != nil:
       let e = atomicLoadN(addr gCollectEpoch, ATOMIC_ACQUIRE)
       if e != atomicLoadN(addr handle.seenEpoch, ATOMIC_RELAXED):
-        collectRegion(a, e)
+        # In an offline window a waiter collects it, maybe right now.
+        let state = atomicLoadN(addr handle.state, ATOMIC_RELAXED)
+        if state == RegionOnline or state == RegionOnlineParticipant:
+          collectRegion(a, e)
 
   proc regionOffline(a: var MemRegion) {.inline.} =
     ## The owner will not touch `a` until `regionOnline`: a waiter may collect

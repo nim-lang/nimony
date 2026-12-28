@@ -4,7 +4,7 @@
 # participates), by the waiter while it is offline, and by the waiter once it
 # has exited. A running thread that does not participate is skipped; one that
 # does and never passes a safepoint stalls the collection.
-import std/[syncio, assertions, rawthreads, threadpool]
+import std/[syncio, assertions, rawthreads, threadpool, locks, os]
 
 const
   Smalls = 1000
@@ -17,6 +17,9 @@ var
   smalls: array[Smalls, nil pointer]
   bigs: array[Bigs, nil pointer]
   phase: int
+  taken: Lock ## held by the main thread during a scenario
+  lock: Lock
+  cond: Cond
 
 proc allocAll() =
   for i in 0 ..< Smalls: smalls[i] = alloc(SmallSize)
@@ -40,6 +43,24 @@ proc offlineOwner(arg: pointer) {.nimcall.} =
   while atomicLoadN(addr phase, ATOMIC_ACQUIRE) != 2: discard
   heapOnline()
 
+proc lockWaiter(arg: pointer) {.nimcall.} =
+  allocAll()
+  atomicStoreN(addr phase, 1, ATOMIC_RELEASE)
+  acquire taken
+  release taken
+
+proc condWaiter(arg: pointer) {.nimcall.} =
+  allocAll()
+  acquire lock
+  atomicStoreN(addr phase, 1, ATOMIC_RELEASE)
+  while atomicLoadN(addr phase, ATOMIC_ACQUIRE) != 2: wait cond, lock
+  release lock
+
+proc sleeper(arg: pointer) {.nimcall.} =
+  allocAll()
+  atomicStoreN(addr phase, 1, ATOMIC_RELEASE)
+  while atomicLoadN(addr phase, ATOMIC_ACQUIRE) != 2: sleep 50
+
 proc exitingOwner(arg: pointer) {.nimcall.} =
   allocAll()
   atomicStoreN(addr phase, 1, ATOMIC_RELEASE)
@@ -51,6 +72,7 @@ proc occupiedEverywhere(): int =
 proc scenario(name: string; owner: proc (arg: pointer) {.nimcall.};
               exits = false) =
   atomicStoreN(addr phase, 0, ATOMIC_RELAXED)
+  acquire taken
   var t {.noinit.}: RawThread
   try: create(t, owner, nil)
   except: quit "cannot create thread"
@@ -62,7 +84,11 @@ proc scenario(name: string; owner: proc (arg: pointer) {.nimcall.};
   let after = occupiedEverywhere()
   if before - after >= Freed: echo name, " ok"
   else: echo name, ": only ", before - after, " of ", Freed, " bytes taken in"
+  acquire lock
   atomicStoreN(addr phase, 2, ATOMIC_RELEASE)
+  broadcast cond
+  release lock
+  release taken
   if not exits: join t
 
 proc spinner(arg: pointer) {.nimcall.} =
@@ -103,9 +129,15 @@ proc ownHeap() =
   if getOccupiedMem() - base < SmallSize: echo "own heap ok"
   else: echo "own heap retains ", getOccupiedMem() - base, " bytes"
 
+initLock taken
+initLock lock
+initCond cond
 ownHeap()
 scenario "running", runningOwner
 scenario "offline", offlineOwner
+scenario "waits for a lock", lockWaiter
+scenario "waits for a condition", condWaiter
+scenario "sleeps", sleeper
 scenario "exited", exitingOwner, exits = true
 noSafepoints "bystander", false
 noSafepoints "stalled participant", true

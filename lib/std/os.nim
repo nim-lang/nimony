@@ -316,7 +316,7 @@ proc sleep*(milsecs: int) {.tags: [TimeEffect], sideEffect.} =
     {.error: "sleep is not available on a freestanding target".}
   elif defined(windows):
     if milsecs > 0:
-      winlean.sleep(DWORD(milsecs))
+      heapBlocking: winlean.sleep(DWORD(milsecs))
   else:
     if milsecs > 0:
       var req = default(Timespec)
@@ -325,8 +325,9 @@ proc sleep*(milsecs: int) {.tags: [TimeEffect], sideEffect.} =
       var rem = default(Timespec)
       # A signal interrupts nanosleep with EINTR and leaves the time still
       # to sleep in `rem`; resume with it so the full interval elapses.
-      while pcall(nanosleep(req, rem)) == clong(-EINTR):
-        req = rem
+      heapBlocking:
+        while pcall(nanosleep(req, rem)) == clong(-EINTR):
+          req = rem
 
 proc setFilePermissions*(filename: string; permissions: set[FilePermission]) {.raises.} =
   ## Sets the file permissions for `filename`. Raises `OSError` on failure.

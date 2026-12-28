@@ -263,9 +263,11 @@ proc fillBuf(fo: var FileObj): bool =
     return false
   # taken once: the read is a call that may write `fo` under another name
   let buf = addr fo.rbuf[0]
-  var k = sysRead(fo.fd, buf, uint(NativeBufSize))
-  while interrupted(k):
+  var k = 0
+  heapBlocking: # a terminal, a pipe or a socket can take forever
     k = sysRead(fo.fd, buf, uint(NativeBufSize))
+    while interrupted(k):
+      k = sysRead(fo.fd, buf, uint(NativeBufSize))
   if k > 0:
     fo.rbuf.setLen k
     result = true

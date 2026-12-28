@@ -450,7 +450,9 @@ when not defined(windows):
 
     if timeout < 0:
       var status: cint = 0'i32
-      if waitpid(p.id, status, 0'i32).int < 0:
+      var ended = 0
+      heapBlocking: ended = waitpid(p.id, status, 0'i32).int
+      if ended < 0:
         raiseOSError(osLastError())
       p.exitFlag = true
       p.exitStatus = status
@@ -482,7 +484,7 @@ when not defined(windows):
           var rem: Timespec = default(Timespec)
           req.tv_sec = posix.Time(0)
           req.tv_nsec = clong(delayNs)
-          discard nanosleep(req, rem)
+          heapBlocking: discard nanosleep(req, rem)
           if delayNs < maxDelayNs:
             delayNs = delayNs * 2'i64
 

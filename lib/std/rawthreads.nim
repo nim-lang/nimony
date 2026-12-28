@@ -519,13 +519,7 @@ proc joinOs(t: var RawThread) =
 
 proc join*(t: var RawThread) =
   ## Waits for the thread `t` to finish.
-  # The wait touches no heap: a heap collection (`std/threadpool`'s
-  # `collectHeaps`) may collect ours meanwhile.
-  when declared(heapOffline):
-    heapOffline()
-  joinOs(t)
-  when declared(heapOnline):
-    heapOnline()
+  heapBlocking: joinOs(t)
 
 
 ## ------------- Thread ID retrieval ----------------------------

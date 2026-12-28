@@ -51,7 +51,8 @@ proc tryAcquire*(lock: var Lock): bool {.sync, inline.} =
 proc acquire*(lock: var Lock) {.sync, inline.} =
   ## Acquires the given lock.
   when not defined(js):
-    acquireSys(lock)
+    if not tryAcquireSys(lock):
+      heapBlocking: acquireSys(lock)
 
 proc release*(lock: var Lock) {.sync, inline.} =
   ## Releases the given lock.
@@ -69,7 +70,7 @@ proc deinitCond*(cond: var Cond) {.sync, inline.} =
 
 proc wait*(cond: var Cond, lock: var Lock) {.sync, inline.} =
   ## Waits on the condition variable `cond`.
-  waitSysCond(cond, lock)
+  heapBlocking: waitSysCond(cond, lock)
 
 proc signal*(cond: var Cond) {.sync, inline.} =
   ## Sends a signal to the condition variable `cond`.
