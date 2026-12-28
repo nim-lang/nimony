@@ -45,6 +45,7 @@ const
   ExcMaskSoftware = 1'u32 shl 5
   ExceptionDefault = 1.cint
   ArmThreadState64 = 6.cint
+  ArmNeonState64 = 17.cint
   KernInvalidArgument = 4.cint
   KernTerminated = 37.cint
   MigServerDied = -308.cint
@@ -86,6 +87,8 @@ type
     policy, suspend_count: cint
   ThreadState = array[68, cuint]
     ## `arm_thread_state64_t`: x0 .. x28, fp, lr, sp, pc as pairs of words, cpsr.
+  NeonState = array[132, cuint]
+    ## `arm_neon_state64_t`: v0 .. v31 as four words each, fpsr, fpcr, padding.
 
 type
   VnodeInfoPath = object      ## `struct vnode_info_path`
@@ -303,28 +306,33 @@ proc stopAll*(c: var Child) =
 
 proc resumeAll*(c: var Child) = check task_resume(c.task), "task_resume"
 
-iterator threadStates(c: Child): ThreadState {.sideEffect.} =
-  ## Of the stopped threads. One that was about to end when the program was stopped is
+proc getState(thread: Port; flavor: cint; state: var openArray[cuint]): bool =
+  ## Of a stopped thread. One that was about to end when the program was stopped is
   ## listed, but can be gone by the time it is asked. It runs none of the program's code
-  ## any more, so it is left out. The answer tells how far its end has got: it is marked
-  ## as terminated, its port stands for no thread, the port died before the answer, or
-  ## the port is dead.
+  ## any more, so it is left out: false. The answer tells how far its end has got: it is
+  ## marked as terminated, its port stands for no thread, the port died before the answer,
+  ## or the port is dead.
+  var words = cuint(state.len)
+  let r = thread_get_state(thread, flavor, addr state[0], words)
+  result = r notin [KernTerminated, KernInvalidArgument, MigServerDied, MachSendInvalidDest]
+  if result: check r, "thread_get_state"
+
+iterator threadStates(c: Child): (ThreadState, NeonState) {.sideEffect.} =
+  ## Of the stopped threads: the general purpose and the vector registers.
   var threads: ptr UncheckedArray[Port] = nil
   var count: cuint = 0
   check task_threads(c.task, threads, count), "task_threads"
   for t in 0 ..< int(count):
     var state = default(ThreadState)
-    var words = cuint(state.len)
-    let r = thread_get_state(threads[t], ArmThreadState64, addr state[0], words)
+    var vectors = default(NeonState)
+    let there = getState(threads[t], ArmThreadState64, state) and getState(threads[t], ArmNeonState64, vectors)
     check mach_port_deallocate(machTaskSelf(), threads[t]), "mach_port_deallocate"
-    if r notin [KernTerminated, KernInvalidArgument, MigServerDied, MachSendInvalidDest]:
-      check r, "thread_get_state"
-      yield state
+    if there: yield (state, vectors)
 
 proc stacks*(c: Child): seq[StoppedStack] =
   ## Of the stopped threads.
   result = @[]
-  for state in threadStates(c):
+  for state, _ in threadStates(c):
     template reg(i: int): uint64 = uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
     var s = StoppedStack(pc: reg(32), link: reg(30))
     let sp = reg(31)
@@ -346,12 +354,13 @@ proc stacks*(c: Child): seq[StoppedStack] =
 
 proc registers*(c: Child): seq[uint64] =
   result = @[]
-  for state in threadStates(c):
+  for state, vectors in threadStates(c):
     for i in 0 .. 29: result.add uint64(state[2*i]) or (uint64(state[2*i + 1]) shl 32)
+    for i in 0 ..< 64: result.add uint64(vectors[2*i]) or (uint64(vectors[2*i + 1]) shl 32)
 
 proc stackPointers(c: Child): seq[uint64] =
   result = @[]
-  for state in threadStates(c): result.add uint64(state[62]) or (uint64(state[63]) shl 32)
+  for state, _ in threadStates(c): result.add uint64(state[62]) or (uint64(state[63]) shl 32)
 
 proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.

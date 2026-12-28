@@ -27,6 +27,13 @@ type
   UserRegs = object           ## `struct user_regs_struct`
     r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi: uint64
     orig_rax, rip, cs, eflags, rsp, ss, fs_base, gs_base, ds, es, fs, gs: uint64
+  UserFpRegs = object         ## `struct user_fpregs_struct`
+    cwd, swd, ftw, fop: uint16
+    rip, rdp: uint64
+    mxcsr, mxcr_mask: uint32
+    st_space: array[32, uint32]
+    xmm_space: array[64, uint32]
+    padding: array[24, uint32]
 
 const
   PTRACE_TRACEME = 0.cint
@@ -34,6 +41,7 @@ const
   PTRACE_SINGLESTEP = 9.cint
   PTRACE_GETREGS = 12.cint
   PTRACE_SETREGS = 13.cint
+  PTRACE_GETFPREGS = 14.cint
   PTRACE_SETOPTIONS = 0x4200.cint
   PTRACE_O_TRACECLONE = 0x8.clong
   PTRACE_O_EXITKILL = 0x100000.clong
@@ -42,7 +50,7 @@ const
   MAP_NORESERVE = 0x4000.cint
 
 proc ptrace(req: cint; pid: Pid; a, data: clong): clong {.importc.}
-template ptraceRegs(req: cint; pid: Pid; a: clong; regs: var UserRegs): clong =
+template ptraceRegs(req: cint; pid: Pid; a: clong; regs: untyped): clong =
   ptrace(req, pid, a, cast[clong](addr regs))      # cast: the last argument is a number or an address
 
 proc tgkill(process, thread: Pid; sig: cint): cint {.importc.}
@@ -233,6 +241,9 @@ proc registers*(c: Child): seq[uint64] =
     check ptraceRegs(PTRACE_GETREGS, t, 0, r), "PTRACE_GETREGS"
     for x in [r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12,
               r.r13, r.r14, r.r15]: result.add uint64(x)
+    var v = default(UserFpRegs)
+    check ptraceRegs(PTRACE_GETFPREGS, t, 0, v), "PTRACE_GETFPREGS"
+    for i in 0 ..< 32: result.add uint64(v.xmm_space[2*i]) or (uint64(v.xmm_space[2*i + 1]) shl 32)
 
 proc touched(c: Child; at: uint64; pages: int): seq[bool] =
   ## Which of the pages of an anonymous mapping were ever used; the others are zero.

@@ -2120,11 +2120,13 @@ proc tHeaders() =
     src.add "#define _GNU_SOURCE\n#include <stddef.h>\n#include <sys/ptrace.h>\n#include <sys/user.h>\n" &
             "#include <sys/wait.h>\n#include <sys/mman.h>\n#include <linux/mman.h>\n"
     layout "struct user_regs_struct", UserRegs
+    layout "struct user_fpregs_struct", UserFpRegs
     same "PTRACE_TRACEME", PTRACE_TRACEME
     same "PTRACE_CONT", PTRACE_CONT
     same "PTRACE_SINGLESTEP", PTRACE_SINGLESTEP
     same "PTRACE_GETREGS", PTRACE_GETREGS
     same "PTRACE_SETREGS", PTRACE_SETREGS
+    same "PTRACE_GETFPREGS", PTRACE_GETFPREGS
     same "PTRACE_SETOPTIONS", PTRACE_SETOPTIONS
     same "PTRACE_O_TRACECLONE", PTRACE_O_TRACECLONE
     same "PTRACE_O_EXITKILL", PTRACE_O_EXITKILL
@@ -2144,6 +2146,8 @@ proc tHeaders() =
     same "offsetof(NDR_record_t, int_rep)", NdrLittleEndian.find(1'u8)
     same "NDR_INT_LITTLE_ENDIAN", 1
     same "sizeof(arm_thread_state64_t)", sizeof(ThreadState)
+    same "sizeof(arm_neon_state64_t)", sizeof(NeonState)
+    same "ARM_NEON_STATE64", ArmNeonState64
     same "POSIX_SPAWN_SETEXEC", SpawnSetExec
   let file = getTempDir() / "nifexec_headers.c"
   writeFile file, src
@@ -2194,6 +2198,20 @@ proc hold(p {.register: "rdi".}: pointer) {.assembler, naked.} =
     x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
     x.stop
 
+proc tInVectorRegister() =
+  # The only address is in a vector register.
+  proc src(v, fields: string): string =
+    threaded(program("echo \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+var rounds = 0
+proc hold(p: float64) {.noinline.} =
+  {.cast(assumeSync).}:
+    while p != 0.5: rounds += 1
+""", "type State = object\n" & fields.indent(2) & "\n"), "hold(cast[float64](addr state))")
+  let x = start("invector", src("v1", "a: int"))
+  x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
+  x.stop
+
 tHeaders()
 tRecord()
 tMoves()
@@ -2230,6 +2248,7 @@ tVarParam()
 tFarPointers()
 tUnreadable()
 tSelfPointer()
+tInVectorRegister()
 tDeadStack()
 when defined(linux): tDeadReturns()
 tProcValue()

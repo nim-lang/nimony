@@ -55,7 +55,7 @@ refusal without need. So can what a call that is over left on the stack, with on
 exception: on Linux `nifasm` also records how large the frame of every proc is, and
 return addresses count only where the calls in progress keep theirs. On macOS the
 frames of the system libraries are in between, and all of them count. The search does not know about addresses the program hides, as
-in the low bits of a word, at an address that is not a multiple of 8, in a vector register, or in a file.
+in the low bits of a word, at an address that is not a multiple of 8, beyond the first 16 bytes of an x86-64 vector register, or in a file.
 The program is stopped while its memory is read, which takes longer the more it uses.
 
 ## Values that are not zero
