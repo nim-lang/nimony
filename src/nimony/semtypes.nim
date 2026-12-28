@@ -1006,6 +1006,32 @@ proc handleOwnedType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; cont
           nn = start
           skip nn
 
+proc isSpelledOpenArray(n: Cursor): bool =
+  ## Is `n` a literally written `openArray[X]`? An alias, or a type parameter
+  ## that stands for an `openArray`, is not.
+  result = false
+  if n.exprKind == AtX:
+    let head = n.childCursor
+    if head.kind == Ident:
+      result = pool.strings[head.strId] == "openArray"
+    elif head.isSymbol:
+      result = head.symId == pool.symId(OpenArrayHeadName)
+
+proc semVarOpenArray(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                     context: TypeDeclContext) =
+  ## `var openArray[X]` is another spelling of `MutOpenArray[X]`.
+  var buf = createTokenBuf(8)
+  var arg = n.childCursor
+  buf.addParLe(AtX, arg.info)
+  arg = sub(arg)
+  buf.addSymUse(pool.symId(MutOpenArrayHeadName), arg.info)
+  skip arg
+  while arg.hasMore: buf.takeTree arg
+  buf.addParRi()
+  var src = beginRead(buf)
+  semLocalTypeImpl c, dest, src, context
+  skip n
+
 proc handleNilableType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; context: TypeDeclContext): bool =
   result = false
   if nn.exprKind == InfixX:
@@ -1236,6 +1262,9 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     of MutT, OutT, LentT, SinkT, UarrayT,
        StaticT, TypedescT:
       if tryTypeClass(c, dest, n):
+        return
+      if n.typeKind == MutT and isSpelledOpenArray(n.childCursor):
+        semVarOpenArray c, dest, n, context
         return
       dest.takeInto n:
         semLocalTypeImpl c, dest, n, InLocalDecl

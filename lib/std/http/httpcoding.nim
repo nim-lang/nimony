@@ -255,7 +255,7 @@ proc readContent*(c: var HttpConn; m: HttpMsg; limit = 8 * 1024 * 1024;
     let delimited = left < 0
     while delimited or left > 0:
       let want = if delimited or left > buf.len: buf.len else: left
-      let n = c.readBody(toOpenArray(buf, 0, want - 1), dl)
+      let n = c.readBody(toMutOpenArray(buf, 0, want - 1), dl)
       if n == 0:
         if delimited: break
         raise EndOfStreamError
