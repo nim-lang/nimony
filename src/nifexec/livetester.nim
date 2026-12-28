@@ -1664,22 +1664,32 @@ proc look(p: ptr State) {.noinline.} = (if p.a != 3: quit 7)
 proc tNewborn() =
   # Threads that live for a while, one is born per step. One that is born while the
   # program is being stopped has to stop, too: if it runs on, the others wait for
-  # its end, and it sees that nothing goes on without it.
+  # its end, and it sees that nothing goes on without it. `n` alone does not tell: on a
+  # busy machine a program waits longer than that for its turn.
   proc src(v: string): string =
     program("let slot = n mod 120\nif n >= 120 + 1: ts[slot].join()\n" &
             "try: create ts[slot], longer, nil\nexcept: quit 9\n" &
             "echo \"" & v & " \", alone, \" \", n", """
 var alone = 0
+var beats = 0
 var ts {.noinit.}: array[120, RawThread]
+proc beat(p: pointer) {.nimcall.} =
+  {.cast(assumeSync).}:
+    while true:
+      beats += 1
+      sleep 1
 proc longer(p: pointer) {.nimcall.} =
   {.cast(assumeSync).}:
-    var before = n
+    var before = n + beats
     var same = 0
     for i in 0 ..< 60:
       sleep 5
-      if n == before: same += 1
-      before = n
+      if n + beats == before: same += 1
+      before = n + beats
     if same == 60: alone += 1
+var b {.noinit.}: RawThread
+try: create b, beat, nil
+except: quit 8
 """).replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
   let x = start("newborn", src("v0"))
   for i in 1 .. 25:
