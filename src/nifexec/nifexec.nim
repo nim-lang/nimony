@@ -362,7 +362,8 @@ proc replacedLibs(c: Child; s: var Session): seq[string] =
   let dir = workDir(c)
   if dir.len == 0: return                       # the program is about to end
   for name in s.libs:
-    var path = dir / inImage(name, s.exe)
+    var path = inImage(name, s.exe)
+    if not path.isAbsolute: path = dir / path
     var info {.noinit.}: Stat
     if '/' in name and stat(path.toCString, info) == 0:
       let file = $info.st_dev & " " & $info.st_ino & " " & $info.st_size & " " &

@@ -2065,6 +2065,17 @@ proc tReplacedLib() =
   library dir, 2
   x.expect(program("""echo "v4 ", answer(), " ", n""", decl), 0, "v4 1 ", "the file of the library `" & rel & "` " & note)
   x.stop
+  # the full path, and one that lies beside the program
+  for (name, path) in [("fulllib", dir / "fulllib" / "own.dylib"),
+                       ("besidelib", (when defined(macosx): "@executable_path" else: "$ORIGIN") & "/own.dylib")]:
+    let own = "proc answer(): cint {.importc, cdecl, dynlib: \"" & path & "\".}\n"
+    let y = start(name, program("""echo "v1 ", n"""))
+    let place = if path.isAbsolute: path.parentDir else: y.nif.parentDir
+    library place, 3
+    y.expect(program("""echo "v2 ", answer(), " ", n""", own), 0, "v2 3 ")
+    library place, 4
+    y.expect(program("""echo "v3 ", answer(), " ", n""", own), 0, "v3 3 ", "the file of the library `" & path & "` " & note)
+    y.stop
 
 proc tNoLinking() =
   # The build of a reload makes all that nifasm reads and leaves the program to it.
