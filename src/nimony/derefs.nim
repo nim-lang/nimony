@@ -276,20 +276,6 @@ proc firstParamIsCallers(params: Cursor): bool =
   let t = asLocal(p).typ
   result = t.typeKind in {MutT, OutT, LentT} or firstParamPassedByRef(params)
 
-proc callIsReadonlyView(c: var Context; call: Cursor): bool =
-  ## Whether `call` is a call of a `.readonlyView` routine: its result is a
-  ## view that never allows a write, whatever its first argument is (#2924).
-  var callee = call
-  callee = sub(callee)
-  let fnType = skipProcTypeToParams(getType(c.typeCache, callee))
-  if fnType.isParamsTag:
-    var pragmas = fnType
-    skip pragmas # the params
-    skip pragmas # the return type
-    result = hasPragma(pragmas, ReadonlyViewP)
-  else:
-    result = false
-
 proc validBorrowsFrom(c: var Context; n: Cursor): bool =
   # --------------------------------------------------------------------------
   # We need to borrow from a location that is derived from the proc's
@@ -336,11 +322,6 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
         if isLastSon(n): break
         skip n
     of CallKinds:
-      if not c.r.resultIsLent and callIsReadonlyView(c, n):
-        # a `.readonlyView` result, such as a `string` as an `openArray`,
-        # never allows a write: a `var T` cannot be derived from it (#2924).
-        # A `lent T` never writes, so it borrows from the first argument.
-        break
       n = sub(n)
       let fn = n
       skip n # skip the `fn`
@@ -404,6 +385,11 @@ proc callReturnsLocation(c: var Context; call: Cursor): bool =
     else:
       result = isViewType(t)
 
+proc pointsToWritable(c: var Context; n: Cursor): bool =
+  ## What `n` points to can be written even if `n` itself is immutable.
+  result = getType(c.typeCache, n, {SkipAliases}).typeKind in {PtrT, RefT, PointerT} or
+    isMutOpenArray(skipModifier(getType(c.typeCache, n)))
+
 proc skipToRoot(c: var Context; n: Cursor): Cursor =
   ## The location a path is rooted in. A call that returns a temporary is the
   ## root itself: what is written through it is lost (#3161).
@@ -423,18 +409,16 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       n = sub(n)
       while not isLastSon(n): skip n
     of CallKinds:
-      # a `.readonlyView` result is a read-only root of its own: no view built
-      # on top of it, `toOpenArray(s, a, b)` of a `string`, is writable (#2924)
-      if not callReturnsLocation(c, n) or callIsReadonlyView(c, n): break
+      if not callReturnsLocation(c, n): break
       var arg = sub(n)
       skip arg # skip the `fn`
       if not arg.hasMore: break
       # borrowing only works from first parameters. A writable result that
-      # borrows from a `ptr`/`ref` points into its target, which is writable
+      # borrows from a `ptr`/`ref`/`MutOpenArray` points into its target, which is writable
       # no matter what holds the pointer (`let p = addr x; item(p, 1) = 5`,
       # #3483): the call is the root then.
       if getType(c.typeCache, n, {SkipAliases}).typeKind != LentT and
-          getType(c.typeCache, arg, {SkipAliases}).typeKind in {PtrT, RefT, PointerT}:
+          pointsToWritable(c, arg):
         break
       n = arg
     else:
@@ -541,7 +525,7 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
        n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} + ValueExprs or
        (n.exprKind in CallKinds and
-        (not callReturnsLocation(c, n) or callIsReadonlyView(c, n)))):
+        not callReturnsLocation(c, n))):
     result = true
   else:
     result = false
@@ -579,18 +563,6 @@ proc checkTupleConstrBorrowing(c: var Context; n: Cursor): LvalueStatus =
     if isKv:
       n = kvStart; skip n
 
-proc varViewFromReadonly(c: var Context; n: Cursor): bool =
-  ## A `var openArray` result is the view itself, so `validBorrowsFrom` does
-  ## not see it; it must still not be made from a `.readonlyView` call, or
-  ## from a variable bound to one (#2924).
-  let rt = c.r.returnType
-  if not cursorIsNil(rt) and rt.typeKind == MutT and varIsTheView(rt.childCursor):
-    let root = skipToRoot(c, n)
-    result = (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
-      (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
-  else:
-    result = false
-
 proc isResultUsage(c: Context; n: Cursor): bool {.inline.} =
   result = false
   if n.isSymbol:
@@ -601,8 +573,7 @@ proc trReturn(c: var Context; n: var Cursor) =
     if isResultUsage(c, n):
       takeTree c.dest, n
     else:
-      var err = (c.r.returnExpects == WantVarTResult and not validBorrowsFrom(c, n)) or
-        varViewFromReadonly(c, n)
+      var err = c.r.returnExpects == WantVarTResult and not validBorrowsFrom(c, n)
       if err:
         buildLocalErr(c.dest, n.info, "cannot borrow from " & asNimCode(n))
         skip n
@@ -634,10 +605,6 @@ proc trYield(c: var Context; n: var Cursor) =
     else:
       tr c, n, WantForwarding # c.r.returnExpects
 
-proc isPlainView(t: Cursor): bool {.inline.} =
-  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
-  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
-
 proc mightBeDangerous(c: var Context; n: Cursor) =
   let root = rootOf(n)
   if root != NoSymId:
@@ -660,10 +627,7 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
       skip n
     elif n.stmtKind == AsgnS:
       n.into:
-        # assigning a whole view variable rebinds it, it does not write
-        # through it (#3295):
-        if not (n.isSymbol and isPlainView(getType(c.typeCache, n))):
-          mightBeDangerous(c, n)
+        mightBeDangerous(c, n)
         recurse()
     elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
       n.into:
@@ -1219,7 +1183,8 @@ proc firstArgIsMutable(c: var Context; n: Cursor): bool =
   assert n.hasMore
   skip n
   if n.hasMore:
-    result = not borrowsFromReadonly(c, n)
+    result = isMutOpenArray(skipModifier(getType(c.typeCache, n))) or
+      not borrowsFromReadonly(c, n)
   else:
     result = false
 
@@ -1333,9 +1298,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
     else:
       bailCannotPassToVar()
   elif e.wantMutable:
-    # a `.readonlyView` routine's result is never mutable, see #2924
-    if isViewType(retType) and not hasPragma(pragmas, ReadonlyViewP) and
-        firstArgIsMutable(c, callExpr):
+    if isViewType(retType) and firstArgIsMutable(c, callExpr):
       finishCallArgs()
     else:
       bailCannotPassToVar()
@@ -1350,25 +1313,8 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   else:
     c.dest.add callBuf
 
-proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
-  ## A view variable bound to a read-only view, such as the result of a
-  ## `.readonlyView` call or another such variable, must not be written
-  ## through (#3295). The property sticks to the variable: every write through
-  ## it is rejected at the end of the routine, wherever it is.
-  if isPlainView(expected):
-    if le.kind == SymbolDef or le.isSymbol:
-      # the walk sees through conversions, field accesses and a template's
-      # `(expr ...)`, as a write does (#3576)
-      let root = skipToRoot(c, ri)
-      if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
-          (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
-            (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
-        if not c.r.dangerousLocations.hasKey(le.symId):
-          c.r.dangerousLocations[le.symId] = ri.info
-
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =
-  readonlyViewBinding c, le, ri, expected
   if ri.exprKind in CallKinds:
     var dangerous = false
     trCall c, ri, e, dangerous
@@ -1414,9 +1360,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
           skip n
       else:
         tr c, n, e
-        if varViewFromReadonly(c, n):
-          err = InvalidBorrow
-        elif n.exprKind == TupconstrX:
+        if n.exprKind == TupconstrX:
           if checkTupleConstrBorrowing(c, n) != Valid:
             # already emitted an error:
             errAlreadyEmitted = true
@@ -1465,7 +1409,7 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   if k in {MutT, OutT, LentT}:
     if e.wantMutable:
       # Consider `fvar(returnsVar(someLet))`: We must not allow this.
-      if wantWritable(c, e) and borrowsFromReadonly(c, n):
+      if wantWritable(c, e) and (k == LentT or borrowsFromReadonly(c, n)):
         cannotPassToVar c.dest, n.info, n
         skip n
       else:
@@ -1597,12 +1541,16 @@ proc trTupleConstr(c: var Context; n: var Cursor; outerE: Expects) =
       let fieldType = getTupleFieldType(typ)
       skip typ
       let e = fieldMode(fieldType.typeKind, outerE)
+      # a `lent` field only borrows, like the result of a `lent` routine
+      let oldResultIsLent = c.r.resultIsLent
+      if fieldType.typeKind == LentT: c.r.resultIsLent = true
       if n.substructureKind == KvU:
         takeInto c.dest, n:
           takeTree c.dest, n # skip key
           tr c, n, e, fieldType
       else:
         tr c, n, e, fieldType
+      c.r.resultIsLent = oldResultIsLent
 
 proc hookOf(c: var Context; op: AttachedOp; s: SymId): SymId =
   result = NoSymId

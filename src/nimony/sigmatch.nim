@@ -490,7 +490,7 @@ proc isBuiltinContainerSym(s: SymId; decl: Cursor): bool =
     inc inv
     if inv.isSymbol: head = inv.symId
   let name = pool.symString(head)
-  result = name == SeqHeadName or name == OpenArrayHeadName
+  result = name in [SeqHeadName, OpenArrayHeadName, MutOpenArrayHeadName]
 
 proc matchTypeConstraint(m: var Match; f: var Cursor; a: Cursor): bool =
   result = false

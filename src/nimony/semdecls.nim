@@ -1874,6 +1874,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
           intrinsicSignatureError(c, dest, beforeParams, crucial.intrinsic)
         elif InterruptP in crucial.flags:
           interruptSignatureError(dest, beforeParams)
+        elif kind notin {TemplateY, MacroY} and bareVarargsInside(dest, beforeParams):
+          BareVarargsErr
         else:
           ""
       if it.n.isDotToken:
