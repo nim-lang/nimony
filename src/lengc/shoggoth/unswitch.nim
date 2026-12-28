@@ -72,12 +72,21 @@ type
 
   Context = object
     orig: ptr TokenBuf
-    counter: int
+    counter: int                ## `` `us `` names minted so far
     procAddrTaken: HashSet[SymId]
     defs: Table[SymId, int]
       ## the loop currently under consideration: every loop-local symbol with
       ## exactly one straight-line definition, mapped to the position of the
       ## defining expression. See `scanLoopDefs`.
+
+  Unswitcher* = Context
+    ## The pass's state, for a pass that splits single loops itself: see
+    ## `splitLoop`.
+
+  LoopSplit* = object
+    ## One loop, unswitched: `(ite cond whenTrue whenFalse)` is the loop again.
+    cond*: TokenBuf             ## the hoisted condition: pure and trap-free
+    whenTrue*, whenFalse*: TokenBuf  ## the specialized copies, each a loop
 
 func child0(c: Cursor): Cursor {.inline.} =
   result = c
@@ -177,7 +186,7 @@ proc pureCondImpl(n: var Cursor; syms: var seq[SymId]): bool =
     inc n
     result = false
 
-proc pureCond(c: Cursor; syms: var seq[SymId]): bool =
+proc pureCond*(c: Cursor; syms: var seq[SymId]): bool =
   var n = c
   result = pureCondImpl(n, syms)
 
@@ -448,20 +457,19 @@ proc invariantConds(c: var Context; n: Cursor;
     invariantConds(c, it, assigned, opaque, conds)
     skip it
 
-proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
-  ## Find every unswitchable loop (innermost matches first — a nested while is
-  ## scanned by the generic recursion below and its ifs are invisible to the
-  ## enclosing loop's `invariantConds`).
-  if n.kind != TagLit: return
-  if n.stmtKind in {WhileS, LoopS} and subtreeSpan(c.orig, n) <= MaxUnswitchSpan:
+proc bestCondition(c: var Context; loop: Cursor): int =
+  ## The position of the condition most worth hoisting out of `loop`, or -1.
+  ## Leaves `c.defs` describing `loop`.
+  result = -1
+  if subtreeSpan(c.orig, loop) <= MaxUnswitchSpan:
     var assigned = initHashSet[SymId]()
     var opaque = false
-    scanEffects(n, assigned, opaque)
-    collectLoopDefs(c, n)
+    scanEffects(loop, assigned, opaque)
+    collectLoopDefs(c, loop)
     var conds: seq[int] = @[]
-    var body = n
+    var body = loop
     body.into:
-      if n.stmtKind == WhileS and body.hasMore: skip body   # the loop condition
+      if loop.stmtKind == WhileS and body.hasMore: skip body   # the loop condition
       while body.hasMore:
         invariantConds(c, body, assigned, opaque, conds)
         skip body
@@ -479,7 +487,6 @@ proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
     # different inlined copies of the same accessor count as the same test.
     var canons: seq[TokenBuf] = @[]
     for pos in conds: canons.add canonCond(c, pos)
-    var bestPos = -1
     var bestCount = 0
     var bestCost = 0
     for i in 0 ..< conds.len:
@@ -492,10 +499,18 @@ proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
          (cnt > bestCount or (cnt == bestCount and cost > bestCost)):
         bestCount = cnt
         bestCost = cost
-        bestPos = conds[i]
-    if bestPos >= 0:
+        result = conds[i]
+
+proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
+  ## Find every unswitchable loop (innermost matches first — a nested while is
+  ## scanned by the generic recursion below and its ifs are invisible to the
+  ## enclosing loop's `invariantConds`).
+  if n.kind != TagLit: return
+  if n.stmtKind in {WhileS, LoopS}:
+    let condPos = bestCondition(c, n)
+    if condPos >= 0:
       cands.add Candidate(whilePos: cursorToPosition(c.orig[], n),
-                          condPos: bestPos)
+                          condPos: condPos)
   var it = n
   it.loopInto:
     scanWhiles(c, it, cands)
@@ -669,6 +684,14 @@ proc emitSpec(c: var Context; dest: var TokenBuf; n: Cursor; cond: Cursor;
   else:
     dest.addSubtree n                          # any literal/dot leaf
 
+proc emitCopy(c: var Context; dest: var TokenBuf; loop, cond: Cursor;
+              condTrue: bool) =
+  ## The copy of `loop` for one outcome of `cond`. The second one's
+  ## declarations are renamed, so that both can live in one proc.
+  var rename = initTable[SymId, string]()
+  if not condTrue: collectDefs(loop, c, rename)
+  emitSpec(c, dest, loop, cond, condTrue, rename)
+
 proc applyCandidate(c: var Context; cand: Candidate): TokenBuf =
   let whileCur = cursorAt(c.orig[], cand.whilePos)
   # The hoisted test is the canonical condition: the loop's own temps do not
@@ -686,16 +709,13 @@ proc applyCandidate(c: var Context; cand: Candidate): TokenBuf =
     if not asIte: repl.openTag TagId(ord(ElifTagId))
     repl.addSubtree cond
     repl.openTag TagId(ord(StmtsTagId))
-    let empty = initTable[SymId, string]()
-    emitSpec(c, repl, whileCur, cond, condTrue = true, empty)
+    emitCopy(c, repl, whileCur, cond, condTrue = true)
     repl.closeTag()
     if not asIte: repl.closeTag()
   block falseArm:
     if not asIte: repl.openTag TagId(ord(ElseTagId))
     repl.openTag TagId(ord(StmtsTagId))
-    var rename = initTable[SymId, string]()
-    collectDefs(whileCur, c, rename)
-    emitSpec(c, repl, whileCur, cond, condTrue = false, rename)
+    emitCopy(c, repl, whileCur, cond, condTrue = false)
     repl.closeTag()
     if not asIte: repl.closeTag()
   repl.closeTag()
@@ -705,6 +725,32 @@ proc applyCandidate(c: var Context; cand: Candidate): TokenBuf =
 
 # ── public entry ─────────────────────────────────────────────────────────────
 
+proc initUnswitcher*(body: ptr TokenBuf; minted: int): Unswitcher =
+  ## `body` is the whole proc body: what has its address taken is asked of all
+  ## of it. `minted` is the body's `` `us `` counter.
+  result = Context(orig: body, counter: minted,
+                   procAddrTaken: initHashSet[SymId]())
+  collectAddrTaken(beginRead(body[]), result.procAddrTaken)
+
+func minted*(c: Unswitcher): int {.inline.} = c.counter
+
+proc splitLoop*(c: var Unswitcher; buf: ptr TokenBuf; loop: Cursor;
+                split: var LoopSplit): bool =
+  ## Unswitch the one `loop` of `buf` on the condition the pass itself would
+  ## pick, without touching `buf`: the caller decides whether the copies are
+  ## worth having. `buf` is the body or a copy an earlier split made of one of
+  ## its loops.
+  c.orig = buf
+  let condPos = bestCondition(c, loop)
+  result = condPos >= 0
+  if result:
+    split.cond = canonCond(c, condPos)
+    split.whenTrue = createTokenBuf(128, buf[].pool, buf[].tags)
+    split.whenFalse = createTokenBuf(128, buf[].pool, buf[].tags)
+    let cond = cursorAt(split.cond, 0)
+    emitCopy(c, split.whenTrue, loop, cond, condTrue = true)
+    emitCopy(c, split.whenFalse, loop, cond, condTrue = false)
+
 proc runUnswitch*(buf: var TokenBuf; minted: var int): int {.discardable.} =
   ## Fixpoint: unswitch one loop per round (the innermost candidate), rebuild,
   ## rescan. Returns the number of loops unswitched. `minted` is the body's
@@ -713,11 +759,7 @@ proc runUnswitch*(buf: var TokenBuf; minted: var int): int {.discardable.} =
   var rounds = 0
   while rounds < MaxRounds:
     inc rounds
-    var c = Context(orig: addr buf, counter: minted,
-                    procAddrTaken: initHashSet[SymId]())
-    block:
-      let root = beginRead(buf)
-      collectAddrTaken(root, c.procAddrTaken)
+    var c = initUnswitcher(addr buf, minted)
     var cands: seq[Candidate] = @[]
     block:
       let root = beginRead(buf)

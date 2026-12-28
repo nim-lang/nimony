@@ -34,6 +34,11 @@
 ##   by a whole-body scan) and `tree` a pure lane tree not mentioning S;
 ## * the increment `(asgn iv (add T iv 1))` as the final statement.
 ##
+## A loop that selects between two such bodies by a loop-invariant `if` is
+## unswitched here (`unswitch.splitLoop`) when at least one copy then matches.
+## An inlined `s[i]` on a string is the motivating one: its "is this string
+## short?" test picks the base address on every iteration.
+##
 ## Lane widths are unified from float literals, explicit arithmetic type nodes,
 ## loop-local pointer/value declarations, and — when `optdriver` supplies the
 ## module type context — typenav's resolved type for scalar and access leaves.
@@ -81,6 +86,7 @@ import ".." / nifmodules                      # MainModule (type context)
 import ".." / typenav                         # getType — typed symbol widths
 import patchsets
 import countedloops                           # detectGuardedLoop
+import unswitch                               # splitLoop, pureCond
 
 include ".." / ".." / "lib" / compat2   # getOrQuit (host Nim)
 
@@ -170,6 +176,10 @@ type
                             ## an op writes one of its sources, and there is
                             ## no fused multiply-add. See `vecEval`.
     wide: bool              ## emit the 256-bit rows (`vecAvx2`)
+    split: bool             ## may a loop be unswitched to match its copies?
+    unswitcher: Unswitcher  ## set up by the first loop that asks for it
+    unswitcherReady: bool
+    minted: int             ## the body's `` `us `` counter
     m: ptr MainModule       ## typenav context: this pass's scope is open,
                             ## the proc's params are in the enclosing one
     vectorized*: bool
@@ -208,9 +218,9 @@ proc typedLeafBits(m: ptr MainModule; n: Cursor): int =
   result = floatBitsOfType(m[].getType(n))
 
 proc createContext(orig: ptr TokenBuf; vecSuffix: string; m: ptr MainModule;
-                   allowSub, twoAddress, wide: bool): Context =
+                   minted: int; split, allowSub, twoAddress, wide: bool): Context =
   Context(orig: orig, patchset: initPatchset(orig), synth: @[],
-          tempCounter: 0, vecSuffix: vecSuffix,
+          tempCounter: 0, vecSuffix: vecSuffix, minted: minted, split: split,
           allowSub: allowSub, twoAddress: twoAddress, wide: wide, m: m)
 
 func vecTag(tag: string; wide: bool): string =
@@ -867,6 +877,59 @@ func isBoundExpr(n: Cursor): bool =
   of TagLit: result = plainLit(n).kind == IntLit
   else: result = false
 
+proc isVecCounted(d: DetectedLoop): bool =
+  ## The counting the pass handles: an `(i 64)` from somewhere up to `< stop`,
+  ## one at a time.
+  d.kind == CountUpExclusive and d.isUnitStep and isI64(d.typ) and
+    isBoundExpr(d.stop)
+
+proc collectSyms(n: Cursor; syms: var HashSet[SymId]) =
+  if n.kind == Symbol:
+    syms.incl symId(n)
+  elif n.kind == TagLit:
+    var it = n
+    it.loopInto:
+      collectSyms(it, syms)
+      skip it
+
+proc isPure(n: Cursor): bool =
+  var syms: seq[SymId] = @[]
+  result = pureCond(n, syms)
+
+proc liveStmts(d: DetectedLoop): seq[Cursor] =
+  ## The loop's statements without its dead temps: locals of the body that get
+  ## pure values nothing reads. Unswitching leaves the temps its test was
+  ## computed from behind, and this pass runs before copy propagation deletes
+  ## them. The scalar loop keeps them until then.
+  let stmts = bodyStmts(d)
+  var declared = initHashSet[SymId]()
+  for n in stmts:
+    if n.kind == TagLit and n.stmtKind == VarS: declared.incl symId(n.childCursor)
+  # Backwards, so that a temp only dead temps read is dead as well. A use in
+  # any position of a live statement counts as a read.
+  var used = initHashSet[SymId]()
+  collectSyms(d.update, used)
+  collectSyms(d.cond, used)
+  result = @[]
+  for i in countdown(stmts.len - 1, 0):
+    let n = stmts[i]
+    var dead = false
+    if n.kind == TagLit and n.stmtKind in {VarS, AsgnS}:
+      var it = n.childCursor
+      if it.kind in {Symbol, SymbolDef}:
+        let s = symId(it)
+        if s in declared and s notin used:
+          skip it                              # the local
+          if n.stmtKind == VarS:
+            skip it                            # pragmas
+            skip it                            # type
+          dead = not it.hasMore or it.kind == DotToken or isPure(it)
+    if not dead:
+      collectSyms(n, used)
+      result.add n
+  for i in 0 ..< result.len div 2:
+    swap result[i], result[result.len - 1 - i]
+
 proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
   ## Match the whole counted loop `d` (`countedloops`); fill `plan`. Any
   ## unexpected statement rejects — the pass must understand everything it
@@ -874,13 +937,12 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
   when defined(vecDbg): echo "vectorizer: trying a loop"
   result = false
   var m = Matcher(types: c.m, int64Rows: not (c.wide or c.twoAddress))
-  if d.kind == CountUpExclusive and d.isUnitStep and isI64(d.typ) and
-     isBoundExpr(d.stop):
+  if isVecCounted(d):
     m.plan.ivSym = d.counterSym
     m.plan.boundCur = d.stop
     collectAssigned(d.loop, m.assigned)
     if not (d.stop.kind == Symbol and symId(d.stop) in m.assigned):
-      let stmts = bodyStmts(d)                # all but the step and the test
+      let stmts = liveStmts(d)                # all but the step and the test
 
       # the iv itself is a valid access index (`c[iv]` — the fill loops); its
       # displacement is zero
@@ -1688,7 +1750,14 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
       e.storePtr = uniquePtr(e, plan.store)
 
   # load usage + deref counts, for emitSlot and fmla in-place fusion
-  for v in plan.values: scanLoads(e, v.rhsCur)
+  for v in plan.values:
+    if v.patKey >= 0:
+      # defined by `(asgn V (pat …))`: no tree of the plan holds that load
+      let k = e.patPtr.getOrQuit(v.patKey)
+      e.ptrs[k].hasLoad = true
+      inc e.ptrs[k].derefCount
+    else:
+      scanLoads(e, v.rhsCur)
   if plan.hasStore: scanLoads(e, plan.storeSrc)
   for r in plan.reductions: scanLoads(e, r.treeCur)
 
@@ -1947,6 +2016,72 @@ proc registerDecl(c: var Context; n: Cursor) =
   if name.kind == SymbolDef and typ.kind != DotToken:
     c.m[].registerLocal(name.symId, typ)
 
+proc planLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
+  d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
+    matchLoop(c, d, plan)
+
+const
+  MaxSplits = 2   ## how many conditions may be hoisted out of one loop: every
+                  ## one doubles its copies
+
+proc vectorizeCopies(c: var Context; buf: ptr TokenBuf; loop, guard: Cursor;
+                     splits: int; dest: var TokenBuf): bool
+
+proc vectorizeCopy(c: var Context; copy: var TokenBuf; guard: Cursor;
+                   splits: int; dest: var TokenBuf): bool =
+  ## Add one copy of an unswitched loop to `dest`, vectorized if it matches,
+  ## as it is otherwise. Returns whether anything was vectorized.
+  let loop = cursorAt(copy, 0)
+  var d = detectLoop(loop)
+  d.guard = guard
+  var plan = LoopPlan()
+  var repl = createTokenBuf(128, copy.pool, copy.tags)
+  dest.openTag tid(StmtsTagId)
+  if planLoop(c, d, plan):
+    repl = emitReplacement(c, plan, d)
+    dest.addSubtree cursorAt(repl, 0)
+    result = true
+  elif vectorizeCopies(c, addr copy, loop, guard, splits, repl):
+    dest.addSubtree cursorAt(repl, 0)
+    result = true
+  else:
+    dest.addSubtree loop
+    result = false
+  dest.closeTag()
+
+proc vectorizeCopies(c: var Context; buf: ptr TokenBuf; loop, guard: Cursor;
+                     splits: int; dest: var TokenBuf): bool =
+  ## Unswitch `loop` and vectorize its copies: `dest` becomes the `(ite COND
+  ## COPY COPY)` to put in the loop's place, under the loop's own `guard`.
+  ## False when no copy can be vectorized; `dest` is then of no use.
+  result = false
+  if splits < MaxSplits:
+    var split = LoopSplit()
+    if splitLoop(c.unswitcher, buf, loop, split):
+      dest.openTag tid(IteTagId)
+      dest.addSubtree cursorAt(split.cond, 0)
+      let a = vectorizeCopy(c, split.whenTrue, guard, splits + 1, dest)
+      let b = vectorizeCopy(c, split.whenFalse, guard, splits + 1, dest)
+      dest.closeTag()
+      result = a or b
+
+proc tryCopies(c: var Context; d: DetectedLoop): bool =
+  ## Vectorize the guarded loop `d`, which does not match as it stands, by
+  ## unswitching it first.
+  result = false
+  if c.split and isVecCounted(d):
+    if not c.unswitcherReady:
+      c.unswitcher = initUnswitcher(c.orig, c.minted)
+      c.unswitcherReady = true
+    var nb = createTokenBuf(256, c.orig[].pool, c.orig[].tags)
+    if vectorizeCopies(c, c.orig, d.loop, d.guard, 0, nb):
+      let idx = c.synth.len
+      c.synth.add ensureMove(nb)
+      c.patchset.addSubst(cursorToPosition(c.orig[], d.loop),
+                          cursorAt(c.synth[idx], 0))
+      c.minted = c.unswitcher.minted
+      result = true
+
 proc tr(c: var Context; n: var Cursor) =
   if not n.hasMore: return
   if n.kind != TagLit:
@@ -1964,16 +2099,18 @@ proc tr(c: var Context; n: var Cursor) =
       # loop anyway, and keep the guard around the result
       d = detectEntryLoop(n)
       keepGuard = d.kind != NoLoop
-    if d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
-       matchLoop(c, d, plan):
+    if planLoop(c, d, plan):
       let pos = cursorToPosition(c.orig[], n)
       var nb = emitReplacement(c, plan, d, keepGuard)
       let idx = c.synth.len
       c.synth.add ensureMove(nb)
       c.patchset.addSubst(pos, cursorAt(c.synth[idx], 0))
+      matched = true
+    else:
+      matched = tryCopies(c, d)
+    if matched:
       c.vectorized = true
       skip n                              # matched: body has no inner loops
-      matched = true
   if not matched:
     n.loopInto:
       tr(c, n)
@@ -2075,15 +2212,20 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
     dest.closeTag()
 
 proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
-                    allowSub = true; twoAddress = false; wide = false): bool =
+                    minted: var int; split = true; allowSub = true;
+                    twoAddress = false; wide = false): bool =
   ## Vectorize every matching innermost loop of one proc body. Returns true
   ## when something was vectorized — the caller then appends the intrinsic
   ## declarations once per module via `addVecIntrinsicDecls`.
   ##
+  ## `split` allows unswitching a loop to vectorize its copies; `minted` is the
+  ## body's `` `us `` counter (see `runUnswitch`).
+  ##
   ## `m` is the typenav context; the caller's current scope must already hold
   ## the proc's params. The body locals this pass registers point into `buf`,
   ## so they live in a scope of its own that is closed before `buf` is replaced.
-  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress, wide)
+  var ctx = createContext(addr buf, vecSuffix, addr m, minted, split, allowSub,
+                          twoAddress, wide)
   m.openScope()
   var n = beginRead(buf)
   tr(ctx, n)
@@ -2092,6 +2234,7 @@ proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
   if not ctx.patchset.isEmpty:
     var newBuf = ctx.patchset.apply()
     buf = ensureMove(newBuf)
+  minted = ctx.minted
   result = ctx.vectorized
 
 # ── self-tests ──────────────────────────────────────────────────────────────
@@ -2102,13 +2245,42 @@ when isMainModule:
   proc parse(src: string): TokenBuf =
     parseFromBuffer(src, "M", 100, sharedTags = createLengTagPool())
 
-  proc runSelfTest(buf: var TokenBuf; wide = false): bool =
-    ## A standalone test has only the body buffer: give it an empty type
-    ## context in the same pools; `tr` registers the body locals as usual.
+  proc declareBases(m: var MainModule; n: Cursor; types: var TokenBuf) =
+    ## Give the undeclared base of every access a type, by how it is spelled:
+    ## `types` holds an array pointer, a pointer to one, an object with a
+    ## `data.0` array and a pointer to one.
+    if n.kind == TagLit:
+      if n.exprKind in {PatC, AtC}:
+        var base = n.childCursor
+        var typ = beginRead(types).childCursor
+        if base.kind == TagLit and base.exprKind == DotC:
+          base = base.childCursor
+          skip typ
+          skip typ
+        if base.kind == TagLit and base.exprKind == DerefC:
+          base = base.childCursor
+          skip typ
+        if base.kind == Symbol: m.registerLocal(symId(base), typ)
+      var it = n
+      it.loopInto:
+        declareBases(m, it, types)
+        skip it
+
+  proc runSelfTest(buf: var TokenBuf; wide = false; elem = "(f 64)"): bool =
+    ## A standalone test has only the body buffer: give it a type context in
+    ## the same pools that knows the accessed arrays, of `elem`; `tr` registers
+    ## the body locals as usual.
+    let arr = "(aptr " & elem & ")"
+    let obj = "(object . (fld :data.0 . " & arr & "))"
+    var types = parseFromBuffer("(stmts " & arr & "(ptr " & arr & ")" & obj &
+                                "(ptr " & obj & "))", "M", 100,
+                                sharedPool = buf.pool, sharedTags = buf.tags)
     var m = MainModule(pool: buf.pool, tags: buf.tags,
                        builtinTypes: initTable[string, Cursor](),
                        current: TypeScope(locals: initTable[SymId, Cursor]()))
-    result = runVectorizer(buf, "vec.M", m, wide = wide)
+    m.declareBases(beginRead(buf), types)
+    var minted = 0
+    result = runVectorizer(buf, "vec.M", m, minted, wide = wide)
 
   block simple_axpy:
     # a[i] = a[i] + s * b[i] — the mmIkj inner-loop shape, distilled
@@ -2331,8 +2503,57 @@ when isMainModule:
     doAssert s.contains("(instr vaddv32.vec.M"), s
     doAssert s.contains("(instr vzero.vec.M"), s
     doAssert s.count("(instr vaddv32.vec.M") == 1, s
+    doAssert s.count("(instr fldrq.vec.M") == 1, "the byte load is missing: " & s
     # the headroom guard is part of the versioning chain
     doAssert s.contains("33554432"), "headroom guard expected: " & s
+
+  # `s += int(txt[i])` as the inliner leaves it: the test for a short string and
+  # the temp it reads are in the loop, the short string's bytes have a base that
+  # does not match
+  template stringSum(extra: string): string = """
+(stmts
+ (var :txt.0 . (object . (fld :bytes.0 . (u 64))
+  (fld :more.0 . (ptr (object . (fld :data.0 . (aptr (c 8))))))) .)
+ (var :s.0 . (i 64) 0)
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (var :v.0 . (c 8) .)
+   (var :x.0 . (i 64) .)
+   (asgn x.0 (conv (i 64) (bitand (u 64) (dot txt.0 bytes.0 0) 255u)))
+   (ite (lt 14 x.0)
+    (stmts (asgn v.0 (pat (dot (deref (dot txt.0 more.0 0)) data.0 0) i.0)))
+    (stmts (asgn v.0 (pat (cast (aptr (c 8)) (addr (dot txt.0 bytes.0 0))) i.0))))
+   """ & extra & """
+   (asgn s.0 (add (i 64) s.0 (conv (i 64) v.0)))
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))"""
+
+  block unswitched_copy:
+    var buf = parse(stringSum(""))
+    doAssert runSelfTest(buf)
+    let s = toString(buf)
+    let flat = s.replace(" ", "").replace("\n", "")
+    doAssert s.count("(instr fldrq.vec.M") == 1, s
+    doAssert s.count("(instr vaddv32.vec.M") == 1, s
+    # hoisted in terms of `txt`, tested once, under the loop's own guard
+    doAssert flat.contains(
+      "(ite(lti.0n.0)(stmts(ite(lt14(conv(i64)(bitand(u64)(dottxt.0bytes.0"), s
+    # the vector loop, its scalar remainder and the scalar copy, whose locals
+    # are its own
+    doAssert s.count("(loop") == 3, s
+    doAssert s.count(":v.0") == 1 and s.contains(":`us."), s
+
+  block unswitch_only_to_vectorize:
+    # no copy matches: the loop stays as it is, for the unswitch pass
+    var buf = parse(stringSum("(call f.0 v.0)"))
+    let before = toString(buf)
+    doAssert not runSelfTest(buf)
+    doAssert toString(buf) == before
+
+  block live_temp_is_not_dropped:
+    # `x` is read after the test: it is no lane value, so the loop stays
+    var buf = parse(stringSum("(asgn t.0 x.0)"))
+    doAssert not runSelfTest(buf)
 
   block dot_reduction:
     # s += a[i]*b[i], the hexer shape: e = a*b; s = s + e — the single-use
@@ -2428,7 +2649,7 @@ when isMainModule:
    (asgn s.0 (add (i 64) s.0 (add (i 64) (pat (dot a.0 data.0 0) i.0) k.0)))
    (asgn i.0 (add (i 64) i.0 1))
    (continue (lt i.0 n.0))))) .))""")
-    doAssert runSelfTest(buf)
+    doAssert runSelfTest(buf, elem = "(i 64)")
     let s = toString(buf)
     doAssert s.contains("(instr vadd64.vec.M"), s
     doAssert s.contains("(instr vhadd64.vec.M"), s
