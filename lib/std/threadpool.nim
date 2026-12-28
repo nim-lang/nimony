@@ -11,7 +11,8 @@
 # its own stripe locks and atomics, which the shared-global check cannot see.
 {.feature: "assumeSync".}
 
-import std / [atomics, rawthreads, assertions, ticketlocks, private/syslocks, cpuinfo]
+import std / [atomics, rawthreads, assertions, ticketlocks, private/syslocks, cpuinfo,
+              monotimes]
 
 when not defined(windows):
   import std/posix/posix
@@ -406,12 +407,14 @@ when declared(requestHeapCollect):
     ## per task: a worker that wakes up while its heap is being worked on waits
     ## for that, and pages used again cost page faults.
     let ticket = requestHeapCollect(releasePages)
-    var waitedUs = 0
     result = heapCollectDone(ticket)
-    while not result and (timeoutMs < 0 or waitedUs < timeoutMs * 1000):
-      napMicros(50)
-      inc waitedUs, 50
-      result = heapCollectDone(ticket)
+    if not result:
+      # By the clock: a nap takes up to 15 ms on Windows.
+      let start = ticks(getMonoTime())
+      while not result and (timeoutMs < 0 or
+          ticks(getMonoTime()) - start < int64(timeoutMs) * 1_000_000):
+        napMicros(50)
+        result = heapCollectDone(ticket)
 
 # --- Lifecycle ---
 
