@@ -126,11 +126,17 @@ type
     stepped: VarId
       ## `inc i` moved `i` by an amount the call stated exactly: its facts were
       ## shifted, not lost.
+    mutated: seq[SymId]
+      ## The roots the last call wrote and had its facts dropped for.
     ensured: seq[SymId]
       ## Roots whose facts a callee's `.ensures` re-established after the call.
     views: seq[SymId]
       ## `var openArray` arguments: their elements are unknown now, never their
-      ## length (`isVarOpenArray`).
+      ## length (`isElementView`).
+    borrower: SymId
+      ## What the statement stored the call's result in. A view of a `var`
+      ## argument, `let v = toMutOpenArray(s)`, is made after the call wrote `s`:
+      ## the borrow that `v` just started does not conflict with that write.
     olds: Table[string, VarId]
       ## The `old(e)` snapshots of the last call, which a store or a local that
       ## binds its result reads the callee's `.ensures` with.
@@ -670,13 +676,15 @@ proc readsInlineTemp(c: var FirContext; n: Cursor): bool =
 
 proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
                          action = "mutated"; lentTemps: openArray[SymId] = [];
-                         held = true) =
+                         held = true; justBorrowed = NoSymId) =
   ## `held`: also the borrows `flow.borrows` holds; a read that may move `mut`
-  ## (`held = false`) conflicts only with the `lentTemps`.
+  ## (`held = false`) conflicts only with the `lentTemps`. `justBorrowed`: a
+  ## borrower that got its view after `mut` was written.
   var conflict = false
   if held:
     for b in c.p.flow.borrows:
-      if overlaps(c, mut, true, b.loc, true):
+      if (justBorrowed == NoSymId or b.borrower != justBorrowed) and
+          overlaps(c, mut, true, b.loc, true):
         conflict = true
         break
   if not readsInlineTemp(c, mut):
@@ -2074,11 +2082,11 @@ proc stepCall(c: var FirContext; n: Cursor; loc: var VarId; delta: var xint;
   var stepArg = default(Cursor)
   result = stepCallAt(c, callee, loc, delta, stepArg, mayWrap)
 
-proc isVarOpenArray(c: var FirContext; t: Cursor): bool =
-  ## `var openArray[T]`: a view whose elements may be written but which itself
-  ## is never replaced — nothing done through it changes its length. `openArray`
-  ## is the `{.view.}` type.
-  result = false
+proc isElementView(c: var FirContext; t: Cursor): bool =
+  ## `MutOpenArray[T]`, or a `var` of a `.view` type: a view whose elements may
+  ## be written but which itself is never replaced — nothing done through it
+  ## changes its length.
+  result = isMutOpenArray(t)
   if t.typeKind == MutT:
     var e = t
     e = sub(e)
@@ -4780,13 +4788,13 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     # `proc f(s: var string) = s.setLen(n); s[0] = 'x'` went on believing
     # whatever was known about `s`. The formal parameter is right here, so
     # judge by it rather than by the shape of the argument.
-    if pk in {MutT, OutT}:
+    if pk in {MutT, OutT} or isMutOpenArray(param.typ):
       let root = writtenRoot(c, n)
       let argSym = extractSymId(n)
       if argSym != NoSymId:
         let argInfo = getLocalInfo(c.typeCache, argSym)
-        if isParamLike(argInfo.kind) and isVarOpenArray(c, argInfo.typ) and
-            not isVarOpenArray(c, param.typ):
+        if isParamLike(argInfo.kind) and isElementView(c, argInfo.typ) and
+            not isElementView(c, param.typ):
           buildErr c, n.info, "`" & pool.symString(argSym).split('.')[0] &
             "` is a `var openArray` parameter: only its elements may change, " &
             "and a `var` of another type could replace it"
@@ -4794,10 +4802,10 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
       # borrows is missing for a forwarded location too, so check it here. A
       # `var openArray` formal is exempt: only its elements can change, and
       # those never move the storage a view points into.
-      if not isMut and not isVarOpenArray(c, param.typ):
+      if not isMut and not isElementView(c, param.typ):
         let tracked = borrowMode(c, n).isTracked
         if tracked:
-          checkBorrowConflict(c, n, n.info)
+          checkBorrowConflict(c, n, n.info, justBorrowed = call.borrower)
         # ... and against the other arguments of this call. Only a forwarded
         # parameter: an inline temp holding a `var T` call result (`s[i]`)
         # was never judged as a location for a local either.
@@ -4805,10 +4813,15 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
             isParamLike(getLocalInfo(c.typeCache, n.symId).kind) and tracked:
           needsBorrowCheck = true
           modes[modes.len-1] = amForwardedMut
-      if root != NoSymId and isVarOpenArray(c, param.typ) and
+      if root != NoSymId and isElementView(c, param.typ) and
           plainLocationVarId(c, n) == getVarId(c, root):
         # a view passed as a view: its length stays
         viewRoots.add root
+        if isMutOpenArray(param.typ):
+          # ... and so does the length of the variable it was made from: the
+          # callee only gets at the elements
+          let source = writtenRootOf(c.typeCache, n, c.p.aliasInits).sym
+          if source != NoSymId and source != root: viewRoots.add source
       elif root != NoSymId:
         mutatedRoots.add root
       elif (let viaResult = varResultRoot(c, n); viaResult != NoSymId):
@@ -4886,6 +4899,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     else:
       invalidateFactsAbout(c.facts, getVarId(c, root))
       invalidateDerivedFrom(c, root)
+  call.mutated = mutatedRoots
   if mutatesUnknown:
     invalidateAllDerived(c)
   # An argument that is an inline temp is a root of its own above, but the
@@ -5331,6 +5345,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     for b in carried:
       if locRootSym(c, b.loc) == destSymId: fromItself = true
     if not fromItself:
+      call.borrower = destSymId
       endBorrow(c, destSymId)
       for b in carried:
         if borrowMode(c, b.loc).isTracked:
@@ -5342,7 +5357,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     if n.kind == Symbol: checkSharedAccess c, n
     checkLetStore(c, symId, n.info)
     let x = getLocalInfo(c.typeCache, symId)
-    if isParamLike(x.kind) and isVarOpenArray(c, x.typ):
+    if isParamLike(x.kind) and isElementView(c, x.typ):
       c.buildErr n.info, "a `var openArray` parameter cannot be replaced; only its elements can change"
 
     var fact = query(getVarId(c, symId), InvalidVarId, createXint(0'i32))
@@ -5388,6 +5403,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     storeFieldFacts c, symId, valueStart
     # ... and whatever the callee promised about what it just returned.
     assumeEnsures c, valueStart, getVarId(c, symId), call.olds, symId
+    if call.olds.len > 0:
+      for root in call.mutated: call.ensured.add root
     if written.barrier: forgetShared(c, [written.sym])
 
     skip n
@@ -5882,8 +5899,8 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
       if not cursorIsNil(formal):
         if formal.hasMore:
           let param = takeLocal(formal, SkipFinalParRi)
-          writes = param.typ.typeKind in {MutT, OutT}
-          viewFormal = isVarOpenArray(c, param.typ)
+          writes = param.typ.typeKind in {MutT, OutT} or isMutOpenArray(param.typ)
+          viewFormal = isElementView(c, param.typ)
       let sym = if r.isSymbol: r.symId else: NoSymId
       if viewFormal:
         # a view passed as a view keeps its length, through the `(unknown …)`
@@ -5894,7 +5911,8 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
             if isViewLen(c, i, viewRoot): w.preserved.add VarId(FirstDerivedVarId - i)
       if writes and sym != NoSymId:
         let info = getLocalInfo(c.typeCache, sym)
-        if not cursorIsNil(info.typ) and info.typ.typeKind in {MutT, OutT}:
+        if not cursorIsNil(info.typ) and
+            (info.typ.typeKind in {MutT, OutT} or isMutOpenArray(info.typ)):
           noteWrite(w, getVarId(c, sym), ivUnknown)
           noteDerivedOf(c, w, sym, InvalidVarId)
       if isIter and r.exprKind == HaddrX:
@@ -6597,6 +6615,7 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     # alive far past the statement that needed it. Their aliasing is covered
     # precisely, and only for the duration of the call, by the inline-var
     # look-through in `locInner`.
+    call.borrower = name
     if borrowMode(c, n).isTracked:
       c.p.flow.borrows.incl BorrowInfo(borrower: name, loc: n, info: n.info)
   elif not isInline and canCarryBorrow(c, n):
@@ -6654,6 +6673,9 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
           cannotBeNil(c, initStart):
         c.facts.add isNotNil(getVarId(c, name))
     assumeEnsures c, initStart, getVarId(c, name), call.olds, name
+    # the `(unknown …)` that follows must not drop what was just established
+    if call.olds.len > 0:
+      for root in call.mutated: call.ensured.add root
 
 proc traverseAssume(c: var FirContext; n: var Cursor) =
   ## `{.assume: cond.}`: the programmer's word, taken. The one statement that
@@ -6773,7 +6795,7 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
           # a parameter that names the caller's storage is shared; a view
           # (`var openArray`) is the routine's own value, whose length is all
           # a fact can be about
-          if (r.typ.typeKind in {MutT, OutT} and not isVarOpenArray(c, r.typ)) or
+          if (r.typ.typeKind in {MutT, OutT} and not isElementView(c, r.typ)) or
               r.typ.typeKind == LentT:
             c.p.borrowedParams.incl r.name.symId
           c.typeCache.registerLocal(r.name.symId, ParamY, r.typ)
@@ -6924,7 +6946,7 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
     # Check borrow conflicts: passing a borrowed path to a var param is a mutation.
     n.into:
       if borrowMode(c, n).isTracked:
-        checkBorrowConflict(c, n, n.info)
+        checkBorrowConflict(c, n, n.info, justBorrowed = call.borrower)
       # The location's contents are now unknown: every fact we knew about it is
       # stale. Dropping them is what makes e.g. `move(a)` correctly forget the
       # `a != nil` proof — `a` was passed by `haddr` and reset to a moved-from
@@ -7022,8 +7044,8 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
       skip n
   if c.p.lentTemps.len > 0: readTemps c, start
 
-proc traverseToplevel(c: var FirContext; n: var Cursor) =
-  var call = freshCall()
+proc traverseToplevel(c: var FirContext; n: var Cursor; call: var CallContext) =
+  ## `call` as for `traverseStmt`.
   # Remember where at module level we are, so `buildErr` has somewhere to pin an
   # error that a template expanded into this statement from another file.
   if n.info.isValid: c.p.stmtContext = n.info
@@ -7031,7 +7053,7 @@ proc traverseToplevel(c: var FirContext; n: var Cursor) =
   of StmtsS:
     n.into:
       while n.hasMore:
-        traverseToplevel c, n
+        traverseToplevel c, n, call
   of PragmaxS:
     n.into:
       skip n # pragmas
@@ -7039,7 +7061,7 @@ proc traverseToplevel(c: var FirContext; n: var Cursor) =
       # not a single statement — traverse every child before closing, as the
       # non-toplevel `traverseStmt` already does.
       while n.hasMore:
-        traverseToplevel c, n
+        traverseToplevel c, n, call
   of ProcS, FuncS, IteratorS, ConverterS, MethodS:
     inc c.nestedProcs
     traverseProc c, n, false
@@ -7320,7 +7342,8 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
   block:
     var fin = beginRead(finalBuf)
     c.root = fin
-    traverseToplevel c, fin
+    var call = freshCall()
+    traverseToplevel c, fin, call
     endRead(fin)
 
   c.typeCache.closeScope()

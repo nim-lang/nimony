@@ -750,7 +750,7 @@ func `[]`*[T](s: seq[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len 
   {.assume: k >= 0 and k < s.len.}
   result = s[k]
 
-func `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+func `[]`*[T](s: openArray[T]; i: BackwardsIndex): lent T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
   let k = s.len - int(i)
   {.assume: k >= 0 and k < s.len.}
   result = s[k]

@@ -459,18 +459,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParLe(pk, n.info)
       dest.addParRi()
     toPragmaArgs()
-  of ReadonlyViewP:
-    # Declares that the returned view never allows mutation: derefs refuses a
-    # call to it where a `var` view is expected, even for a mutable argument.
-    # A copy-on-write container needs this, as nothing makes its buffer unique
-    # before a write through the view.
-    if not kind.isRoutine:
-      buildErr c, dest, n.info, $pk & " pragma is only allowed on routines"
-    else:
-      crucial.flags.incl pk
-      dest.addParLe(pk, n.info)
-      dest.addParRi()
-    toPragmaArgs()
   of EnableTraceP, LinearObligationP:
     if pk == EnableTraceP:
       buildErr c, dest, n.info, "`enableTrace` is a statement in the body of `nimTraceRef`"
@@ -1010,6 +998,20 @@ proc intrinsicSignatureError*(c: var SemContext; dest: var TokenBuf;
         result = "the result type of `" & opName & "` does not match the " &
                  "instruction's destination"
   endRead n
+
+proc bareVarargsInside*(dest: TokenBuf; paramsAt: int): bool =
+  ## Does a parameter follow a `varargs` without an element type? That is C's
+  ## `...`, which ends a parameter list.
+  result = false
+  let n = readonlyCursorAt(dest, paramsAt)
+  if n.substructureKind == ParamsU:
+    var p = sub(n)
+    while p.hasMore and not result:
+      let typ = asLocal(p).typ
+      skip p
+      result = typ.typeKind == VarargsT and not sub(typ).hasMore and p.hasMore
+
+const BareVarargsErr* = "a `varargs` parameter without an element type must be the last one; write `varargs[T]`"
 
 proc interruptSignatureError*(dest: var TokenBuf; paramsAt: int): string =
   ## The mismatch message for `{.interrupt: "…".}`, or "" when the declaration

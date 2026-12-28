@@ -57,6 +57,10 @@ type
       {.nimcall, raises, tags: [ReadIOEffect].}
     writeDataImpl*: nil proc (s: Stream; buffer: pointer; bufLen: int)
       {.nimcall, raises, tags: [WriteIOEffect].}
+      ## Writes `bufLen` bytes from `buffer` to `s`. `buffer` is borrowed for
+      ## the duration of the call: implementations must not modify or retain
+      ## it, may only access the first `bufLen` bytes, and must not assume a
+      ## trailing NUL.
 
     flushImpl*: nil proc (s: Stream) {.nimcall, raises, tags: [WriteIOEffect].}
 
@@ -127,6 +131,10 @@ proc peekData*(s: Stream; buffer: pointer; bufLen: int): int {.raises.} =
 proc writeData*(s: Stream; buffer: pointer; bufLen: int) {.raises.} =
   ## Low level proc that writes an untyped `buffer` of `bufLen` size
   ## to the stream `s`.
+  ##
+  ## `buffer` is borrowed for the duration of the call: implementations
+  ## must not modify or retain it, only the first `bufLen` bytes may be
+  ## accessed, and no trailing NUL is guaranteed.
   s.writeDataImpl(s, buffer, bufLen)
 
 proc write*[T](s: Stream; x: T) {.raises.} =
@@ -138,8 +146,10 @@ proc write*(s: Stream; x: string) {.raises.} =
   ## Writes the string `x` to the stream `s`. No length field or
   ## terminating zero is written.
   if x.len > 0:
+    # Keep a snapshot alive across the call in case writing to `s`
+    # reallocates `x`'s storage (e.g. `s.write(s.data)`).
     var y = x
-    writeData(s, toCString(y), x.len)
+    writeData(s, readRawData(y), y.len)
 
 proc writeLine*(s: Stream; x: string) {.raises.} =
   ## Writes a string followed by a newline to the stream `s`.

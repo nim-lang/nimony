@@ -193,7 +193,7 @@ proc isBarrierCall*(tc: var TypeCache; call: Cursor; inits: Table[SymId, Cursor]
     if known and params.hasMore:
       let prev = params
       let t = takeLocal(params, SkipFinalParRi).typ
-      if t.typeKind in {MutT, OutT}: isVar = true
+      if t.typeKind in {MutT, OutT} or isMutOpenArray(t): isVar = true
       elif t.typeKind == VarargsT: params = prev
     if isVar and not isRvalueBase(n):
       let w = writtenRootOf(tc, n, inits)
