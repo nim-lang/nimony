@@ -508,7 +508,7 @@ proc receiverLoop(r: Resolver) {.passive.} =
   while true:
     var n = 0
     try:
-      n = recvFrom(r.sock, toOpenArray(buf, 0, buf.len - 1), peer, never)
+      n = recvFrom(r.sock, toMutOpenArray(buf, 0, buf.len - 1), peer, never)
     except ErrorCode:
       break
     var m = Message(id: 0'u16, flags: 0'u16)

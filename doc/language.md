@@ -452,6 +452,43 @@ to open arrays without any explicit operation:
   testOpenArray(@[1,2,3]) # seq[]
   ```
 
+An `openArray` is read-only: `x[i]` is a `lent T` and there is no `[]=`. It does
+not matter whether the variable or the field that holds it is mutable:
+
+  ```nim
+  var view = s.toOpenArray()
+  view[0] = 'X'                # Error: there is no `[]=` for `openArray`
+  ```
+
+So every contiguous container converts to an `openArray`, a `string` included,
+whose buffer is copy-on-write and can be shared with other strings.
+
+
+### MutOpenArray
+
+A `MutOpenArray[T]` is a slice whose elements can be written. `var openArray[T]`
+is another spelling of it:
+
+  ```nim
+  proc fill(dest: var openArray[int]; x: int) =   # dest: MutOpenArray[int]
+    for i in 0 ..< dest.len: dest[i] = x
+
+  var a = [1, 2, 3]
+  fill(a, 0)
+  fill(toMutOpenArray(a, 1, 2), 7)
+  ```
+
+The rewrite is purely syntactic: it applies where `var openArray[...]` is
+written literally. A `var T` where `T` happens to be an `openArray` is not
+affected.
+
+Only a mutable `seq` or `array` converts to a `MutOpenArray`. A `string` does
+not, as a write through the slice would skip the copy its buffer needs. A
+`MutOpenArray` converts to an `openArray`, but not the other way round.
+`toMutOpenArray(x, first, last)` is the mutable counterpart of
+`toOpenArray(x, first, last)`.
+
+
 ## Unchecked arrays
 The `UncheckedArray[T]` type is a special kind of `array` where its bounds
 are not checked. This is often useful to implement customized flexibly sized
@@ -1116,7 +1153,7 @@ may hold `var` and `lent` fields, so that an iterator can hand out a location
 together with its index:
 
   ```nim
-  iterator mpairs[T](a: var openArray[T]): (int, var T)
+  iterator mpairs[T](a: MutOpenArray[T]): (int, var T)
   ```
 
 A generic argument is never one of these types either, neither written
@@ -2863,49 +2900,6 @@ through a borrow copies it, so it leaves freely:
     for x in s: return x   # OK: 'x' is a copy, not a view
     return -1
   ```
-
-### `readonlyView` pragma
-
-A call to a routine that returns a view, such as `toOpenArray`, can usually be
-passed to a `var openArray` parameter when its first argument is a mutable
-location. A routine marked `readonlyView`:idx: opts out: its result is never
-mutable, whatever its first argument is.
-
-This is what a container with copy-on-write storage needs. Its buffer may be
-shared with other values or be a literal's static storage, and only the
-container's own mutating operations make it unique first; a write through a
-raw view would skip that copy. `string` is such a container:
-
-  ```nim
-  converter toOpenArray*(s {.byref.}: string): openArray[char]
-      {.inline, establishesBorrow, readonlyView.} =
-    openArray[char](a: readRawData(s), len: s.len)
-
-  proc poke(p: var openArray[char]) = p[0] = 'X'
-
-  var a = "a much longer string that lives on the heap"
-  var b = a
-  poke(b)                 # Error: cannot pass b to var/out T parameter
-  poke(toOpenArray(b))    # Error: the same
-  ```
-
-A variable bound to such a view keeps the property. The binding itself is
-allowed and so is every read, but a write through the variable, or through
-another variable it is copied to, is rejected:
-
-  ```nim
-  var view = b.toOpenArray()   # fine
-  echo view[0]                 # fine
-  view[0] = 'X'                # Error: cannot mutate view
-  ```
-
-A view built on top of such a view is no more writable than it is:
-`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
-returned as one. Code that fills a `string` in place takes a `var string` and
-writes through the string's own operations.
-
-`readonlyView` and `establishesBorrow` are independent: one says how the result
-may be used, the other what it keeps aliasing.
 
 ### Iterating through a `ref`
 
