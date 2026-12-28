@@ -557,12 +557,13 @@ proc emitItEnv(dest: var TokenBuf; info: NifLineInfo;
     dest.addIntLit 0, info # direct field of Continuation
 
 proc emitWhileBegin*(dest: var TokenBuf; info: NifLineInfo;
-                     itSym, myEnvSym, exitLab: SymId) =
+                     itSym, myEnvSym, loopSym, exitLab: SymId) =
   ## Open half of the corofor trampoline of lambdalifting's `.closure`
   ## loops. Emits, in the Final IR:
   ##
   ##   let myEnv = it.env
-  ##   try:
+  ##   scope:
+  ##     var l = iterLoop(addr it)  # its `=destroy` closes the iterator
   ##     loop:
   ##       it = iterStep(it)
   ##       ite stopping(it): jmp exitLab
@@ -585,8 +586,16 @@ proc emitWhileBegin*(dest: var TokenBuf; info: NifLineInfo;
       dest.addSymUse pool.symId(RootObjName), info
     emitItEnv(dest, info, itSym, envFieldSym)
 
-  dest.addParLe TryS, info
-  dest.addParLe ScopeS, info   # try body
+  dest.addParLe ScopeS, info
+  dest.copyIntoKind VarS, info:
+    dest.addSymDef loopSym, info
+    dest.addDotToken() # exported
+    dest.addDotToken() # pragmas
+    dest.addSymUse pool.symId("IterLoop.0." & SystemModuleSuffix), info
+    dest.copyIntoKind CallS, info:
+      dest.addSymUse pool.symId("iterLoop.0." & SystemModuleSuffix), info
+      dest.copyIntoKind HaddrX, info:
+        dest.addSymUse itSym, info
   dest.addParLe LoopV, info
   dest.addParLe ScopeS, info   # loop body
   dest.copyIntoKind AsgnS, info:
@@ -609,10 +618,8 @@ proc emitWhileBegin*(dest: var TokenBuf; info: NifLineInfo;
     dest.addSymUse myEnvSym, info
   dest.addParLe StmtsS, info     # body-stmts open
 
-proc emitWhileEnd*(dest: var TokenBuf; info: NifLineInfo; itSym, exitLab: SymId) =
-  ## Close half of the corofor trampoline. Balances `emitWhileBegin`'s
-  ## opens and emits `finally: finalizeCoroutine(addr it)`.
-  let finalizeSym = pool.symId("finalizeCoroutine.0." & SystemModuleSuffix)
+proc emitWhileEnd*(dest: var TokenBuf; info: NifLineInfo; exitLab: SymId) =
+  ## Close half of the corofor trampoline. Balances `emitWhileBegin`'s opens.
   dest.addParRi()  # close body StmtsS
   dest.addDotToken() # no else
   dest.addParRi()  # close IteV
@@ -622,14 +629,7 @@ proc emitWhileEnd*(dest: var TokenBuf; info: NifLineInfo; itSym, exitLab: SymId)
   dest.addParRi()  # close LoopV
   dest.copyIntoKind LabS, info:
     dest.addSymDef exitLab, info
-  dest.addParRi()  # close try-body ScopeS
-  dest.copyIntoKind FinU, info:
-    dest.copyIntoKind StmtsS, info:
-      dest.copyIntoKind CallS, info:
-        dest.addSymUse finalizeSym, info
-        dest.copyIntoKind HaddrX, info:
-          dest.addSymUse itSym, info
-  dest.addParRi()  # close try
+  dest.addParRi()  # close ScopeS
 
 # ---------------------------------------------------------------------
 # trCoroFor — expand a `(corofor ...)` into the trampoline
@@ -1547,7 +1547,8 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           # be flattened all the same — its state labels belong at the top
           # level. Its pragmas still matter to `constparams` (any one of them
           # can be `keepOverflowFlag`), so the flattened body is cut at each
-          # state label and every piece gets the wrapper back.
+          # label and every piece gets the wrapper back: any label can still
+          # become a state label, see `repairCrossStateJumps`.
           let pragmas = n.childCursor
           if containsSuspensionPoint(c, n):
             let info = n.info
@@ -1647,11 +1648,9 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
                   dest.takeTree n
             dest.addParRi()
         of TryS:
-          # The only `try` left for the goto stream is the handler-less
-          # `try`/`finally` cps itself builds for the `corofor` trampoline —
-          # the `eraiser` lowered every source-level one. Nothing in it
-          # raises, so it flattens to "body, then finally", which is what the
-          # error-tracker lowering degenerated to for it anyway.
+          # No `try` is left for the goto stream: the `eraiser` lowered every
+          # one and nothing after it builds one. This would flatten one
+          # without handlers in which nothing raises to "body, then finally".
           let tryStart = n
           var b = sub(n)
           trGoto c, dest, b

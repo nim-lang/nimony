@@ -569,8 +569,7 @@ proc iterDone(coro: ptr CoroutineBase): Continuation =
 
 proc finalizeCoroutine*(c: var Continuation) =
   ## The end of a `for` loop over a `.closure` iterator, however it was left.
-  ## Called from the `finally` clause of the closure-iterator trampoline. An
-  ## iterator that is still parked is closed, unless it belongs to an iterator
+  ## An iterator that is still parked is closed, unless it belongs to an iterator
   ## value: the next loop over the value resumes it.
   if c.env != nil:
     cancel(c.env)
@@ -578,6 +577,23 @@ proc finalizeCoroutine*(c: var Continuation) =
     if s == nil or s.loopOwned: closeIter(c.env)
     c.fn = nil
     c.env = nil
+
+type
+  IterLoop = object
+    ## A `for` loop over a `.closure` iterator: a local of the loop's scope, so
+    ## that its `=destroy` ends the loop on every way out, like `Join`'s.
+    it: ptr Continuation
+
+func `=wasMoved`(l: var IterLoop) {.nodestroy, inline.} = l.it = nil
+
+proc `=destroy`(l: IterLoop) =
+  if l.it != nil: finalizeCoroutine(l.it[])
+
+proc `=copy`(dest: var IterLoop; src: IterLoop) {.error.}
+
+func iterLoop(c: var Continuation): IterLoop {.inline.} =
+  ## Used by the compiler: `c` is the loop's continuation.
+  result = IterLoop(it: addr c)
 
 func `==`*[T: tuple|object](x, y: T): bool =
   ## Return true only if each fields of `x` and `y` are equal.

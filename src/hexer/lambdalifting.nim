@@ -1276,21 +1276,23 @@ proc trClosureCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
         else:
           coro_transform.emitStopContinuation(dest, info)
 
-    # `myEnv` snapshot + try/while/finally. Unlike the `Join` of a loop over a
-    # `.passive` iterator, the `finally` closes the iterator before an enclosing
-    # `finally` runs, which may free what the iterator borrows.
+    # `myEnv` snapshot + the loop, in a scope with a `system.IterLoop`. That
+    # local is destroyed before an enclosing `finally` runs, which may free what
+    # the iterator borrows.
     let myEnvSym = pool.symId("`coroEnv." & $c.counter & "." & c.thisModuleSuffix)
     inc c.counter
     c.typeCache.registerLocal(myEnvSym, LetY, default(Cursor))
 
+    let loopSym = pool.symId("`coroLoop." & $c.counter & "." & c.thisModuleSuffix)
+    inc c.counter
+    c.typeCache.registerLocal(loopSym, VarY, default(Cursor))
+
     let exitLab = pool.symId("`coroExit." & $c.counter & "." & c.thisModuleSuffix)
     inc c.counter
-    coro_transform.emitWhileBegin(dest, info, itSym, myEnvSym, exitLab)
-    inc c.finallyDepth # `emitWhileEnd`'s
+    coro_transform.emitWhileBegin(dest, info, itSym, myEnvSym, loopSym, exitLab)
     while n.hasMore:
       tre(c, dest, n)
-    dec c.finallyDepth
-    coro_transform.emitWhileEnd(dest, info, itSym, exitLab)
+    coro_transform.emitWhileEnd(dest, info, exitLab)
     if raisingLoopVar != NoSymId:
       # A plain `raise` of the code: unwinding is the eraiser's job.
       dest.copyIntoKind IteV, info:

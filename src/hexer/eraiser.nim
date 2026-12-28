@@ -57,9 +57,9 @@ pass.** What that removed elsewhere:
   `finallySection` per scope and a fresh-variable cloner purely to replicate
   `finally` bodies; a `raise` is now an ordinary routine exit, and a `jmp` to a
   handler unwinds through the same scope walk a `break` always did.
-- `lengcgen` no longer has an `except` label stack. Its `trTry` handles only
-  the handler-less `try`/`finally` that `cps` builds for the `corofor`
-  trampoline, and its `trRaise` only ever emits a `return`.
+- `lengcgen` no longer has an `except` label stack. No `try` reaches its
+  `trTry`, as no later pass builds one, and its `trRaise` only ever emits a
+  `return`.
 
 The one `raise` that still reaches codegen is the kind a later pass emits for
 an unrecoverable failure — the duplifier's out-of-memory check — which no
@@ -732,40 +732,13 @@ proc trScope(c: var Context; dest: var TokenBuf; n: var Cursor) =
   trStmtList c, dest, n
   c.typeCache.closeScope()
 
-proc replicateFin(c: var Context; dest: var TokenBuf; idx: int) =
-  ## `emitFinCopy` for an exit scope, with frames `idx..^1` taken off the
-  ## stack for the duration: the copy runs once they have been left, so a
-  ## `raise`/`return`/`break` inside it unwinds only the frames outside them.
-  ## Frame `idx` still on the stack would catch a raise in its own handler and
-  ## replicate its own body forever; an inner frame would run its `finally`
-  ## twice.
-  let fin = c.exits[idx].fin
-  if cursorIsNil(fin): return
-  var left: seq[ExitScope] = @[]
-  while c.exits.len > idx: left.add c.exits.pop()
-  emitFinCopy c, dest, fin
-  while left.len > 0: c.exits.add left.pop()
-
-proc closesLoop(fin: Cursor): bool =
-  ## Is it the `finally` that lambdalifting puts around a loop over a `.closure`
-  ## iterator (`emitWhileEnd`)?
-  result = false
-  if not cursorIsNil(fin) and fin.stmtKind == StmtsS:
-    let call = fin.childCursor
-    if call.hasMore and call.exprKind in CallKinds:
-      let callee = call.childCursor
-      result = callee.kind == Symbol and
-               callee.symId == pool.symId("finalizeCoroutine.0." & SystemModuleSuffix)
-
 proc emitDroppedCheck(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
   ## An iterator's body runs only while a loop drives it: the loop variable it
   ## yields into and the arguments it borrows belong to that loop. A value that
   ## is dropped while parked has no loop, so no statement of the body runs
-  ## anymore, no `finally` either: it closes the iterators of its own loops and
-  ## returns, which destroys the locals.
+  ## anymore, no `finally` either: it returns, which destroys the locals and
+  ## closes the iterators of its own loops.
   var leave = createTokenBuf(16)
-  for i in countdown(c.exits.len - 1, 0):
-    if closesLoop(c.exits[i].fin): replicateFin c, leave, i
   copyIntoKind leave, RetS, info:
     leave.addDotToken()
   emitIterCheck dest, "`iterDropped." & $c.tmpCounter, "iterDropped", leave, info
