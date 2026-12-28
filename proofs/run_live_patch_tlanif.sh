@@ -16,7 +16,9 @@ else echo "tlanif not found: build it with 'nim c -d:release -o:bin/tlanif src/t
 # The rows after none:LOOPS make the proc a loop (the last size), without signals and
 # refusals: with them the model has 21,483,888 states and takes 38 minutes.
 LOOPS=2,2,0,0,1,1 LOOPSTATES=484912
-ALL=TypeOK,NobodyRuns,WillStop,NoStrayStop,SignalsOnce,SignalsKept,PassiveFinishes,RefusedIsUnchanged,NewCallsAreNew,CountersRight
+# The rows after that have a program that calls maybeHotCodeReload.
+ASKS=2,2,0,0,1,0,1
+ALL=TypeOK,NobodyRuns,WillStop,NoStrayStop,SignalsOnce,SignalsKept,PassiveFinishes,RefusedIsUnchanged,NewCallsAreNew,CountersRight,NobodyIsLeft,SomebodyWaits
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 nim c --hints:off --nimcache:"$TMP/nimcache" -o:"$TMP/live_patch" live_patch.nim || exit 1
 status=0
@@ -28,7 +30,9 @@ for row in none:776756 newborn:WillStop knownOnly:791564 giveBack:SignalsKept \
            probe:NoBirthInStop probe:NoSignalInStop probe:NoLateStop probe:NoMove \
            probe:NoOldPassive probe:NoOldF probe:NoRefusal probe:NoNewPassive \
            none:LOOPS:$LOOPS loopUnseen:CountersRight:$LOOPS noObstacle:CountersRight:$LOOPS \
-           probe:NoLoopOn:$LOOPS; do
+           probe:NoLoopOn:$LOOPS \
+           none:583202:$ASKS noRelease:NobodyIsLeft:$ASKS plainAnswer:NobodyIsLeft:$ASKS \
+           probe:NoAnswer:$ASKS probe:NoLateAnswer:$ASKS probe:NoNextAsk:$ASKS; do
   IFS=: read -r name want sizes <<<"$row"
   off=$name; checks=$ALL
   [ "$name" = probe ] && { off=none; checks=$want; }

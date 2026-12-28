@@ -12,7 +12,7 @@
 ## what goes in or comes out.
 ##
 ## Prints the model:
-##   live_patch [guard to switch off, or none [threads patches refusals signals calls [loops]]]
+##   live_patch [guard to switch off, or none [threads patches refusals signals calls [loops [asks]]]]
 import std/[os, strutils]
 import ../src/nifexec/tracedthreads
 
@@ -31,10 +31,13 @@ type
     gNoWait = "noWait"          ## the stop does not wait for the threads at all
     gLoopUnseen = "loopUnseen"  ## the move does not look where a loop goes on
     gNoPassiveJump = "noPassiveJump" ## the entry of a passive proc gets no jump
+    gNoRelease = "noRelease"    ## the threads in `maybeHotCodeReload` are not told to go on
+    gPlainAnswer = "plainAnswer" ## a thread answers without a look at what it answers to
 
   Sizes = object
     threads, patches, refusals, signals, calls: int
     loops: int                  ## 1: the proc is a loop, and versions that do not use the global
+    asks: int                   ## 1: the program calls `maybeHotCodeReload`, nifexec waits for it
 
   Expr = distinct string        ## NIF text
   Var = object
@@ -50,6 +53,11 @@ const
   LogLen = 4
   OsStates = ["unborn", "run", "trap", "dead"]
   RpcStates = ["idle", "kill", "drain", "decide", "jump", "resume"]
+  # a reload of a program that calls `maybeHotCodeReload`: from `awaitCall` to `release`
+  PhaseStates = ["none", "asked", "answered", "gaveUp", "over"]
+  CallStates = ["out", "seen", "waits"]   # where a thread is in `maybeHotCodeReload`
+  Wanted = 1         # the values of `nimReloadState`; 0: no reload
+  Answered = 2
 
 # ---- NIF: a global symbol ends in a dot, a bound one does not ----
 
@@ -121,6 +129,8 @@ func livePatch(s: Sizes; off: Guard): string =
   func isOff(g: Guard): Expr = (if g == off: tru() else: fls())
   func isOn(g: Guard): Expr = (if g == off: fls() else: tru())
   func rpc(name: string): Expr = eq(v("rpc"), lit(name))
+  func phase(name: string): Expr = eq(v("phase"), lit(name))
+  func callIs(t: Expr; name: string): Expr = eq(at("call", t), lit(name))
   func osIs(t: Expr; name: string): Expr = eq(at("os", t), lit(name))
   func live(t: Expr): Expr = any(osIs(t, "run"), osIs(t, "trap"))
 
@@ -176,6 +186,9 @@ func livePatch(s: Sizes; off: Guard): string =
     # the program
     single("gen", versions, num(0)),
     single("tries", among(0, s.refusals), num(0)),
+    single("phase", among(PhaseStates), lit("none")),
+    single("ask", among(0, Answered), num(0)),               # `nimReloadState`
+    perThread("call", among(CallStates), lit("out")),
     perVersion("jumpF", x), perVersion("jumpP", x), perVersion("jumpS", x),
     perVersion("loc", num(0)),
     perVersion("jumpL", x),                                  # the loop of the proc
@@ -224,7 +237,7 @@ func livePatch(s: Sizes; off: Guard): string =
   func def(name: string; body: Expr): string = "(def" & symbols([name]) & "\n  " & $body & ")"
 
   var states: seq[string] = @[]
-  for state in @OsStates & @RpcStates: states.add "s_" & state
+  for state in @OsStates & @RpcStates & @PhaseStates & @CallStates: states.add "s_" & state
   var names: seq[string] = @[]
   var uses: seq[Expr] = @[]
   for sv in vars:
@@ -271,13 +284,14 @@ func livePatch(s: Sizes; off: Guard): string =
   let gen = v("gen")
   let next = plus(gen, num(1))
   let isRunning = osIs(t, "run")
+  let isFree = all(isRunning, callIs(t, "out"))   # it can do something else
   action("Spawn", ["t", "u"],                     # PTRACE_O_TRACECLONE: both stop
-    all(isRunning, osIs(u, "unborn"),
+    all(isFree, osIs(u, "unborn"),
         forall("w", "Threads", implies(lt(w, u), neg(osIs(w, "unborn"))))),
     set("os", ifElse(any(eq(x, t), eq(x, u)), lit("trap"), at("os", x))),
     set("report", ifElse(eq(x, t), num(clone), ifElse(eq(x, u), num(birth), at("report", x)))))
   action("Exit", ["t"],
-    all(neq(t, num(1)), isRunning, neg(at("inF", t)), eq(at("calls", t), num(s.calls))),
+    all(neq(t, num(1)), isFree, neg(at("inF", t)), eq(at("calls", t), num(s.calls))),
     setAt("os", t, lit("dead")), setAt("due", t, fls()),
     set("pending", all(neq(x, t), at("pending", x, y))))
   action("Send", ["t", "s"],
@@ -293,7 +307,7 @@ func livePatch(s: Sizes; off: Guard): string =
   let entry = follow("jumpF", num(0))             # callers have the first address
   func usesG(version: Expr): Expr = at("uses", version)
   action("EnterF", ["t"],
-    all(isRunning, neg(at("inF", t)), lt(at("calls", t), num(s.calls))),
+    all(isFree, neg(at("inF", t)), lt(at("calls", t), num(s.calls))),
     setAt("inF", t, tru()), setAt("ver", t, entry), setAt("entered", t, gen),
     setAt("began", t, entry),
     setAt("reg", t, ifElse(usesG(entry), at("mem", at("loc", entry), t), num(0))))
@@ -316,15 +330,26 @@ func livePatch(s: Sizes; off: Guard): string =
     setAt("reg", t, ifElse(usesG(onward), memAfter(at("loc", onward)), num(0))))
   let passive = follow("jumpP", num(0))
   action("StartPassive", ["t"],                   # up to its first suspension
-    all(isRunning, neg(v("started"))),
+    all(isFree, neg(v("started"))),
     set("started", tru()), set("since", gen), set("first", passive), set("now", passive),
     set("done", num(1)), setAt("log", num(1), step(passive, num(1))))
   let state = follow("jumpS", v("now"))           # the frame holds the next state
   let position = plus(v("done"), num(1))
   action("ResumePassive", ["t"],
-    all(isRunning, v("started"), lt(v("done"), stepCount(v("now"))),
+    all(isFree, v("started"), lt(v("done"), stepCount(v("now"))),
         lt(v("done"), stepCount(state))),
     set("now", state), set("done", position), setAt("log", position, step(state, position)))
+
+  # `maybeHotCodeReload`: it reads the request, answers, and waits as long as the answer
+  # stands. Two steps, as nifexec can give up between them. Another thread can be faster,
+  # and then it waits for the same reload.
+  action("SeeAsk", ["t"], all(isFree, neg(at("inF", t)), neq(v("ask"), num(0))),
+    setAt("call", t, lit("seen")))
+  action("Answer", ["t"], all(isRunning, callIs(t, "seen")),
+    setAt("call", t, lit("waits")),
+    set("ask", ifElse(any(eq(v("ask"), num(Wanted)), isOff(gPlainAnswer)), num(Answered), v("ask"))))
+  action("GoOn", ["t"], all(isRunning, callIs(t, "waits"), neq(v("ask"), num(Answered))),
+    setAt("call", t, lit("out")))
 
   # ---- the runner: the procs of tracedthreads.nim, run on all they can be given ----
   const
@@ -371,7 +396,7 @@ func livePatch(s: Sizes; off: Guard): string =
 
   # ---- the runner: stopAll ----
   action("BeginStop", [],
-    all(rpc("idle"), any(lt(gen, num(s.patches)), lt(v("tries"), num(s.refusals)))),
+    all(rpc("idle"), any(lt(gen, num(s.patches)), lt(v("tries"), num(s.refusals)), neg(phase("none")))),
     set("rpc", lit("kill")), set("stopping", tru()),
     set("toDo", at("known", x)))
   let isSent = table(ofThread, proc (given: seq[bool]): Expr =
@@ -402,9 +427,21 @@ func livePatch(s: Sizes; off: Guard): string =
   # ---- the runner: refuse, or apply and redirect ----
   let toResume = @[set("rpc", lit("resume")), set("stopping", fls()),
                    set("toDo", at("stopped", x))]
+  if s.asks > 0:                                  # awaitCall and release
+    action("Ask", [], all(rpc("decide"), phase("none")),
+      @[set("ask", num(Wanted)), set("phase", lit("asked"))] & toResume)
+    action("Look", [], all(rpc("decide"), phase("asked")),
+      @[set("phase", ifElse(eq(v("ask"), num(Answered)), lit("answered"), lit("asked")))] & toResume)
+    action("GiveUp", [],                          # its last look was not long ago
+      all(rpc("idle"), phase("asked")), set("phase", lit("gaveUp")))
+    action("Release", [], all(rpc("decide"), phase("over")),
+      @[set("ask", if off == gNoRelease: v("ask") else: num(0)), set("phase", lit("none"))] & toResume)
+  let mayDecide = all(rpc("decide"),
+    if s.asks > 0: any(phase("answered"), phase("gaveUp")) else: phase("none"))
+  let decided = set("phase", if s.asks > 0: lit("over") else: v("phase"))
   action("Refuse", [],                            # an obstacle, or a missing import
-    all(rpc("decide"), lt(v("tries"), num(s.refusals))),
-    @[set("tries", plus(v("tries"), num(1))),
+    all(mayDecide, lt(v("tries"), num(s.refusals))),
+    @[decided, set("tries", plus(v("tries"), num(1))),
       set("jumpF", ifElse(all(isOff(gRefuseLate), eq(x, gen), lt(gen, num(s.patches))),
                           next, at("jumpF", x)))] & toResume)
   # Whether the new version uses the global, and whether the loop of the version before
@@ -427,12 +464,12 @@ func livePatch(s: Sizes; off: Guard): string =
       let code = @[setAt("uses", next, truth(usesNew)),
                    setAt("jumpL", gen, if loopOn: next else: gen)]
       action("Apply" & suffix, [],                # the global stays where it is
-        all(rpc("decide"), lt(gen, num(s.patches))),
-        @[set("rpc", lit("jump")), set("gen", next), setAt("loc", next, at("loc", gen))] & code)
+        all(mayDecide, lt(gen, num(s.patches))),
+        @[decided, set("rpc", lit("jump")), set("gen", next), setAt("loc", next, at("loc", gen))] & code)
       action("ApplyMove" & suffix, [],            # its type changed: moveGlobals
-        all(rpc("decide"), lt(gen, num(s.patches)),
+        all(mayDecide, lt(gen, num(s.patches)),
             any(neg(obstacle(loopOn)), isOff(gNoObstacle))),
-        @[set("rpc", lit("jump")), set("gen", next), setAt("loc", next, next),
+        @[decided, set("rpc", lit("jump")), set("gen", next), setAt("loc", next, next),
           set("mem", ifElse(eq(x, next), at("mem", at("loc", gen), y), at("mem", x, y)))] & code)
   func jumpIf(name: string; cond: Expr): Update =
     # The entry of the version before the newest one becomes a jump to the newest.
@@ -511,6 +548,12 @@ func livePatch(s: Sizes; off: Guard): string =
   lines.add def("CountersRight", everyThread(implies(neg(at("inF", t)),
     eq(at("mem", at("loc", gen), t), at("adds", t)))))
 
+  # 6. A thread waits in `maybeHotCodeReload` only as long as there is a reload, or it
+  #    would wait for ever, and an answer comes from a thread that waits.
+  lines.add def("NobodyIsLeft", implies(phase("none"), eq(v("ask"), num(0))))
+  lines.add def("SomebodyWaits", implies(eq(v("ask"), num(Answered)),
+    exists("w", "Threads", all(live(w), callIs(w, "waits")))))
+
   # ---- probes: each has to break, or the model never gets there ----
   lines.add def("NoBirthInStop", implies(rpc("drain"),
     everyThread(any(at("known", t), neq(report, num(birth))))))
@@ -522,6 +565,9 @@ func livePatch(s: Sizes; off: Guard): string =
   lines.add def("NoOldF", everyThread(neg(all(at("inF", t), lt(at("ver", t), gen), isRunning))))
   lines.add def("NoRefusal", eq(v("tries"), num(0)))
   lines.add def("NoLoopOn", everyThread(neg(lt(at("began", t), at("ver", t)))))
+  lines.add def("NoAnswer", neg(phase("answered")))
+  lines.add def("NoLateAnswer", neg(all(phase("gaveUp"), eq(v("ask"), num(Answered)))))
+  lines.add def("NoNextAsk", everyThread(neg(all(callIs(t, "waits"), eq(v("ask"), num(Wanted))))))
   lines.add def("NoNewPassive", neg(all(v("started"), lt(num(0), v("since")))))
 
   lines.add def("Next", any(actions))
@@ -531,17 +577,18 @@ func livePatch(s: Sizes; off: Guard): string =
 
 proc main() =
   var off = gNone
-  var sizes = Sizes(threads: 2, patches: 2, refusals: 1, signals: 1, calls: 1, loops: 0)
+  var sizes = Sizes(threads: 2, patches: 2, refusals: 1, signals: 1, calls: 1)
   try:
-    if paramCount() notin [0, 1, 6, 7]: raise newException(ValueError, "wrong number of arguments")
+    if paramCount() notin [0, 1, 6, 7, 8]: raise newException(ValueError, "wrong number of arguments")
     if paramCount() >= 1: off = parseEnum[Guard](paramStr(1))
     if paramCount() >= 6:
       sizes = Sizes(threads: parseInt(paramStr(2)), patches: parseInt(paramStr(3)),
                     refusals: parseInt(paramStr(4)), signals: parseInt(paramStr(5)),
                     calls: parseInt(paramStr(6)))
-    if paramCount() == 7: sizes.loops = parseInt(paramStr(7))
+    if paramCount() >= 7: sizes.loops = parseInt(paramStr(7))
+    if paramCount() == 8: sizes.asks = parseInt(paramStr(8))
   except ValueError as e:
-    quit "live_patch: " & e.msg & "\nusage: live_patch [guard [threads patches refusals signals calls [loops]]]"
+    quit "live_patch: " & e.msg & "\nusage: live_patch [guard [threads patches refusals signals calls [loops [asks]]]]"
   echo livePatch(sizes, off)
 
 main()
