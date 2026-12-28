@@ -639,15 +639,12 @@ type
 template `^`*(x: int): BackwardsIndex = BackwardsIndex(x)
   ## Builtin `roof`:idx: operator. `a[^x]` is a shortcut for `a[a.len - x]`.
 
+# Read the field directly: the optimizer keeps the address of a nested `s[k]` in the loop.
 func `[]`*[T](s: seq[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
-  let k = s.len - int(i)
-  {.assume: k >= 0 and k < s.len.}
-  result = s[k]
+  {.cast(noSideEffect).}: result = s.data[s.len - int(i)]
 
 func `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
-  let k = s.len - int(i)
-  {.assume: k >= 0 and k < s.len.}
-  result = s[k]
+  {.cast(noSideEffect).}: result = s.a[s.len - int(i)]
 
 func `[]`*(s: string; i: BackwardsIndex): char {.requires: (int(i) <= s.len and int(i) >= 1), alwaysInline.} =
   let k = s.len - int(i)
