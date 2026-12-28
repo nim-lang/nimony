@@ -59,7 +59,11 @@ type
     generation: int
     frames: FrameTable               ## all the procs the program has had
     libs: seq[string]                ## those the newest version loads itself
+    reloadState: uint64              ## address of the `nimReloadState` of `std/livereload`, or 0
     files: Table[string, string]     ## a library -> what tells its file from another one
+
+const
+  Patience = 2000           ## milliseconds to wait for the program to be where it can change
 
 proc session(mainNif, build: string): Session =
   let base = mainNif.changeFileExt("").changeFileExt("")
@@ -227,12 +231,43 @@ proc stopForMoves(c: var Child; s: Session; p: Patch; paused: var int64): string
     result = if lasting.len > 0: lasting else: reasons.largest.key
     resumeAll c
     paused += (getMonoTime() - stopped).inNanoseconds
-    if (getMonoTime() - start).inMilliseconds > 2000: return
+    if (getMonoTime() - start).inMilliseconds > Patience: return
     inc tries
     let next = getMonoTime() + initDuration(milliseconds = 1 + tries mod 13)
     while getMonoTime() < next and not c.ended:
       if not serve(c): sleep 1
     if c.ended: return
+
+proc writeReloadState(c: Child; s: Session; value: byte) =
+  # Both systems are little-endian, and the values are small.
+  if s.reloadState != 0: writeMem c, s.reloadState, [value]
+
+proc awaitCall(c: var Child; s: Session): bool =
+  ## Have the program wait in `maybeHotCodeReload`, see `std/livereload`. False if it does
+  ## not come there.
+  result = false
+  stopAll c
+  if c.ended: return
+  writeReloadState c, s, 1
+  resumeAll c
+  let start = getMonoTime()
+  while not result and (getMonoTime() - start).inMilliseconds <= Patience:
+    if not serve(c): sleep 1
+    # Only a program that is stopped cannot end while its memory is read.
+    if not c.ended: stopAll c
+    if c.ended: return
+    var state = [0'u8]
+    readMem c, s.reloadState, state
+    result = state[0] == 2
+    resumeAll c
+
+proc release(c: var Child; s: Session) =
+  ## The opposite of `awaitCall`.
+  if s.reloadState != 0:
+    stopAll c
+    if c.ended: return
+    writeReloadState c, s, 0
+    resumeAll c
 
 proc moveGlobals(c: Child; p: Patch) =
   for m in p.moves:
@@ -309,13 +344,15 @@ proc probe(exe: string; wanted: seq[string]) =
     names.setLen 0
   quit(if missing: 3 else: 0)
 
-proc librariesOf(state: string): seq[string] =
-  ## Every name the program may load a library by.
-  result = @[]
+proc readRecord(state: string): tuple[libs: seq[string], reloadState: uint64] =
+  ## `libs`: every name the program may load a library by.
+  result = (@[], 0'u64)
   let record = load(state)
   for _, names in record.libs:
     for i in 0 ..< names.len - 1:
-      if names[i] notin result: result.add names[i]
+      if names[i] notin result.libs: result.libs.add names[i]
+  for name, v in record.gvars:
+    if name.startsWith("nimReloadState.0."): result.reloadState = record.bssVaddr + uint64(v.off)
 
 proc replacedLibs(c: Child; s: var Session): seq[string] =
   ## The loader gives the program the library it has when the path is the same, whatever
@@ -348,7 +385,7 @@ proc handle(c: var Child; s: var Session): string =
   if code == 3: return "3\n" & o
   if code != 0: return "1\nnifasm failed, the program runs on unchanged\n" & o
   let patch = readPatch(s)
-  let libs = librariesOf(s.state & ".new")
+  let (libs, reloadState) = readRecord(s.state & ".new")
   if patch.libs.len > 0:
     let dir = workDir(c)
     if dir.len == 0: return "1\nthe program is about to end\n"
@@ -363,6 +400,9 @@ proc handle(c: var Child; s: var Session): string =
   for o in patch.old: s.frames.add o.start, int(o.stop - o.start), o.frame
   s.frames.finish
   let t2 = getMonoTime()
+  let waits = s.reloadState != 0 and awaitCall(c, s)
+  if c.ended: return ""
+  let called = getMonoTime()
   var paused = 0'i64                            # nanoseconds
   if patch.moves.len > 0 or patch.types.len > 0:
     let why = stopForMoves(c, s, patch, paused)
@@ -385,10 +425,13 @@ proc handle(c: var Child; s: var Session): string =
   let replaced = replacedLibs(c, s)
   move s.state & ".new", s.state
   s.libs = libs
+  let asked = s.reloadState != 0
+  s.reloadState = reloadState
   discard replacedLibs(c, s)                    # the new ones
   resumeAll c
   let t4 = getMonoTime()
-  paused += (t4 - t3).inNanoseconds
+  if waits: paused = (t4 - called).inNanoseconds
+  else: paused += (t4 - t3).inNanoseconds
   result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
            ", link " & ms(t1, t2) & ", program stopped " & ms(initDuration(nanoseconds = paused)) & ")\n"
   if r.changed.len == 0: result.add "no code changed\n"
@@ -399,6 +442,8 @@ proc handle(c: var Child; s: var Session): string =
   for n in r.soon:
     if n notin r.waiting:
       result.add "soon in effect: `" & n & "` goes on in its new version with the next round of its loop\n"
+  if asked and not waits:
+    result.add "note: the program did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s\n"
   for n in patch.notes: result.add "note: " & n & "\n"
   for n in replaced:
     result.add "note: the file of the library `" & n & "` is another one now, and the program keeps " &
@@ -408,13 +453,14 @@ proc run(s: var Session; args: seq[string]) =
   let link = quoteShellCommand([nifasm(), "--live-state:" & s.state, "-o:" & s.exe, s.mainNif])
   if (onRaiseQuit execCmd(link)) != 0: die "failed: " & link
   remove s.request
-  s.libs = librariesOf(s.state)
+  (s.libs, s.reloadState) = readRecord(s.state)
   var c = start(s.exe, args)
   discard replacedLibs(c, s)
   while not c.ended:
     if serve(c): discard
     elif fileExists(s.request):
       let answer = handle(c, s)
+      if not c.ended: release c, s
       if not c.ended: respond s, answer
     else: sleep 2
   ended s, c.exitCode

@@ -2212,6 +2212,57 @@ proc hold(p: float64) {.noinline.} =
   x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
   x.stop
 
+proc tAtCall() =
+  # `state` is in use all the time, except where the program calls `maybeHotCodeReload`.
+  proc src(v, fields: string; call = "maybeHotCodeReload()"): string =
+    program("echo \"" & v & " \", state.a, \" \", n", """
+var state = State(a: 3)
+proc step() {.noinline.}
+proc frame(s: var State) {.noinline.} =
+  let a = s.a
+  step()
+  sleep 5
+  s.a = a
+proc turn() {.noinline.} =
+  {.cast(assumeSync).}: frame state
+proc use(s: var State) {.noinline.} =
+  let a = s.a
+  sleep 5
+  s.a = a
+proc other() {.noinline.} =
+  {.cast(assumeSync).}: use state
+proc hold(s: var State) {.noinline.} =
+  let a = s.a
+  maybeHotCodeReload()
+  s.a = a
+""", "type State = object\n" & fields.indent(2) & "\n", "turn()\n" & call).
+      replace("import std / [syncio, os]", "import std / [syncio, os, livereload]").
+      replace("\n    sleep 5\nmain()", "\nmain()")
+  let x = start("atcall", src("v1", "a: int"))
+  x.expect(src("v2", "a: int"), 0, "v2 3 ", "applied")
+  x.expect(src("v3", "b: int\na: int"), 0, "v3 3 ", "applied")
+  # refused: the program goes on
+  x.expect(src("v4", "b: int\na: float"), 3, "v3 3 ", "refused: ")
+  x.expect(src("v5", "b: int\na: int"), 0, "v5 3 ", "applied")
+  x.stop
+  # two threads use it, and both call
+  proc threads(v, fields: string): string =
+    threaded(src(v, fields).replace("[syncio, os, livereload]", "[syncio, os]"),
+             "while true:\n  other()\n  maybeHotCodeReload()", ", livereload")
+  let t = start("threadscall", threads("v1", "a: int"))
+  t.expect(threads("v2", "b: int\na: int"), 0, "v2 3 ", "applied")
+  t.stop
+  # the caller itself uses it
+  let y = start("callerholds", src("v1", "a: int", "{.cast(assumeSync).}: hold state"))
+  y.expect(src("v2", "b: int\na: int", "{.cast(assumeSync).}: hold state"), 3, "v1 3 ", "refused: no moment was found")
+  y.stop
+  # a program that does not come there
+  const never = "if n < 0: maybeHotCodeReload()"
+  let z = start("nocall", src("v1", "a: int", never))
+  z.expect(src("v2", "a: int", never), 0, "v2 3 ", "applied",
+           "note: the program did not call `maybeHotCodeReload` within 2 s")
+  z.stop
+
 tHeaders()
 tRecord()
 tMoves()
@@ -2249,6 +2300,7 @@ tFarPointers()
 tUnreadable()
 tSelfPointer()
 tInVectorRegister()
+tAtCall()
 tDeadStack()
 when defined(linux): tDeadReturns()
 tProcValue()

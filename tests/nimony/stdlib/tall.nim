@@ -78,6 +78,7 @@ import std/jsonfmt
 import std/leanspec
 import std/lenientops
 import std/lexbase
+import std/livereload
 import std/locks
 import std/logging
 import std/macros

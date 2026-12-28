@@ -50,6 +50,21 @@ executed and go on to use it. If there are any it lets the program run on and tr
 again, for up to two seconds; then the reload is refused and says what was in the
 way. A `main` that keeps such a value in a local across its loop is always in the way.
 
+A program can also say where it is ready, such as a game at the end of a frame:
+
+    import std/livereload
+
+    proc main() =
+      while true:
+        frame()
+        maybeHotCodeReload()
+
+If there is a new version the call returns after the reload, else it does nothing. `nifexec`
+waits up to two seconds for the call; if it does not come the reload is done as if the program had none,
+and `reload` says so. What is described above still applies: the caller must not keep
+such a value across the call, and other threads are stopped wherever they are, unless they
+wait in a call of their own.
+
 Every word is taken for an address, so a number that looks like one can cause a
 refusal without need. So can what a call that is over left on the stack, with one
 exception: on Linux `nifasm` also records how large the frame of every proc is, and
