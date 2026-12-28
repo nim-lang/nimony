@@ -335,27 +335,17 @@ func isUniqueHeap(s: string): bool {.inline.} =
     result = arcIsUnique(s.more.rc)
 
 func `=copy`*(dest: var string; src: string) {.exportc: "nimStrCopy", nodestroy.} =
-  let ssrc = ssLen(src)
-  if ssrc <= PayloadSize:
-    # short/medium: destroy dest heap block if any, then bitcopy
-    let sdest = ssLen(dest)
-    if sdest == HeapSlen:
-      {.cast(noSideEffect).}:
-        if arcDec(dest.more.rc):
-          dealloc(dest.more)
-    copyMem(addr dest.bytes, addr src.bytes, sizeof(string))
-  else:
-    # long or static: COW share
-    if addr(dest) == addr(src): return
-    let sdest = ssLen(dest)
-    if sdest == HeapSlen:
-      {.cast(noSideEffect).}:
-        if arcDec(dest.more.rc):
-          dealloc(dest.more)
-    if ssrc == HeapSlen:
-      {.cast(noSideEffect).}:
-        arcInc(src.more.rc)
-    copyMem(addr dest.bytes, addr src.bytes, sizeof(string))
+  # `src` can be `dest` itself. It is passed by value, so that shows in the
+  # block they share only, not in `addr`. Take the new reference before the old
+  # one is dropped: for `s = s` the two cancel out.
+  if ssLen(src) == HeapSlen:
+    {.cast(noSideEffect).}:
+      arcInc(src.more.rc)
+  if ssLen(dest) == HeapSlen:
+    {.cast(noSideEffect).}:
+      if arcDec(dest.more.rc):
+        dealloc(dest.more)
+  copyMem(addr dest.bytes, addr src.bytes, sizeof(string))
 
 func `=dup`*(s: string): string {.exportc: "nimStrDup", inline, nodestroy.} =
   if ssLenOf(s.bytes) == HeapSlen:
