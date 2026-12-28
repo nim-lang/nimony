@@ -1,3 +1,3 @@
-tests/nimony/borrows/tvarresult_byref_errors.nim(10, 47) Error: cannot borrow from a[0]
-tests/nimony/borrows/tvarresult_byref_errors.nim(11, 43) Error: cannot borrow from s[0]
-tests/nimony/borrows/tvarresult_byref_errors.nim(14, 44) Error: cannot borrow from firstC(s)
+tests/nimony/borrows/tvarresult_byref_errors.nim(9, 47) Error: cannot borrow from a[0]
+tests/nimony/borrows/tvarresult_byref_errors.nim(10, 43) Error: cannot borrow from s[0]
+tests/nimony/borrows/tvarresult_byref_errors.nim(12, 45) Error: cannot pass x[0] to var/out T parameter

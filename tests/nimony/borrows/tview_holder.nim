@@ -23,11 +23,11 @@ func readU8(x: var Reader; v: var uint8): bool =
   inc x.pos
   true
 
-proc bump(b: var Box[openArray[int]]) =
+proc bump(b: var Box[MutOpenArray[int]]) =
   inc b.n
   b.x[0] = b.n
 
-proc bumpTup(t: var (int, openArray[int])) =
+proc bumpTup(t: var (int, MutOpenArray[int])) =
   inc t[0]
   t[1][0] = t[0]
 
@@ -40,13 +40,16 @@ proc main =
   assert v == 2
   assert rd.pos == 2
 
-  var a = [0, 0]
-  var b = Box[openArray[int]](x: a.toOpenArray(0, 1), n: 5)
-  bump b
-  assert b.n == 6
-  assert a[0] == 6
+  block:
+    var a = [0, 0]
+    var b = Box[MutOpenArray[int]](x: a.toMutOpenArray(0, 1), n: 5)
+    bump b
+    assert b.n == 6
+    assert b.x[0] == 6
+    assert a[0] == 6
 
-  var t = (10, a.toOpenArray(0, 1))
+  var a = [0, 0]
+  var t = (10, a.toMutOpenArray(0, 1))
   bumpTup t
   assert t[0] == 11
   assert a[0] == 11
