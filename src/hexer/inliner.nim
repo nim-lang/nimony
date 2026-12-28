@@ -66,6 +66,8 @@ import ".." / lib / foreignmodules
 import ".." / lengc / [leng_model]
 import ".." / lib / [lengaa, intrinsics]
 from ".." / models / tags import IteTagId, LoopTagId
+from ".." / nimony / builtintypes import HeapSafepoint
+from ".." / lengc / shoggoth / countedloops import isPlainCountedLoop
 
 type
   InlineInfo* = object
@@ -276,6 +278,7 @@ const
 type
   InlinerCtx = object
     moduleSuffix: string
+    safepoint: SymId                        # what `dce2` starts a loop with
     counter: int                            # fresh-name suffix
     counterPrefix: string                   # per stage, see `initInlinerCtx`
     bodies: Table[SymId, int]               # same-module callee → offset in `src`
@@ -320,12 +323,13 @@ type
       # or mutual, would otherwise recurse forever; `prepareSplice` refuses a
       # callee in this set, and any chain longer than `MaxSpliceDepth`.
 
-func initInlinerCtx(moduleSuffix: string; src: ptr TokenBuf;
+proc initInlinerCtx(moduleSuffix: string; src: ptr TokenBuf;
                     stage: InlineStage; xnifDir: string): InlinerCtx =
   ## The stage's letter is woven into fresh local sym names (`` base`h.<n> ``,
   ## `` returnLabel`x.<n> ``), so a name shoggoth mints can never collide with
   ## a hexer-minted one that survives in the `.c.nif` body it is rewriting.
   InlinerCtx(moduleSuffix: moduleSuffix, src: src,
+             safepoint: pool.symId(HeapSafepoint),
              bodies: initTable[SymId, int](),
              ownInfo: initTable[SymId, InlineInfo](),
              xnifDir: xnifDir,
@@ -2127,6 +2131,7 @@ proc spliceCallee(n: Cursor; pos: SplicePos): SymId =
   if p.isSymbol: result = p.symId
 
 proc trIntra(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor)
+proc trSafepointLoop(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor): bool
 
 proc spliceHere(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor;
                 pos: SplicePos): bool =
@@ -2155,6 +2160,57 @@ proc spliceHere(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor;
   prunedInto(dest, expanded)
   result = true
 
+proc trStmt(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor) =
+  ## `trIntra` for `n` in a statement list, where a call can be spliced.
+  if n.isTagLit:
+    case n.stmtKind
+    of CallS:
+      if spliceHere(c, dest, n, spCall): return
+    of VarS:
+      # Folding into the guard comes first: it leaves no temp at all.
+      if spliceHere(c, dest, n, spCond): return
+    of AsgnS:
+      if spliceHere(c, dest, n, spAsgn): return
+    of LoopS:
+      if trSafepointLoop(c, dest, n): return
+    else: discard
+  trIntra(c, dest, n)
+
+proc trSafepointLoop(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor): bool =
+  ## A loop that starts with a safepoint (`dce2` puts it there). When the calls in
+  ## the loop are spliced and it is a counted one without calls, the safepoint
+  ## goes: a collection can wait for the end of such a loop, and a call in it, or
+  ## what it is spliced to, would keep it from being vectorized.
+  let body = n.childCursor
+  var safepoint = body.childCursor
+  if not (safepoint.isTagLit and safepoint.stmtKind == CallS and
+      spliceCallee(safepoint, spCall) == c.safepoint): return false
+  var rest = safepoint
+  skip rest
+  var stmts = createTokenBuf(64)
+  while rest.hasMore: trStmt(c, stmts, rest)
+
+  var plain = createTokenBuf(stmts.len + 8)
+  plain.addParLe(n.cursorTagId, n.info)
+  plain.addParLe(body.cursorTagId, body.info)
+  plain.addBufferSamePool stmts
+  plain.addParRi()
+  plain.addParRi()
+  var loop = beginRead(plain)
+  let isPlain = isPlainCountedLoop(loop)
+  endRead(loop)
+  if isPlain:
+    dest.addBuffer plain
+  else:
+    dest.addParLe(n.cursorTagId, n.info)
+    dest.addParLe(body.cursorTagId, body.info)
+    trStmt(c, dest, safepoint)
+    dest.addBuffer stmts
+    dest.addParRi()
+    dest.addParRi()
+  skip n
+  result = true
+
 proc trIntra(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor) =
   ## Copy `n` to `dest`, splicing every call position the policy accepts.
   ## Callees in another module are found when `xnifDir` is set; otherwise
@@ -2166,18 +2222,7 @@ proc trIntra(c: var InlinerCtx; dest: var TokenBuf; n: var Cursor) =
     of StmtsS, ScopeS:
       dest.addParLe(n.cursorTagId, n.info)
       into n:
-        while n.hasMore:
-          if n.isTagLit:
-            case n.stmtKind
-            of CallS:
-              if spliceHere(c, dest, n, spCall): continue
-            of VarS:
-              # Folding into the guard comes first: it leaves no temp at all.
-              if spliceHere(c, dest, n, spCond): continue
-            of AsgnS:
-              if spliceHere(c, dest, n, spAsgn): continue
-            else: discard
-          trIntra(c, dest, n)
+        while n.hasMore: trStmt(c, dest, n)
       dest.addParRi()
     of ProcS:
       # Each proc gets its own growth budget, sized from its body, and its own

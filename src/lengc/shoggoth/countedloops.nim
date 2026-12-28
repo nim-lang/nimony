@@ -308,6 +308,20 @@ proc bodyStmts*(d: DetectedLoop): seq[Cursor] =
     it = next
   discard result.pop()                       # the step: `lastStmt` found it last
 
+proc runsOn(n: Cursor): bool =
+  ## `n` calls something or has a loop in it.
+  result = n.kind == TagLit and
+    (n.exprKind == CallC or n.stmtKind in {CallS, LoopS, WhileS})
+  if n.kind == TagLit:
+    var it = n.childCursor
+    while not result and it.hasMore:
+      result = runsOn(it)
+      skip it
+
+proc isPlainCountedLoop*(loop: Cursor): bool =
+  ## A counted loop over plain operations: no calls and no loop in it.
+  result = detectLoop(loop).kind != NoLoop and not runsOn(loop.childCursor)
+
 # ---- self-tests ----------------------------------------------------------
 
 when isMainModule:
@@ -411,5 +425,19 @@ when isMainModule:
     var buf = parse("(loop (stmts (asgn i.0.M (add (i 64) i.0.M 1)) " &
       "(continue (lt i.0.M (add (i 64) i.0.M 1)))))")
     doAssert detectLoop(beginRead(buf)).kind == NoLoop
+
+  const Counted = "(loop (stmts $1 (asgn i.0.M (add (i 64) i.0.M 1)) " &
+    "(continue (lt i.0.M n.0.M))))"
+
+  proc isPlain(src: string): bool =
+    var buf = parse(src)
+    isPlainCountedLoop(beginRead(buf))
+
+  block plain_counted_loop:
+    doAssert isPlain(Counted.replace("$1", "(asgn s.0.M i.0.M)"))
+    doAssert not isPlain(Counted.replace("$1", "(call f.0.M)"))
+    doAssert not isPlain(Counted.replace("$1", "(var :x.0.M . (i 64) (call f.0.M))"))
+    doAssert not isPlain(Counted.replace("$1", Counted.replace("$1", "(asgn s.0.M 1)")))
+    doAssert not isPlain("(loop (stmts (asgn s.0.M 1) (continue (lt i.0.M n.0.M))))")
 
   echo "countedloops.nim: all self-tests passed"

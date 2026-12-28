@@ -397,7 +397,8 @@ when declared(requestHeapCollect):
     ## wait (`join`, a lock, `sleep`) have theirs collected by the caller.
     ## Answers false if some heap was still not collected after `timeoutMs`
     ## (negative: no limit), which a thread causes that is inside a C function
-    ## for longer; wrap a call that blocks in `heapBlocking`.
+    ## for longer, or in a very long counted loop without calls; wrap a call that
+    ## blocks in `heapBlocking`.
     ##
     ## With `releasePages` each collected heap also hands its free pages back
     ## to the OS (`releaseFreePages`), which is how a server drops the memory

@@ -276,7 +276,8 @@ else:
       ## uses `requestHeapCollect` the compiler calls it in every round of a
       ## loop. A thread that never passes one, and is never offline, stalls
       ## every collection: one inside a C function that blocks (see
-      ## `heapBlocking`), or in a long recursion without a loop.
+      ## `heapBlocking`), or in a long recursion without a loop. A counted loop
+      ## without calls has none when the program is optimized.
       regionSafepoint(allocator)
 
     proc heapOffline*() {.inline.} =
