@@ -45,7 +45,8 @@ func incl*(s: var IntSet; x: int) =
 
 func excl*(s: var IntSet; x: int) =
   split(x, a, b, c)
-  discard clearBit(s.t.mgetOrPut(a, default(Trunk)), b, c)
+  if s.t.hasKey(a):
+    discard clearBit(getOrQuit(s.t, a), b, c)
 
 func contains*(s: IntSet; x: int): bool =
   split(x, a, b, c)

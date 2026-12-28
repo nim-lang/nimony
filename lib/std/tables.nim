@@ -723,25 +723,29 @@ func smallest*[K](t: CountTable[K]): CountEntry[K] =
   assert(t.len > 0, "counttable is empty")
   var minIdx = -1
   for h in 0 ..< t.data.len:
-    if t.data[h].val > 0:
+    if t.data[h].val != 0:
       if minIdx < 0:
         minIdx = h
       else:
         {.assume: 0 <= minIdx and minIdx < t.data.len.}
         if t.data[minIdx].val > t.data[h].val:
           minIdx = h
+  assert minIdx >= 0
   {.assume: 0 <= minIdx and minIdx < t.data.len.}
   result = (t.data[minIdx].key, t.data[minIdx].val)
 
 func largest*[K](t: CountTable[K]): CountEntry[K] =
   assert(t.len > 0, "counttable is empty")
-  {.assume: t.data.len > 0.}
-  var maxIdx = 0
-  {.assume: maxIdx < t.data.len.}
-  for h in 1 ..< t.data.len:
-    {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
-    if t.data[maxIdx].val < t.data[h].val:
-      maxIdx = h
+  var maxIdx = -1
+  for h in 0 ..< t.data.len:
+    if t.data[h].val != 0:
+      if maxIdx < 0:
+        maxIdx = h
+      else:
+        {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
+        if t.data[maxIdx].val < t.data[h].val:
+          maxIdx = h
+  assert maxIdx >= 0
   {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
   result = (t.data[maxIdx].key, t.data[maxIdx].val)
 
