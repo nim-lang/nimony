@@ -83,6 +83,9 @@ func toStringViewUnsafe*(s: string): StringView =
 
 func hash*(a: StringView): Hash {.inline.} =
   when defined(nimony):
-    hash fromCString(cast[cstring](a.p), a.len)
+    var h: Hash = 0'u
+    for i in 0 ..< a.len:
+      h = h !& uint(a.p[i])
+    result = !$h
   else:
     hash toOpenArray(a.p, 0, a.len-1)
