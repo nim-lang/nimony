@@ -374,7 +374,7 @@ proc inflate*(s: var Inflater; dest: var string;
         return infError
     of stStored:
       while s.storedLeft > 0:
-        if budget == 0: return infOutputFull
+        if budget <= 0: return infOutputFull
         var c = '\0'
         if s.br.bitcnt >= 8:
           c = char(getBits(s.br, 8))
@@ -389,7 +389,7 @@ proc inflate*(s: var Inflater; dest: var string;
       s.stage = if s.final: stDone else: stBlockHead
     of stCodes:
       while s.copyLeft > 0:
-        if budget == 0: return infOutputFull
+        if budget <= 0: return infOutputFull
         emit(s, dest, s.win[(s.total - s.copyDist) and WMask])
         dec s.copyLeft
         dec budget
@@ -404,7 +404,7 @@ proc inflate*(s: var Inflater; dest: var string;
         if sym < 0:
           s.stage = stError
           return infError
-        if budget == 0:
+        if budget <= 0:
           restore(s.br, cp)
           return infOutputFull
         emit(s, dest, char(sym))
