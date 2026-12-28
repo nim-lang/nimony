@@ -153,5 +153,6 @@ the new code gets it.
   one that changed.
 - Variables with the same name in a module, such as the `{.global.}` ones of two procs, are
   numbered, too. A reload that would give one the value of another is refused: put a new
-  one behind the others, or give it a name of its own.
+  one behind the others, or give it a name of its own. The latter is the only way if one
+  proc has several of them, in blocks.
 - Superseded code stays in memory, as closures and waiting calls may refer to it.

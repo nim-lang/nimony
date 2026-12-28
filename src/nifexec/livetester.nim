@@ -1059,6 +1059,17 @@ proc tSameNameGlobals() =
   x.expect(src("v4", {"a": 5, "b": 500, "c": 9}), 0, "v4 5 500 9 ")
   x.expect(src("v5", {"b": 500, "c": 9}), 3, "v4 5 500 9 ", "refused: variable `mark.0.")
   x.stop
+  # in one proc
+  proc blocks(v: string; starts: openArray[int]): string =
+    var body = "var s = \"\"\n"
+    for start in starts:
+      body.add "block:\n  var mark {.global.} = " & $start & "\n  s.add $mark & \" \"\n"
+    program(body & "echo \"" & v & " \", s, n", "")
+  let y = start("samenameblocks", blocks("v1", [5, 500]))
+  y.expect(blocks("v2", [9, 5, 500]), 3, "v1 5 500 ", "`step.0.", "uses 3 variables called `mark` now and used 2")
+  y.expect(blocks("v3", [500]), 3, "v1 5 500 ", "uses 1 variables called `mark` now and used 2")
+  y.expect(blocks("v4", [5, 500]), 0, "v4 5 500 ")
+  y.stop
 
 proc tClosureBack() =
   # A pointer to a proc that goes out of use and comes back leads to the new version.

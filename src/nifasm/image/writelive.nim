@@ -398,6 +398,18 @@ proc usersOf(s: LiveState): Table[string, seq[string]] =
     for (_, used) in p.uses.names:
       if s.gvars.hasKey(used) or s.tvars.hasKey(used): result.mgetOrPut(used, @[]).add name
 
+proc numberedVars(s: LiveState; p: LiveProc): OrderedTable[string, int] =
+  ## How many variables of each name `p` uses.
+  result = initOrderedTable[string, int]()
+  var seen = initTable[string, bool]()
+  var family = ""
+  var number = 0
+  for (_, used) in p.uses.names:
+    if (s.gvars.hasKey(used) or s.tvars.hasKey(used)) and not seen.hasKey(used) and
+        splitNumber(used, family, number):
+      seen[used] = true
+      result.mgetOrPut(family, 0) += 1
+
 proc compareUsers(old, new: LiveState; problems: var seq[string]) =
   ## Variables with the same name in a module, such as the `{.global.}` ones of two procs,
   ## are numbered. One more in front of them gets the number, and with it the value, of
@@ -420,6 +432,16 @@ proc compareUsers(old, new: LiveState; problems: var seq[string]) =
       if not same:
         problems.add "variable `" & name & "` was the one in `" & was[0] & "` and is the one in `" & users[0] &
           "` now, as others with this name came, went or moved. Give a new one a name of its own"
+  # When one proc has several of them, only their order tells which is which.
+  for name, p in new.procs:
+    if name.startsWith("`ini.") or not old.procs.hasKey(name): continue
+    let had = numberedVars(old, old.procs.getOrQuit(name))
+    for fam, count in numberedVars(new, p):
+      let was = had.getOrDefault(fam)
+      if was > 0 and was != count:
+        problems.add "`" & name & "` uses " & $count & " variables called `" &
+          fam.substr(0, fam.find(' ') - 2) & "` now and used " & $was &
+          ", and nothing tells which is which. Give a new one a name of its own"
 
 proc compareVars(what: string; old, new: OrderedTable[string, LiveVar]; moves: seq[LiveMove];
                  problems: var seq[string]) =
