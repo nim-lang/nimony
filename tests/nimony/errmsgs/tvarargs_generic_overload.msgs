@@ -1,0 +1,9 @@
+tests/nimony/errmsgs/tvarargs_generic_overload.nim(4, 5) Error: ambiguous call: 'show'
+proc (x: T) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(1, 1))
+proc (xs: varargs[T]) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(2, 1))
+tests/nimony/errmsgs/tvarargs_generic_overload.nim(10, 4) Error: ambiguous call: 'put'
+proc (xs: varargs[T]) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(7, 1))
+proc (x: T, rest: varargs[T]) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(8, 1))
+tests/nimony/errmsgs/tvarargs_generic_overload.nim(11, 4) Error: ambiguous call: 'put'
+proc (xs: varargs[T]) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(7, 1))
+proc (x: T, rest: varargs[T]) (declared in tests/nimony/errmsgs/tvarargs_generic_overload.nim(8, 1))

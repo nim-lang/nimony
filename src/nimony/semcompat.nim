@@ -95,19 +95,6 @@ proc lowerVarargsParam*(c: var SemContext; dest: var TokenBuf; pragmasAt, typeAt
   dest.replace inst, typeAt
   addToPragmas dest, pragmasAt, pragma, info
 
-proc varargsValueType(c: var SemContext; param, typ: Cursor): TypeCursor =
-  ## The type of the parameter `param` as a value: `varargs[T]` for a
-  ## `lowerVarargsParam`, so that overload resolution can tell it from an
-  ## `openArray[T]`. No declaration or constructor gets this type, see
-  ## `refuseVarargsValue`.
-  result = typ
-  let local = asLocal(param)
-  if not cursorIsNil(varargsPragma(local)):
-    var buf = createTokenBuf(4)
-    buf.buildTree VarargsT, typ.info:
-      buf.addSubtree varargsElem(local)
-    result = typeToCursor(c, buf, 0)
-
 proc refuseVarargsValue(c: var SemContext; dest: var TokenBuf; it: Item; start: int) =
   ## The value of a `varargs` parameter can be used and passed on, but a
   ## variable, tuple or array whose type is inferred cannot hold it. The

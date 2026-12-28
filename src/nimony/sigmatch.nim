@@ -3493,6 +3493,17 @@ proc crosswiseRelation(c: ptr SemContext; formal, otherFormal: Cursor): TypeRela
   singleArg m, f, CallArg(n: emptyNode(c[]), typ: otherFormal)
   classifyMatch(m)
 
+proc varargsValueType*(c: var SemContext; param: Local): TypeCursor =
+  ## The type of the parameter `param` for overload resolution: `varargs[T]` for
+  ## one that `lowerVarargsParam` made an `openArray[T]`. No declaration or
+  ## constructor gets this type, see `refuseVarargsValue`.
+  result = param.typ
+  if not cursorIsNil(varargsPragma(param)):
+    var buf = createTokenBuf(4)
+    buf.buildTree VarargsT, param.typ.info:
+      buf.addSubtree varargsElem(param)
+    result = typeToCursor(c, buf, 0)
+
 proc mutualGenericMatch(a, b: Match): DisambiguationResult =
   # same goal as `checkGeneric` in old compiler: compare the two formals
   # crosswise. A concrete type is more specific than a typevar, which is
@@ -3510,8 +3521,8 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
   while aParams.hasMore and bParams.hasMore:
     let aParam = takeLocal(aParams, SkipFinalParRi)
     let bParam = takeLocal(bParams, SkipFinalParRi)
-    let aFormal = aParam.typ
-    let bFormal = bParam.typ
+    let aFormal = varargsValueType(c[], aParam)
+    let bFormal = varargsValueType(c[], bParam)
     let aMatch = crosswiseRelation(c, aFormal, bFormal)
     let bMatch = crosswiseRelation(c, bFormal, aFormal)
     if aMatch == IntConvMatch and bMatch in {NoMatch, ConvertibleMatch}:

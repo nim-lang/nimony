@@ -2424,7 +2424,7 @@ proc semExprSym(c: var SemContext; dest: var TokenBuf; it: var Item; s: Sym; sta
       var n = res.decl
       if s.kind.isLocal or s.kind == EfldY:
         skipToLocalType n
-        if s.kind == ParamY: n = varargsValueType(c, res.decl, n)
+        if s.kind == ParamY: n = varargsValueType(c, asLocal(res.decl))
         if s.kind in {ParamY, StaticParamY} and c.paramDefaultScope != nil and
             (AllowOverloads notin flags or skipModifierAndOwned(n).typeKind in RoutineTypes) and
             isDeclaredIn(c.paramDefaultScope, s.name):
