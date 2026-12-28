@@ -281,7 +281,7 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser; mode: CmdMode) =
         elif keyNorm == "path" or keyNorm == "p":
           # Special handling for --path due to FromArgsFile check
           if mode == FromArgsFile:
-            quit "`--path` in `.args` file is forbidden. Use a `nimony.paths` file instead."
+            quit "`path` in an `.args` file is forbidden. Use a `nimony.paths` file instead."
           c.config.paths.add val
         elif (keyNorm == "define" or keyNorm == "d") and
              (normalize(val) == "release" or normalize(val) == "danger"):
@@ -571,7 +571,7 @@ when isMainModule:
   if c.config.baseDir.len > 0 and not skipsArgsFile():
     let argsFile = findArgs(c.config.baseDir, "nimony.args")
     var args: seq[string] = @[]
-    processArgsFile argsFile, args
+    processArgsFile argsFile, args, OptionArgs
     if args.len > 0:
       # Guarded because host Nim's `parseopt` reads the process argv for an
       # empty list; ours does not.

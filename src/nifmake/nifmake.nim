@@ -157,7 +157,7 @@ proc expandCommand(cmd: Command; inputs, outputs, args: seq[string]; baseDir: st
     inc n
     if baseDir.len > 0 and cmd.ext.len > 0:
       let argsFile = findArgs(baseDir, extractArgsKey(tool) & cmd.ext)
-      processArgsFile argsFile, toolArgs
+      processArgsFile argsFile, toolArgs, ToolArgs
 
   while n.hasMore:
     if n.kind == StrLit:
