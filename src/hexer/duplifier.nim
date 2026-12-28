@@ -95,6 +95,11 @@ type
       ## still destroys the local at the scope's end, which is why its
       ## declaration keeps its `=wasMoved`.
 
+    aliased: HashSet[SymId]
+      ## Locals of `routine` that can be reached without naming them. Computed
+      ## on demand, see `isAddrTaken`.
+    aliasedValid: bool
+
   Expects = enum
     DontCare,
     WillBeOwned,
@@ -268,18 +273,63 @@ proc readTwice(n: Cursor; d: SymId): bool =
   countSym(n, d, count)
   result = count > 1
 
-proc containsBarrierCall(c: var Context; n: Cursor): bool =
-  ## Does `n` call something that may access a global?
+proc isAddrTaken(c: var Context; s: SymId): bool =
+  ## Is there a pointer to the local `s`, or does a nested routine name it?
+  if not c.aliasedValid:
+    c.aliasedValid = true
+    var inits = initTable[SymId, Cursor]()
+    var n = c.routine
+    if n.symKind.isRoutine:
+      n = asRoutine(n, SkipInclBody).body
+      collectAliased c.typeCache, n, inits, c.aliased
+    else:
+      collectAliasedToplevel c.typeCache, n, inits, c.aliased
+  result = s in c.aliased
+
+proc isScalar(typ: Cursor): bool =
+  ## A value of such a type owns nothing and points to nothing.
+  var t = typ
+  if t.typeKind in {MutT, OutT, LentT, SinkT}: inc t
+  result = t.typeKind in {IntT, UIntT, FloatT, CharT, BoolT}
+
+proc readsShared(c: var Context; n: Cursor): bool =
+  ## May evaluating `n` read a shared variable that `n` does not name? It can
+  ## through a pointer, a call that is not known to be free of side effects,
+  ## and a parameter: unless it is a `sink`, a parameter only borrows what the
+  ## caller passed, whether it is a `var` or not.
   result = false
-  if n.isTagLit:
-    result = n.exprKind in CallKinds and isBarrierCallee(c.typeCache, n.childCursor)
+  if n.kind == Symbol:
+    let li = getLocalInfo(c.typeCache, n.symId)
+    case li.kind
+    of ParamY:
+      result = li.typ.typeKind != SinkT and not isScalar(li.typ)
+    of LetY, VarY, CursorY:
+      result = li.typ.typeKind in {MutT, OutT, LentT, PtrT, PointerT}
+    else:
+      discard
+  elif n.isTagLit:
+    if n.exprKind in {DerefX, PatX}:
+      result = true
+    elif n.exprKind in CallKinds:
+      result = isBarrierCallee(c.typeCache, n.childCursor)
     var it = sub(n)   # peek only, never left
     while it.hasMore and not result:
-      result = containsBarrierCall(c, it)
+      result = readsShared(c, it)
+      skip it
+
+proc mentionsGlobal(c: var Context; n: Cursor): bool =
+  result = false
+  if n.kind == Symbol:
+    result = c.typeCache.fetchSymKind(n.symId) in {GvarY, TvarY, GletY, TletY}
+  elif n.isTagLit:
+    var it = sub(n)   # peek only, never left
+    while it.hasMore and not result:
+      result = mentionsGlobal(c, it)
       skip it
 
 proc potentialAliasing(c: var Context; le, ri: Cursor): bool =
-  ## May evaluating `ri` read what `le` holds?
+  ## May evaluating `ri` read what `le` holds? See doc/language.md, "Aliasing",
+  ## for what makes a variable shared.
   var destHdrefs = false
   let d = lvalueRoot(le, destHdrefs)
   if d == NoSymId:
@@ -287,10 +337,14 @@ proc potentialAliasing(c: var Context; le, ri: Cursor): bool =
   elif containsSym(ri, d):
     result = true
   elif c.typeCache.fetchSymKind(d) in {GvarY, TvarY, GletY, TletY}:
-    # `g = f()`: `f` can read `g` without `ri` mentioning it.
-    result = containsBarrierCall(c, ri)
+    # Another global is other storage, everything indirect may be `d`.
+    result = readsShared(c, ri)
+  elif destHdrefs:
+    # `d` stands for a variable of the caller, or a global.
+    result = readsShared(c, ri) or mentionsGlobal(c, ri)
   else:
-    result = false
+    # Nothing but a pointer reaches a local that `ri` does not name.
+    result = readsShared(c, ri) and isAddrTaken(c, d)
 
 # -----------------------------------------------------------
 
@@ -1112,6 +1166,9 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   let oldRetType = c.retType
   let oldRoutine = c.routine
   c.routine = n
+  var oldAliased = move c.aliased
+  let oldAliasedValid = c.aliasedValid
+  c.aliasedValid = false
   c.resultSym = NoSymId
   c.flags = {}
   var oldUnassigned = move c.unassigned
@@ -1151,6 +1208,8 @@ proc trProcDecl(c: var Context; n: var Cursor; parentNodestroy = false) =
   c.flags = oldFlags
   c.retType = oldRetType
   c.routine = oldRoutine
+  c.aliased = move oldAliased
+  c.aliasedValid = oldAliasedValid
   c.unassigned = move oldUnassigned
   c.callTemps = move oldCallTemps
 
