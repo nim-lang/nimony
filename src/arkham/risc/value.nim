@@ -2228,10 +2228,12 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
           g.bindTemp(dest.r, dest.typ)
         g.place(home, dest.r)
     else:
+      let si = g.lookupSym(c.symId)
+      if si.cat == scProc and dest.kind == Undef:
+        dest = needsReg(g.exprSlot(c))              # a pointer, not the `(i 64)` of a dont-care
       g.forceRegDest(dest)
       if dest.kind == NamedStack and dest.spillTemp:
         g.produceIntoMem(c, dest); return
-      let si = g.lookupSym(c.symId)
       if si.cat == scProc:
         if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
         g.emAdr(dest.r, si.asmName)
