@@ -143,6 +143,14 @@ proc floatBitsFor*(size: int): int {.inline.} =
   ## is 32 bits where the target has no wider one (Cortex-M's FPv4-SP). The one
   ## rule for a signature location's `(sN)`/`(dN)` and for the value moves.
   if size == 4 or maxFloatSize() == 4: 32 else: 64
+proc fmovBits*(typ: AsmSlot): int {.inline.} =
+  ## The width to move a value of slot `typ` at. A slot with no float width of its
+  ## own (a dont-care placeholder) is a double.
+  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
+proc isVecSlot*(typ: AsmSlot): bool {.inline.} =
+  ## A SIMD vector (`(f 128)`, `(f 256)`): it lives in the float registers, but
+  ## no scalar float conversion applies to it.
+  typ.cls == AFloat and typ.size > 8
 proc wordBits*(): int {.inline.} = targetWord.ptrSize * 8
   ## The native register width in BITS — what a temp or a raw register operand is
   ## declared at in the emitted asm-NIF. 64 on x86-64 and AArch64, 32 on Cortex-M.

@@ -49,6 +49,24 @@ func main =
   for i in countdown(R5(9), R5(5)): s.add i
   assert s == @[9, 8, 7, 6, 5]
 
+  # a `uint64` range across 2^63 (#3694)
+  const mid = 0x8000_0000_0000_0000'u64
+  assert toSeq(countdown(mid + 1'u64, mid - 2'u64)) ==
+    @[mid + 1'u64, mid, mid - 1'u64, mid - 2'u64]
+  assert toSeq(countdown(high(uint64), high(uint64) - 5'u64, 3)) ==
+    @[high(uint64), high(uint64) - 3'u64]
+  when sizeof(int) == 8:
+    assert toSeq(countdown(high(uint64), 5'u64, high(int))) == @[high(uint64), mid]
+  # `int64` values that differ only in the upper 32 bits
+  assert toSeq(countdown(0x1_0000_0001'i64, 0xFFFF_FFFF'i64)) ==
+    @[0x1_0000_0001'i64, 0x1_0000_0000'i64, 0xFFFF_FFFF'i64]
+  assert toSeq(countdown(1'i64, -0x1_0000_0000'i64, high(int32).int)).len == 3
+  # steps with `b + step > high(T)`
+  assert toSeq(countdown(high(int), high(int) - 1, 5)) == @[high(int)]
+  assert toSeq(countdown(high(int), low(int), high(int))) ==
+    @[high(int), 0, -high(int)]
+  assert toSeq(countdown(127'i8, -128'i8, 100)) == @[127'i8, 27'i8, -73'i8]
+
   # `items` of an enum whose `high` fills its storage: no step past `high`
   # (nimony-bugs-llms#122)
   type

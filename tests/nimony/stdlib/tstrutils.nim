@@ -1158,3 +1158,23 @@ block: # parseFloat
   assert floatFails("")
   assert floatFails("1.5x")
   assert floatFails(" 1.5")
+
+block: # parseInt
+  func intFails(s: string): bool =
+    result = false
+    try:
+      discard parseInt(s)
+    except:
+      result = true
+  try:
+    assert parseInt("-0042") == -42
+    assert parseInt("1_000") == 1000
+    assert parseInt($high(int)) == high(int)
+    assert parseInt($low(int)) == low(int)
+  except:
+    assert false
+  for s in ["", "-", "12x", " 1", "_1", "9223372036854775808"]:
+    assert intFails(s)
+  when sizeof(int) == 4:
+    assert intFails("4294967298")                 # 2 if it were truncated
+    assert intFails("-2147483649")

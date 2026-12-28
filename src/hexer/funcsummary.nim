@@ -30,7 +30,7 @@
 ## alias via identity); param 0 is written and its slot reassigned; param 1 is
 ## read; the result is its own fresh class (`2 == params.len`). See `doc/tags.md`.
 
-import std / [assertions, tables]
+import std / [assertions, tables, sets]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / lib / intrinsics
@@ -723,29 +723,35 @@ func applyExternalCall(a: var ProcAnalysis; call: CallFact) =
 
 proc resolveSummaries(analyses: var Table[SymId, ProcAnalysis]): FunctionSummaryTable =
   ## Least fixpoint over the in-module call graph. Effects are monotone (bits
-  ## only get set, classes only merge), so iteration converges; the cap is a
-  ## safety net.
-  const MaxIters = 10
+  ## only get set, classes only merge), so the worklist runs dry; a proc comes
+  ## back only when the summary of one of its callees changed.
   result = initTable[SymId, FunctionSummary]()
+  var callers = initTable[SymId, seq[SymId]]()
+  var work: seq[SymId] = @[]
+  var queued = initHashSet[SymId]()
   for sym, a in analyses.mpairs:
     result[sym] = finalizeSummary(a)
-  for _ in 0 ..< MaxIters:
-    var changed = false
-    for sym, a in analyses.mpairs:
-      # `applyCallee` takes `a` as `var`, so the calls are moved out for the
-      # loop rather than borrowed; neither callee reads them.
-      var calls = move a.calls
-      for call in calls:
-        if analyses.hasKey(call.callee):
-          applyCallee(a, call, result.getOrDefault(call.callee))
-        else:
-          applyExternalCall(a, call)
-      a.calls = move calls
-      let s = finalizeSummary(a)
-      if s != result.getOrDefault(sym):
-        result[sym] = s
-        changed = true
-    if not changed: break
+    work.add sym
+    queued.incl sym
+    for call in a.calls: callers.mgetOrPut(call.callee, @[]).add sym
+  while work.len > 0:
+    let sym = work.pop()
+    queued.excl sym
+    let a = addr analyses.getOrQuit(sym)
+    # `applyCallee` takes the analysis as `var`, so the calls are moved out for
+    # the loop rather than borrowed; neither callee reads them.
+    var calls = move a.calls
+    for call in calls:
+      if analyses.hasKey(call.callee):
+        applyCallee(a[], call, result.getOrDefault(call.callee))
+      else:
+        applyExternalCall(a[], call)
+    a.calls = move calls
+    let s = finalizeSummary(a[])
+    if s != result.getOrDefault(sym):
+      result[sym] = s
+      for caller in callers.getOrDefault(sym):
+        if not queued.containsOrIncl(caller): work.add caller
 
 proc collectProcAnalyses(buf: var TokenBuf): Table[SymId, ProcAnalysis] =
   result = initTable[SymId, ProcAnalysis]()
@@ -1126,6 +1132,17 @@ when isMainModule:
     doAssert paramMayWrite(s, 1)
     # Out-of-range stays conservative even with a marked param present.
     doAssert paramMayWrite(s, 2)
+
+  block write_at_end_of_long_chain:
+    var src = "(proc :d30.0 (params (param :p.0 . . . .)) . . (stmts (asgn (deref p.0) 5)))"
+    for i in 0 ..< 30:
+      src.add "(proc :d" & $i & ".0 (params (param :p.0 . . . .)) . . (stmts (call d" &
+        $(i+1) & ".0 p.0)))"
+    let t = moduleSummaries(src)
+    for i in 0 .. 30:
+      let s = t.getOrQuit(pool.symId("d" & $i & ".0"))
+      doAssert s.params[0].writes
+      doAssert not s.callsUnknown
 
   block instr_is_conservative_not_readonly:
     let t = moduleSummaries("""

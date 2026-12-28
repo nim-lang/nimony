@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/texplicit_inst_type.nim(3, 14) Error: type mismatch: got: proc (b: seq[int64]): int64 but wanted: int64
+tests/nimony/errmsgs/texplicit_inst_type.nim(4, 44) Error: type mismatch: got: proc (b: seq[int64]): int64 but wanted: proc (a: string): int64

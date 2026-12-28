@@ -5367,6 +5367,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       else:
         projectOut(c.facts, fact.a)
         addAsgnFact c, fact
+        addBoundFacts c, fact.a, valueFacts
     elif not sumWithBoundedTerm(c, valueFacts, fact.a):
       projectOut(c.facts, fact.a)
       addBoundFacts c, fact.a, valueFacts
@@ -6635,6 +6636,7 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
       let a = getVarId(c, name)
       if a != v:
         addAsgnFact c, query(a, v, k)
+      addBoundFacts c, a, initStart
     elif not sumWithBoundedTerm(c, initStart, getVarId(c, name)):
       addBoundFacts c, getVarId(c, name), initStart
   n = localStart; skip n

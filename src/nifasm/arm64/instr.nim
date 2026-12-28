@@ -1653,7 +1653,8 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
 
   of FmovA64:
     # (fmov D S): D=fp,S=fp → reg copy; D=fp,S=gpr / D=gpr,S=fp → bit move.
-    # The size (s/d) comes from whichever operand is an fp register.
+    # The size (s/d) comes from whichever operand is an fp register. A
+    # destination bound as `(f 128)` takes the whole register.
     #
     # The GPR side goes through `parseGprA64`, not `parseRegisterA64`: it is a
     # VALUE, so a register bound to a local or a scratch temp arrives as its
@@ -1663,13 +1664,16 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     inc n
     if isA64FpOperand(n, ctx):
       let single = isA64FpSingle(n, ctx)
+      let vector = isA64FpVector(n, ctx)
       let rd = parseFloatOperandA64(n, ctx)
       if isA64FpOperand(n, ctx):
         # A same-register copy is elided, as `mov`'s is: `(fmov (arg pN) (dN))`
         # and `(fmov (d0) (res ret.0))` are the declarative-call markers
         # resolving to the register the value already sits in.
         let rs = parseFloatOperandA64(n, ctx)
-        if rd != rs: arm64.emitFmov(ctx.buf.data, rd, rs, single)
+        if rd != rs:
+          if vector: arm64.emitVMov(ctx.buf.data, rd, rs)
+          else: arm64.emitFmov(ctx.buf.data, rd, rs, single)
       else:
         arm64.emitFmovFromGpr(ctx.buf.data, rd, parseGprA64(n, ctx), single)
     else:

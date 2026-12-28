@@ -1116,6 +1116,11 @@ proc callSummary(c: var Context; call: Cursor; summary: var FunctionSummary): bo
   when defined(cseSummaryStats): inc gCallsSeen
   result = resolveCallee(c.resolver, symId(callee), summary)
 
+func paramGraphMayWrite(s: FunctionSummary; idx: int): bool {.inline.} =
+  ## Like `paramMayWrite`, for loads through pointers the argument holds too:
+  ## a `(constref)` object is never written, what it points to can be.
+  idx < 0 or idx >= s.params.len or s.params[idx].writes or s.params[idx].slotWritten
+
 proc invalidateForCall(c: var Context; call: Cursor) =
   ## A cached entry is a `loadsAPointer` address chain whose value depends on
   ## pointers held in memory reachable from the chain's symbols. A callee can
@@ -1167,7 +1172,7 @@ proc invalidateForCall(c: var Context; call: Cursor) =
       if s != SymId(0) and argIndex < summary.params.len and
          summary.params[argIndex].escapes:
         markAddrTaken(c, s)
-      if paramMayWrite(summary, argIndex):
+      if paramGraphMayWrite(summary, argIndex):
         let cls = if argIndex < summary.params.len: summary.params[argIndex].cls
                   else: uint32(argIndex)  # varargs actual: its own synthetic class
         writtenClasses.incl cls
@@ -1255,7 +1260,7 @@ proc callWouldClobber(c: var Context; call, expr: Cursor): bool =
       let s = rootOf(ca)
       argSyms.add s
       argPaths.add pathOfLvalue(ca)
-      if paramMayWrite(summary, argIndex):
+      if paramGraphMayWrite(summary, argIndex):
         let cls = if argIndex < summary.params.len: summary.params[argIndex].cls
                   else: uint32(argIndex)
         writtenClasses.incl cls

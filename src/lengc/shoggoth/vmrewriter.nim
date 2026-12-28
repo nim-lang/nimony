@@ -100,7 +100,7 @@ func subtreeEqual*(a, b: Cursor): bool =
       rem -= w
     return true
   else:
-    return a.load == b.load
+    return sameAtom(a, b)
 
 # ---- pattern representation -----------------------------------------------
 #
@@ -1000,6 +1000,17 @@ when isMainModule:
     var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 32) y.0.M y.0.M)))")
     discard runRewrites(e, buf)
     check buf, "(stmts (asgn x.0.M 0))"
+
+  block sub_same_wide_literal:
+    var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 64) 268435457 268435457)))")
+    discard runRewrites(e, buf)
+    check buf, "(stmts (asgn x.0.M 0))"
+
+  block sub_wide_literals_differ:
+    # 2^28 + 1 and 2^56 + 1 take several tokens, the first of which is that of `1`.
+    var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 64) 268435457 1)) (asgn y.0.M (sub (i 64) 1 72057594037927937)))")
+    discard runRewrites(e, buf)
+    check buf, "(stmts (asgn x.0.M (sub (i 64) 268435457 1)) (asgn y.0.M (sub (i 64) 1 72057594037927937)))"
 
   block sub_same_float_blocked:
     # x - x is not 0.0 under IEEE (NaN/Inf), and the `0` template would be
