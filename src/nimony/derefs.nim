@@ -82,6 +82,8 @@ type
     firstParam: SymId
     resultSym: SymId
     dangerousLocations: Table[SymId, NifLineInfo]
+    readonlyViews: HashSet[SymId] ## the `dangerousLocations` that hold the
+                                  ## result of a `.readonlyView` call
     raisesType: Cursor  # nil unless the routine is `.raises`
     tries: seq[TryFrame] # the `try` bodies being translated, innermost last
     armRaises: seq[seq[RaisedType]] # what a bare `raise` re-raises in each
@@ -404,9 +406,11 @@ proc callReturnsLocation(c: var Context; call: Cursor): bool =
     else:
       result = isViewType(t)
 
-proc skipToRoot(c: var Context; n: Cursor): Cursor =
+proc skipToRoot(c: var Context; n: Cursor; throughView: var bool): Cursor =
   ## The location a path is rooted in. A call that returns a temporary is the
-  ## root itself: what is written through it is lost (#3161).
+  ## root itself: what is written through it is lost (#3161). `throughView` is
+  ## set when the path leaves the root's own storage through a view: `b.data[0]`
+  ## does, `b.data` and `b.len` do not.
   var n = n
   while true:
     case n.exprKind
@@ -436,10 +440,16 @@ proc skipToRoot(c: var Context; n: Cursor): Cursor =
       if getType(c.typeCache, n, {SkipAliases}).typeKind != LentT and
           getType(c.typeCache, arg, {SkipAliases}).typeKind in {PtrT, RefT, PointerT}:
         break
+      if isViewType(skipModifier(getType(c.typeCache, arg))):
+        throughView = true
       n = arg
     else:
       break
   result = n
+
+proc skipToRoot(c: var Context; n: Cursor): Cursor =
+  var throughView = false
+  result = skipToRoot(c, n, throughView)
 
 proc mutatesThroughPointer(c: var Context; n: Cursor): bool =
   ## Is the location `n` reached through a `ref`/`ptr` dereference? A `var`
@@ -579,6 +589,43 @@ proc checkTupleConstrBorrowing(c: var Context; n: Cursor): LvalueStatus =
     if isKv:
       n = kvStart; skip n
 
+proc isPlainView(t: Cursor): bool {.inline.} =
+  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
+  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
+
+type
+  ViewOrigin = enum
+    WritableView
+    ImmutableView   ## made from a location that is immutable here
+    ReadonlyView    ## made by a `.readonlyView` call
+
+proc viewOrigin(c: var Context; n: Cursor): ViewOrigin =
+  ## What the views in the value `n` allow. A constructor stores the views it
+  ## is given, so it is as restricted as the most restricted of them (#3591).
+  result = WritableView
+  # the walk sees through conversions, field accesses and a template's
+  # `(expr ...)`, as a write does (#3576)
+  let root = skipToRoot(c, n)
+  if root.isSymbol:
+    if c.r.readonlyViews.contains(root.symId):
+      result = ReadonlyView
+    elif c.r.dangerousLocations.hasKey(root.symId) or
+        (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)):
+      result = ImmutableView
+  elif root.exprKind in CallKinds:
+    if callIsReadonlyView(c, root): result = ReadonlyView
+  elif root.exprKind in {OconstrX, TupconstrX, AconstrX}:
+    var elem = sub(root)
+    skip elem # the type
+    while elem.hasMore:
+      var value = elem
+      if value.substructureKind == KvU:
+        value = sub(value)
+        skip value # the field name
+      if isPlainView(getType(c.typeCache, value)):
+        result = max(result, viewOrigin(c, value))
+      skip elem
+
 proc varViewFromReadonly(c: var Context; n: Cursor): bool =
   ## A `var openArray` result is the view itself, so `validBorrowsFrom` does
   ## not see it; it must still not be made from a `.readonlyView` call, or
@@ -634,14 +681,17 @@ proc trYield(c: var Context; n: var Cursor) =
     else:
       tr c, n, WantForwarding # c.r.returnExpects
 
-proc isPlainView(t: Cursor): bool {.inline.} =
-  ## A view type such as `openArray[T]`, not a `var`/`out`/`lent` binding.
-  result = not cursorIsNil(t) and t.typeKind notin {MutT, OutT, LentT} and isViewType(t)
-
-proc mightBeDangerous(c: var Context; n: Cursor) =
-  let root = rootOf(n)
-  if root != NoSymId:
-    if c.r.dangerousLocations.hasKey(root):
+proc mightBeDangerous(c: var Context; n: Cursor; passedToVar: bool) =
+  var throughView = false
+  let rootLoc = skipToRoot(c, n, throughView)
+  if rootLoc.isSymbol:
+    let root = rootLoc.symId
+    if c.r.dangerousLocations.hasKey(root) and
+        # A view variable is only read-only behind its views. Its own storage,
+        # `box.n` or the view `box.data` itself, can be replaced; a `var`
+        # parameter of a type that holds a view can be written through (#3591).
+        (throughView or not isPlainView(getType(c.typeCache, rootLoc)) or
+         (passedToVar and isViewType(skipModifier(getType(c.typeCache, n))))):
       buildLocalErr c.dest, n.info, "cannot mutate " & asNimCode(n) &
           "; binding created here: " & infoToStr(c.r.dangerousLocations.getOrQuit(root))
 
@@ -660,15 +710,12 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
       skip n
     elif n.stmtKind == AsgnS:
       n.into:
-        # assigning a whole view variable rebinds it, it does not write
-        # through it (#3295):
-        if not (n.isSymbol and isPlainView(getType(c.typeCache, n))):
-          mightBeDangerous(c, n)
+        mightBeDangerous(c, n, passedToVar = false)
         recurse()
     elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
       n.into:
         skip n # the type
-        mightBeDangerous(c, n)
+        mightBeDangerous(c, n, passedToVar = false)
         recurse()
     elif n.exprKind in CallKinds:
       n.into:
@@ -682,7 +729,7 @@ proc checkForDangerousLocations(c: var Context; n: var Cursor) =
           let param = takeLocal(fnType, SkipFinalParRi)
           let pk = param.typ.typeKind
           if pk in {MutT, OutT, LentT}:
-            mightBeDangerous(c, n)
+            mightBeDangerous(c, n, passedToVar = pk != LentT)
           elif pk == VarargsT:
             # do not advance formal parameter:
             fnType = previousFormalParam
@@ -1355,16 +1402,24 @@ proc readonlyViewBinding(c: var Context; le, ri: Cursor; expected: Cursor) =
   ## `.readonlyView` call or another such variable, must not be written
   ## through (#3295). The property sticks to the variable: every write through
   ## it is rejected at the end of the routine, wherever it is.
-  if isPlainView(expected):
-    if le.kind == SymbolDef or le.isSymbol:
-      # the walk sees through conversions, field accesses and a template's
-      # `(expr ...)`, as a write does (#3576)
-      let root = skipToRoot(c, ri)
-      if (root.exprKind in CallKinds and callIsReadonlyView(c, root)) or
-          (root.isSymbol and (c.r.dangerousLocations.hasKey(root.symId) or
-            (isViewType(getType(c.typeCache, root)) and borrowsFromReadonly(c, root)))):
-        if not c.r.dangerousLocations.hasKey(le.symId):
-          c.r.dangerousLocations[le.symId] = ri.info
+  let isAsgn = le.kind != SymbolDef
+  if isPlainView(expected) or
+      (isAsgn and not cursorIsNil(expected) and isViewType(skipModifier(expected))):
+    # `box.data = view` restricts `box`: the property is not tracked per field
+    let dest = if isAsgn: skipToRoot(c, le) else: le
+    if dest.kind == SymbolDef or dest.isSymbol:
+      let origin = viewOrigin(c, ri)
+      # A `var` parameter hands the view to the caller, who does not see the
+      # restriction: the store itself is rejected then, but only for a
+      # `.readonlyView` result.
+      let minOrigin =
+        if isAsgn and not isPlainView(getType(c.typeCache, dest)): ReadonlyView
+        else: ImmutableView
+      if origin >= minOrigin:
+        if not c.r.dangerousLocations.hasKey(dest.symId):
+          c.r.dangerousLocations[dest.symId] = ri.info
+        if origin == ReadonlyView:
+          c.r.readonlyViews.incl dest.symId
 
 proc trAsgnRhs(c: var Context; le: Cursor; ri: var Cursor; e: Expects;
                expected: Cursor = default(Cursor)) =

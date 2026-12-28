@@ -2904,6 +2904,21 @@ A view built on top of such a view is no more writable than it is:
 returned as one. Code that fills a `string` in place takes a `var string` and
 writes through the string's own operations.
 
+The property also survives being stored in an object, a tuple or an array. It is
+tracked per variable, not per field: once a variable holds one read-only view,
+no view in it can be written through and it cannot be passed to a `var`
+parameter. Its other fields stay writable:
+
+  ```nim
+  type Box = object
+    data: openArray[char]
+    n: int
+
+  var box = Box(data: b.toOpenArray())
+  box.n = 5                    # fine
+  box.data[0] = 'X'            # Error: cannot mutate box.data
+  ```
+
 `readonlyView` and `establishesBorrow` are independent: one says how the result
 may be used, the other what it keeps aliasing.
 
