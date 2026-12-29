@@ -16,7 +16,7 @@
 
 import std / [assertions]
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
+import intrinsics  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
                     mirrors, temps, typenav, regbind]

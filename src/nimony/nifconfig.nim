@@ -156,7 +156,7 @@ type
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
     targetCPU*: TSystemCPU
-    cpuExtensions*: set[CpuExtensionKind] ## `--cpuExtension:NAME` (repeatable):
+    cpuExtensions*: set[CpuExtension] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
                                 ## model (`zbb`, `zfa` on RV32; the x86
                                 ## primitives on amd64, preset members
@@ -166,7 +166,7 @@ type
                                 ## to `-d:NAME` for the front end (deps
                                 ## forwards them to arkham as
                                 ## `--cpuExtension:NAME`). Empty means baseline.
-    cpuPresets*: set[CpuPresetKind] ## preset kinds the user named via
+    cpuPresets*: set[CpuPreset] ## preset kinds the user named via
                                     ## `--cpuPreset:` (expanded into
                                     ## `cpuExtensions` at parse); kept so
                                     ## compileProgram can refuse a preset the

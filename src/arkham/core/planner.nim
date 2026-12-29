@@ -90,7 +90,6 @@ let copyInheritDisabled = existsEnv("ARKHAM_NO_COPYINHERIT")
 let donateDisabled = existsEnv("ARKHAM_NO_DONATE")
   ## measurement toggle: `ARKHAM_NO_DONATE=1` disables last-use register donation
   ## (`planDonations`).
-import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
 import "../../lib" / intrinsics
 import abi

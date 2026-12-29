@@ -28,7 +28,7 @@
 ## visible instead of being silently re-derived differently in six places.)
 
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
+import intrinsics  # `TargetArch`, for `md.arch` comparisons
 import asmslots, machinedesc, programs
 
 type

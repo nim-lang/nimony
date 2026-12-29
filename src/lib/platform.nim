@@ -233,33 +233,33 @@ type
 type
   Endianness* = enum
     littleEndian, bigEndian
-  CpuExtensionKind* = enum
+  CpuExtension* = enum
     # Grouped by CPU (riscv, x86, arm), alphabetical by spelling within a group.
-    cekNone,
+    ceNone,
 
-    cekV = "v", cekZaamo = "zaamo", cekZabha = "zabha",
-    cekZacas = "zacas", cekZalrsc = "zalrsc", cekZawrs = "zawrs",
-    cekZba = "zba", cekZbb = "zbb", cekZbc = "zbc", cekZbkb = "zbkb",
-    cekZbkc = "zbkc", cekZbkx = "zbkx", cekZbs = "zbs", cekZfa = "zfa",
-    cekZfbfmin = "zfbfmin", cekZfh = "zfh", cekZfhmin = "zfhmin",
-    cekZicbom = "zicbom", cekZicboz = "zicboz", cekZicond = "zicond"
+    ceV = "v", ceZaamo = "zaamo", ceZabha = "zabha",
+    ceZacas = "zacas", ceZalrsc = "zalrsc", ceZawrs = "zawrs",
+    ceZba = "zba", ceZbb = "zbb", ceZbc = "zbc", ceZbkb = "zbkb",
+    ceZbkc = "zbkc", ceZbkx = "zbkx", ceZbs = "zbs", ceZfa = "zfa",
+    ceZfbfmin = "zfbfmin", ceZfh = "zfh", ceZfhmin = "zfhmin",
+    ceZicbom = "zicbom", ceZicboz = "zicboz", ceZicond = "zicond"
 
-    cekAdx = "adx", cekAes = "aes", cekAvx = "avx", cekAvx2 = "avx2",
-    cekAvx512bw = "avx512bw", cekAvx512cd = "avx512cd",
-    cekAvx512dq = "avx512dq", cekAvx512f = "avx512f",
-    cekAvx512vl = "avx512vl", cekBmi = "bmi", cekBmi2 = "bmi2",
-    cekCx16 = "cx16", cekF16c = "f16c", cekFma = "fma", cekGfni = "gfni",
-    cekLzcnt = "lzcnt", cekMovbe = "movbe", cekPclmulqdq = "pclmulqdq",
-    cekPopcnt = "popcnt", cekRdrand = "rdrand", cekRdseed = "rdseed",
-    cekSahf = "sahf", cekSha = "sha", cekSse3 = "sse3",
-    cekSse41 = "sse4.1", cekSse42 = "sse4.2", cekSsse3 = "ssse3",
-    cekVaes = "vaes", cekVpclmulqdq = "vpclmulqdq", cekXsave = "xsave"
+    ceAdx = "adx", ceAes = "aes", ceAvx = "avx", ceAvx2 = "avx2",
+    ceAvx512bw = "avx512bw", ceAvx512cd = "avx512cd",
+    ceAvx512dq = "avx512dq", ceAvx512f = "avx512f",
+    ceAvx512vl = "avx512vl", ceBmi = "bmi", ceBmi2 = "bmi2",
+    ceCx16 = "cx16", ceF16c = "f16c", ceFma = "fma", ceGfni = "gfni",
+    ceLzcnt = "lzcnt", ceMovbe = "movbe", cePclmulqdq = "pclmulqdq",
+    cePopcnt = "popcnt", ceRdrand = "rdrand", ceRdseed = "rdseed",
+    ceSahf = "sahf", ceSha = "sha", ceSse3 = "sse3",
+    ceSse41 = "sse4.1", ceSse42 = "sse4.2", ceSsse3 = "ssse3",
+    ceVaes = "vaes", ceVpclmulqdq = "vpclmulqdq", ceXsave = "xsave"
 
-    cekBf16 = "bf16", cekCrc = "crc", cekDotprod = "dotprod",
-    cekFhm = "fhm", cekFp16 = "fp16", cekI8mm = "i8mm", cekLse = "lse",
-    cekPmull = "pmull", cekSha1 = "sha1", cekSha2 = "sha2",
-    cekSve = "sve", cekSve2 = "sve2"
-      ## `cekNone` is the not-found sentinel `cpuExtensionKind` answers for
+    ceBf16 = "bf16", ceCrc = "crc", ceDotprod = "dotprod",
+    ceFhm = "fhm", ceFp16 = "fp16", ceI8mm = "i8mm", ceLse = "lse",
+    cePmull = "pmull", ceSha1 = "sha1", ceSha2 = "sha2",
+    ceSve = "sve", ceSve2 = "sve2"
+      ## `ceNone` is the not-found sentinel `cpuExtensionKind` answers for
       ## an unknown name, never a member of any CPU's `extensions` set (the
       ## `cpuNone` shape): a miss stays distinguishable from every real
       ## extension. Each member carries its `--cpuExtension:` spelling,
@@ -268,31 +268,31 @@ type
       ## it is stated on the CPU's own row (`TInfoCPU.extensions`); which
       ## machine capabilities it buys is arkham's own table (`Capability`
       ## in arkham/core/machinedesc.nim) and is NOT implied here.
-  CpuPresetKind* = enum
+  CpuPreset* = enum
     # Grouped by CPU (riscv, x86), alphabetical by spelling within a group.
-    cpkNone,
+    cpNone,
 
-    cpkRva20u64 = "rva20u64", cpkRva22u64 = "rva22u64",
-    cpkRva23u64 = "rva23u64"
+    cpRva20u64 = "rva20u64", cpRva22u64 = "rva22u64",
+    cpRva23u64 = "rva23u64"
 
-    cpkX86_64v2 = "x86-64-v2", cpkX86_64v3 = "x86-64-v3",
-    cpkX86_64v4 = "x86-64-v4"
-      ## `cpkNone` is the not-found sentinel `cpuPresetKind` answers for an
+    cpX86_64v2 = "x86-64-v2", cpX86_64v3 = "x86-64-v3",
+    cpX86_64v4 = "x86-64-v4"
+      ## `cpNone` is the not-found sentinel `cpuPresetKind` answers for an
       ## unknown name. Presets are kinds too: named bundles (psABI levels)
       ## expanded into member kinds at parse time; naming one never puts
-      ## the preset kind itself into `set[CpuExtensionKind]`.
+      ## the preset kind itself into `set[CpuExtension]`.
   TInfoCPU* = tuple[name: string, intSize: int, endian: Endianness,
-                    floatSize, bit: int, extensions: set[CpuExtensionKind],
-                    presets: set[CpuPresetKind]]
+                    floatSize, bit: int, extensions: set[CpuExtension],
+                    presets: set[CpuPreset]]
 
 const
   EndianToStr*: array[Endianness, string] = ["littleEndian", "bigEndian"]
   CPU*: array[succ(low(TSystemCPU))..high(TSystemCPU), TInfoCPU] = [
     (name: "i386", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32,
-     extensions: {cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
-                  cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt,
-                  cekMovbe, cekXsave, cekAes, cekPclmulqdq, cekRdrand,
-                  cekRdseed, cekSha, cekAdx, cekGfni, cekVaes, cekVpclmulqdq},
+     extensions: {ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42,
+                  ceAvx, ceAvx2, ceBmi, ceBmi2, ceF16c, ceFma, ceLzcnt,
+                  ceMovbe, ceXsave, ceAes, cePclmulqdq, ceRdrand,
+                  ceRdseed, ceSha, ceAdx, ceGfni, ceVaes, ceVpclmulqdq},
      presets: {}),
     (name: "m68k", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "alpha", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
@@ -303,7 +303,7 @@ const
     (name: "vm", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "hppa", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "ia64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
-    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42, cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt, cekMovbe, cekXsave, cekAvx512f, cekAvx512bw, cekAvx512cd, cekAvx512dq, cekAvx512vl, cekAes, cekPclmulqdq, cekRdrand, cekRdseed, cekSha, cekAdx, cekGfni, cekVaes, cekVpclmulqdq}, presets: {cpkX86_64v2, cpkX86_64v3, cpkX86_64v4}), # a.k.a. x86_64, covers both amd and intel
+    (name: "amd64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {ceCx16, ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42, ceAvx, ceAvx2, ceBmi, ceBmi2, ceF16c, ceFma, ceLzcnt, ceMovbe, ceXsave, ceAvx512f, ceAvx512bw, ceAvx512cd, ceAvx512dq, ceAvx512vl, ceAes, cePclmulqdq, ceRdrand, ceRdseed, ceSha, ceAdx, ceGfni, ceVaes, ceVpclmulqdq}, presets: {cpX86_64v2, cpX86_64v3, cpX86_64v4}), # a.k.a. x86_64, covers both amd and intel
     (name: "mips", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "mipsel", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     # `arm32`, not `arm`: alongside `arm64` the bare word never says which it is,
@@ -311,7 +311,7 @@ const
     # --os:none` is the bare-metal Cortex-M target). `defined(arm)` still holds —
     # see `isDefined`'s alias table — and `--cpu:arm` is still accepted.
     (name: "arm32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
-    (name: "arm64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekCrc, cekDotprod, cekFp16, cekBf16, cekSve, cekSve2, cekLse, cekI8mm, cekFhm, cekAes, cekSha1, cekSha2, cekPmull}, presets: {}),
+    (name: "arm64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {ceCrc, ceDotprod, ceFp16, ceBf16, ceSve, ceSve2, ceLse, ceI8mm, ceFhm, ceAes, ceSha1, ceSha2, cePmull}, presets: {}),
     (name: "js", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "nimvm", intSize: 32, endian: bigEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
       # xxx this seems buggy; on a 64bit machine, sizeof(int) is 64 in nimvm.
@@ -320,8 +320,8 @@ const
     (name: "sparc64", intSize: 64, endian: bigEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "mips64", intSize: 64, endian: bigEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
     (name: "mips64el", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
-    (name: "riscv32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {cekZbb, cekZfa, cekZba, cekZbs, cekZbc, cekZbkb, cekZbkc, cekZbkx, cekZicond, cekZfh, cekZfhmin, cekZfbfmin, cekZawrs, cekZabha, cekZacas, cekZaamo, cekZalrsc, cekZicbom, cekZicboz, cekV}, presets: {}),
-    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {cekZbb, cekZfa, cekZba, cekZbs, cekZbc, cekZbkb, cekZbkc, cekZbkx, cekZicond, cekZfh, cekZfhmin, cekZfbfmin, cekZawrs, cekZabha, cekZacas, cekZaamo, cekZalrsc, cekZicbom, cekZicboz, cekV}, presets: {cpkRva20u64, cpkRva22u64, cpkRva23u64}),
+    (name: "riscv32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {ceZbb, ceZfa, ceZba, ceZbs, ceZbc, ceZbkb, ceZbkc, ceZbkx, ceZicond, ceZfh, ceZfhmin, ceZfbfmin, ceZawrs, ceZabha, ceZacas, ceZaamo, ceZalrsc, ceZicbom, ceZicboz, ceV}, presets: {}),
+    (name: "riscv64", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {ceZbb, ceZfa, ceZba, ceZbs, ceZbc, ceZbkb, ceZbkc, ceZbkx, ceZicond, ceZfh, ceZfhmin, ceZfbfmin, ceZawrs, ceZabha, ceZacas, ceZaamo, ceZalrsc, ceZicbom, ceZicboz, ceV}, presets: {cpRva20u64, cpRva22u64, cpRva23u64}),
     (name: "esp", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "wasm32", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32, extensions: {}, presets: {}),
     (name: "e2k", intSize: 64, endian: littleEndian, floatSize: 64, bit: 64, extensions: {}, presets: {}),
@@ -330,55 +330,55 @@ const
 ## What each preset kind expands to, by kind index: naming a preset
 ## enables every member kind. Which CPU may enable a preset is stated
 ## on the CPU's own row (`TInfoCPU.presets`); presets define nothing.
-const CpuPresets*: array[succ(low(CpuPresetKind))..high(CpuPresetKind), set[CpuExtensionKind]] = [
+const CpuPresets*: array[succ(low(CpuPreset))..high(CpuPreset), set[CpuExtension]] = [
   {},
-  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin},
-  {cekZba, cekZbb, cekZbs, cekZicbom, cekZicboz, cekZfhmin, cekV, cekZicond,
-   cekZfa, cekZawrs},
-  {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42},
-  {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
-             cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt,
-             cekMovbe, cekXsave},
-  {cekCx16, cekSahf, cekPopcnt, cekSse3, cekSsse3, cekSse41, cekSse42,
-             cekAvx, cekAvx2, cekBmi, cekBmi2, cekF16c, cekFma, cekLzcnt,
-             cekMovbe, cekXsave, cekAvx512f, cekAvx512bw, cekAvx512cd,
-             cekAvx512dq, cekAvx512vl}]
+  {ceZba, ceZbb, ceZbs, ceZicbom, ceZicboz, ceZfhmin},
+  {ceZba, ceZbb, ceZbs, ceZicbom, ceZicboz, ceZfhmin, ceV, ceZicond,
+   ceZfa, ceZawrs},
+  {ceCx16, ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42},
+  {ceCx16, ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42,
+             ceAvx, ceAvx2, ceBmi, ceBmi2, ceF16c, ceFma, ceLzcnt,
+             ceMovbe, ceXsave},
+  {ceCx16, ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42,
+             ceAvx, ceAvx2, ceBmi, ceBmi2, ceF16c, ceFma, ceLzcnt,
+             ceMovbe, ceXsave, ceAvx512f, ceAvx512bw, ceAvx512cd,
+             ceAvx512dq, ceAvx512vl}]
 
-func cpuExtensionKind*(name: string): CpuExtensionKind =
-  ## The kind `name` names, or `cekNone` when it names none. The `findCPU`
+func cpuExtensionKind*(name: string): CpuExtension =
+  ## The kind `name` names, or `ceNone` when it names none. The `findCPU`
   ## question without the out-parameter: the kind IS the identity (callers
-  ## thread `set[CpuExtensionKind]`), and the row is
+  ## thread `set[CpuExtension]`), and the row is
   ## `CpuExtensions[kind]` for whoever needs the data.
-  for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+  for kind in succ(low(CpuExtension))..high(CpuExtension):
     if cmpIgnoreStyle(name, $kind) == 0:
       return kind
-  result = cekNone
+  result = ceNone
 
-func cpuExtensionDefine*(kind: CpuExtensionKind): string =
+func cpuExtensionDefine*(kind: CpuExtension): string =
   ## The `-d:` define name for a primitive kind: its spelling with dots
   ## turned to underscores (`sse4.1` -> `sse4_1`), GCC-macro style.
   result = $kind
   for i in 0 ..< result.len:
     if result[i] == '.': result[i] = '_'
 
-func cpuPresetKind*(name: string): CpuPresetKind =
-  ## The preset kind `name` names, or `cpkNone` when it names none.
-  for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+func cpuPresetKind*(name: string): CpuPreset =
+  ## The preset kind `name` names, or `cpNone` when it names none.
+  for kind in succ(low(CpuPreset))..high(CpuPreset):
     if cmpIgnoreStyle(name, $kind) == 0:
       return kind
-  result = cpkNone
+  result = cpNone
 
 func cpuExtensionNames*(): string =
   ## Every user-spellable extension name, comma-joined for error messages.
   result = ""
-  for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+  for kind in succ(low(CpuExtension))..high(CpuExtension):
     if result.len > 0: result.add ", "
     result.add $kind
 
 func cpuPresetNames*(): string =
   ## Every user-spellable preset name, comma-joined for error messages.
   result = ""
-  for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+  for kind in succ(low(CpuPreset))..high(CpuPreset):
     if result.len > 0: result.add ", "
     result.add $kind
 

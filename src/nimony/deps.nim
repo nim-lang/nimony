@@ -1471,7 +1471,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # Target CPU extensions: projected to `-d:` defines by the driver
         # (compileProgram), and forwarded here so arkham's machine model
         # gains the same capabilities the front end gated on.
-        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+        for kind in succ(low(CpuExtension))..high(CpuExtension):
           if c.config.isDefined(cpuExtensionDefine(kind)):
             b.addStrLit "--cpuExtension:" & $kind
         # The board, when one was given. A bare-metal image has no OS to ask how
@@ -1522,8 +1522,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
           var vecFlag = "--vectorize"
           if cpuName == "amd64":
             vecFlag = "--vectorize:sse"
-            if cekAvx2 in c.config.cpuExtensions and
-               cekFma in c.config.cpuExtensions:
+            if ceAvx2 in c.config.cpuExtensions and
+               ceFma in c.config.cpuExtensions:
               vecFlag = "--vectorize:avx2"
           b.addStrLit vecFlag
         if cpuName == "avr":
@@ -1607,11 +1607,11 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
       # The psABI level is derived, never stored: the highest preset whose
       # member kinds are all in the extension set (named as a preset or
       # spelled out primitively - either way the set is the truth).
-      if CpuPresets[cpkX86_64v4] <= c.config.cpuExtensions:
+      if CpuPresets[cpX86_64v4] <= c.config.cpuExtensions:
         ccArgs.add "-march=x86-64-v4"
-      elif CpuPresets[cpkX86_64v3] <= c.config.cpuExtensions:
+      elif CpuPresets[cpX86_64v3] <= c.config.cpuExtensions:
         ccArgs.add "-march=x86-64-v3"
-      elif CpuPresets[cpkX86_64v2] <= c.config.cpuExtensions:
+      elif CpuPresets[cpX86_64v2] <= c.config.cpuExtensions:
         ccArgs.add "-march=x86-64-v2"
       if c.config.targetCPU in {cpuAmd64, cpuI386}:
         for kind in c.config.cpuExtensions:
@@ -1620,7 +1620,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         var march = if c.config.targetCPU == cpuRiscV32: "-march=rv32imafdc"
                     else: "-march=rv64imafdc"
         var anyRiscvExt = false
-        for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+        for kind in succ(low(CpuExtension))..high(CpuExtension):
           if kind in c.config.cpuExtensions and
              kind in CPU[c.config.targetCPU].extensions:
             march.add "_" & $kind
@@ -2418,11 +2418,11 @@ proc addBackendKey(b: var Builder; c: DepContext; passC, passL: string) =
     b.withTree "opt":
       b.addStrLit $c.config.optLevel
     b.withTree "cpuextensions":
-      for kind in succ(low(CpuExtensionKind))..high(CpuExtensionKind):
+      for kind in succ(low(CpuExtension))..high(CpuExtension):
         if kind in c.config.cpuExtensions:
           b.addStrLit $kind
     b.withTree "cpupresets":
-      for kind in succ(low(CpuPresetKind))..high(CpuPresetKind):
+      for kind in succ(low(CpuPreset))..high(CpuPreset):
         if kind in c.config.cpuPresets:
           b.addStrLit $kind
     b.withTree "cc":

@@ -163,7 +163,7 @@ proc archOf(os, cpu: string): string =
          QuitFailure)
 
 proc run(input, output, arch: string; board: layout.Layout; crt: bool;
-         facts: seq[string]; strict: bool; extensions: set[CpuExtensionKind]) =
+         facts: seq[string]; strict: bool; extensions: set[CpuExtension]) =
   # One shared tag pool across the main module and any foreign modules the
   # program model loads on demand, so tag ordinals (hence stmtKind/typeKind
   # decoding) line up across modules.
@@ -191,7 +191,7 @@ proc main() =
   var board = Layout()
   var crt = false
   var strict = false
-  var extensions: set[CpuExtensionKind] = {}
+  var extensions: set[CpuExtension] = {}
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -206,8 +206,8 @@ proc main() =
       of "cpuextension":
         let kind = cpuExtensionKind(val.normalize)
         case kind
-        of cekNone:
-          if cpuPresetKind(val.normalize) != cpkNone:
+        of ceNone:
+          if cpuPresetKind(val.normalize) != cpNone:
             quit("arkham: unknown --cpuExtension:" & val &
                  " (did you mean --cpuPreset:" & val & "?)", QuitFailure)
           quit("arkham: unknown --cpuExtension:" & val &
@@ -215,7 +215,7 @@ proc main() =
         else: extensions.incl kind
       of "cpupreset":
         let presetKind = cpuPresetKind(val.normalize)
-        if presetKind == cpkNone:
+        if presetKind == cpNone:
           quit("arkham: unknown --cpuPreset:" & val &
                " (supported: " & cpuPresetNames() & ")", QuitFailure)
         for member in CpuPresets[presetKind]:

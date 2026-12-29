@@ -24,8 +24,8 @@
 import std / assertions
 import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
-import "../../lib/platform"  # `CpuExtensionKind`, for `MachineDesc.extensions`
-import "../../lib/intrinsics"  # `IntrinsicRow`, for `missingExts`
+import platform  # `CpuExtension`, for `MachineDesc.extensions`
+import intrinsics  # `TargetArch`, for `arch`
 
 const MaxStraightLineCopy* = 128
   ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
@@ -112,7 +112,7 @@ type
     BitScanOps        ## the assembler has `clz`/`rbit`/`rev`. Arm does; RV32I does
                       ## NOT at baseline — counting and reversing bits is the
                       ## Zbb extension there, and `rv32Machine` incls this cap
-                      ## when the caller asserts `cekZbb`. Asked by the
+                      ## when the caller asserts `ceZbb`. Asked by the
                       ## `{.assembler.}` intrinsic lowering,
                       ## which is the one place they are written down, so a target
                       ## without them refuses the intrinsic BY NAME rather than
@@ -331,10 +331,10 @@ type
                                      ## `stressed` leaves this field alone.
     abiFloatCalleeSaved*: seq[FReg]  ## the float twin of `abiCalleeSaved`.
     caps*: set[TargetFeature]        ## what this target's vocabulary offers
-    extensions*: set[CpuExtensionKind]  ## `--cpuExtension:` kinds asserted for THIS
+    extensions*: set[CpuExtension]  ## `--cpuExtension:` kinds asserted for THIS
                       ## invocation. Invocation data, not a machine fact -
                       ## that is what `caps` is for - so extension-derived
-                      ## checks ask `cekZbb in md.extensions` directly.
+                      ## checks ask `ceZbb in md.extensions` directly.
                       ## Empty on every const machine model.
     frameStyle*: FrameStyle          ## the prologue/epilogue shape
     immStyle*: ImmStyle              ## which constants are ALU immediates here
