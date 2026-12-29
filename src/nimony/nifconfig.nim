@@ -459,9 +459,9 @@ func isDefined*(config: NifConfig; symbol: string): bool =
   if config.defineValue(symbol, ignored):
     # `-d:key=value` defines `key`, so compare the name half, not the whole entry
     result = true
-  elif cmpIgnoreStyle(symbol, platform.CpuInfos[config.targetCPU].name) == 0:
+  elif cmpIgnoreStyle(symbol, $config.targetCPU) == 0:
     result = true
-  elif cmpIgnoreStyle(symbol, platform.OsInfos[config.targetOS].name) == 0:
+  elif cmpIgnoreStyle(symbol, $config.targetOS) == 0:
     result = true
   elif cmpIgnoreStyle(symbol, config.ccKey) == 0:
     result = true
@@ -535,10 +535,10 @@ func isPlatformName*(symbol: string): bool =
   ## by sem but becomes a Leng `(defined "a" ...)`.
   let s = symbol.normalize
   if s in PlatformAliases: return true
-  for os in OsInfos:
-    if s == os.name.normalize: return true
-  for cpu in CpuInfos:
-    if s == cpu.name.normalize: return true
+  for os in low(Os)..high(Os):
+    if s == ($os).normalize: return true
+  for cpu in low(Cpu)..high(Cpu):
+    if s == ($cpu).normalize: return true
   result = false
 
 func platformFacts*(config: NifConfig): seq[string] =
@@ -547,8 +547,8 @@ func platformFacts*(config: NifConfig): seq[string] =
   ## so `(defined "a")` in Leng means what `defined()` means in the frontend.
   result = @[]
   var names = newSeq[string]()
-  for os in OsInfos: names.add os.name.normalize
-  for cpu in CpuInfos: names.add cpu.name.normalize
+  for os in low(Os)..high(Os): names.add ($os).normalize
+  for cpu in low(Cpu)..high(Cpu): names.add ($cpu).normalize
   for a in PlatformAliases: names.add a
   for n in names:
     if n notin result and config.isDefined(n): result.add n

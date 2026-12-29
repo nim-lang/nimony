@@ -527,11 +527,11 @@ proc compileProgram(c: var CmdOptions) =
   for presetKind in uncheckedBorrow(c.config.cpuPresets):
     if presetKind notin CpuInfos[c.config.targetCPU].presets:
       quit "nimony: --cpuPreset:" & $presetKind &
-        " is not defined for target CPU " & CpuInfos[c.config.targetCPU].name
+        " is not defined for target CPU " & $(c.config.targetCPU)
   for kind in uncheckedBorrow(c.config.cpuExtensions):
     if kind notin CpuInfos[c.config.targetCPU].extensions:
       quit "nimony: --cpuExtension:" & $kind &
-        " is not defined for target CPU " & CpuInfos[c.config.targetCPU].name
+        " is not defined for target CPU " & $(c.config.targetCPU)
     c.config.addDefine cpuExtensionDefine(kind)
     c.commandLineArgs.add "--define:" & cpuExtensionDefine(kind)
     # Host compiles (macro plugins) execute on this machine: they may see

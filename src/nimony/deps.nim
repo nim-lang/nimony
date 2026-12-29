@@ -1017,7 +1017,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     b.addStrLit cpuFlag
     # `genMainProc` shapes the entry point per OS: a Windows process receives
     # no argc/argv/envp, so `main` takes none there.
-    b.addStrLit "--os:" & platform.OsInfos[targetOS].name
+    b.addStrLit "--os:" & $targetOS
     if native: b.addStrLit "--native"
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
@@ -1462,8 +1462,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # An `--os:PATH` kernel is none arkham knows either: to it the program
         # is a freestanding ELF whose OS module supplies the entry hooks.
         b.addStrLit "--os:" & (if c.config.osModule.len > 0: "freestanding"
-                               else: platform.OsInfos[c.config.targetOS].name)
-        b.addStrLit "--cpu:" & platform.CpuInfos[c.config.targetCPU].name
+                               else: $c.config.targetOS)
+        b.addStrLit "--cpu:" & $c.config.targetCPU
         # The platform facts `(defined "a" ...)` is folded with: every platform name
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
@@ -1508,7 +1508,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         b.addSymbolDef "optimize"
         b.addStrLit shoggoth
         b.addStrLit "opt"
-        let cpuName = platform.CpuInfos[c.config.targetCPU].name
+        let cpuName = $c.config.targetCPU
         # what the passes may assume about addressing (`Target.scaledIndex`)
         b.addStrLit "--cpu:" & cpuName
         b.addStrLit "--bits:" & $platform.CpuInfos[c.config.targetCPU].intSize
@@ -2399,9 +2399,9 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
     b.withTree "bits":
       b.addIntLit config.bits
     b.withTree "cpu":
-      b.addStrLit platform.CpuInfos[config.targetCPU].name
+      b.addStrLit $config.targetCPU
     b.withTree "os":
-      b.addStrLit platform.OsInfos[config.targetOS].name
+      b.addStrLit $config.targetOS
       if config.osModule.len > 0: b.addStrLit config.osModule
     b.withTree "app":
       b.addStrLit $config.appType

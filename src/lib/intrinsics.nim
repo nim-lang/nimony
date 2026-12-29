@@ -760,6 +760,7 @@ const
 
     # ── AArch64 ────────────────────────────────────────────────────────────
     # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`.
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,

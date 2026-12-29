@@ -517,38 +517,6 @@ template dontCare*: Location =
   ## representation — but `Undef` carries none, so this is a cheap literal.
   Location(kind: Undef)
 
-<<<<<<< HEAD
-||||||| parent of 8fd5935e (platform: TSystemCPU/TSystemOS -> Cpu/Os, tables -> CpuInfos/OsInfos)
-func missingExts*(md: MachineDesc; row: IntrinsicRow): set[CpuExtension] =
-  ## Extensions `row`'s lowering here requires but this invocation did
-  ## not assert. A kind gates only when this machine's CPU row lists
-  ## it (`ceZbb` on RV32's row, so the same row is baseline on A64).
-  (row.exts * CPU[md.cpu].extensions) - md.extensions
-
-func missingExtsError*(op: IntrinsicOp; missing: set[CpuExtension]): string =
-  ## "clz requires --cpuExtension:zbb".
-  var ids = ""
-  for kind in missing:
-    if ids.len > 0: ids.add ","
-    ids.add $kind
-  IntrinsicNames[op] & " requires --cpuExtension:" & ids
-
-=======
-func missingExts*(md: MachineDesc; row: IntrinsicRow): set[CpuExtension] =
-  ## Extensions `row`'s lowering here requires but this invocation did
-  ## not assert. A kind gates only when this machine's CPU row lists
-  ## it (`ceZbb` on RV32's row, so the same row is baseline on A64).
-  (row.exts * CpuInfos[md.cpu].extensions) - md.extensions
-
-func missingExtsError*(op: IntrinsicOp; missing: set[CpuExtension]): string =
-  ## "clz requires --cpuExtension:zbb".
-  var ids = ""
-  for kind in missing:
-    if ids.len > 0: ids.add ","
-    ids.add $kind
-  IntrinsicNames[op] & " requires --cpuExtension:" & ids
-
->>>>>>> 8fd5935e (platform: TSystemCPU/TSystemOS -> Cpu/Os, tables -> CpuInfos/OsInfos)
 proc needsReg*(typ: AsmSlot): Location {.inline.} =
   ## A "must be a GPR, your choice" destination: the callee resolves it to a
   ## concrete `InReg` (reusing a register-resident value in place, or allocating
