@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tyield_in_finally.nim(6, 5) Error: cannot `yield` in a `finally` section of a `.closure` or `.passive` iterator, which also runs when the iterator is closed

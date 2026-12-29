@@ -25,3 +25,10 @@ passive 3
 passive 0
 passive 1
 catchInPassive: caught
+body
+finally word0
+finally word1
+finally word2
+body
+finally word0
+caught true

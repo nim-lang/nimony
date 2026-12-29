@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tbreak_out_of_finally.nim(7, 7) Error: cannot jump out of a `finally` section of a `.closure` or `.passive` iterator, which also runs when the iterator is closed

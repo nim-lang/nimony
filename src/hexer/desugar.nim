@@ -30,8 +30,6 @@ type
       ## Statements to run before the current statement; `trStmt` splices
       ## them in. Nothing lowers this pass's output again, so expansions
       ## use this instead of `(expr …)` and spell control flow as Final IR.
-    inPassiveIter: bool
-      ## inside a `.passive` iterator's body: a `yield` gets a cancel check
     lifter: ref LiftingCtx
       ## only asked whether a type has a `=destroy` (`delayWrapper`)
     delayWrappers: Table[SymId, SymId]
@@ -296,9 +294,6 @@ proc trAsmBody(dest: var TokenBuf; n: var Cursor) =
 proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
   c.typeCache.openScope()
   let decl = n
-  let wasPassiveIter = c.inPassiveIter
-  c.inPassiveIter = decl.stmtKind == IteratorS and
-                    hasPragma(asRoutine(decl).pragmas, PassiveP)
   # xelim's temp names are unique within a routine only: another routine's
   # `x.N` is a different local, so its uses must not become `(aconstr T)`.
   var outerZeroArrays = initTable[SymId, Cursor]()
@@ -327,29 +322,7 @@ proc trProc(c: var Context; dest: var TokenBuf; n: var Cursor) =
     else:
       takeTree dest, n
   swap outerZeroArrays, c.zeroArrays
-  c.inPassiveIter = wasPassiveIter
   c.typeCache.closeScope()
-
-proc emitCancelCheck(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
-  ## After a `.passive` iterator's `yield`: `if iterCancelled(): return`. A
-  ## loop that is left early resumes its iterator this way (`=destroy(Join)`),
-  ## and the `return` destroys what the iterator still holds. `cps` passes the
-  ## frame to `iterCancelled`.
-  let cancelled = pool.symId("`desugarC." & $c.counter)
-  inc c.counter
-  copyIntoKind dest, LetS, info:
-    dest.addSymDef cancelled, info
-    dest.addDotToken() # exported
-    dest.addDotToken() # pragmas
-    dest.addParPair BoolT, info
-    copyIntoKind dest, CallX, info:
-      dest.addSymUse pool.symId("iterCancelled.0." & SystemModuleSuffix), info
-  copyIntoKind dest, IteV, info:
-    dest.addSymUse cancelled, info
-    copyIntoKind dest, StmtsS, info:
-      copyIntoKind dest, RetS, info:
-        dest.addDotToken()
-    dest.addDotToken() # no else
 
 proc addUIntType(buf: var TokenBuf; bits: int; info: NifLineInfo) =
   buf.addParLe("u", info)
@@ -1747,11 +1720,7 @@ proc tr(c: var Context; dest: var TokenBuf; n: var Cursor; isTopScope = false) =
           trTupleAsgn(c, dest, n)
         else:
           trSons(c, dest, n)
-      of YldS:
-        let info = n.info
-        trSons(c, dest, n)
-        if c.inPassiveIter: emitCancelCheck(c, dest, info)
-      of CallS, CmdS, BlockS, IfS, WhenS, WhileS, CoroforS, RetS,
+      of CallS, CmdS, BlockS, IfS, WhenS, WhileS, CoroforS, RetS, YldS,
           PragmaxS, ImportasS, ExportexceptS, DiscardS,
           TryS, RaiseS, UnpackdeclS,
           CallstrlitS, InfixS, PrefixS, HcallS, StaticstmtS,
