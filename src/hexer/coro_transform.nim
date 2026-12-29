@@ -319,20 +319,10 @@ proc publishWrapperSignature*(routineSym: SymId; moduleSuffix: string) =
     let raises = hasPragma(fn.pragmas, RaisesP)
     var ret = fn.retType
     if raises or not isVoidType(ret):
-      buf.copyIntoKind ParamU, info:
-        buf.addSymDef pool.symId(ResultParamName), info
-        buf.addDotToken() # export
-        buf.addDotToken() # pragmas
-        buf.copyIntoKind PtrT, info:
-          var lowered = loweredClosureType(ret)
-          addLengReturnType(buf, beginRead(lowered), fn.pragmas, info)
-        buf.addDotToken() # default value
-    buf.copyIntoKind ParamU, info:
-      buf.addSymDef pool.symId(CallerParamName), info
-      buf.addDotToken() # export
-      buf.addDotToken() # pragmas
-      buf.addSymUse pool.symId(ContinuationName), info
-      buf.addDotToken() # default value
+      withResultParam buf, info:
+        var lowered = loweredClosureType(ret)
+        addLengReturnType(buf, beginRead(lowered), fn.pragmas, info)
+    addCallerParam buf, info
   buf.addSymUse pool.symId(ContinuationName), info
   addPragmasWithoutRaises(buf, fn.pragmas)
   buf.addDotToken() # effects
@@ -1753,20 +1743,10 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
     skip pragmas # the return type
     hasResult = hasPragma(pragmas, RaisesP) or not isVoidType(n)
     if hasResult:
-      dest.copyIntoKind ParamU, info:
-        dest.addSymDef pool.symId(ResultParamName), info
-        dest.addDotToken() # export
-        dest.addDotToken() # pragmas
-        dest.copyIntoKind PtrT, info:
-          addLengReturnType(dest, n, pragmas, info)
-        dest.addDotToken() # default value
+      withResultParam dest, info:
+        addLengReturnType(dest, n, pragmas, info)
     skip n
-    dest.copyIntoKind ParamU, info:
-      dest.addSymDef pool.symId(CallerParamName), info
-      dest.addDotToken() # export
-      dest.addDotToken() # pragmas
-      dest.addSymUse pool.symId(ContinuationName), info
-      dest.addDotToken() # default value
+    addCallerParam dest, info
   dest.addSymUse pool.symId(ContinuationName), info
   addPragmasWithoutRaises(dest, n)
   skip n          # the routine's pragmas, filtered above
@@ -1900,23 +1880,13 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
 
     n = beginRead(retType)
     if not isVoidType(n):
-      dest.copyIntoKind ParamU, info:
-        dest.addSymDef pool.symId(ResultParamName), info
-        dest.addDotToken() # export
-        dest.addDotToken() # pragmas
-        dest.copyIntoKind PtrT, info:
-          dest.copyTree retType
-        dest.addDotToken() # default value
+      withResultParam dest, info:
+        dest.copyTree retType
       c.currentProc.constrFields.incl pool.symId(ResultFieldName)
       init.copyIntoKind KvU, info:
         init.addSymUse pool.symId(ResultFieldName), info
         init.addSymUse pool.symId(ResultParamName), info
-    dest.copyIntoKind ParamU, info:
-      dest.addSymDef pool.symId(CallerParamName), info
-      dest.addDotToken() # export
-      dest.addDotToken() # pragmas
-      dest.addSymUse pool.symId(ContinuationName), info
-      dest.addDotToken() # default value
+    addCallerParam dest, info
     init.copyIntoKind KvU, info:
       init.addSymUse pool.symId(CallerFieldName), info
       init.addSymUse pool.symId(CallerParamName), info

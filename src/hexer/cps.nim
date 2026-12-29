@@ -154,14 +154,7 @@ proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cu
             dest.copyIntoKind AddrX, info:
               dest.copyTree target
           # add StopContinuation:
-          dest.copyIntoKind OconstrX, info:
-            dest.addSymUse pool.symId(ContinuationName), info
-            dest.copyIntoKind KvU, info:
-              dest.addSymUse pool.symId(FnFieldName), info
-              dest.addParPair NilX, info
-            dest.copyIntoKind KvU, info:
-              dest.addSymUse pool.symId(EnvFieldName), info
-              dest.addParPair NilX, info
+          emitStopContinuation(dest, info)
       emitCompleteFromNormal(c, dest, contVar, info)
     else:
       # Stack-allocate the callee's frame (statically known callee).
@@ -198,14 +191,7 @@ proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cu
             dest.copyIntoKind AddrX, info:
               dest.copyTree target
           # add StopContinuation:
-          dest.copyIntoKind OconstrX, info:
-            dest.addSymUse pool.symId(ContinuationName), info
-            dest.copyIntoKind KvU, info:
-              dest.addSymUse pool.symId(FnFieldName), info
-              dest.addParPair NilX, info
-            dest.copyIntoKind KvU, info:
-              dest.addSymUse pool.symId(EnvFieldName), info
-              dest.addParPair NilX, info
+          emitStopContinuation(dest, info)
       # Tag as stack-allocated:
       emitStackFrameTag(c, dest, coroVar, info)
       emitCompleteFromNormal(c, dest, contVar, info)
@@ -343,14 +329,7 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
         emitAllocFrame(c, dest, sym, info)
       # Pass StopContinuation as the caller so the child doesn't
       # resume anyone on finish.
-      dest.copyIntoKind OconstrX, info:
-        dest.addSymUse pool.symId(ContinuationName), info
-        dest.copyIntoKind KvU, info:
-          dest.addSymUse pool.symId(FnFieldName), info
-          dest.addParPair NilX, info
-        dest.copyIntoKind KvU, info:
-          dest.addSymUse pool.symId(EnvFieldName), info
-          dest.addParPair NilX, info
+      emitStopContinuation(dest, info)
     n = delayStart; skip n, SkipFull # the delay, already translated
   else:
     dest.copyIntoKind ErrT, info:
@@ -368,32 +347,17 @@ proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
 proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
   if n.isTagLit:
     let nk = n.typeKind
-    let isPassiveProc = nk == ProctypeT and procHasPragma(n, PassiveP)
-    # An itertype is a coroutine-shaped value type. `.closure` iter values
-    # carry a captured environment, so they lower to a
-    # `(closureTuple <wrapper-proctype> (ref RootObj))` — same runtime shape as
-    # closure procs. `.passive` iters have no environment (their wrapper
-    # always allocates a fresh frame, see `generateCoroutineHelpers`), so
-    # — exactly like a `.passive` proc — they lower to a bare wrapper
-    # proctype function pointer, not a tuple.
-    let isClosureIterType = nk == ItertypeT and not procHasPragma(n, PassiveP)
-    let isPassiveIterType = nk == ItertypeT and procHasPragma(n, PassiveP)
     # A childless routine type is the bare typeclass, as written in `[T: proc]`
     # / `[T: iterator]`: no signature to lower, so copy it through.
-    let isTypeclass = nk in {ProctypeT, ItertypeT} and isChildless(n)
-    if not isTypeclass and (isPassiveProc or isClosureIterType or isPassiveIterType):
-      var info = n.info
-      if isClosureIterType:
-        # open the (closureTuple … (ref RootObj)) wrapper
-        dest.addParLe ClosureTupleT, info
-      var ptStart = default(Cursor)
-      if isPassiveProc:
-        dest.addParLe(n.cursorTagId, n.info)  # proctype tag (passive proc)
-        ptStart = n; n = sub(n)
-      else:
-        # itertype → wrapper proctype (both `.closure` and `.passive`)
-        dest.addParLe ProctypeT, info
-        ptStart = n; n = sub(n)          # consume original itertype tag
+    if isClosureIterType(n):
+      emitIterTupleTypeFromParams(dest, n, n.info)
+    elif nk in {ProctypeT, ItertypeT} and not isChildless(n) and procHasPragma(n, PassiveP):
+      # A `.passive` iterator value has no environment, so like a `.passive` proc
+      # it is a pointer to the wrapper.
+      let info = n.info
+      dest.addParLe ProctypeT, info
+      let ptStart = n
+      n = sub(n)
       dest.takeTree n         # nilability tag
       dest.addParLe(n.cursorTagId, n.info)  # params tag
       n.into:
@@ -401,33 +365,18 @@ proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
           trProctype(c, dest, n)
       # return type becomes a ptr parameter:
       if not isVoidType(n):
-        dest.copyIntoKind ParamU, info:
-          dest.addSymDef pool.symId(ResultParamName), info
-          dest.addDotToken() # export
-          dest.addDotToken() # pragmas
-          dest.copyIntoKind PtrT, info:
-            trProctype(c, dest, n)
-          dest.addDotToken() # default value
+        withResultParam dest, info:
+          trProctype(c, dest, n)
       else:
         skip n, SkipType
       # here we add caller param
-      dest.copyIntoKind ParamU, info:
-        dest.addSymDef pool.symId(CallerParamName), info
-        dest.addDotToken() # export
-        dest.addDotToken() # pragmas
-        dest.addSymUse pool.symId(ContinuationName), info
-        dest.addDotToken() # default value
+      addCallerParam dest, info
       dest.addParRi()
       dest.addSymUse pool.symId(ContinuationName), info
       while n.hasMore:
         trProctype(c, dest, n)
       dest.addParRi(n.endInfo)
       n = ptStart; skip n
-      if isClosureIterType:
-        # proctype is already closed; add the env slot and close the tuple
-        dest.copyIntoKind RefT, info:
-          dest.addSymUse pool.symId(BareRootObjName), info
-        dest.addParRi() # close tuple
     else:
       copyInto dest, n:
         while n.hasMore:

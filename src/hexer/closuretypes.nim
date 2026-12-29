@@ -73,6 +73,25 @@ proc addClosureEnvParam*(dest: var TokenBuf; info: NifLineInfo; envTyp: SymId) =
       dest.copyIntoKind PointerT, info: discard
     dest.addDotToken() # no default value
 
+template withResultParam*(dest: var TokenBuf; info: NifLineInfo; typ: untyped) =
+  ## The result-slot param of a coroutine's wrapper; `typ` emits the slot's type.
+  dest.copyIntoKind ParamU, info:
+    dest.addSymDef pool.symId(ResultParamName), info
+    dest.addDotToken() # export
+    dest.addDotToken() # pragmas
+    dest.copyIntoKind PtrT, info:
+      typ
+    dest.addDotToken() # default value
+
+proc addCallerParam*(dest: var TokenBuf; info: NifLineInfo) =
+  ## The caller-continuation param of a coroutine's wrapper, always the last one.
+  dest.copyIntoKind ParamU, info:
+    dest.addSymDef pool.symId(CallerParamName), info
+    dest.addDotToken() # export
+    dest.addDotToken() # pragmas
+    dest.addSymUse pool.symId(ContinuationName), info
+    dest.addDotToken() # default value
+
 # ---------------------------------------------------------------------
 # Predicates
 # ---------------------------------------------------------------------
@@ -237,24 +256,14 @@ proc emitIterTupleType*(dest: var TokenBuf; params, retType, pragmas: Cursor;
               dest.takeTree p       # default value
         # result becomes a ptr parameter (skipped when return type is void):
         if not (retType.isDotToken or retType.typeKind == VoidT):
-          dest.copyIntoKind ParamU, info:
-            dest.addSymDef pool.symId(ResultParamName), info
-            dest.addDotToken() # export
-            dest.addDotToken() # pragmas
-            dest.copyIntoKind PtrT, info:
-              var ret = loweredClosureType(retType)
-              if cursorIsNil(pragmas):
-                dest.add ret
-              else:
-                addLengReturnType(dest, beginRead(ret), pragmas, info)
-            dest.addDotToken() # default value
+          withResultParam dest, info:
+            var ret = loweredClosureType(retType)
+            if cursorIsNil(pragmas):
+              dest.add ret
+            else:
+              addLengReturnType(dest, beginRead(ret), pragmas, info)
         # caller parameter is always last:
-        dest.copyIntoKind ParamU, info:
-          dest.addSymDef pool.symId(CallerParamName), info
-          dest.addDotToken() # export
-          dest.addDotToken() # pragmas
-          dest.addSymUse pool.symId(ContinuationName), info
-          dest.addDotToken() # default value
+        addCallerParam dest, info
       dest.addSymUse pool.symId(ContinuationName), info
       # Pragmas: always emit `(pragmas (closure))` regardless of whether
       # the source itertype was `.closure` or `.passive`. Two reasons:
