@@ -418,6 +418,9 @@ Type-safe path handling via the `Path` distinct type.
 
 - `/` joins paths and normalizes. Use it instead of string
   concatenation.
+- `/` on a tuple joins several components at once and accepts strings
+  next to `Path` values: `/(home, "src", "main.nim")`. Overload
+  `addPath` for a type to make it usable there.
 - `splitFile` returns `(dir, name, ext)` where `ext` includes the
   leading dot. Empty components are empty strings, never `/`.
 - `relativePath` can use `'/'` as separator (via `sep` parameter)
