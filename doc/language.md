@@ -2749,6 +2749,21 @@ Disjoint fields of the same object are fine:
   swap(o.x, o.y)   # OK: disjoint fields
   ```
 
+An argument that is a location inside a container, such as `s[0]`, or a view of
+one stays borrowed until the call it is passed to has read it. The evaluation of
+a later argument cannot mutate that container either:
+
+  ```nim
+  proc clear(s: var seq[string]): int =
+    s.shrink 0
+    result = 0
+
+  show(s[0], clear(s))  # Error: 's' is borrowed and cannot be mutated
+
+  let first = s[0]
+  show(first, clear(s)) # OK: `first` is a copy
+  ```
+
 ### Mutation of borrowed paths
 
 When iterating over a collection, the compiler borrows from the underlying path.

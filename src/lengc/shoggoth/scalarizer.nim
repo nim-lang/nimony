@@ -1073,7 +1073,9 @@ proc scalarize(buf: var TokenBuf; m: ptr MainModule; temps: var int;
     let fields = c.cand(oSym).fieldOrder
     if c.cand(oSym).init == ikLoad:
       let src = cursorAt(c.orig[], c.cand(oSym).loadPos)
-      bindBase(c, c.cand(oSym).typePos, src, cursorAt(c.orig[], c.cand(oSym).declPos),
+      let typePos = c.cand(oSym).typePos
+      let at = cursorAt(c.orig[], c.cand(oSym).declPos)
+      bindBase(c, typePos, src, at,
                fields.len, decls)
     for f in fields:
       decls.add buildFieldDecl(c, oSym, f)
