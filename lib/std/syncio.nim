@@ -262,8 +262,11 @@ proc writeBytes(fo: var FileObj; p: pointer; n: int) =
       # First use, or the buffer size was changed.
       fo.wbuf.setLenUnsafe bufSize
       if fo.wbuf.len < bufSize:
-        # Out of memory
-        fo.flags.incl ffError
+        # Out of memory: nothing is pending after the flush, so write without
+        # the buffer. A program that survived a failed allocation must still be
+        # able to report it.
+        if not rawWriteAll(fo.fd, p, n):
+          fo.flags.incl ffError
         return
   let wpos = fo.wpos
   # Implied by: `0 < n` and `wpos + n <= wbuf.len` (no wrap)

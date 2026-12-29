@@ -462,14 +462,14 @@ done!
 finished
 ==210218== 
 ==210218== HEAP SUMMARY:
-==210218==     in use at exit: 9,492 bytes in 4 blocks
-==210218==   total heap usage: 12,007 allocs, 12,003 frees, 788,941 bytes allocated
+==210218==     in use at exit: 8,408 bytes in 4 blocks
+==210218==   total heap usage: 11,992 allocs, 11,988 frees, 769,254 bytes allocated
 ==210218== 
 ==210218== LEAK SUMMARY:
 ==210218==    definitely lost: 0 bytes in 0 blocks
 ==210218==    indirectly lost: 0 bytes in 0 blocks
 ==210218==      possibly lost: 0 bytes in 0 blocks
-==210218==    still reachable: 9,492 bytes in 4 blocks
+==210218==    still reachable: 8,408 bytes in 4 blocks
 ==210218==         suppressed: 0 bytes in 0 blocks
 ==210218== Reachable blocks (those to which a pointer was found) are not shown.
 ==210218== To see them, rerun with: --leak-check=full --show-leak-kinds=all
