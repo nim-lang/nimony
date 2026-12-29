@@ -1,0 +1,4 @@
+Macro plugin execution failed:
+
+tests/nimony/macros/tmacroquit.nim(10, 1) Trace: instantiation from here
+tests/nimony/macros/tmacroquit.nim(10, 10) Error: macro plugin execution failed

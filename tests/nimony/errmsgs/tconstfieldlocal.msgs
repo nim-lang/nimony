@@ -1,0 +1,6 @@
+tests/nimony/errmsgs/tconstfieldlocal.nim(17, 18) Error: cannot evaluate expression at compile time: first(width, size())
+
+cannot evaluate at compile time: width
+tests/nimony/errmsgs/tconstfieldlocal.nim(21, 17) Error: cannot evaluate expression at compile time: same(Tag(id: id))
+
+cannot evaluate at compile time: id

@@ -1067,7 +1067,8 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
     # Run the macro plugin
     var expandedInto = createTokenBuf(30)
     let success = runMacroPlugin(pluginPath, c.g.config.nifcachePath,
-                                  expandedInto, cs.callNodeInfo, finalFn, argsBuf)
+                                c.thisModuleSuffix, expandedInto,
+                                cs.callNodeInfo, finalFn, argsBuf)
     if success:
       # Shrink dest to before the call and semcheck the expanded output
       dest.shrink cs.beforeCall
