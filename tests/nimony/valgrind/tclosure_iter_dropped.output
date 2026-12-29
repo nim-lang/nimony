@@ -1,0 +1,19 @@
+a line of the file one.txt
+dropping lines
+  destroy local of lines
+7
+dropping rows
+  destroy local of rows
+1: a line of the file three.txt
+dropping numbered
+  shut three.txt
+  cannot shut three.txt
+  destroy local of lines
+  destroy local of numbered
+a line of the file one.txt
+  shut one.txt
+  cannot shut one.txt
+  shut two.txt
+  cannot shut two.txt
+  destroy local of lines
+end

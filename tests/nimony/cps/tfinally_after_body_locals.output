@@ -1,0 +1,45 @@
+passive iterator
+10
+20
+  close b
+  close a
+  pinner finally 1
+  close o
+  pouter finally
+10
+  close a
+  pinner finally 2
+  close o
+  pouter finally
+closure iterator
+10
+20
+  close b
+  close a
+  cinner finally
+  close o
+  couter finally
+10
+  close a
+  cinner finally
+  close o
+  couter finally
+passive proc 0
+  body 3
+  close b2
+  inner finally 4
+  close a
+  outer finally none 5
+  -> none
+passive proc 1
+  close b2
+  inner finally 4
+  close a
+  outer finally b2! 5
+  -> b2!
+passive proc 2
+  close b2
+  inner finally 4
+  close a
+  outer finally none 5
+  caught ValueError

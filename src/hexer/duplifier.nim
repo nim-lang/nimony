@@ -177,7 +177,7 @@ func constructsValue*(n: Cursor; derefConstructs = true): bool =
         DestroyX, DupX, CopyX, WasmovedX, SinkhX, TraceX,
         InternalTypeNameX, InternalFieldPairsX, FailedX, IsX, EnvpX,
         KvX, ToClosureX, PluginCallX, NoExpr: break
-  result = n.exprKind in ConstructingExprs or n.isIntLit or n.isFloatLit or
+  result = n.exprKind in ConstructingExprs+{DupX} or n.isIntLit or n.isFloatLit or
            n.isStringLit or n.isCharLit
 
 proc lvalueRoot(n: Cursor; hdrefs: var bool): SymId =
@@ -467,30 +467,6 @@ func isSimpleExpression(n: var Cursor): bool =
 
 proc trAsgn(c: var Context; le: Cursor; n: var Cursor; info: NifLineInfo;
             isFirstAsgn: bool)
-
-proc trReturn(c: var Context; n: var Cursor) =
-  let retVal = n.childCursor
-  var exp = retVal
-  if isResultUsage(c, retVal) or retVal.kind == DotToken:
-    takeTree c.dest, n
-  elif c.resultSym == NoSymId or
-      (c.resultSym in c.unassigned and isSimpleExpression(exp)):
-    # no old `result` to destroy:
-    copyInto(c.dest, n):
-      tr c, n, WantOwner
-  else:
-    # `return expr` is `result = expr; return result` (language.md):
-    let info = n.info
-    var res = createTokenBuf(1)
-    res.addSymUse(c.resultSym, info)
-    let le = beginRead(res)
-    n.into:
-      c.dest.addParLe StmtsS, info
-      trAsgn c, le, n, info, isFirstAsgn(c, le, n)
-      c.dest.addParLe(RetS, info)
-      c.dest.addSymUse(c.resultSym, info)
-      c.dest.addParRi() # end of RetS
-      c.dest.addParRi() # end of StmtsS
 
 proc hoistTail(c: var Context; pos: int) =
   ## Move `c.dest[pos ..< ^0]` — a sequence of complete statements — to the
@@ -1199,6 +1175,38 @@ proc finishOwningTemp(c: var Context; ow: OwningTemp) =
     hoistTail c, ow.pos
     c.dest.copyIntoSymUse ow.s, ow.info
 
+proc trReturn(c: var Context; n: var Cursor) =
+  let retVal = n.childCursor
+  var exp = retVal
+  if isResultUsage(c, retVal) or retVal.kind == DotToken:
+    takeTree c.dest, n
+  elif c.resultSym == NoSymId and not isSimpleExpression(exp):
+    # A captured `result` is a field of the environment, which the destroyer
+    # frees in front of the `return`: read the value before that.
+    let info = n.info
+    copyInto(c.dest, n):
+      let ow = bindToTemp(c, getType(c.typeCache, n), info, CursorS)
+      tr c, n, WantOwner
+      finishOwningTemp c, ow
+  elif c.resultSym == NoSymId or
+      (c.resultSym in c.unassigned and isSimpleExpression(exp)):
+    # no old `result` to destroy:
+    copyInto(c.dest, n):
+      tr c, n, WantOwner
+  else:
+    # `return expr` is `result = expr; return result` (language.md):
+    let info = n.info
+    var res = createTokenBuf(1)
+    res.addSymUse(c.resultSym, info)
+    let le = beginRead(res)
+    n.into:
+      c.dest.addParLe StmtsS, info
+      trAsgn c, le, n, info, isFirstAsgn(c, le, n)
+      c.dest.addParLe(RetS, info)
+      c.dest.addSymUse(c.resultSym, info)
+      c.dest.addParRi() # end of RetS
+      c.dest.addParRi() # end of StmtsS
+
 proc trCall(c: var Context; n: var Cursor; e: Expects)
     {.ensuresNif: addedAny(c.dest).} =
   var ow = owningTempDefault()
@@ -1762,7 +1770,6 @@ proc trDeref(c: var Context; n: var Cursor; e: Expects)
   if wrapDup:
     c.dest.addParRi()
 
-proc trCoroFor(c: var Context; n: var Cursor)
 proc trTry(c: var Context; n: var Cursor)
 proc trBranches(c: var Context; n: var Cursor)
 
@@ -1970,7 +1977,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
         else:
           takeTree c.dest, n
       of CoroforS:
-        trCoroFor c, n
+        takeTree c.dest, n # cps's to lower: no `=dup` of an argument
       of TryS:
         trTry c, n
       of CaseS:
@@ -1984,15 +1991,6 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
           trLoop c, n, nodestroy = false
         else:
           trSons c, n, WantNonOwner
-
-proc trCoroFor(c: var Context; n: var Cursor) =
-  ## The iter call is consumed by cps.nim's trCoroFor (rewritten to the
-  ## init wrapper call). Don't =dup/extract it here. Just descend into the
-  ## body.
-  forgetMentions c, n # the body runs once per iteration
-  takeInto c.dest, n: # corofor tag
-    takeTree c.dest, n # iter call verbatim
-    tr c, n, WantNonOwner # body
 
 proc trBranches(c: var Context; n: var Cursor) =
   ## `(ite cond then else)` and `(case sel (of ...)* (else ...)?)`: no arm
@@ -2065,7 +2063,10 @@ proc isInferred(r: Routine): bool =
   ## not -- seq's `=dup` for a `T` that cannot be copied -- and a derived hook
   ## for every type that needs one: an `.error` call in either does not report
   ## but makes the routine itself `.error`, reported where it is called.
-  result = r.typevars.typeKind == InvokeT or hasPragma(r.pragmas, LiftedP)
+  ## A coroutine iterator reports itself: a `for` loop names its `init` wrapper
+  ## (`cps`), and only the loop that uses an instance makes one.
+  result = (r.typevars.typeKind == InvokeT and r.kind != IteratorY) or
+           hasPragma(r.pragmas, LiftedP)
 
 proc collectInferred(s: var ErrorScan; n: Cursor) =
   var n = n

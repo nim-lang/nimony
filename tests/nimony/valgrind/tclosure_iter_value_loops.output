@@ -1,0 +1,11 @@
+first 0
+rest 1
+rest 2
+taken a long heap string, not inline 1
+left a long heap string, not inline 2
+8
+captured: loop done
+  destroy captured
+1
+2
+  finally 1

@@ -1,0 +1,85 @@
+End
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally none
+  after block
+  -> none
+Return
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally b!
+  -> b!
+Break
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally none
+  -> none
+Continue
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally none
+  -> none
+Raise
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally none
+  caught
+Leave
+  close b
+  inner finally
+  close in finally
+  close a
+  outer finally none
+  after block
+  -> none
+handler End
+  close a
+  close h
+  finally
+handler Return
+  close a
+  close h
+  finally
+handler Raise
+  close a
+  close h
+  finally
+  caught
+defer
+  close z
+  defer 2 y
+  close y
+  defer 1 x
+  close x
+  body
+  close z
+  defer 2 y
+  close y
+  defer 1 x
+  close x
+ref error
+  close a
+  finally caught
+  first
+raise code
+  finally
+  ValueError
+  ValueError
+pragma block
+  close b
+  finally
+  body
+  close b
+  finally
+  close c
+  after
