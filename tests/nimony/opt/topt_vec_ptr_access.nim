@@ -74,6 +74,60 @@ proc show(a: openArray[float64]): string {.noinline.} =
     if i > 0: result.add " "
     result.add $a[i]
 
+# A loop with an invariant `if` is vectorized per arm: the branch of an inlined
+# string accessor (short or long string), a bare flag, and a computed test
+# with only one arm the vectorizer understands.
+
+proc sumChars(s: string): int {.noinline.} =
+  result = 0
+  for i in 0 ..< s.len:
+    result += int(s[i])
+
+proc addOrMul(dst, src: ptr UncheckedArray[float64]; n: int; k: float64;
+              add: bool) {.noinline.} =
+  for i in 0 ..< n:
+    if add: dst[i] = src[i] + k
+    else: dst[i] = src[i] * k
+
+proc mulOrDiv(dst, src: ptr UncheckedArray[float64]; n: int; k: float64;
+              mode: int) {.noinline.} =
+  for i in 0 ..< n:
+    if (mode and 3) == 1: dst[i] = src[i] * k
+    else: dst[i] = k / src[i]
+
+# The inner loop's entry test is invariant in the outer loop.
+proc fillRows(dst: ptr UncheckedArray[float64]; n, w: int) {.noinline.} =
+  for j in 0 ..< 3:
+    let o = j * w
+    for i in 0 ..< n:
+      dst[o+i] = 2.0
+
+proc invariantBranches =
+  for len in [0, 1, 7, 14, 15, 16, 33, 100]:
+    var s = ""
+    for i in 0 ..< len: s.add char(200 - i)
+    echo len, " ", sumChars(s)
+  var a = default(array[11, float64])
+  var b = default(array[11, float64])
+  for i in 0 ..< 11: a[i] = float64(1 shl i)
+  let pa = cast[ptr UncheckedArray[float64]](addr a[0])
+  let pb = cast[ptr UncheckedArray[float64]](addr b[0])
+  for n in [0, 1, 11]:
+    addOrMul(pb, pa, n, 2.0, true)
+    echo show(b)
+    addOrMul(pb, pa, n, 2.0, false)
+    echo show(b)
+    mulOrDiv(pb, pa, n, 4.0, 5)
+    echo show(b)
+    mulOrDiv(pb, pa, n, 1024.0, 2)
+    echo show(b)
+  # overlapping: the vector loop must not run
+  addOrMul(cast[ptr UncheckedArray[float64]](addr a[1]), pa, 10, 1.0, true)
+  echo show(a)
+  var c = default(array[40, float64])
+  fillRows(cast[ptr UncheckedArray[float64]](addr c[0]), 12, 13)
+  echo show(c)
+
 proc main =
   var a = [1.0'f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
   var b = [8.0'f64, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
@@ -87,3 +141,4 @@ proc main =
 
 main()
 pressure()
+invariantBranches()

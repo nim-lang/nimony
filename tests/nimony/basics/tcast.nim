@@ -186,6 +186,16 @@ assert cast[uint64](ccall) == 0xFFFF_FFFF'u64
 assert cast[uint64](csub) == 0xFFFF_FFFF'u64
 assert cnarrow == 7'i32
 
+# The same holds for an operand that declares a local.
+const big = true
+const clet = cast[int8]((if big: (let x = 300'i16; x) else: 4'i16))
+const cvar = cast[int8](block:
+  var s = 0'i16
+  for i in 0'i16..<3'i16: s = s + 100'i16
+  s)
+assert clet == 44'i8
+assert cvar == 44'i8
+
 # A cast between a float and a pointer copies the bits too: C refuses a cast
 # between them in either direction.
 func floatToPtr(x: float): ptr int = cast[ptr int](x)

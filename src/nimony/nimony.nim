@@ -391,11 +391,27 @@ proc handleCmdLine(c: var CmdOptions; p: var OptParser) =
 
     of cmdEnd: assert false, "cannot happen"
 
+proc defineFromRow(argsFile: string; row: ArgsRow): string =
+  ## `(define key value?)` as the `key` or `key=value` that `-d:` takes.
+  if row.values.len notin 1..2 or row.values[0].len == 0:
+    quit argsError(argsFile, row.line, "expected `" & row.tag & " key` or `" & row.tag &
+      " key value`; put the value in double quotes if it contains spaces")
+  result = row.values[0]
+  if result.find({'=', ':'}) >= 0:
+    quit argsError(argsFile, row.line, "invalid key: " & result &
+      "; write `" & row.tag & " key value` to give a define a value")
+  if row.values.len == 2:
+    result.add '='
+    result.add row.values[1]
+
 proc handleArgsFile(c: var CmdOptions; argsFile: string) =
   ## `nimony.args`: a tag is the name of an option, `define foo` or `compat`.
   for row in readArgsFile(argsFile):
-    let val = if row.values.len > 0: row.values[0] else: ""
-    if row.values.len > 1:
+    let isDefine = normalize(row.tag) in ["define", "d"]
+    let val = if isDefine: defineFromRow(argsFile, row)
+              elif row.values.len > 0: row.values[0]
+              else: ""
+    if row.values.len > 1 and not isDefine:
       quit argsError(argsFile, row.line, "`" & row.tag &
         "` takes a single value; put it in double quotes if it contains spaces")
     elif normalize(row.tag) in ["path", "p"]:

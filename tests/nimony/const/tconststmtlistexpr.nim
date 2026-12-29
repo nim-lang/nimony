@@ -48,3 +48,15 @@ var blockLen: array[(block: 2), int]
 type BlockR = range[(block: 1)..3]
 var blockR: BlockR = 2
 echo blockLen.len, " ", blockR
+
+# As an operand, such an expression has its own type, not the constant's.
+const yes = e == 7
+const opCast = cast[float32]((if yes: 0x3F800000'i32 else: 0'i32))
+const opBlock = cast[uint64]((block: -1'i64))
+const opConv = float32((if yes: 1'i32 else: 0'i32))
+const opEq = (if yes: 1 else: 2) == 1
+const opRange = int(if yes: Natural(6) else: Natural(2))
+const opEnum = ord(if yes: eb else: ea)
+echo opCast, " ", opBlock, " ", opConv, " ", opEq, " ", opRange, " ", opEnum
+when (block: 0.1'f32) == 0.1'f32: # folded in place, not rounded by a run
+  echo "same float32"

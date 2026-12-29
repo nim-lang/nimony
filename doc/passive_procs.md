@@ -20,11 +20,12 @@ A `Continuation` is a pair of (function pointer, environment pointer). When `fn`
 the coroutine is finished. The `caller` field links back to the calling coroutine so that
 when a passive proc completes, execution returns to its caller.
 
-Not all continuations are freely movable across threads. Continuations produced by
-`delay(call)` may be scheduled on another thread, subject to sendability checks for the
+A continuation can run on another thread than the one that captured it. Continuations
+produced by `delay(call)` may be scheduled there, subject to sendability checks for the
 captured environment. Continuations produced by `delay()` capture the continuation for
-the code following the nearest `suspend()` and are thread-affine: they are expected to
-resume on the same thread.
+the code following the nearest `suspend()`; the thread pool resumes them on whichever
+thread runs its next task. So the thread can change at every suspension: a
+`{.threadvar.}` that was read before it must be read again after it.
 
 ### `delay(call)` and parameters that alias the caller
 
@@ -171,7 +172,7 @@ Language-level semantics:
 
 - Calls to passive procs are suspension points for passive callers.
 - `delay(call)` captures a child continuation and may require sendability checks.
-- `delay()` captures the continuation for the code following the nearest `suspend()` and keeps thread affinity.
+- `delay()` captures the continuation for the code following the nearest `suspend()`. It does not fix the thread.
 - Regular procs can call passive procs; the compiler drives them to completion through
   the active scheduler.
 
@@ -247,17 +248,17 @@ each handler written as a simple sequential loop.
 - `delay()` without any argument captures the **continuation for the code following the
   nearest `suspend()`** — "the rest of me from that point" as a `Continuation`. The CPS
   transform replaces it with `Continuation(fn: s_next, env: this)` pointing at the state
-  function after the `suspend()`. This form is thread-affine: it assumes the continuation
-  will later resume on the same thread that captured it. Always used together with a
-  following `suspend()` call, with setup code (e.g. registering with an IO backend) in
-  between.
-- `suspend()` parks the coroutine by returning `Continuation(fn: nil, env: this)`.
+  function after the `suspend()`. Which thread resumes it is up to the scheduler. Always
+  used together with a following `suspend()` call, with setup code (e.g. registering with
+  an IO backend) in between.
+- `suspend()` after a `delay()` parks the coroutine by returning `Continuation(fn: nil, env: this)`.
   This stops the trampoline but preserves coroutine identity so schedulers can
   distinguish **parked** (`fn == nil`, `env != nil`) from **finished**
-  (`fn == nil`, `env == nil`). Always paired with a preceding `delay()` that
-  captures the resume point first. The code between `delay()` and `suspend()` is
+  (`fn == nil`, `env == nil`). The code between `delay()` and `suspend()` is
   the **setup window** — it runs synchronously before suspension and must not
-  contain calls to other passive procs.
+  contain calls to other passive procs. Without a preceding `delay()` nothing holds
+  the resume point, so `suspend()` does not park: it only ends the current state, and
+  the coroutine goes on with the next one.
 - `advance(c)` single-steps through one state transition. Useful for interleaving
   coroutines manually.
 
@@ -316,7 +317,7 @@ only runs when the scheduler resumes it. This means:
 
 - **Controlled concurrency**: The child and parent are independent continuations. A thread-pool
   scheduler may run the child on another thread if its captured environment is sendable,
-  while the parent's own continuation remains thread-affine because it comes from `delay()`.
+  and it may resume the parent on another thread, too.
 - **No implicit ordering**: Unlike async/await where the parent continues until it hits
   an await, here the parent yields immediately. The scheduler has full control.
 - **Composable with IO**: A forked task can call `ioWait`, `readLine`, etc. The scheduler

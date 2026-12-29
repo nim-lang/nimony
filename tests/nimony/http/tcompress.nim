@@ -3,8 +3,8 @@
 # back with `httpcoding.readContent`. Over a real loopback socket, so the
 # framing (Content-Length vs chunked) is the one a peer actually sees.
 
-import std / [httpserver, http/httpconn, socket, ioring, threadpool, atomics,
-              assertions, syncio, compress/gzip]
+import std / [httpserver, http/httpconn, http/httpcoding, socket, ioring,
+              threadpool, atomics, assertions, syncio, compress/gzip]
 
 let tags = newHttpTags()
 
@@ -145,7 +145,92 @@ proc clients() {.passive.} =
   log.add "badcode:  " & fetch(mPost, "/echo", "", "xyz", "br") & "\n"
   atomicStore(clientDone, 1, moRelease)
 
+proc decoderLimitTests() =
+  let gzHello = compress("hello world", fmtGzip)
+  let zlHello = compress("hello world", fmtZlib)
+
+  # Pre-populated `dest` already exceeding `cd.limit` must raise
+  # `ContentTooLong` instead of passing a negative budget to `decode`.
+  let bomb = compress(newString(1 shl 20), fmtGzip)
+  for coding in [ceGzip, ceDeflate, ceIdentity]:
+    var cd = initContentDecoder(coding, 5)
+    var dest = "already-past-limit"
+    var err = Success
+    let payload = if coding == ceIdentity: "x" else: bomb
+    try:
+      cd.add(payload, dest)
+    except ErrorCode as e:
+      err = e
+    assert err == ContentTooLong
+    assert dest == "already-past-limit"
+
+  # Non-empty `dest` within limit counts toward `cd.limit`.
+  block:
+    var cd = initContentDecoder(ceGzip, 10)
+    var dest = "12345"
+    var err = Success
+    try:
+      cd.add(gzHello, dest)
+    except ErrorCode as e:
+      err = e
+    assert err == ContentTooLong
+    assert dest.len <= 10
+
+  # Negative `limit` must raise `ContentTooLong`.
+  for coding in [ceGzip, ceIdentity]:
+    var cd = initContentDecoder(coding, -1)
+    var dest = ""
+    var err = Success
+    let payload = if coding == ceIdentity: "" else: gzHello
+    try:
+      cd.add(payload, dest)
+    except ErrorCode as e:
+      err = e
+    assert err == ContentTooLong
+
+  # `limit = high(int)` must saturate `rawLimit` rather than overflowing signed `int`.
+  block:
+    var cdGz = initContentDecoder(ceGzip, high(int))
+    var outGz = ""
+    try:
+      cdGz.add(gzHello, outGz)
+      cdGz.finish()
+    except ErrorCode:
+      assert false, "high(int) gzip ContentDecoder failed"
+    assert outGz == "hello world"
+
+    var cdZl = initContentDecoder(ceDeflate, high(int))
+    var outZl = ""
+    try:
+      cdZl.add(zlHello, outZl)
+      cdZl.finish()
+    except ErrorCode:
+      assert false, "high(int) deflate ContentDecoder failed"
+    assert outZl == "hello world"
+
+    var cdId = initContentDecoder(ceIdentity, high(int))
+    var outId = ""
+    try:
+      cdId.add("hello world", outId)
+      cdId.finish()
+    except ErrorCode:
+      assert false, "high(int) identity ContentDecoder failed"
+    assert outId == "hello world"
+
+  # Zip-bomb decoded cap enforcement on fresh `dest`.
+  block:
+    var cd = initContentDecoder(ceGzip, 4096)
+    var dest = ""
+    var err = Success
+    try:
+      cd.add(bomb, dest)
+    except ErrorCode as e:
+      err = e
+    assert err == ContentTooLong
+    assert dest.len <= 4096
+
 proc main =
+  decoderLimitTests()
   initIoRing()
   gServer = 11
   submit(delay(serverChain()), 0)

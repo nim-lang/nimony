@@ -101,7 +101,11 @@ type
     pos, opened: int
     inheritanceCosts, intLitCosts, intConvCosts, convCosts: int
     convertedArgs*: int ## converter calls the retry inserted, plus `openArray`
-                        ## arguments filling a `varargs` slot; last tiebreaker
+                        ## arguments filling a `varargs` slot
+    exactArgs: int ## how many arguments are of their formal's very type: no
+                   ## conversion, and the formal is not generic
+    genericArg: bool ## the current argument met a typevar or a type class of
+                     ## the formal, so it is no exact match
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -704,6 +708,7 @@ proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
     # an already-inferred value typevar (e.g. `R` in `array[R * C, T]`): fold to
     # the value it was bound to, so array-length matching resolves once bound.
     if isStaticTypevar(a.symId) and m.inferred.contains(a.symId):
+      m.genericArg = true
       let inferred = m.inferred.getOrQuit(a.symId)
       result = foldValueExpr(m, inferred, depth+1)
   of TagLit:
@@ -740,6 +745,7 @@ proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
       # still symbolic the call stays parked and is compared structurally.
       assert m.context != nil
       assert m.context.executeExpr != nil
+      m.genericArg = true
       var subBuf = createTokenBuf(16)
       substituteTypevars(subBuf, a, m.inferred)
       var cur = cursorAt(subBuf, 0)
@@ -1495,6 +1501,7 @@ proc linearMatchTree(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor;
   if f.isSymbol and isTypevar(f.symId):
     # type vars are specal:
     let fs = f.symId
+    m.genericArg = true
     if isStaticTypevar(fs):
       # a value parameter: bind from a bare position; a repeated
       # parameter is an equality check
@@ -2068,6 +2075,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
   var a = skipModifier(arg.typ)
   let fs = f.symId
   if isTypevar(fs):
+    m.genericArg = true
     # a typevar binds `owned X` as it is, so that `move` and friends keep
     # the ownership (RFC #575):
     a = arg.typ
@@ -2816,6 +2824,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           skip branches
         if matched:
           m.typeClassArg = true
+          m.genericArg = true
         else:
           m.error InvalidMatch, f, arg.typ
         skip f
@@ -2825,6 +2834,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       let fOrig = f
       if matchTypeConstraint(m, f, arg.typ):
         m.typeClassArg = true
+        m.genericArg = true
       else:
         m.error InvalidMatch, fOrig, arg.typ
         f = fOrig
@@ -3128,8 +3138,11 @@ type
     GenericMatch
     EqualMatch
 
+func conversionCosts(m: Match): int {.inline.} =
+  result = abs(m.inheritanceCosts) + m.intLitCosts + m.intConvCosts + m.convCosts
+
 func usesConversion*(m: Match): bool {.inline.} =
-  result = abs(m.inheritanceCosts) + m.intLitCosts + m.intConvCosts + m.convCosts > 0
+  result = conversionCosts(m) > 0
 
 func classifyMatch*(m: Match): TypeRelation {.inline.} =
   if m.err:
@@ -3223,8 +3236,12 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
     else:
       m.argInfo = args[i].n.info
       m.slotLastArg = i == slotEnd - 1
+      let costsBefore = conversionCosts(m)
+      m.genericArg = false
       singleArg m, ftyp, args[i]
       if m.err: break
+      if not m.genericArg and conversionCosts(m) == costsBefore:
+        inc m.exactArgs
       if param.kind == StaticParamY:
         # matching used the plain element type; the static-ness is only the
         # restriction that the argument is a tier-1 constant
@@ -3491,11 +3508,22 @@ proc crosswiseRelation(c: ptr SemContext; formal, otherFormal: Cursor): TypeRela
   singleArg m, f, CallArg(n: emptyNode(c[]), typ: otherFormal)
   classifyMatch(m)
 
-proc mutualGenericMatch(a, b: Match): DisambiguationResult =
-  # same goal as `checkGeneric` in old compiler: compare the two formals
-  # crosswise. A concrete type is more specific than a typevar, which is
-  # derivable from the signatures alone (the call argument is irrelevant here).
-  result = NobodyWins
+type
+  Specificity = enum
+    Equivalent,   ## every pair of formals accepts each other
+    Incomparable, ## neither signature is at least as specific as the other
+    FirstMoreSpecific,
+    SecondMoreSpecific
+
+proc mutualGenericMatch(a, b: Match): Specificity =
+  ## Same goal as `checkGeneric` in old compiler: compare the two formals
+  ## crosswise. A concrete type is more specific than a typevar, which is
+  ## derivable from the signatures alone (the call argument is irrelevant here).
+  ##
+  ## A signature is more specific only if it is at least as specific in *every*
+  ## parameter. A parameter whose formals do not accept each other is thus not
+  ## a tie the other parameters may decide: skipping it would permit cycles.
+  result = Equivalent
   let c = a.context
   var aParams = a.fn.typ
   var bParams = b.fn.typ
@@ -3515,35 +3543,40 @@ proc mutualGenericMatch(a, b: Match): DisambiguationResult =
     if aMatch == IntConvMatch and bMatch in {NoMatch, ConvertibleMatch}:
       # b's formal widens implicitly to a's but not vice versa, e.g.
       # `int32` vs `int64`: b is the narrower and thus more specific one
-      if result == FirstWins: return NobodyWins
-      result = SecondWins
+      if result == FirstMoreSpecific: return Incomparable
+      result = SecondMoreSpecific
     elif bMatch == IntConvMatch and aMatch in {NoMatch, ConvertibleMatch}:
-      if result == SecondWins: return NobodyWins
-      result = FirstWins
+      if result == SecondMoreSpecific: return Incomparable
+      result = FirstMoreSpecific
     elif aMatch == GenericMatch and bMatch == NoMatch:
       # a accepts b's formal but not vice versa: b is more specific
-      if result == FirstWins: return NobodyWins
-      result = SecondWins
+      if result == FirstMoreSpecific: return Incomparable
+      result = SecondMoreSpecific
     elif bMatch == GenericMatch and aMatch == NoMatch:
       # a is more specific
-      if result == SecondWins: return NobodyWins
-      result = FirstWins
-    elif c != nil and VarToverloadsFeature in c.features:
+      if result == SecondMoreSpecific: return Incomparable
+      result = FirstMoreSpecific
+    elif c != nil and VarToverloadsFeature in c.features and
+        (aFormal.typeKind in {MutT, OutT}) != (bFormal.typeKind in {MutT, OutT}):
       # Mirror old Nim's `sumGeneric` +1 for `tyVar`: a `var T` (or `out T`)
       # formal is more specific than a plain-`T` formal of the same base.
       # This is the whole point of the `varToverloads` gate — let two
       # routines that differ only in `var` on a parameter coexist as
       # distinct overloads, with the `var` one preferred at the call site.
-      let aIsMut = aFormal.typeKind in {MutT, OutT}
-      let bIsMut = bFormal.typeKind in {MutT, OutT}
-      if aIsMut and not bIsMut:
-        if result == SecondWins: return NobodyWins
-        result = FirstWins
-      elif bIsMut and not aIsMut:
-        if result == FirstWins: return NobodyWins
-        result = SecondWins
+      if aFormal.typeKind in {MutT, OutT}:
+        if result == SecondMoreSpecific: return Incomparable
+        result = FirstMoreSpecific
+      else:
+        if result == FirstMoreSpecific: return Incomparable
+        result = SecondMoreSpecific
+    elif aMatch == NoMatch or bMatch == NoMatch:
+      return Incomparable
 
 proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
+  ## A strict partial order: transitive and free of cycles. Criteria that are
+  ## numbers can be chained, a tie means "equal" there. `mutualGenericMatch` is
+  ## only a partial order, so nothing may break a tie between signatures it
+  ## calls `Incomparable`; new numeric criteria belong before it.
   assert not a.err
   assert not b.err
   if a.fn.typ.typeKind == IteratorT and b.fn.typ.typeKind != IteratorT:
@@ -3578,32 +3611,32 @@ proc cmpMatches*(a, b: Match; preferIterators = false): DisambiguationResult =
       return FirstWins
     elif aInh > bInh:
       return SecondWins
-    # Compare the formals before falling back to the inferred-typevar count:
-    # a concrete formal like `Box[A, B]` is more specific than a constrained
-    # typevar like `T: object`, even though the latter infers fewer typevars.
+    # Fewer converted arguments win (nimony-bugs-llms#331).
+    if a.convertedArgs < b.convertedArgs:
+      return FirstWins
+    elif a.convertedArgs > b.convertedArgs:
+      return SecondWins
+    # Exact matches come before generic matches.
+    if a.exactArgs > b.exactArgs:
+      return FirstWins
+    elif a.exactArgs < b.exactArgs:
+      return SecondWins
+    # The number of inferred typevars is deliberately not a criterion: it does
+    # not measure specificity, `Box[A, B]` is more specific than `T: object`.
+    result = NobodyWins
     if a.fn.typ.typeKind in RoutineTypes and b.fn.typ.typeKind in RoutineTypes:
-      result = mutualGenericMatch(a, b)
-    else:
-      result = NobodyWins
-    if result == NobodyWins:
-      let diff = a.inferred.len - b.inferred.len
-      if diff < 0:
-        result = FirstWins
-      elif diff > 0:
-        result = SecondWins
-    if result == NobodyWins and a.context != nil and
-        StaticOverloadsFeature in a.context.features:
-      # Nim 2's preference for the more-constant candidate. Applied last so
-      # it only breaks otherwise-exact ties; without the feature candidates
-      # that differ only in static-ness stay ambiguous.
-      if a.staticArgs > b.staticArgs:
-        result = FirstWins
-      elif a.staticArgs < b.staticArgs:
-        result = SecondWins
-    if result == NobodyWins:
-      # Fewer converted arguments win a tie (nimony-bugs-llms#331).
-      if a.convertedArgs < b.convertedArgs: result = FirstWins
-      elif a.convertedArgs > b.convertedArgs: result = SecondWins
+      case mutualGenericMatch(a, b)
+      of FirstMoreSpecific: result = FirstWins
+      of SecondMoreSpecific: result = SecondWins
+      of Incomparable: discard
+      of Equivalent:
+        if a.context != nil and StaticOverloadsFeature in a.context.features:
+          # Nim 2's preference for the more-constant candidate, for signatures
+          # that differ only in static-ness; ambiguous without the feature.
+          if a.staticArgs > b.staticArgs:
+            result = FirstWins
+          elif a.staticArgs < b.staticArgs:
+            result = SecondWins
 
 type
   ParamsInfo = object
