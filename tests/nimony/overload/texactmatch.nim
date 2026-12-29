@@ -39,3 +39,8 @@ func h3[T, U, V](x: T; y: U; z: Box[V]): string = "Box"
 
 let t = Tri[int, int, int](k: 1, v: 1, w: 1)
 echo h1(t, 1, b), " ", h2(t, 1, b), " ", h3(t, 1, b)
+
+# so is a value parameter that is bound already
+func v[N: static[int]](x: array[N, int]; y: array[N, int]): string = "N, N"
+func v[N: static[int]](x: array[N, int]; y: array[2, int]): string = "N, 2"
+echo v([1, 2], [3, 4])

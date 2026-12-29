@@ -104,6 +104,8 @@ type
                         ## arguments filling a `varargs` slot
     exactArgs: int ## how many arguments are of their formal's very type: no
                    ## conversion, and the formal is not generic
+    genericArg: bool ## the current argument met a typevar or a type class of
+                     ## the formal, so it is no exact match
     staticArgs: int ## how many arguments went to a `staticParam`; consulted
                     ## only by the `staticOverloads` tiebreaker in `cmpMatches`
     returnType*: Cursor
@@ -706,6 +708,7 @@ proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
     # an already-inferred value typevar (e.g. `R` in `array[R * C, T]`): fold to
     # the value it was bound to, so array-length matching resolves once bound.
     if isStaticTypevar(a.symId) and m.inferred.contains(a.symId):
+      m.genericArg = true
       let inferred = m.inferred.getOrQuit(a.symId)
       result = foldValueExpr(m, inferred, depth+1)
   of TagLit:
@@ -742,6 +745,7 @@ proc foldValueExpr(m: var Match; a: Cursor; depth = 0): xint =
       # still symbolic the call stays parked and is compared structurally.
       assert m.context != nil
       assert m.context.executeExpr != nil
+      m.genericArg = true
       var subBuf = createTokenBuf(16)
       substituteTypevars(subBuf, a, m.inferred)
       var cur = cursorAt(subBuf, 0)
@@ -1497,6 +1501,7 @@ proc linearMatchTree(m: var Match; f, a: var Cursor; fOrig, aOrig: Cursor;
   if f.isSymbol and isTypevar(f.symId):
     # type vars are specal:
     let fs = f.symId
+    m.genericArg = true
     if isStaticTypevar(fs):
       # a value parameter: bind from a bare position; a repeated
       # parameter is an equality check
@@ -2070,6 +2075,7 @@ proc matchSymbol(m: var Match; f: Cursor; arg: CallArg) =
   var a = skipModifier(arg.typ)
   let fs = f.symId
   if isTypevar(fs):
+    m.genericArg = true
     # a typevar binds `owned X` as it is, so that `move` and friends keep
     # the ownership (RFC #575):
     a = arg.typ
@@ -2818,6 +2824,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
           skip branches
         if matched:
           m.typeClassArg = true
+          m.genericArg = true
         else:
           m.error InvalidMatch, f, arg.typ
         skip f
@@ -2827,6 +2834,7 @@ proc singleArgOnFormal(m: var Match; f: var Cursor; arg: CallArg) =
       let fOrig = f
       if matchTypeConstraint(m, f, arg.typ):
         m.typeClassArg = true
+        m.genericArg = true
       else:
         m.error InvalidMatch, fOrig, arg.typ
         f = fOrig
@@ -3183,13 +3191,6 @@ func varargsSlotEnd*(param: Cursor; i, argsLen: int): int =
     skip after
   result = max(i, argsLen - trailingParams)
 
-proc isExactArg(m: Match; formal: Cursor; costsBefore: int): bool =
-  ## Was the argument that was just matched against `formal` an "Exact match"
-  ## of the spec? A formal that mentions a typevar has bound it, so without
-  ## bound typevars there is nothing to search for.
-  result = not m.typeClassArg and conversionCosts(m) == costsBefore and
-    (m.inferred.len == 0 or not containsGenericParams(formal))
-
 proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
   var i = 0
   var slotEnd = -1 # the varargs slot takes `args[i ..< slotEnd]`
@@ -3236,12 +3237,11 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
       m.argInfo = args[i].n.info
       m.slotLastArg = i == slotEnd - 1
       let costsBefore = conversionCosts(m)
-      let typeClassBefore = m.typeClassArg
-      m.typeClassArg = false # asked per argument here
+      m.genericArg = false
       singleArg m, ftyp, args[i]
       if m.err: break
-      if isExactArg(m, param.typ, costsBefore): inc m.exactArgs
-      m.typeClassArg = m.typeClassArg or typeClassBefore
+      if not m.genericArg and conversionCosts(m) == costsBefore:
+        inc m.exactArgs
       if param.kind == StaticParamY:
         # matching used the plain element type; the static-ness is only the
         # restriction that the argument is a tier-1 constant
