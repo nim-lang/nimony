@@ -761,7 +761,7 @@ proc unreachableByCallee(c: var Context; exprCur: Cursor): bool =
   for p in paths:
     if not p.known or p.isIndirect: return false
   var roots: seq[SymId] = @[]
-  accessRoots(exprCur, roots)
+  accessRoots(exprCur, roots, c.m)
   result = rootsUnreachableByCallee(c, roots)
 
 proc clearCacheReachable(c: var Context) =
@@ -952,10 +952,6 @@ func goesThroughPointer(lhs: Cursor): bool =
     of ConvC, CastC:
       inc n
       skip n
-    of BaseobjC:
-      inc n
-      skip n                                  # the base type
-      skip n                                  # the inheritance depth
     else:
       return false
   result = false

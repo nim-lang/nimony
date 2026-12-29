@@ -1,0 +1,5 @@
+(.nif27)
+(stmts
+ (proc :memcmpv.0 (params (param :a0.0 . (ptr (c 8)))(param :a1.0 . (ptr (c 8)))(param :a2.0 . (u 32))) (i 32) (pragmas (importc "memcmp")) (stmts .))
+ (gvar :g.0 . (proctype . (params (param :a0.0 . (ptr (c 8)))(param :a1.0 . (ptr (c 8)))(param :a2.0 . (u 32))) (i 32) (pragmas)) memcmpv.0)
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main")) (stmts (if (elif (eq g.0 (nil)) (stmts (ret 7))))(ret 42))))
