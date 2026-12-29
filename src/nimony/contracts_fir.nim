@@ -178,6 +178,8 @@ type
                                        # moved-from memory, so a `notnil` field
                                        # may legitimately be set to `nil` there.
     inlineVars: Table[SymId, Cursor] # var -> to its init expression
+    branchValues: Table[SymId, seq[Cursor]] # xelim's temp for an `if`/`case`
+                                       # expression -> what its branches yield
     lentTemps: seq[SymId]              # inline `lent` temps not read yet: their
                                        # call still borrows its first argument
     aliased: HashSet[SymId]            # locals of the routine whose address is
@@ -4606,12 +4608,16 @@ type
 
 proc collectMutatedArgs(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
   ## The paths `n` may mutate through a `var`/`out` argument of a call it
-  ## contains, looking through the inline temps the calls were hoisted into.
+  ## contains, looking through the inline temps the calls were hoisted into and
+  ## the temps that hold the value of an `if`/`case` expression.
   if n.isSymbol:
     let s = n.symId
     if s in c.p.inlineVars:
       let init = c.p.inlineVars.getOrQuit(s)
       collectMutatedArgs(c, init, dest)
+    elif s in c.p.branchValues:
+      let values = c.p.branchValues.getOrQuit(s)
+      for v in values: collectMutatedArgs(c, v, dest)
   elif n.isTagLit and n.exprKind in CallKinds:
     var arg = n.childCursor
     var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
@@ -5491,6 +5497,10 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     traverseExpr c, n, call
     if written.barrier: forgetShared(c, [written.sym])
 
+proc isXelimTemp(s: SymId): bool =
+  ## See `tempSymName` in `xelim.nim`. The backtick keeps user code out.
+  pool.syms[s].startsWith("`x.")
+
 proc traverseAsgn(c: var FirContext; n: var Cursor; call: var CallContext) =
   ## Handle `(asgn dest value)`. The value is the second operand but the first
   ## thing that runs, so it is analysed first; `n` stays on the destination.
@@ -5500,6 +5510,8 @@ proc traverseAsgn(c: var FirContext; n: var Cursor; call: var CallContext) =
   skip value
   let valueStart = value
   traverseExpr c, value, call
+  if n.isSymbol and isXelimTemp(n.symId):
+    c.p.branchValues.mgetOrPut(n.symId, @[]).add valueStart
   let temps = c.p.lentTemps
   checkMovedOut c, valueStart, "moved", temps, false
   storeValue c, n, valueStart, normalizedArith(c, valueStart), valueStart, call
@@ -6806,6 +6818,7 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
   # statement context starts at its own head, so an error in expanded code
   # cannot inherit a statement from whatever came before it.
   var p = ProcCon(flow: initFlowState(), tr: initFlowTracker(),
+                  branchValues: initTable[SymId, seq[Cursor]](),
                   currentProcStart: decl, stmtContext: decl.info,
                   ownOlds: initTable[string, VarId]())
   # Seed with the enclosing init-set only for genuinely nested procs (closures),
@@ -7375,6 +7388,7 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
     typeCache: createTypeCache(bits),
     moduleSuffix: moduleSuffix,
     p: ProcCon(tr: initFlowTracker(), flow: initFlowState(),
+                  branchValues: initTable[SymId, seq[Cursor]](),
                ownOlds: initTable[string, VarId]()),
     forBinders: initHashSet[SymId](),
     declaredRange: initTable[VarId, RangeBounds](),
