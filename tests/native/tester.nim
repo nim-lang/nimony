@@ -3,6 +3,7 @@ import std/[os, osproc, streams, strutils]
 # `declared(intrinsics.FldrqOp)` alone, to stage the vector fixtures (see
 # `arkhamStagedVec`) in lock-step with the risc backend's staged AdvSIMD block.
 from "../../src/lib/intrinsics" import nil
+from "../../src/lib/platform" import nil
 # The AArch64 encoders, for the byte-level checks below. Importing the module is
 # what lets a test assert an ENCODING rather than a program's output — the only
 # way to check a sequence whose whole point is that running it changes nothing.
@@ -18,15 +19,15 @@ const
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
 const
-  popcountA64 = intrinsics.A64 in
+  popcountA64 = platform.A64 in
                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
     ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
     ## on this checkout's emitter having the code: nativenif's CI checks out the
     ## default branch of nimony, so a target row that has not merged yet must keep
     ## the fixture out of the run instead of turning the whole pass red.
-  popcountThumbM = intrinsics.ThumbM in
+  popcountThumbM = platform.ThumbM in
                    intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-  popcountRv32 = intrinsics.Rv32 in
+  popcountRv32 = platform.Rv32 in
                  intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
 
 proc runProgram(exe: string; args: openArray[string] = [];

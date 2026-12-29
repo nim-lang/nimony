@@ -25,6 +25,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     stress, context, diag, typeutil, constdata,
                     mirrors, temps, exprpred, abi, divmagic]
 import "../core/typenav"
+import platform  # `TargetArch`, for `md.arch` comparisons
 export typenav   # SymCat / SymInfo / getType / exprSlot; re-exported so the
                  # backends' `g.lookupSym(...).cat` keeps resolving
 import "../core/regbind"

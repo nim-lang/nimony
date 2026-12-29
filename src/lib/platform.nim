@@ -231,6 +231,11 @@ type
     cpuE2k, cpuLoongArch64
 
 type
+  TargetArch* = enum
+    ## The ISA family a row or machine belongs to: the coarse grouping
+    ## of `TSystemCPU` that code generators dispatch on. Rows claim
+    ## `ThumbM` only where the lowering was checked.
+    X64, A64, ThumbM, Rv32, Avr
   Endianness* = enum
     littleEndian, bigEndian
   CpuExtension* = enum

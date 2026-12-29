@@ -19,7 +19,7 @@
 ## there is no spare volatile here at all.
 
 import ../core/[machinedesc]
-import intrinsics, platform  # `TargetArch`/`TSystemCPU`, for `arch`/`cpu`
+import platform  # `TargetArch`/`TSystemCPU`, for `arch`/`cpu`
 export machinedesc
 
 const

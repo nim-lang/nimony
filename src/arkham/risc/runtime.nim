@@ -23,7 +23,7 @@
 import std / syncio
 import std / [assertions]
 import nifcore
-import intrinsics  # `TargetArch`, for `md.arch` comparisons
+import platform  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, 
                     mirrors, abi]

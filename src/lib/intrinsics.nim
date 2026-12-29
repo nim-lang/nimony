@@ -403,19 +403,6 @@ type
     icPortable   ## `{.intrinsic: "X".}` — target-neutral opcode, any expansion
     icPinned     ## `{.instruction: "X".}` — one named machine instruction
 
-  TargetArch* = enum
-    X64        ## x86-64
-    A64        ## AArch64
-    ThumbM     ## Thumb-2 / Cortex-M. Newer than most of the table: rows that
-                 ## predate the target do not claim it, and arkham's Arm emitter
-                 ## read `A64` for both Arm targets while no row distinguished
-                 ## them. It asks for the target it is actually emitting now, so
-                 ## a row claims Cortex-M only where the lowering was checked —
-                 ## the volatile rows, and the `cmp`/flag-read rows the
-                 ## `{.assembler.}` mode needs to branch.
-    Rv32       ## RV32IMAFD, bare metal.
-    Avr        ## AVR (no row claims it yet).
-
   OperandRole* = enum
     roIn         ## a pure source
     roOut        ## a pure destination
