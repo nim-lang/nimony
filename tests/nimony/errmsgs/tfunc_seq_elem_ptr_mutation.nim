@@ -25,7 +25,7 @@ func viaResultAsgn(n: Node): var int =
 func viaPlusEq(n: Node) = n.s[0] += 1
 func viaPtr(p: ptr Obj) = inc p.s[0]
 func viaField(n: Node) = n.es[0].x = 3
-func viaOpenArray(n: Node) = inc toOpenArray(n.s, 0, 1)[0]
+func viaOpenArray(n: Node) = inc toMutOpenArray(n.s, 0, 1)[0]
 func viaUserAccessor(n: Node) = inc at(n.s, 0)
 func viaGeneric[T](n: GNode[T]) = swap(n.s[0], n.s[1])
 proc viaProc(n: Node) {.noSideEffect.} = inc n.s[0]

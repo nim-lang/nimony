@@ -5,7 +5,7 @@
 # value (`int`, `array[1, int]`, ...) though, see `tvarresult_byref_errors`.
 import std/syncio
 
-func first(x: openArray[int]): var int = x[0]
+func first(x: var openArray[int]): var int = x[0]
 func firstL(x: openArray[int]): lent int = x[0]
 
 func atL(a: array[1, int]): lent int = firstL(a)
@@ -22,12 +22,12 @@ echo directL(a)
 echo atLS(@[11, 12])
 
 # through a proc-typed value: the call through the pointer agrees
-let pd: proc (x: openArray[int]): var int {.nimcall.} = first
+let pd: proc (x: var openArray[int]): var int {.nimcall.} = first
 pd(va) = 12
 echo va[0]
 
-# a `lent T` never writes, so it may borrow from a `.readonlyView` call, a
-# `string` passed as `openArray` (a `var T` may not, see the errors test)
+# a `lent T` never writes, so it may borrow from a `string` passed as
+# `openArray` (a `var T` may not, see the errors test)
 func firstC(x: openArray[char]): lent char = x[0]
 func atString(s: string): lent char = firstC(s)
 func viaResult(s: string): lent char =

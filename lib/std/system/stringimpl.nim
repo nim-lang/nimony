@@ -486,21 +486,23 @@ func makeUnique(s: var string): bool =
   result = true
   let sl = ssLen(s)
   if sl == StaticSlen or (sl == HeapSlen and not isUniqueHeap(s)):
-    if sl == HeapSlen:
-      # Reached only when `not arcIsUnique`, i.e. the count is non-zero and
-      # another owner remains to free the block. That guard is what makes
-      # discarding the result safe: `arcDec` may answer "you are the last one"
-      # without writing the decrement back, and here nobody would act on it.
-      {.cast(noSideEffect).}: discard arcDec(s.more.rc)
     let old = s.more
     let oldLen = old.fullLen
     let p = allocLong(oldLen)
     if p != nil:
       initLongString(p, oldLen, oldLen)
       copyMem(addr p.data[0], addr old.data[0], oldLen)
+      if sl == HeapSlen:
+        {.cast(noSideEffect).}:
+          if arcDec(old.rc):
+            dealloc(old)
       s.more = p
       setSSLen(s, HeapSlen)
     else:
+      if sl == HeapSlen:
+        {.cast(noSideEffect).}:
+          if arcDec(old.rc):
+            dealloc(old)
       strOom s, LongStringDataOffset + oldLen
       result = false
 
@@ -540,11 +542,16 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
   ##
   ## Returns `nil` when the storage could not be allocated: `s` is then the
   ## OOM marker (see `isOom`) and nothing may be written.
+  let newLen = max(newLen, 0)
+  let start = min(max(start, 0), newLen)
   let sl = ssLen(s)
   if newLen <= PayloadSize and sl <= PayloadSize:
     # Stay inline/medium: the common case, and the one that calls nothing.
     if newLen != sl:
-      setSSLen(s, newLen)
+      if newLen < sl and newLen <= AlwaysAvail:
+        zeroSwarPad(s, newLen)
+      else:
+        setSSLen(s, newLen)
     result = cast[ptr UncheckedArray[char]](cast[uint](inlinePtrV(s)) + uint(start))
   else:
     result = beginStoreLong(s, sl, newLen, start)
@@ -634,6 +641,7 @@ template zeroSwarPad(s: var string; newLen: int) =
 # ---- setLen / shrink ----
 
 func shrink*(s: var string; newLen: int) =
+  let newLen = max(newLen, 0)
   if newLen <= s.len:
     let sl = ssLen(s)
     if sl <= PayloadSize:
@@ -653,6 +661,7 @@ func shrink*(s: var string; newLen: int) =
         copyMem(inlinePtrV(s), addr s.more.data[0], min(newLen, AlwaysAvail))
 
 func setLen*(s: var string; newLen: int) =
+  let newLen = max(newLen, 0)
   if newLen <= s.len:
     shrink(s, newLen)
     return

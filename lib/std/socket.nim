@@ -517,7 +517,7 @@ proc read*(s: var Socket; dest: var openArray[char]; dl = never): int {.passive,
   while got < limit:
     if s.buffered == 0:
       if fill(s, dl2) == 0: break         # end of stream
-    got += s.take(toOpenArray(dest, got, limit - 1), limit - got)
+    got += s.take(toMutOpenArray(dest, got, limit - 1), limit - got)
   result = got
 
 proc readLine*(s: var Socket; dl = never): string {.passive, raises.} =
@@ -599,7 +599,7 @@ func scratch*(s: var Socket; n: int): var openArray[char] =
   ## `scratch`; `flush` is what sends it.
   if s.wbuf.len < n:
     s.wbuf = newSeq[char](n)
-  toOpenArray(s.wbuf, 0, n - 1)
+  toMutOpenArray(s.wbuf, 0, n - 1)
 
 proc flush*(s: var Socket; n: int; dl = never) {.passive, raises.} =
   ## Send the first `n` bytes of the staging area in one write. One write and

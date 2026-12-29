@@ -32,7 +32,7 @@ template put(buf: var openArray[char]; i: int; c: char) =
   fmtAssert(0 <= idx and idx < buf.len)
   buf[idx] = c
 
-template at(buf: openArray[char]; i: int): char =
+template at(buf: var openArray[char]; i: int): char =
   let idx = i
   fmtAssert(0 <= idx and idx < buf.len)
   buf[idx]
