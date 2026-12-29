@@ -46,7 +46,11 @@ func writeByte*(dest: var string; i: int; c: char): int =
 func writeBytes*(dest: var string; i: int; s: openArray[char]): int =
   if i < 0: return i
   if dest.len - i < s.len: return WriteFull
-  for k in 0..<s.len: dest[i + k] = s[k]
+  if s.len > 0:
+    let p = beginStore(dest, dest.len, i)
+    if p == nil: return WriteFull
+    copyMem(p, addr s[0], s.len)
+    endStore(dest)
   result = i + s.len
 
 func writeCrLf*(dest: var string; i: int): int {.inline.} =

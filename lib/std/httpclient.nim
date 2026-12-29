@@ -78,7 +78,7 @@ type
 proc deliver(a: HttpBodyAdapter; piece: openArray[char]; dest: var string;
              final: bool) {.raises.} =
   if not a.coded:
-    for c in piece: dest.add c
+    dest.add piece
     return
   if piece.len > 0: a.dec.feed(piece)
   let st = a.dec.decode(dest)
@@ -260,7 +260,7 @@ proc setBodyAdapter(r: var Reader; code: int; response: HttpHeaders;
   ## 204 and 304 have no body: the rule `httpserver` sends by
   ## (doc/internals/http.md).
   var a = HttpBodyAdapter(framing: frUntilClose, left: 0, state: csSize, line: "",
-                          coded: false, dec: initDecoder(fmtDetect), decDone: false,
+                          coded: false, dec: default(Decoder), decDone: false,
                           framingDone: false)
   let te = toLowerAscii(response.get("Transfer-Encoding"))
   let cl = response.get("Content-Length")
