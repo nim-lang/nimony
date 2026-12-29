@@ -13,7 +13,7 @@
 ## `machine`.
 
 import ../core/[machinedesc]
-import platform  # `TargetArch`/`TSystemCPU`, for `arch`/`cpu`
+import platform  # `TargetArch`/`Cpu`, for `arch`/`cpu`
 import nifcore   # `SymId`: a `Location` names symbols by pool id
 export machinedesc
 

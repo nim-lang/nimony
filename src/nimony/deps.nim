@@ -1006,7 +1006,7 @@ proc defineNiflerCmd(b: var Builder; nifler: string; preserveDocs = false; share
     b.addKeyw "output"
 
 proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
-                     targetOS: TSystemOS; checkFlags: string; native, cycles: bool;
+                     targetOS: Os; checkFlags: string; native, cycles: bool;
                      crt = false; stdcache = "") =
   let cpuFlag = if bigEndian: "--cpu:be" else: "--cpu:le"
   b.withTree "cmd":
@@ -1017,7 +1017,7 @@ proc defineHexerCmds(b: var Builder; hexer: string; bits: int; bigEndian: bool;
     b.addStrLit cpuFlag
     # `genMainProc` shapes the entry point per OS: a Windows process receives
     # no argc/argv/envp, so `main` takes none there.
-    b.addStrLit "--os:" & platform.OS[targetOS].name
+    b.addStrLit "--os:" & platform.OsInfos[targetOS].name
     if native: b.addStrLit "--native"
     # A native program linked with libc: `main` returns to crt (see `linuxLibc`).
     if crt: b.addStrLit "--crt"
@@ -1344,7 +1344,7 @@ func linuxLibc(c: DepContext): bool =
 
 proc defineHexerCmds(c: DepContext; b: var Builder) =
   defineHexerCmds(b, findTool("shoggoth"), c.config.bits,
-                  platform.CPU[c.config.targetCPU].endian == bigEndian,
+                  platform.CpuInfos[c.config.targetCPU].endian == bigEndian,
                   c.config.targetOS, c.config.checkFlags, c.config.backend == backendNative,
                   c.config.cycles, crt = c.linuxLibc, stdcache = c.config.stdcachePath)
 
@@ -1462,8 +1462,8 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         # An `--os:PATH` kernel is none arkham knows either: to it the program
         # is a freestanding ELF whose OS module supplies the entry hooks.
         b.addStrLit "--os:" & (if c.config.osModule.len > 0: "freestanding"
-                               else: platform.OS[c.config.targetOS].name)
-        b.addStrLit "--cpu:" & platform.CPU[c.config.targetCPU].name
+                               else: platform.OsInfos[c.config.targetOS].name)
+        b.addStrLit "--cpu:" & platform.CpuInfos[c.config.targetCPU].name
         # The platform facts `(defined "a" ...)` is folded with: every platform name
         # `defined()` holds for (`posix`, `bsd`, ...), as the frontend knows them.
         for fact in platformFacts(c.config):
@@ -1508,10 +1508,10 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         b.addSymbolDef "optimize"
         b.addStrLit shoggoth
         b.addStrLit "opt"
-        let cpuName = platform.CPU[c.config.targetCPU].name
+        let cpuName = platform.CpuInfos[c.config.targetCPU].name
         # what the passes may assume about addressing (`Target.scaledIndex`)
         b.addStrLit "--cpu:" & cpuName
-        b.addStrLit "--bits:" & $platform.CPU[c.config.targetCPU].intSize
+        b.addStrLit "--bits:" & $platform.CpuInfos[c.config.targetCPU].intSize
         if native and cpuName in ["arm64", "amd64"]:
           # Only the native back ends lower the vectorizer's (instr ...) rows:
           # AdvSIMD on AArch64, SSE2 or AVX2 on x86-64. Both x86 variants share
@@ -1622,7 +1622,7 @@ proc generateFinalBuildFile(c: DepContext; commandLineArgsLengc: seq[string]; pa
         var anyRiscvExt = false
         for kind in succ(low(CpuExtension))..high(CpuExtension):
           if kind in c.config.cpuExtensions and
-             kind in CPU[c.config.targetCPU].extensions:
+             kind in CpuInfos[c.config.targetCPU].extensions:
             march.add "_" & $kind
             anyRiscvExt = true
         if anyRiscvExt: ccArgs.add march
@@ -2399,9 +2399,9 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
     b.withTree "bits":
       b.addIntLit config.bits
     b.withTree "cpu":
-      b.addStrLit platform.CPU[config.targetCPU].name
+      b.addStrLit platform.CpuInfos[config.targetCPU].name
     b.withTree "os":
-      b.addStrLit platform.OS[config.targetOS].name
+      b.addStrLit platform.OsInfos[config.targetOS].name
       if config.osModule.len > 0: b.addStrLit config.osModule
     b.withTree "app":
       b.addStrLit $config.appType
@@ -2616,7 +2616,7 @@ proc buildGraphForEval*(config: NifConfig; mainNifFile: string; dependencyNifFil
       b.addKeyw "args"
       b.addKeyw "input"
 
-    defineHexerCmds(b, findTool("shoggoth"), config.bits, platform.CPU[config.targetCPU].endian == bigEndian,
+    defineHexerCmds(b, findTool("shoggoth"), config.bits, platform.CpuInfos[config.targetCPU].endian == bigEndian,
                     config.targetOS, config.checkFlags, config.backend == backendNative,
                     config.cycles)
 

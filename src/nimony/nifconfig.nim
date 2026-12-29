@@ -54,10 +54,10 @@ when defined(nimony):
 const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
-proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
+proc hostOSKind*(): Os = platform.nameToOS(hostOS)
   ## The OS this compiler runs on, the default target OS.
 
-proc hostCPUKind*(): TSystemCPU = platform.nameToCPU(hostCPU)
+proc hostCPUKind*(): Cpu = platform.nameToCPU(hostCPU)
   ## The CPU this compiler runs on, the default target CPU.
 
 const
@@ -155,7 +155,7 @@ type
                          ## flags would resolve by order, and `--bits:32 --cpu:arm32`
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
-    targetCPU*: TSystemCPU
+    targetCPU*: Cpu
     cpuExtensions*: set[CpuExtension] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
                                 ## model (`zbb`, `zfa` on RV32; the x86
@@ -171,7 +171,7 @@ type
                                     ## `cpuExtensions` at parse); kept so
                                     ## compileProgram can refuse a preset the
                                     ## target does not define, by its own name
-    targetOS*: TSystemOS
+    targetOS*: Os
     toTrack*: TrackPosition
     cc*: string
     linker*: string
@@ -315,7 +315,7 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
   result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
-    config.bits = platform.CPU[config.targetCPU].intSize
+    config.bits = platform.CpuInfos[config.targetCPU].intSize
 
 func isOsModulePath*(val: string): bool =
   ## Whether an `--os:` value is the path of an OS module rather than an OS
@@ -459,9 +459,9 @@ func isDefined*(config: NifConfig; symbol: string): bool =
   if config.defineValue(symbol, ignored):
     # `-d:key=value` defines `key`, so compare the name half, not the whole entry
     result = true
-  elif cmpIgnoreStyle(symbol, platform.CPU[config.targetCPU].name) == 0:
+  elif cmpIgnoreStyle(symbol, platform.CpuInfos[config.targetCPU].name) == 0:
     result = true
-  elif cmpIgnoreStyle(symbol, platform.OS[config.targetOS].name) == 0:
+  elif cmpIgnoreStyle(symbol, platform.OsInfos[config.targetOS].name) == 0:
     result = true
   elif cmpIgnoreStyle(symbol, config.ccKey) == 0:
     result = true
@@ -491,7 +491,7 @@ func isDefined*(config: NifConfig; symbol: string): bool =
     of "freebsd":
       result = config.targetOS in {osFreebsd, osCrossos}
     of "emulatedthreadvars":
-      result = platform.OS[config.targetOS].props.contains(ospLacksThreadVars)
+      result = platform.OsInfos[config.targetOS].props.contains(ospLacksThreadVars)
     of "msdos": result = config.targetOS == osDos
     of "mswindows", "win32": result = config.targetOS == osWindows
     of "macintosh":
@@ -501,8 +501,8 @@ func isDefined*(config: NifConfig; symbol: string): bool =
     of "sunos": result = config.targetOS in {osSolaris, osIllumos}
     of "freertos", "lwip":
       result = config.targetOS == osFreeRTOS
-    of "littleendian": result = CPU[config.targetCPU].endian == littleEndian
-    of "bigendian": result = CPU[config.targetCPU].endian == bigEndian
+    of "littleendian": result = CpuInfos[config.targetCPU].endian == littleEndian
+    of "bigendian": result = CpuInfos[config.targetCPU].endian == bigEndian
     of "cpu8": result = config.bits == 8
     of "cpu16": result = config.bits == 16
     of "cpu32": result = config.bits == 32
@@ -535,9 +535,9 @@ func isPlatformName*(symbol: string): bool =
   ## by sem but becomes a Leng `(defined "a" ...)`.
   let s = symbol.normalize
   if s in PlatformAliases: return true
-  for os in OS:
+  for os in OsInfos:
     if s == os.name.normalize: return true
-  for cpu in CPU:
+  for cpu in CpuInfos:
     if s == cpu.name.normalize: return true
   result = false
 
@@ -547,8 +547,8 @@ func platformFacts*(config: NifConfig): seq[string] =
   ## so `(defined "a")` in Leng means what `defined()` means in the frontend.
   result = @[]
   var names = newSeq[string]()
-  for os in OS: names.add os.name.normalize
-  for cpu in CPU: names.add cpu.name.normalize
+  for os in OsInfos: names.add os.name.normalize
+  for cpu in CpuInfos: names.add cpu.name.normalize
   for a in PlatformAliases: names.add a
   for n in names:
     if n notin result and config.isDefined(n): result.add n

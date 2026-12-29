@@ -14,7 +14,7 @@
 import std / [strutils, syncio]
 
 type
-  TSystemOS* = enum # Also add OS in initialization section and alias
+  Os* = enum # Also add OS in initialization section and alias
                     # conditionals to condsyms (end of module).
     osEmbedded, osDos, osWindows, osOs2, osLinux, osMorphos, osSkyos, osSolaris, osIllumos,
     osIrix, osNetbsd, osFreebsd, osOpenbsd, osDragonfly, osCrossos, osAix, osPalmos, osQnx,
@@ -23,20 +23,20 @@ type
     osNuttX, osAny
 
 type
-  TInfoOSProp* = enum
+  OsInfoProp* = enum
     ospNeedsPIC,              # OS needs PIC for libraries
     ospCaseInsensitive,       # OS filesystem is case insensitive
     ospPosix,                 # OS is posix-like
     ospLacksThreadVars        # OS lacks proper __threadvar support
-  TInfoOSProps* = set[TInfoOSProp]
-  TInfoOS* = tuple[name: string, parDir: string, dllFrmt: string,
+  OsInfoProps* = set[OsInfoProp]
+  OsInfo* = tuple[name: string, parDir: string, dllFrmt: string,
                    altDirSep: string, objExt: string, newLine: string,
                    pathSep: string, dirSep: string, scriptExt: string,
                    curDir: string, exeExt: string, extSep: string,
-                   props: TInfoOSProps]
+                   props: OsInfoProps]
 
 const
-  OS*: array[low(TSystemOS)..high(TSystemOS), TInfoOS] = [
+  OsInfos*: array[low(Os)..high(Os), OsInfo] = [
      (name: "embedded",
       # Bare metal: no OS to ask for anything, which is a real target and not the
       # absence of one.
@@ -222,7 +222,7 @@ const
      ]
 
 type
-  TSystemCPU* = enum # Also add CPU for in initialization section and
+  Cpu* = enum # Also add CPU for in initialization section and
                      # alias conditionals to condsyms (end of module).
     cpuNone, cpuI386, cpuM68k, cpuAlpha, cpuPowerpc, cpuPowerpc64,
     cpuPowerpc64el, cpuSparc, cpuVm, cpuHppa, cpuIa64, cpuAmd64, cpuMips,
@@ -233,7 +233,7 @@ type
 type
   TargetArch* = enum
     ## The ISA family a row or machine belongs to: the coarse grouping
-    ## of `TSystemCPU` that code generators dispatch on. Rows claim
+    ## of `Cpu` that code generators dispatch on. Rows claim
     ## `ThumbM` only where the lowering was checked.
     X64, A64, ThumbM, Rv32, Avr
   Endianness* = enum
@@ -270,7 +270,7 @@ type
       ## extension. Each member carries its `--cpuExtension:` spelling,
       ## so `$kind` is the name everywhere. Every kind is a primitive:
       ## nimony projects it to a `-d:<name>` define. Which CPU may enable
-      ## it is stated on the CPU's own row (`TInfoCPU.extensions`); which
+      ## it is stated on the CPU's own row (`CpuInfo.extensions`); which
       ## machine capabilities it buys is arkham's own table (`Capability`
       ## in arkham/core/machinedesc.nim) and is NOT implied here.
   CpuPreset* = enum
@@ -286,13 +286,13 @@ type
       ## unknown name. Presets are kinds too: named bundles (psABI levels)
       ## expanded into member kinds at parse time; naming one never puts
       ## the preset kind itself into `set[CpuExtension]`.
-  TInfoCPU* = tuple[name: string, intSize: int, endian: Endianness,
+  CpuInfo* = tuple[name: string, intSize: int, endian: Endianness,
                     floatSize, bit: int, extensions: set[CpuExtension],
                     presets: set[CpuPreset]]
 
 const
   EndianToStr*: array[Endianness, string] = ["littleEndian", "bigEndian"]
-  CPU*: array[succ(low(TSystemCPU))..high(TSystemCPU), TInfoCPU] = [
+  CpuInfos*: array[succ(low(Cpu))..high(Cpu), CpuInfo] = [
     (name: "i386", intSize: 32, endian: littleEndian, floatSize: 64, bit: 32,
      extensions: {ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42,
                   ceAvx, ceAvx2, ceBmi, ceBmi2, ceF16c, ceFma, ceLzcnt,
@@ -334,7 +334,7 @@ const
 
 ## What each preset kind expands to, by kind index: naming a preset
 ## enables every member kind. Which CPU may enable a preset is stated
-## on the CPU's own row (`TInfoCPU.presets`); presets define nothing.
+## on the CPU's own row (`CpuInfo.presets`); presets define nothing.
 const CpuPresets*: array[succ(low(CpuPreset))..high(CpuPreset), set[CpuExtension]] = [
   {},
   {ceZba, ceZbb, ceZbs, ceZicbom, ceZicboz, ceZfhmin},
@@ -387,19 +387,19 @@ func cpuPresetNames*(): string =
     if result.len > 0: result.add ", "
     result.add $kind
 
-func findOS*(name: string; res: var TSystemOS): bool =
+func findOS*(name: string; res: var Os): bool =
   ## `true` and sets `res` when `name` is an OS this compiler knows.
   ##
   ## Separate from `nameToOS` because the first enum value is now a target
   ## (`osEmbedded`), so "returned the first one" no longer means "no match" — and
   ## conflating the two would make every typo silently select bare metal.
-  for i in low(TSystemOS)..high(TSystemOS):
-    if cmpIgnoreStyle(name, OS[i].name) == 0:
+  for i in low(Os)..high(Os):
+    if cmpIgnoreStyle(name, OsInfos[i].name) == 0:
       res = i
       return true
   result = false
 
-proc nameToOS*(name: string): TSystemOS =
+proc nameToOS*(name: string): Os =
   ## For the host's own name, which is always one this compiler knows. A miss here
   ## is a bug in the `hostOS` derivation and not user input — `findOS` is what
   ## validates a flag, and returning `osEmbedded` for a typo is exactly the
@@ -413,13 +413,13 @@ proc nameToOS*(name: string): TSystemOS =
     quit "internal error: unknown host OS: " & name
   result = res
 
-func findCPU*(name: string; res: var TSystemCPU): bool =
+func findCPU*(name: string; res: var Cpu): bool =
   ## `true` and sets `res` when `name` is a CPU this compiler knows. `arm`,
   ## `rv32`, `x64` and `aarch64` are accepted for `arm32`, `riscv32`, `amd64`
   ## and `arm64`: the canonical names changed, the spellings people (and
   ## arkham's `--arch:` forms) already wrote did not.
-  for i in succ(cpuNone)..high(TSystemCPU):
-    if cmpIgnoreStyle(name, CPU[i].name) == 0:
+  for i in succ(cpuNone)..high(Cpu):
+    if cmpIgnoreStyle(name, CpuInfos[i].name) == 0:
       res = i
       return true
   if cmpIgnoreStyle(name, "arm") == 0:
@@ -436,7 +436,7 @@ func findCPU*(name: string; res: var TSystemCPU): bool =
     return true
   result = false
 
-proc nameToCPU*(name: string): TSystemCPU =
+proc nameToCPU*(name: string): Cpu =
   ## The host's CPU; same contract as `nameToOS`.
   ## `res` is a local for the same reason as in `nameToOS`.
   var res = cpuNone
