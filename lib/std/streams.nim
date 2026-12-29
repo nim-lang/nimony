@@ -349,7 +349,6 @@ proc peekStr*(s: Stream; length: int): string {.raises.} =
   if length <= 0:
     return ""
   result = newStringOfCap(length)
-  if isOom(result): raise OutOfMemError
   peekStr(s, length, result)
 
 proc readLine*(s: Stream; line: var string): bool {.raises.} =
