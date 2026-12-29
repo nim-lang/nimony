@@ -123,6 +123,45 @@ proc main() =
     assert $a.findAll("BAD", caseInsensitive = true) ==
       "@[<bad>c text</bad>, <BAD>d text</BAD>]"
 
+    # Recursive findAll with caseInsensitive across depths 1..4
+    var
+      lvl4Upper = newElement("GOOD")
+      lvl4Exact = newElement("good")
+      lvl3Mixed = newXmlTree("gOoD", [lvl4Upper, newComment("c"), lvl4Exact])
+      lvl3Wrap = newXmlTree("wrap3", [lvl3Mixed])
+      lvl2Mixed = newXmlTree("Good", [newText("t"), lvl3Wrap])
+      lvl1Direct = newElement("GOOD")
+      deepRoot = newXmlTree("root", [
+        lvl1Direct,
+        newXmlTree("section", [lvl2Mixed])
+      ])
+    lvl1Direct.add newText("d1")
+    lvl4Upper.add newText("d4u")
+    lvl4Exact.add newText("d4e")
+
+    let ciMatches = deepRoot.findAll("good", caseInsensitive = true)
+    assert ciMatches.len == 5
+    assert ciMatches[0].tag == "GOOD"
+    assert ciMatches[1].tag == "Good"
+    assert ciMatches[2].tag == "gOoD"
+    assert ciMatches[3].tag == "GOOD"
+    assert ciMatches[4].tag == "good"
+
+    var ciAcc: seq[XmlNode] = @[]
+    deepRoot.findAll("good", ciAcc, caseInsensitive = true)
+    assert ciAcc.len == 5
+
+    let csMatches = deepRoot.findAll("good", caseInsensitive = false)
+    assert csMatches.len == 1
+    assert csMatches[0].tag == "good"
+    assert csMatches[0].innerText == "d4e"
+
+    var csAcc: seq[XmlNode] = @[]
+    deepRoot.findAll("GOOD", csAcc, caseInsensitive = false)
+    assert csAcc.len == 2
+    assert csAcc[0].innerText == "d1"
+    assert csAcc[1].innerText == "d4u"
+
   block: # constructor macro
     let n = <>a(href="https://nim-lang.org", newText("Nim rules."))
     assert $n == """<a href="https://nim-lang.org">Nim rules.</a>"""

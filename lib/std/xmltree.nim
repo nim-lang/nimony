@@ -919,7 +919,7 @@ func findAll*(n: XmlNode, tag: string, result: var seq[XmlNode],
     if child.tag == tag or
         (caseInsensitive and cmpIgnoreCase(child.tag, tag) == 0):
       result.add(child)
-    child.findAll(tag, result)
+    child.findAll(tag, result, caseInsensitive)
 
 func findAll*(n: XmlNode, tag: string, caseInsensitive = false): seq[XmlNode] =
   ## A shortcut version to assign in let blocks.
