@@ -259,8 +259,8 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
 
 proc emitCancelCheck(e: var EContext; dest: var TokenBuf; info: NifLineInfo) =
   ## A loop that is left early, and an iterator value that goes away, resume
-  ## their iterator once more (`=destroy(Join)`, `closeIter`): it returns, and
-  ## that destroys what the iterator still holds.
+  ## their iterator once more (`=destroy(Join)`): it returns, and that
+  ## destroys what the iterator still holds.
   var ret = createTokenBuf(2)
   ret.copyIntoKind RetS, info:
     ret.addDotToken()
@@ -394,7 +394,7 @@ proc rewriteClosureIter(e: var EContext; dest: var TokenBuf;
     dest.add locals
     dest.add takeArgs
     if isClosure:
-      # `iterStarted`: a call of an iterator value that has finished
+      # `attach`: a call of an iterator value that has finished
       emitCancelCheck e, dest, info
 
     # Inline the body's own for-loops first: `transformStmt`'s IteratorS case

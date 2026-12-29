@@ -11,14 +11,15 @@
 Shared coroutine state-machine transform.
 
 This module contains the body-walking dispatcher, state-machine
-generators, frame-type generator, wrapper-proc generator, and for-loop
-trampoline for coroutine-shaped routines. Both flavours of coroutines
-share it:
+generators, frame-type generator and wrapper-proc generator for
+coroutine-shaped routines. Both flavours of coroutines share it:
 
   - `.passive` procs / `.passive` iters (driven from `complete`,
     factory-allocated frame, owned by the trampoline).
-  - `.closure` iters (Nim-compatible resumable iter values; a frame is
-    owned by the `system.IterState` of its value, or by its loop).
+  - `.closure` iters (Nim-compatible resumable iter values).
+
+An iterator of either kind reports to a `system.Join`, that of its loop or of
+its value, whose `=destroy` ends it.
 
 The flavour-specific bits — recognising a `.passive` call, emitting the
 call itself, lowering `delay`/`delay0`/`suspend`, the
@@ -82,7 +83,7 @@ type
     use*: int
 
   RoutineKind* = enum
-    IsNormal, IsIterator, IsPassive
+    IsNormal, IsClosureIter, IsPassive
 
   ProcContext* = object
     localToEnv*: OrderedTable[SymId, EnvField]
@@ -116,10 +117,6 @@ type
       ## but no `result` local to lift into it — which is what a `void`
       ## `.raises` routine is once its signature returns an `ErrorCode`.
     kind*: RoutineKind
-    isClosureIter*: bool
-      ## True for `.closure` iters specifically. Drives the resume-slot
-      ## writeback at yield sites and the two-branch wrapper body.
-      ## `.passive` iters use the factory model and don't set this.
 
   TrHook* = proc (c: var Context; dest: var TokenBuf; n: var Cursor) {.nimcall.}
   TrPassiveCallHook* = proc (c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) {.nimcall.}
@@ -185,7 +182,7 @@ proc generateContinuationProcImpl*(): Cursor =
   ## Load the `ContinuationProc` typedef body from system, returned as
   ## a Cursor pointing at the proctype literal. Cps and lambdalifting
   ## both feed this into `Context.continuationProcImpl`; the value is
-  ## used by `contNextState` / `stashResumeFn` / wrapper emission as
+  ## used by `contNextState` / wrapper emission as
   ## the cast target for state-proc symbols.
   let symId = pool.symId(ContinuationProcName)
   let impl = programs.tryLoadSym(symId)
@@ -267,8 +264,8 @@ proc publishWrapperSignature*(routineSym: SymId; moduleSuffix: string) =
   ## this process. Hexer-generated symbols never enter a module's sem index,
   ## which is the one thing both callers are up against:
   ##
-  ##  * lambdalifting expands a same-module `.closure` iter corofor into a
-  ##    trampoline that names the wrapper before cps has emitted it;
+  ##  * lambdalifting expands a `for` over a same-module `.closure` iter into
+  ##    a loop that names the wrapper before cps has emitted it;
   ##  * cps compiles a call to a foreign `.passive` proc, whose wrapper the
   ##    DEFINING module's hexer run emits — there is no later point in *this*
   ##    run at which it becomes loadable.
@@ -393,7 +390,7 @@ proc isProc*(c: var Context; s: SymId): bool =
     let info = getLocalInfo(c.typeCache, s)
     result = info.kind in Kinds
 
-proc isClosureIter*(s: SymId): bool =
+proc isCoroIter*(s: SymId): bool =
   ## True for any coroutine-shaped iter decl — `.closure` or `.passive`.
   ## `tr`'s Symbol path uses this to rewrite the iter sym (as it
   ## appears in value positions) to its wrapper sym.
@@ -445,28 +442,6 @@ proc contNextState*(c: var Context; dest: var TokenBuf; state: int; info: NifLin
           dest.addSymUse pool.symId(RootObjName), info
         dest.addSymUse pool.symId(EnvParamName), info
 
-proc stashResumeFn*(c: var Context; dest: var TokenBuf; state: int; info: NifLineInfo) =
-  ## For `.closure` iters: emit
-  ##   `this.caller.fn = cast[ContinuationProc](next_state)`
-  ## the resume slot, which `system.iterStep` and `closeIter` read to find
-  ## where the iterator is parked. `caller.env` is the `IterState` of the
-  ## iterator value, nil when a loop calls the iterator directly.
-  if not c.currentProc.isClosureIter: return
-  if cursorIsNil(c.continuationProcImpl):
-    bug "could not load system.ContinuationProc"
-  dest.copyIntoKind AsgnS, info:
-    dest.copyIntoKind DotX, info:
-      dest.copyIntoKind DotX, info:
-        dest.copyIntoKind DerefX, info:
-          dest.addSymUse pool.symId(EnvParamName), info
-        dest.addSymUse pool.symId(CallerFieldName), info
-        dest.addIntLit 1, info # CallerFieldName lives on the CoroutineBase super
-      dest.addSymUse pool.symId(FnFieldName), info
-      dest.addIntLit 0, info # FnFieldName is a direct field of Continuation
-    dest.copyIntoKind CastX, info:
-      dest.copyTree c.continuationProcImpl
-      dest.addSymUse stateToProcName(c, c.procStack[^1], state), info
-
 proc emitAllocFrame*(c: var Context; dest: var TokenBuf; calleeSym: SymId; info: NifLineInfo) =
   ## Emit: cast[ptr CalleeCoroutine](allocFrame(sizeof(CalleeCoroutine)))
   dest.copyIntoKind CastX, info:
@@ -498,7 +473,7 @@ proc emitStopContinuation*(dest: var TokenBuf; info: NifLineInfo) =
       dest.addSymUse pool.symId(EnvFieldName), info
       dest.addParPair NilX, info
 
-proc sysCall(name: string): SymId = pool.symId(name & ".0." & SystemModuleSuffix)
+proc sysCall*(name: string): SymId = pool.symId(name & ".0." & SystemModuleSuffix)
 
 proc emitFrameCall(dest: var TokenBuf; fn: string; info: NifLineInfo;
                    frame = pool.symId(EnvParamName)) =
@@ -511,18 +486,8 @@ proc emitFrameCall(dest: var TokenBuf; fn: string; info: NifLineInfo;
       dest.addSymUse frame, info
 
 proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
-  ## Emit the terminating return for a coroutine state machine.
-  ##
-  ## `.passive` procs / `.passive` iters: save `this.caller`,
-  ## deallocFrame, return the saved caller — control flows back to the
-  ## passive caller's continuation.
-  ##
-  ## `.closure` iters: `system.iterDone` frees the frame and hands back Stop;
-  ## their `caller.fn` is the resume slot.
-  if c.currentProc.isClosureIter:
-    dest.copyIntoKind RetS, info:
-      emitFrameCall dest, "iterDone", info
-    return
+  ## Emit the terminating return for a coroutine state machine: save
+  ## `this.caller`, deallocFrame, return the saved caller.
   let tmpVar = pool.symId("`tmpCaller." & $c.currentProc.counter)
   inc c.currentProc.counter
   dest.copyIntoKind VarS, info:
@@ -549,218 +514,25 @@ proc emitStackFrameTag*(c: var Context; dest: var TokenBuf; coroVar: SymId; info
       dest.addIntLit 1, info # field is in superclass
     dest.addParPair NilX, info
 
-proc emitItEnv(dest: var TokenBuf; info: NifLineInfo;
-               itSym, envFieldSym: SymId) =
-  dest.copyIntoKind DotX, info:
-    dest.addSymUse itSym, info
-    dest.addSymUse envFieldSym, info
-    dest.addIntLit 0, info # direct field of Continuation
-
-proc emitWhileBegin*(dest: var TokenBuf; info: NifLineInfo;
-                     itSym, myEnvSym, loopSym, exitLab: SymId) =
-  ## Open half of the corofor trampoline of lambdalifting's `.closure`
-  ## loops. Emits, in the Final IR:
-  ##
-  ##   let myEnv = it.env
-  ##   scope:
-  ##     var l = iterLoop(addr it)  # its `=destroy` closes the iterator
-  ##     loop:
-  ##       it = iterStep(it)
-  ##       ite stopping(it): jmp exitLab
-  ##       ite it.env == myEnv:
-  ##         <body-stmts goes here — emit between begin and end>
-  ##       continue
-  ##     lab exitLab
-  ##
-  ## The caller follows with body emission, then `emitWhileEnd` with the same
-  ## `exitLab`.
-  let envFieldSym = pool.symId(EnvFieldName)
-  let iterStepSym = pool.symId("iterStep.0." & SystemModuleSuffix)
-  let stoppingSym = pool.symId("stopping.0." & SystemModuleSuffix)
-
-  dest.copyIntoKind LetS, info:
-    dest.addSymDef myEnvSym, info
-    dest.addDotToken() # exported
-    dest.addDotToken() # pragmas
-    dest.copyIntoKind PtrT, info:
-      dest.addSymUse pool.symId(RootObjName), info
-    emitItEnv(dest, info, itSym, envFieldSym)
-
-  dest.addParLe ScopeS, info
-  dest.copyIntoKind VarS, info:
-    dest.addSymDef loopSym, info
-    dest.addDotToken() # exported
-    dest.addDotToken() # pragmas
-    dest.addSymUse pool.symId("IterLoop.0." & SystemModuleSuffix), info
-    dest.copyIntoKind CallS, info:
-      dest.addSymUse pool.symId("iterLoop.0." & SystemModuleSuffix), info
-      dest.copyIntoKind HaddrX, info:
-        dest.addSymUse itSym, info
-  dest.addParLe LoopV, info
-  dest.addParLe ScopeS, info   # loop body
-  dest.copyIntoKind AsgnS, info:
-    dest.addSymUse itSym, info
-    dest.copyIntoKind CallS, info:
-      dest.addSymUse iterStepSym, info
-      dest.addSymUse itSym, info
-  dest.copyIntoKind IteV, info:
-    dest.copyIntoKind CallS, info:
-      dest.addSymUse stoppingSym, info
-      dest.addSymUse itSym, info
-    dest.copyIntoKind StmtsS, info:
-      dest.copyIntoKind JmpS, info:
-        dest.addSymUse exitLab, info
-    dest.addDotToken()
-  dest.addParLe IteV, info
-  dest.copyIntoKind EqX, info:
-    dest.addParPair PointerT, info
-    emitItEnv(dest, info, itSym, envFieldSym)
-    dest.addSymUse myEnvSym, info
-  dest.addParLe StmtsS, info     # body-stmts open
-
-proc emitWhileEnd*(dest: var TokenBuf; info: NifLineInfo; exitLab: SymId) =
-  ## Close half of the corofor trampoline. Balances `emitWhileBegin`'s opens.
-  dest.addParRi()  # close body StmtsS
-  dest.addDotToken() # no else
-  dest.addParRi()  # close IteV
-  dest.copyIntoKind ContinueV, info:
-    dest.addDotToken()
-  dest.addParRi()  # close loop-body ScopeS
-  dest.addParRi()  # close LoopV
-  dest.copyIntoKind LabS, info:
-    dest.addSymDef exitLab, info
-  dest.addParRi()  # close ScopeS
-
-# ---------------------------------------------------------------------
-# trCoroFor — expand a `(corofor ...)` into the trampoline
-# ---------------------------------------------------------------------
-
-proc emitCellAddr(c: var Context; dest: var TokenBuf; cell: SymId; info: NifLineInfo) =
-  ## `addr cell` — through `coroTr`, which turns a lifted local into its frame
-  ## field.
-  var b = createTokenBuf(1)
-  b.addSymUse cell, info
-  var r = beginRead(b)
-  dest.copyIntoKind AddrX, info:
-    coroTr(c, dest, r)
-
-proc emitIterInit(c: var Context; dest: var TokenBuf; n: var Cursor): SymId =
-  ## `n` is the corofor's `(call iter-or-value args... (haddr forLoopVar)
-  ## (haddr cell))`. Emits `attach(addr cell, iter.init(args...,
-  ## addr forLoopVar, StopContinuation))`: the init hands back the iterator's
-  ## first step, and `attach` makes the loop's `system.Join` that frame's
-  ## `caller`. Returns the cell.
-  assert n.exprKind in CallKinds, "corofor: expected iter call as first child"
-  let info = n.info
-  let callStart = n
-  n = sub(n)
-  # The branch we take here is the only reliable signal for whether
-  # the arg list has an upstream env-arg (case 3, non-Symbol target).
-  # Probing the last arg for TupatX is unsound: a regular `(tupat
-  # someTuple 0)` arg would falsely match.
-  var targetBuf = createTokenBuf(4)
-  var upstreamEnvArg = false
-  if n.kind == Symbol and isClosureIter(n.symId):
-    # Direct `.passive` iter decl call — route through the iter's init wrapper.
-    # A foreign iter's wrapper exists only in its own module's hexer run.
-    publishWrapperSignature(n.symId, c.thisModuleSuffix)
-    targetBuf.addSymUse coroWrapperProc(c, n.symId), n.info
-    inc n
-  elif n.kind == Symbol:
-    # Iter-value local: a `.passive` iter value is a bare function pointer
-    # to the wrapper (no env tuple — see cps's `trProctype`), so call it
-    # directly. The wrapper always allocates a fresh frame.
-    targetBuf.addSymUse n.symId, n.info
-    inc n
-  else:
-    upstreamEnvArg = true
-    targetBuf.takeTree n
-
-  # Structural invariant from the corofor producers: the trailing args are
-  # `(haddr forLoopVar)` (iterinliner) and `(haddr cell)` (lambdalifting's
-  # `trPassiveCoroFor`), optionally preceded by an env-arg when the target
-  # was pre-extracted. Don't probe `HaddrX` — a regular iter arg of `addr`
-  # shape would falsely match.
-  let argsStart = n
-  var loopVarArg = default(Cursor)
-  var cellArg = default(Cursor)
-  var argCount = 0
-  while n.hasMore:
-    loopVarArg = cellArg
-    cellArg = n
-    skip n
-    inc argCount
-  n = callStart; skip n # close iter call
-  let trailingCount = if upstreamEnvArg: 3 else: 2
-  assert argCount >= trailingCount, "corofor: iter call missing args"
-  let realArgCount = argCount - trailingCount
-  result = cellArg.childCursor.symId
-
-  dest.copyIntoKind CallS, info:
-    dest.addSymUse sysCall("attach"), info
-    coroTr(c, dest, cellArg)
-    dest.copyIntoKind CallS, info:
-      dest.add targetBuf
-      var w = argsStart
-      for i in 0 ..< realArgCount:
-        coroTr(c, dest, w)
-      coroTr(c, dest, loopVarArg)
-      emitStopContinuation(dest, info)
-
-proc emitRegularFor(c: var Context; dest: var TokenBuf; n: var Cursor;
-                    info: NifLineInfo) =
-  let cell = emitIterInit(c, dest, n)
-  let exitLab = pool.symId("`coroExit." & $c.currentProc.counter)
-  inc c.currentProc.counter
-  dest.addParLe LoopV, info
-  dest.addParLe ScopeS, info   # loop body
-  dest.copyIntoKind IteV, info:
-    dest.copyIntoKind NotX, info:
-      dest.copyIntoKind CallS, info:
-        dest.addSymUse sysCall("iterNext"), info
-        emitCellAddr c, dest, cell, info
-    dest.copyIntoKind StmtsS, info:
-      dest.copyIntoKind JmpS, info:
-        dest.addSymUse exitLab, info
-    dest.addDotToken()
-  while n.hasMore:
-    coroTr(c, dest, n)
-  dest.copyIntoKind ContinueV, info:
-    dest.addDotToken()
-  dest.addParRi()  # close loop body
-  dest.addParRi()  # close LoopV
-  dest.copyIntoKind LabS, info:
-    dest.addSymDef exitLab, info
-
 proc trCoroFor*(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  ## A `for` loop over a `.passive` iterator. Its `system.Join` cell is a local
-  ## declared by lambdalifting (`trPassiveCoroFor`), so the destroyer has
-  ## already put `Join`'s `=destroy` — which closes an iterator the loop
-  ## leaves early — on every way out of its scope.
-  ##
-  ## In a regular routine, `(corofor (call iter args... (haddr forLoopVar)
-  ## (haddr cell)) BODY)` becomes
-  ##
-  ##   attach(addr cell, iter.init(args..., addr forLoopVar,
-  ##                               StopContinuation))
-  ##   loop:
-  ##     if not iterNext(addr cell): jmp exit   # runs a step to completion
-  ##     BODY
-  ##   lab exit
-  ##
-  ## In a `.passive` routine the loop has already been laid out by `trGoto`
-  ## (`lowerPassiveFor`), which leaves `(corofor CALL .)` behind for the init
-  ## alone.
+  ## `(corofor (call iter args... (haddr forLoopVar)) join)`, the start of a
+  ## `for` loop over a `.passive` iterator (`lambdalifting.trCoroFor`), becomes
+  ## `attach(join, iter.init(args..., addr forLoopVar, StopContinuation))`.
   let info = n.info
-  n.into: # skip (corofor
-    var probe = n
-    skip probe
-    if probe.kind == DotToken:
-      # the `lowerPassiveFor` marker: the loop is laid out already
-      discard emitIterInit(c, dest, n)
-      inc n # the dot
-    else:
-      emitRegularFor c, dest, n, info
+  n.into:
+    var start = createTokenBuf(32)
+    start.copyIntoKind CallS, info:
+      n.into:
+        if n.kind == Symbol and isCoroIter(n.symId):
+          # A foreign iter's wrapper exists only in its own module's hexer run.
+          publishWrapperSignature(n.symId, c.thisModuleSuffix)
+        while n.hasMore:
+          coroTr(c, start, n)
+      emitStopContinuation(start, info)
+    dest.copyIntoKind CallS, info:
+      dest.addSymUse sysCall("attach"), info
+      coroTr(c, dest, n)
+      dest.add start
 
 # ---------------------------------------------------------------------
 # Shared call / asgn / local dispatchers — route to .passive hooks
@@ -972,38 +744,22 @@ proc trYield*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   # yield ex
   # -->
   # this.res[] = ex
-  # this.caller.fn = cast[ContinuationProc](nextState)  # .closure iters only
-  # return Continuation(fn: stateToProcName(c, sym, nextState), env: this)
+  # return iterYield(this.caller, Continuation(fn: nextState, env: this))
   #
-  # The returned Continuation does not hand control to `this.caller` —
-  # for `.closure` iters that slot is not a return target. State procs
-  # are driven by the for-loop trampoline's `system.iterStep`, which
-  # resumes at `this.caller.fn`: another loop over the same iterator
-  # value may have moved it on (see `tclosure_iter_shared_state.nim`).
-  #
-  # A `.passive` iter hands control to the loop instead: its `caller` is the
-  # loop's `system.Join`, and `iterYield` leaves the resume point there.
-  # Returning `(nextState, this)` made the loop tell a yield from any other
-  # step by frame identity, and a passive call inside the iter returns into
-  # that same frame without having yielded.
+  # `caller` is the loop's `system.Join`, or that of the iterator value.
   let state = getNextState(c.currentProc.cf, n)
   assert state != -1
   let info = n.info
   returnValue(c, dest, n, info)
-  if c.currentProc.isClosureIter:
-    stashResumeFn(c, dest, state, info)
-    dest.copyIntoKind RetS, info:
+  dest.copyIntoKind RetS, info:
+    dest.copyIntoKind CallS, info:
+      dest.addSymUse sysCall("iterYield"), info
+      dest.copyIntoKind DotX, info:
+        dest.copyIntoKind DerefX, info:
+          dest.addSymUse pool.symId(EnvParamName), info
+        dest.addSymUse pool.symId(CallerFieldName), info
+        dest.addIntLit 1, info # field is in superclass
       contNextState(c, dest, state, info)
-  else:
-    dest.copyIntoKind RetS, info:
-      dest.copyIntoKind CallS, info:
-        dest.addSymUse pool.symId("iterYield.0." & SystemModuleSuffix), info
-        dest.copyIntoKind DotX, info:
-          dest.copyIntoKind DerefX, info:
-            dest.addSymUse pool.symId(EnvParamName), info
-          dest.addSymUse pool.symId(CallerFieldName), info
-          dest.addIntLit 1, info # field is in superclass
-        contNextState(c, dest, state, info)
 
 proc trReturn*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   # return/raise x -->
@@ -1018,26 +774,7 @@ proc trReturn*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let isRaise = n.stmtKind == RaiseS
   let info = n.info
   returnValue(c, dest, n, info, isRaise)
-  if c.currentProc.isClosureIter:
-    # `.closure` iters: caller.fn holds the resume slot, not a return
-    # target. Emit the same shape as emitFinalReturn.
-    emitFinalReturn(c, dest, info)
-    return
-  let tmpVar = pool.symId("`tmpCaller." & $c.currentProc.counter)
-  inc c.currentProc.counter
-  dest.copyIntoKind VarS, info:
-    dest.addSymDef tmpVar, info
-    dest.addDotToken() # exported
-    dest.addDotToken() # pragmas
-    dest.addSymUse pool.symId(ContinuationName), info
-    dest.copyIntoKind DotX, info:
-      dest.copyIntoKind DerefX, info:
-        dest.addSymUse pool.symId(EnvParamName), info
-      dest.addSymUse pool.symId(CallerFieldName), info
-      dest.addIntLit 1, info # field is in superclass
-  emitDeallocFrame(c, dest, info)
-  dest.copyIntoKind RetS, info:
-    dest.addSymUse tmpVar, info
+  emitFinalReturn(c, dest, info)
 
 # ---------------------------------------------------------------------
 # Lifetime + state analysis
@@ -1344,18 +1081,6 @@ proc trGotoScoped(c: var Context; dest: var TokenBuf; n: var Cursor) =
     dest.copyIntoKind StmtsS, n.info:
       trGoto c, dest, n
 
-proc trGotoBuf(c: var Context; dest: var TokenBuf; buf: var TokenBuf) =
-  ## Run the goto conversion over a freshly synthesized statement list so the
-  ## synthesized `ite`s get the same suspension-point splitting as the ones
-  ## that came out of `finalir`. `buf` may die on return even though `trGoto`
-  ## registers a local's type in the `TypeCache` as a Cursor into it: a Cursor
-  ## holds a reference on the buffer's `CursorOwner`, so the token storage
-  ## outlives the `TokenBuf` for exactly as long as something still points at
-  ## it.
-  var m = beginRead(buf)
-  while m.hasMore:
-    trGoto c, dest, m
-
 proc emitErrorCodeOf(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## The error code of a raise operand. An enclosing `try`'s tracker is an
   ## `ErrorCode`, and inside a routine that itself raises, the `eraiser` has
@@ -1370,8 +1095,6 @@ proc emitErrorCodeOf(c: var Context; dest: var TokenBuf; n: var Cursor) =
     n = start; skip n
   else:
     dest.takeTree n
-
-proc lowerPassiveFor(c: var Context; dest: var TokenBuf; n: var Cursor)
 
 proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var info = n.info
@@ -1535,12 +1258,7 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
               trGoto c, dest, n
           dest.addParRi()
         of CoroforS:
-          var probe = n.childCursor
-          skip probe
-          if probe.kind == DotToken:
-            dest.takeTree n                         # `lowerPassiveFor`'s marker
-          else:
-            lowerPassiveFor c, dest, n
+          dest.takeTree n                           # see `trCoroFor`
         of PragmaxS:
           # `(pragmax (pragmas ...) BODY)`: exactly one body, which `trGoto`
           # would flatten into several statements. A body that suspends must
@@ -1708,58 +1426,6 @@ proc refusePassiveInClosureIter*(call: Cursor) {.noreturn.} =
   ## Only a `.passive` routine can wait for one: the loop that resumes a
   ## `.closure` iterator cannot.
   refuse call.info, "a `.closure` iterator cannot call a `.passive` routine or loop over a `.passive` iterator"
-
-proc lowerPassiveFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  ## A `for` loop over a `.passive` iterator inside a coroutine. Advancing the
-  ## iterator is a suspension point like any passive call, so the loop is laid
-  ## out as ordinary Final IR first and then goes through `trGoto` itself:
-  ##
-  ##   (corofor CALL .)             # the init, see `trCoroFor`
-  ##   loop:
-  ##     iterAdvance(addr cell)     # suspends; resumes once the step is over
-  ##     if iterFinished(addr cell): jmp exit
-  ##     BODY
-  ##   lab exit
-  ##
-  ## A park in the iterator is then a park of this coroutine too, and the body
-  ## may suspend as well. The cell's `=destroy` is already on every way out.
-  let info = n.info
-  let exitLab = pool.symId("`coroExit." & $c.currentProc.counter)
-  inc c.currentProc.counter
-  var buf = createTokenBuf(64)
-  n.into:
-    if c.currentProc.isClosureIter: refusePassiveInClosureIter n
-    var arg = sub(n)
-    var lastArg = arg
-    while arg.hasMore:
-      lastArg = arg
-      skip arg
-    let cell = lastArg.childCursor.symId # `(haddr cell)`, see `emitIterInit`
-    buf.copyIntoKind CoroforS, info:
-      buf.takeTree n                     # the iterator call
-      buf.addDotToken()
-    buf.copyIntoKind LoopV, info:
-      buf.copyIntoKind StmtsS, info:
-        buf.copyIntoKind CallS, info:
-          buf.addSymUse sysCall("iterAdvance"), info
-          buf.copyIntoKind AddrX, info:
-            buf.addSymUse cell, info
-        buf.copyIntoKind IteV, info:
-          buf.copyIntoKind CallS, info:
-            buf.addSymUse sysCall("iterFinished"), info
-            buf.copyIntoKind AddrX, info:
-              buf.addSymUse cell, info
-          buf.copyIntoKind StmtsS, info:
-            buf.copyIntoKind JmpS, info:
-              buf.addSymUse exitLab, info
-          buf.addDotToken()
-        while n.hasMore:
-          buf.takeTree n
-        buf.copyIntoKind ContinueV, info:
-          buf.addDotToken()
-  buf.copyIntoKind LabS, info:
-    buf.addSymDef exitLab, info
-  trGotoBuf c, dest, buf
 
 proc toGoto*(c: var Context; n: Cursor): TokenBuf =
   result = createTokenBuf(300)
@@ -2012,15 +1678,10 @@ proc generateCoroutineType*(c: var Context; dest: var TokenBuf; sym: SymId) =
         programs.publish(pool.symId(ResultFieldName), dest, beforeField)
   programs.publish(objType, dest, beforeType)
 
-proc emitFreshFrameCall(c: var Context; d: var TokenBuf; sym: SymId; params: Cursor; hasResult: bool; info: NifLineInfo;
-                        startedBy = "") =
+proc emitFreshFrameCall(c: var Context; d: var TokenBuf; sym: SymId; params: Cursor; hasResult: bool; info: NifLineInfo) =
   ## Identical to the original single-branch wrapper body: alloc a
-  ## fresh frame, delegate to the iter entry. `startedBy` names the `system`
-  ## routine the first step goes through, if any.
+  ## fresh frame, delegate to the iter entry.
   d.copyIntoKind RetS, info:
-    if startedBy.len > 0:
-      d.addParLe CallX, info
-      d.addSymUse sysCall(startedBy), info
     d.copyIntoKind ProccallX, info:
       d.addSymUse sym, info
       var p = params
@@ -2039,7 +1700,6 @@ proc emitFreshFrameCall(c: var Context; d: var TokenBuf; sym: SymId; params: Cur
       if hasResult:
         d.addSymUse pool.symId(ResultParamName), info
       d.addSymUse pool.symId(CallerParamName), info
-    if startedBy.len > 0: d.addParRi()
 
 proc emitFrameStore(dest: var TokenBuf; frame, field, value: SymId; info: NifLineInfo) =
   dest.copyIntoKind AsgnS, info:
@@ -2114,10 +1774,8 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
 
   publishSignature dest, newSym, start
 
-  let isClosureIter = srcKind == IteratorY and hasPragma(asRoutine(iter).pragmas, ClosureP)
-
   dest.copyIntoKind StmtsS, info:
-    if not isClosureIter:
+    if c.currentProc.kind != IsClosureIter:
       emitFreshFrameCall(c, dest, sym, params, hasResult, info)
     else:
       # A loop over an iterator value resumes the value's frame and hands it
@@ -2142,7 +1800,7 @@ proc generateCoroutineHelpers*(c: var Context; dest: var TokenBuf; sym: SymId; i
           dest.addSymUse frame, info
           dest.addParPair NilX, info
         dest.copyIntoKind StmtsS, info:
-          emitFreshFrameCall(c, dest, sym, params, hasResult, info, "iterStarted")
+          emitFreshFrameCall(c, dest, sym, params, hasResult, info)
         dest.copyIntoKind StmtsS, info:
           var p = params
           if p.isTagLit:
@@ -2327,8 +1985,7 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
     elif i == ProcPragmasPos:
       if (kind == IteratorY and hasPragma(n, ClosureP)) or hasPragma(n, PassiveP):
         isCoroutine = true
-        c.currentProc.kind = (if kind == IteratorY: IsIterator else: IsPassive)
-        c.currentProc.isClosureIter = kind == IteratorY and hasPragma(n, ClosureP)
+        c.currentProc.kind = (if kind == IteratorY and hasPragma(n, ClosureP): IsClosureIter else: IsPassive)
         # Only concrete coroutines get lowered: their signature gets
         # the state-machine wrapper params and their tag becomes
         # `proc`. Generic templates pass through unchanged — only
@@ -2392,7 +2049,7 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
     if isProc(c, n.symId) and c.hooks.isPassiveProc(c, n.symId):
       dest.addSymUse coroWrapperProc(c, n.symId), n.info
       inc n
-    elif isClosureIter(n.symId):
+    elif isCoroIter(n.symId):
       # Post-lambdalifting an iter sym only ever appears in the fn slot
       # of a lambdalifting-emitted iter-value tupconstr. Rewrite to the
       # wrapper sym now that cps is about to generate it.

@@ -323,29 +323,30 @@ only runs when the scheduler resumes it. This means:
   manages both compute tasks and IO-blocked tasks uniformly.
 
 
-## `for` Loops over Passive Iterators
+## `for` Loops over Coroutine Iterators
 
-A `.passive` iterator's `caller` is the loop's `Join` (`system`), just like a regular
-proc's `complete`. A `yield` records
+The `caller` of a `.passive` or `.closure` iterator is a `Join` (`system`), just like a
+regular proc's `complete`. The `Join` belongs to the loop, or to the `.closure` iterator
+value, whose loops share it. A `yield` records
 where the iterator continues (`iterYield`) and hands control to that caller; finishing
 leaves the record empty. So a loop learns that a step ended because its own continuation
 runs — never by comparing frames: a passive proc the iterator calls returns *into* the
 iterator's frame without that being a yield.
 
-- In a **regular** routine each step is `iterNext`: the step runs to its end the way
-  `complete` runs a call, parks included.
-- In a **passive** routine advancing the iterator is a suspension point
+- A `.closure` iterator cannot park, so in any routine a step is one plain call (`iterStep`).
+- In a **regular** routine a step of a `.passive` iterator is `iterRun`: it runs to its end
+  the way `complete` runs a call, parks included.
+- In a **passive** routine advancing a `.passive` iterator is a suspension point
   (`iterAdvance`, lowered to `iterSwitch`, which makes the loop's next state the `Join`'s
   own `caller`): the loop is laid out as ordinary code before
   the CPS split, so a park in the iterator parks the enclosing coroutine and the loop body
   may suspend too.
 
-Leaving a loop early closes the iterator through `Join`'s `=destroy`. Lambdalifting
+Leaving a loop early closes the iterator through `Join`'s `=destroy`, which runs the
+iterator's way out itself, not through the scheduler. Lambdalifting
 declares the cell as an ordinary local, before the destroyer runs, so the destroyer covers
 every way out of its scope — `break`, `return`, `raise` — even in a passive loop that
 spans several state procs.
-
-`.closure` iterators keep their own protocol (`caller.fn` as the resume slot).
 
 `Join` and the `iter*` procs are compiler-internal: nothing in `system` exports them,
 and no program names them. `setPassiveWaitHook` is the one exported addition, because the

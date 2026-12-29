@@ -105,7 +105,7 @@ proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
     dest.addSymUse contVar, info
 
 proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
-  if c.currentProc.isClosureIter:
+  if c.currentProc.kind == IsClosureIter:
     refusePassiveInClosureIter n
   let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
   let retType = getType(c.typeCache, n)
@@ -113,12 +113,20 @@ proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cu
     assert not cursorIsNil(target), "passive call without target"
   # A `.raises` coroutine hands its ErrorCode back through the result slot, so
   # it has one even when it returns nothing — see `patchParamList`.
+  let isLoopStep = n.childCursor.kind == Symbol and n.childCursor.symId == sysCall("iterAdvance")
   let hasResult = (procHasPragma(typ, RaisesP) or not isVoidType(retType)) and
                   not cursorIsNil(target)
   case c.currentProc.kind
   of IsNormal:
     # passive call from within a normal proc:
     let info = n.info
+    if isLoopStep:
+      dest.copyIntoKind CallS, info:
+        dest.addSymUse sysCall("iterRun"), info
+        n.into:
+          skip n # iterAdvance
+          coroTr(c, dest, n)
+      return
     # fallback to init wrapper call for methods, closures, proctype
     # calls because we cant restore its coroTypeForProc
     if typ.typeKind == MethodT or procHasPragma(typ, ClosureP) or typ.childCursor.kind == DotToken or n.childCursor.symKind notin RoutineKinds:
@@ -201,7 +209,7 @@ proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cu
       # Tag as stack-allocated:
       emitStackFrameTag(c, dest, coroVar, info)
       emitCompleteFromNormal(c, dest, contVar, info)
-  of IsIterator, IsPassive:
+  of IsClosureIter, IsPassive:
     # passive call from within a passive proc:
     # The callee's frame is heap-allocated via allocFrame; the callee
     # frees it via deallocFrame before returning. This supports
@@ -223,17 +231,14 @@ proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cu
     dest.addDotToken() # pragmas
     dest.addSymUse pool.symId(ContinuationName), info
 
-    let fn = n.childCursor
-    if fn.kind == Symbol and fn.symId == pool.symId("iterAdvance.0." & SystemModuleSuffix):
-      # A `for` loop's step (`coro_transform.lowerPassiveFor`): run the
-      # iterator now, and continue here once it yields or finishes.
+    if isLoopStep:
+      # A `for` loop's step (`lambdalifting.trCoroFor`): run the iterator now,
+      # and continue here once it yields or finishes.
       copyIntoKind dest, CallS, info:
-        dest.addSymUse pool.symId("iterSwitch.0." & SystemModuleSuffix), info
-        let callStart = n
-        n = sub(n)
-        skip n # iterAdvance
-        coroTr(c, dest, n) # addr cell
-        n = callStart; skip n
+        dest.addSymUse sysCall("iterSwitch"), info
+        n.into:
+          skip n # iterAdvance
+          coroTr(c, dest, n)
         contNextState c, dest, state, info
       dest.addParRi() # VarS
       dest.copyIntoKind RetS, info:

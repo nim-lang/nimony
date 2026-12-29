@@ -1,9 +1,8 @@
 # A `.passive` iterator that PARKS on real I/O between its yields, driven by a
 # `for` loop.
 #
-# The corofor trampoline exits on `stopping(it)`, which a park satisfies just
-# like a finish. The loop must not end early on a park, and its `finally`
-# (`finalizeCoroutine`) must not cancel a frame the ring still holds.
+# A park stops the trampoline just like a finish. The loop must not end early on
+# a park, and its `=destroy(Join)` must not cancel a frame the ring still holds.
 #
 # Two ways to park: inside a passive proc the iterator calls (`nap`), and in
 # the iterator's own body.

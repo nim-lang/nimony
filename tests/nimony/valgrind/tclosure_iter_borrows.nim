@@ -29,4 +29,8 @@ proc main =
     echo x
     break
   echo n
+  # a temporary argument outlives the loop's way out as well
+  for x in it([words[0] & " in a temporary"], n):
+    echo x
+    break
 main()

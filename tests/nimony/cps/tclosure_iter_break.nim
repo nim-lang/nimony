@@ -14,7 +14,7 @@ proc main() =
   echo "after loop"
 
   # Re-enter the loop after a break; the previous coroutine frame must have
-  # been freed by `finalizeCoroutine` in the trampoline's finally clause.
+  # been freed by the loop's `=destroy(Join)`.
   for y in countup(10, 12):
     echo "second ", y
   echo "done"

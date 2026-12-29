@@ -1770,7 +1770,6 @@ proc trDeref(c: var Context; n: var Cursor; e: Expects)
   if wrapDup:
     c.dest.addParRi()
 
-proc trCoroFor(c: var Context; n: var Cursor)
 proc trTry(c: var Context; n: var Cursor)
 proc trBranches(c: var Context; n: var Cursor)
 
@@ -1978,7 +1977,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
         else:
           takeTree c.dest, n
       of CoroforS:
-        trCoroFor c, n
+        takeTree c.dest, n # cps's to lower: no `=dup` of an argument
       of TryS:
         trTry c, n
       of CaseS:
@@ -1992,15 +1991,6 @@ proc tr(c: var Context; n: var Cursor; e: Expects) =
           trLoop c, n, nodestroy = false
         else:
           trSons c, n, WantNonOwner
-
-proc trCoroFor(c: var Context; n: var Cursor) =
-  ## The iter call is consumed by cps.nim's trCoroFor (rewritten to the
-  ## init wrapper call). Don't =dup/extract it here. Just descend into the
-  ## body.
-  forgetMentions c, n # the body runs once per iteration
-  takeInto c.dest, n: # corofor tag
-    takeTree c.dest, n # iter call verbatim
-    tr c, n, WantNonOwner # body
 
 proc trBranches(c: var Context; n: var Cursor) =
   ## `(ite cond then else)` and `(case sel (of ...)* (else ...)?)`: no arm

@@ -537,7 +537,7 @@ proc tr(c: var Context; n: var Cursor) =
       # Only the Final IR's back-edge: a source `continue` is gone by now.
       trContinue c, n
       c.flow.markDiverged()
-    of WhileS, CoroforS:
+    of WhileS:
       trWhile c, n
     of TryS:
       bug "`try` should have been lowered by the eraiser"
@@ -558,7 +558,7 @@ proc tr(c: var Context; n: var Cursor) =
       # Macros are out-of-process plugins compiled separately; their
       # bodies don't participate in lowering.
       takeTree c.dest, n
-    of CallS, CmdS, TemplateS, TypeS, EmitS, AsgnS,
+    of CallS, CmdS, CoroforS, TemplateS, TypeS, EmitS, AsgnS,
         WhenS, ForS, YldS, StmtsS, AlwaysS, PragmasS,
         PragmaxS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS,
         FromimportS, ImportexceptS, ExportS, ExportexceptS,

@@ -37,9 +37,6 @@ once per module:
 - `(case sel (of …)* (else …)?)` — the selector forks into the branches
 - `(try body (except …)* (fin …)?)` — body and handlers are all successors
 - `(ret v)` / `(raise v)`    — read `v`, then the path ends
-- `(corofor call body…)`     — `call` once, then `body` zero or more times;
-                               `cps` lowers it, so it is still here for the
-                               duplifier and the destroyer
 
 Reasoning about the same tree the duplifier rewrites also removes a whole class
 of bug: the goto form could impose an evaluation order that a later pass then
@@ -251,8 +248,6 @@ type
     ncStmtList   ## `stmts`/`scope`: children are consecutive statements
     ncRoutine    ## a routine: its body is a control-flow boundary
     ncLoop       ## `(loop body)`: falling off `body` is the back-edge
-    ncCorofor    ## `(corofor call body…)`: after `call` and after the body,
-                 ## the body may run (again) or the loop may end
     ncIte        ## `(ite cond then else)` / `(itec …)`
     ncCase       ## `(case sel (of …)* (else …)?)`
     ncTry        ## `(try body (except …)* (fin …)?)`
@@ -289,14 +284,13 @@ func classify(n: Cursor): NodeClass =
       else: result = ncOther
   of CallS, CmdS, GvarS, TvarS, VarS, ConstS, ResultS, GletS, TletS, LetS,
      CursorS, PatternvarS, TypeS, EmitS, AsgnS, ContinueS, LabS, JmpS, YldS,
-     PragmasS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS, FromimportS,
+     CoroforS, PragmasS, InclS, ExclS, IncS, DecS, IncludeS, ImportS, ImportasS, FromimportS,
      ImportexceptS, ExportS, ExportexceptS, CommentS, DiscardS, AssumeS,
      AssertS, InvariantS, CallstrlitS, InfixS, PrefixS, HcallS, BindS, MixinS, UsingS:
     # Nothing here forks or joins: whatever follows the node follows the
     # statement. `jmp`/`lab`/`continue` are transfers `execStmt` resolves by
     # name, not by where they sit, so they need no class of their own.
     result = ncOther
-  of CoroforS: result = ncCorofor
   of IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS:
     # `finalir.nim` lowered all of these; `execStmt` `bug`s on one, and until
     # then it is a node like any other.
@@ -321,7 +315,7 @@ proc lastChild(base: Cursor; pos: int32): int32 =
     p = endOf(base, p)
 
 proc enclosingLoop(m: MoverContext; base: Cursor; pos: int32): int32 =
-  ## The `(loop …)` or `(corofor …)` a `(continue .)` at `pos` belongs to,
+  ## The `(loop …)` a `(continue .)` at `pos` belongs to,
   ## or -1.
   result = -1
   var child = pos
@@ -329,7 +323,7 @@ proc enclosingLoop(m: MoverContext; base: Cursor; pos: int32): int32 =
     let par = m.parents[child]
     if par < 0: break
     let p = at(base, par)
-    if p.finalIrKind == LoopV or p.stmtKind == CoroforS:
+    if p.finalIrKind == LoopV:
       result = par
       break
     if p.stmtKind in RoutineKinds: break
@@ -411,15 +405,6 @@ proc afterNode(m: MoverContext; base: Cursor; pos: int32; x: Cursor;
     of ncLoop:
       pcs.add firstChild(base, par)   # the back-edge
       return
-    of ncCorofor:
-      let bodyPos = endOf(base, firstChild(base, par))
-      if child != firstChild(base, par) and childEnd < parEnd:
-        pcs.add childEnd              # the next statement of the body
-        return
-      # the iterator call or a pass through the body is over: the iterator
-      # may yield again (run the body) or finish (continue after the loop)
-      if bodyPos < parEnd: pcs.add bodyPos
-      child = par
     of ncIte:
       if childEnd >= parEnd:
         child = par                   # nothing follows the arm
@@ -540,11 +525,6 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
     let loop = enclosingLoop(m, base, pc)
     if loop < 0:
       result = true
-    elif at(base, loop).stmtKind == CoroforS:
-      # the iterator steps: the body runs again, or the loop ends
-      let bodyPos = endOf(base, firstChild(base, loop))
-      if bodyPos < endOf(base, loop): pcs.add bodyPos
-      result = afterNode(m, base, loop, x, pcs, otherUsage)
     else:
       pcs.add firstChild(base, loop)
       result = true
@@ -613,7 +593,7 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
       else:
         result = afterNode(m, base, pc, x, pcs, otherUsage)
   of CallS, CmdS, CallstrlitS, InfixS, PrefixS, HcallS, DiscardS, EmitS,
-     InclS, ExclS, IncS, DecS, YldS:
+     InclS, ExclS, IncS, DecS, YldS, CoroforS:
     # `(yld .)` from the closure-iter rewrite carries no operand; scanning it
     # is harmless and keeps the shape uniform.
     if scanAt(base, pc, x, otherUsage):
@@ -626,13 +606,6 @@ proc execStmt(m: MoverContext; base: Cursor; pc: int32; x: Cursor; root: SymId;
      MixinS, UsingS}:
     # declarative junk we don't care about: it evaluates nothing
     result = afterNode(m, base, pc, x, pcs, otherUsage)
-  of CoroforS:
-    # The iterator call runs first; `afterNode` schedules the body from there.
-    let callPos = firstChild(base, pc)
-    if scanAt(base, callPos, x, otherUsage):
-      result = false
-    else:
-      result = afterNode(m, base, callPos, x, pcs, otherUsage)
   of IfS, WhenS, WhileS, ForS, BlockS, BreakS, AsmS, DeferS:
     # `finalir.nim` lowered all of these; seeing one means a pass regressed the
     # normal form (see `doc/final_ir.md`).
