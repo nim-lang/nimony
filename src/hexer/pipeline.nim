@@ -65,8 +65,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
 
   # Pass 3: Lambda Lifting
   pass.prepareForNext("lambdalift")
-  var raisesLowered = initHashSet[SymId]()
-  elimLambdas(pass, raisesLowered)
+  elimLambdas(pass)
 
   # Pass 5: Exception Handling — all of it. A raising call becomes a temp plus
   # a check, and the success tuple lands in the same pass: signatures, the
@@ -85,7 +84,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
   # needs to signal an error emits the finished form (the duplifier's
   # out-of-memory check, via `builtintypes.addRaisedCode`).
   pass.prepareForNext("eraiser")
-  injectRaisingCalls(pass, c.bits div 8, raisesLowered)
+  injectRaisingCalls(pass, c.bits div 8)
 
   # Pass 6: Inject Duplication Points. Like the eraiser it emits its owning
   # temps as statements (`bindToTemp` → `c.hoisted`), which is what removed the

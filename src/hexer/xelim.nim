@@ -1219,9 +1219,9 @@ proc trFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
     dest.addParRi(n.endInfo)
 
 proc trCoroFor(c: var Context; dest: var TokenBuf; n: var Cursor) =
-  ## The iter call is consumed entirely by cps.nim's trCoroFor (it is
-  ## rewritten to a wrapper call with extra args). Don't extract its result
-  ## into a temp here — keep it verbatim so cps sees its original shape.
+  ## The iter call is consumed entirely by lambdalifting's `trCoroFor`
+  ## (it is rewritten to a wrapper call with extra args). Don't extract its
+  ## result into a temp here — keep it verbatim: that proc needs its shape.
   let info = n.info
   let head = n.load()
   n.into:

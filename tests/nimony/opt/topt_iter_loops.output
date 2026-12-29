@@ -1,0 +1,12 @@
+direct 0
+direct 1
+direct 2
+value 0
+value 1
+value 2
+passive 0
+passive 1
+passive 2
+passive in passive 0
+passive in passive 1
+passive in passive 2

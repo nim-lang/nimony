@@ -57,6 +57,11 @@ proc element() {.raises.} =
   var codes = @[ValueError, IndexError]
   raise codes[0]
 
+iterator stateLocal(): int {.closure, raises: ref Exception.} =
+  yield 1
+  var g = Guard(id: 7) # not live across a yield: a local of one state proc
+  raise A(msg: "state proc " & $g.id)
+
 proc main() =
   try:
     element()
@@ -69,6 +74,10 @@ proc main() =
   except: echo "lost"
   try:
     for x in frameLocal(): discard x
+  except A as e: echo "caught ", e.msg
+  except: echo "lost"
+  try:
+    for x in stateLocal(): discard x
   except A as e: echo "caught ", e.msg
   except: echo "lost"
 

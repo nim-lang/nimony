@@ -1,0 +1,11 @@
+a long heap string, not inline 1
+a long heap string, not inline 2
+  finally 2 2
+a long heap string, not inline 1
+  finally 2 3
+3
+a long heap string, not inline 1captured, a long heap string 3
+  finally 2 4
+4
+a long heap string, not inline 1 in a temporary
+  finally 1 5
