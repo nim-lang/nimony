@@ -2764,10 +2764,6 @@ a later argument cannot mutate that container either:
   show(first, clear(s)) # OK: `first` is a copy
   ```
 
-The operands of a builtin operator are treated like the arguments of a call, so
-`xs[0] + clear(xs)` is an error for a `seq[int]` too, but `clear(xs) + xs[0]`
-is not.
-
 ### Mutation of borrowed paths
 
 When iterating over a collection, the compiler borrows from the underlying path.
