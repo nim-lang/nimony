@@ -16,7 +16,7 @@
 
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
+import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
                     exprpred, regbind]
@@ -248,10 +248,10 @@ proc emitAtomicInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
   # `ldrex`/`strex` and an explicit `dmb` where AArch64 has `ldaxr`/`stlxr`, and
   # RV32's `lr.w`/`sc.w` carry their ordering themselves.
   case g.md.arch
-  of tgA64: a64.emitAtomic(g, c, op, argCurs, res)
-  of tgThumbM: cortexm.emitAtomic(g, c, op, argCurs, res)
-  of tgRv32: rv32.emitAtomic(g, c, op, argCurs, res)
-  of tgX64, tgAvr:
+  of A64: a64.emitAtomic(g, c, op, argCurs, res)
+  of ThumbM: cortexm.emitAtomic(g, c, op, argCurs, res)
+  of Rv32: rv32.emitAtomic(g, c, op, argCurs, res)
+  of X64, Avr:
     raiseAssert "arkham: " & g.md.targetName & " does not reach the load/store atomics"
   if op in {AtomicThreadFenceOp, AtomicSignalFenceOp}:
     return                 # a fence has no operands, so there is nothing to release

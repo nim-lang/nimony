@@ -18,15 +18,15 @@ const
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
 const
-  popcountA64 = intrinsics.tgA64 in
+  popcountA64 = intrinsics.A64 in
                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
     ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
     ## on this checkout's emitter having the code: nativenif's CI checks out the
     ## default branch of nimony, so a target row that has not merged yet must keep
     ## the fixture out of the run instead of turning the whole pass red.
-  popcountThumbM = intrinsics.tgThumbM in
+  popcountThumbM = intrinsics.ThumbM in
                    intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-  popcountRv32 = intrinsics.tgRv32 in
+  popcountRv32 = intrinsics.Rv32 in
                  intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
 
 proc runProgram(exe: string; args: openArray[string] = [];
@@ -1937,7 +1937,7 @@ const rv32Rejections: seq[(string, string)] = @[
 
   # A volatile access wider than one machine access. Identical reasoning and
   # identical wording to Cortex-M's: the rule is the ROW's, not the target's, and
-  # this is the fixture that proves RV32 now reaches it at all — until `tgRv32`
+  # this is the fixture that proves RV32 now reaches it at all — until `Rv32`
   # existed for a row to claim, the refusal came from "no RV32 lowering" three
   # steps earlier and said nothing about widths.
   ("err_volatile_wide", "must be ONE machine access"),

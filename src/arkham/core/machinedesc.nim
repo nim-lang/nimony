@@ -187,7 +187,7 @@ type
     ## A target's register file + calling convention, as the allocator needs it.
     ## All registers are slots from a *subset* of `Reg`/`FReg` (a narrower ISA
     ## like x86-64 leaves the high slots unused).
-    arch*: IntrinsicTarget                ## the ISA, for the few arch-specific walk branches
+    arch*: TargetArch                ## the ISA, for the few arch-specific walk branches
     cpu*: TSystemCPU                      ## the platform CPU this machine is
     intRetReg*: Reg                  ## integer/pointer return register (rax / x0 = R0;
                                      ## a0 = R10 on RV32, which is what makes reading
@@ -638,13 +638,13 @@ proc memToMemBridgeDemand*(md: MachineDesc; dst, v: Location): ScratchDemand =
   if dst.kind != NamedStack: return ScratchDemand()
   if dst.typ.isFloat:
     let fromMem = (case md.arch
-                   of tgX64: v.kind in {NamedStack, Mem}
-                   of tgA64, tgThumbM, tgAvr, tgRv32: v.kind in {NamedStack, Mem, Glob})
+                   of X64: v.kind in {NamedStack, Mem}
+                   of A64, ThumbM, Avr, Rv32: v.kind in {NamedStack, Mem, Glob})
     if fromMem: ScratchDemand(fregs: 1) else: ScratchDemand()
   else:
     let needsBridge = (case md.arch
-                       of tgX64: v.kind in {NamedStack, Mem}
-                       of tgA64, tgThumbM, tgAvr, tgRv32:
+                       of X64: v.kind in {NamedStack, Mem}
+                       of A64, ThumbM, Avr, Rv32:
                          v.kind in {NamedStack, Mem, Glob, Tvar, Imm})
                        # Cortex-M answers like AArch64 and for the same reasons:
                        # no store-immediate, no PC-relative data operand, so an
@@ -654,7 +654,7 @@ proc memToMemBridgeDemand*(md: MachineDesc; dst, v: Location): ScratchDemand =
                        # x86-64. RV32 too: `lui`+`addi` is two instructions, so a
                        # constant does not ride into a store here either.
     if needsBridge:
-      ScratchDemand(gprs: 1, slot: (if md.arch == tgX64: v.typ else: dst.typ))
+      ScratchDemand(gprs: 1, slot: (if md.arch == X64: v.typ else: dst.typ))
     else:
       ScratchDemand()
 

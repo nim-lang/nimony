@@ -788,7 +788,7 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
       g.emLab(fwd)
     # Forward copy. Safe for `memmove` too: this path is taken only for
     # dst <= src, so every chunk is read before any write can reach it.
-    if g.md.arch == tgA64:
+    if g.md.arch == A64:
       # 16 bytes per iteration through the pair instructions: `ldp` post-indexed,
       # `stp` pre-indexed — the two forms nifasm has, because they are the ones a
       # prologue/epilogue needs. `stp b, b2, [dst, #16]!` writes at dst+16 and
@@ -950,7 +950,7 @@ proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
   ## `__builtin_clz`/`__builtin_clzll`, a call-like leaf. AArch64 and Cortex-M
   ## have `clz` directly. RV32 uses it under Zbb and a SWAR fallback on the
   ## baseline, where the instruction does not exist.
-  let sw = g.md.arch == tgRv32 and cekZbb notin g.md.extensions
+  let sw = g.md.arch == Rv32 and cekZbb notin g.md.extensions
   let arg = g.md.intArgRegs[0]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
   if bits == 64 and wordBits() == 32:
@@ -1010,7 +1010,7 @@ proc emitCtz32(g: var CodeGen; dst, scratch, mask: Reg) =
   ## `rbit` + `clz` directly. RV32 has `clz` only under Zbb, so isolate the
   ## lowest set bit and subtract its leading-zero count from 31: that is the
   ## number of trailing zeroes. The baseline reuses `emitClz32Sw`.
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     g.movReg(scratch, dst)
     g.emNeg(scratch)
     g.binReg3(AndA64, dst, dst, scratch)
@@ -1065,7 +1065,7 @@ proc emitCtzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
       g.place(aD, arg)
     g.unbindTemp(arg)
     g.releaseStaleName(arg)
-    if g.md.arch == tgRv32:
+    if g.md.arch == Rv32:
       g.releaseStaleName(scratch)
       g.releaseStaleName(mask)
       g.emitCtz32(arg, scratch, mask)
@@ -1095,7 +1095,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
   let scratch = g.md.intArgRegs[1]
   let mask = g.md.intArgRegs[2]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  let useZbb = g.md.arch == tgRv32 and cekZbb in g.md.extensions
+  let useZbb = g.md.arch == Rv32 and cekZbb in g.md.extensions
   if bits == 64 and wordBits() == 32:
     # A 64-bit argument lives in two words on a 32-bit target. Materialize it
     # once, count each half, and add the two counts. `arg` is the low word and
@@ -1129,7 +1129,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
     g.releaseStaleName(arg)                # the count is raw from here on
     g.releaseStaleName(scratch)
     g.releaseStaleName(mask)
-    if g.md.arch == tgA64:
+    if g.md.arch == A64:
       g.emitPopcountNeon(arg, arg, bits, g.md.floatArgRegs[0])
     elif useZbb:
       g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
@@ -2395,7 +2395,7 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   let mask = (1'i64 shl k) - 1
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
-  elif g.md.arch == tgA64:
+  elif g.md.arch == A64:
     # Both of the result's type: the select wants its operands to agree, and a temp
     # can still have the type of what was loaded into it.
     g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
@@ -2477,7 +2477,7 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
   let resSize = slotOf(g.prog, resTypeC).size
   # Thumb's MLA/MLS are 32-bit; A64 covers the rest (W-form below 64 bits).
-  if g.md.arch in {tgA64, tgThumbM} and (g.md.arch == tgA64 or resSize <= 4) and
+  if g.md.arch in {A64, ThumbM} and (g.md.arch == A64 or resSize <= 4) and
      ek in {AddC, SubC} and (mulRhs or (mulLhs and ek == AddC)):
     let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
     let (maC, mbC) = mulOperands(mulC)
@@ -2500,7 +2500,7 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
           if tB.isTemp and not g.rb.isBoundTemp(tB.r): g.bindTemp(tB.r, tB.typ)
           g.emitValue(otherC, dD)
           if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
-          if g.md.arch == tgThumbM:
+          if g.md.arch == ThumbM:
             g.ab.tree (if ek == SubC: MsubM else: MaddM):
               g.emReg dest.r
               g.emReg tA.r
@@ -2532,7 +2532,7 @@ proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   ## `lea`. False leaves the generic `mul` path. A64 only: the other targets
   ## fold scaled indices into addressing or have no shifted-register add.
   result = false
-  if g.md.arch != tgA64 or ek != MulC: return
+  if g.md.arch != A64 or ek != MulC: return
   let (kL, vL) = g.tryConstFold(lhsC)
   let (kR, vR) = g.tryConstFold(rhsC)
   var k = 0'i64
@@ -2848,7 +2848,7 @@ proc tryEmitFma(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   let mulLhs = lhsC.kind == TagLit and lhsC.exprKind == MulC
   let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
   let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
-  if g.md.arch == tgA64 and ek in {AddC, SubC} and (mulLhs or mulRhs) and
+  if g.md.arch == A64 and ek in {AddC, SubC} and (mulLhs or mulRhs) and
      slotOf(g.prog, g.getType(mulC)).size == fslot.size:
     let tag =
       if ek == AddC: FmaddA64
@@ -3841,7 +3841,7 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
           g.emitValue(v, tv)
           if tv.kind != InReg: g.place(tv, t)
           elif tv.r != t: g.movReg(t, tv.r)
-      if g.md.arch == tgA64:
+      if g.md.arch == A64:
         # memory order is least significant first: byte-reverse, shift the N
         # bytes down, compare unsigned, `(a > b) - (a < b)`.
         for t in [ta, tb]:
@@ -4162,9 +4162,9 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # Linux/AAPCS64 passes the tail like any other argument, but the call still
   # goes through a shape declaration: the extern's own decl names its fixed
   # params only, and nifasm checks every `(arg pN)` against the signature.
-  let variadicFrom = if tgt.isVarargs and g.md.arch == tgA64 and not g.a64Linux: tgt.fixedParams
+  let variadicFrom = if tgt.isVarargs and g.md.arch == A64 and not g.a64Linux: tgt.fixedParams
                      else: -1
-  if variadicFrom >= 0 or (tgt.isVarargs and g.md.arch == tgA64 and tgt.extern):
+  if variadicFrom >= 0 or (tgt.isVarargs and g.md.arch == A64 and tgt.extern):
     tgt.asmName = a64.variadicTarget(g, tgt.asmName, callArgSlots, tgt.fixedParams)
   let plan = planCall(g.md, callArgSlots, retByRef = false, variadicFrom)
   if doTail:
@@ -4966,7 +4966,7 @@ proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
   let s2 = scratch[2]
   g.wideLoad(res.r, wide, 0)
   g.wideLoad(high, wide, 1)
-  if g.md.arch == tgRv32 and cekZbb in g.md.extensions:
+  if g.md.arch == Rv32 and cekZbb in g.md.extensions:
     g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
     g.ab.tree CpopRv: (g.emReg high; g.emReg high)
   else:
@@ -5237,9 +5237,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   of ClzPinnedOp, ClzOp:
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
-    if g.md.arch == tgRv32 and cekZbb in g.md.extensions:
+    if g.md.arch == Rv32 and cekZbb in g.md.extensions:
       g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
-    elif g.md.arch == tgA64 and
+    elif g.md.arch == A64 and
          not g.rb.isBoundFTmp(g.md.floatBridgeReg):
       g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
     else:
@@ -5248,7 +5248,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       let scratch = g.takeWideRegs(2, "a popcount")
       if res.r != src: g.movReg(res.r, src)
       g.emitPopcountSw(res.r, scratch[0], scratch[1],
-                       (if g.md.arch == tgA64: bits else: 32))
+                       (if g.md.arch == A64: bits else: 32))
       g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
@@ -5457,7 +5457,7 @@ proc wideShift(g: var CodeGen; dst, a: WideRef; amount: Cursor; ek: LengExpr;
   g.wideLoad(hi, a, 1)
   let lBig = g.freshLabel()
   let lEnd = g.freshLabel()
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     # A register shift there uses 5 bits of the count: shifting by the 32 below would
     # shift by 0, so n = 0 is an arm of its own.
     g.ab.tree CmpA64: (g.emReg n; g.ab.intLit 0)
@@ -5534,7 +5534,7 @@ proc emitWideCmp(g: var CodeGen; aC, bC: Cursor; ek: LengExpr;
   let rhsC = if swapped: aC else: bC
   let lw = g.wideValueSlot(lhsC)
   let rw = g.wideValueSlot(rhsC)
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     # No flags: the answer is the low words' `sltu` where the high words are equal,
     # and the high words' own comparison where they are not.
     let rs = g.takeWideRegs(3, "a 64-bit compare")

@@ -24,7 +24,7 @@
 import std / syncio
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
+import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     stress, context, typeutil, bridges, 
                     mirrors, temps, typenav, regbind, abi]
@@ -209,18 +209,18 @@ proc wForm(op: RiscInst): RiscInst =
   of MulA64: MulwA64
   else: op
 
-proc hereTarget*(g: CodeGen): IntrinsicTarget {.inline.} =
+proc hereTarget*(g: CodeGen): TargetArch {.inline.} =
   ## The tag the SHARED intrinsic row table uses for the target being emitted.
-  ## This emitter serves both Arm profiles, and reading `tgA64` for both was a
+  ## This emitter serves both Arm profiles, and reading `A64` for both was a
   ## proxy that held only while no row distinguished them; the volatile rows do.
   g.md.arch
 
-proc hasHereLowering*(g: CodeGen; targets: set[IntrinsicTarget]): bool {.inline.} =
+proc hasHereLowering*(g: CodeGen; targets: set[TargetArch]): bool {.inline.} =
   ## Whether the intrinsic table claims a lowering for the target being emitted.
   ##
   ## An ordinary membership test on every target now. It used to be hardwired
   ## false for RV32 — not because the lowerings were missing but because
-  ## `IntrinsicTarget` had no `tgRv32` member for a row to NAME, so no row could
+  ## `TargetArch` had no `Rv32` member for a row to NAME, so no row could
   ## claim it and `hereTarget` had nothing to answer. The member exists, and RV32
   ## claims exactly the rows whose lowering was checked (today: the two volatile
   ## rows). Everything else is still refused on this target by name, which is the

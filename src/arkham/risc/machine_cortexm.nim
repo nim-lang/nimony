@@ -19,7 +19,7 @@
 ## there is no spare volatile here at all.
 
 import ../core/[machinedesc]
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `arch`
+import "../../lib/intrinsics"  # `TargetArch`, for `arch`
 import "../../lib/platform"  # `TSystemCPU`, for `cpu`
 export machinedesc
 
@@ -175,7 +175,7 @@ const
 let
   ## The Cortex-M machine description handed to the register allocator.
   cortexMMachine* = MachineDesc(
-    arch: tgThumbM,
+    arch: ThumbM,
     cpu: cpuArm,
     intRetReg: R0,
     floatRetReg: F0,

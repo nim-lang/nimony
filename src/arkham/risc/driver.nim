@@ -21,7 +21,7 @@
 import std / syncio
 import std / [assertions, tables, sets]
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
+import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     context, diag, typeutil, constdata,
                     regbind, 
@@ -139,7 +139,7 @@ proc genProc(g: var CodeGen; info: ProcInfo) =
     if g.plan.planned(pos).kind == NamedStack:
       g.frameIsAddressable = true
       break
-  g.isInterrupt = info.irqName.len > 0 and g.md.arch == tgRv32
+  g.isInterrupt = info.irqName.len > 0 and g.md.arch == Rv32
   when defined(arkhamBridgeDbg):
     dbgPeakBridges = 0
     dbgPeakHeldAtRecursion = 0

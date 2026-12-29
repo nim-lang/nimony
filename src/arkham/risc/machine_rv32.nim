@@ -27,7 +27,7 @@
 ## that forced `machine_cortexm.IntTempRegs` to be empty. RV32 needs no such sacrifice.
 
 import ../core/[machinedesc]
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `arch`
+import "../../lib/intrinsics"  # `TargetArch`, for `arch`
 import "../../lib/platform"
 export machinedesc
 
@@ -141,7 +141,7 @@ proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
   ## `cekZbb in md.extensions` directly. The one arch-neutral fact zbb
   ## buys, `BitScanOps`, is incl'd into `caps` after the literal below.
   result = MachineDesc(
-    arch: tgRv32,
+    arch: Rv32,
     cpu: cpuRiscV32,
     intRetReg: IntRet,
     floatRetReg: FloatRet,

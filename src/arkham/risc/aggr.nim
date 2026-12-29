@@ -16,7 +16,7 @@
 
 import std / [assertions]
 import nifcore, nifcdecl
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
+import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
                     mirrors, temps, typenav, regbind]
@@ -368,7 +368,7 @@ proc wideCarryChain*(g: var CodeGen; loOp, hiOp: MInst; dst, a, b: WideRef) =
   ## `dst = a <op> b` for the two ops that carry between halves. The store of
   ## the low result and the load of the high operands sit BETWEEN the two
   ## flag-setting instructions; see the module header for why that is safe.
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     # No flags: the carry/borrow is the low word's unsigned wrap, kept in a temp.
     let rs = g.takeWideRegs(2, "a 64-bit carry chain")
     let t = rs[0]
@@ -412,7 +412,7 @@ proc wideWordwise*(g: var CodeGen; op: RiscInst; dst, a, b: WideRef) =
 
 proc wideNeg*(g: var CodeGen; dst, a: WideRef) =
   ## `dst = -a`, as `0 - a` through the borrow chain.
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     let rs = g.takeWideRegs(3, "a 64-bit negation")
     g.movImm(rs[0], 0)
     g.wideLoad(rs[1], a, 0)
@@ -439,7 +439,7 @@ proc wideNot*(g: var CodeGen; dst, a: WideRef) =
   let t = g.takeWideRegs(1, "a 64-bit complement")[0]
   for i in 0 .. 1:
     g.wideLoad(t, a, i)
-    if g.md.arch == tgRv32: g.binImm(EorA64, t, -1)
+    if g.md.arch == Rv32: g.binImm(EorA64, t, -1)
     else: g.ab.tree MvnM: (g.emReg t; g.emReg t)
     g.wideStore(dst, i, t)
   g.dropWideRegs(@[t])
@@ -453,7 +453,7 @@ proc wideMul*(g: var CodeGen; dst, a, b: WideRef) =
   let (t0, t1, t2, t3) = (rs[0], rs[1], rs[2], rs[3])
   g.wideLoad(t0, a, 0)
   g.wideLoad(t1, b, 0)
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     # No umull: the high word is mulhu(lo,lo) plus the low halves of the
     # cross products, which is exact modulo 2^32.
     g.ab.tree Mul3A64: (g.emReg t2; g.emReg t0; g.emReg t1)
@@ -499,7 +499,7 @@ proc wideCopyToAddr*(g: var CodeGen; slotName: SymId; addrReg: Reg) =
 proc wideCondNeg(g: var CodeGen; dst, src: WideRef; m, lo, hi: Reg) =
   ## `dst = (src xor m) - m`, `m` a 0/-1 sign mask: negates where the mask is set.
   ## Branchless, and right for the most negative value too. `lo`, `hi`: scratch.
-  if g.md.arch == tgRv32:
+  if g.md.arch == Rv32:
     g.wideLoad(lo, src, 0)
     g.ab.tree Eor3A64: (g.emReg lo; g.emReg lo; g.emReg m)
     g.ab.tree SltuRv: (g.emReg hi; g.emReg lo; g.emReg m)        # borrow
@@ -597,7 +597,7 @@ proc wideDivMod*(g: var CodeGen; dst, a, b: WideRef; signed, wantRem: bool) =
       g.emBr(BloA64, lSkip)
       g.emLab(lSub)
       # R -= D, and the quotient bit
-      if g.md.arch == tgRv32:
+      if g.md.arch == Rv32:
         g.wideLoad(y, d, 1)
         g.ab.tree Sub3A64: (g.emReg z; g.emReg z; g.emReg y)
         g.wideLoad(y, d, 0)

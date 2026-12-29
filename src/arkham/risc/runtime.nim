@@ -23,7 +23,7 @@
 import std / syncio
 import std / [assertions]
 import nifcore
-import "../../lib/intrinsics"  # `IntrinsicTarget`, for `md.arch` comparisons
+import "../../lib/intrinsics"  # `TargetArch`, for `md.arch` comparisons
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, 
                     mirrors, abi]
@@ -50,9 +50,9 @@ proc emSemihostCall*(g: var CodeGen) =
   ## three-word sequence whose two outer instructions write `x0` and are therefore
   ## architecturally no-ops. Both are one asm-NIF node here.
   case g.md.arch
-  of tgThumbM:
+  of ThumbM:
     g.ab.tree BkptM: g.ab.intLit SemiBkpt
-  of tgRv32:
+  of Rv32:
     g.ab.keyword SemihostRv
   else:
     quit "arkham " & g.md.targetName & ": no semihosting escape on this target"
