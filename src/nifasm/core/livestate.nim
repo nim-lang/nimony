@@ -109,6 +109,7 @@ type
     size*: int                ## of the old value
     parts*: seq[(int, int, int)]   ## what to copy: from, to (within the value), bytes
     added*: seq[string]
+    grown*: seq[string]       ## the arrays with more elements, "" is the global itself
     unset*: bool              ## it has no constant initial value: the new fields are zero
   LiveField* = object
     typ*: string              ## the name of its type, "" if it has none
@@ -535,14 +536,28 @@ proc isClear(parts: seq[(int, int, int)]; fresh: seq[(int, int)]): bool =
     for (b2, size2) in fresh:
       if overlap(a2, size, b2, size2): return false
 
+proc addPart(m: var LiveMove; fromOff, toOff, size: int) =
+  if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
+     m.parts[^1][1] + m.parts[^1][2] == toOff:
+    m.parts[^1][2] += size
+  elif size > 0: m.parts.add (fromOff, toOff, size)
+
 proc convert(was: Cursor; now: Type; fromOff, toOff: int; m: var LiveMove; fresh: var seq[(int, int)];
              within = ""): bool =
   if isStill(now, was):
-    let size = asmSizeOf(now)
-    if m.parts.len > 0 and m.parts[^1][0] + m.parts[^1][2] == fromOff and
-       m.parts[^1][1] + m.parts[^1][2] == toOff:
-      m.parts[^1][2] += size
-    elif size > 0: m.parts.add (fromOff, toOff, size)
+    addPart m, fromOff, toOff, asmSizeOf(now)
+    return true
+  if now.kind == ArrayT and isNode(was, "array"):
+    # It may get longer. Where its index starts is not known here, see `compareMarks`.
+    var n = sub(was)
+    let elem = n
+    skip n
+    let len = takeInt(n)
+    if now.len <= len or not isStill(now.elem, elem): return false
+    let size = len * asmSizeOf(now.elem)
+    addPart m, fromOff, toOff, size
+    fresh.add (toOff + size, asmSizeOf(now) - size)
+    m.grown.add within.substr(0, within.len - 2)
     return true
   if now.kind != ObjectT or not isNode(was, "object"): return false
   var found = 0
@@ -615,8 +630,8 @@ proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
   ## Where the types `a` of the old version and `b` of the new one allow other values. Each
   ## entry of `ranges` is the way to a part of the type and what is there: the bounds of a
   ## range, `enum` and the ordinals it has, `any` for a plain integer, whether a pointer may
-  ## be `nil` or is `notnil`, `distinct` and the name of such a type, or `=` and the name of
-  ## a type, which has entries of its own.
+  ## be `nil` or is `notnil`, `distinct` and the name of such a type, `from` and the first
+  ## index of an array, or `=` and the name of a type, which has entries of its own.
   ## Parts only one of them has are not looked at.
   let pair = a & " " & b & " " & $called
   if seen.hasKey(pair): return

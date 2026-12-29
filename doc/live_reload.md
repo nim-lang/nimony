@@ -42,6 +42,9 @@ A new field is therefore zeroed, unless the initial value is a constant; `reload
 the type has a default value for the field makes no difference. If zero is no
 value of its type (see below) and there is no constant, it is refused. A field that is gone or has another type is refused, and
 so is another type for the elements of an array.
+An array may get more elements, for example when its index is an enum with a new value. They
+are zeroed, as the values of an array are not a constant for this. An array that gets shorter,
+or an index that starts somewhere else, is refused.
 The fields in the branches of a `case` share their place, and the record does not say which of
 them are in use. A new layout is refused if they would not all move by the same distance, or if
 a new field came to lie over an old one. A new field in front of the `case` is fine.

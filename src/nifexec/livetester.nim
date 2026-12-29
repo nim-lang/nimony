@@ -208,7 +208,7 @@ proc tChangedTypes() =
       ("uint32", "0'u32", "int32", "0'i32", "was (u 32), now (i 32)"),
       ("uint32", "0'u32", "uint64", "0'u64", "was (u 32), now (u 64)"),
       ("float32", "0'f32", "float", "0.0", "was (f 32), now (f 64)"),
-      ("array[3, int]", "[1, 2, 3]", "array[4, int]", "[1, 2, 3, 4]", "was (array (i 64)3), now (array (i 64)4)"),
+      ("array[3, int]", "[1, 2, 3]", "array[2, int]", "[1, 2]", "was (array (i 64)3), now (array (i 64)2)"),
       ("array[3, int]", "[1, 2, 3]", "array[3, float]", "[1.0, 2.0, 3.0]", "was (array (i 64)3), now (array (f 64)3)"),
       ("nil ptr int", "nil", "nil ptr float", "nil", "was (ptr (i 64)), now (ptr (f 64))"),
       ("nil ptr int", "nil", "nil pointer", "nil", "was (ptr (i 64)), now (ptr (void))"),
@@ -680,6 +680,41 @@ proc tDefaultValue() =
     elif "`fixed.0." in line and "new layout" in line: check line.endsWith("new: `b.0`"), line
   check answer.count("has a new layout") == 2, answer
   x.stop
+
+proc tArrayGrows() =
+  # An array keeps the elements it has when it gets more behind them.
+  proc src(v: string; index = "0..2"; elem = "int"; color = "red, green"; last = "2"): string =
+    program("echo \"" & v & " \", int(list[1]), int(list[" & last & "]), count[green], count[high(Color)], st.a[1], st.after, \" \", n",
+            "proc seven(): int {.noinline.} = 7\n" &
+            "var list: array[" & index & ", " & elem & "]\nlist[1] = " & elem & "(seven())\n" &
+            "var count: array[Color, int]\ncount[green] = seven()\n" &
+            "var st = State(after: seven())\nst.a[1] = seven()\n",
+            "type\n  Color = enum " & color & "\n  State = object\n    a: array[Color, int]\n    after: int\n")
+  let x = start("arraygrows", src("v1"))
+  # the elements would all get another index
+  x.expect(src("v2", "1..3"), 3, "v1 707777 ", "refused: the index of an array of `list.0.", "starts at 1 now and started at 0")
+  x.expect(src("v2", "1..8"), 3, "v1 ", "refused: the index of an array of `list.0.")
+  x.expect(src("v2", color = "blue = -1, red, green"), 3, "v1 ", "refused: the index of an array of `count.0.",
+           "refused: the index of an array of `State.0.", "starts at -1 now in `a.0` and started at 0")
+  # fewer, and other ones
+  x.expect(src("v2", "0..1", last = "1"), 3, "v1 ", "refused: global variable `list.0.", "changed its type")
+  x.expect(src("v2", "0..4", "float"), 3, "v1 ", "refused: global variable `list.0.", "changed its type")
+  let (code, answer) = x.reload(src("v3", "0..4", color = "red, green, blue", last = "4"))
+  check code == 0 and x.nextLine.startsWith("v3 707077 "), answer
+  for (name, what) in [("list", "it has more elements, zeroed"), ("count", "it has more elements, zeroed"),
+                       ("st", "the array `a.0` has more elements, zeroed")]:
+    var said = false
+    for line in answer.splitLines:
+      if "`" & name & ".0." in line and line.endsWith("keeps its value; " & what): said = true
+    check said, name & ": " & answer
+  x.stop
+
+  proc ranges(v, len, values: string): string =
+    program("echo \"" & v & " \", int(r[1]), \" \", n", "var r: array[" & len & ", R] = [R(1), R(3)" & values & "]\n",
+            "type R = range[1..5]\n")
+  let y = start("arraynozero", ranges("v1", "2", ""))
+  y.expect(ranges("v2", "3", ", R(2)"), 3, "v1 3 ", "refused: global variable `r.0.", "has new elements and would be zero")
+  y.stop
 
 proc tLayoutSeen() =
   # The layout can only change where nobody sees the old one.
@@ -2547,6 +2582,7 @@ tAliases()
 tLayout()
 tBranches()
 tDefaultValue()
+tArrayGrows()
 tLayoutSeen()
 tLayoutThreads()
 tParts()

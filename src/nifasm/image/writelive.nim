@@ -174,6 +174,15 @@ proc collectMarks(n: Cursor; path: string; res: var seq[string]) =
       collectMarks k, path & "/()", res         # what it returns
       while k.hasMore: skip k
   elif n.isNode("distinct"): collectMarks n.childCursor, path, res
+  elif n.isNode("array"):
+    k.into:
+      collectMarks k, path & "/0", res
+      skip k
+      if k.isNode("rangetype"):                 # nimsem always makes one of the index
+        var first = k.childCursor
+        skip first                              # the base type
+        res.add path & "/[ from " & boundText(first)
+      while k.hasMore: skip k
   elif n.isNode("object") or n.isNode("case") or n.isNode("of") or n.isNode("else") or n.isNode("stmts"):
     # The fields in the branches of an object are its fields, too.
     k.into:
@@ -642,6 +651,9 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     for i, f in m.added:
       note.add (if i == 0: "; new: " else: ", ") & "`" & shown(f) & "`"
     if m.unset and m.added.len > 0: note.add ", zeroed even if the type has a default value"
+    for f in m.grown:
+      note.add "; " & (if f.len > 0: "the array `" & shown(f) & "`" else: "it") & " has more elements"
+      if m.unset: note.add ", zeroed"
     notes.add note
   patch.addInts "dataend", [int(old.bssVaddr) + old.dataNext]
   for name in changed:
@@ -655,6 +667,11 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
       if why.len > 0:
         problems.add noZeroIn("field `" & shown(f) & "` of global variable `" & m.name & "` is new", why) &
                      ZeroAdvice & ", or the variable a constant initial value"
+    for f in m.grown:
+      let why = if m.unset: whyNoZero(new, "", if f.len > 0: m.name & "/" & f else: m.name) else: ""
+      if why.len > 0:
+        problems.add noZeroIn((if f.len > 0: "the array `" & shown(f) & "` of " else: "") & "global variable `" & m.name &
+                              "` has new elements", why) & ZeroAdvice
   # A thread-local variable cannot have an initial value, so nimsem takes none that needs one.
   for name, v in new.gvars:
     if not old.gvars.hasKey(name):
@@ -708,6 +725,10 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         if not c.called:
           notes.add "`" & name & "` is `" & c.now.substr(9) & "` now" & placeOf(c) & " and was `" & c.was.substr(9) &
                     "`: values the program already has stay as they are"
+      elif c.now.startsWith("from "):
+        if not c.called:
+          problems.add "the index of an array of `" & name & "` starts at " & c.now.substr(5) & " now" & placeOf(c) &
+                       " and started at " & c.was.substr(5) & ": its elements would all get another index"
       elif c.now.startsWith("enum "): discard "it has them all, or is only what a proc takes"
       else: bounds = true
     if noNil:
