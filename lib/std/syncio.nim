@@ -33,18 +33,22 @@ else:
 type
   FileFlag = enum
     ffReadable, ffWritable, ffEof, ffError
-    ffUnbuf     ## flush after every write (stderr)
   FileObj = object
     fd: OsFileHandle = ClosedHandle
       ## `ClosedHandle` after `close`: the OS reuses descriptor numbers, so
       ## closing this one again could close another file
     flags: set[FileFlag]
-    wbuf: seq[char]      ## write buffer (grows on demand; empty for read-only streams)
-    rbuf: seq[char]      ## read buffer
-    rpos: Natural        ## consume cursor into `rbuf`
+    bufSize: Natural     ## configured buffer size; 0 for unbuffered
+    wbuf: seq[char]      ## write buffer; sized to `bufSize` on write
+    wpos: Natural        ## write cursor (pending bytes) in `wbuf`
+    rbuf: seq[char]      ## read buffer; sized to `max(1, bufSize)` on refill
+    rpos: Natural        ## read cursor (consumed bytes) in `rbuf`
   File* = ref FileObj    ## The type representing a file handle.
 
-const NativeBufSize = 8192   ## flush/refill granularity
+const NativeBufSize = 8192   ## default size of read/write buffers
+
+func resolveBufSize(bufSize: int): Natural =
+  if bufSize < 0: NativeBufSize else: bufSize
 
 when defined(windows):
   # --- kernel32-backed raw primitives, normalized to the POSIX convention
@@ -86,8 +90,8 @@ when defined(windows):
     else:
       result = (int64(uint32(hi)) shl 32) or int64(uint32(lo))
 
-  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
-    File(fd: fd, flags: flags)
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]; bufSize: int = -1): File =
+    File(fd: fd, flags: flags, bufSize: resolveBufSize(bufSize))
 
   func getFileHandle*(f: File): Handle {.inline.} =
     ## The underlying Win32 handle (libc-free build). Used e.g. by
@@ -100,7 +104,7 @@ when defined(windows):
     stdout* = newFile(getStdHandle(STD_OUTPUT_HANDLE), {ffWritable})
       ## Standard output file handle. Fully buffered; flushed on exit via the
       ## `system/exits` hook (and on `quit`/`abort`).
-    stderr* = newFile(getStdHandle(STD_ERROR_HANDLE), {ffWritable, ffUnbuf})
+    stderr* = newFile(getStdHandle(STD_ERROR_HANDLE), {ffWritable}, bufSize = 0)
       ## Standard error file handle. Unbuffered.
 elif defined(embedded):
   # --- bare metal: the console is the debug agent -------------------------
@@ -116,17 +120,17 @@ elif defined(embedded):
   proc sysLseek(fd: OsFileHandle; offset: int64; whence: cint): int64 = -1
   template interrupted(k: int): bool = false
 
-  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
-    File(fd: fd, flags: flags)
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]; bufSize: int = -1): File =
+    File(fd: fd, flags: flags, bufSize: resolveBufSize(bufSize))
 
   let
     stdin* = newFile(0, {ffReadable})
       ## Standard input. Nothing ever arrives on it (`sysRead` answers -1).
-    stdout* = newFile(1, {ffWritable, ffUnbuf})
+    stdout* = newFile(1, {ffWritable}, bufSize = 0)
       ## Standard output: the debug console. Unbuffered: the console costs the
       ## same per byte either way, and a bare-metal program's last words before
       ## a fault are the ones a buffer would lose.
-    stderr* = newFile(2, {ffWritable, ffUnbuf})
+    stderr* = newFile(2, {ffWritable}, bufSize = 0)
       ## Standard error: the same console, unbuffered.
 else:
   # --- raw syscall wrappers (arkham lowers these to `syscall` instructions) -
@@ -172,8 +176,8 @@ else:
   else:
     template interrupted(k: int): bool = false
 
-  func newFile(fd: OsFileHandle; flags: set[FileFlag]): File =
-    File(fd: fd, flags: flags)
+  func newFile(fd: OsFileHandle; flags: set[FileFlag]; bufSize: int = -1): File =
+    File(fd: fd, flags: flags, bufSize: resolveBufSize(bufSize))
 
   func getFileHandle*(f: File): cint {.inline.} =
     ## The underlying OS file descriptor (libc-free posix build). Used e.g. by
@@ -186,7 +190,7 @@ else:
     stdout* = newFile(1, {ffWritable})
       ## Standard output file handle (fd 1). Fully buffered; flushed on exit
       ## via the `system/exits` hook (and on `quit`/`abort`).
-    stderr* = newFile(2, {ffWritable, ffUnbuf})
+    stderr* = newFile(2, {ffWritable}, bufSize = 0)
       ## Standard error file handle (fd 2). Unbuffered.
 
 proc rawWriteAll(fd: OsFileHandle; p: pointer; n: int): bool =
@@ -205,10 +209,12 @@ proc rawWriteAll(fd: OsFileHandle; p: pointer; n: int): bool =
 # parameter makes `wbuf`/`rbuf` locations whose length a check can bound.
 
 proc flushImpl(fo: var FileObj) =
-  if fo.wbuf.len > 0:
-    if not rawWriteAll(fo.fd, addr fo.wbuf[0], fo.wbuf.len):
+  if fo.wpos > 0:
+    # Implied by: wpos > 0
+    {.assume: 0 < fo.wbuf.len.}
+    if not rawWriteAll(fo.fd, addr fo.wbuf[0], fo.wpos):
       fo.flags.incl ffError
-    fo.wbuf.setLen 0
+    fo.wpos = 0
 
 proc flushImpl(f: File) {.inline.} = flushImpl(f[])
 
@@ -225,6 +231,7 @@ proc `=destroy`(fo: var FileObj) {.sideEffect.} =
 func `=wasMoved`(fo: var FileObj) {.nodestroy, inline.} =
   ## The handle went with the destination: this one must not close it.
   fo.fd = ClosedHandle
+  fo.wpos = 0
   `=wasMoved`(fo.wbuf)
   `=wasMoved`(fo.rbuf)
 
@@ -239,35 +246,52 @@ proc writeBytes(fo: var FileObj; p: pointer; n: int) =
     # no buffer holds that much, and the sum below must not wrap
     fo.flags.incl ffError
     return
-  let oldLen = fo.wbuf.len
-  fo.wbuf.setLen(oldLen + n)
-  if oldLen >= fo.wbuf.len:
-    # Out of memory: `setLen` could not grow the buffer, so it kept its old
-    # length and contents. `n` is positive, so a `setLen` that worked is
-    # strictly longer than `oldLen` -- the length is the signal either way.
-    fo.flags.incl ffError
+  let bufSize = fo.bufSize
+  if n >= bufSize:
+    # Bypass buffer if `bufSize == 0` or writing at least a full buffer.
+    flushImpl(fo)
+    if ffError notin fo.flags:
+      if not rawWriteAll(fo.fd, p, n):
+        fo.flags.incl ffError
     return
-  copyMem(addr fo.wbuf[oldLen], p, n)
-  if ffUnbuf in fo.flags or fo.wbuf.len >= NativeBufSize:
+  if fo.wpos + n > fo.wbuf.len:
+    # Flush to make room for n.
+    flushImpl(fo)
+    if ffError in fo.flags: return
+    if fo.wbuf.len != bufSize:
+      # First use, or the buffer size was changed.
+      fo.wbuf.setLenUnsafe bufSize
+      if fo.wbuf.len < bufSize:
+        # Out of memory
+        fo.flags.incl ffError
+        return
+  let wpos = fo.wpos
+  # Implied by: `0 < n` and `wpos + n <= wbuf.len` (no wrap)
+  {.assume: wpos < fo.wbuf.len.}
+  copyMem(addr fo.wbuf[wpos], p, n)
+  let newPos = wpos + n
+  fo.wpos = newPos
+  if newPos >= bufSize:
     flushImpl fo
 
 proc writeBytes(f: File; p: pointer; n: int) {.inline.} = writeBytes(f[], p, n)
 
 proc fillBuf(fo: var FileObj): bool =
   ## Refills `rbuf` from the fd. Returns false on EOF/error (and records which).
-  fo.rbuf.setLen NativeBufSize
+  let bufSize = max(1, fo.bufSize)
+  fo.rbuf.setLenUnsafe bufSize
   fo.rpos = 0
-  if fo.rbuf.len < NativeBufSize:
-    # out of memory: `setLen` could not grow the buffer, so it is still short
+  if fo.rbuf.len < bufSize:
+    # out of memory: `setLenUnsafe` could not grow the buffer, so it is still short
     fo.flags.incl ffError
     return false
   # taken once: the read is a call that may write `fo` under another name
   let buf = addr fo.rbuf[0]
-  var k = sysRead(fo.fd, buf, uint(NativeBufSize))
+  var k = sysRead(fo.fd, buf, uint(bufSize))
   while interrupted(k):
-    k = sysRead(fo.fd, buf, uint(NativeBufSize))
+    k = sysRead(fo.fd, buf, uint(bufSize))
   if k > 0:
-    fo.rbuf.setLen k
+    fo.rbuf.setLenUnsafe k
     result = true
   else:
     fo.rbuf.setLen 0
@@ -293,6 +317,21 @@ proc readInto(fo: var FileObj; dest: ptr UncheckedArray[char]; size: int): int =
   var off: Natural = 0
   while off < size:
     if fo.rpos >= fo.rbuf.len:
+      let rem = size - off
+      if rem >= fo.bufSize:
+        # Bypass buffer if `bufSize == 0` or requesting at least a full buffer.
+        var k = sysRead(fo.fd, addr dest[off], uint(rem))
+        while interrupted(k):
+          k = sysRead(fo.fd, addr dest[off], uint(rem))
+        if k > 0:
+          let newOff = off + k
+          {.assume: 0 <= newOff.}
+          off = newOff
+          continue
+        else:
+          if k < 0: fo.flags.incl ffError
+          else: fo.flags.incl ffEof
+          break
       if not fillBuf(fo): break
       continue
     var take: Natural = fo.rbuf.len - fo.rpos
@@ -414,10 +453,10 @@ func nativeFileFlags(mode: FileMode): set[FileFlag] =
 proc open*(f: out File; filename: string;
            mode: FileMode = fmRead;
            bufSize: int = -1): bool =
-  ## Opens a file with specified mode and buffer size (`bufSize`; use `-1` for default buffering).
+  ## Opens a file with specified mode and buffer size (`bufSize`; use `-1` for
+  ## default buffering or 0 for unbuffered).
   ## Returns whether the open succeeded.
   when defined(windows):
-    # `bufSize` is advisory only: the buffers are `seq[char]` and grow on demand.
     let (access, disposition) = win32OpenArgs(mode)
     let fileFlags = nativeFileFlags(mode)
     var tmpFilename = filename
@@ -429,17 +468,16 @@ proc open*(f: out File; filename: string;
       f = nil
       result = false
     else:
-      f = newFile(h, fileFlags)
+      f = newFile(h, fileFlags, bufSize)
       result = true
   else:
-    # `bufSize` is advisory only: the buffers are `seq[char]` and grow on demand.
     let flags = cint(posixOpenFlags(mode))
     let fileFlags = nativeFileFlags(mode)
     var tmpFilename = filename.terminatingZero()
     let rawFilename = cast[cstring](readRawData(tmpFilename))
     let fd = sysOpen(rawFilename, flags, 0o666'i32)
     if fd >= 0'i32:
-      f = newFile(fd, fileFlags)
+      f = newFile(fd, fileFlags, bufSize)
       result = true
     else:
       f = nil
@@ -456,6 +494,18 @@ proc open*(filename: string,
     # TODO: raise exception when it is supported.
     #raise newException(IOError, "cannot open: " & filename)
     quit "cannot open: " & filename
+
+proc setBufSize*(f: File; bufSize: int) =
+  ## Sets the buffer size for `f` to `bufSize`, flushing pending output first.
+  ## Use `-1` for default buffering or 0 for unbuffered.
+  flushImpl(f[])
+  f.bufSize = resolveBufSize(bufSize)
+  f.wbuf.setLen 0 # (re)sized on the next buffered write
+  # Keep any unread bytes in `rbuf` until drained; only drop the buffer now
+  # if it is already empty.
+  if f.bufSize == 0 and f.rpos >= f.rbuf.len:
+    f.rbuf.setLen 0
+    f.rpos = 0
 
 template echo*() {.varargs.} =
   ## Prints arguments to stdout followed by a newline.
