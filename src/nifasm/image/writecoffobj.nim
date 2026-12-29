@@ -192,7 +192,9 @@ proc writeCoffObject*(a: var GenContext; outfile: string) {.canRaise.} =
 
   template text: untyped = w.secs[secText].data
   template reloc(sec: int; at: int; s: int; t: uint16) =
-    w.secs[sec].relocs.add CoffReloc(offset: uint32(at), sym: s, typ: t)
+    # `s` may call `undefSym`, which writes `w`: evaluate it first
+    let entry = CoffReloc(offset: uint32(at), sym: s, typ: t)
+    w.secs[sec].relocs.add entry
 
   proc target(sym: Symbol; found: var bool): (int, uint64) {.closure.} =
     ## The section and offset an absolute reference to `sym` resolves to: a proc or

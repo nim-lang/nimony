@@ -4576,6 +4576,73 @@ type
     amByPointer     ## immutable, but the callee reads it through a pointer
     amForwardedMut  ## a `var` parameter passed on to a `var`/`out` formal
 
+proc collectMutatedArgs(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
+  ## The paths `n` may mutate through a `var`/`out` argument of a call it
+  ## contains, looking through the inline temps the calls were hoisted into.
+  if n.isSymbol:
+    let s = n.symId
+    if s in c.p.inlineVars:
+      let init = c.p.inlineVars.getOrQuit(s)
+      collectMutatedArgs(c, init, dest)
+  elif n.isTagLit and n.exprKind in CallKinds:
+    var arg = n.childCursor
+    var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
+    collectMutatedArgs(c, arg, dest)
+    skip arg # fn
+    if fnType.isParamsTag:
+      fnType = sub(fnType)
+    while arg.hasMore:
+      var pk = NoType
+      if fnType.isTagLit and fnType.hasMore:
+        let previousFormalParam = fnType
+        let param = takeLocal(fnType, SkipFinalParRi)
+        pk = param.typ.typeKind
+        if pk == VarargsT: fnType = previousFormalParam
+      if arg.exprKind == HaddrX:
+        dest.add arg.childCursor
+      elif pk in {MutT, OutT}:
+        dest.add arg
+      collectMutatedArgs(c, arg, dest)
+      skip arg
+  elif n.isTagLit:
+    var r = n.childCursor
+    while r.hasMore:
+      collectMutatedArgs(c, r, dest)
+      skip r
+
+proc collectHoistedReads(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
+  ## The locations the argument `n` reads through inline temps: their addresses
+  ## were taken before the later arguments were evaluated.
+  if borrowMode(c, n, follow = false) == HasAddr:
+    discard "`addr` is unchecked"
+  elif readsInlineTemp(c, n):
+    dest.add n
+  elif n.isTagLit:
+    var r = n.childCursor
+    while r.hasMore:
+      collectHoistedReads(c, r, dest)
+      skip r
+
+proc checkHoistedArgs(c: var FirContext; args: Cursor) =
+  ## `show(s[0], clear(s))` is lowered to `x = s[0]; y = clear(s); show(x[], y)`:
+  ## what the inline temps stand for tells that the evaluation of a later
+  ## argument mutates what an earlier one still points into. The counterpart of
+  ## `checkDestAliasesValue`.
+  var reads: seq[Cursor] = @[]
+  var n = args
+  while n.hasMore:
+    if reads.len > 0:
+      var mutated: seq[Cursor] = @[]
+      collectMutatedArgs(c, n, mutated)
+      for m in mutated:
+        for r in reads:
+          if overlaps(c, r, false, m, true):
+            buildErr c, m.info, "'" & asNimCode(locRootSym(c, m)) &
+              "' is borrowed and cannot be mutated"
+            break
+    collectHoistedReads(c, n, reads)
+    skip n
+
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   ## `modes[i]` is how argument `i` is passed. A forwarded `var` parameter is
   ## already a location and so carries no `(haddr …)`: it is just as mutable
@@ -4843,8 +4910,9 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     if syncRoot >= 0: c.syncArgs.incl syncRoot
     traverseExpr c, n, call
     if syncRoot >= 0: c.syncArgs.excl syncRoot
-  if needsBorrowCheck and not c.features.contains(LenientAliasingFeature):
-    borrowCheckForCall c, args, modes
+  if not c.features.contains(LenientAliasingFeature):
+    checkHoistedArgs c, args
+    if needsBorrowCheck: borrowCheckForCall c, args, modes
   while fnType.hasMore: skip fnType
   fnType = paramsStart; skip fnType
   skip fnType # skip return type
@@ -5099,40 +5167,6 @@ proc locationIsComputed(c: var FirContext; n: Cursor): bool =
       result = locationIsComputed(c, locInner(c, n, follow = false))
     else:
       discard
-
-proc collectMutatedArgs(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
-  ## The paths `n` may mutate through a `var`/`out` argument of a call it
-  ## contains, looking through the inline temps the calls were hoisted into.
-  if n.isSymbol:
-    let s = n.symId
-    if s in c.p.inlineVars:
-      let init = c.p.inlineVars.getOrQuit(s)
-      collectMutatedArgs(c, init, dest)
-  elif n.isTagLit and n.exprKind in CallKinds:
-    var arg = n.childCursor
-    var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
-    collectMutatedArgs(c, arg, dest)
-    skip arg # fn
-    if fnType.isParamsTag:
-      fnType = sub(fnType)
-    while arg.hasMore:
-      var pk = NoType
-      if fnType.isTagLit and fnType.hasMore:
-        let previousFormalParam = fnType
-        let param = takeLocal(fnType, SkipFinalParRi)
-        pk = param.typ.typeKind
-        if pk == VarargsT: fnType = previousFormalParam
-      if arg.exprKind == HaddrX:
-        dest.add arg.childCursor
-      elif pk in {MutT, OutT}:
-        dest.add arg
-      collectMutatedArgs(c, arg, dest)
-      skip arg
-  elif n.isTagLit:
-    var r = n.childCursor
-    while r.hasMore:
-      collectMutatedArgs(c, r, dest)
-      skip r
 
 proc stateValue(c: var FirContext; loc: VarId; value: Cursor) =
   ## What `loc` holds once it is given the pure `value`: `loc == v + k` for
