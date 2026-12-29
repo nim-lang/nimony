@@ -304,7 +304,6 @@ proc readStr*(s: Stream; length: int; str: var string) {.raises.} =
   ## Reads a string of length `length` from the stream `s`.
   if length <= 0:
     setLen(str, 0)
-    if isOom(str): str = ""
     return
   let p = beginStore(str, length)
   if p == nil: raise OutOfMemError
