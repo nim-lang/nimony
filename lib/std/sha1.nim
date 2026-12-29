@@ -14,7 +14,7 @@ type
   SecureHash* = distinct Sha1Digest
 
   Sha1State* = object
-    count: int
+    count: uint64
     state: array[5, uint32]
     buf:   array[64, byte]
 
@@ -99,8 +99,8 @@ func transform(ctx: var Sha1State) =
   ctx.state[4] += e
 
 func update*(ctx: var Sha1State; data: openArray[char]) =
-  var i = ctx.count and 63   # bytes already in the block; `count` is never negative
-  var j = 0                  # bytes of `data` consumed
+  var i = int(ctx.count and 63'u64) # bytes already in the block
+  var j = 0                         # bytes of `data` consumed
   if i > 0:
     # top up the partial block
     while i < 64 and j < data.len:
@@ -121,16 +121,16 @@ func update*(ctx: var Sha1State; data: openArray[char]) =
     let start = j
     for p in start ..< data.len:
       ctx.buf[p - start] = byte(data[p])
-  ctx.count += data.len
+  ctx.count += uint64(data.len)
 
 proc finalize*(ctx: var Sha1State): Sha1Digest =
   result = default(Sha1Digest)
-  let cnt = uint64(ctx.count * 8)
+  let bitLen = uint64(ctx.count) * 8'u64
   update(ctx, "\x80")
-  while (ctx.count mod 64) != (64 - 8):
+  while (ctx.count and 63'u64) != 56'u64:
     update(ctx, "\x00")
   var tail: array[8, byte] = default(array[8, byte])
-  storeBE64(addr tail[0], cnt)
+  storeBE64(addr tail[0], bitLen)
   var tailChars: array[8, char] = default(array[8, char])
   for k in 0 ..< 8: tailChars[k] = char(tail[k])
   update(ctx, tailChars)

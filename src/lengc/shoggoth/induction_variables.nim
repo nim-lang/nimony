@@ -277,11 +277,39 @@ proc collectLoopFacts(n: Cursor; f: var LoopFacts) =
     collectLoopFacts(m, f)
     skip m
 
+func storesOnlyThrough(f: LoopFacts; own: string): bool =
+  ## Every through-pointer store of the loop goes through the pointer `own`
+  ## (`treeKey`); with no such pointer, the loop has no such store at all.
+  result = true
+  for target in f.ptrStoreTargets:
+    if own.len == 0 or target != own: result = false
+
+func isPrivate(c: Context; s: SymId): bool =
+  ## A local whose address is never taken in this proc: only an assignment that
+  ## names it can change it. A global, or a local whose address was taken, can
+  ## also be written through a pointer or by a callee.
+  c.orig[].pool.symIsLocal(s) and s notin c.procAddrTaken
+
 func symIsInvariant(c: Context; s: SymId; f: LoopFacts): bool =
   ## Same value on every iteration: the loop neither writes the symbol nor takes
-  ## its address, and — unless it is a local — calls nothing that could.
+  ## its address, and — unless it is private — calls nothing that could.
   s notin f.declared and s notin f.written and s notin f.addrTaken and
-    (c.orig[].pool.symIsLocal(s) or not f.hasCall)
+    (isPrivate(c, s) or not f.hasCall)
+
+func writesOnlyPrivate(c: Context; f: LoopFacts): bool =
+  ## Every variable that the loop writes by name is private, so no pointer leads to it.
+  result = true
+  for s in f.written:
+    if not isPrivate(c, s): result = false
+
+proc slotKept(c: Context; s: SymId; base: Cursor; f: LoopFacts): bool =
+  ## Unless `s` is private, a store through a pointer may rebind the pointer
+  ## `base` reads from it. Only a store through `base` itself cannot (same
+  ## argument as for a `deref` base below).
+  if isPrivate(c, s): return true
+  var own = ""
+  treeKey(base, own)
+  result = storesOnlyThrough(f, own)
 
 proc baseIsStable(c: var Context; base: Cursor; f: LoopFacts): bool =
   ## Is `addr base[…]` — the address this rewrite hoists out of the loop — the
@@ -302,7 +330,8 @@ proc baseIsStable(c: var Context; base: Cursor; f: LoopFacts): bool =
   ## additionally no call (which could grow the seq and move its payload), and
   ## every store through a pointer must go through this very base: a store into
   ## `P`'s payload cannot overwrite `P`'s header, since no seq contains its own
-  ## header. A store through any other pointer — `P` itself included — could.
+  ## header. A store through any other pointer — `P` itself included — could, and
+  ## so could one that names a variable `P` may point to.
   result = false
   case base.kind
   of Symbol:
@@ -315,30 +344,34 @@ proc baseIsStable(c: var Context; base: Cursor; f: LoopFacts): bool =
       # only `base = …` rebinds it; an element store `base[i] = …` does not
       let b = symId(base)
       result = b notin f.assigned and b notin f.addrTaken and not f.hasCall
+      if result: result = slotKept(c, b, base, f)
   of TagLit:
     if base.exprKind == DotC:
       let obj = base.childCursor
       if obj.kind == Symbol:
-        result = symIsInvariant(c, symId(obj), f)
+        result = symIsInvariant(c, symId(obj), f) and
+          slotKept(c, symId(obj), base, f)
       elif obj.kind == TagLit and obj.exprKind == DerefC:
         let p = obj.childCursor
         if p.kind == Symbol and symIsInvariant(c, symId(p), f) and not f.hasCall:
           var own = ""
           treeKey(base, own)
-          result = true
-          for target in f.ptrStoreTargets:
-            if target != own: result = false
+          result = storesOnlyThrough(f, own) and writesOnlyPrivate(c, f)
   else: discard
 
 proc operandIsInvariant(c: Context; inv: Cursor; f: LoopFacts): bool =
   ## The loop bound, or the `inv` of an `iv + inv` index: a literal (suffixed
   ## or not), or an invariant symbol. Nil — the index is the bare counter — is
-  ## trivially invariant.
+  ## trivially invariant. A symbol that is not private is read through its
+  ## address on every iteration, so no store through a pointer may happen.
   if cursorIsNil(inv): result = true
   else:
     case inv.kind
     of IntLit, UIntLit: result = true
-    of Symbol: result = symIsInvariant(c, symId(inv), f)
+    of Symbol:
+      let s = symId(inv)
+      result = symIsInvariant(c, s, f) and
+        (isPrivate(c, s) or f.ptrStoreTargets.len == 0)
     of TagLit:
       result = inv.exprKind == SufC and inv.childCursor.kind in {IntLit, UIntLit}
     else: result = false
@@ -692,6 +725,20 @@ proc rewriteToZero(c: var Context; loopPos: int; ivSym: SymId; incPos: int;
   let condIdx = addZeroCond(c, cond, j)
   c.patchset.addSubst(cursorToPosition(c.orig[], cond), cursorAt(c.synth[condIdx], 0))
 
+proc hasAggregateAccess(c: var Context; stable: seq[AccessInfo]): bool =
+  ## True when a reducible access indexes an aggregate element (`object`,
+  ## `union`, or nested `array`). Neither x64 SIB (`scale in {1, 2, 4, 8}`)
+  ## nor AArch64 scaled-register addressing (`scale == accessWidth`) folds an
+  ## aggregate stride plus field offset into one operand, so walking a pointer
+  ## per array avoids recomputing `base + idx * sizeof(T)` on every field read
+  ## and write.
+  if c.m == nil: return false
+  for acc in stable:
+    let elemT = navigateToObjectBody(c.m[], getType(c.m[], acc.atCursor))
+    if elemT.kind == TagLit and elemT.typeKind in {ObjectT, UnionT, ArrayT}:
+      return true
+  result = false
+
 proc transformLoop(c: var Context; n: var Cursor) =
   let loopPos = cursorToPosition(c.orig[], n)
   let body = loopBodyCursor(n)
@@ -703,14 +750,21 @@ proc transformLoop(c: var Context; n: var Cursor) =
                           declared: initHashSet[SymId](),
                           addrTaken: initHashSet[SymId](), m: c.m)
     collectLoopFacts(body, facts)
+    # The walking pointer steps on its own, so nothing but the increment may
+    # change the counter. findIV sees the assignments that name it; a counter
+    # that is not private can also change behind a store or a call.
+    let ivKept = isPrivate(c, ivInfo.ivSym) or
+      (not facts.hasCall and facts.ptrStoreTargets.len == 0)
     var stable: seq[AccessInfo] = @[]
     for acc in accesses:
-      if baseIsStable(c, acc.base, facts) and operandIsInvariant(c, acc.inv, facts):
+      if ivKept and baseIsStable(c, acc.base, facts) and
+          operandIsInvariant(c, acc.inv, facts):
         stable.add acc
     if stable.len > 0:
-      if not c.scaledIndex:
-        # A RISC addresses `a[i]` with a shift and an add on every access; a
-        # pointer bumped once per iteration is cheaper there.
+      if not c.scaledIndex or hasAggregateAccess(c, stable):
+        # A RISC addresses `a[i]` with a shift and an add on every access, and
+        # neither x64 nor AArch64 folds an aggregate stride + field offset into
+        # one operand; a pointer bumped once per iteration is cheaper there.
         rewriteToPointers(c, loopPos, ivInfo.incPos, stable)
       else:
         # x86/ARM fold `a[i]` into the operand, so a pointer walk only adds a
@@ -1038,20 +1092,46 @@ when isMainModule:
 
   block deref_base_own_payload_store:
     # The only store goes into `(*c).data`'s own payload: it cannot rebind
-    # `(*c).data`, so the base is hoisted.
+    # `(*c).data`, so the base is hoisted. Counter, bound and `c` are locals.
     var buf = parse(
-      "(stmts (var :i.0.M . . 0) (ite (lt 0 n.0.M) (stmts (loop (stmts " &
-      "(asgn (pat (dot (deref c.0.M) data.0.M 0) i.0.M) x.0.M) " &
-      "(asgn i.0.M (add (i 32) i.0.M 1)) (continue (lt i.0.M n.0.M))))) .))")
+      "(stmts (var :i.0 . . 0) (ite (lt 0 n.0) (stmts (loop (stmts " &
+      "(asgn (pat (dot (deref c.0) data.0.M 0) i.0) x.0) " &
+      "(asgn i.0 (add (i 32) i.0 1)) (continue (lt i.0 n.0))))) .))")
     runInductionVariables(buf, scaledIndex = true)
     assertSame(buf,
-      "(stmts (var :i.0.M . . 0) (ite (lt 0 n.0.M) (stmts " &
-      "(var :`iv.j.1 . (i 32) (sub (i 32) i.0.M n.0.M)) " &
-      "(var :`iv.p.2 . . (addr (pat (dot (deref c.0.M) data.0.M 0) i.0.M))) " &
-      "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0.M i.0.M)))) " &
-      "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) x.0.M) " &
+      "(stmts (var :i.0 . . 0) (ite (lt 0 n.0) (stmts " &
+      "(var :`iv.j.1 . (i 32) (sub (i 32) i.0 n.0)) " &
+      "(var :`iv.p.2 . . (addr (pat (dot (deref c.0) data.0.M 0) i.0))) " &
+      "(var :`iv.q.3 . . (addr (pat `iv.p.2 (sub (i 32) n.0 i.0)))) " &
+      "(loop (stmts (asgn (pat `iv.q.3 `iv.j.1) x.0) " &
       "(asgn `iv.j.1 (add (i 32) `iv.j.1 1)) " &
       "(continue (neq `iv.j.1 0))))) .))")
+
+  block global_bound_under_a_pointer_store_left_alone:
+    # The same loop with a global bound: the payload is a raw pointer, so the
+    # store may write the global the bound is read from.
+    assertUnchangedScaled(
+      "(stmts (var :i.0 . . 0) (ite (lt 0 n.0.M) (stmts (loop (stmts " &
+      "(asgn (pat (dot (deref c.0) data.0.M 0) i.0) x.0) " &
+      "(asgn i.0 (add (i 32) i.0 1)) (continue (lt i.0 n.0.M))))) .))")
+
+  block address_taken_bound_under_a_pointer_store_left_alone:
+    assertUnchangedScaled(
+      "(stmts (var :i.0 . . 0) (var :p.0 . (ptr (i 32)) (addr n.0)) " &
+      "(ite (lt 0 n.0) (stmts (loop (stmts " &
+      "(asgn (pat (dot (deref c.0) data.0.M 0) i.0) x.0) " &
+      "(asgn i.0 (add (i 32) i.0 1)) (continue (lt i.0 n.0))))) .))")
+
+  block global_counter_under_a_pointer_store_left_alone:
+    # A walking pointer would not follow a counter written through a pointer.
+    assertUnchanged(
+      "(stmts (while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) " &
+      "(asgn (deref q.0) 0) (asgn i.0.M (add (i 32) i.0.M 1)))))")
+
+  block global_counter_with_a_call_left_alone:
+    assertUnchanged(
+      "(stmts (while (lt (i 32) i.0.M 10) (stmts (asgn x.0.M (at arr.0.M i.0.M)) " &
+      "(call f.0.M) (asgn i.0.M (add (i 32) i.0.M 1)))))")
 
   block deref_base_foreign_store_left_alone:
     # A store through another pointer could hit `(*c).data`: not hoisted.
@@ -1060,6 +1140,15 @@ when isMainModule:
       "(asgn x.0.M (pat (dot (deref c.0.M) data.0.M 0) i.0.M)) " &
       "(asgn (deref q.0.M) y.0.M) " &
       "(asgn i.0.M (add (i 32) i.0.M 1)) (continue (lt i.0.M n.0.M))))) .))")
+
+  block deref_base_named_store_left_alone:
+    # `b.data = …` writes the header by name, and `c` may point to `b`.
+    assertUnchangedScaled(
+      "(stmts (var :i.0 . . 0) (var :c.0 . (ptr (i 32)) (addr b.0)) " &
+      "(ite (lt 0 n.0) (stmts (loop (stmts " &
+      "(asgn (pat (dot (deref c.0) data.0.M 0) i.0) x.0) " &
+      "(asgn (dot b.0 data.0.M 0) y.0) " &
+      "(asgn i.0 (add (i 32) i.0 1)) (continue (lt i.0 n.0))))) .))")
 
   block deref_base_header_store_left_alone:
     # `(*c).len = …` writes the header itself, through `c`.

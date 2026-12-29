@@ -40,3 +40,31 @@ func g(o: P; n: int): int =
 
 echo g(P(a: 2, b: 5), 4)
 echo g(P(a: 2, b: -5), 4)
+
+# A temp that a call in the loop writes is not defined by `b = x * 3` alone: the
+# test keeps reading `b` (planetis-m/nimony-bugs-llms#1462).
+var gb {.threadvar.}: int
+
+proc setTo(p: ptr int; v: int) {.noinline.} = p[] = v
+proc setG(v: int) {.noinline.} = gb = v
+
+proc writtenLocal(n, x, y: int): int {.noinline.} =
+  var b = 0
+  var j = 0
+  result = 0
+  while j < n:
+    b = x * 3
+    setTo(addr b, y)
+    if b < 50: result = result + 1
+    j = j + 1
+
+proc writtenGlobal(n, x, y: int): int {.noinline.} =
+  var j = 0
+  result = 0
+  while j < n:
+    gb = x * 3
+    setG(y)
+    if gb < 50: result = result + 1
+    j = j + 1
+
+echo writtenLocal(5, 7, 100), " ", writtenGlobal(5, 7, 100)

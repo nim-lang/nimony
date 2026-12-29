@@ -1,1 +1,1 @@
-define poolSpareCpus=0
+define poolSpareCpus 0

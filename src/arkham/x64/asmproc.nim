@@ -791,7 +791,8 @@ proc asmVarDecl*(g: var CodeGen; c: Cursor) =
           elif g.isAsmGlobal(initC):
             g.asmGlobalAccess(initC, g.asmReg.getOrQuit(nm), load = true)
           else:
-            g.movReg(g.asmReg.getOrQuit(nm), g.asmRegOf(initC))
+            let src = g.asmRegOf(initC)
+            g.movReg(g.asmReg.getOrQuit(nm), src)
         of IntLit: g.movImm(g.asmReg.getOrQuit(nm), intVal(initC))
         of UIntLit: g.movImm(g.asmReg.getOrQuit(nm), cast[int64](uintVal(initC)))
         of TagLit:

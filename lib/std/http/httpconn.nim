@@ -181,7 +181,7 @@ proc readChunked*(c: var HttpConn; dest: var openArray[char];
         needMore(c)
         continue
       # Something is buffered, so this is a copy and not a read.
-      let took = c.r.read(toOpenArray(dest, 0, min(dest.len, c.chunkLeft) - 1))
+      let took = c.r.read(toMutOpenArray(dest, 0, min(dest.len, c.chunkLeft) - 1))
       c.chunkLeft -= took
       if c.chunkLeft == 0: c.chunk = csDataEnd
       return took

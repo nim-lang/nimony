@@ -805,6 +805,10 @@ proc isSymbolicLength(n: Cursor): bool =
   else:
     result = false
 
+proc buildNegativeLengthErr(c: var SemContext; dest: var TokenBuf; info: NifLineInfo;
+                            length: xint; orig: Cursor) =
+  c.buildErr dest, info, "array length cannot be negative, but was " & $length, orig
+
 proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context: TypeDeclContext) =
   let info = n.info
   dest.addParLe(n.cursorTagId, n.info)
@@ -816,6 +820,8 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
   # 2. range expression i.e. `a..b`
   # 3. full ordinal type i.e. `uint8`, `Enum`, `range[a..b]`
   # 4. standalone unresolved expression/type variable, could resolve to 1 or 3
+  let indexStart = dest.len
+  let indexExpr = n
   if isRangeExpr(n):
     semRangeTypeFromExpr c, dest, n, info
   else:
@@ -873,6 +879,9 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
       let length = asSigned(evalOrdinal(c, index), err)
       if err:
         c.buildErr dest, index.info, "invalid array index type: " & typeToString(index), index
+      elif length < 0:
+        # before `length - 1`, which overflows for `low(int)`
+        buildNegativeLengthErr c, dest, info, createXint(length), indexExpr
       else:
         dest.addParLe(RangetypeT, info)
         let ordinal = evalExpr(c, index)
@@ -883,6 +892,11 @@ proc semArrayType(c: var SemContext; dest: var TokenBuf; n: var Cursor; context:
         dest.addIntLit 0, info
         dest.addIntLit length - 1, info
         dest.addParRi()
+  # `lo .. lo-1` is the empty array; NaN (a length still symbolic) is not negative
+  let length = lengthOrd(c, readonlyCursorAt(dest, indexStart))
+  if length.isNegative:
+    dest.shrink indexStart
+    buildNegativeLengthErr c, dest, info, length, indexExpr
   dest.addParRi(n.endInfo)
   n = arrayStart; skip n
 
@@ -1005,6 +1019,32 @@ proc handleOwnedType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; cont
           semLocalTypeImpl c, dest, m, context
           nn = start
           skip nn
+
+proc isSpelledOpenArray(n: Cursor): bool =
+  ## Is `n` a literally written `openArray[X]`? An alias, or a type parameter
+  ## that stands for an `openArray`, is not.
+  result = false
+  if n.exprKind == AtX:
+    let head = n.childCursor
+    if head.kind == Ident:
+      result = pool.strings[head.strId] == "openArray"
+    elif head.isSymbol:
+      result = head.symId == pool.symId(OpenArrayHeadName)
+
+proc semVarOpenArray(c: var SemContext; dest: var TokenBuf; n: var Cursor;
+                     context: TypeDeclContext) =
+  ## `var openArray[X]` is another spelling of `MutOpenArray[X]`.
+  var buf = createTokenBuf(8)
+  var arg = n.childCursor
+  buf.addParLe(AtX, arg.info)
+  arg = sub(arg)
+  buf.addSymUse(pool.symId(MutOpenArrayHeadName), arg.info)
+  skip arg
+  while arg.hasMore: buf.takeTree arg
+  buf.addParRi()
+  var src = beginRead(buf)
+  semLocalTypeImpl c, dest, src, context
+  skip n
 
 proc handleNilableType(c: var SemContext; dest: var TokenBuf; nn: var Cursor; context: TypeDeclContext): bool =
   result = false
@@ -1237,6 +1277,9 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
        StaticT, TypedescT:
       if tryTypeClass(c, dest, n):
         return
+      if n.typeKind == MutT and isSpelledOpenArray(n.childCursor):
+        semVarOpenArray c, dest, n, context
+        return
       dest.takeInto n:
         semLocalTypeImpl c, dest, n, InLocalDecl
     of OwnedT:
@@ -1438,9 +1481,13 @@ proc semLocalTypeImpl*(c: var SemContext; dest: var TokenBuf; n: var Cursor;
       if crucial.hasVarargs.isValid and not varargsIter:
         # while the routine tree is still open — see `addVarargsParameter`
         addVarargsParameter c, dest, beforeParams, crucial.hasVarargs
+      let bareInside = bareVarargsInside(dest, beforeParams)
       dest.addParRi(n.endInfo)
       n = routineStart; skip n
-      if varargsIter:
+      if bareInside:
+        dest.shrink typeStart
+        c.buildErr dest, info, BareVarargsErr
+      elif varargsIter:
         dest.shrink typeStart
         c.buildErr dest, crucial.hasVarargs, "`varargs` pragma is only allowed on procs, proc types and templates"
     of InvokeT:

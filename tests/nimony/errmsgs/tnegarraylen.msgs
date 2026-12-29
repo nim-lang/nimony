@@ -1,0 +1,9 @@
+tests/nimony/errmsgs/tnegarraylen.nim(3, 13) Error: array length cannot be negative, but was -3
+tests/nimony/errmsgs/tnegarraylen.nim(4, 13) Error: array length cannot be negative, but was -3
+tests/nimony/errmsgs/tnegarraylen.nim(5, 13) Error: array length cannot be negative, but was -9223372036854775808
+tests/nimony/errmsgs/tnegarraylen.nim(9, 13) Error: array length cannot be negative, but was -2
+tests/nimony/errmsgs/tnegarraylen.nim(10, 13) Error: array length cannot be negative, but was -2
+tests/nimony/errmsgs/tnegarraylen.nim(22, 14) Error: invalid array index type: (suf 9223372036854775808u "u64")
+tests/nimony/errmsgs/tnegarraylen.nim(19, 8) Trace: instantiation from here
+tests/nimony/errmsgs/tnegarraylen.nim(18, 26) Error: array length cannot be negative, but was -1
+tests/nimony/errmsgs/tnegarraylen.nim(14, 14) Error: array length cannot be negative, but was -2

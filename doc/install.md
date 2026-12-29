@@ -70,10 +70,12 @@ The `.args` files use the line-based syntax of [NIF](https://github.com/nim-lang
 ```
 # comments have a line of their own
 define danger
-define my.key=7
-define "title=two words"
+define my.key 7
+define title "two words"
 mm orc
 ```
+
+`define` takes a key and an optional value: `define my.key 7` is what `-d:my.key=7` is on the command line. The `key=value` syntax is not supported here.
 
 The arguments for a C compiler or linker are in the syntax of that tool, so `$cc.args` and `$linker.linker.args` have a single kind of line, `args` followed by any number of arguments:
 

@@ -164,6 +164,14 @@ func `/`*[N: static[int], T: FloatArithmetic](a, b: Vec[N, T]): Vec[N, T] =
   result = a
   result /= b
 
+func `==`*[N: static[int], T: HasEq](a, b: Vec[N, T]): bool =
+  ## Exact component-wise equality. Prefer `approxEq` for float comparisons.
+  # `system` compares any object field by field; `Vec` is more specific than
+  # its `T: object`, `Broadcastable` is not.
+  for i in 0..<N:
+    if not (a.components[i] == b.components[i]): return false
+  return true
+
 func `==`*[T: HasEq; C: Broadcastable[T]](a, b: C): bool =
   ## Exact component-wise equality. Prefer `approxEq` for float comparisons.
   result = true

@@ -80,6 +80,14 @@ proc writeNifStr*(s: string) =
       write(outp, c)
   write(outp, "\"")
 
+proc writeNifCstr*(s: nil cstring) =
+  ## Writes a `cstring` like the string literal it stands for: the const it
+  ## initializes supplies the type.
+  if s == nil:
+    write(outp, "(nil)")
+  else:
+    writeNifStr($s)
+
 proc writeNifSymbol*(s: string) =
   write(outp, " ")
   if s.len > 0:

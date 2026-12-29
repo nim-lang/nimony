@@ -1,0 +1,7 @@
+WithArray true
+WithObject true
+WithString true
+Pair true
+Variant true
+PackedVariant true
+PackedUnion 9
