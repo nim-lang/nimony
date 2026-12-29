@@ -1,0 +1,5 @@
+tests/nimony/errmsgs/telem_write_container.nim(35, 9) Error: cannot prove assertion: total(s) < 4 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/telem_write_container.nim(43, 9) Error: cannot prove assertion: total(s) < 4 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/telem_write_container.nim(50, 9) Error: cannot prove assertion: total(s) < 4 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/telem_write_container.nim(57, 7) Error: cannot prove assertion: total(s) < 4 [pass --verbose for the Final IR]
+tests/nimony/errmsgs/telem_write_container.nim(63, 7) Error: cannot prove assertion: rows(s) < 4 [pass --verbose for the Final IR]
