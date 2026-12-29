@@ -514,8 +514,8 @@ signed-wrapping rule and the sticky slot need a paragraph in
 
 ## Open questions
 
-1. Where exactly the slot lives for a thread-affine continuation versus one
-   produced by `delay` — one field in `CoroutineBase`, or a save/restore at each
+1. Where exactly the slot of a coroutine lives, as any suspension can move it to
+   another thread — one field in `CoroutineBase`, or a save/restore at each
    suspension point.
 2. Whether the `.raises` auto-merge is a module feature, a routine pragma, or
    neither.

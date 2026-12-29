@@ -292,8 +292,8 @@ func delay*(x: typed): Continuation {.magic: "Delay".}
   ## this call. Think of it as a `toTask` builtin.
 
 proc suspend*() {.magic: "Suspend".}
-  ## Parks the current coroutine. In CPS, this inserts
-  ## `return Continuation(fn: nil, env: this)`.
+  ## Ends the current step. After a `delay()` it parks the coroutine (`return Continuation(fn: nil, env: this)`).
+  ## Without one nothing could resume the coroutine, so it does not wait but goes on with the next state.
 
 proc trivialTick(c: Continuation): Continuation =
   result = c.fn(c.env)
