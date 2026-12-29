@@ -633,14 +633,42 @@ proc selectorDepth(c: var FirContext; n: Cursor; follow: bool): int =
     inc result
     r = nextSelector(c, r.childCursor, follow)
 
-proc selectorsDisjoint(a, b: Cursor): bool =
-  ## Do the two selections of one value certainly pick different parts?
+proc typeBody(c: var FirContext; typ: Cursor; t: var Cursor): bool
+
+proc selectsBranchOf(c: var FirContext; objType: Cursor; tag, field: SymId): bool =
+  ## Is `tag` the discriminator of a `case` section that holds `field`?
+  var t = default(Cursor)
+  if not typeBody(c, objType, t): return false
+  if t.typeKind in {PtrT, RefT, MutT, OutT, LentT, SinkT, OwnedT}:
+    return selectsBranchOf(c, t.childCursor, tag, field)
+  if t.typeKind != ObjectT: return false
+  var f = sub(t)
+  let parent = f
+  skip f
+  var fields = initObjFieldIter()
+  while nextField(fields, f):
+    let found = f.childCursor.symId == tag
+    skip f
+    if found:
+      # only a discriminator is followed by the branches it selects
+      if f.hasMore and f.substructureKind in {OfU, ElseU}:
+        var governed = initObjFieldIter()
+        while nextField(governed, f):
+          if f.childCursor.symId == field: return true
+          skip f
+      return false
+  result = not parent.isDotToken and selectsBranchOf(c, parent, tag, field)
+
+proc selectorsDisjoint(c: var FirContext; a, b: Cursor): bool =
+  ## Does a write to the selection `a` certainly leave the selection `b` of the
+  ## same value alone? A store to a discriminator ends the branches it selects.
   var x = a.childCursor
   var y = b.childCursor
   skip x # the value selected from
   skip y
   if a.exprKind in {DotX, DdotX} and b.exprKind in {DotX, DdotX}:
-    result = x.isSymbol and y.isSymbol and x.symId != y.symId
+    result = x.isSymbol and y.isSymbol and x.symId != y.symId and
+      not selectsBranchOf(c, getType(c.typeCache, a.childCursor), x.symId, y.symId)
   elif a.exprKind notin {DotX, DdotX} and b.exprKind notin {DotX, DdotX}:
     result = x.isIntLit and y.isIntLit and x.intVal != y.intVal
   else:
@@ -648,10 +676,12 @@ proc selectorsDisjoint(a, b: Cursor): bool =
 
 proc overlaps(c: var FirContext; a: Cursor; followA: bool;
               b: Cursor; followB: bool): bool =
-  ## Can the locations `a` and `b` share storage? Rooted at the same variable,
-  ## one lies within the other unless a field or index selection on the way
-  ## tells them apart: `a.b` and `a.c` do not overlap, `s[0]` and `s[1]` do not
-  ## either, `s[i]` and `s[j]` may.
+  ## Can a write to the location `a` change the location `b`? The written one
+  ## comes first: a store to a discriminator ends its branches, a store to a
+  ## field of a branch leaves the discriminator alone. Rooted at the same
+  ## variable, one lies within the other unless a field or index selection on
+  ## the way tells them apart: `a.b` and `a.c` do not overlap, `s[0]` and
+  ## `s[1]` do not either, `s[i]` and `s[j]` may.
   let ra = locRootSym(c, a, followA)
   if ra == NoSymId or ra != locRootSym(c, b, followB): return false
   var x = nextSelector(c, a, followA)
@@ -666,7 +696,7 @@ proc overlaps(c: var FirContext; a: Cursor; followA: bool;
     dec dy
   result = true
   while isSelector(x) and isSelector(y):
-    if selectorsDisjoint(x, y): return false
+    if selectorsDisjoint(c, x, y): return false
     x = nextSelector(c, x.childCursor, followA)
     y = nextSelector(c, y.childCursor, followB)
 
@@ -4646,7 +4676,7 @@ proc checkHoistedArgs(c: var FirContext; args: Cursor) =
     var written: seq[Cursor] = @[]
     writtenSince c, r, written
     for w in written:
-      if overlaps(c, r, false, w, true):
+      if overlaps(c, w, true, r, false):
         buildErr c, w.info, "'" & asNimCode(locRootSym(c, w)) &
           "' is borrowed and cannot be mutated"
 
@@ -5327,7 +5357,7 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
     collectMutatedArgs(c, value, mutated)
     writtenSince c, dest, mutated
     for m in mutated:
-      if overlaps(c, dest, true, m, true):
+      if overlaps(c, m, true, dest, true):
         buildErr c, dest.info, "the right-hand side may mutate '" & asNimCode(locRootSym(c, m)) &
           "', which the destination's address was taken from; " &
           "assign the right-hand side to a temporary first"
