@@ -1561,6 +1561,11 @@ No new ranking category is introduced; the existing rules do the work:
 
 The "nesting" of a type's generic parameters is used in order to form a relation between two types. A type `G[A[T]]` is more specific than a type `G[T]` as it has more information about the type `T`. Thus for overload resolution the more specific type is preferred.
 
+A routine is more specific than another one if it is at least as specific in every
+parameter and more specific in at least one. If neither routine is more specific, or
+if the types of a parameter cannot be compared, the call is ambiguous. The order of
+the declarations never matters.
+
 
 ### Some Examples
 
