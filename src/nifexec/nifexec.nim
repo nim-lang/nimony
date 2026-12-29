@@ -8,14 +8,15 @@
 ## Runs a natively compiled program and replaces its code while it runs.
 ##
 ##   nifexec run [--build:CMD] main.asm.nif [-- program arguments]
-##   nifexec reload main.asm.nif
+##   nifexec reload [--at-call] main.asm.nif
 ##
 ## `run` links the program with nifasm's `--live-state`, starts it as a traced
 ## child and waits. `reload`, from another terminal (or an agent), makes it run
 ## CMD — the `nimony n` that brings the `.asm.nif` files up to date — then
 ## `nifasm --live-patch`, and write the result into the child. `reload` prints
 ## what happened and exits with 0 (applied), 3 (refused: the program runs on,
-## unchanged) or 1 (the build failed: ditto).
+## unchanged) or 1 (the build failed: ditto). With `--at-call` the new version is
+## applied only while the program waits in `maybeHotCodeReload`.
 ##
 ## The program itself is not involved: no agent thread, no table of pointers, no
 ## writable code page. It is stopped while it is written to. All a proc contributes
@@ -375,6 +376,7 @@ proc replacedLibs(c: Child; s: var Session): seq[string] =
 proc handle(c: var Child; s: var Session): string =
   ## One reload, as the text of its response; the first line is the exit code.
   let t0 = getMonoTime()
+  let atCall = onRaiseQuit(readFile(s.request)) == "at-call"
   if s.build.len > 0:
     let (o, code) = exec(c, s.build, s.response & ".log")
     if c.ended: return ""
@@ -403,6 +405,11 @@ proc handle(c: var Child; s: var Session): string =
   let t2 = getMonoTime()
   let waits = s.reloadState != 0 and awaitCall(c, s)
   if c.ended: return ""
+  if atCall and not waits:
+    let why =
+      if s.reloadState == 0: "it does not import `std/livereload`"
+      else: "it did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s"
+    return "3\nrefused: the program is not at a call, " & why & "\n"
   let called = getMonoTime()
   var paused = 0'i64                            # nanoseconds
   if patch.moves.len > 0 or patch.types.len > 0:
@@ -466,10 +473,12 @@ proc run(s: var Session; args: seq[string]) =
     else: sleep 2
   ended s, c.exitCode
 
-proc reload(s: Session) =
+proc reload(s: Session; atCall: bool) =
   if not fileExists(s.state): die "not running: " & s.mainNif
   remove s.response
-  onRaiseQuit writeFile(s.request, "")
+  # `run` acts as soon as the file is there, so it has to be complete by then.
+  onRaiseQuit writeFile(s.request & ".tmp", if atCall: "at-call" else: "")
+  move s.request & ".tmp", s.request
   let start = getMonoTime()
   while not fileExists(s.response):
     if (getMonoTime() - start).inSeconds > 120: die "no answer; is `nifexec run` still running?"
@@ -483,9 +492,11 @@ proc main() =
   var cmd, mainNif, build = ""
   var args: seq[string] = @[]
   var rest = false
+  var atCall = false
   for p in commandLineParams():
     if rest: args.add p
     elif p == "--": rest = true
+    elif p == "--at-call": atCall = true
     elif p.startsWith("--build:"): build = p.substr(len("--build:"))
     elif p.startsWith("-"): die "unknown option: " & p
     elif cmd.len == 0:
@@ -494,9 +505,9 @@ proc main() =
     elif mainNif.len == 0: mainNif = p
     else: die "unexpected argument: " & p
   if cmd == "probe" and args.len > 0: probe args[0], args[1 .. ^1]
-  if mainNif.len == 0 or cmd notin ["run", "reload"]:
-    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload main.asm.nif"
+  if mainNif.len == 0 or cmd notin ["run", "reload"] or (atCall and cmd != "reload"):
+    quit "usage: nifexec run [--build:CMD] main.asm.nif [-- args] | nifexec reload [--at-call] main.asm.nif"
   var s = session(onRaiseQuit absolutePath(mainNif), build)
-  if cmd == "run": run(s, args) else: reload(s)
+  if cmd == "run": run(s, args) else: reload(s, atCall)
 
 main()

@@ -68,7 +68,9 @@ A program can also say where it is ready, such as a game at the end of a frame:
 
 If there is a new version the call returns after the reload, else it does nothing. `nifexec`
 waits up to two seconds for the call; if it does not come the reload is done as if the program had none,
-and `reload` says so. What is described above still applies: the caller must not keep
+and `reload` says so. With
+`nifexec reload --at-call` it is refused then instead, and so it is for a program that does not
+import `std/livereload`: the new version takes over at a call or not at all. What is described above still applies: the caller must not keep
 such a value across the call, and other threads are stopped wherever they are, unless they
 wait in a call of their own.
 

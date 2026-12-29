@@ -107,10 +107,10 @@ proc checkTimes(answer: string; elapsed: float) =
   check t.len == 4 and min(t) >= 0 and t[0] <= elapsed and t[1] + t[2] + t[3] <= t[0] + 0.3,
     "the times do not add up: " & answer & " in " & formatFloat(elapsed, ffDecimal, 1)
 
-proc reload(x: Live; src: string): (int, string) =
+proc reload(x: Live; src: string; flags = ""): (int, string) =
   writeFile x.source, src
   let start = getMonoTime()
-  let (o, code) = execCmdEx(bin("nifexec") & " reload " & quoteShell(x.nif))
+  let (o, code) = execCmdEx(bin("nifexec") & " reload " & flags & " " & quoteShell(x.nif))
   if code == 0: checkTimes o, (getMonoTime() - start).inMicroseconds.float / 1000
   result = (code, o)
 
@@ -2556,8 +2556,8 @@ proc hold(s: var State) {.noinline.} =
       replace("import std / [syncio, os]", "import std / [syncio, os, livereload]").
       replace("\n    sleep 5\nmain()", "\nmain()")
   let x = start("atcall", src("v1", "a: int"))
-  for (v, fields) in [("v2", "a: int"), ("v3", "b: int\na: int")]:
-    let (c, a) = x.reload(src(v, fields))
+  for (v, fields, flags) in [("v2", "a: int", "--at-call"), ("v3", "b: int\na: int", "")]:
+    let (c, a) = x.reload(src(v, fields), flags)
     check c == 0 and "did not call" notin a, a
     let got = x.nextLine
     check got.startsWith(v & " 3 "), "expected: " & v & " 3\ngot: " & got
@@ -2584,6 +2584,9 @@ proc hold(s: var State) {.noinline.} =
   # a program that does not come there
   const never = "if n < 0: maybeHotCodeReload()"
   let z = start("nocall", src("v1", "a: int", never))
+  let (code, answer) = z.reload(src("v2", "a: int", never), "--at-call")
+  check code == 3 and "it did not call `maybeHotCodeReload`" in answer, answer
+  check z.nextLine.startsWith("v1 3 "), answer
   z.expect(src("v2", "a: int", never), 0, "v2 3 ", "applied",
            "note: the program did not call `maybeHotCodeReload` within 2 s")
   z.stop
