@@ -52,7 +52,16 @@ iterator frameLocal(): int {.closure, raises: ref Exception.} =
   yield 1
   raise A(msg: "closure iterator " & $g.id)
 
+# The code of a `raise` is read before the destructors run.
+proc element() {.raises.} =
+  var codes = @[ValueError, IndexError]
+  raise codes[0]
+
 proc main() =
+  try:
+    element()
+    echo "lost"
+  except ErrorCode as e: echo "element ", e
   try: leavesRoutine()
   except A as e: echo "caught ", e.msg
   except: echo "lost"
