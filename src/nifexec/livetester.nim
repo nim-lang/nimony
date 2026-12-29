@@ -152,7 +152,7 @@ proc tBroken() =
   # nifasm fails: here because it cannot read the record
   let state = x.base & ".live.state"
   let good = readFile(state)
-  writeFile state, good.replace("(live 7)", "(live 9)")
+  writeFile state, good.replace("(live 8)", "(live 9)")
   x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "nifasm failed, the program runs on unchanged",
            "unknown live-state version 9")
   writeFile state, good.replace("(tls ", "(tls x ")
@@ -381,6 +381,7 @@ proc tRecord() =
   s.types["z"] = tree("(void)")
   s.enums["e"] = {"first": 0'i64, "last": 11'i64}.toOrderedTable
   s.externs["x"] = 12'u64
+  s.tables = @[("k", 8'u64), ("k", 16'u64)]
   let path = getCurrentDir() / "nimcache" / "live" / "record.nif"
   createDir path.parentDir
   save s, path
@@ -400,7 +401,7 @@ proc tRecord() =
   check same(r.gvars, s.gvars) and same(r.tvars, s.tvars) and same(r.types, s.types), "the types of the record"
   check same(r.procs, s.procs), "the procs of the record"
   check r.casts == s.casts and r.enums == s.enums and r.externs == s.externs and r.classes == s.classes and
-    r.gone == s.gone and r.libs == s.libs and r.ranges == s.ranges and r.started == s.started, "the tables of the record"
+    r.gone == s.gone and r.libs == s.libs and r.ranges == s.ranges and r.started == s.started and r.tables == s.tables, "the tables of the record"
 
 proc tMoves() =
   # Whether a global can move, without a program: positions are relative to the proc.
@@ -1071,14 +1072,37 @@ proc tMethods() =
     legs = "method legs(a: Animal): string {.base.} = \"4\"\n"
   let x = start("methods", src("v1", "?", ""))
   x.expect(src("v2", "??", ""), 0, "v2 ?? ")
-  x.expect(src("v3", "??", cat), 3, "v2 ?? ", "class `Cat.", "is new")
-  x.expect(src("v4", "??", legs, "a.legs"), 3, "v2 ?? ", "class `Cat.", "`legs.0.")
-  x.expect(src("v5", "??", "", parent = "Pet"), 3, "v2 ?? ", "class `Cat.", "inherits from other classes")
+  x.expect(src("v3", "??", cat), 0, "v3 meow ")
+  x.expect(src("v4", "??", cat & legs, "a.legs"), 3, "v3 meow ", "class `Cat.", "`legs.0.")
+  x.expect(src("v5", "??", cat, parent = "Pet"), 3, "v3 meow ", "class `Cat.", "inherits from other classes")
   x.expect(src("v6", "??", "method speak(d: Dog): string = \"woof\"\n", "Animal(Dog()).speak",
                "  Dog = ref object of Animal\n"), 0, "v6 woof ")
   # The class goes out of the source; objects of it may still be there when it comes back.
   x.expect(src("v7", "??", ""), 0, "v7 ?? ")
-  x.expect(src("v8", "??", "", "Animal(Dog()).speak", "  Dog = ref object of Animal\n"), 3, "v7 ?? ", "class `Dog.")
+  # it did override when it went
+  x.expect(src("v8", "??", "", "Animal(Dog()).speak", "  Dog = ref object of Animal\n"), 0, "v8 ?? ")
+  x.stop
+
+proc tOverrides() =
+  # A class starts and stops to override a method, for the objects there are, too: one
+  # from the start, one that a later version makes, and one of a class that inherits.
+  # All are called as what they inherit from.
+  proc src(v, cat, lion: string): string =
+    var methods = "method speak(a: Animal): string {.base.} = \"?\"\n"
+    if cat.len > 0: methods.add "method speak(c: Cat): string = \"" & cat & "\"\n"
+    if lion.len > 0: methods.add "method speak(l: Lion): string = \"" & lion & "\"\n"
+    let make = if v == "v1": "" else: "if late == nil: late = Cat()\n"
+    program(make & "var last = \"-\"\nlet made = late\nif made != nil: last = made.speak\n" &
+            "echo \"" & v & " \", a.speak, \" \", b.speak, \" \", last, \" \", n",
+            methods & "var a: Animal = Cat()\nvar b: Animal = Lion()\nvar late: nil Animal\n",
+            "type\n  Animal = ref object of RootObj\n  Cat = ref object of Animal\n  Lion = ref object of Cat\n")
+  let x = start("overrides", src("v1", "", ""))
+  # no proc there was has changed, but what the objects call has
+  x.expect(src("v2", "meow", ""), 0, "v2 meow meow meow ", "changed: the methods of class `Cat.")
+  x.expect(src("v3", "meow", "roar"), 0, "v3 meow roar meow ")
+  x.expect(src("v4", "", "roar"), 0, "v4 ? roar ? ")
+  x.expect(src("v5", "purr", ""), 0, "v5 purr purr purr ")
+  x.expect(src("v6", "", ""), 0, "v6 ? ? ? ")
   x.stop
 
 proc tStartsOtherwise() =
@@ -2616,6 +2640,7 @@ tNoZero()
 tNilGone()
 tDropped()
 tMethods()
+tOverrides()
 tStartsOtherwise()
 tComputed()
 tRenumbered()

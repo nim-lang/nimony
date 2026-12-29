@@ -164,6 +164,10 @@ type
                               ## procs that the newest version of the program does not
                               ## have; a value in memory can still lead to one
     moves*: seq[LiveMove]
+    tables*: seq[(string, uint64)]
+                              ## the method tables of all generations: the name in
+                              ## `classes` and the address. An object keeps pointing
+                              ## to the one that was current when it was made
 
 proc liveName*(name: string): string =
   ## What a symbol is called across generations. Every module that needs a
@@ -391,6 +395,53 @@ proc sameType*(a, b: Cursor): bool = sameTree(a, b, anyFrame = false)
 proc sameKind*(a, b: Cursor): bool =
   ## Whether a call cannot tell the two signatures apart.
   sameTree(a, b, anyFrame = true)
+
+proc sameBesidesSelf(a, b: Cursor): bool =
+  ## Whether the signatures of two methods differ at most in the class of the object
+  ## they are called on, which is passed as a pointer. So a call of the one can be
+  ## given to the other.
+  var x = sub(a)
+  var y = sub(b)
+  var params = sub(x)
+  var others = sub(y)
+  var first = true
+  while params.hasMore and others.hasMore:
+    if first:
+      var p = sub(params)
+      var q = sub(others)
+      if not sameType(p, q): return false             # the registers
+      skip p
+      skip q
+      if not isNode(p, "ptr") or not isNode(q, "ptr"): return false
+      first = false
+    elif not sameType(params, others): return false
+    skip params
+    skip others
+  result = not params.hasMore and not others.hasMore
+  skip x
+  skip y
+  while result and x.hasMore and y.hasMore:
+    result = sameType(x, y)
+    skip x
+    skip y
+  result = result and not x.hasMore and not y.hasMore
+
+proc methodsStart*(table: seq[string]): int =
+  ## Where the methods begin in what `classes` has of a `vt` table, 0 if it is none.
+  result = table.find("mt.0") + 1
+
+proc sameSlots*(old, new: LiveState; was, now: seq[string]): bool =
+  ## Whether two versions of a method table differ only in which proc a slot has for
+  ## the same method, as when a class starts or stops to override one.
+  let first = methodsStart(was)
+  if first == 0 or was.len != now.len: return false
+  result = true
+  for i in 0 ..< was.len:
+    if was[i] != now[i]:
+      if i < first or not old.procs.hasKey(was[i]) or not new.procs.hasKey(now[i]) or
+         was[i].substr(0, was[i].find('.')) != now[i].substr(0, now[i].find('.')) or
+         not sameBesidesSelf(old.procs.getOrQuit(was[i]).sig, new.procs.getOrQuit(now[i]).sig):
+        return false
 
 proc isStill*(now: Type; was: Cursor): bool =
   sameType(typeTree(now, was.pool, was.tags), was)
@@ -836,7 +887,7 @@ proc writeNif*(b: var TokenBuf; path: string) {.canRaise.} =
   # closed. The runner would trust the file, and end together with the program.
   if getFileSize(path) != int64(text.len): quit "nifasm: cannot write all of " & path
 
-const LiveVersion = 7
+const LiveVersion = 8
 
 proc addTree(b: var TokenBuf; typ: Cursor) =
   if cursorIsNil(typ): b.addDotToken
@@ -901,6 +952,8 @@ proc save*(s: LiveState; path: string) {.canRaise.} =
             b.addIntLit ord
     for k, v in s.externs:
       entry "extern", k: b.addIntLit int64(v)
+    for (k, v) in s.tables:
+      entry "table", k: b.addIntLit int64(v)
   writeNif b, path
 
 proc load*(path: string): LiveState =
@@ -961,6 +1014,9 @@ proc load*(path: string): LiveState =
     of "class":
       let name = takeText(c)
       result.classes[name] = takeTexts(c)
+    of "table":
+      let name = takeText(c)
+      result.tables.add (name, uint64(takeInt(c)))
     of "started":
       let name = takeText(c)
       result.started[name] = takeText(c)

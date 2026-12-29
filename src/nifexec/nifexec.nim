@@ -47,6 +47,7 @@ type
     current: seq[string]      ## for each of `old`: the digest of the new version, if any
     moves: seq[Move]
     types: seq[string]        ## that have another layout
+    classes: seq[string]      ## whose objects call other methods now
     dataEnd: uint64           ## of the globals before this patch
     notes: seq[string]
     imports: seq[(uint64, string, uint64)]
@@ -174,6 +175,7 @@ proc readPatch(s: Session): Patch =
         skip c
       result.moves.add m
     of "changed": result.types.add takeText(c)
+    of "class": result.classes.add takeText(c)
     of "dataend": result.dataEnd = uint64(takeInt(c))
     of "import":
       let vaddr = uint64(takeInt(c))
@@ -442,8 +444,9 @@ proc handle(c: var Child; s: var Session): string =
   else: paused += (t4 - t3).inNanoseconds
   result = "0\napplied in " & ms(t0, t4) & " (build " & ms(t0, t1) &
            ", link " & ms(t1, t2) & ", program stopped " & ms(initDuration(nanoseconds = paused)) & ")\n"
-  if r.changed.len == 0: result.add "no code changed\n"
+  if r.changed.len == 0 and patch.classes.len == 0: result.add "no code changed\n"
   for n in r.changed: result.add "changed: " & n & "\n"
+  for n in patch.classes: result.add "changed: the methods of class `" & n & "`\n"
   for n in r.waiting:
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"

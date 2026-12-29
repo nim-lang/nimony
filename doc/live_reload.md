@@ -132,7 +132,8 @@ the new code gets it.
   all the ordinals of the one before. A number cannot become an enum.
 - A class keeps its methods and the classes it inherits from, as an object points to
   the method table its class had when it was made. A method may get another body, and
-  there may be new classes; a new method, or an override where there was none, is refused.
+  there may be new classes. A class may start to override a method it inherits, or stop to;
+  objects that are there call the new one, too. A new method is refused.
 - Module-level code does not run again. A new global starts at its constant initial
   value, or zeroed if it has none and zero is a value of its type; `reload` says which. It also says when the source has
   another constant initial value for a global, or other module-level code, than what the

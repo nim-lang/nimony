@@ -376,6 +376,13 @@ proc collectLive(a: var GenContext; labelPos: Table[int, int]; codeVaddr: uint64
     of skTvar:
       if id in a.generatedSymbols and not sym.gsFixedSlot and sym != a.tlsSelfSym:
         result.tvars[name] = LiveVar(off: sym.offset, typ: rendered(sym.typ))
+    of skRodata:
+      if id in a.generatedSymbols and name.find("`vt.") >= 0:
+        # With pointers in it a const is in the data on macOS, else in the code.
+        if a.target.format == ImageFormat.MachO and sym.dataConst:
+          result.tables.add (name, result.bssVaddr + uint64(sym.size))
+        elif labelPos.hasKey(sym.offset):
+          result.tables.add (name, codeVaddr + uint64(labelPos.getOrQuit(sym.offset)))
     of skProc:
       if labelPos.hasKey(sym.offset):
         result.procs[name] = LiveProc(vaddr: codeVaddr + uint64(labelPos.getOrQuit(sym.offset)),
@@ -541,9 +548,11 @@ proc compareTypes(old, new: LiveState; changed, problems: var seq[string]) =
 
 proc compareClasses(old, new: LiveState; problems: var seq[string]) =
   ## An object points to the table its class had when it was made, and the new code
-  ## looks for a method at the place it has in the new table.
+  ## looks for a method at the place it has in the new table. So the places have to
+  ## stay; what a place calls is changed in the old tables, see `changeTables`.
   for name, now in new.classes:
-    if old.classes.hasKey(name) and old.classes.getOrQuit(name) != now:
+    if old.classes.hasKey(name) and old.classes.getOrQuit(name) != now and
+       not sameSlots(old, new, old.classes.getOrQuit(name), now):
       let was = old.classes.getOrQuit(name)
       let class = name.substr(0, name.find('`') - 1)
       if name.find("`dy.") >= 0:
@@ -557,6 +566,32 @@ proc compareClasses(old, new: LiveState; problems: var seq[string]) =
         if parts.len == 0: parts.add "they are in another order"
         problems.add "class `" & class & "` has other methods now: " & parts.join(", ") &
                      ". An object keeps the methods it was made with"
+
+proc changeTables(patch: var TokenBuf; old, new: LiveState) =
+  ## A class that overrides a method now, or does not anymore, has another proc in a
+  ## slot of its table. A jump cannot do that for the tables there are, as the proc
+  ## may be the one of the class it inherits from, too. The slots are written instead.
+  var told: seq[string] = @[]
+  for (name, vaddr) in old.tables:
+    if not old.classes.hasKey(name) or not new.classes.hasKey(name): continue
+    let was = old.classes.getOrQuit(name)
+    let now = new.classes.getOrQuit(name)
+    if was == now: continue
+    # No proc may have changed by this, so it is told on its own.
+    let class = name.substr(0, name.find('`') - 1)
+    if class notin told:
+      told.add class
+      patch.node "class": patch.addName class
+    let first = methodsStart(now)
+    for i in first ..< now.len:
+      if was[i] != now[i]:
+        let target = new.procs.getOrQuit(now[i]).vaddr
+        var bytes = newString(8)
+        for k in 0 ..< 8: bytes[k] = char((target shr (8 * k)) and 0xFF)
+        patch.node "write":
+          # Behind the display and its length: a word for every method.
+          patch.addIntLit int64(vaddr) + 16 + 8 * (i - first)
+          patch.addText bytes
 
 proc placeOf(c: MarkChange): string =
   ## The fields that lead to it.
@@ -796,6 +831,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     patch.node "write":
       patch.addIntLit int64(w.vaddr)
       patch.addText bytes
+  changeTables patch, old, new
+  for table in old.tables: new.tables.add table
   for (vaddr, name) in imports:
     patch.node "import":
       patch.addIntLit int64(vaddr)
