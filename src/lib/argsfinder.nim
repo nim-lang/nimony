@@ -266,10 +266,10 @@ when isMainModule:
 
   assert parsed("").len == 0
   assert parsed("# (a \"comment\n\n  \t\n  # indented\r\n").len == 0
-  assert parsed("define danger\r\n  define my.key=7 \t\ncompat\nbits 32\nmm rt/gc\nmm $RT/gc\n" &
-                "define a:10\ncc /usr/bin/gcc\n(define x)\ndefine \"a b\"") ==
-    @["define|danger", "define|my.key=7", "compat", "bits|32", "mm|rt/gc", "mm|$RT/gc",
-      "define|a:10", "cc|/usr/bin/gcc", "define|x", "define|a b"]
+  assert parsed("define danger\r\n  define my.key 7 \t\ncompat\nbits 32\nmm rt/gc\nmm $RT/gc\n" &
+                "define a 10\ncc /usr/bin/gcc\n(define x)\ndefine a \"a b\"") ==
+    @["define|danger", "define|my.key|7", "compat", "bits|32", "mm|rt/gc", "mm|$RT/gc",
+      "define|a|10", "cc|/usr/bin/gcc", "define|x", "define|a|a b"]
   assert parsed("args \"-Wno-#warnings\" \"-I\" \"C:\\|a b\"\nargs \"\" foo.o\nargs") ==
     @["args|-Wno-#warnings|-I|C:\\a b", "args||foo.o", "args"]
 
