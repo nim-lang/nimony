@@ -280,6 +280,12 @@ proc collectAliased*(tc: var TypeCache; n: var Cursor;
     if n.exprKind == AddrX:
       let r = addrRoot(tc, n.childCursor, inits)
       if r != NoSymId: dest.incl r
+      # ... and the hoisted temp itself in `addr s[i]`, which is
+      # `x = s[i]; addr x[]`: what `x` points to is unchecked from here on
+      var t = n.childCursor
+      while t.isTagLit and t.exprKind in {HderefX, DotX, TupatX, ArratX}:
+        t = t.childCursor
+      if t.isSymbol and t.symId in inits: dest.incl t.symId
     elif n.symKind in {LetY, CursorY, VarY}:
       let local = asLocal(n)
       if local.name.kind == SymbolDef and hasPragma(local.pragmas, InlineP):

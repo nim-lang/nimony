@@ -178,8 +178,11 @@ type
                                        # moved-from memory, so a `notnil` field
                                        # may legitimately be set to `nil` there.
     inlineVars: Table[SymId, Cursor] # var -> to its init expression
-    lentTemps: seq[SymId]              # inline `lent` temps not read yet: their
-                                       # call still borrows its first argument
+    lentTemps: seq[SymId]              # inline `lent`, `var` and view temps not
+                                       # read yet: their call still borrows its
+                                       # first argument
+    staleTemps: HashSet[SymId]         # `lentTemps` reported to be invalidated
+                                       # by a write (`checkPendingTemps`)
     aliased: HashSet[SymId]            # locals of the routine whose address is
                                        # taken or that a nested routine names:
                                        # shared (`collectAliased`)
@@ -695,6 +698,50 @@ proc checkBorrowConflict(c: var FirContext; mut: Cursor; info: NifLineInfo;
         break
   if conflict:
     buildErr c, info, "'" & asNimCode(locRootSym(c, mut)) & "' is borrowed and cannot be " & action
+
+proc liesWithin(c: var FirContext; n, outer: Cursor): bool =
+  ## Is the location `n` the one the expression `outer` designates, or a part
+  ## of it? Compares every step of the path, calls included: `o[0]` of a
+  ## user-defined `[]` may well lie in `o.items`.
+  result = false
+  var r = n
+  var guard = 0
+  while not result and not cursorIsNil(r) and guard < 64:
+    result = sameTrees(r, outer)
+    r = locInner(c, r, true)
+    inc guard
+
+proc checkPendingTemps(c: var FirContext; mut: Cursor; info: NifLineInfo;
+                       justBorrowed: SymId) =
+  ## `show(s[0], clear(s))` is lowered to `x = s[0]; y = clear(s); show(x[], y)`:
+  ## `s` is written while the hoisted `x` still points into it. The caller has
+  ## to have read the temps the writing statement itself uses (`readTemps`), so
+  ## that `swap(s[0], s[1])` is left to `borrowCheckForCall`. `justBorrowed` is
+  ## the temp that holds the result of the writing call. Unlike a sink, a write
+  ## through another temp does conflict: `show(s[0][0], clear(s[0]))`. Not so
+  ## a write to the borrowed location itself or to a part of it, which stays
+  ## where it is: `s[i].a = f(s[i].b)`. A temp that `addr` is applied to, as in
+  ## `addr s[0]`, is unchecked.
+  if c.p.lentTemps.len > 0 and not c.features.contains(LenientAliasingFeature):
+    let temps = c.p.lentTemps
+    for t in temps:
+      let init = c.p.inlineVars.getOrQuit(t)
+      if t != justBorrowed and t notin c.p.aliased and
+          overlaps(c, mut, true, init, true) and not liesWithin(c, mut, init):
+        buildErr c, info, "'" & asNimCode(locRootSym(c, mut)) &
+          "' is borrowed and cannot be mutated"
+        c.p.staleTemps.incl t
+        break
+
+proc readsStaleTemp(c: var FirContext; n: Cursor): bool =
+  ## Was the location `n` reported already, as a pending temp?
+  result = false
+  var r = n
+  var guard = 0
+  while not result and not cursorIsNil(r) and guard < 64:
+    result = r.isSymbol and r.symId in c.p.staleTemps
+    r = locInner(c, r, true)
+    inc guard
 
 proc localInfoOf(c: var FirContext; s: SymId): LocalInfo =
   ## `getLocalInfo` only knows the locals of the proc under analysis; a global
@@ -4746,6 +4793,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   var mutatedRoots: seq[SymId] = @[]
   var viewRoots: seq[SymId] = @[]
   var mutatesUnknown = false
+  var forwarded: seq[Cursor] = @[] # locations written without a `(haddr …)`
   var heldTemps: seq[SymId] = @[] # `lent` temps an earlier argument passes on
   while n.hasMore:
     if not fnType.hasMore:
@@ -4806,6 +4854,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
         let tracked = borrowMode(c, n).isTracked
         if tracked:
           checkBorrowConflict(c, n, n.info, justBorrowed = call.borrower)
+          forwarded.add n
         # ... and against the other arguments of this call. Only a forwarded
         # parameter: an inline temp holding a `var T` call result (`s[i]`)
         # was never judged as a location for a local either.
@@ -4843,6 +4892,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     if syncRoot >= 0: c.syncArgs.incl syncRoot
     traverseExpr c, n, call
     if syncRoot >= 0: c.syncArgs.excl syncRoot
+  for f in forwarded: checkPendingTemps(c, f, f.info, call.borrower)
   if needsBorrowCheck and not c.features.contains(LenientAliasingFeature):
     borrowCheckForCall c, args, modes
   while fnType.hasMore: skip fnType
@@ -5240,9 +5290,10 @@ proc storeFieldFacts(c: var FirContext; root: SymId; value: Cursor) =
 
 proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
   ## `s[0].x = grow(s)`: the address of `s[0]` is taken before `grow` runs, so
-  ## when `grow` reallocates `s` the store goes to freed memory.
+  ## when `grow` reallocates `s` the store goes to freed memory. Where that
+  ## address is a hoisted temp, `checkPendingTemps` has reported the write.
   if borrowMode(c, dest) != HasAddr and locRootSym(c, dest) != NoSymId and
-      locationIsComputed(c, dest):
+      locationIsComputed(c, dest) and not readsStaleTemp(c, dest):
     var mutated: seq[Cursor] = @[]
     collectMutatedArgs(c, value, mutated)
     for m in mutated:
@@ -5316,6 +5367,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
   # Check borrow conflicts for the destination
   if borrowMode(c, n).isTracked:
     checkBorrowConflict(c, n, n.info)
+    readTemps c, n
+    checkPendingTemps(c, n, n.info, NoSymId)
   if not cursorIsNil(rhs) and not c.features.contains(LenientAliasingFeature):
     checkDestAliasesValue(c, n, rhs)
   checkEscapingBorrow(c, valueStart, locRootSym(c, n))
@@ -6590,8 +6643,10 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
     c.p.inlineVars[name] = n
     # `comb(takeLent(x), keep(x))`: the hoisted `lent` or `var` call borrows
     # `x` until its temp is read, after `keep` took `x`.
-    if localType.typeKind in {LentT, MutT} and borrowMode(c, n).isTracked:
+    if (localType.typeKind in {LentT, MutT} or derivesView(c, n)) and
+        borrowMode(c, n).isTracked:
       c.p.lentTemps.add name
+      call.borrower = name
   # Detect borrow: (haddr X) as init expression starts a borrow.
   # Validate that the path is borrowable (no deref in the middle, no calls).
   # Explicit `addr` in the path is an escape hatch ("unchecked").
@@ -6742,6 +6797,7 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
   # statement context starts at its own head, so an error in expanded code
   # cannot inherit a statement from whatever came before it.
   var p = ProcCon(flow: initFlowState(), tr: initFlowTracker(),
+                  staleTemps: initHashSet[SymId](),
                   currentProcStart: decl, stmtContext: decl.info,
                   ownOlds: initTable[string, VarId]())
   # Seed with the enclosing init-set only for genuinely nested procs (closures),
@@ -6947,6 +7003,7 @@ proc traverseStmt(c: var FirContext; n: var Cursor; call: var CallContext) =
     n.into:
       if borrowMode(c, n).isTracked:
         checkBorrowConflict(c, n, n.info, justBorrowed = call.borrower)
+        checkPendingTemps(c, n, n.info, call.borrower)
       # The location's contents are now unknown: every fact we knew about it is
       # stale. Dropping them is what makes e.g. `move(a)` correctly forget the
       # `a != nil` proof — `a` was passed by `haddr` and reset to a moved-from
@@ -7311,6 +7368,7 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
     typeCache: createTypeCache(bits),
     moduleSuffix: moduleSuffix,
     p: ProcCon(tr: initFlowTracker(), flow: initFlowState(),
+               staleTemps: initHashSet[SymId](),
                ownOlds: initTable[string, VarId]()),
     forBinders: initHashSet[SymId](),
     declaredRange: initTable[VarId, RangeBounds](),
