@@ -1418,6 +1418,31 @@ proc fcvtU2F*(g: var CodeGen; d: FReg; s: Reg; bits: int) =
   g.giveBack half
   g.emLab lDone
 
+proc fcvtF2U*(g: var CodeGen; d: Reg; s: FReg; bits: int) =
+  ## Float → UNSIGNED 64-bit. `cvttsd2si` is signed: from 2^63 on it answers
+  ## 0x8000000000000000. All of [2^63, 2^64) has one biased exponent, so there the
+  ## result is the mantissa shifted up below a set bit 63. Every other value (a
+  ## negative, a NaN, 2^64 or more) keeps the signed answer. Needs no register but
+  ## `d`: at full pressure there is none left.
+  let mantBits = if bits == 32: 23 else: 52
+  let expOf2p63 = if bits == 32: 127 + 63 else: 1023 + 63
+  let lSigned = g.freshLabel()
+  let lDone = g.freshLabel()
+  g.fcvtF2I(d, s, bits)
+  g.cmpZero d
+  g.emJcc(JgeX64, lDone)
+  g.fmovToGpr(d, s, bits)
+  g.binImm(ShrX64, d, mantBits)                    # sign and exponent
+  g.ab.tree CmpX64: (g.emReg d; g.ab.intLit expOf2p63)
+  g.emJcc(JneX64, lSigned)
+  g.fmovToGpr(d, s, bits)
+  g.binImm(ShlX64, d, 63 - mantBits)
+  g.ab.tree BtsX64: (g.emReg d; g.ab.intLit 63)    # the implicit leading 1
+  g.emJmp lDone
+  g.emLab lSigned
+  g.fcvtF2I(d, s, bits)
+  g.emLab lDone
+
 proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: bool;
                   heldBase = false) =
   ## FUSED port of the allocator's `allocLvalue2`: walk an lvalue subtree,

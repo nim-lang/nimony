@@ -1,2 +1,2 @@
 define StandaloneHeapSize
-define efiHeapSize=33554432
+define efiHeapSize 33554432

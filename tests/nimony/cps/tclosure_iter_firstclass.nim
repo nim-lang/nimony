@@ -6,10 +6,8 @@
 ##   2. nil: `let g: MyIter = nil` round-trips.
 ##   3. capture: `let g: MyIter = countup` captures the iter sym as the value.
 ##   4. pass-through: iter values flow through proc parameters.
-##   5. for-loop over the value: `for v in g(args):` lowers via the same
-##      corofor trampoline used for direct iter calls — cps's trCoroFor
-##      distinguishes iter-sym vs iter-value via its typeCache and calls
-##      through the local function-pointer when appropriate.
+##   5. for-loop over the value: `for v in g(args):` lowers like a
+##      loop that calls the iterator directly (lambdalifting's `trCoroFor`).
 
 import std / syncio
 

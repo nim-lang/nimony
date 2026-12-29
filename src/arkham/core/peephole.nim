@@ -44,27 +44,34 @@ when defined(arkhamPeepDbg):
   var dbgCand*, dbgPair*: int
 
 type
+  OccKind = enum
+    occUse           ## an operand: a read, or a write, which counts as one
+    occDef           ## `(rebind :x …)` / `(var :x …)`
+    occKill          ## the operand of a `(kill …)`
+
   Occ = object
     pos: int         ## token index of a mention of the symbol
-    benign: bool     ## a `(kill …)` operand — i.e. NOT a read
+    kind: OccKind
 
   Occs = Table[SymId, seq[Occ]]
 
+  Reach = object     ## the tokens that can run after the one looked at
+    loopStart: int   ## start of the outermost enclosing `(loop …)`: every backward
+                     ## jump is a loop's own. `high(int)` outside a loop
+    procEnd: int     ## end of the enclosing proc
+
 proc collectOccs(buf: var TokenBuf; c: var Cursor; parentIsKill: bool; occs: var Occs) =
-  ## Every mention of every symbol, in token order, tagged with whether it is a
-  ## READ. `(kill x)` is not one, and it is what lets a value be declared dead
-  ## without a liveness analysis of our own: arkham kills each scratch binding at
-  ## its last use, so the kill IS the liveness statement.
-  ##
-  ## A definition proves nothing: `(rebind :x T (reg))` names the register and
-  ## leaves its value alone. A local is rebound to its own home that way inside a
-  ## loop body, where the next instruction reads the value from before the loop.
+  ## Every mention of every symbol, in token order, tagged with what it does.
+  ## `(kill x)` is what lets a value be declared dead without a liveness analysis of
+  ## our own: arkham kills each scratch binding at its last use, so the kill IS the
+  ## liveness statement.
   case c.kind
   of Symbol:
-    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), benign: parentIsKill)
+    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c),
+                                         kind: if parentIsKill: occKill else: occUse)
     inc c
   of SymbolDef:
-    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), benign: false)
+    occs.mgetOrPut(c.symId, @[]).add Occ(pos: cursorToPosition(buf, c), kind: occDef)
     inc c
   of TagLit:
     let isKill = c.tag == KillTagId
@@ -73,17 +80,27 @@ proc collectOccs(buf: var TokenBuf; c: var Cursor; parentIsKill: bool; occs: var
   else:
     inc c
 
-proc deadAfter(occs: Occs; s: SymId; pos, limit: int): bool =
-  ## Is `s` dead after token `pos`, asking only up to `limit` (the end of the
-  ## enclosing proc)? True when its next mention there is not a read.
-  ## Conservative by construction: an unknown symbol, one whose next mention is
-  ## a plain operand, and one with no further mention IN THIS PROC all answer
-  ## false.
-  let lst = occs.getOrDefault(s)
-  for o in lst:
-    if o.pos > pos: return o.pos < limit and o.benign
-  false                       # nothing follows: the binding outlives the proc's
-                              # view here, so do not assume it is dead
+proc deadAfter(occs: Occs; s: SymId; written, read: int; reach: Reach): bool =
+  ## Is the value `s` gets at token `written` dead after token `read`? Only when `s` is
+  ## killed further down in the proc and nothing else uses it: neither the instruction
+  ## that holds `read` (`a[s] = s`), nor a later one, nor an earlier one that a back edge
+  ## leads to.
+  ##
+  ## A definition further down proves nothing: `(rebind :x T (reg))` names the register
+  ## and leaves its value alone. A local is rebound to its own home inside a loop body,
+  ## and after a call that does not return, in whose branch its last read may have given
+  ## the register to a temp without a mention of `x` (`takeDying`). Such a read is never
+  ## one a back edge repeats, so a definition earlier in the loop is no obstacle.
+  result = false
+  for o in occs.getOrDefault(s):
+    if o.pos >= min(reach.loopStart, written) and o.pos < reach.procEnd:
+      case o.kind
+      of occUse:
+        if o.pos != written and o.pos != read: return false
+      of occDef:
+        if o.pos > read: return false
+      of occKill:
+        if o.pos > read: result = true
 
 proc movImmDest(c: Cursor; dst: var SymId; imm: var Cursor): bool =
   ## Is `c` a `(mov <symbol> <immediate>)`? `imm` is left at the value node so the
@@ -138,13 +155,13 @@ proc cmpZero(c: Cursor; d: SymId): bool =
   not b.hasMore
 
 proc trList(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; immAnyDest: bool)
+            reach: Reach; folded: var int; immAnyDest: bool)
 
 proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; immAnyDest: bool)
+            reach: Reach; folded: var int; immAnyDest: bool)
 
 proc foldMovImm(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
-                occs: Occs; limit: int; folded: var int): bool =
+                occs: Occs; reach: Reach; folded: var int): bool =
   ## `(mov D imm)` + `(mov X D)` with D dead ⇒ `(mov X imm)`. The scratch
   ## register's `(rebind …)` above stays: it is a naming directive, costs no
   ## machine code, and its `(kill …)` below still balances it.
@@ -159,10 +176,9 @@ proc foldMovImm(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
     if la.hasMore and movFromSym(la, dst, destNode): inc dbgPair
   if not (la.hasMore and movFromSym(la, dst, destNode) and
           immFoldable(immNode) and
-          # PAST the consumer, not at it: the consumer's own source operand is a
-          # mention of `dst`, and asking from its start position finds that one.
-          deadAfter(occs, dst, cursorToPosition(buf, la) + subtreeWidth(la) - 1,
-                    limit)):
+          # the read is the consumer's last token, its source operand
+          deadAfter(occs, dst, cursorToPosition(buf, sub(c)),
+                    cursorToPosition(buf, la) + subtreeWidth(la) - 1, reach)):
     return false
   dest.openTag la.cursorTagId
   dest.addSubtree destNode
@@ -174,15 +190,16 @@ proc foldMovImm(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf;
   true
 
 proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; immAnyDest: bool) =
+            reach: Reach; folded: var int; immAnyDest: bool) =
   if c.kind == TagLit:
     # A `(proc …)` head is where the scratch-name counter restarts, so it is
     # also where the liveness question has to stop looking: everything inside
     # this subtree asks about `tmp0.0` and means THIS proc's.
-    let inner =
-      if c.tag == ProcTagId:
-        cursorToPosition(buf, c) + subtreeWidth(c)
-      else: limit
+    var inner = reach
+    if c.tag == ProcTagId:
+      inner.procEnd = cursorToPosition(buf, c) + subtreeWidth(c)
+    elif c.tag == LoopTagId and reach.loopStart == high(int):
+      inner.loopStart = cursorToPosition(buf, c)
     dest.openTag c.cursorTagId
     c.loopInto:
       trList(buf, c, dest, occs, inner, folded, immAnyDest)
@@ -192,10 +209,10 @@ proc trNode(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
     inc c
 
 proc trList(buf: var TokenBuf; c: var Cursor; dest: var TokenBuf; occs: Occs;
-            limit: int; folded: var int; immAnyDest: bool) =
+            reach: Reach; folded: var int; immAnyDest: bool) =
   ## One step of a sibling walk, with the lookahead the rules need.
-  if immAnyDest and foldMovImm(buf, c, dest, occs, limit, folded): return
-  trNode(buf, c, dest, occs, limit, folded, immAnyDest)
+  if immAnyDest and foldMovImm(buf, c, dest, occs, reach, folded): return
+  trNode(buf, c, dest, occs, reach, folded, immAnyDest)
 
 proc peephole*(buf: var TokenBuf; immAnyDest: bool): int =
   ## Rewrite `buf` in place; returns the number of instructions removed.
@@ -218,7 +235,8 @@ proc peephole*(buf: var TokenBuf; immAnyDest: bool): int =
   block:
     var c = beginRead(buf)
     while c.hasMore:
-      trList(buf, c, res, occs, buf.len, result, immAnyDest)
+      trList(buf, c, res, occs, Reach(loopStart: high(int), procEnd: buf.len),
+             result, immAnyDest)
     endRead c
   buf = ensureMove res
   when defined(arkhamPeepDbg):

@@ -80,6 +80,7 @@ import ".." / ".." / "models" / tags          # *TagId ordinals for synthesis
 import ".." / nifmodules                      # MainModule (type context)
 import ".." / typenav                         # getType — typed symbol widths
 import patchsets
+import unswitch                              # splitGuardedLoop, runUnswitch
 import countedloops                           # detectGuardedLoop
 
 include ".." / ".." / "lib" / compat2   # getOrQuit (host Nim)
@@ -173,6 +174,9 @@ type
     m: ptr MainModule       ## typenav context: this pass's scope is open,
                             ## the proc's params are in the enclosing one
     vectorized*: bool
+    addrTaken: HashSet[SymId]  ## what `unswitch` must know about the whole body
+    split: bool             ## may a loop be split on an invariant condition?
+    minted: int             ## the body's `` `us `` counter
 
 proc noteFloatBits(bits: var int; conflict: var bool; value: int) =
   ## Unify a declaration/literal-implied element width with `bits`.
@@ -1688,14 +1692,21 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
       e.storePtr = uniquePtr(e, plan.store)
 
   # load usage + deref counts, for emitSlot and fmla in-place fusion
-  for v in plan.values: scanLoads(e, v.rhsCur)
+  for v in plan.values:
+    if v.patKey >= 0:
+      # defined by its load, which no lane tree contains
+      let k = e.patPtr.getOrQuit(v.patKey)
+      e.ptrs[k].hasLoad = true
+      inc e.ptrs[k].derefCount
+    else:
+      scanLoads(e, v.rhsCur)
   if plan.hasStore: scanLoads(e, plan.storeSrc)
   for r in plan.reductions: scanLoads(e, r.treeCur)
 
 
   if keepGuard:
     e.b.openTag tid(IteTagId)
-    e.b.addSubtree d.guard
+    e.b.addSubtree d.guard.childCursor
     e.b.openTag tid(StmtsTagId)
   e.b.openTag tid(StmtsTagId)
   let info = rawLineInfo(d.guard)
@@ -1947,6 +1958,75 @@ proc registerDecl(c: var Context; n: Cursor) =
   if name.kind == SymbolDef and typ.kind != DotToken:
     c.m[].registerLocal(name.symId, typ)
 
+proc containsLoop(n: Cursor): bool =
+  if n.kind != TagLit: return false
+  if n.stmtKind in {LoopS, WhileS}: return true
+  var it = n.childCursor
+  while it.hasMore:
+    if containsLoop(it): return true
+    skip it
+  result = false
+
+const
+  MaxSplitDepth = 2     ## conditions one loop is split on: at most 4 copies
+  MaxSplitTests = 4     ## conditions tried per loop before giving up
+
+proc vectorizeCopies(c: var Context; copies: var TokenBuf; depth: int): bool
+
+proc vectorizeLoop(c: var Context; src: ptr TokenBuf; n: Cursor; depth: int;
+                   dest: var TokenBuf): bool =
+  ## Vectorize the guarded loop `n`, which lives in `src`, into `dest`. A loop
+  ## that does not match is split on an invariant condition (unswitched) when
+  ## that makes at least one of the copies vectorizable; the other copy stays
+  ## scalar. Splitting pays then whatever the test costs, so
+  ## `runUnswitch`'s cost rule is not asked.
+  result = false
+  var d = detectGuardedLoop(n)
+  var keepGuard = false
+  if d.kind == NoLoop:
+    # an entry guard not provably the loop's own trip check: match the
+    # loop anyway, and keep the guard around the result
+    d = detectEntryLoop(n)
+    keepGuard = d.kind != NoLoop
+  if d.kind != NoLoop:
+    var plan = LoopPlan()
+    if (c.allowSub or not containsSub(d.loop)) and matchLoop(c, d, plan):
+      dest = emitReplacement(c, plan, d, keepGuard)
+      result = true
+    elif c.split and depth < MaxSplitDepth and
+         subtreeSpan(src, d.loop) <= MaxUnswitchSpan and
+         not containsLoop(d.loop.childCursor):
+      var u = Unswitcher(orig: src, counter: c.minted, procAddrTaken: c.addrTaken)
+      let tests = distinctTests(u, d.loop)
+      var t = 0
+      while not result and t < min(tests.len, MaxSplitTests):
+        var copies = splitGuardedLoop(u, n, d.loop, tests[t])
+        c.minted = u.counter
+        result = vectorizeCopies(c, copies, depth + 1)
+        if result: dest = ensureMove(copies)
+        u.counter = c.minted
+        inc t
+
+proc vectorizeCopies(c: var Context; copies: var TokenBuf; depth: int): bool =
+  ## `copies` is what `splitGuardedLoop` built. Vectorize what matches; false
+  ## (and `copies` unchanged) when neither does.
+  var ps = initPatchset(addr copies)
+  var first = createTokenBuf(0, copies.pool, copies.tags)
+  var second = createTokenBuf(0, copies.pool, copies.tags)
+  var arm = cursorAt(copies, 0).childCursor
+  skip arm                                    # the condition
+  let guard1 = arm.childCursor
+  skip arm
+  let guard2 = arm.childCursor
+  let ok1 = vectorizeLoop(c, addr copies, guard1, depth, first)
+  if ok1: ps.addSubst(cursorToPosition(copies, guard1), cursorAt(first, 0))
+  let ok2 = vectorizeLoop(c, addr copies, guard2, depth, second)
+  if ok2: ps.addSubst(cursorToPosition(copies, guard2), cursorAt(second, 0))
+  result = ok1 or ok2
+  if result:
+    var patched = ps.apply()
+    copies = ensureMove(patched)
+
 proc tr(c: var Context; n: var Cursor) =
   if not n.hasMore: return
   if n.kind != TagLit:
@@ -1956,18 +2036,9 @@ proc tr(c: var Context; n: var Cursor) =
     registerDecl(c, n)
   var matched = false
   if n.stmtKind == IteS:
-    var plan = LoopPlan()
-    var d = detectGuardedLoop(n)
-    var keepGuard = false
-    if d.kind == NoLoop:
-      # an entry guard not provably the loop's own trip check: match the
-      # loop anyway, and keep the guard around the result
-      d = detectEntryLoop(n)
-      keepGuard = d.kind != NoLoop
-    if d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
-       matchLoop(c, d, plan):
+    var nb = createTokenBuf(0, c.orig[].pool, c.orig[].tags)
+    if vectorizeLoop(c, c.orig, n, 0, nb):
       let pos = cursorToPosition(c.orig[], n)
-      var nb = emitReplacement(c, plan, d, keepGuard)
       let idx = c.synth.len
       c.synth.add ensureMove(nb)
       c.patchset.addSubst(pos, cursorAt(c.synth[idx], 0))
@@ -2074,25 +2145,52 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
     dest.addDotToken()
     dest.closeTag()
 
-proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
-                    allowSub = true; twoAddress = false; wide = false): bool =
-  ## Vectorize every matching innermost loop of one proc body. Returns true
-  ## when something was vectorized — the caller then appends the intrinsic
-  ## declarations once per module via `addVecIntrinsicDecls`.
-  ##
+type
+  LoopOpts* = object
+    ## What `runLoopOpts` did, and the options it runs under.
+    vecSuffix*: string      ## suffix of the module-level intrinsic decls
+    vecMode*: VecMode       ## `vecOff`: only unswitch
+    unswitch*: bool         ## `false`: neither split nor unswitch
+    vectorized*: bool       ## out: the module needs `addVecIntrinsicDecls`
+
+proc vectorizeInnermost(buf: var TokenBuf; m: var MainModule; o: var LoopOpts;
+                        minted: var int) =
   ## `m` is the typenav context; the caller's current scope must already hold
-  ## the proc's params. The body locals this pass registers point into `buf`,
-  ## so they live in a scope of its own that is closed before `buf` is replaced.
-  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress, wide)
+  ## the proc's params. The body locals this registers point into `buf`, so
+  ## they live in a scope of its own that is closed before `buf` is replaced.
+  var ctx = createContext(addr buf, o.vecSuffix, addr m, allowSub = true,
+                          twoAddress = o.vecMode == vecSse,
+                          wide = o.vecMode == vecAvx2)
+  ctx.split = o.unswitch
+  ctx.minted = minted
+  if o.unswitch: collectAddrTaken(beginRead(buf), ctx.addrTaken)
   m.openScope()
   var n = beginRead(buf)
   tr(ctx, n)
   endRead n
   m.closeScope()
+  minted = ctx.minted
   if not ctx.patchset.isEmpty:
     var newBuf = ctx.patchset.apply()
     buf = ensureMove(newBuf)
-  result = ctx.vectorized
+  o.vectorized = ctx.vectorized
+
+proc runLoopOpts*(buf: var TokenBuf; m: ptr MainModule; o: var LoopOpts): bool =
+  ## Vectorization and unswitching of one proc body, inside out:
+  ##
+  ## 1. Every innermost guarded loop is vectorized, split on an invariant
+  ##    condition first when that is what it takes (`vectorizeLoop`).
+  ## 2. Every other loop is unswitched when the test is worth hoisting on its
+  ##    own (`runUnswitch`). It comes second because the conditions that guard
+  ##    a vector loop are invariant in the loop around it more often than not.
+  ##
+  ## Returns whether the body changed. Vectorizing needs the type context `m`;
+  ## without one only the second step runs.
+  var minted = 0
+  if m != nil and o.vecMode != vecOff:
+    vectorizeInnermost(buf, m[], o, minted)
+  result = o.vectorized
+  if o.unswitch and runUnswitch(buf, minted) > 0: result = true
 
 # ── self-tests ──────────────────────────────────────────────────────────────
 
@@ -2108,7 +2206,71 @@ when isMainModule:
     var m = MainModule(pool: buf.pool, tags: buf.tags,
                        builtinTypes: initTable[string, Cursor](),
                        current: TypeScope(locals: initTable[SymId, Cursor]()))
-    result = runVectorizer(buf, "vec.M", m, wide = wide)
+    var o = LoopOpts(vecSuffix: "vec.M", unswitch: true,
+                     vecMode: if wide: vecAvx2 else: vecNeon)
+    discard runLoopOpts(buf, addr m, o)
+    result = o.vectorized
+
+  proc splitLoop(cond, thenVal, elseVal: string; guard = "(lt i.0 n.0)"): string =
+    ## `if COND: dst[i] = THENVAL else: dst[i] = ELSEVAL` over `dst`, `src`.
+    "(stmts (var :k.0 . (f 64) 2.0) (var :dst.0 . (aptr (f 64)) .) " &
+      "(var :src.0 . (aptr (f 64)) .) (var :i.0 . (i 64) 0) " &
+      "(ite " & guard & " (stmts (loop (stmts " &
+      "(ite " & cond & " (stmts (asgn (pat dst.0 i.0) " & thenVal & ")) " &
+      "(stmts (asgn (pat dst.0 i.0) " & elseVal & "))) " &
+      "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))"
+
+  block split_on_cheap_flag:
+    # A bare flag is not worth unswitching for its own sake, but both copies
+    # vectorize.
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "(add (f 64) (pat src.0 i.0) k.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert "(instr vfmul.vec.M" in got and "(instr vfadd.vec.M" in got, got
+    doAssert got.count("flag.0") == 1, got
+
+  block split_leaves_the_other_copy_scalar:
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "(div (f 64) (pat src.0 i.0) k.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert "(instr vfmul.vec.M" in got and got.count("flag.0") == 1, got
+
+  block no_split_when_nothing_vectorizes:
+    let src = splitLoop("flag.0", "(div (f 64) (pat src.0 i.0) k.0)",
+                        "(div (f 64) k.0 (pat src.0 i.0))")
+    var b = parse(src)
+    doAssert not runSelfTest(b)
+    var orig = parse(src)
+    doAssert toString(b) == toString(orig)
+
+  block foreign_guard_kept:
+    # the entry guard is not the loop's own test: its condition, not the whole
+    # `ite`, wraps the result
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "k.0", guard = "(lt 0 n.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    let flat = got.splitWhitespace().join(" ")
+    doAssert "(ite (lt 0 n.0)" in flat and "(ite (ite" notin flat, got
+
+  block split_string_sum:
+    # an inlined `s[i]`: the test reads a temp of the loop, and the temp must
+    # not survive in the copies, where the matcher would trip over it
+    var b = parse("(stmts (var :r.0 . (i 64) 0) (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts (scope " &
+      "(var :c.0 . (c 8) .) (var :x.0 . (i 64) .) " &
+      "(asgn x.0 (conv (i 64) (bitand (u 64) (dot s.0 bytes.0 0) 255u))) " &
+      "(ite (lt 14 x.0) " &
+      "(stmts (asgn c.0 (pat (dot (deref (dot s.0 more.0 0)) data.0 0) i.0))) " &
+      "(stmts (asgn c.0 (pat (cast (aptr (c 8)) (addr (dot s.0 bytes.0 0))) i.0)))) " &
+      "(asgn r.0 (add (i 64) r.0 (conv (i 64) c.0)))) " &
+      "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))")
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert got.count("(instr vpadal16.vec.M") == 1, got
+    doAssert got.count("x.0") == 0, got
 
   block simple_axpy:
     # a[i] = a[i] + s * b[i] — the mmIkj inner-loop shape, distilled

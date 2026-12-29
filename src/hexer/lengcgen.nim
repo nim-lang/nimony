@@ -2570,10 +2570,9 @@ proc trRaise(c: var EContext; dest: var TokenBuf; n: var Cursor) =
     dest.addParRi(n.endInfo)
 
 proc trTry(c: var EContext; dest: var TokenBuf; n: var Cursor) =
-  ## Only the `try`/`finally` that `cps` builds for the `corofor` trampoline
-  ## still reaches codegen — the `eraiser` lowers every source-level one to
-  ## `lab`/`jmp` long before here. It has no handlers and nothing in it raises,
-  ## so "run the body, then the finally" is the whole translation.
+  ## No `try` reaches codegen: the `eraiser` lowers every one to `lab`/`jmp`
+  ## long before here and no later pass builds one. This would translate one
+  ## without handlers in which nothing raises: the body, then the finally.
   let tryStart = n
   n = sub(n)
   trStmtList c, dest, n

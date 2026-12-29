@@ -63,15 +63,32 @@ type
                              # struct stays trivially-copyable; the SemContext
                              # outlives `executeExpr`'s whole call).
 
+proc skipFieldSym(n: var Cursor) =
+  ## Skips the field a `dot` or a constructor's `kv` names. A field is numbered
+  ## within its type (`makeFieldSym`), so its symbol can also be the one of an
+  ## unrelated local: it must not be looked up.
+  if n.isSymbol and pool.symIsLocal(n.symId): inc n
+
 proc collectSyms(n: var Cursor; stack: var seq[SymId]) =
-  ## Collects every `Symbol` in the subtree at `n`, advancing `n` past it.
+  ## Collects every `Symbol` in the subtree at `n` but the field names,
+  ## advancing `n` past it.
   if not n.isTagLit:
     # atom:
     if n.isSymbol: stack.add n.symId
     inc n
   else:
-    n.loopInto:
-      collectSyms(n, stack)
+    let ek = n.exprKind
+    n.into:
+      if ek in {DotX, DdotX}:
+        collectSyms(n, stack)
+        skipFieldSym n
+      while n.hasMore:
+        if ek in {OconstrX, NewobjX} and n.substructureKind == KvU:
+          n.into:
+            skipFieldSym n
+            while n.hasMore: collectSyms(n, stack)
+        else:
+          collectSyms(n, stack)
 
 proc instantiationTypevars(sym: SymId): Cursor =
   ## Returns the instantiated proc/type decl's `typevars` slot if `sym`
@@ -621,10 +638,7 @@ proc entryPoint(c: var SynthesizeSerializerCtx; orig: TypeCursor; arg: Cursor) =
     primitiveCall(c, "writeNifStr", arg)
     return
   elif orig.typeKind == CstringT:
-    genStringCall(c, "writeNifParLe", "conv")
-    genTypeCall(c, orig)
-    primitiveCall(c, "writeNifStr", arg)
-    genParRiCall c
+    primitiveCall(c, "writeNifCstr", arg)
     return
 
   let typ = toTypeImpl orig
@@ -745,8 +759,10 @@ proc genMissingProcs*(c: var SynthesizeSerializerCtx) =
 
 proc collectSymDefsAux(n: var Cursor; defs: var HashSet[SymId]) =
   if n.isTagLit:
-    n.loopInto:
-      collectSymDefsAux(n, defs)
+    let isField = n.symKind in {FldY, GfldY}
+    n.into:
+      if isField: skip n # no local, though it can share a local's symbol
+      while n.hasMore: collectSymDefsAux(n, defs)
   else:
     if n.isSymbolDef: defs.incl n.symId
     inc n

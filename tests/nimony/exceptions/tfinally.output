@@ -11,4 +11,5 @@ caught outside
 D inner finally
 E finally sees 1
 11
+F ValueError
 Program end

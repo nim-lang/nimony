@@ -1,0 +1,35 @@
+(.nif27)
+(stmts
+ (type :Obj.0 .
+  (object .
+   (fld :a.0 .
+    (i 64))
+   (fld :b.0 .
+    (i 64))))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :subject.0
+  (params
+   (param :s.0
+    (pragmas
+     (register "rdi"))
+    Obj.0)
+   (param :v.0
+    (pragmas
+     (register "rsi"))
+    (u 64))).
+  (pragmas
+   (assembler))
+  (stmts .))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (call exit.0 0))))

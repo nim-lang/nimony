@@ -30,9 +30,8 @@ proc main() =
       break
   echo "---"
   # Same iter value `g`, second for-loop: should RESUME at 4, NOT
-  # restart at 1. State (`i`) is preserved in the env-slot ref's
-  # frame; the wrapper's `caller.env != nil` branch refreshes args
-  # but dispatches via the stashed resume slot in `this.caller.fn`.
+  # restart at 1. State (`i`) lives in the frame; the wrapper hands it the new
+  # arguments and continues at the `resume` of the value's `Join`.
   for x in g(1, 10):
     echo x
 

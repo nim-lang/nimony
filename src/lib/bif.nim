@@ -89,6 +89,15 @@ import std / [syncio, assertions, strutils, varints, bitops]
 import nifcore
 import vfs
 
+when not declared(byteSwap):
+  func byteSwap(x: uint64): uint64 =
+    ## Nim 2.4.4 and older have no `bitops.byteSwap`.
+    result = ((x and 0x00FF00FF00FF00FF'u64) shl 8) or
+             ((x shr 8) and 0x00FF00FF00FF00FF'u64)
+    result = ((result and 0x0000FFFF0000FFFF'u64) shl 16) or
+             ((result shr 16) and 0x0000FFFF0000FFFF'u64)
+    result = (result shl 32) or (result shr 32)
+
 include compat2   # `onRaiseQuit`: run a raising call and `quit` on failure; identity under Nim
 
 # Bulk string data access. Under Nimony these come from `system`; a `string`'s
