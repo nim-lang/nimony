@@ -2159,11 +2159,38 @@ proc invalidateViewElements(c: var FirContext; root: SymId) =
     if c.derivedRoots[i] == root and not isViewLen(c, i, root):
       invalidateFactsAbout(c.facts, VarId(FirstDerivedVarId - i))
 
-proc varResultRoot(c: var FirContext; dest: Cursor): SymId =
+proc hasLinearPragma(pragmas: Cursor): bool =
+  ## Does the routine's pragma list carry `system.linear`, a custom pragma
+  ## that sem keeps as `(pragma linear.0.sys…)`. A `linear` of another
+  ## module is not it.
+  const LinearName = "linear.0." & SystemModuleSuffix
+  result = false
+  if pragmas.substructureKind == PragmasU:
+    var p = pragmas.childCursor
+    while p.hasMore and not result:
+      if p.pragmaKind == PragmaP:
+        let s = p.childCursor
+        result = s.isSymbol and pool.syms[s.symId] == LinearName
+      skip p
+
+proc invalidateLinearElements(c: var FirContext; root: SymId) =
+  ## A write through a `system.linear` accessor (`s[i].a = v` or `s[i] = v`):
+  ## element contents changed, so opaque `func` calls over `root` (such as
+  ## `sum(s)`) are stale, while container `len` and enclosing sibling fields
+  ## stay intact.
+  if root == NoSymId: return
+  for i in 0 ..< c.derivedRoots.len:
+    if c.derivedRoots[i] == root and c.derivedKeys[i].len > 0 and
+        c.derivedKeys[i][0] == 'c':
+      projectOut(c.facts, VarId(FirstDerivedVarId - i))
+
+proc varResultRoot(c: var FirContext; dest: Cursor; isLinear: var bool): SymId =
   ## `data[i].key = v`: a path over the `var T` a call returns. By the language
   ## rule such a result is derived from the call's first parameter (or points
   ## to the heap, where no location lies), so the write reaches into the first
-  ## argument: its root, or `NoSymId` for no such path.
+  ## argument: its root, or `NoSymId` for no such path. `isLinear` is set when
+  ## the call carries `system.linear`.
+  isLinear = false
   var d = dest
   while d.exprKind in {HaddrX, AddrX}:
     d = sub(d)
@@ -2178,6 +2205,12 @@ proc varResultRoot(c: var FirContext; dest: Cursor): SymId =
     if d.exprKind in CallKinds:
       var arg = d
       arg = sub(arg)
+      if arg.isSymbol:
+        var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
+        if fnType.isParamsTag:
+          skip fnType # params
+          skip fnType # return type
+          isLinear = hasLinearPragma(fnType)
       skip arg # the callee
       if arg.hasMore:
         result = writtenRoot(c, arg)
@@ -4838,9 +4871,11 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   skip fnPragmas # params
   skip fnPragmas # return type
   let isSync = hasPragma(fnPragmas, SyncP)
+  let isLinear = hasLinearPragma(fnPragmas)
   traverseExpr c, n, call # the `fn` itself
   let paramsStart = fnType
   var byRefFirst = firstParamPassedByRef(fnType)
+  var firstArg = true
   fnType = sub(fnType)
   var paramMap = initTable[SymId, Cursor]()
   # Collect argument paths for aliasing check
@@ -4850,6 +4885,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   var modes: seq[ArgMode] = @[]
   var mutatedRoots: seq[SymId] = @[]
   var viewRoots: seq[SymId] = @[]
+  var linearRoots: seq[SymId] = @[]
   var mutatesUnknown = false
   var heldTemps: seq[SymId] = @[] # `lent` temps an earlier argument passes on
   while n.hasMore:
@@ -4921,7 +4957,18 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
             isParamLike(getLocalInfo(c.typeCache, n.symId).kind) and tracked:
           needsBorrowCheck = true
           modes[modes.len-1] = amForwardedMut
-      if root != NoSymId and isElementView(c, param.typ) and
+      if firstArg and isLinear:
+        # A `system.linear` mutator (such as `seq`/`openArray` `[]=`) writes
+        # only element storage: container `len` and enclosing sibling fields
+        # stay intact, while opaque `func` calls over the root are dropped.
+        if root != NoSymId:
+          linearRoots.add root
+          call.ensured.add root
+        if isMutOpenArray(param.typ):
+          # ... and over the variable the view was made from
+          let source = writtenRootOf(c.typeCache, n, c.p.aliasInits).sym
+          if source != NoSymId and source != root: linearRoots.add source
+      elif root != NoSymId and isElementView(c, param.typ) and
           plainLocationVarId(c, n) == getVarId(c, root):
         # a view passed as a view: its length stays
         viewRoots.add root
@@ -4932,10 +4979,15 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
           if source != NoSymId and source != root: viewRoots.add source
       elif root != NoSymId:
         mutatedRoots.add root
-      elif (let viaResult = varResultRoot(c, n); viaResult != NoSymId):
-        mutatedRoots.add viaResult
       else:
-        mutatesUnknown = true
+        var viaLinear = false
+        let viaResult = varResultRoot(c, n, viaLinear)
+        if viaLinear:
+          if viaResult != NoSymId: linearRoots.add viaResult
+        elif viaResult != NoSymId:
+          mutatedRoots.add viaResult
+        else:
+          mutatesUnknown = true
     elif pk == SinkT:
       # The callee may free what it is given, like an assignment to `n` would,
       # under a borrow or a `lent` temp not read yet or passed on before.
@@ -4951,6 +5003,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     if syncRoot >= 0: c.syncArgs.incl syncRoot
     traverseExpr c, n, call
     if syncRoot >= 0: c.syncArgs.excl syncRoot
+    firstArg = false
   if not c.features.contains(LenientAliasingFeature):
     checkHoistedArgs c, args
     if needsBorrowCheck: borrowCheckForCall c, args, modes
@@ -5021,6 +5074,8 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   for root in viewRoots:
     invalidateViewElements(c, root)
   for root in viewRoots: call.views.add root
+  for root in linearRoots:
+    invalidateLinearElements(c, root)
   # A routine without a result states its postcondition about its `var`
   # parameters alone, and nothing binds the call to a location for
   # `assumeEnsures` to read it at: it is taken here, after the mutations it
@@ -5376,8 +5431,11 @@ proc invalidateStoreTo(c: var FirContext; n: Cursor) =
       skip e
     return
   let destRoot = writtenRoot(c, n)
-  let viaResult = varResultRoot(c, n)
-  if viaResult != NoSymId:
+  var viaLinear = false
+  let viaResult = varResultRoot(c, n, viaLinear)
+  if viaLinear:
+    invalidateLinearElements(c, viaResult)
+  elif viaResult != NoSymId:
     invalidateFactsAbout(c.facts, getVarId(c, viaResult))
     invalidateDerivedFrom(c, viaResult)
   elif destRoot != NoSymId:
@@ -5881,7 +5939,17 @@ proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Curs
     return
   let root = writtenRoot(c, dest)
   if root == NoSymId:
-    if not isElementWrite(dest): w.opaque = true
+    var viaLinear = false
+    let viaResult = varResultRoot(c, dest, viaLinear)
+    if viaLinear:
+      if viaResult != NoSymId:
+        for i in 0 ..< c.derivedRoots.len:
+          let v = VarId(FirstDerivedVarId - i)
+          if c.derivedRoots[i] == viaResult and v notin w.preserved and
+              c.derivedKeys[i].len > 0 and c.derivedKeys[i][0] == 'c':
+            noteWrite(w, v, ivUnknown)
+    elif not isElementWrite(dest):
+      w.opaque = true
     return
   let loc = plainLocationVarId(c, dest)
   for v in staleAfter(c, dest, root):
