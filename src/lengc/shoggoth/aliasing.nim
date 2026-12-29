@@ -41,7 +41,7 @@
 ## summary). Narrowing casts (`cast[byte](v)`) and ptr punning are not
 ## forging — marking every proc that uses `cast` would poison string/alloc.
 
-import std / tables
+import std / [tables, sets]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind, tag enums
 import ".." / nifmodules                      # MainModule (type context)
@@ -51,6 +51,10 @@ type
   Aliasing* = object
     parent: Table[SymId, SymId]   ## union-find; a symbol absent here is its own root
     forged*: bool                 ## a pointer-forging `cast` appears in the body
+    foreign*: HashSet[SymId]      ## symbols bound from a call or an `instr`: a
+                                  ## pointer whose origin the body does not show,
+                                  ## which can name whatever a parameter or a
+                                  ## global can
 
 func firstChild(c: Cursor): Cursor {.inline.} =
   result = c
@@ -192,48 +196,55 @@ iterator members*(a: Aliasing): SymId =
 
 # ---- access roots ---------------------------------------------------------
 
-proc accessRoots*(c: Cursor; roots: var seq[SymId]) =
+proc collectRoots(c: Cursor; roots: var seq[SymId]; called: var bool) =
   ## The base symbols whose memory the value/location at `c` may be rooted at.
   ## Memory accesses contribute their base; calls/constructors the union of
   ## their operands; an index expression does not contribute (it selects within
   ## the base, not a separate object). A forging `cast` contributes the
   ## inner integer, which may hold a pointer; `forged` covers the case that it
-  ## came from elsewhere.
+  ## came from elsewhere. `called` is set when the value comes from, or passes
+  ## through, a call or an `instr`.
   case c.kind
   of Symbol, SymbolDef:
     roots.add symId(c)
   of TagLit:
     case c.exprKind
     of DotC, AtC, DerefC, PatC, AddrC, HaddrC:
-      accessRoots(firstChild(c), roots)        # the base / addressed lvalue
+      collectRoots(firstChild(c), roots, called)  # the base / addressed lvalue
     of ConvC, CastC:
       var r = c
       inc r
       skip r                                    # type
-      accessRoots(r, roots)
+      collectRoots(r, roots, called)
     of BaseobjC:
       var r = c
       inc r
       skip r                                    # type
       skip r                                    # inheritance-depth intlit
-      accessRoots(r, roots)
+      collectRoots(r, roots, called)
     of CallC, InstrC:
+      called = true
       # An intrinsic's pointer operand escapes exactly as a call's does — that is
       # what `volatileStore(dest, x)` is.
       var r = c
       r.into:                                   # bounded to the call's children
         if r.hasMore: skip r                    # callee
         while r.hasMore:
-          accessRoots(r, roots)
+          collectRoots(r, roots, called)
           skip r
     else:
       # constructors / aggregates / arithmetic: union of operand roots.
       var r = c
       r.loopInto:
-        accessRoots(r, roots)
+        collectRoots(r, roots, called)
         skip r
   else:
     discard
+
+proc accessRoots*(c: Cursor; roots: var seq[SymId]) =
+  ## See `collectRoots`.
+  var called = false
+  collectRoots(c, roots, called)
 
 # ---- build ----------------------------------------------------------------
 
@@ -258,7 +269,10 @@ proc connect(a: var Aliasing; m: ptr MainModule; destStart, srcStart: Cursor) =
     return
   var dr, sr: seq[SymId] = @[]
   accessRoots(destStart, dr)
-  accessRoots(srcStart, sr)
+  var called = false
+  collectRoots(srcStart, sr, called)
+  if called:
+    for x in dr: a.foreign.incl x
   for x in dr:
     for y in sr: union(a, x, y)
 
@@ -316,7 +330,8 @@ proc computeAliasing*(buf: var TokenBuf; m: ptr MainModule = nil): Aliasing =
   ## `m` is the module type context (with the proc's params already registered
   ## in the current scope by the caller); pass `nil` to fall back to the coarse,
   ## type-agnostic partition.
-  result = Aliasing(parent: initTable[SymId, SymId](), forged: false)
+  result = Aliasing(parent: initTable[SymId, SymId](), forged: false,
+                    foreign: initHashSet[SymId]())
   var n = beginRead(buf)
   walk(result, m, n)
 

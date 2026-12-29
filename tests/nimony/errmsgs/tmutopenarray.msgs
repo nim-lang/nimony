@@ -1,0 +1,21 @@
+tests/nimony/errmsgs/tmutopenarray.nim(10, 7) Error: Type mismatch at [position]
+poke(s)
+[1] expected: MutOpenArray[char] but got: string (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(11, 7) Error: Type mismatch at [position]
+poke(toOpenArray(s, 0, 3))
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(15, 7) Error: Type mismatch at [position]
+poke(view)
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(19, 7) Error: Type mismatch at [position]
+poke(box.data)
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(23, 7) Error: Type mismatch at [position]
+poke(view)
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(25, 42) Error: Type mismatch at [position]
+poke(a)
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))
+tests/nimony/errmsgs/tmutopenarray.nim(28, 32) Error: Type mismatch at [position]
+poke(wrapped(s))
+[1] expected: MutOpenArray[char] but got: openArray[char] (declared in tests/nimony/errmsgs/tmutopenarray.nim(7, 1))

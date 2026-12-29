@@ -157,7 +157,7 @@ proc expandCommand(cmd: Command; inputs, outputs, args: seq[string]; baseDir: st
     inc n
     if baseDir.len > 0 and cmd.ext.len > 0:
       let argsFile = findArgs(baseDir, extractArgsKey(tool) & cmd.ext)
-      processArgsFile argsFile, toolArgs
+      processToolArgsFile argsFile, toolArgs
 
   while n.hasMore:
     if n.kind == StrLit:
@@ -174,8 +174,8 @@ proc expandCommand(cmd: Command; inputs, outputs, args: seq[string]; baseDir: st
         for i in 0..<args.len:
           addSpace(result)
           result.add quoteShell(args[i])
-        # Add tool-specific arguments (from .args files). `processArgsFile`
-        # already split them into argv entries, so each one is quoted like
+        # Add tool-specific arguments (from .args files). Each one is
+        # an argv entry of its own, so it is quoted like
         # any other argument: an `.args` file found in some ancestor
         # directory must not be able to inject shell syntax.
         for arg in toolArgs:

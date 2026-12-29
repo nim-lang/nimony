@@ -731,7 +731,9 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
       # `size_t` is the word there — read the way `(conv (i 32) …)` reads a wide
       # value. Never fires on the 64-bit targets (`isWideSlot` is false there by
       # construction). Measured: `memcpy_bulk` passes its `(i 64)` loop counter.
-      g.wideLoad(g.md.intArgRegs[idx], g.wideValueSlot(argCurs[idx]), 0)
+      let argReg = g.md.intArgRegs[idx]
+      let wide = g.wideValueSlot(argCurs[idx])
+      g.wideLoad(argReg, wide, 0)
       g.rb.sealAccum g.md.intArgRegs[idx]
       placed.incl g.md.intArgRegs[idx]
       continue

@@ -1,2 +1,20 @@
-tests/nimony/errmsgs/topenarray_errors.nim(8, 5) Error: cannot pass x to var/out T parameter
-tests/nimony/errmsgs/topenarray_errors.nim(9, 11) Error: cannot pass x[i] to var/out T parameter
+tests/nimony/errmsgs/topenarray_errors.nim(8, 5) Error: Type mismatch at [position]
+x[i] = 1
+[1] openArray[int64] does not match constraint T (declared in lib/std/system.nim(34, 1))
+[1] expected: array[I, T] but got: openArray[int64] (declared in lib/std/system.nim(36, 1))
+[1] expected: array[I, T] but got: openArray[int64] (declared in lib/std/system.nim(38, 1))
+[1] expected: cstring but got: openArray[int64] (declared in lib/std/system.nim(40, 1))
+[1] expected: ptr UncheckedArray[T] but got: openArray[int64] (declared in lib/std/system.nim(42, 1))
+[1] expected: UncheckedArray[T] but got: openArray[int64] (declared in lib/std/system.nim(44, 1))
+[1] expected: ptr T but got: openArray[int64] (declared in lib/std/system.nim(49, 1))
+[1] expected: ref T but got: openArray[int64] (declared in lib/std/system.nim(51, 1))
+[1] expected: seq[T] but got: openArray[int64] (declared in lib/std/system/seqimpl.nim(248, 1))
+[1] expected: seq[T] but got: openArray[int64] (declared in lib/std/system/seqimpl.nim(258, 1))
+[1] expected: string but got: openArray[int64] (declared in lib/std/system/stringimpl.nim(701, 1))
+[1] expected: MutOpenArray[T] but got: openArray[int64] (declared in lib/std/system/openarrays.nim(23, 1))
+[1] expected: MutOpenArray[T] but got: openArray[int64] (declared in lib/std/system.nim(654, 1))
+[1] expected: string but got: openArray[int64] (declared in lib/std/system.nim(659, 1))
+[1] expected: string but got: openArray[int64] (declared in lib/std/system.nim(713, 1))
+[1] expected: string but got: openArray[int64] (declared in lib/std/system.nim(718, 1))
+[1] expected: seq[T] but got: openArray[int64] (declared in lib/std/system.nim(738, 1))
+[1] expected: seq[T] but got: openArray[int64] (declared in lib/std/system.nim(744, 1))

@@ -113,7 +113,7 @@ proc tryBulkDequeue*(q: var OpQueue; bulkSize: int;
 var gSlots*: seq[SlotArena]
 proc initSlots*() =
   gSlots = newSeq[SlotArena](ioLanes())
-  for s in gSlots:
+  for s in mitems(gSlots):
     s.init()
 
 # ------------------------------------------------------------- deadlines ---

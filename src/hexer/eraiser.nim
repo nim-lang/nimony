@@ -710,6 +710,16 @@ proc trRet(c: var Context; dest: var TokenBuf; n: var Cursor) =
     copyInto dest, n:
       tr c, dest, n
 
+proc isFixedValue(code: var TokenBuf): bool =
+  ## Whether `code` is an enum field or a `const`, as in `raise ValueError`: nothing
+  ## that runs later can change it.
+  result = false
+  var n = beginRead(code)
+  if n.kind == Symbol:
+    let res = tryLoadSym(n.symId)
+    result = res.status == LacksNothing and res.decl.symKind in {EfldY, ConstY}
+  endRead(n)
+
 proc trRaise(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## A `raise` written in the source. The ones this pass produces for a failing
   ## call are built by `addPropagationCheck` and never come back through here.
@@ -739,6 +749,17 @@ proc trRaise(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var code = createTokenBuf(8)
   n.into:
     tr c, code, n
+  if not isFixedValue(code):
+    # Read here: the `finally` sections and destructors on the way out can change
+    # what the code is read from.
+    let raised = freshLabel(c, "`raised.")
+    copyIntoKind dest, LetS, info:
+      dest.addSymDef raised, info
+      dest.addEmpty2 info # export marker, pragmas
+      dest.addSymUse pool.symId(ErrorCodeName), info
+      dest.add code
+    code.shrink 0
+    code.addSymUse raised, info
   emitUnwind c, dest, code, info
 
 proc trScopeOf(c: var Context; dest: var TokenBuf; n: var Cursor; info: NifLineInfo) =

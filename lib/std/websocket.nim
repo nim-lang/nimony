@@ -989,11 +989,11 @@ proc readFrameHeader(rd: var WebSocketReader; f: var WsFrame): bool {.
   ## the other side allocate by announcing a length.
   if not rd.ensure(2): return false
   var head = default(array[14, char])
-  discard rd.take(toOpenArray(head, 0, 1))
+  discard rd.take(toMutOpenArray(head, 0, 1))
   let need = headerLen(head[1])
   if need > 2:
     if not rd.ensure(need - 2): raise EndOfStreamError
-    discard rd.take(toOpenArray(head, 2, need - 1))
+    discard rd.take(toMutOpenArray(head, 2, need - 1))
   if parseFrameHeader(toOpenArray(head, 0, need - 1), f) != need:
     raise ProtocolError
   if f.rsv != 0:

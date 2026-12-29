@@ -102,7 +102,7 @@ else:
       c.readResponse(res)
       let n = res.contentLength
       var body = default(array[64, char])
-      let got = c.readBody(toOpenArray(body, 0, n - 1))
+      let got = c.readBody(toMutOpenArray(body, 0, n - 1))
       var s = ""
       for i in 0..<got: s.add body[i]
       clientLog.add "client got " & $res.statusOf & " len=" & $n &
@@ -164,7 +164,7 @@ else:
       var body = ""
       var piece = default(array[4, char])   # smaller than a chunk, on purpose
       while true:
-        let n = c.readChunked(toOpenArray(piece, 0, 3))
+        let n = c.readChunked(toMutOpenArray(piece, 0, 3))
         if n == 0: break                    # the body ended, cleanly
         for i in 0..<n: body.add piece[i]
       clientLog.add "chunked body: " & body & "\n"

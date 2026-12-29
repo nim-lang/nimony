@@ -38,7 +38,11 @@
 ##  * the loop is small enough to duplicate (`MaxUnswitchSpan` tokens).
 ##
 ## The second copy's declarations (labels and locals) are freshened
-## (`` `us.<n> ``, locals of the body being duplicated). Fixpoint driver:
+## (`` `us.<n> ``, locals of the body being duplicated).
+##
+## `vectorizer.runLoopOpts` drives this module. It splits an innermost loop
+## with `splitGuardedLoop` when that lets a copy vectorize, and runs
+## `runUnswitch` where hoisting the test pays for itself. That is a fixpoint:
 ## one loop per round; iterated rounds hoist a condition out of nested loops
 ## level by level (the inner unswitch leaves `(if C (while…)…)` directly in the
 ## outer body, which the next round can hoist again).
@@ -51,7 +55,7 @@ import ".." / ".." / "models" / tags         # tag ids for synthesis
 import patchsets
 
 const
-  MaxUnswitchSpan = 600   ## max tokens of a `while` we are willing to duplicate
+  MaxUnswitchSpan* = 600   ## max tokens of a `while` we are willing to duplicate
   MaxRounds = 16
   MaxSubstDepth = 8       ## how deep the loop-local temp chase goes
   SingleTestMinCost = 2   ## what a condition tested once must cost to qualify:
@@ -70,11 +74,12 @@ type
   Candidate = object
     whilePos: int               ## the loop to duplicate (orig position)
     condPos: int                ## the invariant condition (orig position)
+    opaque: bool                ## what `scanEffects` said about the loop
 
-  Context = object
-    orig: ptr TokenBuf
-    counter: int
-    procAddrTaken: HashSet[SymId]
+  Unswitcher* = object
+    orig*: ptr TokenBuf         ## the buffer the loops under consideration live in
+    counter*: int               ## of the `` `us `` names minted so far
+    procAddrTaken*: HashSet[SymId]
     defs: Table[SymId, int]
       ## the loop currently under consideration: every loop-local symbol with
       ## exactly one straight-line definition, mapped to the position of the
@@ -84,8 +89,12 @@ func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
 
-func isLocalSym(c: Context; s: SymId): bool {.inline.} =
+func isLocalSym(c: Unswitcher; s: SymId): bool {.inline.} =
   c.orig[].pool.symIsLocal(s)
+
+func writableByOpaque(c: Unswitcher; s: SymId): bool {.inline.} =
+  ## Could a call or a through-pointer store of an `opaque` loop write `s`?
+  s in c.procAddrTaken or not isLocalSym(c, s)
 
 # ── structural equality ──────────────────────────────────────────────────────
 
@@ -218,7 +227,7 @@ proc scanEffects(c: Cursor; assigned: var HashSet[SymId];
     scanEffects(n, assigned, opaque)
     skip n
 
-proc collectAddrTaken(c: Cursor; acc: var HashSet[SymId]) =
+proc collectAddrTaken*(c: Cursor; acc: var HashSet[SymId]) =
   if c.kind != TagLit: return
   if c.exprKind in AddrKinds:
     let s = lvalueRoot(child0(c))
@@ -292,10 +301,13 @@ proc scanLoopDefs(orig: ptr TokenBuf; n: Cursor; straight: bool;
     scanLoopDefs(orig, it, inner, defs, multi, blocked)
     skip it
 
-proc collectLoopDefs(c: var Context; whileCur: Cursor) =
+proc collectLoopDefs(c: var Unswitcher; whileCur: Cursor; opaque: bool) =
   ## Fill `c.defs` for one loop. A symbol defined twice, or defined anywhere but
   ## the straight-line path, is dropped: only a single unconditional definition
   ## lets the condition be rewritten in terms of the definition's own symbols.
+  ## The same goes for a symbol that a call or a through-pointer store of an
+  ## `opaque` loop (`scanEffects`) could write: its definition is then not its
+  ## only one.
   c.defs = initTable[SymId, int]()
   var multi = initHashSet[SymId]()
   var blocked = false
@@ -311,8 +323,13 @@ proc collectLoopDefs(c: var Context; whileCur: Cursor) =
     c.defs.clear()
   else:
     for s in multi: c.defs.del s
+    if opaque:
+      var writable: seq[SymId] = @[]
+      for s in c.defs.keys:
+        if writableByOpaque(c, s): writable.add s
+      for s in writable: c.defs.del s
 
-proc expandCond(c: Context; dest: var TokenBuf; n: Cursor; bound: int;
+proc expandCond(c: Unswitcher; dest: var TokenBuf; n: Cursor; bound: int;
                 depth: int) =
   ## Copy the expression at `n` into `dest`, replacing every chaseable symbol by
   ## its defining expression, so the result speaks only of symbols that exist
@@ -349,7 +366,7 @@ proc expandCond(c: Context; dest: var TokenBuf; n: Cursor; bound: int;
   else:
     dest.addSubtree n
 
-proc canonCond(c: Context; condPos: int): TokenBuf =
+proc canonCond(c: Unswitcher; condPos: int): TokenBuf =
   ## The condition at `condPos` with every chaseable temp substituted away.
   ## This is what gets hoisted, and what conditions are compared by: two tests
   ## reading two different inlined copies of the same accessor are the same
@@ -358,7 +375,7 @@ proc canonCond(c: Context; condPos: int): TokenBuf =
   let cur = cursorAt(c.orig[], condPos)
   expandCond(c, result, cur, condPos, 0)
 
-proc canonAt(c: Context; cond: Cursor): TokenBuf {.inline.} =
+proc canonAt(c: Unswitcher; cond: Cursor): TokenBuf {.inline.} =
   canonCond(c, cursorToPosition(c.orig[], cond))
 
 proc condCost(n: Cursor): int =
@@ -387,13 +404,13 @@ proc condCost(n: Cursor): int =
 
 # ── candidate discovery ──────────────────────────────────────────────────────
 
-func subtreeSpan(orig: ptr TokenBuf; n: Cursor): int =
+func subtreeSpan*(orig: ptr TokenBuf; n: Cursor): int =
   let a = cursorToPosition(orig[], n)
   var e = n
   skip e
   cursorToPosition(orig[], e) - a
 
-proc considerCond(c: var Context; cond: Cursor; assigned: HashSet[SymId];
+proc considerCond(c: var Unswitcher; cond: Cursor; assigned: HashSet[SymId];
                   opaque: bool; conds: var seq[int]) =
   ## Record `cond` (an `elif`'s or an `ite`'s) when it is pure and invariant.
   if cond.kind == TagLit and cond.exprKind in {TrueC, FalseC}: return
@@ -406,11 +423,11 @@ proc considerCond(c: var Context; cond: Cursor; assigned: HashSet[SymId];
     var ok = true
     for s in syms:
       if s in assigned: ok = false
-      elif (s in c.procAddrTaken or not isLocalSym(c, s)) and opaque: ok = false
+      elif opaque and writableByOpaque(c, s): ok = false
     if ok:
       conds.add cursorToPosition(c.orig[], cond)
 
-proc invariantConds(c: var Context; n: Cursor;
+proc invariantConds(c: var Unswitcher; n: Cursor;
                     assigned: HashSet[SymId]; opaque: bool;
                     conds: var seq[int]) =
   ## Every elif/ite condition under `n` (not descending into nested loops) that
@@ -431,23 +448,44 @@ proc invariantConds(c: var Context; n: Cursor;
     invariantConds(c, it, assigned, opaque, conds)
     skip it
 
-proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
+proc loopConds(c: var Unswitcher; loop: Cursor; opaque: var bool): seq[int] =
+  ## The positions of every invariant condition `loop` tests. Leaves `c.defs`
+  ## on `loop`, which `canonCond` needs. `opaque` is `scanEffects`' verdict.
+  result = @[]
+  var assigned = initHashSet[SymId]()
+  opaque = false
+  scanEffects(loop, assigned, opaque)
+  collectLoopDefs(c, loop, opaque)
+  var body = loop
+  body.into:
+    if loop.stmtKind == WhileS and body.hasMore: skip body   # the loop condition
+    while body.hasMore:
+      invariantConds(c, body, assigned, opaque, result)
+      skip body
+
+proc distinctTests*(c: var Unswitcher; loop: Cursor): seq[int] =
+  ## Every invariant condition of `loop`, once per canonical form, without
+  ## judging whether hoisting it pays: that is the caller's question.
+  result = @[]
+  var canons: seq[TokenBuf] = @[]
+  var opaque = false
+  for pos in loopConds(c, loop, opaque):
+    var canon = canonCond(c, pos)
+    var known = false
+    for i in 0 ..< canons.len:
+      if sameTree(cursorAt(canons[i], 0), cursorAt(canon, 0)): known = true
+    if not known:
+      result.add pos
+      canons.add ensureMove(canon)
+
+proc scanWhiles(c: var Unswitcher; n: Cursor; cands: var seq[Candidate]) =
   ## Find every unswitchable loop (innermost matches first — a nested while is
   ## scanned by the generic recursion below and its ifs are invisible to the
   ## enclosing loop's `invariantConds`).
   if n.kind != TagLit: return
   if n.stmtKind in {WhileS, LoopS} and subtreeSpan(c.orig, n) <= MaxUnswitchSpan:
-    var assigned = initHashSet[SymId]()
     var opaque = false
-    scanEffects(n, assigned, opaque)
-    collectLoopDefs(c, n)
-    var conds: seq[int] = @[]
-    var body = n
-    body.into:
-      if n.stmtKind == WhileS and body.hasMore: skip body   # the loop condition
-      while body.hasMore:
-        invariantConds(c, body, assigned, opaque, conds)
-        skip body
+    let conds = loopConds(c, n, opaque)
     # Profitability. Two ways to qualify, and both are about what the loop pays
     # per iteration for the test itself:
     #  * tested at least twice — unswitching deletes every repeat (the SSO test
@@ -478,7 +516,7 @@ proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
         bestPos = conds[i]
     if bestPos >= 0:
       cands.add Candidate(whilePos: cursorToPosition(c.orig[], n),
-                          condPos: bestPos)
+                          condPos: bestPos, opaque: opaque)
   var it = n
   it.loopInto:
     scanWhiles(c, it, cands)
@@ -486,7 +524,7 @@ proc scanWhiles(c: var Context; n: Cursor; cands: var seq[Candidate]) =
 
 # ── specialized duplication ──────────────────────────────────────────────────
 
-proc collectDefs(n: Cursor; c: var Context; rename: var Table[SymId, string]) =
+proc collectDefs(n: Cursor; c: var Unswitcher; rename: var Table[SymId, string]) =
   ## Mint a fresh symbol name for every SymbolDef in the subtree (labels +
   ## locals of the second copy must not collide with the first); the name is
   ## interned by `addSymDef`/`addSymUse` at emission.
@@ -502,10 +540,10 @@ proc collectDefs(n: Cursor; c: var Context; rename: var Table[SymId, string]) =
       skip it
   else: discard
 
-proc emitSpec(c: var Context; dest: var TokenBuf; n: Cursor; cond: Cursor;
+proc emitSpec(c: var Unswitcher; dest: var TokenBuf; n: Cursor; cond: Cursor;
               condTrue: bool; rename: Table[SymId, string])
 
-proc emitSpecChildren(c: var Context; dest: var TokenBuf; n: Cursor;
+proc emitSpecChildren(c: var Unswitcher; dest: var TokenBuf; n: Cursor;
                       cond: Cursor; condTrue: bool;
                       rename: Table[SymId, string]) =
   var it = n
@@ -513,7 +551,7 @@ proc emitSpecChildren(c: var Context; dest: var TokenBuf; n: Cursor;
     emitSpec(c, dest, it, cond, condTrue, rename)
     skip it
 
-proc emitSpec(c: var Context; dest: var TokenBuf; n: Cursor; cond: Cursor;
+proc emitSpec(c: var Unswitcher; dest: var TokenBuf; n: Cursor; cond: Cursor;
               condTrue: bool; rename: Table[SymId, string]) =
   ## Copy subtree `n`, renaming defs/uses per `rename` and folding every `if`
   ## one of whose elif conditions canonicalizes to `cond` to the `condTrue`
@@ -652,13 +690,131 @@ proc emitSpec(c: var Context; dest: var TokenBuf; n: Cursor; cond: Cursor;
   else:
     dest.addSubtree n                          # any literal/dot leaf
 
-proc applyCandidate(c: var Context; cand: Candidate): TokenBuf =
+proc countReads(n: Cursor; reads: var CountTable[SymId]) =
+  ## Every mention of a symbol other than its declaration and the target of a
+  ## plain assignment. Taking its address counts.
+  if n.kind == Symbol:
+    reads.inc n.symId
+  elif n.kind == TagLit:
+    var it = n.childCursor
+    if n.stmtKind == AsgnS and it.kind == Symbol: skip it
+    while it.hasMore:
+      countReads(it, reads)
+      skip it
+
+proc collectLocals(n: Cursor; locals: var HashSet[SymId]) =
+  if n.kind == TagLit:
+    if n.stmtKind == VarS: locals.incl n.childCursor.symId
+    var it = n.childCursor
+    while it.hasMore:
+      collectLocals(it, locals)
+      skip it
+
+proc isDeadStore(n: Cursor; dead: HashSet[SymId]): bool =
+  ## A declaration of, or an assignment to, a local nobody reads, whose value
+  ## can be dropped along with it.
+  result = false
+  if n.stmtKind in {VarS, AsgnS}:
+    var it = n.childCursor
+    if it.kind in {Symbol, SymbolDef} and it.symId in dead:
+      skip it
+      if n.stmtKind == VarS:
+        skip it                                # pragmas
+        skip it                                # type
+      var syms: seq[SymId] = @[]
+      result = it.kind == DotToken or pureCond(it, syms)
+
+proc keepImpureStores(n: Cursor; dead: var HashSet[SymId]) =
+  ## Remove from `dead` every local with a store that `isDeadStore` rejects.
+  if n.kind == TagLit:
+    if n.stmtKind in {VarS, AsgnS}:
+      let target = n.childCursor
+      if target.kind in {Symbol, SymbolDef} and target.symId in dead and
+         not isDeadStore(n, dead):
+        dead.excl target.symId
+    var it = n.childCursor
+    while it.hasMore:
+      keepImpureStores(it, dead)
+      skip it
+
+proc copyLive(dest: var TokenBuf; n: Cursor; dead: HashSet[SymId]; dropped: var bool) =
+  if n.kind != TagLit:
+    dest.addSubtree n
+  elif isDeadStore(n, dead):
+    dest.openTag TagId(ord(StmtsTagId))
+    dest.closeTag()
+    dropped = true
+  else:
+    let li = rawLineInfo(n)
+    dest.openTag n.cursorTagId
+    if li.isValid: dest.appendLineInfo li
+    var it = n.childCursor
+    while it.hasMore:
+      copyLive(dest, it, dead, dropped)
+      skip it
+    dest.closeTag()
+
+proc dropDeadTemps(loop: var TokenBuf) =
+  ## Specializing a loop leaves the temps its test was computed from without a
+  ## reader. They are locals of the loop body, so nothing after it reads them
+  ## either. A temp is kept as a whole when one of its stores must stay.
+  var progress = true
+  while progress:
+    progress = false
+    var reads = initCountTable[SymId]()
+    var locals = initHashSet[SymId]()
+    var dead = initHashSet[SymId]()
+    let root = cursorAt(loop, 0)
+    countReads(root, reads)
+    collectLocals(root, locals)
+    for s in locals:
+      if reads.getOrDefault(s) == 0: dead.incl s
+    keepImpureStores(root, dead)
+    if dead.len > 0:
+      var live = createTokenBuf(loop.len, loop.pool, loop.tags)
+      copyLive(live, root, dead, progress)
+      loop = ensureMove(live)
+
+proc splitGuardedLoop*(c: var Unswitcher; guard, loop: Cursor; condPos: int): TokenBuf =
+  ## `(ite GUARD (stmts LOOP) .)` split on the invariant condition at `condPos`:
+  ##
+  ##   (ite COND (stmts (ite GUARD (stmts LOOP1) .)) (stmts (ite GUARD (stmts LOOP2) .)))
+  ##
+  ## Each copy sits under its own entry guard, so it is a canonical guarded
+  ## loop again. That moves COND in front of GUARD, which is fine as COND is
+  ## pure and cannot trap.
+  ##
+  ## `condPos` is from `distinctTests(c, loop)`, which must be the last thing
+  ## `c` was asked: it left `c.defs` on this loop.
+  var canon = canonCond(c, condPos)
+  let cond = cursorAt(canon, 0)
+  result = createTokenBuf(256, c.orig[].pool, c.orig[].tags)
+  result.openTag TagId(ord(IteTagId))
+  result.addSubtree cond
+  for condTrue in [true, false]:
+    var rename = initTable[SymId, string]()
+    if not condTrue: collectDefs(loop, c, rename)
+    var copy = createTokenBuf(256, c.orig[].pool, c.orig[].tags)
+    emitSpec(c, copy, loop, cond, condTrue, rename)
+    dropDeadTemps(copy)
+    result.openTag TagId(ord(StmtsTagId))
+    result.openTag TagId(ord(IteTagId))
+    result.addSubtree child0(guard)
+    result.openTag TagId(ord(StmtsTagId))
+    result.addBufferSamePool copy
+    result.closeTag()
+    result.addDotToken()
+    result.closeTag()
+    result.closeTag()
+  result.closeTag()
+
+proc applyCandidate(c: var Unswitcher; cand: Candidate): TokenBuf =
   let whileCur = cursorAt(c.orig[], cand.whilePos)
   # The hoisted test is the canonical condition: the loop's own temps do not
   # exist in front of the loop, so what is emitted there is the expression they
   # were computed from. `collectLoopDefs` re-establishes this loop's def map —
   # `scanWhiles` left `c.defs` on whatever loop it looked at last.
-  collectLoopDefs(c, whileCur)
+  collectLoopDefs(c, whileCur, cand.opaque)
   var canon = canonCond(c, cand.condPos)
   let cond = cursorAt(canon, 0)
   var repl = createTokenBuf(256, c.orig[].pool, c.orig[].tags)
@@ -696,7 +852,7 @@ proc runUnswitch*(buf: var TokenBuf; minted: var int): int {.discardable.} =
   var rounds = 0
   while rounds < MaxRounds:
     inc rounds
-    var c = Context(orig: addr buf, counter: minted,
+    var c = Unswitcher(orig: addr buf, counter: minted,
                     procAddrTaken: initHashSet[SymId]())
     block:
       let root = beginRead(buf)

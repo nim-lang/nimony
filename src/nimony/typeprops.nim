@@ -418,6 +418,29 @@ proc isViewType*(n: Cursor): bool =
       else:
         break
 
+proc isMutOpenArray*(n: Cursor): bool =
+  ## Is `n` a `MutOpenArray[T]`, or an alias of one? It points to writable
+  ## storage: what it views can be written no matter what holds it, like the
+  ## target of a `ptr`.
+  result = false
+  var counter = 20
+  var n = n
+  while counter > 0 and not result:
+    dec counter
+    if n.typeKind == InvokeT:
+      n = n.childCursor
+    if not n.isSymbol: break
+    if n.symId == pool.symId(MutOpenArrayHeadName):
+      result = true
+    else:
+      let res = tryLoadSym(n.symId)
+      if res.status != LacksNothing or res.decl.symKind != TypeY: break
+      let decl = asTypeDecl(res.decl)
+      if decl.typevars.typeKind == InvokeT:
+        n = decl.typevars.childCursor # the head of an instance
+      else:
+        n = decl.body # an alias, if a symbol
+
 proc varIsTheView*(n: Cursor): bool =
   ## Is `n` a `.view` type (or an alias of one), like `openArray[T]`? A `var`
   ## of such a type is the view itself, not a pointer to it: the view cannot

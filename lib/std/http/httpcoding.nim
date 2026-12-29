@@ -201,18 +201,22 @@ func initContentDecoder*(coding: ContentCoding; limit: int): ContentDecoder =
   ## The encoded side is capped too, a little above `limit`. Without that,
   ## empty stored blocks — five bytes each, producing nothing — would let a
   ## chunked body run forever under a decoded limit it never reaches.
+  let clamped = max(limit, 0)
+  let extra = clamped div 64 + 1024
+  let rawLimit = if clamped > high(int) - extra: high(int) else: clamped + extra
   ContentDecoder(coding: coding,
                  dec: initDecoder(if coding == ceGzip: fmtGzip else: fmtDetect),
-                 limit: limit, rawLimit: limit + limit div 64 + 1024, raw: 0)
+                 limit: limit, rawLimit: rawLimit, raw: 0)
 
 proc add*(cd: var ContentDecoder; piece: openArray[char];
           dest: var string) {.raises.} =
   ## Decode `piece`, appending to `dest`. `ContentTooLong` past either
   ## limit, `SyntaxError` for a coding that is corrupt.
+  if cd.limit < 0 or dest.len > cd.limit: raise ContentTooLong
+  if piece.len > cd.rawLimit - cd.raw: raise ContentTooLong
   cd.raw += piece.len
-  if cd.raw > cd.rawLimit: raise ContentTooLong
   if cd.coding == ceIdentity:
-    if dest.len + piece.len > cd.limit: raise ContentTooLong
+    if piece.len > cd.limit - dest.len: raise ContentTooLong
     for c in piece: dest.add c
   else:
     cd.dec.feed(piece)
@@ -255,7 +259,7 @@ proc readContent*(c: var HttpConn; m: HttpMsg; limit = 8 * 1024 * 1024;
     let delimited = left < 0
     while delimited or left > 0:
       let want = if delimited or left > buf.len: buf.len else: left
-      let n = c.readBody(toOpenArray(buf, 0, want - 1), dl)
+      let n = c.readBody(toMutOpenArray(buf, 0, want - 1), dl)
       if n == 0:
         if delimited: break
         raise EndOfStreamError

@@ -292,8 +292,8 @@ func delay*(x: typed): Continuation {.magic: "Delay".}
   ## this call. Think of it as a `toTask` builtin.
 
 proc suspend*() {.magic: "Suspend".}
-  ## Parks the current coroutine. In CPS, this inserts
-  ## `return Continuation(fn: nil, env: this)`.
+  ## Ends the current step. After a `delay()` it parks the coroutine (`return Continuation(fn: nil, env: this)`).
+  ## Without one nothing could resume the coroutine, so it does not wait but goes on with the next state.
 
 proc trivialTick(c: Continuation): Continuation =
   result = c.fn(c.env)
@@ -639,20 +639,28 @@ type
 template `^`*(x: int): BackwardsIndex = BackwardsIndex(x)
   ## Builtin `roof`:idx: operator. `a[^x]` is a shortcut for `a[a.len - x]`.
 
-template `[]`*[T](s: seq[T]; i: BackwardsIndex): var T =
-  s[s.len - int(i)]
+# Read the field directly: the optimizer keeps the address of a nested `s[k]` in the loop.
+func `[]`*[T](s: seq[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  {.cast(noSideEffect).}: result = s.data[s.len - int(i)]
 
-template `[]`*[T](s: openArray[T]; i: BackwardsIndex): var T =
-  s[s.len - int(i)]
+func `[]`*[T](s: openArray[T]; i: BackwardsIndex): lent T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  result = s.a[s.len - int(i)]
 
-template `[]`*(s: string; i: BackwardsIndex): var char =
-  s[s.len - int(i)]
+func `[]`*(s: string; i: BackwardsIndex): char {.requires: (int(i) <= s.len and int(i) >= 1), alwaysInline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  result = s[k]
 
-template `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: T) =
-  s[s.len - int(i)] = x
+func `[]=`*[T](s: var openArray[T]; i: BackwardsIndex; x: sink T) {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  s[k] = x
 
-template `[]=`*(s: var string; i: BackwardsIndex; x: char) =
-  s[s.len - int(i)] = x
+func `[]=`*(s: var string; i: BackwardsIndex; x: char) {.requires: (int(i) <= s.len and int(i) >= 1),
+    ensures: s.len == old(s.len), inline.} =
+  let k = s.len - int(i)
+  {.assume: k >= 0 and k < s.len.}
+  s[k] = x
 
 template `..^`*(a, b: untyped): untyped =
   ## A shortcut for `a .. ^b`. Note that `a .. ^b` would be tokenized as
@@ -696,7 +704,7 @@ func `[]`*[T](s: seq[T]; x: HSlice[int, BackwardsIndex]): seq[T] {.inline.} =
 func splice(s: var string; first, last: int; b: string) =
   # Like the slice `[]`, an out-of-range bound is clamped: `a .. e - 1` is the replaced range.
   let a = min(max(first, 0), s.len)
-  let e = max(min(last + 1, s.len), a)
+  let e = if last < a or s.len == 0: a else: max(min(last, s.len - 1) + 1, a)
   var r = substr(s, 0, a - 1)
   r.add b
   r.add substr(s, e, s.len - 1)
@@ -713,7 +721,7 @@ func `[]=`*(s: var string; x: HSlice[int, BackwardsIndex]; b: string) {.inline.}
 
 func splice[T](s: var seq[T]; first, last: int; b: openArray[T]) =
   let a = min(max(first, 0), s.len)
-  let e = max(min(last + 1, s.len), a)
+  let e = if last < a or s.len == 0: a else: max(min(last, s.len - 1) + 1, a)
   var r = s[0 ..< a]
   var i = 0
   while i < b.len:
