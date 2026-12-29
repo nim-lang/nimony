@@ -178,6 +178,10 @@ type
                                        # moved-from memory, so a `notnil` field
                                        # may legitimately be set to `nil` there.
     inlineVars: Table[SymId, Cursor] # var -> to its init expression
+    writes: seq[Cursor]                # every location written so far, in
+                                       # evaluation order, whatever the branch
+    tempStart: Table[SymId, int]       # inline temp -> `writes.len` when it
+                                       # was declared
     lentTemps: seq[SymId]              # inline `lent` temps not read yet: their
                                        # call still borrows its first argument
     aliased: HashSet[SymId]            # locals of the routine whose address is
@@ -4487,6 +4491,33 @@ proc readTemps(c: var FirContext; n: Cursor) =
       readTemps c, r
       skip r
 
+const
+  BuiltinBinaryOps = {AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX,
+                      BitandX, BitorX, BitxorX, EqX, NeqX, LeX, LtX,
+                      PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
+                      LtsetX, InsetX, SuccX, PredX}
+    ## `(op T a b)`: `and` and `or` are control flow by now
+
+proc checkHoistedArgs(c: var FirContext; args: Cursor)
+
+proc checkHoistedOperands(c: var FirContext; n: Cursor) =
+  ## `s[0] + clear(s)`: operands are hoisted like the arguments of a call.
+  if n.exprKind in BuiltinBinaryOps and
+      not c.features.contains(LenientAliasingFeature):
+    var operands = n.childCursor
+    skip operands # the type
+    checkHoistedArgs c, operands
+
+proc checkHoistedCondition(c: var FirContext; n: Cursor) =
+  ## `translateCond` reads a comparison as a fact, so not every operator in a
+  ## condition gets to `traverseExpr`.
+  if n.isTagLit:
+    checkHoistedOperands c, n
+    var r = n.childCursor
+    while r.hasMore:
+      checkHoistedCondition c, r
+      skip r
+
 proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
   let start = pc
   case pc.kind
@@ -4568,6 +4599,7 @@ proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
         traverseExpr c, pc, call
   else:
     inc pc  # ParRi/close (classic) or stray suffix (nifcore)
+  checkHoistedOperands c, start
   if c.p.lentTemps.len > 0: readTemps c, start
 
 type
@@ -4575,40 +4607,6 @@ type
     amByValue       ## a copy: it cannot alias anything the callee mutates
     amByPointer     ## immutable, but the callee reads it through a pointer
     amForwardedMut  ## a `var` parameter passed on to a `var`/`out` formal
-
-proc collectMutatedArgs(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
-  ## The paths `n` may mutate through a `var`/`out` argument of a call it
-  ## contains, looking through the inline temps the calls were hoisted into.
-  if n.isSymbol:
-    let s = n.symId
-    if s in c.p.inlineVars:
-      let init = c.p.inlineVars.getOrQuit(s)
-      collectMutatedArgs(c, init, dest)
-  elif n.isTagLit and n.exprKind in CallKinds:
-    var arg = n.childCursor
-    var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
-    collectMutatedArgs(c, arg, dest)
-    skip arg # fn
-    if fnType.isParamsTag:
-      fnType = sub(fnType)
-    while arg.hasMore:
-      var pk = NoType
-      if fnType.isTagLit and fnType.hasMore:
-        let previousFormalParam = fnType
-        let param = takeLocal(fnType, SkipFinalParRi)
-        pk = param.typ.typeKind
-        if pk == VarargsT: fnType = previousFormalParam
-      if arg.exprKind == HaddrX:
-        dest.add arg.childCursor
-      elif pk in {MutT, OutT}:
-        dest.add arg
-      collectMutatedArgs(c, arg, dest)
-      skip arg
-  elif n.isTagLit:
-    var r = n.childCursor
-    while r.hasMore:
-      collectMutatedArgs(c, r, dest)
-      skip r
 
 proc collectHoistedReads(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
   ## The locations the argument `n` reads through inline temps: their addresses
@@ -4623,25 +4621,34 @@ proc collectHoistedReads(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
       collectHoistedReads(c, r, dest)
       skip r
 
+proc writtenSince(c: var FirContext; loc: Cursor; dest: var seq[Cursor]) =
+  ## What was written after the address of `loc` was taken, that is after the
+  ## inline temp was declared which `loc` is read through.
+  var r = loc
+  while not cursorIsNil(r):
+    if r.isSymbol and r.symId in c.p.tempStart:
+      for i in c.p.tempStart.getOrQuit(r.symId) ..< c.p.writes.len:
+        dest.add c.p.writes[i]
+      break
+    r = locInner(c, r, false)
+
 proc checkHoistedArgs(c: var FirContext; args: Cursor) =
   ## `show(s[0], clear(s))` is lowered to `x = s[0]; y = clear(s); show(x[], y)`:
-  ## what the inline temps stand for tells that the evaluation of a later
-  ## argument mutates what an earlier one still points into. The counterpart of
-  ## `checkDestAliasesValue`.
+  ## nothing evaluated between the declaration of `x` and the call that reads it
+  ## may write what `x` points into. `args` can be the operands of a builtin
+  ## operator, too. The counterpart of `checkDestAliasesValue`.
   var reads: seq[Cursor] = @[]
   var n = args
   while n.hasMore:
-    if reads.len > 0:
-      var mutated: seq[Cursor] = @[]
-      collectMutatedArgs(c, n, mutated)
-      for m in mutated:
-        for r in reads:
-          if overlaps(c, r, false, m, true):
-            buildErr c, m.info, "'" & asNimCode(locRootSym(c, m)) &
-              "' is borrowed and cannot be mutated"
-            break
     collectHoistedReads(c, n, reads)
     skip n
+  for r in reads:
+    var written: seq[Cursor] = @[]
+    writtenSince c, r, written
+    for w in written:
+      if overlaps(c, r, false, w, true):
+        buildErr c, w.info, "'" & asNimCode(locRootSym(c, w)) &
+          "' is borrowed and cannot be mutated"
 
 proc borrowCheckForCall(c: var FirContext; args: Cursor; modes: seq[ArgMode]) =
   ## `modes[i]` is how argument `i` is passed. A forwarded `var` parameter is
@@ -4809,6 +4816,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   # Collect argument paths for aliasing check
   let args = n
   var needsBorrowCheck = false
+  var written: seq[Cursor] = @[]
   var modes: seq[ArgMode] = @[]
   var mutatedRoots: seq[SymId] = @[]
   var viewRoots: seq[SymId] = @[]
@@ -4855,6 +4863,9 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
     # `proc f(s: var string) = s.setLen(n); s[0] = 'x'` went on believing
     # whatever was known about `s`. The formal parameter is right here, so
     # judge by it rather than by the shape of the argument.
+    if (isMut or pk in {MutT, OutT}) and not isElementView(c, param.typ):
+      if isMut: written.add n.childCursor
+      else: written.add n
     if pk in {MutT, OutT} or isMutOpenArray(param.typ):
       let root = writtenRoot(c, n)
       let argSym = extractSymId(n)
@@ -4913,6 +4924,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   if not c.features.contains(LenientAliasingFeature):
     checkHoistedArgs c, args
     if needsBorrowCheck: borrowCheckForCall c, args, modes
+  for w in written: c.p.writes.add w
   while fnType.hasMore: skip fnType
   fnType = paramsStart; skip fnType
   skip fnType # skip return type
@@ -5168,6 +5180,40 @@ proc locationIsComputed(c: var FirContext; n: Cursor): bool =
     else:
       discard
 
+proc collectMutatedArgs(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
+  ## The paths `n` may mutate through a `var`/`out` argument of a call it
+  ## contains, looking through the inline temps the calls were hoisted into.
+  if n.isSymbol:
+    let s = n.symId
+    if s in c.p.inlineVars:
+      let init = c.p.inlineVars.getOrQuit(s)
+      collectMutatedArgs(c, init, dest)
+  elif n.isTagLit and n.exprKind in CallKinds:
+    var arg = n.childCursor
+    var fnType = skipProcTypeToParams(getType(c.typeCache, arg))
+    collectMutatedArgs(c, arg, dest)
+    skip arg # fn
+    if fnType.isParamsTag:
+      fnType = sub(fnType)
+    while arg.hasMore:
+      var pk = NoType
+      if fnType.isTagLit and fnType.hasMore:
+        let previousFormalParam = fnType
+        let param = takeLocal(fnType, SkipFinalParRi)
+        pk = param.typ.typeKind
+        if pk == VarargsT: fnType = previousFormalParam
+      if arg.exprKind == HaddrX:
+        dest.add arg.childCursor
+      elif pk in {MutT, OutT}:
+        dest.add arg
+      collectMutatedArgs(c, arg, dest)
+      skip arg
+  elif n.isTagLit:
+    var r = n.childCursor
+    while r.hasMore:
+      collectMutatedArgs(c, r, dest)
+      skip r
+
 proc stateValue(c: var FirContext; loc: VarId; value: Cursor) =
   ## What `loc` holds once it is given the pure `value`: `loc == v + k` for
   ## `v + k`, else whatever interval the value is known to lie in.
@@ -5279,6 +5325,7 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
       locationIsComputed(c, dest):
     var mutated: seq[Cursor] = @[]
     collectMutatedArgs(c, value, mutated)
+    writtenSince c, dest, mutated
     for m in mutated:
       if overlaps(c, dest, true, m, true):
         buildErr c, dest.info, "the right-hand side may mutate '" & asNimCode(locRootSym(c, m)) &
@@ -5352,6 +5399,7 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     checkBorrowConflict(c, n, n.info)
   if not cursorIsNil(rhs) and not c.features.contains(LenientAliasingFeature):
     checkDestAliasesValue(c, n, rhs)
+  c.p.writes.add n
   checkEscapingBorrow(c, valueStart, locRootSym(c, n))
   # A write to a shared variable or through a pointer is a barrier, once the
   # destination itself is accounted for.
@@ -5599,6 +5647,7 @@ proc traverseIte(c: var FirContext; n: var Cursor) =
   var condFactsList: seq[LeXplusC] = @[]
   var condNe: seq[LeXplusC] = @[]
   let cond = n
+  checkHoistedCondition c, cond
   discard analyseCondition(c, n, condFactsList, condNe, call)
   if c.p.lentTemps.len > 0: readTemps c, cond
 
@@ -6692,6 +6741,7 @@ proc traverseLocal(c: var FirContext; n: var Cursor; call: var CallContext) =
       addBoundFacts c, a, initStart
     elif not sumWithBoundedTerm(c, initStart, getVarId(c, name)):
       addBoundFacts c, getVarId(c, name), initStart
+  if isInline: c.p.tempStart[name] = c.p.writes.len
   n = localStart; skip n
   # The local now holds a value proven to be within its range (if any), so
   # record that for downstream obligations that reference this symbol.
@@ -6776,6 +6826,7 @@ proc traverseProc(c: var FirContext; n: var Cursor; nested: bool) =
   # statement context starts at its own head, so an error in expanded code
   # cannot inherit a statement from whatever came before it.
   var p = ProcCon(flow: initFlowState(), tr: initFlowTracker(),
+                  tempStart: initTable[SymId, int](),
                   currentProcStart: decl, stmtContext: decl.info,
                   ownOlds: initTable[string, VarId]())
   # Seed with the enclosing init-set only for genuinely nested procs (closures),
@@ -7345,6 +7396,7 @@ proc analyzeFinalIr*(finalBuf: var TokenBuf; moduleSuffix: string; features: set
     typeCache: createTypeCache(bits),
     moduleSuffix: moduleSuffix,
     p: ProcCon(tr: initFlowTracker(), flow: initFlowState(),
+               tempStart: initTable[SymId, int](),
                ownOlds: initTable[string, VarId]()),
     forBinders: initHashSet[SymId](),
     declaredRange: initTable[VarId, RangeBounds](),
