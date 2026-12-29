@@ -557,10 +557,13 @@ proc borrowMode(c: var FirContext; n: Cursor; follow = true): BorrowableCheck =
     result = IsBorrowableFromConst
   elif r.isSymbol:
     result = IsBorrowable
-    let res = tryLoadSym(r.symId)
-    if res.status == LacksNothing:
-      let local = asLocal(res.decl)
-      if local.kind in {GvarY, TvarY}:
+    # A global has a module suffix. A name without one must not be looked up:
+    # `r` can be the field `value.0` of an object constructor, and what is
+    # published as `value.0` the unfinished `let` of an untyped template.
+    if not pool.symIsLocal(r.symId):
+      let res = tryLoadSym(r.symId)
+      if res.status == LacksNothing and
+          res.decl.symKind in {GvarY, TvarY}:
         result = IsBorrowableFromGlobal
   else:
     result = NotBorrowable

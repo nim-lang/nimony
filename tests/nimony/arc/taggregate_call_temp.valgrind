@@ -11,14 +11,14 @@ abab 2
 OK
 ==210144== 
 ==210144== HEAP SUMMARY:
-==210144==     in use at exit: 196 bytes in 4 blocks
-==210144==   total heap usage: 12 allocs, 8 frees, 343 bytes allocated
+==210144==     in use at exit: 8,408 bytes in 4 blocks
+==210144==   total heap usage: 7 allocs, 3 frees, 8,504 bytes allocated
 ==210144== 
 ==210144== LEAK SUMMARY:
 ==210144==    definitely lost: 0 bytes in 0 blocks
 ==210144==    indirectly lost: 0 bytes in 0 blocks
 ==210144==      possibly lost: 0 bytes in 0 blocks
-==210144==    still reachable: 196 bytes in 4 blocks
+==210144==    still reachable: 8,408 bytes in 4 blocks
 ==210144==         suppressed: 0 bytes in 0 blocks
 ==210144== Reachable blocks (those to which a pointer was found) are not shown.
 ==210144== To see them, rerun with: --leak-check=full --show-leak-kinds=all
