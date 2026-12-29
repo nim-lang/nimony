@@ -615,7 +615,8 @@ proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
   ## Where the types `a` of the old version and `b` of the new one allow other values. Each
   ## entry of `ranges` is the way to a part of the type and what is there: the bounds of a
   ## range, `enum` and the ordinals it has, `any` for a plain integer, whether a pointer may
-  ## be `nil` or is `notnil`, or `=` and the name of a type, which has entries of its own.
+  ## be `nil` or is `notnil`, `distinct` and the name of such a type, or `=` and the name of
+  ## a type, which has entries of its own.
   ## Parts only one of them has are not looked at.
   let pair = a & " " & b & " " & $called
   if seen.hasKey(pair): return

@@ -900,6 +900,8 @@ proc tMarks() =
   check changes({"v": @[" =A"], "A": @["/n.0 =A"]}, {"v": @[" =B"], "B": @["/n.0 =B"]}) == "", "a type that leads to itself"
   check changes({"v": @[" any"]}, {"v": @[" 1..5"]}) == ":any:1..5 ", "an integer that is a range now"
   check changes({"v": @[" 1..5"]}, {"v": @[" any"]}) == "", "a range that is any integer now"
+  check changes({"v": @[" =A"], "A": @["/~ distinct A", " any"]}, {"v": @[" =B"], "B": @["/~ distinct B", " any"]}) ==
+    "/~:distinct A:distinct B ", "another distinct type"
   proc lost(was, now: string; called = false): string = lostOrdinal(MarkChange(was: was, now: now, called: called))
   check lost("enum 0 1 2", "enum 0 1") == "2", "a value less"
   check lost("enum 0 1", "enum 0 1 2") == "", "a value more"
@@ -1595,6 +1597,28 @@ proc tOtherEnum() =
   x.expect(src("v4", -1, "Three", "a1"), 3, "v3 11 ", "refused: `other.0.", "can have there: 3.")
   x.expect(src("v5", -1, "Four", "c3", "Level"), 0, "v5 11 ", "applied", "note: `level.0.", "has other bounds now")
   x.expect(src("v6", -1, "Four", "c3"), 0, "v6 11 ", "applied")
+  x.stop
+
+proc tDistinct() =
+  # The values stay when a `distinct` type becomes another one, and `reload` says so.
+  proc src(v, length: string; more = ""): string =
+    program("echo \"" & v & " \", int(way), int(road.len), int(heap.len), int(short), \" \", n",
+            "var way = " & length & "(7)\nvar road = Road(len: " & length & "(8))\n" &
+            "var heap = HeapRoad(len: " & length & "(9))\n" &
+            "var short: " & (if more.len > 0: more & " = " & more & "(6)" else: "int = 6") & "\n",
+            "type\n  Metre = distinct int\n  Foot = distinct int\n  Road = object\n    len: " & length &
+            "\n  HeapRoad = ref object\n    len: " & length & "\n")
+  let x = start("distinct", src("v1", "Metre"))
+  let (code, answer) = x.reload(src("v2", "Foot"))
+  check code == 0 and x.nextLine.startsWith("v2 7896 "), answer
+  for (name, field) in [("way.0.", ""), ("Road.0.", " in `len.0`"), ("HeapRoad.Obj.0.", " in `len.0`")]:
+    var said = false
+    for line in answer.splitLines:
+      if line.startsWith("note: `" & name) and "` is `Foot.0." in line and "` now" & field & " and was `Metre.0." in line: said = true
+    check said, name & ": " & answer
+  # a plain number that becomes one is not another unit
+  let (code2, answer2) = x.reload(src("v3", "Foot", "Metre"))
+  check code2 == 0 and "values the program already has" notin answer2, answer2
   x.stop
 
 proc tWaiting() =
@@ -2557,6 +2581,7 @@ when defined(macosx): tLookAlikes()
 tCalledTwice()
 tEnums()
 tOtherEnum()
+tDistinct()
 tWaiting()
 tLoopNeedsMore()
 tSignature()

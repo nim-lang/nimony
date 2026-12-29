@@ -121,7 +121,8 @@ the new code gets it.
   program ran when it started. For a value
   that module-level code assigns to a global, the procs that compute it count, too.
 - A range type may get other bounds, and an integer may become a range. The values the program
-  already has are not checked against them; `reload` says so.
+  already has are not checked against them; `reload` says so. It also says when a `distinct`
+  type became another one with the same base type: a length in metres does not turn into feet.
 - A proc from a `dynlib` that
   the program did not use before is bound when it is called for the first time. So is
   one whose library or whose name in it is another one now; the old library stays

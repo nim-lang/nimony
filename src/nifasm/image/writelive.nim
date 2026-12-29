@@ -207,6 +207,7 @@ proc collectRanges(n: Cursor; res: var OrderedTable[string, seq[string]]) =
     if isType: skip k                           # generic parameters
     skip k                                      # pragmas
     var marks: seq[string] = @[]
+    if k.isNode("distinct"): marks.add "/~ distinct " & name
     collectMarks k, "", marks
     if marks.len > 0: res[name] = marks
   else:
@@ -702,6 +703,11 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         if not noNil: where = placeOf(c)
         noNil = true
       elif c.now == "nil" or c.was == "nil": mayBeNil = true
+      elif c.now.startsWith("distinct "):
+        # The backend sees no difference, but metres that count as feet now are wrong.
+        if not c.called:
+          notes.add "`" & name & "` is `" & c.now.substr(9) & "` now" & placeOf(c) & " and was `" & c.was.substr(9) &
+                    "`: values the program already has stay as they are"
       elif c.now.startsWith("enum "): discard "it has them all, or is only what a proc takes"
       else: bounds = true
     if noNil:
