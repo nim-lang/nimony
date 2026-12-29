@@ -707,7 +707,7 @@ func `[]`*[T](s: seq[T]; x: HSlice[int, BackwardsIndex]): seq[T] {.inline.} =
 func splice(s: var string; first, last: int; b: string) =
   # Like the slice `[]`, an out-of-range bound is clamped: `a .. e - 1` is the replaced range.
   let a = min(max(first, 0), s.len)
-  let e = max(min(last + 1, s.len), a)
+  let e = if last < a or s.len == 0: a else: max(min(last, s.len - 1) + 1, a)
   var r = substr(s, 0, a - 1)
   r.add b
   r.add substr(s, e, s.len - 1)
@@ -724,7 +724,7 @@ func `[]=`*(s: var string; x: HSlice[int, BackwardsIndex]; b: string) {.inline.}
 
 func splice[T](s: var seq[T]; first, last: int; b: openArray[T]) =
   let a = min(max(first, 0), s.len)
-  let e = max(min(last + 1, s.len), a)
+  let e = if last < a or s.len == 0: a else: max(min(last, s.len - 1) + 1, a)
   var r = s[0 ..< a]
   var i = 0
   while i < b.len:
