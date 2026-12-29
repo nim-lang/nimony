@@ -1,5 +1,5 @@
 {.feature: "lenientnils".}
-import std/[assertions, files, os, paths, streams, syncio]
+import std/[assertions, files, hashes, os, paths, streams, syncio]
 
 type
   StringBox = ref object
@@ -13,6 +13,8 @@ type
     ptrMatched: bool
     captured: string
     mutateTarget: nil StringBox
+    readReturn: int
+    raiseOnRead: bool
   ProbeStream = ref ProbeStreamObj
 
 proc probeWriteData(s: Stream; buffer: pointer; bufLen: int)
@@ -165,6 +167,152 @@ proc testSelfWriteAndMutationSafety() {.raises.} =
   assert holder.val == "overwritten"
   assert psMut.captured == expected
 
+proc probeReadData(s: Stream; buffer: pointer; bufLen: int): int
+    {.nimcall, raises, tags: [ReadIOEffect].} =
+  var ps = ProbeStream(s)
+  inc ps.calls
+  if ps.raiseOnRead:
+    if bufLen > 0:
+      cast[ptr UncheckedArray[char]](buffer)[0] = 'X'
+    raise IOError
+  let n = if ps.readReturn < 0: 0
+          elif ps.readReturn > bufLen: bufLen
+          else: ps.readReturn
+  if n > 0:
+    let p = cast[ptr UncheckedArray[char]](buffer)
+    for i in 0 ..< n:
+      p[i] = char(ord('a') + (i mod 26))
+  result = ps.readReturn
+
+proc checkStrEq(got, expected: string) =
+  assert got.len == expected.len
+  assert got == expected
+  assert cmp(got, expected) == 0
+  assert hash(got) == hash(expected)
+
+proc testReadAndPeekStr() {.raises.} =
+  # Cover all SSO / long tiers, both plain and with embedded NULs.
+  let sizes = [0, 1, 6, 7, 8, 13, 14, 15, 20, 64, 4096]
+  for withNuls in [false, true]:
+    for sz in sizes:
+      let expected = makePattern(sz, withNuls = withNuls)
+      let ss = newStringStream(expected)
+      let peeked = ss.peekStr(sz)
+      checkStrEq(peeked, expected)
+      assert ss.getPosition() == 0
+      let got = ss.readStr(sz)
+      checkStrEq(got, expected)
+      assert ss.getPosition() == sz
+
+      # Also test var-string overloads starting from empty string.
+      ss.setPosition(0)
+      var pbuf = ""
+      ss.peekStr(sz, pbuf)
+      checkStrEq(pbuf, expected)
+      var rbuf = ""
+      ss.readStr(sz, rbuf)
+      checkStrEq(rbuf, expected)
+
+  # Reusing an existing long var string with a different 7-byte prefix (same
+  # length, full read — previously left the inline prefix stale).
+  var reused = "AAAAAAA_old_long_string_payload"
+  let expectedNew = "BBBBBBB_new_long_string_payload"
+  let ss2 = newStringStream(expectedNew)
+  ss2.peekStr(reused.len, reused)
+  checkStrEq(reused, expectedNew)
+  reused = "CCCCCCC_old_long_string_payload"
+  ss2.readStr(reused.len, reused)
+  checkStrEq(reused, expectedNew)
+
+  # COW detachment: reusing a static or shared heap string must not mutate
+  # the original owner.
+  let sharedOrig = makePattern(32)
+  var sharedDst = sharedOrig
+  let replacement = makePattern(32, withNuls = true)
+  let ssCow = newStringStream(replacement)
+  ssCow.readStr(32, sharedDst)
+  checkStrEq(sharedDst, replacement)
+  checkStrEq(sharedOrig, makePattern(32))
+
+  # Reusing one buffer across shrinking/growing tiers and preallocated cap.
+  var buf = newStringOfCap(64)
+  for sz in [3, 7, 10, 14, 15, 32, 5, 0, 20]:
+    let exp = makePattern(sz)
+    let st = newStringStream(exp)
+    st.peekStr(sz, buf)
+    checkStrEq(buf, exp)
+    st.readStr(sz, buf)
+    checkStrEq(buf, exp)
+
+  # Short reads near EOF across inline and heap tiers (verifies SWAR pad &
+  # prefix sync without over-reading).
+  for avail in [0, 3, 7, 10, 15]:
+    let exp = makePattern(avail)
+    let st = newStringStream(exp)
+    checkStrEq(st.peekStr(32), exp)
+    checkStrEq(st.readStr(32), exp)
+    st.setPosition(0)
+    var shortBuf = "ZZZZZZZ_stale_prefix_data"
+    st.readStr(32, shortBuf)
+    checkStrEq(shortBuf, exp)
+    if avail <= 10:
+      st.setPosition(0)
+      var inlineBuf = "0123456789"
+      st.readStr(10, inlineBuf)
+      checkStrEq(inlineBuf, exp)
+
+  # length <= 0 must clear `str` and skip readDataImpl / peekDataImpl.
+  var psZero = ProbeStream(readDataImpl: probeReadData, peekDataImpl: probeReadData)
+  assert psZero.readStr(0) == ""
+  assert psZero.readStr(-5) == ""
+  assert psZero.peekStr(0) == ""
+  assert psZero.peekStr(-5) == ""
+  var nonEmpty = "0123456789abcdefghij"
+  psZero.readStr(0, nonEmpty)
+  checkStrEq(nonEmpty, "")
+  nonEmpty = "0123456789abcdefghij"
+  psZero.peekStr(-3, nonEmpty)
+  checkStrEq(nonEmpty, "")
+  assert psZero.calls == 0
+
+  # Out-of-range return values from custom readDataImpl / peekDataImpl are clamped.
+  var psNeg = ProbeStream(readDataImpl: probeReadData, peekDataImpl: probeReadData,
+                          readReturn: -10)
+  var clamped = "initial_long_string_value"
+  psNeg.readStr(20, clamped)
+  checkStrEq(clamped, "")
+  clamped = "initial_long_string_value"
+  psNeg.peekStr(20, clamped)
+  checkStrEq(clamped, "")
+  var psOver = ProbeStream(readDataImpl: probeReadData, peekDataImpl: probeReadData,
+                           readReturn: 50)
+  psOver.readStr(20, clamped)
+  checkStrEq(clamped, makePattern(20))
+  clamped = "initial_long_string_value"
+  psOver.peekStr(20, clamped)
+  checkStrEq(clamped, makePattern(20))
+
+  # Exception inside readDataImpl / peekDataImpl leaves `var str` empty and valid.
+  var psErr = ProbeStream(readDataImpl: probeReadData, peekDataImpl: probeReadData,
+                          raiseOnRead: true)
+  var errBuf = "AAAAAAA_before_io_error"
+  var caught = false
+  try:
+    psErr.readStr(32, errBuf)
+  except ErrorCode as e:
+    caught = (e == IOError)
+  assert caught
+  checkStrEq(errBuf, "")
+
+  errBuf = "BBBBBBB_before_peek_error"
+  caught = false
+  try:
+    psErr.peekStr(32, errBuf)
+  except ErrorCode as e:
+    caught = (e == IOError)
+  assert caught
+  checkStrEq(errBuf, "")
+
 proc testFileStreamRoundTrip() {.raises.} =
   let tmpPath = getTempDir() / "nimony_tstreams_roundtrip.bin"
   let fsOut = openFileStream(tmpPath, fmWrite)
@@ -181,16 +329,24 @@ proc testFileStreamRoundTrip() {.raises.} =
   let fsIn = openFileStream(tmpPath, fmRead)
   let got = fsIn.readAll()
   fsIn.close()
-  discard tryRemoveFile(path(tmpPath))
 
   let expected = part1 & part2 & "\n" & part3
-  assert got.len == expected.len
-  assert got == expected
+  checkStrEq(got, expected)
+
+  let fsIn2 = openFileStream(tmpPath, fmRead)
+  checkStrEq(fsIn2.peekStr(part1.len), part1)
+  checkStrEq(fsIn2.readStr(part1.len), part1)
+  let rest = part2 & "\n" & part3
+  checkStrEq(fsIn2.peekStr(rest.len), rest)
+  checkStrEq(fsIn2.readStr(rest.len + 64), rest)
+  fsIn2.close()
+  discard tryRemoveFile(path(tmpPath))
 
 proc main() {.raises.} =
   testTiersAndEmbeddedNuls()
   testBorrowAndZeroAlloc()
   testSelfWriteAndMutationSafety()
+  testReadAndPeekStr()
   testFileStreamRoundTrip()
   echo "streams: OK"
 
