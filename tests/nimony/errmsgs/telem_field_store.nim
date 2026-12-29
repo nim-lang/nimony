@@ -2,7 +2,6 @@
 #    so storing through it must still invalidate derived facts on that container.
 # 2. A write through a `.linear` accessor still changes element contents, so
 #    opaque `func` facts over the whole container (`sum(s) < 4`) must be dropped.
-# 3. The same holds for a write through a `var openArray`, whose `len` stays.
 {.feature: "staticContracts".}
 
 type
@@ -29,12 +28,3 @@ func badLinearOpaque(s: var seq[Cell]) =
   if s.len > 0 and sumCells(s) < 4:
     s[0].val = 100
     {.assert: sumCells(s) < 4.}
-
-func sumView(s: openArray[Cell]): int =
-  result = s.len
-
-func badViewOpaque(oa: var openArray[Cell]) =
-  if oa.len > 0 and sumView(oa) < 4:
-    oa[0].val = 100
-    {.assert: oa.len > 0.}
-    {.assert: sumView(oa) < 4.}

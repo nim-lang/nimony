@@ -2176,6 +2176,11 @@ proc hasLinearPragma(pragmas: Cursor): bool =
         result = s.isSymbol and pool.syms[s.symId] == LinearName
       skip p
 
+func isOpaqueCall(c: FirContext; i: int): bool {.inline.} =
+  ## Is derived location `i` a `func` call over (a part of) its root, like
+  ## `sum(s)`? Then it reads the elements, too.
+  c.derivedKeys[i].len > 0 and c.derivedKeys[i][0] == 'c'
+
 proc invalidateLinearElements(c: var FirContext; root: SymId) =
   ## A write through a `system.linear` accessor (`s[i].a = v` or `s[i] = v`):
   ## element contents changed, so opaque `func` calls over `root` (such as
@@ -2183,9 +2188,76 @@ proc invalidateLinearElements(c: var FirContext; root: SymId) =
   ## stay intact.
   if root == NoSymId: return
   for i in 0 ..< c.derivedRoots.len:
-    if c.derivedRoots[i] == root and c.derivedKeys[i].len > 0 and
-        c.derivedKeys[i][0] == 'c':
+    if c.derivedRoots[i] == root and isOpaqueCall(c, i):
       projectOut(c.facts, VarId(FirstDerivedVarId - i))
+
+type
+  Container = object
+    ## A variable that a written location is part of, found through a temp or a
+    ## call: `s` for `` `x.1.val `` with `` `x.1 = s[i] ``.
+    sym: SymId
+    elementsOnly: bool ## only an element is written: `s.len` stays
+
+proc containersOf(c: var FirContext; loc: Cursor): seq[Container] =
+  ## The variables a write to `loc` reaches beyond the one it names. A write
+  ## to an inline temp is attributed to the temp (`writtenRoot`), but the temp
+  ## stands for a part of another variable. Reads `aliasInits`, so that it
+  ## serves the loop pre-scan too. Ends at a `ptr` or `ref`: a write behind one
+  ## is a barrier.
+  result = @[]
+  var n = loc
+  var through = false
+  var elementsOnly = false
+  var guard = 0
+  while guard < 64:
+    inc guard
+    if n.isSymbol:
+      let s = n.symId
+      if through: result.add Container(sym: s, elementsOnly: elementsOnly)
+      if s notin c.p.aliasInits: break
+      n = c.p.aliasInits.getOrQuit(s)
+      through = true
+    elif not n.isTagLit:
+      break
+    elif n.exprKind in {DotX, TupatX, ArratX, AtX, HaddrX, HderefX}:
+      n = n.childCursor
+    elif n.exprKind in ConvKinds:
+      n = n.childCursor
+      skip n # type
+    elif n.exprKind == BaseobjX:
+      n = n.childCursor
+      skip n # type
+      skip n # intlit
+    elif n.exprKind in CallKinds:
+      n = n.childCursor
+      var tt = default(Cursor)
+      let params = routineParams(c.typeCache, n, tt)
+      if cursorIsNil(params): break
+      var sig = params
+      skip sig # params
+      let isView = isMutOpenArray(sig)
+      # a result by value is a fresh one, part of nothing
+      if not isView and sig.typeKind notin {MutT, OutT}: break
+      skip sig # return type
+      # Only the innermost call counts: whatever is written inside of `s[i]`,
+      # it is an element of `s`.
+      elementsOnly = isView or hasLinearPragma(sig)
+      var formal = params.childCursor
+      if not formal.hasMore: break
+      if takeLocal(formal, SkipFinalParRi).typ.typeKind in {PtrT, RefT, PointerT}: break
+      skip n # the callee
+      if not n.hasMore: break
+      through = true
+    else:
+      break
+
+proc invalidateContainers(c: var FirContext; written: Cursor) =
+  for x in containersOf(c, written):
+    if x.elementsOnly:
+      invalidateLinearElements(c, x.sym)
+    else:
+      invalidateFactsAbout(c.facts, getVarId(c, x.sym))
+      invalidateDerivedFrom(c, x.sym)
 
 proc varResultRoot(c: var FirContext; dest: Cursor; isLinear: var bool): SymId =
   ## `data[i].key = v`: a path over the `var T` a call returns. By the language
@@ -4889,6 +4961,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   var mutatedRoots: seq[SymId] = @[]
   var viewRoots: seq[SymId] = @[]
   var linearRoots: seq[SymId] = @[]
+  var mutatedArgs: seq[Cursor] = @[]
   var mutatesUnknown = false
   var heldTemps: seq[SymId] = @[] # `lent` temps an earlier argument passes on
   while n.hasMore:
@@ -4936,6 +5009,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
       if isMut: written.add n.childCursor
       else: written.add n
     if pk in {MutT, OutT} or isMutOpenArray(param.typ):
+      mutatedArgs.add n
       let root = writtenRoot(c, n)
       let argSym = extractSymId(n)
       if argSym != NoSymId:
@@ -5079,6 +5153,7 @@ proc analyseCallArgs(c: var FirContext; n: var Cursor; call: var CallContext;
   for root in viewRoots: call.views.add root
   for root in linearRoots:
     invalidateLinearElements(c, root)
+  for arg in mutatedArgs: invalidateContainers(c, arg)
   # A routine without a result states its postcondition about its `var`
   # parameters alone, and nothing binds the call to a location for
   # `assumeEnsures` to read it at: it is taken here, after the mutations it
@@ -5433,6 +5508,7 @@ proc invalidateStoreTo(c: var FirContext; n: Cursor) =
       invalidateStoreTo(c, e)
       skip e
     return
+  invalidateContainers(c, n)
   let destRoot = writtenRoot(c, n)
   var viaLinear = false
   let viaResult = varResultRoot(c, n, viaLinear)
@@ -5931,6 +6007,16 @@ proc stepOfValue(c: var FirContext; w: LoopWrites; destLoc: VarId;
     mayWrap = true
   result = directionOf(v.exprKind == SubX, k)
 
+proc noteContainers(c: var FirContext; w: var LoopWrites; written: Cursor) =
+  ## `invalidateContainers` for the pre-scan.
+  for x in containersOf(c, written):
+    if not x.elementsOnly: noteWrite(w, getVarId(c, x.sym), ivUnknown)
+    for i in 0 ..< c.derivedRoots.len:
+      let v = VarId(FirstDerivedVarId - i)
+      if c.derivedRoots[i] == x.sym and v notin w.preserved and
+          (not x.elementsOnly or isOpaqueCall(c, i)):
+        noteWrite(w, v, ivUnknown)
+
 proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Cursor) {.nimcall.} =
   if dest.exprKind == TupconstrX:
     # `(x, y) = v`: each element gets a value nothing here follows
@@ -5940,19 +6026,12 @@ proc noteWriteTo(c: var FirContext; w: var LoopWrites; dest: Cursor; value: Curs
       noteWriteTo(c, w, e, default(Cursor))
       skip e
     return
+  noteContainers(c, w, dest)
   let root = writtenRoot(c, dest)
   if root == NoSymId:
     var viaLinear = false
-    let viaResult = varResultRoot(c, dest, viaLinear)
-    if viaLinear:
-      if viaResult != NoSymId:
-        for i in 0 ..< c.derivedRoots.len:
-          let v = VarId(FirstDerivedVarId - i)
-          if c.derivedRoots[i] == viaResult and v notin w.preserved and
-              c.derivedKeys[i].len > 0 and c.derivedKeys[i][0] == 'c':
-            noteWrite(w, v, ivUnknown)
-    elif not isElementWrite(dest):
-      w.opaque = true
+    discard varResultRoot(c, dest, viaLinear)
+    if not viaLinear and not isElementWrite(dest): w.opaque = true
     return
   let loc = plainLocationVarId(c, dest)
   for v in staleAfter(c, dest, root):
@@ -6099,6 +6178,9 @@ proc scanLoopWrites(c: var FirContext; n: var Cursor; w: var LoopWrites) =
             (info.typ.typeKind in {MutT, OutT} or isMutOpenArray(info.typ)):
           noteWrite(w, getVarId(c, sym), ivUnknown)
           noteDerivedOf(c, w, sym, InvalidVarId)
+      # `bump(s[i])`: the element is handed on as the temp or the call that
+      # holds its address
+      if writes and (sym != NoSymId or r.exprKind in CallKinds): noteContainers(c, w, r)
       if isIter and r.exprKind == HaddrX:
         # no `(unknown …)` follows the call of a `for`
         noteWriteTo(c, w, r.childCursor, default(Cursor))
