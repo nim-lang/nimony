@@ -640,6 +640,7 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     var note = "global variable `" & m.name & "` has a new layout and keeps its value"
     for i, f in m.added:
       note.add (if i == 0: "; new: " else: ", ") & "`" & shown(f) & "`"
+    if m.unset and m.added.len > 0: note.add ", zeroed even if the type has a default value"
     notes.add note
   patch.addInts "dataend", [int(old.bssVaddr) + old.dataNext]
   for name in changed:

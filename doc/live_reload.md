@@ -38,7 +38,8 @@ also turns address randomization off for the program.
 A global keeps its value when its object type, or the type of an object inside of it,
 gets new fields or another order of fields. It gets a new place that starts with the
 initial value the source gives it; then the fields it had are copied there by name.
-A new field is therefore zeroed, unless the initial value is a constant. If zero is no
+A new field is therefore zeroed, unless the initial value is a constant; `reload` says so. That
+the type has a default value for the field makes no difference. If zero is no
 value of its type (see below) and there is no constant, it is refused. A field that is gone or has another type is refused, and
 so is another type for the elements of an array.
 The fields in the branches of a `case` share their place, and the record does not say which of

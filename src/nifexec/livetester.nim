@@ -664,6 +664,23 @@ proc tBranches() =
   x.expect(src("v6", "weight: float\nprice: int", "width: int", "side: int\nheight: int\ndepth: int"), 0, "v6 7 9 ", "new: `depth.0`")
   x.stop
 
+proc tDefaultValue() =
+  # The default value of a new field is only there if the initial value of the variable is a
+  # constant. If not, the answer says that the field is zero.
+  proc src(v, more, show: string): string =
+    program("echo \"" & v & " \", made.a, \" \", fixed.a, " & show & "\" \", n",
+            "proc make(): int {.noinline.} = 3\nvar made = Pair(a: make())\nvar fixed = Pair(a: 4)\n",
+            "type Pair = object\n  a: int\n" & more)
+  let x = start("defaultvalue", src("v1", "", ""))
+  let (code, answer) = x.reload(src("v2", "  b: int = 10\n", "\" \", made.b, \" \", fixed.b, "))
+  check code == 0 and x.nextLine.startsWith("v2 3 4 0 10 "), answer
+  for line in answer.splitLines:
+    if "`made.0." in line and "new layout" in line:
+      check line.endsWith("new: `b.0`, zeroed even if the type has a default value"), line
+    elif "`fixed.0." in line and "new layout" in line: check line.endsWith("new: `b.0`"), line
+  check answer.count("has a new layout") == 2, answer
+  x.stop
+
 proc tLayoutSeen() =
   # The layout can only change where nobody sees the old one.
   proc src(v, fields, decl, body: string; main = "step()"; tail = ""): string =
@@ -2505,6 +2522,7 @@ tChangedTypes()
 tAliases()
 tLayout()
 tBranches()
+tDefaultValue()
 tLayoutSeen()
 tLayoutThreads()
 tParts()
