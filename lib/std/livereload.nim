@@ -9,6 +9,11 @@ var nimReloadState: int
   ## nifexec finds it by this name and writes to it: 1 while a new version waits for the
   ## program, 0 when it can go on. The program answers with 2.
 
+proc hotCodeReloadPending*(): bool =
+  ## Whether a new version waits for `maybeHotCodeReload`, to do something only then,
+  ## such as closing what the new code is to open again.
+  atomicLoadN(addr nimReloadState, ATOMIC_ACQUIRE) != 0
+
 proc maybeHotCodeReload*() =
   ## Call this where a new version can take over, such as at the end of a frame of a game.
   ## If nifexec has one, it replaces the code before this proc returns. If not, or without

@@ -2514,6 +2514,21 @@ proc hold(p: float64) {.noinline.} =
   x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "holds a pointer to `state.0.")
   x.stop
 
+proc tPending() =
+  # `hotCodeReloadPending` is true once for every new version, and what follows the
+  # call is new.
+  proc src(v: string): string =
+    program("echo \"" & v & " \", left, \" \", entered, \" \", n",
+            "var left = 0\nvar entered = \"-\"\nproc enter() {.noinline.} =\n  {.cast(assumeSync).}: entered = \"" &
+            v & "\"\n",
+            main = "step()\nif hotCodeReloadPending():\n  {.cast(assumeSync).}: left += 1\n" &
+                   "  maybeHotCodeReload()\n  enter()").
+      replace("import std / [syncio, os]", "import std / [syncio, os, livereload]")
+  let x = start("pending", src("v1"))
+  x.expect(src("v2"), 0, "v2 1 v2 ", "applied")
+  x.expect(src("v3"), 0, "v3 2 v3 ", "applied")
+  x.stop
+
 proc tAtCall() =
   # `state` is in use all the time, except where the program calls `maybeHotCodeReload`.
   proc src(v, fields: string; call = "maybeHotCodeReload()"): string =
@@ -2615,6 +2630,7 @@ tUnreadable()
 tSelfPointer()
 tInVectorRegister()
 tAtCall()
+tPending()
 tDeadStack()
 when defined(linux): tDeadReturns()
 tProcValue()

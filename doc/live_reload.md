@@ -72,6 +72,18 @@ and `reload` says so. What is described above still applies: the caller must not
 such a value across the call, and other threads are stopped wherever they are, unless they
 wait in a call of their own.
 
+To do something only when there is a new version, such as closing what the new code is to
+open again, ask first:
+
+    if hotCodeReloadPending():
+      close()
+      maybeHotCodeReload()
+      open()
+
+`hotCodeReloadPending` is true while a new version waits for the program, and `open` is then
+the new one. Both can run although the reload is refused after the call, and neither runs if
+the program does not ask within the two seconds: the program has to stay right either way.
+
 Every word is taken for an address, so a number that looks like one can cause a
 refusal without need. So can what a call that is over left on the stack, with one
 exception: on Linux `nifasm` also records how large the frame of every proc is, and
