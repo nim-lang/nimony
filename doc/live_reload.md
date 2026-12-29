@@ -93,7 +93,8 @@ value. This is refused if zero is no value of the type:
 
 These are the types nimony wants an initial value for when a global has none. `reload` names the
 field or the variable. Make it a `nil ref`, or give a new global, or the global that has the new
-field, a constant initial value: that one is there. A default value of the field does not count.
+field, a constant initial value: that one is there. A default value of the field does not count, and neither do the values
+of an array.
 An element of a tuple that is a `nil` closure is refused, too: after the lowering it cannot be told
 from one that is not `nil`.
 
@@ -164,4 +165,7 @@ the new code gets it.
   numbered, too. A reload that would give one the value of another is refused: put a new
   one behind the others, or give it a name of its own. The latter is the only way if one
   proc has several of them, in blocks.
-- Superseded code stays in memory, as closures and waiting calls may refer to it.
+- Superseded code stays in memory, as closures and waiting calls may refer to it. Every
+  reload takes room for all the code of the program: there is 1 GB for this on Linux and
+  640 MB on macOS, and 256 MB for globals that are new or moved. When it is used up the
+  reload is refused, and the program must be restarted.
