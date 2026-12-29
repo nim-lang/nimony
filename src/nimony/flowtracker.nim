@@ -276,6 +276,12 @@ func inclInits*(fs: var FlowState; snap: FlowSnap) =
   ## Add `snap`'s inits to `fs` (journaled).
   for s in snap.inits: fs.inits.incl s
 
+func notHeld*(fs: FlowState; bs: seq[BorrowInfo]): seq[BorrowInfo] =
+  ## Those of `bs` that are not among the borrows of `fs`.
+  result = @[]
+  for b in bs:
+    if fs.borrows.s.find(b) < 0: result.add b
+
 func inclBorrows*(fs: var FlowState; bs: seq[BorrowInfo]) =
   ## Add `bs` to the borrows that may be active (journaled): the may-join of
   ## the current state with a state that reaches the same point.
@@ -501,9 +507,8 @@ proc mergeBranches*(tr: var FlowTracker; fs: var FlowState; b: Branch) =
     tr.live = elseLive   # `fs` already holds the else-branch state
 
 func backEdgeBorrows*(tr: FlowTracker): seq[BorrowInfo] =
-  ## The borrows that reach the loop's back-edge. The body is analyzed once,
-  ## from the pre-loop state, but a loop may stop after any iteration: what
-  ## the body leaves borrowed is also borrowed after the loop.
+  ## The borrows that reach the loop's back-edge: they are held at the head of
+  ## the next iteration, and so wherever the loop is left from there.
   let key = ExitKey[SymId](kind: ekContinue)
   if key in tr.exits: result = getOrDefault(tr.exits, key).borrows
   else: result = @[]
