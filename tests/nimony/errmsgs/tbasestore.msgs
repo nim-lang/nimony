@@ -1,2 +1,2 @@
-tests/nimony/errmsgs/tbasestore.nim(13, 19) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
-tests/nimony/errmsgs/tbasestore.nim(17, 22) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tbasestore.nim(13, 9) Error: the right-hand side may mutate 's', which the destination's address was taken from; assign the right-hand side to a temporary first [pass --verbose for the Final IR]
+tests/nimony/errmsgs/tbasestore.nim(17, 12) Error: the right-hand side may mutate 's', which the destination's address was taken from; assign the right-hand side to a temporary first [pass --verbose for the Final IR]

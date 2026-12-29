@@ -38,19 +38,19 @@ proc view =
 proc viewImplicit =
   var s = @["a", "b"]
   showV(s, clear(s))
-proc store =
+proc element =
   var s = @["a", "b"]
-  show(s[0], (s = @[]; 1))
+  show(s[0], clearS(s[0]))
+proc deeper =
+  var s = @[1, 2]
+  showI(s[0] + 1, clearI(s))
+  showI(s[0], max(s[1], clearI(s)))
 proc `[]`(o: var Owner; i: int): var string = o.items[i]
 proc userIndex =
   var o = Owner(items: @["a"])
   show(o[0], clear(o.items))
 
 proc showP(x: ptr string; n: int) = discard
-
-proc assignDest =
-  var os = @[Owner(items: @["a"])]
-  os[0].n = (os = @[]; 1)
 
 proc fine(p: var seq[string]) =
   var s = @["a", "b"]
@@ -66,10 +66,10 @@ proc fine(p: var seq[string]) =
   swap(p[0], p[1])
   p[0].add p[1]
   swapped(clear(p), p[0])
-  # The borrowed element is written, but stays where it is.
-  show(s[0], clearS(s[0]))
+  # `s[0]` is read by `len` before `clear` runs
+  showI(len(s[0]), clear(s))
   var os = @[Owner(items: @["a"])]
   os[0].n = clear(os[0].items)
   showP(addr s[0], clear(s)) # `addr` is unchecked
 
-direct(); plain(); field(); nested(); view(); viewImplicit(); store(); userIndex(); assignDest()
+direct(); plain(); field(); nested(); view(); viewImplicit(); element(); deeper(); userIndex()
