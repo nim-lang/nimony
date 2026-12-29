@@ -25,9 +25,8 @@ import induction_variables                     # runInductionVariables (live pas
 import cse                                     # runCSE + collectFunctionSummaries
 import scalarizer                              # runScalarize (object → field scalars / SROA)
 import copyprop                                # runCopyProp (copy prop + dead-store elim)
-import unswitch                                # runUnswitch (loop unswitching)
 import imi_bridge                             # runImiOn/parseModule (inter-module inliner)
-import vectorizer                             # runVectorizer (map loops -> (instr ...))
+import vectorizer                             # runLoopOpts (vectorization + unswitching)
 export VecMode                                # the driver flag's type, for shoggoth.nim
 import vmrewriter                              # the DFA rewrite engine (arith.rewrite.nif)
 import tailcalls                              # runTailCalls (the tail-call encoding)
@@ -114,23 +113,23 @@ const
 type
   CleanupStage = enum
     ## The cleanup pipeline's stages, in round order.
-    stRewrite, stCtorProj, stScalarize, stCopyProp, stUnswitch, stRefold, stCse
+    stRewrite, stCtorProj, stScalarize, stCopyProp, stRefold, stCse
 
   Fixpoint = object
     ## State of one body's cleanup fixpoint.
     clean: set[CleanupStage]
       ## Stages whose last run is still current: nothing changed the body since.
     changed: bool             ## the current round changed the body
-    sroa, us, iv, cse: int
+    sroa, iv, cse: int
       ## The temp counters of the passes that mint locals. A pass that runs
       ## again in a later round continues its own numbering, so it never
       ## declares a name an earlier round already declared.
 
 const
-  IdempotentStages = {stRewrite, stCtorProj, stUnswitch, stRefold, stCse}
+  IdempotentStages = {stRewrite, stCtorProj, stRefold, stCse}
     ## Stages whose run on their own output is a no-op, so they are skipped
-    ## when nothing changed the body since. The rewriter and unswitching are
-    ## fixpoints themselves. Copy propagation and scalarization are the
+    ## when nothing changed the body since. The rewriter is a
+    ## fixpoint itself. Copy propagation and scalarization are the
     ## exceptions: one copy-propagation run deletes only the last link of a
     ## dead-store chain (`x = bytes and 255` over `bytes = b.bytes`), and one
     ## scalarization run splits one aggregate layer, leaving a field that is
@@ -153,9 +152,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
                       params: Cursor; eng: Engine) =
   ## One round of the cleanup pipeline. Each pass leaves work for the next:
   ## the rewriter's `deref_addr` folds un-poison locals for SROA, SROA's scalar
-  ## copies are what copy propagation deletes, copy propagation makes the
-  ## conditions unswitching compares structurally identical, the unswitched
-  ## copies hand CSE and the rewriter known conditions, and CSE's temps are
+  ## copies are what copy propagation deletes, and CSE's temps are
   ## bindings copy propagation can see through on the next round.
   f.changed = false
   let rw = eng != nil and passOn("rewrite")
@@ -163,8 +160,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
   stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf, m)
   stage(f, stScalarize, passOn("scalarize")): runScalarize(buf, m, f.sroa)
   stage(f, stCopyProp, passOn("copyprop")): runCopyProp(buf, params, summaries, m)
-  stage(f, stUnswitch, passOn("unswitch")): runUnswitch(buf, f.us) > 0
-  # Copy propagation and unswitching substitute values into expressions;
+  # Copy propagation substitutes values into expressions;
   # `(add T x 0)` and `(lt 14 14)` that only now became foldable fold here,
   # before CSE keys on them.
   stage(f, stRefold, rw): runRewritesFix(eng, buf) > 0
@@ -198,27 +194,28 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # anything else looks at the body. Removing those `addr` nodes un-poisons the
   # locals for every later pass (SROA and copyprop treat address-taken locals as
   # untouchable) and for both backends' register allocation.
-  # The vectorizer runs first, on the inliner's output: there an element access
+  # The loops come first, on the inliner's output: there an element access
   # is still a pointer temp bound once per iteration, `(asgn p (haddr (pat a i)))`
-  # read as `(deref p)`, which is the shape it matches and which copy
+  # read as `(deref p)`, which is the shape the vectorizer matches and which copy
   # propagation folds away. Its `(instr ...)` rows are final (selection-final by
   # the tag's contract), and the cleanup below optimizes the scalar remainder
-  # loop it leaves behind like any other loop.
+  # loop it leaves behind like any other loop. Vectorization and unswitching are
+  # one pass because each decides what the other can do, see `runLoopOpts`.
   # It types the element width of a store such as `dst[i] = v` through
-  # typenav, so it runs only with a type context, like `memidioms`.
-  if m != nil and target.vecMode != vecOff and passOn("vectorize"):
-    # The inliner's by-address residue is folded first. A `var seq` read
-    # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
-    # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
-    # base the matcher takes for invariant, and two spellings of one base fail
-    # the vectorizer's "same access" test, so its runtime disjointness guard
-    # would compare `c` against itself and never pass.
-    if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
-    if runVectorizer(buf, "vec." & suffix, m[],
-                     twoAddress = target.vecMode == vecSse,
-                     wide = target.vecMode == vecAvx2):
-      inc st.vectorized
+  # typenav, so it vectorizes only with a type context, like `memidioms`.
+  var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
+                       vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
+  # The inliner's by-address residue is folded first. A `var seq` read
+  # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
+  # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
+  # base the matcher takes for invariant, and two spellings of one base fail
+  # the vectorizer's "same access" test, so its runtime disjointness guard
+  # would compare `c` against itself and never pass.
+  let rw = eng != nil and passOn("rewrite")
+  if rw: discard runRewritesFix(eng, buf)
   var f = Fixpoint()
+  if not runLoopOpts(buf, m, loops) and rw: f.clean.incl stRewrite
+  if loops.vectorized: inc st.vectorized
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
   # Strength reduction is a lowering, not a cleanup: it is not idempotent (a
   # second run reduces its own pointer IVs again), so it runs exactly once, on
