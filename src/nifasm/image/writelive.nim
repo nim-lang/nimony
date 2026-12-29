@@ -127,9 +127,20 @@ proc nilMark(n: Cursor): string =
 proc collectMarks(n: Cursor; path: string; res: var seq[string]) =
   ## The entries of `LiveState.ranges` for the type `n`.
   if n.kind == Symbol: res.add path & " =" & liveName(symName(n))
-  if n.kind != TagLit or n.isNode("enum") or n.isNode("onum") or n.isNode("anum"): return
+  if n.kind != TagLit: return
   var k = n
-  if n.isNode("rangetype"):
+  if n.isNode("enum") or n.isNode("onum") or n.isNode("anum"):
+    var ordinals = "enum"
+    k.into:
+      while k.hasMore:
+        if k.isNode("efld"):
+          var f = k.childCursor
+          for _ in 0 ..< 4: skip f              # name, export marker, pragmas, type
+          ordinals.add " " & boundText(f.childCursor)
+        skip k
+    res.add path & " " & ordinals
+  elif n.isNode("i") or n.isNode("u"): res.add path & " any"
+  elif n.isNode("rangetype"):
     k.into:
       skip k                                    # the base type
       var bounds: seq[string] = @[]
@@ -532,6 +543,12 @@ proc compareClasses(old, new: LiveState; problems: var seq[string]) =
         problems.add "class `" & class & "` has other methods now: " & parts.join(", ") &
                      ". An object keeps the methods it was made with"
 
+proc placeOf(c: MarkChange): string =
+  ## The fields that lead to it.
+  result = ""
+  for part in c.where.split('/'):
+    if part.find('.') > 0: result.add " in `" & part & "`"
+
 proc passiveOf(name: string): string =
   if isCoroState(name): coroOf(name) else: ""
 
@@ -669,15 +686,22 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
     var seen = initOrderedTable[string, bool]()
     var changes: seq[MarkChange] = @[]
     compareMarks old.ranges, new.ranges, name, name, seen, changes
-    var bounds, mayBeNil, noNil = false
+    var bounds, mayBeNil, noNil, noEnum = false
     var where = ""
     for c in changes:
-      if c.now == "notnil" and not c.called:
-        if not noNil:
-          for part in c.where.split('/'):
-            if part.find('.') > 0: where.add " in `" & part & "`"
+      let lost = lostOrdinal(c)
+      if lost.len > 0:
+        # An enum that lost a value itself is dealt with above.
+        if not noEnum and not new.enums.hasKey(name):
+          problems.add "`" & name & "` has another enum type now" & placeOf(c) &
+                       ", without a value the program can have there: " & lost &
+                       ". Keep the type, or use another name"
+        noEnum = true
+      elif c.now == "notnil" and not c.called:
+        if not noNil: where = placeOf(c)
         noNil = true
       elif c.now == "nil" or c.was == "nil": mayBeNil = true
+      elif c.now.startsWith("enum "): discard "it has them all, or is only what a proc takes"
       else: bounds = true
     if noNil:
       problems.add "`" & name & "` may not be nil any more" & where &

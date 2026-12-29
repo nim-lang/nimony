@@ -881,6 +881,14 @@ proc tMarks() =
   check changes({"v": @["/(0 =A", "/a.0 =A"], "A": @[" nil"]}, {"v": @["/(0 =B", "/a.0 =B"], "B": @[" notnil"]}) ==
     "/(0:nil:notnil:called /a.0:nil:notnil ", "what a proc takes, and the same in a field"
   check changes({"v": @[" =A"], "A": @["/n.0 =A"]}, {"v": @[" =B"], "B": @["/n.0 =B"]}) == "", "a type that leads to itself"
+  check changes({"v": @[" any"]}, {"v": @[" 1..5"]}) == ":any:1..5 ", "an integer that is a range now"
+  check changes({"v": @[" 1..5"]}, {"v": @[" any"]}) == "", "a range that is any integer now"
+  proc lost(was, now: string; called = false): string = lostOrdinal(MarkChange(was: was, now: now, called: called))
+  check lost("enum 0 1 2", "enum 0 1") == "2", "a value less"
+  check lost("enum 0 1", "enum 0 1 2") == "", "a value more"
+  check lost("enum 0 1", "enum 0 10") == "1", "not the start of another number"
+  check lost("any", "enum 0 1") == "any number" and lost("0..1", "enum 0 1") == "any number", "a number before"
+  check lost("enum 0 1 2", "enum 0 1", called = true) == "" and lost("enum 0 1", "0..1") == "", "no value of an enum there"
 
 proc tNoZero() =
   # No code gives what is new a value, so zero has to be one.
@@ -1528,9 +1536,48 @@ proc tEnums() =
   x.expect(src("v2", "walk, idle, run"), 3, "v1 walk ", "refused: enum `Mode.0.",
            "`walk.0.", "was 1, now 0")
   x.expect(src("v3", "idle, walk"), 3, "v1 walk ", "no longer has the value `run.0.")
-  x.expect(src("v4", "idle, walk, run, jump"), 0, "v4 walk ")
+  let (more, answer) = x.reload(src("v4", "idle, walk, run, jump"))
+  check more == 0 and "note: " notin answer and x.nextLine.startsWith("v4 walk "), answer
   x.expect(src("v5", "idle, walk, jump, run"), 3, "v4 walk ", "refused: enum `Mode.0.")
   x.expect(src("v6", "idle, walk, run, jump, swim", "swim"), 0, "v6 swim ")
+  x.stop
+
+proc tOtherEnum() =
+  # An enum is a number for the backend. With one that is not among its values a "case" takes no
+  # branch, and an array with the enum as its index ends the program.
+  const
+    types = "type\n  Three = enum a0, a1, a2\n  Two = enum b0, b1\n  Four = enum c0, c1, c2, c3\n" &
+            "  Holes = enum d0 = 0, d1 = 2, d2 = 4\n"
+    # type and value before, and now, what is missing then
+    rows = [("Three", "a2", "Two", "b1", "2"), ("array[2, Three]", "[a2, a2]", "array[2, Two]", "[b1, b1]", "2"),
+            ("seq[Three]", "@[]", "seq[Two]", "@[]", "2"), ("(int, Three)", "(1, a2)", "(int, Two)", "(1, b1)", "2"),
+            ("Three", "a2", "Holes", "d1", "1"), ("uint8", "7'u8", "Two", "b1", "any number"),
+            ("In", "In(e: a2)", "In", "In(e: b1)", "2"), ("On", "On(e: a2)", "On", "On(e: b1)", "2")]
+  proc src(v: string; changed: int; other = "Three"; value = "a2"; level = "int"): string =
+    let inner = if changed == 6: "Two" else: "Three"
+    let onHeap = if changed == 7: "Two" else: "Three"
+    var decls = "var other: " & other & " = " & value & "\nproc takes(x: " & other & ") {.nimcall, noinline.} = discard\n" &
+                "var call: proc (x: " & other & ") {.nimcall.} = takes\nvar level: " & level & " = 50\n"
+    var uses = "var used = ord(other)\nif addr(call) != nil and addr(level) != nil: used += 1\n"
+    for i in 0 ..< rows.len:
+      let (a, x, b, y, _) = rows[i]
+      decls.add "var g" & $i & ": " & (if i == changed: b & " = " & y else: a & " = " & x) & "\n"
+      uses.add "if addr(g" & $i & ") != nil: used += 1\n"
+    program(uses & "echo \"" & v & " \", used, \" \", n", decls,
+            types & "  Level = range[0..60]\n  In = object\n    e: " & inner & "\n  On = ref object\n    e: " & onHeap & "\n")
+  let x = start("otherenum", src("v1", -1))
+  for i in 0 ..< rows.len:
+    let what = case i
+      of 6: "refused: `In.0."
+      of 7: "refused: `On.Obj.0."
+      else: "refused: `g" & $i & ".0."
+    x.expect(src("v2", i), 3, "v1 11 ", what, "has another enum type now", "can have there: " & rows[i][4] & ".",
+             if i in {6, 7}: " in `e.0`," else: "has another enum type now")
+  # one with all the values it had is fine, and so is what is only taken by a proc
+  x.expect(src("v3", -1, "Four", "c3"), 0, "v3 11 ", "applied")
+  x.expect(src("v4", -1, "Three", "a1"), 3, "v3 11 ", "refused: `other.0.", "can have there: 3.")
+  x.expect(src("v5", -1, "Four", "c3", "Level"), 0, "v5 11 ", "applied", "note: `level.0.", "has other bounds now")
+  x.expect(src("v6", -1, "Four", "c3"), 0, "v6 11 ", "applied")
   x.stop
 
 proc tWaiting() =
@@ -2491,6 +2538,7 @@ tInitRegister()
 when defined(macosx): tLookAlikes()
 tCalledTwice()
 tEnums()
+tOtherEnum()
 tWaiting()
 tLoopNeedsMore()
 tSignature()

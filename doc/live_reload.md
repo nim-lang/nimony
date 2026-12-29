@@ -107,7 +107,10 @@ the new code gets it.
   values of it anywhere on the heap, and nothing can find and convert them.
   An alias is not a type: `type State = StateV1` may become `StateV2`, as long as
   no pointer changes its type with it.
-- An enum may get new values, but the ones it had must keep their ordinals.
+- An enum may get new values, but the ones it had must keep their ordinals. If the enum gets
+  larger by that, as with a 257th value, or a set or an array of it does, then this is another
+  type for what has it, and refused. Something can get another enum for its type only if that has
+  all the ordinals of the one before. A number cannot become an enum.
 - A class keeps its methods and the classes it inherits from, as an object points to
   the method table its class had when it was made. A method may get another body, and
   there may be new classes; a new method, or an override where there was none, is refused.
@@ -116,8 +119,8 @@ the new code gets it.
   another constant initial value for a global, or other module-level code, than what the
   program ran when it started. For a value
   that module-level code assigns to a global, the procs that compute it count, too.
-- A range type may get other bounds. The values the program already has are not checked
-  against them; `reload` says so.
+- A range type may get other bounds, and an integer may become a range. The values the program
+  already has are not checked against them; `reload` says so.
 - A proc from a `dynlib` that
   the program did not use before is bound when it is called for the first time. So is
   one whose library or whose name in it is another one now; the old library stays

@@ -614,8 +614,9 @@ proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
                    seen: var OrderedTable[string, bool]; res: var seq[MarkChange]; called = false) =
   ## Where the types `a` of the old version and `b` of the new one allow other values. Each
   ## entry of `ranges` is the way to a part of the type and what is there: the bounds of a
-  ## range, whether a pointer may be `nil` or is `notnil`, or `=` and the name of a type,
-  ## which has entries of its own. Parts only one of them has are not looked at.
+  ## range, `enum` and the ordinals it has, `any` for a plain integer, whether a pointer may
+  ## be `nil` or is `notnil`, or `=` and the name of a type, which has entries of its own.
+  ## Parts only one of them has are not looked at.
   let pair = a & " " & b & " " & $called
   if seen.hasKey(pair): return
   seen[pair] = true
@@ -634,7 +635,17 @@ proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
       let first = res.len
       compareMarks old, new, before.substr(1), mark.substr(1), seen, res, called or '(' in path
       for i in first ..< res.len: res[i].where = path & res[i].where
-    else: res.add MarkChange(where: path, was: before, now: mark, called: called or '(' in path)
+    elif mark != "any":
+      res.add MarkChange(where: path, was: before, now: mark, called: called or '(' in path)
+
+proc lostOrdinal*(c: MarkChange): string =
+  ## A value of the old type that the enum which is there now does not have, "" if it has all.
+  result = ""
+  if c.now.startsWith("enum ") and not c.called:
+    if not c.was.startsWith("enum "): return "any number"
+    let now = c.now.split(' ')
+    for ordinal in c.was.split(' '):
+      if ordinal notin now: return ordinal
 
 proc moveOf*(name: string; was: LiveVar; now: Type; res: var LiveMove): bool =
   ## Whether a value of type `was.typ` can become one of type `now` by copying its
