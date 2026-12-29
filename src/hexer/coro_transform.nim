@@ -20,17 +20,6 @@ coroutine-shaped routines. Both flavours of coroutines share it:
 
 An iterator of either kind reports to a `system.Join`, that of its loop or of
 its value, whose `=destroy` ends it.
-
-The flavour-specific bits — recognising a `.passive` call, emitting the
-call itself, lowering `delay`/`delay0`/`suspend`, the
-proctype-to-wrapper-signature rewrite, the top-level coroutine
-entrypoint — live behind a `Hooks` proc-field record on `Context`.
-The consumer (cps.nim, for both flavours) installs its own hooks before
-invoking `tr`.
-
-Default hook implementations behave as "no `.passive` in scope". A
-consumer can install only the hooks it actually needs; defaults answer
-"no" / "pass through" for the rest.
 ]##
 
 import std / [assertions, sets, tables, hashes, syncio]
@@ -118,37 +107,6 @@ type
       ## `.raises` routine is once its signature returns an `ErrorCode`.
     kind*: RoutineKind
 
-  TrHook* = proc (c: var Context; dest: var TokenBuf; n: var Cursor) {.nimcall.}
-  TrPassiveCallHook* = proc (c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) {.nimcall.}
-  SymPredHook* = proc (c: var Context; s: SymId): bool {.nimcall.}
-  CursorPredHook* = proc (c: var Context; n: Cursor): bool {.nimcall.}
-
-  Hooks* = object
-    ## Flavour-specific call-backs. Installed by the consumer before
-    ## any shared transform proc runs.
-    isPassiveProc*: SymPredHook
-                               ## True if `s` denotes a routine with
-                               ## `{.passive.}` (used by `tr`'s
-                               ## Symbol path to rewrite the sym to
-                               ## its `init.` wrapper).
-    isPassiveCall*: CursorPredHook
-                               ## True if `n` is a call whose target
-                               ## has `{.passive.}` (i.e. a
-                               ## suspension point).
-    trPassiveCall*: TrPassiveCallHook
-                               ## Emit a `.passive` call.  `target`
-                               ## is the lvalue receiving the call's
-                               ## result, or `default(Cursor)` for a
-                               ## void call.
-    trDelay*: TrHook           ## handles `(delay …)`
-    trDelay0*: TrHook          ## handles `(delay0)`
-    trSuspend*: TrHook         ## handles `(suspend)`
-    trProctype*: TrHook        ## handles ProctypeT / ItertypeT bodies
-    trCoroutine*: TrHook       ## handles ProcS/FuncS/MethodS/
-                               ## ConverterS/IteratorS — decides
-                               ## whether the routine is a coroutine
-                               ## and emits the state machine if so.
-
   Context* = object
     counter*: int
     ptrSize*: int
@@ -173,7 +131,6 @@ type
       ## while it runs, every type this pass asks typenav about has to be
       ## nimsem's, and a field's type is read from its object's declaration.
     coroTypes*: TokenBuf
-    hooks*: Hooks
     awaitingSuspendPark*: bool
       ## Set by `(delay0)`; consumed by the following `(suspend)` to
       ## decide between real parking and a synchronous state transition.
@@ -233,10 +190,10 @@ proc coroHelperName*(routineSym: SymId; tag, fallbackSuffix: string): SymId =
     result = pool.symId(
       derivedName(pool.symWithoutModule(routineSym), tag) & "." & module)
 
-proc coroTypeForProc*(c: Context; procId: SymId): SymId =
+proc coroTypeForProc(c: Context; procId: SymId): SymId =
   coroHelperName(procId, "coro", c.thisModuleSuffix)
 
-proc coroWrapperProc*(c: Context; procId: SymId): SymId =
+proc coroWrapperProc(c: Context; procId: SymId): SymId =
   coroHelperName(procId, "init", c.thisModuleSuffix)
 
 proc stateToProcName*(c: Context; sym: SymId; state: int): SymId =
@@ -369,7 +326,7 @@ proc isClosureIterSym*(s: SymId): bool =
 # Predicates
 # ---------------------------------------------------------------------
 
-proc isProc*(c: var Context; s: SymId): bool =
+proc isProc(c: var Context; s: SymId): bool =
   ## A routine that is not an iterator: every kind `trCoroutine` lowers
   ## to a state proc plus `init` wrapper.
   const Kinds = {ProcY, FuncY, ConverterY, MethodY}
@@ -391,7 +348,7 @@ proc isCoroIter*(s: SymId): bool =
            hasPragma(routine.pragmas, PassiveP)
   return false
 
-proc getNextState*(buf: TokenBuf; n: Cursor): int =
+proc getNextState(buf: TokenBuf; n: Cursor): int =
   var pos = cursorToPosition(buf, n)
   while pos < buf.len:
     # raw linear scan: only TagLit tokens carry a tagId (suffix/literal bits
@@ -414,7 +371,7 @@ proc coroTrSons*(c: var Context; dest: var TokenBuf; n: var Cursor) =
 # IR emitters — operate on (ptr CoroutineBase) frames via `this.0`
 # ---------------------------------------------------------------------
 
-proc contNextState*(c: var Context; dest: var TokenBuf; state: int; info: NifLineInfo) =
+proc contNextState(c: var Context; dest: var TokenBuf; state: int; info: NifLineInfo) =
   assert state >= 0
   if cursorIsNil(c.continuationProcImpl):
     bug "could not load system.ContinuationProc"
@@ -432,7 +389,7 @@ proc contNextState*(c: var Context; dest: var TokenBuf; state: int; info: NifLin
           dest.addSymUse pool.symId(RootObjName), info
         dest.addSymUse pool.symId(EnvParamName), info
 
-proc emitAllocFrame*(c: var Context; dest: var TokenBuf; calleeSym: SymId; info: NifLineInfo) =
+proc emitAllocFrame(c: var Context; dest: var TokenBuf; calleeSym: SymId; info: NifLineInfo) =
   ## Emit: cast[ptr CalleeCoroutine](allocFrame(sizeof(CalleeCoroutine)))
   dest.copyIntoKind CastX, info:
     dest.copyIntoKind PtrT, info:
@@ -494,7 +451,7 @@ proc emitFinalReturn*(c: var Context; dest: var TokenBuf; info: NifLineInfo) =
   dest.copyIntoKind RetS, info:
     dest.addSymUse tmpVar, info
 
-proc emitStackFrameTag*(c: var Context; dest: var TokenBuf; coroVar: SymId; info: NifLineInfo) =
+proc emitStackFrameTag(c: var Context; dest: var TokenBuf; coroVar: SymId; info: NifLineInfo) =
   ## Emit: coroVar.callee = nil
   ## Marks the frame as stack-allocated so deallocFrame is a nop.
   dest.copyIntoKind AsgnS, info:
@@ -503,6 +460,320 @@ proc emitStackFrameTag*(c: var Context; dest: var TokenBuf; coroVar: SymId; info
       dest.addSymUse pool.symId(CalleeFieldName), info
       dest.addIntLit 1, info # field is in superclass
     dest.addParPair NilX, info
+
+# ---------------------------------------------------------------------
+# `.passive`-specific predicates
+# ---------------------------------------------------------------------
+
+proc isPassive(c: var Context; s: SymId): bool =
+  let typ = c.typeCache.lookupSymbol(s)
+  if not cursorIsNil(typ) and procHasPragma(typ, PassiveP):
+    return true
+  return false
+
+proc isPassiveCall(c: var Context; n: Cursor): bool =
+  ## A call whose statically known target type
+  ## carries `{.passive.}`. `delay`/`delay0`/`suspend` are not passive
+  ## calls — they're their own lowering shape.
+  if n.exprKind in CallKinds - {DelayX}:
+    let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
+    return procHasPragma(typ, PassiveP)
+  return false
+
+# ---------------------------------------------------------------------
+# Passive call / delay / suspend emitters
+# ---------------------------------------------------------------------
+
+proc emitCompleteFromNormal(c: var Context; dest: var TokenBuf;
+                            contVar: SymId; info: NifLineInfo) =
+  dest.copyIntoKind CallS, info:
+    dest.addSymUse pool.symId("complete.0." & SystemModuleSuffix), info
+    dest.addSymUse contVar, info
+
+proc refusePassiveInClosureIter(call: Cursor) {.noreturn.} =
+  ## Only a `.passive` routine can wait for one: the loop that resumes a
+  ## `.closure` iterator cannot.
+  refuse call.info, "a `.closure` iterator cannot call a `.passive` routine or loop over a `.passive` iterator"
+
+proc trPassiveCall(c: var Context; dest: var TokenBuf; n: var Cursor; target: Cursor) =
+  if c.currentProc.kind == IsClosureIter:
+    refusePassiveInClosureIter n
+  let typ = c.typeCache.getType(n.childCursor, {SkipAliases})
+  let retType = getType(c.typeCache, n)
+  if not isVoidType(retType):
+    assert not cursorIsNil(target), "passive call without target"
+  # A `.raises` coroutine hands its ErrorCode back through the result slot, so
+  # it has one even when it returns nothing — see `patchParamList`.
+  let isLoopStep = n.childCursor.kind == Symbol and n.childCursor.symId == sysCall("iterAdvance")
+  let hasResult = (procHasPragma(typ, RaisesP) or not isVoidType(retType)) and
+                  not cursorIsNil(target)
+  case c.currentProc.kind
+  of IsNormal:
+    # passive call from within a normal proc:
+    let info = n.info
+    if isLoopStep:
+      dest.copyIntoKind CallS, info:
+        dest.addSymUse sysCall("iterRun"), info
+        n.into:
+          skip n # iterAdvance
+          coroTr(c, dest, n)
+      return
+    # fallback to init wrapper call for methods, closures, proctype
+    # calls because we cant restore its coroTypeForProc
+    if typ.typeKind == MethodT or procHasPragma(typ, ClosureP) or typ.childCursor.kind == DotToken or n.childCursor.symKind notin RoutineKinds:
+      let contVar = pool.symId("`contVar." & $c.currentProc.counter)
+      inc c.currentProc.counter
+      copyIntoKind dest, VarS, info:
+        dest.addSymDef contVar, info
+        dest.addDotToken() # exported
+        dest.addDotToken() # pragmas
+        dest.addSymUse pool.symId(ContinuationName), info
+        # constructor call as initializer:
+        copyIntoKind dest, CallS, info:
+          let callStart = n
+          n = sub(n)
+          if n.kind == Symbol and typ.childCursor.kind == SymbolDef:
+            publishWrapperSignature(n.symId, c.thisModuleSuffix)
+            dest.addSymUse coroWrapperProc(c, n.symId), info
+            inc n
+          else:
+            coroTr(c, dest, n)
+          while n.hasMore:
+            coroTr(c, dest, n)
+          n = callStart; skip n
+          if hasResult:
+            dest.copyIntoKind AddrX, info:
+              dest.copyTree target
+          # add StopContinuation:
+          emitStopContinuation(dest, info)
+      emitCompleteFromNormal(c, dest, contVar, info)
+    else:
+      # Stack-allocate the callee's frame (statically known callee).
+      # Null callee.callee (see emitStackFrameTag) so deallocFrame is a
+      # nop — `callee == nil` marks the frame as stack-allocated.
+      let coroVar = pool.symId("`coroVar." & $c.currentProc.counter)
+      inc c.currentProc.counter
+      var sym = n.childCursor.symId
+      copyIntoKind dest, VarS, info:
+        dest.addSymDef coroVar, info
+        dest.addDotToken() # exported
+        dest.addDotToken() # pragmas
+        dest.addSymUse coroTypeForProc(c, sym), info
+        dest.addDotToken() # default value
+      let contVar = pool.symId("`contVar." & $c.currentProc.counter)
+      inc c.currentProc.counter
+      copyIntoKind dest, VarS, info:
+        dest.addSymDef contVar, info
+        dest.addDotToken() # exported
+        dest.addDotToken() # pragmas
+        dest.addSymUse pool.symId(ContinuationName), info
+        # constructor call as initializer:
+        copyIntoKind dest, CallS, info:
+          dest.addSymUse sym, info
+          let callStart = n
+          n = sub(n)
+          skip n # fn already handled
+          while n.hasMore:
+            coroTr(c, dest, n)
+          n = callStart; skip n
+          dest.copyIntoKind AddrX, info:
+            dest.addSymUse coroVar, info
+          if hasResult:
+            dest.copyIntoKind AddrX, info:
+              dest.copyTree target
+          # add StopContinuation:
+          emitStopContinuation(dest, info)
+      # Tag as stack-allocated:
+      emitStackFrameTag(c, dest, coroVar, info)
+      emitCompleteFromNormal(c, dest, contVar, info)
+  of IsClosureIter, IsPassive:
+    # passive call from within a passive proc:
+    # The callee's frame is heap-allocated via allocFrame; the callee
+    # frees it via deallocFrame before returning. This supports
+    # recursion.  target = call fn, args -->
+    # return fnConstructor(addr this.frame, args, addr target, Continuation(nextState, this))
+    let state = getNextState(c.currentProc.cf, n)
+    assert state != -1
+    let info = n.info
+
+    # We cannot generate `return fnConstruct(args)` directly here
+    # because the rest of the pipeline already assumes code like
+    # `let tmp = fnConstruct(args); return tmp` so that is what we
+    # generate here:
+    let contVar = pool.symId("`contVar." & $c.currentProc.counter)
+    inc c.currentProc.counter
+    dest.addParLe VarS, info
+    dest.addSymDef contVar, info
+    dest.addDotToken() # exported
+    dest.addDotToken() # pragmas
+    dest.addSymUse pool.symId(ContinuationName), info
+
+    if isLoopStep:
+      # A `for` loop's step (`lambdalifting.trCoroFor`): run the iterator now,
+      # and continue here once it yields or finishes.
+      copyIntoKind dest, CallS, info:
+        dest.addSymUse sysCall("iterSwitch"), info
+        n.into:
+          skip n # iterAdvance
+          coroTr(c, dest, n)
+        contNextState c, dest, state, info
+      dest.addParRi() # VarS
+      dest.copyIntoKind RetS, info:
+        dest.addSymUse contVar, info
+      return
+
+    # value: emit constructor call with heap-allocated frame:
+    copyIntoKind dest, CallS, info:
+      let callStart = n
+      n = sub(n)
+      if n.kind == Symbol and typ.childCursor.kind == SymbolDef:
+        publishWrapperSignature(n.symId, c.thisModuleSuffix)
+        dest.addSymUse coroWrapperProc(c, n.symId), info
+        inc n
+      else:
+        coroTr(c, dest, n)
+      while n.hasMore:
+        coroTr(c, dest, n)
+      n = callStart; skip n
+
+      if hasResult:
+        dest.copyIntoKind AddrX, info:
+          dest.copyTree target
+      contNextState c, dest, state, info
+
+    dest.addParRi() # VarS
+
+    copyIntoKind dest, RetS, info:
+      dest.addSymUse contVar, info
+
+proc trDelay0(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `(delay0)` — no-arg form: jump to the next suspension point.
+  c.awaitingSuspendPark = true
+  let info = n.info
+  let callSite = n
+  n.into: # delay0
+    let state = getNextState(c.currentProc.cf, n)
+    if state == -1:
+      # The ordinary user mistake of calling `delay()` with no suspension
+      # point behind it, not an internal invariant: report it at the call site.
+      error "`delay()` with no arguments must be followed by a suspension point in the same state; add `suspend()` or a call to a `.passive` routine after it: ", callSite
+    contNextState(c, dest, state, info)
+
+proc trSuspend(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `(suspend)` — parks only after a preceding `(delay0)` in the same
+  ## state (`Continuation(fn: nil, env: this)`). A bare `suspend()` is a
+  ## synchronous transition to the next state so the trampoline drives on.
+  let info = n.info
+  var state = -1
+  n.into: # suspend
+    state = getNextState(c.currentProc.cf, n)
+  let park = c.awaitingSuspendPark
+  c.awaitingSuspendPark = false
+  dest.copyIntoKind RetS, info:
+    if park:
+      dest.copyIntoKind OconstrX, info:
+        dest.addSymUse pool.symId(ContinuationName), info
+        dest.copyIntoKind KvU, info:
+          dest.addSymUse pool.symId(FnFieldName), info
+          dest.addParPair NilX, info
+        dest.copyIntoKind KvU, info:
+          dest.addSymUse pool.symId(EnvFieldName), info
+          dest.copyIntoKind CastX, info:
+            dest.copyIntoKind PtrT, info:
+              dest.addSymUse pool.symId(RootObjName), info
+            dest.addSymUse pool.symId(EnvParamName), info
+    else:
+      assert state != -1
+      contNextState(c, dest, state, info)
+
+proc trDelay(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  ## `(delay fn args)` — fn-args form; typenav returns
+  ## `Continuation` for `DelayX`.
+  let info = n.info
+  let delayStart = n # skip delay tag
+  n = sub(n)
+  if n.kind == Symbol:
+    let sym = n.symId
+    # A method has to be dispatched, and its vtable slot holds the `init`
+    # wrapper, not the state proc; the wrapper allocates the frame itself.
+    let calleeKind = c.typeCache.getType(n, {SkipAliases}).typeKind
+    let isMethod = calleeKind == MethodT
+    # A variable of a `.passive` proc type holds that wrapper, which allocates
+    # the frame itself, like a method's.
+    let isValue = calleeKind == ProctypeT
+    let callee = n
+    inc n, SkipName    # the fn symbol, re-emitted below
+    # Create a child coroutine and return it as a Continuation without
+    # yielding. The callee's frame is heap-allocated via allocFrame.
+    copyIntoKind dest, CallS, info:
+      if isMethod:
+        publishWrapperSignature(sym, c.thisModuleSuffix)
+        dest.addSymUse coroWrapperProc(c, sym), info
+      elif isValue:
+        var v = callee
+        coroTr(c, dest, v) # a parameter or local may live in the frame
+      else:
+        dest.addSymUse sym, info
+      while n.hasMore:
+        coroTr(c, dest, n)
+      if not isMethod and not isValue:
+        emitAllocFrame(c, dest, sym, info)
+      # Pass StopContinuation as the caller so the child doesn't
+      # resume anyone on finish.
+      emitStopContinuation(dest, info)
+    n = delayStart; skip n, SkipFull # the delay, already translated
+  else:
+    dest.copyIntoKind ErrT, info:
+      dest.addStrLit "`delay` expects a call expression"
+    while n.hasMore: skip n, SkipFull # drop the malformed arguments
+    n = delayStart; skip n, SkipFull
+
+# ---------------------------------------------------------------------
+# Proctype / itertype shape rewrite — coroutine-shaped types get the
+# wrapper signature `(args..., result: ptr T, caller: Continuation):
+# Continuation`. Itertype lowers to a `(tuple <proctype> (ref RootObj))`
+# matching closure procs.
+# ---------------------------------------------------------------------
+
+proc trProctype(c: var Context; dest: var TokenBuf; n: var Cursor) =
+  if n.isTagLit:
+    let nk = n.typeKind
+    # A childless routine type is the bare typeclass, as written in `[T: proc]`
+    # / `[T: iterator]`: no signature to lower, so copy it through.
+    if isClosureIterType(n):
+      emitIterTupleTypeFromParams(dest, n, n.info)
+    elif nk in {ProctypeT, ItertypeT} and not isChildless(n) and procHasPragma(n, PassiveP):
+      # A `.passive` iterator value has no environment, so like a `.passive` proc
+      # it is a pointer to the wrapper.
+      let info = n.info
+      dest.addParLe ProctypeT, info
+      let ptStart = n
+      n = sub(n)
+      dest.takeTree n         # nilability tag
+      dest.addParLe(n.cursorTagId, n.info)  # params tag
+      n.into:
+        while n.hasMore:
+          trProctype(c, dest, n)
+      # return type becomes a ptr parameter:
+      if not isVoidType(n):
+        withResultParam dest, info:
+          trProctype(c, dest, n)
+      else:
+        skip n, SkipType
+      # here we add caller param
+      addCallerParam dest, info
+      dest.addParRi()
+      dest.addSymUse pool.symId(ContinuationName), info
+      while n.hasMore:
+        trProctype(c, dest, n)
+      dest.addParRi(n.endInfo)
+      n = ptStart; skip n
+    else:
+      copyInto dest, n:
+        while n.hasMore:
+          trProctype(c, dest, n)
+  else:
+    dest.takeTree n
 
 proc trCoroFor*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   ## `(corofor (call iter args... (haddr forLoopVar)) join)`, the start of a
@@ -525,7 +796,7 @@ proc trCoroFor*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       dest.add start
 
 # ---------------------------------------------------------------------
-# Shared call / asgn / local dispatchers — route to .passive hooks
+# Call / asgn / local dispatchers — route to `trPassiveCall`
 # when the call/asgn rhs is a passive call.
 # ---------------------------------------------------------------------
 
@@ -570,16 +841,16 @@ proc trCall*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           else:
             coroTr c, dest, retType # type
           dest.addDotToken()
-        c.hooks.trPassiveCall(c, dest, n, beginRead target)
+        trPassiveCall(c, dest, n, beginRead target)
         dest.addSymUse tmpVar, info
     else:
-      c.hooks.trPassiveCall(c, dest, n, default(Cursor))
+      trPassiveCall(c, dest, n, default(Cursor))
   else:
     coroTrSons(c, dest, n)
 
 proc trLocalValue*(c: var Context; dest: var TokenBuf; n: var Cursor; lhs: Cursor) =
-  if c.hooks.isPassiveCall(c, n):
-    c.hooks.trPassiveCall(c, dest, n, lhs)
+  if isPassiveCall(c, n):
+    trPassiveCall(c, dest, n, lhs)
   else:
     dest.copyIntoKind AsgnS, n.info:
       dest.copyTree lhs
@@ -588,11 +859,11 @@ proc trLocalValue*(c: var Context; dest: var TokenBuf; n: var Cursor; lhs: Curso
 proc trAsgn*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   var rhs = n.childCursor
   skip rhs
-  if c.hooks.isPassiveCall(c, rhs):
+  if isPassiveCall(c, rhs):
     var lhsTransformed = createTokenBuf(6)
     n.into:
       coroTr c, lhsTransformed, n
-      c.hooks.trPassiveCall(c, dest, n, beginRead lhsTransformed)
+      trPassiveCall(c, dest, n, beginRead lhsTransformed)
   else:
     copyInto dest, n:
       coroTr c, dest, n
@@ -629,14 +900,14 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       takeTree dest, n # export marker
       takeTree dest, n # pragmas
       c.typeCache.registerLocal(sym, kind, n)
-      # Use trProctype hook for the type slot so inline itertypes /
+      # Use trProctype for the type slot so inline itertypes /
       # passive proctypes get the wrapper-signature rewrite — same
       # coverage as the TypeS path. sem often inlines named iter types
       # into use-site type slots, so without this the let's type
       # disagrees with what `consume(g: MyIter)`-style param types
       # get.
-      c.hooks.trProctype(c, dest, n) # type
-      pcall = c.hooks.isPassiveCall(c, n)
+      trProctype(c, dest, n) # type
+      pcall = isPassiveCall(c, n)
       if pcall:
         callExpr = n
         dest.addDotToken()
@@ -646,7 +917,7 @@ proc trLocal*(c: var Context; dest: var TokenBuf; n: var Cursor) =
     if pcall:
       var symBuf = createTokenBuf(1)
       symBuf.addSymUse target.symId, info
-      c.hooks.trPassiveCall(c, dest, callExpr, beginRead symBuf)
+      trPassiveCall(c, dest, callExpr, beginRead symBuf)
 
 # ---------------------------------------------------------------------
 # State-machine entries — body-level structural lowering of yield/return
@@ -847,7 +1118,7 @@ proc escapingLocalsImpl(c: var Context; n: var Cursor; currentState: var int) =
       # so `isPassiveCall` can type a call whose target is this local
       c.typeCache.registerLocal(mine, cast[SymKind](sk), n)
       skip n # type
-      if n.hasMore and c.hooks.isPassiveCall(c, n):
+      if n.hasMore and isPassiveCall(c, n):
         # `let x = passiveCall()`: the callee writes `x` when it completes,
         # after this state proc returned, so `x` must live in the frame.
         c.currentProc.localToEnv.getOrQuit(mine).use = AddressTaken
@@ -859,7 +1130,7 @@ proc escapingLocalsImpl(c: var Context; n: var Cursor; currentState: var int) =
       if sk == AsgnS:
         var rhs = n.childCursor
         skip rhs
-        if c.hooks.isPassiveCall(c, rhs):
+        if isPassiveCall(c, rhs):
           # `x = passiveCall()`: the same result slot as the `let` above.
           markAddressTaken c, n.childCursor
       if n.exprKind in {AddrX, HaddrX}:
@@ -894,7 +1165,7 @@ proc escapingLocals*(c: var Context; n: Cursor) =
 
 proc containsSuspensionPoint*(c: var Context; n: Cursor): bool =
   var n = n
-  if n.stmtKind == YldS or c.hooks.isPassiveCall(c, n) or n.exprKind == SuspendX:
+  if n.stmtKind == YldS or isPassiveCall(c, n) or n.exprKind == SuspendX:
     return true
   # `linearScan` visits the nested nodes; the root was checked above.
   #
@@ -928,7 +1199,7 @@ proc containsSuspensionPoint*(c: var Context; n: Cursor): bool =
       skip d, SkipExport         # export marker
       skip d, SkipPragmas        # pragmas
       c.typeCache.registerLocal(name, cast[SymKind](sk), d)
-    if sk == YldS or c.hooks.isPassiveCall(c, n) or n.exprKind == SuspendX:
+    if sk == YldS or isPassiveCall(c, n) or n.exprKind == SuspendX:
       result = true
       break
   c.typeCache.closeScope()
@@ -1180,7 +1451,7 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
   else:
     let sk = n.stmtKind
     let ek = n.exprKind
-    if sk == YldS or c.hooks.isPassiveCall(c, n) or ek == SuspendX:
+    if sk == YldS or isPassiveCall(c, n) or ek == SuspendX:
       trGotoValue c, dest, n
       emitLabel dest, c.currentProc.labelCounter, info
       inc c.currentProc.labelCounter
@@ -1204,7 +1475,7 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
             c.typeCache.registerLocal(sym, kind, n)
             # dont change type, tr will traverse it again later
             dest.takeTree n
-            addLabel = c.hooks.isPassiveCall(c, n)
+            addLabel = isPassiveCall(c, n)
             trGotoValue c, dest, n
           if addLabel:
             emitLabel dest, c.currentProc.labelCounter, info
@@ -1224,7 +1495,7 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           var addLabel = false
           takeInto dest, n:
             trGotoValue c, dest, n                 # destination
-            addLabel = c.hooks.isPassiveCall(c, n)
+            addLabel = isPassiveCall(c, n)
             if not addLabel and containsSuspensionPoint(c, n):
               bug "cps: suspension point nested inside an assignment's value"
             trGotoValue c, dest, n                 # value
@@ -1411,11 +1682,6 @@ proc trGoto*(c: var Context; dest: var TokenBuf; n: var Cursor) =
                 trGoto c, dest, n
       else:
         dest.takeTree n
-
-proc refusePassiveInClosureIter*(call: Cursor) {.noreturn.} =
-  ## Only a `.passive` routine can wait for one: the loop that resumes a
-  ## `.closure` iterator cannot.
-  refuse call.info, "a `.closure` iterator cannot call a `.passive` routine or loop over a `.passive` iterator"
 
 proc toGoto*(c: var Context; n: Cursor): TokenBuf =
   result = createTokenBuf(300)
@@ -1862,7 +2128,7 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
             def: -1,
             use: 0)
           c.typeCache.registerLocal(paramSym, ParamY, n)
-          c.hooks.trProctype(c, dest, n) # type
+          trProctype(c, dest, n) # type
           dest.takeTree n # default value
 
         c.currentProc.constrFields.incl field
@@ -1919,12 +2185,9 @@ proc patchParamList*(c: var Context; dest, init: var TokenBuf; sym: SymId;
 #   5. generateCoroutineHelpers — the init wrapper.
 #
 # Otherwise: passes through unchanged.
-#
-# `cps.nim` drives this proc for both flavours, through
-# `Hooks.trCoroutine`.
 # ---------------------------------------------------------------------
 
-proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) =
+proc transformCoroutineDecl(c: var Context; dest: var TokenBuf; n: var Cursor) =
   let kind =
     if n.stmtKind == IteratorS: IteratorY
     else: NoSym
@@ -1977,7 +2240,7 @@ proc transformCoroutineDecl*(c: var Context; dest: var TokenBuf; n: var Cursor) 
       isConcrete = n.substructureKind != TypevarsU
     # function declaration can have (delay) tag inside but it just
     # needs to change proctypes
-    c.hooks.trProctype(c, dest, n)
+    trProctype(c, dest, n)
 
   if isConcrete and isCoroutine:
     c.shouldPublish.add (sym: sym, start: procStart)
@@ -2016,7 +2279,7 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
      IntLit, UIntLit, FloatLit, CharLit, StrLit:
     takeTree dest, n
   of Symbol:
-    if isProc(c, n.symId) and c.hooks.isPassiveProc(c, n.symId):
+    if isProc(c, n.symId) and isPassive(c, n.symId):
       dest.addSymUse coroWrapperProc(c, n.symId), n.info
       inc n
     elif isCoroIter(n.symId):
@@ -2053,7 +2316,7 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       else:
         skip n
     of ProcS, FuncS, MethodS, ConverterS, IteratorS:
-      c.hooks.trCoroutine(c, dest, n)
+      transformCoroutineDecl(c, dest, n)
     of TypeS:
       let typeStart = dest.len
       var typeSym = SymId(0)
@@ -2064,7 +2327,7 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
         takeTree dest, n # exported
         takeTree dest, n # typevars
         takeTree dest, n # pragmas
-        c.hooks.trProctype(c, dest, n) # body
+        trProctype(c, dest, n) # body
       if typeSym != SymId(0):
         var decl = createTokenBuf(dest.len - typeStart + 1)
         for i in typeStart..<dest.len: decl.add dest[i]
@@ -2103,11 +2366,11 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
       of CallKinds - {DelayX}:
         trCall c, dest, n
       of DelayX:
-        c.hooks.trDelay(c, dest, n)
+        trDelay(c, dest, n)
       of Delay0X:
-        c.hooks.trDelay0(c, dest, n)
+        trDelay0(c, dest, n)
       of SuspendX:
-        c.hooks.trSuspend(c, dest, n)
+        trSuspend(c, dest, n)
       of TypeofX:
         takeTree dest, n
       of DotX, DdotX:
@@ -2142,7 +2405,7 @@ proc coroTr*(c: var Context; dest: var TokenBuf; n: var Cursor) =
           InternalTypeNameX, InternalFieldPairsX,
           FailedX, IsX, EnvpX, KvX, ToClosureX, PluginCallX, NoExpr:
         if n.typeKind == ProctypeT:
-          c.hooks.trProctype(c, dest, n)
+          trProctype(c, dest, n)
         else:
           case n.stmtKind
           of JmpS:
