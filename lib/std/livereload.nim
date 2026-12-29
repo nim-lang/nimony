@@ -18,4 +18,9 @@ proc maybeHotCodeReload*() =
     # If it fails another thread was faster, or nifexec does not wait any more.
     discard atomicCompareExchangeN(addr nimReloadState, addr wanted, 2, false,
                                    ATOMIC_SEQ_CST, ATOMIC_SEQ_CST)
+    # The wait touches no heap: a collection need not wait for this thread.
+    when declared(heapOffline):
+      heapOffline()
     while atomicLoadN(addr nimReloadState, ATOMIC_ACQUIRE) == 2: sleep 1
+    when declared(heapOnline):
+      heapOnline()
