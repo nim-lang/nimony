@@ -684,23 +684,24 @@ proc tDefaultValue() =
 proc tArrayGrows() =
   # An array keeps the elements it has when it gets more behind them.
   proc src(v: string; index = "0..2"; elem = "int"; color = "red, green"; last = "2"): string =
-    program("echo \"" & v & " \", int(list[1]), int(list[" & last & "]), count[green], count[high(Color)], st.a[1], st.after, \" \", n",
+    program("echo \"" & v & " \", int(list[1]), int(list[" & last & "]), count[green], count[high(Color)], st.a[1], st.after, ord(green in some), \" \", n",
             "proc seven(): int {.noinline.} = 7\n" &
             "var list: array[" & index & ", " & elem & "]\nlist[1] = " & elem & "(seven())\n" &
             "var count: array[Color, int]\ncount[green] = seven()\n" &
-            "var st = State(after: seven())\nst.a[1] = seven()\n",
+            "var st = State(after: seven())\nst.a[1] = seven()\nvar some: set[Color]\nsome.incl green\n",
             "type\n  Color = enum " & color & "\n  State = object\n    a: array[Color, int]\n    after: int\n")
   let x = start("arraygrows", src("v1"))
   # the elements would all get another index
-  x.expect(src("v2", "1..3"), 3, "v1 707777 ", "refused: the index of an array of `list.0.", "starts at 1 now and started at 0")
+  x.expect(src("v2", "1..3"), 3, "v1 7077771 ", "refused: the index of an array of `list.0.", "starts at 1 now and started at 0")
   x.expect(src("v2", "1..8"), 3, "v1 ", "refused: the index of an array of `list.0.")
   x.expect(src("v2", color = "blue = -1, red, green"), 3, "v1 ", "refused: the index of an array of `count.0.",
-           "refused: the index of an array of `State.0.", "starts at -1 now in `a.0` and started at 0")
+           "refused: the index of an array of `State.0.", "starts at -1 now in `a.0` and started at 0",
+           "refused: the values of a `set` of `some.0.")
   # fewer, and other ones
   x.expect(src("v2", "0..1", last = "1"), 3, "v1 ", "refused: global variable `list.0.", "changed its type")
   x.expect(src("v2", "0..4", "float"), 3, "v1 ", "refused: global variable `list.0.", "changed its type")
   let (code, answer) = x.reload(src("v3", "0..4", color = "red, green, blue", last = "4"))
-  check code == 0 and x.nextLine.startsWith("v3 707077 "), answer
+  check code == 0 and x.nextLine.startsWith("v3 7070771 "), answer
   for (name, what) in [("list", "it has more elements, zeroed"), ("count", "it has more elements, zeroed"),
                        ("st", "the array `a.0` has more elements, zeroed")]:
     var said = false
@@ -937,6 +938,11 @@ proc tMarks() =
   check changes({"v": @[" 1..5"]}, {"v": @[" any"]}) == "", "a range that is any integer now"
   check changes({"v": @[" =A"], "A": @["/~ distinct A", " any"]}, {"v": @[" =B"], "B": @["/~ distinct B", " any"]}) ==
     "/~:distinct A:distinct B ", "another distinct type"
+  check changes({"v": @["/{ =R"], "R": @[" 0..5"]}, {"v": @["/{ =R"], "R": @[" -2..5"]}) == "/{:bits 0:bits -2 ", "a set of a range"
+  check changes({"v": @["/{ =R"], "R": @[" 1..5"]}, {"v": @["/{ =R"], "R": @[" 0..7"]}) == "", "a set that starts at 0"
+  check changes({"v": @["/{ =E"], "E": @[" enum -9 0 -10"]}, {"v": @["/{ =E"], "E": @[" enum -11 -10 -9 0"]}) ==
+    "/{:bits -10:bits -11 ", "a set of an enum"
+  check changes({"v": @["/{ any"]}, {"v": @["/{ =R"], "R": @[" -2..5"]}) == "/{:bits ?:bits -2 /{:any:-2..5 ", "a set of int8"
   proc lost(was, now: string; called = false): string = lostOrdinal(MarkChange(was: was, now: now, called: called))
   check lost("enum 0 1 2", "enum 0 1") == "2", "a value less"
   check lost("enum 0 1", "enum 0 1 2") == "", "a value more"

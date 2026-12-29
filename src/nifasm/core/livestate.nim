@@ -625,13 +625,32 @@ proc expand(m: var OrderedTable[string, string]; other: OrderedTable[string, str
     else: res[path] = mark
   m = res
 
+proc setStart(ranges: OrderedTable[string, seq[string]]; mark: string): string =
+  ## The value of bit 0 of a set whose elements have this mark: 0 or the lowest one, see
+  ## `bitsetOffset` of nimsem. "?" if that is not known.
+  var mark = mark
+  for _ in 0 ..< 100:
+    if not mark.startsWith("="): break
+    mark = marksOf(ranges, mark.substr(1)).getOrDefault("")
+  if mark.startsWith("enum "):
+    result = "0"
+    for ordinal in mark.substr(5).split(' '):
+      # of two negative numbers the longer one is the lower one
+      if ordinal.startsWith("-") and
+          (ordinal.len > result.len or (ordinal.len == result.len and ordinal > result)): result = ordinal
+  elif mark.find("..") > 0:
+    result = mark.substr(0, mark.find("..") - 1)
+    if not result.startsWith("-"): result = "0"
+  else: result = "?"
+
 proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
                    seen: var OrderedTable[string, bool]; res: var seq[MarkChange]; called = false) =
   ## Where the types `a` of the old version and `b` of the new one allow other values. Each
   ## entry of `ranges` is the way to a part of the type and what is there: the bounds of a
   ## range, `enum` and the ordinals it has, `any` for a plain integer, whether a pointer may
   ## be `nil` or is `notnil`, `distinct` and the name of such a type, `from` and the first
-  ## index of an array, or `=` and the name of a type, which has entries of its own.
+  ## index of an array, or `=` and the name of a type, which has entries of its own. The
+  ## elements of a set are at `{`.
   ## Parts only one of them has are not looked at.
   let pair = a & " " & b & " " & $called
   if seen.hasKey(pair): return
@@ -645,6 +664,12 @@ proc compareMarks*(old, new: OrderedTable[string, seq[string]]; a, b: string;
     if not expand(now, was, new) and not more: break
   for path, mark in now:
     let before = was.getOrDefault(path)
+    if before.len > 0 and path.endsWith("/{"):
+      # The same name counts, too: the set changes with the type of its elements.
+      let first = setStart(old, before)
+      let next = setStart(new, mark)
+      if first != next:
+        res.add MarkChange(where: path, was: "bits " & first, now: "bits " & next, called: called or '(' in path)
     if before.len == 0 or before == mark: continue
     if mark.startsWith("=") and before.startsWith("="):
       # The same name is compared where it is declared.

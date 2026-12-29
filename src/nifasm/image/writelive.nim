@@ -174,6 +174,11 @@ proc collectMarks(n: Cursor; path: string; res: var seq[string]) =
       collectMarks k, path & "/()", res         # what it returns
       while k.hasMore: skip k
   elif n.isNode("distinct"): collectMarks n.childCursor, path, res
+  elif n.isNode("set"):
+    k = n.childCursor
+    if k.isNode("i"): res.add path & "/{ any"
+    elif k.isNode("u") or k.isNode("c") or k.isNode("bool"): res.add path & "/{ 0.."
+    else: collectMarks k, path & "/{", res
   elif n.isNode("array"):
     k.into:
       collectMarks k, path & "/0", res
@@ -725,6 +730,10 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
         if not c.called:
           notes.add "`" & name & "` is `" & c.now.substr(9) & "` now" & placeOf(c) & " and was `" & c.was.substr(9) &
                     "`: values the program already has stay as they are"
+      elif c.now.startsWith("bits "):
+        if not c.called:
+          problems.add "the values of a `set` of `" & name & "` start at another number now" & placeOf(c) &
+                       ": what is in it would be taken for other values"
       elif c.now.startsWith("from "):
         if not c.called:
           problems.add "the index of an array of `" & name & "` starts at " & c.now.substr(5) & " now" & placeOf(c) &
