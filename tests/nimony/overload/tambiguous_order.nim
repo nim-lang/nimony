@@ -17,15 +17,16 @@ let b = Box[int](v: 1)
 f(b, 1, 2)
 g(b, 1, 2)
 
-# The number of type variables does not break the tie either: `Tri` beats the
-# first overload, the second one is incomparable with both.
 type Tri[K, V, W] = object
   k: K
   v: V
   w: W
 
-proc h[T, U](x: T; y: int; z: U) = discard
-proc h[T, U, V](x: T; y: U; z: Box[V]) = discard
-proc h[K, V, W, U](x: Tri[K, V, W]; y: int; z: U) = discard
+# Every overload is more specific than the next one in one parameter, less in
+# none, but the third parameter is incomparable. That must not be a cycle.
+proc k[A, B, C, D, E](x: Tri[int, int, A]; y: Tri[B, C, int]; z: Tri[int, D, E]) = discard
+proc k[A, B, C, D, E](x: Tri[int, A, B]; y: Tri[int, int, C]; z: Tri[D, E, int]) = discard
+proc k[A, B, C, D, E](x: Tri[A, B, int]; y: Tri[int, C, D]; z: Tri[int, int, E]) = discard
 
-h(Tri[int, int, int](k: 1, v: 1, w: 1), 1, b)
+let t = Tri[int, int, int](k: 1, v: 1, w: 1)
+k(t, t, t)

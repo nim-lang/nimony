@@ -35,16 +35,15 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
           discard "result remains the same"
         of SecondWins:
           result = i
-          other = -1
-  if other < 0:
-    # `cmpMatches` is only a partial order: a candidate that beats the previous
-    # best need not beat what that one was compared with. The candidates after
-    # `result` were compared with it directly, the ones before it were not.
-    for i in 0..<result:
-      if not m[i].err and
-          cmpMatches(m[result], m[i], preferIterators = PreferIterators in flags) != FirstWins:
-        other = i
-        break
+          if other >= 0:
+            # Beating the previous best does not imply beating what that one
+            # was ambiguous with, so ask the preceding candidates again.
+            other = -1
+            for j in 0..<i:
+              if not m[j].err and cmpMatches(m[i], m[j],
+                  preferIterators = PreferIterators in flags) != FirstWins:
+                other = j
+                break
   if other >= 0: result = -2 # ambiguous
 
 type MagicCallKind = enum
