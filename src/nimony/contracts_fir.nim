@@ -4487,6 +4487,33 @@ proc readTemps(c: var FirContext; n: Cursor) =
       readTemps c, r
       skip r
 
+const
+  BuiltinBinaryOps = {AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX,
+                      BitandX, BitorX, BitxorX, EqX, NeqX, LeX, LtX,
+                      PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
+                      LtsetX, InsetX, SuccX, PredX}
+    ## `(op T a b)`: `and` and `or` are control flow by now
+
+proc checkHoistedArgs(c: var FirContext; args: Cursor)
+
+proc checkHoistedOperands(c: var FirContext; n: Cursor) =
+  ## `s[0] + clear(s)`: operands are hoisted like the arguments of a call.
+  if n.exprKind in BuiltinBinaryOps and
+      not c.features.contains(LenientAliasingFeature):
+    var operands = n.childCursor
+    skip operands # the type
+    checkHoistedArgs c, operands
+
+proc checkHoistedCondition(c: var FirContext; n: Cursor) =
+  ## `translateCond` reads a comparison as a fact, so not every operator in a
+  ## condition gets to `traverseExpr`.
+  if n.isTagLit:
+    checkHoistedOperands c, n
+    var r = n.childCursor
+    while r.hasMore:
+      checkHoistedCondition c, r
+      skip r
+
 proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
   let start = pc
   case pc.kind
@@ -4568,6 +4595,7 @@ proc traverseExpr(c: var FirContext; pc: var Cursor; call: var CallContext) =
         traverseExpr c, pc, call
   else:
     inc pc  # ParRi/close (classic) or stray suffix (nifcore)
+  checkHoistedOperands c, start
   if c.p.lentTemps.len > 0: readTemps c, start
 
 type
@@ -4626,7 +4654,8 @@ proc collectHoistedReads(c: var FirContext; n: Cursor; dest: var seq[Cursor]) =
 proc checkHoistedArgs(c: var FirContext; args: Cursor) =
   ## `show(s[0], clear(s))` is lowered to `x = s[0]; y = clear(s); show(x[], y)`:
   ## what the inline temps stand for tells that the evaluation of a later
-  ## argument mutates what an earlier one still points into. The counterpart of
+  ## argument mutates what an earlier one still points into. `args` can be the
+  ## operands of a builtin operator, too. The counterpart of
   ## `checkDestAliasesValue`.
   var reads: seq[Cursor] = @[]
   var n = args
@@ -5599,6 +5628,7 @@ proc traverseIte(c: var FirContext; n: var Cursor) =
   var condFactsList: seq[LeXplusC] = @[]
   var condNe: seq[LeXplusC] = @[]
   let cond = n
+  checkHoistedCondition c, cond
   discard analyseCondition(c, n, condFactsList, condNe, call)
   if c.p.lentTemps.len > 0: readTemps c, cond
 
