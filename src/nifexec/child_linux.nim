@@ -262,7 +262,8 @@ proc touched(c: Child; at: uint64; pages: int): seq[bool] =
 iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] {.sideEffect.} =
   ## All the program can write to, without what is reserved for later (from `dataEnd`
   ## on), what is below the end of the first stack and what was never used. Nothing
-  ## at all stands for a part that cannot be read.
+  ## at all stands for a part that cannot be read. A stack the program made itself can
+  ## have anything below it, so there only the one of the system is cut.
   var regs = default(UserRegs)                     # all 0 when the first thread has ended
   if c.threads.getOrDefault(c.pid).stopped: check ptraceRegs(PTRACE_GETREGS, c.pid, 0, regs), "PTRACE_GETREGS"
   for line in lines(procFile(c, "maps")):
@@ -273,7 +274,8 @@ iterator writableMemory*(c: Child; dataEnd: uint64): seq[uint64] {.sideEffect.} 
       var last = hexNumber(r[1])
       if at >= LinuxLiveArea.dataBase and at < LinuxLiveArea.dataBase + LinuxLiveArea.dataSize:
         last = min(last, dataEnd)
-      if uint64(regs.rsp) >= at and uint64(regs.rsp) < last: at = uint64(regs.rsp) and not 7'u64
+      if f.len > 5 and f[5] == "[stack]" and uint64(regs.rsp) >= at and uint64(regs.rsp) < last:
+        at = uint64(regs.rsp) and not 7'u64
       let anonymous = f[4] == "0"
       while at < last:
         # As much as one call can tell about, then the used runs in it.

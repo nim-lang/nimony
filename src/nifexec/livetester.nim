@@ -343,9 +343,10 @@ proc tRecord() =
     for (n, sig, body) in new: b.procs[n] = LiveProc(sig: tree("(" & sig & ")"), body: body)
     if gone.len > 0: a.gone[gone] = true
     var problems: seq[string] = @[]
-    let names = matchProcs(a, b, problems)
+    var notes: seq[string] = @[]
+    let names = matchProcs(a, b, problems, notes)
     if problems.len > 0: return "?"
-    result = ""
+    result = if notes.len > 0: "twice: " else: ""
     for n in b.procs.keys: result.add names.getOrDefault(n, n) & " "
   let (f0, f1) = ("f.0.m", "f.1.m")
   check matched([(f0, "s", "A")], [(f0, "s", "B")]) == "f.0.m ", "a proc that changed"
@@ -353,6 +354,9 @@ proc tRecord() =
   check matched([(f0, "s", "A")], [(f0, "s", "B"), (f1, "s", "A")]) == "f.1.m f.0.m ", "one more in front"
   check matched([(f0, "s", "A")], [(f0, "t", "B"), (f1, "s", "C")]) == "f.1.m f.0.m ", "a signature tells"
   check matched([(f0, "s", "A")], [(f0, "s", "B"), (f1, "s", "C")]) == "?", "one more and a change"
+  check matched([(f0, "s", "A")], [(f0, "s", "A"), (f1, "s", "A")]) == "twice: f.0.m f.1.m ", "one more with the same content"
+  check matched([(f0, "s", "A")], [(f0, "t", "A"), (f1, "s", "A")]) == "f.1.m f.0.m ", "the same content, but another signature"
+  check matched([(f0, "s", "A"), (f1, "s", "A")], [(f0, "s", "A"), (f1, "s", "A")]) == "f.0.m f.1.m ", "both were there"
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C"), (f1, "s", "D")]) == "f.0.m f.1.m ", "two changes"
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "B"), (f1, "s", "A")]) == "f.1.m f.0.m ", "another order"
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C")], f0) == "f.1.m ", "one is gone"
@@ -1267,6 +1271,24 @@ var g: proc (a: Meter): string {.nimcall.} = f
            0, "v7 110 120 ")
   z.stop
 
+proc tTwins() =
+  # A copy in front of a proc without a name: the address `h` has could be of either.
+  proc src(v: string; front, own: string): string =
+    program("echo \"" & v & " \", h(), \" \", n", front & "var h: proc (): int {.nimcall.} = proc (): int {.nimcall.} = " & own & "\n")
+  proc other(value: string): string =
+    "var k: proc (): int {.nimcall.} = proc (): int {.nimcall.} = " & value & "\nif k() == 0: quit 6\n"
+  const note = " has the same content as "
+  let x = start("twins", src("v1", "", "10"))
+  x.expect(src("v2", other("10"), "10"), 0, "v2 10 ", note, "stays with the latter")
+  let (c, a) = x.reload(src("v3", other("10"), "10"))
+  check c == 0 and note notin a, "told again: " & a
+  x.stop
+  let y = start("twins2", src("v1", "", "10"))
+  let (c2, a2) = y.reload(src("v2", other("11"), "10"))
+  check c2 == 0 and note notin a2, "a note without need: " & a2
+  y.expect(src("v3", other("11"), "12"), 0, "v3 12 ")
+  y.stop
+
 proc tSameNameGlobals() =
   # The variables called `mark` have a number each, in the order of the source.
   proc src(v: string; owners: openArray[(string, int)]): string =
@@ -1591,6 +1613,37 @@ proc deep() {.noinline.} =
   let x = start("deadstack", src("v1", "a: int"))
   x.expect(src("v2", "b: int\na: int"), 0, "v2 3 ", "keeps its value")
   x.stop
+
+when defined(linux):
+  proc tOwnStack() =
+    # The program runs on a stack it made itself, with a pointer below it in the same mapping.
+    proc src(v, fields: string): string =
+      program("echo \"" & v & " \", state.a, \" \", n", """
+proc mmap(a: nil pointer; len: int; prot, flags, fd: cint; off: int): pointer {.importc, cdecl, dynlib: "libc.so.6".}
+proc getcontext(u: pointer): cint {.importc, cdecl, dynlib: "libc.so.6".}
+proc makecontext(u: pointer; f: proc () {.cdecl.}; argc: cint) {.importc, cdecl, dynlib: "libc.so.6".}
+proc setcontext(u: pointer): cint {.importc, cdecl, dynlib: "libc.so.6".}
+var state = State(a: 3)
+var context: array[256, uint]
+""", "type State = object\n" & fields.indent(2) & "\n").replace("\nmain()\n", """
+
+proc onOwnStack() {.cdecl.} = main()
+proc enter() =
+  {.cast(assumeSync).}:
+    let area = cast[ptr UncheckedArray[uint]](mmap(nil, 1 shl 20, 3, 0x22, -1, 0))
+    area[0] = cast[uint](addr state)
+    let u = cast[pointer](addr context)
+    if getcontext(u) != 0: quit 7
+    context[1] = 0'u                   # uc_link, ss_sp, ss_flags, ss_size
+    context[2] = cast[uint](area)
+    context[4] = uint(1 shl 20)
+    makecontext(u, onOwnStack, 0)
+    discard setcontext(u)
+enter()
+""")
+    let x = start("ownstack", src("v1", "a: int"))
+    x.expect(src("v2", "b: int\na: int"), 3, "v1 3 ", "there is a pointer to `state.0.")
+    x.stop
 
 proc tFrames() =
   # Three procs of 100 bytes: `1000` calls `1100`, which calls `1200`.
@@ -2766,6 +2819,7 @@ tDestroyer()
 tStartsOtherwise()
 tComputed()
 tRenumbered()
+tTwins()
 tSameNameGlobals()
 tClosureBack()
 tDroppedLater()
@@ -2821,6 +2875,7 @@ when defined(linux):
   tInRegister()
   # with libc, which owns the threads then
   allOpts = "-d:useLibc"
+  tOwnStack()
   tImports()
   tLibraries()
   tLibraryEnds()

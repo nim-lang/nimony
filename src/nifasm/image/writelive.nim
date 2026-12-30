@@ -627,7 +627,8 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
   let area = liveArea(a)
   var new = collectLive(a, labelPos, codeVaddr)
   var problems = old.problems
-  renameProcs new, matchProcs(old, new, problems)
+  var notes = old.notes
+  renameProcs new, matchProcs(old, new, problems, notes)
   compareVars("global variable", old.gvars, new.gvars, old.moves, problems)
   compareVars("thread-local variable", old.tvars, new.tvars, @[], problems)
   var changed: seq[string] = @[]
@@ -654,7 +655,6 @@ proc writeLivePatch*(a: var GenContext; outfile: string; labelPos: Table[int, in
           problems.add "enum `" & name & "` changed: `" & value & "` was " & $ord &
                        ", now " & $values.getOrQuit(value)
 
-  var notes = old.notes
   var patch = createTokenBuf(1000, old.pool, old.tags)
   patch.openTag patch.tags.registerTag("stmts")
   for name, p in new.procs:

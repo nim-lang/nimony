@@ -464,7 +464,7 @@ proc mentions*(typ: Cursor; name: string): bool =
       if mentions(n, name): return true
       skip n
 
-proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[string, string] =
+proc matchProcs*(old, new: LiveState; problems, notes: var seq[string]): OrderedTable[string, string] =
   ## Procs with the same name in a module are told apart by a number, and so are procs
   ## without a name. One more in front of them moves all the numbers, and the number of a
   ## proc then belongs to another one. The running program can hold the address of any of
@@ -472,7 +472,8 @@ proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[s
   ##
   ## Gives the procs in `new` that go by another name in the record: a proc keeps the name
   ## it had first. What is in a proc tells which one it is; those that changed are paired in
-  ## the order of the source, provided that there are as many as before.
+  ## the order of the source, provided that there are as many as before. Of several with the
+  ## same content nobody knows which one an address was taken of; `notes` tells about a new one.
   result = initOrderedTable[string, string]()
   var before = initOrderedTable[string, seq[string]]()
   var now = initOrderedTable[string, seq[string]]()
@@ -540,6 +541,13 @@ proc matchProcs*(old, new: LiveState; problems: var seq[string]): OrderedTable[s
           inc next
         partner[i] = name
         used.add name
+        let p = new.procs.getOrDefault(names[i])
+        for k in 0 ..< was.len:
+          let o = old.procs.getOrDefault(was[k])
+          if o.body == p.body and sameType(o.sig, p.sig):
+            notes.add "proc `" & name & "` has the same content as `" & was[k] & "`: an address that the " &
+                      "program already has stays with the latter, also when only the other one changes"
+            break
       if partner[i] != names[i]: result[names[i]] = partner[i]
 
 proc renameProcs*(s: var LiveState; names: OrderedTable[string, string]) =

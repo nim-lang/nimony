@@ -203,7 +203,10 @@ the new code gets it.
   same signature change at once, they are paired in the order of the source, so do not
   move them in the same reload. If one of them changes while another with the same signature comes or goes this is not enough, and the
   reload is refused; do it in two steps. When one is replaced by another they count as
-  one that changed.
+  one that changed. If a new one has the same content as one that is there, nobody can tell
+  which of them an address the program already has belongs to: it stays with one of them, also when
+  only the other one changes. `reload` says so when the copy comes. It cannot see that a
+  proc was copied and the original changed in the same reload: the copy counts as the original then.
 - Variables with the same name in a module, such as the `{.global.}` ones of two procs, are
   numbered, too. A reload that would give one the value of another is refused: put a new
   one behind the others, or give it a name of its own. The latter is the only way if one
