@@ -29,6 +29,9 @@ func magicToTag*(m: string; bits: int): (string, int) =
   of "Static": res StaticX
   of "ArrGet": res AtX
   of "ArrAt": res ArratX
+  of "ArrAtBack":
+    # the literal marks an index that counts from the end; `semTypedAt` drops it
+    res ArratX, 1
   of "Pat": res PatX
   of "TupAt": res TupatX
   of "Asgn": res AsgnS

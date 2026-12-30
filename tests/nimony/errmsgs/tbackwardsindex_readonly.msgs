@@ -1,0 +1,7 @@
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(6, 1) Error: cannot pass a[2] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(7, 6) Error: cannot pass a[1] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(10, 5) Error: cannot pass c[1] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(13, 3) Error: cannot pass x[2] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(16, 3) Error: cannot pass x[1] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(17, 8) Error: cannot pass x[2] to var/out T parameter
+tests/nimony/errmsgs/tbackwardsindex_readonly.nim(19, 5) Error: cannot pass make()[2] to var/out T parameter

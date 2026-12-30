@@ -6694,18 +6694,55 @@ proc semCurlyat(c: var SemContext; dest: var TokenBuf; it: var Item) =
   semCall c, dest, call, {}, CurlyatCall
   it.typ = call.typ
 
+proc indexFromEnd(c: var SemContext; dest: var TokenBuf; arrayType: TypeCursor; n: var Cursor;
+                  info: NifLineInfo) =
+  ## `int(high(I)) - int(n) + 1` for the index type `I` of `arrayType`, the
+  ## index that `^n` stands for. It is a literal if its value is known here, as
+  ## the alias check tells `m[1]` from `m[0]`; in a generic body it is not known
+  ## while `I` or `n` depends on a type variable.
+  var indexType = arrayType
+  inc indexType # tag
+  skip indexType # element type
+  var buf = createTokenBuf(24)
+  buf.buildTree AddX, info:
+    buf.addSubtree c.types.intType
+    buf.buildTree SubX, info:
+      buf.addSubtree c.types.intType
+      buf.buildTree ConvX, info:
+        buf.addSubtree c.types.intType
+        buf.buildTree HighX, info:
+          buf.addSubtree indexType
+      buf.buildTree ConvX, info:
+        buf.addSubtree c.types.intType
+        buf.takeTree n
+    buf.addIntLit 1, info
+  let start = dest.len
+  var index = Item(n: beginRead(buf), typ: c.types.autoType)
+  semExpr c, dest, index
+  var err = false
+  let value = asSigned(tryEvalOrdinal(c.g.config.bits, cursorAt(dest, start)), err)
+  if not err:
+    dest.shrink start
+    dest.addIntLit value, info
+
 proc semTypedAt(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let beforeExpr = dest.len
   let expected = it.typ
+  let info = it.n.info
   takeInto dest, it.n:
+    let fromEnd = it.n.isIntLit # the magic "ArrAtBack"
+    if fromEnd: inc it.n
     let lhsInfo = it.n.info
     var lhs = Item(n: it.n, typ: c.types.autoType)
     semExpr c, dest, lhs
     it.n = lhs.n
-    var index = Item(n: it.n, typ: c.types.autoType)
-    semExpr c, dest, index
-    it.n = index.n
     var typ = skipModifier(lhs.typ)
+    if fromEnd:
+      indexFromEnd c, dest, typ, it.n, info
+    else:
+      var index = Item(n: it.n, typ: c.types.autoType)
+      semExpr c, dest, index
+      it.n = index.n
     if typ.typeKind == PtrT:
       inc typ
     case typ.typeKind

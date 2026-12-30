@@ -676,6 +676,11 @@ func `[]`*[T](s: seq[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len 
 func `[]`*[T](s: openArray[T]; i: BackwardsIndex): lent T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
   result = s.a[s.len - int(i)]
 
+func `[]`*[T](s: MutOpenArray[T]; i: BackwardsIndex): var T {.requires: (int(i) <= s.len and int(i) >= 1), inline.} =
+  {.cast(noSideEffect).}: result = s.a[s.len - int(i)]
+
+func `[]`*[I, T](x: array[I, T]; i: BackwardsIndex): var T {.magic: "ArrAtBack".}
+
 func `[]`*(s: string; i: BackwardsIndex): char {.requires: (int(i) <= s.len and int(i) >= 1), alwaysInline.} =
   let k = s.len - int(i)
   {.assume: k >= 0 and k < s.len.}
