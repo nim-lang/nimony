@@ -898,6 +898,26 @@ proc genInstRv(n: var Cursor; ctx: var GenContext) =
     if width != 32:
       error("RV32 clz supports 32-bit operands only", n)
     rv.emitClz(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
+  of CtzRv:
+    # `(ctz D S)` — Zbb count trailing zeros, the RV32-only twin of `(cpop …)`:
+    # no width operand, and a 64-bit operand is split by the caller.
+    inc n
+    let dst = parseDestRv(n, ctx)
+    let src = parseOperandRv(n, ctx)
+    rv.emitCtz(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
+  of RevRv:
+    # `(rev D S N)` — Zbb byte reverse. The N operand is shared with the
+    # A64/M-instruction row; RV32 has only the 32-bit form, so a wider
+    # request is refused rather than silently narrowed.
+    inc n
+    let dst = parseDestRv(n, ctx)
+    let src = parseOperandRv(n, ctx)
+    if n.kind != IntLit:
+      error("rev requires a width operand (32 or 64)", n)
+    let width = int(getInt(n)); inc n
+    if width != 32:
+      error("RV32 rev supports 32-bit operands only", n)
+    rv.emitRevB(ctx.buf.data, regOfRv(dst, "destination", n), toRegRv(ctx, src, n))
   of AddRv, AddwRv:   alu2Rv(n, ctx, aAdd)
   of SubRv, SubwRv:   alu2Rv(n, ctx, aSub)
   of MulRv, MulwRv:   alu2Rv(n, ctx, aMul)

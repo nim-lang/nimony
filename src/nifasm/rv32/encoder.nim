@@ -237,6 +237,17 @@ proc emitClz*(dest: var Bytes; rd, rs1: Register) =
   ## split by the caller.
   dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x600)
 
+proc emitCtz*(dest: var Bytes; rd, rs1: Register) =
+  ## Zbb `ctz rd, rs1`: the same OP-IMM encoding as `clz`, with the fixed
+  ## immediate 0x601 (the unary operation lives in imm[4:0]: clz 0, ctz 1,
+  ## cpop 2, under the shared funct7 0110000).
+  dest.word encI(OpImm, 1, rn(rd), rn(rs1), 0x601)
+
+proc emitRevB*(dest: var Bytes; rd, rs1: Register) =
+  ## Zbb `rev.b rd, rs1`: full 32-bit byte reverse, OP-IMM funct3=5 with the
+  ## fixed immediate 0x698 (funct7 0110100, sub-opcode 11000).
+  dest.word encI(OpImm, 5, rn(rd), rn(rs1), 0x698)
+
 # ── RV32I: register-register ALU ────────────────────────────────────────────
 
 proc emitAdd*(dest: var Bytes; rd, rs1, rs2: Register) =
