@@ -87,7 +87,9 @@ func find*[T: Equatable](a: openArray[T]; elem: T): int =
     inc i
   return -1
 
-func contains*[T: Equatable](a: openArray[T]; elem: T): bool {.inline.} =
+func contains*[T: Equatable](a: openArray[T]; elem: T): bool {.inline, semantics: "arrayContains".} =
+  ## Desugar expands `x in [a, b, c]` to `x == a or x == b or x == c`; it takes
+  ## the `==` from the body of the `find` called here.
   find(a, elem) >= 0
 
 iterator items*[T](a: openArray[T]): lent T =
