@@ -87,8 +87,8 @@ func find*[T: Equatable](a: openArray[T]; elem: T): int =
     inc i
   return -1
 
-func contains*[T: Equatable](a: openArray[T]; elem: T): bool {.inline, semantics: "arrayContains".} =
-  find(a, elem) >= 0 # desugar takes the `==` for `x in [a, b]` from `find`'s body
+func contains*[T: Equatable](a: openArray[T]; elem: T): bool {.inline.} =
+  find(a, elem) >= 0
 
 iterator items*[T](a: openArray[T]): lent T =
   var i = 0
@@ -196,3 +196,7 @@ func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =
     for i in 0 .. a.high:
       {.cast(noSideEffect).}:
         (result.data[i]) = `=dup`(a[i])
+
+when not defined(nimonyPlugin): # the plugin itself is compiled without it
+  template contains*[I; T: Equatable](a: array[I, T]; elem: T): bool {.plugin: "../deps/inarray".}
+    ## `x in [a, b, c]` becomes `x == a or x == b or x == c`.
