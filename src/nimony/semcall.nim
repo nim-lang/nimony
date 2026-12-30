@@ -1665,9 +1665,9 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     cs.fnName = getFnIdent(c, dest)
     it.n = cs.fn.n
   when defined(debug):
-    let oldDebugAllowErrors = c.debugAllowErrors
+    let oldDebugAllowErrors = DebugAllowErrors in c.flags
     if cs.fnName in c.unoverloadableMagics:
-      c.debugAllowErrors = true
+      c.flags.incl DebugAllowErrors
   cs.fnKind = cs.fn.kind
   var skipSemCheck = false
   while it.n.hasMore:
@@ -1697,7 +1697,7 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     it.n = arg.n
     cs.args.add CallArg(typ: arg.typ, orig: argOrig) # n will be set by argIndexes
   when defined(debug):
-    c.debugAllowErrors = oldDebugAllowErrors
+    if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
   assert cs.args.len == argIndexes.len
   swap dest, cs.dest
   cs.fn.n = beginRead(cs.dest)
