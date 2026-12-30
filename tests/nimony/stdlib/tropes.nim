@@ -75,6 +75,15 @@ proc main() {.raises.} =
 
   discard tryRemoveFile(path(name))
 
+  when defined(posix):
+    # A directory can be opened, but not read. It does not equal an empty rope.
+    var raised = false
+    try:
+      discard rope("").equalsFile(getTempDir())
+    except:
+      raised = true
+    assert raised
+
   enableCache()
   let cached1 = rope("cached rope")
   let cached2 = rope("cached rope")

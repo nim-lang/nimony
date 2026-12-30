@@ -26,9 +26,11 @@
 ##   `emitInstr`, and nifasm (a typed assembler) is the backstop that catches a
 ##   row which is wrong or too loose.
 ##
-## The file is deliberately dependency-free (plain data, no NIF API), so both
-## the nifstreams-based front end and the nifcore-based back end can use it
-## without dragging in the other's cursor type.
+## The file is deliberately plain data (no NIF API; `platform` only for
+## the extension kind), so both the front end and the back end can use
+## it without dragging in the other's cursor type.
+
+import platform
 
 type
   IntrinsicOp* = enum
@@ -401,18 +403,6 @@ type
     icPortable   ## `{.intrinsic: "X".}` — target-neutral opcode, any expansion
     icPinned     ## `{.instruction: "X".}` — one named machine instruction
 
-  IntrinsicTarget* = enum
-    tgX64        ## x86-64
-    tgA64        ## AArch64
-    tgThumbM     ## Thumb-2 / Cortex-M. Newer than most of the table: rows that
-                 ## predate the target do not claim it, and arkham's Arm emitter
-                 ## read `tgA64` for both Arm targets while no row distinguished
-                 ## them. It asks for the target it is actually emitting now, so
-                 ## a row claims Cortex-M only where the lowering was checked —
-                 ## the volatile rows, and the `cmp`/flag-read rows the
-                 ## `{.assembler.}` mode needs to branch.
-    tgRv32       ## RV32IMAFD, bare metal.
-
   OperandRole* = enum
     roIn         ## a pure source
     roOut        ## a pure destination
@@ -509,7 +499,7 @@ const
 type
   IntrinsicRow* = object
     cls*: IntrinsicClass
-    targets*: set[IntrinsicTarget]  ## where the opcode exists at all
+    targets*: set[TargetArch]  ## where the opcode exists at all
     arity*: int                     ## number of *source* operands (= params)
     params*: array[MaxOperands, PatKind]
     roles*: array[MaxOperands, OperandRole]
@@ -716,21 +706,21 @@ const
     # `Ctz`/`Clz`/`Popcount` count bits, so the result is an `int32` on every
     # target regardless of the operand width — matching `__builtin_ctz` and
     # nimony's `countTrailingZeroBits` family.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptInt32,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptInt32,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `Popcount` lowers to SSE4.2 `POPCNT` on x86-64, AdvSIMD `vpopcnt` on AArch64,
     # and a SWAR expansion on Cortex-M/RV32. RV32 selects the Zbb `cpop`
     # instruction when the feature is enabled and keeps the expansion otherwise;
     # 64-bit operands on the 32-bit targets are counted a word at a time.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 1,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1,
                  params: Un, roles: AllIn, ret: ptInt32,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # A byte swap preserves the width, so `W` appears on both sides.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
@@ -741,42 +731,42 @@ const
     # per-row judgement recorded once here instead of rediscovered by every
     # caller. (`tzcnt`/`lzcnt` define the zero case but need a CPU-feature gate
     # the target model does not have yet.)
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # x86 `bswap` reverses a register in place, so the destination must already
     # hold the source: `tie = 0`. The source spelling stays `d = bswap(x)` and
     # the allocator inserts the copy — which it elides whenever `d` and `x`
     # share a home.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,
                  params: UnCount, roles: AllIn, ret: ptAnyIntW,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
     # `ror` is also AArch64's (`ror`/`extr` for a literal count, `rorv` for a
     # register one), at 32 and 64 bits only — a narrower rotate there is refused
     # by the back end rather than emulated. Three-address on a64, so the tie is
     # x86-64's alone and costs nothing there.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64}, arity: 2,
+    IntrinsicRow(cls: icPinned, targets: {X64, A64}, arity: 2,
                  params: UnCount, roles: AllIn, ret: ptAnyIntW,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
     # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`.
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
@@ -785,7 +775,7 @@ const
     # `defs`. That is exactly why they are not `efPure` — a "pure" row with a void
     # result is dead by definition, and DCE would be right to delete it. The flag
     # columns are what makes a flag-only instruction non-removable.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2,
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM, Rv32}, arity: 2,
                  params: Bin, roles: AllIn, ret: ptVoid,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {},
                  uses: {}, defs: AllArith),
@@ -793,7 +783,7 @@ const
     # which is a different instruction under a different tag, so this row stays
     # x86-64: claiming the target and emitting a `cmp` would compute another
     # condition entirely.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,
                  params: Bin, roles: AllIn, ret: ptVoid,
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {},
                  uses: {}, defs: AllArith),
@@ -819,34 +809,34 @@ const
     # agrees with `<` only when the subtraction did not overflow, which is why
     # AArch64's `blt` tests `N != V` and not `N`, and no RISC-V comparison
     # produces the overflow itself.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM, Rv32}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM, Rv32}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM, tgRv32}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM, Rv32}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfCF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM, tgRv32}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM, Rv32}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfCF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfSF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfSF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgThumbM}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64, ThumbM}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfPF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptBool,
                  widths: {}, tie: -1, effects: {}, uses: {mfPF}, defs: {}),
 
@@ -877,34 +867,34 @@ const
     # read is a named assembly-time error rather than a wrong answer. The
     # destructive `(add D S)` spelling these rows use is what `TwoAddrForms`
     # promises, and RV32's selector encodes it as `add rd, rd, rs`.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2,  # add
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM, Rv32}, arity: 2,  # add
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2,  # sub
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM, Rv32}, arity: 2,  # sub
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
     # AND/OR/XOR clear CF and OF and set SF/ZF/PF — all five are defined.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # and
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # and
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # or
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # or
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # xor
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # xor
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
     # The shifts take a count, not a same-width operand, hence `UnCount`. A
     # variable count must live in `cl`; v1 takes a literal, like `rol`/`ror`.
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # shl
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # shl
                  params: UnCount, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # shr
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # shr
                  params: UnCount, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 2,  # sar
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 2,  # sar
                  params: UnCount, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64, tgA64, tgThumbM}, arity: 1,  # neg
+    IntrinsicRow(cls: icPinned, targets: {X64, A64, ThumbM}, arity: 1,  # neg
                  params: Un, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllArith),
     # x86 NOT touches no flags at all — the one row here whose `defs` is empty.
@@ -914,13 +904,13 @@ const
     # a lowering that is a different shape on one profile and missing on the
     # other. `inc`/`dec` stay for a plainer reason: Arm has no such instruction —
     # it writes `add #1`, and inventing that operand is not this row's to do.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,           # not
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,           # not
                  params: Un, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,           # inc
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,           # inc
                  params: Un, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllButCarry),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,           # dec
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,           # dec
                  params: Un, roles: InoutFirst, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {}, uses: {}, defs: AllButCarry),
 
@@ -943,42 +933,42 @@ const
     # type, so the width is the instantiation's and the back end reads it off the
     # pointee at the call site. See `matchPat`.
 
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2, # AtomicLoad
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 2, # AtomicLoad
                  params: AtomLoad, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomRead, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicStore
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicStore
                  params: AtomRmw, roles: AllIn, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: AtomWrite, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicExchange
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicExchange
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
     # The result is the success flag, not the cell's type — so `ptBool`, and the
     # observed value leaves through the `expected` pointer instead.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 6, # AtomicCompareExchange
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 6, # AtomicCompareExchange
                  params: AtomCas, roles: AllIn, ret: ptBool,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
     # The fetch-ops return the value before the update, the `*_fetch` forms the
     # value after. Two rows rather than one plus a flag: the difference is which
     # register the sequence ends up reading, which is the lowering's whole shape.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicFetchAdd
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchAdd
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicFetchSub
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchSub
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicFetchAnd
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchAnd
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicFetchOr
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchOr
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicFetchXor
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicFetchXor
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicAddFetch
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicAddFetch
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3, # AtomicSubFetch
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3, # AtomicSubFetch
                  params: AtomRmw, roles: AllIn, ret: ptValW,
                  widths: IntWidths, tie: -1, effects: AtomModify, uses: {}, defs: {}),
     # `targets: {}` — neither back end lowers the flag pair yet, and `targets` is
@@ -994,10 +984,10 @@ const
     # A fence has no operand but the order and no result at all: its entire content
     # is `efBarrier`, which is what keeps it from being deleted for producing
     # nothing — the same argument `cmp`'s `defs` makes for a flag-only instruction.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 1, # AtomicThreadFence
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1, # AtomicThreadFence
                  params: AtomFence, roles: AllIn, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 1, # AtomicSignalFence
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1, # AtomicSignalFence
                  params: AtomFence, roles: AllIn, ret: ptVoid,
                  widths: IntWidths, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
 
@@ -1009,7 +999,7 @@ const
     # hammers the bus. `efBarrier` is also the honest description of what the
     # instruction is for: it stands inside a loop that re-reads a lock word, and
     # hoisting that read above it would turn the loop into an infinite one.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM}, arity: 0,  # CpuRelax
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM}, arity: 0,  # CpuRelax
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
 
@@ -1022,84 +1012,84 @@ const
     # two-address, so the x86-64 lowering of a three-register row is a copy plus
     # the op, and `vfmla` is a multiply plus an add because SSE has no FMA (see
     # `codegen_x64.emitVecInstr2`).
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 2,           # fldrq
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 2,           # fldrq
                  params: VecLoad, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 3,           # fstrq
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 3,           # fstrq
                  params: VecStore, roles: AllIn, ret: ptVoid,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 3,           # vfadd
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 3,           # vfadd
                  params: VecBin, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 3,           # vfsub
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 3,           # vfsub
                  params: VecBin, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 3,           # vfmul
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 3,           # vfmul
                  params: VecBin, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `tie: 0` — the machine op accumulates in place (fmla Vd += Vn*Vm), so the
     # result must land where operand 0 lives. The vectorizer spells every use as
     # `(asgn acc (instr vfmla acc a b bits))`, which satisfies the tie with no
     # copy; the a64 back end asserts it rather than inserting a 128-bit move.
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 4,           # vfmla
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 4,           # vfmla
                  params: VecFma, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 2,           # vdup
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 2,           # vdup
                  params: VecDup, roles: AllIn, ret: ptVec128,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64, tgX64}, arity: 2,           # vaddv
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 2,           # vaddv
                  params: VecHAdd, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vpair8
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vpair8
                  params: VecUn, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,                 # vpadal16
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,                 # vpadal16
                  params: VecAcc, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vaddv32
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vaddv32
                  params: VecUn, roles: AllIn, ret: ptUIntW,
                  widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 0,                 # vzero
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 0,                 # vzero
                  params: NoOps, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,                 # vadd64
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,                 # vadd64
                  params: VecPair, roles: AllIn, ret: ptVec128,
                  widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vhadd64
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vhadd64
                  params: VecUn, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 1,                 # vdupi
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vdupi
                  params: Un, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── 256-bit vectors: AVX2 + FMA3 (x86-64, `--cpu:amd64 --cpuPreset:x86-64-v3`) ───────────────
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # fldry
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # fldry
                  params: VecLoad, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # fstry
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # fstry
                  params: YecStore, roles: AllIn, ret: ptVoid,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfaddy
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfaddy
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfsuby
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfsuby
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,                  # vfmuly
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,                  # vfmuly
                  params: YecBin, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 4,                  # vfmlay
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 4,                  # vfmlay
                  params: YecFma, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # vdupy
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # vdupy
                  params: VecDup, roles: AllIn, ret: ptVec256,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,                  # vaddvy
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,                  # vaddvy
                  params: YecHAdd, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `efBarrier`, like `CpuRelax`: it moves no data, but it must stay where the
     # vectorizer put it — after the last 256-bit value died, before scalar code.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,                  # vzeroupper
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,                  # vzeroupper
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efBarrier}, uses: {}, defs: {}),
 
@@ -1110,7 +1100,7 @@ const
     # of it is exact rather than merely harmless. The interesting caller is a
     # `{.naked.}` proc, which has no prologue at all — there SP still points at
     # the return address the `call` pushed, and that is the seed of a stack walk.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 0,  # StackPointer
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 0,  # StackPointer
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `TraceTable` is the address of the per-proc metadata nifasm lays down at the
@@ -1119,7 +1109,7 @@ const
     # a DWARF interpreter. A link-time constant, hence `efPure`. x86-64 only for
     # now — the table is emitted on every target, but only the x86-64 walk is
     # written and tested (`lib/std/stacktraces`).
-    IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,         # TraceTable
+    IntrinsicRow(cls: icPortable, targets: {X64}, arity: 0,         # TraceTable
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # `TlsSize` is the address of an 8-byte cell holding how many bytes one
@@ -1130,7 +1120,7 @@ const
     # x86-64 only, which is where the block is a flat FS-relative region; the
     # AArch64/Darwin thread-locals go through per-variable descriptors, where
     # "the size of the block" is not the question a thread creator asks.
-    IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,         # TlsSize
+    IntrinsicRow(cls: icPortable, targets: {X64}, arity: 0,         # TlsSize
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
@@ -1157,10 +1147,10 @@ const
     #
     # AArch64 only for now: the sequence is written and tested there (`nimony n` on
     # linux/arm64). x86-64 has the same mechanism — `rol rdi,{3,13,61,51}` +
-    # `xchg rbx,rbx`, args in rax — and wants the same row with `tgX64` added once
+    # `xchg rbx,rbx`, args in rax — and wants the same row with `X64` added once
     # its lowering is written and run, exactly as `TraceTable` above is waiting on
     # its AArch64 half.
-    IntrinsicRow(cls: icPortable, targets: {tgA64}, arity: 1,   # VgClientRequest
+    IntrinsicRow(cls: icPortable, targets: {A64}, arity: 1,   # VgClientRequest
                  params: [ptRawPtr, ptNone, ptNone, ptNone, ptNone, ptNone],
                  roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1,
@@ -1171,29 +1161,29 @@ const
     # site. That is also the only width the access may use — a `volatileLoad` of a
     # 64-bit cell on a 32-bit target is two loads, which is two accesses, which is
     # not what was asked for. The back end refuses it rather than lowering it.
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 1,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1,
                  params: VolLoad, roles: AllIn, ret: ptValW,   # VolatileLoad
                  widths: IntWidths, tie: -1, effects: VolRead, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2,
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 2,
                  params: VolStore, roles: AllIn, ret: ptVoid,  # VolatileStore
                  widths: IntWidths, tie: -1, effects: VolWrite, uses: {}, defs: {}),
     # ── the reserved heap ──
     # `efPure`: both are constants the link fixed, so hoisting one out of a loop
     # or folding two into one is exactly right. Cortex-M only — every other target
     # here is hosted and gets its pages from an OS.
-    IntrinsicRow(cls: icPortable, targets: {tgThumbM}, arity: 0,   # HeapStart
+    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # HeapStart
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgThumbM}, arity: 0,   # HeapSize
+    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # HeapSize
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # ── the region kept back from the startup code ──
     # `efPure` for the same reason as the heap rows: both are constants the link
     # fixed. What lives there is not pure, but these two only name the place.
-    IntrinsicRow(cls: icPortable, targets: {tgThumbM}, arity: 0,   # NoinitStart
+    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # NoinitStart
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgThumbM}, arity: 0,   # NoinitSize
+    IntrinsicRow(cls: icPortable, targets: {ThumbM}, arity: 0,   # NoinitSize
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # ── the debugger trap ──
@@ -1207,7 +1197,7 @@ const
     #
     # `defs` is empty: `bkpt` leaves NZCV alone. What it may change is r0, and no
     # column here can say that — see the enum comment.
-    IntrinsicRow(cls: icPinned, targets: {tgThumbM}, arity: 1,     # bkpt
+    IntrinsicRow(cls: icPinned, targets: {ThumbM}, arity: 1,     # bkpt
                  params: Imm8, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efReads, efWrites, efBarrier},
                  uses: {}, defs: {}),
@@ -1216,7 +1206,7 @@ const
     # attached at all, what it makes of a0, and which memory it reads or writes
     # for the operations that take a parameter block. So it reads, it writes, and
     # nothing moves across it.
-    IntrinsicRow(cls: icPinned, targets: {tgRv32}, arity: 0,       # semihost
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, arity: 0,       # semihost
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efReads, efWrites, efBarrier},
                  uses: {}, defs: {}),
@@ -1231,100 +1221,100 @@ const
     # either. An `.assembler` body has no allocator to mislead: what the
     # instruction costs is the author's to know, the same way it is in the
     # asm block of any other language.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # syscall
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # syscall
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efReads, efWrites, efBarrier},
                  uses: {}, defs: {}),
     # ── multi-word arithmetic. 64-bit only: a limb is a machine word, and a
     #    narrower carry chain is a bug rather than a feature.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # adc
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # adc
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # sbb
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # sbb
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 3,        # mul
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 3,        # mul
                  params: MulShape, roles: MulRoles, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: {}, uses: {}, defs: AllArith),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # imul
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # imul
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {},
                  defs: AllArith),
     # ── conditional moves: `d = s` if the condition holds, else `d` is kept, so
     #    `d` is read and written. No branch, whatever the flag says.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovz
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovz
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovnz
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovnz
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovc
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovc
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovnc
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovnc
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovs
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovs
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovns
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovns
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovo
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovo
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfOF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovno
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovno
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfOF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmova
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmova
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF, mfZF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovbe
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovbe
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF, mfZF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovl
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovl
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF, mfOF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovge
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovge
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF, mfOF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovg
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovg
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF, mfSF, mfOF},
                  defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 2,        # cmovle
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 2,        # cmovle
                  params: Bin, roles: InoutFirst, ret: ptVoid,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF, mfSF, mfOF},
                  defs: {}),
     # ── Arm: carry chains, products and selects (see the enum) ──
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # adds3
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # adds3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: Nzcv),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # adcs3
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # adcs3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: Nzcv),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # subs3
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # subs3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {}, defs: Nzcv),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # sbcs3
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # sbcs3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: Nzcv),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # mul3
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # mul3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # umulh
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # umulh
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {}, arity: 4,             # umull
@@ -1336,234 +1326,234 @@ const
     IntrinsicRow(cls: icPinned, targets: {}, arity: 2,             # bic3
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cseleq
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cseleq
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselne
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselne
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # csellt
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # csellt
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF, mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselle
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselle
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF, mfSF, mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselgt
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselgt
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfZF, mfSF, mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselge
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselge
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfSF, mfOF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # csello
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # csello
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # csells
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # csells
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF, mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselhi
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselhi
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF, mfZF}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgA64}, arity: 2,             # cselhs
+    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,             # cselhs
                  params: Bin, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {}, uses: {mfCF}, defs: {}),
     # ── block memory operations ──
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 2,  # zeroMemIns
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 2,  # zeroMemIns
                  params: MemZero, roles: MemOut, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3,  # copyMemIns
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3,  # copyMemIns
                  params: MemBin, roles: MemOut, ret: ptVoid,
                  widths: {}, tie: -1, effects: {efReads, efWrites}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64, tgThumbM, tgRv32}, arity: 3,  # cmpMemIns
+    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 3,  # cmpMemIns
                  params: MemBin, roles: AllIn, ret: ptInt32,
                  widths: {}, tie: -1, effects: {efReads}, uses: {}, defs: {}),
     # ── floating point ──
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,   # Sqrt
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,   # Sqrt
                  params: FUn, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,   # Floor
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,   # Floor
                  params: FUn, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,   # Ceil
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,   # Ceil
                  params: FUn, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgX64, tgA64}, arity: 1,   # Trunc
+    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,   # Trunc
                  params: FUn, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {tgA64}, arity: 1,   # Round
+    IntrinsicRow(cls: icPortable, targets: {A64}, arity: 1,   # Round
                  params: FUn, roles: AllIn, ret: ptFloatW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # ── x86-64 system instructions ──
     # The plain nullary ones: one instruction, no operand, legal in compiled code.
     # `iretq` and `lretq` belong with the fixed-register rows below — they pop the
     # stack the allocator thinks it owns.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # cli
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # cli
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # sti
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # sti
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # hlt
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # hlt
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # int3
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # int3
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # ud2
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # ud2
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # swapgs
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # swapgs
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # iretq
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # iretq
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # lretq
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # lretq
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # pushfq
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # pushfq
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # popfq
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # popfq
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # `push`/`pop` move RSP under a frame whose slots are addressed from it, so
     # they are for a `{.naked.}` `{.assembler.}` body, which has no slots: reloading
     # CS after `lgdt` is `pop(ret); push(sel); push(ret); lretq()`.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # push
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # push
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # pop
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # pop
                  params: Un, roles: MemOut, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # The fixed-register ones: the operands are where the opcode says, and the
     # `{.assembler.}` body that uses one pins its locals there.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # cpuid
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # cpuid
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdtsc
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdtsc
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdmsr
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdmsr
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # wrmsr
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # wrmsr
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # xgetbv
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # xgetbv
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # xsetbv
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # xsetbv
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in8
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # in8
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in16
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # in16
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # in32
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # in32
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out8
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # out8
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out16
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # out16
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # out32
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # out32
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # Ordinary operands: a pointer to a descriptor, a selector, a page.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # lgdt
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # lgdt
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # lidt
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # lidt
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # ltr
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # ltr
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # invlpg
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # invlpg
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
     # The x87/SSE register state, to and from the 512-byte area the pointer
     # names (64-bit forms: rip and the operand pointers are 64 bits wide). A
     # kernel saves a thread's with one and loads the next thread's with the
     # other.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # fxsave
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # fxsave
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # fxrstor
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # fxrstor
                  params: PtrOp, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
     # Control registers: one row per register, because which one is part of the
     # encoding and not an operand. A read is not `efPure` — CR2 changes on every
     # page fault and CR3 on every address-space switch, so two reads are not one.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr0
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdcr0
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr2
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdcr2
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr3
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdcr3
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr4
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdcr4
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # rdcr8
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # rdcr8
                  params: NoOps, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efReads, efBarrier}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr0
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrcr0
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr3
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrcr3
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr4
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrcr4
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrcr8
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrcr8
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {64'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
     # Segment selectors. In long mode DS/ES are ignored but SS is not: `iretq`
     # reloads it from the descriptor it names, so after a new GDT it must be valid.
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrds
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrds
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wres
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wres
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrss
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrss
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrfs
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrfs
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 1,        # wrgs
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,        # wrgs
                  params: Un, roles: AllIn, ret: ptVoid,
                  widths: {16'u8}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmrun
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # vmrun
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmload
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # vmload
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # vmsave
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # vmsave
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # clgi
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # clgi
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # stgi
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # stgi
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysEff, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {tgX64}, arity: 0,        # invlpga
+    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 0,        # invlpga
                  params: NoOps, roles: AllIn, ret: ptVoid,
                  widths: {}, tie: -1, effects: SysFixedEff, uses: {}, defs: {}),
     # `efPure`, as for `TraceTable`: the address of a cell the image owns. What is
     # IN the cell is written once, by the entry stub, before any Nimony code runs.
-    IntrinsicRow(cls: icPortable, targets: {tgX64}, arity: 0,       # EfiArgs
+    IntrinsicRow(cls: icPortable, targets: {X64}, arity: 0,       # EfiArgs
                  params: NoOps, roles: AllIn, ret: ptRawPtr,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {})
   ]

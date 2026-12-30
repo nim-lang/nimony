@@ -481,7 +481,7 @@ proc emitStackParamLoads*(g: var CodeGen; decl: Cursor) =
         else:
           raiseAssert "arkham risc: stack-passed float parameter home " & $loc.kind &
                       ": " & g.spelling(nm)
-        g.dropFBridge()
+        g.dropFBridge f
         continue
       if g.isWideType(typeCur):
         # A stack-passed 64-bit parameter: eight bytes of the incoming area into
@@ -634,7 +634,7 @@ proc emitParamMoves*(g: var CodeGen; decl: Cursor) =
       #
       # Measured in `nifconfig.isDefined` on a `-d:release` native build: the
       # `config` pointer reads `cpu=15 os=4` at entry and `cpu=0 os=0` three
-      # conditions later, and the run dies in `platform.OS[targetOS]` with
+      # conditions later, and the run dies in `platform.OsInfos[targetOS]` with
       # "index out of bounds: 0 notin 1..34". x64 reserves its own unnamed homes the
       # same way and for the same reason; this is a64 catching up.
       case loc.kind

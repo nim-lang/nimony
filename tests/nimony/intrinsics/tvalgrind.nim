@@ -11,7 +11,7 @@ import std/[syncio, assertions]
 ## how the other half gets checked; see `lib/std/valgrind`.
 
 const vgAvailable = defined(nimNoLibc) and defined(arm64)
-  ## Where the row has a lowering (`src/lib/intrinsics.nim`: `tgA64`). The C
+  ## Where the row has a lowering (`src/lib/intrinsics.nim`: `A64`). The C
   ## backend has none — under C the whole mechanism is valgrind's own headers and
   ## mimalloc's tracking — so the body below must vanish rather than fail to link.
 

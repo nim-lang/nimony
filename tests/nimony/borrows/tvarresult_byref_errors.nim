@@ -11,3 +11,13 @@ proc sinkSeq(s: sink seq[int]): var int = s[0]
 
 func firstC(x: openArray[char]): var char = x[0]
 func atString(s: string): var char = firstC(s)
+
+# `.establishesBorrow` allows the signature only: the body and the calls are
+# checked as usual
+proc atFirst(a: array[1, int]): var int {.establishesBorrow.} = a[0]
+proc ofLocal(a: array[1, int]): var int {.establishesBorrow.} =
+  var local = [1]
+  result = atFirst(local)
+
+let fixed = [1]
+atFirst(fixed) = 2

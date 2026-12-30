@@ -17,7 +17,8 @@ when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "untyped".}
 import std / [parseopt, sets, strutils, os, assertions, syncio, dirs, paths]
-import ".." / lib / [tooldirs, argsfinder, nimversion, platform]
+import ".." / lib / [tooldirs, argsfinder, nimversion]
+import platform
 
 import ".." / gear2 / modnames
 import semmain, sem, nifconfig, semos, semdata, deps, langmodes, cli
@@ -525,13 +526,13 @@ proc compileProgram(c: var CmdOptions) =
   # so stdlib `when defined(<ext>)` gates fire (deps forwards those defines
   # to arkham as `--cpuExtension:<name>`); presets themselves define nothing.
   for presetKind in uncheckedBorrow(c.config.cpuPresets):
-    if presetKind notin CPU[c.config.targetCPU].presets:
+    if presetKind notin CpuInfos[c.config.targetCPU].presets:
       quit "nimony: --cpuPreset:" & $presetKind &
-        " is not defined for target CPU " & CPU[c.config.targetCPU].name
+        " is not defined for target CPU " & $(c.config.targetCPU)
   for kind in uncheckedBorrow(c.config.cpuExtensions):
-    if kind notin CPU[c.config.targetCPU].extensions:
+    if kind notin CpuInfos[c.config.targetCPU].extensions:
       quit "nimony: --cpuExtension:" & $kind &
-        " is not defined for target CPU " & CPU[c.config.targetCPU].name
+        " is not defined for target CPU " & $(c.config.targetCPU)
     c.config.addDefine cpuExtensionDefine(kind)
     c.commandLineArgs.add "--define:" & cpuExtensionDefine(kind)
     # Host compiles (macro plugins) execute on this machine: they may see
@@ -539,7 +540,7 @@ proc compileProgram(c: var CmdOptions) =
     # `defined(<ext>)` in compile-time code never pairs a foreign
     # extension with the host CPU. Cross compiles degrade to the
     # portable expansion in macros; templates still see the target.
-    if kind in CPU[hostCPUKind()].extensions:
+    if kind in CpuInfos[hostCPUKind()].extensions:
       c.hostCommandLineArgs.add "--define:" & cpuExtensionDefine(kind)
   let nativeLinksLibc = nativeBackend and optOutAll and c.config.targetOS == osLinux
   if nativeBackend and not nativeLinksLibc:
