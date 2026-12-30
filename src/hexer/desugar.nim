@@ -467,20 +467,23 @@ proc trArrayContains(c: var Context; dest: var TokenBuf; n: var Cursor): bool =
     #   if not t:
     #     t = x == b
     #     if not t: t = x == c
-    c.pre.add pres[0]
-    let t = declareTemp(c, c.pre, c.typeCache.builtins.boolType, info)
-    c.pre.add vals[0]
-    c.pre.addParRi()
+    var stmts = createTokenBuf(32)
+    stmts.add pres[0]
+    let boolType = c.typeCache.builtins.boolType
+    let t = declareTemp(c, stmts, boolType, info)
+    stmts.add vals[0]
+    stmts.addParRi()
     for i in 1..last:
-      openIf c.pre, info
-      copyIntoKind c.pre, NotX, info:
-        c.pre.addSymUse t, info
-      openIfBody c.pre, info
-      c.pre.add pres[i]
-      copyIntoKind c.pre, AsgnS, info:
-        c.pre.addSymUse t, info
-        c.pre.add vals[i]
-    for i in 1..last: closeIf c.pre
+      openIf stmts, info
+      copyIntoKind stmts, NotX, info:
+        stmts.addSymUse t, info
+      openIfBody stmts, info
+      stmts.add pres[i]
+      copyIntoKind stmts, AsgnS, info:
+        stmts.addSymUse t, info
+        stmts.add vals[i]
+    for i in 1..last: closeIf stmts
+    c.pre.add stmts
     dest.addSymUse t, info
   result = true
 
