@@ -172,6 +172,12 @@ jobs:
     # since the one self-hosted runner takes one job at a time — two rows
     # picking it would run one after the other. See `pick`.
     runs-on: ${{ matrix.target.os == 'windows' && matrix.target.shard == '1/2' && fromJSON(needs.pick.outputs.windows) || matrix.target.builder }}
+    # On master only the newest commit waits for a macOS machine: one job holds the
+    # group, one waits behind it, and a third replaces the one that waits. That one
+    # is shown as cancelled. Every other job has a group of its own.
+    concurrency:
+      group: ${{ matrix.target.os == 'macos' && github.ref == 'refs/heads/master' && 'macos-master' || format('{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: false
     env:
       NIM_DIR: nim-${{ matrix.target.nim_branch }}-${{ matrix.target.cpu }}
       NIM_BRANCH: ${{ matrix.target.nim_branch }}
