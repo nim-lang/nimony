@@ -17,10 +17,11 @@ and `nifasm`. Build elsewhere, for the same system, and copy the `.asm.nif`, `.c
 `.s.nif` files of `nimcache`. There, start the program without `--build`. For a new version
 copy its files over the old ones, and then call `nifexec reload`.
 
-## Not for production
+## In production
 
-`nifexec` is a tool for development. In production start the new version as a process of its
-own, and let the old one finish. Under `nifexec` this is missing:
+Hot code reloading is used in production, Erlang is the best known example. `nifexec` was made for
+development first and does not have all it takes for that yet. Before others depend on a program
+that runs under it, know what is missing and provide for it yourself:
 
 - **Nothing checks who asks for a reload, or what the new code is.** The request is a file in
   `nimcache`, and an empty one is enough. Then `nifexec run` runs the `--build` command and puts the
@@ -28,7 +29,8 @@ own, and let the old one finish. Under `nifexec` this is missing:
   program, with its rights and its secrets. Let nobody else write there.
 - **Nothing records what ran.** After a reload the code in memory is not that of the executable that was
   started, and `nifexec` keeps no log of its reloads. Where someone has to say later which code
-  ran, as for payments, keys, access control, audit logs or measurements, restart instead.
+  ran, as for payments, keys, access control, audit logs or measurements, keep such a record, or
+  restart the program for a new version.
 - **Not all that can go wrong is noticed.** An address that the program hides, a value outside the new
   bounds of a range and a `nil` in a local variable are not refused, see below.
 - **There is no limit to how long the program is stopped.** The two seconds below are how long `nifexec`
@@ -40,7 +42,7 @@ own, and let the old one finish. Under `nifexec` this is missing:
   it is on for the stack and for what is mapped later, but the code and the globals of a native
   program are at fixed addresses, with `nifexec` or without, and so is what a reload adds.
 - **There is no way back but another reload**, with the old source, and the room for new versions is
-  used up at some time.
+  used up at some time. Then the program has to be restarted, so plan for that.
 
 ## How it works
 
