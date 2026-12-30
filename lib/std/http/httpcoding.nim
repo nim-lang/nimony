@@ -204,8 +204,10 @@ func initContentDecoder*(coding: ContentCoding; limit: int): ContentDecoder =
   let clamped = max(limit, 0)
   let extra = clamped div 64 + 1024
   let rawLimit = if clamped > high(int) - extra: high(int) else: clamped + extra
+  let dec = if coding == ceIdentity: default(Decoder)
+            else: initDecoder(if coding == ceGzip: fmtGzip else: fmtDetect)
   ContentDecoder(coding: coding,
-                 dec: initDecoder(if coding == ceGzip: fmtGzip else: fmtDetect),
+                 dec: dec,
                  limit: limit, rawLimit: rawLimit, raw: 0)
 
 proc add*(cd: var ContentDecoder; piece: openArray[char];
@@ -217,7 +219,7 @@ proc add*(cd: var ContentDecoder; piece: openArray[char];
   cd.raw += piece.len
   if cd.coding == ceIdentity:
     if piece.len > cd.limit - dest.len: raise ContentTooLong
-    for c in piece: dest.add c
+    dest.add piece
   else:
     cd.dec.feed(piece)
     let st = cd.dec.decode(dest, cd.limit - dest.len)
