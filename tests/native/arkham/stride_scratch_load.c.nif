@@ -1,0 +1,119 @@
+(.nif27)
+(stmts
+ (type :Pixel.0 .
+  (object .
+   (fld :r.0 .
+    (u 8))
+   (fld :g.0 .
+    (u 8))
+   (fld :b.0 .
+    (u 8))))
+ (proc :exit.0
+  (params
+   (param :code.0 .
+    (i 32))).
+  (pragmas
+   (importc "exit"))
+  (stmts .))
+ (proc :store.0
+  (params
+   (param :dst.0 .
+    (aptr Pixel.0))
+   (param :src.0 .
+    (aptr Pixel.0))
+   (param :alpha.0 .
+    (aptr
+     (u 8)))
+   (param :i.0 .
+    (i 64))
+   (param :j.0 .
+    (i 64))
+   (param :k.0 .
+    (i 64)))
+  (i 64)
+  (pragmas)
+  (stmts
+   (var :v0.0 .
+    (i 64)
+    (add
+     (i 64)i.0 1))
+   (var :v1.0 .
+    (i 64)
+    (add
+     (i 64)j.0 2))
+   (var :v2.0 .
+    (i 64)
+    (add
+     (i 64)k.0 3))
+   (var :v3.0 .
+    (i 64)
+    (add
+     (i 64)i.0 4))
+   (var :v4.0 .
+    (i 64)
+    (add
+     (i 64)j.0 5))
+   (var :v5.0 .
+    (i 64)
+    (add
+     (i 64)k.0 6))
+   (asgn
+    (dot
+     (pat dst.0 j.0)g.0 0)
+    (add
+     (u 8)
+     (deref alpha.0)
+     (dot
+      (pat src.0
+       (sub
+        (i 64)j.0 i.0))g.0 0)))
+   (ret
+    (add
+     (i 64)(add
+     (i 64)(add
+     (i 64)(add
+     (i 64)(add
+     (i 64)(add
+     (i 64)(add
+     (i 64)(add
+     (i 64)i.0 j.0) k.0) v0.0) v1.0) v2.0) v3.0) v4.0) v5.0))))
+ (proc :main.0
+  (params)
+  (i 32)
+  (pragmas
+   (exportc "main"))
+  (stmts
+   (var :px.0 .
+    (array Pixel.0 4)
+    .)
+   (var :al.0 .
+    (array
+     (u 8)4).)
+   (asgn
+    (dot
+     (at px.0 1)g.0 0)5)
+   (asgn
+    (at al.0 0)30)
+   (var :r.0 .
+    (i 64)
+    (call store.0
+     (cast
+      (aptr Pixel.0)
+      (addr px.0))
+     (cast
+      (aptr Pixel.0)
+      (addr px.0))
+     (cast
+      (aptr
+       (u 8))
+      (addr al.0))2 3 1))
+   (call exit.0
+    (conv
+     (i 32)
+     (add
+      (i 64)
+      (conv
+       (i 64)
+       (dot
+        (at px.0 3)g.0 0))
+      r.0))))))

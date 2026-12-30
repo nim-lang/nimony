@@ -9,6 +9,8 @@ type
     x, y, z, pad: float32
   Health = object
     hp, maxHp: int32
+  Pixel = object
+    r, g, b: uint8
 
 proc stepPos(p, v: ptr UncheckedArray[Vec3]; n: int) {.noinline.} =
   for i in 0 ..< n:
@@ -21,6 +23,19 @@ proc stepMixed(p: ptr UncheckedArray[Vec3]; h: ptr UncheckedArray[Health];
   for i in 0 ..< n:
     p[i].x = p[i].x + 1.0'f32
     h[i].hp = h[i].hp + delta[i]
+
+# More pointers than registers: an 8-bit operand that needs an address of its own.
+proc blend(dst, src: ptr UncheckedArray[Pixel]; luma, alpha: ptr UncheckedArray[uint8];
+           n, shift: int) {.noinline.} =
+  for i in 0 ..< n:
+    dst[i].r = luma[i] + src[i].r
+    dst[i+shift].g = alpha[i] + src[i shr 1].g
+
+proc mirror(dst, src: ptr UncheckedArray[Pixel]; luma, alpha: ptr UncheckedArray[uint8];
+            n, shift: int) {.noinline.} =
+  for i in 0 ..< n:
+    dst[i].r = src[i+shift].r + src[n - i].r + src[i].r
+    dst[i].g = luma[i] * alpha[i]
 
 proc run =
   var pos = [
@@ -56,5 +71,20 @@ proc run =
     sumZ = sumZ + int(pos[i].z * 2.0'f32)
     sumHp = sumHp + int(hp[i].hp)
   echo sumX, " ", sumY, " ", sumZ, " ", sumHp
+
+  var px = default(array[24, Pixel])
+  var pl = default(array[24, uint8])
+  for i in 0 ..< 24:
+    px[i] = Pixel(r: uint8(i), g: uint8(i), b: uint8(i))
+    pl[i] = uint8(100 + i)
+  let dst = cast[ptr UncheckedArray[Pixel]](addr px[0])
+  let src = cast[ptr UncheckedArray[Pixel]](addr px[12])
+  let plane = cast[ptr UncheckedArray[uint8]](addr pl[0])
+  blend(dst, src, plane, plane, 6, 1)
+  for i in 0 .. 6: write stdout, $px[i].r & "/" & $px[i].g & " "
+  echo ""
+  mirror(dst, src, plane, plane, 6, 1)
+  for i in 0 .. 6: write stdout, $px[i].r & "/" & $px[i].g & " "
+  echo ""
 
 run()
