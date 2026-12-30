@@ -26,6 +26,12 @@ concurrency:
 # third. The cost is a second runner per platform, which re-does the ~1 minute
 # of setup and the toolchain build.
 #
+# macOS is the exception: everything runs in its `build` row, one step after the
+# other. There the wait for a machine decides, not the run: from 2026-12-27 to
+# 12-30 (2026) a macOS job that ran had waited 2.5 to 3 hours (median) and took
+# 6 to 14 minutes, and more than half of them ended before they got a machine.
+# One job asks for one machine instead of three.
+#
 # Both jobs share the `.github/actions/setup` preamble; each adds one step.
 
 jobs:
@@ -74,7 +80,7 @@ jobs:
           # that split.
           #
           # `skip` is this row's HASTUR_SKIP: the suites its tree walk leaves
-          # out, `;`-separated. Every row hands `tests/boot` to the `boot` job;
+          # out, `;`-separated. Every row but macos hands `tests/boot` to the `boot` job;
           # the windows row drops more (see its comment).
           - os: linux
             cpu: amd64
@@ -99,7 +105,7 @@ jobs:
             cpu: arm64
             nim_branch: devel
             builder: macos-15
-            skip: tests/boot
+            skip: '' # no `boot` and no `native` job here, see the top of this file
           # Windows is the slow runner (4 cores, and a process creation costs
           # what a dozen do elsewhere), so it is the one job where a suite has
           # to earn its place by asserting something the OTHER four do not.
@@ -218,12 +224,20 @@ jobs:
           cd nimony
           nim c -r tools/tester.nim
 
+      - name: Run the native back-end tester (macOS)
+        # The `native` job of the other hosts. It also runs when the step before
+        # failed, so that one run shows both results.
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          cd nimony
+          nim c -r tests/native/tester.nim
+
   # The native and web back ends' own suite (`tests/native`, formerly
   # nativenif's CI): arkham, nifasm, jorogumo and ghast against ~1000 fixtures on
   # every target arkham has — x64, AArch64, Cortex-M, AVR, RV32, wasm/JS. The
   # same three hosts nativenif ran it on; the cross targets run under qemu on
   # linux-amd64 only (repeating emulated images on the other two hosts would be
-  # the same coverage three times).
+  # the same coverage three times). On macOS it is a step of the `build` job.
   native:
     strategy:
       fail-fast: false
@@ -235,10 +249,6 @@ jobs:
             cpu: amd64
             nim_branch: devel
             builder: ubuntu-26.04
-          - os: macos
-            cpu: arm64
-            nim_branch: devel
-            builder: macos-15
           - os: windows
             cpu: amd64
             nim_branch: devel
@@ -323,10 +333,6 @@ jobs:
             cpu: arm64
             nim_branch: devel
             builder: ubuntu-26.04-arm
-          - os: macos
-            cpu: arm64
-            nim_branch: devel
-            builder: macos-15
           - os: windows
             cpu: amd64
             nim_branch: devel
