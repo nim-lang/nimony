@@ -290,6 +290,49 @@ proc testInjection =
     assert headLen(m) > 0
     assert writeHead(wbuf, 0, m) == headLen(m)
 
+proc testWriteBytesAndChunk =
+  # Inline destination (SSO prefix cache + short string).
+  var shortBuf = "________"
+  assert writeBytes(shortBuf, 0, "abc") == 3
+  assert shortBuf == "abc_____"
+  assert writeBytes(shortBuf, 3, "defgh") == 8
+  assert shortBuf == "abcdefgh"
+  assert writeBytes(shortBuf, 8, "") == 8
+  assert writeBytes(shortBuf, 8, "x") == WriteFull
+  assert writeBytes(shortBuf, -1, "a") == WriteFull
+  assert writeBytes(shortBuf, 9, "") == WriteFull
+
+  # Heap destination: writes touching prefix cache (i < 7) and past it (i >= 7).
+  var heapBuf = newString(64)
+  for k in 0 ..< heapBuf.len: heapBuf[k] = '.'
+  assert writeBytes(heapBuf, 2, "HEAD") == 6
+  assert heapBuf.substr(0, 7) == "..HEAD.."
+  assert writeBytes(heapBuf, 10, "payload-data") == 22
+  assert heapBuf.substr(9, 22) == ".payload-data."
+  assert writeBytes(heapBuf, 60, "12345") == WriteFull
+  assert heapBuf.substr(60, 63) == "...."
+
+  # writeChunk with empty, short, and multi-KiB payloads.
+  var cbuf = newString(32)
+  assert writeChunk(cbuf, 0, "") == 5
+  assert cbuf.substr(0, 4) == "0\r\n\r\n"
+  let msg = "hello world"
+  let cn = writeChunk(cbuf, 0, toOpenArray(msg, 0, msg.len - 1))
+  assert cn == msg.len + chunkOverhead(msg.len)
+  assert cbuf.substr(0, cn - 1) == "b\r\nhello world\r\n"
+
+  var big = newString(5000)
+  for k in 0 ..< big.len: big[k] = char(ord('a') + (k mod 26))
+  let need = big.len + chunkOverhead(big.len)
+  var tooSmall = newString(need - 1)
+  assert writeChunk(tooSmall, 0, toOpenArray(big, 0, big.len - 1)) == WriteFull
+  var exact = newString(need)
+  let bn = writeChunk(exact, 0, toOpenArray(big, 0, big.len - 1))
+  assert bn == need
+  assert exact.substr(0, 5) == "1388\r\n"
+  assert exact.substr(6, 6 + big.len - 1) == big
+  assert exact.substr(bn - 2, bn - 1) == "\r\n"
+
 testResponse()
 testRequest()
 testMultiValue()
@@ -300,6 +343,28 @@ testOffset()
 testRoundTrip()
 testRecycle()
 testInjection()
+testWriteBytesAndChunk()
+
+func ctfeWireCheck(): (string, string, int) =
+  var ssoBuf = "____________"
+  let p1 = writeBytes(ssoBuf, 2, "hello")
+  var longBuf = newString(64)
+  for k in 0 ..< longBuf.len: longBuf[k] = '.'
+  let payload = "payload_longer_than_sso_threshold_1234567890"
+  let p2 = writeChunk(longBuf, 0, toOpenArray(payload, 0, payload.len - 1))
+  let overflow = writeBytes(ssoBuf, 10, "too_long")
+  result = (ssoBuf.substr(0, p1 - 1), longBuf.substr(0, p2 - 1), overflow)
+
+const CtfeWireRes = ctfeWireCheck()
+
+when CtfeWireRes[0] == "__hello" and
+     CtfeWireRes[1] == "2c\r\npayload_longer_than_sso_threshold_1234567890\r\n" and
+     CtfeWireRes[2] == WriteFull:
+  const CtfeWireOk = true
+else:
+  const CtfeWireOk = false
+
+assert CtfeWireOk
 echo "httpwire: ok"
 
 {.feature: "assumeSync".}  # test program: globals shared freely
