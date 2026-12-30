@@ -21,7 +21,8 @@ import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, forma
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
 from reporters import shortenDir
 import ".." / gear2 / modnames
-import ".." / lib / [tooldirs, platform, nifindexes, nifchecksums, symparser, docpaths, argsfinder, vfs, lengiface]
+import ".." / lib / [tooldirs, nifindexes, nifchecksums, symparser, docpaths, argsfinder, vfs, lengiface]
+import platform
 import ".." / models / nifindex_tags
 
 include ".." / lib / nifprelude

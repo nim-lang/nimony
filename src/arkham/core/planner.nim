@@ -91,7 +91,7 @@ let donateDisabled = existsEnv("ARKHAM_NO_DONATE")
   ## measurement toggle: `ARKHAM_NO_DONATE=1` disables last-use register donation
   ## (`planDonations`).
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
-import "../../lib" / intrinsics
+import intrinsics
 import platform
 import abi
 from stress import envInt

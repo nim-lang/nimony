@@ -9,7 +9,7 @@
 import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
-import ".." / lib / platform
+import platform
 
 func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options

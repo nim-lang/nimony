@@ -16,7 +16,7 @@
 ## models, and RV32 joins them over a fourth.
 
 import std / [parseopt, syncio, strutils]
-import ".." / lib / platform
+import platform
 import nifcoreparse              # parseFromFile + nifcore
 import core/lengdecl             # createLengTagPool
 import core/layout               # the --layout: board file

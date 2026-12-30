@@ -24,7 +24,7 @@
 import std / assertions
 import asmslots
 import nifcore   # `Cursor`: a `Mem` location captures the lvalue subtree to re-emit
-import platform  # `CpuExtension`, for `MachineDesc.extensions`
+import platform
 
 const MaxStraightLineCopy* = 128
   ## An aggregate copy of more bytes than this is a loop (`copyAggrLoop`), not a
