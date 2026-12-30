@@ -716,12 +716,15 @@ candidates that a byte compare settles — no hashing, and nothing that needs a
 
 Serializing keeps its `i`, because there it is not a restatement of where
 `dest` begins — it is the cursor a caller threads from one writer to the next.
-`write(dest, i, …) -> int` answers the index just past what it wrote, or
-`WriteFull`, **and passes a negative `i` through untouched**, so a head is
+`write(dest, i, …) -> int` answers the index just past what it wrote,
+`WriteFull` when `dest` does not have enough room, or `WriteBad` when the head
+itself is malformed (CR/LF/control byte in a value, non-token header name, bad
+request target), **and passes a negative `i` through untouched**, so a head is
 written as the chain it reads as and one test at the end of it says whether the
-whole thing fitted. Writers are all-or-nothing, so a refused call leaves nothing
-to unpick — the caller retries from the same `i` with more room, and `headLen`
-says exactly how much room that is, so the usual path never retries at all. Nothing is built in a temporary and copied
+whole thing succeeded. Writers are all-or-nothing, so a refused call leaves nothing
+to unpick — on `WriteFull` the caller retries from the same `i` with more room,
+and `headLen` says exactly how much room that is, so the usual path never retries
+at all. Nothing is built in a temporary and copied
 over: names are borrowed from the tag pool, values from the message's own
 pool, and integers are formatted straight into `dest`.
 
