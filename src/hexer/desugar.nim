@@ -193,10 +193,10 @@ proc isStable(c: var Context; n: Cursor): bool =
     else:
       result = false
   of TagLit:
-    case n.exprKind
-    of TrueX, FalseX, NilX, SufX, InfX, NeginfX, NanX:
+    let k = n.exprKind
+    if k in {TrueX, FalseX, NilX, SufX, InfX, NeginfX, NanX}:
       result = true
-    of DotX:
+    elif k == DotX:
       result = isStable(c, n.childCursor)
     else:
       result = false
