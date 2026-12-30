@@ -212,6 +212,12 @@ const BootNativeTools* = ["arkham", "nifasm"]
   ## i.e. relative to the running nimony, so without them in `binN/` stage N
   ## would silently drive `bin/`'s copies.
 
+const HostHasNativeTarget* =
+  (defined(linux) and (defined(amd64) or defined(arm64))) or
+  (defined(windows) and defined(amd64)) or
+  (defined(macosx) and defined(arm64))
+  ## Can `nimony n` produce executables for the machine hastur runs on?
+
 proc missingNativeTools*(): seq[string] =
   ## Which of `BootNativeTools` are not in `bin/`: `build all` skips them on a
   ## 32-bit host.
