@@ -27,7 +27,7 @@
 ## that forced `machine_cortexm.IntTempRegs` to be empty. RV32 needs no such sacrifice.
 
 import ../core/[machinedesc]
-import platform  # `TargetArch`, for `arch`
+import platform
 export machinedesc
 
 const

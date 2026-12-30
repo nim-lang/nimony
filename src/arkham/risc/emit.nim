@@ -24,7 +24,7 @@
 import std / syncio
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
-import intrinsics, platform  # `TargetArch`, for `md.arch` comparisons
+import intrinsics, platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     stress, context, typeutil, bridges, 
                     mirrors, temps, typenav, regbind, abi]

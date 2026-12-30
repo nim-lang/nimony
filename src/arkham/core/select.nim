@@ -14,7 +14,7 @@
 
 
 import nifcore, nifcdecl
-import platform  # `TargetArch`, for `md.arch` comparisons
+import platform
 import asmslots, machinedesc, planner
 import context
 import typeutil

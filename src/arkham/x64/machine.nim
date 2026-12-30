@@ -13,7 +13,7 @@
 ## order (R0=rax, R1=rcx, …, R7=rdi, R8..R15=r8..r15).
 
 import ../core/machinedesc
-import platform  # `TargetArch`/`Cpu`, for `arch`/`cpu`
+import platform
 
 const
   RAX* = R0

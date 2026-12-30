@@ -92,7 +92,7 @@ let donateDisabled = existsEnv("ARKHAM_NO_DONATE")
   ## (`planDonations`).
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
 import "../../lib" / intrinsics
-import platform  # `TargetArch`, for `md.arch` comparisons
+import platform
 import abi
 from stress import envInt
 export abi         # CallPlan / planCall / ParamPlace: the one ABI classifier the

@@ -19,7 +19,7 @@
 ## there is no spare volatile here at all.
 
 import ../core/[machinedesc]
-import platform  # `TargetArch`/`Cpu`, for `arch`/`cpu`
+import platform
 export machinedesc
 
 const
