@@ -61,7 +61,7 @@ func firstChild(c: Cursor): Cursor {.inline.} =
 
 # ---- type-based pointer test ----------------------------------------------
 
-proc pointerBearing(m: ptr MainModule; typ: Cursor; depth = 0): bool =
+proc pointerBearing*(m: ptr MainModule; typ: Cursor; depth = 0): bool =
   ## True if a value of `typ` may hold a pointer, so copying it can create
   ## aliasing. Pointer-free scalars return false; an unresolved/unknown type
   ## returns true (conservative — never miss an alias). `m == nil` skips
