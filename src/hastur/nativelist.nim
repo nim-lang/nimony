@@ -283,6 +283,8 @@ const
     "tests/nimony/opt/topt_vec_unsigned_guard",
     # sums of signed and converted bytes: vectorized on arm64 only
     "tests/nimony/opt/topt_vec_byte_sum",
+    # a sum of an element the same loop has just stored
+    "tests/nimony/opt/topt_vec_store_then_sum",
     # `float32` at every width-sensitive spot. Native-relevant by nature: the C
     # backend gets the widths from C's own type system, so this only ever fails on
     # a backend that has to derive them itself.
