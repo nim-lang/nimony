@@ -361,7 +361,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
   of ImportcP, ImportcppP, ImportjsP, ExportcP, HeaderP, DynlibP:
     crucial.flags.incl pk
     if pk == DynlibP:
-      c.hasStartupCode = true # the init proc binds the symbol
+      c.flags.incl HasStartupCode # the init proc binds the symbol
     let info = n.info
     dest.addParLe(pk, info)
     toPragmaArgs()

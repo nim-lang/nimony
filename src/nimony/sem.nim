@@ -746,10 +746,10 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
-  if c.phase == SemcheckBodies and not c.hasStartupCode and
+  if c.phase == SemcheckBodies and HasStartupCode notin c.flags and
       c.currentScope.kind == ToplevelScope and dest.len > exPos and
       readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
-    c.hasStartupCode = true
+    c.flags.incl HasStartupCode
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -1809,7 +1809,7 @@ proc maybeInlineMagic(c: var SemContext; dest: var TokenBuf; res: LoadResult): b
         endRead atom
         var tag = n.cursorTagId
         if cast[TagEnum](tag) == IsmainmoduleTagId:
-          c.queriedIsMain = true
+          c.flags.incl QueriedIsMain
           if IsMain in c.moduleFlags:
             tag = TagId(TrueTagId)
           else:
@@ -2769,10 +2769,10 @@ proc errorCodeValueName(c: var SemContext; orig: Cursor): string =
     swap c.phase, phase
     var scratch = createTokenBuf(8)
     var it = Item(n: orig, typ: c.types.autoType)
-    let oldDebugAllowErrors = c.debugAllowErrors
-    c.debugAllowErrors = true
+    let oldDebugAllowErrors = DebugAllowErrors in c.flags
+    c.flags.incl DebugAllowErrors
     semExpr c, scratch, it
-    c.debugAllowErrors = oldDebugAllowErrors
+    if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
     swap c.phase, phase
     if it.typ.isSymbol and it.typ.symId == pool.symId(ErrorCodeName):
       let e = cursorAt(scratch, 0)
