@@ -282,6 +282,8 @@ follows, on every target:
   `&global` has no inputs, so it can always wait.
 - A load's destination is empty until the load. The address may use it: for the base
   (`lateBaseSpare`, x64's `hint`), or while a 64-bit operand is being built.
+- An address is dead once the access has read it. The result of the access, a load
+  or a `lea`, may go into one of the address's own registers (x64's `takeLvalReg`).
 - A symbol that is already in a slot is reloaded from that slot, never copied to
   another one first.
 - An accumulator is sealed until the instruction that folds the other operand.
