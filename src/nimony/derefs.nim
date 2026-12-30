@@ -390,24 +390,32 @@ proc pointsToWritable(c: var Context; n: Cursor): bool =
   result = getType(c.typeCache, n, {SkipAliases}).typeKind in {PtrT, RefT, PointerT} or
     isMutOpenArray(skipModifier(getType(c.typeCache, n)))
 
+func stepToRoot(n: var Cursor): bool =
+  ## Steps from a path to what it is a part of; false if `n` is no such path.
+  result = true
+  case n.exprKind
+  of DotX, AtX, ArratX, TupatX, ParX:
+    inc n
+  of DconvX, HconvX, ConvX, CastX:
+    inc n
+    skip n
+  of BaseobjX:
+    inc n
+    skip n # skip intlit
+    skip n # skip type
+  of ExprX:
+    n = sub(n)
+    while not isLastSon(n): skip n
+  else:
+    result = false
+
 proc skipToRoot(c: var Context; n: Cursor): Cursor =
   ## The location a path is rooted in. A call that returns a temporary is the
   ## root itself: what is written through it is lost (#3161).
   var n = n
   while true:
+    if stepToRoot(n): continue
     case n.exprKind
-    of DotX, AtX, ArratX, TupatX, ParX:
-      inc n
-    of DconvX, HconvX, ConvX, CastX:
-      inc n
-      skip n
-    of BaseobjX:
-      inc n
-      skip n # skip intlit
-      skip n # skip type
-    of ExprX:
-      n = sub(n)
-      while not isLastSon(n): skip n
     of CallKinds:
       if not callReturnsLocation(c, n): break
       var arg = sub(n)
@@ -487,8 +495,25 @@ const
     ## Expressions that produce a value, never a location: they cannot be
     ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
 
+const
+  ValueStmts = {IfS, CaseS, TryS, BlockS}
+    ## As expressions they yield a value, not a location: what is written
+    ## into it is written to a temporary.
+
+proc leavesValue(c: var Context; n: Cursor): bool =
+  ## `n` is a path rooted in a `ValueStmts` expression. May it be a location
+  ## outside of the value itself? A `var` field is one, and so may be what a
+  ## call returns: its argument can hold a `ptr`, `ref` or view.
+  result = false
+  var n = n
+  while not result and n.stmtKind notin ValueStmts:
+    result = n.exprKind in CallKinds or
+      (n.exprKind in {DotX, TupatX} and getType(c.typeCache, n).typeKind == MutT)
+    if not result and not stepToRoot(n): break
+
 proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
   result = false
+  let path = n
   let n = skipToRoot(c, n)
   if n.isSymbol:
     # Use the type cache rather than `tryLoadSym` so that local symbols
@@ -512,7 +537,9 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
         result = tk notin {MutT, OutT, LentT}
         if result and isViewType(local.typ) and not cursorIsNil(local.val):
           # Special rule to make `toOpenArray` work:
-          result = borrowsFromReadonly(c, local.val)
+          # (a view that a branch yields refers to a location outside of it)
+          result = skipToRoot(c, local.val).stmtKind notin ValueStmts and
+            borrowsFromReadonly(c, local.val)
     of VarY, GvarY, TvarY:
       result = local.typ.typeKind == LentT
     of PatternvarY:
@@ -527,6 +554,8 @@ proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
        (n.exprKind in CallKinds and
         not callReturnsLocation(c, n))):
     result = true
+  elif n.stmtKind in ValueStmts:
+    result = not leavesValue(c, path)
   else:
     result = false
 
@@ -1176,17 +1205,12 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
   if not cursorIsNil(raisesValue):
     callCanRaise(c, raisesValue, info)
 
-proc firstArgIsMutable(c: var Context; n: Cursor): bool =
-  assert n.exprKind in CallKinds
-  var n = n
-  n = sub(n)
+proc firstArgIsMutable(c: var Context; call: Cursor): bool =
+  assert call.exprKind in CallKinds
+  var n = sub(call)
   assert n.hasMore
   skip n
-  if n.hasMore:
-    result = isMutOpenArray(skipModifier(getType(c.typeCache, n))) or
-      not borrowsFromReadonly(c, n)
-  else:
-    result = false
+  result = n.hasMore and not borrowsFromReadonly(c, call)
 
 proc cannotPassToVar(dest: var TokenBuf; info: NifLineInfo; arg: Cursor) =
   let msg = "cannot pass " & asNimCode(arg) & " to var/out T parameter"
@@ -2476,10 +2500,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
           tr c, n, WantT, elemType
 
     else:
-      if e.wantMutable and n.stmtKind in {IfS, CaseS, TryS, BlockS}:
-        # An `if`/`case`/`try`/`block` expression yields a value, not a
-        # location: passing it to a `var`/`out` parameter would mutate a
-        # temporary.
+      if e.wantMutable and n.stmtKind in ValueStmts:
         cannotPassToVar c.dest, n.info, n
         skip n
         return
