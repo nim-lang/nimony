@@ -1,6 +1,9 @@
 # `open` when there is no memory for the `File` object: it must return false and
 # close the handle again, not return true with a nil `File`.
-# The heap is filled up, hence the `.nojoin` sidecar.
+#
+# `-d:nimMaxHeap=1 -d:nimHardenOutOfMem` (see `nimony.args`) caps the heap and
+# makes exceeding it recoverable. A `File` takes only 64 bytes, so `fill` first
+# uses up the 1 MiB budget, hence the `.nojoin` sidecar.
 {.feature: "lenientnils".}
 
 import std / [syncio]
