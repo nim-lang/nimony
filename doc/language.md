@@ -1313,58 +1313,6 @@ An expression `b` can be assigned to an expression `a` iff `a` is an
 `l-value` and `isImplicitlyConvertible(b.typ, a.typ)` holds.
 
 
-### Mutable locations
-
-An assignment, `inc`, `dec`, `incl`, `excl` and an argument for a `var` or
-`out` parameter need a *mutable location*:
-
-- a `var` variable, `result`, and a `var`, `out` or `sink` parameter;
-- what a `ptr`, `ref` or `cstring` points to: `p[]`, `p.field`, `p[i]`;
-- a part of a mutable location `a`: `a.field`, `a[i]`, `(a)`, `(stmt; a)`, and
-  the conversion `T(a)` if it is an l-value;
-- a variable that a `case` pattern binds, if the subject of the `case` is a
-  mutable location;
-- a `var` field of a tuple;
-- the result of a call that returns `var T`, and the variable of a loop over an
-  iterator that yields `var T`, if the first argument leads to a mutable
-  location (see below) or if there is no argument;
-- a tuple constructor as the target of an assignment, if each element can be
-  assigned to: `(a, b) = (b, a)`.
-
-The first assignment to a `let` variable that was declared without a value is
-allowed too. A `var` parameter of a `.view` type is the view itself, passed by
-value, so a view that a call returned can be passed to it.
-
-Any other expression is a value or can only be read, and a store into it is a
-static error. This includes a `let` variable, a constant, any other parameter,
-a `lent T` result and a part of one of these.
-
-The first argument of a call leads to a mutable location if it is
-
-- a mutable location, a `ptr`, a `ref` or a `var openArray`;
-- a borrow from a mutable location: a `lent T` result, the variable of a loop
-  that yields `lent T`, a view that a call returned, or a `let` variable
-  initialized with such a view. A `let` view that is initialized with an object
-  or tuple constructor does not count, nor does a part of such a tuple.
-
-For the variable of a loop the compiler does not check yet that the container is
-mutable, so do not rely on such a store when it is a `let` variable or a copy.
-
-The value of an `if`, `case`, `try` or `block` expression is a copy, not a
-location. A `ptr` or `ref` in the copy still leads to a location, so a `var T`
-accessor can be called on it:
-
-  ```nim
-  type Handle = object
-    p: ptr int
-  proc at(h: Handle): var int = h.p[]
-
-  proc set(c: bool; a, b: var int; h, g: Handle) =
-    (if c: a else: b) = 5     # Error: writes into a copy
-    at(if c: h else: g) = 5   # ok, writes to `h.p[]` or `g.p[]`
-  ```
-
-
 ## Identifier lookup
 
 An identifier does not denote a single declaration; it denotes a
