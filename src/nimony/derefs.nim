@@ -427,8 +427,9 @@ proc reachesMutable(c: var Context; n: Cursor; root: var SymId): bool =
     case locationKind(c, n, root)
     of MutableLocation: result = true
     of BorrowedLocation:
-      # (also when it borrows from a `let`, which should be refused: a borrow
-      # does not record what it borrows from)
+      # Also for the variable of a loop over a `let` or over a copy, as in
+      # `for s in (if c: a else: b)`. Those should be refused, the store changes
+      # a `let` or is lost, but a loop variable does not record its container.
       result = true
     of CopiedValue: result = holdsPointer(t)
     of ReadonlyLocation, NotALocation: result = false

@@ -1,5 +1,5 @@
-# Only a mutable location can be written. Each marked store would go into a copy
-# or change something read-only.
+# Only a mutable location can be written. The stores that are refused here would
+# go into a copy, change something read-only, or have an effect in a `func`.
 import std/tables
 
 type
