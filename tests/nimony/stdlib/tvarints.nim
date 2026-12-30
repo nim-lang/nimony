@@ -35,12 +35,47 @@ block: # exact byte-length expectations
   assert writeVu64(buf, 0xffffffff'u64) == 5
   assert writeVu64(buf, high(uint64)) == 9
 
-block: # zigzag is a bijection (encode then decode restores the value)
+block: # zigzag exact mapping, inverse, and compact varint width for negative values
   assert encodeZigzag(0) == 0'u64
+  assert encodeZigzag(-1) == 1'u64
   assert encodeZigzag(1) == 2'u64
+  assert encodeZigzag(-2) == 3'u64
+  assert encodeZigzag(2) == 4'u64
+  assert encodeZigzag(-64) == 127'u64
+  assert encodeZigzag(64) == 128'u64
+  assert encodeZigzag(-120) == 239'u64
+  assert encodeZigzag(120) == 240'u64
+  assert encodeZigzag(high(int64)) == 0xFFFF_FFFF_FFFF_FFFE'u64
+  assert encodeZigzag(low(int64)) == 0xFFFF_FFFF_FFFF_FFFF'u64
+
+  assert decodeZigzag(0'u64) == 0
+  assert decodeZigzag(1'u64) == -1
+  assert decodeZigzag(2'u64) == 1
+  assert decodeZigzag(3'u64) == -2
+  assert decodeZigzag(4'u64) == 2
+  assert decodeZigzag(127'u64) == -64
+  assert decodeZigzag(128'u64) == 64
+  assert decodeZigzag(239'u64) == -120
+  assert decodeZigzag(240'u64) == 120
+  assert decodeZigzag(0xFFFF_FFFF_FFFF_FFFE'u64) == high(int64)
+  assert decodeZigzag(0xFFFF_FFFF_FFFF_FFFF'u64) == low(int64)
+
   assert decodeZigzag(encodeZigzag(0)) == 0
   assert decodeZigzag(encodeZigzag(1)) == 1
   assert decodeZigzag(encodeZigzag(-1)) == -1
   assert decodeZigzag(encodeZigzag(-1234567)) == -1234567
   assert decodeZigzag(encodeZigzag(high(int64))) == high(int64)
   assert decodeZigzag(encodeZigzag(low(int64))) == low(int64)
+
+  var buf: array[maxVarIntLen, byte] = default(array[maxVarIntLen, byte])
+  assert writeVu64(buf, encodeZigzag(-1)) == 1
+  var raw: uint64 = 0
+  assert readVu64(buf, raw) == 1
+  assert raw == 1'u64 and decodeZigzag(raw) == -1
+
+  assert writeVu64(buf, encodeZigzag(-64)) == 1
+  assert readVu64(buf, raw) == 1
+  assert raw == 127'u64 and decodeZigzag(raw) == -64
+
+  assert writeVu64(buf, encodeZigzag(-120)) == 1
+  assert writeVu64(buf, encodeZigzag(-121)) == 2
