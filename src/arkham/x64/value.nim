@@ -1656,6 +1656,32 @@ proc genZeroFill*(g: var CodeGen; p: Reg; total: int) =
       off += w; rem -= w
   if looped: g.binImm(SubX64, p, words * 8)
 
+proc prematLvalAcross(g: var CodeGen; lhs, values: Cursor) =
+  ## `prematLval` of an address that is read again after `values`, the elements of a
+  ## constructor. A division or a variable shift in them overwrites its fixed
+  ## registers (`fixedRegsClobberedBy`). If the address sits in one of those, or leaves
+  ## no other register free, compute it into one register that they keep, and release the
+  ## rest: one of its own temps, or a free one if they are all overwritten.
+  g.prematLval(lhs)
+  let clob = g.fixedRegsClobberedBy(values)
+  if clob == {}: return
+  var own: set[Reg] = {}
+  for x in g.md.intCallerSavedSet:
+    if g.rb.isBoundTemp(x) and g.lvalUsesReg(lhs, x): own.incl x
+  if own * clob == {} and g.stagingFreeNow(clob) > 0: return
+  var r = NoReg
+  for x in own - clob: r = x
+  if r == NoReg:
+    let sealed = g.sealIndexClobbers(values)
+    r = g.pickStagingSealed("an array constructor's address", AddrSlot)
+    g.plan.unseal sealed
+  g.ab.tree LeaX64:
+    g.emReg r
+    g.emLvalAddr(lhs)
+  g.unbindLvalTemps(lhs)
+  g.bindTemp(r, AddrSlot)
+  g.lvalGlobBase[cursorToPosition(g.buf[], lhs)] = r
+
 template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp: untyped) {.untyped.} =
   ## The ONE element-store loop behind `genAconstr`/`genAconstrIntoLval`: walk
   ## `(aconstr ArrayT e0 e1 …)`, emit each (bare) element value and store it at the
@@ -1679,7 +1705,9 @@ template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp: untyped) {.unt
         let valC = cc
         if elemSlot.kind == AMem and containsEmptyAconstr(valC):
           # Built in place, for the reason `genFieldStore` gives.
+          let clob = g.sealIndexClobbers(valC)       # `eptr` is read again after the build
           let eptr = g.pickStagingSealed("an in-place element address", AddrSlot)
+          g.plan.unseal clob
           g.ab.tree LeaX64: (g.emReg eptr; destOp)   # &element[i]
           g.genAggrInPlace(valC, eptr)
           g.giveBack eptr
@@ -1749,7 +1777,7 @@ proc genAconstrIntoLval*(g: var CodeGen; c: Cursor; lhs: Cursor) =
     g.genZeroFill(p, typeSizeAlign(g.prog, sub(c))[0])
     g.giveBack p
     return
-  g.prematLval(lhs)                                      # the lvalue's base/index regs, once
+  g.prematLvalAcross(lhs, c)                             # the lvalue's base/index regs, once
   g.aconstrElemStores(c, i, g.emLvalElemMem(lhs, i))
   g.unbindLvalTemps(lhs)                                 # release the lvalue's base/index temps
 
