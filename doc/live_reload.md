@@ -17,6 +17,31 @@ and `nifasm`. Build elsewhere, for the same system, and copy the `.asm.nif`, `.c
 `.s.nif` files of `nimcache`. There, start the program without `--build`. For a new version
 copy its files over the old ones, and then call `nifexec reload`.
 
+## Not for production
+
+`nifexec` is a tool for development. In production start the new version as a process of its
+own, and let the old one finish. Under `nifexec` this is missing:
+
+- **Nothing checks who asks for a reload, or what the new code is.** The request is a file in
+  `nimcache`, and an empty one is enough. Then `nifexec run` runs the `--build` command and puts the
+  code it finds there into the program. Whoever can write to that directory can run code in the
+  program, with its rights and its secrets. Let nobody else write there.
+- **Nothing records what ran.** After a reload the code in memory is not that of the executable that was
+  started, and `nifexec` keeps no log of its reloads. Where someone has to say later which code
+  ran, as for payments, keys, access control, audit logs or measurements, restart instead.
+- **Not all that can go wrong is noticed.** An address that the program hides, a value outside the new
+  bounds of a range and a `nil` in a local variable are not refused, see below.
+- **There is no limit to how long the program is stopped.** The two seconds below are how long `nifexec`
+  looks for a moment to change a type. A single stop takes longer the more memory is in use.
+- **The program depends on `nifexec`.** If `nifexec` fails while it writes to the program, or is
+  terminated, the program ends with it. On Linux it is also the one tracer a process can have, so
+  no debugger can be attached.
+- **Addresses are easier to guess.** On macOS address randomization is off for the program. On Linux
+  it is on for the stack and for what is mapped later, but the code and the globals of a native
+  program are at fixed addresses, with `nifexec` or without, and so is what a reload adds.
+- **There is no way back but another reload**, with the old source, and the room for new versions is
+  used up at some time.
+
 ## How it works
 
 The passes up to the `.asm.nif` files know nothing about this. `nifasm
