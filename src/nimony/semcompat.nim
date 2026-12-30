@@ -20,18 +20,13 @@
 ##   codegen time. sem instantiates the openArray[T] instance as a side
 ##   effect, so the hint always resolves to a real decl in `.s.nif`.
 ##
-## - **Call-site bundling.** `compatBundleVarargsInMatch` runs inside
-##   `resolveOverloads` after the best candidate is picked. For non-
-##   template calls with a typed-varargs slot it rewrites the tail of
-##   `m.args` (from `m.firstVarargPosition` onward) into a single
-##   `(hcall toOpenArray.0[I,T] (aconstr (array T (rangetype int 0 N-1)) e₁ … eₙ))`
-##   bundle. After the rewrite `addArgsInstConverters` emits the bundle
-##   normally, so derefs/hexer/lengc see the same shape sem produces for
-##   `f([1, 2, 3])` against an `openArray[int]` formal. Empty case yields
-##   an empty range `0..-1`. Templates skip bundling — their `unpack` /
-##   `firstVarargMatch` substitution needs the flat args in `dest`; any
-##   varargs calls in the *expanded* body get re-resolved through
-##   `resolveOverloads` and bundled there.
+## - **Call-site bundling.** `addVarargsSlot` turns the arguments of a typed
+##   varargs slot into a single
+##   `(hcall toOpenArray.0[I,T] (aconstr (array T (rangetype int 0 N-1)) e₁ … eₙ))`,
+##   so derefs/hexer/lengc see the same shape sem produces for `f([1, 2, 3])`
+##   against an `openArray[int]` formal. Empty case yields an empty range
+##   `0..-1`. A template gets the arguments themselves, for `unpack()`; any
+##   varargs calls in the *expanded* body are resolved and bundled there.
 ##
 ## Bare `(varargs)` — the `{.varargs.}` pragma form on C importc procs —
 ## is left untouched; Leng's `...` ellipsis handles it.
@@ -69,11 +64,13 @@ func compatVarargsHasHint(paramType: Cursor): bool =
       if c.isStringLit: result = true
       skip c
 
+proc toOpenArraySym(): SymId = pool.symId("toOpenArray.0." & SystemModuleSuffix)
+
 proc compatToOpenArrayTypevars(): (SymId, SymId) =
   ## Return the SymIds of `toOpenArray.0[I, T]`'s typevars in declaration
   ## order. Mirrors `openarrays.nim`'s `converter toOpenArray*[I, T]…`.
   result = (SymId(0), SymId(0))
-  let origin = pool.symId("toOpenArray.0." & SystemModuleSuffix)
+  let origin = toOpenArraySym()
   let res = tryLoadSym(origin)
   if res.status == LacksNothing:
     let routine = asRoutine(res.decl)
@@ -144,80 +141,39 @@ proc compatAnnotateVarargsParam*(c: var SemContext; dest: var TokenBuf;
       # bare `(varargs)` — nothing to instantiate
       discard
 
-proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
-                                 elemType: Cursor; info: NifLineInfo) =
-  ## Replace the flat varargs args at the tail of `m.args` (from
-  ## `m.firstVarargPosition`) with the openArray bundle. Called from
-  ## `resolveOverloads` after the best candidate is picked, so
-  ## `addArgsInstConverters` writes the bundled form into `dest`. No-ops
-  ## when no varargs slot was matched, or sigmatch accepted a whole
-  ## openArray argument for the slot
-  ##
-  ## `m.varargsEndPosition` marks where the varargs slot ends; tokens after
-  ## it belong to the params after the slot and are preserved verbatim
-  let start = m.firstVarargPosition
-  if start >= 0 and not m.bundledVarargs:
-    let endPos = m.varargsEndPosition
-    # Save trailing args (for non-tail varargs) — these belong to params
-    # following the varargs slot and must end up after the bundle.
-    var trailing = createTokenBuf(max(8, m.args.len - endPos))
-    for i in endPos ..< m.args.len:
-      trailing.add m.args[i]
-    # Move the flat varargs args out of `m.args` into a `(stmts …)` scratch
-    # wrapper so an iterator over them terminates at the closing `)` rather
-    # than walking off the end. (Without the wrapper, `hasMore` — which only
-    # checks `kind != ParRi` outside `virtualParRi` — would read past
-    # buffer end into undefined memory.)
-    var flat = createTokenBuf(max(8, endPos - start + 2))
-    flat.addParLe(StmtsS, info)
-    for i in start ..< endPos:
-      # balanced span: raw copy keeps its seals and leaves the pending
-      # StmtsS as the only open tag for the close below
-      flat.add m.args[i]
-    flat.addParRi()
-    m.args.shrink start
-
-    var argCursor = beginRead(flat)
-    var argTrees: seq[TokenBuf] = @[]
-    loopInto argCursor:
-      var ab = createTokenBuf(8)
-      takeTree ab, argCursor
-      argTrees.add ab
-    let n = argTrees.len
-
+proc addVarargsSlot(c: var SemContext; dest: var TokenBuf; m: Match; param, slot: Cursor) =
+  ## Adds the arguments that fill the varargs parameter `param`, the children
+  ## of `slot`: as `slot` itself for a template, whose expansion takes them
+  ## apart, as they are for C's `...`, and as one `openArray` otherwise. One
+  ## argument that is an `openArray` already fills the slot as it is.
+  let elem = sub(asLocal(param).typ)
+  if m.fn.kind == TemplateY:
+    dest.addSubtree slot
+  elif not elem.hasMore or m.bundledVarargs or m.fn.kind == MacroY:
+    dest.addCallArgs slot
+  else:
+    let info = slot.info
+    var count = 0
+    for _ in callArgs(slot): inc count
     var rangeBuf = createTokenBuf(8)
-    rangeBuf.addParLe(RangetypeT, info)
-    rangeBuf.addSubtree c.types.intType
-    rangeBuf.addIntLit(0, info)
-    rangeBuf.addIntLit(n - 1, info)
-    rangeBuf.addParRi()
+    rangeBuf.buildTree RangetypeT, info:
+      rangeBuf.addSubtree c.types.intType
+      rangeBuf.addIntLit 0, info
+      rangeBuf.addIntLit count - 1, info
     let rangeType = typeToCursor(c, rangeBuf, 0)
-
-    var elemBuf = createTokenBuf(8)
-    elemBuf.addSubtree elemType
-    let elemTypeC = typeToCursor(c, elemBuf, 0)
-
+    let elemType = instantiateType(c, elem, m.inferred)
     let (iSym, tSym) = compatToOpenArrayTypevars()
-    let origin = pool.symId("toOpenArray.0." & SystemModuleSuffix)
     var inferred = initTable[SymId, Cursor]()
     inferred[iSym] = rangeType
-    inferred[tSym] = elemTypeC
+    inferred[tSym] = elemType
     var typeArgs = createTokenBuf(8)
     typeArgs.addSubtree rangeType
-    typeArgs.addSubtree elemTypeC
-    let inst = c.requestRoutineInstance(origin, typeArgs, inferred, info)
-
-    m.args.addParLe(HcallX, info)
-    m.args.addSymUse(inst.targetSym, info)
-    m.args.addParLe(AconstrX, info)
-    m.args.addParLe(ArrayT, info)
-    m.args.addSubtree elemTypeC
-    m.args.addSubtree rangeType
-    m.args.addParRi()
-    for ab in argTrees:
-      m.args.add ab
-    m.args.addParRi()
-    m.args.addParRi()
-
-    if trailing.len > 0:
-      m.args.add trailing
+    typeArgs.addSubtree elemType
+    let inst = c.requestRoutineInstance(toOpenArraySym(), typeArgs, inferred, info)
+    dest.buildTree HcallX, info:
+      dest.addSymUse inst.targetSym, info
+      dest.buildTree AconstrX, info:
+        dest.buildTree ArrayT, info:
+          dest.addSubtree elemType
+          dest.addSubtree rangeType
+        dest.addCallArgs slot

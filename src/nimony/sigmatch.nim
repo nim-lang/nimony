@@ -74,7 +74,9 @@ type
                       ## never invent one — and `buildTypeArgs` still catches it
                       ## the way it always did.
     fn*: FnCandidate
-    args*, typeArgs*: TokenBuf
+    args*: TokenBuf ## one tree per parameter: the arguments of a varargs slot
+                    ## are the children of one `(callargs …)`
+    typeArgs*: TokenBuf
     err*, flipped*: bool
     concreteMatch: bool
     inferable: HashSet[SymId] ## concept probing only: typevars on the argument
@@ -117,13 +119,9 @@ type
                           ## one the target type still completes.
     context: ptr SemContext
     error: MatchError
-    firstVarargPosition*: int
-    varargsEndPosition*: int
+    firstVarargPosition: int
     bundledVarargs*: bool
     slotLastArg: bool ## the argument is the last one of the varargs slot
-    varargsCount*: int ## the arguments the varargs slot took
-    varargsElem*: Cursor ## the element type of the typed varargs slot the
-                         ## arguments reached; nil for a bare `(varargs)`
     genericConverter*, refineArgType*, insertedParam*: bool
     typeClassArg: bool ## a type class formal (`typedesc`, `A | B`) took an
                        ## argument: a generic match, though no typevar is
@@ -136,7 +134,7 @@ type
 proc createMatch*(context: ptr SemContext; expected: TypeCursor = default(Cursor)): Match =
   Match(context: context, expected: expected,
         args: initTokenBuf(), typeArgs: initTokenBuf(),
-        firstVarargPosition: -1, varargsEndPosition: -1)
+        firstVarargPosition: -1)
 
 func error(m: var Match; k: MatchErrorKind; expected, got: Cursor)
 
@@ -2982,6 +2980,8 @@ func slotIsEmpty(m: Match): bool {.inline.} =
   ## slot's start; a lone `typematch` against a varargs formal has none.
   m.firstVarargPosition < 0 or m.args.len == m.firstVarargPosition
 
+func hasVarargsSlot*(m: Match): bool {.inline.} = m.firstVarargPosition >= 0
+
 proc varargsMatch(m: var Match; f: var Cursor; arg: CallArg) =
   # `(varargs T [conv])` — match each call-site arg against the element
   # type T. `sigmatchLoop` keeps `f` parked on the varargs param across
@@ -3214,13 +3214,10 @@ proc sigmatchLoop(m: var Match; f: var Cursor; args: openArray[CallArg]) =
           break
         slotSeen = true
         slotEnd = varargsSlotEnd(f, i, args.len)
-        m.varargsCount = slotEnd - i
-        if m.firstVarargPosition < 0:
-          m.firstVarargPosition = m.args.len
-        let elem = ftyp.childCursor
-        if elem.hasMore: m.varargsElem = elem
+        m.args.addParLe CallargsU, NoLineInfo # the caller knows where the call is
+        m.firstVarargPosition = m.args.len
       if i >= slotEnd:
-        m.varargsEndPosition = m.args.len
+        m.args.addParRi()
         slotEnd = -1
         skip f
         continue

@@ -162,7 +162,7 @@ proc deferPluginCall(c: var SemContext; dest: var TokenBuf; it: var Item;
     atBuf.addParLe(PluginCallX, info)
     var ch = childCursor(head)
     while ch.hasMore:
-      atBuf.addSubtree ch
+      atBuf.addCallArgs ch
       skip ch
     atBuf.addParRi()
     endRead head
@@ -213,19 +213,17 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
   let s = fetchSym(c, fnId)
   let res = declToCursor(c, dest, s)
   if res.status == LacksNothing:
-    # `cursorTailAt`: for a zero-arg call (or a vararg position past the
-    # last arg) these positions sit right after the sealed call's last
-    # token — its physical close is elided under `-d:virtualParRi`.
+    # `cursorTailAt`: for a zero-arg call this position sits right after the
+    # sealed call's last token — its physical close is elided under
+    # `-d:virtualParRi`.
     var callHead = readonlyCursorAt(dest, beforeCall)
     let callInfo = callHead.info
     var pastFn = childCursor(callHead)
     skip pastFn # past the callee; the rebuilt args (if any) follow
     let argsPos = beforeCall + cursorToPosition(callHead, pastFn)
     var args = cursorTailAt(dest, argsPos)
-    var firstVarargMatch = cursorTailAt(dest, argsPos + m.firstVarargPosition)
     var pluginErr = ""
-    let outcome = expandTemplate(c, expandedInto, res.decl, args, firstVarargMatch, m.varargsCount,
-                                 addr m.inferred, callInfo, pluginErr)
+    let outcome = expandTemplate(c, expandedInto, res.decl, args, addr m.inferred, callInfo, pluginErr)
     # Release the rc refs the cursor constructors bumped on `dest`, so the
     # subsequent `shrink dest` + body re-sem can mutate `dest` without
     # forcing the COW slow path (a full copy of the entire module buffer).
@@ -239,7 +237,6 @@ proc semTemplateCall(c: var SemContext; dest: var TokenBuf; it: var Item; fnId: 
     # template expansion copy the module buffer anyway; `expectUnique` did not
     # catch it because it only asserts under `-d:debug`.
     endRead args
-    endRead firstVarargMatch
     endRead pastFn
     endRead callHead
     if outcome == PluginDeferred:
@@ -728,158 +725,170 @@ proc signatureInProgress(c: var SemContext; fn: SymId): bool =
     result = fn != SymId(0) and r.sym == fn and r.returnType == default(Cursor)
     r = r.parent
 
-proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg]) =
-  if not (m.genericConverter or m.refineArgType or m.insertedParam):
-    dest.add m.args
-  else:
-    # no terminator token: `beginRead`'s cursor is bounded by the buffer
-    var f = m.fn.typ
-    if f.typeKind in RoutineTypes:
-      skipToParams f
-    assert f.substructureKind == ParamsU
-    f = sub(f) # bound the param walk
-    var arg = beginRead(m.args)
-    var i = 0
-    while arg.hasMore:
-      if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
-        # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
-        c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
-        inc arg
-      elif m.insertedParam and arg.isDotToken:
-        let param = asLocal(f)
-        assert not param.val.isDotToken
-        var defaultValueBuf = createTokenBuf(30)
-        var defaultValue = Item(n: param.val, typ: c.types.autoType)
-        instantiateExprIntoBuf(c, defaultValueBuf, defaultValue, m.inferred)
-        let prevErr = m.err
-        swap m.args, dest
-        typematch(m, param.typ, defaultValue)
-        swap m.args, dest
-        if m.err and not prevErr:
-          c.buildErr dest, arg.info, "type mismatch: got: " & typeToString(defaultValue.typ) &
-            " but wanted: " & typeToString(param.typ), defaultValue.n # keeps an error inside
-        inc arg
-      elif m.refineArgType and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
-        let isCall = arg.exprKind in CallKinds
-        let start = dest.len
-        var callStart = default(Cursor)
-        if isCall:
-          dest.addParLe(arg.cursorTagId, arg.info)
-          callStart = arg
-          arg = sub(arg)
-          takeTree dest, arg
-        let isDoubleCall = arg.exprKind in CallKinds # `@` call inside `toOpenArray` call case
-        var innerCallStart = default(Cursor)
-        if isDoubleCall:
-          dest.addParLe(arg.cursorTagId, arg.info)
-          innerCallStart = arg
-          arg = sub(arg)
-          takeTree dest, arg
+proc addArgInstConverter(c: var SemContext; dest: var TokenBuf; m: var Match; param: Cursor;
+                         arg: var Cursor; origArgs: openArray[CallArg]; i: int) =
+  ## Adds `arg`, which is `origArgs[i]` matched against `param`.
+  if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
+    # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
+    c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
+    inc arg
+  elif m.insertedParam and arg.isDotToken:
+    let param = asLocal(param)
+    assert not param.val.isDotToken
+    var defaultValueBuf = createTokenBuf(30)
+    var defaultValue = Item(n: param.val, typ: c.types.autoType)
+    instantiateExprIntoBuf(c, defaultValueBuf, defaultValue, m.inferred)
+    let prevErr = m.err
+    swap m.args, dest
+    typematch(m, param.typ, defaultValue)
+    swap m.args, dest
+    if m.err and not prevErr:
+      c.buildErr dest, arg.info, "type mismatch: got: " & typeToString(defaultValue.typ) &
+        " but wanted: " & typeToString(param.typ), defaultValue.n # keeps an error inside
+    inc arg
+  elif m.refineArgType and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
+    let isCall = arg.exprKind in CallKinds
+    let start = dest.len
+    var callStart = default(Cursor)
+    if isCall:
+      dest.addParLe(arg.cursorTagId, arg.info)
+      callStart = arg
+      arg = sub(arg)
+      takeTree dest, arg
+    let isDoubleCall = arg.exprKind in CallKinds # `@` call inside `toOpenArray` call case
+    var innerCallStart = default(Cursor)
+    if isDoubleCall:
+      dest.addParLe(arg.cursorTagId, arg.info)
+      innerCallStart = arg
+      arg = sub(arg)
+      takeTree dest, arg
+    dest.addParLe(arg.cursorTagId, arg.info)
+    let aconstrStart = arg
+    arg = sub(arg)
+    if containsGenericParams(arg):
+      dest.addSubtree instantiateType(c, arg, m.inferred)
+      skip arg
+    else:
+      takeTree dest, arg
+    dest.addParRi(arg.endInfo)
+    arg = aconstrStart; skip arg
+    if isDoubleCall:
+      dest.addParRi(arg.endInfo)
+      arg = innerCallStart; skip arg
+    if isCall:
+      dest.addParRi(arg.endInfo)
+      arg = callStart; skip arg
+      # instantiate `@`/`toOpenArray` call, done by semchecking:
+      var callBuf = createTokenBuf(dest.len - start)
+      # balanced span: raw copy keeps its seals
+      for tok in start ..< dest.len:
+        callBuf.add dest[tok]
+      dest.shrink start
+      var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
+      semCall c, dest, call, {}
+  elif m.genericConverter:
+    # wrappers are entered with explicit scopes so their (possibly
+    # elided) closes can be re-emitted by the mop-up loop below
+    var wrapperScopes: seq[Cursor] = @[]
+    while true:
+      case arg.exprKind
+      of HconvX:
         dest.addParLe(arg.cursorTagId, arg.info)
-        let aconstrStart = arg
+        wrapperScopes.add arg
         arg = sub(arg)
+        dest.takeTree arg # skip type
+      of BaseobjX:
+        dest.addParLe(arg.cursorTagId, arg.info)
+        wrapperScopes.add arg
+        arg = sub(arg)
+        # genericConverter is reused for object conversions to generic types
         if containsGenericParams(arg):
           dest.addSubtree instantiateType(c, arg, m.inferred)
           skip arg
         else:
           takeTree dest, arg
-        dest.addParRi(arg.endInfo)
-        arg = aconstrStart; skip arg
-        if isDoubleCall:
-          dest.addParRi(arg.endInfo)
-          arg = innerCallStart; skip arg
-        if isCall:
-          dest.addParRi(arg.endInfo)
-          arg = callStart; skip arg
-          # instantiate `@`/`toOpenArray` call, done by semchecking:
-          var callBuf = createTokenBuf(dest.len - start)
-          # balanced span: raw copy keeps its seals
-          for tok in start ..< dest.len:
-            callBuf.add dest[tok]
-          dest.shrink start
-          var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
-          semCall c, dest, call, {}
-      elif m.genericConverter:
-        # wrappers are entered with explicit scopes so their (possibly
-        # elided) closes can be re-emitted by the mop-up loop below
-        var wrapperScopes: seq[Cursor] = @[]
-        while true:
-          case arg.exprKind
-          of HconvX:
-            dest.addParLe(arg.cursorTagId, arg.info)
-            wrapperScopes.add arg
-            arg = sub(arg)
-            dest.takeTree arg # skip type
-          of BaseobjX:
-            dest.addParLe(arg.cursorTagId, arg.info)
-            wrapperScopes.add arg
-            arg = sub(arg)
-            # genericConverter is reused for object conversions to generic types
-            if containsGenericParams(arg):
-              dest.addSubtree instantiateType(c, arg, m.inferred)
-              skip arg
-            else:
-              takeTree dest, arg
-            dest.takeTree arg # skip intlit
-          of HderefX, HaddrX:
-            dest.addParLe(arg.cursorTagId, arg.info)
-            wrapperScopes.add arg
-            arg = sub(arg)
-          else:
-            break
-        if arg.exprKind == HcallX:
-          let convInfo = arg.info
-          dest.addParLe(arg.cursorTagId, arg.info)
-          wrapperScopes.add arg
-          arg = sub(arg)
-          if arg.isSymbol:
-            let sym = arg.symId
-            takeTree dest, arg
-            let res = tryLoadSym(sym)
-            if res.status == LacksNothing and res.decl.symKind == ConverterY:
-              let routine = asRoutine(res.decl)
-              if isGeneric(routine):
-                let conv = FnCandidate(kind: routine.kind, sym: sym, typ: routine.params)
-                # the instantiated parameter type binds what the argument
-                # leaves open, as in `tryConverterMatch` (#3461):
-                let paramType = instantiateType(c, asLocal(f).typ, m.inferred)
-                var convMatch = createMatch(addr c, paramType)
-                if i >= origArgs.len:
-                  bug "addArgsInstConverters: i=" & $i & " origArgs.len=" & $origArgs.len &
-                    " at " & arg.info.infoToStr
-                sigmatch convMatch, conv, [CallArg(n: arg, typ: origArgs[i].typ)], emptyNode(c)
-                # ^ could also use origArgs[i] directly but commonType would have to keep the expression alive
-                assert not convMatch.err
-                buildTypeArgs(convMatch)
-                if convMatch.err:
-                  # adding type args errored
-                  buildErr c, dest, convInfo, getErrorMsg(convMatch)
-                elif c.inGenericDefinition == 0:
-                  let inst = c.requestRoutineInstance(conv.sym, convMatch.typeArgs, convMatch.inferred, convInfo)
-                  setSymIdAt(dest, lastValueStart(dest), inst.targetSym)
-                else:
-                  # in generics, cannot instantiate yet
-                  dest.shrink lastValueStart(dest)
-                  dest.addParLe(AtX, convInfo)
-                  dest.addSymUse(conv.sym, convInfo)
-                  dest.add convMatch.typeArgs
-                  dest.addParRi()
-        # copy the wrapped expression's remainder and re-emit the closes;
-        # without any wrapper the argument itself is copied:
-        if wrapperScopes.len == 0:
-          takeTree dest, arg
-        else:
-          while wrapperScopes.len > 0:
-            if not arg.hasMore:
-              dest.addParRi(arg.endInfo)
-              let h = wrapperScopes.pop(); arg = h; skip arg
-            else:
-              takeTree dest, arg
+        dest.takeTree arg # skip intlit
+      of HderefX, HaddrX:
+        dest.addParLe(arg.cursorTagId, arg.info)
+        wrapperScopes.add arg
+        arg = sub(arg)
       else:
+        break
+    if arg.exprKind == HcallX:
+      let convInfo = arg.info
+      dest.addParLe(arg.cursorTagId, arg.info)
+      wrapperScopes.add arg
+      arg = sub(arg)
+      if arg.isSymbol:
+        let sym = arg.symId
         takeTree dest, arg
-      skip f # should not be parri
+        let res = tryLoadSym(sym)
+        if res.status == LacksNothing and res.decl.symKind == ConverterY:
+          let routine = asRoutine(res.decl)
+          if isGeneric(routine):
+            let conv = FnCandidate(kind: routine.kind, sym: sym, typ: routine.params)
+            # the instantiated parameter type binds what the argument
+            # leaves open, as in `tryConverterMatch` (#3461):
+            let paramType = instantiateType(c, asLocal(param).typ, m.inferred)
+            var convMatch = createMatch(addr c, paramType)
+            if i >= origArgs.len:
+              bug "addArgsInstConverters: i=" & $i & " origArgs.len=" & $origArgs.len &
+                " at " & arg.info.infoToStr
+            sigmatch convMatch, conv, [CallArg(n: arg, typ: origArgs[i].typ)], emptyNode(c)
+            # ^ could also use origArgs[i] directly but commonType would have to keep the expression alive
+            assert not convMatch.err
+            buildTypeArgs(convMatch)
+            if convMatch.err:
+              # adding type args errored
+              buildErr c, dest, convInfo, getErrorMsg(convMatch)
+            elif c.inGenericDefinition == 0:
+              let inst = c.requestRoutineInstance(conv.sym, convMatch.typeArgs, convMatch.inferred, convInfo)
+              setSymIdAt(dest, lastValueStart(dest), inst.targetSym)
+            else:
+              # in generics, cannot instantiate yet
+              dest.shrink lastValueStart(dest)
+              dest.addParLe(AtX, convInfo)
+              dest.addSymUse(conv.sym, convInfo)
+              dest.add convMatch.typeArgs
+              dest.addParRi()
+    # copy the wrapped expression's remainder and re-emit the closes;
+    # without any wrapper the argument itself is copied:
+    if wrapperScopes.len == 0:
+      takeTree dest, arg
+    else:
+      while wrapperScopes.len > 0:
+        if not arg.hasMore:
+          dest.addParRi(arg.endInfo)
+          let h = wrapperScopes.pop(); arg = h; skip arg
+        else:
+          takeTree dest, arg
+  else:
+    takeTree dest, arg
+
+proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg];
+                           info: NifLineInfo) =
+  ## Adds `m.args`, one tree per parameter, to the call at `info`.
+  var f = m.fn.typ
+  if f.typeKind in RoutineTypes:
+    skipToParams f
+  assert f.substructureKind == ParamsU
+  f = sub(f) # bound the param walk
+  # no terminator token: `beginRead`'s cursor is bounded by the buffer
+  var arg = beginRead(m.args)
+  var i = 0
+  while arg.hasMore:
+    if arg.substructureKind == CallargsU:
+      var slot = createTokenBuf(16)
+      slot.buildTree CallargsU, info:
+        arg.loopInto:
+          addArgInstConverter c, slot, m, f, arg, origArgs, i
+          inc i
+      addVarargsSlot c, dest, m, f, beginRead(slot)
+    else:
+      addArgInstConverter c, dest, m, f, arg, origArgs, i
       inc i
-    assert not f.hasMore
+    skip f # should not be parri
+  assert not f.hasMore
 
 proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, arg: CallArg): bool =
   ## looks for a converter from `arg` to `f`, returns `true` if found and
@@ -927,7 +936,9 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
 
     # first match the input argument of `conv` so that the unification algorithm works as expected:
     sigmatch(inputMatch, candidate, [arg], emptyNode(c))
-    if classifyMatch(inputMatch) notin {EqualMatch, GenericMatch, SubtypeMatch}:
+    # (a converter takes one value: its `varargs` parameter does not)
+    if classifyMatch(inputMatch) notin {EqualMatch, GenericMatch, SubtypeMatch} or
+        inputMatch.hasVarargsSlot:
       continue
     # use inputMatch.returnType here so the caller doesn't have to instantiate it again:
     if inputMatch.inferred.len != 0 and containsGenericParams(inputMatch.returnType):
@@ -1323,19 +1334,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
     closeArgsScope c, cs, merge = finalFn.kind notin {MacroY, TemplateY} and
       (isMagic != MagicCallNeedsSemcheck or readonlyCursorAt(dest, cs.beforeCall).exprKind notin
         {StaticX, TypeofX, CompilesX, DefinedX, DeclaredX, AstToStrX, IsX})
-    if finalFn.kind notin {TemplateY, MacroY}:
-      # Nim 2 compat: if a typed-varargs slot matched, replace the flat
-      # tail of `m.args` with the openArray bundle so the next line emits
-      # `(call f (hcall toOpenArray.0[I,T] (aconstr …)))` straight into
-      # `dest`. Skipped for templates (`firstVarargMatch` substitution
-      # needs the flat args) and macros (their plugin reads `cs.args`).
-      var varargsElem = m[idx].varargsElem
-      if not cursorIsNil(varargsElem):
-        if m[idx].inferred.len != 0:
-          # generic `varargs[T]`: bundle with the inferred element type
-          varargsElem = instantiateType(c, varargsElem, m[idx].inferred)
-        compatBundleVarargsInMatch c, m[idx], varargsElem, cs.callNodeInfo
-    addArgsInstConverters(c, dest, m[idx], cs.args)
+    addArgsInstConverters(c, dest, m[idx], cs.args, cs.callNodeInfo)
     leaveCall dest, it, cs
     buildTypeArgs(m[idx])
 

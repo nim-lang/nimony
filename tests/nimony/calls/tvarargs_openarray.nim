@@ -94,3 +94,19 @@ assert countTail(toOpenArray(@[1, 2, 3]), 4) == 34
 assert countTail(@[1, 2], @[3], 4) == 24
 assert countNamedTail(1, 2, "abc") == 203
 assert lenTail(1, 2.5, 7) == 207
+
+# a parameter after the slot is converted for its own argument, whatever the
+# slot holds (llms#827, llms#1064)
+proc lens(items: varargs[int]; s: openArray[int]): int = items.len * 10 + s.len
+assert lens(1, 2, [3, 4, 5]) == 23
+assert lens([3, 4, 5]) == 3
+type Box[T] = object
+  x: T
+converter toBox[T](x: T): Box[T] = Box[T](x: x)
+proc boxTail(names: varargs[string]; b: Box[int]): int = names.len * 10 + b.x
+assert boxTail("a", "b", 3) == 23
+assert boxTail(b = 3) == 3
+
+# an empty seq is an element of a generic slot like any other
+proc countSeqs[T](x: T; items: varargs[seq[T]]): int = items.len
+assert countSeqs(1, @[2], @[]) == 2
