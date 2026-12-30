@@ -472,7 +472,8 @@ proc open*(f: out File; filename: string;
       result = false
     else:
       f = newFile(h, fileFlags, bufSize)
-      result = true
+      result = f != nil # nil: out of memory
+      if not result: discard sysClose(h)
   else:
     let flags = cint(posixOpenFlags(mode))
     let fileFlags = nativeFileFlags(mode)
@@ -481,7 +482,8 @@ proc open*(f: out File; filename: string;
     let fd = sysOpen(rawFilename, flags, 0o666'i32)
     if fd >= 0'i32:
       f = newFile(fd, fileFlags, bufSize)
-      result = true
+      result = f != nil # nil: out of memory
+      if not result: discard sysClose(fd)
     else:
       f = nil
       result = false
