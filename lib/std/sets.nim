@@ -15,7 +15,7 @@ func incl*[T: Keyable](s: var HashSet[T]; x: sink T) =
 
 func excl*[T: Keyable](s: var HashSet[T]; x: T) =
   ## Removes `x` from `s` if present.
-  s.t.del x
+  s.t[x] = false
 
 func clear*[T: Keyable](s: var HashSet[T]) =
   ## Removes every element from `s`.
@@ -23,7 +23,7 @@ func clear*[T: Keyable](s: var HashSet[T]) =
 
 func contains*[T: Keyable](s: HashSet[T]; x: T): bool =
   ## True if `x` is in `s`.
-  s.t.contains(x)
+  s.t.getOrDefault(x)
 
 func containsOrIncl*[T: Keyable](s: var HashSet[T]; x: T): bool =
   ## True if `x` was already present; otherwise inserts it and returns false.
@@ -40,12 +40,14 @@ func missingOrExcl*[T: Keyable](s: var HashSet[T]; x: T): bool =
 
 iterator items*[T: Keyable](s: HashSet[T]): lent T =
   ## Yields each element currently stored in `s`.
-  for k in keys(s.t):
-    yield k
+  for k, v in pairs(s.t):
+    if v: yield k
 
-func len*[T: Keyable](s: HashSet[T]): int {.inline.} =
+func len*[T: Keyable](s: HashSet[T]): int =
   ## Number of elements in the set.
-  s.t.len
+  result = 0
+  for k, v in pairs(s.t):
+    if v: inc result
 
 func `==`*[T: Keyable](a, b: HashSet[T]): bool =
   ## True if `a` and `b` have the same elements, however each was built.
@@ -70,11 +72,8 @@ func incl*[T: Keyable](s: var HashSet[T]; other: HashSet[T]) =
 
 func excl*[T: Keyable](s: var HashSet[T]; other: HashSet[T]) =
   ## Remove every element of `other` from `s`.
-  if addr(s) == addr(other):
-    s.clear()
-  else:
-    for x in items(other):
-      s.excl x
+  for x in items(other):
+    s.excl x
 
 # ---------------------------- OrderedSet ---------------------------------
 
