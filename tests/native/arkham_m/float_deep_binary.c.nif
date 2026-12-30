@@ -1,0 +1,17 @@
+(.nif27)
+(stmts
+ (proc :exit.0 (params (param :code.0 . (i 32))) . (pragmas (importc "exit")) (stmts .))
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main"))
+  (stmts
+   (var :a0.0 . (f 32) (suf 1.0 "f32"))
+   (var :a1.0 . (f 32) (suf 2.0 "f32"))
+   (var :a2.0 . (f 32) (suf 3.0 "f32"))
+   (var :a3.0 . (f 32) (suf 1.0 "f32"))
+   (var :a4.0 . (f 32) (suf 2.0 "f32"))
+   (var :a5.0 . (f 32) (suf 1.0 "f32"))
+   (var :a6.0 . (f 32) (suf 3.0 "f32"))
+   (var :a7.0 . (f 32) (suf 2.0 "f32"))
+   (var :a8.0 . (f 32) (suf 1.0 "f32"))
+   (var :a9.0 . (f 32) (suf 1.0 "f32"))
+   (var :r.0 . (f 32) (sub (f 32) (mul (f 32) a0.0 a3.0) (add (f 32) (mul (f 32) a1.0 a4.0) (sub (f 32) (mul (f 32) a2.0 a5.0) (sub (f 32) (mul (f 32) a3.0 a6.0) (add (f 32) (mul (f 32) a4.0 a7.0) (sub (f 32) (mul (f 32) a5.0 a8.0) (sub (f 32) (mul (f 32) a6.0 a9.0) (add (f 32) (mul (f 32) a7.0 a0.0) (sub (f 32) (mul (f 32) a8.0 a1.0) (sub (f 32) (mul (f 32) a9.0 a2.0) (add (f 32) (mul (f 32) a0.0 a3.0) (sub (f 32) (mul (f 32) a1.0 a4.0) (sub (f 32) (mul (f 32) a2.0 a5.0) (add (f 32) (mul (f 32) a3.0 a6.0) (sub (f 32) (mul (f 32) a4.0 a7.0) (sub (f 32) (mul (f 32) a5.0 a8.0) (add (f 32) (mul (f 32) a6.0 a9.0) (sub (f 32) (mul (f 32) a7.0 a0.0) (sub (f 32) (mul (f 32) a8.0 a1.0) (add (f 32) (mul (f 32) a9.0 a2.0) (mul (f 32) a0.0 a3.0))))))))))))))))))))))
+   (call exit.0 (bitand (i 32) (conv (i 32) r.0) 127)))))
