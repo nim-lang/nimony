@@ -196,3 +196,7 @@ func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =
     for i in 0 .. a.high:
       {.cast(noSideEffect).}:
         (result.data[i]) = `=dup`(a[i])
+
+when not defined(nimonyPlugin): # the plugin itself is compiled without it
+  template contains*[I; T: Equatable](a: array[I, T]; elem: T): bool {.plugin: "../deps/inarray".}
+    ## `x in [a, b, c]` becomes `x == a or x == b or x == c`.

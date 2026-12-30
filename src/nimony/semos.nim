@@ -624,6 +624,9 @@ proc resolvedImports(nimFile: string; config: NifConfig;
   ## read off its nifler deps file like `deps.processImport` does. `when`
   ## conditions are not evaluated. `allResolve` tells whether every import
   ## resolves on `paths` to a module outside of the plugin API (`src/nimony/lib`).
+  ## A file of the toolchain does not see the user's `paths`: they can lead to
+  ## the `plugins` of another toolchain.
+  let paths = if isToolchainFile(nimFile): @[stdlibDir()] else: config.paths
   result = @[]
   allResolve = true
   var buf = loadDepsFile(ensureParsed(nimFile, config).changeFileExt(".deps.nif"))
@@ -648,7 +651,7 @@ proc resolvedImports(nimFile: string; config: NifConfig;
       skip n
   let pluginDir = normalizedPath(pluginLibDir())
   for f in files:
-    let path = toAbsolutePath(resolveImport(config.paths, nimFile, f.path))
+    let path = toAbsolutePath(resolveImport(paths, nimFile, f.path))
     if fileExists(path) and cmpPaths(path.parentDir, pluginDir) != 0:
       result.add path
     else:
