@@ -2159,6 +2159,12 @@ proc tr(c: var Context; n: var Cursor) =
     of GvarS, TvarS:               trVar(c, n, isBodyLocal = false)
     of AsgnS:                      trAsgn(c, n)
     of CallS:                      trCallStmt(c, n)
+    of KeepovfS:
+      # `(keepovf Op Lvalue)`: `Op` also sets the overflow flag, which a temp
+      # holding its value does not. Only its operands are candidates.
+      n.into:
+        n.loopInto: trExpr(c, n)
+        while n.hasMore: trExpr(c, n)
     of IfS, IteS:
       var gcond = default(Cursor)
       if guardCondition(c, n, gcond):

@@ -426,15 +426,7 @@ proc genKeepOverflowLLVM(c: var LLVMCode; n: var Cursor) =
     of SubC: intrinsic.add "ssub"
     of MulC: intrinsic.add "smul"
     else:
-      # A rewrite left a value that cannot overflow (see the C backend's
-      # `genKeepOverflow`): store it and clear the flag.
-      var value = LLValue()
-      genExprLLVM(c, n, value)
-      genLvalueLLVM(c, n, target)
-      while n.hasMore: skip n
-      c.emitStore(value, target)
-      c.emitStore(llIntTextC("0", c.prim.i8), llGlobalRef("LENGC_OVF_", c.prim.ptrT))
-      return
+      error c.m, "BUG: `keepovf` without an arithmetic operation: ", n
 
     n.into:
       let isUnsigned = n.typeKind == UT
