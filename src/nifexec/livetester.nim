@@ -172,6 +172,34 @@ proc tBroken() =
   x.expect(program("""echo "v5 ", n"""), 0, "v5 ")
   x.stop
 
+proc tCannotBuild() =
+  # The build command does not get to run at all.
+  var x = start("cannotbuild", program("""echo "v1 ", n"""))
+  let log = x.base & ".live.response.log"
+  createDir log                         # its output cannot be written
+  x.expect(program("""echo "v2 ", n"""), 1, "v1 ", "the build failed, the program runs on unchanged",
+           "cannot write its output")
+  removeDir log
+  x.expect(program("""echo "v3 ", n"""), 0, "v3 ")
+  x.stop
+  # No process can be started for it: on Linux the command is too long once the redirection is
+  # in front of it, elsewhere `startProcess` asks for the current directory, which is gone.
+  let dir = x.dir / "gone"
+  createDir dir
+  var cmd = x.buildCmd
+  when defined(linux): cmd.add " #" & repeat('x', 131_071 - len("--build:") - cmd.len - 2)
+  writeFile x.dir / "run.sh", "cd " & quoteShell(dir) & "\nexec " & bin("nifexec") & " run --build:" & quoteShell(cmd) &
+    " " & quoteShell(x.nif) & " >" & quoteShell(x.dir / "out.txt") & " 2>" & quoteShell(x.dir / "err.txt") & "\n"
+  removeFile x.dir / "out.txt"
+  x.p = startProcess("/bin/sh", args = [x.dir / "run.sh"])
+  while not fileExists(x.dir / "out.txt") or x.output.len == 0:
+    if x.p.peekExitCode != -1: break
+    sleep 5
+  removeDir dir
+  x.expect(program("""echo "v4 ", n"""), 1, "v3 ", "the build failed, the program runs on unchanged",
+           "cannot start")
+  x.stop
+
 proc tGlobals() =
   const keep = "var keep = 7\n"
   let x = start("globals", program("""keep += 1; echo "v1 ", keep > 7, " ", n""", keep))
@@ -2663,6 +2691,7 @@ tUses()
 tFrames()
 tCode()
 tBroken()
+tCannotBuild()
 tGlobals()
 tTypes()
 tChangedTypes()

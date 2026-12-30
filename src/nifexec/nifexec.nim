@@ -306,13 +306,23 @@ proc ms(a, b: MonoTime): string = ms(b - a)
 proc exec(c: var Child; cmd, log: string): (string, int) =
   ## Run a shell command, with its output in `log`, while the program keeps running.
   ## If that ends first the rest is of no interest, and there may be no log yet.
-  let p = onRaiseQuit startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
-                       options = {poParentStreams})
+  ## A command that cannot be run is one that fails: `nifexec` must not end, as the
+  ## program would end with it.
+  var p: Process = nil
+  try:
+    p = startProcess("/bin/sh", args = ["-c", "exec >" & quoteShell(log) & " 2>&1\n" & cmd],
+                     options = {poParentStreams})
+  except:
+    let why = when defined(nimony): "" else: ": " & getCurrentExceptionMsg()
+    return ("cannot start `/bin/sh`" & why & "\n", 1)
   c.helper = Pid(p.processID)
   while c.helper != 0 and not c.ended:
     if not serve(c): sleep 1
   if c.ended: return ("", 1)
-  result = (onRaiseQuit readFile(log), c.helperExit)
+  try:
+    result = (readFile(log), c.helperExit)
+  except:
+    return ("the command cannot write its output to `" & log & "`\n", 1)
   remove log
 
 proc inImage(path, exe: string): string =
