@@ -25,6 +25,7 @@
 # testable on its own.
 
 import ../../../src/lib/nifcore
+from ./httpheaders import isTokenChar
 import std / [assertions, syncio, strutils]
 
 export nifcore.TagId, nifcore.`==`, nifcore.Cursor
@@ -251,14 +252,16 @@ proc registerHeader*(tags: HttpTags; name: string): TagId =
   ## connection: a tag space is monotonic, so a name added later is one every
   ## message parsed against it so far reported as `(xhdr …)`.
   ##
-  ## Returns `TagId(0)` when the tag space is full — a startup error, and the
-  ## only reason this can fail.
+  ## Returns `TagId(0)` when the tag space is full or `name` is not a valid
+  ## RFC 9110 token — a startup error, and the only reasons this can fail.
   ##
   ## Idempotent: a name already registered comes back with the pool untouched,
   ## so several independent components (or several tests sharing one tag space)
   ## can each ask for the headers they need without having to agree on who
   ## goes first.
-  assert name.len > 0, "registerHeader: empty name"
+  if name.len == 0: return TagId(0)
+  for ch in name:
+    if not isTokenChar(ch): return TagId(0)
   let existing = tags.pool.tags.getKeyId(name)
   if existing.uint32 != 0'u32: return existing
   if tags.pool.tags.len >= MaxHttpTags: return TagId(0)
