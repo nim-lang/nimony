@@ -297,7 +297,6 @@ type
                     presets: set[CpuPreset]]
 
 const
-  EndianToStr*: array[Endianness, string] = ["littleEndian", "bigEndian"]
   CpuInfos*: array[succ(low(Cpu))..high(Cpu), CpuInfo] = [
     (intSize: 32, endian: littleEndian, floatSize: 64, bit: 32,
      extensions: {ceSahf, cePopcnt, ceSse3, ceSsse3, ceSse41, ceSse42,
