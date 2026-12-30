@@ -279,6 +279,7 @@ const
     # loops indexed or guarded through a conversion of the counter: only the
     # native pipeline runs the vectorizer
     "tests/nimony/opt/topt_vec_narrow_index",
+    "tests/nimony/opt/topt_vec_spilled_sum",
     "tests/nimony/opt/topt_vec_unsigned_guard",
     # `float32` at every width-sensitive spot. Native-relevant by nature: the C
     # backend gets the widths from C's own type system, so this only ever fails on

@@ -267,6 +267,16 @@ proc placeF(g: var CodeGen; src: Location; dest: FReg; bits: int) =
     g.unbindLvalTemps(src.cur)
   else: raiseAssert "arkham a64n: placeF src " & $src.kind
 
+proc fregOperand(g: var CodeGen; v: Location; bits: int): FReg =
+  ## The register holding the float operand `v`: its own, or one it is loaded
+  ## into when no register was left to compute it in.
+  if v.kind == InFReg: return v.f
+  result = g.takeFBridge(bits)
+  g.placeF(v, result, bits)
+
+proc freeFOperand(g: var CodeGen; v: Location; f: FReg) =
+  if v.kind == InFReg: g.freeVal(v) else: g.dropFBridge f
+
 proc storeReg*(g: var CodeGen; dst: Location; src: Reg) =
   ## `<scalar Location dst> ← src` (integer/pointer).
   case dst.kind
@@ -1172,7 +1182,7 @@ proc storeScalar*(g: var CodeGen; dst, v: Location) =
         let fs = g.takeFBridge(bits)
         g.placeF(v, fs, bits)
         g.emFloatScalarStore(dst.name, fs, bits)
-        g.dropFBridge()
+        g.dropFBridge fs
       elif v.kind == InFReg:
         g.emFloatScalarStore(dst.name, v.f, bits)
         # The register still holds what the slot now holds: keep that instead of
@@ -1368,7 +1378,7 @@ proc genFieldStore*(g: var CodeGen; dst: Location; valC: Cursor) =
       else:                                             # eftmp spill (pool-dry) → bridge
         fr = g.takeFBridge(bits); g.placeF(v, fr, bits); fb = true
       g.ab.tree FstrA64: (g.emFieldOperand(dst); g.emFReg(fr, bits))
-      if fb: g.dropFBridge()
+      if fb: g.dropFBridge fr
       elif v.isTemp: g.unbindFTmp(v.f)
     else:
       var fty = resolveType(g.prog, g.fieldTypeByName(dst.aggrType, dst.field))
@@ -1574,7 +1584,7 @@ template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp, addrOp: untype
           else:                                         # eftmp spill (pool-dry) → bridge
             fr = g.takeFBridge(bits); g.placeF(v, fr, bits); fb = true
           g.ab.tree FstrA64: (destOp; g.emFReg(fr, bits))
-          if fb: g.dropFBridge()
+          if fb: g.dropFBridge fr
           elif v.isTemp: g.unbindFTmp(v.f)
         else:
           var etc = et
@@ -1951,7 +1961,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
       if dst.kind == Glob: g.emAdr(b, dst.name) else: g.genTlvAddr(dst.name, b)
       g.emFStore(fr, b, bits)
       g.dropBridge b
-      if fb: g.dropFBridge()
+      if fb: g.dropFBridge fr
       elif fv.kind == InFReg and fv.isTemp: g.unbindFTmp(fv.f)
     else:
       var v = needsReg(g.valueSlot(rhs))                 # single-use rhs (allocSingleUse's shape)
@@ -2026,7 +2036,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         g.ab.tree FstrA64:
           g.ab.tree MemX: g.emLvalAddr(lhs)
           g.emFReg(fr, bits)
-        if v.kind != InFReg: g.dropFBridge()
+        if v.kind != InFReg: g.dropFBridge fr
         elif v.isTemp: g.unbindFTmp(v.f)
       else:
         var dstTy = resolveType(g.prog, g.getType(lhs))
@@ -2914,7 +2924,7 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       let lt = g.takeFBridge(bits)
       g.emFloatScalarLoad(lt, lHome.name, bits)
       g.fbin(op, acc.f, lt, bits)
-      g.dropFBridge()
+      g.dropFBridge lt
     dest = acc
     return
   if dest.kind != InFReg: dest = g.takeFTmp(fslot)
@@ -2955,15 +2965,25 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.fbin(op, res.f, rHome.f, bits)                   # in-place local fold
   else:
     var rD = g.takeFTmp(fslot)
-    g.emitFValue(rhsC, rD)
     if rD.kind == InFReg:
+      g.emitFValue(rhsC, rD)
       g.fbin(op, res.f, rD.f, bits)
       g.freeVal(rD)
-    else:                                              # eftmp-spilled rhs: bridge fold
-      let fs2 = g.takeFBridge(bits)
-      g.emFloatScalarLoad(fs2, rD.name, bits)
-      g.fbin(op, res.f, fs2, bits)
-      g.dropFBridge()
+    else:
+      # No register for the right operand: the left one waits in the slot while
+      # `res` computes the right one. So a nest of any depth needs two registers:
+      # `res` and one to reload the left one (the x64 twin is `emitFBinSpilled`).
+      g.emFloatScalarStore(rD.name, res.f, bits)
+      if res.isTemp: g.releaseFName(res.f)             # the right operand binds it anew
+      var rhs = res
+      rhs.typ = fslot
+      g.emitFValue(rhsC, rhs)
+      if res.isTemp and not g.rb.isBoundFTmp(res.f): g.bindFTmp(res.f, bits)
+      let lhs = g.takeFBridge(bits)
+      g.emFloatScalarLoad(lhs, rD.name, bits)
+      g.fbin(op, lhs, res.f, bits)
+      g.fmovF(res.f, lhs, bits)
+      g.dropFBridge lhs
   dest = res
 
 proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location) =
@@ -3174,10 +3194,11 @@ proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool)
   g.emitFValue(aC, fa)
   var fb = seed
   g.emitFValue(bC, fb)
-  assert fa.kind == InFReg and fb.kind == InFReg, "arkham a64n: float cmp operands"
-  g.ab.tree FcmpA64: g.emFReg(fa.f, fbits); g.emFReg(fb.f, fbits)
-  g.freeVal(fb)
-  g.freeVal(fa)
+  let ra = g.fregOperand(fa, fbits)
+  let rb = g.fregOperand(fb, fbits)
+  g.ab.tree FcmpA64: g.emFReg(ra, fbits); g.emFReg(rb, fbits)
+  g.freeFOperand(fb, rb)
+  g.freeFOperand(fa, ra)
 
 proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
   ## FUSED branch test — the a64 twin of x64's emitCond.
@@ -3463,7 +3484,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
           let b = g.takeFBridge(srcBits)
           g.placeF(fv, b, srcBits)
           g.emFcvt(res.f, b, dstBits, srcBits)
-          g.dropFBridge()
+          g.dropFBridge b
         g.freeVal(fv)
     else:
       var iv = needsReg(ScalarSlot)
@@ -3497,22 +3518,22 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     var fv = dontCare
     fv.typ = AsmSlot(cls: AFloat, size: fbits div 8, align: fbits div 8)
     g.emitFValue(inner, fv)
-    assert fv.kind == InFReg, "arkham a64n: float→int operand " & $fv.kind
+    let src = g.fregOperand(fv, fbits)
     if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
     if isCast:                                  # the low bits, as wide as the target
       let tslot = slotOf(g.prog, tc)
-      g.fmovToGpr(res.r, fv.f, fbits)
+      g.fmovToGpr(res.r, src, fbits)
       g.extendTo(res.r, tslot.size * 8, signed = tslot.kind == AInt)
     elif toBool:                                # the bits but the sign
-      g.fmovToGpr(res.r, fv.f, fbits)
+      g.fmovToGpr(res.r, src, fbits)
       g.binImm(LslA64, res.r, wordBits() + 1 - fbits)
       g.nonZeroTo01(res.r)
     else:
-      g.fcvtF2I(if isSignedType(tc): FcvtzsA64 else: FcvtzuA64, res.r, fv.f, fbits)
+      g.fcvtF2I(if isSignedType(tc): FcvtzsA64 else: FcvtzuA64, res.r, src, fbits)
       if not isPtrType(tc):
         let targetW = intTypeWidth(tc)
         if targetW < 64: g.extendTo(res.r, targetW, signed = isSignedType(tc))
-    g.freeVal(fv)
+    g.freeFOperand(fv, src)
     dest = res
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
@@ -3834,8 +3855,9 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
         if slot.isFloat:
           var fv = Location(kind: Undef, typ: slot)
           g.emitFValue(v, fv)
-          g.fmovToGpr(t, fv.f, slot.size * 8)
-          g.freeVal(fv)
+          let f = g.fregOperand(fv, slot.size * 8)
+          g.fmovToGpr(t, f, slot.size * 8)
+          g.freeFOperand(fv, f)
         else:
           var tv = regLoc(t, ScalarSlot, isTemp = true)
           g.emitValue(v, tv)
@@ -4491,7 +4513,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
               g.emReg SP
               g.ab.tree ArgX: g.ab.sym g.paramName(j)
             g.emFReg(src, bits)
-          if fD.kind != InFReg: g.dropFBridge()
+          if fD.kind != InFReg: g.dropFBridge src
           g.freeVal(fD)
         elif pl.isWideScalar or g.isWideExpr(a):
           g.wideArgToStack(wideArgSlots[j], g.paramName(j))
@@ -4762,7 +4784,7 @@ when declared(FldrqOp):
         g.emFReg(dest.f, 64)
         g.emFReg(srcF, bits)
         g.ab.intLit bits
-      if viaBridge: g.dropFBridge()
+      if viaBridge: g.dropFBridge srcF
       elif fv.kind == InFReg and fv.isTemp and fv.f != dest.f: g.unbindFTmp(fv.f)
     of VaddvOp:
       # scalar = horizontal add of every lane — the reduction epilogue. The

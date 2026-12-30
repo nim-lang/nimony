@@ -1082,11 +1082,7 @@ const arkhamStressKnown: seq[string] = @[
 
 const arkhamStressA64Known: seq[string] = @[
   # Both a64 passes take this list — the qemu `linux_arm64` one and the native
-  # macOS one — because they drive the same emitters. The first is a SILENT
-  # MISCOMPILE: fewer registers may cost performance or hit a documented
-  # out-of-registers assert, but can never legitimately change what a program
-  # computes, so a wrong answer here is a codegen bug by construction.
-  "spill_produce_float",    # float produce-into-spill reads a clobbered register
+  # macOS one — because they drive the same emitters.
   # (`a64_vec_instr` lived here — six 128-bit vector locals live at once
   # overran the stress-starved SIMD pool into the designed loud
   # out-of-registers error. The planner's early-free now covers `InFReg`
