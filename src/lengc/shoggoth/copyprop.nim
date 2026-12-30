@@ -77,6 +77,7 @@ import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/substructureKin
 from ".." / ".." / "lib" / lengaa import lvalueRoot
 import trackers, patchsets
 import accesspaths                            # indexesVariably
+import aliasing                               # pointerBearing
 import cse                                    # FunctionSummary + SummaryResolver:
                                               # the read-only addr-taken
                                               # classification consults callee
@@ -1080,14 +1081,10 @@ proc preScan(c: var Context; n: Cursor) =
 #  * The local is never the storage root of an `asgn`/`store` — including a
 #    `(deref (haddr s))`-shaped LHS.
 #  * Every `(addr/haddr s…)` occurrence is a direct argument of a call whose
-#    summary says that param is not written (`paramMayWrite`). If the summary
-#    also says the param escapes, the pointer may leave the callee — but
-#    `escapes` (funcsummary) means "stored into a global or passed to an
-#    unknown callee", and either of those would also set `writesGlobal` /
-#    `callsUnknown` on the summary. So for a known callee with neither flag
-#    (nor `resultEscapes`), the address can leave only through the result
-#    value: if that result is discarded, nothing survives; if it is bound
-#    directly to a local `p`, `p` is recorded as a derived pointer.
+#    summary says that param is not written (`paramMayWrite`), and `addrFate`
+#    finds that the address is gone after the call, or that only a pointer
+#    result can still hold it. If that result is bound directly to a local `p`,
+#    `p` is recorded as a derived pointer.
 #  * A derived pointer must only ever be consumed as the base of a load
 #    (`deref`/`pat`/`at`/`dot`): appearing inside a store LHS, escaping as a
 #    bare value (assignment RHS, unknown call arg, `ret`, arithmetic, cast) or
@@ -1208,12 +1205,45 @@ proc pointerCompRoots(c: var Context; sc: var StabScan; n: Cursor;
   else:
     result = false
 
+type
+  AddrFate = enum
+    ## Who can still hold an address after the call it was passed to.
+    afDropped              ## nobody
+    afResult               ## only the call's result, which is the address itself
+    afLost                 ## anybody, or the callee writes through it
+
+proc addrFate(c: var Context; call: Cursor; smry: FunctionSummary; idx: int;
+              resultDropped: bool): AddrFate =
+  ## What happens to the address passed as argument `idx`. The callee can keep it
+  ## in a global, in an object it writes through another parameter, or in its
+  ## result. The summary's `escapes` covers only the first of these, and its
+  ## classes relate only bare copies (`return p`, not `return Box(p: p)`), so any
+  ## place the callee writes that could hold a pointer counts as holding it.
+  ##
+  ## A `(constref)` parameter stands for a by-value one, so its address does not
+  ## outlive the call, except in a `lent`/`var` result or where `escapes` says so.
+  if paramMayWrite(smry, idx) or smry.resultEscapes: return afLost
+  let p = smry.params[idx]
+  if (smry.writesGlobal or smry.callsUnknown) and (p.escapes or not p.constRef):
+    return afLost
+  if not p.constRef:
+    for i in 0 ..< smry.params.len:
+      if i != idx and (smry.params[i].writes or smry.params[i].slotWritten):
+        return afLost
+  if resultDropped: return afDropped
+  if c.m == nil or smry.resultCls == p.cls: return afResult
+  let t = getType(c.m[], call)
+  if t.typeKind in {PtrT, AptrT}: result = afResult
+  elif pointerBearing(c.m, t): result = afLost   # a load from it yields the address
+  else: result = afDropped
+
 proc scanStabCall(c: var Context; sc: var StabScan; n: var Cursor;
                   resultDest: SymId; resultDropped: bool) =
   ## `(call F args…)` in any position. `resultDest` is the local the result is
   ## bound to when the call is a direct `var p = (call …)` / `p = (call …)`
   ## initializer; `resultDropped` marks a statement-position call whose result
   ## vanishes. Everything else must treat an escaping address as a taint.
+  let call = n
   var smry = FunctionSummary()
   var known = false
   n.into:
@@ -1226,26 +1256,20 @@ proc scanStabCall(c: var Context; sc: var StabScan; n: var Cursor;
         skip n
     var idx = 0
     while n.hasMore:
+      let fate = if known: addrFate(c, call, smry, idx, resultDropped) else: afLost
       var roots: seq[SymId] = @[]
       if n.kind == Symbol:
-        # A bare-symbol actual: safe for a derived pointer only when the callee
-        # provably neither writes through nor re-escapes it.
-        if not (known and not paramMayWrite(smry, idx) and
-                not paramEscapes(smry, idx)):
-          sc.valueEscaped.incl symId(n)
+        # Derived-of-derived is not tracked: a derived pointer that anybody can
+        # still hold after the call must taint its origins.
+        if fate != afDropped: sc.valueEscaped.incl symId(n)
         skip n
       elif n.kind == TagLit and n.exprKind notin {CallC, InstrC} and
            pointerCompRoots(c, sc, n, roots):
         for root in roots:
-          var ok = known and not paramMayWrite(smry, idx)
-          if ok and paramEscapes(smry, idx):
-            if smry.writesGlobal or smry.callsUnknown or smry.resultEscapes:
-              ok = false                  # could have left via a global
-            elif resultDest != SymId(0):
-              sc.derived.mgetOrPut(resultDest, @[]).add root
-            elif not resultDropped:
-              ok = false                  # flows into a bigger expression
-          if not ok: sc.addrTainted.incl root
+          if fate == afResult and resultDest != SymId(0):
+            sc.derived.mgetOrPut(resultDest, @[]).add root
+          elif fate != afDropped:
+            sc.addrTainted.incl root          # lost, or in a bigger expression
         skip n
       else:
         scanStabExpr(c, sc, n)
@@ -2063,6 +2087,51 @@ when isMainModule:
       EscDecl,
       "(stmts (var :x.0.M . . (call f.0.M)) " &
       "(call esc.0.M (haddr x.0.M)) " &
+      "(call use.0.M x.0.M))")
+
+  block returned_parameter_written_blocks:
+    # `return p`: no `escapes`, only the result's class names the parameter.
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(var :p.0.M . . (call same.0.M (haddr y.0.M))) " &
+      "(asgn (deref p.0.M) 1) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :same.0.M (params (param p.0.M (ptr (i 64)))) (ptr (i 64)) " &
+      "(pragmas (smry (param 0 0 reads) result 0)) (stmts)))")
+
+  block address_in_written_argument_blocks:
+    # The callee may have stored the address in the object it writes.
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call put.0.M b.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :put.0.M (params (param b.0.M (ptr (ptr (i 64)))) " &
+      "(param p.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry (param 0 0 writes) (param 1 1 reads))) (stmts)))")
+
+  block address_in_global_blocks:
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call save.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :save.0.M (params (param p.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry writeGlobal (param 0 0 reads))) (stmts)))")
+
+  block constref_beside_written_argument_ok:
+    # `add(dest, s)` with a by-value `s`: its address dies with the call.
+    chkS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call app.0.M b.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :app.0.M (params (param b.0.M (ptr (i 64))) " &
+      "(param s.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry writeGlobal (param 0 0 writes) (param 1 1 reads constref))) (stmts)))",
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(call app.0.M b.0.M (haddr x.0.M)) " &
       "(call use.0.M x.0.M))")
 
   block derived_pointer_written_blocks:
