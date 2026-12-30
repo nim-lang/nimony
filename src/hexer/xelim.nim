@@ -15,7 +15,7 @@ import std / [assertions, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typenav, typeprops, builtintypes, sizeof, xints]
-import passes
+import passes, closuretypes
 import ".." / finalir / finalir_model
 import ".." / models / tags
 include ".." / nimony / nif_annotations
@@ -127,6 +127,10 @@ proc getType(c: var Context; n: Cursor): Cursor =
     var buf = createTokenBuf(6)
     addSuccessTupleType(buf, result, n.info)
     result = cursorAt(buf, 0)
+  if c.goal == LowerCasts:
+    # Likewise for closures: by now a value of a `.closure` proc or iterator type
+    # is the (fn, env) tuple, but an imported signature still says otherwise.
+    result = closureValueType(result)
 
 proc declareTemp(c: var Context; dest: var TokenBuf; n: Cursor): SymId =
   let info = n.info
