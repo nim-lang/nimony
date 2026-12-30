@@ -550,7 +550,7 @@ proc fsReadData(s: Stream; buffer: pointer;
                 bufLen: int): int {.nimcall, raises,
                                     tags: [ReadIOEffect].} =
   result = readBuffer(FileStream(s).f, buffer, bufLen)
-  if result < bufLen and failed(FileStream(s).f): raise IOError
+  if result < bufLen and readFailed(FileStream(s).f): raise IOError
 
 proc fsReadDataStr(s: Stream; buffer: var string;
                    slice: Slice[int]): int {.nimcall, raises,
@@ -563,7 +563,7 @@ proc fsReadDataStr(s: Stream; buffer: var string;
     if p == nil: raise OutOfMemError
     result = readBuffer(FileStream(s).f, p, length)
     endStore(buffer, slice.a)
-    if result < length and failed(FileStream(s).f): raise IOError
+    if result < length and readFailed(FileStream(s).f): raise IOError
 
 proc fsPeekData(s: Stream; buffer: pointer;
                 bufLen: int): int {.nimcall, raises,
@@ -571,7 +571,7 @@ proc fsPeekData(s: Stream; buffer: pointer;
   let pos = fsGetPosition(s)
   result = readBuffer(FileStream(s).f, buffer, bufLen)
   fsSetPosition(s, pos)
-  if result < bufLen and failed(FileStream(s).f): raise IOError
+  if result < bufLen and readFailed(FileStream(s).f): raise IOError
 
 proc fsWriteData(s: Stream; buffer: pointer;
                  bufLen: int) {.nimcall, raises,

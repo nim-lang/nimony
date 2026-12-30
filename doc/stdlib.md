@@ -275,6 +275,8 @@ available.
   `EndOfStreamError` at EOF.
 - `writeLine` appends `\n`, on Windows too: there is no text-mode `\r\n`
   translation, the same as `echo`.
+- `failed(f)` stays true after any error on `f`. `readFailed(f)` is about the
+  last read only: after a short `readBuffer` it tells an error from EOF.
 - `tryWriteFile` is a convenience that opens, writes, and closes
   in one call.
 - `quit(msg)` writes to stderr and exits — useful for fatal errors.
