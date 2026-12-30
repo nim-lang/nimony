@@ -664,6 +664,10 @@ proc tBranches() =
   x.expect(src("v5", "weight: float\nprice: int", "width: int", "side: int\nheight: int"), 0, "v5 7 9 ", "new: `weight.0`")
   x.expect(src("v6", "weight: float\nprice: int", "width: int", "side: int\nheight: int\ndepth: int"), 0, "v6 7 9 ", "new: `depth.0`")
   x.stop
+  # an array that would get longer into the other branch
+  let y = start("brancharray", src("v1", "price: int", "width: int\nl: array[2, int]", "side: int\nheight: int\ndepth: array[2, int]"))
+  y.expect(src("v2", "price: int", "width: int\nl: array[3, int]", "side: int\nheight: int\ndepth: array[2, int]"), 3, "v1 7 9 ", why)
+  y.stop
 
 proc tDefaultValue() =
   # The default value of a new field is only there if the initial value of the variable is a
@@ -717,6 +721,17 @@ proc tArrayGrows() =
   let y = start("arraynozero", ranges("v1", "2", ""))
   y.expect(ranges("v2", "3", ", R(2)"), 3, "v1 3 ", "refused: global variable `r.0.", "has new elements and would be zero")
   y.stop
+
+  proc fields(v, elems: string; one = "int"; some = ""; bits = "uint8"): string =
+    program("echo \"" & v & " \", st.after, \" \", ord(" & bits & "(3) in s), \" \", n",
+            "var st = State(after: 7)\nvar x: " & one & "\nvar s: set[" & bits & "]\ns.incl " & bits & "(3)\nif addr(x) == nil: quit 1\n",
+            "type\n  Color = enum red, green\n  State = object\n    after: int\n    a: array[" & elems & ", int]\n" & some)
+  let z = start("arrayinside", fields("v1", "4"))
+  z.expect(fields("v2", "2"), 3, "v1 7 1 ", "refused: global variable `st.0.", "changed its type")
+  z.expect(fields("v3", "4", one = "array[2, int]"), 3, "v1 7 1 ", "refused: global variable `x.0.", "changed its type")
+  z.expect(fields("v4", "4", bits = "int8"), 3, "v1 7 1 ", "refused: the values of a `set` of `s.0.")
+  z.expect(fields("v5", "4", some = "    some: set[Color]\n"), 0, "v5 7 1 ", "new: `some.0`")
+  z.stop
 
 proc tLayoutSeen() =
   # The layout can only change where nobody sees the old one.
@@ -944,6 +959,7 @@ proc tMarks() =
   check changes({"v": @["/{ =E"], "E": @[" enum -9 0 -10"]}, {"v": @["/{ =E"], "E": @[" enum -11 -10 -9 0"]}) ==
     "/{:bits -10:bits -11 ", "a set of an enum"
   check changes({"v": @["/{ any"]}, {"v": @["/{ =R"], "R": @[" -2..5"]}) == "/{:bits ?:bits -2 /{:any:-2..5 ", "a set of int8"
+  check changes({"v": @["/(0/{ =R"], "R": @[" 0..5"]}, {"v": @["/(0/{ =R"], "R": @[" -2..5"]}) == "/(0/{:bits 0:bits -2:called ", "a set that a proc takes"
   proc lost(was, now: string; called = false): string = lostOrdinal(MarkChange(was: was, now: now, called: called))
   check lost("enum 0 1 2", "enum 0 1") == "2", "a value less"
   check lost("enum 0 1", "enum 0 1 2") == "", "a value more"
@@ -1093,6 +1109,16 @@ proc tMethods() =
   y.expect(typed("v3", "int", "float", "4"), 3, "v1 4 ", "class `Cat.", "`legs.1.", "takes or returns something else")
   y.expect(typed("v4", "int", "int", "5"), 0, "v4 5 ")
   y.stop
+  # A class overrides one of two methods; what else the method takes is compared, too.
+  proc two(v, food, make, cat: string): string =
+    program("echo \"" & v & " \", a.feed(" & make & "), \" \", a.name, \" \", n",
+            "method feed(a: Animal; x: " & food & "): int {.base.} = 7\nmethod name(a: Animal): string {.base.} = \"animal\"\n" & cat &
+            "var a: Animal = Cat()\n",
+            "type\n  Animal = ref object of RootObj\n  Cat = ref object of Animal\n  Fish = ref object\n    f: int\n  Milk = ref object\n    m: float\n")
+  let z = start("methodargs", two("v1", "Fish", "Fish()", ""))
+  z.expect(two("v2", "Fish", "Fish()", "method feed(c: Cat; x: Fish): int = 70\n"), 0, "v2 70 animal ")
+  z.expect(two("v3", "Milk", "Milk()", "method feed(c: Cat; x: Milk): int = 71\n"), 3, "v2 70 animal ", "takes or returns something else")
+  z.stop
 
 proc tOverrides() =
   # A class starts and stops to override a method, for the objects there are, too: one
