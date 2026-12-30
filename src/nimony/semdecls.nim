@@ -1545,12 +1545,15 @@ proc takeRawMacroBody(dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         takeRawMacroBody dest, n
 
-proc checkVarResultSignature(c: var SemContext; dest: var TokenBuf; beforeParams: int) =
+proc checkVarResultSignature(c: var SemContext; dest: var TokenBuf; beforeParams: int;
+                             crucial: CrucialPragma) =
   ## A `var T` result cannot borrow from a plain first parameter (see
   ## `typeallowed.checkVarResultSource`). Reported as the body's first
   ## statement: the signature keeps its `var` result, so the call sites get
   ## no follow-up errors. A forward declaration's implementation reports it.
+  ## `.establishesBorrow` states that the result lies in the argument.
   if c.routine.inGeneric == 0 and not c.routine.isMagic and
+      EstablishesBorrowP notin crucial.flags and
       c.routine.kind in {ProcY, FuncY, ConverterY, MethodY, IteratorY}:
     let params = readonlyCursorAt(dest, beforeParams)
     var ret = params
@@ -1569,7 +1572,7 @@ proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
   var resId = SymId(0)
   let bodyStart = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
-  checkVarResultSignature c, dest, beforeParams
+  checkVarResultSignature c, dest, beforeParams, crucial
   it.n.into:
     # The body may already carry an explicit `(result ...)` declaration from a
     # module that was not compiled in untyped mode. In that case we must not
@@ -1627,7 +1630,7 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
     semTemplBody ctx, dest, it.n
   else:
     dest.addParLe(it.n.cursorTagId, it.n.info)
-    checkVarResultSignature c, dest, beforeParams
+    checkVarResultSignature c, dest, beforeParams, crucial
     it.n.into:
       # Don't declare `result` again if the body already carries an explicit
       # `(result ...)` decl — happens when the proc body has already been
