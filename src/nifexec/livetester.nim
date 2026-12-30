@@ -368,11 +368,35 @@ proc tRecord() =
   check matched([(f0, "s", "A"), (f1, "s", "B")], [(f0, "s", "C"), (f1, "s", "D"), ("f.2.m", "s", "A"), ("f.3.m", "s", "B")]) ==
     "f.2.m f.3.m f.0.m f.1.m ", "two more in front"
   check matched([(f0, "s", "A"), (f1, "t", "B")], [(f0, "u", "C"), (f1, "t", "B")]) == "f.0.m f.1.m ", "another signature"
+  check matched([(f1, "s", "A"), (f0, "s", "A")], [(f0, "s", "A"), (f1, "s", "A")]) == "f.0.m f.1.m ", "the same name first"
+  check matched([(f0, "s", "A"), (f1, "s", "A")], [(f0, "s", "A")], f0) == "f.1.m ", "the one that is still there first"
   let f2 = "f.2.m"
   check matched([(f0, "s", "A"), (f1, "t", "B"), (f2, "t", "C")], [(f0, "t", "D"), (f1, "t", "B"), (f2, "t", "C")]) ==
     "f.0.m f.1.m f.2.m ", "one more with the signature of others, under a number whose proc is gone"
   check matched([(f0, "s", "A"), (f1, "t", "B")], [(f0, "s", "A"), (f1, "u", "C")]) == "f.0.m f.1.m ",
     "the last one gets a signature of its own"
+  var ordered = ""
+  for k in inSourceOrder(toOrderedTable([(f1, LiveProc()), ("f.10.m", LiveProc()), ("a", LiveProc()), (f0, LiveProc())])).keys:
+    ordered.add k & " "
+  check ordered == "f.0.m f.1.m f.10.m a ", "by their numbers: " & ordered
+  check not sameType(tree("(a (b 1) 2)"), tree("(a (b 1 2) 2)")) and not sameType(tree("(a (b 1 2) 2)"), tree("(a (b 1) 2)")),
+    "where a part of a type ends"
+
+  # a slot of a method table
+  proc slots(was, now: string; first = "c.0.m"): bool =
+    var (a, b) = (LiveState(), LiveState())
+    a.procs["f.0.m"] = LiveProc(sig: tree(was))
+    b.procs["f.1.m"] = LiveProc(sig: tree(now))
+    sameSlots(a, b, @["c.0.m", "mt.0", "f.0.m"], @[first, "mt.0", "f.1.m"])
+  proc sig(self: string; more = ""; tail = "(noclobber)"): string =
+    "(proctype (params (param (regs 1) " & self & ")" & more & ") (result)" & tail & ")"
+  const (own, arg) = ("(ptr A.0.m)", " (param (regs 2) (i 64))")
+  check slots(sig(own), sig("(ptr B.0.m)")) and slots(sig(own, arg), sig(own, arg)), "the class is another one"
+  check not slots(sig(own), sig(own, arg)) and not slots(sig(own, arg), sig(own)), "another number of arguments"
+  check not slots(sig(own), sig("(i 64)")) and not slots(sig("(i 64)"), sig(own)), "an object that is no pointer"
+  check not slots(sig(own), sig(own, tail = "")) and not slots(sig(own, tail = ""), sig(own)), "a type that ends before"
+  check not slots(sig(own), sig(own), "d.0.m"), "what is in front of the methods"
+
   var renamed = LiveState()
   renamed.procs["a"] = LiveProc(uses: LiveUses(names: @[(3, "a"), (5, "b"), (7, "c")]))
   renamed.classes["k"] = @["a", "b"]
@@ -632,6 +656,12 @@ type
   x.expect(src("v3", "V2", "var first = State(a: 4)\n", "first.a"), 0, "v3 3 ",
            "global variable `first.0.", "has a new layout and keeps its value; new: `b.0`")
   x.stop
+  # its address is somewhere, as a number
+  const held = "var held = cast[uint](addr first)\n"
+  let h = start("aliasheld", src("v1", "V1", one & held, "first.a + int(held shr 63)"))
+  h.expect(src("v2", "V2", "var first = State(a: 4)\n" & held, "first.a + int(held shr 63)"), 3, "v1 3 ",
+           "there is a pointer to `first.0.")
+  h.stop
   const list = "type Node = ref object\n  state: nil ptr State\nvar node = Node(state: nil)\n"
   let y = start("aliasptr", src("v1", "V1", list, "node.state == nil"))
   y.expect(src("v2", "V2", list, "node.state == nil"), 3, "v1 true ", "refused: ", "ptr V1.0.", "ptr V2.0.")
