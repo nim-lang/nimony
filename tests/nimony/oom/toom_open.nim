@@ -5,7 +5,9 @@
 
 import std / [syncio]
 
-const Path = "README.md" # short, so that `open` needs no memory for a copy of it
+const
+  Path = "README.md"
+  PathRoom = 32 # for the UTF-16 copy of `Path` on Windows; a `File` needs more
 
 type Block = object
   next: ptr Block
@@ -34,10 +36,13 @@ proc main() =
   if not open(f, Path):
     echo "cannot open ", Path
     return
-  let handle = getFileHandle(f)
+  when not defined(windows):
+    let handle = getFileHandle(f)
   close f
 
+  let room = alloc(PathRoom)
   let blocks = fill()
+  dealloc room
   var g = default(File)
   let opened = open(g, Path)
   let isNil = g == nil
