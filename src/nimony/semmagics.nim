@@ -274,7 +274,7 @@ func addNifSymbol(dest: var string; s: string) =
   for i in 0 ..< s.len:
     let ch = s[i]
     let mustEscape =
-      if i == 0: ch in {'.', '0'..'9', '+', '-', '~'} or ch < ' ' or ch in ControlChars
+      if i == 0: ch in {' ', '.', '0'..'9', '+', '-', '~'} or ch < ' ' or ch in ControlChars
       else: ch == ' ' or ch < ' ' or ch in ControlChars
     if mustEscape:
       dest.add '\\'
