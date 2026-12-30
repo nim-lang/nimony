@@ -34,6 +34,9 @@ The result matches nimsem's `default(T)` shape for shape, which for every
 type Nim can default-construct is also the type's all-zero bit pattern —
 the one state in which a `=destroy` is a no-op, which is what makes it
 safe to store into a field whose real value has not been assigned yet.
+A default that an object type declares for a field (`x: int = f()`) is not
+used: these constructors construct no value the program asked for, so they
+must not evaluate it. The assignment that follows brings the real value.
 
 Not handled, deliberately: `openarray`/`uarray`, `varargs`, `void`,
 concepts and the meta types. None of them can be a field, so reaching one
@@ -48,6 +51,7 @@ include ".." / lib / nifprelude
 include ".." / lib / compat2
 import ".." / nimony / [nimony_model, decls, programs, typeprops, expreval,
   xints, reporters]
+import closuretypes
 
 proc addDefaultValue*(dest: var TokenBuf; typ: Cursor; info: NifLineInfo; ptrSize: int)
 
@@ -93,14 +97,7 @@ proc addDefaultField(dest: var TokenBuf; n: var Cursor; info: NifLineInfo;
     return
   dest.addParLe(KvU, info)
   dest.addSymUse(field.name.symId, info)
-  if not field.val.isDotToken:
-    # `x: int = -1` — the field declares its own default and construction
-    # owes the reader that value, not the type's zero. Already semchecked
-    # at the type declaration, and hexer sees no generic types, so it can
-    # go out as it stands.
-    dest.addSubtree field.val
-  else:
-    addDefaultValue(dest, field.typ, info, ptrSize)
+  addDefaultValue(dest, closureValueType(field.typ), info, ptrSize)
   if depth != 0:
     dest.addIntLit(depth, info)
   dest.addParRi()
