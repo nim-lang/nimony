@@ -1313,6 +1313,42 @@ An expression `b` can be assigned to an expression `a` iff `a` is an
 `l-value` and `isImplicitlyConvertible(b.typ, a.typ)` holds.
 
 
+### Mutable locations
+
+An assignment, `inc`, `dec`, `incl`, `excl` and an argument for a `var` or
+`out` parameter need a *mutable location*. These are the mutable locations,
+any other expression is a static error there:
+
+- a `var` variable, `result`, and a `var`, `out` or `sink` parameter;
+- what a `ptr` or `ref` points to: `p[]`, `p.field`;
+- a part of a mutable location `a`: `a.field`, `a[i]`, `(a)`, and the
+  conversion `T(a)` if it is an l-value;
+- a `var` field of a tuple;
+- a call with a `var T` result if its first argument is a mutable location, a
+  `ptr`, a `ref` or a `var openArray`, or borrows from one (a `lent T` result,
+  a view, the variable of a loop over a mutable container), or if it has no
+  argument;
+- a tuple constructor as the target of an assignment, if each element is a
+  mutable location: `(a, b) = (b, a)`.
+
+A `let` variable, a constant, any other parameter, a `lent T` result and a part
+of one of these can be read but not written.
+
+The value of an `if`, `case`, `try` or `block` expression is a copy, not a
+location. A `ptr` or `ref` in the copy still leads to a location, so a `var T`
+accessor can be called on it:
+
+  ```nim
+  type Handle = object
+    p: ptr int
+  proc at(h: Handle): var int = h.p[]
+
+  proc set(c: bool; a, b: var int; h, g: Handle) =
+    (if c: a else: b) = 5     # Error: writes into a copy
+    at(if c: h else: g) = 5   # ok, writes to `h.p[]` or `g.p[]`
+  ```
+
+
 ## Identifier lookup
 
 An identifier does not denote a single declaration; it denotes a
