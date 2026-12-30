@@ -26,6 +26,12 @@ else:
     let r = clong(x)
     if r < 0: clong(-errno) else: r
 
+  const
+    LOCK_SH* = cint(1)
+    LOCK_EX* = cint(2)
+    LOCK_NB* = cint(4)
+  proc flock*(fd: cint; operation: cint): cint {.importc, header: "<sys/file.h>", sideEffect.}
+
 proc errorText*(r: clong): string =
   ## `r`: of a call that failed.
   when defined(nimony):

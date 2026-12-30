@@ -2446,6 +2446,8 @@ proc tExit() =
   check x.p.waitForExit == 7 and x.output.len == 20, "the second run"
   x.p.close
   check not fileExists(x.base & ".live.response"), "an answer to the request of an earlier run"
+  let (o4, code4) = execCmdEx(bin("nifexec") & " reload " & quoteShell(x.nif))
+  check code4 == 1 and "not running" in o4, "a program that has ended: " & $code4 & " " & o4
   # what cannot be linked is not run
   let (o, code) = execCmdEx(bin("nifexec") & " run " & quoteShell(x.dir / "nothing.asm.nif"))
   check code == 1 and "failed: " in o, "a program that does not exist: " & $code & " " & o
@@ -2479,6 +2481,40 @@ proc tEndsMeanwhile() =
     check got == code, "the exit code of the program: " & $got
     check ("killed by signal 9" in readFile(x.dir / "err.txt")) == (code == 137), name & ": what is told about a signal"
     x.p.close
+
+proc tKilled() =
+  # `nifexec run` is killed, and nobody waits for it: its process is still in the table.
+  let marker = getCurrentDir() / "nimcache" / "live" / "killed.end"
+  removeFile marker
+  # on macOS the program outlives `nifexec`
+  let src = program("echo \"v1 \", n\nif fileExists(paramStr(1)): quit 0")
+  var x = start("killed", src, args = " -- " & quoteShell(marker))
+  proc reloading(): Process =
+    startProcess(getAppDir() / "nifexec", args = ["reload", x.nif], options = {poStdErrToStdOut})
+  proc answers(r: Process; expected: string) =
+    let start = getMonoTime()
+    let answer = r.outputStream.readAll
+    check r.waitForExit == 1 and expected in answer, "the answer to the reload: " & answer
+    check (getMonoTime() - start).inSeconds < 60, "the reload waited for nothing"
+    check not fileExists(x.base & ".live.request"), "a request was left behind"
+    r.close
+  # during a build
+  x.p.terminate
+  discard x.p.waitForExit
+  x.p.close
+  removeFile x.dir / "out.txt"
+  x.p = startProcess("/bin/sh", args = ["-c", "exec " & bin("nifexec") & " run --build:'sleep 5' " & quoteShell(x.nif) &
+    " -- " & quoteShell(marker) & " >" & quoteShell(x.dir / "out.txt") & " 2>" & quoteShell(x.dir / "err.txt")])
+  while (not fileExists(x.dir / "out.txt") or x.output.len == 0) and x.p.peekExitCode == -1: sleep 5
+  let r = reloading()
+  while not fileExists(x.base & ".live.response.log") and r.peekExitCode == -1: sleep 1
+  x.p.kill
+  r.answers "`nifexec run` has ended"
+  # and before the reload
+  reloading().answers "not running"
+  writeFile marker, ""
+  discard x.p.waitForExit
+  x.p.close
 
 when defined(linux):
   proc tFromKernel() =
@@ -2778,6 +2814,7 @@ tShipped()
 tOptions()
 tExit()
 tEndsMeanwhile()
+tKilled()
 tOwnGroup()
 when defined(linux):
   tFirstThread()

@@ -84,6 +84,24 @@ proc respond(s: Session; answer: string) =
   remove s.request
   move s.response & ".tmp", s.response
 
+proc attend(s: Session) =
+  ## Holds a lock on the executable until this process ends. The kernel takes it back then,
+  ## whatever the reason for the end is. Where the file system has no locks, `isAttended`
+  ## fails to get one, too, and only the time limit of `reload` is left.
+  var exe = s.exe
+  let fd = cint(pcall open(exe.toCString, O_RDONLY or O_CLOEXEC))
+  if fd < 0: die "cannot open " & s.exe & ": " & errorText(clong(fd))
+  discard pcall flock(fd, LOCK_SH)
+
+proc isAttended(s: Session): bool =
+  ## Whether there is a `nifexec run` for it. A process that has ended and that nobody
+  ## has waited for still has its number, but no lock.
+  var exe = s.exe
+  let fd = cint(pcall open(exe.toCString, O_RDONLY or O_CLOEXEC))
+  if fd < 0: return false
+  result = pcall(flock(fd, LOCK_EX or LOCK_NB)) < 0
+  discard close(fd)
+
 proc ended(s: Session; code: int) =
   ## Ends with the exit code of the program, which `quit` would not let exceed 127.
   if fileExists(s.request): respond s, "1\nthe program ended\n"
@@ -475,6 +493,7 @@ proc run(s: var Session; args: seq[string]) =
   if (onRaiseQuit execCmd(link)) != 0: die "failed: " & link
   remove s.request
   (s.libs, s.reloadState) = readRecord(s.state)
+  attend s
   var c = start(s.exe, args)
   discard replacedLibs(c, s)
   while not c.ended:
@@ -487,13 +506,17 @@ proc run(s: var Session; args: seq[string]) =
   ended s, c.exitCode
 
 proc reload(s: Session; atCall: bool) =
-  if not fileExists(s.state): die "not running: " & s.mainNif
+  if not fileExists(s.state) or not isAttended(s): die "not running: " & s.mainNif
   remove s.response
   # `run` acts as soon as the file is there, so it has to be complete by then.
   onRaiseQuit writeFile(s.request & ".tmp", if atCall: "at-call" else: "")
   move s.request & ".tmp", s.request
   let start = getMonoTime()
   while not fileExists(s.response):
+    # It can have answered before it ended, but not after.
+    if not isAttended(s) and not fileExists(s.response):
+      remove s.request
+      die "no answer: `nifexec run` has ended"
     if (getMonoTime() - start).inSeconds > 120: die "no answer; is `nifexec run` still running?"
     sleep 2
   let answer = onRaiseQuit readFile(s.response)
