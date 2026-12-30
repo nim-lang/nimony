@@ -1,7 +1,7 @@
 ## Tests for SSO string correctness across short (<= 7), medium (8-14),
 ## and long (> 14) string sizes.
 
-import std / [syncio, assertions, strutils, tables]
+import std / [syncio, assertions, strutils, tables, hashes]
 
 # ---- len ----
 
@@ -272,7 +272,100 @@ proc testNegativeLengths() =
   endStore(s)
   assert s == "key"
 
+proc testEndStoreWithStart() =
+  # Verify endStore(s, start) across short/medium/long tiers, boundary offsets,
+  # shrunk heap buffers, COW copies, and clamped start values.
+  proc assertConsistent(actual, expected: string) =
+    assert actual.len == expected.len
+    assert actual == expected
+    assert cmp(actual, expected) == 0
+    assert hash(actual) == hash(expected)
+    if expected.len >= 4:
+      assert actual.startsWith(expected[0 .. 3])
+    if expected.len >= 8:
+      assert actual.startsWith(expected[0 .. 7])
+    for i in 0 ..< expected.len:
+      assert actual[i] == expected[i]
+
+  # 1. Incremental appends from empty through short -> medium -> long.
+  var built = ""
+  var refStr = ""
+  let chunks = ["a", "bc", "def", "gh", "ijklm", "nopqrst", "uvwxyz0123456789"]
+  for ch in chunks:
+    let old = built.len
+    let p = beginStore(built, old + ch.len, old)
+    assert p != nil
+    copyMem(p, readRawData(ch), ch.len)
+    endStore(built, old)
+    refStr.add(ch)
+    assertConsistent(built, refStr)
+
+  # 2. Overwriting at boundary offsets around AlwaysAvail (0, 2, 6, 7, 8, 15).
+  var longS = makeHeap30()
+  var longRef = makeHeap30()
+  for start in [0, 2, 6, 7, 8, 15]:
+    let tag = "XY"
+    let p = beginStore(longS, longS.len, start)
+    assert p != nil
+    copyMem(p, readRawData(tag), 2)
+    endStore(longS, start)
+    longRef[start] = 'X'
+    longRef[start + 1] = 'Y'
+    assertConsistent(longS, longRef)
+
+  # 3. Negative start clamps to 0 and still refreshes the prefix cache.
+  var negLong = makeHeap30()
+  let pn = beginStore(negLong, negLong.len, -5)
+  assert pn != nil
+  pn[0] = 'Z'
+  pn[1] = 'Q'
+  endStore(negLong, -5)
+  var negRef = makeHeap30()
+  negRef[0] = 'Z'
+  negRef[1] = 'Q'
+  assertConsistent(negLong, negRef)
+
+  # 4. Shared COW long string: writes both inside and past the prefix cache.
+  let shared = makeHeap30()
+  var cowA = shared
+  let pa = beginStore(cowA, cowA.len, 0)
+  assert pa != nil
+  pa[0] = '!'
+  endStore(cowA, 0)
+  assert shared[0] == '0'
+  var expA = makeHeap30()
+  expA[0] = '!'
+  assertConsistent(cowA, expA)
+
+  var cowB = shared
+  let pb = beginStore(cowB, cowB.len, 10)
+  assert pb != nil
+  pb[0] = '@'
+  endStore(cowB, 10)
+  assert shared[10] == '0'
+  var expB = makeHeap30()
+  expB[10] = '@'
+  assertConsistent(cowB, expB)
+
+  # 5. Reused heap buffer shrunk below AlwaysAvail, then grown via beginStore.
+  var shrunk = makeHeap30()
+  shrunk.setLen(3) # "012" on heap
+  let ps = beginStore(shrunk, 18, 3)
+  assert ps != nil
+  let tail = "ABCDEFGHIJKLMNO"
+  copyMem(ps, readRawData(tail), tail.len)
+  endStore(shrunk, 3)
+  assertConsistent(shrunk, "012ABCDEFGHIJKLMNO")
+
+  # 6. start > newLen clamps to newLen (0 writable bytes); prefix stays valid.
+  var clamped = makeHeap30()
+  let pc = beginStore(clamped, 5, 20)
+  assert pc != nil
+  endStore(clamped, 20)
+  assertConsistent(clamped, "01234")
+
 testBeginStoreSwarPad()
 testNegativeLengths()
+testEndStoreWithStart()
 
 echo "all ok"

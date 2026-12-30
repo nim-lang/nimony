@@ -116,6 +116,9 @@ when not defined(nimony):
       else: cast[ptr UncheckedArray[char]](addr(s[start]))
   when not declared(endStore):
     proc endStore*(s: var string) {.inline.} = discard
+  when not compiles((var dummy = ""; endStore(dummy, 0))):
+    proc endStore(s: var string; start: int) {.inline.} =
+      endStore(s)
 
 const
   UnusedNameTag* = "unusedname"
@@ -313,10 +316,7 @@ func appendRaw(s: var string; p: pointer; n: int) =
   if n > 0:
     let old = s.len
     copyMem(cast[pointer](beginStore(s, old + n, old)), p, n)
-    # Writing at `old` is past the 7-byte inline prefix once the string is long,
-    # so `endStore` would recopy a prefix that did not change.
-    if old < 8:
-      endStore(s)
+    endStore(s, old)
 
 func appendU64(s: var string; x: uint64) =
   var v = x
@@ -382,7 +382,7 @@ proc storeToString*(b: var TokenBuf; dottedSuffix = ""): string =
   # Patch the fixed-width header slot to point at the index.
   var io = uint64 indexOffset
   copyMem(cast[pointer](beginStore(result, result.len, MagicLen)), addr io, 8)
-  endStore(result)
+  endStore(result, MagicLen)
 
 proc storeToFile*(b: var TokenBuf; f: File; dottedSuffix = "") =
   ## Write `b` (token stream + pools + symbol index) to an already-open binary

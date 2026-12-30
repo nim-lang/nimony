@@ -111,7 +111,7 @@ proc readDataStr*(s: Stream; buffer: var string;
       let p = beginStore(buffer, slice.b + 1, slice.a)
       if p == nil: raise OutOfMemError
       result = s.readDataImpl(s, p, length)
-      endStore(buffer)
+      endStore(buffer, slice.a)
 
 proc readAll*(s: Stream): string {.raises.} =
   ## Reads all available data.
@@ -126,7 +126,7 @@ proc readAll*(s: Stream): string {.raises.} =
     let dest = beginStore(result, prevLen + readBytes, prevLen)
     if dest == nil: raise OutOfMemError
     copyMem(dest, addr buffer[0], readBytes)
-    endStore(result)
+    endStore(result, prevLen)
     if readBytes < bufferSize:
       break
 
@@ -457,7 +457,7 @@ proc ssReadDataStr(s: Stream; buffer: var string;
     let dest = beginStore(buffer, slice.b + 1, slice.a)
     if dest == nil: raise OutOfMemError
     copyMem(dest, readRawData(ss.data, ss.pos), result)
-    endStore(buffer)
+    endStore(buffer, slice.a)
     inc ss.pos, result
   else:
     result = 0
@@ -494,7 +494,7 @@ proc ssWriteData(s: Stream; buffer: pointer;
   let dest = beginStore(ss.data, ss.pos + bufLen, ss.pos)
   if dest == nil: raise OutOfMemError
   copyMem(dest, buffer, bufLen)
-  endStore(ss.data)
+  endStore(ss.data, ss.pos)
   inc ss.pos, bufLen
 
 proc ssClose(s: Stream) {.nimcall, raises,
@@ -562,7 +562,7 @@ proc fsReadDataStr(s: Stream; buffer: var string;
     let p = beginStore(buffer, slice.b + 1, slice.a)
     if p == nil: raise OutOfMemError
     result = readBuffer(FileStream(s).f, p, length)
-    endStore(buffer)
+    endStore(buffer, slice.a)
     if result < length and failed(FileStream(s).f): raise IOError
 
 proc fsPeekData(s: Stream; buffer: pointer;
