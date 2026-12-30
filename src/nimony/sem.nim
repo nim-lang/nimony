@@ -282,7 +282,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
       shrink dest, argBegin
       dest.addParLe(HcallX, info)
       dest.addSymUse(convMatch.fn.sym, info)
-      if convMatch.genericConverter:
+      if GenericConverter in convMatch.flags:
         buildTypeArgs(convMatch)
         if convMatch.err:
           # adding type args errored
@@ -300,7 +300,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
           dest.addParRi()
       dest.add convMatch.args
       dest.addParRi()
-      if convMatch.refineArgType:
+      if RefineArgType in convMatch.flags:
         # an empty literal: semcheck the call to instantiate the converter and
         # `@`, as `addArgsInstConverters` does
         var callBuf = createTokenBuf(16)
@@ -322,7 +322,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
     endRead arg.n
     expectUnique dest
     shrink dest, argBegin
-    if m.refineArgType and cursorAt(m.args, 0).exprKind in CallKinds:
+    if RefineArgType in m.flags and cursorAt(m.args, 0).exprKind in CallKinds:
       # empty seq call, semcheck
       var call = Item(n: beginRead(m.args), typ: c.types.autoType)
       semCall c, dest, call, {}
@@ -939,7 +939,7 @@ proc semBaseobj(c: var SemContext; dest: var TokenBuf; it: var Item) =
       # conversion) fails the implicit direction above when re-semmed;
       # try the flipped direction like `semConvArg` does:
       var m2 = createMatch(addr c)
-      m2.flipped = true
+      m2.flags.incl FlippedMatch
       var matchArg = arg
       matchArg.typ = destType
       typematch m2, skipModifier(arg.typ), matchArg
@@ -1053,7 +1053,7 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
     else:
       # also try the other direction:
       var m = createMatch(addr c)
-      m.flipped = true
+      m.flags.incl FlippedMatch
       matchArg.typ = destType
       typematch m, srcType, matchArg
       if not m.err:

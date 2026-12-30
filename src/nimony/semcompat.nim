@@ -156,7 +156,7 @@ proc compatBundleVarargsInMatch*(c: var SemContext; m: var Match;
   ## `m.varargsEndPosition` marks where the varargs slot ends; tokens after
   ## it belong to the params after the slot and are preserved verbatim
   let start = m.firstVarargPosition
-  if start >= 0 and not m.bundledVarargs:
+  if start >= 0 and BundledVarargs notin m.flags:
     let endPos = m.varargsEndPosition
     # Save trailing args (for non-tail varargs) — these belong to params
     # following the varargs slot and must end up after the bundle.
