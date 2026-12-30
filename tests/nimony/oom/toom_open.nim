@@ -1,0 +1,55 @@
+# `open` when there is no memory for the `File` object: it must return false and
+# close the handle again, not return true with a nil `File`.
+# The heap is filled up, hence the `.nojoin` sidecar.
+{.feature: "lenientnils".}
+
+import std / [syncio]
+
+const Path = "README.md" # short, so that `open` needs no memory for a copy of it
+
+type Block = object
+  next: ptr Block
+
+proc fill(): ptr Block =
+  ## Allocates until even the smallest size is refused.
+  result = nil
+  var size = 1 shl 16
+  while size >= sizeof(Block):
+    let p = cast[ptr Block](alloc(size))
+    if p == nil:
+      size = size div 2
+    else:
+      p.next = result
+      result = p
+
+proc release(list: ptr Block) =
+  var it = list
+  while it != nil:
+    let next = it.next
+    dealloc it
+    it = next
+
+proc main() =
+  var f = default(File)
+  if not open(f, Path):
+    echo "cannot open ", Path
+    return
+  let handle = getFileHandle(f)
+  close f
+
+  let blocks = fill()
+  var g = default(File)
+  let opened = open(g, Path)
+  let isNil = g == nil
+  release blocks
+  echo "opened=", opened, " nil=", isNil
+
+  # The lowest free descriptor is used, so it is the same one again.
+  if open(f, Path):
+    when defined(windows):
+      echo "closed=true"
+    else:
+      echo "closed=", getFileHandle(f) == handle
+    close f
+
+main()
