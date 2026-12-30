@@ -1173,6 +1173,22 @@ proc tOverrides() =
   x.expect(src("v8", "", ""), 0, "v8 ? ? ? ")
   x.stop
 
+proc tDestroyer() =
+  # Only the `=destroy` of a class changes: what it holds gets a hook, and loses it again. The
+  # objects are destroyed as what they inherit from, also those that were there before.
+  proc src(v, hook: string): string =
+    program("a = b\nb = Cat(tail: Tail(id: 1))\necho \"" & v & " \", dropped > before, \" \", n\nbefore = dropped",
+            "var dropped = 0\nvar before = 0\n" & hook &
+            "var a: Animal = Cat(tail: Tail(id: 1))\nvar b: Animal = Cat(tail: Tail(id: 1))\n",
+            "type\n  Tail = object\n    id: int\n  Animal = ref object of RootObj\n  Cat = ref object of Animal\n    tail: Tail\n")
+  const hook = "proc `=wasMoved`(t: var Tail) = t.id = 0\n" &
+    "proc `=destroy`(t: Tail) =\n  {.cast(assumeSync).}: dropped += t.id\n"
+  let x = start("destroyer", src("v1", ""))
+  x.expect(src("v2", hook), 0, "v2 true ")
+  x.expect(src("v3", ""), 0, "v3 false ")
+  x.expect(src("v4", hook), 0, "v4 true ")
+  x.stop
+
 proc tStartsOtherwise() =
   # The same source in two programs, one of which got there by way of another version.
   proc src(v, decls: string): string =
@@ -2710,6 +2726,7 @@ tNilGone()
 tDropped()
 tMethods()
 tOverrides()
+tDestroyer()
 tStartsOtherwise()
 tComputed()
 tRenumbered()
