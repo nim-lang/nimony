@@ -33,7 +33,6 @@ else:
 type
   FileFlag = enum
     ffReadable, ffWritable, ffEof, ffError
-    ffReadError  ## the last read ended in an error; `ffError` stays set, this does not
   FileObj = object
     fd: OsFileHandle = ClosedHandle
       ## `ClosedHandle` after `close`: the OS reuses descriptor numbers, so
@@ -280,19 +279,6 @@ proc writeBytes(fo: var FileObj; p: pointer; n: int) =
 
 proc writeBytes(f: File; p: pointer; n: int) {.inline.} = writeBytes(f[], p, n)
 
-proc readRaw(fo: var FileObj; dest: pointer; size: int): int =
-  ## One `read` of the handle. Returns the number of bytes, 0 at the end of the
-  ## file or on an error, and records which.
-  result = sysRead(fo.fd, dest, uint(size))
-  while interrupted(result):
-    result = sysRead(fo.fd, dest, uint(size))
-  fo.flags.excl ffReadError
-  if result == 0:
-    fo.flags.incl ffEof
-  elif result < 0:
-    fo.flags.incl {ffError, ffReadError}
-    result = 0
-
 proc fillBuf(fo: var FileObj): bool =
   ## Refills `rbuf` from the fd. Returns false on EOF/error (and records which).
   let bufSize = max(1, fo.bufSize)
@@ -300,16 +286,20 @@ proc fillBuf(fo: var FileObj): bool =
   fo.rpos = 0
   if fo.rbuf.len < bufSize:
     # out of memory: `setLenUnsafe` could not grow the buffer, so it is still short
-    fo.flags.incl {ffError, ffReadError}
+    fo.flags.incl ffError
     return false
   # taken once: the read is a call that may write `fo` under another name
   let buf = addr fo.rbuf[0]
-  let k = readRaw(fo, buf, bufSize)
+  var k = sysRead(fo.fd, buf, uint(bufSize))
+  while interrupted(k):
+    k = sysRead(fo.fd, buf, uint(bufSize))
   if k > 0:
     fo.rbuf.setLenUnsafe k
     result = true
   else:
     fo.rbuf.setLen 0
+    if k < 0: fo.flags.incl ffError
+    else: fo.flags.incl ffEof
     result = false
 
 proc fillBuf(f: File): bool {.inline.} = fillBuf(f[])
@@ -333,13 +323,18 @@ proc readInto(fo: var FileObj; dest: ptr UncheckedArray[char]; size: int): int =
       let rem = size - off
       if rem >= fo.bufSize:
         # Bypass buffer if `bufSize == 0` or requesting at least a full buffer.
-        let k = readRaw(fo, addr dest[off], rem)
+        var k = sysRead(fo.fd, addr dest[off], uint(rem))
+        while interrupted(k):
+          k = sysRead(fo.fd, addr dest[off], uint(rem))
         if k > 0:
           let newOff = off + k
           {.assume: 0 <= newOff.}
           off = newOff
           continue
-        break
+        else:
+          if k < 0: fo.flags.incl ffError
+          else: fo.flags.incl ffEof
+          break
       if not fillBuf(fo): break
       continue
     var take: Natural = fo.rbuf.len - fo.rpos
@@ -444,24 +439,17 @@ proc writeBuffer*(f: File; buffer: pointer; size: int): int =
   writeBytes(f, buffer, size)
   result = size
 
-proc readBuffer*(f: File; buffer: pointer; size: int): int =
-  ## Reads raw bytes from a file.
+proc readBuffer*(f: File; buffer: pointer; size: int): int {.raises.} =
+  ## Reads up to `size` raw bytes from a file and returns how many. It is less
+  ## than `size` only at the end of the file. Raises `IOError` if the read fails;
+  ## `buffer` may already hold some bytes then.
+  f.flags.excl ffEof
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
+  if result < size and ffEof notin f.flags: raise IOError
 
 func failed*(f: File): bool {.inline.} =
-  ## Checks if a file operation has failed.
+  ## Checks if a read or write of `f` has failed so far. It stays true after that.
   ffError in f.flags
-
-func readFailed*(f: File): bool {.inline.} =
-  ## Returns true if the last read from `f` ended in an error. Use it after a
-  ## read that returned less than asked for, to tell an error from the end of
-  ## the file.
-  ##
-  ## Returns false after a read that succeeded, after one that reached the end of
-  ## the file, and before the first read. Each read that asks for data sets the
-  ## answer anew; writing and `setFilePos` do not change it. `failed`, in
-  ## contrast, stays true after any earlier error, also one of a write.
-  ffReadError in f.flags
 
 func nativeFileFlags(mode: FileMode): set[FileFlag] =
   case mode
@@ -616,6 +604,7 @@ proc quit*(msg: string) {.noreturn.} =
 const ReadBufSize = 4000
 
 proc readAll*(f: File): string {.raises.} =
+  ## Reads everything up to the end of the file. Raises `IOError` if a read fails.
   result = ""
   var buffer = newString(ReadBufSize)
   while true:
@@ -629,7 +618,6 @@ proc readAll*(f: File): string {.raises.} =
       buffer.setLen bytesRead
       result.add buffer
       break
-  if readFailed(f): raise IOError
 
 proc readFile*(filename: string): string {.raises.} =
   ## Opens a file named `filename`, reads its entire contents and closes the file.

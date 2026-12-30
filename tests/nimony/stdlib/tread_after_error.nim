@@ -1,6 +1,5 @@
-# An error of an earlier operation on a `File` is not an error of a later read:
-# `readAll` and the `FileStream` routines return what a read that worked
-# delivered. `readFailed` is about the last read, `failed` about all operations.
+# A read that fails raises `IOError`. A read that works does not, also when an
+# earlier operation on the same `File` failed.
 
 when defined(posix):
   import std/[assertions, streams, syncio]
@@ -20,6 +19,10 @@ when defined(posix):
     assert write(fd, readRawData(s), s.len) == s.len
 
   type Reader = proc (f: File): int {.nimcall, raises.}
+
+  proc viaReadBuffer(f: File): int {.nimcall, raises.} =
+    var buf {.noinit.}: array[20, char]
+    result = f.readBuffer(addr buf[0], buf.len)
 
   proc viaReadAll(f: File): int {.nimcall, raises.} = f.readAll().len
 
@@ -41,55 +44,79 @@ when defined(posix):
   proc check(read: Reader) =
     var f: File = nil
     let fd = emptyPipe(f)
-    assert tryRead(read, f) == -1   # this read fails, so it raises
+    assert tryRead(read, f) == -1   # nothing there yet
+    send fd, "pay"
+    assert tryRead(read, f) == -1   # some bytes, then nothing there yet
     send fd, "payload"
     discard close(fd)
-    assert tryRead(read, f) == 7    # this one works
-    assert tryRead(read, f) == 0    # the end of the file is no error either
-    assert failed(f)
+    assert tryRead(read, f) == 7
+    assert tryRead(read, f) == 0    # the end of the file is no error
+    assert failed(f)                # the old errors are still known
     close f
 
-  proc peekAfterFailedWrite() {.raises.} =
-    const Path = "tread_after_error.tmp"
+  const Path = "tread_after_error.tmp"
+
+  proc errorAfterEnd() {.raises.} =
     writeFile(Path, "payload")
-    var f: File = nil
+    var f, pipeEnd: File = nil
     assert open(f, Path, fmRead)
+    assert tryRead(viaReadBuffer, f) == 7
+    assert tryRead(viaReadBuffer, f) == 0
+    let fd = emptyPipe(pipeEnd)
+    discard dup2(pipeEnd.getFileHandle, f.getFileHandle)
+    assert tryRead(viaReadBuffer, f) == -1
+    discard close(fd)
+    close f
+
+  proc peek() {.raises.} =
+    writeFile(Path, "0123456789")
+    var f, unreadable: File = nil
+    assert open(f, Path, fmRead, 4)
+    let s = newFileStream(f)
     f.write "x"                     # not open for writing
     f.flushFile
     assert failed(f)
     var buf {.noinit.}: array[20, char]
-    assert newFileStream(f).peekData(addr buf[0], buf.len) == 7
-    assert f.readAll() == "payload"
+    assert s.peekData(addr buf[0], buf.len) == 10
+    assert s.readData(addr buf[0], 1) == 1
+    # From now on the handle can seek, but not read. Three bytes are buffered.
+    assert open(unreadable, Path, fmAppend)
+    unreadable.setFilePos 4
+    discard dup2(unreadable.getFileHandle, f.getFileHandle)
+    var raised = false
+    try:
+      discard s.peekData(addr buf[0], buf.len)
+    except:
+      raised = true
+    assert raised
+    assert s.getPosition == 1
     close f
-    discard unlink(Path)
 
-  proc answers() =
-    var buf {.noinit.}: array[20, char]
+  proc cutString() =
+    # The part that was read is in the string, which must stay consistent.
     var f: File = nil
     let fd = emptyPipe(f)
-    assert not readFailed(f)                          # nothing read yet
-    assert f.readBuffer(addr buf[0], 20) == 0
-    assert readFailed(f)
     send fd, "payload"
-    assert f.readBuffer(addr buf[0], 3) == 3
-    assert not readFailed(f)
-    assert f.readBuffer(addr buf[0], 20) == 4         # then the pipe is empty
-    assert readFailed(f)
-    send fd, "ab"
+    var s = "...................."
+    var raised = false
+    try:
+      discard newFileStream(f).readDataStr(s, 0 .. 19)
+    except:
+      raised = true
+    assert raised
+    assert s == "payload............."
     discard close(fd)
-    assert f.readBuffer(addr buf[0], 20) == 2         # then the file ends
-    assert not readFailed(f)
-    assert f.readBuffer(addr buf[0], 20) == 0
-    assert not readFailed(f)
-    assert failed(f)
     close f
 
   proc main() {.raises.} =
+    check viaReadBuffer
     check viaReadAll
     check viaReadData
     check viaReadDataStr
-    peekAfterFailedWrite()
-    answers()
+    errorAfterEnd()
+    peek()
+    cutString()
+    discard unlink(Path)
 
   try:
     main()
