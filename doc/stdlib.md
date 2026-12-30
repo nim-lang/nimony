@@ -275,6 +275,8 @@ available.
   `EndOfStreamError` at EOF.
 - `writeLine` appends `\n`, on Windows too: there is no text-mode `\r\n`
   translation, the same as `echo`.
+- `readBuffer` returns fewer bytes than asked for only at EOF. It raises
+  `IOError` if the read fails; the bytes read before that are not counted.
 - `tryWriteFile` is a convenience that opens, writes, and closes
   in one call.
 - `quit(msg)` writes to stderr and exits — useful for fatal errors.

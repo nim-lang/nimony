@@ -439,12 +439,16 @@ proc writeBuffer*(f: File; buffer: pointer; size: int): int =
   writeBytes(f, buffer, size)
   result = size
 
-proc readBuffer*(f: File; buffer: pointer; size: int): int =
-  ## Reads raw bytes from a file.
+proc readBuffer*(f: File; buffer: pointer; size: int): int {.raises.} =
+  ## Reads up to `size` raw bytes from a file and returns how many. It is less
+  ## than `size` only at the end of the file. Raises `IOError` if the read fails;
+  ## `buffer` may already hold some bytes then.
+  f.flags.excl ffEof
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
+  if result < size and ffEof notin f.flags: raise IOError
 
 func failed*(f: File): bool {.inline.} =
-  ## Checks if a file operation has failed.
+  ## Checks if a read or write of `f` has failed so far. It stays true after that.
   ffError in f.flags
 
 func nativeFileFlags(mode: FileMode): set[FileFlag] =
@@ -600,6 +604,7 @@ proc quit*(msg: string) {.noreturn.} =
 const ReadBufSize = 4000
 
 proc readAll*(f: File): string {.raises.} =
+  ## Reads everything up to the end of the file. Raises `IOError` if a read fails.
   result = ""
   var buffer = newString(ReadBufSize)
   while true:
@@ -613,7 +618,6 @@ proc readAll*(f: File): string {.raises.} =
       buffer.setLen bytesRead
       result.add buffer
       break
-  if failed(f): raise IOError
 
 proc readFile*(filename: string): string {.raises.} =
   ## Opens a file named `filename`, reads its entire contents and closes the file.
