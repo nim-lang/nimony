@@ -51,6 +51,7 @@
 
 import std / [tables, sets]
 import nifcore, nifcdecl
+import intrinsics, platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, asmcommon, 
                     mirrors, regbind, abi, exprpred]
@@ -191,7 +192,7 @@ const A64Nzcv = {mfZF, mfCF, mfSF, mfOF}
 proc a64Flags(g: CodeGen): bool {.inline.} =
   ## Whether this target tracks flags precisely (AArch64) rather than by the
   ## "only right after a `cmp`" rule (Cortex-M, RV32).
-  g.md.arch == Arm64
+  g.md.arch == A64
 
 proc a64FlagDefs(op: IntrinsicOp): set[MachineFlag] =
   case op
@@ -246,14 +247,14 @@ proc asmRegOrZero(g: var CodeGen; c: Cursor) =
   ## encodings that take a register there read 31 as `xzr`, so `adcs3(t, 0)` is
   ## "add the carry" and `p[i] = 0` stores zero, with no register spent on it.
   let a = asmAtom(c)
-  if a.kind in {IntLit, UIntLit} and g.md.arch == Arm64 and
+  if a.kind in {IntLit, UIntLit} and g.md.arch == A64 and
      (if a.kind == IntLit: intVal(a) == 0 else: uintVal(a) == 0'u64):
     g.ab.zeroReg()
   elif a.kind == Symbol and not g.isAsmStackSym(a):
     g.emReg g.asmRegOf(a)
   else:
     lengError c, "this operand must be a register local" &
-              (if g.md.arch == Arm64: " or the literal 0 (`xzr`)" else: ""),
+              (if g.md.arch == A64: " or the literal 0 (`xzr`)" else: ""),
               g.asmInfo
 
 proc asmPtrBase(g: var CodeGen; c: Cursor) =
@@ -324,7 +325,7 @@ proc asmAddr(g: var CodeGen; c: Cursor) =
     lengError c, "unsupported `.assembler` memory operand", g.asmInfo
 
 proc asmMem(g: var CodeGen; c: Cursor) =
-  if g.md.arch != Arm64:
+  if g.md.arch != A64:
     # The address forms are nifasm's on every Arm/RISC-V target, but only the
     # AArch64 lowering of them in this mode has been run; a target that has
     # not is told so by name rather than handed an untested encoding.
@@ -470,7 +471,7 @@ proc asmInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp) =
     lengError c, "`" & IntrinsicNames[op] & "` has no " &
               g.md.targetName & " two-address form",
               g.asmInfo
-  if g.md.arch == Arm64 and g.asmNarrow(argCurs[0]):
+  if g.md.arch == A64 and g.asmNarrow(argCurs[0]):
     # A local declared narrower than 64 bits takes the 32-bit form, as on
     # x86-64: `add` carries out of bit 31 into nothing and the result stays
     # zero-extended. The bitwise rows and `lsr` keep a zero-extended value
@@ -755,7 +756,7 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
   if argCurs.len != row.arity:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` takes " & $row.arity &
               " operand(s)", g.asmInfo
-  if g.md.arch == Arm64 and g.asmA64Value(dst, c, tgt.op, tgt.argBits, argCurs):
+  if g.md.arch == A64 and g.asmA64Value(dst, c, tgt.op, tgt.argBits, argCurs):
     return
   let src = g.asmRegOf(argCurs[0])
   # The operand width, from the row's own declared parameter — the same

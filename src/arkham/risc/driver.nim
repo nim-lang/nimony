@@ -27,7 +27,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     layout, stress]
 import machine_a64 as machine
 import "../core" / lengcheck
-import "../../lib/platform"
+import platform
 from machine_cortexm import nil
 from machine_rv32 import nil
 import emit, value, frame, stmt, asmproc
@@ -341,7 +341,7 @@ proc generateCortexM*(buf: var TokenBuf; inputPath: string; tags: TagPool;
 
 proc generateRv32*(buf: var TokenBuf; inputPath: string; tags: TagPool;
                    board = layout.Layout(); facts: seq[string] = @[];
-                   strict = false; extensions: set[CpuExtensionKind] = {}): string =
+                   strict = false; extensions: set[CpuExtension] = {}): string =
   ## Compile a parsed Leng module to RV32IMAFD asm-NIF, which nifasm's `riscv32`
   ## target assembles into a bare-metal firmware image. `extensions` are
   ## the optional CPU extensions the caller asserted (`zbb` for `cpop`/

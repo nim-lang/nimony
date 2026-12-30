@@ -4,8 +4,8 @@ import "../../src/lib/platform"
 
 # Driver defaults follow the target, independently of the compiler's host.
 var config = initNifConfig("")
-for targetOS in TSystemOS:
-  for targetCPU in TSystemCPU:
+for targetOS in Os:
+  for targetCPU in Cpu:
     config.targetOS = targetOS
     config.targetCPU = targetCPU
     let flags = targetDriverFlags(config)
