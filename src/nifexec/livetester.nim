@@ -1082,6 +1082,17 @@ proc tMethods() =
   # it did override when it went
   x.expect(src("v8", "??", "", "Animal(Dog()).speak", "  Dog = ref object of Animal\n"), 0, "v8 ?? ")
   x.stop
+  # A method keeps its name, but takes or returns something else: the objects would call the old one.
+  proc typed(v, param, res, value: string): string =
+    program("echo \"" & v & " \", a.legs(" & value & "), \" \", n",
+            "method legs(a: Animal; x: " & param & "): " & res & " {.base.} = default(" & res & ")\n" &
+            "method legs(c: Cat; x: " & param & "): " & res & " = " & res & "(x)\nvar a: Animal = Cat()\n",
+            "type\n  Animal = ref object of RootObj\n  Cat = ref object of Animal\n")
+  let y = start("methodtypes", typed("v1", "int", "int", "4"))
+  y.expect(typed("v2", "float", "int", "4.0"), 3, "v1 4 ", "class `Cat.", "`legs.1.", "takes or returns something else")
+  y.expect(typed("v3", "int", "float", "4"), 3, "v1 4 ", "class `Cat.", "`legs.1.", "takes or returns something else")
+  y.expect(typed("v4", "int", "int", "5"), 0, "v4 5 ")
+  y.stop
 
 proc tOverrides() =
   # A class starts and stops to override a method, for the objects there are, too: one
@@ -1102,7 +1113,10 @@ proc tOverrides() =
   x.expect(src("v3", "meow", "roar"), 0, "v3 meow roar meow ")
   x.expect(src("v4", "", "roar"), 0, "v4 ? roar ? ")
   x.expect(src("v5", "purr", ""), 0, "v5 purr purr purr ")
-  x.expect(src("v6", "", ""), 0, "v6 ? ? ? ")
+  # from one class to another: the new method has the number of the one that is gone
+  x.expect(src("v6", "", "roar"), 0, "v6 ? roar ? ")
+  x.expect(src("v7", "meow", ""), 0, "v7 meow meow meow ")
+  x.expect(src("v8", "", ""), 0, "v8 ? ? ? ")
   x.stop
 
 proc tStartsOtherwise() =

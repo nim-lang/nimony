@@ -551,8 +551,7 @@ proc compareClasses(old, new: LiveState; problems: var seq[string]) =
   ## looks for a method at the place it has in the new table. So the places have to
   ## stay; what a place calls is changed in the old tables, see `changeTables`.
   for name, now in new.classes:
-    if old.classes.hasKey(name) and old.classes.getOrQuit(name) != now and
-       not sameSlots(old, new, old.classes.getOrQuit(name), now):
+    if old.classes.hasKey(name) and not sameSlots(old, new, old.classes.getOrQuit(name), now):
       let was = old.classes.getOrQuit(name)
       let class = name.substr(0, name.find('`') - 1)
       if name.find("`dy.") >= 0:
@@ -561,6 +560,7 @@ proc compareClasses(old, new: LiveState; problems: var seq[string]) =
         var parts: seq[string] = @[]
         for e in now:
           if e notin was and e.find('.') >= 0: parts.add "`" & e & "` is new"
+          elif not sameSlot(old, new, e, e): parts.add "`" & e & "` takes or returns something else"
         for e in was:
           if e notin now and e.find('.') >= 0: parts.add "`" & e & "` is gone"
         if parts.len == 0: parts.add "they are in another order"
@@ -576,22 +576,24 @@ proc changeTables(patch: var TokenBuf; old, new: LiveState) =
     if not old.classes.hasKey(name) or not new.classes.hasKey(name): continue
     let was = old.classes.getOrQuit(name)
     let now = new.classes.getOrQuit(name)
-    if was == now: continue
+    let first = methodsStart(now)
+    var others: seq[int] = @[]
+    for i in first ..< now.len:
+      if not sameSlot(old, new, was[i], now[i]): others.add i
+    if others.len == 0: continue
     # No proc may have changed by this, so it is told on its own.
     let class = name.substr(0, name.find('`') - 1)
     if class notin told:
       told.add class
       patch.node "class": patch.addName class
-    let first = methodsStart(now)
-    for i in first ..< now.len:
-      if was[i] != now[i]:
-        let target = new.procs.getOrQuit(now[i]).vaddr
-        var bytes = newString(8)
-        for k in 0 ..< 8: bytes[k] = char((target shr (8 * k)) and 0xFF)
-        patch.node "write":
-          # Behind the display and its length: a word for every method.
-          patch.addIntLit int64(vaddr) + 16 + 8 * (i - first)
-          patch.addText bytes
+    for i in others:
+      let target = new.procs.getOrQuit(now[i]).vaddr
+      var bytes = newString(8)
+      for k in 0 ..< 8: bytes[k] = char((target shr (8 * k)) and 0xFF)
+      patch.node "write":
+        # Behind the display and its length: a word for every method.
+        patch.addIntLit int64(vaddr) + 16 + 8 * (i - first)
+        patch.addText bytes
 
 proc placeOf(c: MarkChange): string =
   ## The fields that lead to it.

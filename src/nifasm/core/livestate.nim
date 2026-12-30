@@ -430,14 +430,22 @@ proc methodsStart*(table: seq[string]): int =
   ## Where the methods begin in what `classes` has of a `vt` table, 0 if it is none.
   result = table.find("mt.0") + 1
 
+proc sameSlot*(old, new: LiveState; was, now: string): bool =
+  ## Whether a call that a slot of a method table leads to the proc `was` comes to `now`
+  ## without a change of the slot. The name is not enough: an override that is new can have
+  ## the number of one that is gone, and a proc of another type gets no jump from the old one.
+  result = was == now
+  if result and old.procs.hasKey(was) and new.procs.hasKey(now):
+    result = sameType(old.procs.getOrQuit(was).sig, new.procs.getOrQuit(now).sig)
+
 proc sameSlots*(old, new: LiveState; was, now: seq[string]): bool =
-  ## Whether two versions of a method table differ only in which proc a slot has for
+  ## Whether two versions of a method table differ at most in which proc a slot has for
   ## the same method, as when a class starts or stops to override one.
   let first = methodsStart(was)
-  if first == 0 or was.len != now.len: return false
+  if first == 0 or was.len != now.len: return was == now
   result = true
   for i in 0 ..< was.len:
-    if was[i] != now[i]:
+    if not sameSlot(old, new, was[i], now[i]):
       if i < first or not old.procs.hasKey(was[i]) or not new.procs.hasKey(now[i]) or
          was[i].substr(0, was[i].find('.')) != now[i].substr(0, now[i].find('.')) or
          not sameBesidesSelf(old.procs.getOrQuit(was[i]).sig, new.procs.getOrQuit(now[i]).sig):
