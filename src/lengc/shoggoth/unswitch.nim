@@ -50,6 +50,7 @@
 import std / [assertions, tables, sets]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import ".." / ".." / "models" / tags         # tag ids for synthesis
 import patchsets
 
@@ -192,24 +193,6 @@ proc pureCond(c: Cursor; syms: var seq[SymId]): bool =
 
 # ── loop-body effect scan ────────────────────────────────────────────────────
 
-proc slotRoot(c: Cursor): SymId =
-  ## The named slot an lvalue writes, or SymId(0) for a through-pointer or
-  ## unmodelled destination (the deref-aware root, mirroring the inliner's
-  ## `slotRootOf`).
-  result = SymId(0)
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return n.symId
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)
-      of DotC, AtC: inc n
-      of ConvC, CastC:
-        inc n; skip n                          # past the type
-      else: return SymId(0)
-    else: return SymId(0)
-
 proc scanEffects(c: Cursor; assigned: var HashSet[SymId];
                  opaque: var bool) =
   ## Collect the symbols the subtree assigns; set `opaque` when it could write
@@ -219,7 +202,7 @@ proc scanEffects(c: Cursor; assigned: var HashSet[SymId];
   if c.kind != TagLit: return
   case c.stmtKind
   of AsgnS:
-    let s = slotRoot(child0(c))
+    let s = lvalueRoot(child0(c))
     if s == SymId(0): opaque = true
     else: assigned.incl s
   of VarS, ConstS, GvarS, TvarS, MflagS, VflagS:
@@ -247,7 +230,7 @@ proc scanEffects(c: Cursor; assigned: var HashSet[SymId];
 proc collectAddrTaken*(c: Cursor; acc: var HashSet[SymId]) =
   if c.kind != TagLit: return
   if c.exprKind in AddrKinds:
-    let s = slotRoot(child0(c))
+    let s = lvalueRoot(child0(c))
     if s != SymId(0): acc.incl s
   var n = c
   n.loopInto:
@@ -309,7 +292,7 @@ proc scanLoopDefs(orig: ptr TokenBuf; n: Cursor; straight: bool;
       if straight and not defs.hasKey(s): defs[s] = cursorToPosition(orig[], val)
       else: multi.incl s
     else:
-      let s = slotRoot(dst)
+      let s = lvalueRoot(dst)
       if s != SymId(0): multi.incl s
   else: discard
   let inner = straight and n.stmtKind notin ControlStmts

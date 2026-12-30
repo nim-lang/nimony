@@ -17,6 +17,7 @@
 import std / [tables, sets, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind, tag enums
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import ".." / ".." / "models" / tags          # *TagId ordinals for synthesis
 import patchsets
 
@@ -146,28 +147,6 @@ proc scanBody(c: var Context; n: Cursor;
     scanBody(c, m, candidates, addrTaken)
     skip m
 
-proc slotRoot(n: Cursor): SymId =
-  ## The local whose own storage the lvalue `n` names — `x`, `x.f`, `x[i]` —
-  ## or nothing when the spine goes through a `deref`/`pat`: that storage is
-  ## someone else's, and `x` itself is only read.
-  result = SymId(0)
-  var c = n
-  var done = false
-  while not done:
-    case c.kind
-    of Symbol:
-      result = symId(c)
-      done = true
-    of TagLit:
-      case c.exprKind
-      of DotC, AtC:
-        c = c.childCursor
-      of ConvC, CastC:
-        c = c.childCursor                    # the type
-        skip c
-      else: done = true
-    else: done = true
-
 proc collectProcAddrTaken(n: Cursor; acc: var HashSet[SymId]) =
   ## Every local whose address is taken anywhere in the body. A loop-local scan
   ## is not enough: `let p = addr i` before the loop and `p[] += 1` inside it
@@ -180,7 +159,7 @@ proc collectProcAddrTaken(n: Cursor; acc: var HashSet[SymId]) =
       collectProcAddrTaken(a.childCursor, acc)
       return
   elif n.exprKind in AddrKinds:
-    let s = slotRoot(n.childCursor)
+    let s = lvalueRoot(n.childCursor)
     if s != SymId(0): acc.incl s
   var c = n
   c.loopInto:
@@ -259,7 +238,7 @@ proc collectLoopFacts(n: Cursor; f: var LoopFacts) =
   if n.stmtKind == AsgnS:
     let lhs = writeTargetOf(n)
     if lhs.kind == Symbol: f.assigned.incl symId(lhs)
-    let root = slotRoot(lhs)
+    let root = lvalueRoot(lhs)
     if root != SymId(0): f.written.incl root
     else: f.ptrStoreTargets.add pointerKey(lhs)
   # An `(instr …)` counts unless its row is `efPure`: the loop rewrites below
@@ -270,7 +249,7 @@ proc collectLoopFacts(n: Cursor; f: var LoopFacts) =
   elif (n.stmtKind == InstrS or n.exprKind == InstrC) and
        not (f.m != nil and instrIsPure(f.m[], n)): f.hasCall = true
   if n.exprKind in AddrKinds:
-    let root = slotRoot(n.childCursor)
+    let root = lvalueRoot(n.childCursor)
     if root != SymId(0): f.addrTaken.incl root
   var m = n
   m.loopInto:

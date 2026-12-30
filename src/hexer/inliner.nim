@@ -789,29 +789,6 @@ proc isLocalAffineArg(c: Cursor): bool =
         skip n
         result = not n.hasMore
 
-proc slotRootOf(c: Cursor): SymId =
-  ## Like `rootOf`, but a spine that crosses a pointer dereference targets the
-  ## *pointee*, not the named slot: `(*p).f = x` writes through `p`, leaving
-  ## `p`'s own value and address untouched. Such through-pointer lvalues yield
-  ## `SymId(0)`; a plain slot (`x`, `x.f`, `x[i]`, `conv(T, x)`) yields its base
-  ## symbol. This is the deref-aware analogue used by copyprop's `addrRootOf`:
-  ## it lets a param that is only ever *written through* still count as
-  ## value-stable (its pointer value never changes), so its argument can be
-  ## substituted instead of copied.
-  result = SymId(0)
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return n.symId
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)       # through-pointer: pointee, not the slot
-      of DotC, AtC: inc n                     # field / index: base is the first child
-      of ConvC, CastC:
-        inc n; skip n                         # `(conv/cast Type operand)` — skip the type
-      else: return rootOf(n)                  # unmodelled spine: stay conservative
-    else: return SymId(0)
-
 const PathArgSubstitution* = not defined(inlinerNoPathSubst)
   ## Substitute a compound-lvalue or global argument into the splice when the
   ## callee body provably writes nothing the caller can observe
@@ -885,9 +862,9 @@ proc isPureValueArg(c: Cursor): bool =
 
 proc writeTargetIsLocalSlot(dst: Cursor): bool =
   ## True when the written lvalue is a plain slot of a symbol this body owns:
-  ## no deref/index-through-pointer step (`slotRootOf` answers 0 for those), and
+  ## no deref/index-through-pointer step (`lvalueRoot` answers 0 for those), and
   ## a *local* name, since assigning a global is visible to the caller.
-  let s = slotRootOf(dst)
+  let s = lvalueRoot(dst)
   result = s != SymId(0) and pool.symIsLocal(s)
 
 proc scanParamUsage(ctx: var InlinerCtx; c: Cursor; params: HashSet[SymId];
@@ -897,22 +874,22 @@ proc scanParamUsage(ctx: var InlinerCtx; c: Cursor; params: HashSet[SymId];
   ## their *slot* address taken (`addr p`) anywhere in the body — those cannot
   ## be replaced by their argument value. Writes and address-of that go
   ## *through* the pointer (`(*p).f = …`, `addr (*p)`) leave the slot's value
-  ## and address intact, so `slotRootOf` deliberately ignores them.
+  ## and address intact, so `lvalueRoot` deliberately ignores them.
   ##
   ## `opaqueEffects` reports whether the body could write memory the scan
   ## cannot attribute to a named local slot: a store whose destination root is
-  ## a through-pointer/unmodelled lvalue (`slotRootOf` = 0), any call
+  ## a through-pointer/unmodelled lvalue (`lvalueRoot` = 0), any call
   ## (whose callee may write through captured pointers) or a writing intrinsic. While it stays false,
   ## the body provably reads — never writes — everything reachable through an
   ## address it takes, which is what lets an address-taken read-only param
   ## still be substituted by a caller lvalue (see `bindingsFor`).
   if not c.isTagLit: return
   if c.stmtKind == AsgnS:
-    let s = slotRootOf(c.childCursor)
+    let s = lvalueRoot(c.childCursor)
     if s in params: assigned.incl s
     elif s == SymId(0): opaqueEffects = true # through-pointer / unmodelled store
   elif c.exprKind in AddrKinds:
-    let s = slotRootOf(c.childCursor)
+    let s = lvalueRoot(c.childCursor)
     if s in params: addrTaken.incl s
   elif c.exprKind == CallC or c.stmtKind == CallS:
     opaqueEffects = true                     # callee may write through pointers
