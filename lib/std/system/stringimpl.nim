@@ -537,7 +537,7 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
     {.inline, noSideEffect, raises: [], tags: [].} =
   ## Sets s.len to `newLen` (new bytes are uninitialized), ensures unique
   ## ownership, and returns a pointer to s[start] for bulk writing.
-  ## Call endStore(s) after writing to sync the inline cache.
+  ## Call endStore(s) (or endStore(s, start)) after writing to sync the inline cache.
   ## To keep the current length, pass `s.len`.
   ##
   ## Returns `nil` when the storage could not be allocated: `s` is then the
@@ -561,6 +561,17 @@ func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   ## No-op for short/medium strings.
   if ssLen(s) > PayloadSize:
     copyMem(inlinePtrV(s), addr s.more.data[0], AlwaysAvail)
+
+func endStore*(s: var string; start: int) {.inline, noSideEffect, raises: [], tags: [].} =
+  ## Syncs the hot prefix cache after a bulk write starting at `start`.
+  ## No-op when `start >= AlwaysAvail` (the inline prefix was not touched)
+  ## or for short/medium strings.
+  ##
+  ## Only pass a non-zero `start` when `start <= oldLen` (all bytes before
+  ## `start` were already initialized and in sync) and nothing before `start`
+  ## was modified; across multiple `beginStore` calls pass the minimum `start`.
+  if start < AlwaysAvail:
+    endStore(s)
 
 # ---- add char / string ----
 
@@ -1083,10 +1094,7 @@ func add*(s: var string; chars: openArray[char]) {.inline.} =
     # nil: out of memory, and `s` is the OOM marker
     if p != nil:
       copyMem(p, addr chars[0], chars.len)
-      # `endStore` refreshes the cached first `AlwaysAvail` chars; past them
-      # there is nothing to refresh.
-      if start < AlwaysAvail:
-        endStore(s)
+      endStore(s, start)
 
 func `&=`*(x: var string; y: string) {.inline.} = x.add y
 func `&=`*(x: var string; y: char) {.inline.} = x.add y

@@ -23,7 +23,13 @@ are copy-on-write internally.
   string through a pointer. `beginStore(s, len, start)` returns a
   `ptr UncheckedArray[char]` pointing at position `start`; you may
   write up to `len` bytes through it. You **must** call `endStore(s)`
-  when done.
+  (or `endStore(s, start)` when writing only at or past `start`) when done.
+
+  `endStore(s, start)` skips the prefix-cache refresh when `start` is
+  already past the inline prefix. Only pass a non-zero `start` when
+  `start <= oldLen` (all bytes before `start` were already initialized
+  and in sync) and no bytes before `start` were modified (across multiple
+  `beginStore` calls pass the minimum `start`, or call `endStore(s)`).
 
   Why `endStore` is required: Nim strings use Small String Optimization.
   Long strings store their data on the heap, but the first bytes are

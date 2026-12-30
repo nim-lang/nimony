@@ -33,7 +33,7 @@ proc probeWriteData(s: Stream; buffer: pointer; bufLen: int)
     let dest = beginStore(ps.captured, oldLen + bufLen, oldLen)
     if dest == nil: raise OutOfMemError
     copyMem(dest, buffer, bufLen)
-    endStore(ps.captured)
+    endStore(ps.captured, oldLen)
 
 func makePattern(n: int; withNuls = false): string =
   result = newString(n)
