@@ -611,7 +611,7 @@ proc matchValueVar(m: var Matcher; nm: SymId; initC: Cursor; bits: int;
      (not initC.hasMore or initC.kind == DotToken or
       (isIntBroadcastOk(m, initC, bits) and pureLaneTree(m, initC))):
     m.plan.values.add VecValue(sym: nm, rhsCur: initC, patKey: -1, isInt: true)
-    m.locals[nm] = LocalInfo(kind: lkValue, bits: bits)
+    m.locals[nm] = LocalInfo(kind: lkValue, bits: bits, tk: tk)
     result = true
 
 proc matchVarStmt(m: var Matcher; n: Cursor): bool =
@@ -747,12 +747,37 @@ proc matchLoad(m: var Matcher; a: var Cursor): bool =
       m.plan.values[vi].patKey = acc.patKey
       result = true
 
+proc isUnsignedByte(m: Matcher; tree: Cursor): bool =
+  ## Is `tree` a byte of the loop, zero-extended? That is what `vpair8` adds.
+  ## Only integer conversions may surround the load, and the outermost 8-bit
+  ## type, a conversion's or else the load's own, must be unsigned: wider types
+  ## around it keep the value, and types inside it keep the byte.
+  var n = tree
+  var bits = 0
+  var tk = NoType
+  while n.kind == TagLit and n.exprKind == ConvC:
+    n = sub(n)
+    var convTk = NoType
+    let convBits = scalarBitsOfType(n, convTk)
+    if convTk notin {IT, UT, CT}: return false
+    if bits != 8:
+      bits = convBits
+      tk = convTk
+    skip n                                    # the type
+  if n.kind == TagLit and n.exprKind == DerefC: n = sub(n)
+  result = false
+  if n.kind == Symbol:
+    let li = m.locals.getOrDefault(symId(n))
+    if li.kind in {lkValue, lkPtrBound} and li.bits == 8:
+      if bits != 8: tk = li.tk
+      result = tk != IT
+
 proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
   ## The rhs of `(asgn S rhs)` for an outer scalar S: `(add [T] S tree)` or
-  ## `(add [T] tree S)` with `tree` a pure lane tree (float) or a widened load
-  ## leaf (integer sum). Every other use of S in the loop rejects on its own:
-  ## S is in `assigned`, so it is not an invariant leaf, not an index and not
-  ## part of a base.
+  ## `(add [T] tree S)` with `tree` a pure lane tree (float) or an unsigned
+  ## byte load, widened (integer sum). Every other use of S in the loop rejects
+  ## on its own: S is in `assigned`, so it is not an invariant leaf, not an
+  ## index and not part of a base.
   result = false
   var a = a0
   if a.hasMore and a.kind == TagLit and a.exprKind == AddC:
@@ -794,20 +819,10 @@ proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
             found = true
           if found:
             if isInt:
-              let leaf = stripConvs(tree)
-              var srcBits = -1
-              if leaf.kind == Symbol:
-                let li = m.locals.getOrDefault(symId(leaf))
-                if li.kind == lkValue: srcBits = li.bits
-              elif leaf.kind == TagLit and leaf.exprKind == DerefC:
-                var c = sub(leaf)
-                if c.hasMore and c.kind == Symbol:
-                  let li = m.locals.getOrDefault(symId(c))
-                  if li.kind in {lkPtrPending, lkPtrBound}: srcBits = li.bits
-              if srcBits == m.plan.elemBits and srcBits == 8:
+              if m.plan.elemBits == 8 and isUnsignedByte(m, tree):
                 m.plan.reductions.add VecReduction(sym: s, treeCur: tree,
                                                   intSum: true, widened: true,
-                                                  srcBits: srcBits,
+                                                  srcBits: 8,
                                                   accBits: accBits)
                 result = true
               elif accBits == 64 and pureLaneTree(m, tree) and

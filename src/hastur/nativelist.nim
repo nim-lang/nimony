@@ -281,6 +281,8 @@ const
     "tests/nimony/opt/topt_vec_narrow_index",
     "tests/nimony/opt/topt_vec_spilled_sum",
     "tests/nimony/opt/topt_vec_unsigned_guard",
+    # sums of signed and converted bytes: vectorized on arm64 only
+    "tests/nimony/opt/topt_vec_byte_sum",
     # `float32` at every width-sensitive spot. Native-relevant by nature: the C
     # backend gets the widths from C's own type system, so this only ever fails on
     # a backend that has to derive them itself.
