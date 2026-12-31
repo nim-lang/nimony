@@ -135,5 +135,21 @@ proc bigJumpRoundTrip =
       c.inc
   assert count == n
 
+proc fileNameWithSpace =
+  # the reader ends a file name at a space
+  var b1 = createTokenBuf()
+  let f = b1.pool.filenames.getOrIncl("/my home/a.nim")
+  b1.openTag b1.tags.registerTag("big")
+  b1.appendLineInfo f, 3'i32, 1'i32
+  b1.addIntLit 7
+  b1.closeTag()
+  var b2 = parseFromBuffer(toString(b1), "t")
+  var c = b2.beginRead()
+  assert b2.pool.filenames[rawLineInfo(c).file] == "/my home/a.nim"
+  c.into:
+    assert c.kind == IntLit and intVal(c) == 7
+    c.inc
+
+fileNameWithSpace()
 bigJumpRoundTrip()
 main()
