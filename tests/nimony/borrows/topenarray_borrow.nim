@@ -235,3 +235,44 @@ proc testEmptyLiteral =
   assert Reader(data: @[]).data.len == 0
 
 testEmptyLiteral()
+
+# A tuple assignment may write what is next to a borrowed location, and the
+# location itself once the borrow has ended. Its elements may share a root.
+proc testTupleStore =
+  var o = Two(a: @[1, 2], b: @[3])
+  var n = 0
+  for x in o.a:
+    (o.b, n) = (@[x, n], n + x)
+  assert o.b[0] == 2
+  (o.a[0], o.a[1]) = (o.a[1], o.a[0])
+  assert o.a[0] == 2
+  (o.a, n) = (@[4], n + 1)
+  assert o.a[0] == 4
+  assert n == 4
+
+testTupleStore()
+
+# A view that gets another value in a tuple ends its old borrow.
+proc viewAndLen(s: seq[int]): (openArray[int], int) =
+  (toOpenArray(s), s.len)
+
+proc testTupleRebind =
+  var s = @[1, 2]
+  var t = @[3]
+  var n = 0
+  var view = toOpenArray(s)
+  (view, n) = (toOpenArray(t), 1)
+  (s, n) = (@[4], n + 1)
+  s.add 5
+  assert view[0] == 3
+  assert s.len == n
+  (view, n) = viewAndLen(s)
+  t.add 6
+  assert view.len == n
+  var head = toOpenArray(t)
+  while view.len > 0: # both are made from the old view
+    (head, view) = (toOpenArray(view, 0, 0), toOpenArray(view, 1, view.len-1))
+    n += head[0]
+  assert n == 11
+
+testTupleRebind()

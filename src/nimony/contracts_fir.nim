@@ -5499,16 +5499,7 @@ proc checkDestAliasesValue(c: var FirContext; dest: Cursor; value: Cursor) =
 proc invalidateStoreTo(c: var FirContext; n: Cursor) =
   ## A write to `d.count` (or through a pointer) must drop what is known about
   ## the derived locations it can reach. Attributing it to a root is the common
-  ## case; when we cannot, every derived location is suspect. A tuple
-  ## destination `(x, o.f) = v` writes each of its elements.
-  if n.exprKind == TupconstrX:
-    var e = n.childCursor
-    skip e # the tuple type
-    while e.hasMore:
-      invalidateStoreTo(c, e)
-      invalidateContainers(c, e)
-      skip e
-    return
+  ## case; when we cannot, every derived location is suspect.
   let destRoot = writtenRoot(c, n)
   var viaLinear = false
   let viaResult = varResultRoot(c, n, viaLinear)
@@ -5531,19 +5522,84 @@ proc checkLetStore(c: var FirContext; symId: SymId; info: NifLineInfo) =
       symId notin c.forBinders and isInitialized(c, symId):
     c.buildErr info, "invalid reassignment to `let` variable"
 
-proc markTupleDestInit(c: var FirContext; n: Cursor) =
-  ## A tuple destination `(x, (y, o.f)) = v` assigns each of its elements: a
-  ## variable named there is initialized from now on.
-  if n.exprKind != TupconstrX: return
-  var e = n.childCursor
-  skip e # the tuple type
-  while e.hasMore:
-    let s = extractSymIdForStore(e)
-    if s != NoSymId:
-      checkLetStore(c, s, e.info)
-      markInit(c, s)
-    else: markTupleDestInit(c, e)
-    skip e
+type
+  StorePart = object
+    dest, value: Cursor ## `value` is nil where no borrow can come from it
+
+proc storeParts(c: var FirContext; dest, value: Cursor; parts: var seq[StorePart]) =
+  ## `(x, (y, o.f)) = (a, b)` stores to `x`, `y` and `o.f`. Where the value is no
+  ## constructor, `(v, n) = f(s)`, each view may hold any borrow of it.
+  if dest.exprKind != TupconstrX:
+    parts.add StorePart(dest: dest, value: value)
+    return
+  let perElement = not cursorIsNil(value) and value.exprKind == TupconstrX
+  var d = dest.childCursor
+  skip d # the tuple type
+  var v = default(Cursor)
+  if perElement:
+    v = value.childCursor
+    skip v
+  while d.hasMore:
+    let part = getTupleFieldType(d) # also skips the name in `(kv name x)`
+    if perElement:
+      storeParts(c, part, getTupleFieldType(v), parts)
+      skip v
+    elif not cursorIsNil(value) and canCarryBorrow(c, part):
+      storeParts(c, part, value, parts)
+    else:
+      storeParts(c, part, default(Cursor), parts)
+    skip d
+
+proc checkStores(c: var FirContext; parts: openArray[StorePart]; rhs: Cursor) =
+  for p in parts:
+    if borrowMode(c, p.dest).isTracked:
+      checkBorrowConflict(c, p.dest, p.dest.info)
+    if not cursorIsNil(rhs) and not c.features.contains(LenientAliasingFeature):
+      checkDestAliasesValue(c, p.dest, rhs)
+  # Only now: `(a[0], a[1]) = (a[1], a[0])` must not see its own writes.
+  for p in parts:
+    c.p.writes.add p.dest
+    if not cursorIsNil(p.value):
+      checkEscapingBorrow(c, p.value, locRootSym(c, p.dest))
+
+proc rebindBorrows(c: var FirContext; parts: openArray[StorePart];
+                   call: var CallContext) =
+  ## `outer = toOpenArray(a)` rebinds what `outer` aliases, exactly as the
+  ## `let outer = toOpenArray(a)` form does in `traverseLocal`. `result` is
+  ## included: it is never `kill`ed, so the scope-exit check cannot judge
+  ## it (`checkEscapingBorrow` has the final say on that), but the borrow
+  ## it holds lasts until the proc returns, and `result = toOpenArray(s); s.add x`
+  ## would hand the caller a view into reallocated storage. Globals and `var`
+  ## parameters stay out: a global is shared storage this analysis does not
+  ## follow, and a `var openArray` parameter cannot be replaced at all.
+  var rebound: seq[(SymId, seq[BorrowInfo])] = @[]
+  for p in parts:
+    let sym = extractSymIdForStore(p.dest)
+    if sym != NoSymId and not cursorIsNil(p.value) and
+       (sym == c.p.resultSym or not outlivesProc(c, sym)) and
+       canCarryBorrow(c, p.value):
+      rebound.add (sym, borrowsCarriedBy(c, p.value))
+  # All of this is asked *before* the old borrows end: `(v, w) = (w, v)` swaps
+  # them, and `a = toOpenArray(a, 1, 2)` has what `a` borrowed, not `a` itself.
+  var borrows: seq[BorrowInfo] = @[]
+  for (sym, carried) in rebound:
+    for b in carried:
+      let root = locRootSym(c, b.loc)
+      var rootRebound = false
+      for (other, _) in rebound:
+        if other == root: rootRebound = true
+      if rootRebound:
+        for old in c.p.flow.borrows:
+          if old.borrower == root:
+            borrows.add BorrowInfo(borrower: sym, loc: old.loc, info: old.info)
+      # A view owns nothing, but an object with one may: `toOpenArray(o.items)`.
+      if root != sym and borrowMode(c, b.loc).isTracked and
+         not (rootRebound and varIsTheView(getLocalInfo(c.typeCache, root).typ)):
+        borrows.add BorrowInfo(borrower: sym, loc: b.loc, info: b.info)
+  for (sym, _) in rebound:
+    call.borrower = sym
+    endBorrow(c, sym)
+  for b in borrows: c.p.flow.borrows.incl b
 
 proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: Cursor;
                 call: var CallContext) =
@@ -5562,12 +5618,13 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       if v.exprKind in {AddX, SubX} and not noWrap(c, v): c.brokenSteps.incl destLoc
 
   # Check borrow conflicts for the destination
-  if borrowMode(c, n).isTracked:
-    checkBorrowConflict(c, n, n.info)
-  if not cursorIsNil(rhs) and not c.features.contains(LenientAliasingFeature):
-    checkDestAliasesValue(c, n, rhs)
-  c.p.writes.add n
-  checkEscapingBorrow(c, valueStart, locRootSym(c, n))
+  let whole = StorePart(dest: n, value: valueStart)
+  var parts: seq[StorePart] = @[] # stays empty for all but a tuple
+  if n.exprKind == TupconstrX:
+    storeParts(c, n, valueStart, parts)
+    checkStores(c, parts, rhs)
+  else:
+    checkStores(c, [whole], rhs)
   # A write to a shared variable or through a pointer is a barrier, once the
   # destination itself is accounted for.
   let written = writtenRootOf(c.typeCache, n, c.p.aliasInits)
@@ -5576,32 +5633,8 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
   # Now handle the destination (a Symbol; the NJVL `(v symId version)` form
   # is no longer produced, see the `VV` branch of `traverseStmt`)
   let destSymId = extractSymIdForStore(n)
-  # `outer = toOpenArray(a)` rebinds what `outer` aliases, exactly as the
-  # `let outer = toOpenArray(a)` form does in `traverseLocal`. `result` is
-  # included: it is never `kill`ed, so the scope-exit check below cannot judge
-  # it (`checkEscapingBorrow` above has the final say on that), but the borrow
-  # it holds lasts until the proc returns, and `result = toOpenArray(s); s.add x`
-  # would hand the caller a view into reallocated storage. Globals and `var`
-  # parameters stay out: a global is shared storage this analysis does not
-  # follow, and a `var openArray` parameter cannot be replaced at all.
-  if destSymId != NoSymId and
-     (destSymId == c.p.resultSym or not outlivesProc(c, destSymId)) and
-     canCarryBorrow(c, valueStart):
-    # What the value carries is asked *before* the destination's own borrow
-    # ends: `a = toOpenArray(a, 1, 2)` is derived from `a` itself, so `a` keeps
-    # what it borrowed instead of ending up borrowing from itself.
-    let carried = borrowsCarriedBy(c, valueStart)
-    var fromItself = false
-    for b in carried:
-      if locRootSym(c, b.loc) == destSymId: fromItself = true
-    if not fromItself:
-      call.borrower = destSymId
-      endBorrow(c, destSymId)
-      for b in carried:
-        if borrowMode(c, b.loc).isTracked:
-          var b = b
-          b.borrower = destSymId
-          c.p.flow.borrows.incl b
+  if parts.len > 0: rebindBorrows(c, parts, call)
+  else: rebindBorrows(c, [whole], call)
   if destSymId != NoSymId:
     let symId = destSymId
     if n.kind == Symbol: checkSharedAccess c, n
@@ -5661,7 +5694,10 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
     checkStoreNilMatch c, valueStart, expected
     checkRangeAssign c, expected, valueStart
     let destLoc = plainLocationVarId(c, n)
-    invalidateStoreTo(c, n)
+    if parts.len == 0: invalidateStoreTo(c, n)
+    for p in parts:
+      invalidateStoreTo(c, p.dest)
+      invalidateContainers(c, p.dest)
     if destLoc != InvalidVarId:
       # ... and then record what the write established, so that
       # `d.count = n` proves `d.count == n` for the guard that follows.
@@ -5672,7 +5708,11 @@ proc storeValue(c: var FirContext; n: var Cursor; valueStart, valueFacts, rhs: C
       c.rereading = false
       if hasRhs and fact.a != fact.b:
         addAsgnFact c, fact
-    markTupleDestInit c, n
+    for p in parts:
+      let s = extractSymIdForStore(p.dest)
+      if s != NoSymId:
+        checkLetStore(c, s, p.dest.info)
+        markInit(c, s)
     traverseExpr c, n, call
   # Last: the checks and facts above read the value, which was computed before
   # the store. `members(g).n = g.n + 1` relates the stored value to the old `g.n`.

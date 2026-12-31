@@ -38,3 +38,8 @@ proc incStep(p: var P) =
   inc p.symbols[0].body, grow(p)
 
 incStep p
+
+proc tupleElement(p: var P) =
+  (p.symbols[0].body, p.n) = (grow(p), 1)
+
+tupleElement p

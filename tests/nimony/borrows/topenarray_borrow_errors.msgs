@@ -10,3 +10,8 @@ tests/nimony/borrows/topenarray_borrow_errors.nim(108, 8) Error: 's' is borrowed
 tests/nimony/borrows/topenarray_borrow_errors.nim(121, 8) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
 tests/nimony/borrows/topenarray_borrow_errors.nim(132, 8) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
 tests/nimony/borrows/topenarray_borrow_errors.nim(144, 19) Error: 's' is borrowed and cannot be passed to a 'sink' parameter [pass --verbose for the Final IR]
+tests/nimony/borrows/topenarray_borrow_errors.nim(154, 17) Error: 'h' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/topenarray_borrow_errors.nim(164, 16) Error: 's' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/topenarray_borrow_errors.nim(175, 3) Error: 't' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/topenarray_borrow_errors.nim(185, 3) Error: 't' is borrowed and cannot be mutated [pass --verbose for the Final IR]
+tests/nimony/borrows/topenarray_borrow_errors.nim(197, 3) Error: 't' is borrowed and cannot be mutated [pass --verbose for the Final IR]
