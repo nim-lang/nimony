@@ -1,4 +1,6 @@
-# issue #3791: a template is expanded before the prover runs, so it cannot have a contract
+# issue #3791: templates and macros are expanded before the prover runs, so they cannot have a contract
+
+import std/macros
 
 template half(n: int): int {.requires: n >= 0.} =
   n div 2
@@ -13,7 +15,15 @@ proc outer() =
   template nested(n: int): int {.requires(n >= 0).} = n
   discard nested(-3)
 
-# reported at the declaration, not again where the template is used
+macro same(n: int): untyped {.requires: n >= 0.} =
+  result = n
+
+macro never(n: int): untyped {.ensures: 1 > 2.} =
+  result = n
+
+# reported at the declaration, not again where the template or macro is used
 discard half(-4)
 discard twice(4)
 outer()
+discard same(-4)
+discard never(4)

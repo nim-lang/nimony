@@ -498,9 +498,9 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParRi()
     toPragmaArgs()
   of RequiresP, EnsuresP:
-    if kind == TemplateY:
-      # A template is gone after sem; those pragmas don't apply.
-      buildErr c, dest, n.info, "`" & $pk & "` pragma is not allowed on templates"
+    if kind in {TemplateY, MacroY}:
+      # Templates and macros are gone after sem; those pragmas don't apply.
+      buildErr c, dest, n.info, "`" & $pk & "` pragma is not allowed on templates and macros"
       toPragmaArgs()
       if hasParRi:
         while n.hasMore: skip n

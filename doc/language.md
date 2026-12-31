@@ -3430,9 +3430,9 @@ func `[]`*[T](s: seq[T]; i: int): var T {.requires: (i < s.len and i >= 0).} =
   s.data[i]
 ```
 
-A template cannot have a contract, neither `requires` nor `ensures`: it is
-expanded before contracts are checked, so no call is left to check. Let the
-template call a proc that states the contract instead.
+Templates and macros cannot have a contract, neither `requires` nor `ensures`:
+they are expanded before contracts are checked, so no call is left to check. Let
+the expanded code call a proc that states the contract instead.
 
 A contract is discharged at the **call site**, not inside the routine: the
 compiler substitutes the arguments for the parameters and asks whether what it
