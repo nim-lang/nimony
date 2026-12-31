@@ -1568,6 +1568,54 @@ proc tLoopAhead() =
   discard x.p.waitForExit
   x.p.close
 
+proc tOldCallsNew() =
+  # The old code of `work` calls the new `limit`, whose result it may not be ready for.
+  let gates = getCurrentDir() / "nimcache" / "live" / "oldcallsnew" / "gate-"
+  proc src(v, limit: string; typ = "int"): string =
+    "import std / [syncio, os]\nvar n = 0\n" &
+      "proc hold(at: string) {.noinline.} =\n  echo \"holds \", at\n  flushFile stdout\n" &
+      "  while not fileExists(" & escape(gates) & " & at): sleep 5\n" &
+      "proc limit(): " & typ & " {.noinline.} = " & limit & "\n" &
+      "proc work() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n    hold \"a\" & $n\n    let most = limit()\n" &
+      "    hold \"b\" & $n\n    echo \"" & v & " \", most\n    flushFile stdout\n" &
+      "proc main() =\n  while true: work()\nmain()\n"
+  let x = start("oldcallsnew", src("v1", "10"), "--opt:none")
+  var seen = 0
+  proc comes(line: string) =
+    for _ in 0 ..< 1000:
+      if x.output.len > seen: break
+      sleep 5
+    let o = x.output
+    check o.len > seen and o[seen] == line, "expected: " & line & "\nit prints\n" & o.join("\n")
+    inc seen
+  proc change(src: string; mixed: bool) =
+    let (code, a) = x.reload(src)
+    check code == 0 and "NOT in effect yet: `work.0." in a, "exit code " & $code & "\n" & a
+    check ("note: the old code of `work.0." in a and "`limit.0." in a.substr(a.find("note: the old code"))) == mixed, a
+  proc go(gate: string) = writeFile gates & gate, ""
+  comes "holds a1"
+  change src("v2", "10"), false                 # `limit` is the same
+  go "a1"
+  comes "holds b1"
+  go "b1"
+  comes "v1 10"
+  comes "holds a2"
+  change src("v3", "30"), true
+  go "a2"
+  comes "holds b2"
+  change src("v4", "40"), false                 # it has called `limit` already
+  go "b2"
+  comes "v2 30"
+  comes "holds a3"
+  change src("v5", "50'i32", "int32"), false    # the old code gets the old one
+  go "a3"
+  comes "holds b3"
+  go "b3"
+  comes "v4 40"
+  x.p.terminate
+  discard x.p.waitForExit
+  x.p.close
+
 proc tLocalLayout() =
   # No global has the type, but `main` goes on to use a value of it. Then the same with a
   # version of `main` that is not the last one.
@@ -2893,6 +2941,7 @@ tStillInside()
 tLoops()
 tLoopThenMove()
 tLoopAhead()
+tOldCallsNew()
 tLocalLayout()
 tVarParam()
 tFarPointers()

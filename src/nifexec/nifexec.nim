@@ -128,7 +128,7 @@ proc comesToLoop(s: Session; o: OldCode; address: uint64): bool =
   for l in s.loops:
     if l.start >= o.start and l.stop <= o.stop and l.stop > first and leaves(s, l.start): return true
 
-proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string]] =
+proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string], stay: seq[(int, int)]] =
   ## The procs a stopped thread executes in a version that differs from the
   ## newest one. A new version is reached by CALLING it, so a loop that never
   ## returns goes on as it was; the user has to hear about that instead of a
@@ -138,19 +138,42 @@ proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string]
   ## its way through the scheduler, and nifasm has a note about those.
   ## `soon`: in a loop that goes on with the new version when it comes to its start.
   ## `ahead`: not in such a loop, but it can still come to one.
-  result = (@[], @[], @[])
+  ## `stay`: where those of `waiting` and `ahead` are, see `callsNew`.
+  result = (@[], @[], @[], @[])
   let words = wordsInUse(c, s)
-  for o in s.old:
-    if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result.waiting:
+  for i, o in s.old:
+    if o.digest != s.current.getOrDefault(o.name, o.digest):
       for w in words:
         if w > o.start and w < o.stop:
           if leaves(s, w):
             if shown(o) notin result.soon: result.soon.add shown(o)
-          elif comesToLoop(s, o, w):
-            if shown(o) notin result.ahead: result.ahead.add shown(o)
           else:
-            result.waiting.add shown(o)
-            break
+            result.stay.add (i, int(w - o.start))
+            if comesToLoop(s, o, w):
+              if shown(o) notin result.ahead: result.ahead.add shown(o)
+            elif shown(o) notin result.waiting: result.waiting.add shown(o)
+
+proc callsNew(s: Session; stay: seq[(int, int)]): seq[(string, string)] =
+  ## The old procs that go on from `stay`, each with a proc it can still call and gets in
+  ## another version than the one it was compiled with. Nothing has checked these two together.
+  result = @[]
+  if stay.len == 0: return
+  var index = initTable[(int, string), int]()
+  for i, o in s.old: index[(o.generation, o.name)] = i
+  for (i, at) in stay:
+    let user = s.old[i]
+    let start = earliest(user, at)
+    for (stop, name) in user.uses.names:
+      if stop <= start: continue
+      var callee = index.getOrDefault((user.generation, name), -1)
+      if callee < 0: continue                      # not a proc
+      let was = s.old[callee]
+      # As in `moves.sees`: a call lands in new code, unless there is none that could take it.
+      while callee >= 0 and s.old[callee].next != 0:
+        callee = s.known.getOrDefault(s.old[callee].next, -1)
+      let now = if callee < 0: s.current.getOrDefault(name, was.digest) else: s.old[callee].digest
+      if now != was.digest and (shown(user), shown(was)) notin result:
+        result.add (shown(user), shown(was))
 
 proc readPatch(s: Session): Patch =
   ## Done while the program still runs: the text of a large one takes a while.
@@ -307,9 +330,9 @@ proc moveGlobals(c: Child; p: Patch) =
     for (src, dest, size) in m.parts:
       writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
-proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, soon: seq[string]] =
+proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, soon: seq[string], stay: seq[(int, int)]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
-  result = (@[], @[], @[], @[])
+  result = (@[], @[], @[], @[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
   moveGlobals c, p
   for i, o in p.old:
@@ -325,7 +348,7 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, s
   for l in p.loops: jumps.add (l.start, l.next)
   redirect c, jumps
   for l in p.loops: s.loops.add l
-  (result.waiting, result.ahead, result.soon) = stillRunning(c, s)
+  (result.waiting, result.ahead, result.soon, result.stay) = stillRunning(c, s)
 
 proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
@@ -495,6 +518,8 @@ proc handle(c: var Child; s: var Session): string =
   for n in r.soon:
     if n notin r.waiting and n notin r.ahead:
       result.add "soon in effect: `" & n & "` goes on in its new version with the next round of its loop\n"
+  for (user, callee) in callsNew(s, r.stay):
+    result.add "note: the old code of `" & user & "` can still call `" & callee & "`, and gets the new version of it\n"
   if asked and not waits:
     result.add "note: the program did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s\n"
   for n in patch.notes: result.add "note: " & n & "\n"

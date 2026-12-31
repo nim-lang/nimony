@@ -192,6 +192,16 @@ the new code gets it.
   change the code before it. Files that an earlier build without it left in `nimcache` are not made
   again, so do the first build with `-f` then. A proc that was inlined
   changes together with the code it was inlined into; `--opt:none` prevents inlining.
+- What a call in progress calls from its old code is the new version, if that has the same
+  signature. The compiler has checked the old caller with the old callee and the new one with
+  the new one, but nobody checks these two together. If the old caller relies on more than the
+  signature it can go wrong: a loop up to `limit(x)` without a bounds check reads past the end
+  when the new `limit` returns more, and a view can dangle when the new callee frees what it
+  points into. `reload` has a note for each proc that code which is `NOT in effect yet` can still
+  call directly and gets in a new version. There is none for what is called by way of another
+  proc or of a proc value, nor for the rest of the round of a loop that is `soon in effect`. To
+  have no such call in progress, call `maybeHotCodeReload` where none of the procs that change
+  together is being executed, in no thread, and use `--at-call`. Or give the new callee another name.
 - A call of a `.passive` proc that is suspended finishes in the version it was
   started in, with the frame of that version, so locals may come and go. That
   includes one that is queued in the thread pool or waits for the I/O ring. A type
