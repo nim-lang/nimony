@@ -201,11 +201,9 @@ func scanSpecial(s: openArray[char]; isNan, negative: var bool): int =
   else:
     result = 0
 
-func clz64(x: uint64): int32 {.intrinsic: "Clz".}
-
 func leadingZeros(x: uint64): int =
-  ## For x != 0 (the portable `Clz` intrinsic is undefined at 0).
-  result = int(clz64(x))
+  ## For x != 0 (the system's `bitClz64` defines the zero case anyway).
+  result = int(bitClz64(x))
 
 # ── Eisel–Lemire ──────────────────────────────────────────────────────────
 
