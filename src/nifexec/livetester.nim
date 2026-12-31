@@ -296,6 +296,7 @@ proc tRecord() =
     for k in all.keys: got.add k & ","
     check got == expected, "held " & why & ": " & got
   held "(ptr A.0.m)", "A.0.m,", "by a pointer"
+  held "(ptr (ptr A.0.m))", "A.0.m,", "by a pointer to a pointer"
   held "(object (fld a.0 0 (ptr A.0.m)) (fld b.0 8 (array (ptr B.0.m) 2)) (fld c.0 24 (aptr C.0.m)))",
        "A.0.m,B.0.m,C.0.m,", "in an object"
   # what a proc takes and returns is not held; what comes after it is
@@ -903,9 +904,9 @@ proc tParts() =
 proc tHolders() =
   # Whatever can lead to a value of a changed type is a reason to refuse: one kind
   # of holder for each type, one changed type at a time.
-  const names = ["A", "B", "C", "D", "F", "G"]
+  const names = ["A", "B", "C", "D", "E", "F", "G"]
   const why = ["global variable `pa.0.", "thread-local variable `tb.0.", "type `Link.0.", "casts a pointer to it",
-               "type `Holder.0.", "a `ref` to it"]
+               "casts a pointer to it", "type `Holder.0.", "a `ref` to it"]
   proc src(v: string; changed: int; node = true): string =
     var types = "type\n"
     for i, name in names:
@@ -915,7 +916,7 @@ proc tHolders() =
     types.add "  Link = object\n    to: nil ptr C\n" &
               "  Holder = object\n    call: proc (x: int): int {.nimcall.}\n    to: nil ptr F\n"
     program("pa = nil\ntb = nil\n" & (if node: "node = nil\n" else: "") &
-            "echo \"" & v & " \", useA(A(xA: 1)) + useB(B(xB: 1)) + useC(C(xC: 1)) + viaCast(room) + " &
+            "echo \"" & v & " \", useA(A(xA: 1)) + useB(B(xB: 1)) + useC(C(xC: 1)) + viaCast(room) + viaCasts(room) + " &
             "useF(F(xF: 1)) + useG(G(xG: 1)), \" \", n",
             """
 proc id(x: int): int {.nimcall, noinline.} = x
@@ -934,12 +935,16 @@ proc useG(a: G): int {.noinline.} = a.xG
 proc viaCast(a: var array[4, int]): int {.noinline.} =
   let p = cast[ptr D](addr a)
   result = p.xD
+proc viaCasts(a: var array[4, int]): int {.noinline.} =
+  var p = addr a
+  let q = cast[ptr ptr E](addr p)
+  result = q[].xE
 """ & (if node: "var node: nil ref G = nil\n" else: ""), types)
   let x = start("holders", src("v1", -1))
   for i in 0 ..< names.len:
-    x.expect(src("v2", i), 3, "v1 6 ", "refused: type `" & names[i] & ".0.", why[i])
+    x.expect(src("v2", i), 3, "v1 7 ", "refused: type `" & names[i] & ".0.", why[i])
   # the last `ref` goes out of use together with the change
-  x.expect(src("v3", 5, node = false), 3, "v1 6 ", "refused: type `")
+  x.expect(src("v3", 6, node = false), 3, "v1 7 ", "refused: type `")
   x.stop
 
 const

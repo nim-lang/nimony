@@ -54,14 +54,16 @@ type
     data*: seq[byte]
 
 proc collectCasts(n: Cursor; casts: var OrderedTable[string, bool]) =
-  ## The `T` of every `cast[ptr T]`.
+  ## The types that every `cast` makes pointers to: the `T` of `cast[ptr T]` and of
+  ## `cast[ptr ptr T]`.
   if n.kind != TagLit: return
   let isCast = n.isNode("cast")
   var k = n
   k.into:
-    if isCast and k.hasMore and (k.isNode("ptr") or k.isNode("aptr")):
-      var t = k.childCursor
-      if t.kind == Symbol: casts[liveName(symName(t))] = true
+    if isCast and k.hasMore:
+      var found = initOrderedTable[string, bool]()
+      pointees k, found
+      for name in found.keys: casts[liveName(name)] = true
     while k.hasMore:
       collectCasts k, casts
       skip k
