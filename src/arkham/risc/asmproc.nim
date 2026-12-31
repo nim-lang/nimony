@@ -767,7 +767,8 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
   # nothing else, so a row asking for 64 there is refused by nifasm's width check
   # rather than encoded as something narrower.
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
-  if tgt.op in {ClzPinnedOp, ClzOp, RbitOp, CtzOp, RevOp, BswapOp} and
+  if tgt.op in {ClzPinnedOp, ClzOp, RbitOp, CtzOp, CtzPinnedOp, CpopOp,
+                RevOp, BswapOp} and
      BitScanOps notin g.md.caps:
     # Refused BY NAME rather than lowered. There is a software sequence for each
     # of these, but this is `{.assembler.}` — the mode whose whole contract is
@@ -779,12 +780,16 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
               "a sequence; use it outside an `{.assembler.}` proc", g.asmInfo
   case tgt.op
   of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and bits == 64:
-      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
-                "`when`", g.asmInfo
+    if g.md.arch in {Rv32, ThumbM} and bits == 64:
+      lengError c, "`clz` on " & g.md.targetName &
+                " is 32-bit only; guard the call with a `when`", g.asmInfo
     g.ab.tree ClzA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
+  of CtzPinnedOp:
+    g.ab.tree CtzRv: (g.emReg dst; g.emReg src)
+  of CpopOp:
+    g.ab.tree CpopRv: (g.emReg dst; g.emReg src)
   of CtzOp:
     # Two instructions for one row, and the one place this mode emits more than
     # one: Arm has no count-trailing-zeros, `rbit` + `clz` IS it, and both write
@@ -793,10 +798,10 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     g.ab.tree RbitA64: (g.emReg dst; g.emReg src; g.ab.intLit bits)
     g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit bits)
   of RevOp, BswapOp:
-    if g.md.arch == Rv32:
+    if g.md.arch in {Rv32, ThumbM}:
       if bits == 64:
-        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
-                  "`when`", g.asmInfo
+        lengError c, "`rev` on " & g.md.targetName &
+                  " is 32-bit only; guard the call with a `when`", g.asmInfo
       g.ab.tree RevRv: (g.emReg dst; g.emReg src; g.ab.intLit 32)
       if tgt.argBits == 16:
         g.binImm(LsrA64, dst, 16)

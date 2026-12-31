@@ -5269,9 +5269,9 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
   of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and bits == 64:
-      lengError c, "`clz` on RV32 is 32-bit only; guard the call with a " &
-                "`when`", lengInfo(c)
+    if g.md.arch in {Rv32, ThumbM} and bits == 64:
+      lengError c, "`clz` on " & g.md.targetName &
+                " is 32-bit only; guard the call with a `when`", lengInfo(c)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
     if g.md.arch == Rv32 and ceZbb in g.md.extensions:
@@ -5289,15 +5289,20 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
+  of CtzPinnedOp:
+    g.ab.tree CtzRv: (g.emReg res.r; g.emReg src)
+  of CpopOp:
+    g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
   of CtzOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg res.r; g.ab.intLit bits)
   of RevOp, BswapOp:
-    if g.md.arch == Rv32:
-      # Pinned `rev` only (`Bswap` doesn't claim RV32); guard refused it sans Zbb.
+    if g.md.arch in {Rv32, ThumbM}:
+      # Pinned `rev` only (`Bswap` doesn't claim these targets); the `exts`
+      # guard refused it on Rv32 without Zbb.
       if bits == 64:
-        lengError c, "`rev` on RV32 is 32-bit only; guard the call with a " &
-                  "`when`", lengInfo(c)
+        lengError c, "`rev` on " & g.md.targetName &
+                  " is 32-bit only; guard the call with a `when`", lengInfo(c)
       g.ab.tree RevRv: (g.emReg res.r; g.emReg src; g.ab.intLit 32)
     else:
       g.ab.tree RevA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)

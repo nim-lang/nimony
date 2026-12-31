@@ -52,6 +52,9 @@ type
     ClzPinnedOp
     RbitOp
     RevOp
+    CtzPinnedOp                  ## Zbb `ctz`: the one count-trailing-zeros
+                                 ## spelling that is a single instruction.
+    CpopOp                       ## Zbb `cpop`: population count, one instruction.
     # ── flags. Two shapes: an instruction that defines flags and returns
     #    nothing, and a zero-operand `bool` that reads one. There is no flag
     #    type and no flag variable — see `doc/intrinsics.md` §6.
@@ -525,6 +528,7 @@ const
   IntrinsicNames*: array[IntrinsicOp, string] = [
     "", "Ctz", "Clz", "Popcount", "Bswap",
     "bsf", "bsr", "popcnt", "bswap", "rol", "ror", "clz", "rbit", "rev",
+    "ctz", "cpop",
     "cmp", "test",
     # nifasm's own condition tags, verbatim — `of` and `no` included. They were
     # once `ovf`/`novf` because the pragma argument was an identifier, and a Nim keyword
@@ -757,17 +761,23 @@ const
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
-    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; RV32's
-    # `clz`/`rev` gate on Zbb; `rbit` stays A64-only.
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`; Rv32's bit
+    # scans gate on Zbb, ThumbM has `clz`/`rbit`/`rev` in hardware.
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, ThumbM}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32, ThumbM}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {Rv32}, exts: {ceZbb}, arity: 1,
+                 params: Un, roles: AllIn, ret: ptAnyIntW,
+                 widths: {32'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── flags ──────────────────────────────────────────────────────────────
     # `cmp`/`test` compute nothing and return nothing: their whole output is in
