@@ -3,6 +3,7 @@ import std/[os, osproc, streams, strutils]
 # `declared(intrinsics.FldrqOp)` alone, to stage the vector fixtures (see
 # `arkhamStagedVec`) in lock-step with the risc backend's staged AdvSIMD block.
 from "../../src/lib/intrinsics" import nil
+from "../../src/lib/platform" import nil
 # The AArch64 encoders, for the byte-level checks below. Importing the module is
 # what lets a test assert an ENCODING rather than a program's output — the only
 # way to check a sequence whose whole point is that running it changes nothing.
@@ -18,15 +19,15 @@ const
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
 const
-  popcountA64 = intrinsics.tgA64 in
+  popcountA64 = platform.A64 in
                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
     ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
     ## on this checkout's emitter having the code: nativenif's CI checks out the
     ## default branch of nimony, so a target row that has not merged yet must keep
     ## the fixture out of the run instead of turning the whole pass red.
-  popcountThumbM = intrinsics.tgThumbM in
+  popcountThumbM = platform.ThumbM in
                    intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-  popcountRv32 = intrinsics.tgRv32 in
+  popcountRv32 = platform.Rv32 in
                  intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
 
 proc runProgram(exe: string; args: openArray[string] = [];
@@ -1082,11 +1083,7 @@ const arkhamStressKnown: seq[string] = @[
 
 const arkhamStressA64Known: seq[string] = @[
   # Both a64 passes take this list — the qemu `linux_arm64` one and the native
-  # macOS one — because they drive the same emitters. The first is a SILENT
-  # MISCOMPILE: fewer registers may cost performance or hit a documented
-  # out-of-registers assert, but can never legitimately change what a program
-  # computes, so a wrong answer here is a codegen bug by construction.
-  "spill_produce_float",    # float produce-into-spill reads a clobbered register
+  # macOS one — because they drive the same emitters.
   # (`a64_vec_instr` lived here — six 128-bit vector locals live at once
   # overran the stress-starved SIMD pool into the designed loud
   # out-of-registers error. The planner's early-free now covers `InFReg`
@@ -1937,7 +1934,7 @@ const rv32Rejections: seq[(string, string)] = @[
 
   # A volatile access wider than one machine access. Identical reasoning and
   # identical wording to Cortex-M's: the rule is the ROW's, not the target's, and
-  # this is the fixture that proves RV32 now reaches it at all — until `tgRv32`
+  # this is the fixture that proves RV32 now reaches it at all — until `Rv32`
   # existed for a row to claim, the refusal came from "no RV32 lowering" three
   # steps earlier and said nothing about widths.
   ("err_volatile_wide", "must be ONE machine access"),

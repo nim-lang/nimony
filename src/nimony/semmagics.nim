@@ -195,8 +195,8 @@ proc semCompiles*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     let oldTemplateInstCounter = c.templateInstCounter
     let oldExpanded = c.expanded.len
     let oldIncludeStackLen = c.includeStack.len
-    let oldDebugAllowErrors = c.debugAllowErrors
-    c.debugAllowErrors = true
+    let oldDebugAllowErrors = DebugAllowErrors in c.flags
+    c.flags.incl DebugAllowErrors
 
     c.openScope()
     var arg = Item(n: it.n, typ: c.types.autoType)
@@ -215,7 +215,7 @@ proc semCompiles*(c: var SemContext; dest: var TokenBuf; it: var Item) =
     c.inWhen = oldInWhen
     c.templateInstCounter = oldTemplateInstCounter
     c.expanded.shrink(oldExpanded)
-    c.debugAllowErrors = oldDebugAllowErrors
+    if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
 
     skip it.n
 
@@ -485,7 +485,7 @@ proc semIsMainModule*(c: var SemContext; dest: var TokenBuf; it: var Item) =
   let info = it.n.info
   skip it.n
   let isMainModule = IsMain in c.moduleFlags
-  c.queriedIsMain = true
+  c.flags.incl QueriedIsMain
   let beforeExpr = dest.len
   dest.addParLe(if isMainModule: TrueX else: FalseX, info)
   dest.addParRi()

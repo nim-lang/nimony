@@ -127,13 +127,18 @@ type
 
   ForwardDecl* = object
     ## A routine declared without a body, waiting for its implementation.
-    sym*: SymId
     kind*: SymKind ## only an implementation of the same kind matches it
     info*: NifLineInfo
     scope*: Scope ## where it is declared; only an implementation in the
       ## same scope matches it
     signature*: TokenBuf ## generic params, params and return type as written
       ## in the source, before sem: forward decls are matched by tokens
+    implemented*: bool
+      ## Its implementation, which declares the same symbol, has been seen. The
+      ## forward decl's tokens are already in `dest` by then, so
+      ## `semmain.pruneMatchedForwardDecls` strips them before the module is
+      ## lowered and they do not leak into the export index. See
+      ## tests/nimony/lookups/tforward_decl_export.nim.
 
   ImportedModule* = object
     path*: string
@@ -209,6 +214,22 @@ type
     methods*: seq[MethodIndexEntry]
 
   Classes* = OrderedTable[SymId, ClassEntry]
+
+  SemContextFlag* = enum
+    CanSelfExec
+    DebugAllowErrors ## `-d:debugBuildErr` only: the errors built now are expected
+    QueriedIsMain
+      ## Semchecking this module consulted `isMainModule`. Its sem
+      ## output then depends on `--isMain`, which is not a file nifmake can
+      ## track, so `semmain.writeNewDepsFile` records the role and `deps.nim`
+      ## re-sems the module when the next build wants the other one
+      ## (nim-lang/nimony#2830).
+    HasStartupCode
+      ## The module has code for its init proc to run, besides calls
+      ## of other init procs (`semmain.initProcSections`). Set where sem
+      ## produces it: an executable toplevel statement (`semStmt`), a global
+      ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
+      ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
 
   SemContext* = object
     #dest*: TokenBuf
@@ -292,6 +313,7 @@ type
       ## and for `{.untyped.}` generics (whose bodies are published unresolved
       ## and only resolve at the instantiation site). See issue #1988.
     moduleFlags*: set[ModuleFlag]
+    flags*: set[SemContextFlag]
     features*: set[Feature]
     processedModules*: Table[string, SymId] # suffix to sym
     usedTypevars*: int
@@ -299,7 +321,6 @@ type
       ## types declared in the body of a generic routine: like a typevar, each
       ## one stands for a different type in every instance
     phase*: SemPhase
-    canSelfExec*: bool
     inWhen*: int
     inUncheckedAccess*: int
     templateInstCounter*: int
@@ -326,7 +347,6 @@ type
     toBundle*: TokenBuf ## `.bundle` custom-linker entries (link-step override)
     toLink*: seq[string] ## absolute paths of the `.link`ed objects/libraries
     unoverloadableMagics*: HashSet[StrId]
-    debugAllowErrors*: bool
     pending*: TokenBuf
     pendingTypePlugins*: Table[SymId, PluginObj]
     pendingModulePlugins*: seq[PluginObj]
@@ -371,12 +391,6 @@ type
       ## into extra inputs of the *next* build's nimsem node — the depfile
       ## pattern, so the first build runs regardless and every later one is
       ## exact (nim-lang/nimony#1378). Filled through `recordFileDep`.
-    queriedIsMain*: bool
-      ## Whether semchecking this module consulted `isMainModule`. Its sem
-      ## output then depends on `--isMain`, which is not a file nifmake can
-      ## track, so `semmain.writeNewDepsFile` records the role and `deps.nim`
-      ## re-sems the module when the next build wants the other one
-      ## (nim-lang/nimony#2830).
     importSnippets*: TokenBuf ## NIF snippets for import statements (with absolute paths), for use by exprexec
     genericInnerProcs*: HashSet[SymId] # these are special in that they must be instantiated in specific places
     expanded*: TokenBuf
@@ -386,23 +400,11 @@ type
       ## (at `inlinedAliasDepth`): the type class a parameter type names, for
       ## `implicitGenerics` to bind once.
     inlinedAliasDepth*: int
-    forwardDecls*: seq[ForwardDecl] ## forward declaration candidates, in source order
-    forwardDeclsByName*: Table[StrId, seq[int]] ## indexes into `forwardDecls`
+    forwardDecls*: OrderedTable[SymId, ForwardDecl] ## forward declaration candidates, in source order
+    forwardDeclsByName*: Table[StrId, seq[SymId]] ## keys of `forwardDecls`
     compiledMacros*: Table[SymId, string] # mapping macro SymId to compiled plugin path
-    matchedForwardDecls*: HashSet[SymId] ## Forward decls whose matching
-      ## implementation has been seen. The proc-decl tokens are still in
-      ## `dest` (because we've already moved past them when the match
-      ## happens), so `writeOutput` strips them before serialising the
-      ## module so they do not leak into the export index. See
-      ## tests/nimony/lookups/tforward_decl_export.nim.
-    hasStartupCode*: bool
-      ## Whether the module has code for its init proc to run, besides calls
-      ## of other init procs (`semmain.initProcSections`). Set where sem
-      ## produces it: an executable toplevel statement (`semStmt`), a global
-      ## that needs code to start out (`semLocal`), a `dynlib` import. Errs on
-      ## the side of yes: a wrong no is a `bug` in hexer (`lengcgen.expand`).
     valuelessGlobals*: seq[SymId]
-      ## The globals declared without a value, collected while `hasStartupCode`
+      ## The globals declared without a value, collected while `HasStartupCode`
       ## is unset. One of them is startup code if its type gets a `=wasMoved`
       ## call. `semmain.initProcSections` asks that when the module is checked
       ## and not `semLocal` at the declaration: a hook can be registered after
@@ -437,6 +439,9 @@ type
       ## it as OkExistingFresh) so the body phase does not redeclare it and the
       ## symbol keeps the same name as if it had never been resolved early.
       ## Persists phase 2 → phase 3; cleared per module at phase-2 start.
+
+proc isImplementedForwardDecl*(c: var SemContext; sym: SymId): bool =
+  c.forwardDecls.hasKey(sym) and c.forwardDecls.getOrQuit(sym).implemented
 
 proc hooksOf*(c: SemContext; typ: SymId): HooksPerType =
   ## The hooks of `typ` as sem knows them. The hooks of this module (and of

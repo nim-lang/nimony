@@ -25,6 +25,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     stress, context, diag, typeutil, constdata,
                     mirrors, temps, exprpred, abi, divmagic]
 import "../core/typenav"
+import platform
 export typenav   # SymCat / SymInfo / getType / exprSlot; re-exported so the
                  # backends' `g.lookupSym(...).cat` keeps resolving
 import "../core/regbind"
@@ -5602,7 +5603,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       while fc.hasMore: (argCurs.add fc; skip fc)
   let tgt = instrTargetOf(g.prog, fsym)
   let row = IntrinsicRows[tgt.op]
-  if tgX64 notin row.targets:
+  if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering — " &
               "guard the call with a `when`"
   when declared(VecOps):

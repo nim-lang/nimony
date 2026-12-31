@@ -15,6 +15,7 @@
 
 import std / [tables, sets]
 import nifcore, nifcdecl
+import intrinsics, platform
 import "../core" / [abi, asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, asmcommon, 
                     mirrors, regbind, exprpred, typeutil, typenav]
@@ -685,7 +686,7 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     while fc.hasMore: (argCurs.add asmAtom(fc); skip fc)
   let tgt = instrTargetOf(g.prog, fsym)
   let row = IntrinsicRows[tgt.op]
-  if tgX64 notin row.targets:
+  if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering; an " &
               "`.assembler` proc has no fallback path", g.asmInfo
   g.asmApplyFlags(tgt.op, c)          # value rows clobber flags too (`rol`, `bsf`)
@@ -845,7 +846,7 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     elif op != NoIntrinsicOp and IntrinsicRows[op].isFlagWrite:
       g.asmFlagInstr(c, op)
     elif op != NoIntrinsicOp and IntrinsicRows[op].isNullaryVoid:
-      if tgX64 notin IntrinsicRows[op].targets:
+      if X64 notin IntrinsicRows[op].targets:
         lengError c, "`" & IntrinsicNames[op] & "` has no x86-64 lowering; an " &
                   "`.assembler` proc has no fallback path", g.asmInfo
       g.emitNullaryIntrinsicX64(op)

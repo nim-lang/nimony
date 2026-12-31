@@ -282,7 +282,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
       shrink dest, argBegin
       dest.addParLe(HcallX, info)
       dest.addSymUse(convMatch.fn.sym, info)
-      if convMatch.genericConverter:
+      if GenericConverter in convMatch.flags:
         buildTypeArgs(convMatch)
         if convMatch.err:
           # adding type args errored
@@ -300,7 +300,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
           dest.addParRi()
       dest.add convMatch.args
       dest.addParRi()
-      if convMatch.refineArgType:
+      if RefineArgType in convMatch.flags:
         # an empty literal: semcheck the call to instantiate the converter and
         # `@`, as `addArgsInstConverters` does
         var callBuf = createTokenBuf(16)
@@ -322,7 +322,7 @@ proc commonType*(c: var SemContext; dest: var TokenBuf; it: var Item; argBegin: 
     endRead arg.n
     expectUnique dest
     shrink dest, argBegin
-    if m.refineArgType and cursorAt(m.args, 0).exprKind in CallKinds:
+    if RefineArgType in m.flags and cursorAt(m.args, 0).exprKind in CallKinds:
       # empty seq call, semcheck
       var call = Item(n: beginRead(m.args), typ: c.types.autoType)
       semCall c, dest, call, {}
@@ -746,10 +746,10 @@ proc semStmt*(c: var SemContext; dest: var TokenBuf; n: var Cursor; isNewScope: 
   var it = Item(n: n, typ: expected)
   let exPos = dest.len
   semExpr c, dest, it
-  if c.phase == SemcheckBodies and not c.hasStartupCode and
+  if c.phase == SemcheckBodies and HasStartupCode notin c.flags and
       c.currentScope.kind == ToplevelScope and dest.len > exPos and
       readonlyCursorAt(dest, exPos).stmtKind notin StartupFreeKinds:
-    c.hasStartupCode = true
+    c.flags.incl HasStartupCode
   if it.typ.kind != Symbol and
       classifyType(c, it.typ) in {NoType, VoidT, AutoT, UntypedT}:
     discard "ok"
@@ -939,7 +939,7 @@ proc semBaseobj(c: var SemContext; dest: var TokenBuf; it: var Item) =
       # conversion) fails the implicit direction above when re-semmed;
       # try the flipped direction like `semConvArg` does:
       var m2 = createMatch(addr c)
-      m2.flipped = true
+      m2.flags.incl FlippedMatch
       var matchArg = arg
       matchArg.typ = destType
       typematch m2, skipModifier(arg.typ), matchArg
@@ -1053,7 +1053,7 @@ proc semConvArg(c: var SemContext; dest: var TokenBuf; destType: Cursor; arg: It
     else:
       # also try the other direction:
       var m = createMatch(addr c)
-      m.flipped = true
+      m.flags.incl FlippedMatch
       matchArg.typ = destType
       typematch m, srcType, matchArg
       if not m.err:
@@ -1809,7 +1809,7 @@ proc maybeInlineMagic(c: var SemContext; dest: var TokenBuf; res: LoadResult): b
         endRead atom
         var tag = n.cursorTagId
         if cast[TagEnum](tag) == IsmainmoduleTagId:
-          c.queriedIsMain = true
+          c.flags.incl QueriedIsMain
           if IsMain in c.moduleFlags:
             tag = TagId(TrueTagId)
           else:
@@ -2769,10 +2769,10 @@ proc errorCodeValueName(c: var SemContext; orig: Cursor): string =
     swap c.phase, phase
     var scratch = createTokenBuf(8)
     var it = Item(n: orig, typ: c.types.autoType)
-    let oldDebugAllowErrors = c.debugAllowErrors
-    c.debugAllowErrors = true
+    let oldDebugAllowErrors = DebugAllowErrors in c.flags
+    c.flags.incl DebugAllowErrors
     semExpr c, scratch, it
-    c.debugAllowErrors = oldDebugAllowErrors
+    if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
     swap c.phase, phase
     if it.typ.isSymbol and it.typ.symId == pool.symId(ErrorCodeName):
       let e = cursorAt(scratch, 0)

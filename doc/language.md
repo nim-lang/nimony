@@ -2646,6 +2646,17 @@ heap, so such a signature is a static error, whatever the body returns:
   proc first(a: array[1, int]): var int = ... # Error
   ```
 
+The [`establishesBorrow` pragma](#establishesborrow-pragma) lifts this
+restriction: it states that the result does lie in the argument:
+
+  ```nim
+  proc first(a: array[1, int]): var int {.establishesBorrow.} = a[0] # ok
+
+  var x = [1]
+  first(x) = 5
+  assert x[0] == 5
+  ```
+
 A first parameter of a view type is the exception: it stays the classical
 pass-by-object-size that is used for all value parameters (by value or by
 reference depending on the object's size). The existing view-result
@@ -2845,6 +2856,13 @@ information across the call boundary:
   converter toOpenArray*[T](s: seq[T]): openArray[T] {.inline, establishesBorrow.} =
     openArray[T](a: rawData(s), len: s.len)
   ```
+
+It is also what allows a `var T` result for a first parameter that is a plain
+value, such as an array of `int` (see [Var return type](#var-return-type)). The
+body is still checked: the result has to be derived from the first parameter.
+The compiler does not check that an argument converted to the parameter's type,
+such as a `range[0..5]` passed as an `int`, keeps to its own range when it is
+written through the result.
 
 Overloads that build a view out of something with no owner do not carry it —
 borrowing from a raw pointer would be meaningless:
