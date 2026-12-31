@@ -375,40 +375,6 @@ proc emitAtomicInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
     if a.kind == InReg and a.isTemp and not (res.kind == InReg and a.r == res.r):
       g.unbindTemp(a.r)
 
-proc genAggrCopy*(g: var CodeGen; dstVar, srcVar: SymId; typeSym: SymId; tmp: Reg) =
-  ## Whole-aggregate copy `dstVar ← srcVar`, one FIELD at a time through the allocator-
-  ## provided scratch GPR `tmp` (typed per field, so a pointer field keeps `(ptr T)`).
-  ## Both operands address by name via emAggrFieldMem (a stack `(s)` slot's dot form,
-  ## or a by-ref param's pointer). A per-field copy (vs. per-8-byte-word) moves every
-  ## field at its own type, so a struct with two fields PACKED into one eightbyte
-  ## (e.g. `{int32; int32}`) copies BOTH — a word-by-word copy carried only the field
-  ## at the eightbyte boundary and dropped the rest. (The register-ABI marshalling
-  ## `transferAggrWords` must stay word-granular and handles packing via raw u64
-  ## words; a memory→memory copy has no such constraint, so per-field is simplest.)
-  var srcR = NoReg
-  var dstR = NoReg
-  let srcHome = g.plan.homeOfSym(srcVar)
-  let dstHome = g.plan.homeOfSym(dstVar)
-  if srcHome.kind == StackPtr:
-    srcR = g.pickStagingSealed("a spilled by-ref copy src", AddrSlot)
-    g.ab.tree MovX64: (g.emReg srcR; g.emStackMem(srcHome.ptrName))
-  if dstHome.kind == StackPtr:
-    dstR = g.pickStagingSealed("a spilled by-ref copy dst", AddrSlot, avoid = srcR)
-    g.ab.tree MovX64: (g.emReg dstR; g.emStackMem(dstHome.ptrName))
-  for f in aggrLayout(g.prog, typeSym):
-    g.bindTemp(tmp, g.fieldSlotByName(typeSym, f.name))
-    g.ab.tree MovX64:
-      g.emReg tmp
-      if srcR != NoReg: g.emPtrFieldMem(srcR, srcHome.pointeeType, f.name)
-      else: g.emAggrFieldMem(srcVar, f.name)
-    g.ab.tree MovX64:
-      if dstR != NoReg: g.emPtrFieldMem(dstR, dstHome.pointeeType, f.name)
-      else: g.emAggrFieldMem(dstVar, f.name)
-      g.emReg tmp
-    g.unbindTemp(tmp)
-  if srcR != NoReg: g.giveBack srcR
-  if dstR != NoReg: g.giveBack dstR
-
 proc aggrSrcEnd*(g: var CodeGen; name: SymId; staged: var Reg): AggrEnd =
   ## The copy-source form of the aggregate `name`, and how many registers it costs:
   ##   * an rsp-relative `(s)` slot — an allocator-homed `NamedStack` local OR an emitter-

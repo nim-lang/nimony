@@ -1680,35 +1680,6 @@ proc genAggrInPlace*(g: var CodeGen; c: Cursor; p: Reg) =
   else:
     raiseAssert "arkham " & g.md.targetName & ": in-place aggregate build of " & $x.exprKind
 
-proc genBaseobj*(g: var CodeGen; c: Cursor; dst: Location) =
-  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). The base
-  ## sub-object is laid out FIRST (offset 0), so the base view is the value's prefix: build
-  ## the (derived) `value` into a synthetic temp, then copy the BaseType fields into the
-  ## aggregate destination `dst`. Mirror of the x64 path (a64 copies field-by-field).
-  assert dst.kind == NamedStack, "arkham a64n: baseobj into " & $dst.kind
-  var cc = c
-  cc.into:
-    let baseTy = cc; skip cc                              # base type (a Symbol)
-    skip cc                                               # depth — ignored
-    let valC = cc
-    let pos = g.posOf(valC)
-    let derivedTy = g.getType(valC)
-    let dtmp = g.lengSym(synth("botmp") & $pos & ".0")
-    g.emTypedStackVar(dtmp, derivedTy)
-    g.varType[dtmp] = derivedTy.symId
-    g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived
-    # The base view is the derived value's PREFIX (base fields first, offset 0), so a
-    # flat copy of `sizeof(BaseType)` bytes is exact — and unlike a per-field copy it
-    # stays correct when a base field is itself an aggregate.
-    g.withBridges(bdTwoInRegs, "a `baseobj` prefix copy"):
-      let dptr = g.takeBridge()
-      g.ab.tree LeaA64: (g.emReg dptr; g.ab.sym dst.name)
-      let tmp = g.takeBridge(avoid = dptr)
-      g.flatCopyToPtr(dtmp, aggrByteSize(g.prog, baseTy.symId), dptr, tmp)
-      g.dropBridge tmp
-      g.dropBridge dptr
-    while cc.hasMore: skip cc
-
 proc aggrAddrLoc*(g: var CodeGen; loc: Location; dest: Reg) =
   ## Address of an aggregate DESTINATION location into the (bound) `dest` — the dst twin
   ## of `aggrAddrInto`.
@@ -1838,6 +1809,28 @@ proc genAggrCopyStore*(g: var CodeGen; rhs: Cursor; dst: Location; size: int;
   g.unbindTemp(a1); g.unbindTemp(a0)
   g.freeVal(h1); g.freeVal(h0)
 
+proc genBaseobj(g: var CodeGen; c: Cursor; dst: Location; size: int) =
+  ## `(baseobj BaseType depth value)` — an object→base up-conversion (slicing). The base
+  ## sub-object is laid out FIRST (offset 0), so the base view is the value's prefix: build
+  ## the (derived) `value` into a synthetic temp, then copy the `size` bytes of BaseType
+  ## into `dst`. Mirror of the x64 path.
+  var valC = sub(c)
+  skip valC                                             # the base type
+  skip valC                                             # depth
+  if isAggrCopySrc(valC) and
+     (valC.kind != Symbol or g.plan.homeOfSym(valC.symId).kind != InRegPair):
+    # Already in memory: copy its prefix from there (it may be too big for a slot).
+    # The source is `c`, not `valC`: a register-pair `dst` takes its word count from
+    # the source's type. A register-pair source has no address, so it needs the temp.
+    g.genAggrCopyStore(c, dst, size)
+    return
+  let dtmp = g.lengSym(synth("botmp") & $g.posOf(valC) & ".0")
+  let derivedTy = g.getType(valC)
+  g.emTypedStackVar(dtmp, derivedTy)
+  g.varType[dtmp] = derivedTy.symId
+  g.genStore(valC, namedStackLoc(dtmp, g.exprSlot(valC)))   # build derived
+  g.genAggrCopyStore(c, dst, size, srcSlot = dtmp)
+
 proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   ## The general destination-passing store: emit `rhs` so its value lands at `dst`. An
   ## aggregate COPY goes through the ONE `genAggrCopyStore`; constructors/calls/baseobj
@@ -1862,6 +1855,9 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
   let (dstAggr, aggrSize) = g.dstAggrInfo(dst)
   if dstAggr and isAggrCopySrc(rhs):                         # the ONE whole-aggregate copy path
     g.genAggrCopyStore(rhs, dst, aggrSize)
+    return
+  if dstAggr and rhs.kind == TagLit and rhs.exprKind == BaseobjC:
+    g.genBaseobj(rhs, dst, aggrSize)                     # object→base slice
     return
   if dstAggr and rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC} and
      constrReadsDst(rhs, dst, ordered = constrIsOrdered(g.prog, rhs)):
@@ -1905,8 +1901,6 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         var d = dontCare
         g.emitCall(rhs, d)                               # ≤16B result in x0:x1
         g.regsToStruct(dstVar, tn, 0)
-    elif rhs.kind == TagLit and rhs.exprKind == BaseobjC:
-      g.genBaseobj(rhs, dst)                               # object→base slice
     else: raiseAssert "arkham a64n: aggregate store rhs " & $rhs.exprKind
   elif dst.kind in {Glob, Tvar} and dst.typ.kind == AMem:
     # Aggregate store into a GLOBAL or a THREADVAR: address it into a pointer scratch
