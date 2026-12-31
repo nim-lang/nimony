@@ -7,6 +7,7 @@ import std/syncio
 type
   Row = array[8, array[3, array[2, uint16]]]
   Rows = ptr UncheckedArray[Row]
+  Table = array[4, array[2, array[3, array[2, uint16]]]]
   Ints = ptr UncheckedArray[int]
 
 # The left operand was overwritten: the wrong element.
@@ -31,6 +32,15 @@ proc put(a, b, c, d, e: int; m: ptr UncheckedArray[int]; f, n, h: int; dst: Rows
   for j in 0 ..< 2:
     dst[k and 3][m[k and 7] and 7][0] = [uint16(n div h), uint16(b)]
   result = k
+
+# The left operand `m[..]` is read into the register that its own index was put in;
+# releasing the index took the name off the result.
+proc pair(c: int; m: Ints; t, y, w, x, i, u: int; d: ptr UncheckedArray[Table]; s, e, n: int): int {.noinline.} =
+  var k = 1
+  for j in 0 ..< 6:
+    d[j and 3][c and 3][m[s and 7] and 1][m[u and 7] and 2] = [uint16((s div n) and 1023), uint16((m[t and 7] mod n) and 1023)]
+    k = (k * 5 + j) and 63
+  result = k + w + e + x + n
 
 var width = 5
 
@@ -79,6 +89,11 @@ proc main =
   var m = [3, 5]
   echo put(1, 45, 3, 4, 5, cast[ptr UncheckedArray[int]](addr m[0]), 6, 35, 7, cast[Rows](addr rows[0]), 8)
   echo rows[1][5][0][0], " ", rows[1][5][0][1]
+
+  var tables = default(array[4, Table])
+  var idx = [3, 14, 15, 9, 26, 5, 35, 8]
+  echo pair(15, cast[Ints](addr idx[0]), 53, 21, 56, 59, 39, 56, cast[ptr UncheckedArray[Table]](addr tables[0]), 15, 9, 44)
+  for i in 0 ..< 4: echo tables[i][3][0][2][0], " ", tables[i][3][0][2][1]
 
   var img = default(array[64, int])
   for i in 0 ..< 64: img[i] = i

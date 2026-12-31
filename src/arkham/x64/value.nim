@@ -1787,7 +1787,8 @@ proc genAconstr*(g: var CodeGen; c: Cursor; dst: Location) =
 
 proc genAggrInPlace*(g: var CodeGen; c: Cursor; p: Reg) =
   ## Build the constructor `c`, an `oconstr` or `aconstr`, straight into the
-  ## aggregate at `[p]`; `p` holds that address again afterwards. A `conv`/`cast` of one is byte-transparent.
+  ## aggregate at `[p]`; `p` holds that address again afterwards. A `conv`/`cast` of one
+  ## is byte-transparent.
   var x = c
   while x.kind == TagLit and x.exprKind in {ConvC, CastC}:
     x = sub(x)
