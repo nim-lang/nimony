@@ -39,9 +39,11 @@ proc hog() {.passive.} =
   ## Takes the lock again right after each release and never parks by itself.
   while atomicLoad(got) == 0:
     withLock L: cpuRelax()
+  atomicInc(done)
 
 proc patient() {.passive.} =
   withLock L: atomicInc(got)
+  atomicInc(done)
 
 proc main() =
   initPool(4)
@@ -60,7 +62,8 @@ proc main() =
   submit(delay(patient()))
   submit(delay(hog()))
   release L
-  while atomicLoad(got) == 0: cpuRelax()
+  # Both count after their last `release`, so nobody holds the lock below.
+  while atomicLoad(done) < Tasks + 2: cpuRelax()
   echo "waiter got the lock"
   echo "tryAcquire free ", tryAcquire(L)
   echo "tryAcquire held ", tryAcquire(L)
