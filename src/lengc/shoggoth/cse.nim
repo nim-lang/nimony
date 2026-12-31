@@ -686,7 +686,7 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
     c.cache[key] = default(CachedEntry)
   dropProvenMentioning(c, target)
 
-const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
+const ExposedClasses = SymId(0)   ## in a `reps` set: every exposed class (`isExposed`)
 
 func isExternal(c: var Context; s: SymId): bool =
   ## Is `s` a parameter, a global or bound from a call (`Aliasing.foreign`), or
@@ -696,12 +696,18 @@ func isExternal(c: var Context; s: SymId): bool =
   result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
     c.aa.find(s) in c.externalReps
 
+func isExposed(c: var Context; s: SymId): bool {.inline.} =
+  ## External, or in the class of a local whose own address was taken: that
+  ## address may have left through a callee, and a callee or an `instr` handed
+  ## it may have put a pointer of its own there.
+  isExternal(c, s) or c.aa.find(s) in c.storageTaken
+
 func addClass(c: var Context; reps: var HashSet[SymId]; s: SymId) =
   reps.incl c.aa.find(s)
-  if isExternal(c, s): reps.incl ExternalClasses
+  if isExposed(c, s): reps.incl ExposedClasses
 
 func inClasses(c: var Context; s: SymId; reps: HashSet[SymId]): bool =
-  result = c.aa.find(s) in reps or (ExternalClasses in reps and isExternal(c, s))
+  result = c.aa.find(s) in reps or (ExposedClasses in reps and isExposed(c, s))
 
 proc expressionTouchesClass(c: var Context; cur: Cursor;
                             reps: HashSet[SymId]): bool =
@@ -819,12 +825,6 @@ func reachableByPointer(c: var Context; root: SymId): bool =
   if root == SymId(0): return true
   if root notin c.bodyLocals and root notin c.paramSyms: return true
   result = c.aa.find(root) in c.storageTaken
-
-func isExposed(c: var Context; s: SymId): bool {.inline.} =
-  ## External, or in the class of a local whose own address was taken: that
-  ## address may have left through a callee, and a callee or an `instr` handed
-  ## it may have put a pointer of its own there.
-  isExternal(c, s) or c.aa.find(s) in c.storageTaken
 
 func classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type

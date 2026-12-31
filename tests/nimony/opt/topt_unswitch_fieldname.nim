@@ -68,3 +68,22 @@ proc writtenGlobal(n, x, y: int): int {.noinline.} =
     j = j + 1
 
 echo writtenLocal(5, 7, 100), " ", writtenGlobal(5, 7, 100)
+
+# So does a store through a pointer to the temp, and an atomic that writes it.
+proc writtenByStore(n: int; p: ptr int): int {.noinline.} =
+  result = 0
+  for i in 0 ..< n:
+    gb = n * 3
+    p[] = i                         # `p` is `addr gb`
+    if gb * 2 < 5: result += 1
+    else: result += 100
+
+proc writtenByAtomic(n: int): int {.noinline.} =
+  var t = 0
+  result = 0
+  for i in 0 ..< n:
+    t = n * 3
+    atomicStoreN(addr t, i, ATOMIC_RELAXED)
+    if t * 2 < 5: result += 1
+
+echo writtenByStore(5, addr gb), " ", writtenByAtomic(5)
