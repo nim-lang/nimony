@@ -1730,10 +1730,11 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
     # one register up front costs a local home and makes `trySteal` spill the coldest
     # local — one allocator, one set of rules about who gets displaced.
     #
-    # Only for a proc that CALLS: a survivor is by definition a value that must cross
-    # a call, so a leaf proc can never need one, and leaves are where the register
-    # budget is tightest.
-    if an.hasCall:
+    # Only for a proc that CALLS, or on x86-64 one that stores a constructor and
+    # divides or shifts by a variable: that overwrites volatiles just like a call. No
+    # other leaf needs one, and leaves are where the register budget is tightest.
+    if an.hasCall or (an.storesConstr and b.md.arch == X64 and
+                       (an.clobbersDivReg or an.clobbersShiftReg)):
       for r in b.md.intCalleeSaved:
         if r in b.freeCallee and r notin b.plan.sealed: (b.freeCallee.excl r; break)
     allocParams(b, n, an.hasCall)            # advances n past params → return type

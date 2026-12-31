@@ -138,6 +138,8 @@ type
                                 ## fp/lr frame decision is this same question
     callPositions*: seq[int]    ## token positions of every call — the allocator's
                                 ## caller-save cost model counts how many a var crosses
+    storesConstr*: bool         ## a constructor is stored: the address of its destination
+                                ## has to survive the evaluation of every element
     clobbersDivReg*: bool       ## body contains a div/mod → rdx is clobbered, so a
                                 ## leaf param must not be homed there (x86-64 only)
     clobbersBridgeReg*: bool    ## body contains an `(instr …)` row whose lowering claims
@@ -792,6 +794,12 @@ proc analyse(c: var Context; n: var Cursor) =
         inc c.inAsgnTarget
         analyse(c, n)                   # the lvalue
         dec c.inAsgnTarget
+        var rhs = n
+        while rhs.kind == TagLit and rhs.exprKind in {ConvC, CastC}:
+          rhs = sub(rhs)
+          skip rhs                      # the target type
+        if rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC}:
+          c.res.storesConstr = true
         analyse(c, n)                   # the rvalue
     of RetS:
       if c.arg0Name != NoSymId and not c.res.arg0RetConflict:
