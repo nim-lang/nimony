@@ -1,0 +1,3 @@
+tests/nimony/errmsgs/tcursorpragma.nim(2, 18) Error: pragma only allowed on local variables or object fields
+tests/nimony/errmsgs/tcursorpragma.nim(3, 20) Error: pragma only allowed on local variables or object fields
+tests/nimony/errmsgs/tcursorpragma.nim(4, 15) Error: pragma only allowed on local variables or object fields

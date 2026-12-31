@@ -86,6 +86,7 @@
 import std / [tables, sets, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/typeKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import ".." / nifmodules                      # MainModule
 import ".." / typenav                         # getType / registerLocal / scopes
 import patchsets
@@ -140,20 +141,6 @@ func posOf(s: MemScan; n: Cursor): int {.inline.} =
 
 # ---- proc-wide facts -------------------------------------------------------
 
-proc rootLocal(n: Cursor): SymId =
-  ## The symbol whose storage the location `n` lies in, when it is a variable
-  ## itself rather than memory behind a pointer.
-  result = SymId(0)
-  var c = n
-  var done = false
-  while not done:
-    done = true
-    if c.kind == Symbol:
-      result = c.symId
-    elif c.kind == TagLit and c.exprKind in {DotC, AtC, ParC}:
-      c = c.childCursor
-      done = false
-
 proc gather(f: var Facts; buf: TokenBuf; n: Cursor) =
   if n.kind != TagLit: return
   case n.stmtKind
@@ -172,7 +159,7 @@ proc gather(f: var Facts; buf: TokenBuf; n: Cursor) =
         f.inits[decl.name.symId] = cursorToPosition(buf, decl.value)
   else:
     if n.exprKind in {AddrC, HaddrC}:
-      let r = rootLocal(n.childCursor)
+      let r = lvalueRoot(n.childCursor)
       if r != SymId(0): f.addrTaken.incl r
   var it = n
   it.into:
@@ -428,7 +415,7 @@ proc invariantValue(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool =
       # A load. Its address must not move, and the stores must not be able to
       # write what it reads — unless it reads a local's own storage, which no
       # store through a pointer reaches.
-      let r = rootLocal(n)
+      let r = lvalueRoot(n)
       invariantLoc(s, n, iv, stored) and
         ((r != SymId(0) and s.safeLocal(r) and n.exprKind in {DotC, AtC}) or
          not mayClobber(stored, leavesOf(s.m, getType(s.m[], n))))
@@ -520,7 +507,7 @@ proc localArray(s: MemScan; elem: Cursor): SymId =
   ## The local an `(at …)` element lives in, when its address is never taken.
   result = SymId(0)
   if elem.exprKind == AtC:
-    let r = rootLocal(elem.childCursor)
+    let r = lvalueRoot(elem.childCursor)
     if r != SymId(0) and s.safeLocal(r): result = r
 
 proc staticallyDisjoint(s: MemScan; dst, src: Cursor): bool =
@@ -839,7 +826,7 @@ proc baseMayTakeAddr(s: MemScan; base: Cursor): bool =
   ## Taking `&B.f` must not demote a local that could live in registers: the
   ## object has to be memory already — behind a pointer, a global, or a local
   ## whose address is taken anyway.
-  let r = rootLocal(base)
+  let r = lvalueRoot(base)
   result = r == SymId(0) or r notin s.facts.locals or r in s.facts.addrTaken
 
 proc emitMerged(b: var TokenBuf; e: StoreEntry; width: int; value: uint64) =

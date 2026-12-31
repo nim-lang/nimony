@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/tpassive_in_closure_iter_call.nim(6, 9) Error: a `.closure` iterator cannot call a `.passive` routine or loop over a `.passive` iterator

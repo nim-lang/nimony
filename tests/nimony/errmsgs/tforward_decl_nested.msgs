@@ -1,0 +1,7 @@
+tests/nimony/errmsgs/tforward_decl_nested.nim(3, 3) Error: forward declarations are not supported inside a routine
+tests/nimony/errmsgs/tforward_decl_nested.nim(10, 3) Error: forward declarations are not supported inside a routine
+tests/nimony/errmsgs/tforward_decl_nested.nim(12, 16) Error: ambiguous call: 'inner'
+func (x: int64): int64 (declared in tests/nimony/errmsgs/tforward_decl_nested.nim(10, 3))
+func (x: int64): int64 (declared in tests/nimony/errmsgs/tforward_decl_nested.nim(11, 3))
+tests/nimony/errmsgs/tforward_decl_nested.nim(16, 3) Error: forward declarations are not supported inside a routine
+tests/nimony/errmsgs/tforward_decl_nested.nim(23, 3) Error: forward declarations are not supported inside a routine

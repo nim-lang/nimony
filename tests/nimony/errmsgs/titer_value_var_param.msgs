@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/titer_value_var_param.nim(9, 7) Error: an iterator value can outlive the `for` loop that calls it, so its parameter `b: var int64` would alias a location that is already gone. Take it by value, or loop over the iterator directly

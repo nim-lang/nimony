@@ -217,3 +217,37 @@ block getopt_over_a_parser:
   assert kinds == @[cmdLongOption, cmdArgument, cmdShortOption]
   assert keys == @["abc", "arg0", "a"]
   assert vals == @["12", "", ""]
+
+block bare_dash_arguments:
+  block: # standalone "-"
+    var p = initOptParser(@["-"])
+    next(p)
+    assert p.kind == cmdArgument
+    assert p.key == "-"
+    assert p.val == ""
+    next(p)
+    assert p.kind == cmdEnd
+
+  block: # "-" between short and long options
+    var items: seq[(CmdLineKind, string, string)] = @[]
+    for kind, key, val in getopt(@["-a", "-", "--foo=bar"]):
+      items.add (kind, key, val)
+    assert items == @[
+      (cmdShortOption, "a", ""),
+      (cmdArgument, "-", ""),
+      (cmdLongOption, "foo", "bar")
+    ]
+
+  block: # multiple "-" arguments and "-" as an option value
+    var items: seq[(CmdLineKind, string, string)] = @[]
+    for kind, key, val in getopt(@["-", "-xy", "-", "-o:", "-", "--out=", "-", "-"]):
+      items.add (kind, key, val)
+    assert items == @[
+      (cmdArgument, "-", ""),
+      (cmdShortOption, "x", ""),
+      (cmdShortOption, "y", ""),
+      (cmdArgument, "-", ""),
+      (cmdShortOption, "o", "-"),
+      (cmdLongOption, "out", "-"),
+      (cmdArgument, "-", "")
+    ]

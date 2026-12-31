@@ -158,6 +158,23 @@ assert cast[uint32](cf16) == 0xFFFF'u32
 assert cast[uint64](cdf) == 0xFFFF_FFFF'u64
 assert cdu == 0xFFFF_FFFF'u64
 
+# A compile-time cast to a `distinct` type gives the value of a cast to its
+# base type.
+type
+  DU8 = distinct uint8
+  DE3 = distinct E3
+  DDU8 = distinct DU8
+const kdi = cast[DI32](5)
+const kdf = cast[DF](0x3FF0_0000_0000_0000'i64)
+const kdu8 = cast[DU8](257)
+const kde = cast[DE3](2)
+const kddu8 = cast[DDU8](258)
+assert int32(kdi) == 5
+assert float(kdf) == 1.0
+assert uint8(kdu8) == 1
+assert E3(kde) == e2
+assert uint8(DU8(kddu8)) == 2
+
 # The width comes from the operand's type, whatever its form; a narrower
 # integer target keeps the float's low bytes.
 func minusOne(): int32 = -1
@@ -168,6 +185,16 @@ const cnarrow = cast[int32](cast[float](0x1_0000_0007'i64))
 assert cast[uint64](ccall) == 0xFFFF_FFFF'u64
 assert cast[uint64](csub) == 0xFFFF_FFFF'u64
 assert cnarrow == 7'i32
+
+# The same holds for an operand that declares a local.
+const big = true
+const clet = cast[int8]((if big: (let x = 300'i16; x) else: 4'i16))
+const cvar = cast[int8](block:
+  var s = 0'i16
+  for i in 0'i16..<3'i16: s = s + 100'i16
+  s)
+assert clet == 44'i8
+assert cvar == 44'i8
 
 # A cast between a float and a pointer copies the bits too: C refuses a cast
 # between them in either direction.
@@ -186,3 +213,9 @@ func procToFloat(p: IntProc): float = cast[float](p)
 func floatToProc(x: float): IntProc = cast[IntProc](x)
 assert cast[int](floatToBits(denorm)) == 2
 assert floatToProc(procToFloat(twice))(21) == 42
+
+# The remaining memory is zero, not that of the target type's default value.
+type NegWide {.size: 8.} = enum
+  nwMinus = -1, nwZero, nwFive = 5
+func floatToEnum(x: float32): NegWide = cast[NegWide](x)
+assert floatToEnum(cast[float32](5'u32)) == nwFive

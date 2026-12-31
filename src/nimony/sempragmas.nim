@@ -249,7 +249,8 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
     # `{.assembler.}` — every construct in the body maps one-to-one to assembler.
     # The checking is delegated to the back end (arkham), which is where the
     # machine model lives; NIF carries precise line info, so its diagnostics are
-    # as good as a front-end pass would give. Sem only records the flag.
+    # as good as a front-end pass would give. Sem only records the flag; derefs
+    # refuses a `for`, which is gone by the time the back end runs.
     crucial.flags.incl pk
     if not kind.isRoutine:
       buildErr c, dest, n.info, "`assembler` pragma is only allowed on routines"
@@ -360,7 +361,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
   of ImportcP, ImportcppP, ImportjsP, ExportcP, HeaderP, DynlibP:
     crucial.flags.incl pk
     if pk == DynlibP:
-      c.hasStartupCode = true # the init proc binds the symbol
+      c.flags.incl HasStartupCode # the init proc binds the symbol
     let info = n.info
     dest.addParLe(pk, info)
     toPragmaArgs()
@@ -458,18 +459,6 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParLe(pk, n.info)
       dest.addParRi()
     toPragmaArgs()
-  of ReadonlyViewP:
-    # Declares that the returned view never allows mutation: derefs refuses a
-    # call to it where a `var` view is expected, even for a mutable argument.
-    # A copy-on-write container needs this, as nothing makes its buffer unique
-    # before a write through the view.
-    if not kind.isRoutine:
-      buildErr c, dest, n.info, $pk & " pragma is only allowed on routines"
-    else:
-      crucial.flags.incl pk
-      dest.addParLe(pk, n.info)
-      dest.addParRi()
-    toPragmaArgs()
   of EnableTraceP, LinearObligationP:
     if pk == EnableTraceP:
       buildErr c, dest, n.info, "`enableTrace` is a statement in the body of `nimTraceRef`"
@@ -496,10 +485,10 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       # spliced around the value at construction time.
       dest.addParLe(pk, n.info)
       toPragmaArgs()
+      dest.addParRi()
     else:
       buildErr c, dest, n.info, "pragma only allowed on local variables or object fields"
       toPragmaArgs()
-    dest.addParRi()
   of VarargsP:
     if kind == IteratorY:
       buildErr c, dest, n.info, "`varargs` pragma is only allowed on procs, proc types and templates"
@@ -1009,6 +998,20 @@ proc intrinsicSignatureError*(c: var SemContext; dest: var TokenBuf;
         result = "the result type of `" & opName & "` does not match the " &
                  "instruction's destination"
   endRead n
+
+proc bareVarargsInside*(dest: TokenBuf; paramsAt: int): bool =
+  ## Does a parameter follow a `varargs` without an element type? That is C's
+  ## `...`, which ends a parameter list.
+  result = false
+  let n = readonlyCursorAt(dest, paramsAt)
+  if n.substructureKind == ParamsU:
+    var p = sub(n)
+    while p.hasMore and not result:
+      let typ = asLocal(p).typ
+      skip p
+      result = typ.typeKind == VarargsT and not sub(typ).hasMore and p.hasMore
+
+const BareVarargsErr* = "a `varargs` parameter without an element type must be the last one; write `varargs[T]`"
 
 proc interruptSignatureError*(dest: var TokenBuf; paramsAt: int): string =
   ## The mismatch message for `{.interrupt: "…".}`, or "" when the declaration

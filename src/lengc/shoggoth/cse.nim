@@ -173,13 +173,6 @@ func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-func paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
-  ## Whether the callee lets pointers into this param's graph out. Conservative
-  ## on out-of-range actuals (varargs) and unknown callees.
-  if s.callsUnknown: return true
-  if idx < 0 or idx >= s.params.len: return true
-  result = s.params[idx].escapes
-
 func initSummaryResolver*(summaries: ptr FunctionSummaryTable;
                           m: ptr MainModule): SummaryResolver =
   SummaryResolver(summaries: summaries, m: m,
@@ -696,9 +689,10 @@ proc invalidateMentioning(c: var Context; target: SymId; exempt = "") =
 const ExternalClasses = SymId(0)   ## in a `reps` set: every external class
 
 func isExternal(c: var Context; s: SymId): bool =
-  ## Is `s` a parameter or a global, or in their class? The caller can hand
-  ## all of them pointers to the same memory, so external classes may alias
-  ## one another although no assignment in the body joined them.
+  ## Is `s` a parameter, a global or bound from a call (`Aliasing.foreign`), or
+  ## in their class? The caller or a callee can hand all of them pointers to
+  ## the same memory, so external classes may alias one another although no
+  ## assignment in the body joined them.
   result = s in c.paramSyms or not c.orig[].pool.symIsLocal(s) or
     c.aa.find(s) in c.externalReps
 
@@ -826,11 +820,17 @@ func reachableByPointer(c: var Context; root: SymId): bool =
   if root notin c.bodyLocals and root notin c.paramSyms: return true
   result = c.aa.find(root) in c.storageTaken
 
+func isExposed(c: var Context; s: SymId): bool {.inline.} =
+  ## External, or in the class of a local whose own address was taken: that
+  ## address may have left through a callee, and a callee or an `instr` handed
+  ## it may have put a pointer of its own there.
+  isExternal(c, s) or c.aa.find(s) in c.storageTaken
+
 func classesMayAlias(c: var Context; a, b: SymId): bool {.inline.} =
   ## `master`'s answer: the intra-proc alias partition, which is what the type
   ## information feeds. Unknown roots alias everything.
   if a == SymId(0) or b == SymId(0): return true
-  result = c.aa.find(a) == c.aa.find(b) or (isExternal(c, a) and isExternal(c, b))
+  result = c.aa.find(a) == c.aa.find(b) or (isExposed(c, a) and isExposed(c, b))
 
 func mayOverlap(c: var Context; p, w: AccessPath): bool =
   ## Can a write to `w` change what a read of `p` reads?
@@ -1116,6 +1116,11 @@ proc callSummary(c: var Context; call: Cursor; summary: var FunctionSummary): bo
   when defined(cseSummaryStats): inc gCallsSeen
   result = resolveCallee(c.resolver, symId(callee), summary)
 
+func paramGraphMayWrite(s: FunctionSummary; idx: int): bool {.inline.} =
+  ## Like `paramMayWrite`, for loads through pointers the argument holds too:
+  ## a `(constref)` object is never written, what it points to can be.
+  idx < 0 or idx >= s.params.len or s.params[idx].writes or s.params[idx].slotWritten
+
 proc invalidateForCall(c: var Context; call: Cursor) =
   ## A cached entry is a `loadsAPointer` address chain whose value depends on
   ## pointers held in memory reachable from the chain's symbols. A callee can
@@ -1167,7 +1172,7 @@ proc invalidateForCall(c: var Context; call: Cursor) =
       if s != SymId(0) and argIndex < summary.params.len and
          summary.params[argIndex].escapes:
         markAddrTaken(c, s)
-      if paramMayWrite(summary, argIndex):
+      if paramGraphMayWrite(summary, argIndex):
         let cls = if argIndex < summary.params.len: summary.params[argIndex].cls
                   else: uint32(argIndex)  # varargs actual: its own synthetic class
         writtenClasses.incl cls
@@ -1224,7 +1229,7 @@ proc preScanLoop(c: Context; start: Cursor; frame: var LoopFrame) =
       else:
         frame.memStoreRoots.incl rootOf(lhs)
         frame.memStorePaths.add pathOfLvalue(lhs)
-  if sk == CallS or ek == CallC:
+  if sk in {CallS, InstrS} or ek in {CallC, InstrC}:
     frame.callPos.add cursorToPosition(c.orig[], start)
   if sk == LabS:
     let l = child0(start)
@@ -1255,7 +1260,7 @@ proc callWouldClobber(c: var Context; call, expr: Cursor): bool =
       let s = rootOf(ca)
       argSyms.add s
       argPaths.add pathOfLvalue(ca)
-      if paramMayWrite(summary, argIndex):
+      if paramGraphMayWrite(summary, argIndex):
         let cls = if argIndex < summary.params.len: summary.params[argIndex].cls
                   else: uint32(argIndex)
         writtenClasses.incl cls
@@ -1831,7 +1836,9 @@ proc trExpr(c: var Context; n: var Cursor) =
         let s = rootOf(inner)
         if s != SymId(0): markAddrTaken(c, s)
         skip n
-    of CallC:
+    of CallC, InstrC:
+      # An `instr` has a summary like any other callee: without effects when it
+      # is pure, unknown otherwise.
       let call = n
       n.into:
         if n.hasMore: skip n               # callee
@@ -2145,6 +2152,12 @@ proc tr(c: var Context; n: var Cursor) =
     of GvarS, TvarS:               trVar(c, n, isBodyLocal = false)
     of AsgnS:                      trAsgn(c, n)
     of CallS:                      trCallStmt(c, n)
+    of KeepovfS:
+      # `(keepovf Op Lvalue)`: `Op` also sets the overflow flag, which a temp
+      # holding its value does not. Only its operands are candidates.
+      n.into:
+        n.loopInto: trExpr(c, n)
+        while n.hasMore: trExpr(c, n)
     of IfS, IteS:
       var gcond = default(Cursor)
       if guardCondition(c, n, gcond):
@@ -2261,6 +2274,7 @@ proc runCSE*(buf: var TokenBuf;
   var external: seq[SymId] = @[]   # `find` compresses paths: collect first
   for s in ctx.aa.members:
     if s in ctx.paramSyms or not buf.pool.symIsLocal(s): external.add s
+  for s in ctx.aa.foreign: external.add s
   for s in external: ctx.externalReps.incl ctx.aa.find(s)
   block:
     var wn = beginRead(buf)

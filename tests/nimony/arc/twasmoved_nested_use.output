@@ -1,0 +1,10 @@
+ok
+destroy 10
+keep 1
+destroy 1
+destroy 11
+keep 2
+destroy 2
+destroy 20
+keep 2
+destroy 2

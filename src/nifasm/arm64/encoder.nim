@@ -1009,6 +1009,11 @@ proc emitVEor*(dest: var Bytes; rd, rn, rm: FloatRegister) =
   dest.addUint32(0x6E201C00'u32 or (encodeFReg(rm) shl 16) or
                  (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
+proc emitVMov*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## MOV Vd.16B, Vn.16B (ORR Vd.16B, Vn.16B, Vn.16B): the whole register.
+  dest.addUint32(0x4EA01C00'u32 or (encodeFReg(rn) shl 16) or
+                 (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
 proc emitVDup*(dest: var Bytes; rd, rn: FloatRegister; single = false) =
   ## DUP Vd.2D, Vn.D[0] / Vd.4S, Vn.S[0] — broadcast lane 0.
   let base = if single: 0x4E040400'u32 else: 0x4E080400'u32

@@ -1,6 +1,7 @@
-# A `.closure` iterator's locals live in its frame (lambdalifting lifts them
-# before the destroyer runs), so the frame is destroyed once with it: when the
-# iterator finishes, when the loop breaks, and through an iterator value.
+# A `.closure` iterator's locals belong to its body, which destroys each once
+# on its way out: when the iterator finishes, directly or through an iterator
+# value, and when a loop breaks out of a direct call, which closes it. A loop
+# over an iterator value leaves it parked; the value closes it when it goes.
 import std/syncio
 type Tracked = object
   name: string

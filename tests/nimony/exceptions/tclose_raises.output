@@ -1,0 +1,39 @@
+1
+2
+  shut c
+1
+2
+  shut p
+1
+  shut c
+1
+  shut p
+left
+1
+2
+  shut c
+caught c
+1
+2
+  shut p
+caught p
+1
+  shut c
+1
+  shut p
+left
+0
+  shut file
+  bad file 0
+1
+  shut file
+  bad file 1
+2
+  shut file
+0
+  shut file
+  bad file 0
+  shut file
+  bad file 1
+  shut file
+end

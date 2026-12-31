@@ -1757,11 +1757,15 @@ func parseBiggestInt*(s: string): BiggestInt {.raises.} =
 func parseInt*(s: string): int {.raises.} =
   ## Parses a decimal integer value contained in `s`.
   ##
-  ## `ValueError` is raised if `s` is not a valid integer.
+  ## `ValueError` is raised if `s` is not a valid integer or does not fit in
+  ## an `int`.
   ##   ```nim
   ##   assert parseInt("-0042") == -42
   ##   ```
-  result = int(parseBiggestInt(s))
+  result = 0
+  let L = parseutils.parseInt(s, result)
+  if L != s.len or L == 0:
+    raise ValueError
 
 func parseFloat*(s: string): float {.raises.} =
   ## Parses a decimal floating point value contained in `s`; see

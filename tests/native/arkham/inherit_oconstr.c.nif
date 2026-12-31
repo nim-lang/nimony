@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 1186             )
+(.indexat 1996             )
 (stmts
  (type :Base.0 .
   (object .
@@ -22,6 +22,29 @@
    (kv h.0 5 2)
    (kv m.0 6 1)
    (kv d.0 15)))
+ (gvar :nested.0 . Deep.0
+  (oconstr Deep.0
+   (oconstr Mid.0
+    (kv h.0 7 1)
+    (kv m.0 8))
+   (kv d.0 9)))
+ (gvar :info.0 .
+  (i 64) 33)
+ (type :Root.0 .
+  (object .
+   (fld :vt.00 .
+    (ptr (i 64)))
+   (fld :r.0 .
+    (i 64))))
+ (type :Kid.0 .
+  (object Root.0
+   (fld :k.0 .
+    (i 64))))
+ (gvar :header.0 . Kid.0
+  (oconstr Kid.0
+   (addr info.0)
+   (kv r.0 10 1)
+   (kv k.0 11)))
  (proc :exit.0
   (params
    (param :code.0 .
@@ -38,6 +61,12 @@
    (if (elif (neq (dot initial.0 h.0 2) 5) (stmts (call exit.0 1))))
    (if (elif (neq (dot initial.0 m.0 1) 6) (stmts (call exit.0 2))))
    (if (elif (neq (dot initial.0 d.0 0) 15) (stmts (call exit.0 3))))
+   (if (elif (neq (dot nested.0 h.0 2) 7) (stmts (call exit.0 4))))
+   (if (elif (neq (dot nested.0 m.0 1) 8) (stmts (call exit.0 5))))
+   (if (elif (neq (dot nested.0 d.0 0) 9) (stmts (call exit.0 6))))
+   (if (elif (neq (deref (dot header.0 vt.00 1)) 33) (stmts (call exit.0 7))))
+   (if (elif (neq (dot header.0 r.0 1) 10) (stmts (call exit.0 8))))
+   (if (elif (neq (dot header.0 k.0 0) 11) (stmts (call exit.0 9))))
    (var :a.0 . Derived.0
     (oconstr Derived.0 5
      (kv x.0 15)))

@@ -216,3 +216,22 @@ func testSinkSiblingOfView =
   assert x[0] == 7
 
 testSinkSiblingOfView()
+
+# An empty literal is an empty view in every position, not only as an argument.
+type
+  Reader = object
+    data: openArray[int]
+
+proc testEmptyLiteral =
+  let a: openArray[int] = []
+  let b: openArray[string] = @[]
+  var c: openArray[int] = [1, 2]
+  assert c.len == 2
+  c = []
+  assert a.len == 0
+  assert b.len == 0
+  assert c.len == 0
+  assert Reader(data: []).data.len == 0
+  assert Reader(data: @[]).data.len == 0
+
+testEmptyLiteral()

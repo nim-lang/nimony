@@ -10,7 +10,7 @@
 # included from llvmcodegen.nim
 # Generates LLVM IR for statements.
 
-const RangeExpandThreshold = 32 # values <= this with literal lo/hi expand per-value; otherwise range-check
+const RangeExpandThreshold = 32'u64 # Maximum number of literal cases to expand per range.
 
 type
   CaseBranch = object
@@ -256,15 +256,15 @@ proc genSwitchLLVM(c: var LLVMCode; n: var Cursor) =
                     var lo = LLValue(); genExprLLVM(c, n, lo)
                     var hi = LLValue(); genExprLLVM(c, n, hi)
                     if lo.kind == llvInt and hi.kind == llvInt:
-                      let loN = parseIntOrQuit(lo.intText)
-                      let hiN = parseIntOrQuit(hi.intText)
-                      let span = hiN - loN + 1
-                      if span >= 0 and span <= RangeExpandThreshold:
-                        # small dense literal range: expand per value to keep switch jump-table
-                        var v = loN
-                        while v <= hiN:
-                          branch.values.add llIntTextC($v, switchVal.typ)
-                          inc v
+                      # Unsigned distance works even across zero. Don't increment
+                      # the final label: high(uint64) may be a valid end point.
+                      let loN = intLiteralBits(lo.intText)
+                      let distance = intLiteralBits(hi.intText) - loN
+                      if distance < RangeExpandThreshold:
+                        for i in 0 .. int(distance):
+                          let v = loN + uint64(i)
+                          let text = if switchTK in {UT, CT, BoolT}: $v else: $cast[int64](v)
+                          branch.values.add llIntTextC(text, switchVal.typ)
                       else:
                         # large range: short-circuit via range-check
                         emitRangeCheck(c, rangeInfo, switchVal,
@@ -426,15 +426,7 @@ proc genKeepOverflowLLVM(c: var LLVMCode; n: var Cursor) =
     of SubC: intrinsic.add "ssub"
     of MulC: intrinsic.add "smul"
     else:
-      # A rewrite left a value that cannot overflow (see the C backend's
-      # `genKeepOverflow`): store it and clear the flag.
-      var value = LLValue()
-      genExprLLVM(c, n, value)
-      genLvalueLLVM(c, n, target)
-      while n.hasMore: skip n
-      c.emitStore(value, target)
-      c.emitStore(llIntTextC("0", c.prim.i8), llGlobalRef("LENGC_OVF_", c.prim.ptrT))
-      return
+      error c.m, "BUG: `keepovf` without an arithmetic operation: ", n
 
     n.into:
       let isUnsigned = n.typeKind == UT

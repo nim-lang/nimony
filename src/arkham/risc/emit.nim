@@ -24,6 +24,7 @@
 import std / syncio
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
+import intrinsics, platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     stress, context, typeutil, bridges, 
                     mirrors, temps, typenav, regbind, abi]
@@ -208,27 +209,18 @@ proc wForm(op: RiscInst): RiscInst =
   of MulA64: MulwA64
   else: op
 
-proc hereTarget*(g: CodeGen): IntrinsicTarget {.inline.} =
+proc hereTarget*(g: CodeGen): TargetArch {.inline.} =
   ## The tag the SHARED intrinsic row table uses for the target being emitted.
-  ## This emitter serves both Arm profiles, and reading `tgA64` for both was a
+  ## This emitter serves both Arm profiles, and reading `A64` for both was a
   ## proxy that held only while no row distinguished them; the volatile rows do.
-  case g.md.arch
-  of X86: tgX64
-  of Arm64: tgA64
-  of ThumbM: tgThumbM
-  of Avr:
-    # Unreachable: AVR has its own emitter. Named rather than folded into an arm
-    # with a plausible substitute — a wrong intrinsic target silently selects a
-    # row written for another machine.
-    raiseAssert "arkham: this target does not reach the load/store intrinsic table"
-  of Rv32: tgRv32
+  g.md.arch
 
-proc hasHereLowering*(g: CodeGen; targets: set[IntrinsicTarget]): bool {.inline.} =
+proc hasHereLowering*(g: CodeGen; targets: set[TargetArch]): bool {.inline.} =
   ## Whether the intrinsic table claims a lowering for the target being emitted.
   ##
   ## An ordinary membership test on every target now. It used to be hardwired
   ## false for RV32 — not because the lowerings were missing but because
-  ## `IntrinsicTarget` had no `tgRv32` member for a row to NAME, so no row could
+  ## `TargetArch` had no `Rv32` member for a row to NAME, so no row could
   ## claim it and `hereTarget` had nothing to answer. The member exists, and RV32
   ## claims exactly the rows whose lowering was checked (today: the two volatile
   ## rows). Everything else is still refused on this target by name, which is the
@@ -779,13 +771,18 @@ proc emGlobalAddr*(g: var CodeGen; dest: Reg; name: SymId) =
   ##
   ## THE read side of the ADDRESS mirrors: when a register in this straight-line
   ## region still holds `&name`, the two-instruction materialization collapses to
-  ## one `mov`. This is the whole reason address mirrors exist on AArch64 and not
+  ## one `lea`. This is the whole reason address mirrors exist on AArch64 and not
   ## on x86-64, where the address is a single RIP-relative `lea` and copying one
   ## register to another would save nothing.
   let asmName = g.prog.gvarRefName(name)
   g.killMirror(dest)                            # `dest` is written either way
   let m = g.rb.addrMirror(asmName)
-  if m != NoReg and m != dest: g.movReg(dest, m)
+  if m != NoReg and m != dest:
+    # `lea`, not `mov`: a load donates its own destination here, bound at the type
+    # of the VALUE, and nifasm refuses to `mov` an address into a narrow name.
+    g.ab.tree LeaA64:
+      g.emReg dest
+      g.ab.tree MemX: g.emReg m
   else: g.emAdr(dest, asmName)
 
 proc rebindLocalAs*(g: var CodeGen; name: SymId; r: Reg; typeCur: Cursor) =
@@ -894,8 +891,10 @@ proc genProctypeSig*(g: var CodeGen; c: var Cursor) =
                     # the same `(regs …)` form and for the same reason.
                     g.ab.tree ParamD:
                       g.ab.symDef g.paramName(pl.ord)
-                      g.ab.tree RegsD:
-                        for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
+                      if pl.onStack: g.ab.keyword SO
+                      else:
+                        g.ab.tree RegsD:
+                          for k in 0 ..< pl.words: g.ab.rawReg g.md.gprAt(pl, k)
                       if pl.byRef:
                         g.ab.ptrType: g.genPointee(c)
                       else:
@@ -1314,11 +1313,38 @@ when defined(arkhamBridgeDbg):
 proc dropBridge*(g: var CodeGen; r: Reg) =
   if r != NoReg: g.unbindTemp(r)
 
-proc takeFBridge*(g: var CodeGen; bits: int): FReg =
-  g.bindFTmp(g.md.floatBridgeReg, bits); g.md.floatBridgeReg
+proc pickEmptyFReg(g: var CodeGen): FReg =
+  ## A float register that holds no value now, `NoFReg` if there is none. Judged by
+  ## the bindings, as in `pickUnboundReg`: a vector is dead outside its loop, and a
+  ## result register picked for an expression still being evaluated is unbound.
+  ## A picked mirror may be an operand that is waiting (`takeFForwarded`). Not a
+  ## callee-saved one: a float parameter lives there without a binding.
+  for i in 0 ..< g.md.floatTempRegs.len:
+    let f = g.md.floatTempRegs[i]
+    if not g.rb.isSealedF(f) and (g.rb.boundFName(f) == NoSymId or
+                                  g.rb.isFMirror(f) and f notin g.pickedFRegs):
+      return f
+  NoFReg
 
-proc dropFBridge*(g: var CodeGen) =
-  g.unbindFTmp(g.md.floatBridgeReg)
+proc releaseFName*(g: var CodeGen; f: FReg) =
+  ## `f` holds no value any more, but stays reserved if it was.
+  let picked = f in g.pickedFRegs
+  g.unbindFTmp(f)
+  if picked: g.pickedFRegs.incl f
+
+proc takeFBridge*(g: var CodeGen; bits: int): FReg =
+  ## A float register for one operand that has to be loaded: the bridge, or
+  ## another one while the bridge holds the instruction's other operand.
+  ## Never held across a nested evaluation. Released by `dropFBridge`.
+  result = g.md.floatBridgeReg
+  if g.rb.isBoundFTmp(result):
+    result = g.pickEmptyFReg()
+    if result == NoFReg:
+      raiseAssert "arkham risc: no second float register for a spilled operand in proc " &
+                  g.curProcName
+  g.bindFTmp(result, bits)
+
+proc dropFBridge*(g: var CodeGen; f: FReg) {.inline.} = g.releaseFName(f)
 
 proc takeTmp*(g: var CodeGen; slot: AsmSlot): Location =
   ## Reserve an expression-temp GPR (lazy-bound by its consumer); an `etmp`
@@ -1926,6 +1952,89 @@ proc emByteAt(g: var CodeGen; e: AggrEnd; off: int) =
   if e.slot != NoSymId: g.emByteAtSlot(e.slot, off)
   else: g.emByteAtImm(e.reg, off)
 
+proc copyAggrLoop(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg): bool =
+  ## `copyAggr` for a big `size`: a loop, so that the code does not grow with the
+  ## object. Two registers are enough whatever the ends are, the cursor `d` into the
+  ## destination and `tmp`: between a store and the next load `tmp` is dead, so it
+  ## also carries the source address, and the loop bound where the target cannot
+  ## compare with memory. What else is live sits in frame slots:
+  ##
+  ##   delta = &src - d;  last = d + bulk
+  ##   loop: tmp = delta; tmp += d; tmp = [tmp]; [d] = tmp;  d += word;  until d == last
+  ##
+  ## `delta` is the fallback: a source that is in a register already, or for which one
+  ## is free, is advanced along with `d` instead. A register end may be a live local
+  ## or the hidden result pointer, so it gets its value back. False, with nothing emitted, if `dst` is a slot and there is
+  ## no register for `d`: the caller then copies word by word.
+  const Unroll = 8
+  if dst.slot == NoSymId and src.slot == NoSymId and dst.reg == src.reg:
+    return true                                          # a copy onto itself
+  let w = wordSize()
+  var d = dst.reg
+  if dst.slot != NoSymId:
+    d = g.pickTempReg(avoid = {tmp})
+    if d == NoReg: d = g.pickHeldReg()
+    if d == NoReg: d = g.pickUnboundReg()
+    if d == NoReg: return false
+    g.pickedRegs.incl d
+    g.bindTemp(d, ScalarSlot)
+    g.ab.tree LeaA64: (g.emReg d; g.ab.sym dst.slot)
+  let bulk = size div (w * Unroll) * (w * Unroll)
+  var s = src.reg
+  if src.slot != NoSymId:
+    s = g.pickTempReg(avoid = {tmp, d})
+    if s != NoReg:
+      g.pickedRegs.incl s
+      g.bindTemp(s, ScalarSlot)
+      g.ab.tree LeaA64: (g.emReg s; g.ab.sym src.slot)
+  var delta = NoSymId
+  if s == NoReg:
+    delta = g.mintSpillName("etmp")
+    g.declSpillSlot(delta, ScalarSlot, isFloat = false)
+    g.ab.tree LeaA64: (g.emReg tmp; g.ab.sym src.slot)
+    g.binReg(SubA64, tmp, d)
+    g.emScalarStore(delta, tmp)
+  let last = g.mintSpillName("etmp")
+  g.declSpillSlot(last, ScalarSlot, isFloat = false)
+  g.movImm(tmp, bulk)
+  g.binReg(AddA64, tmp, d)
+  g.emScalarStore(last, tmp)
+
+  template source(): Reg =
+    if delta != NoSymId:
+      g.emScalarLoad(tmp, delta)
+      g.binReg(AddA64, tmp, d)
+      tmp
+    else:
+      s
+  template copyWord(i: int) =
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emWordThroughPtr(p, i))
+    g.ab.tree MovA64: (g.emWordThroughPtr(d, i); g.emReg tmp)
+
+  let done = g.freshLabel()
+  g.emitLoop:
+    for i in 0 ..< Unroll: copyWord i
+    g.binImm(AddA64, d, w * Unroll)
+    if s != NoReg: g.binImm(AddA64, s, w * Unroll)
+    g.emScalarLoad(tmp, last)
+    g.ab.tree CmpA64: (g.emReg d; g.emReg tmp)
+    g.emBr(BeqA64, done)
+  g.emLab(done)
+  let words = (size - bulk) div w
+  for i in 0 ..< words: copyWord i
+  for off in words * w ..< size - bulk:
+    let p = source()
+    g.ab.tree MovA64: (g.emReg tmp; g.emByteAtImm(p, off))
+    g.ab.tree MovA64: (g.emByteAtImm(d, off); g.emReg tmp)
+  # `bulk` need not fit an immediate operand, but `tmp` is free now.
+  if dst.slot == NoSymId or src.slot == NoSymId: g.movImm(tmp, bulk)
+  if dst.slot != NoSymId: g.unbindTemp(d)
+  else: g.binReg(SubA64, d, tmp)
+  if src.slot == NoSymId: g.binReg(SubA64, s, tmp)
+  elif s != NoReg: g.unbindTemp(s)
+  result = true
+
 proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## THE one aggregate memcpy (a struct/array `store`): copy `size` bytes from `src` to
   ## `dst` through the bound scratch `tmp` — whole WORDS for the aligned bulk, then a
@@ -1935,6 +2044,7 @@ proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## stride: that node emits `(aptr (u W))` and nifasm strides by the element
   ## width, so counting 8-byte words while it strides 4 copies exactly half the
   ## aggregate and reports no error at all.
+  if size > MaxStraightLineCopy and g.copyAggrLoop(dst, src, size, tmp): return
   let w = wordSize()
   let words = size div w
   for i in 0 ..< words:
@@ -2063,7 +2173,7 @@ proc freeLvalTemps*(g: var CodeGen; c: Cursor; addrIntact = false) =
   ## `addrIntact` says the consuming instruction only READ this address — a
   ## STORE through it, where the `(mem …)` is the destination operand. Then the
   ## global-base register still holds `&g` and is kept as an address mirror
-  ## instead of being killed, so the next access to the same global is a `mov`
+  ## instead of being killed, so the next access to the same global is a `lea`
   ## rather than another `adrp`+`add`. A LOAD must never pass it: `mov base,
   ## [base]` reuses the base register as its destination.
   case c.kind

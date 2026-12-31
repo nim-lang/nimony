@@ -1,0 +1,38 @@
+tests/nimony/errmsgs/tmutable_location.nim(49, 8) Error: cannot mutate expression first(if c: s
+else: t)
+tests/nimony/errmsgs/tmutable_location.nim(50, 25) Error: cannot pass (; if c: s
+else: t)[0] to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(51, 28) Error: cannot mutate expression (; if c: a
+else: b).kids[0].n
+tests/nimony/errmsgs/tmutable_location.nim(52, 36) Error: cannot mutate expression z; binding created here: tests/nimony/errmsgs/tmutable_location.nim(52, 17)
+tests/nimony/errmsgs/tmutable_location.nim(53, 30) Error: cannot mutate expression getOrQuit((; if c: d
+else: e), "k")
+tests/nimony/errmsgs/tmutable_location.nim(54, 20) Error: cannot pass (; if c: u
+else: v).f to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(55, 8) Error: cannot mutate expression entry(if c: "a"
+else: "b")
+tests/nimony/errmsgs/tmutable_location.nim(56, 5) Error: cannot mutate expression ch(if c: p
+else: q)
+tests/nimony/errmsgs/tmutable_location.nim(59, 5) Error: cannot mutate expression kk(Handle(p: addr x, k: 1))
+tests/nimony/errmsgs/tmutable_location.nim(60, 10) Error: cannot pass kk(mk(x)) to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(61, 15) Error: cannot mutate expression tagsOf(n)[0][0]
+tests/nimony/errmsgs/tmutable_location.nim(64, 17) Error: cannot mutate expression (get(o), 0)[0].n
+tests/nimony/errmsgs/tmutable_location.nim(65, 7) Error: cannot pass (x, 0)[0] to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(66, 8) Error: cannot pass (get(o), 0)[1] to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(67, 3) Error: cannot mutate expression (x, 1)
+tests/nimony/errmsgs/tmutable_location.nim(68, 3) Error: cannot mutate expression (value(), y)
+tests/nimony/errmsgs/tmutable_location.nim(71, 14) Error: cannot mutate expression lentObj(os).n
+tests/nimony/errmsgs/tmutable_location.nim(72, 19) Error: cannot pass lentObj(os).n to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(73, 17) Error: cannot mutate expression z.n; binding created here: tests/nimony/errmsgs/tmutable_location.nim(73, 12)
+tests/nimony/errmsgs/tmutable_location.nim(75, 15) Error: cannot mutate expression (z, r[0])
+tests/nimony/errmsgs/tmutable_location.nim(79, 10) Error: cannot mutate expression same(s).tag
+tests/nimony/errmsgs/tmutable_location.nim(80, 14) Error: cannot pass same(s).tag to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(82, 4) Error: cannot mutate expression v.tag
+tests/nimony/errmsgs/tmutable_location.nim(86, 3) Error: cannot pass s to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(87, 3) Error: cannot pass p to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(88, 4) Error: cannot pass o.f to var/out T parameter
+tests/nimony/errmsgs/tmutable_location.nim(91, 27) Error: cannot mutate expression z; binding created here: tests/nimony/errmsgs/tmutable_location.nim(91, 20)
+tests/nimony/errmsgs/tmutable_location.nim(93, 22) Error: cannot mutate expression z; binding created here: tests/nimony/errmsgs/tmutable_location.nim(93, 17)
+tests/nimony/errmsgs/tmutable_location.nim(96, 12) Error: cannot mutate expression x
+tests/nimony/errmsgs/tmutable_location.nim(100, 3) Error: cannot mutate expression cast[int64](x)
+tests/nimony/errmsgs/tmutable_location.nim(103, 4) Error: cannot mutate n.f through a ref/ptr in a `.noSideEffect` context

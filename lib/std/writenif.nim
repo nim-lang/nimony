@@ -80,11 +80,19 @@ proc writeNifStr*(s: string) =
       write(outp, c)
   write(outp, "\"")
 
+proc writeNifCstr*(s: nil cstring) =
+  ## Writes a `cstring` like the string literal it stands for: the const it
+  ## initializes supplies the type.
+  if s == nil:
+    write(outp, "(nil)")
+  else:
+    writeNifStr($s)
+
 proc writeNifSymbol*(s: string) =
   write(outp, " ")
   if s.len > 0:
     let c = s[0]
-    if c in {'.', '0'..'9', '+', '-', '~'} or c.needsEscape:
+    if c in {' ', '.', '0'..'9', '+', '-', '~'} or c.needsEscape:
       escape c
     else:
       write(outp, c)

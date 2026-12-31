@@ -113,9 +113,7 @@ proc useNativeBoot*(): bool =
   ## imports what it needs per dll, so a native boot there needs no MinGW and no
   ## libc — which is what makes the Windows job the slowest in the matrix (601s
   ## of stages against 61s natively).
-  when (defined(linux) and (defined(amd64) or defined(arm64))) or
-       (defined(windows) and defined(amd64)) or
-       (defined(macosx) and defined(arm64)):
+  when HostHasNativeTarget:
     result = NativeBootReady and missingNativeTools().len == 0
   else:
     result = false
@@ -132,9 +130,7 @@ proc bootBackendLine*(withValgrind: bool): string =
   result = "[boot] backend: C (`nimony c`)"
   if bootBackend == bbC:
     return result & " — forced by --boot-backend:c"
-  when (defined(linux) and (defined(amd64) or defined(arm64))) or
-       (defined(windows) and defined(amd64)) or
-       (defined(macosx) and defined(arm64)):
+  when HostHasNativeTarget:
     if withValgrind:
       result.add " — --valgrind cannot see the native heap"
     elif not NativeBootReady:

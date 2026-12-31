@@ -66,18 +66,16 @@ func parseHex*[T: SomeInteger](s: openArray[char], number: var T, maxLen = 0): i
   if i + 1 < last and s[i] == '0' and (s[i+1] in {'x', 'X'}): inc(i, 2)
   elif i < last and s[i] == '#': inc(i)
   while i < last:
-    case s[i]
-    of '_': discard
-    of '0'..'9':
-      appendDigit(output, 4, ord(s[i]) - ord('0'))
+    let c = uint32(ord(s[i]))
+    if c != uint32(ord('_')):
+      # Digit or letter is a coin toss, so no branch decides it: both ranges are
+      # tested with arithmetic (bit 5 makes a letter lower case, and what is
+      # below a range wraps), and bit 6 is set for letters only.
+      let isDigit = uint32(ord(c - uint32(ord('0')) < 10'u32))
+      let isLetter = uint32(ord((c or 32'u32) - uint32(ord('a')) < 6'u32))
+      if (isDigit or isLetter) == 0'u32: break
+      appendDigit(output, 4, int((c and 15'u32) + 9'u32 * (c shr 6)))
       foundDigit = true
-    of 'a'..'f':
-      appendDigit(output, 4, ord(s[i]) - ord('a') + 10)
-      foundDigit = true
-    of 'A'..'F':
-      appendDigit(output, 4, ord(s[i]) - ord('A') + 10)
-      foundDigit = true
-    else: break
     inc(i)
   if foundDigit:
     number = output
@@ -360,45 +358,43 @@ func captureBetween*(s: string, first: char, second = '\0',
   ## is used).
   captureBetween(s.toOpenArray(start, s.high), first, second)
 
-func rawParseInt(s: openArray[char], b: var BiggestInt): int =
-  ## On success returns the number of processed characters and stores the value
-  ## in `b`. Returns 0 if `s` does not start with an integer. Returns a negative
-  ## number `-n` if the first `n` characters form an integer literal whose value
-  ## does not fit in `BiggestInt`; in that case `b` is left unchanged. The whole
-  ## digit run is still consumed on overflow so the caller can skip past it.
-  var
-    sign: BiggestInt = -1
-    i = 0
-    res = BiggestInt(0)
-    overflow = false
-  if i < s.len:
-    if s[i] == '+': inc(i)
-    elif s[i] == '-':
-      inc(i)
-      sign = 1
-  if i < s.len and s[i] in {'0'..'9'}:
-    # `res * 10 - c` stays in range unless `res` is below `MinDiv10`, or
-    # equal to it with a last digit above `MinLastDigit`.
-    const MinDiv10 = low(BiggestInt) div 10
-    const MinLastDigit = -(low(BiggestInt) mod 10)
-    while i < s.len and s[i] in {'0'..'9'}:
-      let c = ord(s[i]) - ord('0')
-      if not overflow:
-        if res > MinDiv10 or (res == MinDiv10 and c <= MinLastDigit):
-          res = res * 10 - c
-        else:
-          overflow = true
-      inc(i)
-      while i < s.len and s[i] == '_': inc(i) # underscores are allowed and ignored
-    if sign == -1 and res == low(BiggestInt):
-      overflow = true
-    if overflow:
-      result = -i
-    else:
-      b = res * sign
-      result = i
+func parseDecimal(s: openArray[char]; limit: uint64; signed: bool;
+                  number: var uint64): int =
+  ## Parses `[+|-] digits`, with any `_`s after a digit, into `number`, in
+  ## two's complement. Returns the number of processed characters, 0 if there is
+  ## no integer, or minus their number, leaving `number` alone, if the value is
+  ## above `limit`, below `-limit - 1`, or has a `-` without being `signed`.
+  const MaxDiv10 = high(uint64) div 10'u64
+  const MaxLastDigit = high(uint64) mod 10'u64
+  # So many digits always fit in a machine word and need no check. Few numbers
+  # have more, and on a 32-bit target the others need no 64-bit arithmetic.
+  const SafeDigits = when sizeof(uint) == 8: 19 else: 9
+  let negative = s.len > 0 and s[0] == '-'
+  var i = if negative or (s.len > 0 and s[0] == '+'): 1 else: 0
+  if i >= s.len or s[i] < '0' or s[i] > '9': return 0
+  let safeEnd = min(s.len, i + SafeDigits)
+  var word = 0'u
+  while i < safeEnd:
+    let d = uint(ord(s[i])) - uint(ord('0'))      # wraps below '0'
+    if d > 9'u: break
+    word = word * 10'u + d
+    inc i
+  var value = uint64(word)
+  var fits = signed or not negative
+  while i < s.len:
+    let c = s[i]
+    if c != '_':
+      if c < '0' or c > '9': break
+      let d = uint64(ord(c) - ord('0'))
+      if value > MaxDiv10 or (value == MaxDiv10 and d > MaxLastDigit):
+        fits = false
+      value = value * 10'u64 + d
+    inc i
+  if fits and value <= limit + uint64(ord(negative)):
+    number = if negative: 0'u64 - value else: value
+    result = i
   else:
-    result = 0
+    result = -i
 
 func parseBiggestInt*(s: openArray[char], number: var BiggestInt): int {.
   noSideEffect.} =
@@ -417,11 +413,10 @@ func parseBiggestInt*(s: openArray[char], number: var BiggestInt): int {.
     # out of range: negative result, `ret` untouched
     assert parseBiggestInt("9223372036854775808", ret) == -19
     assert ret == -20240509
-  var res = BiggestInt(0)
-  # use 'res' so 'number' is only written on a successful, in-range parse:
-  result = rawParseInt(s, res)
+  var value = 0'u64
+  result = parseDecimal(s, uint64(high(BiggestInt)), true, value)
   if result > 0:
-    number = res
+    number = cast[BiggestInt](value)
 
 func parseBiggestInt*(s: string, number: var BiggestInt, start = 0): int =
   ## Parses an integer starting at `start` and stores it in `number`.
@@ -432,10 +427,10 @@ func parseInt*(s: openArray[char], number: var int): int =
   ## Returns the number of processed chars, or 0 if there is no integer.
   ## An out-of-range literal yields a negative result and leaves `number`
   ## unchanged, matching `parseBiggestInt`.
-  var res = BiggestInt(0)
-  result = parseBiggestInt(s, res)
+  var value = 0'u64
+  result = parseDecimal(s, uint64(high(int)), true, value)
   if result > 0:
-    number = int(res)
+    number = cast[int](value)
 
 func parseInt*(s: string, number: var int, start = 0): int =
   ## Parses an integer starting at `start` and stores it in `number`.
@@ -444,61 +439,18 @@ func parseInt*(s: string, number: var int, start = 0): int =
 func parseSaturatedNatural*(s: openArray[char], b: var int): int =
   ## Parses a natural number into `b` without overflowing. `b` saturates at
   ## `high(int)` on overflow. The number of processed characters is returned.
-  var i = 0
-  if i < s.len and s[i] == '+': inc(i)
-  if i < s.len and s[i] in {'0'..'9'}:
-    b = 0
-    while i < s.len and s[i] in {'0'..'9'}:
-      let c = ord(s[i]) - ord('0')
-      if b <= (high(int) - c) div 10:
-        b = b * 10 + c
-      else:
-        b = high(int)
-      inc(i)
-      while i < s.len and s[i] == '_': inc(i)
-    result = i
-  else:
-    result = 0
+  if s.len > 0 and s[0] == '-': return 0
+  var value = 0'u64
+  result = parseDecimal(s, uint64(high(int)), false, value)
+  if result > 0:
+    b = int(value)
+  elif result < 0:
+    b = high(int)
+    result = -result
 
 func parseSaturatedNatural*(s: string, b: var int, start = 0): int =
   ## Parses a natural number starting at `start`.
   parseSaturatedNatural(s.toOpenArray(start, s.high), b)
-
-func rawParseUInt(s: openArray[char], b: var BiggestUInt): int =
-  ## On success returns the number of processed characters and stores the value
-  ## in `b`. Returns 0 if `s` does not start with an unsigned integer. Returns a
-  ## negative number `-n` if the first `n` characters are out of the valid
-  ## `BiggestUInt` range (including a leading `-` before digits); in that case
-  ## `b` is left unchanged.
-  var
-    res = 0.BiggestUInt
-    i = 0
-    overflow = false
-  if i < s.len - 1 and s[i] == '-' and s[i + 1] in {'0'..'9'}:
-    # a negative value is out of range for an unsigned integer
-    overflow = true
-    inc(i)
-  if i < s.len and s[i] == '+': inc(i) # Allow
-  if i < s.len and s[i] in {'0'..'9'}:
-    while i < s.len and s[i] in {'0'..'9'}:
-      if not overflow:
-        if res > BiggestUInt.high div 10: # Highest value that you can multiply 10 without overflow
-          overflow = true
-        else:
-          res = res * 10
-          let prev = res
-          inc res, (ord(s[i]) - ord('0')).BiggestUInt
-          if prev > res:
-            overflow = true
-      inc(i)
-      while i < s.len and s[i] == '_': inc(i) # underscores are allowed and ignored
-    if overflow:
-      result = -i
-    else:
-      b = res
-      result = i
-  else:
-    result = 0
 
 func parseBiggestUInt*(s: openArray[char], number: var BiggestUInt): int {.
   noSideEffect.} =
@@ -513,11 +465,7 @@ func parseBiggestUInt*(s: openArray[char], number: var BiggestUInt): int {.
     assert ret == 12
     assert parseBiggestUInt("1111111111111111111", ret) == 19
     assert ret == 1111111111111111111'u64
-  var res = BiggestUInt(0)
-  # use 'res' so 'number' is only written on a successful, in-range parse:
-  result = rawParseUInt(s, res)
-  if result > 0:
-    number = res
+  result = parseDecimal(s, high(BiggestUInt), false, number)
 
 func parseBiggestUInt*(s: string, number: var BiggestUInt, start = 0): int =
   ## Parses an unsigned integer starting at `start` and stores it in `number`.
@@ -526,23 +474,17 @@ func parseBiggestUInt*(s: string, number: var BiggestUInt, start = 0): int =
 func parseUInt*(s: openArray[char], number: var uint): int =
   ## Parses an unsigned integer and stores it in `number`. An out-of-range
   ## literal yields a negative result and leaves `number` unchanged.
-  var res = BiggestUInt(0)
-  result = parseBiggestUInt(s, res)
+  var value = 0'u64
+  result = parseDecimal(s, uint64(high(uint)), false, value)
   if result > 0:
-    when sizeof(uint) < sizeof(BiggestUInt):
-      if res > BiggestUInt(high(uint)):
-        result = -result
-      else:
-        number = uint(res)
-    else:
-      number = uint(res)
+    number = uint(value)
 
 func parseUInt*(s: string, number: var uint, start = 0): int =
   ## Parses an unsigned integer starting at `start` and stores it in `number`.
   parseUInt(s.toOpenArray(start, s.high), number)
 
-# Float parsing is `private/dec2flt`, a port of Rust's `core::num::dec2flt`:
-# Clinger's fast path, then Eisel–Lemire, then an exact big-decimal fallback.
+# Float parsing is `private/dec2flt`: Clinger's fast path, then Eisel–Lemire,
+# then, for more than 19 digits, an exact comparison with the midpoint.
 # It is correctly rounded (to nearest, ties to even) for float32 and float64
 # alike and needs no `strtod`, so a float reads the same on every backend,
 # including the libc-free ones.

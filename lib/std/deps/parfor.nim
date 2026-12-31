@@ -80,14 +80,36 @@ proc displayName(s: SymId): string =
   ## Source name of `s` for an error message, without the `.N.module` suffix.
   result = symBasename(s)
 
-proc collectLocals(locals: var seq[SymId]; n: var NifCursor) =
+type BodyScope = enum parallelBody, innerLoop, innerRoutine
+
+proc collectLocals(locals: var seq[SymId]; n: var NifCursor; scope: BodyScope): string =
+  ## Return the first invalid keyword and leave `n` there, or "" on success.
+  result = ""
   if n.kind == SymbolDef:
     locals.add n.symId
     skip n
   elif n.kind == TagLit:
+    let kind = n.stmtKind
+    var childScope = scope
+    if scope != innerRoutine:
+      # `continue` skips the increment; `return` and `raise` can skip parChunkDone.
+      case kind
+      of ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS, TemplateS:
+        childScope = innerRoutine
+      of ContinueS:
+        if scope == parallelBody: return "continue"
+      of RetS: return "return"
+      of RaiseS: return "raise"
+      else: discard
     n.into:
+      var i = 0
       while n.hasMore:
-        collectLocals(locals, n)
+        # Only the body, not the iterator or condition, targets the inner loop.
+        if scope == parallelBody and ((kind == ForS and i == 2) or (kind == WhileS and i == 1)):
+          childScope = innerLoop
+        result = collectLocals(locals, n, childScope)
+        if result.len > 0: return
+        inc i
   else:
     skip n
 
@@ -182,7 +204,9 @@ proc transform(n: NifCursor): NifBuilder =
 
   var locals: seq[SymId] = @[]
   var lb = forLoopBody(n)
-  collectLocals(locals, lb)
+  let keyword = collectLocals(locals, lb, parallelBody)
+  if keyword.len > 0:
+    return errorTree("`" & keyword & "` is not allowed in a `||<` loop body", lb)
   var shared: seq[SymId] = @[]
   var sb = forLoopBody(n)
   collectShared(sb, loopSym, locals, shared)

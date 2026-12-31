@@ -14,6 +14,7 @@
 
 
 import nifcore, nifcdecl
+import platform
 import asmslots, machinedesc, planner
 import context
 import typeutil
@@ -48,7 +49,7 @@ proc armOpCount(g: var CodeGen; n: Cursor): int =
     result = if g.plan.locationOfSym(v.symId, cursorToPosition(g.buf[], v)).kind in {InReg, InFReg, NamedStack}: 0 else: -1
   of TagLit:
     result = -1
-    if g.md.arch == Arm64 and
+    if g.md.arch == A64 and
        v.exprKind in {AddC, SubC, MulC, BitandC, BitorC, BitxorC, ShlC, ShrC, NegC}:
       var c = sub(v)
       if c.kind == TagLit and c.typeKind != NoType: skip c   # the op's type child
@@ -129,7 +130,7 @@ proc matchSelectDiamond*(g: var CodeGen; c: Cursor; sd: var SelectDiamond): bool
     aC = pc; skip pc
     bC = pc
   let isFloat = g.isFloatExpr(aC)
-  if isFloat and g.md.arch != Arm64: return false
+  if isFloat and g.md.arch != A64: return false
   var thenDst = NoSymId
   var elseDst = NoSymId
   var thenRhs = default(Cursor)

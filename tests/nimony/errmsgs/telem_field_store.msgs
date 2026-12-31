@@ -1,0 +1,2 @@
+tests/nimony/errmsgs/telem_field_store.nim(19, 7) Error: cannot prove assertion: 0 < b.cell.val [pass --verbose for the Final IR]
+tests/nimony/errmsgs/telem_field_store.nim(30, 7) Error: cannot prove assertion: sumCells(s) < 4 [pass --verbose for the Final IR]

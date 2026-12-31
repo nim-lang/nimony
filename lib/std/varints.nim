@@ -117,8 +117,8 @@ func writeVu64*(z: var openArray[byte], x: uint64): int {.requires: maxVarIntLen
   return 9
 
 func encodeZigzag*(x: int64): uint64 {.inline.} =
-  let xu = uint64(x)
-  (xu shl 1) xor (xu shr 63)
+  let xu = cast[uint64](x)
+  (xu shl 1) xor (0'u64 - (xu shr 63))
 
 func decodeZigzag*(x: uint64): int64 {.inline.} =
-  cast[int64]((x shr 1) xor (x shl 63))
+  cast[int64]((x shr 1) xor (0'u64 - (x and 1'u64)))

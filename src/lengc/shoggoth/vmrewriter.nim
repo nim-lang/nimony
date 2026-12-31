@@ -100,7 +100,7 @@ func subtreeEqual*(a, b: Cursor): bool =
       rem -= w
     return true
   else:
-    return a.load == b.load
+    return sameAtom(a, b)
 
 # ---- pattern representation -----------------------------------------------
 #
@@ -189,6 +189,7 @@ type
     preds: Table[TagId, PredProc]
     dslIds: array[rtRules..rtSame, TagId]  # DSL vocabulary tag ids (see ruleTok)
     stmtsTag, scopeTag: TagId    # statement lists: a member rewritten to `.` is dropped
+    keepovfTag: TagId            # its operation must survive, see `rewriteNode`
     # meta-tag vocabulary for compiled patterns (in `tags`)
     metaWild, metaAnyInt, metaAnySym, metaAnyLit, metaPure, metaSame: TagId
     tagVar, tagParam: TagId      # NIFC local-var / parameter decl tags
@@ -643,6 +644,7 @@ proc newEngine*(rulesSrc: string; pool: Pool = nil; tags: TagPool = nil): Engine
   result.metaWild   = result.tags.registerTag("@wild")
   result.stmtsTag   = result.tags.registerTag("stmts")
   result.scopeTag   = result.tags.registerTag("scope")
+  result.keepovfTag = result.tags.registerTag("keepovf")
   result.metaAnyInt = result.tags.registerTag("@anyint")
   result.metaAnySym = result.tags.registerTag("@anysym")
   result.metaAnyLit = result.tags.registerTag("@anylit")
@@ -789,10 +791,13 @@ proc tryRulesAt(e: Engine; node: Cursor; dest: var TokenBuf): bool =
   return false
 
 proc rewriteNode(e: Engine; src: var Cursor; dest: var TokenBuf;
-                 fired: var bool; inList = false) =
+                 fired: var bool; inList = false; setsFlag = false) =
   ## `inList`: `src` is a member of a `(stmts …)`/`(scope …)`. A statement a rule
   ## rewrites to `.` — `(ite (false) A .)` — is then dropped instead of left as
   ## a hole: Leng lists carry none.
+  ## `setsFlag`: `src` is the operation of a `(keepovf Op Lvalue)`. The `(ovf)`
+  ## that follows reads the flag it sets, so it stays an operation: only its
+  ## operands are rewritten.
   if src.kind != TagLit:
     dest.addSubtree src
     skip src
@@ -806,10 +811,13 @@ proc rewriteNode(e: Engine; src: var Cursor; dest: var TokenBuf;
   let start = dest.len
   dest.openTag tagId
   dest.appendLineInfo rawLineInfo(src)
+  var isOp = tagId == e.keepovfTag      # the first child only
   src.into:
     while src.hasMore:
-      rewriteNode(e, src, dest, fired, isList)
+      rewriteNode(e, src, dest, fired, isList, isOp)
+      isOp = false
   dest.closeTag()
+  if setsFlag: return
   if e.dispatch.getOrDefault(tagId, -1) < 0: return   # no rule has this head
   var node = cursorAt(dest, start)
   var res = createTokenBuf(16, e.pool, e.tags)
@@ -1000,6 +1008,17 @@ when isMainModule:
     var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 32) y.0.M y.0.M)))")
     discard runRewrites(e, buf)
     check buf, "(stmts (asgn x.0.M 0))"
+
+  block sub_same_wide_literal:
+    var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 64) 268435457 268435457)))")
+    discard runRewrites(e, buf)
+    check buf, "(stmts (asgn x.0.M 0))"
+
+  block sub_wide_literals_differ:
+    # 2^28 + 1 and 2^56 + 1 take several tokens, the first of which is that of `1`.
+    var buf = e.parseInput("(stmts (asgn x.0.M (sub (i 64) 268435457 1)) (asgn y.0.M (sub (i 64) 1 72057594037927937)))")
+    discard runRewrites(e, buf)
+    check buf, "(stmts (asgn x.0.M (sub (i 64) 268435457 1)) (asgn y.0.M (sub (i 64) 1 72057594037927937)))"
 
   block sub_same_float_blocked:
     # x - x is not 0.0 under IEEE (NaN/Inf), and the `0` template would be

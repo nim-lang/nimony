@@ -3,3 +3,26 @@ else: b to var/out T parameter
 tests/nimony/errmsgs/tvar_ifexpr.nim(11, 8) Error: cannot pass case k
 of 0: a
 else: b to var/out T parameter
+tests/nimony/errmsgs/tvar_ifexpr.nim(37, 14) Error: cannot mutate expression (; block: x)
+tests/nimony/errmsgs/tvar_ifexpr.nim(38, 20) Error: cannot mutate expression (; if c: a
+else: b).n
+tests/nimony/errmsgs/tvar_ifexpr.nim(41, 23) Error: cannot mutate expression (; case c
+of true: left(g)
+of false: right(g)).n
+tests/nimony/errmsgs/tvar_ifexpr.nim(42, 22) Error: cannot mutate expression (; try: x
+except: y)
+tests/nimony/errmsgs/tvar_ifexpr.nim(43, 33) Error: cannot mutate expression (
+discard 0; (; if c: a
+else: b)).n
+tests/nimony/errmsgs/tvar_ifexpr.nim(44, 3) Error: cannot pass (; if c: g.a.n
+else: g.b.n) to var/out T parameter
+tests/nimony/errmsgs/tvar_ifexpr.nim(45, 21) Error: cannot pass (; if c: x
+else: y) to var/out T parameter
+tests/nimony/errmsgs/tvar_ifexpr.nim(46, 25) Error: cannot pass (; if c: a
+else: b).n to var/out T parameter
+tests/nimony/errmsgs/tvar_ifexpr.nim(47, 20) Error: cannot pass (; if c: a
+else: b).s to var/out T parameter
+tests/nimony/errmsgs/tvar_ifexpr.nim(49, 36) Error: cannot mutate expression (; if c: viewOf(x)
+else: viewOf(y)).k
+tests/nimony/errmsgs/tvar_ifexpr.nim(50, 37) Error: cannot mutate expression (; if c: viewOf(x)
+else: viewOf(y))

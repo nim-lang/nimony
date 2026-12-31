@@ -42,6 +42,31 @@ proc main =
   assert a.len == 2
   b.incl 4
   assert not (a == b)
+
+  # excluding absent sparse trunks must not allocate or insert empty trunks
+  var sparse = initIntSet()
+  let baseline = getOccupiedMem()
+  for i in 0 ..< 50_000:
+    sparse.excl(i * 1024)
+  sparse.excl(-1)
+  sparse.excl(-100_000)
+  sparse.excl(low(int))
+  sparse.excl(high(int))
+  assert getOccupiedMem() - baseline == 0
+  assert sparse.len == 0
+  assert sparse == initIntSet()
+
+  for x in [-100_000, -1, 0, 1024, 1_000_000]:
+    sparse.incl x
+    assert x in sparse
+  assert sparse.len == 5
+  sparse.excl(999_999 * 1024)
+  assert sparse.len == 5
+  for x in [-100_000, -1, 0, 1024, 1_000_000]:
+    sparse.excl x
+    assert x notin sparse
+  assert sparse.len == 0
+  assert sparse == initIntSet()
   echo "success"
 
 main()

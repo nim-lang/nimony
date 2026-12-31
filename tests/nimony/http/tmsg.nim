@@ -13,6 +13,10 @@ assert not isKnownHeader(hApiKey), "app headers sit past the built-in range"
 
 let poolSizeAtInit = tags.pool.tags.len
 
+for bad in ["", "x-bad\r\nx-evil", "x bad", "x:bad", "x\0bad", "x\x7fbad"]:
+  assert registerHeader(tags, bad).uint32 == 0'u32, bad
+assert tags.pool.tags.len == poolSizeAtInit, "invalid names must not grow the pool"
+
 func testLookupNeverGrows =
   # The parser's only lookup, and the reason the vocabulary stays fixed:
   # `lookupHeader` answers from a byte compare and cannot intern, so bytes a

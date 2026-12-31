@@ -342,6 +342,16 @@ func grow*[T](s: var seq[T]; newLen: int; val: T) {.requires: (newLen >= len(s))
       inc i
   seqFenceExit fenced
 
+func setLenUnsafe*[T](s: var seq[T]; newLen: int) {.requires: (newLen >= 0), nodestroy.} =
+  ## Sets length to `newLen`, shrinking or growing as needed without constructing new slots
+  ## (unsafe unless initialized afterward).
+  if newLen < s.len:
+    shrink(s, newLen)
+  else:
+    let fenced = seqFenceEnter[T]()
+    growUnsafeImpl(s, newLen)
+    seqFenceExit fenced
+
 func setLen*[T: HasDefault](s: var seq[T]; newLen: int) {.requires: (newLen >= 0), nodestroy.} =
   ## Sets length to `newLen`, shrinking or default-growing as needed (`grow`/`shrink` are often clearer).
   if newLen < s.len:

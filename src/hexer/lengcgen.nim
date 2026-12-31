@@ -969,7 +969,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
              InlineP, NoinlineP, AlwaysInlineP, NoinitP, InjectP, GensymP, DirtyP,
              UntypedP, ViewP, HasViewP,
              InheritableP, PureP, AcyclicP, ClosureP, PackedP, UnionP, IncompleteStructP,
-             EstablishesBorrowP, ReadonlyViewP:
+             EstablishesBorrowP:
             result.flags.incl pk
             skip n
           of BorrowP:
@@ -1244,7 +1244,9 @@ proc trTypeDecl(c: var EContext; dest: var TokenBuf; n: var Cursor; mode: Traver
     dest.addKey genPragmas, "packed", pinfo
   closeGenPragmas dest, genPragmas
 
-  if n.typeKind in TypeclassKinds:
+  if n.typeKind in TypeclassKinds or n.typeKind == VoidT:
+    # sem writes the body of an alias of `void` where the alias is used, and
+    # Leng has no declaration for it
     isGeneric = true
   if isGeneric:
     skip n, SkipType
@@ -1542,7 +1544,8 @@ proc trConv(c: var EContext; dest: var TokenBuf; n: var Cursor) =
   let destType = n
   trType(c, dest, n)
   let srcType = getType(c.typeCache, n)
-  if destType.typeKind == CstringT and isStringType(srcType):
+  var isDistinct = false
+  if skipDistinct(destType, isDistinct).typeKind == CstringT and isStringType(srcType):
     var lit = n
     if lit.exprKind == SufX: inc lit
     lit = skipConstString(lit)
@@ -2510,10 +2513,9 @@ proc trRaise(c: var EContext; dest: var TokenBuf; n: var Cursor) =
     dest.addParRi(n.endInfo)
 
 proc trTry(c: var EContext; dest: var TokenBuf; n: var Cursor) =
-  ## Only the `try`/`finally` that `cps` builds for the `corofor` trampoline
-  ## still reaches codegen — the `eraiser` lowers every source-level one to
-  ## `lab`/`jmp` long before here. It has no handlers and nothing in it raises,
-  ## so "run the body, then the finally" is the whole translation.
+  ## No `try` reaches codegen: the `eraiser` lowers every one to `lab`/`jmp`
+  ## long before here and no later pass builds one. This would translate one
+  ## without handlers in which nothing raises: the body, then the finally.
   let tryStart = n
   n = sub(n)
   trStmtList c, dest, n

@@ -20,10 +20,10 @@ proc writtenSignature(n: Cursor): TokenBuf =
 proc addForwardDecl(c: var SemContext; symId: SymId; kind: SymKind; info: NifLineInfo;
                     signature: sink TokenBuf) =
   ## Register a forward declaration candidate.
-  c.forwardDeclsByName.mgetOrPut(symToIdent(symId), @[]).add c.forwardDecls.len
+  c.forwardDeclsByName.mgetOrPut(symToIdent(symId), @[]).add symId
   # `currentScope` is the routine's parameter scope here
-  c.forwardDecls.add ForwardDecl(sym: symId, kind: kind, info: info, scope: c.currentScope.up,
-                                 signature: signature)
+  c.forwardDecls[symId] = ForwardDecl(kind: kind, info: info, scope: c.currentScope.up,
+                                      signature: signature, implemented: isImplementedForwardDecl(c, symId))
 
 proc implementedForwardDecl(c: var SemContext; n: Cursor; kind: SymKind): SymId =
   ## The forward declaration that the routine `n` of `kind`, at its name and
@@ -40,13 +40,12 @@ proc implementedForwardDecl(c: var SemContext; n: Cursor; kind: SymKind): SymId 
   for _ in 1..5: skip n # generic params, params, return type, pragmas, effects
   if n.isDotToken: return # no body
   var signature = writtenSignature(inputSignature)
-  for i in c.forwardDeclsByName.getOrDefault(lit):
-    let fwd = c.forwardDecls[i].sym
-    if fwd notin c.matchedForwardDecls and c.forwardDecls[i].kind == kind and
-        c.forwardDecls[i].scope == c.currentScope and
-        sameTreesButIgnoreSymIds(readonlyCursorAt(c.forwardDecls[i].signature, 0),
+  for sym in c.forwardDeclsByName.getOrDefault(lit):
+    let fwd = addr c.forwardDecls.getOrQuit(sym)
+    if not fwd.implemented and fwd.kind == kind and fwd.scope == c.currentScope and
+        sameTreesButIgnoreSymIds(readonlyCursorAt(fwd.signature, 0),
                                  beginRead(signature)):
-      return fwd
+      return sym
 
 func nextSibling(n: Cursor): Cursor {.inline.} =
   result = n
@@ -793,7 +792,7 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     setTagAt(dest, declStart, TagId(StaticTypevarY))
   elif kind == StaticParamY:
     setTagAt(dest, declStart, TagId(StaticParamY))
-  if c.phase == SemcheckBodies and not c.hasStartupCode and
+  if c.phase == SemcheckBodies and HasStartupCode notin c.flags and
       c.inGenericDefinition == 0 and
       readonlyCursorAt(dest, declStart).stmtKind in {GvarS, GletS, TvarS, TletS}:
     # The `.global` of a generic routine or a template belongs to the module
@@ -807,7 +806,7 @@ proc semLocal(c: var SemContext; dest: var TokenBuf; n: var Cursor; kind: SymKin
     elif not hasStaticInit(value):
       # hexer moves the initializer into the init proc, of a routine's
       # `.global` too (xelim hoists it to module scope)
-      c.hasStartupCode = true
+      c.flags.incl HasStartupCode
   if kind notin {FldY, GfldY}:
     publish c, dest, delayed.s.name, declStart
 
@@ -1450,7 +1449,8 @@ proc hookThatShouldBeMethod(c: var SemContext; dest: var TokenBuf; hk: HookKind;
         skip params, SkipName # name
         skip params, SkipExport # export marker
         skip params, SkipPragmas # pragmas
-        result = isInheritable(params, true)
+        # a `pure` hierarchy has no type header to dispatch through:
+        result = isInheritable(params, true) and hasRtti(getClass(params))
   else:
     result = false
 
@@ -1463,6 +1463,14 @@ func needsImplementation(kind: SymKind; crucial: CrucialPragma): bool =
     crucial.magic.len == 0 and
     {ImportcP, ImportcppP, ImportjsP, ErrorP, BorrowP, PluginP,
      IntrinsicP, InstructionP} * crucial.flags == {}
+
+func hasForeignBody(kind: SymKind; crucial: CrucialPragma): bool =
+  ## Is the routine implemented by foreign code, whatever is written as its
+  ## body? The back ends declare it only and refuse a body, except for an
+  ## `.inline` one.
+  kind in {ProcY, FuncY, IteratorY, ConverterY, MethodY} and
+    {ImportcP, ImportcppP, ImportjsP} * crucial.flags != {} and
+    InlineP notin crucial.flags
 
 proc registerForwardDecl(c: var SemContext; inputSignature: Cursor; info: NifLineInfo;
                          symId: SymId; kind: SymKind; crucial: CrucialPragma) =
@@ -1536,12 +1544,15 @@ proc takeRawMacroBody(dest: var TokenBuf; n: var Cursor) =
       while n.hasMore:
         takeRawMacroBody dest, n
 
-proc checkVarResultSignature(c: var SemContext; dest: var TokenBuf; beforeParams: int) =
+proc checkVarResultSignature(c: var SemContext; dest: var TokenBuf; beforeParams: int;
+                             crucial: CrucialPragma) =
   ## A `var T` result cannot borrow from a plain first parameter (see
   ## `typeallowed.checkVarResultSource`). Reported as the body's first
   ## statement: the signature keeps its `var` result, so the call sites get
   ## no follow-up errors. A forward declaration's implementation reports it.
+  ## `.establishesBorrow` states that the result lies in the argument.
   if c.routine.inGeneric == 0 and not c.routine.isMagic and
+      EstablishesBorrowP notin crucial.flags and
       c.routine.kind in {ProcY, FuncY, ConverterY, MethodY, IteratorY}:
     let params = readonlyCursorAt(dest, beforeParams)
     var ret = params
@@ -1560,7 +1571,7 @@ proc semBodyGenericInst(c: var SemContext; dest: var TokenBuf; it: var Item;
   var resId = SymId(0)
   let bodyStart = dest.len
   dest.addParLe(it.n.cursorTagId, it.n.info)
-  checkVarResultSignature c, dest, beforeParams
+  checkVarResultSignature c, dest, beforeParams, crucial
   it.n.into:
     # The body may already carry an explicit `(result ...)` declaration from a
     # module that was not compiled in untyped mode. In that case we must not
@@ -1618,7 +1629,7 @@ proc semBodyCheckBody(c: var SemContext; dest: var TokenBuf; it: var Item;
     semTemplBody ctx, dest, it.n
   else:
     dest.addParLe(it.n.cursorTagId, it.n.info)
-    checkVarResultSignature c, dest, beforeParams
+    checkVarResultSignature c, dest, beforeParams, crucial
     it.n.into:
       # Don't declare `result` again if the body already carries an explicit
       # `(result ...)` decl — happens when the proc body has already been
@@ -1714,6 +1725,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
     var fwdExported = false
     var implementsFwd = false
     var lacksBody = false
+    var nestedFwd = false
     let nameInfo = it.n.info
     let isAnon = it.n.isDotToken
     if isAnon:
@@ -1728,7 +1740,7 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         # the forward declaration put in scope and registered.
         symId = fwd
         status = OkExisting
-        c.matchedForwardDecls.incl fwd
+        c.forwardDecls.getOrQuit(fwd).implemented = true
         let fwdDecl = tryLoadSym(fwd).decl
         # its tag: a hook that is a method was retagged `method`
         setTagAt(dest, declStart, fwdDecl.cursorTagId)
@@ -1864,6 +1876,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
           intrinsicSignatureError(c, dest, beforeParams, crucial.intrinsic)
         elif InterruptP in crucial.flags:
           interruptSignatureError(dest, beforeParams)
+        elif kind notin {TemplateY, MacroY} and bareVarargsInside(dest, beforeParams):
+          BareVarargsErr
         else:
           ""
       if it.n.isDotToken:
@@ -1884,11 +1898,12 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # Forward declarations: a toplevel routine is declared in the signature
       # phase, a nested one in the body phase. `OkNew` is its first sem.
       if status == OkNew and pass in {checkSignatures, checkBody} and it.n.isDotToken:
-        registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
+        nestedFwd = c.routine.parent.kind != NoSym and needsImplementation(kind, crucial)
+        if not nestedFwd: registerForwardDecl(c, inputSignature, info, symId, kind, crucial)
 
       # A forward declaration checked again (at toplevel, in the body phase)
       # must not replace its implementation; `writeOutput` strips it.
-      implementedFwd = it.n.isDotToken and symId in c.matchedForwardDecls
+      implementedFwd = it.n.isDotToken and isImplementedForwardDecl(c, symId)
       if not implementedFwd: publishSignature dest, symId, declStart
       if c.routine.inGeneric > 0:
         collectConceptBounds c, symId
@@ -1903,7 +1918,12 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
       # a bodyless template is only valid as a custom pragma, a plugin's entry or a borrow
       lacksBody = it.n.isDotToken and (kind == MacroY or
         kind == TemplateY and crucial.flags * {PragmaP, PluginP, BorrowP} == {})
-      if not it.n.isDotToken:
+      if not it.n.isDotToken and pass != checkConceptProc and hasForeignBody(kind, crucial):
+        # A doc comment, `runnableExamples` or a fallback: Nim drops it too.
+        dest.addDotToken()
+        skip it.n
+        c.closeScope() # close parameter scope
+      elif not it.n.isDotToken:
         var list = createTokenBuf(0)
         let body = it.n
         it.n = bodyAsList(body, list)
@@ -1950,6 +1970,8 @@ proc semProcImpl(c: var SemContext; dest: var TokenBuf; it: var Item; kind: SymK
         c.buildErr dest, info, "'method' is only allowed at top level"
       if attachErr.len > 0:
         c.buildErr dest, info, attachErr
+      if nestedFwd:
+        c.buildErr dest, info, "forward declarations are not supported inside a routine"
       if publicImplOfPrivateFwd:
         c.buildErr dest, nameInfo, "public implementation of a non-public forward declaration"
     finally:

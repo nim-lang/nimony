@@ -10,14 +10,14 @@ type
 proc dangerous(x: var string) = discard
 
 proc delegateCmdLineOptionsValid*(c: var Configuration; cmd: var string) =
-  for pv in items(toOpenArray c.paths):
+  for pv in mitems(c.paths):
     cmd.add " --path:"
     cmd.add pv
     dangerous pv # valid here because derived from `c.paths` which is mutable
     pv = "also valid"
 
-iterator pairs(c: Configuration): (var string, var string) =
-  for p in items(toOpenArray c.paths):
+iterator pairs(c: var Configuration): (var string, var string) =
+  for p in mitems(c.paths):
     yield (p, p)
 
 proc delegateCmdLineOptionsInvalid*(c: Configuration; cmd: var string) =

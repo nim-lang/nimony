@@ -282,6 +282,8 @@ follows, on every target:
   `&global` has no inputs, so it can always wait.
 - A load's destination is empty until the load. The address may use it: for the base
   (`lateBaseSpare`, x64's `hint`), or while a 64-bit operand is being built.
+- An address is dead once the access has read it. The result of the access, a load
+  or a `lea`, may go into one of the address's own registers (x64's `takeLvalReg`).
 - A symbol that is already in a slot is reloaded from that slot, never copied to
   another one first.
 - An accumulator is sealed until the instruction that folds the other operand.
@@ -615,6 +617,13 @@ expression evaluator:
   change that unblocked it, that one CHANGES the emitted code, so it wants its own
   measurement rather than a byte-identity gate.
 
+  Above `MaxStraightLineCopy` bytes the copy is a loop (`copyAggrLoop`), so that the code
+  does not grow with the object. It is not a call point, and it needs two registers in
+  every tier: a cursor into the destination and the transfer register, which is dead
+  between a store and the next load and so also carries the source address. The distance
+  between the two ends and the loop bound sit in frame slots. A register that is free
+  holds the source cursor instead, which saves a load per word.
+
 - **Aggregate results.** A ≤16-byte aggregate is returned by value in the result
   registers (x0:x1 / rax:rdx); a larger one is returned through a hidden pointer
   (x8 on AArch64 / a synthetic first parameter in rdi on x86-64), which the
@@ -630,8 +639,9 @@ expression evaluator:
 
 - **Stack-passed arguments and parameters** appear once the integer arg registers
   are exhausted. An argument that does not fit the *remaining* arg registers goes
-  entirely on the stack and consumes none (the AAPCS64 skip rule), so a later,
-  smaller argument can still take a free register. On the callee side a
+  entirely on the stack. On x86-64 a later, smaller argument can still take a
+  register it left free (SysV); on AArch64 every later integer argument goes on the
+  stack too (AAPCS64 rule C.13). On the callee side a
   stack-passed scalar or >16-byte aggregate (a pointer) is loaded from the
   incoming-args region above the frame into its callee-saved home in the
   prologue, before SP moves; a stack-passed ≤16-byte by-value aggregate is left
