@@ -24,7 +24,6 @@ import "../nifasm/core" / livestate
 import "../nifasm/image" / framewalk
 
 # Nothing here comes from a C header, so that the native backend compiles it, too.
-# `livetester` compares the layouts with the headers.
 
 const
   PtTraceMe = 0.cint

@@ -21,7 +21,6 @@ import tracedthreads, hostcalls
 include ".." / lib / compat2          # path
 
 # Nothing here comes from a C header, so that the native backend compiles it, too.
-# `livetester` compares the layout and the values with the headers.
 
 type
   UserRegs = object           ## `struct user_regs_struct`
