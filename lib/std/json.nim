@@ -400,7 +400,8 @@ template into(n: var JsonNode; body: untyped)   = into(n.c, body)
 
 # ── Read API ─────────────────────────────────────────────────────────────────
 
-proc root*(t: var JsonTree): JsonNode {.inline.} = JsonNode(c: t.buf.beginRead())
+proc root*(t: JsonTree): JsonNode {.inline.} =
+  JsonNode(c: readonlyCursorAt(t.buf, 0))
 
 func isRawNumber(n: JsonNode): bool =
   rawKind(n) == TagLit and jsonKind(n.cursorTagId) == JKRaw
@@ -514,7 +515,7 @@ proc firstErrorMsg(n: JsonNode): string =
         c2.skip
   else: discard
 
-proc errorMsg*(t: var JsonTree): string =
+proc errorMsg*(t: JsonTree): string =
   ## The first error message embedded anywhere in the document (depth-first), or
   ## `""` if it parsed cleanly. Ignore it and malformed nodes simply read as
   ## `null`; consult it for the diagnostic and source position of the first
@@ -528,7 +529,7 @@ proc errorMsg*(t: var JsonTree): string =
     c.skip
   result = t.readError
 
-proc hasError*(t: var JsonTree): bool {.inline.} =
+proc hasError*(t: JsonTree): bool {.inline.} =
   ## True when the document contains a parse error, or the last
   ## `fromJson(t, T)` raised (see `errorMsg`).
   errorMsg(t).len > 0
@@ -579,7 +580,7 @@ proc nullNode(): JsonNode =
   t.buf.closeTag()
   result = t.root
 
-proc `{}`*(t: var JsonTree; key: string): JsonNode =
+proc `{}`*(t: JsonTree; key: string): JsonNode =
   ## Object member lookup. Returns a `JNull` node when the root is not an
   ## object or the key is absent.
   var c = t.root
@@ -680,9 +681,9 @@ proc emitUgly(c: var JsonNode; r: var string) =
     of JKNull, JKKv: r.add "null"; c.skip
   else: r.add "null"; c.skip
 
-proc `$`*(t: var JsonTree): string =
+proc `$`*(t: JsonTree): string =
   result = newStringOfCap(64)
-  var c = t.root
+  var c = JsonNode(c: readonlyCursorAt(t.buf, 0))
   emitUgly(c, result)
 
 # ── Typed map: toJson (typed Nim → JSON) ─────────────────────────────────────
