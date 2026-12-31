@@ -1,0 +1,15 @@
+field 10
+field 10
+field 11
+field 11
+field 12
+field 13
+field 14
+declared default 20
+declared default 42
+nil default 30
+nil default 31
+own nil default 40
+own nil default 41
+passive 50
+passive 51

@@ -12,7 +12,7 @@ proc checkContents(expected: string) =
   var f: File
   assert open(f, filename, fmRead)
   var buf = default(array[32, char])
-  let n = readBuffer(f, addr buf[0], buf.len)
+  let n = try: readBuffer(f, addr buf[0], buf.len) except: -1
   assert n == expected.len
   for i in 0 ..< n:
     assert buf[i] == expected[i]

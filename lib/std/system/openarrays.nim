@@ -17,10 +17,10 @@ type
 func `[]`*[T](x: openArray[T]; idx: int): lent T {.inline, requires: idx >= 0 and idx < x.len.} =
   result = x.a[idx]
 
-func `[]`*[T](x: MutOpenArray[T]; idx: int): var T {.inline, requires: idx >= 0 and idx < x.len.} =
+func `[]`*[T](x: MutOpenArray[T]; idx: int): var T {.inline, linear, requires: idx >= 0 and idx < x.len.} =
   {.cast(noSideEffect).}: result = x.a[idx]
 
-func `[]=`*[T](x: MutOpenArray[T]; i: int; elem: sink T) {.inline, requires: i >= 0 and i < x.len.} =
+func `[]=`*[T](x: MutOpenArray[T]; i: int; elem: sink T) {.inline, linear, requires: i >= 0 and i < x.len.} =
   (x[i]) = elem
 
 func high*[T](a: openArray[T]): int {.inline.} = len(a) - 1
@@ -196,3 +196,7 @@ func `@`*[T](a: openArray[T]): seq[T] {.nodestroy.} =
     for i in 0 .. a.high:
       {.cast(noSideEffect).}:
         (result.data[i]) = `=dup`(a[i])
+
+when not defined(nimonyPlugin): # the plugin itself is compiled without it
+  template contains*[I; T: Equatable](a: array[I, T]; elem: T): bool {.plugin: "../deps/inarray".}
+    ## `x in [a, b, c]` becomes `x == a or x == b or x == c`.

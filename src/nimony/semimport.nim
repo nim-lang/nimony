@@ -120,7 +120,7 @@ proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilena
   if not c.processedModules.contains(suffix):
     c.meta.importedFiles.add f2
     if f1.plugin.len == 0:
-      if (c.canSelfExec or c.inWhen > 0) and needsRecompile(f2, suffixToNif suffix):
+      if (CanSelfExec in c.flags or c.inWhen > 0) and needsRecompile(f2, suffixToNif suffix):
         selfExec c, f2, (if f1.isSystem: " --isSystem" else: "")
 
     result = identToSym(c, moduleName, ModuleY)

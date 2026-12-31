@@ -560,7 +560,7 @@ proc readBody*(c: var HttpConnection; limit = 1024 * 1024): string {.
     let n = readBody(c, buf)
     if n == 0: break
     if result.len + n > limit: raise ContentTooLong
-    for i in 0..<n: result.add buf[i]
+    result.add toOpenArray(buf, 0, n - 1)
 
 proc readContent*(c: var HttpConnection; limit = 1024 * 1024): string {.
     passive, raises.} =

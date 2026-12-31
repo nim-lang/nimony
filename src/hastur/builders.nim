@@ -2,7 +2,7 @@
 ## straight into `binDir()` via `-o:` — nothing is produced next to its source
 ## and moved afterwards.
 
-import std / [syncio, os, osproc, hashes]
+import std / [syncio, os, osproc, hashes, strutils]
 import context, deps, concurrent, binstamps
 
 proc nimcPrefix*(): string =
@@ -90,7 +90,8 @@ const
     ## nifler2's own `--nimcache`, out of `nimcache/`: `hastur build` wipes
     ## that one at the end, and a cold nifler2 compile is ~30s of every build.
   Nifler2Toolchain = ["nimony", "nimsem", "lengc", "shoggoth",
-                      "nifmake", "niflink", "nifler", "nifler2"]
+                      "nifmake", "niflink", "nifler", "nifler2",
+                      "arkham", "nifasm"]
     ## Everything that shapes what lands in `Nifler2Cache`: the driver, the
     ## phases it runs and the parsers (nifler2 parses itself once it exists).
 
@@ -119,16 +120,27 @@ proc buildNifler2*(showProgress = false) =
   ## the sources and nimsem but not the other tools, so the cache is only reused by exactly
   ## the toolchain that filled it — any change to one of `Nifler2Toolchain`
   ## (a macOS relink, which re-signs, counts as one) starts it cold.
+  ##
+  ## It is compiled with `nimony n` where the host has a native target, so the
+  ## binary needs no C runtime: gcc's emulated TLS made the Windows build
+  ## import `libwinpthread-1.dll`, which the release archive does not carry.
+  ## Other hosts (32-bit ones, for example) use the C backend.
   let nimony = binDir() / "nimony".addFileExt(ExeExt)
   if not fileExists(nimony):
     quit "nifler2: " & nimony & " not found; run `hastur build nimony` first"
+  when HostHasNativeTarget:
+    let missing = missingNativeTools()
+    if missing.len > 0:
+      quit "nifler2: " & missing.join(", ") & " missing from " & binDir() &
+           "; run `hastur build native` first"
+  const backend = when HostHasNativeTarget: "n" else: "c"
   let stampFile = Nifler2Cache / "toolchain.stamp"
   let stamp = toolchainStamp(Nifler2Toolchain)
   if not fileExists(stampFile) or readFile(stampFile) != stamp:
     removeDir Nifler2Cache
     createDir Nifler2Cache
     writeFile stampFile, stamp
-  exec nimony.quoteShell & " c -d:release --silentMake " & parallelBuildFlag() & "--nimcache:" &
+  exec nimony.quoteShell & " " & backend & " -d:release --silentMake " & parallelBuildFlag() & "--nimcache:" &
        Nifler2Cache.quoteShell & " --out:" &
        (binDir() / "nifler2".addFileExt(ExeExt)).quoteShell &
        " src/nifler2/nifler2.nim", showProgress

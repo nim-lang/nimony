@@ -23,6 +23,7 @@
 import std / syncio
 import std / [assertions]
 import nifcore
+import platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, typeutil, 
                     mirrors, abi]

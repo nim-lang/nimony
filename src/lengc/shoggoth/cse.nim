@@ -173,13 +173,6 @@ func paramMayWrite*(s: FunctionSummary; idx: int): bool {.inline.} =
   if s.callsUnknown: return true
   result = s.params[idx].writes or s.params[idx].slotWritten
 
-func paramEscapes*(s: FunctionSummary; idx: int): bool {.inline.} =
-  ## Whether the callee lets pointers into this param's graph out. Conservative
-  ## on out-of-range actuals (varargs) and unknown callees.
-  if s.callsUnknown: return true
-  if idx < 0 or idx >= s.params.len: return true
-  result = s.params[idx].escapes
-
 func initSummaryResolver*(summaries: ptr FunctionSummaryTable;
                           m: ptr MainModule): SummaryResolver =
   SummaryResolver(summaries: summaries, m: m,
@@ -2159,6 +2152,12 @@ proc tr(c: var Context; n: var Cursor) =
     of GvarS, TvarS:               trVar(c, n, isBodyLocal = false)
     of AsgnS:                      trAsgn(c, n)
     of CallS:                      trCallStmt(c, n)
+    of KeepovfS:
+      # `(keepovf Op Lvalue)`: `Op` also sets the overflow flag, which a temp
+      # holding its value does not. Only its operands are candidates.
+      n.into:
+        n.loopInto: trExpr(c, n)
+        while n.hasMore: trExpr(c, n)
     of IfS, IteS:
       var gcond = default(Cursor)
       if guardCondition(c, n, gcond):

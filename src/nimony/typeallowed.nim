@@ -221,6 +221,7 @@ proc checkVarResultSource*(params, ret: Cursor): TypeError =
   ## that is a plain value (`int`) has nothing to borrow from, and the call
   ## site cannot tell a borrow of it from a heap location: such a signature
   ## is an error (#3482). A routine without parameters may return a global.
+  ## `semdecls.checkVarResultSignature` exempts `.establishesBorrow` routines.
   result = TypeError(bad: default(Cursor), msg: "")
   if ret.typeKind == MutT and params.isParamsTag:
     var p = sub(params)

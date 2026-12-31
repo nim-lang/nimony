@@ -384,7 +384,7 @@ proc fillFrame(dest: var string; opcode: WsOpcode;
     if dp == nil: raise OutOfMemError
     copyMem(addr dp[0], unsafeAddr payload[0], payload.len)
     if masked: maskBytes(dp, payload.len, key, 0)
-    dest.endStore()
+    dest.endStore(start)
 
 func frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
                   key: array[4, char]; fin = true): string =
@@ -1024,7 +1024,7 @@ proc readPayload(rd: var WebSocketReader; f: WsFrame; dest: var string): int {.
     if f.masked:
       maskBytes(cast[ptr UncheckedArray[char]](addr dp[got]), took, f.key, got)
     got += took
-  dest.endStore()
+  dest.endStore(old)
   if got < n: dest.setLen old + got
   result = got
 

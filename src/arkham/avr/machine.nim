@@ -32,6 +32,7 @@
 ##    candidates for anything else.
 
 import ../core/[machinedesc]
+import platform
 import nifcore   # `SymId`: a `Location` names symbols by pool id
 export machinedesc
 
@@ -76,7 +77,7 @@ const
     ## They are not free, though. Saving one costs two `push`es and two `pop`s —
     ## four instructions per pair — so the planner should still prefer a volatile
     ## for a call-free local, which is exactly what it does for x86-64 and why
-    ## `Avr` groups with `X86` at that branch.
+    ## `Avr` groups with `X64` at that branch.
 
   IntTempRegs*: array[0, Reg] = []
   IntLocalTempRegs*: array[0, Reg] = []
@@ -137,6 +138,7 @@ const
 let
   avrMachine* = MachineDesc(
     arch: Avr,
+    cpu: cpuAVR,
     intRetReg: IntRet,
     divRemReg: NoReg,           # there is no divide instruction of any kind
     shiftCountReg: NoReg,       # and no variable shift: a shift by n is n

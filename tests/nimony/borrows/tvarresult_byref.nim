@@ -2,7 +2,8 @@
 # (#3187), so the location the routine returns is the caller's storage: a
 # write through it reaches the caller and a read sees the caller's value,
 # whatever the parameter's size. A `var T` result cannot borrow from a plain
-# value (`int`, `array[1, int]`, ...) though, see `tvarresult_byref_errors`.
+# value (`int`, `array[1, int]`, ...) though, see `mut/tvarresult_plain_param`,
+# unless the routine is `.establishesBorrow`.
 import std/syncio
 
 func first(x: var openArray[int]): var int = x[0]
@@ -37,3 +38,16 @@ type Name = object
 func head(n: Name): lent char = firstC(n.s)
 func mid(s: string): lent char = toOpenArray(s, 1, 2)[0]
 echo atString("abc"), viaResult("def"), head(Name(s: "hello")), mid("xyz")
+
+# `.establishesBorrow` states that the result lies in the argument, so the first
+# parameter may be a plain value
+type Point = object
+  x, y: int
+func atX(p: Point): var int {.establishesBorrow.} = p.x
+func atFirst[I, T](a: array[I, T]): var T {.establishesBorrow.} = a[low(a)]
+var p = Point(x: 1, y: 2)
+atX(p) = 3
+inc atX(p)
+var chars: array['a'..'c', int] = [1, 2, 3]
+atFirst(chars) += 10
+echo p.x, " ", p.y, " ", chars['a']

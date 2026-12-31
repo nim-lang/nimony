@@ -9,7 +9,7 @@
 import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
-import ".." / lib / platform
+import platform
 
 func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
@@ -144,10 +144,10 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # `.feature` pragma's, which means something else entirely.
     for name in val.split(','):
       let kind = cpuExtensionKind(normalize(name))
-      if kind != cekNone:
+      if kind != ceNone:
         config.cpuExtensions.incl kind
       else:
-        if cpuPresetKind(normalize(name)) != cpkNone:
+        if cpuPresetKind(normalize(name)) != cpNone:
           quit "unknown --cpuExtension:" & name &
                " (did you mean --cpuPreset:" & name & "?)"
         quit "unknown --cpuExtension:" & name &
@@ -159,7 +159,7 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # once the full triple is settled).
     for name in val.split(','):
       let presetKind = cpuPresetKind(normalize(name))
-      if presetKind != cpkNone:
+      if presetKind != cpNone:
         config.cpuPresets.incl presetKind
         for member in CpuPresets[presetKind]:
           config.cpuExtensions.incl member

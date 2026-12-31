@@ -27,7 +27,7 @@
 ## that forced `machine_cortexm.IntTempRegs` to be empty. RV32 needs no such sacrifice.
 
 import ../core/[machinedesc]
-import "../../lib/platform"
+import platform
 export machinedesc
 
 const
@@ -133,14 +133,15 @@ const
 
   BridgeRegs* = IntBridgeRegs
 
-proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
+proc rv32Machine*(extensions: set[CpuExtension] = {}): MachineDesc =
   ## The RV32IMAFD machine description handed to the register allocator.
   ## The caller's extensions ride along verbatim (`md.extensions`): they
   ## are invocation data, not machine facts, so `cpop` and friends check
-  ## `cekZbb in md.extensions` directly. The one arch-neutral fact zbb
+  ## `ceZbb in md.extensions` directly. The one arch-neutral fact zbb
   ## buys, `BitScanOps`, is incl'd into `caps` after the literal below.
   result = MachineDesc(
     arch: Rv32,
+    cpu: cpuRiscV32,
     intRetReg: IntRet,
     floatRetReg: FloatRet,
     divRemReg: NoReg,           # `div`/`rem` are three-operand and independent;
@@ -213,10 +214,10 @@ proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
       #   extend is the shift pair, as on AArch64.
       # NOT `BitScanOps` at baseline: `rbit`/`rev` are Zbb too, and the
       #   `.assembler` rows are all-or-nothing. The caller asserting
-      #   `cekZbb` incls it after the literal below (the C `__builtin_clz`
+      #   `ceZbb` incls it after the literal below (the C `__builtin_clz`
       #   path selects `clz` directly under Zbb either way, SWAR on the
       #   baseline, splitting a 64-bit operand itself). `cpop` has no
-      #   arch-neutral fact, so it stays a direct `cekZbb` check in the
+      #   arch-neutral fact, so it stays a direct `ceZbb` check in the
       #   emitter, never a capability.
       # NOT `FloatConvert`: the precision convert is spelled `fcvt.s.d`, which is
       #   not the `(fcvt …)` row AArch64 uses. A tag for it is outstanding.
@@ -238,7 +239,7 @@ proc rv32Machine*(extensions: set[CpuExtensionKind] = {}): MachineDesc =
     intCallerSavedSet: {R1, R5, R6, R7, R10..R17, R28, R29, R30},
     convClobbersGpr: @ConvClobbersGpr)
   result.extensions = extensions
-  if cekZbb in extensions: result.caps.incl BitScanOps
+  if ceZbb in extensions: result.caps.incl BitScanOps
 
 proc regName*(r: Reg): string =
   ## The asm-NIF spelling of a GPR slot. RV32 reuses AArch64's tags outright —

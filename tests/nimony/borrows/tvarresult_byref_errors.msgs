@@ -1,3 +1,5 @@
 tests/nimony/borrows/tvarresult_byref_errors.nim(9, 47) Error: cannot borrow from a[0]
 tests/nimony/borrows/tvarresult_byref_errors.nim(10, 43) Error: cannot borrow from s[0]
 tests/nimony/borrows/tvarresult_byref_errors.nim(12, 45) Error: cannot pass x[0] to var/out T parameter
+tests/nimony/borrows/tvarresult_byref_errors.nim(20, 19) Error: cannot borrow from atFirst(local)
+tests/nimony/borrows/tvarresult_byref_errors.nim(23, 8) Error: cannot mutate expression atFirst(fixed)

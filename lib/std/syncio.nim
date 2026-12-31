@@ -208,15 +208,17 @@ proc rawWriteAll(fd: OsFileHandle; p: pointer; n: int): bool =
 # through a `ref` can be written by any alias, so only a `var FileObj`
 # parameter makes `wbuf`/`rbuf` locations whose length a check can bound.
 
-proc flushImpl(fo: var FileObj) =
+proc flushImpl(fo: var FileObj): bool {.discardable.} =
+  result = true
   if fo.wpos > 0:
     # Implied by: wpos > 0
     {.assume: 0 < fo.wbuf.len.}
     if not rawWriteAll(fo.fd, addr fo.wbuf[0], fo.wpos):
       fo.flags.incl ffError
+      result = false
     fo.wpos = 0
 
-proc flushImpl(f: File) {.inline.} = flushImpl(f[])
+proc flushImpl(f: File) {.inline.} = discard flushImpl(f[])
 
 # A `File` owns its handle: when the last reference goes, the destructor
 # writes out the buffer and closes the handle.
@@ -249,21 +251,22 @@ proc writeBytes(fo: var FileObj; p: pointer; n: int) =
   let bufSize = fo.bufSize
   if n >= bufSize:
     # Bypass buffer if `bufSize == 0` or writing at least a full buffer.
-    flushImpl(fo)
-    if ffError notin fo.flags:
+    if flushImpl(fo):
       if not rawWriteAll(fo.fd, p, n):
         fo.flags.incl ffError
     return
   if fo.wpos + n > fo.wbuf.len:
     # Flush to make room for n.
-    flushImpl(fo)
-    if ffError in fo.flags: return
+    if not flushImpl(fo): return
     if fo.wbuf.len != bufSize:
       # First use, or the buffer size was changed.
       fo.wbuf.setLenUnsafe bufSize
       if fo.wbuf.len < bufSize:
-        # Out of memory
-        fo.flags.incl ffError
+        # Out of memory: nothing is pending after the flush, so write without
+        # the buffer. A program that survived a failed allocation must still be
+        # able to report it.
+        if not rawWriteAll(fo.fd, p, n):
+          fo.flags.incl ffError
         return
   let wpos = fo.wpos
   # Implied by: `0 < n` and `wpos + n <= wbuf.len` (no wrap)
@@ -436,12 +439,16 @@ proc writeBuffer*(f: File; buffer: pointer; size: int): int =
   writeBytes(f, buffer, size)
   result = size
 
-proc readBuffer*(f: File; buffer: pointer; size: int): int =
-  ## Reads raw bytes from a file.
+proc readBuffer*(f: File; buffer: pointer; size: int): int {.raises.} =
+  ## Reads up to `size` raw bytes from a file and returns how many. It is less
+  ## than `size` only at the end of the file. Raises `IOError` if the read fails;
+  ## `buffer` may already hold some bytes then.
+  f.flags.excl ffEof
   result = readInto(f[], cast[ptr UncheckedArray[char]](buffer), size)
+  if result < size and ffEof notin f.flags: raise IOError
 
 func failed*(f: File): bool {.inline.} =
-  ## Checks if a file operation has failed.
+  ## Checks if a read or write of `f` has failed so far. It stays true after that.
   ffError in f.flags
 
 func nativeFileFlags(mode: FileMode): set[FileFlag] =
@@ -469,7 +476,8 @@ proc open*(f: out File; filename: string;
       result = false
     else:
       f = newFile(h, fileFlags, bufSize)
-      result = true
+      result = f != nil # nil: out of memory
+      if not result: discard sysClose(h)
   else:
     let flags = cint(posixOpenFlags(mode))
     let fileFlags = nativeFileFlags(mode)
@@ -478,7 +486,8 @@ proc open*(f: out File; filename: string;
     let fd = sysOpen(rawFilename, flags, 0o666'i32)
     if fd >= 0'i32:
       f = newFile(fd, fileFlags, bufSize)
-      result = true
+      result = f != nil # nil: out of memory
+      if not result: discard sysClose(fd)
     else:
       f = nil
       result = false
@@ -595,6 +604,7 @@ proc quit*(msg: string) {.noreturn.} =
 const ReadBufSize = 4000
 
 proc readAll*(f: File): string {.raises.} =
+  ## Reads everything up to the end of the file. Raises `IOError` if a read fails.
   result = ""
   var buffer = newString(ReadBufSize)
   while true:
@@ -608,7 +618,6 @@ proc readAll*(f: File): string {.raises.} =
       buffer.setLen bytesRead
       result.add buffer
       break
-  if failed(f): raise IOError
 
 proc readFile*(filename: string): string {.raises.} =
   ## Opens a file named `filename`, reads its entire contents and closes the file.

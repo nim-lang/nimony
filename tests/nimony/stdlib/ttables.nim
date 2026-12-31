@@ -392,6 +392,46 @@ block:
   assert merged["low"] == 1
   assert merged["high"] == 3
 
+block:
+  # CountTable smallest/largest with negative counts and zeroed removals.
+  var neg = initCountTable[string]()
+  neg.inc("alpha", -5)
+  neg.inc("beta", -2)
+  neg.inc("gamma", -9)
+  assert neg.len == 3
+  assert neg.smallest() == ("gamma", -9)
+  assert neg.largest() == ("beta", -2)
+
+  # Single negative entry surrounded by empty slots (including cleared string slots).
+  neg.inc("alpha", 5)
+  neg.inc("gamma", 9)
+  assert not neg.hasKey("alpha")
+  assert not neg.hasKey("gamma")
+  assert neg.len == 1
+  assert neg.smallest() == ("beta", -2)
+  assert neg.largest() == ("beta", -2)
+
+  # Mixed negative and positive counts, then removing extremes by incrementing to 0.
+  var mixed = initCountTable[string]()
+  mixed.inc("minNeg", -10)
+  mixed.inc("midNeg", -3)
+  mixed.inc("smallPos", 2)
+  mixed.inc("maxPos", 7)
+  assert mixed.smallest() == ("minNeg", -10)
+  assert mixed.largest() == ("maxPos", 7)
+
+  mixed.inc("minNeg", 10)
+  assert not mixed.hasKey("minNeg")
+  assert mixed.len == 3
+  assert mixed.smallest() == ("midNeg", -3)
+  assert mixed.largest() == ("maxPos", 7)
+
+  mixed.inc("maxPos", -7)
+  mixed.inc("smallPos", -2)
+  assert mixed.len == 1
+  assert mixed.smallest() == ("midNeg", -3)
+  assert mixed.largest() == ("midNeg", -3)
+
 type
   ClumpKey = object
     value: int
