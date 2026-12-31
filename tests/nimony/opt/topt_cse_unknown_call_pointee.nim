@@ -92,3 +92,44 @@ proc aliases() =
   echo r, " ", fetched(), " ", linked(addr o)
 
 aliases()
+
+# The same when a called proc makes the store: a pointer that a callee wrote into
+# a local, handed to the next callee, can name what a parameter names.
+type
+  Account = ref object
+    id, balance: int
+
+proc find(accts: seq[Account]; id: int; res: out Account) {.noinline.} =
+  res = accts[0]
+  for a in accts:
+    if a.id == id: res = a
+
+proc deposit(a: Account; n: int) {.noinline.} = a.balance += n
+
+proc transfer(accts: seq[Account]; src: Account; toId, n: int): int {.noinline.} =
+  var dst: Account
+  find(accts, toId, dst)            # `dst` may be `src`
+  let before = src.balance
+  deposit(dst, n)
+  result = src.balance - before
+
+proc open(q: out ptr O) {.noinline.} = q = cast[ptr O](last)
+proc advance(q: ptr O) {.noinline.} = q.a += 1
+
+proc steps(p: ptr O): int {.noinline.} =
+  var q: ptr O
+  open q
+  result = 0
+  while p.a < p.b:                  # `p.a` is read again in every round
+    advance q
+    result += p.a
+    if result > 50: break
+
+proc calledStores() =
+  let accts = @[Account(id: 1, balance: 10), Account(id: 2, balance: 20)]
+  var o = O(a: 1, b: 5)
+  last = addr o
+  let n = steps(addr o)
+  echo transfer(accts, accts[1], 2, 5), " ", n
+
+calledStores()
