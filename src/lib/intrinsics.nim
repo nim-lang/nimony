@@ -731,15 +731,16 @@ const
     # they are strictly `inout` on the machine. The row declares the result a
     # pure `out` with "src = 0 is undefined", matching `__builtin_ctz`: a
     # per-row judgement recorded once here instead of rediscovered by every
-    # caller. (`tzcnt`/`lzcnt` define the zero case but need a CPU-feature gate
-    # the target model does not have yet.)
+    # caller. (`tzcnt`/`lzcnt` define the zero case but are BMI/LZCNT-gated
+    # spellings, so these rows stay with the baseline forms; `popcnt` below
+    # is gated on `cePopcnt`.)
     IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {X64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {X64}, exts: {cePopcnt}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     # x86 `bswap` reverses a register in place, so the destination must already
