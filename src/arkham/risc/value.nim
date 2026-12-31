@@ -2336,6 +2336,10 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
         sz = typeSizeAlign(g.prog, t)[0].int64
         while t.hasMore: skip t
       g.emitLeafImm(dest, immLoc(sz, ScalarSlot))
+    of OvfC:
+      # The `keepovf` predicate is only read by `emitCond`, the branch right after it.
+      raiseAssert "arkham a64n: (ovf) is only valid as an if/ite condition right after keepovf, in proc " &
+        g.curProcName
     else: raiseAssert "arkham a64n: emitValue(fused) expr " & $c.exprKind
   else: raiseAssert "arkham a64n: emitValue(fused) kind " & $c.kind
 
