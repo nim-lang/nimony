@@ -120,7 +120,7 @@ Commands:
                        installed.
   install-release [version|latest]
                        what `tools/install.sh` and `tools/install.ps1` run:
-                       install a release into `~/.nimony` or `$NIMONY_ROOT`.
+                       install a release into `~/nimony-releases` or `$NIMONY_ROOT`.
   package [dir]        pack `bin/` and the files it needs as a release archive
                        plus `.sha256` into `dir` (default: `.`), next to a copy
                        of hastur for the install scripts. Run by CI for every

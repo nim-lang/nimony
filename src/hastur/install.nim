@@ -18,12 +18,13 @@
 ## `tools/install.sh` and `tools/install.ps1` download the `hastur` of the latest
 ## release on its own and run `hastur install-release [version]`, which unpacks
 ## that release to `<root>/<version>` and runs its `hastur install`. `<root>` is
-## `~/.nimony` or `$NIMONY_ROOT`; nothing outside of it is written.
+## `~/nimony-releases` or `$NIMONY_ROOT`; nothing outside of it is written.
 ##
-## An **installed release** (made by `hastur package`) is recognized by its `release.txt`. It lives in
-## `<root>/<version>`, next to the other installed versions, and
-## `<root>/current` is a symlink to the default one; on Windows, where symlinks
-## need special rights, it is a directory junction. There
+## An **installed release** (made by `hastur package`) is recognized by its
+## `release.txt`. It lives in `<root>/<version>`, next to the other installed
+## versions. The default one is the one whose `bin` is in PATH: `<root>/path.sh`
+## puts it there on POSIX; on Windows the user runs a command that we print.
+## There are no symlinks and no hidden directories. There
 ##   - `hastur install` writes the activation script into the release and makes
 ##     it the default;
 ##   - `hastur install <version>` downloads that release first, if need be, and
@@ -31,9 +32,6 @@
 
 import std / [os, osproc, strutils, syncio]
 import ".." / ".." / lib / std / crypto / sha2
-when defined(windows):
-  from std / winlean import removeDirectoryW
-  import std / widestrs
 
 const
   ReleaseMarker* = "release.txt"
@@ -204,11 +202,6 @@ when defined(windows):
       if result.len > 0: result.add ";"
       result.add(if e.startsWith(dir & "\\"): scriptDir & e.substr(dir.len + 1) else: e)
 
-  proc removeJunction(path: string) =
-    ## `removeDir` would empty the release that the junction points to.
-    if symlinkExists(path) and removeDirectoryW(newWideCString(path)) == 0:
-      raiseOSError(osLastError(), path)
-
 proc writeActivateScripts(dir: string; pathEntries: openArray[string]) =
   ## Write platform-appropriate activation scripts into `dir`.
   ## On Windows we write both (cmd / PowerShell users coexist); on
@@ -288,7 +281,7 @@ proc fetchRelease(root, version, platform: string) =
   ## interrupted install leaves nothing that looks like a release.
   let archive = archiveName(version, platform)
   let url = releasesUrl() & "/download/v" & version & "/" & archive
-  let tmp = root / ".tmp-hastur"
+  let tmp = root / "unfinished-download"
   removeDir tmp # left behind by a failed download
   createDir tmp
   fetch url & ".sha256", tmp / "sha256", quiet = true
@@ -299,31 +292,49 @@ proc fetchRelease(root, version, platform: string) =
   moveDir(tmp / version, root / version)
   removeDir tmp
 
-proc makeDefault(root, version: string) =
-  let link = root / "current"
-  if not symlinkExists(link) and (dirExists(link) or fileExists(link)):
-    quit "hastur install: " & link & " is not a symlink"
-  let tmp = link & ".tmp"
-  when defined(windows):
-    removeJunction tmp
-    # `quoteShell` leaves the `&` of a path without spaces to cmd.exe.
-    let (output, code) = execCmdEx("cmd /c mklink /J \"" & tmp & "\" \"" &
-                                   root / version & "\"")
-    if code != 0:
-      quit "hastur install: cannot create " & tmp & "\n" & output
-    # Unlike a symlink on POSIX it cannot be replaced in one step.
-    removeJunction link
-    moveFile(tmp, link)
-  else:
-    # Renamed into place: at no point is there no `current`.
-    removeFile tmp
-    createSymlink(version, tmp)
-    moveFile(tmp, link)
-
-proc isInPath(dir: string): bool =
-  for p in getEnv("PATH").split(PathSep):
-    if cmpPaths(p.strip(leading = false, chars = {DirSep}), dir) == 0: return true
+proc hasPrefixInPath(root: string): bool =
+  ## Is some release of `root` in PATH?
   result = false
+  for p in getEnv("PATH").split(PathSep):
+    if p.len > 0 and isRelativeTo(p, root): result = true
+
+when defined(windows):
+  proc psQuote(s: string): string = "'" & s.replace("'", "''") & "'"
+
+  proc offerPath(root, bin: string) =
+    ## PATH is in the registry, which is the user's to change.
+    if bin in getEnv("PATH").split(PathSep): return
+    echo ""
+    if hasPrefixInPath(root):
+      echo "To make it the default, run this in PowerShell and open a new terminal:"
+    else:
+      echo "To put it on your PATH, run this in PowerShell and open a new terminal:"
+    # Replaces the entry of another release.
+    echo "  $p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | " &
+      "Where-Object { $_ -and -not $_.StartsWith(" & psQuote(root & "\\") &
+      ", 'OrdinalIgnoreCase') }; [Environment]::SetEnvironmentVariable('Path', ((@(" &
+      psQuote(bin) & ") + $p) -join ';'), 'User')"
+else:
+  const PathScript = """
+# Written by `hastur install`. Source it from your shell's startup file: it puts
+# the default Nimony first on PATH.
+case "$$PATH" in
+  $1:*) ;;
+  *) export PATH=$1:"$$PATH" ;;
+esac
+"""
+
+  proc offerPath(root, bin: string) =
+    ## The startup file names this script, not a version, so that it is edited
+    ## only once.
+    let script = root / "path.sh"
+    writeFile script, PathScript % bin.quoteShell
+    echo ""
+    if hasPrefixInPath(root):
+      echo "New shells use it. To switch a shell that is already open, run:"
+    else:
+      echo "To put it on your PATH, add this line to your shell's startup file:"
+    echo "  . ", script.quoteShell
 
 proc switchTo(root, version, platform: string) =
   ## Leaves the rest to the `hastur install` of that release.
@@ -342,33 +353,20 @@ proc resolveVersion(s: string): string =
 proc installReleaseCmd*(args: seq[string]) =
   if args.len > 1:
     quit "hastur install-release: too many arguments"
-  let root = absolutePath(getEnv("NIMONY_ROOT", getHomeDir() / ".nimony"))
+  let root = absolutePath(getEnv("NIMONY_ROOT", getHomeDir() / "nimony-releases"))
   switchTo(root, resolveVersion(if args.len == 1: args[0] else: "latest"), hostPlatform())
 
-proc installRelease(releaseDir: string; args: seq[string]) =
-  ## `releaseDir` is the release this hastur belongs to.
-  let fields = readFile(releaseDir / ReleaseMarker).splitWhitespace()
+proc installRelease(dir: string; args: seq[string]) =
+  ## `dir` is the release this hastur belongs to.
+  let fields = readFile(dir / ReleaseMarker).splitWhitespace()
   let (current, platform) = (fields[0], fields[1])
-  let root = releaseDir.parentDir
-  # Not `releaseDir`: on Windows that is `<root>/current` if hastur was started
-  # through it.
-  let dir = root / current
+  let root = dir.parentDir
   let version = resolveVersion(if args.len == 0: current else: args[0])
   if version != current: switchTo(root, version, platform)
 
   writeActivateScripts(dir, [dir / "bin"])
-  makeDefault(root, version)
-  echo "Nimony ", version, " is now the default."
-  let bin = root / "current" / "bin"
-  if not isInPath(bin):
-    echo ""
-    when defined(windows):
-      echo "To put it on your PATH, run this in PowerShell and open a new terminal:"
-      echo "  [Environment]::SetEnvironmentVariable('Path', '", bin.replace("'", "''"),
-        ";' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
-    else:
-      echo "Add this line to your shell's startup file:"
-      echo "  export PATH=", bin.quoteShell, ":\"$PATH\""
+  echo "Nimony ", version, (when defined(windows): " is installed." else: " is now the default.")
+  offerPath(root, dir / "bin")
   echo ""
   echo "To use Nimony ", version, " in the current shell only:"
   when defined(windows):

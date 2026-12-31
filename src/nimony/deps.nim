@@ -21,7 +21,7 @@ import std/[os, tables, sets, syncio, hashes, assertions, strutils, times, forma
 import semos, nifconfig, nimony_model, semdata, langmodes, preparse
 from reporters import shortenDir
 import ".." / gear2 / modnames
-import ".." / lib / [tooldirs, nifindexes, nifchecksums, symparser, docpaths, argsfinder, vfs, lengiface, nimversion]
+import ".." / lib / [tooldirs, nifindexes, nifchecksums, symparser, docpaths, argsfinder, vfs, lengiface]
 import platform
 import ".." / models / nifindex_tags
 
@@ -2386,13 +2386,7 @@ proc addFrontendKey(b: var Builder; config: NifConfig) =
   ## command line too but are not here, because this key names the stdlib
   ## cache's directory (`stdCacheDir`); they are in the key of every module
   ## outside it (`optionKey`).
-  ##
-  ## The version is part of it because all installed releases can have the same
-  ## path (`~/.nimony/current` on Windows, see `hastur/install.nim`) and their
-  ## files are older than the artifacts another one made.
   b.withTree "frontend":
-    b.withTree "version":
-      b.addStrLit Version
     # a later `-d:key` replaces an earlier one (`addDefine`), so the defines
     # are a set and their order is noise
     var defines = config.defines

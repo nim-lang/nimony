@@ -32,9 +32,9 @@ On Windows (x86_64), in PowerShell:
 irm https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.ps1 | iex
 ```
 
-This installs the latest release into `~/.nimony/<version>`, makes `~/.nimony/current` point to it and prints the line that puts it on your `PATH`; it edits no shell startup files and no registry entries. You need a C compiler for the C backend, and `curl`, which Windows includes.
+This installs the latest release into `~/nimony-releases/<version>` and prints how to put it on your `PATH`. On Linux and macOS that is one line for your shell's startup file, `. ~/nimony-releases/path.sh`; on Windows it is a PowerShell command. The installer itself edits no startup files and no registry entries. You need a C compiler for the C backend, and `curl`, which Windows includes.
 
-For example, `hastur install 6.0.2` switches to another version, downloading it if need be; `hastur install latest` updates. To use a version in the current shell only, run `. ~/.nimony/<version>/activate.sh` (on Windows `activate.ps1` or, in cmd, `activate.bat`); `deactivate` undoes it. To uninstall, delete `~/.nimony`.
+For example, `hastur install 6.0.2` switches to another version, downloading it if need be; `hastur install latest` updates. On Windows it prints the command that changes the `PATH` accordingly. To use a version in the current shell only, run `. ~/nimony-releases/<version>/activate.sh` (on Windows `activate.ps1` or, in cmd, `activate.bat`); `deactivate` undoes it. To uninstall, delete `~/nimony-releases` and the `PATH` entry.
 
 
 ### From source

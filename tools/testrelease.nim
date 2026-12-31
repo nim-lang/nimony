@@ -49,11 +49,21 @@ echo "hello from an installed Nimony"
   putEnv "PATH", sys
 
   run sh & quoteShell(script) & " " & version
-  let current = home / ".nimony" / "current"
-  if not sameFile(current, home / ".nimony" / version):
-    quit "FAILURE: " & current & " is not " & version
-
-  putEnv "PATH", current / "bin" & PathSep & sys
+  let root = home / "nimony-releases"
+  let bin = root / version / "bin"
+  when defined(windows):
+    putEnv "PATH", bin & PathSep & sys
+  else:
+    # What the startup file does; twice, as in a nested shell.
+    let dot = ". " & quoteShell(root / "path.sh")
+    let (path, code) = execCmdEx(dot & " && " & dot & " && printf %s \"$PATH\"")
+    if code != 0 or path.strip() != bin & PathSep & sys:
+      quit "FAILURE: path.sh sets PATH to: " & path
+    putEnv "PATH", path.strip()
+  for kind, f in walkDir(home, relative = true):
+    if f == ".nimony" or kind in {pcLinkToDir, pcLinkToFile}: quit "FAILURE: unexpected " & f
+  for kind, f in walkDir(root, relative = true):
+    if f.startsWith(".") or kind in {pcLinkToDir, pcLinkToFile}: quit "FAILURE: unexpected " & f
   run "nimony n -r hello.nim"
   run "hastur install " & version
   when defined(windows): putEnv "PATH", getEnv("PATH") & PathSep & ccDir
