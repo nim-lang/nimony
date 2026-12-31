@@ -2,8 +2,9 @@
 # (#2350).
 # Two local arrays cannot overlap, so their loop is replaced. Two pointers
 # can, and then the forward element loop is NOT a memcpy: copying a range one
-# element up repeats the first element. Those keep the loop behind a runtime
-# disjointness test, and both directions of overlap are exercised here.
+# element up repeats the first element. Those choose between the copy and the
+# loop with a runtime disjointness test; both directions of overlap are
+# exercised here.
 
 import std / syncio
 
@@ -61,3 +62,24 @@ var s1 = @[1'i32, 2, 3, 4, 5]
 var s2 = newSeq[int32](5)
 seqCopy(s2, s1)
 echo "seq: ", show(s2)
+
+# floats, and the counter read after either arm: what the loop leaves in it
+proc floatCopy(d, s: ptr UncheckedArray[float32]; lo, hi: int): int =
+  result = lo
+  while result < hi:
+    d[result] = s[result]
+    inc result
+
+proc floats(name: string; d, s, lo, hi: int) =
+  var f = default(array[24, float32])
+  for i in 0 ..< f.len: f[i] = float32(i + 1)
+  let last = floatCopy(cast[ptr UncheckedArray[float32]](addr f[d]),
+                       cast[ptr UncheckedArray[float32]](addr f[s]), lo, hi)
+  var line = "float " & name & ": " & $last & ":"
+  for x in f: line.add " " & $int(x)
+  echo line
+
+floats("disjoint", 12, 0, 1, 11)
+floats("up", 1, 0, 0, 10)
+floats("down", 0, 2, 0, 10)
+floats("empty", 12, 0, 9, 3)
