@@ -1072,11 +1072,11 @@ proc setUserData*[T: SomeNumber | pointer](sqe: ptr Sqe, userData: T): ptr Sqe =
   sqe.userData = cast[pointer](userData)
   return sqe
 
-func linkNext*(sqe: ptr Sqe): ptr Sqe =
+proc linkNext*(sqe: ptr Sqe): ptr Sqe =
   sqe.flags.incl(SQE_IO_LINK)
   return sqe
 
-func drainPrevious*(sqe: ptr Sqe): ptr Sqe =
+proc drainPrevious*(sqe: ptr Sqe): ptr Sqe =
   sqe.flags.incl(SQE_IO_DRAIN)
   return sqe
 

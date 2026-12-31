@@ -2,4 +2,4 @@ tests/nimony/errmsgs/tmutopenarray_source.nim(6, 6) Error: cannot pass s to var/
 tests/nimony/errmsgs/tmutopenarray_source.nim(7, 37) Error: cannot pass a to var/out T parameter
 tests/nimony/errmsgs/tmutopenarray_source.nim(9, 3) Error: cannot mutate expression dest
 tests/nimony/errmsgs/tmutopenarray_source.nim(10, 41) Error: cannot pass x[0] to var/out T parameter
-tests/nimony/errmsgs/tmutopenarray_source.nim(12, 41) Error: cannot pass c to var/out T parameter
+tests/nimony/errmsgs/tmutopenarray_source.nim(12, 41) Error: cannot pass c to var/out T parameter; binding created here: tests/nimony/errmsgs/tmutopenarray_source.nim(12, 17)
