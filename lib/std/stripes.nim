@@ -140,6 +140,10 @@ type
     data: seq[T]
     mask: int
 
+proc isEmpty*[T](s: var FifoStripe[T]): bool {.inline.} =
+  ## Without the lock, so only a hint; see `tryBulkDequeue`.
+  atomicLoad(s.count, moRelaxed) == 0
+
 proc tryEnqueue*[T: HasDefault](r: var LocalRing[T]; item: T;
                                capacity: int): bool =
   ## Push `item`; `false` when the ring is full. Capacity is fixed at the first
