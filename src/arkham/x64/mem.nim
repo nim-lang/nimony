@@ -1060,7 +1060,7 @@ proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
     g.lvalStride[atPos] = hint
     g.lvalStrideBorrowed.incl atPos
     return
-  let s = g.pickStagingScratch()
+  let s = g.pickStagingScratch(avoid = hint)             # `hint` holds part of the address
   if s == NoReg:
     raiseAssert "arkham x64: no staging register for an (at) stride scratch in proc " &
                 g.curProcName & " (asBase=" & $asBase & ", hint=" & $hint & ")" &
