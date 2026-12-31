@@ -179,3 +179,49 @@ proc slots =
   show c
 
 slots()
+
+# The same for a base in a local pointer whose address was taken, for an index
+# offset in a global, and for a global that is the counter itself.
+type
+  Item = object
+    a, b, c: int
+
+var offset {.threadvar.}: int
+var pos {.threadvar.}: int
+
+proc localBase(p: ptr Arr; a: var array[8, int]; n: int): int {.noinline.} =
+  var d = cast[Arr](addr a)
+  let q = addr d
+  var k = 10
+  result = 0
+  for i in 0 ..< n:
+    result = result * 10 + d[i]
+    k = k - 1
+    if k == 8: q[] = p[]
+
+proc globalOffset(d, w: Arr; n: int): int {.noinline.} =
+  result = 0
+  for i in 0 ..< n:
+    result = result * 10 + d[i + offset]
+    w[0] = 2                        # `w` is `addr offset`
+
+proc globalCounter(d: ptr UncheckedArray[Item]; w: ptr int): int {.noinline.} =
+  result = 0
+  pos = 0
+  while pos < 7:
+    result = result * 10 + d[pos].b
+    if result == 12: w[] = 3        # `w` is `addr pos`
+    pos = pos + 1
+
+proc rebound =
+  var a: array[8, int] = [1, 2, 3, 4, 5, 6, 7, 8]
+  var c: array[8, int] = [9, 8, 7, 6, 5, 4, 3, 2]
+  var pc = cast[Arr](addr c)
+  var items = default(array[8, Item])
+  for i in 0 ..< 8: items[i] = Item(b: i + 1)
+  offset = 0
+  echo localBase(addr pc, a, 6), " ",
+    globalOffset(cast[Arr](addr a), cast[Arr](addr offset), 5), " ",
+    globalCounter(cast[ptr UncheckedArray[Item]](addr items), addr pos)
+
+rebound()

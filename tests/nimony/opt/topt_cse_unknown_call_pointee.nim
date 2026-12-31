@@ -133,3 +133,24 @@ proc calledStores() =
   echo transfer(accts, accts[1], 2, 5), " ", n
 
 calledStores()
+
+# In a loop such an intrinsic keeps the load in the loop.
+proc loopAtomic(p, q: ptr V; n: int): int {.noinline.} =
+  result = 0
+  for i in 0 ..< n:
+    result += p.x
+    atomicStoreN(addr q.x, i + 2, ATOMIC_RELAXED)
+
+proc loopZeroed(p: ptr V; q: var V; n: int): int {.noinline.} =
+  result = 0
+  for i in 0 ..< n:
+    result += p.x
+    if i == 1: zeroMemIns(q)
+
+proc loopWrites() =
+  var a = V(x: 1, y: 2)
+  let atomics = loopAtomic(addr a, addr a, 4)
+  a.x = 5
+  echo atomics, " ", loopZeroed(addr a, a, 4)
+
+loopWrites()
