@@ -2,7 +2,7 @@
 #   irm https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.ps1))) 6.0.2
 #
-# It runs the latest release's `hastur install-release`, which does everything
+# It runs the latest release's `hastur install <version>`, which does everything
 # else, see src/hastur/install.nim. The counterpart for POSIX is `install.sh`.
 
 # One block, so that a truncated download does nothing. Errors are thrown:
@@ -21,7 +21,8 @@
     # `file` is for testing; curl never follows a redirect to it.
     & "$env:SystemRoot\System32\curl.exe" --proto '=https,file' -fsSL -o $exe $url
     if ($LASTEXITCODE -ne 0) { throw "cannot download $url" }
-    & $exe install-release @args
+    $version = if ($args) { $args } else { 'latest' }
+    & $exe install $version
     if ($LASTEXITCODE -ne 0) { throw 'the installation failed' }
   } finally {
     Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue

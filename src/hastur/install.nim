@@ -1,4 +1,7 @@
-## Bootstrap installer for `hastur install`. Cross-platform.
+## `hastur install` sets up the copy of Nimony it belongs to, a checkout or an
+## installed release; `hastur install <version|latest>` installs a release.
+##
+## In a **checkout**:
 ##
 ## On **Windows** it downloads a winlibs MinGW+LLVM bundle (gcc 14.2.0 +
 ## LLVM 19.1.7 — gcc for the default `--cc:gcc` path, clang + ld.lld for
@@ -15,20 +18,19 @@
 ##   - `<projroot>/bin/`            — Nimony's built tools
 ##   - `<projroot>/external/...`    — vendored MinGW+LLVM (Windows only)
 ##
+## `hastur install <version|latest>` unpacks that release to `<root>/<version>`,
+## unless it is there already, and runs its `hastur install`. `<root>` is where
+## the release this hastur belongs to is; for any other hastur it is
+## `$NIMONY_ROOT` or `~/nimony-releases`. Nothing outside of it is written.
 ## `tools/install.sh` and `tools/install.ps1` download the `hastur` of the latest
-## release on its own and run `hastur install-release [version]`, which unpacks
-## that release to `<root>/<version>` and runs its `hastur install`. `<root>` is
-## `~/nimony-releases` or `$NIMONY_ROOT`; nothing outside of it is written.
+## release on its own and run this.
 ##
 ## An **installed release** (made by `hastur package`) is recognized by its
 ## `release.txt`. It lives in `<root>/<version>`, next to the other installed
 ## versions. The default one is the one whose `bin` is in PATH: `<root>/path.sh`
 ## puts it there on POSIX; on Windows the user runs a command that we print.
-## There are no symlinks and no hidden directories. There
-##   - `hastur install` writes the activation script into the release and makes
-##     it the default;
-##   - `hastur install <version>` downloads that release first, if need be, and
-##     leaves the rest to its own `hastur install`.
+## There are no symlinks and no hidden directories. Its `hastur install` writes
+## the activation script into the release and makes it the default.
 
 import std / [os, osproc, strutils, syncio]
 import ".." / ".." / lib / std / crypto / sha2
@@ -329,37 +331,24 @@ esac
       echo "To put it on your PATH, add this line to your shell's startup file:"
     echo "  . ", script.quoteShell
 
-proc switchTo(root, version, platform: string) =
-  ## Leaves the rest to the `hastur install` of that release.
+proc installVersion(root, wanted: string) {.noreturn.} =
+  ## Leaves all but the download to the `hastur install` of that release.
+  let version = if wanted == "latest": latestVersion() else: wanted
+  if not isVersion(version):
+    quit "hastur install: not a version: " & version
   if not fileExists(root / version / ReleaseMarker):
     if dirExists(root / version):
       quit "hastur install: " & root / version & " exists but is not a Nimony release"
-    fetchRelease(root, version, platform)
+    fetchRelease(root, version, hostPlatform())
   let hastur = root / version / "bin" / "hastur".addFileExt(ExeExt)
   quit execCmd(hastur.quoteShell & " install")
 
-proc resolveVersion(s: string): string =
-  result = if s == "latest": latestVersion() else: s
-  if not isVersion(result):
-    quit "hastur install: not a version: " & result
-
-proc installReleaseCmd*(args: seq[string]) =
-  if args.len > 1:
-    quit "hastur install-release: too many arguments"
-  let root = absolutePath(getEnv("NIMONY_ROOT", getHomeDir() / "nimony-releases"))
-  switchTo(root, resolveVersion(if args.len == 1: args[0] else: "latest"), hostPlatform())
-
-proc installRelease(dir: string; args: seq[string]) =
+proc setupRelease(dir: string) =
   ## `dir` is the release this hastur belongs to.
-  let fields = readFile(dir / ReleaseMarker).splitWhitespace()
-  let (current, platform) = (fields[0], fields[1])
-  let root = dir.parentDir
-  let version = resolveVersion(if args.len == 0: current else: args[0])
-  if version != current: switchTo(root, version, platform)
-
+  let version = readFile(dir / ReleaseMarker).splitWhitespace()[0]
   writeActivateScripts(dir, [dir / "bin"])
   echo "Nimony ", version, (when defined(windows): " is installed." else: " is now the default.")
-  offerPath(root, dir / "bin")
+  offerPath(dir.parentDir, dir / "bin")
   echo ""
   echo "To use Nimony ", version, " in the current shell only:"
   when defined(windows):
@@ -376,12 +365,14 @@ proc runInstall*(args: seq[string]) =
   if args.len > 1:
     quit "hastur install: too many arguments"
   let releaseDir = getAppDir().parentDir
-  if fileExists(releaseDir / ReleaseMarker):
-    installRelease(releaseDir, args)
+  let isRelease = fileExists(releaseDir / ReleaseMarker)
+  if args.len == 1:
+    let root = if isRelease: releaseDir.parentDir
+               else: absolutePath(getEnv("NIMONY_ROOT", getHomeDir() / "nimony-releases"))
+    installVersion(root, args[0])
+  if isRelease:
+    setupRelease(releaseDir)
     return
-  if args.len > 0:
-    quit "hastur install: `" & args[0] & "`: versions can only be installed by " &
-      "an installed release (see tools/install.sh and tools/install.ps1); in a checkout use git"
 
   let projectRoot = getCurrentDir()
   var pathEntries: seq[string] = @[]

@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.sh | sh -s -- 6.0.2
 #
-# It runs the latest release's `hastur install-release`, which does everything
+# It runs the latest release's `hastur install <version>`, which does everything
 # else, see src/hastur/install.nim. The counterpart for Windows is `install.ps1`.
 
 set -eu
@@ -33,7 +33,8 @@ main() {
   # `file` is for testing; curl never follows a redirect to it.
   curl --proto '=https,file' -fsSL -o "$tmp/hastur" "$url" || die "cannot download $url"
   chmod +x "$tmp/hastur"
-  "$tmp/hastur" install-release "$@"
+  [ $# -gt 0 ] || set -- latest
+  "$tmp/hastur" install "$@"
 }
 
 # On the last line, so that a truncated download does nothing.
