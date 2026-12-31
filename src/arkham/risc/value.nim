@@ -4971,42 +4971,6 @@ proc emitFloatInstr(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locati
     else: FsqrtA64
   g.ab.tree tag: (g.emFReg(dest.f, bits); g.emFReg(dest.f, bits))
 
-proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
-                      dest: var Location) =
-  ## `Popcount` of a 64-bit operand on a 32-bit target. The value is two words
-  ## in memory, so the wide lowering's own scratch pool supplies the high word
-  ## and the SWAR scratch; the result is still one `int32` in a register.
-  case dest.kind
-  of NeedsReg, RegOrImm: dest = g.takeInstrReg(dest.typ, false)
-  of Undef: dest = g.takeInstrReg(ScalarSlot, false)
-  of InReg: discard
-  else:
-    lengError c, "`Popcount` cannot produce directly into " & $dest.kind,
-              lengInfo(c)
-  let res = dest
-  let sealedHere = res.kind == InReg and not res.isTemp and
-                   not g.plan.isSealed(res.r)
-  if sealedHere: g.plan.seal {res.r}
-  let wide = g.wideValueSlot(arg)
-  if sealedHere: g.plan.unseal {res.r}
-  if res.isTemp and not g.rb.isBoundTemp(res.r):
-    g.bindTemp(res.r, res.typ)
-  let scratch = g.takeWideRegs(3, "a 64-bit popcount")
-  let high = scratch[0]
-  let s1 = scratch[1]
-  let s2 = scratch[2]
-  g.wideLoad(res.r, wide, 0)
-  g.wideLoad(high, wide, 1)
-  if g.md.arch == Rv32 and ceZbb in g.md.extensions:
-    g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
-    g.ab.tree CpopRv: (g.emReg high; g.emReg high)
-  else:
-    g.emitPopcountSw(res.r, s1, s2, 32)
-    g.emitPopcountSw(high, s1, s2, 32)
-  g.binReg3(AddA64, res.r, res.r, high)
-  g.dropWideRegs(scratch)
-  dest = res
-
 proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED a64 `(instr SYM X*)`: operand placement inline (pool → survivor,
   ## never a bridge — the atomics own x14/x15/x16); resolved operand Locations
@@ -5121,9 +5085,6 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       raiseAssert "arkham arm: no lowering for the nullary intrinsic `" &
                   IntrinsicNames[tgt.op] & "`"
     dest = Location(kind: Undef)
-    return
-  if tgt.op == PopcountOp and wordBits() == 32 and tgt.argBits == 64:
-    g.emitWidePopcount(c, argCurs[0], dest)
     return
   # Resolve the result FIRST and seal it, so an operand pick cannot land on it.
   var res = Location(kind: Undef)
@@ -5268,38 +5229,20 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   else: g.place(a0, res.r)
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
-  of ClzPinnedOp, ClzOp:
+  of ClzPinnedOp:
     if g.md.arch in {Rv32, ThumbM} and bits == 64:
       lengError c, "`clz` on " & g.md.targetName &
                 " is 32-bit only; guard the call with a `when`", lengInfo(c)
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
-  of PopcountOp:
-    if g.md.arch == Rv32 and ceZbb in g.md.extensions:
-      g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
-    elif g.md.arch == A64 and
-         not g.rb.isBoundFTmp(g.md.floatBridgeReg):
-      g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
-    else:
-      # The float bridge is busy (or this is a 32-bit target): use the same
-      # SWAR expansion as the C builtin, with scratch from the wide pool.
-      let scratch = g.takeWideRegs(2, "a popcount")
-      if res.r != src: g.movReg(res.r, src)
-      g.emitPopcountSw(res.r, scratch[0], scratch[1],
-                       (if g.md.arch == A64: bits else: 32))
-      g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of CtzPinnedOp:
     g.ab.tree CtzRv: (g.emReg res.r; g.emReg src)
   of CpopOp:
     g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
-  of CtzOp:
-    g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
-    g.ab.tree ClzA64: (g.emReg res.r; g.emReg res.r; g.ab.intLit bits)
-  of RevOp, BswapOp:
+  of RevOp:
     if g.md.arch in {Rv32, ThumbM}:
-      # Pinned `rev` only (`Bswap` doesn't claim these targets); the `exts`
-      # guard refused it on Rv32 without Zbb.
+      # The `exts` guard above refused `rev` on RV32 without Zbb.
       if bits == 64:
         lengError c, "`rev` on " & g.md.targetName &
                   " is 32-bit only; guard the call with a `when`", lengInfo(c)

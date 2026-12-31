@@ -16,13 +16,13 @@
   (pragmas
    (instruction "clz"))
   (stmts .))
- (proc :ctz64.0
+ (proc :rbit64.0
   (params
    (param :x.0 .
     (u 64)))
-  (i 32)
+  (u 64)
   (pragmas
-   (intrinsic "Ctz"))
+   (instruction "rbit"))
   (stmts .))
  (proc :cmp64.0
   (params
@@ -124,8 +124,14 @@
     (pragmas
      (register "x9"))
     (i 32).)
+   (var :t.0
+    (pragmas
+     (register "x10"))
+    (u 64).)
+   (asgn t.0
+    (instr rbit64.0 x.0))
    (asgn r.0
-    (instr ctz64.0 x.0))
+    (instr clz64.0 t.0))
    (asgn result.0 r.0)
    (ret result.0)))
  (proc :pick.0

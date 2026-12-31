@@ -35,12 +35,6 @@ import platform
 type
   IntrinsicOp* = enum
     NoIntrinsicOp
-    # ── portable (`{.intrinsic: "X".}`): a lowering exists on every target,
-    #    possibly as several instructions.
-    CtzOp
-    ClzOp
-    PopcountOp
-    BswapOp
     # ── target-pinned (`{.instruction: "X".}`): exactly one machine instruction.
     #    The name is the nifasm instruction tag.
     BsfOp
@@ -526,7 +520,7 @@ type
 
 const
   IntrinsicNames*: array[IntrinsicOp, string] = [
-    "", "Ctz", "Clz", "Popcount", "Bswap",
+    "",
     "bsf", "bsr", "popcnt", "bswap", "rol", "ror", "clz", "rbit", "rev",
     "ctz", "cpop",
     "cmp", "test",
@@ -542,8 +536,8 @@ const
     # reconcile, and a reader of one file can trust the other.
     "add", "sub", "and", "or", "xor", "shl", "shr", "sar",
     "neg", "not", "inc", "dec",
-    # The atomics are portable rows, so — like `Ctz`/`Bswap` — the name is a
-    # capitalised opcode rather than a mnemonic: there is no single instruction to
+    # The atomics are portable rows, so the name is a capitalised opcode
+    # rather than a mnemonic: there is no single instruction to
     # name after. It reads as the C builtin with the `__atomic_` prefix dropped and
     # the words joined, which is the mapping the C back end then undoes.
     "AtomicLoad", "AtomicStore", "AtomicExchange", "AtomicCompareExchange",
@@ -704,28 +698,6 @@ const
     IntrinsicRow(cls: icPortable, targets: {}, arity: 0,
                  params: NoOps, roles: AllIn, ret: ptNone,
                  widths: {}, tie: -1, effects: {}, uses: {}, defs: {}),
-
-    # ── portable ───────────────────────────────────────────────────────────
-    # `Ctz`/`Clz`/`Popcount` count bits, so the result is an `int32` on every
-    # target regardless of the operand width — matching `__builtin_ctz` and
-    # nimony's `countTrailingZeroBits` family.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # `Popcount` lowers to SSE4.2 `POPCNT` on x86-64, AdvSIMD `vpopcnt` on AArch64,
-    # and a SWAR expansion on Cortex-M/RV32. RV32 selects the Zbb `cpop`
-    # instruction when the feature is enabled and keeps the expansion otherwise;
-    # 64-bit operands on the 32-bit targets are counted a word at a time.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64, ThumbM, Rv32}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptInt32,
-                 widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    # A byte swap preserves the width, so `W` appears on both sides.
-    IntrinsicRow(cls: icPortable, targets: {X64, A64}, arity: 1,
-                 params: Un, roles: AllIn, ret: ptAnyIntW,
-                 widths: {16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
     # ── x86-64 ─────────────────────────────────────────────────────────────
     # `bsf`/`bsr` leave the destination unmodified when the source is zero, so

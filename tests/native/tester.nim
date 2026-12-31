@@ -19,18 +19,6 @@ const
     ## What `runProgram` reports for a killed child, following `timeout(1)`. No fixture
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
-const
-  popcountA64 = platform.A64 in
-                intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-    ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
-    ## on this checkout's emitter having the code: nativenif's CI checks out the
-    ## default branch of nimony, so a target row that has not merged yet must keep
-    ## the fixture out of the run instead of turning the whole pass red.
-  popcountThumbM = platform.ThumbM in
-                   intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-  popcountRv32 = platform.Rv32 in
-                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-
 proc runProgram(exe: string; args: openArray[string] = [];
                 timeoutMs = runTimeoutMs): tuple[output: string, exitCode: int] =
   ## `execCmdEx` for a *generated program*, with a deadline. Miscompiled code loops
@@ -177,11 +165,7 @@ const arkhamA64Unsupported: seq[string] = @[
   # corpus pins the web back end's handling (wasm + JS), which carries it for
   # hand-written fixtures. See `arkhamKnownUnsupported`.
   "eh_onerr",
-  # `bintrin` also exercises the C `__builtin_ctz` path, which the AArch64
-  # backend refuses until the ctz builtin lowering lands. Its portable
-  # `Popcount` rows have their own fixture below.
-  "bintrin",
-] & (if popcountA64: @[] else: @["popcount_intrinsic"])
+]
 
 proc hostHasAvx2(): bool =
   ## Can this host run the 256-bit rows (`x64_vec256_spill`)? An emulated x86-64
@@ -802,7 +786,7 @@ const webUnsupported: seq[string] = @[
   "err_cmov_imm",
   "err_a64_adcs_no_carry", "err_a64_csel_after_loop", "err_a64_mem_arith",
   "err_a64_narrow_shl", "err_a64_adds_imm",
-  "intrinsic_inplace", "intrinsics", "intrinsics_x64", "naked_stacktrace_x64",
+  "intrinsics_x64", "naked_stacktrace_x64",
   "volatile_access", "volatile_load_spilled",
   # 2. Pointer arithmetic, refused by arkham's own rule (`checkArithResultType`).
   "err_aptr_arith", "err_ptr_arith",
@@ -2094,7 +2078,6 @@ proc rv32CodegenTests() =
   for file in walkFiles("tests/native/arkham_rv32/*.c.nif"):
     let base = file.extractFilename.changeFileExt("").changeFileExt("")
     if base.startsWith("err_"): continue          # rejection fixtures; see below
-    if base == "popcount_intrinsic" and not popcountRv32: continue
     inc native
     let asmNif = "tests" / "native" / "arkham_rv32" / (base & ".asm.nif")
     let elf = "tests" / "native" / "arkham_rv32" / (base & ".elf")
@@ -2928,10 +2911,6 @@ const cortexMUnsupported: seq[string] = @[
   # caller (exit 0, want 98). x64/a64 pass 12 bytes in registers and never
   # reach that path. The fixture pins the web back end's copy semantics.
   "aggarg",
-  # `bintrin` exercises the portable `Ctz`/`Clz`/`Popcount` rows, and this core
-  # refuses the portable `Ctz` row by name ("guard the call with a `when`"). Its
-  # `Popcount` rows have a fixture of their own.
-  "bintrin",
 
   # ── 64-bit intrinsics ───────────────────────────────────────────────────────
   # `clz`/`rbit`/`rev` and the atomics at 64 bits: ARMv7-M's are 32-bit, and its
@@ -2942,7 +2921,7 @@ const cortexMUnsupported: seq[string] = @[
   # `tests/native/arkham_m/atomics` covers every row at 32 bits. The overflow-checked
   # 64-bit multiply wants `smulh`, which does not exist here.
   "atomic", "atomic2", "atomic_cas", "atomic_cas_regpressure",
-  "intrinsic_inplace", "intrinsics", "intrinsics_x64",
+  "intrinsics_x64",
   "mul_overflow", "mul_overflow_pow2",
 
   # ── register pressure ───────────────────────────────────────────────────────
@@ -3012,7 +2991,7 @@ const cortexMUnsupported: seq[string] = @[
   # and its labels (planetis-m/nimony-bugs-llms#233): two labels that differ only
   # in the high word are taken (exit 242, not 42).
   "case_suffixed_labels",
-] & (if popcountThumbM: @[] else: @["popcount_intrinsic"])
+]
 
 proc arkhamCortexM64Tests() =
   ## The FULL `tests/native/arkham/` corpus — the 64-bit one — compiled for Cortex-M and
@@ -3249,10 +3228,9 @@ const arkhamDarwinAssembleKnown: seq[string] = @[
   # `arkhamA64Unsupported`, and the stems quarantined there for a MISSING
   # CONSTRUCT (not a Darwin gap) have to be named here too or they read as new
   # AArch64 breakage: `onerr`, which no arkham backend lowers
-  # (`arkhamKnownUnsupported`), and `bintrin`'s C `__builtin_ctz` call, which
-  # the AArch64 backend refuses until that builtin lowering lands.
-  "eh_onerr", "bintrin",
-] & (if popcountA64: @[] else: @["popcount_intrinsic"])
+  # (`arkhamKnownUnsupported`).
+  "eh_onerr",
+]
 proc arkhamDarwinAssembleTests() =
   let arkham = ("tests" / "native" / "bin" / "arkham").addFileExt(ExeExt)
   let nifasm = ("tests" / "native" / "bin" / "nifasm").addFileExt(ExeExt)
