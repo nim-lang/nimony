@@ -1596,23 +1596,20 @@ proc constrFieldStores*(g: var CodeGen; c: Cursor; base: Location) =
   if loaded != NoReg: g.giveBack loaded
 
 proc genConstrIntoLval*(g: var CodeGen; c: Cursor; lhs: Cursor) =
-  ## Emit `(oconstr T (kv field value)*)` straight into the memory aggregate addressed
-  ## by lvalue `lhs` (e.g. `n->chunks[0] = (p, size)`). The address-targeted twin of
-  ## `genConstr`: collapse the destination to ONE address register, then store each
-  ## field through it (`fieldLocReg`).
+  ## Emit the constructor `c`, an `oconstr` or `aconstr`, straight into the aggregate
+  ## addressed by lvalue `lhs` (e.g. `n->chunks[0] = (p, size)`): collapse the
+  ## destination to ONE address register, then store each field or element through it.
   ##
-  ## The former shape — premat the lvalue's embedded regs and hold them across ALL
-  ## the field stores (base reload + stride + embedded value = up to three staging
-  ## registers) — ran the pool dry the moment a nested-aggregate field needed its
-  ## field pointer + copy scratch on top (3 held + 2 = 5 concurrent; a proc with
-  ## enough live locals has 4 free). One lea up front costs a single held register
-  ## however deep the lvalue is, the same "reduce to an address" move the aggregate
-  ## assignment above made for the same reason. Field values are flat operands
-  ## (xelim hoisted calls), so nothing clobbers the address across the stores.
-  let addrReg = g.pickStagingSealed("an oconstr destination address", AddrSlot)
+  ## It is held while the elements are evaluated. Taken first, before the walk of `lhs`
+  ## (whose temps can go to a slot, the address cannot), it is the pool register: no
+  ## division or variable shift overwrites that one. What the elements then lack,
+  ## `allocateProc` has reserved.
+  let addrReg = g.pickStagingSealed("a constructor destination address", AddrSlot)
+  g.emitLvalue(lhs)
   g.aggrAddrInto(lhs, addrReg, AddrSlot, doBind = false) # premats + releases internally
+  g.bindTemp(addrReg, AddrSlot)                          # after it: the walk may retype the register
   g.freeLvalTemps(lhs)                                   # release computed index/pointer values
-  g.constrFieldStores(c, regLoc(addrReg, ScalarSlot))    # base = &lhs in one register
+  g.genAggrInPlace(c, addrReg)
   g.giveBack addrReg
 
 when not defined(nimony):
@@ -1659,7 +1656,7 @@ proc genZeroFill*(g: var CodeGen; p: Reg; total: int) =
   if looped: g.binImm(SubX64, p, words * 8)
 
 template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp: untyped) {.untyped.} =
-  ## The ONE element-store loop behind `genAconstr`/`genAconstrIntoLval`: walk
+  ## The ONE element-store loop behind `genAconstr` and `genAggrInPlace`: walk
   ## `(aconstr ArrayT e0 e1 …)`, emit each (bare) element value and store it at the
   ## destination operand `destOp` emits (an operand expression over the element
   ## index `i`, which the template injects). nifasm sizes each store from the array's
@@ -1681,7 +1678,9 @@ template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp: untyped) {.unt
         let valC = cc
         if elemSlot.kind == AMem and containsEmptyAconstr(valC):
           # Built in place, for the reason `genFieldStore` gives.
+          let clob = g.sealIndexClobbers(valC)       # `eptr` is read again after the build
           let eptr = g.pickStagingSealed("an in-place element address", AddrSlot)
+          g.plan.unseal clob
           g.ab.tree LeaX64: (g.emReg eptr; destOp)   # &element[i]
           g.genAggrInPlace(valC, eptr)
           g.giveBack eptr
@@ -1740,21 +1739,6 @@ template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp: untyped) {.unt
         inc i
         skip cc
 
-proc genAconstrIntoLval*(g: var CodeGen; c: Cursor; lhs: Cursor) =
-  ## Emit `(aconstr ArrayT e0 e1 …)` straight into the array addressed by lvalue `lhs`.
-  ## The address-targeted twin of `genAconstr` (cf. `genConstrIntoLval` for objects).
-  if isEmptyAconstr(c):
-    # The all-zero array: `&lhs` into one register, then fill through it.
-    let p = g.pickStagingSealed("an all-zero array address", AddrSlot)
-    g.aggrAddrInto(lhs, p, AddrSlot, doBind = false)    # premats + releases internally
-    g.freeLvalTemps(lhs)
-    g.genZeroFill(p, typeSizeAlign(g.prog, sub(c))[0])
-    g.giveBack p
-    return
-  g.prematLval(lhs)                                      # the lvalue's base/index regs, once
-  g.aconstrElemStores(c, i, g.emLvalElemMem(lhs, i))
-  g.unbindLvalTemps(lhs)                                 # release the lvalue's base/index temps
-
 proc genConstr*(g: var CodeGen; c: Cursor; dst: Location) =
   ## Emit `(oconstr T (kv field value)*)` into the aggregate destination `dst`: each
   ## value was placed in a register temp by the allocator (a SIMD temp for a float
@@ -1793,9 +1777,8 @@ proc genAconstr*(g: var CodeGen; c: Cursor; dst: Location) =
     g.aconstrElemStores(c, i, g.emAggrElemMem(dst.name, i))
 
 proc genAggrInPlace*(g: var CodeGen; c: Cursor; p: Reg) =
-  ## Build the constructor `c` — an `oconstr` or `aconstr` that
-  ## `containsEmptyAconstr` — straight into the aggregate at `[p]`; `p` holds that
-  ## address again afterwards. A `conv`/`cast` of one is byte-transparent.
+  ## Build the constructor `c`, an `oconstr` or `aconstr`, straight into the
+  ## aggregate at `[p]`; `p` holds that address again afterwards. A `conv`/`cast` of one is byte-transparent.
   var x = c
   while x.kind == TagLit and x.exprKind in {ConvC, CastC}:
     x = sub(x)
@@ -2109,7 +2092,7 @@ proc tryRmwStore*(g: var CodeGen; lhs: Cursor): bool =
     staging = g.pickStagingSealed("an rmw imm64 source", ScalarSlot)
     g.movImm(staging, v.ival)
     v = regLoc(staging, ScalarSlot)
-  g.emitLvalue(lhs, dontCare, isStore = false)
+  g.emitLvalue(lhs)
   g.prematLval(lhs, foldDisp = true)
   g.ab.tree op:
     g.emMemLval(lhs)
@@ -2397,28 +2380,8 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
     # (A whole-aggregate copy through an `Mem` lvalue went through `genAggrCopyStore` at
     # the top; here the rhs PRODUCES into the address — a constructor or a scalar/float.)
     let lhs = dst.cur
-    # A global aggregate base needs an address scratch, held across the rhs; bind it so
-    # prematLval's `lea scratch, &g` emits a checked name.
-    # Only a CONSTRUCTOR build needs `&g` held across the rhs; a scalar store
-    # emits the rhs FIRST (fused order), so its global base is a transient
-    # premat staging pick (the dontCare marker) — no survivor, no exhaustion.
-    var globScratch = NoReg
-    var globHeld = dontCare
-    if (rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC}) and
-       g.lvalueGlobalBase(lhs):
-      globHeld = g.takeHeld("a global address")
-      globScratch = globHeld.r
-    if globScratch != NoReg: g.bindTemp(globScratch, AsmSlot(cls: AInt, size: 8, align: 8))
-    let globBaseLoc = (if globScratch != NoReg: regLoc(globScratch, ScalarSlot)
-                       else: dontCare)
-    if rhs.kind == TagLit and rhs.exprKind == OconstrC:
-      g.emitLvalue(lhs, globBaseLoc, isStore = true)
-      g.genConstrIntoLval(rhs, lhs)                       # build field-by-field into the address
-      g.freeLvalTemps(lhs)
-    elif rhs.kind == TagLit and rhs.exprKind == AconstrC:
-      g.emitLvalue(lhs, globBaseLoc, isStore = true)
-      g.genAconstrIntoLval(rhs, lhs)                      # build array element-by-element
-      g.freeLvalTemps(lhs)
+    if rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC}:
+      g.genConstrIntoLval(rhs, lhs)                       # build it through the address
     else:
       # Evaluate the rhs BEFORE materializing the lhs base. A stack-homed `deref`/`at`
       # base pointer is reloaded into a fresh STAGING register at emit time (see
@@ -2455,9 +2418,9 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         v = needsReg(ScalarSlot)
         g.emitValue(rhs, v)
       # lvalue picks AFTER the rhs: the live rhs value is a bound temp, so the
-      # picks (and later premat staging) cannot land on it. `isStore=false`:
-      # a global base stages transiently — nothing to survive, the rhs is done.
-      g.emitLvalue(lhs, globBaseLoc, isStore = false)
+      # picks (and later premat staging) cannot land on it.
+      # A global base stages transiently — nothing to survive, the rhs is done.
+      g.emitLvalue(lhs)
       g.binNormSuppressPos = savedSuppress
       let floatRhs = v.kind == InFReg or
                      (v.kind in {NamedStack, Mem} and v.typ.isFloat)
@@ -2506,8 +2469,6 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         elif v.kind == InReg and v.isTemp: g.unbindTemp(v.r)
       g.unbindLvalTemps(lhs)                              # release embedded base/index temps
       g.freeLvalTemps(lhs)
-    if globScratch != NoReg: g.unbindTemp(globScratch)
-    g.freeVal(globHeld)
   elif dst.kind == Field:                                # a field within an aggregate
     g.genFieldStore(dst, rhs)
   else:                                                  # scalar / float home (reg or `(s)` slot)
