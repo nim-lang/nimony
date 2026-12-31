@@ -763,6 +763,15 @@ proc takeDying(g: var CodeGen; name: SymId; home: Location; pos: int): Location 
   g.pickedRegs.incl home.r
   result = regLoc(home.r, home.typ, isTemp = true)
 
+proc emitLvalueFor(g: var CodeGen; c: Cursor; dest: Location; globBase = dontCare) =
+  ## `emitLvalue`, with the picks kept off the register `dest`, which is written before
+  ## or while the address is read. Nothing else says so: `produceIntoMem` passes a
+  ## staging register that is neither bound nor marked as taken.
+  let sealedHere = dest.kind == InReg and not g.plan.isSealed(dest.r)
+  if sealedHere: g.plan.seal {dest.r}
+  g.emitLvalue(c, globBase)
+  if sealedHere: g.plan.unseal {dest.r}
+
 proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location)
 
 proc emitValue*(g: var CodeGen; c: Cursor; dest: var Location) =
@@ -2522,15 +2531,10 @@ proc leafLoc(g: var CodeGen; cur: Cursor; dest: Location; isMem, deferOk: bool;
   ## destination: an immediate stays an `Imm`, a symbol is its home (or the
   ## register still mirroring it, taken over), a memory leaf is loaded into a temp.
   ##
-  ## The deferred access is read when the other operand is already in `dest`, so its
-  ## picks stay off that register. Nothing else says so: `produceIntoMem` passes one
-  ## that is neither bound nor marked as taken (as in `emitMemLoad`).
+  ## The deferred access is read when the other operand is already in `dest`.
   result = dontCare
   if isMem and deferOk:
-    let sealedHere = dest.kind == InReg and not g.plan.isSealed(dest.r)
-    if sealedHere: g.plan.seal {dest.r}
-    g.emitLvalue(cur)
-    if sealedHere: g.plan.unseal {dest.r}
+    g.emitLvalueFor(cur, dest)
     result = memLoc(cur, ScalarSlot)
     deferred = true
   else:
@@ -3521,11 +3525,8 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location; late = false) =
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
   var res = dest
-  # A temp as well: `produceIntoMem` passes a staging register nothing marks as taken.
-  let sealedHere = not late and res.kind == InReg and not g.plan.isSealed(res.r)
-  if sealedHere: g.plan.seal {res.r}
-  g.emitLvalue(c, globBase = (if late: dontCare else: res))
-  if sealedHere: g.plan.unseal {res.r}
+  if late: g.emitLvalue(c)
+  else: g.emitLvalueFor(c, res, globBase = res)
   let cty = resolveType(g.prog, g.getType(c))
   if cty.typeKind in {LengType.ArrayT, LengType.FlexarrayT}:
     # An array / flexible-array-member lvalue DECAYS to its address: `lea`.
@@ -3599,7 +3600,7 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   if res.kind == InReg and not res.isTemp and g.rb.isBound(res.r) and
      not g.rb.isBoundTemp(res.r) and not g.rb.isPtrBound(res.r):
     g.releaseStaleName(res.r)
-  g.emitLvalue(lv, globBase = res)                      # a global base reuses the lea dest
+  g.emitLvalueFor(lv, res, globBase = res)              # a global base reuses the lea dest
   # …but do NOT also bind a fresh temp when the register is raw. A non-temp dest
   # here IS the in-flight ABI argument register, and nothing releases such a
   # binding: the marshaller seals an argument only AFTER emitting it, so there is

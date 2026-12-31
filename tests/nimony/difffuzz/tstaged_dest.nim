@@ -1,11 +1,13 @@
 # `t[(p[] - key[k and 7]) and 7]` in a proc without a free register: the index is
 # computed in a scratch register, and the index of `key`, read as the right operand,
 # must not go to the same one.
+{.feature: "assumeSync".}
 import std/syncio
 
 type
   Row = array[8, array[3, array[2, uint16]]]
   Rows = ptr UncheckedArray[Row]
+  Ints = ptr UncheckedArray[int]
 
 # The left operand was overwritten: the wrong element.
 proc look(t, key: array[16, int]; p: ptr int; k, a, b, c, d, e, f: int): int {.noinline.} =
@@ -29,6 +31,28 @@ proc put(a, b, c, d, e: int; m: ptr UncheckedArray[int]; f, n, h: int; dst: Rows
   for j in 0 ..< 2:
     dst[k and 3][m[k and 7] and 7][0] = [uint16(n div h), uint16(b)]
   result = k
+
+var width = 5
+
+# The address of a row is computed for the loop: the pointer and the scaled index
+# went to one register, and nifasm refused the type or the address was wrong.
+proc sumRows(a, b, c, d, e, f: int; img: Ints; rows: int): int {.noinline.} =
+  result = 0
+  for y in 0 ..< rows:
+    let row = y*9
+    for x in 0 ..< width:
+      result += img[row+x] + a
+      result += b * c + d * e + f
+
+proc sumOpen(a, b, c, d, e, f: int; img: openArray[int]; rows: int): int {.noinline.} =
+  var lo = 0
+  var hi = 0
+  for y in 0 ..< rows:
+    let row = y*9
+    for x in 0 ..< width:
+      lo += a + img[row+x]
+      hi += b * c + d * e + f
+  result = lo + hi*3
 
 proc main =
   var t = default(array[16, int])
@@ -55,5 +79,10 @@ proc main =
   var m = [3, 5]
   echo put(1, 45, 3, 4, 5, cast[ptr UncheckedArray[int]](addr m[0]), 6, 35, 7, cast[Rows](addr rows[0]), 8)
   echo rows[1][5][0][0], " ", rows[1][5][0][1]
+
+  var img = default(array[64, int])
+  for i in 0 ..< 64: img[i] = i
+  echo sumRows(1, 2, 3, 4, 5, 6, cast[Ints](addr img[0]), 3)
+  echo sumOpen(1, 2, 3, 4, 5, 6, img, 3)
 
 main()
