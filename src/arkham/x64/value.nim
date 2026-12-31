@@ -3041,25 +3041,15 @@ proc emitDivMod(g: var CodeGen; c: Cursor; dest: var Location) =
     g.emitValue(divC, aD)                               # dividend → rax
     if wantRem:
       if signed:
-        # Truncating remainder: x & mask is the Euclidean remainder, so a
-        # negative dividend selects -((-x) & mask) instead — the arithmetic
-        # twin of the RISC mask-select, `u ^ ((t ^ u) & signmask)`.
-        g.bridgeStep("a signed pow2 mod", bdTwoInRegs)
-        let tmp = g.pickStagingSealed("a pow2-mod negated remainder",
-                                      ScalarSlot, avoid = acc)
-        let sgn = g.pickStagingSealed("a pow2-mod sign mask",
-                                      ScalarSlot, avoid = acc)
+        # Bias a negative dividend by 2^k - 1, as the signed `div` below does, and
+        # take the bias off again: `((x + b) & mask) - b`.
+        let tmp = g.pickStagingSealed("a pow2-mod sign bias", ScalarSlot, avoid = acc)
         g.movReg(tmp, acc)
-        g.ab.tree NegX64: g.emReg tmp
-        g.binImm(AndX64, tmp, dval - 1)
-        g.ab.tree NegX64: g.emReg tmp                    # tmp := -((-x) & mask)
-        g.movReg(sgn, acc)
-        g.binImm(SarX64, sgn, 63)                        # sgn := x < 0 ? -1 : 0
-        g.binImm(AndX64, acc, dval - 1)                  # acc := x & mask
-        g.binReg(XorX64, tmp, acc)
-        g.binReg(AndX64, tmp, sgn)
-        g.binReg(XorX64, acc, tmp)
-        g.giveBack sgn
+        g.binImm(SarX64, tmp, 63)                        # tmp = sign mask
+        g.binImm(ShrX64, tmp, 64 - k)                    # tmp = bias if negative
+        g.binReg(AddX64, acc, tmp)
+        g.binImm(AndX64, acc, dval - 1)
+        g.binReg(SubX64, acc, tmp)
         g.giveBack tmp
       else:                                             # unsigned mod: acc &= 2^k - 1
         g.binImm(AndX64, acc, dval - 1)
