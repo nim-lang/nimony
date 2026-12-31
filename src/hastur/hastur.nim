@@ -17,7 +17,7 @@ import std / [assertions, parseopt, strutils, os, osproc]
 
 import context, category, joined, nativelist, runner, walk, builders, deps,
        tiers, boot, native, record, bugcmd, gitcmds, wasmdiff
-import install
+import install, package
 import ".." / lib / nimversion
 
 const
@@ -113,6 +113,16 @@ Commands:
                        prepend the toolchain dirs to `$PATH` for the current
                        shell. On Windows, also download MinGW+LLVM (gcc,
                        clang, lld) and Nim's DLL deps into `external/`.
+                       In an installed release: make it the default.
+  install <version|latest>
+                       make that release the default, downloading it first if
+                       it is not installed. Releases are in `$NIMONY_ROOT` or
+                       `~/nimony-releases`; an installed one uses the
+                       directory it is in.
+  package [dir]        pack `bin/` and the files it needs as a release archive
+                       plus `.sha256` into `dir` (default: `.`), next to a copy
+                       of hastur for the install scripts. Run by CI for every
+                       tag that `publish_release` pushes.
   clean                remove all generated files.
   sync [new-branch]    delete current branch and pull the latest
                        changes from remote. Optionally creates a new branch.
@@ -573,6 +583,8 @@ proc handleCmdLine =
     else: writeHelp()
   of "install":
     runInstall(args)
+  of "package":
+    packageCmd(args)
   of "sync":
     syncCmd(if args.len > 0: args[0] else: "")
   of "pull":

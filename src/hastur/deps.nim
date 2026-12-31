@@ -28,7 +28,7 @@ proc readPin(file: string): string =
   ## pin", each pin's own escape hatch.
   if fileExists(file): firstField(readFile(file)) else: ""
 
-proc gitIn(dir, args: string): (string, int) =
+proc gitIn*(dir, args: string): (string, int) =
   execCmdEx("git -C " & dir.quoteShell & " " & args)
 
 proc commitDate(dir, commit: string): string =

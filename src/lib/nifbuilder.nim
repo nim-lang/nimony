@@ -385,7 +385,7 @@ proc attachLineInfo*(b: var Builder; col, line: int32; file = "") =
   if file.len > 0:
     b.put ','
     for c in file:
-      if c.needsEscape:
+      if c == ' ' or c.needsEscape: # a space would end the file name
         b.escape c
       else:
         b.put c

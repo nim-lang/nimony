@@ -1,0 +1,118 @@
+name: release
+
+# Builds the archives that `tools/install.sh` and `hastur install <version>`
+# download, and installs each one through that script. For a tag, which
+# `hastur publish_release` pushes, they are then published as a GitHub release.
+# A pull request that touches the installer runs everything but the publishing.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/actions/setup/**'
+      - 'src/hastur/install.nim'
+      - 'src/hastur/package.nim'
+      - 'tools/install.sh'
+      - 'tools/install.ps1'
+      - 'tools/testrelease.nim'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { os: linux, cpu: amd64, builder: ubuntu-26.04 }
+          - { os: linux, cpu: arm64, builder: ubuntu-26.04-arm }
+          - { os: macos, cpu: arm64, builder: macos-15 }
+          - { os: windows, cpu: amd64, builder: windows-2025 }
+    name: package ${{ matrix.target.os }}-${{ matrix.target.cpu }}
+    runs-on: ${{ matrix.target.builder }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ci-actions
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+
+      - uses: ./ci-actions/.github/actions/setup
+        with:
+          cpu: ${{ matrix.target.cpu }}
+          nim_branch: devel
+          cache: 'false'
+
+      - name: Build and package
+        shell: bash
+        env:
+          # The oldest macOS on Apple silicon.
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          # `CI` makes hastur build the slow, self-validating compiler.
+          unset CI
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Static, so that the runner's glibc is not the oldest one supported.
+            mkdir -p ~/.config/nim
+            echo '--passL:"-static"' >> ~/.config/nim/nim.cfg
+          fi
+          cd nimony
+          nim c -d:release src/hastur/hastur
+          bin/hastur build all
+          bin/hastur build jorogumo
+          version=$(bin/hastur --version)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME is not v$version, the version in doc/version.md"
+            exit 1
+          fi
+          bin/hastur package "$RUNNER_TEMP/packages"
+          if [ "$RUNNER_OS" = Linux ]; then
+            for f in bin/*; do
+              if readelf -l "$f" | grep -q INTERP; then
+                echo "::error::$f is dynamically linked"; exit 1
+              fi
+            done
+          fi
+
+      - name: Install and use it
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(nimony/bin/hastur --version)
+          nim c -o:testrelease nimony/tools/testrelease.nim
+          if [ "$RUNNER_OS" = Windows ]; then script=install.ps1; else script=install.sh; fi
+          mv nimony nimony-hidden # nothing may need the checkout
+          ./testrelease "$version" "$RUNNER_TEMP/packages" "nimony-hidden/tools/$script" "$RUNNER_TEMP/test"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nimony-${{ matrix.target.os }}-${{ matrix.target.cpu }}
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find assets -type f
+          mapfile -t files < <(find assets -type f)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Nimony ${GITHUB_REF_NAME#v}" --generate-notes "${files[@]}"
