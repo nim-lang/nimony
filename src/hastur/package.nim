@@ -29,7 +29,8 @@ proc copyTracked(dir, paths, dest: string) =
 
 proc packageCmd*(args: seq[string]) =
   ## Package the toolchain in `bin/` as `<outdir>/nimony-<version>-<platform>.tar.gz`
-  ## and a `.sha256` file. Builds nothing.
+  ## and a `.sha256` file, plus the `hastur-<platform>` that the install scripts
+  ## start with. Builds nothing.
   if args.len > 1: quit "`package` takes at most one directory"
   let outDir = if args.len == 1: args[0] else: "."
   let platform = hostPlatform()
@@ -56,5 +57,6 @@ proc packageCmd*(args: seq[string]) =
   let archive = outDir / name
   exec tarExe().quoteShell & " -czf " & archive.quoteShell & " -C " & staging.quoteShell & " " & Version
   writeFile(archive & ".sha256", sha256File(archive) & "  " & name & "\n")
+  copyFileWithPermissions(binDir() / "hastur".addFileExt(ExeExt), outDir / installerName(platform))
   removeDir staging
   echo archive

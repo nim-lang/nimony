@@ -15,8 +15,12 @@
 ##   - `<projroot>/bin/`            — Nimony's built tools
 ##   - `<projroot>/external/...`    — vendored MinGW+LLVM (Windows only)
 ##
-## An **installed release** (`hastur package`, unpacked by `tools/install.sh` or
-## `tools/install.ps1`) is recognized by its `release.txt`. It lives in
+## `tools/install.sh` and `tools/install.ps1` download the `hastur` of the latest
+## release on its own and run `hastur install-release [version]`, which unpacks
+## that release to `<root>/<version>` and runs its `hastur install`. `<root>` is
+## `~/.nimony` or `$NIMONY_ROOT`; nothing outside of it is written.
+##
+## An **installed release** (made by `hastur package`) is recognized by its `release.txt`. It lives in
 ## `<root>/<version>`, next to the other installed versions, and
 ## `<root>/current` is a symlink to the default one; on Windows, where symlinks
 ## need special rights, it is a directory junction. There
@@ -145,7 +149,7 @@ proc curlExe(): string =
           else: " (install via your package manager)")
 
 proc fetch(url, dest: string; quiet = false) =
-  let cmd = curlExe().quoteShell & (if quiet: " -sS" else: "") & " -L --fail -o " & dest.quoteShell & " " &
+  let cmd = curlExe().quoteShell & (if quiet: " -sS" else: "") & " --proto =https,file -L --fail -o " & dest.quoteShell & " " &
             url.quoteShell
   # Not `execShellCmd`: cmd.exe mangles a command that starts with a quote.
   if execCmd(cmd) != 0:
@@ -254,6 +258,11 @@ proc hostPlatform*(): string =
 proc archiveName*(version, platform: string): string =
   "nimony-" & version & "-" & platform & ".tar.gz"
 
+proc installerName*(platform: string): string =
+  ## The `hastur` that the install scripts download.
+  result = "hastur-" & platform
+  when defined(windows): result.add ".exe"
+
 proc releasesUrl(): string =
   ## `NIMONY_RELEASES` is for testing: any URL with the layout of GitHub's.
   getEnv("NIMONY_RELEASES", ReleasesUrl)
@@ -316,6 +325,26 @@ proc isInPath(dir: string): bool =
     if cmpPaths(p.strip(leading = false, chars = {DirSep}), dir) == 0: return true
   result = false
 
+proc switchTo(root, version, platform: string) =
+  ## Leaves the rest to the `hastur install` of that release.
+  if not fileExists(root / version / ReleaseMarker):
+    if dirExists(root / version):
+      quit "hastur install: " & root / version & " exists but is not a Nimony release"
+    fetchRelease(root, version, platform)
+  let hastur = root / version / "bin" / "hastur".addFileExt(ExeExt)
+  quit execCmd(hastur.quoteShell & " install")
+
+proc resolveVersion(s: string): string =
+  result = if s == "latest": latestVersion() else: s
+  if not isVersion(result):
+    quit "hastur install: not a version: " & result
+
+proc installReleaseCmd*(args: seq[string]) =
+  if args.len > 1:
+    quit "hastur install-release: too many arguments"
+  let root = absolutePath(getEnv("NIMONY_ROOT", getHomeDir() / ".nimony"))
+  switchTo(root, resolveVersion(if args.len == 1: args[0] else: "latest"), hostPlatform())
+
 proc installRelease(releaseDir: string; args: seq[string]) =
   ## `releaseDir` is the release this hastur belongs to.
   let fields = readFile(releaseDir / ReleaseMarker).splitWhitespace()
@@ -324,16 +353,8 @@ proc installRelease(releaseDir: string; args: seq[string]) =
   # Not `releaseDir`: on Windows that is `<root>/current` if hastur was started
   # through it.
   let dir = root / current
-  let version = if args.len == 0: current
-                elif args[0] == "latest": latestVersion()
-                else: args[0]
-  if not isVersion(version):
-    quit "hastur install: not a version: " & version
-  if version != current:
-    if not fileExists(root / version / ReleaseMarker):
-      fetchRelease(root, version, platform)
-    let hastur = root / version / "bin" / "hastur".addFileExt(ExeExt)
-    quit execCmd(hastur.quoteShell & " install")
+  let version = resolveVersion(if args.len == 0: current else: args[0])
+  if version != current: switchTo(root, version, platform)
 
   writeActivateScripts(dir, [dir / "bin"])
   makeDefault(root, version)

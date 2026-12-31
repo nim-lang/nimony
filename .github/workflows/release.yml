@@ -15,6 +15,7 @@ on:
       - 'src/hastur/package.nim'
       - 'tools/install.sh'
       - 'tools/install.ps1'
+      - 'tools/testrelease.nim'
   workflow_dispatch:
 
 permissions:
@@ -72,78 +73,29 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME is not v$version, the version in doc/version.md"
             exit 1
           fi
-          bin/hastur package "$RUNNER_TEMP/releases/download/v$version"
+          bin/hastur package "$RUNNER_TEMP/packages"
           if [ "$RUNNER_OS" = Linux ]; then
             for f in bin/*; do
               if readelf -l "$f" | grep -q INTERP; then
                 echo "::error::$f is dynamically linked"; exit 1
               fi
             done
-          elif [ "$RUNNER_OS" = Windows ]; then
-            for f in bin/*.exe; do
-              # MinGW's own DLLs, which a user does not have.
-              if objdump -p "$f" | grep -E 'DLL Name: lib(gcc|stdc|winpthread)'; then
-                echo "::error::$f needs a DLL of MinGW"; exit 1
-              fi
-            done
           fi
 
       - name: Install and use it
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           version=$(nimony/bin/hastur --version)
-          # Neither Nim nor the checkout may be needed; a space must not hurt.
-          mkdir -p "$RUNNER_TEMP/new home/project"
-          cp nimony/tools/install.sh "$RUNNER_TEMP/new home/"
-          mv nimony nimony-hidden
-          cd "$RUNNER_TEMP/new home/project"
-          cat > hello.nim <<'NIM'
-          import std/[syncio, json]
-          echo "hello from an installed Nimony"
-          NIM
-          clean=(env -i "HOME=$RUNNER_TEMP/new home" "NIMONY_RELEASES=file://$RUNNER_TEMP/releases")
-          sys=/usr/bin:/bin:/usr/sbin:/sbin
-          "${clean[@]}" "PATH=$sys" sh ../install.sh "$version"
-          test "$(readlink ../.nimony/current)" = "$version"
-          path="$RUNNER_TEMP/new home/.nimony/current/bin:$sys"
-          "${clean[@]}" "PATH=$path" nimony c -r hello.nim
-          "${clean[@]}" "PATH=$path" nimony n -r hello.nim
-          "${clean[@]}" "PATH=$path" hastur install "$version"
-
-      - name: Install and use it (Windows)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Check { if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" } }
-          $version = & nimony\bin\hastur.exe --version; Check
-          # Neither Nim nor the checkout may be needed; a space must not hurt.
-          $userHome = "$env:RUNNER_TEMP\new home"
-          [void](New-Item -ItemType Directory "$userHome\project")
-          Copy-Item nimony\tools\install.ps1 $userHome
-          Rename-Item nimony nimony-hidden
-          Set-Location "$userHome\project"
-          Set-Content hello.nim 'import std/[syncio, json]', 'echo "hello from an installed Nimony"'
-          $sys = "$env:SystemRoot\System32;$env:SystemRoot"
-          $env:USERPROFILE = $userHome
-          $env:NIMONY_RELEASES = 'file:///' + $env:RUNNER_TEMP.Replace('\', '/') + '/releases'
-          $env:PATH = $sys
-          # As `irm | iex` runs it, but with a version.
-          & ([scriptblock]::Create((Get-Content -Raw ..\install.ps1))) $version
-          $current = "$userHome\.nimony\current"
-          if ((Get-Item $current).Target -ne "$userHome\.nimony\$version") { throw 'wrong junction' }
-          $env:PATH = "$current\bin;$sys"
-          nimony n -r hello.nim; Check
-          hastur install $version; Check
-          $env:PATH = "$current\bin;$env:GITHUB_WORKSPACE\external\mingw-amd64\bin;$sys"
-          nimony c -r hello.nim; Check
+          nim c -o:testrelease nimony/tools/testrelease.nim
+          if [ "$RUNNER_OS" = Windows ]; then script=install.ps1; else script=install.sh; fi
+          mv nimony nimony-hidden # nothing may need the checkout
+          ./testrelease "$version" "$RUNNER_TEMP/packages" "nimony-hidden/tools/$script" "$RUNNER_TEMP/test"
 
       - uses: actions/upload-artifact@v7
         with:
           name: nimony-${{ matrix.target.os }}-${{ matrix.target.cpu }}
-          path: ${{ runner.temp }}/releases/download/*/nimony-*
+          path: ${{ runner.temp }}/packages/*
           if-no-files-found: error
 
   publish:

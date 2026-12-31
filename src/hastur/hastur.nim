@@ -118,9 +118,13 @@ Commands:
                        `tools/install.ps1`: make this release, or the given
                        one, the default, downloading it first if it is not
                        installed.
+  install-release [version|latest]
+                       what `tools/install.sh` and `tools/install.ps1` run:
+                       install a release into `~/.nimony` or `$NIMONY_ROOT`.
   package [dir]        pack `bin/` and the files it needs as a release archive
-                       plus `.sha256` into `dir` (default: `.`). Run by CI for
-                       every tag that `publish_release` pushes.
+                       plus `.sha256` into `dir` (default: `.`), next to a copy
+                       of hastur for the install scripts. Run by CI for every
+                       tag that `publish_release` pushes.
   clean                remove all generated files.
   sync [new-branch]    delete current branch and pull the latest
                        changes from remote. Optionally creates a new branch.
@@ -581,6 +585,8 @@ proc handleCmdLine =
     else: writeHelp()
   of "install":
     runInstall(args)
+  of "install-release":
+    installReleaseCmd(args)
   of "package":
     packageCmd(args)
   of "sync":
