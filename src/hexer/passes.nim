@@ -7,9 +7,17 @@
 #    distribution, for details about the copyright.
 #
 
+import std/syncio
 when not defined(nimony):
-  import std/[monotimes, times, syncio, os, strutils]
+  import std/[monotimes, times, os, strutils]
 import ../lib/[nifpools]
+import ../nimony/reporters
+
+proc refuse*(info: NifLineInfo; msg: string) {.noreturn.} =
+  ## Reports a program that a pass cannot lower because the language forbids it.
+  var r = Reporter(verbosity: 2, noColors: not useColors())
+  r.error infoToStr(info), msg
+  quit 1
 
 type
   Pass* = object

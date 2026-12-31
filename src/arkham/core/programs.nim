@@ -212,6 +212,8 @@ type
                                             ## owner), so no separate buffer must be stored.
     voidPtr*: Cursor                        ## a synthesized `(ptr (void))` — the structural
                                             ## type of a `nil` literal (a generic pointer).
+    strLitType*: Cursor                     ## synthesized `(aptr (c 8))` — type of a bare
+                                            ## StrLit, the type hexer gives a `cstring`
     nilLit*: Cursor                         ## a synthesized Leng `(nil)` — the slot `typ` of
                                             ## a nil value, so its register binds to the asm
                                             ## `(nil)` type (not `(i 64)`) and emits `(nil)`.
@@ -274,6 +276,7 @@ const LinuxSyscalls* = {
   "close":      (3,   57),
   "mmap":       (9,   222),
   "munmap":     (11,  215),
+  "madvise":    (28,  233),
   # File metadata / positioning. `stat`/`lstat` have no AArch64 syscall (the
   # asm-generic ABI uses `fstatat`/`statx` instead), so they get -1 there — on
   # that arch std/posix binds `newfstatat` below and does the AT_FDCWD shuffle
@@ -474,6 +477,7 @@ const FreeBsdSyscalls* = {
   "openat":      499,
   "mmap":        477,
   "munmap":      73,
+  "madvise":     75,
   "lseek":       478,
   "__getcwd":    326,
   "fstat":       551,   # the 64-bit-inode `fstat` (FreeBSD 12+)
@@ -991,6 +995,8 @@ proc collect*(buf: var TokenBuf; inputPath: string; tags: TagPool;
     result.procPtr = beginRead(ptBuf)
     var npBuf = parseFromBuffer("(ptr (void))", "", sharedTags = tags)
     result.voidPtr = beginRead(npBuf)
+    var slBuf = parseFromBuffer("(aptr (c 8))", "", sharedTags = tags)
+    result.strLitType = beginRead(slBuf)
     var nilBuf = parseFromBuffer("(nil)", "", sharedTags = tags)
     result.nilLit = beginRead(nilBuf)
     # The synthesized types a LITERAL gets. Target-width, not a fixed 64: an
@@ -2096,6 +2102,30 @@ proc aggrWordCount*(p: var Program; typeSym: SymId): int =
   (sz + w - 1) div w
 
 proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
+                   res: var seq[FieldInfo]; packed = false)
+
+proc layoutUnion(p: var Program; unionc: Cursor; base: int;
+                 res: var seq[FieldInfo]; packed = false) =
+  ## Append the fields of a `(union …)` to `res`. Its branches OVERLAP, so each
+  ## is laid out from the same `base`. The shapes of a branch are those that
+  ## `unionSizeAlign` sizes: a bare `(fld …)` or a branch with an `(object …)`.
+  var u = unionc
+  u.into:
+    while u.hasMore:
+      let br = unionBranchBody(u)
+      if br.kind == TagLit and br.substructureKind == FldU:
+        var fc = br
+        fc.into:                              # (fld :name pragmas type)
+          let fn = fc.symId; inc fc
+          skip fc                             # field-pragmas
+          let (fsz, _) = typeSizeAlign(p, fc); skip fc
+          res.add (name: fn, off: base, size: fsz)
+          while fc.hasMore: skip fc           # trailing extras
+      elif br.kind != DotToken:               # `.` ⇒ branch declares no fields
+        layoutObjBody(p, br, base, res, packed)
+      skip u
+
+proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
                    res: var seq[FieldInfo]; packed = false) =
   ## Append `bodyc`'s fields to `res`, each at `base` plus its offset within the
   ## body. This walk must stay in lockstep with `objSizeAlign`'s — the two answer
@@ -2121,13 +2151,7 @@ proc layoutObjBody(p: var Program; bodyc: Cursor; base: int;
         # variant type reaching the aggregate-ABI path killed arkham outright.
         let (usz, ual) = unionSizeAlign(p, oc)
         off = align(off, (if packed: 1 else: ual))
-        var u = oc
-        u.into:
-          while u.hasMore:
-            let br = unionBranchBody(u)
-            if br.kind != DotToken:           # `.` ⇒ branch declares no fields
-              layoutObjBody(p, br, off, res, packed)
-            skip u
+        layoutUnion(p, oc, off, res, packed)
         off += usz
         skip oc
       else:
@@ -2174,9 +2198,12 @@ proc aggrLayout*(p: var Program; typeSym: SymId): seq[FieldInfo] =
     # which already resolves via `typeSizeAlign`). Handles chains of distincts. The
     # underlying type is named by a `Symbol` token, which already carries its id.
     return aggrLayout(p, body.symId)
-  assert body.kind == TagLit and body.typeKind == ObjectT,
-    "arkham: aggregate ABI requires an object type: " & symString(p.pool, typeSym)
-  layoutObjBody(p, body, 0, result, typeSymIsPacked(p, typeSym))
+  assert body.kind == TagLit and body.typeKind in {ObjectT, UnionT},
+    "arkham: aggregate ABI requires an object or union type: " & symString(p.pool, typeSym)
+  if body.typeKind == UnionT:
+    layoutUnion(p, body, 0, result, typeSymIsPacked(p, typeSym))
+  else:
+    layoutObjBody(p, body, 0, result, typeSymIsPacked(p, typeSym))
 
 proc fieldByteOffset*(p: var Program; typeSym, field: SymId): int =
   ## The byte offset of `typeSym.field` (inherited fields included, as
@@ -2192,6 +2219,7 @@ proc canHomeInRegPair*(p: var Program; typeSym: SymId): bool =
   ## `int64`s). Those can live in the incoming GPR pair; a packed `{int32; int32}`
   ## still goes through a stack slot so sub-word field access has a memory
   ## operand, and a float field stays on the stack (it travels in SIMD regs).
+  ## On a 32-bit target no field qualifies: an 8-byte integer has no register there.
   let sz = aggrByteSize(p, typeSym)
   if sz != 8 and sz != 16: return false
   var d = lookupType(p, typeSym)
@@ -2218,7 +2246,8 @@ proc canHomeInRegPair*(p: var Program; typeSym: SymId): bool =
     # value: Elem)` is two 8-byte fields at 8-byte offsets, so the size/offset
     # test alone admitted it, and the synthesized `=destroy` then tripped
     # `address of InRegPair local dest.0`.
-    if slotOf(p, fieldType(p, body, f.name)).kind in {AFloat, AMem}: return false
+    let slot = slotOf(p, fieldType(p, body, f.name))
+    if slot.kind == AFloat or not slot.inRegClass: return false
   true
 
 # ── compile-time integer constant evaluation ────────────────────────────────

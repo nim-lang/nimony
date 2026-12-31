@@ -143,6 +143,14 @@ proc floatBitsFor*(size: int): int {.inline.} =
   ## is 32 bits where the target has no wider one (Cortex-M's FPv4-SP). The one
   ## rule for a signature location's `(sN)`/`(dN)` and for the value moves.
   if size == 4 or maxFloatSize() == 4: 32 else: 64
+proc fmovBits*(typ: AsmSlot): int {.inline.} =
+  ## The width to move a value of slot `typ` at. A slot with no float width of its
+  ## own (a dont-care placeholder) is a double.
+  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
+proc isVecSlot*(typ: AsmSlot): bool {.inline.} =
+  ## A SIMD vector (`(f 128)`, `(f 256)`): it lives in the float registers, but
+  ## no scalar float conversion applies to it.
+  typ.cls == AFloat and typ.size > 8
 proc wordBits*(): int {.inline.} = targetWord.ptrSize * 8
   ## The native register width in BITS — what a temp or a raw register operand is
   ## declared at in the emitted asm-NIF. 64 on x86-64 and AArch64, 32 on Cortex-M.
@@ -162,10 +170,12 @@ proc sameRegRepr*(src, dst: AsmSlot): bool =
   ## True if a register holding a `src` value already holds the `dst` value — a
   ## relabel needs no instruction. A sub-64-bit integer lives in its register
   ## EXTENDED to 64 bits by its signedness (u32: `movzx`, i32: `movsxd`), so
-  ## `cast[int32](u)` must re-extend even though the width is the same.
+  ## `cast[int32](u)` must re-extend even though the width is the same. Only a
+  ## `bool` is a `bool`: any other byte still needs its `!= 0`.
   proc ext(k: AsmTypeKind): AsmTypeKind {.inline.} =
     if k == ABool: AUInt else: k
-  src.size == dst.size and (src.size >= 8 or ext(src.kind) == ext(dst.kind))
+  src.size == dst.size and (dst.kind != ABool or src.kind == ABool) and
+    (src.size >= 8 or ext(src.kind) == ext(dst.kind))
 
 proc inRegClass*(s: AsmSlot): bool {.inline.} =
   ## True if a value of this slot can live in a (single) register at all.

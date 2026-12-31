@@ -1,0 +1,1 @@
+Error: import cycle: 'tests/nimony/errmsgs/deps/mcycinclude.nim' imports 'tests/nimony/errmsgs/deps/mcycinclude_m.nim' without {.cyclic.}; every import on a cycle needs it

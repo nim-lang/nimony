@@ -20,11 +20,12 @@ A `Continuation` is a pair of (function pointer, environment pointer). When `fn`
 the coroutine is finished. The `caller` field links back to the calling coroutine so that
 when a passive proc completes, execution returns to its caller.
 
-Not all continuations are freely movable across threads. Continuations produced by
-`delay(call)` may be scheduled on another thread, subject to sendability checks for the
+A continuation can run on another thread than the one that captured it. Continuations
+produced by `delay(call)` may be scheduled there, subject to sendability checks for the
 captured environment. Continuations produced by `delay()` capture the continuation for
-the code following the nearest `suspend()` and are thread-affine: they are expected to
-resume on the same thread.
+the code following the nearest `suspend()`; the thread pool resumes them on whichever
+thread runs its next task. So the thread can change at every suspension: a
+`{.threadvar.}` that was read before it must be read again after it.
 
 ### `delay(call)` and parameters that alias the caller
 
@@ -34,7 +35,7 @@ frame. A `var`, `out` or `lent` parameter is exactly that: the coroutine frame s
 as a bare pointer into the caller, and in the spawn shape
 
 ```nim
-submit(delay(handle(c)), -1)     # `handle` runs later, possibly on another thread
+spawn handle(c)     # `handle` runs later, possibly on another thread
 ```
 
 the caller has moved on — reassigned `c`, or returned and run its destructors — long
@@ -48,7 +49,7 @@ Take it as `sink` instead
 ```
 
 `sink` is the answer: it moves ownership into the coroutine frame, which is what makes
-the frame's lifetime self-sufficient. The rule is specific to `delay` — an ordinary
+the frame's lifetime self-sufficient. The rule is specific to `delay` and `spawn` — an ordinary
 passive call suspends its caller, whose frame is therefore alive for the whole of the
 callee, so `var` parameters stay legal there.
 
@@ -171,7 +172,7 @@ Language-level semantics:
 
 - Calls to passive procs are suspension points for passive callers.
 - `delay(call)` captures a child continuation and may require sendability checks.
-- `delay()` captures the continuation for the code following the nearest `suspend()` and keeps thread affinity.
+- `delay()` captures the continuation for the code following the nearest `suspend()`. It does not fix the thread.
 - Regular procs can call passive procs; the compiler drives them to completion through
   the active scheduler.
 
@@ -247,28 +248,46 @@ each handler written as a simple sequential loop.
 - `delay()` without any argument captures the **continuation for the code following the
   nearest `suspend()`** — "the rest of me from that point" as a `Continuation`. The CPS
   transform replaces it with `Continuation(fn: s_next, env: this)` pointing at the state
-  function after the `suspend()`. This form is thread-affine: it assumes the continuation
-  will later resume on the same thread that captured it. Always used together with a
-  following `suspend()` call, with setup code (e.g. registering with an IO backend) in
-  between.
-- `suspend()` parks the coroutine by returning `Continuation(fn: nil, env: this)`.
+  function after the `suspend()`. Which thread resumes it is up to the scheduler. Always
+  used together with a following `suspend()` call, with setup code (e.g. registering with
+  an IO backend) in between.
+- `suspend()` after a `delay()` parks the coroutine by returning `Continuation(fn: nil, env: this)`.
   This stops the trampoline but preserves coroutine identity so schedulers can
   distinguish **parked** (`fn == nil`, `env != nil`) from **finished**
-  (`fn == nil`, `env == nil`). Always paired with a preceding `delay()` that
-  captures the resume point first. The code between `delay()` and `suspend()` is
+  (`fn == nil`, `env == nil`). The code between `delay()` and `suspend()` is
   the **setup window** — it runs synchronously before suspension and must not
-  contain calls to other passive procs.
+  contain calls to other passive procs. Without a preceding `delay()` nothing holds
+  the resume point, so `suspend()` does not park: it only ends the current state, and
+  the coroutine goes on with the next one.
 - `advance(c)` single-steps through one state transition. Useful for interleaving
   coroutines manually.
 
-## Spawn: Fork Semantics via `delay`
+## `spawn`: Start a Task
+
+`spawn f(x)` is how a program starts a task. It captures the call as a `Continuation` and hands
+it to the thread pool:
+
+```nim
+import std/threadpool
+
+proc worker(x: int) {.passive.} =
+  echo "worker: ", x
+
+initPool()
+spawn worker(42)
+```
+
+`spawn` is a template in `std/threadpool` and an alias for `submit(delay f(x))`. `delay` is the
+underlying mechanism; it is what a scheduler or an IO backend is written with.
+
+## Fork Semantics via `delay`
 
 `delay(call)` and `delay()` combine to give real fork semantics. `delay(call)` captures a child
 task, `delay()` captures the parent's continuation. Both are handed to the scheduler
 and neither runs until the scheduler picks them up:
 
 ```nim
-template spawn(call: typed) =
+template fork(call: untyped) =
   let taskA = delay(call)     # child coroutine's continuation
   let taskB = delay()         # MY OWN continuation (code after the `suspend` call)
   scheduler.run taskA
@@ -276,7 +295,7 @@ template spawn(call: typed) =
   suspend()
 ```
 
-After `spawn`, the current coroutine is suspended — it does not continue past the spawn
+After `fork`, the current coroutine is suspended — it does not continue past the fork
 point. Instead, both the child and the parent's "rest" are placed in the scheduler's
 run queue. The scheduler decides the execution order.
 
@@ -287,47 +306,48 @@ proc worker(x: int) {.passive.} =
   echo "worker: ", x
 
 proc main() {.passive.} =
-  echo "before spawn"
-  spawn worker(42)
-  echo "after spawn"  # runs when the scheduler picks up taskB
+  echo "before fork"
+  fork worker(42)
+  echo "after fork"  # runs when the scheduler picks up taskB
 ```
 
-The CPS transform splits `main` at the spawn point into two states. The code before
-spawn runs immediately; the code after spawn becomes a separate state function that
+The CPS transform splits `main` at the fork point into two states. The code before
+fork runs immediately; the code after fork becomes a separate state function that
 only runs when the scheduler resumes it. This means:
 
 - **Controlled concurrency**: The child and parent are independent continuations. A thread-pool
   scheduler may run the child on another thread if its captured environment is sendable,
-  while the parent's own continuation remains thread-affine because it comes from `delay()`.
+  and it may resume the parent on another thread, too.
 - **No implicit ordering**: Unlike async/await where the parent continues until it hits
   an await, here the parent yields immediately. The scheduler has full control.
-- **Composable with IO**: A spawned task can call `ioWait`, `readLine`, etc. The scheduler
+- **Composable with IO**: A forked task can call `ioWait`, `readLine`, etc. The scheduler
   manages both compute tasks and IO-blocked tasks uniformly.
 
 
-## `for` Loops over Passive Iterators
+## `for` Loops over Coroutine Iterators
 
-A `.passive` iterator's `caller` is the loop's `Join` (`system`), just like a regular
-proc's `complete`. A `yield` records
+The `caller` of a `.passive` or `.closure` iterator is a `Join` (`system`), just like a
+regular proc's `complete`. The `Join` belongs to the loop, or to the `.closure` iterator
+value, whose loops share it. A `yield` records
 where the iterator continues (`iterYield`) and hands control to that caller; finishing
 leaves the record empty. So a loop learns that a step ended because its own continuation
 runs — never by comparing frames: a passive proc the iterator calls returns *into* the
 iterator's frame without that being a yield.
 
-- In a **regular** routine each step is `iterNext`: the step runs to its end the way
-  `complete` runs a call, parks included.
-- In a **passive** routine advancing the iterator is a suspension point
+- A `.closure` iterator cannot park, so in any routine a step is one plain call (`iterStep`).
+- In a **regular** routine a step of a `.passive` iterator is `iterRun`: it runs to its end
+  the way `complete` runs a call, parks included.
+- In a **passive** routine advancing a `.passive` iterator is a suspension point
   (`iterAdvance`, lowered to `iterSwitch`, which makes the loop's next state the `Join`'s
   own `caller`): the loop is laid out as ordinary code before
   the CPS split, so a park in the iterator parks the enclosing coroutine and the loop body
   may suspend too.
 
-Leaving a loop early closes the iterator through `Join`'s `=destroy`. Lambdalifting
+Leaving a loop early closes the iterator through `Join`'s `=destroy`, which runs the
+iterator's way out itself, not through the scheduler. Lambdalifting
 declares the cell as an ordinary local, before the destroyer runs, so the destroyer covers
 every way out of its scope — `break`, `return`, `raise` — even in a passive loop that
 spans several state procs.
-
-`.closure` iterators keep their own protocol (`caller.fn` as the resume slot).
 
 `Join` and the `iter*` procs are compiler-internal: nothing in `system` exports them,
 and no program names them. `setPassiveWaitHook` is the one exported addition, because the

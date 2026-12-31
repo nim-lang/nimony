@@ -91,7 +91,7 @@ func addBytes(dest: var string; src: openArray[char]) {.inline.} =
     let p = beginStore(dest, old + src.len, old)
     if p != nil:                         # else out of memory: `dest` is the OOM marker
       copyMem(p, addr src[0], src.len)
-      endStore(dest)
+      endStore(dest, old)
 
 func copyBytes(dest: var openArray[char]; src: openArray[char]) {.inline.} =
   ## The first `src.len` bytes of `dest` := `src`.

@@ -70,6 +70,8 @@ func rebuildHashPart[K: Keyable, V](t: var Table[K, V]) =
     var size = HashThreshold * 2
     while size < t.data.len * 2:
       size = size * 2
+    # doubled from a positive start and only until it outgrows `data`
+    {.assume: size > 0.}
     t.hashes = newSeq[HashEntry](size)
     if t.hashes.len == 0: return
     for i in 0 ..< t.data.len:
@@ -87,6 +89,8 @@ func fillHashPart[K: Keyable, V](t: var Table[K, V]) =
   ## `emptySlot` with no free slot to find.
   var cap = HashThreshold*2
   while mustRehash(cap, t.data.len): cap = cap * 2
+  # doubled from a positive start and only until it outgrows `data`
+  {.assume: cap > 0.}
   t.hashes = newSeq[HashEntry](cap)
   if t.hashes.len == 0: return
   for i in 0 ..< t.data.len:
@@ -345,7 +349,7 @@ func shiftDel[K: Keyable, V](t: var Table[K, V]; k: K) =
     let next = t.data[j+1]
     t.data[j] = next
     inc j
-  t.data.shrink(t.data.len - 1)
+  if t.data.len > 0: t.data.shrink(t.data.len - 1)
   rebuildHashPart(t)
 
 func initTable*[K, V](initialSize = defaultInitialSize): Table[K, V] =
@@ -394,12 +398,14 @@ func `==`*[K: Keyable, V: Equatable](s, t: Table[K, V]): bool =
 
 # --------------------------- OrderedTable --------------------------------
 
-func nextPowerOfTwo(x: int): int {.inline.} =
+func nextPowerOfTwo(x: int): int {.inline, ensures: result > 0.} =
   result = 1
   while result < x:
     result = result shl 1
+  # `x` is a container size, so the power of two above it fits `int`
+  {.assume: result > 0.}
 
-func slotsNeeded(count: int): int {.inline.} =
+func slotsNeeded(count: int): int {.inline, ensures: result > 0.} =
   ## Capacity for `count` entries, keeping at least four free slots. This is
   ## the same sizing rule as `mustRehash`.
   let wanted = if count < 0: 4 else: count div 2 + count + 4
@@ -717,25 +723,29 @@ func smallest*[K](t: CountTable[K]): CountEntry[K] =
   assert(t.len > 0, "counttable is empty")
   var minIdx = -1
   for h in 0 ..< t.data.len:
-    if t.data[h].val > 0:
+    if t.data[h].val != 0:
       if minIdx < 0:
         minIdx = h
       else:
         {.assume: 0 <= minIdx and minIdx < t.data.len.}
         if t.data[minIdx].val > t.data[h].val:
           minIdx = h
+  assert minIdx >= 0
   {.assume: 0 <= minIdx and minIdx < t.data.len.}
   result = (t.data[minIdx].key, t.data[minIdx].val)
 
 func largest*[K](t: CountTable[K]): CountEntry[K] =
   assert(t.len > 0, "counttable is empty")
-  {.assume: t.data.len > 0.}
-  var maxIdx = 0
-  {.assume: maxIdx < t.data.len.}
-  for h in 1 ..< t.data.len:
-    {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
-    if t.data[maxIdx].val < t.data[h].val:
-      maxIdx = h
+  var maxIdx = -1
+  for h in 0 ..< t.data.len:
+    if t.data[h].val != 0:
+      if maxIdx < 0:
+        maxIdx = h
+      else:
+        {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
+        if t.data[maxIdx].val < t.data[h].val:
+          maxIdx = h
+  assert maxIdx >= 0
   {.assume: 0 <= maxIdx and maxIdx < t.data.len.}
   result = (t.data[maxIdx].key, t.data[maxIdx].val)
 

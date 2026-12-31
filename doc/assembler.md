@@ -27,6 +27,10 @@ else:
 (`nimony n`). Everything below is x86-64; the AArch64, Cortex-M and RV32
 backends implement a subset of the same mode.
 
+The LLVM backend (`nimony l`) defines `nimLlvmBackend`. Test it before an
+`{.emit.}` of C: that backend drops the emit, and `defined(gcc)` can be true
+there too.
+
 
 ## Locations
 
@@ -65,6 +69,9 @@ proc feAdd(r {.register: "rdi".}: FePtr; a {.register: "rsi".}: FePtr;
 | `if zf(): …` / `else: …` | a conditional jump on one flag |
 | `while true: … break` | a loop |
 | `return x` | `mov` to the return register, epilogue |
+
+`while true` is the only loop: a `for`, which is whatever its iterator expands
+to, is an error.
 
 Memory is reached only through a pointer that is already in a register:
 `p[i]` with `p: ptr UncheckedArray[T]` and `i` a literal or an `int` register

@@ -932,7 +932,7 @@ rules need one in the Nim grammar: `primary`, `primarySuffix`, `commandParam`.
 dependency anywhere in it.
 
 ```
-bin/nimony c -o:bin/nifler2 src/nifler2/nifler2.nim
+bin/nimony n -d:release -o:bin/nifler2 src/nifler2/nifler2.nim
 bin/nifler2 t file.nim      # print the tree
 bin/nifler2 p file.nim      # write file.nif
 ```
@@ -1486,7 +1486,8 @@ first error of all 3984 mutants unchanged.
 **Bootstrapping.** nifler2 is now a program that needs a Nimony compiler, and
 that compiler needs a parser to read `nimgrammar.nim`. The toolchain is built
 with the old nifler first and moves to nifler2 afterwards; that sequencing is
-`hastur`'s to own.
+`hastur`'s to own. It builds nifler2 with `nimony n`, and with `nimony c` on a
+host that has no native target.
 
 ## Performance
 

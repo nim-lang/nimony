@@ -36,13 +36,13 @@ proc escapeViaReturn: openArray[int] =
 
 discard escapeViaReturn()
 
-# 5. Escape through a `var` parameter, which writes to a caller-owned location.
-proc escapeViaVarParam(o: var openArray[int]) =
+# 5. Escape through an `out` parameter, which writes to a caller-owned location.
+proc escapeViaOutParam(o: out openArray[int]) =
   var a = [1, 2, 3]
   o = toOpenArray(a)
 
 var sink: openArray[int]
-escapeViaVarParam(sink)
+escapeViaOutParam(sink)
 
 # 6. Escape of a reborrow: the slice is no longer-lived than the view it slices.
 proc escapeViaSlice: openArray[int] =

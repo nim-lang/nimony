@@ -35,7 +35,15 @@ proc pickBestMatch(c: var SemContext; m: openArray[Match]; flags: set[SemFlag] =
           discard "result remains the same"
         of SecondWins:
           result = i
-          other = -1
+          if other >= 0:
+            # Beating the previous best does not imply beating what that one
+            # was ambiguous with, so ask the preceding candidates again.
+            other = -1
+            for j in 0..<i:
+              if not m[j].err and cmpMatches(m[i], m[j],
+                  preferIterators = PreferIterators in flags) != FirstWins:
+                other = j
+                break
   if other >= 0: result = -2 # ambiguous
 
 type MagicCallKind = enum
@@ -721,7 +729,7 @@ proc signatureInProgress(c: var SemContext; fn: SymId): bool =
     r = r.parent
 
 proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; origArgs: openArray[CallArg]) =
-  if not (m.genericConverter or m.refineArgType or m.insertedParam):
+  if m.flags * {GenericConverter, RefineArgType, InsertedParam} == {}:
     dest.add m.args
   else:
     # no terminator token: `beginRead`'s cursor is bounded by the buffer
@@ -733,11 +741,11 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
     var arg = beginRead(m.args)
     var i = 0
     while arg.hasMore:
-      if m.insertedParam and arg.isDotToken and signatureInProgress(c, m.fn.sym):
+      if InsertedParam in m.flags and arg.isDotToken and signatureInProgress(c, m.fn.sym):
         # `proc a(w = b())` and `proc b(w = a())`: `a`'s signature is not done
         c.buildErr dest, arg.info, "'" & pool.symBasename(m.fn.sym) & "' is used by its own default value"
         inc arg
-      elif m.insertedParam and arg.isDotToken:
+      elif InsertedParam in m.flags and arg.isDotToken:
         let param = asLocal(f)
         assert not param.val.isDotToken
         var defaultValueBuf = createTokenBuf(30)
@@ -751,7 +759,7 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
           c.buildErr dest, arg.info, "type mismatch: got: " & typeToString(defaultValue.typ) &
             " but wanted: " & typeToString(param.typ), defaultValue.n # keeps an error inside
         inc arg
-      elif m.refineArgType and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
+      elif RefineArgType in m.flags and (isEmptyContainer(arg) or isEmptyOpenArrayCall(arg)):
         let isCall = arg.exprKind in CallKinds
         let start = dest.len
         var callStart = default(Cursor)
@@ -791,7 +799,7 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
           dest.shrink start
           var call = Item(n: beginRead(callBuf), typ: c.types.autoType)
           semCall c, dest, call, {}
-      elif m.genericConverter:
+      elif GenericConverter in m.flags:
         # wrappers are entered with explicit scopes so their (possibly
         # elided) closes can be re-emitted by the mop-up loop below
         var wrapperScopes: seq[Cursor] = @[]
@@ -867,10 +875,6 @@ proc addArgsInstConverters(c: var SemContext; dest: var TokenBuf; m: var Match; 
               let h = wrapperScopes.pop(); arg = h; skip arg
             else:
               takeTree dest, arg
-      elif m.refineArgType and arg.exprKind == HconvX:
-        var item = Item(n: arg, typ: c.types.autoType)
-        semConv c, dest, item
-        arg = item.n
       else:
         takeTree dest, arg
       skip f # should not be parri
@@ -967,12 +971,12 @@ proc tryConverterMatch(c: var SemContext; convMatch: var Match; f: TypeCursor, a
     typematch(destMatch, fMatch, newArg)
     if classifyMatch(destMatch) in {EqualMatch, GenericMatch}:
       if isEmptyOpenArray:
-        inputMatch.refineArgType = true
+        inputMatch.flags.incl RefineArgType
         # make argument type `auto` so sigmatch can identify it and match it
         # needed if `f` is generic, since we don't know the generic parameters yet
         inputMatch.returnType = c.types.autoType
       elif isGeneric(fn):
-        inputMatch.genericConverter = true
+        inputMatch.flags.incl GenericConverter
       convMatches.add inputMatch
   dec c.converterDepth
   let idx = pickBestMatch(c, convMatches)
@@ -1031,7 +1035,7 @@ proc tryVarargsConverter(c: var SemContext; convMatch: var Match; f: TypeCursor,
   let matchKind = classifyMatch(match)
   if matchKind >= GenericMatch:
     if matchKind == GenericMatch:
-      match.genericConverter = true
+      match.flags.incl GenericConverter
     result = true
     convMatch = ensureMove(match)
 
@@ -1063,7 +1067,8 @@ proc runCompiledMacroPlugin(c: var SemContext; dest: var TokenBuf; it: var Item;
     # Run the macro plugin
     var expandedInto = createTokenBuf(30)
     let success = runMacroPlugin(pluginPath, c.g.config.nifcachePath,
-                                  expandedInto, cs.callNodeInfo, finalFn, argsBuf)
+                                c.thisModuleSuffix, expandedInto,
+                                cs.callNodeInfo, finalFn, argsBuf)
     if success:
       # Shrink dest to before the call and semcheck the expanded output
       dest.shrink cs.beforeCall
@@ -1268,7 +1273,7 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
             newArgBufs.add ensureMove(convMatch.args)
             var baseType = f
             inc baseType
-            if convMatch.genericConverter:
+            if GenericConverter in convMatch.flags:
               # can just instantiate here
               baseType = instantiateType(c, baseType, convMatch.inferred)
             newArgs.add CallArg(n: beginRead(newArgBufs[bufPos]), typ: baseType)
@@ -1279,12 +1284,12 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
           var argBuf = createTokenBuf(16)
           argBuf.addParLe(HcallX, arg.n.info)
           argBuf.addSymUse(convMatch.fn.sym, arg.n.info)
-          if convMatch.refineArgType:
+          if RefineArgType in convMatch.flags:
             # empty openarray converter
-            newMatch.refineArgType = true
-          elif convMatch.genericConverter:
+            newMatch.flags.incl RefineArgType
+          elif GenericConverter in convMatch.flags:
             # instantiate after match
-            newMatch.genericConverter = true
+            newMatch.flags.incl GenericConverter
           argBuf.add convMatch.args
           argBuf.addParRi()
           let bufPos = newArgBufs.len
@@ -1626,7 +1631,7 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
                                   dotFlags, dotAccessToken)
     if dotState == MatchedDotSym and cs.fn.kind == EfldY and lhs.typ.typeKind == TypedescT:
       cs.sumType = lhs.typ.childCursor
-    if dotState == FailedDot and dotLhsModuleSym(lhs) != SymId(0):
+    if dotState == UndeclaredInModule:
       # `m.nosuchproc(...)`: a module qualifier has no UFCS fallback, so the
       # miss is simply an error. Report it and leave instead of running the
       # rest of the call machinery on an `(err ...)` callee, which buries this
@@ -1660,9 +1665,9 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     cs.fnName = getFnIdent(c, dest)
     it.n = cs.fn.n
   when defined(debug):
-    let oldDebugAllowErrors = c.debugAllowErrors
+    let oldDebugAllowErrors = DebugAllowErrors in c.flags
     if cs.fnName in c.unoverloadableMagics:
-      c.debugAllowErrors = true
+      c.flags.incl DebugAllowErrors
   cs.fnKind = cs.fn.kind
   var skipSemCheck = false
   while it.n.hasMore:
@@ -1692,7 +1697,7 @@ proc semCall(c: var SemContext; dest: var TokenBuf; it: var Item; flags: set[Sem
     it.n = arg.n
     cs.args.add CallArg(typ: arg.typ, orig: argOrig) # n will be set by argIndexes
   when defined(debug):
-    c.debugAllowErrors = oldDebugAllowErrors
+    if not oldDebugAllowErrors: c.flags.excl DebugAllowErrors
   assert cs.args.len == argIndexes.len
   swap dest, cs.dest
   cs.fn.n = beginRead(cs.dest)

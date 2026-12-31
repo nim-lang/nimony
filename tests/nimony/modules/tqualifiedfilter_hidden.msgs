@@ -1,0 +1,2 @@
+tests/nimony/modules/tqualifiedfilter_hidden.nim(6, 9) Error: undeclared identifier: 'qtwo'
+tests/nimony/modules/tqualifiedfilter_hidden.nim(7, 25) Error: undeclared identifier in module: 'qone'

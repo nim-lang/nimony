@@ -432,7 +432,6 @@ proc genKeepOverflow(c: var GeneratedCode; n: var Cursor) =
     let op = n.exprKind
     var gcc = ""
     var prefix = "__builtin_"
-    var checkable = true
     case op
     of AddC:
       gcc.add "add"
@@ -447,76 +446,55 @@ proc genKeepOverflow(c: var GeneratedCode; n: var Cursor) =
       gcc.add "mod_"
       prefix = "_Qlengc_"
     else:
-      # The operation is gone: an optimizer rewrite replaced it with something
-      # that cannot overflow. `(mul T x 1)` and `(add T x 0)` collapse to `x`,
-      # `(mul T x 0)` and `(sub T x x)` to `0`, and constant folding turns
-      # literal operands into a literal. Every rewrite that can leave a
-      # non-arithmetic node here yields a value that provably cannot overflow,
-      # so there is no check to emit: store the value and clear the flag, this
-      # `keepovf` did not overflow. Erroring out instead made `newSeq[T](1)`
-      # fail to compile at `-d:release`, where `(mul T 1 (sizeof T))` folds to
-      # `(sizeof T)`.
-      checkable = false
-    if not checkable:
-      var value = n
-      skip n            # the value
-      genLvalue c, n    # the destination
-      c.add AsgnOpr
-      genx c, value
-      c.add Semicolon
+      # The operation sets the flag, so no pass may replace it by its value.
+      error c.m, "BUG: `keepovf` without an arithmetic operation: ", n
+    var isLongLong = false
+    let opName = gcc
+    n.into:  # (add | sub | mul | … <type> lhs rhs)
+      if n.typeKind == IT:
+        gcc = prefix & "s" & gcc
+      elif n.typeKind == UT:
+        gcc = prefix & "u" & gcc
+      else:
+        error c.m, "expected integer type but got: ", n
+      n.into:  # (i bits) | (u bits)
+        if n.kind == IntLit:
+          let bits = intVal(n)
+          if prefix == "__builtin_":
+            # The type-generic builtin stores through a pointer to the
+            # destination's own type and reports an overflow of that type.
+            # The width-specific ones take `int*`/`long*`/`long long*`, and
+            # which of those `NI32`/`NI64` is depends on the C library
+            # (`int32_t` is `long` on newlib, `int64_t` is `long` on LP64).
+            gcc = prefix & opName
+          elif bits == 64 or (bits == -1 and c.bits == 64):
+            gcc.add "ll"
+            isLongLong = true
+          inc n
+        else:
+          error c.m, "expected integer literal but got: ", n
+        while n.hasMore: skip n
       c.currentProc.needsOverflowFlag = true
+      # Not sticky: the flag is this operation's verdict alone.
       c.add OvfToken
       c.add AsgnOpr
-      c.add "NIM_FALSE"
-      c.add Semicolon
-    else:
-      var isLongLong = false
-      let opName = gcc
-      n.into:  # (add | sub | mul | … <type> lhs rhs)
-        if n.typeKind == IT:
-          gcc = prefix & "s" & gcc
-        elif n.typeKind == UT:
-          gcc = prefix & "u" & gcc
-        else:
-          error c.m, "expected integer type but got: ", n
-        n.into:  # (i bits) | (u bits)
-          if n.kind == IntLit:
-            let bits = intVal(n)
-            if prefix == "__builtin_":
-              # The type-generic builtin stores through a pointer to the
-              # destination's own type and reports an overflow of that type.
-              # The width-specific ones take `int*`/`long*`/`long long*`, and
-              # which of those `NI32`/`NI64` is depends on the C library
-              # (`int32_t` is `long` on newlib, `int64_t` is `long` on LP64).
-              gcc = prefix & opName
-            elif bits == 64 or (bits == -1 and c.bits == 64):
-              gcc.add "ll"
-              isLongLong = true
-            inc n
-          else:
-            error c.m, "expected integer literal but got: ", n
-          while n.hasMore: skip n
-        c.currentProc.needsOverflowFlag = true
-        # Not sticky: the flag is this operation's verdict alone.
-        c.add OvfToken
-        c.add AsgnOpr
-        gcc.add "_overflow"
-        c.add gcc
-        c.add ParLe
-        genx c, n
-        c.add Comma
-        genx c, n
-        while n.hasMore: skip n
+      gcc.add "_overflow"
+      c.add gcc
+      c.add ParLe
+      genx c, n
       c.add Comma
-      if isLongLong:
-        c.add "(long long int*)"
-        c.add ParLe
-      c.add Amp
-      genLvalue c, n
-      if isLongLong:
-        c.add ParRi
+      genx c, n
+      while n.hasMore: skip n
+    c.add Comma
+    if isLongLong:
+      c.add "(long long int*)"
+      c.add ParLe
+    c.add Amp
+    genLvalue c, n
+    if isLongLong:
       c.add ParRi
-      c.add Semicolon
+    c.add ParRi
+    c.add Semicolon
     while n.hasMore: skip n
 
 proc genStmt(c: var GeneratedCode; n: var Cursor) =

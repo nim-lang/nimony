@@ -1,0 +1,1 @@
+tests/nimony/errmsgs/titer_value_view_param.nim(3, 21) Error: an iterator value can outlive the `for` loop that calls it, so its parameter `b: tuple[int64, openArray[int64]]` would alias a location that is already gone. Take it by value, or loop over the iterator directly

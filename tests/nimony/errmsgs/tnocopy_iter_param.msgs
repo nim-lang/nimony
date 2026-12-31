@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/tnocopy_iter_param.nim(14, 12) Error: '=dup' is not available for type <U>
+tests/nimony/errmsgs/tnocopy_iter_param.nim(14, 12) Error: '=dup' is not available for type <U>
+tests/nimony/errmsgs/tnocopy_iter_param.nim(16, 12) Error: '=dup' is not available for type <W>
+tests/nimony/errmsgs/tnocopy_iter_param.nim(16, 12) Error: '=dup' is not available for type <W>

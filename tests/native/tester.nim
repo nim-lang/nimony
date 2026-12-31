@@ -3,6 +3,7 @@ import std/[os, osproc, streams, strutils]
 # `declared(intrinsics.FldrqOp)` alone, to stage the vector fixtures (see
 # `arkhamStagedVec`) in lock-step with the risc backend's staged AdvSIMD block.
 from "../../src/lib/intrinsics" import nil
+from "../../src/lib/platform" import nil
 # The AArch64 encoders, for the byte-level checks below. Importing the module is
 # what lets a test assert an ENCODING rather than a program's output — the only
 # way to check a sequence whose whole point is that running it changes nothing.
@@ -18,15 +19,15 @@ const
     ## expects it (`.exitcode` files hold small values), so it always reads as a failure.
 
 const
-  popcountA64 = intrinsics.tgA64 in
+  popcountA64 = platform.A64 in
                 intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
     ## The portable `Popcount` fixture is gated on the SHARED intrinsic table, not
     ## on this checkout's emitter having the code: nativenif's CI checks out the
     ## default branch of nimony, so a target row that has not merged yet must keep
     ## the fixture out of the run instead of turning the whole pass red.
-  popcountThumbM = intrinsics.tgThumbM in
+  popcountThumbM = platform.ThumbM in
                    intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
-  popcountRv32 = intrinsics.tgRv32 in
+  popcountRv32 = platform.Rv32 in
                  intrinsics.IntrinsicRows[intrinsics.PopcountOp].targets
 
 proc runProgram(exe: string; args: openArray[string] = [];
@@ -258,6 +259,8 @@ const arkhamRejections: seq[(string, string)] = @[
   # meant eight of them. Offsetting an array pointer is `(at …)`/`(pat …)`.
   ("err_ptr_arith", "arithmetic result type is a pointer (ptr)"),
   ("err_aptr_arith", "arithmetic result type is a pointer (aptr)"),
+  # No scalar conversion yields a vector: `movsd` and `cvtss2sd` write one lane.
+  ("err_vec_conv_width", "a SIMD vector converts only from a vector of the same width"),
   # `{.naked.}` is a promise about SP, and each of these three breaks it in a way
   # that produces no diagnostic of its own: an allocated body would spill into a
   # frame that is not there, a `{.stack.}` local names a slot in that same frame,
@@ -279,6 +282,10 @@ const arkhamRejections: seq[(string, string)] = @[
   # have arranged, because `.assembler` schedules nothing for it.
   ("err_asm_call_arg", "argument 1 of an `.assembler` call is passed in rdi"),
   ("err_asm_call_result", "a call's result arrives in rax"),
+  # A pin states where the ABI puts the parameter, and what precedes it decides
+  # that: an object of two words takes two registers.
+  ("err_asm_param_after_pair", "parameter `v` is passed in rdx by the C ABI, but is pinned to rsi"),
+  ("err_asm_param_float", "parameter `f` is passed in a floating-point register"),
   ("err_asm_rsp_framed", "only a `{.naked.}` proc, which has no frame, may name it"),
   ("err_syscall_not_naked", "must be `{.assembler, naked.}`"),
   # A symbol means its VALUE in static data too: a global's address is written
@@ -769,7 +776,7 @@ const webUnsupported: seq[string] = @[
   #    The web targets have no flags, no register ties and no named machine
   #    instructions, so these cannot lower — and the back end says so by name
   #    rather than emitting something plausible.
-  "a64_vec_instr", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
+  "a64_vec_instr", "vec128_conv", "x64_vec128_spill", "x64_vec256_spill", "assembler_a64", "assembler_x64", "assembler_calls_x64", "naked_noreturn_x64", "atomic2",
   "err_flag_outside_asm", "err_flag_value", "err_inout_dest", "err_inout_value",
   "err_naked_alone", "err_naked_callee", "err_naked_stack", "err_nonflag_cond",
   "err_unannotated_local", "err_wrong_param_reg",
@@ -1064,28 +1071,6 @@ const arkhamStressKnown: seq[string] = @[
   # which was `intTempRegs` = r10 ALONE, so the second live temp went straight to a
   # callee-saved register and under `k=2` stress there was nothing left to go to.
   # Widening it to the idle volatiles fixed them outright.
-  # NO LONGER A SILENT MISCOMPILE. The comment here used to read "SILENT MISCOMPILE
-  # (71 -> 95)": `produceIntoMem` hands the produce bridge to the WHOLE node on the
-  # claim that it is "not held across the recursion" — true for a leaf or a load,
-  # false for a binop, whose left partial sits in the bridge while the other side is
-  # Verified 2026-08-09 across k=2..5: the fixture either returns the correct 71
-  # (k>=5) or ASSERTS (k<=4). It never answers wrong. What remains is a totality
-  # gap, not a correctness one: at the failing pick every register is either SEALED
-  # (a live partial the emitting step still needs) or a named local's home. Closing
-  # it means needing fewer live values there — not a second allocator inside the
-  # emitter, which is what the removed emergency borrow was.
-  "addr_chain_depth",
-  # Rax became a local's home (the death-point exemption, 8b94ff5), and rax was
-  # `StagingCandidates[1]` — the FIRST opportunistic fallback after the one
-  # guaranteed bridge. So this is x86-64's capacity-vs-guarantee gap, named in
-  # design.md and counted by `tightCompositions`, cashing in: the target GUARANTEES
-  # one transient (R11) and this composition needs a second while an enclosing step
-  # holds the first. It was reaching that second one by luck — an ABI volatile that
-  # happened to be free — and the allocator has now spent that luck on a prologue
-  # push it removes. `needs 1 of 0` is the loud form: never a wrong answer, and
-  # unstressed the fixture passes. Closing it means the enclosing step releasing
-  # across the recursion (design.md, I1), not withholding rax.
-  "array2d",
   # The x64 division miscompile it pins (rax staged the divisor over the
   # dividend) needs R11 held by the enclosing store's address while the
   # computed index is produced into a spill; at k=2 that composition trips the
@@ -1098,11 +1083,7 @@ const arkhamStressKnown: seq[string] = @[
 
 const arkhamStressA64Known: seq[string] = @[
   # Both a64 passes take this list — the qemu `linux_arm64` one and the native
-  # macOS one — because they drive the same emitters. The first is a SILENT
-  # MISCOMPILE: fewer registers may cost performance or hit a documented
-  # out-of-registers assert, but can never legitimately change what a program
-  # computes, so a wrong answer here is a codegen bug by construction.
-  "spill_produce_float",    # float produce-into-spill reads a clobbered register
+  # macOS one — because they drive the same emitters.
   # (`a64_vec_instr` lived here — six 128-bit vector locals live at once
   # overran the stress-starved SIMD pool into the designed loud
   # out-of-registers error. The planner's early-free now covers `InFReg`
@@ -1953,7 +1934,7 @@ const rv32Rejections: seq[(string, string)] = @[
 
   # A volatile access wider than one machine access. Identical reasoning and
   # identical wording to Cortex-M's: the rule is the ROW's, not the target's, and
-  # this is the fixture that proves RV32 now reaches it at all — until `tgRv32`
+  # this is the fixture that proves RV32 now reaches it at all — until `Rv32`
   # existed for a row to claim, the refusal came from "no RV32 lowering" three
   # steps earlier and said nothing about widths.
   ("err_volatile_wide", "must be ONE machine access"),
@@ -2110,7 +2091,7 @@ proc rv32CodegenTests() =
 
 proc rv32ZbbTests() =
   ## The shared 32/64-bit popcount fixture on RV32, twice: the baseline
-  ## RV32IMAFD run must use the SWAR fallback, and `--feature:zbb` must select
+  ## RV32IMAFD run must use the SWAR fallback, and `--cpuExtension:zbb` must select
   ## `cpop` and run on a QEMU CPU that has the extension. The clz and ctz
   ## fixtures then check both directions too: baseline selects the SWAR
   ## fallback, Zbb selects `clz`.
@@ -2125,7 +2106,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("popcount_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "popcount_builtins.c.nif"))
@@ -2157,7 +2138,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("clz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "clz_builtins.c.nif"))
@@ -2189,7 +2170,7 @@ proc rv32ZbbTests() =
     let stem = "tests" / "native" / "arkham_rv32" / ("ctz_" & label)
     let asmNif = stem & ".asm.nif"
     let elf = stem & ".elf"
-    let feature = if zbb: " --feature:zbb" else: ""
+    let feature = if zbb: " --cpuExtension:zbb" else: ""
     let (ao, ac) = execCmdEx(quoteShell(arkhamExe) &
       " --os:embedded --cpu:riscv32" & feature & " -o:" & quoteShell(asmNif) &
       " " & quoteShell("tests" / "native" / "arkham" / "ctz_builtins.c.nif"))
@@ -2376,6 +2357,26 @@ proc arkhamAvrRejections() =
     inc passed
   echo passed, " / ", cases.len, " arkham AVR rejection tests successful"
 
+
+proc undeclaredStaticAddrTests() =
+  ## A bare-metal image has no extern to bind: arkham declares none there, and
+  ## nifasm must refuse static data that holds the address of one. Skipping the
+  ## initializer would leave a nil proc in the image. The three fixtures are a
+  ## scalar global, a field of an object global and a field of a const.
+  let bin = "tests" / "native" / "bin"
+  let arkhamExe = (bin / "arkham").addFileExt(ExeExt)
+  let nifasmExe = (bin / "nifasm").addFileExt(ExeExt)
+  var passed = 0
+  for cpu in ["arm32", "riscv32", "amd64"]:
+    for form in ["gvar", "field", "const"]:
+      let asmFile = getTempDir() / ("static_extern_" & form & "." & cpu & ".asm.nif")
+      exec quoteShell(arkhamExe) & " --os:embedded --cpu:" & cpu & " -o:" & quoteShell(asmFile) &
+           " " & quoteShell("tests" / "native" / ("static_extern_" & form & ".c.nif"))
+      execExpectFailure(quoteShell(nifasmExe) & " -o:" & quoteShell(asmFile & ".out") & " " &
+                        quoteShell(asmFile), "`memcmpv.0` is not declared for this target")
+      removeFile asmFile
+      inc passed
+  echo passed, " / 9 undeclared static address tests successful"
 
 proc cortexMAsmTests() =
   ## Assemble hand-written Cortex-M asm-NIF with nifasm and run the resulting
@@ -2848,7 +2849,7 @@ const cortexMUnsupported: seq[string] = @[
   # `tests/native/arkham_m/fp32_*` — and a double is refused rather than lowered through
   # a softfloat library nobody asked for. `a64_fcsel_select` additionally names
   # `fcsel`, which is A64-only.
-  "a64_fcsel_select", "a64_vec_instr", "x64_vec128_spill", "x64_vec256_spill", "addrfloat", "float_array_index", "float_global_field",
+  "a64_fcsel_select", "a64_vec_instr", "vec128_conv", "x64_vec128_spill", "x64_vec256_spill", "addrfloat", "float_array_index", "float_global_field",
   "float_global_read", "float_neg_zero", "float_special_values", "fp3264", "fparg_spill",
   "fparith", "fparith2", "fparray", "fpasgn", "fpasgn2", "fpcall", "fpcmp", "fmadd",
   "fpdeep", "fpderef", "fpfield", "fpfunc", "fpparamspill", "fpspill",
@@ -3122,6 +3123,7 @@ avrAsmTests()
 
 arkhamAvrTests()
 arkhamAvrRejections()
+undeclaredStaticAddrTests()
 
 # arkham native-codegen tests: arkham emits the host arch (x86-64 on Linux,
 # AArch64/Darwin on macOS), so we run them only where the binaries execute.

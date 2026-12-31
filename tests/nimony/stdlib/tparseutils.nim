@@ -387,7 +387,7 @@ block: # parseUInt
   assert value == 3450'u
   assert parseUInt("xx3450", value, start = 2) == 4
   assert value == 3450'u
-  assert parseUInt("18446744073709551615", value) == 20
+  assert parseUInt($high(uint), value) == len($high(uint))
   assert value == high(uint)
   value = uint(7)
   assert parseUInt("18446744073709551616", value) == -20
@@ -465,3 +465,85 @@ block: # interpolatedFragments
   except ErrorCode as e:
     raised = e == ValueError
   assert raised
+
+block: # parseInt and parseUInt reject what does not fit in an `int`
+  var i = 7
+  var u = 7'u
+  assert parseInt($high(int), i) == len($high(int))
+  assert i == high(int)
+  assert parseInt($low(int), i) == len($low(int))
+  assert i == low(int)
+  assert parseUInt($high(uint), u) == len($high(uint))
+  assert u == high(uint)
+  i = 7
+  u = 7'u
+  when sizeof(int) == 4:
+    assert parseInt("2147483648", i) == -10
+    assert parseInt("-2147483649", i) == -11
+    assert parseInt("4294967298 x", i) == -10     # 2 if it were truncated
+    assert parseUInt("4294967296", u) == -10
+  assert parseInt("9223372036854775808", i) == -19
+  assert parseUInt("18446744073709551616", u) == -20
+  assert i == 7
+  assert u == 7'u
+
+block: # integers: signs, `_`, leading zeros and the ends of the range
+  var i = 7'i64
+  var u = 7'u64
+  for s in ["", "+", "-", "+-1", "-+1", "--1", "_1", "-_1", " 1", "x1", "/", ":"]:
+    assert parseBiggestInt(s, i) == 0
+    assert parseBiggestUInt(s, u) == 0
+  assert i == 7'i64
+  assert u == 7'u64
+  assert parseBiggestInt("+42", i) == 3
+  assert i == 42
+  assert parseBiggestInt("1__0_ x", i) == 5       # any `_`s after a digit
+  assert i == 10
+  assert parseBiggestInt("12/", i) == 2           # the characters next to
+  assert parseBiggestInt("12:", i) == 2           # `0` and `9`
+  assert i == 12
+  # 9 digits fit 32 bits and 19 fit 64 bits whatever they are; one more may not
+  for s in ["999999999", "4294967295", "4294967296", "9999999999",
+            "999999999999999999", "9223372036854775807"]:
+    assert parseBiggestInt(s, i) == s.len
+    assert $i == s
+    assert parseBiggestInt("-" & s, i) == s.len + 1
+    assert $i == "-" & s
+    assert parseBiggestInt("000000000000000000000" & s, i) == s.len + 21
+    assert $i == s
+  for s in ["9999999999999999999", "10000000000000000000", "18446744073709551615"]:
+    assert parseBiggestUInt(s, u) == s.len
+    assert $u == s
+    assert parseBiggestUInt("0_" & s & "_", u) == s.len + 3
+    assert $u == s
+  assert parseBiggestInt("-9_223_372_036_854_775_808", i) == 26
+  assert i == low(int64)
+  i = 7
+  u = 7
+  assert parseBiggestInt("9_223_372_036_854_775_808 x", i) == -25
+  assert parseBiggestInt("-9223372036854775809", i) == -20
+  for s in ["18446744073709551616", "18446744073709551619", "18446744073709551620",
+            "99999999999999999999", "100000000000000000000", "36893488147419103232"]:
+    assert parseBiggestInt(s, i) == -s.len
+    assert parseBiggestUInt(s, u) == -s.len
+  assert parseBiggestUInt("-0", u) == -2          # a `-` is out of range, even for 0
+  assert i == 7'i64
+  assert u == 7'u64
+
+block: # parseHex: every character
+  const Digits = "0123456789abcdef"
+  for c in 0 .. 255:
+    var n = 7
+    var expected = 0
+    var found = false
+    for k in 0 .. 15:
+      if Digits[k] == chr(c) or (k >= 10 and chr(c) == chr(ord('A') + k - 10)):
+        expected = k
+        found = true
+    let len = parseHex($chr(c), n)
+    if found:
+      assert len == 1
+      assert n == expected
+    else:
+      assert len == 0                             # `_` and `#` alone are no number
+      assert n == 7

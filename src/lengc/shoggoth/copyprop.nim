@@ -74,8 +74,10 @@
 import std / [tables, sets, hashes, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import trackers, patchsets
 import accesspaths                            # indexesVariably
+import aliasing                               # pointerBearing
 import cse                                    # FunctionSummary + SummaryResolver:
                                               # the read-only addr-taken
                                               # classification consults callee
@@ -88,31 +90,6 @@ import ".." / typenav                         # navigateToObjectBody: is a point
 func child0(c: Cursor): Cursor {.inline.} =
   result = c
   inc result
-
-proc addrRootOf(c: Cursor): SymId =
-  ## The *storage* root of an `addr` operand — the local whose address is actually
-  ## taken. Unlike the deref-blind `rootOf`, it stops at a through-pointer step
-  ## (`deref`/`pat`): `addr((*p).f)` addresses the pointee — a heap location computed
-  ## from `p`'s value — so it does not take the address of `p`'s own storage; `p` is
-  ## only read. Returns the base symbol of the leftmost projection spine, or
-  ## `SymId(0)` when that spine crosses a `deref`/`pat` (⇒ no local is address-taken).
-  ## Mirrors the analyser's DerefC context reset / mover's `CannotFollowDerefs`. Any
-  ## spine shape it does not model falls back to the conservative `rootOf` (which still
-  ## marks something address-taken), so the relaxation is one-directional: it can only
-  ## un-mark a pointer whose pointee — never its storage — is addressed. That copy is
-  ## still sound to propagate because the pointer value is what a substitution carries.
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return symId(n)
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)     # through-pointer: the pointee, not the var
-      of DotC, AtC: inc n                   # object field / array index: base is 1st child
-      of ConvC, CastC:
-        inc n; skip n                       # `(conv/cast Type operand)` — skip the type
-      else: return rootOf(n)                # unmodelled spine: stay conservative
-    else: return SymId(0)
 
 const LeafKinds = {Symbol, IntLit, UIntLit, FloatLit, CharLit, StrLit}
   ## Side-effect-free initializers a dead local binding may be deleted with.
@@ -138,7 +115,9 @@ proc isLeafLit*(n: Cursor): bool {.inline.} =
 proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   ## `(haddr L)` / `(addr L)` over a *stable spine*: a projection chain whose
   ## address is computed from slot values alone — symbols, field offsets,
-  ## constant or symbol indices, a `deref`/`pat` step through a pointer symbol.
+  ## constant or symbol indices, a `deref`/`pat` step through a pointer held in
+  ## a slot. A `deref`/`pat` whose *value* is needed (the pointer of an outer
+  ## step, as in `addr p.next[]`, or an index) loads memory and is refused.
   ## Evaluating such an expression reads no memory beyond the named slots in
   ## `deps`, so the address stays valid exactly as long as none of `deps` is
   ## assigned — the invalidation copyprop already tracks. This is the compound
@@ -146,9 +125,10 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
   ## splices as `(var :p (ptr T) (haddr (dot (deref st) tags)))` and the temp
   ## must be propagated here for the rewriter's `deref_addr` rule to fold it.
   if c.kind != TagLit or c.exprKind notin AddrKinds: return false
-  proc spine(n: var Cursor; deps: var seq[SymId]): bool =
-    ## Consume exactly one value node; false on any shape whose evaluation
-    ## could read memory or have effects.
+  proc spine(n: var Cursor; deps: var seq[SymId]; loaded: bool): bool =
+    ## Consume exactly one node; false on any shape whose evaluation could read
+    ## memory beyond a named slot or have effects. `loaded`: the node's value is
+    ## read, not only its address.
     case n.kind
     of Symbol:
       deps.add symId(n)
@@ -162,29 +142,33 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
       of DotC:
         result = true
         n.into:
-          if n.hasMore: result = spine(n, deps)   # base
+          if n.hasMore: result = spine(n, deps, loaded)   # base
           while n.hasMore: skip n                 # field selector, inheritance
       of DerefC:
         result = false
         n.into:
-          if n.hasMore: result = spine(n, deps)   # pointer value: a slot read
+          if n.hasMore: result = spine(n, deps, true)   # the pointer value
           while n.hasMore:
             skip n
             result = false
+        if loaded: result = false
       of AtC, PatC:
+        let isPat = n.exprKind == PatC
         result = false
         n.into:
-          if n.hasMore: result = spine(n, deps)   # base
+          if n.hasMore:                           # base: an array or a pointer
+            result = spine(n, deps, loaded or isPat)
           if n.hasMore:                           # index is a value too
-            if not spine(n, deps): result = false
+            if not spine(n, deps, true): result = false
           while n.hasMore:
             skip n
             result = false
+        if isPat and loaded: result = false
       of ConvC, CastC:
         result = false
         n.into:
           if n.hasMore: skip n                    # the type
-          if n.hasMore: result = spine(n, deps)
+          if n.hasMore: result = spine(n, deps, loaded)
           while n.hasMore:
             skip n
             result = false
@@ -195,7 +179,7 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
         n.into:
           if n.hasMore: skip n                    # the type
           while n.hasMore:
-            if not spine(n, deps): result = false
+            if not spine(n, deps, true): result = false
       else:
         skip n
         result = false
@@ -203,7 +187,7 @@ proc isStableAddrExpr(c: Cursor; deps: var seq[SymId]): bool =
       inc n
       result = false
   var op = child0(c)
-  result = spine(op, deps)
+  result = spine(op, deps, false)
 
 proc isPureValueExpr(c: Cursor): bool =
   ## True for an expression whose evaluation has no effect and cannot fault:
@@ -257,23 +241,6 @@ proc isPureValueExpr(c: Cursor): bool =
       result = false
   var n = c
   result = walk(n)
-
-proc writtenRoot(c: Cursor): SymId =
-  ## The local whose storage this lvalue writes. A through-pointer store
-  ## (`(*p).f = v`, `p[i] = v`) writes the pointee, not `p` — `p` is only
-  ## read, so copies of `p` stay valid. Mirrors `addrRootOf`.
-  var n = c
-  while true:
-    case n.kind
-    of Symbol: return symId(n)
-    of TagLit:
-      case n.exprKind
-      of DerefC, PatC: return SymId(0)     # through-pointer: the pointee, not the var
-      of DotC, AtC: inc n                   # object field / array index: base is 1st child
-      of ConvC, CastC:
-        inc n; skip n                       # `(conv/cast Type operand)` — skip the type
-      else: return rootOf(n)                # unmodelled spine: stay conservative
-    else: return SymId(0)
 
 # ---- context --------------------------------------------------------------
 
@@ -492,7 +459,9 @@ proc bindCopy(c: var Context; dest: SymId; src: Cursor) =
          isAffineValue(src, deps)):
       var ok = true
       for d in deps:
-        if not c.isEligible(d):
+        # `p = addr p[1]` reads the old `p`: the address does not describe the
+        # value `p` holds from here on.
+        if d == dest or not c.isEligible(d):
           ok = false
           break
       if ok:
@@ -859,7 +828,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
     # Storage spine is not substituted (`y = …` still writes `y`); a deref
     # breaks the spine, so `(*p2).f = v` with `p2 = p` rewrites `p2` → `p`.
     trAddrOperand(c, l)
-    invalidate(c, writtenRoot(lhs))
+    invalidate(c, lvalueRoot(lhs))
     if lhs.kind == Symbol:
       let dest = symId(lhs)
       if haveRhs:
@@ -941,7 +910,7 @@ proc collectWrites(start: Cursor; writes: var HashSet[SymId]) =
   ## Through-pointer stores do not count as writes to the pointer.
   if not start.hasMore or start.kind != TagLit: return
   if start.stmtKind == AsgnS:
-    let root = writtenRoot(child0(start))
+    let root = lvalueRoot(child0(start))
     if root != SymId(0): writes.incl root
   var n = start
   n.loopInto:
@@ -998,6 +967,13 @@ proc trLab(c: var Context; n: var Cursor) =
       if v in c.closedLocals: stale.add k
     for k in stale:
       c.copyOf[k] = SymId(0)
+    # So does an address or value snapshot that reads one.
+    stale.setLen 0
+    for k, v in c.addrOf.pairs:
+      for d in c.addrDeps.getOrDefault(v - 1):
+        if d in c.closedLocals: stale.add k
+    for k in stale:
+      c.addrOf[k] = 0
   skip n
 
 proc trBreakOrRet(c: var Context; n: var Cursor) =
@@ -1081,8 +1057,8 @@ proc preScan(c: var Context; n: Cursor) =
     if n.exprKind in AddrKinds:
       # Only a local whose own storage is addressed is excluded from copy prop. An
       # `addr((*p).f)` addresses the pointee (computed from p's value), so `p` stays
-      # propagatable — `addrRootOf` stops at the `deref`/`pat` and returns SymId(0).
-      let s = addrRootOf(child0(n))
+      # propagatable — `lvalueRoot` stops at the `deref`/`pat` and returns SymId(0).
+      let s = lvalueRoot(child0(n))
       if s != SymId(0): c.addrTaken.incl s
     var m = n
     m.loopInto:
@@ -1105,14 +1081,10 @@ proc preScan(c: var Context; n: Cursor) =
 #  * The local is never the storage root of an `asgn`/`store` — including a
 #    `(deref (haddr s))`-shaped LHS.
 #  * Every `(addr/haddr s…)` occurrence is a direct argument of a call whose
-#    summary says that param is not written (`paramMayWrite`). If the summary
-#    also says the param escapes, the pointer may leave the callee — but
-#    `escapes` (funcsummary) means "stored into a global or passed to an
-#    unknown callee", and either of those would also set `writesGlobal` /
-#    `callsUnknown` on the summary. So for a known callee with neither flag
-#    (nor `resultEscapes`), the address can leave only through the result
-#    value: if that result is discarded, nothing survives; if it is bound
-#    directly to a local `p`, `p` is recorded as a derived pointer.
+#    summary says that param is not written (`paramMayWrite`), and `addrFate`
+#    finds that the address is gone after the call, or that only a pointer
+#    result can still hold it. If that result is bound directly to a local `p`,
+#    `p` is recorded as a derived pointer.
 #  * A derived pointer must only ever be consumed as the base of a load
 #    (`deref`/`pat`/`at`/`dot`): appearing inside a store LHS, escaping as a
 #    bare value (assignment RHS, unknown call arg, `ret`, arithmetic, cast) or
@@ -1145,7 +1117,7 @@ proc flagSyms(sc: var StabScan; sub: Cursor) =
     sc.valueEscaped.incl symId(n)
   of TagLit:
     if n.exprKind in AddrKinds:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): sc.addrTainted.incl root
     n.loopInto:
       flagSyms(sc, n)
@@ -1162,7 +1134,7 @@ proc collectLhsDeep(c: var Context; sc: var StabScan; sub: Cursor) =
     sc.storeLhsSyms.incl symId(n)
   of TagLit:
     if n.exprKind in AddrKinds:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): c.writtenEver.incl root
     n.loopInto:
       collectLhsDeep(c, sc, n)
@@ -1194,7 +1166,7 @@ proc pointerCompRoots(c: var Context; sc: var StabScan; n: Cursor;
   of TagLit:
     case n.exprKind
     of AddrC, HaddrC:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0):
         roots.add root
       else:
@@ -1233,12 +1205,45 @@ proc pointerCompRoots(c: var Context; sc: var StabScan; n: Cursor;
   else:
     result = false
 
+type
+  AddrFate = enum
+    ## Who can still hold an address after the call it was passed to.
+    afDropped              ## nobody
+    afResult               ## only the call's result, which is the address itself
+    afLost                 ## anybody, or the callee writes through it
+
+proc addrFate(c: var Context; call: Cursor; smry: FunctionSummary; idx: int;
+              resultDropped: bool): AddrFate =
+  ## What happens to the address passed as argument `idx`. The callee can keep it
+  ## in a global, in an object it writes through another parameter, or in its
+  ## result. The summary's `escapes` covers only the first of these, and its
+  ## classes relate only bare copies (`return p`, not `return Box(p: p)`), so any
+  ## place the callee writes that could hold a pointer counts as holding it.
+  ##
+  ## A `(constref)` parameter stands for a by-value one, so its address does not
+  ## outlive the call, except in a `lent`/`var` result or where `escapes` says so.
+  if paramMayWrite(smry, idx) or smry.resultEscapes: return afLost
+  let p = smry.params[idx]
+  if (smry.writesGlobal or smry.callsUnknown) and (p.escapes or not p.constRef):
+    return afLost
+  if not p.constRef:
+    for i in 0 ..< smry.params.len:
+      if i != idx and (smry.params[i].writes or smry.params[i].slotWritten):
+        return afLost
+  if resultDropped: return afDropped
+  if c.m == nil or smry.resultCls == p.cls: return afResult
+  let t = getType(c.m[], call)
+  if t.typeKind in {PtrT, AptrT}: result = afResult
+  elif pointerBearing(c.m, t): result = afLost   # a load from it yields the address
+  else: result = afDropped
+
 proc scanStabCall(c: var Context; sc: var StabScan; n: var Cursor;
                   resultDest: SymId; resultDropped: bool) =
   ## `(call F args…)` in any position. `resultDest` is the local the result is
   ## bound to when the call is a direct `var p = (call …)` / `p = (call …)`
   ## initializer; `resultDropped` marks a statement-position call whose result
   ## vanishes. Everything else must treat an escaping address as a taint.
+  let call = n
   var smry = FunctionSummary()
   var known = false
   n.into:
@@ -1251,26 +1256,20 @@ proc scanStabCall(c: var Context; sc: var StabScan; n: var Cursor;
         skip n
     var idx = 0
     while n.hasMore:
+      let fate = if known: addrFate(c, call, smry, idx, resultDropped) else: afLost
       var roots: seq[SymId] = @[]
       if n.kind == Symbol:
-        # A bare-symbol actual: safe for a derived pointer only when the callee
-        # provably neither writes through nor re-escapes it.
-        if not (known and not paramMayWrite(smry, idx) and
-                not paramEscapes(smry, idx)):
-          sc.valueEscaped.incl symId(n)
+        # Derived-of-derived is not tracked: a derived pointer that anybody can
+        # still hold after the call must taint its origins.
+        if fate != afDropped: sc.valueEscaped.incl symId(n)
         skip n
       elif n.kind == TagLit and n.exprKind notin {CallC, InstrC} and
            pointerCompRoots(c, sc, n, roots):
         for root in roots:
-          var ok = known and not paramMayWrite(smry, idx)
-          if ok and paramEscapes(smry, idx):
-            if smry.writesGlobal or smry.callsUnknown or smry.resultEscapes:
-              ok = false                  # could have left via a global
-            elif resultDest != SymId(0):
-              sc.derived.mgetOrPut(resultDest, @[]).add root
-            elif not resultDropped:
-              ok = false                  # flows into a bigger expression
-          if not ok: sc.addrTainted.incl root
+          if fate == afResult and resultDest != SymId(0):
+            sc.derived.mgetOrPut(resultDest, @[]).add root
+          elif fate != afDropped:
+            sc.addrTainted.incl root          # lost, or in a bigger expression
         skip n
       else:
         scanStabExpr(c, sc, n)
@@ -1300,7 +1299,7 @@ proc scanStabExpr(c: var Context; sc: var StabScan; n: var Cursor) =
           else: scanStabExpr(c, sc, n)
         while n.hasMore: skip n           # field selector, inheritance depth
     of AddrC, HaddrC:
-      let root = addrRootOf(child0(n))
+      let root = lvalueRoot(child0(n))
       if root != SymId(0): sc.addrTainted.incl root
       flagSyms(sc, n)
       skip n
@@ -1362,7 +1361,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
           destSym = symId(lhs)
           c.writtenEver.incl destSym
         else:
-          let root = writtenRoot(lhs)
+          let root = lvalueRoot(lhs)
           if root != SymId(0): c.writtenEver.incl root
           collectLhsDeep(c, sc, lhs)
       if haveRhs:
@@ -1391,7 +1390,7 @@ proc scanStab(c: var Context; sc: var StabScan; n: var Cursor) =
             sc.valueEscaped.incl symId(n)   # a returned derived pointer escapes
             skip n
           elif n.kind == TagLit and n.exprKind in AddrKinds:
-            let root = addrRootOf(child0(n))
+            let root = lvalueRoot(child0(n))
             if root != SymId(0): sc.addrTainted.incl root
             flagSyms(sc, n)
             skip n
@@ -1449,7 +1448,7 @@ proc registerParams(c: var Context; params: Cursor) =
   ## source as an address-not-taken local: a by-value param only changes by a direct
   ## assignment to it (caught by `trAsgn` → `invalidate`), and a `var`/`out` param
   ## is a pointer whose bare-symbol use is the pointer value (a through-`deref` store
-  ## invalidates via `rootOf`). This is what lets SROA's `T(x: a, …)` → `sroa = a`
+  ## invalidates nothing). This is what lets SROA's `T(x: a, …)` → `sroa = a`
   ## parameter copies collapse away. The `addrTaken` pre-scan of the body still
   ## excludes any param whose address is taken.
   if not params.hasMore or params.kind != TagLit: return
@@ -1529,11 +1528,16 @@ proc deleteDeadLocals(c: var Context) =
   # The reads of the address's own operands the splice added stay counted
   # (`addedReads`), which can only keep a symbol alive that is now unread —
   # never delete one that is read.
-  for holder, positions in c.nonFoldSplices.pairs:
+  let splices = move c.nonFoldSplices
+  for holder, positions in splices.pairs:
     if holder notin deleted:
       for pos in positions:
         c.patchset.dropSubst(pos)
-        c.substPos.excl pos
+        # A read of a copy of `holder` becomes a read of `holder`: the copy's
+        # decl may be deleted already, on the count of its rewritten reads.
+        let use = cursorAt(c.orig[], pos)
+        if symId(use) != holder: substituteSym(c, use, holder)
+        else: c.substPos.excl pos
 
 proc runCopyProp*(buf: var TokenBuf; params: Cursor = default(Cursor);
                   summaries: ptr FunctionSummaryTable = nil;
@@ -1907,6 +1911,14 @@ when isMainModule:
       "(asgn st.0.M (call g.0.M)) " &
       "(asgn (deref p.0.M) 1))))")
 
+  block addr_snapshot_of_itself_blocks:
+    # A pointer stepped from itself: splicing the address into the read would
+    # step it a second time.
+    assertUnchanged(
+      "(stmts (var :p.0.M . (ptr (i 64)) (call f.0.M)) " &
+      "(asgn p.0.M (addr (pat p.0.M 1))) " &
+      "(asgn (deref p.0.M) 1))")
+
   block addr_snapshot_pins_spine_local:
     # q's only counted read sits inside the snapshot; splicing duplicates it,
     # so q's decl must survive even though that read is "rewritten away".
@@ -1948,6 +1960,27 @@ when isMainModule:
       "(stmts (var :ai.0.M . (i 64) (call f.0.M)) (var :j.0.M . (i 64) (call g.0.M)) " &
       "(var :i.0.M . (i 64) (add (i 64) ai.0.M j.0.M)) " &
       "(asgn (pat p.0.M i.0.M) 1) (asgn (pat q.0.M i.0.M) 2))")
+
+  block value_of_closed_scope_does_not_cross_label:
+    assertUnchanged(
+      "(stmts (var :e.0.M . (i 64) .) " &
+      "(scope (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(asgn e.0.M (add (i 64) a.0.M 1)) (jmp L.0.M)) " &
+      "(lab :L.0.M) (call use.0.M e.0.M))")
+
+  block dropped_splice_reads_the_holder:
+    # `x` survives (the last `use` reads it), so it is not spliced into the
+    # branch; `b` is deleted, so the branch must read `x`.
+    chk(
+      "(stmts (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(var :x.0.M . (i 64) (add (i 64) a.0.M 1)) " &
+      "(var :b.0.M . (i 64) x.0.M) " &
+      "(ite c.0.M (stmts (call use.0.M b.0.M) (asgn a.0.M (call g.0.M))) .) " &
+      "(call use.0.M b.0.M))",
+      "(stmts (var :a.0.M . (i 64) (call f.0.M)) " &
+      "(var :x.0.M . (i 64) (add (i 64) a.0.M 1)) " &
+      "(ite c.0.M (stmts (call use.0.M x.0.M) (asgn a.0.M (call g.0.M))) .) " &
+      "(call use.0.M x.0.M))")
 
   block affine_value_operand_write_blocks:
     # An operand changes between the binding and the use.
@@ -2054,6 +2087,51 @@ when isMainModule:
       EscDecl,
       "(stmts (var :x.0.M . . (call f.0.M)) " &
       "(call esc.0.M (haddr x.0.M)) " &
+      "(call use.0.M x.0.M))")
+
+  block returned_parameter_written_blocks:
+    # `return p`: no `escapes`, only the result's class names the parameter.
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(var :p.0.M . . (call same.0.M (haddr y.0.M))) " &
+      "(asgn (deref p.0.M) 1) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :same.0.M (params (param p.0.M (ptr (i 64)))) (ptr (i 64)) " &
+      "(pragmas (smry (param 0 0 reads) result 0)) (stmts)))")
+
+  block address_in_written_argument_blocks:
+    # The callee may have stored the address in the object it writes.
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call put.0.M b.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :put.0.M (params (param b.0.M (ptr (ptr (i 64)))) " &
+      "(param p.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry (param 0 0 writes) (param 1 1 reads))) (stmts)))")
+
+  block address_in_global_blocks:
+    assertUnchangedS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call save.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :save.0.M (params (param p.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry writeGlobal (param 0 0 reads))) (stmts)))")
+
+  block constref_beside_written_argument_ok:
+    # `add(dest, s)` with a by-value `s`: its address dies with the call.
+    chkS(
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(var :y.0.M . . x.0.M) " &
+      "(call app.0.M b.0.M (haddr y.0.M)) " &
+      "(call use.0.M y.0.M))",
+      "(stmts (proc :app.0.M (params (param b.0.M (ptr (i 64))) " &
+      "(param s.0.M (ptr (i 64)))) . " &
+      "(pragmas (smry writeGlobal (param 0 0 writes) (param 1 1 reads constref))) (stmts)))",
+      "(stmts (var :x.0.M . . (call f.0.M)) " &
+      "(call app.0.M b.0.M (haddr x.0.M)) " &
       "(call use.0.M x.0.M))")
 
   block derived_pointer_written_blocks:

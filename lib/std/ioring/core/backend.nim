@@ -112,13 +112,13 @@ proc tryBulkDequeue*(q: var OpQueue; bulkSize: int;
   let forOwn = if q.shared.isEmpty: bulkSize else: bulkSize div 2
   result = q.own.tryBulkDequeue(forOwn, buf)
   if result < min(bulkSize, buf.len):
-    var rest = toOpenArray(buf, result, buf.len - 1)
+    var rest = toMutOpenArray(buf, result, buf.len - 1)
     result += q.shared.tryBulkDequeue(bulkSize - result, rest)
 
 var gSlots*: seq[SlotArena]
 proc initSlots*() =
   gSlots = newSeq[SlotArena](ioLanes())
-  for s in gSlots:
+  for s in mitems(gSlots):
     s.init()
 
 # ------------------------------------------------------------- deadlines ---

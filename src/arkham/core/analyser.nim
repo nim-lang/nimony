@@ -138,6 +138,8 @@ type
                                 ## fp/lr frame decision is this same question
     callPositions*: seq[int]    ## token positions of every call — the allocator's
                                 ## caller-save cost model counts how many a var crosses
+    storesConstr*: bool         ## a constructor is stored: the address of its destination
+                                ## has to survive the evaluation of every element
     clobbersDivReg*: bool       ## body contains a div/mod → rdx is clobbered, so a
                                 ## leaf param must not be homed there (x86-64 only)
     clobbersBridgeReg*: bool    ## body contains an `(instr …)` row whose lowering claims
@@ -344,15 +346,6 @@ proc analyseInstr(c: var Context; n: var Cursor) =
           while n.hasMore: analyse(c, n)   # a read+write of the local, not an escape
       else:
         analyse(c, n)
-
-proc callsDivider*(n: Cursor): bool =
-  ## Is `n` a 64-bit `div`/`mod` on a 32-bit target? There it is a `bl` to the module's
-  ## divider, so it clobbers what any call clobbers although the IR shows none.
-  result = false
-  if wordBits() == 32 and n.kind == TagLit and n.exprKind in {DivC, ModC}:
-    var t = n
-    inc t
-    result = t.kind == TagLit and t.typeKind in {IT, UT} and typeBits(t) == 64
 
 proc isMemInstr*(n: Cursor; memCallees: Table[SymId, IntrinsicOp]): bool =
   ## Is `n` an `(instr SYM …)` on a block-memory row (`zeroMemIns` …) whose byte
@@ -714,12 +707,7 @@ proc analyse(c: var Context; n: var Cursor) =
       of DivC, ModC:
         c.res.clobbersDivReg = true     # idiv/div clobbers rdx
         c.divPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
-        let isCall = callsDivider(n)
-        if isCall:
-          c.callPositions.add ClobberSite(pos: posOf(c, n), stmtStart: c.stmtStart[^1])
-          if c.loopStack.len > 0: c.loopStack[^1].sawCall = true
         analyseChildren(c, n)
-        if isCall: inc c.completedCalls
       of ShlC, ShrC:
         # A *variable* shift needs the count in cl, clobbering rcx; a constant shift
         # does not. The count is the second operand (after the result type).
@@ -806,6 +794,12 @@ proc analyse(c: var Context; n: var Cursor) =
         inc c.inAsgnTarget
         analyse(c, n)                   # the lvalue
         dec c.inAsgnTarget
+        var rhs = n
+        while rhs.kind == TagLit and rhs.exprKind in {ConvC, CastC}:
+          rhs = sub(rhs)
+          skip rhs                      # the target type
+        if rhs.kind == TagLit and rhs.exprKind in {OconstrC, AconstrC}:
+          c.res.storesConstr = true
         analyse(c, n)                   # the rvalue
     of RetS:
       if c.arg0Name != NoSymId and not c.res.arg0RetConflict:

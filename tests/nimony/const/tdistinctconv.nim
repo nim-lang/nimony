@@ -48,3 +48,22 @@ const F = flip(false)
 assert float32(SampleDur) > 0'f32
 assert int(C) == 42
 assert bool(F)
+
+# A conversion to a `seq`, `string`, `array`, `set` or object type.
+type
+  Color = enum red, green
+  Obj = object
+    a: int
+const
+  cSeq = seq[int](@[1, 2])
+  cStr = string("abc")
+  cArr = array[Color, int]([1, 2])
+  cSet = set[char]({'a'}) + {'b'}
+  cObj = Obj(Obj(a: 3))
+  cNested = [array[2, int]([1, 2]), [3, 4]]
+assert cSeq.len == 2 and cSeq[1] == 2
+assert cStr == "abc"
+assert cArr[green] == 2
+assert card(cSet) == 2
+assert cObj.a == 3
+assert cNested[0][1] == 2

@@ -400,8 +400,9 @@ when not defined(js) and not defined(nimscript):
   const
     bufSize = 1024 # 1 KB is reasonable
 
-  proc equalsFile*(r: Rope, f: File): bool =
-    ## Returns true if the contents of the file `f` equal `r`.
+  proc equalsFile*(r: Rope, f: File): bool {.raises.} =
+    ## Returns true if the contents of the file `f` equal `r`. Raises `IOError`
+    ## if `f` cannot be read.
     var
       buf {.noinit.}: array[bufSize, char]
       bpos = buf.len
@@ -427,9 +428,9 @@ when not defined(js) and not defined(nimscript):
 
     result = readBuffer(f, addr(buf[0]), 1) == 0 # check that we've read all
 
-  proc equalsFile*(r: Rope, filename: string): bool =
-    ## Returns true if the contents of the file `f` equal `r`. If `f` does not
-    ## exist, false is returned.
+  proc equalsFile*(r: Rope, filename: string): bool {.raises.} =
+    ## Returns true if the contents of the file `filename` equal `r`. Returns
+    ## false if it cannot be opened and raises `IOError` if it cannot be read.
     var f: File
     result = open(f, filename)
     if result:

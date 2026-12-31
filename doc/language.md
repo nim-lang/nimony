@@ -452,6 +452,43 @@ to open arrays without any explicit operation:
   testOpenArray(@[1,2,3]) # seq[]
   ```
 
+An `openArray` is read-only: `x[i]` is a `lent T` and there is no `[]=`. It does
+not matter whether the variable or the field that holds it is mutable:
+
+  ```nim
+  var view = s.toOpenArray()
+  view[0] = 'X'                # Error: there is no `[]=` for `openArray`
+  ```
+
+So every contiguous container converts to an `openArray`, a `string` included,
+whose buffer is copy-on-write and can be shared with other strings.
+
+
+### MutOpenArray
+
+A `MutOpenArray[T]` is a slice whose elements can be written. `var openArray[T]`
+is another spelling of it:
+
+  ```nim
+  proc fill(dest: var openArray[int]; x: int) =   # dest: MutOpenArray[int]
+    for i in 0 ..< dest.len: dest[i] = x
+
+  var a = [1, 2, 3]
+  fill(a, 0)
+  fill(toMutOpenArray(a, 1, 2), 7)
+  ```
+
+The rewrite is purely syntactic: it applies where `var openArray[...]` is
+written literally. A `var T` where `T` happens to be an `openArray` is not
+affected.
+
+Only a mutable `seq` or `array` converts to a `MutOpenArray`. A `string` does
+not, as a write through the slice would skip the copy its buffer needs. A
+`MutOpenArray` converts to an `openArray`, but not the other way round.
+`toMutOpenArray(x, first, last)` is the mutable counterpart of
+`toOpenArray(x, first, last)`.
+
+
 ## Unchecked arrays
 The `UncheckedArray[T]` type is a special kind of `array` where its bounds
 are not checked. This is often useful to implement customized flexibly sized
@@ -1116,7 +1153,7 @@ may hold `var` and `lent` fields, so that an iterator can hand out a location
 together with its index:
 
   ```nim
-  iterator mpairs[T](a: var openArray[T]): (int, var T)
+  iterator mpairs[T](a: MutOpenArray[T]): (int, var T)
   ```
 
 A generic argument is never one of these types either, neither written
@@ -1523,6 +1560,11 @@ No new ranking category is introduced; the existing rules do the work:
 ### Second Trial: Structural type comparisons
 
 The "nesting" of a type's generic parameters is used in order to form a relation between two types. A type `G[A[T]]` is more specific than a type `G[T]` as it has more information about the type `T`. Thus for overload resolution the more specific type is preferred.
+
+A routine is more specific than another one if it is at least as specific in every
+parameter and more specific in at least one. If neither routine is more specific, or
+if the types of a parameter cannot be compared, the call is ambiguous. The order of
+the declarations never matters.
 
 
 ### Some Examples
@@ -2355,11 +2397,16 @@ routine declared without a body (`proc p(x: int): int`) and implemented later
 in the same module, are supported **only for backwards compatibility** with
 existing Nim code. New code should not use them.
 
+A forward declaration inside another routine is not supported and is a
+compile-time error.
+
 A forward declaration must eventually be implemented: a forward declaration
 that has no implementation in the same module is a compile-time error.
 This does not apply to routines that have no body by design, such as
 `importc`, `importcpp`, `importjs`, `magic`, `error`, `borrow` or `plugin`
-routines.
+routines. If an `importc`, `importcpp` or `importjs` routine is written with a
+body, such as a doc comment, the body is ignored, unless the routine is
+`.inline`.
 
 A forward declaration and its implementation are matched by **tokens**, not
 by types: the generic parameters, the parameters (including their names and
@@ -2599,6 +2646,17 @@ heap, so such a signature is a static error, whatever the body returns:
   proc first(a: array[1, int]): var int = ... # Error
   ```
 
+The [`establishesBorrow` pragma](#establishesborrow-pragma) lifts this
+restriction: it states that the result does lie in the argument:
+
+  ```nim
+  proc first(a: array[1, int]): var int {.establishesBorrow.} = a[0] # ok
+
+  var x = [1]
+  first(x) = 5
+  assert x[0] == 5
+  ```
+
 A first parameter of a view type is the exception: it stays the classical
 pass-by-object-size that is used for all value parameters (by value or by
 reference depending on the object's size). The existing view-result
@@ -2702,6 +2760,21 @@ Disjoint fields of the same object are fine:
   swap(o.x, o.y)   # OK: disjoint fields
   ```
 
+An argument that is a location inside a container, such as `s[0]`, or a view of
+one stays borrowed until the call it is passed to has read it. The evaluation of
+a later argument cannot mutate that container either:
+
+  ```nim
+  proc clear(s: var seq[string]): int =
+    s.shrink 0
+    result = 0
+
+  show(s[0], clear(s))  # Error: 's' is borrowed and cannot be mutated
+
+  let first = s[0]
+  show(first, clear(s)) # OK: `first` is a copy
+  ```
+
 ### Mutation of borrowed paths
 
 When iterating over a collection, the compiler borrows from the underlying path.
@@ -2784,6 +2857,13 @@ information across the call boundary:
     openArray[T](a: rawData(s), len: s.len)
   ```
 
+It is also what allows a `var T` result for a first parameter that is a plain
+value, such as an array of `int` (see [Var return type](#var-return-type)). The
+body is still checked: the result has to be derived from the first parameter.
+The compiler does not check that an argument converted to the parameter's type,
+such as a `range[0..5]` passed as an `int`, keeps to its own range when it is
+written through the result.
+
 Overloads that build a view out of something with no owner do not carry it —
 borrowing from a raw pointer would be meaningless:
 
@@ -2858,49 +2938,6 @@ through a borrow copies it, so it leaves freely:
     for x in s: return x   # OK: 'x' is a copy, not a view
     return -1
   ```
-
-### `readonlyView` pragma
-
-A call to a routine that returns a view, such as `toOpenArray`, can usually be
-passed to a `var openArray` parameter when its first argument is a mutable
-location. A routine marked `readonlyView`:idx: opts out: its result is never
-mutable, whatever its first argument is.
-
-This is what a container with copy-on-write storage needs. Its buffer may be
-shared with other values or be a literal's static storage, and only the
-container's own mutating operations make it unique first; a write through a
-raw view would skip that copy. `string` is such a container:
-
-  ```nim
-  converter toOpenArray*(s {.byref.}: string): openArray[char]
-      {.inline, establishesBorrow, readonlyView.} =
-    openArray[char](a: readRawData(s), len: s.len)
-
-  proc poke(p: var openArray[char]) = p[0] = 'X'
-
-  var a = "a much longer string that lives on the heap"
-  var b = a
-  poke(b)                 # Error: cannot pass b to var/out T parameter
-  poke(toOpenArray(b))    # Error: the same
-  ```
-
-A variable bound to such a view keeps the property. The binding itself is
-allowed and so is every read, but a write through the variable, or through
-another variable it is copied to, is rejected:
-
-  ```nim
-  var view = b.toOpenArray()   # fine
-  echo view[0]                 # fine
-  view[0] = 'X'                # Error: cannot mutate view
-  ```
-
-A view built on top of such a view is no more writable than it is:
-`toOpenArray(b, 0, 3)` cannot be passed to a `var openArray` either, nor
-returned as one. Code that fills a `string` in place takes a `var string` and
-writes through the string's own operations.
-
-`readonlyView` and `establishesBorrow` are independent: one says how the result
-may be used, the other what it keeps aliasing.
 
 ### Iterating through a `ref`
 

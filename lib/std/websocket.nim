@@ -384,7 +384,7 @@ proc fillFrame(dest: var string; opcode: WsOpcode;
     if dp == nil: raise OutOfMemError
     copyMem(addr dp[0], unsafeAddr payload[0], payload.len)
     if masked: maskBytes(dp, payload.len, key, 0)
-    dest.endStore()
+    dest.endStore(start)
 
 func frameHeader*(opcode: WsOpcode; payloadLen: int; masked: bool;
                   key: array[4, char]; fin = true): string =
@@ -989,11 +989,11 @@ proc readFrameHeader(rd: var WebSocketReader; f: var WsFrame): bool {.
   ## the other side allocate by announcing a length.
   if not rd.ensure(2): return false
   var head = default(array[14, char])
-  discard rd.take(toOpenArray(head, 0, 1))
+  discard rd.take(toMutOpenArray(head, 0, 1))
   let need = headerLen(head[1])
   if need > 2:
     if not rd.ensure(need - 2): raise EndOfStreamError
-    discard rd.take(toOpenArray(head, 2, need - 1))
+    discard rd.take(toMutOpenArray(head, 2, need - 1))
   if parseFrameHeader(toOpenArray(head, 0, need - 1), f) != need:
     raise ProtocolError
   if f.rsv != 0:
@@ -1024,7 +1024,7 @@ proc readPayload(rd: var WebSocketReader; f: WsFrame; dest: var string): int {.
     if f.masked:
       maskBytes(cast[ptr UncheckedArray[char]](addr dp[got]), took, f.key, got)
     got += took
-  dest.endStore()
+  dest.endStore(old)
   if got < n: dest.setLen old + got
   result = got
 

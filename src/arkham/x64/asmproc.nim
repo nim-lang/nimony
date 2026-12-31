@@ -15,7 +15,8 @@
 
 import std / [tables, sets]
 import nifcore, nifcdecl
-import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
+import intrinsics, platform
+import "../core" / [abi, asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, asmcommon, 
                     mirrors, regbind, exprpred, typeutil, typenav]
 import machine as machine_x64
@@ -685,7 +686,7 @@ proc asmInstr*(g: var CodeGen; destC: Cursor; dst: Reg; c: Cursor) =
     while fc.hasMore: (argCurs.add asmAtom(fc); skip fc)
   let tgt = instrTargetOf(g.prog, fsym)
   let row = IntrinsicRows[tgt.op]
-  if tgX64 notin row.targets:
+  if X64 notin row.targets:
     lengError c, "`" & IntrinsicNames[tgt.op] & "` has no x86-64 lowering; an " &
               "`.assembler` proc has no fallback path", g.asmInfo
   g.asmApplyFlags(tgt.op, c)          # value rows clobber flags too (`rol`, `bsf`)
@@ -791,7 +792,8 @@ proc asmVarDecl*(g: var CodeGen; c: Cursor) =
           elif g.isAsmGlobal(initC):
             g.asmGlobalAccess(initC, g.asmReg.getOrQuit(nm), load = true)
           else:
-            g.movReg(g.asmReg.getOrQuit(nm), g.asmRegOf(initC))
+            let src = g.asmRegOf(initC)
+            g.movReg(g.asmReg.getOrQuit(nm), src)
         of IntLit: g.movImm(g.asmReg.getOrQuit(nm), intVal(initC))
         of UIntLit: g.movImm(g.asmReg.getOrQuit(nm), cast[int64](uintVal(initC)))
         of TagLit:
@@ -844,7 +846,7 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     elif op != NoIntrinsicOp and IntrinsicRows[op].isFlagWrite:
       g.asmFlagInstr(c, op)
     elif op != NoIntrinsicOp and IntrinsicRows[op].isNullaryVoid:
-      if tgX64 notin IntrinsicRows[op].targets:
+      if X64 notin IntrinsicRows[op].targets:
         lengError c, "`" & IntrinsicNames[op] & "` has no x86-64 lowering; an " &
                   "`.assembler` proc has no fallback path", g.asmInfo
       g.emitNullaryIntrinsicX64(op)
@@ -979,6 +981,14 @@ proc asmStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
   else:
     lengError c, "`" & $c.stmtKind & "` is not allowed in an `.assembler` proc", g.asmInfo
 
+proc asmRetByRef(g: var CodeGen; decl: Cursor): bool =
+  ## Does `decl`'s result take the first argument register for a hidden pointer?
+  var rc = decl
+  inc rc; inc rc; skip rc                        # → return type
+  if retIsVoid(rc): return false
+  let rs = slotOf(g.prog, rc)
+  result = rs.kind == AMem and g.entryMd.passesByRef(rs.size)
+
 proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
   ## Emit an `.assembler` proc: no allocator, no analyser, no value core. The
   ## signature is the ordinary declarative one (that is what lets ordinary Nimony
@@ -1002,13 +1012,15 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
     lengError info.decl, "the program entry point cannot be an `.assembler` proc", g.asmInfo
   # Parameters: bind each ABI register to the signature's `pN.0` (as the allocated
   # path does) and map the param's own Leng name onto the same register, so the
-  # body may spell it either way and `emReg` renders the one nifasm knows.
+  # body may spell it either way and `emReg` renders the one nifasm knows. The plan
+  # is the one `emitSignature` writes and every call site reads.
   var used: set[Reg] = {}
   block:
     var pc = info.decl
     inc pc; inc pc                               # head → name → params
     var ord = 0
     if pc.kind == TagLit:
+      let plan = planCall(g.entryMd, paramSlots(g.prog, pc), g.asmRetByRef(info.decl))
       pc.into:
         while pc.hasMore:
           var nameC = pc
@@ -1018,11 +1030,19 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
             let loc = g.asmDeclLoc(pc)
             skip pc                              # pragmas
             g.symType[nm] = pc
-            if ord >= g.md.intArgRegs.len:
-              lengError nameC, "an `.assembler` proc takes at most " &
-                        $g.md.intArgRegs.len & " parameters (the 7th and beyond " &
-                        "arrive on the stack)", g.asmInfo
-            let abiReg = g.md.intArgRegs[ord]
+            if ord >= plan.args.len:             # the `{.varargs.}` marker
+              lengError nameC, "an `.assembler` proc cannot be `{.varargs.}`: its " &
+                        "body can only name parameters that are declared", g.asmInfo
+            let pl = plan.args[ord]
+            if pl.onStack:
+              lengError nameC, "parameter `" & g.userName(nm) & "` is passed on the " &
+                        "stack by the C ABI, and an `.assembler` body names registers" &
+                        (if pl.isAgg: "; pass a `ptr` to it instead" else: ""), g.asmInfo
+            if pl.isFloat:
+              lengError nameC, "parameter `" & g.userName(nm) & "` is passed in a " &
+                        "floating-point register, which this mode cannot name yet",
+                        g.asmInfo
+            let abiReg = g.entryMd.gprAt(pl)
             case loc.kind
             of aslNone:
               lengError nameC, "parameter `" & g.userName(nm) & "` needs `{.register: \"" &
@@ -1037,7 +1057,7 @@ proc genAsmProc*(g: var CodeGen; info: ProcInfo) =
                           x64RegName(abiReg) & " by the C ABI, but is pinned to " &
                           x64RegName(loc.r), g.asmInfo
             g.asmReg[nm] = abiReg
-            g.rb.bindParam(abiReg, g.paramName(ord))
+            g.rb.bindParam(abiReg, g.paramName(pl.ord))
             g.asmRegType[abiReg] = pc               # the param's Leng type
             used.incl abiReg
             while pc.hasMore: skip pc

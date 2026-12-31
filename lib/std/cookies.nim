@@ -35,20 +35,26 @@ proc parseCookies*(s: string): StringTableRef =
 
   result = newStringTable(modeCaseInsensitive)
   var i = 0
-  while true:
-    while i < s.len and (s[i] == ' ' or s[i] == '\t'):
+  while i < s.len:
+    while i < s.len and (s[i] == ' ' or s[i] == '\t' or s[i] == ';'):
       inc(i)
-    let keystart = i
-    while i < s.len and s[i] != '=':
-      inc(i)
-    let keyend = i - 1
     if i >= s.len:
       break
+    let keystart = i
+    while i < s.len and s[i] != '=' and s[i] != ';':
+      inc(i)
+    if i >= s.len:
+      break
+    if s[i] == ';':
+      inc(i) # skip valueless token and ';'
+      continue
+    let keyend = i - 1
     inc(i) # skip '='
     let valstart = i
     while i < s.len and s[i] != ';':
       inc(i)
-    result[substr(s, keystart, keyend)] = substr(s, valstart, i - 1)
+    if keyend >= keystart:
+      result[substr(s, keystart, keyend)] = substr(s, valstart, i - 1)
     if i >= s.len:
       break
     inc(i) # skip ';'

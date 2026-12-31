@@ -80,6 +80,7 @@ import ".." / ".." / "models" / tags          # *TagId ordinals for synthesis
 import ".." / nifmodules                      # MainModule (type context)
 import ".." / typenav                         # getType — typed symbol widths
 import patchsets
+import unswitch                              # splitGuardedLoop, runUnswitch
 import countedloops                           # detectGuardedLoop
 
 include ".." / ".." / "lib" / compat2   # getOrQuit (host Nim)
@@ -100,6 +101,8 @@ type
     baseCur: Cursor         ## the invariant BASE lvalue path
     idx: int                ## index into `indexes`
     patKey: int             ## akDirectPat: `toUniqueId` of the access node
+    isInt: bool             ## the element is not a float (set for direct accesses
+                            ## and the store)
     isAt: bool              ## indexed with `at` (an array lvalue), not `pat`
 
   GuardKind = enum
@@ -119,6 +122,7 @@ type
     sym: SymId              ## the scalar value local
     rhsCur: Cursor          ## its pure defining tree
     patKey: int             ## the load access's node key when it defines it
+    isInt: bool             ## integer lanes
 
   VecReduction = object
     sym: SymId              ## the loop-carried scalar accumulator
@@ -127,6 +131,7 @@ type
     widened: bool           ## intSum: lanes widen (`vpair8`/`vpadal16`)
     srcBits: int            ## intSum: the leaf's lane width
     accBits: int            ## intSum: the accumulator's scalar width
+    afterStore: bool        ## the loop adds it after its store
 
   LoopPlan = object
     ivSym: SymId
@@ -139,6 +144,7 @@ type
     accesses: seq[VecAccess]  ## bound pointer temps and direct (pat …) loads
     store: VecAccess
     storeSrc: Cursor
+    storeValue: int         ## how many `values` precede the store
     guards: seq[VecGuard]
     values: seq[VecValue]
     reductions: seq[VecReduction]
@@ -149,7 +155,7 @@ type
     ## mode names the back end that will lower them, which is where the two will
     ## diverge (a wider AVX2 lane count has nothing to say to AdvSIMD).
     vecOff, vecNeon, vecSse,
-    vecAvx2   ## 256-bit AVX2 + FMA3 rows (`fldry`, `vfmlay`, …), `--cpu:x86v3`
+    vecAvx2   ## 256-bit AVX2 + FMA3 rows (`fldry`, `vfmlay`, …), `--cpu:amd64 --cpuPreset:x86-64-v3`
 
   Context = object
     orig: ptr TokenBuf
@@ -170,6 +176,9 @@ type
     m: ptr MainModule       ## typenav context: this pass's scope is open,
                             ## the proc's params are in the enclosing one
     vectorized*: bool
+    addrTaken: HashSet[SymId]  ## what `unswitch` must know about the whole body
+    split: bool             ## may a loop be split on an invariant condition?
+    minted: int             ## the body's `` `us `` counter
 
 proc noteFloatBits(bits: var int; conflict: var bool; value: int) =
   ## Unify a declaration/literal-implied element width with `bits`.
@@ -304,7 +313,8 @@ type
     lkPtrPending      ## `(var :P (ptr (f W)) .)` — declared, not yet bound
     lkPtrBound        ## … after its `(asgn P (addr|haddr (pat BASE I)))` bind
     lkIndex           ## `(var :I (i 64) idx-expr)`
-    lkValue           ## `(var :E (f W) lane-tree)`
+    lkValuePending    ## `(var :E (i W) .)` — declared, not yet loaded
+    lkValue           ## `(var :E (f W) lane-tree)`, or … after its load
 
   LocalInfo = object
     kind: LocalKind
@@ -321,10 +331,18 @@ type
     locals: Table[SymId, LocalInfo]
     pendingPtrs: int  ## how many locals are still lkPtrPending
     sawStore: bool
-    sawMul: bool      ## a lane tree had a non-add interior (mul/sub)
+    types: ptr MainModule  ## typenav context
+    patBits: int      ## element width of the direct `(pat …)` accesses
+    int64Rows: bool   ## the target has `vadd64`/`vdupi`: integer lanes compute at
+                      ## 64 bits only, other integer trees can only be copied
 
 func roleOf(m: Matcher; s: SymId): LocalKind =
   getOrDefault(m.locals, s).kind              # absent → lkNone
+
+proc isIntBroadcastOk(m: Matcher; n: Cursor; bits: int): bool =
+  ## An integer lane tree that is only an invariant scalar needs `vdupi`.
+  n.kind != Symbol or m.roleOf(symId(n)) == lkValue or
+    (m.int64Rows and bits == 64)
 
 proc stripConvs(n: Cursor): Cursor =
   ## `(conv T x)` → `x`, repeatedly; anything else is returned as is.
@@ -338,7 +356,14 @@ proc stripConvs(n: Cursor): Cursor =
 proc matchIndexExpr(m: Matcher; e0: Cursor; ix: var VecIndex): bool =
   ## `iv` | `(add T inv iv)` | `(add T iv inv)` — inv an invariant symbol or
   ## an int literal.
-  let e = stripConvs(e0)   # the array index is converted to the platform int
+  var e = e0
+  var tk = NoType
+  # The index is converted to the platform int. A conversion between 64-bit
+  # integers names the same element; any other can change the counter's value.
+  while e.kind == TagLit and e.exprKind == ConvC and
+        scalarBitsOfType(sub(e), tk) in [-1, 64] and tk in {IT, UT}:
+    e = sub(e)
+    skip e                                    # the type
   if e.kind == Symbol and symId(e) == m.plan.ivSym:
     ix.invSym = SymId(0)
     ix.invLit = 0
@@ -426,6 +451,19 @@ proc matchPatLval(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
           skip pc
           result = acc.idx >= 0 and not pc.hasMore
 
+proc matchDirectPat(m: var Matcher; n: Cursor; acc: var VecAccess): bool =
+  ## An access with no pointer temp to declare its element type: the element
+  ## must be a scalar, as wide as that of every other direct access.
+  result = false
+  if matchPatLval(m, n, acc):
+    let t = m.types[].getType(n)
+    var tk = t.typeKind
+    # the vector targets are 64-bit
+    let bits = if tk in {PtrT, AptrT, ProctypeT}: 64 else: scalarBitsOfType(t, tk)
+    acc.isInt = tk != FT
+    if m.patBits == 0: m.patBits = bits
+    result = bits != 0 and bits == m.patBits
+
 proc matchGuardCmp(m: var Matcher; nc: Cursor; g: var VecGuard): bool =
   ## `(lt I len)` (len an invariant path) or `(le 0 I)` over a known index I
   ## (`indexSlot`).
@@ -436,6 +474,10 @@ proc matchGuardCmp(m: var Matcher; nc: Cursor; g: var VecGuard): bool =
     if nc.exprKind == LtC:
       if cc.hasMore:
         let idx = indexSlot(m, cc)
+        if idx >= 0 and cc.kind == TagLit and cc.exprKind == ConvC:
+          # the source may compare unsigned, the vector path compares signed:
+          # the two agree from 0 on
+          m.plan.guards.add VecGuard(kind: gLeZero, idx: idx)
         skip cc
         if cc.hasMore:
           g = VecGuard(kind: gLtLen, idx: idx, lenCur: cc)
@@ -499,16 +541,17 @@ proc pureLaneTree(m: var Matcher; n: Cursor): bool =
           result = not c.hasMore
       of PatC, AtC:
         var acc = VecAccess(kind: akDirectPat)
-        result = matchPatLval(m, n, acc)
+        result = matchDirectPat(m, n, acc)
         if result:
           acc.patKey = toUniqueId(n)
           m.plan.accesses.add acc
       of AddC, SubC, MulC:
-        if n.exprKind != AddC: m.sawMul = true
         var c = sub(n)
+        var tk = FT
+        let bits = scalarBitsOfType(c, tk)
         skipOptType c
         var arity = 0
-        result = true
+        result = tk == FT or (m.int64Rows and bits == 64 and n.exprKind == AddC)
         while c.hasMore:
           inc arity
           if not pureLaneTree(m, c): result = false
@@ -565,13 +608,16 @@ proc unifyElem(plan: var LoopPlan; bits: int; tk: LengType): bool =
 proc matchValueVar(m: var Matcher; nm: SymId; initC: Cursor; bits: int;
                    tk: LengType; kind: ElemKind): bool =
   ## A value local of a scalar type: its init is `.` (a later load assignment
-  ## fills it) or a pure lane tree.
+  ## defines it) or a pure lane tree.
   result = false
-  if unifyElem(m.plan, bits, tk) and
-     (not initC.hasMore or initC.kind == DotToken or pureLaneTree(m, initC)):
-    m.plan.values.add VecValue(sym: nm, rhsCur: initC, patKey: -1)
-    m.locals[nm] = LocalInfo(kind: lkValue, bits: bits)
-    result = true
+  if unifyElem(m.plan, bits, tk):
+    if not initC.hasMore or initC.kind == DotToken:
+      m.locals[nm] = LocalInfo(kind: lkValuePending, bits: bits)
+      result = true
+    elif isIntBroadcastOk(m, initC, bits) and pureLaneTree(m, initC):
+      m.plan.values.add VecValue(sym: nm, rhsCur: initC, patKey: -1, isInt: true)
+      m.locals[nm] = LocalInfo(kind: lkValue, bits: bits, tk: tk)
+      result = true
 
 proc matchVarStmt(m: var Matcher; n: Cursor): bool =
   ## One of the three local kinds the loop grammar allows: a pointer temp
@@ -660,8 +706,10 @@ proc matchStore(m: var Matcher; a0: Cursor): bool =
   var a = a0
   var acc = VecAccess(kind: akDirectPat)
   var matchedLval = false
+  var bits = 0
   if a.kind == TagLit and a.exprKind in {PatC, AtC}:
-    matchedLval = matchPatLval(m, a, acc)
+    matchedLval = matchDirectPat(m, a, acc)
+    bits = m.patBits
   elif a.kind == TagLit and a.exprKind == DerefC:
     var dc = sub(a)
     if dc.hasMore and dc.kind == Symbol:
@@ -672,13 +720,17 @@ proc matchStore(m: var Matcher; a0: Cursor): bool =
           if m.plan.accesses[i].kind == akPtrTemp and
              m.plan.accesses[i].ptrSym == p:
             acc = m.plan.accesses[i]
+            acc.isInt = m.locals.getOrQuit(p).tk != FT
+            bits = m.locals.getOrQuit(p).bits
             matchedLval = true
             break
   if matchedLval:
     skip a                                    # past the lvalue
-    if a.hasMore and pureLaneTree(m, a):
+    if a.hasMore and (not acc.isInt or isIntBroadcastOk(m, a, bits)) and
+       pureLaneTree(m, a):
       m.plan.store = acc
       m.plan.storeSrc = a
+      m.plan.storeValue = m.plan.values.len
       skip a
       result = not a.hasMore
 
@@ -686,27 +738,47 @@ proc matchLoad(m: var Matcher; a: var Cursor): bool =
   ## `(asgn V (pat BASE I))` where V is a value local with no definition yet:
   ## the load that defines it. Recorded like a pointer-bound access, with the
   ## value remembering which one.
-  result = false
   let v = symId(a)
-  var vi = -1
-  for i in 0 ..< m.plan.values.len:
-    if m.plan.values[i].sym == v: vi = i
-  if vi >= 0 and m.plan.values[vi].patKey < 0 and
-     m.plan.values[vi].rhsCur.kind == DotToken:
-    skip a
-    var acc = VecAccess(kind: akDirectPat)
-    if matchPatLval(m, a, acc):
-      acc.patKey = toUniqueId(a)
-      m.plan.accesses.add acc
-      m.plan.values[vi].patKey = acc.patKey
-      result = true
+  skip a
+  var acc = VecAccess(kind: akDirectPat)
+  result = matchPatLval(m, a, acc)
+  if result:
+    acc.patKey = toUniqueId(a)
+    m.plan.accesses.add acc
+    m.plan.values.add VecValue(sym: v, rhsCur: a, patKey: acc.patKey, isInt: true)
+    m.locals.getOrQuit(v).kind = lkValue
+
+proc isUnsignedByte(m: Matcher; tree: Cursor): bool =
+  ## Is `tree` a byte of the loop, zero-extended? That is what `vpair8` adds.
+  ## Only integer conversions may surround the load, and the outermost 8-bit
+  ## type, a conversion's or else the load's own, must be unsigned: wider types
+  ## around it keep the value, and types inside it keep the byte.
+  var n = tree
+  var bits = 0
+  var tk = NoType
+  while n.kind == TagLit and n.exprKind == ConvC:
+    n = sub(n)
+    var convTk = NoType
+    let convBits = scalarBitsOfType(n, convTk)
+    if convTk notin {IT, UT, CT}: return false
+    if bits != 8:
+      bits = convBits
+      tk = convTk
+    skip n                                    # the type
+  if n.kind == TagLit and n.exprKind == DerefC: n = sub(n)
+  result = false
+  if n.kind == Symbol:
+    let li = m.locals.getOrDefault(symId(n))
+    if li.kind in {lkValue, lkPtrBound} and li.bits == 8:
+      if bits != 8: tk = li.tk
+      result = tk != IT
 
 proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
   ## The rhs of `(asgn S rhs)` for an outer scalar S: `(add [T] S tree)` or
-  ## `(add [T] tree S)` with `tree` a pure lane tree (float) or a widened load
-  ## leaf (integer sum). Every other use of S in the loop rejects on its own:
-  ## S is in `assigned`, so it is not an invariant leaf, not an index and not
-  ## part of a base.
+  ## `(add [T] tree S)` with `tree` a pure lane tree (float) or an unsigned
+  ## byte load, widened (integer sum). Every other use of S in the loop rejects
+  ## on its own: S is in `assigned`, so it is not an invariant leaf, not an
+  ## index and not part of a base.
   result = false
   var a = a0
   if a.hasMore and a.kind == TagLit and a.exprKind == AddC:
@@ -748,23 +820,13 @@ proc matchReduction(m: var Matcher; a0: Cursor; s: SymId): bool =
             found = true
           if found:
             if isInt:
-              let leaf = stripConvs(tree)
-              var srcBits = -1
-              if leaf.kind == Symbol:
-                let li = m.locals.getOrDefault(symId(leaf))
-                if li.kind == lkValue: srcBits = li.bits
-              elif leaf.kind == TagLit and leaf.exprKind == DerefC:
-                var c = sub(leaf)
-                if c.hasMore and c.kind == Symbol:
-                  let li = m.locals.getOrDefault(symId(c))
-                  if li.kind in {lkPtrPending, lkPtrBound}: srcBits = li.bits
-              if srcBits == m.plan.elemBits and srcBits == 8:
+              if m.plan.elemBits == 8 and isUnsignedByte(m, tree):
                 m.plan.reductions.add VecReduction(sym: s, treeCur: tree,
                                                   intSum: true, widened: true,
-                                                  srcBits: srcBits,
+                                                  srcBits: 8,
                                                   accBits: accBits)
                 result = true
-              elif pureLaneTree(m, tree) and
+              elif accBits == 64 and pureLaneTree(m, tree) and
                    (m.plan.elemBits == 0 or m.plan.elemBits == accBits):
                 # same-width integer tree: every lane op is at the
                 # accumulator's width, so the lanes are 64-bit integer
@@ -831,7 +893,7 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
   ## vectorizes.
   when defined(vecDbg): echo "vectorizer: trying a loop"
   result = false
-  var m = Matcher()
+  var m = Matcher(types: c.m, int64Rows: not (c.wide or c.twoAddress))
   if d.kind == CountUpExclusive and d.isUnitStep and isI64(d.typ) and
      isBoundExpr(d.stop):
     m.plan.ivSym = d.counterSym
@@ -868,13 +930,14 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
               ok = not m.sawStore and matchStore(m, a)
               m.sawStore = ok
               storeLval = a
-            elif a.kind == Symbol and m.roleOf(symId(a)) == lkValue:
+            elif a.kind == Symbol and m.roleOf(symId(a)) == lkValuePending:
               ok = matchLoad(m, a)
             elif a.kind == Symbol and m.roleOf(symId(a)) == lkNone:
               # an outer scalar: only a sum accumulation is admitted
               let s = symId(a)
               skip a
               ok = matchReduction(m, a, s)
+              if ok: m.plan.reductions[^1].afterStore = m.sawStore
             else:
               ok = false
           of IfS, IteS:
@@ -908,12 +971,9 @@ proc matchLoop(c: var Context; d: DetectedLoop; plan: var LoopPlan): bool =
       let bitsOk =
         if m.plan.elemKind == ekFloat: m.plan.elemBits == 32 or m.plan.elemBits == 64
         else: isLaneWidth(m.plan.elemBits)
-      # integer lanes carry add only (AdvSIMD has no 64-bit lane multiply),
-      # so a mul/sub tree is rejected here instead of asserting in the emitter
-      let laneOpsOk = m.plan.elemKind != ekInt or not m.sawMul
       result = ok and not litConflict and
                (m.sawStore or m.plan.reductions.len > 0) and
-               bitsOk and laneOpsOk and
+               bitsOk and (m.patBits == 0 or m.patBits == m.plan.elemBits) and
                m.pendingPtrs == 0
       # every accumulator must still be an outer scalar (no later `(var :S …)`
       # in the body claimed it a role) and provably register-private
@@ -1066,7 +1126,8 @@ type
     idx: VecIndex
     isAt: bool              ## the access was `(at BASE I)`, not `(pat …)`
     hasLoad: bool
-    loadName: string        ## the per-iteration `(f 128)` load local
+    loadName: string        ## the slot's `(f 128)` load local; "" when the next
+                            ## read has to load
     derefCount: int         ## total load occurrences over all trees
 
 func sameIndexInfo(a, b: VecIndex): bool =
@@ -1081,11 +1142,12 @@ type
     b: TokenBuf             ## the replacement tree under construction
     plan: LoopPlan
     vf, bits: int
+    slotOff: int            ## byte offset of the slot being emitted
     tempCounter: int
     iFldrq, iFstrq, iVfadd, iVfsub, iVfmul, iVfmla, iVdup, iVaddv: string
     iVpair, iVpadal, iVaddv32, iVzero: string
     iVadd, iVhadd, iVdupi: string
-    intLanes: bool          ## the lane ops are integer (64-bit, add-only)
+    intLanes: bool          ## the current lane tree is integer (64-bit, add-only)
     ptrs: seq[UniquePtr]    ## unique access points (loads + store)
     ptrOfAccess: Table[SymId, int]  ## ptr temp → ptrs index
     patPtr: Table[int, int] ## direct (pat …) load node key → ptrs index
@@ -1248,6 +1310,22 @@ proc accUpdate(e: var Emitter; accN, op: string; opnds: openArray[string];
   e.b.closeTag()
   e.b.closeTag()
 
+proc loadedPtr(e: var Emitter; k: int): string =
+  ## The local that holds access point `k`, loaded at its first read:
+  ## `(var :l (f 128) (instr fldrq p slotOff))`.
+  if e.ptrs[k].loadName.len == 0:
+    let loadName = e.freshName("l")
+    e.ptrs[k].loadName = loadName
+    e.b.addVarDeclHead loadName
+    e.b.addF(e.vecBits)
+    e.b.openTag tid(InstrTagId)
+    e.b.addSymUse e.iFldrq
+    e.b.addSymUse e.ptrs[k].name
+    e.b.addIntLit int64(e.slotOff)
+    e.b.closeTag()
+    e.b.closeTag()                            # var
+  result = e.ptrs[k].loadName
+
 proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
   ## Lane-wise evaluation; returns the name of the `(f 128)` local holding the
   ## value. `fresh` reports whether that local is iteration-fresh (mutable, so
@@ -1274,11 +1352,11 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
         var cc = sub(n)
         let k = e.ptrOfAccess.getOrQuit(symId(cc))
         fresh = e.ptrs[k].derefCount == 1
-        result = e.ptrs[k].loadName
+        result = loadedPtr(e, k)
       of PatC, AtC:
         let k = e.patPtr.getOrQuit(toUniqueId(n))
         fresh = e.ptrs[k].derefCount == 1
-        result = e.ptrs[k].loadName
+        result = loadedPtr(e, k)
       of AddC, SubC, MulC:
         if e.intLanes:
           # integer lanes carry only add: AdvSIMD has no 64-bit lane multiply
@@ -1359,45 +1437,28 @@ proc vecEval(e: var Emitter; n: Cursor; fresh: var bool): string =
   else:
     raiseAssert "vectorizer: unexpected lane leaf"
 
-proc emitSlot(e: var Emitter; byteOff: int) =
-  ## One vector-width strip of the loop body: fresh loads at `byteOff`, the
-  ## lane-wise computation, and the store back at `byteOff`. An unrolled
-  ## iteration emits the slots SEQUENTIALLY (slot 0's store precedes slot 1's
-  ## loads): correct because the `vecok` disjointness/identity guarantees make
-  ## every same-iteration store range distinct from every load range except
-  ## the same-address case, which reads its own slot's offset — and the OOO
-  ## core overlaps the independent slots on its own. A slot's vector temps
-  ## (loads and op temps) are dead at its end, and the planer's early-free
-  ## returns their SIMD registers before the next slot's declarations — only
-  ## the partial-sum accumulators outlive a slot.
-  for k in 0 ..< e.ptrs.len:
-    if e.ptrs[k].hasLoad:
-      let loadName = e.freshName("l")
-      e.ptrs[k].loadName = loadName
-      # (var :l (f 128) (instr fldrq p byteOff))
-      e.b.addVarDeclHead e.ptrs[k].loadName
-      e.b.addF(e.vecBits)
-      e.b.openTag tid(InstrTagId)
-      e.b.addSymUse e.iFldrq
-      e.b.addSymUse e.ptrs[k].name
-      e.b.addIntLit int64(byteOff)
-      e.b.closeTag()
-      e.b.closeTag()                          # var
-  e.valueVec.clear()
-  for vi in 0 ..< e.plan.values.len:
+proc emitValues(e: var Emitter; first, last: int) =
+  ## The value locals `first ..< last` of the current slot.
+  for vi in first ..< last:
     let v = e.plan.values[vi]
     if v.patKey >= 0:
-      e.valueVec[v.sym] = e.ptrs[e.patPtr.getOrQuit(v.patKey)].loadName
+      e.valueVec[v.sym] = loadedPtr(e, e.patPtr.getOrQuit(v.patKey))
     else:
       var fresh = false
+      e.intLanes = v.isInt
       let nm = vecEval(e, v.rhsCur, fresh)
       e.valueVec[v.sym] = nm
-  # the accumulator updates: each slot owns its own partial-sum local, so the
-  # unrolled slots carry independent dependency chains
-  let slot = byteOff div (e.vecBits div 8)
+
+proc emitReductions(e: var Emitter; afterStore: bool) =
+  ## The accumulator updates on one side of the store: each slot owns its own
+  ## partial-sum local, so the unrolled slots carry independent dependency
+  ## chains.
+  let slot = e.slotOff div (e.vecBits div 8)
   for ri in 0 ..< e.plan.reductions.len:
     let r = e.plan.reductions[ri]
+    if r.afterStore != afterStore: continue
     let t = r.treeCur
+    e.intLanes = r.intSum
     if r.intSum and not r.widened:
       # acc += tree: the lanes are already the accumulator's width
       var fT = false
@@ -1449,16 +1510,39 @@ proc emitSlot(e: var Emitter; byteOff: int) =
       let acc = e.accNames[ri][slot]
       let op = e.iVfadd
       e.accUpdate(acc, op, [tN])
+
+proc emitSlot(e: var Emitter; byteOff: int) =
+  ## One vector-width strip of the loop body: the values, the accumulator
+  ## updates and the store at `byteOff`, in source order around the store. An
+  ## unrolled iteration emits the slots SEQUENTIALLY (slot 0's store precedes
+  ## slot 1's loads): correct because the `vecok` disjointness/identity
+  ## guarantees make every same-iteration store range distinct from every load
+  ## range except the same-address case, which reads its own slot's offset — and
+  ## the OOO core overlaps the independent slots on its own. A slot's vector
+  ## temps (loads and op temps) are dead at its end, and the planer's early-free
+  ## returns their SIMD registers before the next slot's declarations — only
+  ## the partial-sum accumulators outlive a slot.
+  e.slotOff = byteOff
+  for k in 0 ..< e.ptrs.len: e.ptrs[k].loadName = ""
+  e.valueVec.clear()
+  let valuesLen = e.plan.values.len
+  let storeValue = if e.plan.hasStore: e.plan.storeValue else: valuesLen
+  emitValues(e, 0, storeValue)
+  emitReductions(e, afterStore = false)
   if e.plan.hasStore:
     var srcFresh = false
     let storeSrc = e.plan.storeSrc
+    e.intLanes = e.plan.store.isInt
     let srcName = vecEval(e, storeSrc, srcFresh)
     e.b.openTag tid(InstrTagId)
     e.b.addSymUse e.iFstrq
     e.b.addSymUse e.ptrs[e.storePtr].name
-    e.b.addIntLit int64(byteOff)
+    e.b.addIntLit int64(e.slotOff)
     e.b.addSymUse srcName
     e.b.closeTag()
+    e.ptrs[e.storePtr].loadName = ""      # a later read sees the new element
+    emitValues(e, storeValue, valuesLen)
+    emitReductions(e, afterStore = true)
 
 proc emitRunningPtrs(e: var Emitter) =
   ## The vector loop's running pointers, at the first covered iteration —
@@ -1604,6 +1688,11 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
             let next = plan.values[j+1]
             plan.values[j] = next
           plan.values.setLen plan.values.len - 1
+          if vi < plan.storeValue:
+            # the value's loads stay before the store, so the sum joins them:
+            # nothing else in the loop reads its accumulator
+            dec plan.storeValue
+            plan.reductions[ri].afterStore = false
 
   let vecBits = if c.wide: 256 else: 128
   template row(tag: string): string = vecTag(tag, c.wide) & "." & c.vecSuffix
@@ -1620,7 +1709,6 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
                   iVaddv32: row("vaddv32"), iVzero: row("vzero"),
                   iVadd: row("vadd64"), iVhadd: row("vhadd64"),
                   iVdupi: row("vdupi"),
-                  intLanes: plan.reductions.len > 0 and plan.reductions[0].intSum,
                   storePtr: -1,
                   ptrOfAccess: initTable[SymId, int](),
                   patPtr: initTable[int, int](),
@@ -1647,14 +1735,21 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
       e.storePtr = uniquePtr(e, plan.store)
 
   # load usage + deref counts, for emitSlot and fmla in-place fusion
-  for v in plan.values: scanLoads(e, v.rhsCur)
+  for v in plan.values:
+    if v.patKey >= 0:
+      # defined by its load, which no lane tree contains
+      let k = e.patPtr.getOrQuit(v.patKey)
+      e.ptrs[k].hasLoad = true
+      inc e.ptrs[k].derefCount
+    else:
+      scanLoads(e, v.rhsCur)
   if plan.hasStore: scanLoads(e, plan.storeSrc)
   for r in plan.reductions: scanLoads(e, r.treeCur)
 
 
   if keepGuard:
     e.b.openTag tid(IteTagId)
-    e.b.addSubtree d.guard
+    e.b.addSubtree d.guard.childCursor
     e.b.openTag tid(StmtsTagId)
   e.b.openTag tid(StmtsTagId)
   let info = rawLineInfo(d.guard)
@@ -1746,9 +1841,13 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
   # broadcasts for the invariant scalar / literal leaves
   for v in plan.values: e.valueSet.incl v.sym
   for v in plan.values:
+    e.intLanes = v.isInt
     if v.patKey < 0: collectBroadcasts(e, v.rhsCur)
+  e.intLanes = plan.store.isInt
   if plan.hasStore: collectBroadcasts(e, plan.storeSrc)
-  for r in plan.reductions: collectBroadcasts(e, r.treeCur)
+  for r in plan.reductions:
+    e.intLanes = r.intSum
+    collectBroadcasts(e, r.treeCur)
 
   # partial-sum names up front — the dry-run slot below references slot 0's
   for ri in 0 ..< plan.reductions.len:
@@ -1902,6 +2001,75 @@ proc registerDecl(c: var Context; n: Cursor) =
   if name.kind == SymbolDef and typ.kind != DotToken:
     c.m[].registerLocal(name.symId, typ)
 
+proc containsLoop(n: Cursor): bool =
+  if n.kind != TagLit: return false
+  if n.stmtKind in {LoopS, WhileS}: return true
+  var it = n.childCursor
+  while it.hasMore:
+    if containsLoop(it): return true
+    skip it
+  result = false
+
+const
+  MaxSplitDepth = 2     ## conditions one loop is split on: at most 4 copies
+  MaxSplitTests = 4     ## conditions tried per loop before giving up
+
+proc vectorizeCopies(c: var Context; copies: var TokenBuf; depth: int): bool
+
+proc vectorizeLoop(c: var Context; src: ptr TokenBuf; n: Cursor; depth: int;
+                   dest: var TokenBuf): bool =
+  ## Vectorize the guarded loop `n`, which lives in `src`, into `dest`. A loop
+  ## that does not match is split on an invariant condition (unswitched) when
+  ## that makes at least one of the copies vectorizable; the other copy stays
+  ## scalar. Splitting pays then whatever the test costs, so
+  ## `runUnswitch`'s cost rule is not asked.
+  result = false
+  var d = detectGuardedLoop(n)
+  var keepGuard = false
+  if d.kind == NoLoop:
+    # an entry guard not provably the loop's own trip check: match the
+    # loop anyway, and keep the guard around the result
+    d = detectEntryLoop(n)
+    keepGuard = d.kind != NoLoop
+  if d.kind != NoLoop:
+    var plan = LoopPlan()
+    if (c.allowSub or not containsSub(d.loop)) and matchLoop(c, d, plan):
+      dest = emitReplacement(c, plan, d, keepGuard)
+      result = true
+    elif c.split and depth < MaxSplitDepth and
+         subtreeSpan(src, d.loop) <= MaxUnswitchSpan and
+         not containsLoop(d.loop.childCursor):
+      var u = Unswitcher(orig: src, counter: c.minted, procAddrTaken: c.addrTaken)
+      let tests = distinctTests(u, d.loop)
+      var t = 0
+      while not result and t < min(tests.len, MaxSplitTests):
+        var copies = splitGuardedLoop(u, n, d.loop, tests[t])
+        c.minted = u.counter
+        result = vectorizeCopies(c, copies, depth + 1)
+        if result: dest = ensureMove(copies)
+        u.counter = c.minted
+        inc t
+
+proc vectorizeCopies(c: var Context; copies: var TokenBuf; depth: int): bool =
+  ## `copies` is what `splitGuardedLoop` built. Vectorize what matches; false
+  ## (and `copies` unchanged) when neither does.
+  var ps = initPatchset(addr copies)
+  var first = createTokenBuf(0, copies.pool, copies.tags)
+  var second = createTokenBuf(0, copies.pool, copies.tags)
+  var arm = cursorAt(copies, 0).childCursor
+  skip arm                                    # the condition
+  let guard1 = arm.childCursor
+  skip arm
+  let guard2 = arm.childCursor
+  let ok1 = vectorizeLoop(c, addr copies, guard1, depth, first)
+  if ok1: ps.addSubst(cursorToPosition(copies, guard1), cursorAt(first, 0))
+  let ok2 = vectorizeLoop(c, addr copies, guard2, depth, second)
+  if ok2: ps.addSubst(cursorToPosition(copies, guard2), cursorAt(second, 0))
+  result = ok1 or ok2
+  if result:
+    var patched = ps.apply()
+    copies = ensureMove(patched)
+
 proc tr(c: var Context; n: var Cursor) =
   if not n.hasMore: return
   if n.kind != TagLit:
@@ -1911,18 +2079,9 @@ proc tr(c: var Context; n: var Cursor) =
     registerDecl(c, n)
   var matched = false
   if n.stmtKind == IteS:
-    var plan = LoopPlan()
-    var d = detectGuardedLoop(n)
-    var keepGuard = false
-    if d.kind == NoLoop:
-      # an entry guard not provably the loop's own trip check: match the
-      # loop anyway, and keep the guard around the result
-      d = detectEntryLoop(n)
-      keepGuard = d.kind != NoLoop
-    if d.kind != NoLoop and (c.allowSub or not containsSub(d.loop)) and
-       matchLoop(c, d, plan):
+    var nb = createTokenBuf(0, c.orig[].pool, c.orig[].tags)
+    if vectorizeLoop(c, c.orig, n, 0, nb):
       let pos = cursorToPosition(c.orig[], n)
-      var nb = emitReplacement(c, plan, d, keepGuard)
       let idx = c.synth.len
       c.synth.add ensureMove(nb)
       c.patchset.addSubst(pos, cursorAt(c.synth[idx], 0))
@@ -2029,25 +2188,52 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
     dest.addDotToken()
     dest.closeTag()
 
-proc runVectorizer*(buf: var TokenBuf; vecSuffix: string; m: var MainModule;
-                    allowSub = true; twoAddress = false; wide = false): bool =
-  ## Vectorize every matching innermost loop of one proc body. Returns true
-  ## when something was vectorized — the caller then appends the intrinsic
-  ## declarations once per module via `addVecIntrinsicDecls`.
-  ##
+type
+  LoopOpts* = object
+    ## What `runLoopOpts` did, and the options it runs under.
+    vecSuffix*: string      ## suffix of the module-level intrinsic decls
+    vecMode*: VecMode       ## `vecOff`: only unswitch
+    unswitch*: bool         ## `false`: neither split nor unswitch
+    vectorized*: bool       ## out: the module needs `addVecIntrinsicDecls`
+
+proc vectorizeInnermost(buf: var TokenBuf; m: var MainModule; o: var LoopOpts;
+                        minted: var int) =
   ## `m` is the typenav context; the caller's current scope must already hold
-  ## the proc's params. The body locals this pass registers point into `buf`,
-  ## so they live in a scope of its own that is closed before `buf` is replaced.
-  var ctx = createContext(addr buf, vecSuffix, addr m, allowSub, twoAddress, wide)
+  ## the proc's params. The body locals this registers point into `buf`, so
+  ## they live in a scope of its own that is closed before `buf` is replaced.
+  var ctx = createContext(addr buf, o.vecSuffix, addr m, allowSub = true,
+                          twoAddress = o.vecMode == vecSse,
+                          wide = o.vecMode == vecAvx2)
+  ctx.split = o.unswitch
+  ctx.minted = minted
+  if o.unswitch: collectAddrTaken(beginRead(buf), ctx.addrTaken)
   m.openScope()
   var n = beginRead(buf)
   tr(ctx, n)
   endRead n
   m.closeScope()
+  minted = ctx.minted
   if not ctx.patchset.isEmpty:
     var newBuf = ctx.patchset.apply()
     buf = ensureMove(newBuf)
-  result = ctx.vectorized
+  o.vectorized = ctx.vectorized
+
+proc runLoopOpts*(buf: var TokenBuf; m: ptr MainModule; o: var LoopOpts): bool =
+  ## Vectorization and unswitching of one proc body, inside out:
+  ##
+  ## 1. Every innermost guarded loop is vectorized, split on an invariant
+  ##    condition first when that is what it takes (`vectorizeLoop`).
+  ## 2. Every other loop is unswitched when the test is worth hoisting on its
+  ##    own (`runUnswitch`). It comes second because the conditions that guard
+  ##    a vector loop are invariant in the loop around it more often than not.
+  ##
+  ## Returns whether the body changed. Vectorizing needs the type context `m`;
+  ## without one only the second step runs.
+  var minted = 0
+  if m != nil and o.vecMode != vecOff:
+    vectorizeInnermost(buf, m[], o, minted)
+  result = o.vectorized
+  if o.unswitch and runUnswitch(buf, minted) > 0: result = true
 
 # ── self-tests ──────────────────────────────────────────────────────────────
 
@@ -2063,7 +2249,71 @@ when isMainModule:
     var m = MainModule(pool: buf.pool, tags: buf.tags,
                        builtinTypes: initTable[string, Cursor](),
                        current: TypeScope(locals: initTable[SymId, Cursor]()))
-    result = runVectorizer(buf, "vec.M", m, wide = wide)
+    var o = LoopOpts(vecSuffix: "vec.M", unswitch: true,
+                     vecMode: if wide: vecAvx2 else: vecNeon)
+    discard runLoopOpts(buf, addr m, o)
+    result = o.vectorized
+
+  proc splitLoop(cond, thenVal, elseVal: string; guard = "(lt i.0 n.0)"): string =
+    ## `if COND: dst[i] = THENVAL else: dst[i] = ELSEVAL` over `dst`, `src`.
+    "(stmts (var :k.0 . (f 64) 2.0) (var :dst.0 . (aptr (f 64)) .) " &
+      "(var :src.0 . (aptr (f 64)) .) (var :i.0 . (i 64) 0) " &
+      "(ite " & guard & " (stmts (loop (stmts " &
+      "(ite " & cond & " (stmts (asgn (pat dst.0 i.0) " & thenVal & ")) " &
+      "(stmts (asgn (pat dst.0 i.0) " & elseVal & "))) " &
+      "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))"
+
+  block split_on_cheap_flag:
+    # A bare flag is not worth unswitching for its own sake, but both copies
+    # vectorize.
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "(add (f 64) (pat src.0 i.0) k.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert "(instr vfmul.vec.M" in got and "(instr vfadd.vec.M" in got, got
+    doAssert got.count("flag.0") == 1, got
+
+  block split_leaves_the_other_copy_scalar:
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "(div (f 64) (pat src.0 i.0) k.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert "(instr vfmul.vec.M" in got and got.count("flag.0") == 1, got
+
+  block no_split_when_nothing_vectorizes:
+    let src = splitLoop("flag.0", "(div (f 64) (pat src.0 i.0) k.0)",
+                        "(div (f 64) k.0 (pat src.0 i.0))")
+    var b = parse(src)
+    doAssert not runSelfTest(b)
+    var orig = parse(src)
+    doAssert toString(b) == toString(orig)
+
+  block foreign_guard_kept:
+    # the entry guard is not the loop's own test: its condition, not the whole
+    # `ite`, wraps the result
+    var b = parse(splitLoop("flag.0", "(mul (f 64) (pat src.0 i.0) k.0)",
+                            "k.0", guard = "(lt 0 n.0)"))
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    let flat = got.splitWhitespace().join(" ")
+    doAssert "(ite (lt 0 n.0)" in flat and "(ite (ite" notin flat, got
+
+  block split_string_sum:
+    # an inlined `s[i]`: the test reads a temp of the loop, and the temp must
+    # not survive in the copies, where the matcher would trip over it
+    var b = parse("(stmts (var :r.0 . (i 64) 0) (var :i.0 . (i 64) 0) " &
+      "(ite (lt i.0 n.0) (stmts (loop (stmts (scope " &
+      "(var :c.0 . (c 8) .) (var :x.0 . (i 64) .) " &
+      "(asgn x.0 (conv (i 64) (bitand (u 64) (dot s.0 bytes.0 0) 255u))) " &
+      "(ite (lt 14 x.0) " &
+      "(stmts (asgn c.0 (pat (dot (deref (dot s.0 more.0 0)) data.0 0) i.0))) " &
+      "(stmts (asgn c.0 (pat (cast (aptr (c 8)) (addr (dot s.0 bytes.0 0))) i.0)))) " &
+      "(asgn r.0 (add (i 64) r.0 (conv (i 64) c.0)))) " &
+      "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))")
+    doAssert runSelfTest(b)
+    let got = toString(b)
+    doAssert got.count("(instr vpadal16.vec.M") == 1, got
+    doAssert got.count("x.0") == 0, got
 
   block simple_axpy:
     # a[i] = a[i] + s * b[i] — the mmIkj inner-loop shape, distilled
@@ -2122,8 +2372,46 @@ when isMainModule:
     doAssert flat.contains("(haddr(at(derefa.0)i.0))"), s
     doAssert flat.contains("(haddr(at(derefb.0)i.0))"), s
 
+  block converted_index:
+    # `a[int(uint8(i))]` is another element than `a[i]` once `i` leaves the
+    # narrow type, so that loop stays scalar; `a[uint(i)]` is the same element.
+    template sumOver(conv: string): string = """
+(stmts
+ (var :s.0 . (f 64) 0.0)
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (asgn s.0 (add (f 64) s.0 (at (deref a.0) """ & conv & """)))
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))"""
+    for narrow in ["(conv (u -1) (conv (u 8) i.0))",
+                   "(conv (i -1) (conv (i 32) i.0))",
+                   "(conv (i 64) (conv (f 64) i.0))",
+                   "(conv (i -1) (conv (u 8) (add (i 64) i.0 1)))"]:
+      var buf = parse(sumOver(narrow))
+      doAssert not runSelfTest(buf), narrow
+    for same in ["i.0", "(conv (u -1) (conv (u 64) i.0))",
+                 "(conv (i -1) (add (i 64) i.0 1))"]:
+      var buf = parse(sumOver(same))
+      doAssert runSelfTest(buf), same
+
+  block unsigned_guard:
+    # `uint(i) < len` also fails for a negative `i`: the vector path, which
+    # compares signed, needs the counter to start at 0 or later.
+    var buf = parse("""
+(stmts
+ (var :s.0 . (f 64) 0.0)
+ (ite (lt i.0 n.0) (stmts (loop
+  (stmts
+   (ite (not (lt (conv (u 64) i.0) len.0)) (stmts (call panic.0)) .)
+   (asgn s.0 (add (f 64) s.0 (pat a.0 i.0)))
+   (asgn i.0 (add (i 64) i.0 1))
+   (continue (lt i.0 n.0))))) .))""")
+    doAssert runSelfTest(buf)
+    let s = toString(buf)
+    doAssert s.replace(" ", "").replace("\n", "").contains("(le0i.0)"), s
+
   block axpy_avx2:
-    # the same axpy on the 256-bit rows (`--cpu:x86v3`): 4 doubles a vector,
+    # the same axpy on the 256-bit rows (`--cpu:amd64 --cpuPreset:x86-64-v3`): 4 doubles a vector,
     # slot 1 at +32, a real fused `vfmlay`, and `vzeroupper` closing the region
     var buf = parse("""
 (stmts

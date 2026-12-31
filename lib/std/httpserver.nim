@@ -14,7 +14,7 @@
 #     var s = try: listenHttp(8080'u16, tags)    # raises when the port is in use
 #             except ErrorCode: quit "cannot listen on 8080"
 #     while true:
-#       submit(delay(handle(s.accept())), -1)
+#       spawn handle(s.accept())
 #
 # ## What this layer is for
 #
@@ -229,7 +229,7 @@ proc accept*(s: var HttpServer): HttpConnection {.passive.} =
   ##   while true:
   ##     let c = s.accept()
   ##     if c.isClosed: break
-  ##     submit(delay(handle(c)), -1)
+  ##     spawn handle(c)
   ##
   ## Not `.raises`, and not because failing is impossible: a `.raises` proc
   ## cannot currently return a move-only object, and this one owns a
@@ -350,7 +350,7 @@ proc drainBody(c: var HttpConnection): bool {.passive.} =
     else:
       while c.bodyLeft > 0:
         let want = if c.bodyLeft < buf.len: c.bodyLeft else: buf.len
-        let n = c.conn.readBody(toOpenArray(buf, 0, want - 1),
+        let n = c.conn.readBody(toMutOpenArray(buf, 0, want - 1),
                                 afterMs(c.requestMs))
         if n <= 0: return false
         c.bodyLeft -= n
@@ -541,7 +541,7 @@ proc readBody*(c: var HttpConnection; dest: var openArray[char]): int {.
     result = c.conn.readChunked(dest)
   elif c.bodyLeft > 0:
     let want = if c.bodyLeft < dest.len: c.bodyLeft else: dest.len
-    result = c.conn.readBody(toOpenArray(dest, 0, want - 1))
+    result = c.conn.readBody(toMutOpenArray(dest, 0, want - 1))
     # The peer stopped before `Content-Length`: a truncated body, as
     # `readChunked` reports one, and not its end.
     if result == 0 and want > 0: raise EndOfStreamError
@@ -560,7 +560,7 @@ proc readBody*(c: var HttpConnection; limit = 1024 * 1024): string {.
     let n = readBody(c, buf)
     if n == 0: break
     if result.len + n > limit: raise ContentTooLong
-    for i in 0..<n: result.add buf[i]
+    result.add toOpenArray(buf, 0, n - 1)
 
 proc readContent*(c: var HttpConnection; limit = 1024 * 1024): string {.
     passive, raises.} =

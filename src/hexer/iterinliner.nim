@@ -2,9 +2,9 @@ import std / [assertions, tables, hashes, sets, syncio]
 include ".." / lib / nifprelude
 include ".." / lib / compat2
 import hexer_context, passes
-import ".." / nimony / [nimony_model, programs, decls, typenav]
+import ".." / nimony / [nimony_model, programs, decls, typenav, builtintypes]
 import ".." / finalir / finalir_model
-import duplifier
+import duplifier, lifter, closuretypes
 
 
 proc createDecl(e: var EContext; dest: var TokenBuf; destSym: SymId;
@@ -257,10 +257,20 @@ proc replaceSymbol(e: var EContext; dest: var TokenBuf; c: var Cursor;
   else:
     takeTree(dest, c)
 
+proc emitCancelCheck(e: var EContext; dest: var TokenBuf; info: NifLineInfo) =
+  ## A loop that is left early, and an iterator value that goes away, resume
+  ## their iterator once more (`=destroy(Join)`): it returns, and that
+  ## destroys what the iterator still holds.
+  var ret = createTokenBuf(2)
+  ret.copyIntoKind RetS, info:
+    ret.addDotToken()
+  emitIterCheck dest, "`iterCheck." & $getTmpId(e), "iterCancelled", ret, info
+
 proc rewriteYieldsAndCopy(e: var EContext; dest: var TokenBuf;
-                           c: var Cursor; resultSym: SymId) =
+                           c: var Cursor; resultSym: SymId; takeArgs: TokenBuf) =
   ## Walk one subtree from `c` into `dest`, rewriting each `(yld v)` (where v
-  ## is not the dot-token) into the sequence `(asgn resultSym v); (yld .)`.
+  ## is not the dot-token) into the sequence `(asgn resultSym v); (yld .)`,
+  ## followed by the checks a resumed iterator starts with.
   ## Nested proc/iter/template/macro/type decls are passed through verbatim
   ## (they have their own yield contexts, if any).
   case c.kind
@@ -282,18 +292,64 @@ proc rewriteYieldsAndCopy(e: var EContext; dest: var TokenBuf;
           dest.addParLe(headTag, info)
           dest.addDotToken()
         dest.addParRi(c.endInfo) # close original yld
+      emitCancelCheck e, dest, info
+      if takeArgs.len > 0:
+        emitIterCheck dest, "`iterCheck." & $getTmpId(e), "iterRestarted", takeArgs, info
     elif sk in {ProcS, FuncS, IteratorS, ConverterS, MethodS, MacroS,
                 TemplateS, TypeS}:
       dest.takeTree c
     else:
       takeInto dest, c:
         while c.hasMore:
-          rewriteYieldsAndCopy(e, dest, c, resultSym)
+          rewriteYieldsAndCopy(e, dest, c, resultSym, takeArgs)
   else:
     dest.takeTree c
 
+proc ownIterParams(e: var EContext; dest: var TokenBuf; params: var Cursor;
+                   locals, takeArgs: var TokenBuf) =
+  ## A `.closure` iterator value outlives the call that passed its arguments. So
+  ## its body owns a by-value argument that has a destructor, as a local under
+  ## the parameter's name: `locals` declares it, `takeArgs` copies (or, for
+  ## `sink`, moves) the argument into it.
+  dest.takeInto params:
+    while params.hasMore:
+      dest.takeInto params:
+        let name = params
+        inc params
+        var typ = params
+        skip typ # exported
+        skip typ # pragmas
+        let isSink = typ.typeKind == SinkT
+        let valueType = if isSink: typ.childCursor else: typ
+        let info = name.info
+        var arg = name.symId
+        if typ.typeKind notin {MutT, OutT, LentT}:
+          var lowered = loweredClosureType(valueType)
+          if hasDestroyHook(e.liftingCtx[], beginRead(lowered)):
+            arg = pool.symId("`iterArg." & $getTmpId(e))
+            locals.copyIntoKind VarS, info:
+              locals.addSymDef name.symId, info
+              locals.addDotToken() # exported
+              locals.addDotToken() # pragmas
+              locals.copyTree valueType
+              locals.addDotToken() # no value yet
+            if isSink:
+              takeArgs.copyIntoKind SinkhX, info:
+                takeArgs.copyIntoKind HaddrX, info:
+                  takeArgs.addSymUse name.symId, info
+                takeArgs.addSymUse arg, info
+              takeArgs.copyIntoKind WasmovedX, info:
+                takeArgs.copyIntoKind HaddrX, info:
+                  takeArgs.addSymUse arg, info
+            else:
+              takeArgs.copyIntoKind AsgnS, info:
+                takeArgs.addSymUse name.symId, info
+                takeArgs.addSymUse arg, info
+        dest.addSymDef arg, info
+        while params.hasMore: dest.takeTree params
+
 proc rewriteClosureIter(e: var EContext; dest: var TokenBuf;
-                        c: var Cursor; retType: Cursor) =
+                        c: var Cursor; retType: Cursor; isClosure: bool) =
   ## Inject `(result :synth . . T .)` at the head of a `.closure` iterator's
   ## body and rewrite every `(yld v)` to `(asgn synth v); (yld .)`. With this,
   ## destroyer sees a typed asgn to a `result` local and injects the proper
@@ -305,8 +361,13 @@ proc rewriteClosureIter(e: var EContext; dest: var TokenBuf;
   dest.addParLe(c.cursorTagId, c.info) # IteratorS tag
   let iterStart = c
   c = sub(c)
-  for _ in 0..<BodyPos:
-    dest.takeTree c
+  var locals = createTokenBuf(0)
+  var takeArgs = createTokenBuf(0)
+  for i in 0..<BodyPos:
+    if i == ParamsPos and isClosure and c.isTagLit:
+      ownIterParams e, dest, c, locals, takeArgs
+    else:
+      dest.takeTree c
 
   # Now at body. Either DotToken (forward decl) or a (stmts ...).
   if c.isDotToken:
@@ -330,6 +391,11 @@ proc rewriteClosureIter(e: var EContext; dest: var TokenBuf;
       dest.addDotToken() # pragmas
       dest.copyTree retType
       dest.addDotToken() # value
+    dest.add locals
+    dest.add takeArgs
+    if isClosure:
+      # `attach`: a call of an iterator value that has finished
+      emitCancelCheck e, dest, info
 
     # Inline the body's own for-loops first: `transformStmt`'s IteratorS case
     # routes a `.closure`/`.passive` iter decl straight here, so nothing else
@@ -345,7 +411,7 @@ proc rewriteClosureIter(e: var EContext; dest: var TokenBuf;
 
     var body = beginRead(bodyBuf)
     while body.hasMore:
-      rewriteYieldsAndCopy(e, dest, body, synthResultSym)
+      rewriteYieldsAndCopy(e, dest, body, synthResultSym, takeArgs)
 
     dest.addParRi(c.endInfo) # close body stmts
   dest.addParRi(c.endInfo) # close iter decl
@@ -804,7 +870,7 @@ proc transformStmt(e: var EContext; dest: var TokenBuf; c: var Cursor) =
         # `result` to `*env.result.0`. Generic closure-iter templates pass
         # through unchanged — only concrete instances need this rewrite.
         # `.passive` iters share the same lowering as `.closure` iters here.
-        rewriteClosureIter(e, dest, c, routine.retType)
+        rewriteClosureIter(e, dest, c, routine.retType, hasPragma(routine.pragmas, ClosureP))
       elif isClosureIter:
         # Generic template: pass through verbatim; cps.nim also leaves it
         # alone so the dangling generic decl never references a coro frame

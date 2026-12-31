@@ -134,9 +134,9 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
       deps.buildTree TagId(DependencyIdx), NoLineInfo:
         for f in c.fileDeps:
           deps.addStrLit f
-    if c.queriedIsMain:
+    if QueriedIsMain in c.flags:
       # `(ismainmodule (true))` / `(ismainmodule (false))`: the role this
-      # sem output was produced for, see `SemContext.queriedIsMain`.
+      # sem output was produced for, see `QueriedIsMain`.
       deps.buildTree IsmainmoduleX, NoLineInfo:
         deps.buildTree (if IsMain in c.moduleFlags: TrueX else: FalseX), NoLineInfo:
           discard
@@ -147,9 +147,9 @@ proc writeNewDepsFile(c: var SemContext; outfile: string) =
   let depsFile = changeModuleExt(outfile, ".s.deps.nif")
   onRaiseQuit writeFile(deps, depsFile)
 
-proc copyWithoutMatchedForwardDecls(c: SemContext; dest: var TokenBuf; n: var Cursor) =
+proc copyWithoutMatchedForwardDecls(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
   if n.isTagLit and n.symKind in RoutineKinds and childCursor(n).isSymbolDef and
-      childCursor(n).symId in c.matchedForwardDecls and
+      isImplementedForwardDecl(c, childCursor(n).symId) and
       asRoutine(n, SkipInclBody).body.isDotToken:
     skip n
   elif n.isTagLit:
@@ -162,10 +162,9 @@ proc copyWithoutMatchedForwardDecls(c: SemContext; dest: var TokenBuf; n: var Cu
     dest.takeTree n
 
 proc pruneMatchedForwardDecls(c: var SemContext; dest: var TokenBuf) =
-  ## Remove the bodyless declaration of every symbol in
-  ## `c.matchedForwardDecls` before the module is lowered: its implementation
-  ## declares the same symbol, and a later pass must see one declaration.
-  if c.matchedForwardDecls.len == 0: return
+  ## Remove every implemented forward declaration before the module is lowered:
+  ## its implementation declares the same symbol, and a later pass must see one declaration.
+  if c.forwardDecls.len == 0: return
   var res = createTokenBuf(dest.len)
   var n = beginRead(dest)
   copyWithoutMatchedForwardDecls(c, res, n)
@@ -203,7 +202,7 @@ proc initProcSections(c: var SemContext; sections: var IndexSections) =
       if not forwards and not seen.containsOrIncl(suffix):
         sections.initCalls.add suffix
   sections.initInfo =
-    if cyclic.len > 0 or c.hasStartupCode or valuelessGlobalIsStartupCode(c):
+    if cyclic.len > 0 or HasStartupCode in c.flags or valuelessGlobalIsStartupCode(c):
       InitOwnProc
     else:
       InitForwards
@@ -421,12 +420,23 @@ proc requestMethods(c: var SemContext; dest: var TokenBuf; s: SymId; decl: Curso
     # Instantiate the method for this type instance
     let instantiatedSym = instantiateMethodForType(c, dest, baseMethod.fn, s)
     if instantiatedSym != SymId(0):
-      # Use the instantiated symbol, not the base symbol
-      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: baseMethod.signature)
+      # Use the instantiated symbol, not the base symbol. It is only requested
+      # here, not checked: `keyInstanceMethods` adds the signature.
+      instanceMethods.add MethodIndexEntry(fn: instantiatedSym, signature: StrId(0))
 
   # Store the ClassEntry for this instance
   if instanceMethods.len > 0:
     c.classes[s] = ClassEntry(methods: instanceMethods)
+
+proc keyInstanceMethods(c: var SemContext) =
+  ## The signature of an instance's method is that of the checked instance, as
+  ## the generic method's names type variables, which no override's does.
+  for s in c.typeInstDecls:
+    if c.classes.hasKey(s):
+      for m in mitems(c.classes.getOrQuit(s).methods):
+        if m.signature == StrId(0):
+          let decl = getProcDecl(m.fn)
+          m.signature = pool.strings.getOrIncl(methodKey(pool.symBasename(m.fn), decl.params))
 
 proc addSelfModuleSym(c: var SemContext; path: string) =
   let name = moduleNameFromPath(path)
@@ -568,9 +578,9 @@ proc checkForwardDeclsImplemented(c: var SemContext; dest: var TokenBuf) =
   ## Matching is by tokens (see `writtenSignature`), so a forward decl that
   ## spells a type differently from its implementation ends up here too.
   var missing: seq[(SymId, NifLineInfo)] = @[]
-  for fwd in c.forwardDecls:
-    if fwd.sym notin c.matchedForwardDecls:
-      missing.add (fwd.sym, fwd.info)
+  for sym, fwd in mpairs(c.forwardDecls):
+    if not fwd.implemented:
+      missing.add (sym, fwd.info)
   for (sym, info) in missing:
     c.buildErr dest, info, "forward declaration of '" & pool.symBasename(sym) &
       "' has no implementation; an implementation matches only if it spells " &
@@ -644,6 +654,8 @@ proc semcheckPostProcess(c: var SemContext; dest: var TokenBuf) =
   # the next round check them as written code (nim-lang/nimony#3105).
   if not c.hasPendingPlugins:
     instantiateRequests c, dest
+    keyInstanceMethods c
+    checkOverrideEffects c, dest
     checkForwardDeclsImplemented c, dest
     checkDestroysHaveWasMoved c, dest
   dest.addParRi()
@@ -725,7 +737,9 @@ proc resolveCyclicImports(c: var SemContext) =
       # importer's scope, where it shadows the system one and makes each plain
       # `seq[T]` ambiguous. The base declaration is what the importer needs;
       # it instantiates from that itself.
-      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId):
+      # Nor are its module symbols, the ones for itself and for its imports.
+      if modSuffix == targetSuffix and not pool.symIsInstantiation(symId) and
+          tryLoadSym(symId).decl.symKind != ModuleY:
         let nameId = pool.symNameId(symId)
         c.importTab.mgetOrPut(nameId, @[]).addIfAbsent(moduleSym)
         module.iface.mgetOrPut(nameId, @[]).addIfAbsent(symId)
@@ -741,7 +755,7 @@ proc initSemContext(suffix: string; config: ProgramContext; moduleFlags: set[Mod
     routine: SemRoutine(kind: NoSym),
     commandLineArgs: commandLineArgs,
     hostCommandLineArgs: hostCommandLineArgs,
-    canSelfExec: canSelfExec,
+    flags: (if canSelfExec: {CanSelfExec} else: {}),
     pendingSumtypes: initTokenBuf(),
     declSumtypes: initTokenBuf(),
     pendingObjInits: initTokenBuf(),

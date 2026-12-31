@@ -102,7 +102,7 @@ proc next*(p: var OptParser) =
       else:
         p.val = substr(p.current, last, p.current.len-1)
 
-    elif p.current.len >= 1 and p.current[0] == '-':
+    elif p.current.len >= 2 and p.current[0] == '-':
       p.pos = 1
       p.inShortState = true
       next p

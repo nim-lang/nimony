@@ -54,12 +54,14 @@ proc serialize*(typ: LLType; result: var string) =
     if typ.name.len > 0:
       result.add "%" & typ.name
     else:
+      if typ.structPacked: result.add "<"
       result.add "{ "
       for i in 0 ..< typ.structFields.len:
         let f = typ.structFields[i]
         if i > 0: result.add ", "
         serialize(f.typ, result)
       result.add " }"
+      if typ.structPacked: result.add ">"
   of llUnion: serialize(typ.repType, result)
   of llFunc: result.add "ptr"
 
@@ -180,6 +182,7 @@ proc serialize*(i: LLInstr; result: var string) =
     resultPrefix(i, result)
     result.add "load"
     if i.loadAtomic: result.add " atomic"
+    if i.loadVolatile: result.add " volatile"
     result.add " "
     serialize(i.result.typ, result)
     result.add ", ptr "
@@ -190,6 +193,7 @@ proc serialize*(i: LLInstr; result: var string) =
   of llStore:
     result.add "store"
     if i.storeAtomic: result.add " atomic"
+    if i.storeVolatile: result.add " volatile"
     result.add " "
     operand(i.storeValue, result)
     result.add ", ptr "

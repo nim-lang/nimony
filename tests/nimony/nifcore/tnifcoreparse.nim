@@ -43,7 +43,9 @@ proc main =
       # ever sees it
       "(stmts self.4. :selfdef.5.)",
       # escapes inside the name, and an operator definition with none at all
-      "(stmts \\5B\\5D=.0.mymod :\\5B\\5D=)"]:
+      "(stmts \\5B\\5D=.0.mymod :\\5B\\5D=)",
+      # a space in a name, also as its first character
+      "(stmts \\20x.0.mymod \\20.x struct\\20x.0 :\\20y.1.mymod \\20z a\\20b)"]:
     var b1 = parseFromBuffer(s, "t")
     assert roundTrips(b1)
 

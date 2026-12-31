@@ -142,12 +142,14 @@ type
     of llLoad:
       loadPtr*: LLValue
       loadAtomic*: bool
+      loadVolatile*: bool
       loadOrdering*: LLAtomicOrdering
       loadAlign*: int
     of llStore:
       storeValue*: LLValue
       storePtr*: LLValue
       storeAtomic*: bool
+      storeVolatile*: bool
       storeOrdering*: LLAtomicOrdering
       storeAlign*: int
     of llGep:

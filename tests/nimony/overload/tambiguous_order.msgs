@@ -1,0 +1,12 @@
+tests/nimony/overload/tambiguous_order.nim(17, 2) Error: ambiguous call: 'f'
+proc (x: T, y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(8, 1))
+proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(9, 1))
+proc (x: Box[T], y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(10, 1))
+tests/nimony/overload/tambiguous_order.nim(18, 2) Error: ambiguous call: 'g'
+proc (x: Box[T], y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(12, 1))
+proc (x: T, y: int64, z: U) (declared in tests/nimony/overload/tambiguous_order.nim(13, 1))
+proc (x: T, y: U, z: int64) (declared in tests/nimony/overload/tambiguous_order.nim(14, 1))
+tests/nimony/overload/tambiguous_order.nim(32, 2) Error: ambiguous call: 'k'
+proc (x: Tri[int64,int64,A], y: Tri[B,C,int64], z: Tri[int64,D,E]) (declared in tests/nimony/overload/tambiguous_order.nim(27, 1))
+proc (x: Tri[int64,A,B], y: Tri[int64,int64,C], z: Tri[D,E,int64]) (declared in tests/nimony/overload/tambiguous_order.nim(28, 1))
+proc (x: Tri[A,B,int64], y: Tri[int64,C,D], z: Tri[int64,int64,E]) (declared in tests/nimony/overload/tambiguous_order.nim(29, 1))

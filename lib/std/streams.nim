@@ -53,10 +53,20 @@ type
 
     readDataImpl*: nil proc (s: Stream; buffer: pointer; bufLen: int): int
       {.nimcall, raises, tags: [ReadIOEffect].}
+      ## Reads up to `bufLen` bytes from `s` into `buffer`. `buffer` may be
+      ## uninitialized and is not guaranteed to have a trailing NUL;
+      ## implementations must write at most `bufLen` bytes and return the
+      ## number of bytes written (`0 .. bufLen`).
     peekDataImpl*: nil proc (s: Stream; buffer: pointer; bufLen: int): int
       {.nimcall, raises, tags: [ReadIOEffect].}
+      ## Peeks up to `bufLen` bytes from `s` into `buffer` without advancing
+      ## the stream position. Follows the same buffer contract as `readDataImpl`.
     writeDataImpl*: nil proc (s: Stream; buffer: pointer; bufLen: int)
       {.nimcall, raises, tags: [WriteIOEffect].}
+      ## Writes `bufLen` bytes from `buffer` to `s`. `buffer` is borrowed for
+      ## the duration of the call: implementations must not modify or retain
+      ## it, may only access the first `bufLen` bytes, and must not assume a
+      ## trailing NUL.
 
     flushImpl*: nil proc (s: Stream) {.nimcall, raises, tags: [WriteIOEffect].}
 
@@ -84,6 +94,7 @@ proc getPosition*(s: Stream): int {.raises.} =
 
 proc readData*(s: Stream; buffer: pointer; bufLen: int): int {.raises.} =
   ## Low level proc that reads data into an untyped `buffer` of `bufLen` size.
+  ## `buffer` may be uninitialized and no trailing NUL is guaranteed.
   result = s.readDataImpl(s, buffer, bufLen)
 
 proc readDataStr*(s: Stream; buffer: var string;
@@ -100,7 +111,7 @@ proc readDataStr*(s: Stream; buffer: var string;
       let p = beginStore(buffer, slice.b + 1, slice.a)
       if p == nil: raise OutOfMemError
       result = s.readDataImpl(s, p, length)
-      endStore(buffer)
+      endStore(buffer, slice.a)
 
 proc readAll*(s: Stream): string {.raises.} =
   ## Reads all available data.
@@ -115,18 +126,23 @@ proc readAll*(s: Stream): string {.raises.} =
     let dest = beginStore(result, prevLen + readBytes, prevLen)
     if dest == nil: raise OutOfMemError
     copyMem(dest, addr buffer[0], readBytes)
-    endStore(result)
+    endStore(result, prevLen)
     if readBytes < bufferSize:
       break
 
 proc peekData*(s: Stream; buffer: pointer; bufLen: int): int {.raises.} =
   ## Low level proc that reads data into an untyped `buffer` of `bufLen` size
   ## without moving stream position.
+  ## `buffer` may be uninitialized and no trailing NUL is guaranteed.
   result = s.peekDataImpl(s, buffer, bufLen)
 
 proc writeData*(s: Stream; buffer: pointer; bufLen: int) {.raises.} =
   ## Low level proc that writes an untyped `buffer` of `bufLen` size
   ## to the stream `s`.
+  ##
+  ## `buffer` is borrowed for the duration of the call: implementations
+  ## must not modify or retain it, only the first `bufLen` bytes may be
+  ## accessed, and no trailing NUL is guaranteed.
   s.writeDataImpl(s, buffer, bufLen)
 
 proc write*[T](s: Stream; x: T) {.raises.} =
@@ -138,8 +154,10 @@ proc write*(s: Stream; x: string) {.raises.} =
   ## Writes the string `x` to the stream `s`. No length field or
   ## terminating zero is written.
   if x.len > 0:
+    # Keep a snapshot alive across the call in case writing to `s`
+    # reallocates `x`'s storage (e.g. `s.write(s.data)`).
     var y = x
-    writeData(s, toCString(y), x.len)
+    writeData(s, readRawData(y), y.len)
 
 proc writeLine*(s: Stream; x: string) {.raises.} =
   ## Writes a string followed by a newline to the stream `s`.
@@ -282,33 +300,55 @@ proc peekFloat64*(s: Stream): float64 {.raises.} =
   result = 0.0'f64
   peek(s, result)
 
-proc readStrPrivate(s: Stream; length: int; str: var string) {.raises.} =
-  if length > str.len: setLen(str, length)
-  let L = readData(s, toCString(str), length)
-  if L != str.len: setLen(str, L)
-
 proc readStr*(s: Stream; length: int; str: var string) {.raises.} =
   ## Reads a string of length `length` from the stream `s`.
-  readStrPrivate(s, length, str)
+  if length <= 0:
+    setLen(str, 0)
+    return
+  let p = beginStore(str, length)
+  if p == nil: raise OutOfMemError
+  var L = 0
+  try:
+    L = readData(s, p, length)
+  finally:
+    if L < 0: L = 0
+    elif L > length: L = length
+    if L != length:
+      setLen(str, L)
+    else:
+      endStore(str)
 
 proc readStr*(s: Stream; length: int): string {.raises.} =
   ## Reads a string of length `length` from the stream `s`.
-  result = newString(length)
-  readStrPrivate(s, length, result)
-
-proc peekStrPrivate(s: Stream; length: int; str: var string) {.raises.} =
-  if length > str.len: setLen(str, length)
-  let L = peekData(s, toCString(str), length)
-  if L != str.len: setLen(str, L)
+  if length <= 0:
+    return ""
+  result = newStringOfCap(length)
+  readStr(s, length, result)
 
 proc peekStr*(s: Stream; length: int; str: var string) {.raises.} =
   ## Peeks a string of length `length` from the stream `s`.
-  peekStrPrivate(s, length, str)
+  if length <= 0:
+    setLen(str, 0)
+    return
+  let p = beginStore(str, length)
+  if p == nil: raise OutOfMemError
+  var L = 0
+  try:
+    L = peekData(s, p, length)
+  finally:
+    if L < 0: L = 0
+    elif L > length: L = length
+    if L != length:
+      setLen(str, L)
+    else:
+      endStore(str)
 
 proc peekStr*(s: Stream; length: int): string {.raises.} =
   ## Peeks a string of length `length` from the stream `s`.
-  result = newString(length)
-  peekStrPrivate(s, length, result)
+  if length <= 0:
+    return ""
+  result = newStringOfCap(length)
+  peekStr(s, length, result)
 
 proc readLine*(s: Stream; line: var string): bool {.raises.} =
   ## Reads a line of text from the stream `s` into `line`. A line of text may
@@ -417,7 +457,7 @@ proc ssReadDataStr(s: Stream; buffer: var string;
     let dest = beginStore(buffer, slice.b + 1, slice.a)
     if dest == nil: raise OutOfMemError
     copyMem(dest, readRawData(ss.data, ss.pos), result)
-    endStore(buffer)
+    endStore(buffer, slice.a)
     inc ss.pos, result
   else:
     result = 0
@@ -454,7 +494,7 @@ proc ssWriteData(s: Stream; buffer: pointer;
   let dest = beginStore(ss.data, ss.pos + bufLen, ss.pos)
   if dest == nil: raise OutOfMemError
   copyMem(dest, buffer, bufLen)
-  endStore(ss.data)
+  endStore(ss.data, ss.pos)
   inc ss.pos, bufLen
 
 proc ssClose(s: Stream) {.nimcall, raises,
@@ -510,7 +550,6 @@ proc fsReadData(s: Stream; buffer: pointer;
                 bufLen: int): int {.nimcall, raises,
                                     tags: [ReadIOEffect].} =
   result = readBuffer(FileStream(s).f, buffer, bufLen)
-  if result < bufLen and failed(FileStream(s).f): raise IOError
 
 proc fsReadDataStr(s: Stream; buffer: var string;
                    slice: Slice[int]): int {.nimcall, raises,
@@ -521,17 +560,19 @@ proc fsReadDataStr(s: Stream; buffer: var string;
   else:
     let p = beginStore(buffer, slice.b + 1, slice.a)
     if p == nil: raise OutOfMemError
-    result = readBuffer(FileStream(s).f, p, length)
-    endStore(buffer)
-    if result < length and failed(FileStream(s).f): raise IOError
+    try:
+      result = readBuffer(FileStream(s).f, p, length)
+    finally:
+      endStore(buffer, slice.a)
 
 proc fsPeekData(s: Stream; buffer: pointer;
                 bufLen: int): int {.nimcall, raises,
                                     tags: [ReadIOEffect].} =
   let pos = fsGetPosition(s)
-  result = readBuffer(FileStream(s).f, buffer, bufLen)
-  fsSetPosition(s, pos)
-  if result < bufLen and failed(FileStream(s).f): raise IOError
+  try:
+    result = readBuffer(FileStream(s).f, buffer, bufLen)
+  finally:
+    fsSetPosition(s, pos)
 
 proc fsWriteData(s: Stream; buffer: pointer;
                  bufLen: int) {.nimcall, raises,

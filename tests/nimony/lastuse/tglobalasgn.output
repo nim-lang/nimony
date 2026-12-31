@@ -1,0 +1,9 @@
+a string that lives on the heap 1!
+a string that lives on the heap 1!?
+a string that lives on the heap 1!?!.
+an object field on the heap 1!
+an object field on the heap 1!?
+an object field on the heap 1!?!
+a threadvar that lives on the heap 1!
+a threadvar that lives on the heap 1!!
+a threadvar that lives on the heap 1!!!

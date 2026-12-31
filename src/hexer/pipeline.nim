@@ -44,7 +44,11 @@ proc publishHooks*(n: var Cursor) =
   else:
     inc n
 
-proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): TokenBuf =
+proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int;
+                checkOnly = false): TokenBuf =
+  ## `checkOnly` stops after the vtables pass, the last one that reports an error
+  ## to the user (the duplifier's `.error` hooks, `cps`'s `delay()` misuse, the vtables'
+  ## missing methods); the result is then not a module.
   # The input is already the Final IR (`doc/final_ir.md`): nimsem lowers a
   # module before publishing it. Every pass here reads and writes that form.
   var input = createTokenBuf(300)
@@ -61,8 +65,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
 
   # Pass 3: Lambda Lifting
   pass.prepareForNext("lambdalift")
-  var raisesLowered = initHashSet[SymId]()
-  elimLambdas(pass, raisesLowered)
+  elimLambdas(pass)
 
   # Pass 5: Exception Handling — all of it. A raising call becomes a temp plus
   # a check, and the success tuple lands in the same pass: signatures, the
@@ -81,7 +84,7 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
   # needs to signal an error emits the finished form (the duplifier's
   # out-of-memory check, via `builtintypes.addRaisedCode`).
   pass.prepareForNext("eraiser")
-  injectRaisingCalls(pass, c.bits div 8, raisesLowered)
+  injectRaisingCalls(pass, c.bits div 8)
 
   # Pass 6: Inject Duplication Points. Like the eraiser it emits its owning
   # temps as statements (`bindToTemp` → `c.hoisted`), which is what removed the
@@ -135,6 +138,9 @@ proc transform*(c: var EContext; n: Cursor; moduleSuffix: string; bits: int): To
   var needsXelimAgain = false
   pass.prepareForNext("vtables")
   transformVTables(pass, needsXelimAgain)
+  if checkOnly:
+    pass.finishPass()
+    return ensureMove(pass.dest)
 
   # Pass 10: Inject Const Param Dereferences
   pass.prepareForNext("constparams")

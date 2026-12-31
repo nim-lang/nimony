@@ -4,6 +4,7 @@
 
 import paths
 from private/osappdirs import nil
+from std/os import nil
 
 
 proc getHomeDir*(): Path {.tags: [ReadEnvEffect, ReadIOEffect].} =
@@ -92,3 +93,7 @@ proc getTempDir*(): Path {.tags: [ReadEnvEffect, ReadIOEffect].} =
   ## * `getHomeDir proc`_
   ## * `getConfigDir proc`_
   result = path(osappdirs.getTempDir())
+
+proc getAppDir*(): Path {.tags: [ReadIOEffect].} =
+  ## Returns the directory of the application's executable.
+  result = path(os.getAppDir())

@@ -20,7 +20,7 @@ import std / [assertions, tables, sets]
 import nifcore, nifcdecl
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
-                    mirrors, exprpred, typenav, regbind]
+                    mirrors, temps, exprpred, typenav, regbind]
 import "../../nifasm/image/tracetable"
 import machine as machine_x64
 import emit
@@ -865,11 +865,32 @@ proc emitInoutInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
         lengError argCurs[1], "unsupported source operand for `" &
                   IntrinsicNames[op] & "`", lengInfo(c)
 
+proc emIndexReg(g: var CodeGen; idx: Cursor) =
+  ## The register index `idx` of an `(at …)`/`(pat …)`. A spilled index that was
+  ## reloaded into the destination of the access (`reloadMemBase`) sits in a register
+  ## that is already named for the value to come, possibly a pointer. So it is read
+  ## through a cast, like the base.
+  let pos = cursorToPosition(g.buf[], idx)
+  let r = g.plan.planned(pos).r
+  if pos in g.lvalStrideBorrowed:
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  else: g.emReg r
+
 proc emLvalAddr*(g: var CodeGen; c: Cursor) =
   ## Emit the nifasm address sub-tree for lvalue `c` (the operand of a `(mem …)` /
   ## `(lea …)`), reading any embedded value register from its pre-allocated `locs`.
   ## v1 slice: a stack-var base (`(rsp) name`), a `dot` field over such a base or a
   ## `deref`, and a pointer `deref` (`(cast (ptr pointee) ptrReg)`).
+  if c.kind == TagLit and g.lvalGlobBase.hasKey(cursorToPosition(g.buf[], c)):
+    var ty = g.getType(c)                               # see `foldLvalAddr`
+    g.ab.tree CastX:
+      g.ab.ptrType:
+        if ty.kind == Symbol: g.ab.sym ty.symId
+        else: g.genTypeBody(ty)
+      g.emReg g.lvalGlobBase.getOrQuit(cursorToPosition(g.buf[], c))
+    return
   case c.kind
   of Symbol:
     let nm = c.symId
@@ -932,7 +953,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(atPos):
             g.emReg g.lvalStride.getOrQuit(atPos)       # 3-operand form: non-SIB stride scratch
@@ -965,7 +986,7 @@ proc emLvalAddr*(g: var CodeGen; c: Cursor) =
           of IntLit: g.ab.intLit intVal(cc)
           of UIntLit: g.ab.intLit cast[int64](uintVal(cc))
           else:                                         # register index (pre-loaded by premat)
-            g.emReg g.plan.planned(cursorToPosition(g.buf[], cc)).r
+            g.emIndexReg cc
           skip cc
           if g.lvalStride.hasKey(patPos):
             g.emReg g.lvalStride.getOrQuit(patPos)      # 3-operand form: non-SIB stride scratch
@@ -1039,7 +1060,7 @@ proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
     g.lvalStride[atPos] = hint
     g.lvalStrideBorrowed.incl atPos
     return
-  let s = g.pickStagingScratch()
+  let s = g.pickStagingScratch(avoid = hint)             # `hint` holds part of the address
   if s == NoReg:
     raiseAssert "arkham x64: no staging register for an (at) stride scratch in proc " &
                 g.curProcName & " (asBase=" & $asBase & ", hint=" & $hint & ")" &
@@ -1053,13 +1074,12 @@ proc unbindLvalTemps*(g: var CodeGen; c: Cursor) =
   ## stack-homed pointer reloaded for a `deref`/`pat`), AFTER the consuming
   ## (mem …)/(lea …) instruction. A reg-homed base sits in its own home (not a temp)
   ## ⇒ no-op. The load/store RESULT temp is separate (the consumer unbinds it).
-  if c.kind == Symbol:
-    let pos = cursorToPosition(g.buf[], c)
-    if g.lvalGlobBase.hasKey(pos):                    # transient global-base staging reg
-      let s = g.lvalGlobBase.getOrQuit(pos)
-      g.unbindTemp(s)
-      g.plan.unseal s
-      g.lvalGlobBase.del pos
+  let pos = cursorToPosition(g.buf[], c)
+  if g.lvalGlobBase.hasKey(pos):                      # an address in one staging reg
+    let s = g.lvalGlobBase.getOrQuit(pos)
+    if pos in g.lvalStrideBorrowed: g.lvalStrideBorrowed.excl pos  # see `takeLvalReg`
+    else: g.giveBack s
+    g.lvalGlobBase.del pos
     return
   if c.kind == TagLit:
     case c.exprKind
@@ -1126,6 +1146,92 @@ proc emByteAt*(g: var CodeGen; e: AggrEnd; off: int) =
   if e.slot != NoSymId: g.emByteAtSlot(e.slot, off)
   else: g.emByteAtImm(e.reg, off)
 
+proc copyAggrLoop(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg): bool =
+  ## `copyAggr` for a big `size`: a loop, so that the code does not grow with the
+  ## object. Two registers are enough whatever the ends are, the cursor `d` into the
+  ## destination and `tmp`: between a store and the next load `tmp` is dead, so it
+  ## also carries the source address, and the loop bound where the target cannot
+  ## compare with memory. What else is live sits in frame slots:
+  ##
+  ##   delta = &src - d;  last = d + bulk
+  ##   loop: tmp = delta; tmp += d; tmp = [tmp]; [d] = tmp;  d += word;  until d == last
+  ##
+  ## `delta` is the fallback: a source that is in a register already, or for which one
+  ## is free, is advanced along with `d` instead. A register end may be a live local
+  ## or the hidden result pointer, so it gets its value back. False, with nothing emitted, if `dst` is a slot and there is
+  ## no register for `d`: the caller then copies word by word.
+  ##
+  ## An end may be bound as a typed pointer, on which nifasm has no arithmetic: `lea`
+  ## advances it and a cast reads it as the integer it is.
+  const Unroll = 8
+  template asInt(r: Reg) =
+    g.ab.tree CastX:
+      g.ab.intType(64)
+      g.emReg r
+  template advance(r: Reg; by: int) =
+    g.ab.tree LeaX64: (g.emReg r; g.emReg r; g.ab.intLit by.int64)
+  if dst.slot == NoSymId and src.slot == NoSymId and dst.reg == src.reg:
+    return true                                          # a copy onto itself
+  var d = dst.reg
+  if dst.slot != NoSymId:
+    d = g.pickStagingScratch(avoid = tmp)
+    if d == NoReg: return false
+    g.plan.seal d
+    g.bindTemp(d, AddrSlot)
+    g.emStackAddr(d, dst.slot)
+  let bulk = size div (8 * Unroll) * (8 * Unroll)
+  var s = src.reg
+  if src.slot != NoSymId:
+    s = g.pickTempReg(avoid = {tmp, d})
+    if s != NoReg:
+      g.pickedRegs.incl s
+      g.bindTemp(s, AddrSlot)
+      g.emStackAddr(s, src.slot)
+  var delta = NoSymId
+  if s == NoReg:
+    delta = g.mintSpillName("etmp")
+    g.declSpillSlot(delta, ScalarSlot, isFloat = false)
+    g.emStackAddr(tmp, src.slot)
+    g.ab.tree SubX64: (g.emReg tmp; asInt d)
+    g.ab.tree MovX64: (g.emStackMem(delta); g.emReg tmp)
+  let last = g.mintSpillName("etmp")
+  g.declSpillSlot(last, ScalarSlot, isFloat = false)
+  g.movImm(tmp, bulk)
+  g.ab.tree AddX64: (g.emReg tmp; asInt d)
+  g.ab.tree MovX64: (g.emStackMem(last); g.emReg tmp)
+
+  template source(): Reg =
+    if delta != NoSymId:
+      g.ab.tree MovX64: (g.emReg tmp; g.emStackMem(delta))
+      g.ab.tree AddX64: (g.emReg tmp; asInt d)
+      tmp
+    else:
+      s
+  template copyWord(i: int) =
+    let p = source()
+    g.ab.tree MovX64: (g.emReg tmp; g.emWordThroughPtr(p, i))
+    g.ab.tree MovX64: (g.emWordThroughPtr(d, i); g.emReg tmp)
+
+  let done = g.freshLabel()
+  g.emitLoop:
+    for i in 0 ..< Unroll: copyWord i
+    advance d, 8 * Unroll
+    if s != NoReg: advance s, 8 * Unroll
+    g.ab.tree CmpX64: (g.emStackMem(last); asInt d)
+    g.emJcc(JeX64, done)
+  g.emLab(done)
+  let words = (size - bulk) div 8
+  for i in 0 ..< words: copyWord i
+  for off in words * 8 ..< size - bulk:
+    let p = source()
+    g.ab.tree MovX64: (g.emReg tmp; g.emByteAtImm(p, off))
+    g.ab.tree MovX64: (g.emByteAtImm(d, off); g.emReg tmp)
+  if dst.slot != NoSymId: g.giveBack d
+  else: advance d, -bulk
+  if src.slot == NoSymId: advance s, -bulk
+  elif s != NoReg: g.giveBack s
+  result = true
+
 proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## Copy `size` bytes from `src` to `dst` through the bound scratch `tmp` — 8-byte words
   ## for the aligned bulk, then a sized byte tail. Layout-agnostic and byte-accurate, so it
@@ -1144,6 +1250,7 @@ proc copyAggr*(g: var CodeGen; dst, src: AggrEnd; size: int; tmp: Reg) =
   ## so there is no static split. gcc -O3 copies aggregates with movdqu profitably
   ## only because it vectorizes the CONSTRUCTION side too, so its wide loads forward
   ## from wide stores. Revisit only together with SIMD-building constructors.
+  if size > MaxStraightLineCopy and g.copyAggrLoop(dst, src, size, tmp): return
   let words = size div 8
   for i in 0 ..< words:
     g.ab.tree MovX64: (g.emReg tmp; g.emWordAt(src, i))
@@ -1269,14 +1376,6 @@ proc bindLvalGlobalBases*(g: var CodeGen; c: Cursor; bound: var seq[Reg]) =
       g.bindLvalGlobalBases(cc, bound); skip cc          # the base only
       while cc.hasMore: skip cc
 
-proc emLvalElemMem*(g: var CodeGen; lhs: Cursor; idx: int) =
-  ## `(mem (at <lvalue address> idx))` — element `idx` of the array addressed by `lhs`.
-  ## The lvalue's embedded value registers must already be materialized (`prematLval`).
-  g.ab.tree MemX:
-    g.ab.tree AtX:
-      g.emLvalAddr(lhs)
-      g.ab.intLit idx
-
 proc fcvtU2F*(g: var CodeGen; d: FReg; s: Reg; bits: int) =
   ## UNSIGNED 64-bit → float. `cvtsi2sd` reads its GPR as a SIGNED 64-bit value,
   ## and SSE2 has no unsigned counterpart, so a source with bit 63 set would
@@ -1311,7 +1410,32 @@ proc fcvtU2F*(g: var CodeGen; d: FReg; s: Reg; bits: int) =
   g.giveBack half
   g.emLab lDone
 
-proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: bool;
+proc fcvtF2U*(g: var CodeGen; d: Reg; s: FReg; bits: int) =
+  ## Float → UNSIGNED 64-bit. `cvttsd2si` is signed: from 2^63 on it answers
+  ## 0x8000000000000000. All of [2^63, 2^64) has one biased exponent, so there the
+  ## result is the mantissa shifted up below a set bit 63. Every other value (a
+  ## negative, a NaN, 2^64 or more) keeps the signed answer. Needs no register but
+  ## `d`: at full pressure there is none left.
+  let mantBits = if bits == 32: 23 else: 52
+  let expOf2p63 = if bits == 32: 127 + 63 else: 1023 + 63
+  let lSigned = g.freshLabel()
+  let lDone = g.freshLabel()
+  g.fcvtF2I(d, s, bits)
+  g.cmpZero d
+  g.emJcc(JgeX64, lDone)
+  g.fmovToGpr(d, s, bits)
+  g.binImm(ShrX64, d, mantBits)                    # sign and exponent
+  g.ab.tree CmpX64: (g.emReg d; g.ab.intLit expOf2p63)
+  g.emJcc(JneX64, lSigned)
+  g.fmovToGpr(d, s, bits)
+  g.binImm(ShlX64, d, 63 - mantBits)
+  g.ab.tree BtsX64: (g.emReg d; g.ab.intLit 63)    # the implicit leading 1
+  g.emJmp lDone
+  g.emLab lSigned
+  g.fcvtF2I(d, s, bits)
+  g.emLab lDone
+
+proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location;
                   heldBase = false) =
   ## FUSED port of the allocator's `allocLvalue2`: walk an lvalue subtree,
   ## deciding its embedded values' locations into the `plan.locs` memo — the
@@ -1329,7 +1453,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       let pos = cursorToPosition(g.buf[], n)
       if globBase.kind == InReg:
         g.plan.planAtEmitTime(pos, globBase)
-      elif not isStore and not heldBase:
+      elif not heldBase:
         # transient global base for a LOAD: `prematLval` sources the address
         # from emit-time staging (the R11 bridge) — leave the position
         # unresolved as the marker.
@@ -1341,7 +1465,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
     case n.exprKind
     of DotC:
       n.into:
-        g.emitLvalWalk(n, globBase, isStore, heldBase) # base (a stack var, deref, or global)
+        g.emitLvalWalk(n, globBase, heldBase) # base (a stack var, deref, or global)
         while n.hasMore: skip n                      # field name (+ any extras)
     of DerefC:
       n.into:
@@ -1355,17 +1479,27 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
         var idxPeek = n; skip idxPeek
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
         let clob = g.sealIndexClobbers(idxPeek)      # nor a register the index pins
-        g.emitLvalWalk(n, globBase, isStore, held)   # base (stack array, deref, or global)
+        g.emitLvalWalk(n, globBase, held)   # base (stack array, deref, or global)
         g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index — folds, no scratch
         else: g.getExpr(n, false, "")                # register index (folds via scale)
         while n.hasMore: skip n
     of PatC:
+      let patC = n
       n.into:
         var idxPeek = n; skip idxPeek                # same base-vs-calling-index hazard
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
         let clob = g.sealIndexClobbers(idxPeek)
-        g.getExpr(n, held, "a pat base held across an index call")        # the pointer
+        let home = if n.kind == Symbol and not held and lvalHasComputedPart(patC):
+                     g.plan.locationOfSym(n.symId, cursorToPosition(g.buf[], n))
+                   else: noLoc
+        if home.kind == NamedStack:
+          # A spilled pointer beside a computed index: `prematLval` reloads it after the
+          # index. A temp here would be held across the index's evaluation instead.
+          g.plan.planAtEmitTime(cursorToPosition(g.buf[], n), home)
+          skip n
+        else:
+          g.getExpr(n, held, "a pat base held across an index call")      # the pointer
         g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index
         else: g.getExpr(n, false, "")
@@ -1374,7 +1508,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       n.into:
         skip n                                       # base type
         skip n                                       # depth
-        g.emitLvalWalk(n, globBase, isStore, heldBase) # the inner lvalue
+        g.emitLvalWalk(n, globBase, heldBase) # the inner lvalue
         while n.hasMore: skip n
     of AconstrC, OconstrC:
       # A constructor used as an lvalue base (`[a,b][i]`): nothing to decide
@@ -1386,11 +1520,11 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
   else:
     inc n
 
-proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
+proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare) =
   g.bridgeStep("`emitLvalue`")
   var n = c
   # A global's address may not wait in a register that computing the index overwrites.
-  let base = if globBase.kind == InReg and not isStore and
+  let base = if globBase.kind == InReg and
                 globBase.r in g.fixedRegsClobberedBy(c): dontCare
              else: globBase
-  g.emitLvalWalk(n, base, isStore)
+  g.emitLvalWalk(n, base)

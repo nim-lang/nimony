@@ -12,7 +12,7 @@ import std/[syncio, os, osproc, tables, hashes, assertions, strutils]
 import std/[dirs, paths]
 include ".." / lib / compat2
 
-import ".." / lib / [nifpools, bitabs, nifindexes, symparser]
+import ".." / lib / [nifpools, bitabs, nifindexes, symparser, vfs]
 import ".." / lib / [nifreader, nifchecksums]
 from ".." / lib / nifcoreparse import parse
 import ".." / models / [tags]
@@ -421,16 +421,21 @@ proc compileMacroPlugin*(nifcachePath: string; macroDecl: Cursor; macroSym: SymI
 
   result = exePath
 
-proc runMacroPlugin*(exePath, workCache: string; dest: var TokenBuf;
+proc runMacroPlugin*(exePath, workCache, caller: string; dest: var TokenBuf;
                      info: NifLineInfo;
                      macroSym: SymId; args: TokenBuf): bool =
   if not fileExists(exePath):
     echo "Macro plugin not found: ", exePath
     return false
 
-  let stem = macroFileStem(macroSym)
+  # `caller` is the module being checked. The modules that call the macro share
+  # `workCache` and are checked at once, each by a process of its own.
+  let stem = macroFileStem(macroSym) & "." & caller
   let inputPath = workCache / stem & ".in.nif"
   let outputPath = workCache / stem & ".out.nif"
+  # A macro can `quit 0` without a result: the one of an earlier call must not
+  # pass for it.
+  vfsRemove outputPath
   try:
     writeFile(inputPath, toString(args))
   except:
@@ -447,7 +452,7 @@ proc runMacroPlugin*(exePath, workCache: string; dest: var TokenBuf;
   except:
     echo "Macro plugin: failed to invoke ", cmd
     return false
-  if exitCode != 0:
+  if exitCode != 0 or not fileExists(outputPath):
     echo "Macro plugin execution failed:"
     echo output
     return false

@@ -23,6 +23,8 @@
  (stmts (ret (add (i 64) (conv (i 64) (lt s.0 (conv (i 64) (at (at (at (at cube.0 s.0) (sub (i 64) 2 s.0)) s.0) (add (i 64) s.0 1))))) 4))))
 (proc :lowHalfAndAll.0 (params (param :s.0 . (i 64))) (i 64) (pragmas)
  (stmts (var :r.0 . (i 64) s.0) (asgn r.0 (bitor (i 64) (conv (i 64) (cast (u 32) (mul (i 64) r.0 1))) r.0)) (ret r.0)))
+(proc :selfIndex.0 (params (param :s.0 . (i 32))) (i 32) (pragmas)
+ (stmts (asgn s.0 (at (at (at (at cube.0 1) 0) (bitand (i 64) (conv (i 64) s.0) 1)) 1)) (ret s.0)))
  (proc :main.0
   (params)
   (i 32)
@@ -64,6 +66,7 @@
 (asgn (at (at (at (at cube.0 1) 1) 1) 0) 14)
 (asgn (at (at (at (at cube.0 1) 1) 1) 1) 15)
 (if (elif (neq (call loadIntoArg.0 (cast (aptr (i 32)) (addr (at v.0 0))) (cast (aptr (i 32)) (addr (at v.0 0))) (cast (aptr (i 32)) (addr (at v.0 0))) 1) -32) (stmts (call exit.0 7))))
+(if (elif (neq (call selfIndex.0 (suf 3 "i32")) (suf 11 "i32")) (stmts (call exit.0 10))))
 (if (elif (neq (call lessThanLoad.0 1) 4) (stmts (call exit.0 8))))
 (if (elif (neq (call lowHalfAndAll.0 30064771081) 30064771081) (stmts (call exit.0 9))))
 (asgn (at (at grid.0 1) 0) 3) (asgn (at (at grid.0 1) 1) 4)

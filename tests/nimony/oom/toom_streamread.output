@@ -1,0 +1,3 @@
+exact fit ok=true readCalls=1 peekCalls=1
+zero shared ok=true
+oom raised=true calls=0 markers=true

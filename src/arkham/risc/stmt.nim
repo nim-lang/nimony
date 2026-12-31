@@ -14,6 +14,7 @@
 
 import std / [assertions, tables, sets, envvars]
 import nifcore, nifcdecl
+import platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, constdata, exprpred,
                     mirrors, select, casejmp]
@@ -111,22 +112,26 @@ proc tryEmitCsel(g: var CodeGen; c: Cursor): bool =
   ## then falls back to branch lowering.
   var sd = default(SelectDiamond)
   if not g.matchSelectDiamond(c, sd): return false
-  # ── emit: cmp (sets NZCV) → THEN→bridge → ELSE→DST → csel DST, bridge, DST ──
+  # ── emit: cmp (sets NZCV) → THEN→scratch → ELSE→DST → csel DST, scratch, DST ──
   # The cmp reads the condition operands at their ORIGINAL values (DST not yet
-  # written). THEN is captured into a fresh bridge before ELSE overwrites DST, so
+  # written). THEN is captured into a scratch register (a bridge for an integer, a pool
+  # temp for a float) before ELSE overwrites DST, so
   # `if c: x = x …` style self-reads stay correct; both stores are mov/ldr-only, so
   # the flags survive to the csel.
   if g.isFloatExpr(sd.a):
-    let bits = g.selectStagingSlot(sd).size * 8
+    # Not the float bridge: there is only one, and the ELSE arm loads a stack
+    # operand through it.
+    let fT = g.takeFTmp(g.selectStagingSlot(sd))
+    if fT.kind != InFReg: return false
+    let bits = fT.typ.size * 8
     let ct = fcselTagFor(g.emitFloatCmp(sd.a, sd.b, sd.ek, whenTrue = true))
-    let fT = g.takeFBridge(bits)
-    g.genStore(sd.thenRhs, fregLoc(fT, sd.dst.typ))
+    g.genStore(sd.thenRhs, fT)
     g.genStore(sd.elseRhs, sd.dst)
     g.ab.tree ct:
       g.emFReg(sd.dst.f, bits)
-      g.emFReg(fT, bits)
+      g.emFReg(fT.f, bits)
       g.emFReg(sd.dst.f, bits)
-    g.dropFBridge()
+    g.freeVal(fT)
     return true
   let ct = cselTagFor(g.emitScalarCmp(sd.a, sd.b, sd.ek, whenTrue = true))
   let rT = g.takeBridge(g.selectStagingSlot(sd))
@@ -257,7 +262,7 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     var isFloat = false
     var whenTrue = true
     block bottomTest:
-      if g.md.arch != Arm64: break bottomTest
+      if g.md.arch != A64: break bottomTest
       var last = default(Cursor)
       var it = c.childCursor.childCursor
       while it.hasMore: (last = it; skip it)
@@ -542,7 +547,12 @@ proc genStmt*(g: var CodeGen; c: Cursor; flags: set[StmtFlag] = {}) =
     #   unsigned sub: ovf ⟺ a <u b   (borrow)
     # The bridge(s) stay bound across the `(ovf)` test that follows (only trivial
     # register moves may sit between — the Leng spec guarantees no call/bridge user),
-    # and that test consumes and releases them (see emitCond2's OvfC).
+    # and that test consumes and releases them (see `dropOvfPredicate`).
+    #
+    # `(ovf)` reports the LAST `keepovf`, so this one ends a predicate nobody has
+    # tested: `a * b + c * d` is three of them with one test at most, and a bridge
+    # for each is more than there are.
+    g.dropOvfPredicate()
     var cc = c
     cc.into:
       var opCur = cc                                        # the (op …) value
@@ -725,7 +735,7 @@ proc tryEmitCaseJmp(g: var CodeGen; c: Cursor; flags: set[StmtFlag]): bool =
   result = matchCaseJmp(c, CaseJmpMinBranches, shape)
   if result:
     case g.md.arch
-    of Arm64: g.emitCaseJmp(c, shape, flags, CasejmpA64, StmtsA64, withBase = true)
+    of A64: g.emitCaseJmp(c, shape, flags, CasejmpA64, StmtsA64, withBase = true)
     of ThumbM: g.emitCaseJmp(c, shape, flags, CasejmpM, StmtsM, withBase = false)
     of Rv32: g.emitCaseJmp(c, shape, flags, CasejmpRv, StmtsRv, withBase = true)
     else: result = false
@@ -779,7 +789,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   # It is live for the whole body, so no emit-time picker may hand it out: the
   # `regHoldsHome` union carries it (`rebuildHomes`), and `rawHomeRegs` covers the
   # last-resort pickers that judge by live bindings (`takeHeld`, `pickUnboundReg`).
-  if g.md.arch == Arm64 and g.plan.gpReg != NoReg:
+  if g.md.arch == A64 and g.plan.gpReg != NoReg:
     g.ab.tree GpbaseA64: g.emReg g.plan.gpReg
     g.rawHomeRegs.incl g.plan.gpReg
   g.retLabel2 = g.freshLabel()
@@ -810,9 +820,7 @@ proc emitProcBody*(g: var CodeGen; info: ProcInfo; frameHasCall: bool) =
   swap(g.ab, side)                        # back to the main buffer; `side` holds the body
   # The body is emitted — `plan.usedCallee`/`usedCalleeF`/`hasStackVars` are final.
   # Finalize the frame and write the prologue, then splice the body after it.
-  # `helperCalls` is only known now: the 64-bit divider is reached from an
-  # expression the analyser sees as arithmetic, and its `bl` overwrites lr.
-  g.computeFrame(frameHasCall or g.helperCalls)
+  g.computeFrame(frameHasCall)
   g.ab.tree ProcD:
     g.ab.symDef info.asmName
     g.emitSignature(info.decl)

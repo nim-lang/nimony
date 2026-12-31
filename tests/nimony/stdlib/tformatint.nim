@@ -30,6 +30,14 @@ block: # every digit count and the boundaries around it
       assert viaBuffer(x) == naive(x)
     if digits < 20: p = p * 10'u64
 
+block: # around the largest 16-bit and 32-bit words, where the division width changes
+  for limit in [0xFFFF'u64, 0xFFFFFFFF'u64]:
+    for scale in [1'u64, 10000'u64, 100000000'u64]:
+      for x in [limit * scale - 1'u64, limit * scale, limit * scale + 1'u64,
+                limit * scale + scale - 1'u64, (limit + 1'u64) * scale]:
+        assert $x == naive(x)
+        assert viaBuffer(x) == naive(x)
+
 block: # unsigned extremes
   assert $0'u64 == "0"
   assert $9'u64 == "9"

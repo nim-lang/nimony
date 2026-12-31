@@ -570,6 +570,25 @@ template evalFloatBinOp(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty
   else:
     cannotEval orig
 
+func nilOrder(val: Cursor): xint =
+  ## The place of a pointer constant in a comparison with `nil`: 0 for `nil`
+  ## itself, 1 for a string literal. An `addr` has none: `addr p[0]` is `nil`
+  ## for a `nil` `p`.
+  if val.exprKind == NilX: result = zero()
+  elif val.isStringLit: result = createXint(1'i64)
+  else: result = createNaN()
+
+proc skipPtrConv(n: Cursor): Cursor =
+  ## The operand of conversions to a pointer type, which keep whether it is `nil`.
+  result = n
+  while result.exprKind in {ConvX, HconvX}:
+    var operand = result.childCursor
+    var isDistinct = false
+    let target = toTypeImpl(skipDistinct(operand, isDistinct))
+    if target.typeKind notin {CstringT, PointerT, PtrT, RefT}: break
+    skip operand
+    result = operand
+
 template evalCmpOp(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty.} =
   let orig = n
   n.into:
@@ -584,8 +603,15 @@ template evalCmpOp(c: var EvalContext; n: var Cursor; opr: untyped) {.dirty.} =
       else:
         cannotEval orig
     else:
-      let a = getConstOrdinalValue propagateError eval(c, n)
-      let b = getConstOrdinalValue propagateError eval(c, n)
+      var opA = skipPtrConv(n)
+      skip n
+      var opB = skipPtrConv(n)
+      skip n
+      let va = propagateError eval(c, opA)
+      let vb = propagateError eval(c, opB)
+      let withNil = va.exprKind == NilX or vb.exprKind == NilX
+      let a = if withNil: nilOrder(va) else: getConstOrdinalValue(va)
+      let b = if withNil: nilOrder(vb) else: getConstOrdinalValue(vb)
       if not isNaN(a) and not isNaN(b):
         let rx = opr(a, b)
         result = boolValue(c, rx)
@@ -931,6 +957,12 @@ proc typeBits(typ: Cursor; bits: int): int =
       result = int(b.intVal)
       if result <= 0: result = bits
 
+proc exprType(c: EvalContext; n: Cursor): Cursor =
+  ## The type of `n` before evaluation.
+  var types = createTypeCache(c.bits)
+  types.openScope() # for the locals `n` declares
+  result = skipModifier(getType(types, n))
+
 proc operandBits(c: var EvalContext; n: Cursor): int =
   ## The bit width of the cast operand `n` before evaluation, from its type, or
   ## -1. The evaluated value has lost it: `0.25'f32` and `0.25` evaluate alike,
@@ -941,13 +973,14 @@ proc operandBits(c: var EvalContext; n: Cursor): int =
     if res.status == LacksNothing and res.decl.symKind in {ConstY, LetY, VarY, GletY, GvarY, EfldY}:
       result = typeBits(toTypeImpl(asLocal(res.decl).typ), c.bits)
   else:
-    var types = createTypeCache(c.bits)
-    result = typeBits(toTypeImpl(getType(types, n)), c.bits)
+    result = typeBits(toTypeImpl(exprType(c, n)), c.bits)
 
 proc evalCast(c: var EvalContext; typ, val, opnd, nOrig: Cursor): Cursor =
   ## `opnd` is the operand before evaluation: a cast is a bit reinterpretation,
   ## so the widths on both sides matter, not only the values.
-  let targetType = toTypeImpl(typ)
+  var targetType = toTypeImpl(typ)
+  while targetType.typeKind == DistinctT:
+    targetType = toTypeImpl(targetType.childCursor)
   let dtk = targetType.typeKind
   if dtk == FloatT:
     let tb = typeBits(targetType, c.bits)
@@ -1090,7 +1123,12 @@ proc eval*(c: var EvalContext; n: var Cursor): Cursor =
   of InfX: result = floatValue(c, Inf, result.info)
   of NeginfX: result = floatValue(c, -Inf, result.info)
   of NanX: result = floatValue(c, NaN, result.info)
-  else: discard
+  else:
+    if (result.kind == Symbol and not c.keepEnumFields) or result.exprKind in {ConvX, HconvX}:
+      # a sub-compile spells an enum value as its field, and a value of a
+      # range or distinct type as a conversion
+      var value = result
+      result = evalImpl(c, value)
 
 proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
   result = default(Cursor)
@@ -1260,8 +1298,9 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         if isNaN(x) or isNaN(lo): cannotEval nOrig
         elif x < lo or getConstOrdinalValue(bound) < x: error "value out of range: " & asNimCode(nOrig), nOrig.info
         else: result = val
-      elif targetType.typeKind == TupleT:
-        # tuple types are structural: `annotateConstantType` gives the value the target's field types
+      elif targetType.typeKind in {TupleT, ArrayT, SetT, ObjectT}:
+        # the value keeps its shape (`string` and `seq` are objects):
+        # `annotateConstantType` gives it the target's type
         result = val
       elif isDistinct:
         # a distinct of a type without a conversion here keeps the operand
@@ -1363,7 +1402,7 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         cannotEval n
       else:
         let val = IsMain in c.c.moduleFlags
-        c.c.queriedIsMain = true
+        c.c.flags.incl QueriedIsMain
         result = boolValue(c, val)
     of AconstrX, SetconstrX, TupconstrX,
         BracketX, CurlyX, TupX:
@@ -1463,6 +1502,21 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
             dec k
           if k == 0 and val.hasMore: result = val
       if cursorIsNil(result): cannotEval orig
+    of PatX:
+      # `c[i]` of a constant `cstring`, its terminating zero included
+      let orig = n
+      var val = default(Cursor)
+      var pos = createNaN()
+      n.into:
+        val = propagateError eval(c, n)
+        pos = getConstOrdinalValue propagateError eval(c, n)
+      var err = isNaN(pos) or not val.isStringLit
+      let i = if err: -1'i64 else: asSigned(pos, err)
+      if err or i < 0 or i > pool.strings[val.strId].len:
+        cannotEval orig
+      else:
+        let s = pool.strings[val.strId]
+        result = charValue(c, if i < s.len: s[int i] else: '\0', orig.info)
     of DotX:
       # `x.f` of a constant object: the value of its constructor's `(kv f v)`.
       # A field held in a nested parent constructor does not fold.
@@ -1560,14 +1614,18 @@ proc evalImpl(c: var EvalContext; n: var Cursor): Cursor =
         #   `const x: T = block: ...; var ...; for ...; expr`
         # cannot be folded by the in-process evaluator. Forward the whole
         # expression to a sub-compile via `executeExpr`, which builds a tiny
-        # wrapper program that runs the block and serialises its result.
+        # wrapper program that runs the block and serialises its result. The
+        # expression can be an operand (`float(if a: 1 else: 2)`), so its own
+        # type counts, not `expectedType`, which is the whole constant's.
         let info = n.info
         var resultBuf = createTokenBuf(12)
         let exprStart = n
-        let errMsg = c.c.executeExpr(c.c[], exprStart, skipModifier(c.expectedType), resultBuf, info)
+        let errMsg = c.c.executeExpr(c.c[], exprStart, exprType(c, exprStart), resultBuf, info)
         skip n
         if errMsg.len == 0:
-          result = cursorAt(resultBuf, 0)
+          # a range or distinct value arrives as a `conv`, an enum value as a field
+          var value = cursorAt(resultBuf, 0)
+          result = eval(c, value)
         else:
           result = c.error("cannot evaluate expression at compile time: " &
             asNimCode(exprStart) & "\n\n" & errMsg, info)

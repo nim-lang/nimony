@@ -36,6 +36,7 @@ import "../core" / [asmslots, machinedesc, analyser, planner, programs, asmbuf,
                     context, diag, typeutil, constdata,
                     mirrors, temps, exprpred, typenav, regbind, abi,
                     layout, stress]
+import platform
 import machine_a64 as machine
 from machine_cortexm import nil
   # Fully qualified: `machine_cortexm` names its own `LR`/`IP`/`IntCalleeSaved` for the
@@ -260,11 +261,24 @@ proc placeF(g: var CodeGen; src: Location; dest: FReg; bits: int) =
   of Glob:
     let b = g.takeBridge(); g.emAdr(b, g.prog.gvarRefName(src.name))
     g.emFLoad(dest, b, bits); g.dropBridge b
+  of Tvar:
+    let b = g.takeBridge(); g.genTlvAddr(src.name, b)
+    g.emFLoad(dest, b, bits); g.dropBridge b
   of Mem:
     g.prematLval(src.cur)
     g.ab.tree FldrA64: (g.emFReg(dest, bits); g.ab.tree MemX: g.emLvalAddr(src.cur))
     g.unbindLvalTemps(src.cur)
   else: raiseAssert "arkham a64n: placeF src " & $src.kind
+
+proc fregOperand(g: var CodeGen; v: Location; bits: int): FReg =
+  ## The register holding the float operand `v`: its own, or one it is loaded
+  ## into when no register was left to compute it in.
+  if v.kind == InFReg: return v.f
+  result = g.takeFBridge(bits)
+  g.placeF(v, result, bits)
+
+proc freeFOperand(g: var CodeGen; v: Location; f: FReg) =
+  if v.kind == InFReg: g.freeVal(v) else: g.dropFBridge f
 
 proc storeReg*(g: var CodeGen; dst: Location; src: Reg) =
   ## `<scalar Location dst> ← src` (integer/pointer).
@@ -302,7 +316,7 @@ proc storeReg*(g: var CodeGen; dst: Location; src: Reg) =
 
 # ── lvalue addressing (mirrors x64 emLvalAddr/prematLval/unbindLvalTemps) ───
 
-proc reloadMemBase*(g: var CodeGen; pos: int) =
+proc reloadMemBase*(g: var CodeGen; pos: int; spare = NoReg) =
   ## A deref/at/pat base or register index the allocator spilled (NamedStack/Mem)
   ## must be in a register for `[reg]` addressing: load it into a bridge, repoint
   ## its location, and park the home so `restoreMemBase` puts it back. (A register-
@@ -323,6 +337,11 @@ proc reloadMemBase*(g: var CodeGen; pos: int) =
     if s != NoReg:
       g.pickedRegs.incl s
       g.bindTemp(s, loc.typ)
+    elif spare != NoReg:
+      # A late base pointer: into the load's own destination (see `lateBaseSpare`).
+      s = spare
+      g.lateBaseBorrowedAt.incl pos
+      if s == g.produceBridge: g.bindTemp(s, loc.typ)
     else:
       # Nothing in the pools either: now the last bridge is the right answer, and
       # this operand genuinely has no other.
@@ -334,7 +353,7 @@ proc reloadMemBase*(g: var CodeGen; pos: int) =
   g.savedHomes[pos] = loc
   g.plan.planAtEmitTime(pos, regLoc(s, loc.typ))
 
-proc prematAddrVal*(g: var CodeGen; c: Cursor) =
+proc prematAddrVal*(g: var CodeGen; c: Cursor; spare = NoReg) =
   ## Materialize an lvalue base/index value `c` into a register for the enclosing
   ## `(mem …)`. A register-homed base materializes in place; a genuinely spilled base
   ## (`NamedStack`/`Mem`) is brought into a bridge by `reloadMemBase`. Scoped to the
@@ -342,9 +361,10 @@ proc prematAddrVal*(g: var CodeGen; c: Cursor) =
   ## `emitLvalue` (`resolveLvalVal`) and parked in the memo; thread it.
   let pos = g.posOf(c)
   var d = g.plan.planned(pos)
-  g.emitValue(c, d)
-  g.plan.planAtEmitTime(pos, d)
-  g.reloadMemBase(pos)
+  if not (c.kind == Symbol and d.kind == NamedStack and not d.spillTemp):  # else in place
+    g.emitValue(c, d)
+    g.plan.planAtEmitTime(pos, d)
+  g.reloadMemBase(pos, spare)
 
 proc raiseForIndexedBase*(g: var CodeGen; c: Cursor; lateBase: bool) =
   ## I2/I3: the honest bridge demand of an `(at …)` / `(pat …)` address chain.
@@ -391,7 +411,7 @@ proc prematLval*(g: var CodeGen; c: Cursor) =
       # exactly what happens for a run of accesses to the same global, since a
       # mirror leaves its register allocatable — the materialization is already
       # done and costs NOTHING. Otherwise `emGlobalAddr` still turns the `adrp`+`add`
-      # into a `mov` off the mirroring register.
+      # into a `lea` off the mirroring register.
       let already = g.lookupSym(c.symId).cat == scGlobal and
                     g.rb.addrMirror(g.prog.gvarRefName(c.symId)) == loc.r
       if loc.isTemp and not g.rb.isBoundTemp(loc.r): g.bindTemp(loc.r, ScalarSlot)
@@ -488,7 +508,9 @@ proc prematLval*(g: var CodeGen; c: Cursor) =
         if cc.kind notin {IntLit, UIntLit}:
           g.prematAddrVal(cc)                             # follow steals
           recycle = g.strideRecycle(cc, baseCur)          # last-resort stride scratch
-        if late: g.prematAddrVal(baseCur)
+          if late and g.savedHomes.hasKey(g.posOf(cc)):
+            g.bridgeRaise(bdTwoInRegs, "an access with a spilled pointer and index")
+        if late: g.prematAddrVal(baseCur, g.lateBaseSpare)
         while cc.hasMore: skip cc
       if g.plan.aux.hasKey(patPos) and g.plan.aux.getOrQuit(patPos).scratch.len > 0:
         g.bindStrideScratch(patPos, recycle)
@@ -511,6 +533,39 @@ proc prematLval*(g: var CodeGen; c: Cursor) =
     else: discard
 
 # ── memory loads / address-of ────────────────────────────────────────────────
+
+proc lvalBaseIn(g: var CodeGen; c: Cursor; r: Reg): bool =
+  ## Did `emitLvalue` give the address of `c`'s global base the register `r`?
+  var cc = c
+  while cc.kind == TagLit and cc.exprKind in {DotC, AtC, BaseobjC}:
+    let isBaseobj = cc.exprKind == BaseobjC
+    inc cc
+    if isBaseobj: (skip cc; skip cc)                     # base type, depth
+  result = cc.kind == Symbol and
+           g.plan.locationOfSym(cc.symId, g.posOf(cc)).kind == NoLoc and
+           g.plan.planned(g.posOf(cc)).kind == InReg and g.plan.planned(g.posOf(cc)).r == r
+
+proc baseInResult(g: var CodeGen; lv: Cursor; res: Location): Location =
+  ## Where the global base of `lv` may be addressed before the indexes are computed:
+  ## `res`, the register the consumer overwrites, unless an index reads it (`s =
+  ## a[s]`) or is computed through it (the produce bridge).
+  result = res
+  if res.kind == InReg:
+    var cc = lv
+    while cc.kind == TagLit and cc.exprKind in {DotC, AtC, BaseobjC}:
+      let ek = cc.exprKind
+      inc cc
+      if ek == BaseobjC: (skip cc; skip cc)              # base type, depth
+      if ek == AtC and res.r == g.produceBridge:
+        var idx = cc
+        skip idx
+        if idx.kind notin {IntLit, UIntLit}: return dontCare
+    if g.exprReadsReg(lv, res.r): result = dontCare
+
+proc spareFor(g: var CodeGen; lv: Cursor; dest: Reg): Reg =
+  ## What an instruction that reads the address of `lv` and writes `dest` can offer as
+  ## `lateBaseSpare`: `dest`, unless the address reads it.
+  if g.exprReadsReg(lv, dest) or g.lvalBaseIn(lv, dest): NoReg else: dest
 
 proc aggrAddrInto*(g: var CodeGen; lv: Cursor; dest: Reg; aslot: AsmSlot; doBind: bool) =
   ## THE address-of any lvalue into register `dest`: `&(deref p)`
@@ -585,7 +640,10 @@ proc aggrAddrInto*(g: var CodeGen; lv: Cursor; dest: Reg; aslot: AsmSlot; doBind
     if doBind: g.bindTemp(dest, aslot)
     var bound: seq[Reg] = @[]
     g.bindLvalGlobalBases(lv, bound)                    # bind any UNBOUND global-base reg first
+    let savedSpare = g.lateBaseSpare
+    g.lateBaseSpare = g.spareFor(lv, dest)
     g.prematLval(lv)
+    g.lateBaseSpare = savedSpare
     g.ab.tree LeaA64: (g.emReg dest; g.emLvalAddr(lv))
     g.unbindLvalTemps(lv)
     for r in bound: g.unbindTemp(r)
@@ -681,12 +739,14 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
   for idx in 0 ..< nArgs:
     let aSym = if argCurs[idx].kind == Symbol: argCurs[idx].symId else: NoSymId
     g.releaseArgDest(g.md.intArgRegs[idx], aSym)         # a dead local's name, if any
-    if g.isWideExpr(argCurs[idx]):
+    if idx >= locOps and g.isWideExpr(argCurs[idx]):
       # A 64-bit count on a 32-bit target (Cortex-M): the low word IS the count —
       # `size_t` is the word there — read the way `(conv (i 32) …)` reads a wide
       # value. Never fires on the 64-bit targets (`isWideSlot` is false there by
       # construction). Measured: `memcpy_bulk` passes its `(i 64)` loop counter.
-      g.wideLoad(g.md.intArgRegs[idx], g.wideValueSlot(argCurs[idx]), 0)
+      let argReg = g.md.intArgRegs[idx]
+      let wide = g.wideValueSlot(argCurs[idx])
+      g.wideLoad(argReg, wide, 0)
       g.rb.sealAccum g.md.intArgRegs[idx]
       placed.incl g.md.intArgRegs[idx]
       continue
@@ -741,7 +801,7 @@ proc emitMemIntrin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string;
       g.emLab(fwd)
     # Forward copy. Safe for `memmove` too: this path is taken only for
     # dst <= src, so every chunk is read before any write can reach it.
-    if g.md.arch == Arm64:
+    if g.md.arch == A64:
       # 16 bytes per iteration through the pair instructions: `ldp` post-indexed,
       # `stp` pre-indexed — the two forms nifasm has, because they are the ones a
       # prologue/epilogue needs. `stp b, b2, [dst, #16]!` writes at dst+16 and
@@ -903,7 +963,7 @@ proc emitClzBuiltin(g: var CodeGen; argCurs: seq[Cursor]; bits: int) =
   ## `__builtin_clz`/`__builtin_clzll`, a call-like leaf. AArch64 and Cortex-M
   ## have `clz` directly. RV32 uses it under Zbb and a SWAR fallback on the
   ## baseline, where the instruction does not exist.
-  let sw = g.md.arch == Rv32 and Zbb notin g.md.caps
+  let sw = g.md.arch == Rv32 and ceZbb notin g.md.extensions
   let arg = g.md.intArgRegs[0]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
   if bits == 64 and wordBits() == 32:
@@ -967,7 +1027,7 @@ proc emitCtz32(g: var CodeGen; dst, scratch, mask: Reg) =
     g.movReg(scratch, dst)
     g.emNeg(scratch)
     g.binReg3(AndA64, dst, dst, scratch)
-    if Zbb in g.md.caps:
+    if ceZbb in g.md.extensions:
       g.ab.tree ClzA64: (g.emReg dst; g.emReg dst; g.ab.intLit 32)
     else:
       g.emitClz32Sw(dst, scratch, mask)
@@ -1048,7 +1108,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
   let scratch = g.md.intArgRegs[1]
   let mask = g.md.intArgRegs[2]
   let argSym = if argCurs[0].kind == Symbol: argCurs[0].symId else: NoSymId
-  let useZbb = g.md.arch == Rv32 and Zbb in g.md.caps
+  let useZbb = g.md.arch == Rv32 and ceZbb in g.md.extensions
   if bits == 64 and wordBits() == 32:
     # A 64-bit argument lives in two words on a 32-bit target. Materialize it
     # once, count each half, and add the two counts. `arg` is the low word and
@@ -1082,7 +1142,7 @@ proc emitBitBuiltin*(g: var CodeGen; argCurs: seq[Cursor]; builtin: string) =
     g.releaseStaleName(arg)                # the count is raw from here on
     g.releaseStaleName(scratch)
     g.releaseStaleName(mask)
-    if g.md.arch == Arm64:
+    if g.md.arch == A64:
       g.emitPopcountNeon(arg, arg, bits, g.md.floatArgRegs[0])
     elif useZbb:
       g.ab.tree CpopRv: (g.emReg(arg); g.emReg(arg))
@@ -1125,7 +1185,7 @@ proc storeScalar*(g: var CodeGen; dst, v: Location) =
         let fs = g.takeFBridge(bits)
         g.placeF(v, fs, bits)
         g.emFloatScalarStore(dst.name, fs, bits)
-        g.dropFBridge()
+        g.dropFBridge fs
       elif v.kind == InFReg:
         g.emFloatScalarStore(dst.name, v.f, bits)
         # The register still holds what the slot now holds: keep that instead of
@@ -1321,7 +1381,7 @@ proc genFieldStore*(g: var CodeGen; dst: Location; valC: Cursor) =
       else:                                             # eftmp spill (pool-dry) → bridge
         fr = g.takeFBridge(bits); g.placeF(v, fr, bits); fb = true
       g.ab.tree FstrA64: (g.emFieldOperand(dst); g.emFReg(fr, bits))
-      if fb: g.dropFBridge()
+      if fb: g.dropFBridge fr
       elif v.isTemp: g.unbindFTmp(v.f)
     else:
       var fty = resolveType(g.prog, g.fieldTypeByName(dst.aggrType, dst.field))
@@ -1527,7 +1587,7 @@ template aconstrElemStores*(g: var CodeGen; c: Cursor; i, destOp, addrOp: untype
           else:                                         # eftmp spill (pool-dry) → bridge
             fr = g.takeFBridge(bits); g.placeF(v, fr, bits); fb = true
           g.ab.tree FstrA64: (destOp; g.emFReg(fr, bits))
-          if fb: g.dropFBridge()
+          if fb: g.dropFBridge fr
           elif v.isTemp: g.unbindFTmp(v.f)
         else:
           var etc = et
@@ -1904,7 +1964,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
       if dst.kind == Glob: g.emAdr(b, dst.name) else: g.genTlvAddr(dst.name, b)
       g.emFStore(fr, b, bits)
       g.dropBridge b
-      if fb: g.dropFBridge()
+      if fb: g.dropFBridge fr
       elif fv.kind == InFReg and fv.isTemp: g.unbindFTmp(fv.f)
     else:
       var v = needsReg(g.valueSlot(rhs))                 # single-use rhs (allocSingleUse's shape)
@@ -1979,7 +2039,7 @@ proc genStore*(g: var CodeGen; rhs: Cursor; dst: Location) =
         g.ab.tree FstrA64:
           g.ab.tree MemX: g.emLvalAddr(lhs)
           g.emFReg(fr, bits)
-        if v.kind != InFReg: g.dropFBridge()
+        if v.kind != InFReg: g.dropFBridge fr
         elif v.isTemp: g.unbindFTmp(v.f)
       else:
         var dstTy = resolveType(g.prog, g.getType(lhs))
@@ -2081,7 +2141,16 @@ proc produceIntoMem*(g: var CodeGen; c: Cursor; dst: Location) =
   ## `isBoundTemp` would have called it free and handed it out. `pickedRegs` is the
   ## reserve→bind gap's existing guard everywhere else in this emitter, and it is
   ## what the draw now consults too.
-  let s = g.produceBridge                                 # x16 (IP0) / r8
+  var s = g.produceBridge                                 # x16 (IP0) / r8
+  # An enclosing production may have reserved it too: fine, its register is still
+  # empty. One that is BOUND holds a value (a reloaded index beside this one).
+  let outer = s in g.pickedRegs
+  if g.rb.isBoundTemp(s):
+    s = g.pickUnboundReg()
+    if s == NoReg: s = g.tryTakeBridge(dst.typ)
+    if s == NoReg:
+      raiseAssert "arkham a64n: no register to produce a spilled value in proc " &
+                  g.curProcName
   g.pickedRegs.incl s                                     # reserved until `unbindTemp`
   # Stage at the canonical 64-bit width for a sub-word INTEGER destination. arkham
   # keeps every scalar full-width in a register (a narrowing is an explicit extend,
@@ -2097,6 +2166,7 @@ proc produceIntoMem*(g: var CodeGen; c: Cursor; dst: Location) =
   if not g.rb.isBoundTemp(s): g.bindTemp(s, slot)         # a leaf produced raw: bind for the store
   g.storeReg(dst, s)
   g.unbindTemp(s)
+  if outer: g.pickedRegs.incl g.produceBridge
 
 proc produceIntoFMem*(g: var CodeGen; c: Cursor; dst: Location) =
   ## The SIMD twin: produce into the float bridge (v31), then store.
@@ -2173,10 +2243,12 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
           g.bindTemp(dest.r, dest.typ)
         g.place(home, dest.r)
     else:
+      let si = g.lookupSym(c.symId)
+      if si.cat == scProc and dest.kind == Undef:
+        dest = needsReg(g.exprSlot(c))              # a pointer, not the `(i 64)` of a dont-care
       g.forceRegDest(dest)
       if dest.kind == NamedStack and dest.spillTemp:
         g.produceIntoMem(c, dest); return
-      let si = g.lookupSym(c.symId)
       if si.cat == scProc:
         if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
         g.emAdr(dest.r, si.asmName)
@@ -2189,10 +2261,7 @@ proc emitValueImpl(g: var CodeGen; c: Cursor; dest: var Location) =
     g.forceRegDest(dest)
     if dest.kind == NamedStack and dest.spillTemp:
       g.produceIntoMem(c, dest); return
-    let nm = g.lengSym("msg." & $g.rodata.len & "." & g.prog.thisModuleSuffix)
-    # NUL-terminated: a literal's address alone does not say whether the callee reads
-    # it as a `cstring` or as a length-carrying `string` payload. See the x86-64 twin.
-    g.rodata.add (nm, strVal(c) & '\0')
+    let nm = g.strLitBlob(strVal(c))
     if dest.isTemp and not g.rb.isBoundTemp(dest.r): g.bindTemp(dest.r, dest.typ)
     g.emAdr(dest.r, nm)
   of TagLit:
@@ -2339,7 +2408,7 @@ proc emitModPow2(g: var CodeGen; c, resTypeC, lhsC: Cursor; k: int;
   let mask = (1'i64 shl k) - 1
   if not isSignedType(resolveType(g.prog, resTypeC)):
     g.binImm(AndA64, rD, mask)
-  elif g.md.arch == Arm64:
+  elif g.md.arch == A64:
     # Both of the result's type: the select wants its operands to agree, and a temp
     # can still have the type of what was loaded into it.
     g.retypeBinDest(rD, resTypeC, inheritedOperand = true)
@@ -2421,7 +2490,7 @@ proc tryEmitMadd(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
   let resSize = slotOf(g.prog, resTypeC).size
   # Thumb's MLA/MLS are 32-bit; A64 covers the rest (W-form below 64 bits).
-  if g.md.arch in {Arm64, ThumbM} and (g.md.arch == Arm64 or resSize <= 4) and
+  if g.md.arch in {A64, ThumbM} and (g.md.arch == A64 or resSize <= 4) and
      ek in {AddC, SubC} and (mulRhs or (mulLhs and ek == AddC)):
     let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
     let (maC, mbC) = mulOperands(mulC)
@@ -2476,7 +2545,7 @@ proc tryEmitMulConst(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   ## `lea`. False leaves the generic `mul` path. A64 only: the other targets
   ## fold scaled indices into addressing or have no shifted-register add.
   result = false
-  if g.md.arch != Arm64 or ek != MulC: return
+  if g.md.arch != A64 or ek != MulC: return
   let (kL, vL) = g.tryConstFold(lhsC)
   let (kR, vR) = g.tryConstFold(rhsC)
   var k = 0'i64
@@ -2588,6 +2657,10 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # local's home whose declared type is not the type of the value now landing
     # in it (an integer computed into a `(ptr …)` local under an enclosing cast).
     g.retypeBinDest(rD, resTypeC, inheritedOperand = false)
+    # A pinned accumulator carries no binding: say that it is live while the other
+    # operand's address is materialized (`foldRhs`).
+    let accSeal = not g.plan.isSealed(rD) and not g.rb.isBoundTemp(rD)
+    if accSeal: g.plan.seal {rD}
     var lDeferred = false
     let lLoc = g.leafLoc(lhsC, lhsMem, true, lDeferred)   # the leaf lhs: its natural place
     let foldOp = if op == SubA64: AddA64 else: op
@@ -2596,13 +2669,15 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.foldRhs(foldOp, rD, lLoc, lhsC)                    # bridges serve Imm/slot/Mem lhs
     if lhsMem: g.freeLvalTemps(lhsC)
     else: g.freeVal(lLoc)                                # a donated or forwarded-mirror temp
+    if accSeal: g.plan.unseal {rD}
     g.normalizeBinWidth(resTypeC, rD, op)
     dest = acc
     return
   var lDest = needsReg(g.binResultSlot(resTypeC))
   if dest.kind == InReg and ek notin {ShlC, ShrC} and
      not g.isFoldableLeaf(lhsC) and
-     (g.isFoldableLeaf(rhsC) or g.isFoldableMemLeaf(rhsC)) and
+     (g.isFoldableLeaf(rhsC) or
+      (g.isFoldableMemLeaf(rhsC) and dest.r != g.produceBridge)) and  # may be loaded through it
      not g.exprReadsReg(lhsC, dest.r) and not g.exprReadsReg(rhsC, dest.r):
     lDest = dest                                         # compute lhs straight into dest
   g.emitValue(lhsC, lDest)
@@ -2616,7 +2691,6 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   var rDest = dontCare
   if ek == DivC: rDest = needsReg(g.valueSlot(rhsC))     # sdiv/udiv need a register rhs
   g.emitValue(rhsC, rDest)
-  if lSeal: g.plan.unseal {lDest.r}                        # the partial is consumed below
   var res = dest
   case dest.kind
   of Undef, NeedsReg, RegOrImm:
@@ -2641,6 +2715,8 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   if res.kind == InReg and res.isTemp and not g.rb.isBoundTemp(rD):
     g.bindTemp(rD, res.typ)
   g.retypeBinDest(rD, resTypeC, reusedLhs or reusedRhs)
+  let accSeal = not g.plan.isSealed(rD) and not g.rb.isBoundTemp(rD)
+  if accSeal: g.plan.seal {rD}
   let w32 = op in {AddA64, SubA64, MulA64} and not aliasRhs and isUnsigned32(resTypeC)
   if aliasRhs:
     if op in {UdivA64, SdivA64, LslA64, LsrA64, AsrA64}:
@@ -2663,6 +2739,8 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   else:
     g.place(lDest, rD)                                   # dest := lhs
     g.foldRhs(op, rD, rDest, rhsC, w32)                  # dest op= rhs
+  if accSeal: g.plan.unseal {rD}
+  if lSeal: g.plan.unseal {lDest.r}                        # the partial is consumed
   if not w32:
     g.normalizeBinWidth(resTypeC, rD, op)
   if not reusedRhs: g.freeVal(rDest)
@@ -2717,7 +2795,6 @@ proc emitMod(g: var CodeGen; c: Cursor; dest: var Location) =
   let reusedDiv = lD.kind == InReg and lD.r == rD
   if res.kind == InReg and res.isTemp and not reusedDiv and not g.rb.isBoundTemp(rD):
     g.bindTemp(rD, res.typ)
-  g.place(lD, rD)                                        # dest := a
   # `a mod b` needs THREE live registers — a, b and the quotient — and this one
   # expression can already be holding both bridges: one staging a memory result,
   # one reloading a spilled divisor. The budget is two, so when they are gone the
@@ -2728,10 +2805,15 @@ proc emitMod(g: var CodeGen; c: Cursor; dest: var Location) =
   let qTmp = if qBridge == NoReg: g.takeTmp(ScalarSlot) else: dontCare
   if qBridge != NoReg or qTmp.kind == InReg:
     let q = if qBridge != NoReg: qBridge else: qTmp.r
-    g.movReg(q, rD)                                      # q := a
+    # `dest` is written last: it may be the divisor's own register (`b = a mod b`).
+    g.place(lD, q)                                       # q := a
     g.binReg(if signed: SdivA64 else: UdivA64, q, dvsReg)# q := a div b
     g.binReg(MulA64, q, dvsReg)                          # q := (a div b)*b
-    g.binReg(SubA64, rD, q)                              # dest := a - q
+    if lD.kind == InReg:
+      g.ab.tree Sub3A64: (g.emReg rD; g.emReg lD.r; g.emReg q)  # dest := a - q
+    else:
+      g.place(lD, rD)
+      g.binReg(SubA64, rD, q)
     if qBridge != NoReg: g.dropBridge qBridge
     else: g.freeVal(qTmp)
   else:
@@ -2750,6 +2832,7 @@ proc emitMod(g: var CodeGen; c: Cursor; dest: var Location) =
     if not dvsOwned:
       raiseAssert "arkham a64n: no register for a `mod` quotient in proc " &
                   g.curProcName & ", picked: " & $g.pickedRegs
+    g.place(lD, rD)                                      # dest := a
     g.storeReg(qTmp, rD)                                 # slot := a
     g.binReg(if signed: SdivA64 else: UdivA64, rD, dvsReg)  # rD := a div b
     g.binReg(MulA64, rD, dvsReg)                         # rD := (a div b)*b
@@ -2778,7 +2861,7 @@ proc tryEmitFma(g: var CodeGen; lhsC, rhsC: Cursor; ek: LengExpr;
   let mulLhs = lhsC.kind == TagLit and lhsC.exprKind == MulC
   let mulRhs = rhsC.kind == TagLit and rhsC.exprKind == MulC
   let (mulC, otherC) = if mulLhs: (lhsC, rhsC) else: (rhsC, lhsC)
-  if g.md.arch == Arm64 and ek in {AddC, SubC} and (mulLhs or mulRhs) and
+  if g.md.arch == A64 and ek in {AddC, SubC} and (mulLhs or mulRhs) and
      slotOf(g.prog, g.getType(mulC)).size == fslot.size:
     let tag =
       if ek == AddC: FmaddA64
@@ -2844,7 +2927,7 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       let lt = g.takeFBridge(bits)
       g.emFloatScalarLoad(lt, lHome.name, bits)
       g.fbin(op, acc.f, lt, bits)
-      g.dropFBridge()
+      g.dropFBridge lt
     dest = acc
     return
   if dest.kind != InFReg: dest = g.takeFTmp(fslot)
@@ -2885,15 +2968,25 @@ proc emitFBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.fbin(op, res.f, rHome.f, bits)                   # in-place local fold
   else:
     var rD = g.takeFTmp(fslot)
-    g.emitFValue(rhsC, rD)
     if rD.kind == InFReg:
+      g.emitFValue(rhsC, rD)
       g.fbin(op, res.f, rD.f, bits)
       g.freeVal(rD)
-    else:                                              # eftmp-spilled rhs: bridge fold
-      let fs2 = g.takeFBridge(bits)
-      g.emFloatScalarLoad(fs2, rD.name, bits)
-      g.fbin(op, res.f, fs2, bits)
-      g.dropFBridge()
+    else:
+      # No register for the right operand: the left one waits in the slot while
+      # `res` computes the right one. So a nest of any depth needs two registers:
+      # `res` and one to reload the left one (the x64 twin is `emitFBinSpilled`).
+      g.emFloatScalarStore(rD.name, res.f, bits)
+      if res.isTemp: g.releaseFName(res.f)             # the right operand binds it anew
+      var rhs = res
+      rhs.typ = fslot
+      g.emitFValue(rhsC, rhs)
+      if res.isTemp and not g.rb.isBoundFTmp(res.f): g.bindFTmp(res.f, bits)
+      let lhs = g.takeFBridge(bits)
+      g.emFloatScalarLoad(lhs, rD.name, bits)
+      g.fbin(op, lhs, res.f, bits)
+      g.fmovF(res.f, lhs, bits)
+      g.dropFBridge lhs
   dest = res
 
 proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location) =
@@ -2927,12 +3020,12 @@ proc emitFValue*(g: var CodeGen; c: Cursor; dest: var Location) =
       if dest.kind != InFReg:
         dest = home                                    # use the home in place
       elif home.f != dest.f:
-        let bits = if dest.typ.size == 4: 32 else: 64
+        let bits = fmovBits(dest.typ)
         if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, bits)
         g.fmovF(dest.f, home.f, bits)
       elif dest.isTemp and g.rb.isFMirror(dest.f):
         # the accumulator IS the mirroring register: take it over (see the GPR twin)
-        g.bindFTmp(dest.f, if dest.typ.size == 4: 32 else: 64)
+        g.bindFTmp(dest.f, fmovBits(dest.typ))
     else:
       if dest.kind != InFReg:
         dest = g.takeFTmp(if home.typ.kind == AFloat: home.typ else: g.exprSlot(c))
@@ -3104,10 +3197,17 @@ proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool)
   g.emitFValue(aC, fa)
   var fb = seed
   g.emitFValue(bC, fb)
-  assert fa.kind == InFReg and fb.kind == InFReg, "arkham a64n: float cmp operands"
-  g.ab.tree FcmpA64: g.emFReg(fa.f, fbits); g.emFReg(fb.f, fbits)
-  g.freeVal(fb)
-  g.freeVal(fa)
+  let ra = g.fregOperand(fa, fbits)
+  let rb = g.fregOperand(fb, fbits)
+  g.ab.tree FcmpA64: g.emFReg(ra, fbits); g.emFReg(rb, fbits)
+  g.freeFOperand(fb, rb)
+  g.freeFOperand(fa, ra)
+
+proc dropOvfPredicate*(g: var CodeGen) =
+  ## End the pending `keepovf` predicate and give its staging bridges back.
+  for i in 0 ..< g.ovfBridges.len: g.dropBridge g.ovfBridges[i]
+  g.ovfBridges = @[]
+  g.ovfMode = OvfNone
 
 proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
   ## FUSED branch test — the a64 twin of x64's emitCond.
@@ -3124,9 +3224,7 @@ proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
       g.emBr(if whenTrue: BneA64 else: BeqA64, toLabel)
     of OvfNone:
       raiseAssert "arkham a64n: (ovf) with no preceding keepovf"
-    for i in 0 ..< g.ovfBridges.len: g.dropBridge g.ovfBridges[i]
-    g.ovfBridges = @[]
-    g.ovfMode = OvfNone
+    g.dropOvfPredicate()
     return
   if c.kind == TagLit and c.exprKind in {AndC, OrC, NotC}:
     let ek = c.exprKind
@@ -3198,14 +3296,15 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.produceIntoMem(c, dest); return
   let res = dest
   assert res.kind == InReg, "arkham a64n: cond-value result " & $res.kind
-  if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
   let lEnd = g.freshLabel()
-  if not res.isTemp and g.exprReadsReg(c, res.r):
+  if res.r == g.produceBridge or (not res.isTemp and g.exprReadsReg(c, res.r)):
     # `b = not b`: the destination is a home the condition READS, so the
     # assume-1 scheme below would overwrite the operand before testing it and
-    # `b` would stick at false. Test first, then write — the x64 order.
+    # `b` would stick at false. Test first, then write — the x64 order. The same for
+    # the produce bridge, which an operand may be produced through.
     let lFalse = g.freshLabel()
     g.emitCond(c, lFalse, whenTrue = false)
+    if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
     g.movImm(res.r, 1)
     g.emBr(BA64, lEnd)
     g.emLab(lFalse)
@@ -3213,6 +3312,7 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
     g.emLab(lEnd)
     dest = res
     return
+  if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
   g.movImm(res.r, 1)
   # A register the caller names (an argument register) carries no binding of its own,
   # and the operands must not pick it while it holds the 1.
@@ -3223,17 +3323,6 @@ proc emitCondValue*(g: var CodeGen; c: Cursor; dest: var Location) =
   g.movImm(res.r, 0)
   g.emLab(lEnd)
   dest = res
-
-proc lvalBaseIn(g: var CodeGen; c: Cursor; r: Reg): bool =
-  ## Did `emitLvalue` give the address of `c`'s global base the register `r`?
-  var cc = c
-  while cc.kind == TagLit and cc.exprKind in {DotC, AtC, BaseobjC}:
-    let isBaseobj = cc.exprKind == BaseobjC
-    inc cc
-    if isBaseobj: (skip cc; skip cc)                     # base type, depth
-  result = cc.kind == Symbol and
-           g.plan.locationOfSym(cc.symId, g.posOf(cc)).kind == NoLoc and
-           g.plan.planned(g.posOf(cc)).kind == InReg and g.plan.planned(g.posOf(cc)).r == r
 
 proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED addressing expr in VALUE position → load `[addr]` into a register.
@@ -3260,7 +3349,7 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
   let res = dest
   let sealedHere = res.kind == InReg and not res.isTemp and not g.plan.isSealed(res.r)
   if sealedHere: g.plan.seal {res.r}
-  g.emitLvalue(c, globBase = res)               # picks; a global base reuses the result reg
+  g.emitLvalue(c, globBase = g.baseInResult(c, res))  # picks
   # The base's address goes into `res` before the index is computed.
   let baseSealed = sealedHere and g.lvalBaseIn(c, res.r)
   if sealedHere and not baseSealed: g.plan.unseal {res.r}
@@ -3274,8 +3363,15 @@ proc emitMemLoad*(g: var CodeGen; c: Cursor; dest: var Location) =
   else:
     var bindSlot = res.typ
     if g.slotIsPointer(g.exprSlot(c)): bindSlot = g.exprSlot(c)
-    if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, bindSlot)
+    # The produce bridge is bound once the address is complete: until then an index may
+    # be produced through it (`produceIntoMem`).
+    let late = res.isTemp and res.r == g.produceBridge and not g.lvalBaseIn(c, res.r)
+    if not late and res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, bindSlot)
+    let savedSpare = g.lateBaseSpare
+    g.lateBaseSpare = g.spareFor(c, res.r)
     g.prematLval(c)
+    g.lateBaseSpare = savedSpare
+    if late: g.bindTemp(res.r, bindSlot)
     g.ab.tree MovA64:
       g.emReg res.r
       g.ab.tree MemX: g.emLvalAddr(c)
@@ -3315,7 +3411,7 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   if res.kind == InReg and not res.isTemp and g.rb.isBound(res.r) and
      not g.rb.isBoundTemp(res.r) and not g.rb.isPtrBound(res.r):
     g.releaseStaleName(res.r)
-  g.emitLvalue(lv, globBase = res)              # a global base reuses the lea dest
+  g.emitLvalue(lv, globBase = g.baseInResult(lv, res))
   let baseSealed = not res.isTemp and not g.plan.isSealed(res.r) and g.lvalBaseIn(lv, res.r)
   if baseSealed: g.plan.seal {res.r}
   g.aggrAddrInto(lv, res.r, aslot,
@@ -3323,6 +3419,17 @@ proc emitLvalAddr*(g: var CodeGen; lv: Cursor; aslot: AsmSlot; dest: var Locatio
   g.freeLvalTemps(lv)
   if baseSealed: g.plan.unseal {res.r}
   dest = res
+
+proc emitVecConv(g: var CodeGen; c, inner: Cursor; vecSlot: AsmSlot; dest: var Location) =
+  ## `(conv|cast Vec inner)`: a vector converts to its own width only, which
+  ## relabels the value. So `inner` is produced straight into `dest`.
+  let src = g.exprSlot(inner)
+  if not isVecSlot(src) or src.size != vecSlot.size:
+    lengError c, "a SIMD vector converts only from a vector of the same width"
+  if dest.kind != NamedStack: dest.typ = vecSlot         # a consumer's generic slot is a double
+  g.emitFValue(inner, dest)
+  if dest.kind != InFReg:
+    lengError c, "out of SIMD registers for a 128-bit vector value"
 
 proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
   ## FUSED `(conv|cast Type inner)` — the a64 twin: bit-reinterprets use fmov,
@@ -3345,6 +3452,10 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     # few lines down (`isWideSlot` is about INTEGERS, so a 64-bit float does not
     # answer to it and would otherwise fall in here).
     g.emitWideToNarrow(inner, targetCur, dest, toBool)
+    return
+  let targetSlot = slotOf(g.prog, targetCur)
+  if isVecSlot(targetSlot):
+    g.emitVecConv(c, inner, targetSlot, dest)
     return
   if g.isFloatExpr(c):                          # → float result
     if g.isWideExpr(inner):
@@ -3380,7 +3491,7 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
           let b = g.takeFBridge(srcBits)
           g.placeF(fv, b, srcBits)
           g.emFcvt(res.f, b, dstBits, srcBits)
-          g.dropFBridge()
+          g.dropFBridge b
         g.freeVal(fv)
     else:
       var iv = needsReg(ScalarSlot)
@@ -3414,20 +3525,22 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     var fv = dontCare
     fv.typ = AsmSlot(cls: AFloat, size: fbits div 8, align: fbits div 8)
     g.emitFValue(inner, fv)
-    assert fv.kind == InFReg, "arkham a64n: float→int operand " & $fv.kind
+    let src = g.fregOperand(fv, fbits)
     if res.isTemp and not g.rb.isBoundTemp(res.r): g.bindTemp(res.r, res.typ)
-    if isCast:
-      g.fmovToGpr(res.r, fv.f, fbits)
+    if isCast:                                  # the low bits, as wide as the target
+      let tslot = slotOf(g.prog, tc)
+      g.fmovToGpr(res.r, src, fbits)
+      g.extendTo(res.r, tslot.size * 8, signed = tslot.kind == AInt)
     elif toBool:                                # the bits but the sign
-      g.fmovToGpr(res.r, fv.f, fbits)
+      g.fmovToGpr(res.r, src, fbits)
       g.binImm(LslA64, res.r, wordBits() + 1 - fbits)
       g.nonZeroTo01(res.r)
     else:
-      g.fcvtF2I(if isSignedType(tc): FcvtzsA64 else: FcvtzuA64, res.r, fv.f, fbits)
+      g.fcvtF2I(if isSignedType(tc): FcvtzsA64 else: FcvtzuA64, res.r, src, fbits)
       if not isPtrType(tc):
         let targetW = intTypeWidth(tc)
         if targetW < 64: g.extendTo(res.r, targetW, signed = isSignedType(tc))
-    g.freeVal(fv)
+    g.freeFOperand(fv, src)
     dest = res
     return
   # ── int↔int / pointer reinterpret. Narrowing over a frozen symbol home
@@ -3525,7 +3638,9 @@ proc emitCast*(g: var CodeGen; c: Cursor; dest: var Location) =
     let nm = g.rb.boundName(dest.r)
     var st = g.getType(inner)
     if nm != NoSymId and bindTypeDiffers(g.prog, st, targetCur):
-      g.rebindLocalAs(nm, dest.r, st)
+      # A bound scratch must stay one, or the next `takeBridge` hands it out again.
+      if g.rb.isBoundTemp(dest.r): g.rebindTempAs(dest.r, st)
+      else: g.rebindLocalAs(nm, dest.r, st)
       preRetyped = nm
   var iv = dest                                 # identity: thread dest down
   if iv.kind == Undef:
@@ -3740,19 +3855,22 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
     let ta = g.takeMemTmp("a memory compare")
     let tb = g.takeMemTmp("a memory compare")
     let done = g.freshLabel()
-    if scalar and n <= slot.size:
+    if n == 0:
+      g.movImm(ta, 0)                           # no byte differs
+    elif scalar and n <= slot.size:
       for (t, v) in [(ta, l0), (tb, l1)]:
         if slot.isFloat:
           var fv = Location(kind: Undef, typ: slot)
           g.emitFValue(v, fv)
-          g.fmovToGpr(t, fv.f, slot.size * 8)
-          g.freeVal(fv)
+          let f = g.fregOperand(fv, slot.size * 8)
+          g.fmovToGpr(t, f, slot.size * 8)
+          g.freeFOperand(fv, f)
         else:
           var tv = regLoc(t, ScalarSlot, isTemp = true)
           g.emitValue(v, tv)
           if tv.kind != InReg: g.place(tv, t)
           elif tv.r != t: g.movReg(t, tv.r)
-      if g.md.arch == Arm64:
+      if g.md.arch == A64:
         # memory order is least significant first: byte-reverse, shift the N
         # bytes down, compare unsigned, `(a > b) - (a < b)`.
         for t in [ta, tb]:
@@ -3787,7 +3905,6 @@ proc emitMemInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp; dest: var Locatio
       g.memAddrInto(l0, pa)
       let pb = g.takeBridge(addrSlot(), avoid = pa)
       g.memAddrInto(l1, pb)
-      if n == 0: g.movImm(ta, 0)
       for i in 0 ..< n:
         g.ab.tree MovA64: (g.emReg ta; g.emByteAtImm(pa, i))
         g.ab.tree MovA64: (g.emReg tb; g.emByteAtImm(pb, i))
@@ -3861,19 +3978,6 @@ proc settleResultReg(g: var CodeGen; dest: var Location; resReg: Reg) =
     g.storeReg(dest, resReg)
     if not bound: g.unbindTemp(resReg)
   else: raiseAssert "arkham a64n: result-register dest " & $dest.kind
-
-proc callsWideDivider(g: var CodeGen; n: Cursor): bool =
-  ## Does evaluating `n` call the 64-bit divider? On a 32-bit target a 64-bit
-  ## `div`/`mod` is a `bl`, which the IR does not show as a call; on a 64-bit
-  ## one nothing is wide and the answer is always no.
-  if n.kind != TagLit: return false
-  if n.exprKind in {DivC, ModC} and g.isWideExpr(n): return true
-  var cc = n
-  cc.into:
-    while cc.hasMore:
-      if g.callsWideDivider(cc): return true
-      skip cc
-  return false
 
 proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
                tail = false) =
@@ -4087,34 +4191,22 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # Linux/AAPCS64 passes the tail like any other argument, but the call still
   # goes through a shape declaration: the extern's own decl names its fixed
   # params only, and nifasm checks every `(arg pN)` against the signature.
-  let variadicFrom = if tgt.isVarargs and g.md.arch == Arm64 and not g.a64Linux: tgt.fixedParams
+  let variadicFrom = if tgt.isVarargs and g.md.arch == A64 and not g.a64Linux: tgt.fixedParams
                      else: -1
-  if variadicFrom >= 0 or (tgt.isVarargs and g.md.arch == Arm64 and tgt.extern):
+  if variadicFrom >= 0 or (tgt.isVarargs and g.md.arch == A64 and tgt.extern):
     tgt.asmName = a64.variadicTarget(g, tgt.asmName, callArgSlots, tgt.fixedParams)
   let plan = planCall(g.md, callArgSlots, retByRef = false, variadicFrom)
   if doTail:
     for pa in plan.args:
       if pa.onStack: (doTail = false; break)
   # Every 64-bit argument is produced into a stack slot BEFORE the `(prepare …)`
-  # block opens. Inside it, arguments are staged straight into r0–r3, and a
-  # 64-bit `div`/`mod` is a `bl` to the module's divider — which clobbers
-  # exactly those registers. Producing the value first turns the marshalling
-  # into loads, which clobber nothing.
+  # block opens. Inside it, arguments are staged straight into r0–r3, half the
+  # registers a 64-bit lowering has. Producing the value first turns the
+  # marshalling into loads.
   var wideArgSlots = newSeq[SymId](argCurs.len)
   for j in 0 ..< argCurs.len:
     if plan.args[j].isWideScalar or g.isWideExpr(argCurs[j]):
       wideArgSlots[j] = g.wideValueIntoTemp(argCurs[j])
-  # Which registers does a LATER argument's evaluation destroy? x64's rule
-  # (`laterClob`), with the 32-bit divider as the instruction that writes by
-  # fiat: an argument that is not itself 64-bit can still divide in 64 bits
-  # while it is computed — `use(s, LUT[i mod 10])` divides for the ADDRESS of
-  # the aggregate it passes (#3351) — and that `bl` writes every register the
-  # convention lets it.
-  var laterClob = newSeq[set[Reg]](argCurs.len + 1)
-  for j in countdown(argCurs.len - 1, 0):
-    laterClob[j] = laterClob[j+1]
-    if wideArgSlots[j] == NoSymId and g.callsWideDivider(argCurs[j]):
-      for r in g.md.convClobbersGpr: laterClob[j].incl r
   # ── chibicc's shape, as on x86-64 (see `x64/value.nim` for the full argument).
   #
   # Phase 1 runs EVERY argument expression and reduces each register-passed word
@@ -4127,12 +4219,10 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   # a by-reference pointer) is just a move whose read the resolver orders — or,
   # in a cycle, redirects through a copy.
   #
-  # A source must SURVIVE phase 1, and a move goes early only into a register
-  # no later argument destroys (`laterClob`). No RISC instruction pins an
-  # argument register (`divRemReg` / `shiftCountReg` are `NoReg`); what
-  # destroys one here is the 32-bit target's 64-bit divider, a `bl` through
-  # r0–r3. MODEL: proofs/call_marshal.tla, `Fixed` (x64's row; on a 64-bit
-  # RISC target `laterClob` is empty, which is the runner's `risc` row).
+  # A source must SURVIVE phase 1. No RISC instruction pins an argument register
+  # (`divRemReg` / `shiftCountReg` are `NoReg`), so x64's `laterClob` has no
+  # counterpart here. MODEL: proofs/call_marshal.tla, `Fixed`, the runner's `risc`
+  # row.
   #
   # From here to the `(call)` marker, an argument that has been loaded is LIVE in
   # its ABI register: nothing else may take it (`stagedArgs`), and on Cortex-M —
@@ -4156,10 +4246,10 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
   for j, pl in plan.args:
     if pl.isFloat and not pl.onStack:
       fclaims.incl g.md.floatArgRegs[pl.fpIndex]
-  var reads = newSeq[set[Reg]](argCurs.len)      # claimed or later-destroyed regs
+  var reads = newSeq[set[Reg]](argCurs.len)      # claimed regs
   var freads = newSeq[set[FReg]](argCurs.len)
   for j in 0 ..< argCurs.len:
-    for r in claims + laterClob[0]:
+    for r in claims:
       if g.exprReadsReg(argCurs[j], r): reads[j].incl r
     for f in fclaims:
       if g.exprReadsFReg(argCurs[j], f): freads[j].incl f
@@ -4168,16 +4258,15 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
     ## that `computes` its value is evaluation, not movement: the stress mode
     ## leaves it be (see `stressLateMoves`).
     if stressLateMoves and not computes: return false
-    if m.fdst == NoFReg and m.dst in laterClob[j+1]: return false
     for k in 0 ..< reads.len:
       if k != j and (if m.fdst != NoFReg: m.fdst in freads[k] else: m.dst in reads[k]):
         return false
     true
   proc park(g: var CodeGen; slot: AsmSlot): Location {.closure.} =
-    ## A value held until the moves: a temp outside the argument registers and
-    ## whatever a later argument destroys, or a spill slot when none is free.
+    ## A value held until the moves: a temp outside the argument registers, or a
+    ## spill slot when none is free.
     ## Freed after the call.
-    let r = g.pickTempReg(avoid = claims + laterClob[0])
+    let r = g.pickTempReg(avoid = claims)
     if r == NoReg:
       let nm = g.mintSpillName("etmp")
       g.declSpillSlot(nm, slot, isFloat = false)
@@ -4326,9 +4415,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
           m.kind = (if m.kind == msReg: msLoc else: msSlotPtrWord)
           m.loc = copy; m.reads = {}
     proc deferMoves(g: var CodeGen; j: int; ms: var seq[ArgMove]) {.closure.} =
-      ## Argument `j`'s moves wait for phase 2; a source a later argument
-      ## destroys is copied out of its way first.
-      for r in laterClob[j+1]: g.redirect(ms, r)
+      ## Argument `j`'s moves wait for phase 2.
       for m in ms: pending.add m
     proc fredirect(g: var CodeGen; ms: var seq[ArgMove]; d: FReg) =
       ## `redirect` for a float register. A float park is never an argument
@@ -4433,7 +4520,7 @@ proc emitCall*(g: var CodeGen; c: Cursor; dest: var Location; hiddenPtr = false;
               g.emReg SP
               g.ab.tree ArgX: g.ab.sym g.paramName(j)
             g.emFReg(src, bits)
-          if fD.kind != InFReg: g.dropFBridge()
+          if fD.kind != InFReg: g.dropFBridge src
           g.freeVal(fD)
         elif pl.isWideScalar or g.isWideExpr(a):
           g.wideArgToStack(wideArgSlots[j], g.paramName(j))
@@ -4682,7 +4769,10 @@ when declared(FldrqOp):
       g.freeVal(pd)
     of VdupOp:
       let bits = g.vecLaneBits(argCurs[1])
-      var fv = dontCare
+      # Seeded with the LANE's slot: `emitFValue` sizes a float literal by its
+      # destination, and an unseeded one is a double.
+      var fv = Location(kind: Undef, typ: AsmSlot(cls: AFloat, size: bits div 8,
+                                                  align: bits div 8))
       g.emitFValue(argCurs[0], fv)
       if dest.kind != InFReg:
         dest = g.takeFTmp(Vec128Slot)
@@ -4701,7 +4791,7 @@ when declared(FldrqOp):
         g.emFReg(dest.f, 64)
         g.emFReg(srcF, bits)
         g.ab.intLit bits
-      if viaBridge: g.dropFBridge()
+      if viaBridge: g.dropFBridge srcF
       elif fv.kind == InFReg and fv.isTemp and fv.f != dest.f: g.unbindFTmp(fv.f)
     of VaddvOp:
       # scalar = horizontal add of every lane — the reduction epilogue. The
@@ -4905,7 +4995,7 @@ proc emitWidePopcount(g: var CodeGen; c: Cursor; arg: Cursor;
   let s2 = scratch[2]
   g.wideLoad(res.r, wide, 0)
   g.wideLoad(high, wide, 1)
-  if g.md.arch == Rv32 and Zbb in g.md.caps:
+  if g.md.arch == Rv32 and ceZbb in g.md.extensions:
     g.ab.tree CpopRv: (g.emReg res.r; g.emReg res.r)
     g.ab.tree CpopRv: (g.emReg high; g.emReg high)
   else:
@@ -5174,14 +5264,11 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
   let bits = if tgt.argBits in [8, 16, 32]: 32 else: 64
   case tgt.op
   of ClzPinnedOp, ClzOp:
-    if g.md.arch == Rv32 and Zbb notin g.md.caps:
-      lengError c, "`" & IntrinsicNames[tgt.op] &
-        "` on RV32 requires the Zbb extension; pass --feature:zbb"
     g.ab.tree ClzA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
   of PopcountOp:
-    if g.md.arch == Rv32 and Zbb in g.md.caps:
+    if g.md.arch == Rv32 and ceZbb in g.md.extensions:
       g.ab.tree CpopRv: (g.emReg res.r; g.emReg src)
-    elif g.md.arch == Arm64 and
+    elif g.md.arch == A64 and
          not g.rb.isBoundFTmp(g.md.floatBridgeReg):
       g.emitPopcountNeon(res.r, src, bits, g.md.floatBridgeReg)
     else:
@@ -5190,7 +5277,7 @@ proc emitInstr*(g: var CodeGen; c: Cursor; dest: var Location) =
       let scratch = g.takeWideRegs(2, "a popcount")
       if res.r != src: g.movReg(res.r, src)
       g.emitPopcountSw(res.r, scratch[0], scratch[1],
-                       (if g.md.arch == Arm64: bits else: 32))
+                       (if g.md.arch == A64: bits else: 32))
       g.dropWideRegs(scratch)
   of RbitOp:
     g.ab.tree RbitA64: (g.emReg res.r; g.emReg src; g.ab.intLit bits)
@@ -5390,9 +5477,11 @@ proc wideShift(g: var CodeGen; dst, a: WideRef; amount: Cursor; ek: LengExpr;
   ## than the branchless mask sequence: this costs two forward branches and saves
   ## two of the four scratch registers, which on this register file is the better
   ## trade — and `asr`'s big-shift case needs a conditional term either way.
-  let rs = g.takeWideRegs(4, "a 64-bit shift")
+  # The count first: evaluating it may need registers of its own.
+  var rs = g.takeWideRegs(1, "a 64-bit shift count")
+  g.emitNarrowValueInto(amount, rs[0])
+  for r in g.takeWideRegs(3, "a 64-bit shift"): rs.add r
   let (n, lo, hi, t) = (rs[0], rs[1], rs[2], rs[3])
-  g.emitNarrowValueInto(amount, n)
   g.wideLoad(lo, a, 0)
   g.wideLoad(hi, a, 1)
   let lBig = g.freshLabel()
@@ -5761,7 +5850,13 @@ proc emitWideToNarrow(g: var CodeGen; innerC, targetC: Cursor;
   ## `(conv (i 32) <64-bit>)` and friends: the low word IS the answer, then
   ## re-normalized to the target's own width so a sub-word result stays
   ## canonically extended in its register. A conversion to `bool` reads both.
+  # A reserved destination is empty until the 64-bit value is complete, in its slot:
+  # its evaluation may use the register meanwhile.
+  let lend = dest.kind == InReg and dest.isTemp and dest.r in g.pickedRegs and
+             not g.rb.isBoundTemp(dest.r)
+  if lend: g.pickedRegs.excl dest.r
   let src = g.wideValueSlot(innerC)
+  if lend: g.pickedRegs.incl dest.r
   g.forceRegDest(dest)
   if dest.kind != InReg:
     # The pools were dry, so `dest` is a produce-into slot. Stage through the
@@ -5790,16 +5885,3 @@ proc wideValueIntoTemp*(g: var CodeGen; valC: Cursor): SymId =
   ## because the value has to exist BEFORE its destination address is computed
   ## (its evaluation may contain a call, which a staging bridge does not survive).
   g.wideValueSlot(valC).name
-
-# ── 64-bit division ─────────────────────────────────────────────────────────
-#
-# ARMv7E-M has `sdiv`/`udiv` for 32 bits and nothing for 64, and a firmware
-# image has no `libgcc` to borrow `__aeabi_ldivmod` from. So the image carries
-# its own: a restoring shift-subtract divider, emitted ONCE per module and only
-# when something divides.
-#
-# The routines are called with a bare `(bl)` and read their arguments raw out of
-# r0–r3, like the semihosting shims — arkham owns both sides, and a `(prepare)`
-# block would only restate an ABI that is fixed here. What that DOES cost is the
-# frame: `bl` overwrites lr, so a proc that looked like a leaf until it divided
-# has to be told (see `helperCalls`).

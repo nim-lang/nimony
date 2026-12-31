@@ -1,0 +1,12 @@
+(.nif27)
+(.indexat 1)
+(stmts
+ (type :Box.0 . (object . (fld :a.0 . (i 64)) (fld :b.0 . (i 64))))
+ (proc :exit.0 (params (param :code.0 . (i 32))) . (pragmas (importc "exit")) (stmts .))
+ (proc :tgt.0 (params (param :p0.0 . (i 64)) (param :p1.0 . (i 64)) (param :p2.0 . (i 64)) (param :p3.0 . (i 64)) (param :p4.0 . (i 64)) (param :p5.0 . (i 64)) (param :p6.0 . (i 64)) (param :x.0 . Box.0) (param :k.0 . (i 64))) (i 64) . (stmts (ret (add (i 64) (add (i 64) (dot x.0 a.0 0) (dot x.0 b.0 0)) k.0))))
+ (proc :main.0 (params) (i 32) (pragmas (exportc "main")) (stmts
+  (var :fp.0 . (proctype . (params (param :q0.0 . (i 64)) (param :q1.0 . (i 64)) (param :q2.0 . (i 64)) (param :q3.0 . (i 64)) (param :q4.0 . (i 64)) (param :q5.0 . (i 64)) (param :q6.0 . (i 64)) (param :q7.0 . Box.0) (param :q8.0 . (i 64))) (i 64) (pragmas (nimcall))) tgt.0)
+  (var :inp.0 . Box.0 (oconstr Box.0 (kv a.0 30) (kv b.0 2)))
+  (call exit.0 (conv (i 32) (call fp.0 1 2 3 4 5 6 7 inp.0 10)))
+))
+)(.index)
