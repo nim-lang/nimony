@@ -1,6 +1,7 @@
 (.nif27)
-(.indexat 387              )
 (stmts
+ (tvar :tf64.0 . (f 64) .)
+ (tvar :tf32.0 . (f 32) .)
  (gvar :fg.0 .
   (f 64)42.0)
  (proc :exit.0
@@ -10,6 +11,14 @@
   (pragmas
    (importc "exit"))
   (stmts .))
+ (proc :set64.0 (params (param :x.0 . (f 64))) . . (stmts (asgn tf64.0 x.0)))
+ (proc :add64.0
+  (params (param :x.0 . (f 64))) (f 64) .
+  (stmts (asgn tf64.0 (add (f 64) tf64.0 x.0)) (ret tf64.0)))
+ (proc :set32.0 (params (param :x.0 . (f 32))) . . (stmts (asgn tf32.0 x.0)))
+ (proc :add32.0
+  (params (param :x.0 . (f 32))) (f 32) .
+  (stmts (asgn tf32.0 (add (f 32) tf32.0 x.0)) (ret tf32.0)))
  (proc :main.0
   (params)
   (i 32)
@@ -24,4 +33,8 @@
     (i 64)
     (conv
      (i 64)x.0))
-   (call exit.0 (conv (i 32) r.0)))))(.index)
+   (call set64.0 2.5)
+   (if (elif (neq (call add64.0 1.25) 3.75) (stmts (call exit.0 1))))
+   (call set32.0 (suf 2.5 "f32"))
+   (if (elif (neq (call add32.0 (suf 1.25 "f32")) (suf 3.75 "f32")) (stmts (call exit.0 2))))
+   (call exit.0 (conv (i 32) r.0)))))

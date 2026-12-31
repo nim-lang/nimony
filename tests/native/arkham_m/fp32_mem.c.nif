@@ -1,9 +1,14 @@
 (.nif27)
 (stmts
+ (tvar :tf32.0 . (f 32) .)
  (type :P.0 . (object . (fld :x.0 . (f 32)) (fld :y.0 . (f 32))))
  (gvar :gf.0 . (f 32) 6.5)
  (proc :exit.0
   (params (param :code.0 . (i 32))). (pragmas (importc "exit")) (stmts .))
+ (proc :set32.0 (params (param :x.0 . (f 32))) . . (stmts (asgn tf32.0 x.0)))
+ (proc :add32.0
+  (params (param :x.0 . (f 32))) (f 32) .
+  (stmts (asgn tf32.0 (add (f 32) tf32.0 x.0)) (ret tf32.0)))
  (proc :main.0
   (params)
   (i 32)
@@ -17,4 +22,6 @@
    (asgn gf.0 (add (f 32) gf.0 (dot p.0 y.0)))
    (var :s.0 . (f 32) (add (f 32) (at arr.0 2) (add (f 32) (dot p.0 x.0) gf.0)))
    (var :r.0 . (i 32) (conv (i 32) (mul (f 32) s.0 (suf 4.0 "f32"))))
+   (call set32.0 (suf 2.5 "f32"))
+   (if (elif (neq (call add32.0 (suf 1.25 "f32")) (suf 3.75 "f32")) (stmts (call exit.0 1))))
    (call exit.0 r.0))))
