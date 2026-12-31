@@ -506,7 +506,9 @@ proc handleCmdLine =
 
   of "live":
     # Programs whose code is replaced while they run (`doc/live_reload.md`).
+    # nifler too: the CI job that runs this has no `build all`.
     if not skipBuild:
+      buildNifler()
       buildNimonyToolchain()
       buildNifmake()
       buildArkham()
