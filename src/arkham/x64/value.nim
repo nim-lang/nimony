@@ -2551,16 +2551,24 @@ proc foldInto(g: var CodeGen; fop: X64Inst; rD: Reg; loc: Location; cur: Cursor;
   of NamedStack, Mem: g.binFold(fop, rD, loc, cur)   # sub-width field → load+extend
   else: raiseAssert "arkham x64n: bin leaf operand " & $loc.kind
 
-proc leafLoc(g: var CodeGen; cur: Cursor; isMem, deferOk: bool; deferred: var bool): Location =
+proc leafLoc(g: var CodeGen; cur: Cursor; dest: Location; isMem, deferOk: bool;
+             deferred: var bool): Location =
   ## A leaf's location. A memory leaf is DEFERRED when `deferOk` allows: its
   ## embedded base/index values are picked now (`emitLvalue`), the access itself
   ## folds into the consuming instruction, and `freeLvalTemps` releases the picks
   ## after. Otherwise the leaf resolves through `emitValue` with a dont-care
   ## destination: an immediate stays an `Imm`, a symbol is its home (or the
   ## register still mirroring it, taken over), a memory leaf is loaded into a temp.
+  ##
+  ## The deferred access is read when the other operand is already in `dest`, so its
+  ## picks stay off that register. Nothing else says so: `produceIntoMem` passes one
+  ## that is neither bound nor marked as taken (as in `emitMemLoad`).
   result = dontCare
   if isMem and deferOk:
+    let sealedHere = dest.kind == InReg and not g.plan.isSealed(dest.r)
+    if sealedHere: g.plan.seal {dest.r}
     g.emitLvalue(cur)
+    if sealedHere: g.plan.unseal {dest.r}
     result = memLoc(cur, ScalarSlot)
     deferred = true
   else:
@@ -2675,7 +2683,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
       var rtcB = resTypeC
       g.bindTemp(rD, slotOf(g.prog, rtcB))
     var lDeferred = false
-    let lLoc = g.leafLoc(lhsC, lhsMem, true, lDeferred)    # the leaf lhs: its natural place
+    let lLoc = g.leafLoc(lhsC, acc, lhsMem, true, lDeferred) # the leaf lhs: its natural place
     let foldOp = if op == SubX64: AddX64 else: op        # sub folds as add (after neg)
     let rdSeal = not g.plan.isSealed(rD) and not g.rb.isBoundTemp(rD)
     if rdSeal: g.plan.seal {rD}                          # the fold's staging picks stay off rD
@@ -2709,7 +2717,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # rcx is loaded now instead.
     # Nor is it deferred when computing that address itself runs a variable shift:
     # that writes cl over the count.
-    lLoc = g.leafLoc(lhsC, lhsMem,
+    lLoc = g.leafLoc(lhsC, dest, lhsMem,
                    not (varShift and
                         (g.exprReadsReg(lhsC, g.md.shiftCountReg) or
                          g.md.shiftCountReg in g.fixedRegsClobberedBy(lhsC))), lDeferred)
@@ -2770,7 +2778,7 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
     # A deferred rhs memory operand folds into the op, which runs AFTER the lhs is
     # placed into the result register — so it must neither read a pinned dest nor
     # overwrite it (an index that divides, a dest of rax).
-    rLoc = g.leafLoc(rhsC, rhsMem,
+    rLoc = g.leafLoc(rhsC, dest, rhsMem,
                    not (pinned and (g.exprReadsReg(rhsC, dest.r) or
                                     dest.r in g.fixedRegsClobberedBy(rhsC))), rDeferred)
   else:
