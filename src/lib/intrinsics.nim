@@ -499,6 +499,10 @@ type
   IntrinsicRow* = object
     cls*: IntrinsicClass
     targets*: set[TargetArch]  ## where the opcode exists at all
+    exts*: set[CpuExtension]   ## extensions the lowering requires on targets
+                               ## whose CPU row lists them (`{}` = ungated);
+                               ## enforced beside the `targets` check in the
+                               ## emitters (`missingExts` in machinedesc.nim)
     arity*: int                     ## number of *source* operands (= params)
     params*: array[MaxOperands, PatKind]
     roles*: array[MaxOperands, OperandRole]
@@ -757,14 +761,15 @@ const
                  widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: 0, effects: {efPure}, uses: {}, defs: {}),
 
     # ── AArch64 ────────────────────────────────────────────────────────────
-    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`.
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
+    # Three-address, so no tie. `clz(rbit(x))` is the a64 `Ctz`. RV32 claims
+    # `clz` and `rev` gated on Zbb (32-bit only there); `rbit` stays A64-only.
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,
+    IntrinsicRow(cls: icPinned, targets: {A64, Rv32}, exts: {ceZbb}, arity: 1,
                  params: Un, roles: AllIn, ret: ptAnyIntW,
                  widths: {32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 
