@@ -1198,7 +1198,8 @@ proc prematLval*(g: var CodeGen; c: Cursor; asBase = false; hint = NoReg;
         if idxFirst:
           g.dropReservations(c)
           g.prematComputed(idxPeek, hint)
-        let clob = g.sealIndexClobbers(idxPeek)         # an emit-time base staging pick
+        let clob = if idxFirst: default(set[Reg])        # it is computed already
+                   else: g.sealIndexClobbers(idxPeek)   # an emit-time base staging pick
         # The base may use the destination (a global's address, a borrowed stride
         # scratch), but not when the index overwrites it, and then no pick may take it.
         let baseHint = if hint in g.fixedRegsClobberedBy(idxPeek): NoReg else: hint
@@ -2801,7 +2802,10 @@ proc emitBin*(g: var CodeGen; c: Cursor; dest: var Location) =
   if res.kind in {NamedStack, Mem}:                      # incl. a takeTmp-dry etmp slot
     if lDeferred or rDeferred or rLoc.kind == NamedStack:
       g.bridgeRaise(bdTwoInRegs, "a memory bin result with a memory operand")
+    # A deferred rhs computes its address after the lhs has been placed in `rD`.
+    let clob = if rDeferred: g.sealIndexClobbers(rhsC) else: default(set[Reg])
     resStaging = g.pickStagingSealed("a memory bin result", res.typ)
+    g.plan.unseal clob
     rD = resStaging
   else:
     assert res.kind == InReg, "arkham x64n: bin result " & $res.kind
