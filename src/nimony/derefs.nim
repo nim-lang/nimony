@@ -352,79 +352,6 @@ proc validBorrowsFrom(c: var Context; n: Cursor): bool =
   else:
     result = false
 
-func tupleHasBorrowedField(t: Cursor): bool =
-  ## `tuple[x: var int]`, or the `(lent K, var V)` an `mpairs` yields.
-  result = false
-  var f = t
-  f = sub(f)
-  while f.hasMore and not result:
-    var ft = f
-    if f.substructureKind == KvU:
-      ft = sub(ft)
-      skip ft # the field name
-    result = ft.typeKind in {MutT, LentT}
-    skip f
-
-proc callReturnsLocation(c: var Context; call: Cursor): bool =
-  ## Whether the result of `call` is a location rather than a temporary that
-  ## a write would be lost in (#3161). A `var T`, `lent T` or view result, and
-  ## an iterator's yield, borrow from the first argument (`s[i]` for a `seq`,
-  ## `toOpenArray(s, a, b)`, `mpairs(t)`); a `ref`/`ptr` result points to the
-  ## location.
-  var callee = call
-  callee = sub(callee)
-  if callee.isSymbol and c.typeCache.fetchSymKind(callee.symId) == IteratorY:
-    result = true
-  else:
-    let t = getType(c.typeCache, call, {SkipAliases})
-    case t.typeKind
-    of MutT, LentT, RefT, PtrT, PointerT:
-      result = true
-    of TupleT:
-      result = tupleHasBorrowedField(t)
-    else:
-      result = isViewType(t)
-
-proc pointsToWritable(c: var Context; n: Cursor): bool =
-  ## What `n` points to can be written even if `n` itself is immutable.
-  result = getType(c.typeCache, n, {SkipAliases}).typeKind in {PtrT, RefT, PointerT} or
-    isMutOpenArray(skipModifier(getType(c.typeCache, n)))
-
-proc skipToRoot(c: var Context; n: Cursor): Cursor =
-  ## The location a path is rooted in. A call that returns a temporary is the
-  ## root itself: what is written through it is lost (#3161).
-  var n = n
-  while true:
-    case n.exprKind
-    of DotX, AtX, ArratX, TupatX, ParX:
-      inc n
-    of DconvX, HconvX, ConvX, CastX:
-      inc n
-      skip n
-    of BaseobjX:
-      inc n
-      skip n # skip intlit
-      skip n # skip type
-    of ExprX:
-      n = sub(n)
-      while not isLastSon(n): skip n
-    of CallKinds:
-      if not callReturnsLocation(c, n): break
-      var arg = sub(n)
-      skip arg # skip the `fn`
-      if not arg.hasMore: break
-      # borrowing only works from first parameters. A writable result that
-      # borrows from a `ptr`/`ref`/`MutOpenArray` points into its target, which is writable
-      # no matter what holds the pointer (`let p = addr x; item(p, 1) = 5`,
-      # #3483): the call is the root then.
-      if getType(c.typeCache, n, {SkipAliases}).typeKind != LentT and
-          pointsToWritable(c, arg):
-        break
-      n = arg
-    else:
-      break
-  result = n
-
 proc mutatesThroughPointer(c: var Context; n: Cursor): bool =
   ## Is the location `n` reached through a `ref`/`ptr` dereference? A `var`
   ## parameter at the head of the path does not change that: a `func` may write
@@ -477,58 +404,139 @@ proc varResultErr(c: var Context; n: Cursor) =
   buildLocalErr c.dest, n.info, "cannot return " & asNimCode(n) &
     " as `var` through a ref/ptr in a `.noSideEffect` context"
 
-const
-  ValueExprs = {InfX, NeginfX, NanX, FalseX, TrueX, AndX, OrX, XorX, NotX, NegX,
-    SizeofX, AlignofX, OffsetofX, AconstrX, BracketX, CurlyX, SetconstrX,
-    AddX, SubX, MulX, DivX, ModX, ShrX, ShlX, AshrX, BitandX, BitorX, BitxorX, BitnotX,
-    EqX, NeqX, LeX, LtX, PlussetX, MinussetX, MulsetX, XorsetX, EqsetX, LesetX,
-    LtsetX, InsetX, CardX, SuccX, PredX, IsX, InstanceofX, EnumtostrX,
-    HighX, LowX, DefaultobjX, DefaulttupX, DefaultdistinctX, AddrX, SufX}
-    ## Expressions that produce a value, never a location: they cannot be
-    ## passed to a `var`/`out` parameter. `SufX` is a literal like `5'i8`.
+type
+  LocationKind = enum
+    NotALocation     ## a value; what is written into it is lost
+    CopiedValue      ## the value of an `if`, `case`, `try` or `block`: a copy, but a
+                     ## `ptr` or `ref` in it still leads to the original's target
+    ReadonlyLocation ## a `let`, `const` or plain parameter, or a part of one
+    BorrowedLocation ## a `lent` borrow, a view that a call returned, a loop variable
+                     ## over something read-only, or a part of one: nothing is stored
+                     ## into it directly
+    MutableLocation
 
-proc borrowsFromReadonly(c: var Context; n: Cursor; allowLet = false): bool =
-  result = false
-  let n = skipToRoot(c, n)
-  if n.isSymbol:
-    # Use the type cache rather than `tryLoadSym` so that local symbols
-    # (anonymous ones like `n.2` lack a module suffix) cannot collide
-    # across modules through the shared `pool.syms` interning.
-    var local = c.typeCache.getLocalInfo(n.symId)
-    if local.kind == NoSym:
-      # Foreign module-suffixed symbol; safe to load from disk.
-      let res = tryLoadSym(n.symId)
-      if res.status == LacksNothing:
-        let l = asLocal(res.decl)
-        local = LocalInfo(kind: l.kind, typ: l.typ, val: l.val)
-    case local.kind
-    of ConstY:
-      result = true
-    of LetY, GletY, TletY:
-      let tk = local.typ.typeKind
-      if allowLet:
-        result = tk == LentT # see VarY case
-      else:
-        result = tk notin {MutT, OutT, LentT}
-        if result and isViewType(local.typ) and not cursorIsNil(local.val):
-          # Special rule to make `toOpenArray` work:
-          result = borrowsFromReadonly(c, local.val)
-    of VarY, GvarY, TvarY:
-      result = local.typ.typeKind == LentT
-    of PatternvarY:
-      if not cursorIsNil(local.val):
-        result = borrowsFromReadonly(c, local.val)
-    of ParamY, StaticParamY:
-      result = local.typ.typeKind notin {MutT, OutT, LentT, SinkT}
-    else:
-      result = false
-  elif n.hasMore and (n.kind in {StrLit, IntLit, UIntLit, FloatLit, CharLit} or
-       n.exprKind in {SufX, OconstrX, NewobjX, AconstrX} + ValueExprs or
-       (n.exprKind in CallKinds and
-        not callReturnsLocation(c, n))):
+proc locationKind(c: var Context; n: Cursor; root: var SymId): LocationKind
+
+proc reachesMutable(c: var Context; n: Cursor; root: var SymId): bool =
+  ## Can an accessor called on `n` return a location that may be written? What
+  ## a `ptr`, `ref` or `MutOpenArray` points to may, whatever holds it (#3483).
+  let t = skipModifier(getType(c.typeCache, n))
+  if resolvedTypeKind(t) in {PtrT, RefT, PointerT} or isMutOpenArray(t):
     result = true
   else:
-    result = false
+    case locationKind(c, n, root)
+    of MutableLocation: result = true
+    of BorrowedLocation:
+      # Also for the variable of a loop over a `let` or over a copy, as in
+      # `for s in (if c: a else: b)`. Those should be refused, the store changes
+      # a `let` or is lost, but a loop variable does not record its container.
+      result = true
+    of CopiedValue: result = holdsPointer(t)
+    of ReadonlyLocation, NotALocation: result = false
+
+proc borrowsFromMutable(c: var Context; call: Cursor; root: var SymId): bool =
+  ## A `var T` result or a loop variable borrows from the first argument.
+  ## Without one it can only borrow from a global.
+  var arg = sub(call)
+  skip arg # skip the `fn`
+  result = not arg.hasMore or reachesMutable(c, arg, root)
+
+proc symLocationKind(c: var Context; s: SymId; root: var SymId): LocationKind =
+  # Use the type cache rather than `tryLoadSym` so that local symbols
+  # (anonymous ones like `n.2` lack a module suffix) cannot collide
+  # across modules through the shared `pool.syms` interning.
+  var local = c.typeCache.getLocalInfo(s)
+  if local.kind == NoSym:
+    # Foreign module-suffixed symbol; safe to load from disk.
+    let res = tryLoadSym(s)
+    if res.status == LacksNothing:
+      let l = asLocal(res.decl)
+      local = LocalInfo(kind: l.kind, typ: l.typ, val: l.val)
+  root = s
+  if c.r.dangerousLocations.hasKey(s): return BorrowedLocation
+  case local.kind
+  of VarY, GvarY, TvarY, ResultY, CursorY:
+    result = if local.typ.typeKind == LentT: BorrowedLocation else: MutableLocation
+  of PatternvarY:
+    # an alias of a part of the `case` subject
+    result = if cursorIsNil(local.val): MutableLocation
+             else: locationKind(c, local.val, root)
+  of LetY, GletY, TletY, ParamY, StaticParamY:
+    case local.typ.typeKind
+    of MutT, OutT, SinkT: result = MutableLocation
+    of LentT: result = BorrowedLocation
+    else:
+      result = ReadonlyLocation
+      if isViewType(local.typ) and not cursorIsNil(local.val) and
+          locationKind(c, local.val, root) notin {NotALocation, ReadonlyLocation}:
+        result = BorrowedLocation # it views what its initializer does
+  of ConstY:
+    result = ReadonlyLocation
+  else:
+    result = NotALocation
+
+proc locationKind(c: var Context; n: Cursor; root: var SymId): LocationKind =
+  ## The one place that says which expressions are locations, and which of them
+  ## can be written. `root` is set to the variable the location is a part of.
+  var n = n
+  while true:
+    if n.isSymbol:
+      return symLocationKind(c, n.symId, root)
+    case n.exprKind
+    of DerefX, DdotX, PatX, HderefX:
+      return MutableLocation
+    of DotX, TupatX:
+      case getType(c.typeCache, n).typeKind
+      of MutT, OutT: return MutableLocation
+      of LentT: return BorrowedLocation
+      else: inc n
+    of AtX, ArratX, ParX:
+      inc n
+    of DconvX:
+      inc n
+      skip n # skip type
+    of BaseobjX:
+      inc n
+      skip n # skip intlit
+      skip n # skip type
+    of ExprX:
+      n = sub(n)
+      while not isLastSon(n): skip n
+    of CallKinds:
+      let t = getType(c.typeCache, n)
+      if t.typeKind == MutT:
+        return if borrowsFromMutable(c, n, root): MutableLocation else: ReadonlyLocation
+      elif t.typeKind == LentT or isViewType(t):
+        return if borrowsFromMutable(c, n, root): BorrowedLocation else: ReadonlyLocation
+      else:
+        return NotALocation
+    else:
+      return if n.stmtKind in {IfS, CaseS, TryS, BlockS}: CopiedValue else: NotALocation
+
+proc isMutable(c: var Context; n: Cursor): bool =
+  var root = NoSymId
+  result = locationKind(c, n, root) == MutableLocation
+
+proc isAsgnTarget(c: var Context; n: Cursor): bool =
+  if n.exprKind == TupconstrX:
+    # `(a, b) = (b, a)` assigns to each element
+    result = true
+    var elem = sub(n)
+    skip elem # type
+    while elem.hasMore and result:
+      var e = elem
+      if e.substructureKind == KvU:
+        e = sub(e)
+        skip e # key
+      result = isAsgnTarget(c, e)
+      skip elem
+  elif n.isSymbol and c.typeCache.fetchSymKind(n.symId) in {LetY, GletY, TletY}:
+    # A whole-variable (re)assignment of a `let` is checked by the
+    # definite-assignment pass in contracts_fir.
+    var root = NoSymId
+    result = locationKind(c, n, root) != BorrowedLocation
+  else:
+    result = isMutable(c, n)
 
 type
   LvalueStatus = enum
@@ -604,60 +612,6 @@ proc trYield(c: var Context; n: var Cursor) =
       tr c, n, c.r.returnExpects
     else:
       tr c, n, WantForwarding # c.r.returnExpects
-
-proc mightBeDangerous(c: var Context; n: Cursor) =
-  let root = rootOf(n)
-  if root != NoSymId:
-    if c.r.dangerousLocations.hasKey(root):
-      buildLocalErr c.dest, n.info, "cannot mutate " & asNimCode(n) &
-          "; binding created here: " & infoToStr(c.r.dangerousLocations.getOrQuit(root))
-
-proc checkForDangerousLocations(c: var Context; n: var Cursor) =
-  template recurse =
-    while n.hasMore:
-      checkForDangerousLocations c, n
-
-  case n.kind
-  of Symbol, UnknownToken, EofToken, ParLe, ParRi, ExtendedSuffix, LineInfoLit, DotToken, Ident, SymbolDef, StrLit, CharLit, IntLit, UIntLit, FloatLit:
-    inc n
-  of TagLit:
-    if isDeclarative(n) or n.symKind in RoutineKinds:
-      # a routine's body is checked on its own, in `trProcDecl`; a generic
-      # one is not instantiated and must not be checked at all:
-      skip n
-    elif n.stmtKind == AsgnS:
-      n.into:
-        mightBeDangerous(c, n)
-        recurse()
-    elif n.stmtKind in {IncS, DecS, InclS, ExclS}:
-      n.into:
-        skip n # the type
-        mightBeDangerous(c, n)
-        recurse()
-    elif n.exprKind in CallKinds:
-      n.into:
-        let orig = n
-        var fnType = skipProcTypeToParams(getType(c.typeCache, n))
-        skip n # skip `fn`
-        assert fnType.isParamsTag
-        inc fnType
-        while n.hasMore:
-          let previousFormalParam = fnType
-          let param = takeLocal(fnType, SkipFinalParRi)
-          let pk = param.typ.typeKind
-          if pk in {MutT, OutT, LentT}:
-            mightBeDangerous(c, n)
-          elif pk == VarargsT:
-            # do not advance formal parameter:
-            fnType = previousFormalParam
-          skip n
-        n = orig
-        recurse()
-    else:
-      n.into:
-        recurse()
-  else:
-    bug "checkForDangerousLocations: ParRi"
 
 proc raisesTypeOf(c: var Context; value: Cursor): Cursor
 
@@ -1057,14 +1011,7 @@ proc trProcDecl(c: var Context; n: var Cursor) =
     if isGeneric:
       trGenericBody c, n
     else:
-      var body = n
-      tr c, n, c.r.returnExpects
-      if c.r.dangerousLocations.len > 0:
-        # reopen the body `(stmts)` just emitted by `tr` to append the
-        # deferred dangerous-location checks:
-        c.dest.reopenLastTree bodyStart
-        checkForDangerousLocations c, body
-        c.dest.addParRi()
+      tr c, n, WantT
     if c.r.mustBeUsed.len > 0:
       reportUnusedLocals c, bodyStart
   c.inferredOwner = outerOwner
@@ -1176,27 +1123,22 @@ proc trCallArgs(c: var Context; n: var Cursor; fnType: Cursor; info: NifLineInfo
   if not cursorIsNil(raisesValue):
     callCanRaise(c, raisesValue, info)
 
-proc firstArgIsMutable(c: var Context; n: Cursor): bool =
-  assert n.exprKind in CallKinds
-  var n = n
-  n = sub(n)
-  assert n.hasMore
-  skip n
-  if n.hasMore:
-    result = isMutOpenArray(skipModifier(getType(c.typeCache, n))) or
-      not borrowsFromReadonly(c, n)
-  else:
-    result = false
+proc bindingNote(c: Context; n: Cursor): string =
+  ## Names the binding that makes the root of `n` read-only.
+  let root = rootOf(n)
+  result = if c.r.dangerousLocations.hasKey(root):
+             "; binding created here: " & infoToStr(c.r.dangerousLocations.getOrQuit(root))
+           else: ""
 
-proc cannotPassToVar(dest: var TokenBuf; info: NifLineInfo; arg: Cursor) =
-  let msg = "cannot pass " & asNimCode(arg) & " to var/out T parameter"
+proc cannotPassToVar(c: var Context; info: NifLineInfo; arg: Cursor) =
+  let msg = "cannot pass " & asNimCode(arg) & " to var/out T parameter" & bindingNote(c, arg)
   when defined(debug):
     writeStackTrace()
     echo infoToStr(info) & " Error: " & msg
     quit msg
-  dest.buildTree ErrT, info:
-    dest.addSubtree arg
-    dest.addStrLit(msg, info)
+  c.dest.buildTree ErrT, info:
+    c.dest.addSubtree arg
+    c.dest.addStrLit(msg, info)
 
 proc trPragmaBlock(c: var Context; n: var Cursor) =
   takeInto c.dest, n: # pragmax
@@ -1246,7 +1188,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
     while n.hasMore: skip n
     n = callStart; skip n # leave the call without emitting into callBuf
     swap c.dest, callBuf # restore original dest; discard partial callBuf
-    cannotPassToVar c.dest, info, callExpr
+    cannotPassToVar c, info, callExpr
     return
 
   let tt = getType(c.typeCache, n)
@@ -1278,6 +1220,7 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
   tr c, n, WantT # `fn` part of the call
 
   var needHderef = false
+  var root = NoSymId
   if retType.typeKind in {MutT, LentT}:
     if e in {WantT, WantForwarding}:
       needHderef = not varIsTheView(retType.childCursor)
@@ -1285,20 +1228,20 @@ proc trCall(c: var Context; n: var Cursor; e: Expects; dangerous: var bool) =
     elif retType.typeKind == LentT and wantWritable(c, e):
       # a `lent` result is a read-only borrow, whatever the first argument is
       bailCannotPassToVar()
-    elif e in {WantVarTResult, WantTButSkipDeref} or firstArgIsMutable(c, callExpr):
+    elif e in {WantVarTResult, WantTButSkipDeref} or borrowsFromMutable(c, callExpr, root):
       finishCallArgs()
     elif not dangerous:
       # Danger zone here! Consider: `for d in items(a)` where `a` is immutable.
       # Which is turned to `var d: var T = a[i]`.
-      # Wether we can allow this or not depends on whether `d` is used later on for mutations!
-      # Thus we mark the binding as "dangerous". In a second pass we then look for the pattern
-      # `passedToVar(d)` or `d[] = value` and flag them as errornous.
+      # Whether we can allow this depends on whether `d` is used later on for mutations!
+      # Thus we mark the binding as "dangerous": `locationKind` then does not let
+      # `passedToVar(d)` or `d[] = value` through.
       dangerous = true
       finishCallArgs()
     else:
       bailCannotPassToVar()
   elif e.wantMutable:
-    if isViewType(retType) and firstArgIsMutable(c, callExpr):
+    if varIsTheView(retType):
       finishCallArgs()
     else:
       bailCannotPassToVar()
@@ -1333,9 +1276,8 @@ proc trIncDec(c: var Context; n: var Cursor) =
     takeTree c.dest, n # the type
     if checkPointerMutation(c, n):
       skip n # the error stands in for the location
-    elif n.exprKind in {HconvX, ConvX, CastX} or borrowsFromReadonly(c, n):
-      # a conversion to another type is a value, as for a `var` argument
-      cannotPassToVar c.dest, n.info, n
+    elif not isMutable(c, n):
+      cannotPassToVar c, n.info, n
       skip n
     else:
       tr c, n, WantT
@@ -1369,10 +1311,7 @@ proc trAsgn(c: var Context; n: var Cursor) =
       errAlreadyEmitted = true
       skip n
       tr c, n, WantT
-    elif borrowsFromReadonly(c, n, allowLet = le.isSymbol):
-      # A bare-symbol destination is a whole-variable (re)assignment, handled by
-      # the definite-assignment pass in contracts_fir; a projection (`a.field`,
-      # `a[i]`) of a `let` mutates its contents and must be rejected here.
+    elif not isAsgnTarget(c, n):
       err = LocationIsConst
     else:
       tr c, n, e
@@ -1382,12 +1321,25 @@ proc trAsgn(c: var Context; n: var Cursor) =
         buildLocalErr c.dest, n.info, "cannot borrow from " & asNimCode(n)
         skip n
       of LocationIsConst:
-        buildLocalErr c.dest, n.info, "cannot mutate expression " & asNimCode(n)
+        buildLocalErr c.dest, n.info, "cannot mutate expression " & asNimCode(n) & bindingNote(c, n)
         tr c, n, e
         skip n
         #tr c, n, e
       else:
         trAsgnRhs c, le, n, e, getType(c.typeCache, le)
+
+proc isWritableArg(c: var Context; n: Cursor; e: Expects): bool =
+  ## May `n` be used where `e` wants a location?
+  var root = NoSymId
+  case e
+  of WantMutableT:
+    # a `var` of a view is the view itself, passed by value
+    result = locationKind(c, n, root) in {BorrowedLocation, MutableLocation}
+  of WantVarTResult:
+    # which locations a routine may hand out is up to `validBorrowsFrom`
+    result = locationKind(c, n, root) >= ReadonlyLocation
+  else:
+    result = isMutable(c, n)
 
 proc trSonsLocation(c: var Context; n: var Cursor; e: Expects) =
   if not n.isTagLit:
@@ -1409,8 +1361,8 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
   if k in {MutT, OutT, LentT}:
     if e.wantMutable:
       # Consider `fvar(returnsVar(someLet))`: We must not allow this.
-      if wantWritable(c, e) and (k == LentT or borrowsFromReadonly(c, n)):
-        cannotPassToVar c.dest, n.info, n
+      if wantWritable(c, e) and not isMutable(c, n):
+        cannotPassToVar c, n.info, n
         skip n
       else:
         trSonsLocation c, n, WantT
@@ -1432,8 +1384,8 @@ proc trLocation(c: var Context; n: var Cursor; e: Expects) =
       else:
         trSonsLocation c, n, WantT
       c.dest.addParRi()
-    elif borrowsFromReadonly(c, n):
-      cannotPassToVar c.dest, n.info, n
+    elif not isWritableArg(c, n, e):
+      cannotPassToVar c, n.info, n
       skip n
     elif e == WantMutableT:
       # a `var openArray` is passed by value, like the view it is
@@ -1996,45 +1948,47 @@ proc trRaise(c: var Context; n: var Cursor) =
     while n.hasMore:
       tr c, n, WantT
 
-proc loopContainerIsReadonly(c: var Context; n: Cursor): bool =
-  ## True when a loop variable that views the container `n` must not write to
-  ## it: `n` is rooted in a `let` (any type but `var`/`out`), in a `lent`
-  ## binding (only `allowLet` answers that one), or in a binding that is a
-  ## read-only view itself, such as the variable of an enclosing loop over a
-  ## `let`. Both readings of `borrowsFromReadonly` are asked because neither
-  ## covers both kinds of `let`, and the helper cannot simply count a `lent`
-  ## binding as read-only: `trLocation` asks it too when a `lent` result
-  ## forwards a borrow (`yield k` in `sets.items`).
-  let root = skipToRoot(c, n)
-  result = borrowsFromReadonly(c, n) or borrowsFromReadonly(c, n, allowLet=true) or
-    (root.isSymbol and c.r.dangerousLocations.hasKey(root.symId))
+type
+  LoopBorrow = object
+    s: SymId
+    isLent: bool
 
-proc trForHelper(c: var Context; n: var Cursor; dangerous: seq[SymId]) =
+proc trForHelper(c: var Context; n: var Cursor; borrows: seq[LoopBorrow]) =
   takeInto c.dest, n:
-    if dangerous.len > 0:
-      if loopContainerIsReadonly(c, n):
-        for s in dangerous:
-          c.r.dangerousLocations[s] = n.info
+    if borrows.len > 0:
+      # a loop variable must not write to a container that is read-only, or
+      # that is such a loop variable itself
+      var root = NoSymId
+      let readonly = not borrowsFromMutable(c, n, root) or
+        c.r.dangerousLocations.hasKey(root)
+      # A `lent` one may be a part of a copy. A loop over it must not write.
+      var arg = sub(n)
+      skip arg # skip the `fn`
+      let mayBeCopy = arg.hasMore and
+        locationKind(c, arg, root) in {CopiedValue, BorrowedLocation}
+      for b in borrows:
+        if readonly or (b.isLent and mayBeCopy):
+          c.r.dangerousLocations[b.s] = n.info
     tr c, n, WantT # iterator call
     c.inLoopVars = true
     trSons c, n, WantT # decls
     c.inLoopVars = false
     trSons c, n, WantT # loop body
 
-proc collectDangerousLoopVars(nn: var Cursor; dangerous: var seq[SymId]) =
+proc collectLoopBorrows(nn: var Cursor; borrows: var seq[LoopBorrow]) =
   ## `nn` sits at an `(unpackflat …)`/`(unpacktup …)` node whose children are
   ## local decls — or, for `for i, (a, b) in …`, nested unpack nodes.
   nn.into:
     while nn.hasMore:
       if substructureKind(nn) in {UnpackflatU, UnpacktupU}:
-        collectDangerousLoopVars nn, dangerous
+        collectLoopBorrows nn, borrows
       else:
         nn.into: # LetS etc.
           let s = nn.symId
           for i in 0..<LocalTypePos:
             skip nn
           if nn.typeKind in {OutT, MutT, LentT}:
-            dangerous.add(s)
+            borrows.add LoopBorrow(s: s, isLent: nn.typeKind == LentT)
           skip nn, SkipType # type
           skip nn, SkipValue # value
 
@@ -2051,10 +2005,10 @@ proc trFor(c: var Context; n: var Cursor) =
   skip nn # iterator
   case substructureKind(nn)
   of UnpackflatU, UnpacktupU:
-    var dangerous: seq[SymId] = @[]
-    collectDangerousLoopVars nn, dangerous
+    var borrows: seq[LoopBorrow] = @[]
+    collectLoopBorrows nn, borrows
     # now work with `n`, not `nn`
-    trForHelper c, n, dangerous
+    trForHelper c, n, borrows
   else:
     bug "illformed for loop"
 
@@ -2347,17 +2301,15 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
     trLocation c, n, e
   of IntLit, UIntLit, FloatLit, CharLit, StrLit:
     if e.wantMutable:
-      # Consider `fvar(returnsVar(someLet))`: We must not allow this.
-      cannotPassToVar c.dest, n.info, n
+      cannotPassToVar c, n.info, n
       inc n
     else:
       takeTree c, n
   of TagLit:
-    if e.wantMutable and n.exprKind in ValueExprs:
-      # `bump(1 + 2)`: an arithmetic, logical or constructor expression is a
-      # value, not a location; a `var`/`out` parameter would write into a
-      # temporary and the write would be lost (nimony#2906).
-      cannotPassToVar c.dest, n.info, n
+    # (an `(expr ...)` hands `e` on to its last son)
+    if e.wantMutable and n.exprKind notin {ExprX, ParX} and not isWritableArg(c, n, e):
+      # `bump(1 + 2)` would write into a temporary (nimony#2906)
+      cannotPassToVar c, n.info, n
       skip n
       return
     case n.exprKind
@@ -2381,17 +2333,9 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
     of DotX, DdotX, AtX, ArratX, TupatX, PatX:
       trLocation c, n, e
     of OconstrX, NewobjX:
-      if e.wantMutable:
-        cannotPassToVar c.dest, n.info, n
-        skip n
-      else:
-        trObjConstr c, n, e
+      trObjConstr c, n, e
     of TupconstrX:
-      if e.wantMutable:
-        cannotPassToVar c.dest, n.info, n
-        skip n
-      else:
-        trTupleConstr c, n, e
+      trTupleConstr c, n, e
     of ExprX:
       trStmtListExpr c, n, e, expected
     of NilX:
@@ -2406,15 +2350,10 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         # Passing a derived location to a `var Base` parameter: take the
         # address of the base subobject (`(haddr (baseobj ...))`), otherwise
         # the base portion is passed by value and codegen dereferences a
-        # non-pointer. Mirror `trLocation`'s mutable handling, including the
-        # readonly check so a `let`-rooted up-conversion is rejected.
-        if borrowsFromReadonly(c, n):
-          cannotPassToVar c.dest, n.info, n
-          skip n
-        else:
-          c.dest.addParLe(HaddrX, n.info)
-          trSons c, n, WantT
-          c.dest.addParRi()
+        # non-pointer.
+        c.dest.addParLe(HaddrX, n.info)
+        trSons c, n, WantT
+        c.dest.addParRi()
       else:
         trSons c, n, WantT
     of ParX:
@@ -2428,16 +2367,12 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
       if n.exprKind == DupX: noteCopy(c, attachedDup, n)
       trSons c, n, WantT
     of HconvX, ConvX, CastX:
-      if e.wantMutable:
-        cannotPassToVar c.dest, n.info, n
-        skip n
-      else:
-        # `(conv T X)`: the target type is what a bare `nil` operand is.
-        takeInto c.dest, n:
-          let target = n
-          takeTree c.dest, n # the type slot is a type, never an expression
-          while n.hasMore:
-            tr c, n, WantT, target
+      # `(conv T X)`: the target type is what a bare `nil` operand is.
+      takeInto c.dest, n:
+        let target = n
+        takeTree c.dest, n # the type slot is a type, never an expression
+        while n.hasMore:
+          tr c, n, WantT, target
     of DerefX:
       if e.wantMutable:
         # allows ptr indirection: e.g. `inc x.id[]` for `id: ptr int`
@@ -2448,11 +2383,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         trSons c, n, WantT
 
     of KvX:
-      if e.wantMutable:
-        cannotPassToVar c.dest, n.info, n
-        skip n
-      else:
-        trSons c, n, e, expected
+      trSons c, n, e, expected
 
     of EqX, NeqX, LeX, LtX:
       # `(eq T X X)` and friends carry the operand type up front: that is what
@@ -2476,13 +2407,6 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
           tr c, n, WantT, elemType
 
     else:
-      if e.wantMutable and n.stmtKind in {IfS, CaseS, TryS, BlockS}:
-        # An `if`/`case`/`try`/`block` expression yields a value, not a
-        # location: passing it to a `var`/`out` parameter would mutate a
-        # temporary.
-        cannotPassToVar c.dest, n.info, n
-        skip n
-        return
       case n.stmtKind
       of RetS:
         trReturn(c, n)
@@ -2490,7 +2414,7 @@ proc tr(c: var Context; n: var Cursor; e: Expects; expected: Cursor = default(Cu
         trYield(c, n)
       of AsgnS:
         trAsgn c, n
-      of IncS, DecS:
+      of IncS, DecS, InclS, ExclS:
         trIncDec c, n
       of LocalDecls:
         trLocal c, n
@@ -2598,7 +2522,6 @@ proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
   c.lifter = createLiftingCtx(thisModuleSuffix, bits, c.hooks, cycles = cycles)
   c.typeCache.openScope()
   var n2 = n
-  var n3 = n
   c.dest.addParLe(n2.cursorTagId, n2.info)
   n2 = sub(n2)
   while n2.hasMore:
@@ -2606,10 +2529,6 @@ proc injectDerefs*(n: Cursor; hooks: ref Table[SymId, HooksPerType];
     if n2.isDotToken: inc n2
     else: tr(c, n2, WantT)
   genMissingHooks c.lifter[], c.dest
-  if c.r.dangerousLocations.len > 0:
-    checkForDangerousLocations(c, n3)
-  # Must close the `(stmts)` here **after** `checkForDangerousLocations`
-  # because the latter may add error nodes.
   c.dest.addParRi()
   c.typeCache.closeScope()
   addErrorPragmas c

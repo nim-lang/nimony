@@ -418,6 +418,47 @@ proc isViewType*(n: Cursor): bool =
       else:
         break
 
+proc holdsPointer(n: Cursor; seen: var HashSet[SymId]): bool =
+  case n.typeKind
+  of PtrT, RefT, PointerT:
+    result = true
+  of ArrayT, DistinctT:
+    result = holdsPointer(n.childCursor, seen)
+  of TupleT:
+    result = false
+    var f = sub(n)
+    while f.hasMore and not result:
+      result = holdsPointer(getTupleFieldType(f), seen)
+      skip f
+  else:
+    result = false
+    if n.isSymbol:
+      if isStringType(n) or seen.containsOrIncl(n.symId): return false
+      let res = tryLoadSym(n.symId)
+      if res.status != LacksNothing or res.decl.symKind != TypeY: return false
+      let decl = asTypeDecl(res.decl)
+      if decl.typevars.typeKind == InvokeT:
+        var arg = decl.typevars.childCursor
+        if arg.isSymbol and arg.symId == pool.symId(SeqHeadName):
+          skip arg
+          return holdsPointer(arg, seen)
+      result = holdsPointer(decl.body, seen)
+    elif n.isTagLit:
+      # an object: its parent, its fields and the parts of a `case`
+      var f = sub(n)
+      while f.hasMore and not result:
+        if f.substructureKind == FldU:
+          result = holdsPointer(asLocal(f).typ, seen)
+        else:
+          result = holdsPointer(f, seen)
+        skip f
+
+proc holdsPointer*(n: Cursor): bool =
+  ## Is there a `ptr` or `ref` in `n`? The storage that a `seq` or a `string`
+  ## owns does not count.
+  var seen = initHashSet[SymId]()
+  result = holdsPointer(n, seen)
+
 proc isMutOpenArray*(n: Cursor): bool =
   ## Is `n` a `MutOpenArray[T]`, or an alias of one? It points to writable
   ## storage: what it views can be written no matter what holds it, like the

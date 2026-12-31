@@ -1060,7 +1060,7 @@ proc takeLvalStride*(g: var CodeGen; c: Cursor; atPos: int; asBase = false;
     g.lvalStride[atPos] = hint
     g.lvalStrideBorrowed.incl atPos
     return
-  let s = g.pickStagingScratch()
+  let s = g.pickStagingScratch(avoid = hint)             # `hint` holds part of the address
   if s == NoReg:
     raiseAssert "arkham x64: no staging register for an (at) stride scratch in proc " &
                 g.curProcName & " (asBase=" & $asBase & ", hint=" & $hint & ")" &
@@ -1376,14 +1376,6 @@ proc bindLvalGlobalBases*(g: var CodeGen; c: Cursor; bound: var seq[Reg]) =
       g.bindLvalGlobalBases(cc, bound); skip cc          # the base only
       while cc.hasMore: skip cc
 
-proc emLvalElemMem*(g: var CodeGen; lhs: Cursor; idx: int) =
-  ## `(mem (at <lvalue address> idx))` — element `idx` of the array addressed by `lhs`.
-  ## The lvalue's embedded value registers must already be materialized (`prematLval`).
-  g.ab.tree MemX:
-    g.ab.tree AtX:
-      g.emLvalAddr(lhs)
-      g.ab.intLit idx
-
 proc fcvtU2F*(g: var CodeGen; d: FReg; s: Reg; bits: int) =
   ## UNSIGNED 64-bit → float. `cvtsi2sd` reads its GPR as a SIGNED 64-bit value,
   ## and SSE2 has no unsigned counterpart, so a source with bit 63 set would
@@ -1443,7 +1435,7 @@ proc fcvtF2U*(g: var CodeGen; d: Reg; s: FReg; bits: int) =
   g.fcvtF2I(d, s, bits)
   g.emLab lDone
 
-proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: bool;
+proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location;
                   heldBase = false) =
   ## FUSED port of the allocator's `allocLvalue2`: walk an lvalue subtree,
   ## deciding its embedded values' locations into the `plan.locs` memo — the
@@ -1461,7 +1453,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       let pos = cursorToPosition(g.buf[], n)
       if globBase.kind == InReg:
         g.plan.planAtEmitTime(pos, globBase)
-      elif not isStore and not heldBase:
+      elif not heldBase:
         # transient global base for a LOAD: `prematLval` sources the address
         # from emit-time staging (the R11 bridge) — leave the position
         # unresolved as the marker.
@@ -1473,7 +1465,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
     case n.exprKind
     of DotC:
       n.into:
-        g.emitLvalWalk(n, globBase, isStore, heldBase) # base (a stack var, deref, or global)
+        g.emitLvalWalk(n, globBase, heldBase) # base (a stack var, deref, or global)
         while n.hasMore: skip n                      # field name (+ any extras)
     of DerefC:
       n.into:
@@ -1487,7 +1479,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
         var idxPeek = n; skip idxPeek
         let held = heldBase or subtreeHasCall(idxPeek, g.prog.memIntrinsics)
         let clob = g.sealIndexClobbers(idxPeek)      # nor a register the index pins
-        g.emitLvalWalk(n, globBase, isStore, held)   # base (stack array, deref, or global)
+        g.emitLvalWalk(n, globBase, held)   # base (stack array, deref, or global)
         g.plan.unseal clob
         if n.kind in {IntLit, UIntLit}: skip n       # immediate index — folds, no scratch
         else: g.getExpr(n, false, "")                # register index (folds via scale)
@@ -1516,7 +1508,7 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
       n.into:
         skip n                                       # base type
         skip n                                       # depth
-        g.emitLvalWalk(n, globBase, isStore, heldBase) # the inner lvalue
+        g.emitLvalWalk(n, globBase, heldBase) # the inner lvalue
         while n.hasMore: skip n
     of AconstrC, OconstrC:
       # A constructor used as an lvalue base (`[a,b][i]`): nothing to decide
@@ -1528,11 +1520,11 @@ proc emitLvalWalk*(g: var CodeGen; n: var Cursor; globBase: Location; isStore: b
   else:
     inc n
 
-proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare; isStore = false) =
+proc emitLvalue*(g: var CodeGen; c: Cursor; globBase = dontCare) =
   g.bridgeStep("`emitLvalue`")
   var n = c
   # A global's address may not wait in a register that computing the index overwrites.
-  let base = if globBase.kind == InReg and not isStore and
+  let base = if globBase.kind == InReg and
                 globBase.r in g.fixedRegsClobberedBy(c): dontCare
              else: globBase
-  g.emitLvalWalk(n, base, isStore)
+  g.emitLvalWalk(n, base)

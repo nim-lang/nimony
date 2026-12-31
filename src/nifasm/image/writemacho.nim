@@ -232,13 +232,6 @@ proc writeMachOObject*(a: var GenContext; outfile: string) =
   fillTraceTable(a)
   finalize(a.buf)
   finalize(a.bssBuf)
-  # ld takes a thread-local through a load that it may relax to an `add`, and only
-  # that: `add x0, x0, desc@PAGEOFF` becomes `ldr x0, [x0, desc@TLVPPAGEOFF]`.
-  for (pos, _) in a.tlvSites:
-    a.buf.data[pos + 4] = 0x00'u8
-    a.buf.data[pos + 5] = 0x00'u8
-    a.buf.data[pos + 6] = 0x40'u8
-    a.buf.data[pos + 7] = 0xF9'u8
   let code = a.buf.data
 
   let (cputype, cpusubtype) = case a.target.cpu
