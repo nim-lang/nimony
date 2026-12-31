@@ -44,4 +44,9 @@
      (neq r.0 72)
      (stmts
       (call exit.0 11))))
+   (if
+    (elif
+     (neq pad.0 0)
+     (stmts
+      (call exit.0 12))))
    (call exit.0 42))))
