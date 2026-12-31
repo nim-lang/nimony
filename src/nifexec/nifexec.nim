@@ -121,7 +121,14 @@ proc leaves(s: Session; address: uint64): bool =
     if address >= l.enter and address < l.stop:
       if l.generation == s.generation or leaves(s, l.next): return true
 
-proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
+proc comesToLoop(s: Session; o: OldCode; address: uint64): bool =
+  ## Whether `o`, which goes on from `address`, can get to a loop that leaves for the newest version.
+  result = false
+  let first = o.start + uint64(earliest(o, int(address - o.start)))
+  for l in s.loops:
+    if l.start >= o.start and l.stop <= o.stop and l.stop > first and leaves(s, l.start): return true
+
+proc stillRunning(c: Child; s: Session): tuple[waiting, ahead, soon: seq[string]] =
   ## The procs a stopped thread executes in a version that differs from the
   ## newest one. A new version is reached by CALLING it, so a loop that never
   ## returns goes on as it was; the user has to hear about that instead of a
@@ -130,7 +137,8 @@ proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
   ## one. The start of a proc is something else: its value, or a suspended call on
   ## its way through the scheduler, and nifasm has a note about those.
   ## `soon`: in a loop that goes on with the new version when it comes to its start.
-  result = (@[], @[])
+  ## `ahead`: not in such a loop, but it can still come to one.
+  result = (@[], @[], @[])
   let words = wordsInUse(c, s)
   for o in s.old:
     if o.digest != s.current.getOrDefault(o.name, o.digest) and shown(o) notin result.waiting:
@@ -138,6 +146,8 @@ proc stillRunning(c: Child; s: Session): tuple[waiting, soon: seq[string]] =
         if w > o.start and w < o.stop:
           if leaves(s, w):
             if shown(o) notin result.soon: result.soon.add shown(o)
+          elif comesToLoop(s, o, w):
+            if shown(o) notin result.ahead: result.ahead.add shown(o)
           else:
             result.waiting.add shown(o)
             break
@@ -297,9 +307,9 @@ proc moveGlobals(c: Child; p: Patch) =
     for (src, dest, size) in m.parts:
       writeMem c, m.new + uint64(dest), was.toOpenArray(src, src + size - 1)
 
-proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: seq[string]] =
+proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, ahead, soon: seq[string]] =
   ## The child is stopped. All new code and data first, the jumps to it last.
-  result = (@[], @[], @[])
+  result = (@[], @[], @[], @[])
   for (vaddr, data) in p.writes: writeMem c, vaddr, data
   moveGlobals c, p
   for i, o in p.old:
@@ -315,7 +325,7 @@ proc apply(c: Child; s: var Session; p: Patch): tuple[changed, waiting, soon: se
   for l in p.loops: jumps.add (l.start, l.next)
   redirect c, jumps
   for l in p.loops: s.loops.add l
-  (result.waiting, result.soon) = stillRunning(c, s)
+  (result.waiting, result.ahead, result.soon) = stillRunning(c, s)
 
 proc ms(d: Duration): string = formatFloat(d.inMicroseconds.float / 1000, ffDecimal, 1) & " ms"
 
@@ -478,8 +488,12 @@ proc handle(c: var Child; s: var Session): string =
   for n in r.waiting:
     result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
                "runs when it is called again\n"
-  for n in r.soon:
+  for n in r.ahead:
     if n notin r.waiting:
+      result.add "NOT in effect yet: `" & n & "` is still executing its old code; the new version " &
+                 "runs when it comes to its loop, or is called again\n"
+  for n in r.soon:
+    if n notin r.waiting and n notin r.ahead:
       result.add "soon in effect: `" & n & "` goes on in its new version with the next round of its loop\n"
   if asked and not waits:
     result.add "note: the program did not call `maybeHotCodeReload` within " & $(Patience div 1000) & " s\n"

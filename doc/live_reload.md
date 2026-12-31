@@ -180,11 +180,13 @@ the new code gets it.
   was replaced under the same name is not loaded again; `reload` says so. Put the version in the name.
   On Linux all this takes a program that is built with `-d:useLibc`; the default one is
   static and cannot load a library.
-- A call in progress finishes in the code it was started in, unless it is in a loop: the
-  next round of that can be in the new version, with the local variables as they are. This
+- A call in progress finishes in the code it was started in, unless it is in a loop or comes
+  to one: the next round of that, also the first one, can be in the new version, with the
+  local variables as they are. This
   takes the same code before the loop and a frame of the same size, which has some room
-  for new variables in the loop. `reload` names the procs where this is so as `soon in
-  effect`, and the changed procs that go on with an old version as `NOT in effect yet`.
+  for new variables in the loop. `reload` names the procs that are in such a loop as `soon in
+  effect`, and the other changed procs that go on with an old version as `NOT in effect yet`;
+  it says so when one of these can still come to such a loop.
   So keep what comes before a loop that never returns small. `--noLinking` makes a proc with a
   loop save all registers at its start, or a change in the loop that needs one more would
   change the code before it. Files that an earlier build without it left in `nimcache` are not made

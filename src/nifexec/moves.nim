@@ -83,13 +83,18 @@ proc shown*(c: OldCode): string =
   ## What to call it when talking to the user, whose source has no states.
   if c.passive.len > 0: c.passive else: c.name
 
+proc earliest*(c: OldCode; at: int): int =
+  ## The first instruction that can still run when `c` goes on from `at`: a loop around that
+  ## comes back to its start.
+  result = at
+  for (first, stop) in c.uses.loops:
+    if first <= at and at <= stop: result = min(result, first)
+
 proc sees(c: var Checker; i: int; at: int): tuple[user: int, what: string] =
   ## What is in the way when the proc `i` goes on from `at`, "" if nothing, and
   ## who uses it: `i` or a proc that gets called from there.
   result = (i, "")
-  var start = at
-  for (first, stop) in c.code[i].uses.loops:
-    if first <= at and at <= stop: start = min(start, first)
+  let start = earliest(c.code[i], at)
   let names = c.code[i].uses.names
   for (stop, name) in names:
     if stop <= start: continue

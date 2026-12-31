@@ -1533,6 +1533,36 @@ proc tLoopThenMove() =
   check got.startsWith("v2 -1 "), "expected: v2 -1\ngot: " & got
   x.stop
 
+proc tLoopAhead() =
+  # `step` waits before its loop, which is in the new version from the first round on, and
+  # then behind the loop, where only the next call is.
+  let gate = getCurrentDir() / "nimcache" / "live" / "loopahead" / "gate"
+  proc src(v: string): string =
+    "import std / [syncio, os]\nvar n = 0\n" &
+      "proc hold(at: int; gate: string) {.noinline.} =\n  {.cast(assumeSync).}:\n    if n == at:\n" &
+      "      echo \"holds \", n\n      flushFile stdout\n      while not fileExists(gate): sleep 5\n" &
+      "proc step() {.noinline.} =\n  {.cast(assumeSync).}:\n    hold 3, " & escape(gate & "3") & "\n    var i = 0\n    while i < 3:\n" &
+      "      i += 1\n      n += 1\n      echo \"" & v & " \", n\n      flushFile stdout\n      sleep 5\n    hold 6, " & escape(gate & "6") &
+      "\n    if n < 0: quit 5\n" &      # without it that call is the last thing `step` does, which ends before it
+      "proc main() =\n  while true: step()\nmain()\n"
+  let x = start("loopahead", src("v1"), "--opt:none")
+  const waits = "NOT in effect yet: `step.0."
+  const ahead = "when it comes to its loop"
+  while x.output.len < 4: sleep 5
+  let (c2, a2) = x.reload(src("v2"))
+  writeFile gate & "3", ""
+  check c2 == 0 and waits in a2 and ahead in a2, "before the loop: exit code " & $c2 & "\n" & a2
+  while x.output.len < 8: sleep 5
+  let (c3, a3) = x.reload(src("v3"))
+  writeFile gate & "6", ""
+  check c3 == 0 and waits in a3 and ahead notin a3, "behind the loop: exit code " & $c3 & "\n" & a3
+  while x.output.len < 9: sleep 5
+  let got = x.output
+  check got[4] == "v2 4" and got[7] == "holds 6" and got[8] == "v3 7", "it prints\n" & got.join("\n")
+  x.p.terminate
+  discard x.p.waitForExit
+  x.p.close
+
 proc tLocalLayout() =
   # No global has the type, but `main` goes on to use a value of it. Then the same with a
   # version of `main` that is not the last one.
@@ -2857,6 +2887,7 @@ tGenerations()
 tStillInside()
 tLoops()
 tLoopThenMove()
+tLoopAhead()
 tLocalLayout()
 tVarParam()
 tFarPointers()
