@@ -441,11 +441,22 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
   of NodeclP, SelectanyP, ThreadvarP, GlobalP, DiscardableP, NoreturnP, BorrowP,
      NoSideEffectP, NodestroyP, BycopyP, ByrefP, InlineP, NoinlineP,
      AlwaysInlineP, NoinitP,
-     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP, IncompleteStructP,
+     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP,
      SyncP:
     crucial.flags.incl pk
     dest.addParLe(pk, n.info)
     dest.addParRi()
+    toPragmaArgs()
+  of IncompleteStructP:
+    # The C compiler knows the fields the declaration leaves out; arkham lays
+    # the object out itself, so it would get the size and the offsets wrong.
+    if c.g.config.isDefined("nimNativeBackend"):
+      buildErr c, dest, n.info, "`incompleteStruct` is not supported by the native backend; " &
+        "declare all fields of the C struct or use it only through a pointer"
+    else:
+      crucial.flags.incl pk
+      dest.addParLe(pk, n.info)
+      dest.addParRi()
     toPragmaArgs()
   of EstablishesBorrowP:
     # Declares that the result borrows from the first parameter. The borrow
