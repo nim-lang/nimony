@@ -261,6 +261,9 @@ proc placeF(g: var CodeGen; src: Location; dest: FReg; bits: int) =
   of Glob:
     let b = g.takeBridge(); g.emAdr(b, g.prog.gvarRefName(src.name))
     g.emFLoad(dest, b, bits); g.dropBridge b
+  of Tvar:
+    let b = g.takeBridge(); g.genTlvAddr(src.name, b)
+    g.emFLoad(dest, b, bits); g.dropBridge b
   of Mem:
     g.prematLval(src.cur)
     g.ab.tree FldrA64: (g.emFReg(dest, bits); g.ab.tree MemX: g.emLvalAddr(src.cur))
@@ -3200,6 +3203,12 @@ proc emitFloatCmp*(g: var CodeGen; aC, bC: Cursor; ek: LengExpr; whenTrue: bool)
   g.freeFOperand(fb, rb)
   g.freeFOperand(fa, ra)
 
+proc dropOvfPredicate*(g: var CodeGen) =
+  ## End the pending `keepovf` predicate and give its staging bridges back.
+  for i in 0 ..< g.ovfBridges.len: g.dropBridge g.ovfBridges[i]
+  g.ovfBridges = @[]
+  g.ovfMode = OvfNone
+
 proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
   ## FUSED branch test — the a64 twin of x64's emitCond.
   if c.kind == TagLit and c.exprKind == OvfC:
@@ -3215,9 +3224,7 @@ proc emitCond*(g: var CodeGen; c: Cursor; toLabel: SymId; whenTrue: bool) =
       g.emBr(if whenTrue: BneA64 else: BeqA64, toLabel)
     of OvfNone:
       raiseAssert "arkham a64n: (ovf) with no preceding keepovf"
-    for i in 0 ..< g.ovfBridges.len: g.dropBridge g.ovfBridges[i]
-    g.ovfBridges = @[]
-    g.ovfMode = OvfNone
+    g.dropOvfPredicate()
     return
   if c.kind == TagLit and c.exprKind in {AndC, OrC, NotC}:
     let ek = c.exprKind

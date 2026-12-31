@@ -900,6 +900,9 @@ proc storeFReg(g: var CodeGen; dst: Location; src: FReg; bits: int) =
   of Glob:
     let b = g.takeBridge(); g.emAdr(b, g.prog.gvarRefName(dst.name))
     g.emFStore(src, b, bits); g.dropBridge b
+  of Tvar:
+    let b = g.takeBridge(); g.genTlvAddr(dst.name, b)
+    g.emFStore(src, b, bits); g.dropBridge b
   of Mem:
     g.prematLval(dst.cur)
     g.ab.tree FstrA64:

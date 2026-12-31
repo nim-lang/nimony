@@ -878,7 +878,13 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
       arm64.emitStr(ctx.buf.data, arm64.X0, arm64.SP, 0'i32)
       arm64.emitStr(ctx.buf.data, arm64.X16, arm64.SP, 8'i32)
       let pos = ctx.buf.data.getCurrentPosition()
-      arm64.emitAdrpAddGvar(ctx.buf.data, arm64.X0)     # x0 = &descriptor
+      if ctx.emitObj:
+        # ld takes the descriptor only through a load, which it relaxes to an `add`:
+        #   adrp x0, desc@TLVPPAGE ; ldr x0, [x0, desc@TLVPPAGEOFF]
+        arm64.emitAdrpGvarPage(ctx.buf.data, arm64.X0)
+        arm64.emitLdr(ctx.buf.data, arm64.X0, arm64.X0, 0'i32)
+      else:
+        arm64.emitAdrpAddGvar(ctx.buf.data, arm64.X0)   # x0 = &descriptor
       ctx.tlvSites.add (pos, op.tlvSym)
       arm64.emitLdr(ctx.buf.data, arm64.X16, arm64.X0, 0'i32)
       arm64.emitBlr(ctx.buf.data, arm64.X16)
