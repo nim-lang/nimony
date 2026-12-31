@@ -114,9 +114,10 @@ Commands:
                        shell. On Windows, also download MinGW+LLVM (gcc,
                        clang, lld) and Nim's DLL deps into `external/`.
   install [version|latest]
-                       in a release installed by `tools/install.sh`: make this
-                       release, or the given one, the default, downloading it
-                       first if it is not installed.
+                       in a release installed by `tools/install.sh` or
+                       `tools/install.ps1`: make this release, or the given
+                       one, the default, downloading it first if it is not
+                       installed.
   package [dir]        pack `bin/` and the files it needs as a release archive
                        plus `.sha256` into `dir` (default: `.`). Run by CI for
                        every tag that `publish_release` pushes.

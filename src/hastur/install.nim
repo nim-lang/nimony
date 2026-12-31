@@ -15,10 +15,11 @@
 ##   - `<projroot>/bin/`            — Nimony's built tools
 ##   - `<projroot>/external/...`    — vendored MinGW+LLVM (Windows only)
 ##
-## An **installed release** (`hastur package`, unpacked by `tools/install.sh`)
-## is recognized by its `release.txt`. It lives in `<root>/<version>`, next to
-## the other installed versions, and `<root>/current` is a symlink to the
-## default one. There
+## An **installed release** (`hastur package`, unpacked by `tools/install.sh` or
+## `tools/install.ps1`) is recognized by its `release.txt`. It lives in
+## `<root>/<version>`, next to the other installed versions, and
+## `<root>/current` is a symlink to the default one; on Windows, where symlinks
+## need special rights, it is a directory junction. There
 ##   - `hastur install` writes the activation script into the release and makes
 ##     it the default;
 ##   - `hastur install <version>` downloads that release first, if need be, and
@@ -26,6 +27,9 @@
 
 import std / [os, osproc, strutils, syncio]
 import ".." / ".." / lib / std / crypto / sha2
+when defined(windows):
+  from std / winlean import removeDirectoryW
+  import std / widestrs
 
 const
   ReleaseMarker* = "release.txt"
@@ -143,7 +147,8 @@ proc curlExe(): string =
 proc fetch(url, dest: string; quiet = false) =
   let cmd = curlExe().quoteShell & (if quiet: " -sS" else: "") & " -L --fail -o " & dest.quoteShell & " " &
             url.quoteShell
-  if execShellCmd(cmd) != 0:
+  # Not `execShellCmd`: cmd.exe mangles a command that starts with a quote.
+  if execCmd(cmd) != 0:
     quit "hastur install: download failed: " & url
 
 proc download(url, dest, sha256: string) =
@@ -156,6 +161,14 @@ proc download(url, dest, sha256: string) =
     quit "hastur install: checksum mismatch for " & url &
          "\n  expected " & sha256 & "\n  got      " & got
 
+proc tarExe*(): string =
+  ## On Windows the system's own: the GNU tar of Git Bash, which may precede it
+  ## in PATH, takes the `C:` of a path for a host name.
+  when defined(windows):
+    result = getEnv("SystemRoot", r"C:\Windows") / "System32" / "tar.exe"
+  else:
+    result = "tar"
+
 proc extract7z(archive, outDir: string) =
   let z7 = findExe("7z")
   if z7.len == 0:
@@ -164,7 +177,7 @@ proc extract7z(archive, outDir: string) =
           else: " (install via your package manager: e.g. `apt install p7zip-full`)")
   let cmd = z7.quoteShell & " x -y " & archive.quoteShell &
             " -o" & outDir.quoteShell
-  if execShellCmd(cmd) != 0:
+  if execCmd(cmd) != 0:
     quit "hastur install: 7z extraction failed for " & archive
 
 proc writeWindowsScript(path, body: string) =
@@ -177,15 +190,31 @@ proc writeWindowsScript(path, body: string) =
   ## consistency.
   writeFile(path, body.replace("\n", "\r\n"))
 
+when defined(windows):
+  proc joinRelative(dir: string; pathEntries: openArray[string]; scriptDir: string): string =
+    ## The PATH prefix, with `scriptDir`, which the script expands to its own
+    ## directory, for `dir`: cmd.exe and PowerShell 5 do not read the scripts as
+    ## UTF-8, and `dir` can contain a user name like `Jürgen`.
+    result = ""
+    for e in pathEntries:
+      if result.len > 0: result.add ";"
+      result.add(if e.startsWith(dir & "\\"): scriptDir & e.substr(dir.len + 1) else: e)
+
+  proc removeJunction(path: string) =
+    ## `removeDir` would empty the release that the junction points to.
+    if symlinkExists(path) and removeDirectoryW(newWideCString(path)) == 0:
+      raiseOSError(osLastError(), path)
+
 proc writeActivateScripts(dir: string; pathEntries: openArray[string]) =
   ## Write platform-appropriate activation scripts into `dir`.
   ## On Windows we write both (cmd / PowerShell users coexist); on
   ## POSIX just the shell script. The first arg-substitution is the
   ## already-joined PATH-prefix string.
   when defined(windows):
-    let joined = pathEntries.join(";")
-    writeWindowsScript(dir / "activate.bat", BatchActivate % joined)
-    writeWindowsScript(dir / "activate.ps1", PowerShellActivate % joined)
+    writeWindowsScript(dir / "activate.bat",
+      BatchActivate % joinRelative(dir, pathEntries, "%~dp0"))
+    writeWindowsScript(dir / "activate.ps1",
+      PowerShellActivate % joinRelative(dir, pathEntries, "$PSScriptRoot\\"))
   else:
     let joined = pathEntries.join(":")
     writeFile(dir / "activate.sh", ShellActivate % joined)
@@ -195,8 +224,8 @@ proc writeActivateScripts(dir: string; pathEntries: openArray[string]) =
     except: discard
 
 proc compilersOnPathHint() =
-  ## On non-Windows we don't bundle a toolchain; instead nudge the user
-  ## toward the system one. No hard failure — the activation script is
+  ## Only a checkout on Windows gets a toolchain of its own; otherwise nudge
+  ## the user toward the system one. No hard failure — the activation script is
   ## still useful even before they install gcc/clang.
   let gcc = findExe("gcc")
   let clang = findExe("clang")
@@ -208,6 +237,8 @@ proc compilersOnPathHint() =
     echo "Install at least one to compile programs with the C backend. Examples:"
     when defined(macosx):
       echo "  xcode-select --install   # or: brew install gcc"
+    elif defined(windows):
+      echo "  winget install BrechtSanders.WinLibs.POSIX.UCRT"
     else:
       echo "  apt install gcc clang    # debian/ubuntu"
       echo "  dnf install gcc clang    # fedora"
@@ -216,7 +247,8 @@ proc compilersOnPathHint() =
 # --- installed releases ----------------------------------------------------
 
 proc hostPlatform*(): string =
-  ## As in the archive names; `tools/install.sh` derives the same from `uname`.
+  ## As in the archive names; `tools/install.sh` and `tools/install.ps1` derive
+  ## the same.
   (when defined(macosx): "macos" else: hostOS) & "_" & hostCPU
 
 proc archiveName*(version, platform: string): string =
@@ -252,8 +284,9 @@ proc fetchRelease(root, version, platform: string) =
   createDir tmp
   fetch url & ".sha256", tmp / "sha256", quiet = true
   download url, tmp / archive, readFile(tmp / "sha256").splitWhitespace()[0]
-  if execShellCmd("tar -xzf " & quoteShell(tmp / archive) & " -C " & tmp.quoteShell) != 0:
-    quit "hastur install: cannot unpack " & archive
+  let (output, code) = execCmdEx(tarExe().quoteShell & " -xzf " & archive, workingDir = tmp)
+  if code != 0:
+    quit "hastur install: cannot unpack " & archive & "\n" & output
   moveDir(tmp / version, root / version)
   removeDir tmp
 
@@ -261,44 +294,69 @@ proc makeDefault(root, version: string) =
   let link = root / "current"
   if not symlinkExists(link) and (dirExists(link) or fileExists(link)):
     quit "hastur install: " & link & " is not a symlink"
-  # Renamed into place: at no point is there no `current`.
   let tmp = link & ".tmp"
-  removeFile tmp
-  createSymlink(version, tmp)
-  moveFile(tmp, link)
-
-proc installRelease(dir: string; args: seq[string]) =
-  ## `dir` is the release this hastur belongs to.
   when defined(windows):
-    quit "hastur install: installed releases are not supported on Windows yet"
+    removeJunction tmp
+    # `quoteShell` leaves the `&` of a path without spaces to cmd.exe.
+    let (output, code) = execCmdEx("cmd /c mklink /J \"" & tmp & "\" \"" &
+                                   root / version & "\"")
+    if code != 0:
+      quit "hastur install: cannot create " & tmp & "\n" & output
+    # Unlike a symlink on POSIX it cannot be replaced in one step.
+    removeJunction link
+    moveFile(tmp, link)
   else:
-    let fields = readFile(dir / ReleaseMarker).splitWhitespace()
-    let (current, platform) = (fields[0], fields[1])
-    let root = dir.parentDir
-    let version = if args.len == 0: current
-                  elif args[0] == "latest": latestVersion()
-                  else: args[0]
-    if not isVersion(version):
-      quit "hastur install: not a version: " & version
-    if version != current:
-      if not fileExists(root / version / ReleaseMarker):
-        fetchRelease(root, version, platform)
-      let hastur = root / version / "bin" / "hastur"
-      quit execShellCmd(hastur.quoteShell & " install")
+    # Renamed into place: at no point is there no `current`.
+    removeFile tmp
+    createSymlink(version, tmp)
+    moveFile(tmp, link)
 
-    writeActivateScripts(dir, [dir / "bin"])
-    makeDefault(root, version)
-    echo "Nimony ", version, " is now the default."
-    let bin = root / "current" / "bin"
-    if bin notin getEnv("PATH").split(PathSep):
-      echo ""
+proc isInPath(dir: string): bool =
+  for p in getEnv("PATH").split(PathSep):
+    if cmpPaths(p.strip(leading = false, chars = {DirSep}), dir) == 0: return true
+  result = false
+
+proc installRelease(releaseDir: string; args: seq[string]) =
+  ## `releaseDir` is the release this hastur belongs to.
+  let fields = readFile(releaseDir / ReleaseMarker).splitWhitespace()
+  let (current, platform) = (fields[0], fields[1])
+  let root = releaseDir.parentDir
+  # Not `releaseDir`: on Windows that is `<root>/current` if hastur was started
+  # through it.
+  let dir = root / current
+  let version = if args.len == 0: current
+                elif args[0] == "latest": latestVersion()
+                else: args[0]
+  if not isVersion(version):
+    quit "hastur install: not a version: " & version
+  if version != current:
+    if not fileExists(root / version / ReleaseMarker):
+      fetchRelease(root, version, platform)
+    let hastur = root / version / "bin" / "hastur".addFileExt(ExeExt)
+    quit execCmd(hastur.quoteShell & " install")
+
+  writeActivateScripts(dir, [dir / "bin"])
+  makeDefault(root, version)
+  echo "Nimony ", version, " is now the default."
+  let bin = root / "current" / "bin"
+  if not isInPath(bin):
+    echo ""
+    when defined(windows):
+      echo "To put it on your PATH, run this in PowerShell and open a new terminal:"
+      echo "  [Environment]::SetEnvironmentVariable('Path', '", bin.replace("'", "''"),
+        ";' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+    else:
       echo "Add this line to your shell's startup file:"
       echo "  export PATH=", bin.quoteShell, ":\"$PATH\""
-    echo ""
-    echo "To use Nimony ", version, " in the current shell only:"
+  echo ""
+  echo "To use Nimony ", version, " in the current shell only:"
+  when defined(windows):
+    echo "  cmd:        \"", dir / "activate.bat", "\""
+    echo "  PowerShell: . '", replace(dir / "activate.ps1", "'", "''"), "'"
+  else:
     echo "  . ", quoteShell(dir / "activate.sh")
-    if findExe("cc").len + findExe("gcc").len + findExe("clang").len == 0:
-      compilersOnPathHint()
+  if findExe("cc").len + findExe("gcc").len + findExe("clang").len == 0:
+    compilersOnPathHint()
 
 # --- main entry point ------------------------------------------------------
 
@@ -311,7 +369,7 @@ proc runInstall*(args: seq[string]) =
     return
   if args.len > 0:
     quit "hastur install: `" & args[0] & "`: versions can only be installed by " &
-      "an installed release (see tools/install.sh); in a checkout use git"
+      "an installed release (see tools/install.sh and tools/install.ps1); in a checkout use git"
 
   let projectRoot = getCurrentDir()
   var pathEntries: seq[string] = @[]

@@ -1,8 +1,9 @@
-## `hastur package`: the release archive that `tools/install.sh` and
-## `hastur install <version>` download. It holds what an installed Nimony needs
-## at run time, which is more than the binaries: the stdlib imports modules of
-## `src/`, plugins and macros are compiled against them, the validator reads
-## `doc/tags.md` and `-d:useMimalloc` compiles `vendor/mimalloc`.
+## `hastur package`: the release archive that `tools/install.sh`,
+## `tools/install.ps1` and `hastur install <version>` download. It holds what an
+## installed Nimony needs at run time, which is more than the binaries: the
+## stdlib imports modules of `src/`, plugins and macros are compiled against
+## them, the validator reads `doc/tags.md` and `-d:useMimalloc` compiles
+## `vendor/mimalloc`.
 
 import std / [syncio, os, strutils]
 import context, deps, install
@@ -53,7 +54,7 @@ proc packageCmd*(args: seq[string]) =
   writeFile(root / ReleaseMarker, Version & " " & platform & "\n")
 
   let archive = outDir / name
-  exec "tar -czf " & archive.quoteShell & " -C " & staging.quoteShell & " " & Version
+  exec tarExe().quoteShell & " -czf " & archive.quoteShell & " -C " & staging.quoteShell & " " & Version
   writeFile(archive & ".sha256", sha256File(archive) & "  " & name & "\n")
   removeDir staging
   echo archive

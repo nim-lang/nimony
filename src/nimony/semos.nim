@@ -9,7 +9,7 @@
 from std / strutils import multiReplace, startsWith, split, strip
 from std / algorithm import sort
 import std / [tables, sets, os, envvars, syncio, formatfloat, assertions, dirs, paths, times]
-from std / osproc import execCmdEx, startProcess, waitForExit, close,
+from std / osproc import execCmd, execCmdEx, startProcess, waitForExit, close,
   poParentStreams
 
 include ".." / lib / nifprelude
@@ -188,7 +188,18 @@ proc toRelativePath*(f: string, dir: string): string =
 func joinPath*(head, tail: string): string = head / tail
 
 proc exec*(cmd: string) =
-  if execShellCmd(cmd) != 0: quit("FAILURE: " & cmd)
+  when defined(windows):
+    # Without cmd.exe, which strips the quotes of a command that starts with
+    # one, so a tool in a directory with a space was not found, and which gets
+    # the command in the ANSI code page.
+    var code = -1
+    try:
+      code = execCmd(cmd)
+    except:
+      discard "not started"
+  else:
+    let code = execShellCmd(cmd)
+  if code != 0: quit("FAILURE: " & cmd)
 
 func stdcacheArg*(root: string): string =
   ## `--stdcache` for a sub-compile, so that it builds its stdlib under the

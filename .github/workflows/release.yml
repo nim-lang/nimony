@@ -14,6 +14,7 @@ on:
       - 'src/hastur/install.nim'
       - 'src/hastur/package.nim'
       - 'tools/install.sh'
+      - 'tools/install.ps1'
   workflow_dispatch:
 
 permissions:
@@ -32,6 +33,7 @@ jobs:
           - { os: linux, cpu: amd64, builder: ubuntu-26.04 }
           - { os: linux, cpu: arm64, builder: ubuntu-26.04-arm }
           - { os: macos, cpu: arm64, builder: macos-15 }
+          - { os: windows, cpu: amd64, builder: windows-2025 }
     name: package ${{ matrix.target.os }}-${{ matrix.target.cpu }}
     runs-on: ${{ matrix.target.builder }}
     steps:
@@ -77,9 +79,17 @@ jobs:
                 echo "::error::$f is dynamically linked"; exit 1
               fi
             done
+          elif [ "$RUNNER_OS" = Windows ]; then
+            for f in bin/*.exe; do
+              # MinGW's own DLLs, which a user does not have.
+              if objdump -p "$f" | grep -E 'DLL Name: lib(gcc|stdc|winpthread)'; then
+                echo "::error::$f needs a DLL of MinGW"; exit 1
+              fi
+            done
           fi
 
       - name: Install and use it
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -101,6 +111,34 @@ jobs:
           "${clean[@]}" "PATH=$path" nimony c -r hello.nim
           "${clean[@]}" "PATH=$path" nimony n -r hello.nim
           "${clean[@]}" "PATH=$path" hastur install "$version"
+
+      - name: Install and use it (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check { if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" } }
+          $version = & nimony\bin\hastur.exe --version; Check
+          # Neither Nim nor the checkout may be needed; a space must not hurt.
+          $userHome = "$env:RUNNER_TEMP\new home"
+          [void](New-Item -ItemType Directory "$userHome\project")
+          Copy-Item nimony\tools\install.ps1 $userHome
+          Rename-Item nimony nimony-hidden
+          Set-Location "$userHome\project"
+          Set-Content hello.nim 'import std/[syncio, json]', 'echo "hello from an installed Nimony"'
+          $sys = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:USERPROFILE = $userHome
+          $env:NIMONY_RELEASES = 'file:///' + $env:RUNNER_TEMP.Replace('\', '/') + '/releases'
+          $env:PATH = $sys
+          # As `irm | iex` runs it, but with a version.
+          & ([scriptblock]::Create((Get-Content -Raw ..\install.ps1))) $version
+          $current = "$userHome\.nimony\current"
+          if ((Get-Item $current).Target -ne "$userHome\.nimony\$version") { throw 'wrong junction' }
+          $env:PATH = "$current\bin;$sys"
+          nimony n -r hello.nim; Check
+          hastur install $version; Check
+          $env:PATH = "$current\bin;$env:GITHUB_WORKSPACE\external\mingw-amd64\bin;$sys"
+          nimony c -r hello.nim; Check
 
       - uses: actions/upload-artifact@v7
         with:
