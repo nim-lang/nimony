@@ -315,6 +315,44 @@ proc tLoops() =
   x.expect(src("v5", before = "var fresh = 5", body = "if fresh != 5: quit 6"), 0, "v4 true 3 ", waits)
   x.stop
 
+proc tLoopThenMove() =
+  # While the program waits in the loop of the first version the second one comes, which
+  # the next round runs, and then a third one that it does not get to: the loop of the
+  # second one is still ahead, and what that uses cannot move.
+  let gate = getCurrentDir() / "nimcache" / "live" / "loopthenmove" / "gate"
+  proc src(v, fields, body: string; before = "discard"): string =
+    "import std / [syncio, os]\ntype State = object\n" & fields.indent(2) & "\nvar n = 0\nvar state = State(a: 3)\n" &
+      "proc pause() {.noinline.} =\n  {.cast(assumeSync).}:\n    if n > 2:\n      while not fileExists(" & escape(gate) & "): sleep 5\n" &
+      "proc show() {.noinline.} =\n  {.cast(assumeSync).}:\n    n += 1\n    echo \"" & v & " \", state.a - n, \" \", n\n    flushFile stdout\n    sleep 5\n" &
+      "proc main() =\n  {.cast(assumeSync).}:\n" & before.indent(4) & "\n    while true:\n      pause()\n      if n < 0: quit 5\n" & body.indent(6) & "\n      show()\nmain()\n"
+  let x = start("loopthenmove", src("v1", "a: int", "discard"), "--opt:none")
+  while x.output.len < 3: sleep 5
+  let (c2, a2) = x.reload(src("v2", "a: int", "state.a += 1"))
+  check c2 == 0 and "soon in effect: `main.0." in a2, a2
+  let (c3, a3) = x.reload(src("v3", "b: int\na: int", "state.a += 1", "var more = n\nif more < 0: quit 5"))
+  writeFile gate, ""
+  check c3 == 3 and "`main.0." in a3 and "goes on to use `state.0." in a3, "exit code " & $c3 & "\n" & a3
+  let got = x.nextLine
+  check got.startsWith("v2 -1 "), "expected: v2 -1\ngot: " & got
+  x.stop
+
+proc tClosureBack() =
+  # A pointer to a proc that goes out of use and comes back leads to the new version.
+  proc src(v, fields: string; hello = true): string =
+    program("call()\necho \"" & v & " \", said, \" \", state.a, \" \", n",
+            "var state = State(a: 3)\nvar said = \"\"\n" &
+            (if hello: "proc hello() {.nimcall, noinline.} =\n  {.cast(assumeSync).}:\n    said = \"hello-" & v & "\"\n    state.a += 0\n"
+             else: "proc nothing() {.nimcall, noinline.} = discard\n") &
+            "var call: proc () {.nimcall.} = " & (if hello: "hello" else: "nothing") & "\n",
+            "type State = object\n" & fields.indent(2) & "\n")
+  let x = start("closureback", src("v1", "a: int"))
+  x.expect(src("v2", "a: int", hello = false), 0, "v2 hello-v1 3 ")
+  x.expect(src("v3", "b: int\na: int", hello = false), 3, "v2 hello-v1 3 ", "`hello.0.", "can still be called in its old version")
+  # it can come back in the very reload that moves what its old version uses
+  x.expect(src("v4", "b: int\na: int"), 0, "v4 hello-v4 3 ", "keeps its value")
+  x.expect(src("v5", "c: int\nb: int\na: int"), 0, "v5 hello-v5 3 ", "keeps its value")
+  x.stop
+
 proc tSignature() =
   # `main` never returns, but the next round of its loop calls `step` the new way.
   let x = start("signature", program("""echo "v1 ", n"""))
@@ -362,6 +400,42 @@ except: quit 8
   for i in 1 .. 25:
     let v = "v" & $i
     x.expect(src(v), 0, v & " worker-" & v & " ", "changed: step.0.", "changed: work.0.")
+  x.stop
+
+proc tNewborn() =
+  # Threads that live for a while, one is born per step. One that is born while the
+  # program is being stopped has to stop, too: if it runs on, the others wait for
+  # its end, and it sees that nothing goes on without it. `n` alone does not tell: on a
+  # busy machine a program waits longer than that for its turn.
+  proc src(v: string): string =
+    program("let slot = n mod 120\nif n >= 120 + 1: ts[slot].join()\n" &
+            "try: create ts[slot], longer, nil\nexcept: quit 9\n" &
+            "echo \"" & v & " \", alone, \" \", n", """
+var alone = 0
+var beats = 0
+var ts {.noinit.}: array[120, RawThread]
+proc beat(p: pointer) {.nimcall.} =
+  {.cast(assumeSync).}:
+    while true:
+      beats += 1
+      sleep 1
+proc longer(p: pointer) {.nimcall.} =
+  {.cast(assumeSync).}:
+    var before = n + beats
+    var same = 0
+    for i in 0 ..< 60:
+      sleep 5
+      if n + beats == before: same += 1
+      before = n + beats
+    if same == 60: alone += 1
+var b {.noinit.}: RawThread
+try: create b, beat, nil
+except: quit 8
+""").replace("import std / [syncio, os]", "import std / [syncio, os, rawthreads]")
+  let x = start("newborn", src("v0"))
+  for i in 1 .. 25:
+    let v = "v" & $i
+    x.expect(src(v), 0, v & " 0 ", "changed: step.0.")
   x.stop
 
 proc tThreadLocals() =
@@ -534,10 +608,13 @@ tEnums()
 tOverrides()
 tStillInside()
 tLoops()
+tLoopThenMove()
+tClosureBack()
 tSignature()
 tOutOfUse()
 tNoRoom()
 tThreads()
+tNewborn()
 tThreadLocals()
 tSuspended()
 tAtCall()
