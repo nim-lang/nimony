@@ -726,7 +726,10 @@ proc getTypeImpl(c: var TypeCache; n: Cursor; flags: set[GetTypeFlag]): Cursor =
       of "C": result = c.builtins.cstringType
       else: result = c.builtins.autoType
   of EnvpX:
-    result = c.builtins.autoType
+    let env = n.childCursor
+    var field = env
+    skip field
+    result = lookupField(c, env, field.symId)
   of ToClosureX:
     # `sigmatch.procTypeMatch` wraps an argument in `(toClosure X)` only when
     # the argument's own type is a nimcall proc type matched against a
