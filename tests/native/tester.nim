@@ -9,11 +9,7 @@ from "../../src/lib/platform" import nil
 # way to check a sequence whose whole point is that running it changes nothing.
 import "../../src/nifasm/arm64/encoder"
 import "../../src/nifasm/core/buffers"
-from "../../src/nifasm/image/macho" import MachO_Header, MachO_Segment64,
-  MachO_Section64, MachO_Symtab, MachO_Nlist64, MachO_RelocInfo, MachO_LoadCommand,
-  LC_SEGMENT_64, LC_SYMTAB, S_ATTR_PURE_INSTRUCTIONS,
-  S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_REGULAR, TlvBootstrapSym,
-  ARM64_RELOC_UNSIGNED, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+import "../../src/nifasm/image/macho"
 
 const
   runTimeoutMs = 30_000
