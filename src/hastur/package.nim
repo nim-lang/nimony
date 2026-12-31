@@ -5,7 +5,7 @@
 ## them, the validator reads `doc/tags.md` and `-d:useMimalloc` compiles
 ## `vendor/mimalloc`.
 
-import std / [syncio, os, strutils]
+import std / [syncio, os, osproc, strutils]
 import context, deps, install
 import ".." / lib / nimversion
 
@@ -55,7 +55,10 @@ proc packageCmd*(args: seq[string]) =
   writeFile(root / ReleaseMarker, Version & " " & platform & "\n")
 
   let archive = outDir / name
-  exec tarExe().quoteShell & " -czf " & archive.quoteShell & " -C " & staging.quoteShell & " " & Version
+  # A bare file name, as GNU tar takes the `C:` of a path for a host name.
+  let (output, code) = execCmdEx("tar -czf " & name & " " & Version, workingDir = staging)
+  if code != 0: quit "hastur package: cannot create " & name & "\n" & output
+  moveFile(staging / name, archive)
   writeFile(archive & ".sha256", sha256File(archive) & "  " & name & "\n")
   copyFileWithPermissions(binDir() / "hastur".addFileExt(ExeExt), outDir / installerName(platform))
   removeDir staging

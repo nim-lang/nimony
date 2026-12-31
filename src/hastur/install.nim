@@ -163,14 +163,6 @@ proc download(url, dest, sha256: string) =
     quit "hastur install: checksum mismatch for " & url &
          "\n  expected " & sha256 & "\n  got      " & got
 
-proc tarExe*(): string =
-  ## On Windows the system's own: the GNU tar of Git Bash, which may precede it
-  ## in PATH, takes the `C:` of a path for a host name.
-  when defined(windows):
-    result = getEnv("SystemRoot", r"C:\Windows") / "System32" / "tar.exe"
-  else:
-    result = "tar"
-
 proc extract7z(archive, outDir: string) =
   let z7 = findExe("7z")
   if z7.len == 0:
@@ -286,7 +278,8 @@ proc fetchRelease(root, version, platform: string) =
   createDir tmp
   fetch url & ".sha256", tmp / "sha256", quiet = true
   download url, tmp / archive, readFile(tmp / "sha256").splitWhitespace()[0]
-  let (output, code) = execCmdEx(tarExe().quoteShell & " -xzf " & archive, workingDir = tmp)
+  # A bare file name, as GNU tar takes the `C:` of a path for a host name.
+  let (output, code) = execCmdEx("tar -xzf " & archive, workingDir = tmp)
   if code != 0:
     quit "hastur install: cannot unpack " & archive & "\n" & output
   moveDir(tmp / version, root / version)
