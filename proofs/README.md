@@ -3,8 +3,7 @@
 TLA+ models of the arkham backend. The first two exist in two dialects:
 classic TLA+ for TLC (`.tla` + `.cfg`) and the NIF dialect for
 [tlanif](../../tlanif) (`.nif`); both checkers must agree on the distinct-state
-count, and `run_tlanif.sh` asserts it. `live_patch` is tlanif-only, and a Nim
-program writes it; the others are TLC-only so far.
+count, and `run_tlanif.sh` asserts it. The others are TLC-only so far.
 
 | model | what it abstracts | TLC | tlanif |
 |---|---|---|---|
@@ -13,7 +12,6 @@ program writes it; the others are TLC-only so far.
 | `call_marshal` | call-argument marshalling, both backends: phase 1 reduces arguments to moves (early or late, parks for exposure), phase 2 is one parallel move with stashes; integer and float, hidden pointer, pair / pointer homes, a park DEMAND that must be served | `run_call_marshal_tlc.sh` | — |
 | `donation_walk` + `donation_emit` | last-use register donation (#3563): which reads may give a local's register away (the analyser's walk), and the emitter protocol that decides at the read (lazy operands, `donateDone`, fixed-register clobbers) | `run_donation_tlc.sh` | — |
 | `vector_rows` | the x86-64 vector rows (`emitVecInstr`): every row over every placement of its operands (destination register, own register, stack slot), executed on concrete lanes; the scratch budget the never-homed `floatTempRegs` are sized for | `run_vector_rows_tlc.sh` | — |
-| `live_patch` | not arkham: how `nifexec` stops a running program, replaces code and moves globals, and lets it go on (Linux x86-64) | — | `run_live_patch_tlanif.sh` |
 
 ```bash
 ./proofs/run_arkham_bindings_tlc.sh   # ~9 s
@@ -22,7 +20,6 @@ program writes it; the others are TLC-only so far.
 ./proofs/run_donation_tlc.sh          # 22 rows: 2 models, injections, margins, probes, ~2 min
 ./proofs/run_vector_rows_tlc.sh       # 7 rows: 4 injections, budget and probe, ~10 s
 ./proofs/run_tlanif.sh                # the first two models, ~5 s with --jobs (all cores)
-./proofs/run_live_patch_tlanif.sh     # 30 rows: 15 injections, 12 probes, 6 to 10 min
 ```
 
 The TLC runners use `tlc` from `PATH`, `../yrc-proof/tlc`,
@@ -371,145 +368,6 @@ without a call). The model's emitter is x86-64's; the RISC emitter is checked by
 the test suite only. Not modelled: pinned destinations at the root, the
 same-symbol `x - x` / `x and x` shortcut (no reads), the call marshaller's
 argument moves (that is `call_marshal`), floats (never donated).
-
-## 5. `live_patch` — replacing the code of a running program
-
-`nifexec` stops every thread of the program with ptrace, writes the new code, moves
-the globals whose type changed, turns the entries of the replaced procs into jumps and
-lets the program go on. The model is about the interleavings a test hardly ever hits:
-a thread that is born, or a signal that arrives, while the threads are being stopped.
-
-The source is `live_patch.nim`, a program that prints the model: `live_patch newborn`
-prints it with that guard switched off, and up to seven more numbers set the bounds.
-`run_live_patch_tlanif.sh` compiles it and checks every variant. It needs a tlanif with
-`--check:`, which names the invariants to check and tells which one breaks.
-
-### Actions and the code they stand for
-
-| action | code |
-|---|---|
-| `Spawn`, `Exit`, `Send`, `SeeSignal` | the kernel: `PTRACE_O_TRACECLONE` stops both threads, a signal stops its thread |
-| `EnterF`, `LeaveF` | the program: an ordinary proc that reads a global, and writes it when it returns |
-| `LoopF` | the program: the head of the loop of that proc, where the next round goes on in the next version (`loop` in the patch, `enters` in `moves.nim`) |
-| `SeeAsk`, `Answer`, `GoOn` | the program: `maybeHotCodeReload` (`std/livereload`) |
-| `StartPassive`, `ResumePassive` | the program: a `.passive` proc up to its next suspension, the state taken from its frame |
-| `Serve` | `serve` (`child_linux.nim`); **runs** `reported` (`tracedthreads.nim`) |
-| `BeginStop`, `Kill`, `AllStopped` | `stopAll` with `liveThreads` (`child_linux.nim`); `Kill` **runs** `needsStop` |
-| `Ask`, `Look`, `GiveUp`, `Release` | `awaitCall` and `release` (`nifexec.nim`), only with `asks` 1 |
-| `Refuse` | `handle`: `stopForMoves` finds an `obstacle`, or `bindImport` fails (`nifexec.nim`) |
-| `Apply…`, `ApplyMove…` | `apply`, without and with `moveGlobals` (`nifexec.nim`); `ApplyMove` only if `obstacle` finds nothing, as `Checker.sees` does: the version a stopped thread is in, and the one its loop goes on in, must not use the global. The suffixes say whether the new version uses the global and whether the loop of the one before leads to it |
-| `Redirect` | `redirect` (`child_linux.nim`); which entries get a jump is decided in `nifasm --live-patch` |
-| `ResumeOne`, `Resumed` | `resumeAll` (`child_linux.nim`); `ResumeOne` **runs** `resume` |
-
-What `nifexec` decides about a thread is not written a second time here. `live_patch.nim`
-imports `src/nifexec/tracedthreads.nim`, calls its procs with every value of a thread's
-flags and of what it reports, and prints the answers as conditions of the action. A change
-there is a change of the model: without `t.signal = signal` in that file `SignalsKept`
-breaks, and nobody has touched `proofs/`. A signal has no fixed number of values, so two
-numbers stand for the one a thread was stopped with and the one it reports; the procs may
-pass a signal on, but not ask which one it is.
-
-The rest is written by hand: the kernel and the program, which are not in the source at
-all, the order of the steps in `stopAll`, `handle` and `resumeAll`, and the invariants.
-
-Not modelled:
-
-- macOS (`child_macos.nim`): Mach suspends the whole task;
-- how `obstacle` finds a proc in progress (registers, stacks, memory). The model knows
-  which thread is in the proc, `moves.nim` has to find out;
-- a jump that is left out on purpose: a proc whose signature changed, and one that mentions
-  the frame of a `.passive` proc whose layout changed, keep being called in their old
-  version by old code (`writeLivePatch` in `nifasm/image/writelive.nim`). The model always
-  writes the jump, so `NewCallsAreNew` does not cover them;
-- the sender and the value of a signal. The model has numbers only, and passed while
-  `resumeAll` sent the number again with `tgkill` and lost the rest;
-- several signals of one number that merge, and a SIGSTOP that does not come from `nifexec`;
-- a fault of the program itself while it is being stopped;
-- a first thread that ends before the others: `Exit` leaves it out. A variant in which it
-  ends too breaks no invariant either (993,028 states), but the model has no `/proc`, whose
-  memory map of the program goes away with that thread;
-- the build, `nifasm`, the record, and the bytes that are written.
-
-### Invariants and guards
-
-| invariant | says |
-|---|---|
-| `NobodyRuns` | no thread runs while `nifexec` decides and writes |
-| `WillStop` | a thread that has not stopped yet is going to |
-| `NoStrayStop` | a SIGSTOP that is on its way is one `serve` waits for, so it never reaches the program |
-| `SignalsKept`, `SignalsOnce` | a signal that arrives during the stop gets there, once |
-| `PassiveFinishes` | a `.passive` call does the steps of the version it was started in |
-| `RefusedIsUnchanged` | a refused reload changes neither code nor globals |
-| `NewCallsAreNew` | a call that starts after a reload runs the new version |
-| `CountersRight` | a global that moves keeps its value |
-| `NobodyIsLeft` | without a reload no thread is held in `maybeHotCodeReload` |
-| `SomebodyWaits` | an answer to `nifexec` comes from a thread that waits |
-
-Each row switches off one guard:
-
-| switched off | guard that is missing | result | steps |
-|---|---|---|---|
-| `newborn` | `serve` keeps a thread stopped that is born during the stop | **FAIL** `WillStop` | 4 |
-| `knownOnly` | `stopAll` asks `/proc` instead of its own list | pass, 791,564 states | |
-| `giveBack` | `resumeAll` lets a thread go on with the signal that had stopped it | **FAIL** `SignalsKept` | 8 |
-| `keepsHeld` | `stopAll` forgets the signals of the last stop | **FAIL** `SignalsOnce` | 8 |
-| `stateJumps` | the states of a `.passive` proc get no jumps | **FAIL** `PassiveFinishes` | 10 |
-| `noJump` | the entry of an ordinary proc gets a jump | **FAIL** `NewCallsAreNew` | 9 |
-| `noObstacle` | a proc in progress keeps the global where it is | **FAIL** `CountersRight` | 10 |
-| `refuseLate` | everything that can refuse comes before the first write | **FAIL** `RefusedIsUnchanged` | 6 |
-| `sendAgain` | `stopAll` sends no SIGSTOP while one is still `due` | **FAIL** `NoStrayStop` | 12 |
-| `noWait` | `stopAll` waits until all threads have stopped | **FAIL** `NobodyRuns` | 3 |
-| `noPassiveJump` | the entry of a `.passive` proc gets a jump | **FAIL** `NewCallsAreNew` | 9 |
-| `loopUnseen` (with a loop) | `obstacle` looks at the version where a loop goes on, too | **FAIL** `CountersRight` | 20 |
-| `noObstacle` (with a loop) | as above | **FAIL** `CountersRight` | 19 |
-| `noRelease` (with `asks`) | `release` tells the waiting threads to go on | **FAIL** `NobodyIsLeft` | 24 |
-| `plainAnswer` (with `asks`) | the program answers with a compare and exchange | **FAIL** `NobodyIsLeft` | 27 |
-
-`knownOnly` was expected to fail. It passes because a thread that has not been reported
-yet is still stopped by the kernel: within the model `/proc` is a margin.
-
-Twelve probes assert that the situations are reached at all: a birth and a signal during the
-stop, a SIGSTOP that is reported after the program went on, a global that moves, a refusal, an old proc and an old `.passive` call that go on
-after a reload, a `.passive` call that starts after one, (with a loop) a call that goes on
-in a newer version than the one it started in, and (with `asks`) an answer, one that comes after
-`nifexec` gave up, and a request that finds a thread still waiting from the one before.
-
-The size `loops` makes the proc a loop and lets a version leave the global alone (a
-loop goes on in a newer version that does use it). It is 0 for the rows above and 1 for
-four rows of `run_live_patch_tlanif.sh`, which have no signals and no refusals: with
-them the default bounds have 21,483,888 states and take 38 minutes. `loopUnseen` is what
-`nifexec` did before a global stopped moving under the next version of a loop: a thread
-in a version that does not use the global, a reload that adds one that does and whose
-loop the thread goes on in, and a reload that moves the global.
-
-The last size, `asks`, has threads call `maybeHotCodeReload` wherever they are not in the proc,
-and `nifexec` ask before each reload. `plainAnswer` is a thread that has read the request when
-`nifexec` gives up: the reload is over when it answers, and nobody would let it go on. The time
-that `nifexec` waits is not in the model; it can give up at any moment.
-
-The same guards in the code: without `giveBack`, `stateJumps` or `newborn` a test in
-`livetester.nim` fails (`tSignals`, `tSuspended`, `tNewborn`), without `keepsHeld` it hangs.
-Without `sendAgain` all of them pass: the window is too short to be hit, only the model
-shows what it is for. Neither did 1,600 reloads of programs with threads show that `noWait`
-was missing.
-
-### Bounds
-
-| threads | reloads | refusals | signals | calls per thread | states |
-|---|---|---|---|---|---|
-| 2 | 2 | 1 | 1 | 1 | 776,756 (the default) |
-| 3 | 2 | 0 | 0 | 1 | 455,812 |
-| 3 | 1 | 1 | 1 | 1 | 3,533,764 (200 s, 1.2 GB) |
-| 3 | 2 | 1 | 1 | 1 | 23,912,034 (23 min with 6 workers, 4.8 GB) |
-| 2 | 2 | 0 | 0 | 1 | 484,912 with a loop (`loops` 1) |
-| 2 | 2 | 1 | 1 | 1 | 21,483,888 with a loop (38 min) |
-| 2 | 2 | 0 | 0 | 1 | 583,202 with `asks` 1 |
-| 2 | 1 | 1 | 0 | 1 | 365,104 with `asks` 1 |
-
-There is one `.passive` call and one global. The bounds with more than 20 million states need a tlanif that was built with
-a current `src/lib`: before nimony's `TokenBuf` freed its `openTags`, tlanif lost about
-1.5 KB per state. TLC gives the same number of states for the default bounds and for the loop, and the same verdict
-and length of the counterexample for each guard.
 
 ## Candidates for further models
 
