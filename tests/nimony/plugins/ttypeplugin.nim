@@ -25,3 +25,18 @@ func checkGenericHooks() =
   assert table.getOrDefault("a") == "b"
 
 checkGenericHooks()
+
+# The module a plugin returns is checked again: its generic calls name their
+# instances by then, and the generic must not compete with them.
+type Source = object
+  n: int
+
+proc make[T: HasDefault](s: Source): T = default(T)
+proc first[T](s: Source; x: T): T = x
+
+proc total(s: Source): int =
+  result = make[int](s)
+  let one: int = s.first(1)
+  result = result + one
+
+echo "total ", total(Source(n: 1))
