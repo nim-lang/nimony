@@ -498,14 +498,21 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
       dest.addParRi()
     toPragmaArgs()
   of RequiresP, EnsuresP:
-    crucial.flags.incl pk
-    dest.addParLe(pk, n.info)
-    toPragmaArgs()
-    if hasParRi and n.hasMore:
-      semProposition c, dest, n, pk
+    if kind == TemplateY:
+      # A template is gone after sem; those pragmas don't apply.
+      buildErr c, dest, n.info, "`" & $pk & "` pragma is not allowed on templates"
+      toPragmaArgs()
+      if hasParRi:
+        while n.hasMore: skip n
     else:
-      buildErr c, dest, n.info, "`requires`/`ensures` pragma takes a bool expression"
-    dest.addParRi()
+      crucial.flags.incl pk
+      dest.addParLe(pk, n.info)
+      toPragmaArgs()
+      if hasParRi and n.hasMore:
+        semProposition c, dest, n, pk
+      else:
+        buildErr c, dest, n.info, "`requires`/`ensures` pragma takes a bool expression"
+      dest.addParRi()
   of TagsP:
     dest.addParLe(pk, n.info)
     toPragmaArgs()

@@ -1,0 +1,4 @@
+tests/nimony/errmsgs/ttemplate_contract.nim(3, 30) Error: `requires` pragma is not allowed on templates
+tests/nimony/errmsgs/ttemplate_contract.nim(6, 39) Error: `ensures` pragma is not allowed on templates
+tests/nimony/errmsgs/ttemplate_contract.nim(9, 41) Error: `requires` pragma is not allowed on templates
+tests/nimony/errmsgs/ttemplate_contract.nim(13, 34) Error: `requires` pragma is not allowed on templates
