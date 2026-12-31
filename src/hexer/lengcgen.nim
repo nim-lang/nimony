@@ -968,7 +968,7 @@ proc parsePragmas(c: var EContext; dest: var TokenBuf; n: var Cursor): Collected
              VarargsP, NoSideEffectP, NodestroyP, LiftedP, BycopyP, ByrefP,
              InlineP, NoinlineP, AlwaysInlineP, NoinitP, InjectP, GensymP, DirtyP,
              UntypedP, ViewP, HasViewP,
-             InheritableP, PureP, AcyclicP, ClosureP, PackedP, UnionP,
+             InheritableP, PureP, AcyclicP, ClosureP, PackedP, UnionP, IncompleteStructP,
              EstablishesBorrowP, ReadonlyViewP:
             result.flags.incl pk
             skip n

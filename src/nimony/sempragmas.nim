@@ -225,12 +225,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
         if hasParRi:
           while n.hasMore: skip n
       else:
-        if name != StrId(0) and pool.strings[name] == "incompleteStruct":
-          # Nim's pragma for a C struct with undeclared fields: the native
-          # targets need the whole layout.
-          buildErr c, dest, n.info, "`incompleteStruct` is not supported; declare all fields of the C struct or use it only through a pointer"
-        else:
-          buildErr c, dest, n.info, "expected pragma"
+        buildErr c, dest, n.info, "expected pragma"
         toPragmaArgs()
         if hasParRi:
           while n.hasMore: skip n # skip optional pragma arguments
@@ -445,7 +440,7 @@ proc semPragma*(c: var SemContext; dest: var TokenBuf; n: var Cursor; crucial: v
   of NodeclP, SelectanyP, ThreadvarP, GlobalP, DiscardableP, NoreturnP, BorrowP,
      NoSideEffectP, NodestroyP, BycopyP, ByrefP, InlineP, NoinlineP,
      AlwaysInlineP, NoinitP,
-     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP,
+     InjectP, GensymP, DirtyP, UntypedP, SideEffectP, BaseP, ClosureP, PassiveP, IncompleteStructP,
      SyncP:
     crucial.flags.incl pk
     dest.addParLe(pk, n.info)

@@ -68,7 +68,7 @@ proc parseTypePragmas(n: Cursor): TypePragmas =
     n.into PragmasU:
       while n.hasMore:
         case n.pragmaKind:
-        of {PackedP, UnionP, InheritableP}:
+        of {PackedP, UnionP, InheritableP, IncompleteStructP}:
           result.pragmas.incl n.pragmaKind
           skip n
         else:
@@ -194,7 +194,7 @@ proc getSize(c: var SizeofValue; cache: var Table[SymId, SizeofValue]; n: Cursor
         else:
           update c, 8, 8
   of ObjectT:
-    if c.strict:
+    if c.strict or (IncompleteStructP in pragmas.pragmas):
       # mark as invalid as we pretend to not to know the alignment the backend ends up using etc.
       c.overflow = true
     var n = n
