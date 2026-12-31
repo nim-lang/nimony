@@ -558,4 +558,37 @@ when isMainModule:
     doAssert st.vectorized == 2,
       "expected both loops vectorized, got " & $st.vectorized & ": " &
       toString(optimized)
+  block vectorizer_int_loops:
+    # Integer fills and adds: the rows both 128-bit targets have, at every lane
+    # width; AVX2 has none, so there the loops stay scalar.
+    proc vectorized(typ, stmts: string; mode: VecMode; got: var string): bool =
+      var b = parseFromBuffer(
+        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
+         "(param :k.0 . T) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
+         "(ite (lt i.0 n.0) (stmts (loop (stmts " & stmts &
+         " (asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
+        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: mode, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    const loops = [
+      ("fill", "(asgn (pat r.0 i.0) k.0)"),
+      ("fill literal", "(asgn (pat r.0 i.0) (conv T 5))"),
+      ("add", "(asgn (pat r.0 i.0) (add T (pat a.0 i.0) k.0))"),
+      ("add in place", "(var :p.0 . (ptr T) (addr (pat r.0 i.0))) " &
+        "(var :q.0 . (ptr T) (addr (deref p.0))) " &
+        "(asgn (deref q.0) (add T (deref q.0) 5))")]
+    for bits in ["8", "16", "32", "64"]:
+      for (name, stmts) in loops:
+        for mode in [vecSse, vecNeon, vecAvx2]:
+          var got = ""
+          let ok = vectorized("(i " & bits & ")", stmts, mode, got)
+          doAssert ok == (mode != vecAvx2), name & " " & bits & " " & $mode & ": " & got
+          if ok:
+            doAssert "(instr vdupi." in got, got
+            doAssert ("(instr vaddi." in got) == name.startsWith("add"), got
   echo "optdriver self-tests passed"

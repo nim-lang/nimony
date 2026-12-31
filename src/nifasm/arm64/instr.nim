@@ -1873,13 +1873,16 @@ proc genInstA64(n: var Cursor; ctx: var GenContext) =
     let rn = parseFloatOperandA64(n, ctx)
     arm64.emitVAddvU32(ctx.buf.data, rd, rn)
 
-  of Vadd64A64:
-    # (vadd64 D A B) — 64-bit integer lane add.
+  of VaddiA64:
+    # (vaddi D A B N) — integer lane add, N-bit lanes.
     inc n
     let rd = parseFloatOperandA64(n, ctx)
     let ra = parseFloatOperandA64(n, ctx)
     let rb = parseFloatOperandA64(n, ctx)
-    arm64.emitVAdd64(ctx.buf.data, rd, ra, rb)
+    if n.kind != IntLit or n.intVal notin [8, 16, 32, 64]:
+      error("vaddi needs a lane width of 8, 16, 32 or 64 bits", n)
+    arm64.emitVAddInt(ctx.buf.data, rd, ra, rb, int(n.intVal))
+    inc n
 
   of Vhadd64A64:
     # (vhadd64 D S) — horizontal 64-bit add of S's two lanes into the scalar D.

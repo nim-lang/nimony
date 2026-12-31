@@ -1339,6 +1339,10 @@ proc deadImportTests() =
 
 deadImportTests()
 
+# The programs under tests/nimony print the same when a loop stays scalar. These
+# self-tests check that the vectorizer rewrites it, for every vector target.
+exec "nim c -r --hints:off -o:tests/native/bin/optdriver src/lengc/shoggoth/optdriver.nim"
+
 when defined(macosx):
   exec "nim c -r src/nifasm/nifasm tests/native/hello_darwin.nif"
   exec "tests/native/hello_darwin"

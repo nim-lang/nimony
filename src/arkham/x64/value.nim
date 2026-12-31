@@ -5189,7 +5189,7 @@ when declared(FldrqOp):
   # have.
   # MODEL: proofs/vector_rows.tla — each row over every placement of its operands.
   const VecOps = {FldrqOp, FstrqOp, VfaddOp, VfsubOp, VfmulOp, VfmlaOp, VdupOp,
-                  VaddvOp,
+                  VaddvOp, VaddiOp, VdupiOp,
                   FldryOp, FstryOp, VfaddyOp, VfsubyOp, VfmulyOp, VfmlayOp,
                   VdupyOp, VaddvyOp, VzeroupperOp}
 
@@ -5232,11 +5232,13 @@ when declared(FldrqOp):
     g.vecInto(tmp.f, a, bits)
     result = tmp.f
 
-  proc vecLaneBits(g: var CodeGen; a: Cursor): int =
+  proc vecLaneBits(g: var CodeGen; a: Cursor; isInt = false): int =
     ## The trailing lane-width knob: an int LITERAL, read here and folded into the
     ## chosen opcode — never evaluated into a register.
-    if a.kind != IntLit or int(intVal(a)) notin [32, 64]:
-      lengError a, "a vector op's lane-bits operand must be the literal 32 or 64"
+    if a.kind != IntLit or int(intVal(a)) notin [32, 64] and
+       not (isInt and int(intVal(a)) in [8, 16]):
+      lengError a, "a vector op's lane-bits operand must be the literal " &
+                   (if isInt: "8, 16, 32 or 64" else: "32 or 64")
     result = int(intVal(a))
 
   proc vecByteOff(g: var CodeGen; a: Cursor): int =
@@ -5252,10 +5254,11 @@ when declared(FldrqOp):
       g.ab.intLit imm
 
   proc vecAddrReg(g: var CodeGen; p: Cursor; pd: var Location): Reg =
-    ## The base register of a vector load/store. The vectorizer's pointer
-    ## operand is a local walked through the loop; when it lives in a register
-    ## that register IS the address, so address through it directly instead
-    ## of copying it into a scratch first (`pd` then stays unclaimed).
+    ## The base register of a vector load/store, or the register `vdupi` reads.
+    ## The vectorizer's pointer operand is a local walked through the loop; when
+    ## it lives in a register that register IS the address, so address through it
+    ## directly instead of copying it into a scratch first (`pd` then stays
+    ## unclaimed).
     if p.kind == Symbol:
       let home = g.plan.locationOfSym(p.symId, cursorToPosition(g.buf[], p))
       if home.kind == InReg: return home.r
@@ -5370,6 +5373,15 @@ when declared(FldrqOp):
       g.fmovF(dest.f, srcF, bits)
       if bits == 64: g.vecOp(PunpcklqdqX64, dest.f, dest.f)
       else: g.vecShuf(dest.f, 0)
+    of VdupiOp:
+      # A GPR into the low half, then into both.
+      var held = dontCare
+      let src = g.vecAddrReg(argCurs[0], held)
+      g.ab.tree MovfqX64:
+        g.emFReg dest.f
+        g.emReg src
+      g.freeVal(held)
+      g.vecOp(PunpcklqdqX64, dest.f, dest.f)
     of VaddvOp:
       # Horizontal add — the reduction epilogue. The result is an ORDINARY scalar
       # float, so it composes with the surrounding scalar expression tree.
@@ -5393,13 +5405,19 @@ when declared(FldrqOp):
       g.vecInto(dest.f, acc, 128)
       g.vecOp((if bits == 32: AddpsX64 else: AddpdX64), dest.f, prod.f)
       g.dropVecTmp prod
-    of VfaddOp, VfsubOp, VfmulOp:
-      let bits = g.vecLaneBits(argCurs[2])
+    of VfaddOp, VfsubOp, VfmulOp, VaddiOp:
+      let bits = g.vecLaneBits(argCurs[2], isInt = op == VaddiOp)
       let a = g.vecHome(argCurs[0])
       let b = g.vecHome(argCurs[1])
       let tag = case op
                 of VfaddOp: (if bits == 32: AddpsX64 else: AddpdX64)
                 of VfsubOp: (if bits == 32: SubpsX64 else: SubpdX64)
+                of VaddiOp:
+                  case bits
+                  of 8: PaddbX64
+                  of 16: PaddwX64
+                  of 32: PadddX64
+                  else: PaddqX64
                 else: (if bits == 32: MulpsX64 else: MulpdX64)
       let destIsA = a.kind == InFReg and a.f == dest.f
       let destIsB = b.kind == InFReg and b.f == dest.f

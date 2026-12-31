@@ -1,5 +1,5 @@
 (.nif27)
-(.indexat 2895           )
+(.indexat 4189           )
 (stmts
  (proc :exit.0
   (params
@@ -84,6 +84,12 @@
   (f 128)
   (pragmas
    (instruction "vdup")).)
+ (proc :vaddi.0
+  (params (param :a.0 . (f 128)) (param :b.0 . (f 128)) (param :bits.0 . (i 64)))
+  (f 128) (pragmas (instruction "vaddi")) .)
+ (proc :vdupi.0
+  (params (param :x.0 . (i 64)))
+  (f 128) (pragmas (instruction "vdupi")) .)
  (proc :main.0
   (params)
   (i 32)
@@ -181,4 +187,20 @@
        (suf 0.1 "f32")))
      (stmts
       (call exit.0 1))))
+   (var :ints.0 . (array (u 64) 2) .)
+   (var :s.2 . (ptr (f 64)) (cast (ptr (f 64)) (addr (at ints.0 0))))
+   (var :ia.0 . (f 128) (instr vdupi.0 -9151455180305203201))
+   (var :ib.0 . (f 128) (instr vdupi.0 -9223090557583097855))
+   (var :i8.0 . (f 128) (instr vaddi.0 ia.0 ib.0 8))
+   (instr fstrq.0 s.2 0 i8.0)
+   (if (elif (or (neq (at ints.0 0) 139642271694592u) (neq (at ints.0 1) 139642271694592u)) (stmts (call exit.0 2))))
+   (var :i16.0 . (f 128) (instr vaddi.0 ia.0 ib.0 16))
+   (instr fstrq.0 s.2 0 i16.0)
+   (if (elif (or (neq (at ints.0 0) 72198335821185024u) (neq (at ints.0 1) 72198335821185024u)) (stmts (call exit.0 3))))
+   (var :i32.0 . (f 128) (instr vaddi.0 ia.0 ib.0 32))
+   (instr fstrq.0 s.2 0 i32.0)
+   (if (elif (or (neq (at ints.0 0) 72198331526283264u) (neq (at ints.0 1) 72198331526283264u)) (stmts (call exit.0 4))))
+   (var :i64.0 . (f 128) (instr vaddi.0 ia.0 ib.0 64))
+   (instr fstrq.0 s.2 0 i64.0)
+   (if (elif (or (neq (at ints.0 0) 72198335821250560u) (neq (at ints.0 1) 72198335821250560u)) (stmts (call exit.0 5))))
    (call exit.0 (conv (i 32) r.0)))))(.index)

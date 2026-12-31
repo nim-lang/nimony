@@ -4697,7 +4697,7 @@ when declared(FldrqOp):
     when declared(VpairOp): {VpairOp, VpadalOp, Vaddv32Op, VzeroOp}
     else: {}
   const Sum64Ops: set[IntrinsicOp] =
-    when declared(Vadd64Op): {Vadd64Op, Vhadd64Op, VdupiOp}
+    when declared(VaddiOp): {VaddiOp, Vhadd64Op, VdupiOp}
     else: {}
   const VecOps = FloatVecOps + IntSumOps + Sum64Ops
 
@@ -4715,11 +4715,13 @@ when declared(FldrqOp):
                 "` has no SIMD register home"
     result = home.f
 
-  proc vecLaneBits(g: var CodeGen; a: Cursor): int =
+  proc vecLaneBits(g: var CodeGen; a: Cursor; isInt = false): int =
     ## The trailing lane-width knob: an int LITERAL, read here and folded into the
     ## emitted instruction — never evaluated into a register (see `ptLaneBits`).
-    if a.kind != IntLit or int(intVal(a)) notin [32, 64]:
-      lengError a, "a vector op's lane-bits operand must be the literal 32 or 64"
+    if a.kind != IntLit or int(intVal(a)) notin [32, 64] and
+       not (isInt and int(intVal(a)) in [8, 16]):
+      lengError a, "a vector op's lane-bits operand must be the literal " &
+                   (if isInt: "8, 16, 32 or 64" else: "32 or 64")
     result = int(intVal(a))
 
   proc vecByteOff(g: var CodeGen; a: Cursor): int =
@@ -4891,10 +4893,11 @@ when declared(FldrqOp):
             g.emFReg(tmp.f, 32)
           g.freeVal(tmp)
         else:
-          when declared(Vadd64Op):
+          when declared(VaddiOp):
             case op
-              of Vadd64Op:
-                # 64-bit integer lane add
+              of VaddiOp:
+                # integer lane add
+                let bits = g.vecLaneBits(argCurs[2], isInt = true)
                 let aF = g.vecHomeF(argCurs[0])
                 let bF = g.vecHomeF(argCurs[1])
                 if dest.kind != InFReg:
@@ -4902,10 +4905,11 @@ when declared(FldrqOp):
                   if dest.kind == NamedStack:
                     lengError c, "out of SIMD registers for a 128-bit vector value"
                 if dest.isTemp and not g.rb.isBoundFTmp(dest.f): g.bindFTmp(dest.f, 128)
-                g.ab.tree Vadd64A64:
+                g.ab.tree VaddiA64:
                   g.emFReg(dest.f, 64)
                   g.emFReg(aF, 64)
                   g.emFReg(bF, 64)
+                  g.ab.intLit bits
               of VdupiOp:
                 # broadcast a GPR scalar to every 64-bit lane
                 var src = g.takeInstrReg(g.exprSlot(argCurs[0]), false)
