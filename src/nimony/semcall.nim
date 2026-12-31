@@ -1191,7 +1191,11 @@ proc resolveOverloads(c: var SemContext; dest: var TokenBuf; it: var Item; cs: v
       let candidate = FnCandidate(kind: cs.fnKind, sym: sym, typ: maybeProc)
       m.add createMatch(addr c, it.typ)
       sigmatchNamedArgs(m[^1], candidate, cs.args, genericArgs, cs.hasNamedArgs)
-      considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
+      # An instance as the callee means that the overloads of this call were
+      # resolved before: the call is an argument of a template or part of the
+      # module a plugin returned. The name must not be looked up again.
+      if sym == SymId(0) or not pool.symIsInstantiation(sym):
+        considerTypeboundOps(c, m, cs.fnName, cs.args, genericArgs, cs.hasNamedArgs, it.typ)
     elif sym != SymId(0) and cs.fnName == StrId(0):
       # a qualified callee has no overloads to look up
       buildErr c, dest, cs.fn.n.info, "attempt to call routine: '" & calleeName(cs, sym) & "'"
