@@ -135,9 +135,8 @@ type
     VpadalOp     # vec = vpadal16(acc, v: vec)      — u16 pairs accumulate in u32
     Vaddv32Op    # u32 = vaddv32(v: vec)            — horizontal u32 add
     VzeroOp      # vec = vzero()                    — every lane zero
-    # ── 64-bit integer lanes (A64): AdvSIMD has no 64-bit lane multiply, so
-    #    these are add-only.
-    Vadd64Op     # vec = vadd64(a, b: vec)          — 64-bit lane add
+    # ── integer lanes: add is the only arithmetic row.
+    VaddiOp      # vec = vaddi(a, b: vec; lanebits) — wrapping lane add, 8 to 64 bits
     Vhadd64Op    # u64 = vhadd64(v: vec)            — horizontal 64-bit add
     VdupiOp      # vec = vdupi(x: int)              — broadcast a GPR to every lane
     # ── the same vocabulary 256 bits wide: AVX2 + FMA3 (x86-64 only, behind
@@ -550,7 +549,7 @@ const
     # The vector rows: the source name is the nifasm tag, as everywhere above.
     "fldrq", "fstrq", "vfadd", "vfsub", "vfmul", "vfmla", "vdup", "vaddv",
     "vpair8", "vpadal16", "vaddv32", "vzero",
-    "vadd64", "vhadd64", "vdupi",
+    "vaddi", "vhadd64", "vdupi",
     "fldry", "fstry", "vfaddy", "vfsuby", "vfmuly", "vfmlay", "vdupy", "vaddvy",
     "vzeroupper",
     "StackPointer", "TraceTable", "TlsSize", "VgClientRequest",
@@ -616,7 +615,6 @@ const
   VecStore = [ptAnyPtr, ptAnyInt, ptVec128, ptNone, ptNone, ptNone]
   VecBin = [ptVec128, ptVec128, ptLaneBits, ptNone, ptNone, ptNone]
   VecUn = [ptVec128, ptNone, ptNone, ptNone, ptNone, ptNone]    ## one vector
-  VecPair = [ptVec128, ptVec128, ptNone, ptNone, ptNone, ptNone] ## two vectors
   VecAcc = [ptVec128, ptVec128, ptNone, ptNone, ptNone, ptNone] ## acc + source
   VecFma = [ptVec128, ptVec128, ptVec128, ptLaneBits, ptNone, ptNone]
   VecDup = [ptFloatW, ptLaneBits, ptNone, ptNone, ptNone, ptNone]
@@ -1052,13 +1050,13 @@ const
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 0,                 # vzero
                  params: NoOps, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 2,                 # vadd64
-                 params: VecPair, roles: AllIn, ret: ptVec128,
-                 widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 3,           # vaddi
+                 params: VecBin, roles: AllIn, ret: ptVec128,
+                 widths: {8'u8, 16'u8, 32'u8, 64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
     IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vhadd64
                  params: VecUn, roles: AllIn, ret: ptUIntW,
                  widths: {64'u8}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
-    IntrinsicRow(cls: icPinned, targets: {A64}, arity: 1,                 # vdupi
+    IntrinsicRow(cls: icPinned, targets: {A64, X64}, arity: 1,           # vdupi
                  params: Un, roles: AllIn, ret: ptVec128,
                  widths: {}, tie: -1, effects: {efPure}, uses: {}, defs: {}),
 

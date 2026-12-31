@@ -2280,8 +2280,9 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
       if packedSingle: x86.emitMovupsStore(ctx.buf.data, d.mem, s)
       else: x86.emitMovupdStore(ctx.buf.data, d.mem, s)
 
-  of AddpdX64, SubpdX64, MulpdX64, AddpsX64, SubpsX64, MulpsX64:
-    # Packed float ALU — xmm registers only.
+  of AddpdX64, SubpdX64, MulpdX64, AddpsX64, SubpsX64, MulpsX64,
+     PaddbX64, PaddwX64, PadddX64, PaddqX64:
+    # Packed ALU — xmm registers only.
     inc n
     let d = parseXmmOperand(n, ctx)
     let s = parseXmmOperand(n, ctx)
@@ -2289,6 +2290,10 @@ proc genInstX64(n: var Cursor; ctx: var GenContext) =
     of AddpdX64: x86.emitAddpd(ctx.buf.data, d, s)
     of SubpdX64: x86.emitSubpd(ctx.buf.data, d, s)
     of MulpdX64: x86.emitMulpd(ctx.buf.data, d, s)
+    of PaddbX64: x86.emitPaddb(ctx.buf.data, d, s)
+    of PaddwX64: x86.emitPaddw(ctx.buf.data, d, s)
+    of PadddX64: x86.emitPaddd(ctx.buf.data, d, s)
+    of PaddqX64: x86.emitPaddq(ctx.buf.data, d, s)
     of AddpsX64: x86.emitAddps(ctx.buf.data, d, s)
     of SubpsX64: x86.emitSubps(ctx.buf.data, d, s)
     else: x86.emitMulps(ctx.buf.data, d, s)

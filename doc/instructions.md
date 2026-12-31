@@ -626,6 +626,10 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(addps D S)`         | X64Inst                     | packed single add, 4 lanes (xmm registers only) |
 | `(subps D S)`         | X64Inst                     | packed single subtract, 4 lanes, `D = D - S` (xmm registers only) |
 | `(mulps D S)`         | X64Inst                     | packed single multiply, 4 lanes (xmm registers only) |
+| `(paddb D S)`         | X64Inst                     | packed 8-bit integer add, 16 lanes, wrapping (xmm registers only) |
+| `(paddw D S)`         | X64Inst                     | packed 16-bit integer add, 8 lanes, wrapping (xmm registers only) |
+| `(paddd D S)`         | X64Inst                     | packed 32-bit integer add, 4 lanes, wrapping (xmm registers only) |
+| `(paddq D S)`         | X64Inst                     | packed 64-bit integer add, 2 lanes, wrapping (xmm registers only) |
 | `(shufps D S N)`      | X64Inst                     | shuffle packed singles: each of D's 4 lanes picks a source lane by the 2-bit fields of immediate N (low two from D, high two from S); `(shufps X X 0)` broadcasts lane 0 to all 4 |
 | `(vmovups D S)`       | X64Inst                     | AVX: move 256 unaligned bits, ymm/mem either side (`vmovups ymm, m256` / `m256, ymm` / `ymm, ymm`). Every AVX row here addresses the full 256-bit ymm register and spells it by its low half's xmm name: the width is the instruction's, as `movdqu`'s 16 bytes are |
 | `(vaddpd D A B)`      | X64Inst                     | AVX: packed double add, 4 lanes, D = A + B (three ymm registers) |
@@ -657,7 +661,7 @@ and not as a table because `gen_instructions` reads *every* line beginning with
 | `(vpair8 D S)`       | A64Inst                     | pairwise widening add: D's u16 lanes become the sums of adjacent pairs of S's u8 lanes (`uaddlp Vd.8h, Vn.16b`) |
 | `(vpadal16 D S)`     | A64Inst                     | pairwise widening add-accumulate: D's u32 lanes += the adjacent pairs of S's u16 lanes (`uadalp Vd.4s, Vn.8h`); D is both accumulator and result |
 | `(vaddv32 D S)`      | A64Inst                     | horizontal u32 add of S's 4 lanes into the scalar D (`addv Sd, Vn.4s`) |
-| `(vadd64 D A B)`     | A64Inst                     | 64-bit integer lane add: D = A + B (`add Vd.2d, Vn.2d, Vm.2d`) |
+| `(vaddi D A B N)`    | A64Inst                     | integer lane add, wrapping: D = A + B, lanes of N (8, 16, 32 or 64) bits (`add Vd.T, Vn.T, Vm.T`) |
 | `(vhadd64 D S)`      | A64Inst                     | horizontal 64-bit integer add of S's two lanes into the scalar D (`addp Dd, Vn.2d`) |
 | `(vdupi D S)`        | A64Inst                     | broadcast the GPR S to every lane of D (`dup Vd.2d, Xn`) |
 | `(vgreq D S)`         | A64Inst                     | valgrind client request: `S` holds the address of the 6-word request block (`request, arg1 .. arg5`), `D` receives valgrind's answer — 0 when nothing intercepted the request, which is what a program NOT running under valgrind always sees. Expands to the fixed instruction sequence valgrind's JIT recognizes (four `ror x12` totalling a full 64-bit rotation, then the `orr x10, x10, x10` marker — architecturally a no-op, hence the zero cost when unobserved), wrapped in the moves that stage x3/x4 around it and stage the answer back out |

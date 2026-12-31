@@ -333,7 +333,7 @@ type
     sawStore: bool
     types: ptr MainModule  ## typenav context
     patBits: int      ## element width of the direct `(pat …)` accesses
-    int64Rows: bool   ## the target has `vadd64`/`vdupi`: integer lanes compute at
+    int64Rows: bool   ## the target has `vaddi`/`vdupi`: integer lanes compute at
                       ## 64 bits only, other integer trees can only be copied
 
 func roleOf(m: Matcher; s: SymId): LocalKind =
@@ -1707,7 +1707,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
                   iVdup: row("vdup"), iVaddv: row("vaddv"),
                   iVpair: row("vpair8"), iVpadal: row("vpadal16"),
                   iVaddv32: row("vaddv32"), iVzero: row("vzero"),
-                  iVadd: row("vadd64"), iVhadd: row("vhadd64"),
+                  iVadd: row("vaddi"), iVhadd: row("vhadd64"),
                   iVdupi: row("vdupi"),
                   storePtr: -1,
                   ptrOfAccess: initTable[SymId, int](),
@@ -1872,7 +1872,7 @@ proc emitReplacement(c: var Context; plan0: LoopPlan; d: DetectedLoop;
 
   # a partial-sum local is loop-live like a broadcast, one per slot in use
   # a widened integer partial sum has no lane-merge op yet (its lanes are
-  # u32 and only `vadd64` exists); same-width integer sums merge with `vadd64`
+  # u32, not the loop's own); same-width integer sums merge with `vaddi`
   var anyWidened = false
   for r in plan.reductions: anyWidened = anyWidened or (r.intSum and r.widened)
   e.unrolled = 2 * perSlot + e.bcSyms.len + e.bcLits.len +
@@ -2100,11 +2100,11 @@ const VecIntrinsics* = [
   # integer sums (A64): pairwise widen, widen-accumulate, horizontal u32 add,
   # and an all-zero lane start
   ("vpair8", 1), ("vpadal16", 2), ("vaddv32", 1), ("vzero", 0),
-  ("vadd64", 2), ("vhadd64", 1), ("vdupi", 1)]
+  ("vaddi", 3), ("vhadd64", 1), ("vdupi", 1)]
 
 func hasWideRow(base: string): bool =
   ## The integer sums exist on A64 only, so they have no 256-bit twin.
-  base notin ["vpair8", "vpadal16", "vaddv32", "vzero", "vadd64", "vhadd64", "vdupi"]
+  base notin ["vpair8", "vpadal16", "vaddv32", "vzero", "vaddi", "vhadd64", "vdupi"]
 
 proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) =
   ## The `{.instruction.}` declarations the emitted `(instr …)` applications
@@ -2141,7 +2141,7 @@ proc addVecIntrinsicDecls*(dest: var TokenBuf; vecSuffix: string; wide = false) 
       elif (base in ["vfadd", "vfsub", "vfmul"] and i < 2) or
            (base == "vfmla" and i < 3) or (base == "vaddv" and i == 0) or
            (base in ["vpair8", "vaddv32", "vhadd64"] and i == 0) or
-           (base in ["vpadal16", "vadd64"] and i < 2):
+           (base in ["vpadal16", "vaddi"] and i < 2):
         dest.openTag tid(FTagId)
         dest.addIntLit vbits
         dest.closeTag()
@@ -2635,7 +2635,7 @@ when isMainModule:
    (continue (lt i.0 n.0))))) .))""")
     doAssert runSelfTest(buf)
     let s = toString(buf)
-    doAssert s.contains("(instr vadd64.vec.M"), s
+    doAssert s.contains("(instr vaddi.vec.M"), s
     doAssert s.contains("(instr vhadd64.vec.M"), s
     doAssert s.contains("(instr vdupi.vec.M"), s
     doAssert s.count("(instr vhadd64.vec.M") == 1, s

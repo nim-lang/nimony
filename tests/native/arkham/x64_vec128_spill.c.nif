@@ -93,6 +93,12 @@
   (f 64)
   (pragmas
    (instruction "vaddv")).)
+ (proc :vaddi.0
+  (params (param :a.0 . (f 128)) (param :b.0 . (f 128)) (param :bits.0 . (i 64)))
+  (f 128) (pragmas (instruction "vaddi")) .)
+ (proc :vdupi.0
+  (params (param :x.0 . (i 64)))
+  (f 128) (pragmas (instruction "vdupi")) .)
  (proc :deepRet.0
   (params
    (param :a.0 .
@@ -269,8 +275,10 @@
    (var :v13.0 .
     (f 128)
     (instr vdup.0 13.0 64))
+   (var :v14.0 . (f 128) (instr vdupi.0 4503599627370496))
    (asgn v1.0
     (instr vfadd.0 v0.0 v1.0 64))
+   (asgn v13.0 (instr vaddi.0 v13.0 v14.0 64))
    (asgn v2.0
     (instr vfsub.0 v0.0 v2.0 64))
    (asgn v3.0
@@ -340,7 +348,7 @@
     (at res.0 1))
    (if
     (elif
-     (neq sum.0 1015.0)
+     (neq sum.0 625.0)
      (stmts
       (call exit.0 1))))
    (if
