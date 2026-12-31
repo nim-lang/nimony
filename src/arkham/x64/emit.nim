@@ -527,8 +527,7 @@ proc emFieldMem*(g: var CodeGen; base, field: SymId) =   # (mem (dot base field)
   # A sub-word field (e.g. a `cint`) is fine: nifasm sizes the `(mem (dot …))` access
   # from the field's declared type (a 4-byte mov for a 32-bit field, sign/zero-extended
   # on load). A field-by-field aggregate copy (copyStructThroughPtr / genConstr)
-  # therefore handles packed structs; the word-by-word path (genAggrCopy) keeps its
-  # own `fieldAtOffset` guard for genuinely word-misaligned packing.
+  # therefore handles packed structs.
   g.ab.tree MemX:
     g.ab.tree DotX:
       g.ab.sym base
