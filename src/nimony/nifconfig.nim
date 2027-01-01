@@ -216,6 +216,10 @@ type
                                  # evaluation this build is for (`semos.runEval`);
                                  # what is built does not depend on it, so it is
                                  # no part of the cache memos (`deps.addFrontendKey`)
+    evaluated*: seq[string] # --evaluated: the nimcaches of the builds waiting
+                            # for this one, whose finished evaluations it can
+                            # take (`semos.reuseEval`); like `evaluating` no
+                            # part of the cache memos
     inlineFrames*: bool  # --inlineframes:on: record which template an expansion
                          # came from, so a debug backend can emit DWARF inlined
                          # frames for it (#1987). Off by default: it costs work

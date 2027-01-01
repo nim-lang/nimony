@@ -259,6 +259,15 @@ ancestor goes on semchecking other stdlib modules, among them
 (`--stdcachedir`), which only the evaluating module's nimsem writes; its own
 sub-builds keep the user's root (`--stdcache`).
 
+A program imports what its module imports, so its build semchecks those
+modules again in `M.eval/`. It does not evaluate their constants again: the
+build around it has finished every module `M` imports, so their results are in
+that build's nimcache, which `--evaluated` names (`semos.reuseEval`). A result
+is taken only if the program is the same. Otherwise a chain of n importing
+modules with a constant each ran 2^n programs. Two evaluations pass no
+`--evaluated`, because modules their programs import may not be finished: one in
+a `{.cyclic.}` group and one in a stdlib module.
+
 Builds started from any directory share the stdlib cache, so nothing in it
 depends on the directory a build was started from:
 
