@@ -3249,7 +3249,8 @@ proc checkExhaustiveness(c: var SemContext; dest: var TokenBuf; info: NifLineInf
         else:
           var dummyDest = createTokenBuf(4)
           v = semEnumOrdinalValue(c, dummyDest, vnode)
-        if not seen.contains(v):
+        # a redeclared field is an error already and cannot be named in an `of`
+        if f.typ.typeKind != ErrT and not seen.contains(v):
           if missing.len > 0: missing.add ", "
           missing.add pool.symBasename(f.name.symId)
     if missing.len > 0:

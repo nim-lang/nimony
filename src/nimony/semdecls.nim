@@ -989,7 +989,12 @@ proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: v
     # a symbol or ident here comes from re-checking an already checked enum
     # (compile-time evaluation copies the declaration into its program),
     # `(auto)` from an untyped template body:
-    if n.isDotToken or n.isSymbol or n.isIdent or n.typeKind == AutoT:
+    if delayed.status == ErrRedef:
+      # The error takes the place of the field's type: as a sibling of the field
+      # it would be read as another field by whatever walks the enum (#3833).
+      c.buildErr dest, delayed.info, "attempt to redeclare: " & pool.strings[delayed.lit]
+      skip n # 3
+    elif n.isDotToken or n.isSymbol or n.isIdent or n.typeKind == AutoT:
       if state.isBoolType:
         dest.addParLe(BoolT, n.info)
         dest.addParRi()
@@ -1037,8 +1042,6 @@ proc semEnumField(c: var SemContext; dest: var TokenBuf; n: var Cursor; state: v
     dest.addParRi(n.endInfo)
   if delayed.status == OkNew:
     addOverloadable(c.currentScope, delayed.lit, delayed.s)
-  elif delayed.status == ErrRedef:
-    c.buildErr dest, delayed.info, "attempt to redeclare: " & pool.strings[delayed.lit]
   publish c, dest, delayed.s.name, declStart
 
 proc semGenericParam(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
