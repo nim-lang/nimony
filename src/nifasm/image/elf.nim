@@ -151,7 +151,7 @@ proc initHeader*(entry: uint64; machine: Elf64_Half): Elf64_Ehdr =
   result.e_shnum = 0
   result.e_shstrndx = 0
 
-proc initPhdr*(offset, vaddr, filesz, memsz: uint64; flags: uint32): Elf64_Phdr =
+proc initPhdr*(offset, vaddr, filesz, memsz: uint64; flags: uint32; alignment: uint64): Elf64_Phdr =
   result = default(Elf64_Phdr)
   result.p_type = PT_LOAD
   result.p_flags = flags
@@ -160,7 +160,7 @@ proc initPhdr*(offset, vaddr, filesz, memsz: uint64; flags: uint32): Elf64_Phdr 
   result.p_paddr = vaddr
   result.p_filesz = filesz
   result.p_memsz = memsz
-  result.p_align = 0x1000
+  result.p_align = alignment
 
 proc initShdr*(name, typ, flags, address, offset, size, link, info, addralign, entsize: uint64): Elf64_Shdr =
   result = default(Elf64_Shdr)
