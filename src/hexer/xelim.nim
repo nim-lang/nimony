@@ -171,6 +171,15 @@ proc trExprInto(c: var Context; dest: var TokenBuf; n: var Cursor; v: SymId) =
     # the shared target to `IsIgnored` for its successors (#2612).
     trStmt c, dest, n
     return
+  if typ.typeKind == VoidT and n.exprKind == ExprX:
+    # A pattern's bindings wrap the branch: `(expr (stmts bindings) (stmts body))`.
+    n.into:
+      while n.hasMore:
+        if isLastSon(n):
+          trExprInto c, dest, n, v
+        else:
+          trStmt c, dest, n
+    return
   trExpr c, dest, n, tar
 
   if typ.typeKind in {VoidT, AutoT}:
