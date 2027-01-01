@@ -731,17 +731,25 @@ proc isSimpleLocation(e: EContext; n: Cursor): bool =
       skip arg
     inc n
 
-proc bindsByAddr(typ, arg: Cursor): bool =
-  ## Is the parameter of type `typ` bound to the argument `arg` as the
-  ## caller's location rather than a copy of its value? Every location is; a
-  ## `var` or `sink` parameter is already bound as it must be.
+proc bindsToLocation(typ, arg: Cursor): bool =
+  ## Is the argument `arg` a location the caller's code can change during the
+  ## loop? A `var` or `sink` parameter is already bound as it must be.
   result = typ.typeKind notin {MutT, OutT, LentT, SinkT, TypedescT, StaticT} and
     isLocation(arg)
 
-proc copyIsIndependent(e: var EContext; typ: Cursor): bool =
-  ## Does a bitwise copy of a `typ` stay valid whatever happens to the
-  ## original? An `UncheckedArray` has no size and cannot be copied.
-  result = typ.typeKind != UarrayT and not hasDestroyHook(e.liftingCtx[], typ)
+proc borrowsFirstArg(e: var EContext; vars: Cursor): bool =
+  ## Does a loop variable point into the iterator's first argument? Contract
+  ## analysis then keeps that argument borrowed for the whole loop
+  ## (`contracts_fir.declareForVars`), so its address stays valid.
+  result = false
+  var vars = vars
+  if vars.substructureKind in {UnpackflatU, UnpacktupU}:
+    vars = sub(vars) # peek only, never left
+    while vars.hasMore:
+      if borrowsFirstArg(e, vars): return true
+      skip vars
+  elif isLocal(vars.symKind):
+    result = asLocal(vars).typ.typeKind in {MutT, LentT}
 
 proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
                           iter, iterDecl: Cursor; exit: var IterExit) =
@@ -757,7 +765,10 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
   var byAddr = initHashSet[SymId]()
   var substs = initTable[SymId, Cursor]()
   var paramCount = 0
+  var argIndex = 0
   while params.hasMore:
+    let isFirst = argIndex == 0
+    inc argIndex
     let param = asLocal(params)
     var typ = param.typ
     let name = param.name
@@ -768,7 +779,7 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       skip iter
       skip params
       continue
-    if bindsByAddr(typ, iter) and isSimpleLocation(e, iter):
+    if bindsToLocation(typ, iter) and isSimpleLocation(e, iter):
       # The parameter stands for the caller's location (see below); a simple
       # one is written out at every use instead of through a pointer.
       substs[name.symId] = iter
@@ -777,17 +788,8 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       continue
     let newName = pool.symId("`lf." & $e.instId)
     inc e.instId
-    let byLocation = bindsByAddr(typ, iter)
-    if byLocation and copyIsIndependent(e, typ):
-      # An element like `s[0]`: its address dangles once the loop body grows
-      # `s` (#3821), and the value owns nothing the body could free.
-      createDecl(e, w, newName, typ, iter, name.info, VarS, needsAddr=false)
-    elif byLocation:
-      # The parameter names the caller's location, not a bitwise copy of it:
-      # a copy would keep the old buffer after the loop body replaced it, and
-      # the iterator would read freed memory (#3425). Bound like a `var`
-      # parameter, the iterator sees the new value and its bounds checks
-      # see the new length.
+    if bindsToLocation(typ, iter) and isFirst and borrowsFirstArg(e, forStmt.vars):
+      # Bound like a `var` parameter: a `var` loop variable writes through it.
       w.addParLe CursorS, name.info
       w.addSymDef(newName, name.info)
       w.addDotToken()
@@ -799,8 +801,12 @@ proc expandInlineIterator(e: var EContext; dest: var TokenBuf; forStmt: ForStmt;
       w.addParRi()
       byAddr.incl newName
     else:
+      # An element like `s[k]` is a value of its own, copied and destroyed
+      # like any other local: its address dangles once the loop body grows `s`
+      # (#3821), and a bitwise copy once it replaces `s[k]` (#3425).
       createDecl(e, w, newName, typ, iter, name.info,
-                 if constructsValue(iter): VarS else: CursorS, needsAddr=false)
+                 if bindsToLocation(typ, iter) or constructsValue(iter): VarS else: CursorS,
+                 needsAddr=false)
     relationsMap[name.symId] = newName
     inc paramCount
     skip params

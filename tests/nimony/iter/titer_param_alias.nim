@@ -1,8 +1,9 @@
-# An inline iterator's parameter names the caller's location: when the loop
-# body replaces the argument, the iterator reads the new value instead of the
-# freed old buffer (#3425). An element of plain data is copied instead (#3821).
+# An inline iterator's parameter names the caller's variable or field: when the
+# loop body replaces it, the iterator reads the new value instead of the freed
+# old buffer (#3425). An element is copied instead, since the body can also move
+# the storage it lives in (#3821).
 
-import std/syncio
+import std/[syncio, deques]
 
 iterator each(s: seq[int]): int =
   for i in 0 ..< s.len:
@@ -52,8 +53,7 @@ proc replaceField =
   show seen
 
 proc replaceElement =
-  # A variable index is not written out at every use: the location is taken
-  # once, through its address.
+  # An element is copied before the loop: replacing it changes nothing.
   var hs = @[@[0], @[1, 2, 3]]
   var k = 1
   var seen: seq[int] = @[]
@@ -104,6 +104,28 @@ proc growNested(s: var seq[int]) =
       if rounds > 50: break
   echo "nested ", rounds
 
+proc growOwner =
+  # The element owns heap memory, and the seq it lives in moves.
+  var hs = @[@[1, 2, 3], @[4]]
+  var k = 0
+  var seen: seq[int] = @[]
+  for x in each(hs[k]):
+    seen.add x
+    if seen.len == 1:
+      for j in 0 ..< 100: hs.add @[0]
+      hs[k] = @[7, 7, 7, 7, 7]
+    if seen.len > 50: break
+  show seen
+
+proc writeThrough =
+  # A `var` loop variable borrows the element: no copy, writes reach it.
+  var ds = @[initDeque[int](), initDeque[int]()]
+  ds[1].addLast 1
+  ds[1].addLast 2
+  var k = 1
+  for x in items(ds[k]): x = x * 10
+  echo ds[1][0], " ", ds[1][1]
+
 proc growPlainObject =
   var s = @[Limits(first: 2, last: 5)]
   var k = 0
@@ -125,3 +147,5 @@ growBound grown
 var nested = @[3, 4]
 growNested nested
 growPlainObject()
+growOwner()
+writeThrough()
