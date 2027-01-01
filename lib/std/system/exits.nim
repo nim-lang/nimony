@@ -104,13 +104,21 @@ else:
     proc cKill(pid, sig: cint): cint {.importc: "kill".}
     proc cGetpid(): cint {.importc: "getpid".}
     proc cExitSys(code: cint) {.importc: "_exit", noreturn.}
+    when defined(nimNoLibc) and not defined(macosx):
+      # Freestanding: no C stdio to flush.
+      template cExitNormal(code: cint) = cExitSys(code)
+    else:
+      # libc is linked (the C backend, `-d:useLibc` on Linux, libSystem on
+      # macOS): C `exit` also flushes C stdio, which `_exit` skips.
+      proc cExitLibc(code: cint) {.importc: "exit", noreturn.}
+      template cExitNormal(code: cint) = cExitLibc(code)
 
     proc cExit*(code: int) {.noreturn.} =
       ## Normal process termination: run exit handlers, flush the standard
-      ## streams, then `_exit`.
+      ## streams, then exit.
       runExitProc()
       gExitFlush()
-      cExitSys(code.int32)
+      cExitNormal(code.int32)
 
     proc cAbort*() {.noreturn.} =
       ## Abnormal termination, modelled on glibc `abort()`: flush the standard
