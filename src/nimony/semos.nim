@@ -1209,9 +1209,9 @@ proc reuseEval(c: SemContext; evalCache, srcName, prog: string): string =
   ## sources and options.
   result = ""
   let ownLit = evalOutputLit(evalCache, srcName)
-  for outer in c.g.config.evaluated:
+  for i in 0 ..< c.g.config.evaluated.len:
     if result.len == 0:
-      let outerCache = evalCacheDir(outer, c.thisModuleSuffix)
+      let outerCache = evalCacheDir(c.g.config.evaluated[i], c.thisModuleSuffix)
       let outerProg = outerCache / srcName.addFileExt(".p.nif")
       let outerResult = evalOutputFile(outerCache, srcName)
       try:
