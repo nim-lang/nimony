@@ -88,13 +88,15 @@ proc semObjectType(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     else:
       let beforeType = dest.len
       let info = n.info
+      let unresolved = c.routine.unresolvedTypes
       semLocalTypeImpl c, dest, n, InLocalDecl
       var parent = readonlyCursorAt(dest, beforeType)
       if parent.typeKind in {RefT, PtrT}: inc parent
       if c.inGenericDefinition == 0 and parent.isSymbol: # may be declared later
         discard loadSymWithPhase(c, parent.symId, SemcheckSignatures)
       let inheritsFrom = cursorAt(dest, beforeType)
-      if c.inGenericDefinition == 0 and not isInheritable(inheritsFrom, true):
+      if c.inGenericDefinition == 0 and c.routine.unresolvedTypes == unresolved and
+          not isInheritable(inheritsFrom, true):
         let msg = "cannot inherit from type: " & asNimCode(inheritsFrom)
         # the type is the origin: an erroneous type keeps its own diagnostic
         c.combineErr dest, beforeType, info, msg
@@ -579,6 +581,7 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
   let info = n.info
   dest.addParLe(n.cursorTagId, n.info) # copy `at`
   let invokeStart = n
+  let unresolved = c.routine.unresolvedTypes
   n = sub(n)
   semLocalTypeImpl c, dest, n, InInvokeHead
 
@@ -601,7 +604,9 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
     # (a sum type's discriminator and branch constructors, nimony#3427).
     discard loadSymWithPhase(c, headId, SemcheckSignatures)
     decl = getTypeSection(headId)
-    if decl.kind != TypeY:
+    if c.routine.canDeferTypes and c.phase == SemcheckSignatures and prog.mem.signatureDeferred(headId):
+      inc c.routine.unresolvedTypes
+    elif decl.kind != TypeY:
       headErr = "cannot attempt to instantiate a non-type"
     elif decl.typevars.substructureKind != TypevarsU:
       headErr = "cannot attempt to instantiate a concrete type"
@@ -645,6 +650,10 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
         let argInfo = n.info
         var argBuf = createTokenBuf(16)
         semLocalTypeImpl c, argBuf, n, AllowValues
+        if c.routine.unresolvedTypes != unresolved:
+          # Keep bindings such as the type variable in `seq[(Point, T)]`
+          dest.add argBuf
+          continue
         if kind == TypevarY and argErr.len == 0:
           # `seq[var int]`: rejected here, before the instance is built
           # around it and reports the error inside `seq`'s declaration
@@ -657,7 +666,7 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
           if not m.err: dest.addSubtree m.inferred.getOrQuit(v)
   while n.hasMore:
     inc argCount
-    if ok:
+    if ok or c.routine.unresolvedTypes != unresolved:
       semLocalTypeImpl c, dest, n, AllowValues
     else:
       # a head without generic parameters gives its arguments no meaning:
@@ -668,6 +677,8 @@ proc semInvokeImpl(c: var SemContext; dest: var TokenBuf; n: var Cursor;
 
   dest.addParRi(n.endInfo)
   n = invokeStart; skip n
+  if c.routine.unresolvedTypes != unresolved and not m.err and argErr.len == 0:
+    return # Do not instantiate a generic until all its arguments are known
   if not ok:
     # A head without generic parameters makes `(at …)` no invocation at all,
     # so it becomes one error: the head's own if it has one, else `headErr`.

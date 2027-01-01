@@ -21,3 +21,11 @@ proc locals() =
   discard o.a
 
 locals()
+
+template declarePublic() =
+  proc generated*(): int = 42
+
+proc localExpansion() =
+  declarePublic()
+
+localExpansion()

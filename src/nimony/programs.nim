@@ -44,6 +44,7 @@ type
 
   SemPhase* = enum
     SemcheckTopLevelSyms,
+    SemcheckSignatureDeferred,     ## awaiting a name from a toplevel template
     SemcheckSignaturesInProgress,  ## currently processing signature (cycle detection)
     SemcheckSignatures,
     SemcheckBodiesInProgress,      ## currently processing body (cycle detection)
@@ -111,6 +112,10 @@ func len*(t: ToplevelEntries): int {.inline.} = t.entries.len
 
 func hasKey*(t: ToplevelEntries; s: SymId): bool {.inline.} =
   t.bySymId.hasKey(s)
+
+func signatureDeferred*(t: ToplevelEntries; s: SymId): bool =
+  let d = t.bySymId.getOrDefault(s, -1)
+  d >= 0 and t.entries[d].phase == SemcheckSignatureDeferred
 
 func inSignatureCheck*(t: ToplevelEntries; s: SymId): bool =
   let d = t.bySymId.getOrDefault(s, -1)
