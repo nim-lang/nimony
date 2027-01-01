@@ -980,7 +980,10 @@ proc arkhamTests(arch = (when defined(macosx): "arm64" else: "x64");
     let stem = file[0 ..< file.len - ".c.nif".len]
     let known = name in arkhamKnownUnsupported
     let extArgs = if name == "intrinsics_x64" and arch == "x64":
-                    " --cpuExtension:popcnt" else: ""
+                    " --cpuExtension:popcnt"
+                  elif name == "x64_vec256_spill" and arch == "x64":
+                    " --cpuExtension:avx2 --cpuExtension:fma"
+                  else: ""
     let asmNif = workDir / (name & ".asm.nif")
     let exe = workDir / (name & ".out")
     template tolerate(what, output: string) =
@@ -1161,7 +1164,10 @@ proc arkhamStressTests(arch: string; runner = ""; skip: seq[string] = @[];
     let asmNif = workDir / (name & ".stress.nif")
     let exe = workDir / (name & ".stress.out")
     let extArgs = if name == "intrinsics_x64" and arch == "x64":
-                    " --cpuExtension:popcnt" else: ""
+                    " --cpuExtension:popcnt"
+                  elif name == "x64_vec256_spill" and arch == "x64":
+                    " --cpuExtension:avx2 --cpuExtension:fma"
+                  else: ""
     var failed = ""
     block run:
       let (ao, ac) = execCmdEx(quoteShell(arkham) & " -a:" & arch & extArgs & " -o:" &
