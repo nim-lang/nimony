@@ -3080,8 +3080,13 @@ proc semWhenImpl(c: var SemContext; dest: var TokenBuf; it: var Item; mode: When
   dest.addParRi(it.n.endInfo)
   it.n = whenStart; skip it.n
   if not leaveUnresolved:
-    # none of the branches evaluated, output nothing
+    # none of the branches evaluated
     dest.shrink start
+    if mode == NormalWhen:
+      # An empty statement list: what asks for an expression reads the node it
+      # finds here, so there must be one (#3831).
+      dest.addParLe(StmtsS, info)
+      dest.addParRi()
     producesVoid c, dest, info, it.typ
   elif mode == ObjectWhen:
     it.typ = c.types.untypedType

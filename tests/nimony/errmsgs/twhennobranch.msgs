@@ -1,0 +1,11 @@
+tests/nimony/errmsgs/twhennobranch.nim(5, 5) Error: expression 'when false:
+  42' has no type (or is ambiguous)
+tests/nimony/errmsgs/twhennobranch.nim(6, 11) Error: expression 'when false:
+  42
+elif false:
+  43' has no type (or is ambiguous)
+tests/nimony/errmsgs/twhennobranch.nim(9, 7) Error: expression 'when false:
+  42' has no type (or is ambiguous)
+tests/nimony/errmsgs/twhennobranch.nim(11, 2) Error: Type mismatch at [position]
+f()
+[1] expected: int64 but got: void (declared in tests/nimony/errmsgs/twhennobranch.nim(3, 1))
