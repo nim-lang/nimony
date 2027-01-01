@@ -204,6 +204,7 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # It types the element width of a store such as `dst[i] = v` through
   # typenav, so it vectorizes only with a type context, like `memidioms`.
   var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
+                       params: params,
                        vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
   # The inliner's by-address residue is folded first. A `var seq` read
   # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
@@ -592,6 +593,32 @@ when isMainModule:
           if ok:
             doAssert "(instr vdupi." in got, got
             doAssert ("(instr vaddi." in got) == name.startsWith("add"), got
+  block type_safety_contract_decides_byte_stores:
+    # `q[i] = g` with `g` of unknown type: under C's rules a byte store may
+    # write anything, `g` included, so the broadcast would be wrong. The
+    # type-safety contract (`loopfacts`) says it cannot, unless `q` comes from a
+    # punning cast: raw memory getting its type (`alloc`'s `pointer`) keeps the
+    # contract, address arithmetic does not.
+    proc vectorizedWith(src: string; got: var string): bool =
+      var b = parseFromBuffer(
+        "(stmts (proc :f.0 (params (param :r.0 . (ptr (void))) " &
+        "(param :n.0 . (i 64))) . . (stmts (var :q.0 . (aptr (u 8)) " & src & ") " &
+        "(var :i.0 . (i 64) 0) " &
+        "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn (pat q.0 i.0) g.0) " &
+        "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))",
+        "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: vecNeon, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    var got = ""
+    doAssert vectorizedWith("(cast (aptr (u 8)) r.0)", got),
+      "raw memory given its type must vectorize: " & got
+    doAssert not vectorizedWith("(cast (aptr (u 8)) (add (u 64) (cast (u 64) r.0) 1))", got),
+      "a store through address arithmetic must not assume `g` untouched: " & got
   block no_vector_loop_beside_a_mem_copy:
     # The loop a `copyMemIns` leaves runs only for ranges that overlap, a vector
     # loop only for ranges that do not. A copy with an offset gets no
