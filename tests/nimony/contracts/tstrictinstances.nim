@@ -5,7 +5,7 @@
 
 {.feature: "staticContracts".}
 
-import std/[assertions, tables, stripes, intsets, base64, random, sequtils]
+import std/[assertions, tables, sets, stripes, intsets, base64, random, sequtils]
 
 func tablesRoundTrip(): int {.raises.} =
   var t = initTable[string, int]()
@@ -16,6 +16,30 @@ func tablesRoundTrip(): int {.raises.} =
   if t.hasKey("5"):
     result = result + t["5"]
   result = result + t.mgetOrPut("x", 1)
+
+func setsRoundTrip(): int =
+  var s = initHashSet[int]()
+  for i in 0 ..< 20: s.incl i
+  s.excl 7
+  assert s.missingOrExcl(7)
+  assert not s.containsOrIncl(7)
+  assert s.containsOrIncl(7) and 7 in s
+  var copy = s
+  `=copy`(copy, copy)
+  var dest = initHashSet[int]()
+  dest.incl 99
+  `=copy`(dest, copy)
+  assert dest == s
+  result = 0
+  for x in dest: result += x
+  s.clear()
+  assert s.len == 0
+  var strs = initHashSet[string]()
+  for i in 0 ..< 20: strs.incl $i
+  strs.excl "7"
+  var strsCopy = strs
+  `=copy`(strsCopy, strs)
+  assert strsCopy.len == 19 and "7" notin strsCopy and "8" in strsCopy
 
 proc stripesRoundTrip(): int =
   var s = default(FifoStripe[int])
@@ -57,6 +81,7 @@ try:
   assert tablesRoundTrip() == 7 + 100 + 19 + 5 + 1
 except:
   assert false
+assert setsRoundTrip() == 190
 assert stripesRoundTrip() == 3 + 5 + 7
 assert intsetsRoundTrip() == 3
 assert randomRoundTrip() == 14
