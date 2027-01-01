@@ -1,0 +1,47 @@
+  items2 finally 3 11
+  close r
+  finally
+11
+direct
+0
+1
+  close outer body
+  inner finally
+  close inner 2
+  outer finally
+  close inner 3
+  close outer
+dropped
+0
+drop
+  close outer body
+  inner finally
+  close inner 2
+  close inner 3
+  close outer
+0
+1
+2
+  inner finally
+  close inner 3
+  close outer body
+  close outer body
+  inner finally
+  close inner 2
+  outer finally
+  close outer
+drop
+end
+move-only
+  captured init
+  inner finally
+  close inner 3
+early 1
+  captured init
+  inner finally
+  close inner 3
+late
+nodestroy, left early
+nodestroy, run to the end
+  plain finally
+  passive finally

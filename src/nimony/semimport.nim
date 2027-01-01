@@ -120,7 +120,7 @@ proc importSingleFile*(c: var SemContext; dest: var TokenBuf; f1: ImportedFilena
   if not c.processedModules.contains(suffix):
     c.meta.importedFiles.add f2
     if f1.plugin.len == 0:
-      if (c.canSelfExec or c.inWhen > 0) and needsRecompile(f2, suffixToNif suffix):
+      if (CanSelfExec in c.flags or c.inWhen > 0) and needsRecompile(f2, suffixToNif suffix):
         selfExec c, f2, (if f1.isSystem: " --isSystem" else: "")
 
     result = identToSym(c, moduleName, ModuleY)
@@ -343,7 +343,7 @@ proc semExportSymbol(c: var SemContext; dest: var TokenBuf; n: var Cursor) =
     let oldPhase = c.phase
     c.phase = SemcheckBodies
     # every overload of `module.name` is exported, so the choice is the answer
-    semExpr c, dest, it, {KeepChoices}
+    semExpr c, dest, it, {KeepChoices, KeepMagics}
     c.phase = oldPhase
     n = it.n
   else:

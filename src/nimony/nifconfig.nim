@@ -54,10 +54,10 @@ when defined(nimony):
 const
   HostPlatform* = "[" & hostOS & "; " & hostCPU & "]"
 
-proc hostOSKind*(): TSystemOS = platform.nameToOS(hostOS)
+proc hostOSKind*(): Os = platform.nameToOS(hostOS)
   ## The OS this compiler runs on, the default target OS.
 
-proc hostCPUKind*(): TSystemCPU = platform.nameToCPU(hostCPU)
+proc hostCPUKind*(): Cpu = platform.nameToCPU(hostCPU)
   ## The CPU this compiler runs on, the default target CPU.
 
 const
@@ -155,24 +155,23 @@ type
                          ## flags would resolve by order, and `--bits:32 --cpu:arm32`
                          ## and `--cpu:arm32 --bits:32` would not mean the same thing.
     compat*: bool
-    targetCPU*: TSystemCPU
-    x86Level*: int     ## the x86-64 psABI microarchitecture level the target
-                       ## may assume: 0 = baseline (SSE2), 3 =
-                       ## `--cpuExtension:x86v3` (AVX2, FMA3, BMI1/2).
-                       ## Everything but the code generators sees plain
-                       ## `amd64`.
-    cpuExtensions*: seq[string] ## `--cpuExtension:NAME` (repeatable):
+    targetCPU*: Cpu
+    cpuExtensions*: set[CpuExtension] ## `--cpuExtension:NAME` (repeatable):
                                 ## target CPU extensions beyond the baseline
-                                ## model (`zbb`, `zfa` on RV32; `x86v3` on
-                                ## amd64). The one place they are named:
+                                ## model (`zbb`, `zfa` on RV32; the x86
+                                ## primitives on amd64, preset members
+                                ## included). The one place they are named:
                                 ## compileProgram validates them against the
-                                ## target, projects the RISC-V ones to
-                                ## `-d:NAME` defines for the front end (deps
-                                ## forwards those to arkham as
-                                ## `--cpuExtension:NAME`), and turns `x86v3` into
-                                ## `x86Level = 3`. Empty means the baseline
-                                ## target.
-    targetOS*: TSystemOS
+                                ## target and projects the define-carrying ones
+                                ## to `-d:NAME` for the front end (deps
+                                ## forwards them to arkham as
+                                ## `--cpuExtension:NAME`). Empty means baseline.
+    cpuPresets*: set[CpuPreset] ## preset kinds the user named via
+                                    ## `--cpuPreset:` (expanded into
+                                    ## `cpuExtensions` at parse); kept so
+                                    ## compileProgram can refuse a preset the
+                                    ## target does not define, by its own name
+    targetOS*: Os
     toTrack*: TrackPosition
     cc*: string
     linker*: string
@@ -218,6 +217,10 @@ type
                                  # evaluation this build is for (`semos.runEval`);
                                  # what is built does not depend on it, so it is
                                  # no part of the cache memos (`deps.addFrontendKey`)
+    evaluated*: seq[string] # --evaluated: the nimcaches of the builds waiting
+                            # for this one, whose finished evaluations it can
+                            # take (`semos.reuseEval`); like `evaluating` no
+                            # part of the cache memos
     inlineFrames*: bool  # --inlineframes:on: record which template an expansion
                          # came from, so a debug backend can emit DWARF inlined
                          # frames for it (#1987). Off by default: it costs work
@@ -315,10 +318,9 @@ func setTargetCPU*(config: var NifConfig; symbol: string): bool =
   ## the CPU answers it, and `--bits` stays for the rare case of contradicting
   ## the table on purpose. Before this, `--cpu:arm32` left `bits` at the host's
   ## width: the whole 32-bit target was type-checked with a 64-bit `int`.
-  config.x86Level = 0
   result = platform.findCPU(symbol, config.targetCPU)
   if result and not config.bitsExplicit:
-    config.bits = platform.CPU[config.targetCPU].intSize
+    config.bits = platform.CpuInfos[config.targetCPU].intSize
 
 func isOsModulePath*(val: string): bool =
   ## Whether an `--os:` value is the path of an OS module rather than an OS
@@ -462,9 +464,9 @@ func isDefined*(config: NifConfig; symbol: string): bool =
   if config.defineValue(symbol, ignored):
     # `-d:key=value` defines `key`, so compare the name half, not the whole entry
     result = true
-  elif cmpIgnoreStyle(symbol, platform.CPU[config.targetCPU].name) == 0:
+  elif cmpIgnoreStyle(symbol, $config.targetCPU) == 0:
     result = true
-  elif cmpIgnoreStyle(symbol, platform.OS[config.targetOS].name) == 0:
+  elif cmpIgnoreStyle(symbol, $config.targetOS) == 0:
     result = true
   elif cmpIgnoreStyle(symbol, config.ccKey) == 0:
     result = true
@@ -494,7 +496,7 @@ func isDefined*(config: NifConfig; symbol: string): bool =
     of "freebsd":
       result = config.targetOS in {osFreebsd, osCrossos}
     of "emulatedthreadvars":
-      result = platform.OS[config.targetOS].props.contains(ospLacksThreadVars)
+      result = platform.OsInfos[config.targetOS].props.contains(ospLacksThreadVars)
     of "msdos": result = config.targetOS == osDos
     of "mswindows", "win32": result = config.targetOS == osWindows
     of "macintosh":
@@ -504,8 +506,8 @@ func isDefined*(config: NifConfig; symbol: string): bool =
     of "sunos": result = config.targetOS in {osSolaris, osIllumos}
     of "freertos", "lwip":
       result = config.targetOS == osFreeRTOS
-    of "littleendian": result = CPU[config.targetCPU].endian == littleEndian
-    of "bigendian": result = CPU[config.targetCPU].endian == bigEndian
+    of "littleendian": result = CpuInfos[config.targetCPU].endian == littleEndian
+    of "bigendian": result = CpuInfos[config.targetCPU].endian == bigEndian
     of "cpu8": result = config.bits == 8
     of "cpu16": result = config.bits == 16
     of "cpu32": result = config.bits == 32
@@ -538,10 +540,10 @@ func isPlatformName*(symbol: string): bool =
   ## by sem but becomes a Leng `(defined "a" ...)`.
   let s = symbol.normalize
   if s in PlatformAliases: return true
-  for os in OS:
-    if s == os.name.normalize: return true
-  for cpu in CPU:
-    if s == cpu.name.normalize: return true
+  for os in low(Os)..high(Os):
+    if s == ($os).normalize: return true
+  for cpu in low(Cpu)..high(Cpu):
+    if s == ($cpu).normalize: return true
   result = false
 
 func platformFacts*(config: NifConfig): seq[string] =
@@ -550,8 +552,8 @@ func platformFacts*(config: NifConfig): seq[string] =
   ## so `(defined "a")` in Leng means what `defined()` means in the frontend.
   result = @[]
   var names = newSeq[string]()
-  for os in OS: names.add os.name.normalize
-  for cpu in CPU: names.add cpu.name.normalize
+  for os in low(Os)..high(Os): names.add ($os).normalize
+  for cpu in low(Cpu)..high(Cpu): names.add ($cpu).normalize
   for a in PlatformAliases: names.add a
   for n in names:
     if n notin result and config.isDefined(n): result.add n

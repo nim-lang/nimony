@@ -1,0 +1,23 @@
+# Assertions consumed by `hastur dagon`, see `tdoc_smoke.assertions`.
+
+# --- Underlined headings; the module name is the page's `<h1>` ---
+tblocks.html: <h2>Section title</h2><p>Section text.</p>
+tblocks.html: <h3>Nested title</h3>
+
+# --- An indented fence is a code block without the fence's indentation, a
+# blank line does not end it and `*` in it is not emphasis ---
+tblocks.html: <pre class="code"><span class="kw">let</span> pattern = <span class="str">r"\s*=\s*"</span>
+tblocks.html:   <span class="kw">discard</span> pattern</pre>
+tblocks.html: <pre class="code">echo documented(<span class="num">5</span>)</pre>
+
+# --- reST simple tables: a blank first column continues the row above, and a
+# cell that starts left of its column is not cut in two ---
+tblocks.html: <table><thead><tr><th>Directive</th><th>Meaning</th></tr></thead><tbody><tr><td><code>$i</code></td><td>decimal integer</td></tr>
+tblocks.html: <tr><td><code>$[foo]</code></td><td>user defined matcher</td></tr>
+tblocks.html: <tr><td><code>&lt;</code></td><td><code>&amp;lt;</code></td></tr></tbody></table><p>After the first table.</p>
+# without a header row
+tblocks.html: <table><tbody><tr><td>one</td><td>two</td></tr></tbody></table>
+
+# --- Bullets keep their wrapped lines and nest by indentation ---
+tblocks.html: <ul><li>A bullet that wraps onto a second line.</li><li>An outer bullet that wraps.<ul><li>An inner bullet that wraps.</li><li>A second inner bullet.</li></ul></li><li>The last bullet.</li></ul>
+tblocks.html: <p>A sentence before a list:</p><ul><li>an indented bullet</li><li>and another</li></ul>

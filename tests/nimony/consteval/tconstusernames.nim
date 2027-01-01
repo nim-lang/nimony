@@ -29,3 +29,33 @@ const
 
 echo ce[0], " ", ce[1]
 echo cn[0], " ", cn[1]
+
+# A field shares its symbol with the module's first local of the same name. The
+# field a constructor or a `.` names is not that local (#1130 of
+# nimony-bugs-llms).
+type
+  Rec = object
+    built, read: int
+  Node = ref object
+    boxed: int
+
+proc unrelated(built, read, boxed: int): int = built + read + boxed
+
+proc construct(): Rec = Rec(built: 9)
+proc access(): int =
+  var r = default(Rec)
+  r.read = 7
+  result = r.read
+proc constructRef(): int =
+  let n = Node(boxed: 8)
+  result = n.boxed
+
+proc useFields() =
+  const
+    cbuilt = construct()
+    cread = access()
+    cboxed = constructRef()
+  echo cbuilt.built, " ", cread, " ", cboxed
+
+useFields()
+echo unrelated(1, 2, 3)

@@ -28,6 +28,7 @@
 ## visible instead of being silently re-derived differently in six places.)
 
 import nifcore, nifcdecl
+import platform
 import asmslots, machinedesc, programs
 
 type
@@ -159,7 +160,7 @@ proc planCall*(md: MachineDesc; slots: openArray[AsmSlot]; retByRef: bool;
         pp.gpFirst = gp; gp += pp.words
       else:
         # AAPCS64 rule C.13: no later argument takes a register that is left over.
-        if md.arch == Arm64: gp = md.intArgRegs.len
+        if md.arch == A64: gp = md.intArgRegs.len
         pp.onStack = true; pp.byteOff = stackOff
         stackOff += (if pp.byRef: w else: (s.size + w - 1) and not (w - 1))
     elif s.kind == AFloat:

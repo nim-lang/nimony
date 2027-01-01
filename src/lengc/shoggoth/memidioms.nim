@@ -7,8 +7,8 @@
 #    distribution, for details about the copyright.
 #
 
-## Replaces element-wise zero-fill loops with one `zeroMemIns` intrinsic and puts
-## a `copyMemIns` in front of element-wise copy loops (nimony#2350). Both are
+## Replaces element-wise zero-fill loops with one `zeroMemIns` intrinsic and
+## element-wise copy loops with a `copyMemIns` (nimony#2350). Both are
 ## `(instr …)` applications of declarations this pass adds to the module
 ## (`addMemIntrinsicDecl`): an intrinsic has no body, so unlike a call to
 ## `c_memset` there is no definition DCE (which ran before us) could have
@@ -45,15 +45,12 @@
 ##
 ## **What makes it sound.** The loop evaluates `B`/`P` and `HI` once per
 ## iteration and `zeroMemIns` evaluates them once, so the rewrite is valid only
-## when no element store can change them. A value rooted at a local whose
-## address is never taken cannot be reached by a store through a pointer. A
-## load in them (a field behind a `deref`, a global) is protected by type-based
-## aliasing, the same rule the C backend's output is already compiled under
-## (`gcc -O3` without `-fno-strict-aliasing`): a store of the element's scalar
-## leaves cannot modify a location of a different scalar type. A one-byte store
-## and an unresolved type alias everything; all pointers alias each other. An
-## `le` bound must be a constant below the induction variable's maximum, or
-## the original loop would never have terminated.
+## when no element store can change them: they must be loop-invariant in the
+## sense of `loopfacts` (the module header there has the rules, the
+## type-safety contract included), which this pass shares with the vectorizer.
+## A scalar element store is an `ssElem` store; an object element writes fields
+## too. An `le` bound must be a constant below the induction variable's
+## maximum, or the original loop would never have terminated.
 ##
 ## The value stored must be all-zero bits — an all-zero object constructor
 ## included, which is what makes the `setLen` tails match. The row is a zero fill
@@ -73,46 +70,36 @@
 ## bases, and one more thing: `memcpy` is only a forward element loop when the
 ## two ranges do not overlap. Two different local arrays whose addresses are
 ## never taken cannot (nor can such an array and anything behind a pointer); the
-## loop is then replaced like a fill. Otherwise the copy goes in front of the
-## untouched loop, guarded by a runtime test that the byte ranges are disjoint:
+## loop is then replaced like a fill. Otherwise a runtime test that the byte
+## ranges are disjoint chooses between the copy and the loop:
 ##
-##   (ite (and (lt IV HI) DISJOINT)
-##     (stmts (instr copyMemIns (haddr D[IV]) S[IV] N) (asgn IV HI)) .)
-##   (ite (lt IV HI) …)                   ; finds IV == HI and skips the loop
+##   (ite (lt IV HI)
+##     (stmts (ite DISJOINT
+##       (stmts (instr copyMemIns (haddr D[IV]) S[IV] N) (asgn IV HI))
+##       (stmts (loop …))))
+##     .)
 ##
-## so an overlapping copy still runs the loop it always ran, and no label in
-## that loop is ever duplicated.
+## so an overlapping copy still runs the loop it always ran. The loop is moved,
+## not copied: no label in it is ever duplicated. As the other arm of that test
+## it is no guarded loop of its own, so the vectorizer does not put a second
+## fast path for disjoint ranges, one that could never run, in front of it.
 
 import std / [tables, sets, assertions]
 import ".." / ".." / "lib" / nifcoreparse   # re-exports nifcore
 import ".." / ".." / "lib" / nifcdecl        # stmtKind/exprKind/typeKind/substructureKind
+from ".." / ".." / "lib" / lengaa import lvalueRoot
 import ".." / nifmodules                      # MainModule
 import ".." / typenav                         # getType / registerLocal / scopes
 import patchsets
 import vmrewriter                             # subtreeEqual
 import countedloops                           # detectGuardedLoop
+import loopfacts                              # Facts, Leaves, invariance
 import ".." / ".." / "lib" / intrinsics       # ZeroMemOp / CopyMemOp
 
 type
-  LeafKind = enum
-    ## The scalar classes type-based aliasing distinguishes. Signedness does not
-    ## matter (C lets `int` and `unsigned` alias), width does.
-    lkByte, lkI16, lkI32, lkI64, lkF32, lkF64, lkPtr, lkUnknown
-
-  Leaves = set[LeafKind]
-
-  Facts = object
-    ## Proc-wide facts the matcher consults, gathered in one walk first.
-    locals: HashSet[SymId]           ## params and every `var` the body declares
-    addrTaken: HashSet[SymId]        ## locals whose location escapes (`addr`/`haddr`)
-    jumpedTo: HashSet[SymId]         ## labels some `jmp` names
-    writes: HashSet[SymId]           ## locals some whole-symbol assignment writes
-    inits: Table[SymId, int]         ## a `var`'s initializer, by position
-
   MemSite = object
     pos: int                         ## the loop / the store
-    start: int                       ## what replaces it, or goes before it
-    insert: bool                     ## a guarded fast path in front of the loop
+    start: int                       ## what replaces it
 
   MemOpts* = object
     ## What the target allows. The driver fills it from the command line.
@@ -138,111 +125,7 @@ type
 func posOf(s: MemScan; n: Cursor): int {.inline.} =
   cursorToPosition(s.buf[], n)
 
-# ---- proc-wide facts -------------------------------------------------------
-
-proc rootLocal(n: Cursor): SymId =
-  ## The symbol whose storage the location `n` lies in, when it is a variable
-  ## itself rather than memory behind a pointer.
-  result = SymId(0)
-  var c = n
-  var done = false
-  while not done:
-    done = true
-    if c.kind == Symbol:
-      result = c.symId
-    elif c.kind == TagLit and c.exprKind in {DotC, AtC, ParC}:
-      c = c.childCursor
-      done = false
-
-proc gather(f: var Facts; buf: TokenBuf; n: Cursor) =
-  if n.kind != TagLit: return
-  case n.stmtKind
-  of JmpS:
-    let l = n.childCursor
-    if l.kind == Symbol: f.jumpedTo.incl l.symId
-  of AsgnS, KeepovfS:
-    let lhs = n.childCursor
-    if lhs.kind == Symbol: f.writes.incl lhs.symId
-  of VarS:
-    var c = n
-    let decl = takeVarDecl(c)
-    if decl.name.kind == SymbolDef:
-      f.locals.incl decl.name.symId
-      if decl.value.kind != DotToken:
-        f.inits[decl.name.symId] = cursorToPosition(buf, decl.value)
-  else:
-    if n.exprKind in {AddrC, HaddrC}:
-      let r = rootLocal(n.childCursor)
-      if r != SymId(0): f.addrTaken.incl r
-  var it = n
-  it.into:
-    while it.hasMore:
-      gather(f, buf, it)
-      skip it
-
-proc gatherFacts(buf: var TokenBuf; params: Cursor): Facts =
-  result = Facts()
-  if params.kind == TagLit:
-    var p = params
-    p.loopInto:
-      if p.substructureKind == ParamU:
-        let d = takeParamDecl(p)
-        if d.name.kind == SymbolDef: result.locals.incl d.name.symId
-      else:
-        skip p
-  var n = beginRead(buf)
-  gather(result, buf, n)
-  endRead n
-
 # ---- types -----------------------------------------------------------------
-
-proc leavesOf(m: ptr MainModule; t: Cursor; depth = 0): Leaves =
-  ## The scalar classes a value of type `t` consists of.
-  if depth > 16: return {lkUnknown}
-  let b = navigateToObjectBody(m[], t)
-  if b.kind != TagLit: return {lkUnknown}
-  case b.typeKind
-  of IT, UT, CT:
-    let bits = b.childCursor
-    if bits.kind != IntLit: return {lkUnknown}
-    case intVal(bits)
-    of 8: {lkByte}
-    of 16: {lkI16}
-    of 32: {lkI32}
-    of 64: {lkI64}
-    else: {lkI32, lkI64}                      # `(i -1)`: the target's word
-  of BoolT: {lkByte}
-  of FT:
-    let bits = b.childCursor
-    if bits.kind == IntLit and intVal(bits) == 32: {lkF32}
-    elif bits.kind == IntLit and intVal(bits) == 64: {lkF64}
-    else: {lkUnknown}
-  of PtrT, AptrT, ProctypeT: {lkPtr}
-  of EnumT, ArrayT, FlexarrayT:               # the base / element type comes first
-    leavesOf(m, b.childCursor, depth + 1)
-  of ObjectT, UnionT:
-    var res: Leaves = {}
-    var c = b.childCursor
-    if b.typeKind == ObjectT and c.hasMore:
-      if c.kind != DotToken: res.incl leavesOf(m, c, depth + 1)   # the base object
-      skip c
-    while c.hasMore:
-      if c.kind == TagLit and c.substructureKind == FldU:
-        var f = c.childCursor
-        skip f                                # name
-        if f.hasMore: skip f                  # pragmas
-        if f.hasMore: res.incl leavesOf(m, f, depth + 1)
-        else: res.incl lkUnknown
-      elif c.kind != DotToken:
-        res.incl lkUnknown                    # a case-object branch: not modelled
-      skip c
-    res
-  else: {lkUnknown}
-
-func mayClobber(stored, loaded: Leaves): bool {.inline.} =
-  ## Can a store of `stored` change a location of type `loaded`?
-  lkUnknown in stored + loaded or lkByte in stored + loaded or
-    stored * loaded != {}
 
 proc elemByteSize(m: ptr MainModule; t: Cursor): int =
   ## 1 for a one-byte scalar, 0 for anything else (we only need to know).
@@ -296,9 +179,6 @@ proc truncateTo(m: ptr MainModule; t: Cursor; bits: var uint64; depth = 0): bool
       bits = bits and mask
       if b.typeKind == IT and (bits shr (n - 1)) != 0'u64: bits = bits or not mask
 
-func safeLocal(s: MemScan; sym: SymId): bool {.inline.} =
-  sym in s.facts.locals and sym notin s.facts.addrTaken
-
 proc constBits(s: MemScan; n: Cursor; bits: var uint64; depth = 0): bool =
   ## The bit pattern of a constant: a literal, `true`, `false` or `nil`, seen
   ## through `suf`/`par`, through a `conv`/`cast` to an integer type and
@@ -327,7 +207,7 @@ proc constBits(s: MemScan; n: Cursor; bits: var uint64; depth = 0): bool =
       result = bits == 0'u64
     of Symbol:
       let sym = n.symId
-      if s.safeLocal(sym) and sym notin s.facts.writes and s.facts.inits.hasKey(sym):
+      if s.facts.safeLocal(sym) and sym notin s.facts.writes and s.facts.inits.hasKey(sym):
         var init = cursorAt(s.buf[], s.facts.inits.getOrDefault(sym))
         result = constBits(s, init, bits, depth + 1)
         endRead init
@@ -369,71 +249,6 @@ proc byteValue(s: MemScan; v: Cursor; elemType: Cursor; b: var int64): bool =
   result = constBits(s, v, bits) and
     (bits == 0'u64 or elemByteSize(s.m, elemType) == 1)
   b = int64(bits and 0xFF'u64)
-
-# ---- loop invariance -------------------------------------------------------
-
-proc invariantValue(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool
-proc invariantLoc(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool =
-  ## The address of location `n` is the same in every iteration.
-  case n.kind
-  of Symbol: n.symId != iv
-  of TagLit:
-    case n.exprKind
-    of DotC, ParC: invariantLoc(s, n.childCursor, iv, stored)
-    of AtC:
-      var c = n.childCursor
-      let base = c
-      skip c
-      invariantLoc(s, base, iv, stored) and invariantValue(s, c, iv, stored)
-    of DerefC: invariantValue(s, n.childCursor, iv, stored)
-    of PatC:
-      var c = n.childCursor
-      let base = c
-      skip c
-      invariantValue(s, base, iv, stored) and invariantValue(s, c, iv, stored)
-    else: false
-  else: false
-
-proc invariantValue(s: MemScan; n: Cursor; iv: SymId; stored: Leaves): bool =
-  ## The value of `n` is the same in every iteration: nothing in it is the
-  ## induction variable, and no element store can change what it reads.
-  case n.kind
-  of IntLit, UIntLit, CharLit, FloatLit: true
-  of Symbol:
-    let sym = n.symId
-    if sym == iv: false
-    elif s.safeLocal(sym): true
-    else:
-      # A global, a proc, or a local whose address escaped: a store reaches
-      # it only if the types allow it.
-      not mayClobber(stored, leavesOf(s.m, getType(s.m[], n)))
-  of TagLit:
-    case n.exprKind
-    of SufC, ParC: invariantValue(s, n.childCursor, iv, stored)
-    of ConvC, CastC:
-      var c = n.childCursor
-      skip c                                  # the type
-      invariantValue(s, c, iv, stored)
-    of AddC, SubC, MulC, DivC, ModC, ShlC, ShrC, BitandC, BitorC, BitxorC,
-       NegC, BitnotC:
-      var c = n.childCursor
-      skip c                                  # the type
-      var res = true
-      while res and c.hasMore:
-        res = invariantValue(s, c, iv, stored)
-        skip c
-      res
-    of AddrC, HaddrC: invariantLoc(s, n.childCursor, iv, stored)
-    of DotC, AtC, DerefC, PatC:
-      # A load. Its address must not move, and the stores must not be able to
-      # write what it reads — unless it reads a local's own storage, which no
-      # store through a pointer reaches.
-      let r = rootLocal(n)
-      invariantLoc(s, n, iv, stored) and
-        ((r != SymId(0) and s.safeLocal(r) and n.exprKind in {DotC, AtC}) or
-         not mayClobber(stored, leavesOf(s.m, getType(s.m[], n))))
-    else: false
-  else: false
 
 # ---- the loop ------------------------------------------------------------
 
@@ -480,14 +295,9 @@ proc matchLoop(s: var MemScan; w: Cursor; lm: var LoopMatch): bool =
   ## local whose address is never taken, and whose body, past labels nobody
   ## jumps to, is one element store: everything a fill and a copy have in
   ## common.
-  ##
-  ## The guard must test the counter itself, not the entry value copy
-  ## propagation can substitute into it: a copy leaves the loop behind its
-  ## fast path and relies on that test finding the counter at its final value.
   lm.loop = detectGuardedLoop(w)
   result = lm.loop.kind in {CountUp, CountUpExclusive} and lm.loop.isUnitStep and
-    s.safeLocal(lm.loop.counterSym) and
-    subtreeEqual(lm.loop.guard.childCursor, lm.loop.cond)
+    s.facts.safeLocal(lm.loop.counterSym)
   if result:
     lm.iv = lm.loop.counterSym
     var stores = 0
@@ -499,17 +309,30 @@ proc matchLoop(s: var MemScan; w: Cursor; lm: var LoopMatch): bool =
   if result:
     lm.elemType = getNominalType(s.m[], lm.lhs)
 
-proc baseInvariant(s: MemScan; elem: Cursor; iv: SymId; stored: Leaves): bool =
+proc isScalarType(m: ptr MainModule; t: Cursor): bool =
+  let b = navigateToObjectBody(m[], t)
+  result = b.kind == TagLit and
+    b.typeKind in {IT, UT, CT, FT, BoolT, EnumT, PtrT, AptrT, ProctypeT}
+
+proc loopInvariance(s: MemScan; lm: LoopMatch; stored: Leaves): Invariance =
+  ## What the loop's one element store can change: a scalar element is an
+  ## `ssElem` store, an object element writes fields too.
+  Invariance(m: s.m, iv: lm.iv, stored: stored,
+             storeShape: if isScalarType(s.m, lm.elemType): ssElem else: ssAny,
+             storePunned: accessPunned(s.facts, lm.lhs))
+
+proc baseInvariant(s: MemScan; lm: LoopMatch; elem: Cursor; stored: Leaves): bool =
   ## The array (`at`) or pointer (`pat`) an element access indexes is the same
   ## in every iteration.
   let base = elem.childCursor
-  if elem.exprKind == AtC: invariantLoc(s, base, iv, stored)
-  else: invariantValue(s, base, iv, stored)
+  let v = loopInvariance(s, lm, stored)
+  if elem.exprKind == AtC: invariantLoc(s.facts, v, base)
+  else: invariantValue(s.facts, v, base)
 
 proc boundOk(s: MemScan; lm: LoopMatch; stored: Leaves): bool =
   ## `HI` does not change, and the loop terminates: `IV <= HI` with `HI` the
   ## type's maximum never becomes false, and a `memset` must not make it.
-  result = invariantValue(s, lm.loop.stop, lm.iv, stored)
+  result = invariantValue(s.facts, loopInvariance(s, lm, stored), lm.loop.stop)
   if result and lm.loop.kind == CountUp:
     var hv = 0'u64
     var maxv = 0'i64
@@ -520,8 +343,8 @@ proc localArray(s: MemScan; elem: Cursor): SymId =
   ## The local an `(at …)` element lives in, when its address is never taken.
   result = SymId(0)
   if elem.exprKind == AtC:
-    let r = rootLocal(elem.childCursor)
-    if r != SymId(0) and s.safeLocal(r): result = r
+    let r = lvalueRoot(elem.childCursor)
+    if r != SymId(0) and s.facts.safeLocal(r): result = r
 
 proc staticallyDisjoint(s: MemScan; dst, src: Cursor): bool =
   ## Two element ranges that cannot overlap whatever the pointers hold: arrays
@@ -640,25 +463,29 @@ proc emitReplacement(b: var TokenBuf; lm: LoopMatch; name: string; isCopy: bool;
   ##
   ##   (ite COND (stmts MEMSTMT (asgn IV FINAL)) .)
   ##
-  ## With `guardDisjoint` the condition also demands that the two ranges do
-  ## not overlap, and the original loop stays behind it: on the fast path its
-  ## guard finds `IV` already at its final value and skips it, otherwise it
-  ## runs as it always did. Leaving it in place rather than copying it into
-  ## an `else` keeps every label in it defined exactly once.
+  ## With `guardDisjoint` that happens only when the two ranges do not overlap;
+  ## otherwise the original loop runs, moved into the other arm:
+  ##
+  ##   (ite COND (stmts (ite DISJOINT
+  ##     (stmts MEMSTMT (asgn IV FINAL)) (stmts (loop …)))) .)
   b.openTag TagId(IteS)
+  b.addSubtree lm.loop.cond
+  b.openTag TagId(StmtsS)
   if guardDisjoint:
-    b.openTag TagId(AndC)
-    b.addSubtree lm.loop.cond
+    b.openTag TagId(IteS)
     b.openTag TagId(OrC)
     emitEndsBefore(b, lm, lm.lhs, lm.value)
     emitEndsBefore(b, lm, lm.value, lm.lhs)
     b.closeTag()
-    b.closeTag()
-  else:
-    b.addSubtree lm.loop.cond
-  b.openTag TagId(StmtsS)
+    b.openTag TagId(StmtsS)
   emitMemStmt(b, lm, name, isCopy)
   emitFinalIv(b, lm)
+  if guardDisjoint:
+    b.closeTag()                              # the copy's arm
+    b.openTag TagId(StmtsS)
+    b.addSubtree lm.loop.loop
+    b.closeTag()
+    b.closeTag()                              # the inner `ite`
   b.closeTag()
   b.addDotToken()
   b.closeTag()
@@ -667,23 +494,22 @@ proc tryLoop(s: var MemScan; w: Cursor) =
   ## Match the rotated loop `w`, `(ite COND (stmts (loop …)) .)`, and, when it
   ## is a fill or a copy, build its replacement. A copy is `D[IV] = S[IV]` (the
   ## assignment says the element types agree); unless its two ranges are
-  ## disjoint by construction, it becomes a guarded fast path in front of the
-  ## loop.
+  ## disjoint by construction, a runtime test chooses between it and the loop.
   var lm = LoopMatch()
   if matchLoop(s, w, lm):
     let stored = leavesOf(s.m, lm.elemType)
     let isCopy = isElemAt(lm.value, lm.iv)
     var byteVal = 0'i64
     let valueOk =
-      if isCopy: baseInvariant(s, lm.value, lm.iv, stored)
+      if isCopy: baseInvariant(s, lm, lm.value, stored)
       else: byteValue(s, lm.value, lm.elemType, byteVal) and byteVal == 0
-    if valueOk and baseInvariant(s, lm.lhs, lm.iv, stored) and boundOk(s, lm, stored):
+    if valueOk and baseInvariant(s, lm, lm.lhs, stored) and boundOk(s, lm, stored):
       let guarded = isCopy and not staticallyDisjoint(s, lm.lhs, lm.value)
       let op = if isCopy: CopyMemOp else: ZeroMemOp
       s.used.incl op
       let start = s.scratch.len
       emitReplacement(s.scratch, lm, memIntrinsicName(op, s.suffix), isCopy, guarded)
-      s.sites.add MemSite(pos: s.posOf(w), start: start, insert: guarded)
+      s.sites.add MemSite(pos: s.posOf(w), start: start)
 
 # ---- adjacent field stores ------------------------------------------------
 #
@@ -839,7 +665,7 @@ proc baseMayTakeAddr(s: MemScan; base: Cursor): bool =
   ## Taking `&B.f` must not demote a local that could live in registers: the
   ## object has to be memory already — behind a pointer, a global, or a local
   ## whose address is taken anyway.
-  let r = rootLocal(base)
+  let r = lvalueRoot(base)
   result = r == SymId(0) or r notin s.facts.locals or r in s.facts.addrTaken
 
 proc emitMerged(b: var TokenBuf; e: StoreEntry; width: int; value: uint64) =
@@ -864,7 +690,8 @@ proc mergeRun(s: var MemScan; base: Cursor; run: seq[StoreEntry];
   if run.len < 2: return
   var stored: Leaves = {}
   for e in run: stored.incl e.leaves
-  if not baseMayTakeAddr(s, base) or not invariantLoc(s, base, SymId(0), stored):
+  if not baseMayTakeAddr(s, base) or not invariantLoc(s.facts, Invariance(m: s.m, stored: stored,
+                                          storePunned: accessPunned(s.facts, base)), base):
     return
   # byte ownership: -2 padding, -1 a field the run does not store, else run index
   var owner = newSeq[int](structSize)
@@ -908,11 +735,11 @@ proc mergeRun(s: var MemScan; base: Cursor; run: seq[StoreEntry];
         if run[m].pos < run[first].pos: first = m
       let start = s.scratch.len
       emitMerged(s.scratch, e, width, value)
-      s.sites.add MemSite(pos: run[first].pos, start: start, insert: false)
+      s.sites.add MemSite(pos: run[first].pos, start: start)
       for m in members:
         merged[m] = true
         if m != first:
-          s.sites.add MemSite(pos: run[m].pos, start: s.scratch.len, insert: false)
+          s.sites.add MemSite(pos: run[m].pos, start: s.scratch.len)
           s.scratch.addDotToken()             # the store goes; a hole is no statement
       break
 
@@ -1040,13 +867,13 @@ proc addMemIntrinsicDecl*(dest: var TokenBuf; suffix: string; op: IntrinsicOp) =
 proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
                    opts: MemOpts; suffix: string;
                    used: var set[IntrinsicOp]): int =
-  ## Replace every zero-fill loop in the body with a `zeroMemIns` and put a `copyMemIns` in
-  ## front of every copy loop; returns how many. `used` collects the rows the
-  ## module then needs declarations for (`addMemIntrinsicDecl`).
+  ## Replace every zero-fill loop in the body with a `zeroMemIns` and every
+  ## copy loop with a `copyMemIns`; returns how many. `used` collects the rows
+  ## the module then needs declarations for (`addMemIntrinsicDecl`).
   ## `m` must have the proc's scope open with its params registered.
   result = 0
   if m == nil: return
-  var s = MemScan(buf: addr buf, m: m, facts: gatherFacts(buf, params),
+  var s = MemScan(buf: addr buf, m: m, facts: gatherFacts(buf, params, m),
                   scratch: createTokenBuf(64, buf.pool, buf.tags), opts: opts,
                   suffix: suffix, used: {})
   var root = beginRead(buf)
@@ -1059,8 +886,7 @@ proc runMemIdioms*(buf: var TokenBuf; m: ptr MainModule; params: Cursor;
   if s.sites.len > 0:
     var patch = initPatchset(addr buf)
     for site in s.sites:
-      if site.insert: patch.addInsert(site.pos, cursorAt(s.scratch, site.start))
-      else: patch.addSubst(site.pos, cursorAt(s.scratch, site.start))
+      patch.addSubst(site.pos, cursorAt(s.scratch, site.start))
     var nb = patch.apply()
     buf = ensureMove(nb)
     result = s.sites.len

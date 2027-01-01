@@ -13,6 +13,7 @@
 ## order (R0=rax, R1=rcx, …, R7=rdi, R8..R15=r8..r15).
 
 import ../core/machinedesc
+import platform
 
 const
   RAX* = R0
@@ -61,7 +62,8 @@ let
   ##    AArch64 where x0–x7 are kept out of the temp pool)
   ##  * float: xmm0–7 args/return (unused by the v0 scalar path)
   x64Machine* = MachineDesc(
-    arch: X86,
+    arch: X64,
+    cpu: cpuAmd64,
     intRetReg: RAX,
     floatRetReg: F0,
     divRemReg: RDX,                  # idiv clobbers rdx (remainder / sign-extend high half)
@@ -166,7 +168,8 @@ const
   ## takes either.
 let
   win64Machine* = MachineDesc(
-    arch: X86,
+    arch: X64,
+    cpu: cpuAmd64,
     intRetReg: RAX,
     floatRetReg: F0,
     divRemReg: RDX,

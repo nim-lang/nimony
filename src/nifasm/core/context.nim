@@ -161,7 +161,8 @@ type
     id*: SymId
     isPending*: bool              # the instruction being generated is one to note
     pending*: SymId
-    procs*: Table[SymId, seq[(int, SymId)]]
+    isTail*: bool
+    procs*: Table[SymId, seq[(int, SymId, bool)]]
 
   GenContext* = object
     scope*: Scope       # Current (possibly proc-local) lexical scope

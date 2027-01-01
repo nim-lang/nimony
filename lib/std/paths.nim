@@ -8,7 +8,7 @@ export osseps
 
 import private/osappdirs
 
-import pathnorm, hashes, strutils
+import hashes, strutils
 
 from private/ospaths2 import  joinPath, splitPath,
                               isAbsolute, relativePath,
@@ -47,18 +47,9 @@ func `==`*(x, y: Path): bool {.inline.} =
   ## case-sensitively otherwise case-insensitively.
   result = cmpPaths(x.data, y.data) == 0
 
-template endsWith(a: string, b: set[char]): bool =
-  a.len > 0 and a[a.high] in b
-
-func addStr(x: var string, tail: string) =
-  var state = 0
-  let trailingSep = tail.endsWith({DirSep, AltSep}) or tail.len == 0 and x.endsWith({DirSep, AltSep})
-  normalizePathEnd(x, trailingSep=false)
-  addNormalizePath(tail, x, state, DirSep)
-  normalizePathEnd(x, trailingSep=trailingSep)
-
-func add*(x: var Path, y: Path) =
-  addStr(x.data, y.data)
+func add*(x: var Path, y: Path) {.inline.} =
+  ## Joins `y` onto `x` in place, like `x = x / y`.
+  x.data = joinPath(x.data, y.data)
 
 func `/`*(head, tail: Path): Path {.inline.} =
   ## Joins two directory names to one.
@@ -73,6 +64,35 @@ func `/`*(head, tail: Path): Path {.inline.} =
   ## * `uri./ proc <uri.html#/,Uri,string>`_
   let joined = joinPath(head.data, tail.data)
   path(joined)
+
+# `addPath` is the hook behind `/` on tuples. It is deliberately not defined for
+# every `Stringable`: only what names a path component may be joined. Overload it
+# to make another type usable inside `/`.
+
+func addPath*(p: var Path; x: string) {.inline.} =
+  ## Joins `x` onto `p`, like `p = p / path(x)`.
+  p.data = joinPath(p.data, x)
+
+func addPath*(p: var Path; x: Path) {.inline.} =
+  ## Joins `x` onto `p`, like `p = p / x`.
+  p.data = joinPath(p.data, x.data)
+
+template `/`*[T: tuple](x: T): Path =
+  ## Joins the fields of the tuple `x` into a single `Path`. Fields can be
+  ## `Path` values and strings, including string literals, in any mix:
+  ##
+  ##   ```nim
+  ##   let home = path"/home/user"
+  ##   assert /(home, "src", "main.nim") == path"/home/user/src/main.nim"
+  ##   ```
+  ##
+  ## Contract: each field is appended via `addPath(result, field)`, so the
+  ## result is the same as joining the fields one by one with the binary `/`.
+  ## Overload `addPath` for a type to make it usable inside `/`.
+  var res = default(Path)
+  for value in fields(x):
+    res.addPath value
+  res
 
 func splitPath*(path: Path): tuple[head, tail: Path] {.inline.} =
   ## Splits a directory into `(head, tail)` tuple, so that

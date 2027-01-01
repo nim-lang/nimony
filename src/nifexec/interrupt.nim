@@ -68,12 +68,27 @@ proc isSettled(r: Region; address: uint64): bool =
       if e > at and uint64(e) <= address - r.start:
         at = e
         last = part.substr(colon + 1)
+  if last.startsWith(">"): last = last.substr(1)
   result = not isMidway(last)
 
 type
   Frame = object
     slot: int                 ## where the stack has the address `region` goes on at
     region: int
+    called: int               ## the proc that is called there, -1 if it is not known
+
+proc leadsTo(rs: seq[Region]; i: int; callee: string; depth = 0): bool =
+  ## Whether a call of the proc `i` can run `callee` in its place, by way of tail calls.
+  if rs[i].name == callee: return true
+  result = false
+  if depth < 8:
+    for part in rs[i].calls.split(' '):
+      let at = part.find(":>")
+      if at > 0:
+        let name = part.substr(at + 2)
+        if name == callee: return true
+        for k in 0 ..< rs.len:
+          if rs[k].name == name and leadsTo(rs, k, callee, depth + 1): return true
 
 proc callers(c: Child; rs: seq[Region]; t: FirstThread): seq[Frame] =
   ## From the inside out up to `replLoop`. A stack has old addresses in it, too: one
@@ -89,8 +104,8 @@ proc callers(c: Child; rs: seq[Region]; t: FirstThread): seq[Frame] =
     if not isCall: continue
     let called = if target == 0: -1 else: find(rs, target)
     # Of an indirect call and one of a system library the target is not known.
-    if (if called >= 0: rs[called].name == callee else: target == 0 or callee.len == 0):
-      result.add Frame(slot: i, region: k)
+    if (if called >= 0: leadsTo(rs, called, callee) else: target == 0 or callee.len == 0):
+      result.add Frame(slot: i, region: k, called: called)
       callee = rs[k].name
       if rs[k].isOwn and callee.startsWith(LoopProc & "."): return
   result.setLen 0
@@ -113,6 +128,8 @@ proc leave(c: Child; rs: seq[Region]): Place =
   for i, f in frames:
     if not rs[f.region].isOwn: other = i
     elif rs[f.region].name.startsWith(StepProc & "."): inStep = true
+    # `replStep` can have left its place to what it calls last.
+    if f.called >= 0 and rs[f.called].isOwn and rs[f.called].name.startsWith(StepProc & "."): inStep = true
   if not inStep: return Idle
   if other == -2:
     if not isSettled(rs[here], t.pc): return NotNow

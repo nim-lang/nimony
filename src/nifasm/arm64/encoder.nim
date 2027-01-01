@@ -1009,6 +1009,11 @@ proc emitVEor*(dest: var Bytes; rd, rn, rm: FloatRegister) =
   dest.addUint32(0x6E201C00'u32 or (encodeFReg(rm) shl 16) or
                  (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
+proc emitVMov*(dest: var Bytes; rd, rn: FloatRegister) =
+  ## MOV Vd.16B, Vn.16B (ORR Vd.16B, Vn.16B, Vn.16B): the whole register.
+  dest.addUint32(0x4EA01C00'u32 or (encodeFReg(rn) shl 16) or
+                 (encodeFReg(rn) shl 5) or encodeFReg(rd))
+
 proc emitVDup*(dest: var Bytes; rd, rn: FloatRegister; single = false) =
   ## DUP Vd.2D, Vn.D[0] / Vd.4S, Vn.S[0] — broadcast lane 0.
   let base = if single: 0x4E040400'u32 else: 0x4E080400'u32
@@ -1040,9 +1045,14 @@ proc emitVAddvU32*(dest: var Bytes; rd, rn: FloatRegister) =
   ## ADDV Sd, Vn.4S: horizontal sum of Vn's four u32 lanes into the scalar Sd.
   dest.addUint32(0x4EB1B800'u32 or (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
-proc emitVAdd64*(dest: var Bytes; rd, rn, rm: FloatRegister) =
-  ## ADD Vd.2D, Vn.2D, Vm.2D: 64-bit integer lane add.
-  dest.addUint32(0x4EE08400'u32 or (encodeFReg(rm) shl 16) or
+proc emitVAddInt*(dest: var Bytes; rd, rn, rm: FloatRegister; bits: int) =
+  ## ADD Vd.T, Vn.T, Vm.T: integer lane add, lanes of `bits` bits.
+  let size = case bits
+             of 8: 0'u32
+             of 16: 1'u32
+             of 32: 2'u32
+             else: 3'u32
+  dest.addUint32(0x4E208400'u32 or (size shl 22) or (encodeFReg(rm) shl 16) or
                  (encodeFReg(rn) shl 5) or encodeFReg(rd))
 
 proc emitVHAdd64*(dest: var Bytes; rd, rn: FloatRegister) =

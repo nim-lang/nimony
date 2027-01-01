@@ -486,21 +486,23 @@ func makeUnique(s: var string): bool =
   result = true
   let sl = ssLen(s)
   if sl == StaticSlen or (sl == HeapSlen and not isUniqueHeap(s)):
-    if sl == HeapSlen:
-      # Reached only when `not arcIsUnique`, i.e. the count is non-zero and
-      # another owner remains to free the block. That guard is what makes
-      # discarding the result safe: `arcDec` may answer "you are the last one"
-      # without writing the decrement back, and here nobody would act on it.
-      {.cast(noSideEffect).}: discard arcDec(s.more.rc)
     let old = s.more
     let oldLen = old.fullLen
     let p = allocLong(oldLen)
     if p != nil:
       initLongString(p, oldLen, oldLen)
       copyMem(addr p.data[0], addr old.data[0], oldLen)
+      if sl == HeapSlen:
+        {.cast(noSideEffect).}:
+          if arcDec(old.rc):
+            dealloc(old)
       s.more = p
       setSSLen(s, HeapSlen)
     else:
+      if sl == HeapSlen:
+        {.cast(noSideEffect).}:
+          if arcDec(old.rc):
+            dealloc(old)
       strOom s, LongStringDataOffset + oldLen
       result = false
 
@@ -535,16 +537,21 @@ func beginStore*(s: var string; newLen: int; start = 0): ptr UncheckedArray[char
     {.inline, noSideEffect, raises: [], tags: [].} =
   ## Sets s.len to `newLen` (new bytes are uninitialized), ensures unique
   ## ownership, and returns a pointer to s[start] for bulk writing.
-  ## Call endStore(s) after writing to sync the inline cache.
+  ## Call endStore(s) (or endStore(s, start)) after writing to sync the inline cache.
   ## To keep the current length, pass `s.len`.
   ##
   ## Returns `nil` when the storage could not be allocated: `s` is then the
   ## OOM marker (see `isOom`) and nothing may be written.
+  let newLen = max(newLen, 0)
+  let start = min(max(start, 0), newLen)
   let sl = ssLen(s)
   if newLen <= PayloadSize and sl <= PayloadSize:
     # Stay inline/medium: the common case, and the one that calls nothing.
     if newLen != sl:
-      setSSLen(s, newLen)
+      if newLen < sl and newLen <= AlwaysAvail:
+        zeroSwarPad(s, newLen)
+      else:
+        setSSLen(s, newLen)
     result = cast[ptr UncheckedArray[char]](cast[uint](inlinePtrV(s)) + uint(start))
   else:
     result = beginStoreLong(s, sl, newLen, start)
@@ -554,6 +561,17 @@ func endStore*(s: var string) {.inline, noSideEffect, raises: [], tags: [].} =
   ## No-op for short/medium strings.
   if ssLen(s) > PayloadSize:
     copyMem(inlinePtrV(s), addr s.more.data[0], AlwaysAvail)
+
+func endStore*(s: var string; start: int) {.inline, noSideEffect, raises: [], tags: [].} =
+  ## Syncs the hot prefix cache after a bulk write starting at `start`.
+  ## No-op when `start >= AlwaysAvail` (the inline prefix was not touched)
+  ## or for short/medium strings.
+  ##
+  ## Only pass a non-zero `start` when `start <= oldLen` (all bytes before
+  ## `start` were already initialized and in sync) and nothing before `start`
+  ## was modified; across multiple `beginStore` calls pass the minimum `start`.
+  if start < AlwaysAvail:
+    endStore(s)
 
 # ---- add char / string ----
 
@@ -634,6 +652,7 @@ template zeroSwarPad(s: var string; newLen: int) =
 # ---- setLen / shrink ----
 
 func shrink*(s: var string; newLen: int) =
+  let newLen = max(newLen, 0)
   if newLen <= s.len:
     let sl = ssLen(s)
     if sl <= PayloadSize:
@@ -653,6 +672,7 @@ func shrink*(s: var string; newLen: int) =
         copyMem(inlinePtrV(s), addr s.more.data[0], min(newLen, AlwaysAvail))
 
 func setLen*(s: var string; newLen: int) =
+  let newLen = max(newLen, 0)
   if newLen <= s.len:
     shrink(s, newLen)
     return
@@ -1074,10 +1094,7 @@ func add*(s: var string; chars: openArray[char]) {.inline.} =
     # nil: out of memory, and `s` is the OOM marker
     if p != nil:
       copyMem(p, addr chars[0], chars.len)
-      # `endStore` refreshes the cached first `AlwaysAvail` chars; past them
-      # there is nothing to refresh.
-      if start < AlwaysAvail:
-        endStore(s)
+      endStore(s, start)
 
 func `&=`*(x: var string; y: string) {.inline.} = x.add y
 func `&=`*(x: var string; y: char) {.inline.} = x.add y

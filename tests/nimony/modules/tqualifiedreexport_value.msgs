@@ -1,0 +1,3 @@
+tests/nimony/modules/tqualifiedreexport_value.nim(4, 9) Error: template 'first' must be called
+tests/nimony/modules/tqualifiedreexport_value.nim(5, 9) Error: macro 'twice' must be called
+tests/nimony/modules/tqualifiedreexport_value.nim(6, 9) Error: magic 'quoted' must be called

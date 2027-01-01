@@ -43,7 +43,9 @@ proc main =
       # ever sees it
       "(stmts self.4. :selfdef.5.)",
       # escapes inside the name, and an operator definition with none at all
-      "(stmts \\5B\\5D=.0.mymod :\\5B\\5D=)"]:
+      "(stmts \\5B\\5D=.0.mymod :\\5B\\5D=)",
+      # a space in a name, also as its first character
+      "(stmts \\20x.0.mymod \\20.x struct\\20x.0 :\\20y.1.mymod \\20z a\\20b)"]:
     var b1 = parseFromBuffer(s, "t")
     assert roundTrips(b1)
 
@@ -133,5 +135,21 @@ proc bigJumpRoundTrip =
       c.inc
   assert count == n
 
+proc fileNameWithSpace =
+  # the reader ends a file name at a space
+  var b1 = createTokenBuf()
+  let f = b1.pool.filenames.getOrIncl("/my home/a.nim")
+  b1.openTag b1.tags.registerTag("big")
+  b1.appendLineInfo f, 3'i32, 1'i32
+  b1.addIntLit 7
+  b1.closeTag()
+  var b2 = parseFromBuffer(toString(b1), "t")
+  var c = b2.beginRead()
+  assert b2.pool.filenames[rawLineInfo(c).file] == "/my home/a.nim"
+  c.into:
+    assert c.kind == IntLit and intVal(c) == 7
+    c.inc
+
+fileNameWithSpace()
 bigJumpRoundTrip()
 main()

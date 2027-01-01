@@ -66,18 +66,18 @@ iterator countdown*[T: Ordinal and Comparable and Orderable](a, b: T; step: Posi
   ## step count.
   ##
   ## `step` may only be positive.
-  ##
-  ## **Note**: This fails if `a >= b and b + step > high(T)` for
-  ## efficiency reasons and it is a rare case.
   var res = a
   if res >= b:
     while true:
       yield res
-      if ord(res) < ord(b) + ord(step):
-        break
-      # `cast`, not `dec`: on a `range` a step owes the range
-      # (nim-lang/nimony#2855), which the prover cannot show from the test.
-      res = cast[T](ord(res) - ord(step))
+      # `res >= b`, so the unsigned difference is the distance that is left.
+      when sizeof(T) > sizeof(uint): # 64 bits on a 32-bit target
+        if cast[uint64](res) - cast[uint64](b) < cast[uint64](step): break
+        res = cast[T](cast[uint64](res) - cast[uint64](step))
+      else:
+        if cast[uint](ord(res)) - cast[uint](ord(b)) < cast[uint](step): break
+        # `cast`, not `dec`: on a `range` a step owes the range (#2855).
+        res = cast[T](ord(res) - ord(step))
 
 iterator countup*[T: Ordinal and Comparable and Orderable and not bool](a, b: T; step: Positive = 1): T {.inline,
     requires: b < high(T) or

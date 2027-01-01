@@ -69,10 +69,15 @@ proc loopViaCall(x: int): int {.raises.} =
     result += v
 
 proc passiveLoop(failAt: int) {.passive, raises.} =
-  # a loop in a `.passive` routine is laid out by `cps` itself
+  # a loop in a `.passive` routine has suspension points in it
   for x in countTo(4, failAt):
     step()
     echo "passive ", x
+
+proc loopInFinally(failAfter: int) {.raises.} =
+  try: echo "body"
+  finally:
+    for w in words(failAfter): echo "finally ", w
 
 proc catchInPassive() {.passive.} =
   try:
@@ -116,3 +121,10 @@ except ErrorCode as e:
   echo "caught ", e == SyntaxError
 
 catchInPassive()
+
+try:
+  loopInFinally(-1)
+  loopInFinally(1)
+  echo "unreachable"
+except ErrorCode as e:
+  echo "caught ", e == IOError

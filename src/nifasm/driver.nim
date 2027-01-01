@@ -85,10 +85,9 @@ proc generateSymbol(ctx: var GenContext; sym: Symbol) =
             var relc = rc
             into relc:
               let blobOff = getInt(relc); skip relc
-              let tsym = lookupWithAutoImport(ctx, ctx.scope, getSymId(relc), relc)
+              let tsym = staticAddrTarget(ctx, relc)
               skip relc                       # past the target symbol
-              if tsym != nil:
-                ctx.rodataRebases.add (owner: sym, blobOff: blobOff.int, target: tsym)
+              ctx.rodataRebases.add (owner: sym, blobOff: blobOff.int, target: tsym)
             skip rc
       else:
         if sym.offset == -1:
@@ -107,15 +106,14 @@ proc generateSymbol(ctx: var GenContext; sym: Symbol) =
             var relc = rc
             into relc:
               let blobOff = getInt(relc); skip relc
-              let tsym = lookupWithAutoImport(ctx, ctx.scope, getSymId(relc), relc)
+              let tsym = staticAddrTarget(ctx, relc)
               skip relc                       # past the target symbol
-              if tsym != nil:
-                # One WORD, not a fixed eightbyte: arkham reserves exactly
-                # `wordSize()` placeholder bytes for the field (see
-                # `constToBytes`), and baking 8 over a 4-byte field overwrites
-                # whatever follows it in the blob.
-                ctx.rodataSymInits.add (labelId: sym.offset, blobOff: blobOff.int,
-                                        sym: tsym, size: asmWordSize())
+              # One WORD, not a fixed eightbyte: arkham reserves exactly
+              # `wordSize()` placeholder bytes for the field (see
+              # `constToBytes`), and baking 8 over a 4-byte field overwrites
+              # whatever follows it in the blob.
+              ctx.rodataSymInits.add (labelId: sym.offset, blobOff: blobOff.int,
+                                      sym: tsym, size: asmWordSize())
             skip rc
   of skGvar:
     if declTag == GvarD: layoutGvar(ctx, sym, n, allowSink = true)

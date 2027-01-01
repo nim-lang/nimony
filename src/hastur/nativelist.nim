@@ -166,8 +166,6 @@ const
     # `local()` against a hosted libc's `tzset`: on the libc-free target local
     # time is UTC by design (`std/times`), so `TZ` is not consulted.
     "tests/nimony/times/ttimeslocal",
-    # arkham: "aggregate sym store rhs baseobj".
-    "tests/nimony/methods/tmof",
     # arkham: "malformed type".
     "tests/nimony/cps/tclosure_iter_bare_yield",
     # `dlopen`/`iconv` through `dynlib`: a static native executable has no
@@ -238,6 +236,9 @@ const
     # Two ref types whose payload symbols concatenate alike (`Foo.Obj.0.m`,
     # `FooObj.0.m`) shared one type key; arkham asserted on a missing field.
     "tests/nimony/object/trefobj_name_key",
+    # Object slicing into a global, field, element, pointee or register-homed
+    # parameter: arkham copies the base part itself, C reads the base member.
+    "tests/nimony/object/tslice_store",
     # Portable intrinsics: `(instr …)` lowers to the target's own instruction —
     # x86-64 `bsf`, AArch64 `rbit`+`clz` — so this is the one test whose point is
     # that the C and native backends agree on results they reach by different
@@ -280,6 +281,7 @@ const
     # shoggoth's `(memset …)`/`(memcpy …)` nodes (#2350): arkham lowers them
     # with the inline `mem*` loops, whose operands are no longer leaves — the
     # address of `p[i]` stages its index through a scratch register.
+    "tests/nimony/opt/topt_big_copies",
     "tests/nimony/opt/topt_memset_fill",
     "tests/nimony/opt/topt_memcpy_copy",
     # `copyMem`/`zeroMem` on `addr` of a scalar local: arkham lowers the call as a
@@ -288,6 +290,15 @@ const
     # adjacent constant field stores merged into one wider store: native only
     # (the C backend's strict aliasing forbids it), so only this run checks it
     "tests/nimony/opt/topt_store_merge",
+    # loops indexed or guarded through a conversion of the counter: only the
+    # native pipeline runs the vectorizer
+    "tests/nimony/opt/topt_vec_narrow_index",
+    "tests/nimony/opt/topt_vec_spilled_sum",
+    "tests/nimony/opt/topt_vec_unsigned_guard",
+    # sums of signed and converted bytes: vectorized on arm64 only
+    "tests/nimony/opt/topt_vec_byte_sum",
+    # a sum of an element the same loop has just stored
+    "tests/nimony/opt/topt_vec_store_then_sum",
     # `float32` at every width-sensitive spot. Native-relevant by nature: the C
     # backend gets the widths from C's own type system, so this only ever fails on
     # a backend that has to derive them itself.

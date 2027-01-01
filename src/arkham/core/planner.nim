@@ -91,7 +91,8 @@ let donateDisabled = existsEnv("ARKHAM_NO_DONATE")
   ## measurement toggle: `ARKHAM_NO_DONATE=1` disables last-use register donation
   ## (`planDonations`).
 import nifcore, nifcdecl, asmslots, machinedesc, analyser, programs, typenav
-import "../../lib" / intrinsics
+import intrinsics
+import platform
 import abi
 from stress import envInt
 export abi         # CallPlan / planCall / ParamPlace: the one ABI classifier the
@@ -467,7 +468,7 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
       let isVector = slot.size > 8
       f = if isVector: takeFRegFromTop(b.freeVolF, b.md.floatLocalTempRegs)
           else: takeFReg(b.freeVolF, b.md.floatLocalTempRegs)
-      if f == NoFReg and isVector and b.md.arch != X86:
+      if f == NoFReg and isVector and b.md.arch != X64:
         # The RISC vector rows cannot read a spilled operand, so there a vector may
         # take the scratch pool down to its last register, and fails loudly after.
         f = takeFReg(b.freeVolF, b.md.floatTempRegs)
@@ -478,7 +479,7 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
   var r = NoReg
   if AllRegs in props:
     # A call-free local could legally live in a caller-saved volatile.
-    if b.md.arch == X86:
+    if b.md.arch == X64:
       # x86-64: PREFER the volatile `intLocalTempRegs` and fall back to callee-saved.
       # A call-free local is unconstrained (any register, no prologue push/pop); taking a
       # scarce callee-saved reg for it starves the cross-call locals — which have NO other
@@ -559,7 +560,7 @@ proc getSym(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps): Locati
     #
     # Fallback to callee-saved keeps the register COUNT identical to before, so no
     # local that had a register loses one.
-    if b.md.arch == X86:
+    if b.md.arch == X64:
       if RetRegOk in props: r = takeReg(b.plan.sealed, b.freeVol, [b.md.intRetReg])
     else:
       r = takeReg(b.plan.sealed, b.freeVol, b.md.intTempRegs)
@@ -812,7 +813,7 @@ proc tryStealF(b: var Builder; name: SymId; slot: AsmSlot; props: VarProps;
   ## a call cannot use the register of any victim; and only its vector rows can
   ## read an evicted vector back. And only a VECTOR steals: scalar code keeps the
   ## homes it always had, whether or not a vector in the proc had to spill.
-  if b.md.arch != X86 or AllRegs notin props or slot.size <= 8: return fallback
+  if b.md.arch != X64 or AllRegs notin props or slot.size <= 8: return fallback
   let victim = b.coldestVictim(b.weightOf(name), b.rangeLen(name),
                                b.an.vars.getOrDefault(name).declLoopDepth,
                                calleeOnly = false, wantFloat = true)
@@ -922,7 +923,7 @@ proc callerSaveRescue(b: var Builder; name: SymId; slot: AsmSlot;
   ##
   ## COST. Two memory ops per crossed call against one register read per use, so it
   ## pays only when `weight > 2 * crossings`; below that a plain spill is cheaper.
-  if not callerSaveOn or b.md.arch != X86: return fallback
+  if not callerSaveOn or b.md.arch != X64: return fallback
   if csOnlyProcs.len > 0 and gArkhamCurProc notin csOnlyProcs: return fallback
   if csBisectMod > 0:
     var h = 0
@@ -1020,7 +1021,7 @@ proc allocVarDecl(b: var Builder; n: var Cursor) =
       # c1's decl re-writes the shared register only after c2's previous-iteration
       # value is already dead.
       var inheritSrc = NoSymId                  # set ⇒ this var inherits `inheritSrc`'s reg
-      if not copyInheritDisabled and b.md.arch == X86 and hasValue and
+      if not copyInheritDisabled and b.md.arch == X64 and hasValue and
          AddrTaken notin props and slot.inRegClass and not slot.isFloat:
         let srcSym = copyCastSrcSym(valCur)
         if srcSym.kind == Symbol:
@@ -1057,7 +1058,7 @@ proc allocVarDecl(b: var Builder; n: var Cursor) =
       # rejects (osproc's `close`, 6 modules of `nimony n` on nimsem). In a call-free
       # proc x0 has no second role, and that is exactly where the payoff is anyway —
       # eliding the trailing `mov` and, with it, the frame.
-      let takeRet = b.md.arch in {Arm64, ThumbM, Rv32} and name != NoSymId and name == b.returnedVar and
+      let takeRet = b.md.arch in {A64, ThumbM, Rv32} and name != NoSymId and name == b.returnedVar and
                     AllRegs in props and not b.an.hasCall and
                     not slot.isFloat and AddrTaken notin props and
                     slot.inRegClass and b.md.intRetReg in b.freeVol
@@ -1227,7 +1228,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
   # with the signature / emitParamMoves / emitStackParamLoads. AArch64 passes the
   # hidden pointer in x8 (off the arg-register file), so no skip.
   let plan = planCall(b.entryMd, paramSlots(b.prog[], params),
-                      retByRef = b.retIndirect and b.md.arch == X86)
+                      retByRef = b.retIndirect and b.md.arch == X64)
   var pIdx = 0
   # Scalar cross-call register params (1..6) that took a callee-saved home, in
   # allocation order. A stack-passed param (7th+) MUST have a register home — it
@@ -1315,7 +1316,7 @@ proc allocParams(b: var Builder; params: var Cursor; hasCall: bool) =
           else:
             b.recordSym(pos, name, namedStackLoc(name, slot))
             b.plan.noteAggrSlot(slot)
-        elif aggrStack and b.md.arch in {X86, Avr}:
+        elif aggrStack and b.md.arch in {X64, Avr}:
           # (No early `continue`/`return`: that skips the `into` epilogue.) These home the
           # aggregate in its own `(s)` slot; only a register-passed one consumes GPRs.
           # A stack-passed by-value aggregate keeps a slot home ONLY on x86-64, where
@@ -1729,10 +1730,11 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
     # one register up front costs a local home and makes `trySteal` spill the coldest
     # local — one allocator, one set of rules about who gets displaced.
     #
-    # Only for a proc that CALLS: a survivor is by definition a value that must cross
-    # a call, so a leaf proc can never need one, and leaves are where the register
-    # budget is tightest.
-    if an.hasCall:
+    # Only for a proc that CALLS, or on x86-64 one that stores a constructor and
+    # divides or shifts by a variable: that overwrites volatiles just like a call. No
+    # other leaf needs one, and leaves are where the register budget is tightest.
+    if an.hasCall or (an.storesConstr and b.md.arch == X64 and
+                       (an.clobbersDivReg or an.clobbersShiftReg)):
       for r in b.md.intCalleeSaved:
         if r in b.freeCallee and r notin b.plan.sealed: (b.freeCallee.excl r; break)
     allocParams(b, n, an.hasCall)            # advances n past params → return type
@@ -1750,7 +1752,7 @@ proc allocateProc*(buf: var TokenBuf; procDecl: Cursor; an: ProcAnalysis;
   # into `[gp, #off]`. Costs a save/restore and an adrp+add, saves an instruction
   # per access — hence the threshold. Leftover only: it never displaces a local.
   b.plan.gpReg = NoReg
-  if b.md.arch == Arm64 and an.globalUses >= GpMinUses:
+  if b.md.arch == A64 and an.globalUses >= GpMinUses:
     rebuildHomes(b.plan)                        # planned homes stay off-limits, freed or not
     for i in countdown(b.md.intCalleeSaved.high, 0):
       let r = b.md.intCalleeSaved[i]

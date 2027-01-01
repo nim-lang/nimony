@@ -10,7 +10,8 @@
 ## takes labels, no code is generated for it.
 ##
 ## The record of a proc is `end:name` for every call, where `end` is behind it, and
-## `start:` for every loop. Positions are relative to the proc, separated by blanks.
+## `start:` for every loop. A tail call is `end:>name`: who it calls returns to the caller of
+## this proc, whose stack frame is gone. Positions are relative to the proc, separated by blanks.
 
 import std / tables
 import nifcore
@@ -21,7 +22,7 @@ proc flush(ctx: var GenContext) =
   ctx.calls.isPending = false
   let here = ctx.buf.createLabel()
   ctx.buf.defineLabel(here)
-  ctx.calls.procs.mgetOrPut(ctx.calls.id, @[]).add (int(here), ctx.calls.pending)
+  ctx.calls.procs.mgetOrPut(ctx.calls.id, @[]).add (int(here), ctx.calls.pending, ctx.calls.isTail)
 
 proc beginCalls*(ctx: var GenContext; id: SymId) =
   ctx.calls.id = id
@@ -41,14 +42,17 @@ proc noteCalls*(ctx: var GenContext; n: Cursor) =
   of CallTagId, TailcallTagId, ExtcallTagId:
     ctx.calls.isPending = true
     ctx.calls.pending = ctx.callContext.target
+    ctx.calls.isTail = n.tag == TailcallTagId
   of LoopTagId:
     ctx.calls.isPending = true
     ctx.calls.pending = SymId(0)
+    ctx.calls.isTail = false
   else: discard
 
 proc callsOf*(ctx: GenContext; id: SymId; labelPos: Table[int, int]; start: int): string =
   result = ""
-  for (lab, target) in ctx.calls.procs.getOrDefault(id):
+  for (lab, target, isTail) in ctx.calls.procs.getOrDefault(id):
     if result.len > 0: result.add ' '
     result.add $(labelPos.getOrDefault(lab) - start) & ":"
+    if isTail: result.add '>'
     if target != SymId(0): result.add liveName(ctx.nameOf(target))

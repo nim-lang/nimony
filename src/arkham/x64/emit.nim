@@ -220,11 +220,6 @@ proc fmovInst*(bits: int): X64Inst {.inline.} =
   of 256: VmovupsX64
   else: MovsdX64
 
-proc fmovBits*(typ: AsmSlot): int {.inline.} =
-  ## The width to move a value of slot `typ` at. A slot with no float width of its
-  ## own (a dont-care placeholder) is a double.
-  if typ.size in [4, 16, 32]: typ.size * 8 else: 64
-
 proc fmovF*(g: var CodeGen; d, s: FReg; bits: int) =                # d ← s
   if d == s: return
   let op = fmovInst(bits)
@@ -533,8 +528,7 @@ proc emFieldMem*(g: var CodeGen; base, field: SymId) =   # (mem (dot base field)
   # A sub-word field (e.g. a `cint`) is fine: nifasm sizes the `(mem (dot …))` access
   # from the field's declared type (a 4-byte mov for a 32-bit field, sign/zero-extended
   # on load). A field-by-field aggregate copy (copyStructThroughPtr / genConstr)
-  # therefore handles packed structs; the word-by-word path (genAggrCopy) keeps its
-  # own `fieldAtOffset` guard for genuinely word-misaligned packing.
+  # therefore handles packed structs.
   g.ab.tree MemX:
     g.ab.tree DotX:
       g.ab.sym base
@@ -1863,8 +1857,8 @@ proc lvalUsesReg*(g: var CodeGen; c: Cursor; r: Reg): bool =
 
 proc takeLvalReg*(g: var CodeGen; c: Cursor): Reg =
   ## A staging register `prematLval` took for this lvalue's ADDRESS, handed over to
-  ## the caller: a transient global base (`lea s, &global`) or a spilled pointer or
-  ## index it reloaded. What it holds is dead once the consuming `mov` has read it, so
+  ## the caller: a transient global base (`lea s, &global`), a spilled pointer or
+  ## index it reloaded, or a stride scratch. What it holds is dead once the consuming `mov` has read it, so
   ## the register can be that `mov`'s destination when nothing else is free. `NoReg`
   ## when there is none: a register the allocator homed a value in is not a transient
   ## this walk owns. The caller `giveBack`s it; `unbindLvalTemps` no longer does.
@@ -1884,6 +1878,9 @@ proc takeLvalReg*(g: var CodeGen; c: Cursor): Reg =
       skip cc
       if result == NoReg and c.exprKind in {AtC, PatC}: result = g.takeLvalReg(cc)
       while cc.hasMore: skip cc
+  if result == NoReg and pos notin g.lvalStrideBorrowed:
+    result = g.lvalStride.getOrDefault(pos, NoReg)      # the stride scratch
+    if result != NoReg: g.lvalStrideBorrowed.incl pos
 
 proc dropLvalStride*(g: var CodeGen; atPos: int) =
   ## Release a `takeLvalStride` scratch after the consuming `(mem …)`/`(lea …)`.

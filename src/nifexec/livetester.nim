@@ -218,7 +218,7 @@ proc tRepl() =
                        "proc two(): (int, string) =", "  echo \"once\"", "  (4, \"four\")", "",
                        "let big = @[1]", "big.add 4", "big",
                        "let (a, b) = two()", "b", "a = 1", "var (_, c) = two()", "c.add '!'", "c"],
-    ["Error: invalid reassignment to `let`", "2", "2", "Error: cannot pass", "@[1]", "once", "four", "Error: invalid reassignment to `let`",
+    ["Error: cannot mutate expression", "2", "2", "Error: cannot pass", "@[1]", "once", "four", "Error: cannot mutate expression",
      "once", "four!"]
   # the name of a variable for one of another type; `f` would not compile with an `int`
   session "repl variables", ["var x = 5", "var x = \"text\"", "x", "proc f(): int = x.len", "f()", "var x = f()", "x",
@@ -551,7 +551,7 @@ proc twoLoops(): int {.noinline.} =
       let at = parseInt(part.split(':')[0])
       check at >= last and at <= p.size, name & ": not in order or outside of it: " & p.calls
       last = at
-      result.add(if part.endsWith(":"): "loop " else: part.split(':')[1].split('.')[0] & " ")
+      result.add(if part.endsWith(":"): "loop " else: part.split(':')[1].split('.')[0].strip(chars = {'>'}) & " ")
   for (name, expected) in [("callee", ""), ("late", "callee "), ("loops", "loop loop callee "),
                            ("twoLoops", "loop callee loop callee ")]:
     check events(name) == expected, name & ": " & events(name) & "instead of " & expected

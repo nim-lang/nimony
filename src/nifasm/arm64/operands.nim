@@ -84,6 +84,11 @@ proc isA64FpSingle*(n: Cursor; ctx: GenContext): bool =
   let sym = fpSymReg(ctx, n)
   result = sym != nil and sym.typ.kind == FloatT and sym.typ.bits == 32
 
+proc isA64FpVector*(n: Cursor; ctx: GenContext): bool =
+  ## A 128-bit vector? Only a binding can say so: a raw tag has no such view.
+  let sym = fpSymReg(ctx, n)
+  result = sym != nil and sym.typ.kind == FloatT and sym.typ.bits == 128
+
 proc parseFloatOperandA64*(n: var Cursor; ctx: var GenContext): arm64.FloatRegister =
   ## Binding-aware fp register *operand*: a raw `(dN)`/`(sN)` tag is accepted only if
   ## the register is not bound (a bound register must be named so the binding checker
@@ -434,6 +439,13 @@ proc parseOperandA64*(n: var Cursor; ctx: var GenContext; takesAddress = false):
             if argOff.kind != okImm:
               error("(arg ...) in mem must denote a stack argument", n)
             offset = int32(argOff.immVal)
+            # The slot IS the parameter, so it carries the parameter's declared type —
+            # mirrors the x64 `mem` handler, which says why. An AGGREGATE keeps the
+            # word type: `(arg pN k)` addresses one eightbyte of it, not the object.
+            if argOff.typ != nil:
+              let pt = if argOff.typ.kind == StackOffT: argOff.typ.offType else: argOff.typ
+              if pt != nil and pt.kind notin {TypeKind.ObjectT, TypeKind.ArrayT, TypeKind.UnionT}:
+                stackVarType = pt
           elif n.hasMore and (n.kind == IntLit or n.kind == Symbol or
                               (n.kind == TagLit and rawTagIsA64Reg(n.tag))):
             if n.kind == IntLit:

@@ -16,6 +16,7 @@
 
 import std / [assertions, tables, sets, strutils]
 import nifcore, nifcdecl
+import intrinsics, platform
 import "../core" / [asmslots, machinedesc, planner, programs, asmbuf,
                     context, diag, typeutil, 
                     exprpred, regbind]
@@ -247,10 +248,10 @@ proc emitAtomicInstr*(g: var CodeGen; c: Cursor; op: IntrinsicOp;
   # `ldrex`/`strex` and an explicit `dmb` where AArch64 has `ldaxr`/`stlxr`, and
   # RV32's `lr.w`/`sc.w` carry their ordering themselves.
   case g.md.arch
-  of Arm64: a64.emitAtomic(g, c, op, argCurs, res)
+  of A64: a64.emitAtomic(g, c, op, argCurs, res)
   of ThumbM: cortexm.emitAtomic(g, c, op, argCurs, res)
   of Rv32: rv32.emitAtomic(g, c, op, argCurs, res)
-  of X86, Avr:
+  of X64, Avr:
     raiseAssert "arkham: " & g.md.targetName & " does not reach the load/store atomics"
   if op in {AtomicThreadFenceOp, AtomicSignalFenceOp}:
     return                 # a fence has no operands, so there is nothing to release
@@ -514,7 +515,8 @@ proc reReprCast*(g: var CodeGen; res: var Location; inner, targetCur, tc: Cursor
   # name the pre-retype above widened. `kindChange` already did it.
   if not kindChange:
     if preRetyped != NoSymId:
-      g.rebindLocalAs(preRetyped, res.r, targetCur)
+      if g.rb.isBoundTemp(res.r): g.rebindTempAs(res.r, targetCur)
+      else: g.rebindLocalAs(preRetyped, res.r, targetCur)
     elif res.isTemp:
       if g.rb.isBoundTemp(res.r): g.rebindTempAs(res.r, targetCur)
       else: g.bindTemp(res.r, slotOf(g.prog, targetCur))

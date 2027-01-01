@@ -1,0 +1,25 @@
+  close iterator local
+  finally
+10
+  defer
+true
+20
+  passive finally
+10
+  close iterator local
+  finally
+v0!
+  close r0
+  close initial
+  close iterator local
+  finally
+r1
+  close r1
+  close iterator local
+  finally
+30
+  defer
+5
+  defer
+caught
+5

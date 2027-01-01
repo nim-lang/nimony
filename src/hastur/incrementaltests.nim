@@ -342,7 +342,8 @@ proc incrementalTests*() =
   var phases = 10  # cold, noop, touch, edit, inline-dep, body-dep, generic-dep, options, dce-local, live-edit
   let arkham = "bin" / "arkham".addFileExt(ExeExt)
   let nifasm = "bin" / "nifasm".addFileExt(ExeExt)
-  if fileExists(arkham) and fileExists(nifasm):
+  let haveNative = fileExists(arkham) and fileExists(nifasm)
+  if haveNative:
     inc phases
     block:
       let before = mainHexedPerBackend(cache)
@@ -365,6 +366,21 @@ proc incrementalTests*() =
         let cBefore = after.filterIt(it[0] == before[0][0])
         expect cBefore.len == 1 and cBefore[0][1] == before[0][1],
                "backend-switch: the native build rewrote the C backend's main .x.nif"
+
+  when defined(amd64):
+    # Dropping the v3 preset must undo both -march and AVX2 vectorization
+    # (#3628): the backend must re-run. The frontend re-runs too - unlike
+    # the old define-nothing `x86v3`, a preset's members project defines
+    # (`defined(avx2)` can change frontend output, so they are in the
+    # frontend key). Compile only: the host may lack AVX2.
+    for (backend, tool) in [("c", "cc"), ("n", "optimize")]:
+      if backend == "n" and not haveNative: continue
+      let cmd = nimony.quoteShell & " " & backend & " --opt:speed --silentMake --report --nimcache:" &
+                cache.quoteShell & " "
+      discard run(backend & "-x86v3", cmd & "--cpuPreset:x86-64-v3 " & src.quoteShell)
+      let r = run(backend & "-baseline", cmd & src.quoteShell)
+      expect r.len == 2 and reportField(r[1], tool) > 0,
+             backend & "-baseline: expected the backend to re-run " & tool
 
   # Phases 7-11: files read at compile time that no source file mentions —
   # what a `.plugin` reports through `plugins.dependsOn` and what `slurp`
@@ -757,6 +773,37 @@ proc incrementalTests*() =
         if kind == pcDir: mainDirs.add d.lastPathPart
       expect mainDirs.len == 1,
              "eval-pair: backend directories " & $mainDirs & " (expected the main module's alone)"
+
+  # Phase 17b: a chain of modules with an evaluated constant each. The build
+  # of an evaluation's program semchecks the modules below it again, but takes
+  # their constants from the build around it (`semos.reuseEval`): one program
+  # per constant, not 2^n for the chain (nim-lang/nimony#3810). An edit at the
+  # bottom must still reach the top.
+  block:
+    inc phases
+    let root = absolutePath("nimcache" / "incremental-evalchain")
+    removeDir root
+    createDir root
+    let m0 = "func f0(x: int): int = x\nconst c0* = f0(1)\n"
+    writeFile root / "m0.nim", m0
+    writeFile root / "m1.nim", "import m0\nfunc f1(x: int): int = x + c0\nconst c1* = f1(2)\n"
+    writeFile root / "m2.nim", "import m1\nfunc f2(x: int): int = x + c1\nconst c2* = f2(3)\n"
+    writeFile root / "app.nim", "import std/syncio, m2\necho \"evalchain \", c2\n"
+    let cmd = absolutePath(nimony).quoteShell & " c -r --silentMake --nimcache:cache app.nim"
+    for (label, source, value) in [
+        ("eval-chain", m0, 6),
+        ("eval-chain-edited", m0.replace("int = x", "int = x + 10"), 16)]:
+      writeFile root / "m0.nim", source
+      let (output, ec) = execCmdEx(cmd, workingDir = root)
+      if ec != 0:
+        failures.add label & ": compile failed: " & output.strip
+        break
+      expect output.contains("evalchain " & $value),
+             label & ": expected 'evalchain " & $value & "', got: " & output.strip
+      var programs = 0
+      for f in walkDirRec(root / "cache"):
+        if f.endsWith(".out.nif") and ".eval" in f: inc programs
+      expect programs == 3, label & ": " & $programs & " evaluation programs (expected 3)"
 
   # Phase 18: builds started from different directories share a stdlib
   # cache, so nothing stored in it may depend on the directory of the build

@@ -20,6 +20,25 @@ Read more about the [design philosophy](https://nim-lang.org/araq/nimony.html).
 
 ## Installation
 
+On Linux (x86_64, arm64) and macOS (Apple silicon):
+
+```
+curl -fsSL https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.sh | sh
+```
+
+On Windows (x86_64), in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/nim-lang/nimony/master/tools/install.ps1 | iex
+```
+
+This installs the latest release into `~/nimony-releases/<version>` and prints how to put it on your `PATH`. On Linux and macOS that is one line for your shell's startup file, `. ~/nimony-releases/path.sh`; on Windows it is a PowerShell command. The installer itself edits no startup files and no registry entries. You need a C compiler for the C backend, and `curl`, which Windows includes.
+
+For example, `hastur install 6.0.2` switches to another version, downloading it if need be; `hastur install latest` updates. On Windows it prints the command that changes the `PATH` accordingly. To use a version in the current shell only, run `. ~/nimony-releases/<version>/activate.sh` (on Windows `activate.ps1` or, in cmd, `activate.bat`); `deactivate` undoes it. To uninstall, delete `~/nimony-releases` and the `PATH` entry.
+
+
+### From source
+
 Clone Nimony and build with `hastur`:
 
 ```

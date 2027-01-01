@@ -365,7 +365,10 @@ func pow*(x, y: float32): float32 =
     if yisint == 1: sn = -1'f32
 
   if iy > 0x4d000000'i32:
-    if ix < 0x3f7ffff8'i32: return if hy < 0: sn * HUGE_F32 * HUGE_F32 else: sn * TINY_F32 * TINY_F32
+    # |y| > 2^27: overflow or underflow unless x is close to 1. The lower limit
+    # is 1 - 12*2^-24, not the 1 - 8*2^-24 of e_powf.c: for a |y| just above
+    # 2^27 the result is in range while |x - 1| < 150*ln(2)/2^27 = 12.99*2^-24.
+    if ix < 0x3f7ffff4'i32: return if hy < 0: sn * HUGE_F32 * HUGE_F32 else: sn * TINY_F32 * TINY_F32
     if ix > 0x3f800007'i32: return if hy > 0: sn * HUGE_F32 * HUGE_F32 else: sn * TINY_F32 * TINY_F32
     t = ax - 1'f32
     w = (t * t) * (0.5'f32 - t * (0.333333333333'f32 - t * 0.25'f32))

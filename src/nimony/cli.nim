@@ -9,7 +9,7 @@
 import std / [strutils, sets, syncio, os]
 import nifconfig, langmodes
 import ".." / lib / argsfinder
-import ".." / lib / platform
+import platform
 
 func parseTrack(s: string; mode: TrackMode): TrackPosition =
   ## Parse file,line,col format for --usages and --def options
@@ -119,7 +119,7 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     forwardArgHost = false
     if not config.setTargetCPU(val):
       if cmpIgnoreStyle(val, "x86v3") == 0:
-        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuExtension:x86v3)"
+        quit "unknown CPU: x86v3 (use --cpu:amd64 --cpuPreset:x86-64-v3)"
       quit "unknown CPU: " & val
   of "os":
     forwardArgHost = false
@@ -143,12 +143,28 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # Named for the CPU, not `--feature`: that spelling is the
     # `.feature` pragma's, which means something else entirely.
     for name in val.split(','):
-      let n = normalize(name)
-      var ext = CpuExtension()
-      if findCpuExtension(n, ext):
-        if n notin config.cpuExtensions: config.cpuExtensions.add n
-      else: quit "unknown --cpuExtension:" & name &
-                 " (supported: zbb, zfa, x86v3)"
+      let kind = cpuExtensionKind(normalize(name))
+      if kind != ceNone:
+        config.cpuExtensions.incl kind
+      else:
+        if cpuPresetKind(normalize(name)) != cpNone:
+          quit "unknown --cpuExtension:" & name &
+               " (did you mean --cpuPreset:" & name & "?)"
+        quit "unknown --cpuExtension:" & name &
+             " (supported: " & cpuExtensionNames() & ")"
+  of "cpupreset":
+    forwardArgHost = false
+    # Bundles, not extensions: naming one enables its member kinds (and
+    # records the preset kind so compileProgram can validate it by name
+    # once the full triple is settled).
+    for name in val.split(','):
+      let presetKind = cpuPresetKind(normalize(name))
+      if presetKind != cpNone:
+        config.cpuPresets.incl presetKind
+        for member in CpuPresets[presetKind]:
+          config.cpuExtensions.incl member
+      else: quit "unknown --cpuPreset:" & name &
+                 " (supported: " & cpuPresetNames() & ")"
   of "app":
     forwardArg = true  # Must forward to nimsem for defines to work!
     forwardArgLengc = true
@@ -202,6 +218,12 @@ proc parseCommonOption*(key, val: string; config: var NifConfig;
     # the next level's evaluations, but not to a macro plugin's host compile,
     # which evaluates for nothing outside it.
     config.evaluating.incl val
+    forwardArgHost = false
+  of "evaluated":
+    # internal: `runEval` passes the nimcache of the build the evaluation is
+    # part of, whose finished evaluations this build can take
+    # (`semos.reuseEval`). Forwarded like `--evaluating`.
+    config.evaluated.add val
     forwardArgHost = false
   of "stdcache":
     # the root of the stdlib caches (`deps.stdCacheDir`); empty = the default

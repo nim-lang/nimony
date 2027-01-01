@@ -101,3 +101,127 @@ proc wrapping =
   echo leWrap(base, low(int), 5)
 
 wrapping()
+
+# The loop test reads `a[i]` after the increment, so after the pointer's step
+# too: `result` is the index of the zero, not of the element before it.
+proc findZero(a: ptr UncheckedArray[int32]): int {.noinline.} =
+  result = 0
+  while a[result] != 0'i32: inc result
+
+proc marker =
+  var a = [3'i32, 1, 2, 0, 9, 0]
+  echo findZero(cast[ptr UncheckedArray[int32]](addr a[0]))
+
+marker()
+
+# A loop bound or a base that a store in the loop can change through a pointer is
+# read again in every round (planetis-m/nimony-bugs-llms#943). So is a base
+# behind a pointer to a variable that the loop assigns (planetis-m/nimony-bugs-llms#829).
+type
+  Arr = nil ptr UncheckedArray[int]
+  Buf = object
+    data: Arr
+
+var bound {.threadvar.}: int
+var g {.threadvar.}: Buf
+var ip {.threadvar.}: nil ptr int
+var gp {.threadvar.}: nil ptr Buf
+
+proc globalBound(a: var array[8, int]) {.noinline.} =
+  let p = cast[Arr](addr a)
+  var i = 0
+  while i < bound:
+    p[i] = 7
+    if ip != nil: ip[] = 4
+    i = i + 1
+
+proc globalBase(c: var array[8, int]) {.noinline.} =
+  var k = 10
+  for i in 0 ..< 6:
+    g.data[i] = 7
+    k = k - 1
+    if k == 8 and gp != nil: gp.data = cast[Arr](addr c)
+
+proc pointerBase(a, c: var array[8, int]) {.noinline.} =
+  var b = Buf(data: cast[Arr](addr a))
+  let p = addr b
+  var k = 10
+  for i in 0 ..< 6:
+    p.data[i] = 7
+    k = k - 1
+    if k == 8: b.data = cast[Arr](addr c)
+
+proc show(a: array[8, int]) =
+  var r = ""
+  for x in a: r.add $x
+  echo r
+
+proc takeAddresses() {.noinline.} =
+  ip = addr bound
+  gp = addr g
+
+proc slots =
+  takeAddresses()
+  var a = default(array[8, int])
+  bound = 8
+  globalBound(a)
+  show a
+  a = default(array[8, int])
+  var c = default(array[8, int])
+  g.data = cast[Arr](addr a)
+  globalBase(c)
+  show a
+  show c
+  a = default(array[8, int])
+  c = default(array[8, int])
+  pointerBase(a, c)
+  show a
+  show c
+
+slots()
+
+# The same for a base in a local pointer whose address was taken, for an index
+# offset in a global, and for a global that is the counter itself.
+type
+  Item = object
+    a, b, c: int
+
+var offset {.threadvar.}: int
+var pos {.threadvar.}: int
+
+proc localBase(p: ptr Arr; a: var array[8, int]; n: int): int {.noinline.} =
+  var d = cast[Arr](addr a)
+  let q = addr d
+  var k = 10
+  result = 0
+  for i in 0 ..< n:
+    result = result * 10 + d[i]
+    k = k - 1
+    if k == 8: q[] = p[]
+
+proc globalOffset(d, w: Arr; n: int): int {.noinline.} =
+  result = 0
+  for i in 0 ..< n:
+    result = result * 10 + d[i + offset]
+    w[0] = 2                        # `w` is `addr offset`
+
+proc globalCounter(d: ptr UncheckedArray[Item]; w: ptr int): int {.noinline.} =
+  result = 0
+  pos = 0
+  while pos < 7:
+    result = result * 10 + d[pos].b
+    if result == 12: w[] = 3        # `w` is `addr pos`
+    pos = pos + 1
+
+proc rebound =
+  var a: array[8, int] = [1, 2, 3, 4, 5, 6, 7, 8]
+  var c: array[8, int] = [9, 8, 7, 6, 5, 4, 3, 2]
+  var pc = cast[Arr](addr c)
+  var items = default(array[8, Item])
+  for i in 0 ..< 8: items[i] = Item(b: i + 1)
+  offset = 0
+  echo localBase(addr pc, a, 6), " ",
+    globalOffset(cast[Arr](addr a), cast[Arr](addr offset), 5), " ",
+    globalCounter(cast[ptr UncheckedArray[Item]](addr items), addr pos)
+
+rebound()

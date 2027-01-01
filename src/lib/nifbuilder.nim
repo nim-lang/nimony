@@ -200,13 +200,13 @@ proc addIdent*(b: var Builder; s: string) =
   if sLen > 0:
     let src = readRawData(s)
     let c0 = src[0]
-    if c0 < ' ' or c0 in {'.', '0'..'9', '+', '-', '~'} or c0.needsEscape:
+    if c0 in {' ', '.', '0'..'9', '+', '-', '~'} or c0.needsEscape:
       b.escape c0
     else:
       b.put c0
     for i in 1..<sLen:
       let c = src[i]
-      if c < ' ' or (c in ControlChars+{'.'}):
+      if c in {' ', '.'} or c.needsEscape:
         b.escape c
       else:
         b.put c
@@ -217,7 +217,7 @@ proc addSymbolImpl(b: var Builder; s: string; len: int): int {.inline.} =
   if s.len > 0:
     let src = readRawData(s)
     let c0 = src[0]
-    if c0 in {'.', '0'..'9', '+', '-', '~'} or c0.needsEscape:
+    if c0 in {' ', '.', '0'..'9', '+', '-', '~'} or c0.needsEscape:
       b.escape c0
     else:
       b.put c0
@@ -385,7 +385,7 @@ proc attachLineInfo*(b: var Builder; col, line: int32; file = "") =
   if file.len > 0:
     b.put ','
     for c in file:
-      if c.needsEscape:
+      if c == ' ' or c.needsEscape: # a space would end the file name
         b.escape c
       else:
         b.put c

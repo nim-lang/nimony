@@ -25,9 +25,8 @@ import induction_variables                     # runInductionVariables (live pas
 import cse                                     # runCSE + collectFunctionSummaries
 import scalarizer                              # runScalarize (object → field scalars / SROA)
 import copyprop                                # runCopyProp (copy prop + dead-store elim)
-import unswitch                                # runUnswitch (loop unswitching)
 import imi_bridge                             # runImiOn/parseModule (inter-module inliner)
-import vectorizer                             # runVectorizer (map loops -> (instr ...))
+import vectorizer                             # runLoopOpts (vectorization + unswitching)
 export VecMode                                # the driver flag's type, for shoggoth.nim
 import vmrewriter                              # the DFA rewrite engine (arith.rewrite.nif)
 import tailcalls                              # runTailCalls (the tail-call encoding)
@@ -114,23 +113,23 @@ const
 type
   CleanupStage = enum
     ## The cleanup pipeline's stages, in round order.
-    stRewrite, stCtorProj, stScalarize, stCopyProp, stUnswitch, stRefold, stCse
+    stRewrite, stCtorProj, stScalarize, stCopyProp, stRefold, stCse
 
   Fixpoint = object
     ## State of one body's cleanup fixpoint.
     clean: set[CleanupStage]
       ## Stages whose last run is still current: nothing changed the body since.
     changed: bool             ## the current round changed the body
-    sroa, us, iv, cse: int
+    sroa, iv, cse: int
       ## The temp counters of the passes that mint locals. A pass that runs
       ## again in a later round continues its own numbering, so it never
       ## declares a name an earlier round already declared.
 
 const
-  IdempotentStages = {stRewrite, stCtorProj, stUnswitch, stRefold, stCse}
+  IdempotentStages = {stRewrite, stCtorProj, stRefold, stCse}
     ## Stages whose run on their own output is a no-op, so they are skipped
-    ## when nothing changed the body since. The rewriter and unswitching are
-    ## fixpoints themselves. Copy propagation and scalarization are the
+    ## when nothing changed the body since. The rewriter is a
+    ## fixpoint itself. Copy propagation and scalarization are the
     ## exceptions: one copy-propagation run deletes only the last link of a
     ## dead-store chain (`x = bytes and 255` over `bytes = b.bytes`), and one
     ## scalarization run splits one aggregate layer, leaving a field that is
@@ -153,9 +152,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
                       params: Cursor; eng: Engine) =
   ## One round of the cleanup pipeline. Each pass leaves work for the next:
   ## the rewriter's `deref_addr` folds un-poison locals for SROA, SROA's scalar
-  ## copies are what copy propagation deletes, copy propagation makes the
-  ## conditions unswitching compares structurally identical, the unswitched
-  ## copies hand CSE and the rewriter known conditions, and CSE's temps are
+  ## copies are what copy propagation deletes, and CSE's temps are
   ## bindings copy propagation can see through on the next round.
   f.changed = false
   let rw = eng != nil and passOn("rewrite")
@@ -163,8 +160,7 @@ proc runPipelineRound(buf: var TokenBuf; f: var Fixpoint; st: var Stats;
   stage(f, stCtorProj, passOn("ctorproj")): runConstructorProjection(buf, m)
   stage(f, stScalarize, passOn("scalarize")): runScalarize(buf, m, f.sroa)
   stage(f, stCopyProp, passOn("copyprop")): runCopyProp(buf, params, summaries, m)
-  stage(f, stUnswitch, passOn("unswitch")): runUnswitch(buf, f.us) > 0
-  # Copy propagation and unswitching substitute values into expressions;
+  # Copy propagation substitutes values into expressions;
   # `(add T x 0)` and `(lt 14 14)` that only now became foldable fold here,
   # before CSE keys on them.
   stage(f, stRefold, rw): runRewritesFix(eng, buf) > 0
@@ -198,27 +194,29 @@ proc optimizeBody(buf: var TokenBuf; suffix: string; st: var Stats;
   # anything else looks at the body. Removing those `addr` nodes un-poisons the
   # locals for every later pass (SROA and copyprop treat address-taken locals as
   # untouchable) and for both backends' register allocation.
-  # The vectorizer runs first, on the inliner's output: there an element access
+  # The loops come first, on the inliner's output: there an element access
   # is still a pointer temp bound once per iteration, `(asgn p (haddr (pat a i)))`
-  # read as `(deref p)`, which is the shape it matches and which copy
+  # read as `(deref p)`, which is the shape the vectorizer matches and which copy
   # propagation folds away. Its `(instr ...)` rows are final (selection-final by
   # the tag's contract), and the cleanup below optimizes the scalar remainder
-  # loop it leaves behind like any other loop.
+  # loop it leaves behind like any other loop. Vectorization and unswitching are
+  # one pass because each decides what the other can do, see `runLoopOpts`.
   # It types the element width of a store such as `dst[i] = v` through
-  # typenav, so it runs only with a type context, like `memidioms`.
-  if m != nil and target.vecMode != vecOff and passOn("vectorize"):
-    # The inliner's by-address residue is folded first. A `var seq` read
-    # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
-    # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
-    # base the matcher takes for invariant, and two spellings of one base fail
-    # the vectorizer's "same access" test, so its runtime disjointness guard
-    # would compare `c` against itself and never pass.
-    if eng != nil and passOn("rewrite"): discard runRewritesFix(eng, buf)
-    if runVectorizer(buf, "vec." & suffix, m[],
-                     twoAddress = target.vecMode == vecSse,
-                     wide = target.vecMode == vecAvx2):
-      inc st.vectorized
+  # typenav, so it vectorizes only with a type context, like `memidioms`.
+  var loops = LoopOpts(vecSuffix: "vec." & suffix, unswitch: passOn("unswitch"),
+                       params: params,
+                       vecMode: if passOn("vectorize"): target.vecMode else: vecOff)
+  # The inliner's by-address residue is folded first. A `var seq` read
+  # through `[]` arrives as `(dot (deref (haddr (deref c))) data)` while the
+  # `[]=` of the same loop writes `(dot (deref c) data)`: the first is not a
+  # base the matcher takes for invariant, and two spellings of one base fail
+  # the vectorizer's "same access" test, so its runtime disjointness guard
+  # would compare `c` against itself and never pass.
+  let rw = eng != nil and passOn("rewrite")
+  if rw: discard runRewritesFix(eng, buf)
   var f = Fixpoint()
+  if not runLoopOpts(buf, m, loops) and rw: f.clean.incl stRewrite
+  if loops.vectorized: inc st.vectorized
   cleanupFixpoint(buf, f, st, summaries, m, params, eng)
   # Strength reduction is a lowering, not a cleanup: it is not idempotent (a
   # second run reduces its own pointer IVs again), so it runs exactly once, on
@@ -458,15 +456,16 @@ when isMainModule:
     var st = Stats()
     var o = optimizeModule(b, "t", st)
     toString(o)
-  proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf): MainModule =
+  proc testTypeCtx(b: TokenBuf; intrinsics: var TokenBuf; wide = false): MainModule =
     ## An empty type context in `b`'s pools that knows the vectorizer's
-    ## intrinsic rows, as `processFile` registers them before optimizing.
+    ## intrinsic rows and `copyMemIns`, as `processFile` registers them before optimizing.
     ## `intrinsics` holds those declarations and must outlive the result.
     result = MainModule(pool: b.pool, tags: b.tags,
                         builtinTypes: initTable[string, Cursor](),
                         current: TypeScope(locals: initTable[SymId, Cursor]()))
     intrinsics = createTokenBuf(256, b.pool, b.tags)
-    addVecIntrinsicDecls(intrinsics, "vec.t")
+    addVecIntrinsicDecls(intrinsics, "vec.t", wide)
+    addMemIntrinsicDecl(intrinsics, "mem.t", CopyMemOp)
     var di = beginRead(intrinsics)
     while di.hasMore:
       result.registerProcDecl(di)
@@ -499,7 +498,8 @@ when isMainModule:
     # `c[i] = c[i] + av * b[i]` over a `var seq` and a `seq`, as the inliner
     # leaves it: the loads go through `[]`'s by-address parameter.
     var b = parseFromBuffer(
-      "(stmts (var :i.0 . (i 64) 0) " &
+      "(stmts (var :c.0 . (ptr (object . (fld :data.0.t . (ptr (f 64))))) .) " &
+      "(var :i.0 . (i 64) 0) " &
       "(ite (lt i.0 n.0) (stmts (loop (stmts (stmts (scope " &
       "(var :p.0 . (ptr (f 64)) .) " &
       "(scope (stmts (asgn p.0 (haddr (pat (dot (deref (haddr (deref (haddr " &
@@ -560,4 +560,91 @@ when isMainModule:
     doAssert st.vectorized == 2,
       "expected both loops vectorized, got " & $st.vectorized & ": " &
       toString(optimized)
+  block vectorizer_int_loops:
+    # Integer fills and adds: the rows both 128-bit targets have, at every lane
+    # width; AVX2 has none, so there the loops stay scalar.
+    proc vectorized(typ, stmts: string; mode: VecMode; got: var string): bool =
+      var b = parseFromBuffer(
+        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
+         "(param :k.0 . T) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
+         "(ite (lt i.0 n.0) (stmts (loop (stmts " & stmts &
+         " (asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
+        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: mode, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    const loops = [
+      ("fill", "(asgn (pat r.0 i.0) k.0)"),
+      ("fill literal", "(asgn (pat r.0 i.0) (conv T 5))"),
+      ("add", "(asgn (pat r.0 i.0) (add T (pat a.0 i.0) k.0))"),
+      ("add in place", "(var :p.0 . (ptr T) (addr (pat r.0 i.0))) " &
+        "(var :q.0 . (ptr T) (addr (deref p.0))) " &
+        "(asgn (deref q.0) (add T (deref q.0) 5))")]
+    for bits in ["8", "16", "32", "64"]:
+      for (name, stmts) in loops:
+        for mode in [vecSse, vecNeon, vecAvx2]:
+          var got = ""
+          let ok = vectorized("(i " & bits & ")", stmts, mode, got)
+          doAssert ok == (mode != vecAvx2), name & " " & bits & " " & $mode & ": " & got
+          if ok:
+            doAssert "(instr vdupi." in got, got
+            doAssert ("(instr vaddi." in got) == name.startsWith("add"), got
+  block type_safety_contract_decides_byte_stores:
+    # `q[i] = g` with `g` of unknown type: the scalar types cannot tell whether
+    # the store writes `g`, so the broadcast would be wrong. The element rule
+    # of the type-safety contract (`loopfacts`) says it cannot, as `g` is no
+    # array element, unless `q` comes from a punning cast: raw memory getting
+    # its type (`alloc`'s `pointer`) keeps the contract, address arithmetic
+    # does not.
+    proc vectorizedWith(src: string; got: var string): bool =
+      var b = parseFromBuffer(
+        "(stmts (proc :f.0 (params (param :r.0 . (ptr (void))) " &
+        "(param :n.0 . (i 64))) . . (stmts (var :q.0 . (aptr (u 8)) " & src & ") " &
+        "(var :i.0 . (i 64) 0) " &
+        "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn (pat q.0 i.0) g.0) " &
+        "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))",
+        "t", 500, sharedTags = createLengTagPool())
+      var st = Stats()
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics)
+      var optimized = optimizeModule(b, "t", st, addr m, nil,
+                                     Target(vecMode: vecNeon, mem: MemOpts(intrinsics: true)))
+      got = toString(optimized)
+      result = st.vectorized == 1
+    var got = ""
+    doAssert vectorizedWith("(cast (aptr (u 8)) r.0)", got),
+      "raw memory given its type must vectorize: " & got
+    doAssert not vectorizedWith("(cast (aptr (u 8)) (add (u 64) (cast (u 64) r.0) 1))", got),
+      "a store through address arithmetic must not assume `g` untouched: " & got
+  block no_vector_loop_beside_a_mem_copy:
+    # The loop a `copyMemIns` leaves runs only for ranges that overlap, a vector
+    # loop only for ranges that do not. A copy with an offset gets no
+    # `copyMemIns`, so its vector loop stays.
+    proc optimized(typ, dst: string; mode: VecMode; st: var Stats): string =
+      var b = parseFromBuffer(
+        ("(stmts (proc :f.0 (params (param :r.0 . (ptr T)) (param :a.0 . (ptr T)) " &
+         "(param :o.0 . (i 64)) (param :n.0 . (i 64))) . . (stmts (var :i.0 . (i 64) 0) " &
+         "(ite (lt i.0 n.0) (stmts (loop (stmts (asgn " & dst & " (pat a.0 i.0)) " &
+         "(asgn i.0 (add (i 64) i.0 1)) (continue (lt i.0 n.0))))) .))))"
+        ).replace("T", typ), "t", 500, sharedTags = createLengTagPool())
+      var intrinsics = default(TokenBuf)
+      var m = testTypeCtx(b, intrinsics, wide = mode == vecAvx2)
+      let target = Target(vecMode: mode, mem: MemOpts(intrinsics: true))
+      recognizeMemLoops(b, "t", st, addr m, target)
+      var res = optimizeModule(b, "t", st, addr m, nil, target)
+      result = toString(res)
+    for typ in ["(f 32)", "(f 64)", "(i 8)", "(i 32)", "(i 64)"]:
+      for mode in [vecSse, vecNeon, vecAvx2]:
+        var st = Stats()
+        var got = optimized(typ, "(pat r.0 i.0)", mode, st)
+        doAssert "(instr copyMemIns." in got and "(loop" in got and st.vectorized == 0,
+          "copy " & typ & " " & $mode & ": " & got
+        st = Stats()
+        got = optimized(typ, "(pat r.0 (add (i 64) o.0 i.0))", mode, st)
+        doAssert "(instr copyMemIns." notin got and st.vectorized == 1,
+          "offset copy " & typ & " " & $mode & ": " & got
   echo "optdriver self-tests passed"

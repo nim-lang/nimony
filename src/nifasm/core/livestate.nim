@@ -341,7 +341,8 @@ proc rename(text: string; names: OrderedTable[string, string]): string =
   for part in text.split(' '):
     if not first: result.add ' '
     first = false
-    let at = part.find(':')
+    var at = part.find(':')
+    if at >= 0 and at + 1 < part.len and part[at + 1] == '>': inc at    # a tail call
     let name = part.substr(at + 1)
     result.add part.substr(0, at)
     if names.hasKey(name): result.add names.getOrDefault(name)

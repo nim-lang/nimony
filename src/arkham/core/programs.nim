@@ -2201,7 +2201,7 @@ proc aggrLayout*(p: var Program; typeSym: SymId): seq[FieldInfo] =
     # underlying type is named by a `Symbol` token, which already carries its id.
     return aggrLayout(p, body.symId)
   assert body.kind == TagLit and body.typeKind in {ObjectT, UnionT},
-    "arkham: aggregate ABI requires an object type: " & symString(p.pool, typeSym)
+    "arkham: aggregate ABI requires an object or union type: " & symString(p.pool, typeSym)
   if body.typeKind == UnionT:
     layoutUnion(p, body, 0, result, typeSymIsPacked(p, typeSym))
   else:

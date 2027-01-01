@@ -89,7 +89,7 @@ proc recvBytes(e: RecvEnd; p: pointer; n: int): bool {.passive, raises.} =
     var got = 0
     try:
       while got < n:
-        var rest = toOpenArray(dest, got, n - 1)
+        var rest = toMutOpenArray(dest, got, n - 1)
         let k = read(e.r, rest)
         if k == 0:
           if got > 0: raise ProtocolError     # a message cut short
@@ -115,7 +115,7 @@ proc tryRecvBytes(e: RecvEnd; p: pointer; n: int): bool {.passive, raises.} =
       var got = 0
       try:
         while got < n:
-          var rest = toOpenArray(dest, got, n - 1)
+          var rest = toMutOpenArray(dest, got, n - 1)
           let k = read(e.r, rest)
           if k == 0: break
           got += k

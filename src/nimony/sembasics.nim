@@ -279,7 +279,7 @@ proc buildErr*(c: var SemContext; dest: var TokenBuf; info: NifLineInfo; msg: st
   ##
   ## Errors in `ErrT` are printed in `reportErrors` proc in `nimony/reporters.nim`.
   when defined(debugBuildErr):
-    if not c.debugAllowErrors:
+    if DebugAllowErrors notin c.flags:
       writeStackTrace()
       for instFrom in items(c.instantiatedFrom):
         echo "instantiated from: ", infoToStr(instFrom)
@@ -381,7 +381,7 @@ proc combineErr*(c: var SemContext; dest: var TokenBuf; pos: int; info: NifLineI
 
 proc buildLocalErr*(dest: var TokenBuf; info: NifLineInfo; msg: string; orig: Cursor) =
   when defined(debug):
-    if true: # not c.debugAllowErrors: - c not given
+    if true: # DebugAllowErrors notin c.flags: - c not given
       writeStackTrace()
       echo infoToStr(info) & " Error: " & msg
       quit msg
